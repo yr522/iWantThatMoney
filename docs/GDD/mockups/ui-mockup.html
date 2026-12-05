@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모라토리엄 · 빌린 낮의 도시</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<style>
+:root{color-scheme:dark;--bg:#13151D;--panel:#21242E;--stone:#353947;--brass:#B59565;--ink:#F1E8D8;--soft:#B9B6BE;--mint:#79C8BD;--red:#F17868;--line:#74634f;--serif:'Noto Serif KR','Batang',serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px Pretendard,'Malgun Gothic',sans-serif;font-variant-numeric:tabular-nums}button,input{font:inherit;color:inherit}button{cursor:pointer;background:#21242e;border:1px solid var(--line);padding:8px 12px}button:hover,button[aria-selected=true],button[aria-pressed=true]{border-color:var(--brass);background:#36302d;color:#ffe7bd}button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}h1,h2,h3,p,figure{margin:0}h1,h2,h3{font-family:var(--serif);font-weight:600}[hidden]{display:none!important}small,.muted{color:var(--soft)}.mint{color:var(--mint)}.warn{color:var(--red)}
+.preview{min-height:46px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 26px;border-bottom:1px solid var(--line);background:#181a22}.brand{font:600 15px var(--serif);white-space:nowrap}.brand span{color:var(--brass);margin-left:8px;font-size:12px}.tabs{display:flex;flex-wrap:wrap}.tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:13px 17px}.tabs button[aria-selected=true]{border-color:var(--brass);background:#262328}.folio{font-size:11px;color:var(--brass);letter-spacing:.13em;white-space:nowrap}
+.scene{height:calc(100dvh - 46px);min-height:690px;position:relative;isolation:isolate;overflow:hidden}.art{position:absolute;inset:0;width:100%;height:100%;z-index:-2;image-rendering:pixelated}.scene::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;box-shadow:inset 0 0 130px 38px #090a12a0}.frame{position:relative;border:1px solid var(--brass);background:#21242ef5}.frame::after{content:'';position:absolute;inset:-4px;pointer-events:none;background:linear-gradient(var(--brass),var(--brass)) 0 0/10px 1px,linear-gradient(var(--brass),var(--brass)) 0 0/1px 10px,linear-gradient(var(--brass),var(--brass)) 100% 0/10px 1px,linear-gradient(var(--brass),var(--brass)) 100% 0/1px 10px,linear-gradient(var(--brass),var(--brass)) 0 100%/10px 1px,linear-gradient(var(--brass),var(--brass)) 0 100%/1px 10px,linear-gradient(var(--brass),var(--brass)) 100% 100%/10px 1px,linear-gradient(var(--brass),var(--brass)) 100% 100%/1px 10px;background-repeat:no-repeat}.eyebrow{color:var(--brass);font-size:11px;letter-spacing:.14em}.location{position:absolute;top:28px;left:30px;padding:16px 20px;min-width:255px}.location h1{font-size:26px;margin:5px 0 10px}.location h1 small{font:12px Pretendard,sans-serif}.readout{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.readout strong{font-size:24px}.wallet{border-top:1px solid var(--line);padding-top:9px;margin-top:8px;color:#eac894}.notice{position:absolute;top:29px;left:50%;transform:translateX(-50%);padding:8px 18px;background:#13151de8;border-block:1px solid var(--line);white-space:nowrap}.quick{position:absolute;right:25px;top:29px;display:flex;gap:4px}.quick button{padding:7px 9px;font-size:12px}.quick-status{position:absolute;right:27px;top:72px;background:var(--bg);padding:6px 8px}
+.actor{position:absolute;transform:translate(-50%,-100%);border:0;background:none!important;padding:0;text-align:center;white-space:nowrap;z-index:1}.actor:hover canvas,.actor:focus-visible canvas{filter:drop-shadow(0 0 4px var(--mint))}.actor canvas{display:block;width:72px;height:101px;margin:auto;image-rendering:pixelated}.actor strong{display:block;text-shadow:1px 2px #13151d,-1px -1px #13151d;margin-bottom:3px}.badge{display:inline-block;color:var(--mint);background:#151b23;border:1px solid #566c6b;font-size:10px;padding:2px 5px}.badge.pencil{color:#e1c29a;border-color:var(--line)}.speech{position:absolute;bottom:calc(100% + 9px);left:50%;transform:translateX(-50%);padding:6px 10px;color:var(--ink);background:#21242e;border:1px solid var(--line);font-size:12px;overflow-wrap:anywhere;white-space:normal;width:max-content;max-width:155px}.speech::after{content:'';position:absolute;top:100%;left:50%;border:4px solid transparent;border-top-color:var(--brass)}
+.chat{position:absolute;bottom:26px;left:28px;width:min(385px,calc(100% - 56px));z-index:3}.panel-heading{display:flex;align-items:center;justify-content:space-between;padding:8px 11px;border-bottom:1px solid var(--line)}.panel-heading button{padding:2px 8px}.log{height:89px;overflow:auto;padding:7px 11px;line-height:1.65;overflow-wrap:anywhere}.log b{color:var(--mint);font-weight:500}.chat form{display:flex;border-top:1px solid var(--line)}input{min-width:0;background:#15171f;border:1px solid var(--line);padding:9px 10px}.chat input{flex:1;border:0}.chat form button{border:0;border-left:1px solid var(--line)}.emotes{position:absolute;right:27px;bottom:27px;display:flex;gap:4px;align-items:center}.emotes span{padding:0 7px}.profile{position:absolute;z-index:4;right:27px;bottom:85px;width:min(310px,calc(100% - 54px));padding-bottom:11px}.profile-body{padding:10px 13px;display:grid;gap:9px}.profile-title{display:flex;gap:10px;align-items:center}.profile-title canvas,.share canvas{width:48px;height:67px;image-rendering:pixelated;background:#171923}.profile-actions{display:flex;gap:5px}.profile-actions button{flex:1;font-size:12px}.share{display:flex;align-items:center;gap:10px;padding:7px;background:#171923;border:1px solid var(--line);line-height:1.5}.share b{font-family:var(--serif)}
+.wardrobe{display:grid;align-content:center;padding:24px max(25px,calc((100vw - 1170px)/2));gap:20px;background:repeating-linear-gradient(90deg,#ffffff04 0 1px,transparent 1px 88px),repeating-linear-gradient(0deg,#ffffff04 0 1px,transparent 1px 88px),#191b24}.wardrobe header{border-bottom:1px solid var(--line);padding-bottom:13px}.wardrobe header h1{font-size:32px;margin:3px 0}.wardrobe-grid{display:grid;grid-template-columns:1fr 1.2fr 1.25fr;gap:18px}.file,.parts,.fitting{padding:16px;min-width:0}.file h2,.parts h2{font-size:18px;margin-bottom:13px}.file label{display:grid;gap:5px;margin:12px 0;color:var(--soft);font-size:12px}.file input{width:100%;font-size:14px}.file p{border-top:1px solid var(--line);padding-top:12px;line-height:1.6}.fitting{text-align:center;background:repeating-linear-gradient(0deg,transparent 0 23px,#b595651c 23px 24px),repeating-linear-gradient(90deg,transparent 0 23px,#b595651c 23px 24px),#181a23}.fitting canvas{display:block;width:min(100%,240px);height:auto;aspect-ratio:80/112;image-rendering:pixelated;margin:10px auto 6px;filter:drop-shadow(8px 9px 0 #0e1017)}.fitting figcaption{padding:7px;background:#181a23;border-block:1px solid var(--line);overflow-wrap:anywhere}.part-tabs{display:flex;flex-wrap:wrap;gap:5px}.part-tabs button{padding:6px 8px;font-size:12px}.choices{min-height:90px;display:grid;align-content:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:10px 0}.choices button{text-align:left;font-size:12px}.swatches{display:flex;gap:6px}.swatch{width:30px;height:25px;padding:0;background:var(--swatch)!important}.swatch[aria-pressed=true]{outline:1px solid var(--ink);outline-offset:2px}.color-row{display:grid;grid-template-columns:65px 1fr;align-items:center;margin:9px 0}.parts fieldset{margin:0;padding:5px 0 0;border:0;border-top:1px solid var(--line)}
+.boss-head{position:absolute;top:27px;left:50%;transform:translateX(-50%);width:min(42%,540px);padding:11px 16px;text-align:center}.boss-head h1{font-size:clamp(17px,2vw,26px);margin:2px 0 9px}.meter{height:11px;background:#12141c;border:1px solid #716551;overflow:hidden}.meter i{height:100%;display:block;width:100%;background:var(--red);transition:width .15s}.cast{display:flex;align-items:center;gap:9px;margin-top:7px;text-align:left;font-size:12px}.cast .meter{flex:1;height:6px}.cast i{background:var(--brass);transition:none}.party{position:absolute;top:27px;left:28px;width:min(24%,232px);padding:10px}.party-row{display:grid;grid-template-columns:22px 1fr;gap:5px;margin-top:8px}.party-row div div:first-child{display:flex;justify-content:space-between;gap:4px;font-size:11px}.party-row .meter{height:6px;margin:3px 0 2px}.party-row .hp i{background:#c78376}.party-row .shield{height:4px}.party-row .shield i{background:var(--mint)}.party-symbol{color:var(--mint);font-size:17px}.combat-status{position:absolute;right:27px;top:30px;text-align:right;max-width:22%;color:var(--soft);line-height:1.6}.skills{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);padding:9px 13px;width:max-content;max-width:calc(100% - 28px)}.skill-row{display:flex;gap:5px}.skill-row button{position:relative;overflow:hidden;padding:6px 8px;min-width:68px}.skill-row button>*{position:relative}.skill-row button::before{content:'';position:absolute;inset:0;background:#080910b8;transform:scaleY(var(--cool,0));transform-origin:bottom}.skill-row b{display:block;font-size:18px;color:var(--brass)}.skill-row small{display:block;font-size:10px}.dodge{display:flex;align-items:center;gap:7px;margin-top:8px}.dodge .meter{flex:1;height:6px}.dodge i{background:var(--mint);transition:none}kbd{font:11px inherit;color:var(--mint)}
+@media(max-width:850px){.folio{display:none}.notice{top:158px;left:29px;transform:none}.quick{max-width:44%;flex-wrap:wrap;justify-content:end}.wardrobe-grid{grid-template-columns:1fr 1fr}.file{grid-column:1/-1}.file label{display:inline-grid;width:30%;margin-right:2%}.wardrobe{height:auto}.combat-status{max-width:20%;font-size:11px}}
+@media(max-width:540px){.preview{padding:0 12px;display:block}.brand{padding-top:7px}.tabs button{padding:8px 10px;font-size:12px}.scene{height:calc(100dvh - 62px)}.location{left:14px;top:15px;min-width:0;padding:10px}.location h1{font-size:18px}.readout strong{font-size:18px}.quick{right:12px;top:15px}.quick-status{right:12px;top:99px}.notice{left:13px;top:141px;font-size:11px}.chat{left:14px;bottom:63px;width:calc(100% - 28px)}.emotes{right:14px;bottom:14px}.profile{bottom:215px;right:14px}.actor canvas{width:51px;height:71px}.actor strong{font-size:11px}.speech{max-width:100px;font-size:10px}.wardrobe{padding:18px 13px}.wardrobe-grid{grid-template-columns:1fr}.file{grid-column:auto}.file label{display:grid;width:100%}.party{top:126px;left:12px;width:40%}.boss-head{width:calc(100% - 28px);top:15px}.combat-status{top:130px;right:13px;max-width:46%}.skill-row button{min-width:0;padding:5px}.skills{bottom:17px}}
+</style>
+</head>
+<body>
+<header class="preview">
+  <div class="brand">모라토리엄 <span>빌린 낮의 도시</span></div>
+  <nav class="tabs" role="tablist" aria-label="인게임 프리뷰">
+    <button id="tab-plaza" role="tab" aria-controls="plaza" aria-selected="true">유예광장</button>
+    <button id="tab-wardrobe" role="tab" aria-controls="wardrobe" aria-selected="false" tabindex="-1">자필 기재란</button>
+    <button id="tab-boss" role="tab" aria-controls="boss" aria-selected="false" tabindex="-1">주간 보스전</button>
+  </nav>
+  <span class="folio">인게임 UI 프리뷰</span>
+</header>
+<main>
+<section id="plaza" class="scene" role="tabpanel" aria-labelledby="tab-plaza">
+  <canvas id="plaza-art" class="art" aria-hidden="true"></canvas>
+  <div class="location frame">
+    <div class="eyebrow">도시 행정구 · 공개 광장</div>
+    <h1>유예광장 <small>— 채널 01</small></h1>
+    <div class="readout"><small>남은 낮</small><strong id="daylight">02:41:18</strong></div>
+    <div class="wallet">1,240 G <span class="muted">/</span> 30 토큰</div>
+  </div>
+  <p class="notice">오늘의 낮은 <strong>2시간 41분</strong> 남았습니다.</p>
+  <nav class="quick" aria-label="광장 시설">
+    <button data-notice="은판 촬영은 창구에서 접수합니다.">은판 사진관</button><button data-view="wardrobe">옷장</button><button data-notice="조합원 신규 접수가 보류되었습니다.">조합</button><button data-notice="낮은 담보로 접수하지 않습니다.">전당포</button>
+  </nav>
+  <p class="quick-status" role="status" hidden></p>
+  <div id="actors"></div>
+  <aside class="chat frame" aria-label="광장 채팅">
+    <div class="panel-heading"><span>채널 01 · 공개 대화</span><button id="chat-toggle" aria-expanded="true" aria-controls="chat-body">접기 −</button></div>
+    <div id="chat-body">
+      <div id="chat-log" class="log" role="log"><div><small>[공시]</small> 정산탑 아래 장기 체류는 묵인합니다.</div><div><b>서리</b> · 연필로 적어 주세요. 내일 바꿀 겁니다.</div><div><b>이븐</b> · 보증인 칸은 저한테 넘기지 마세요.</div></div>
+      <form id="chat-form"><input id="chat-input" aria-label="채팅 메시지" placeholder="전달할 내용을 기재하십시오" maxlength="90" autocomplete="off" required><button>전송</button></form>
+    </div>
+  </aside>
+  <div class="emotes"><span class="muted">이모트</span><button data-emote="가볍게 목례합니다.">목례</button><button data-emote="서류를 한 장 내밉니다.">서류</button><button data-emote="도장 찍는 시늉을 합니다.">날인</button></div>
+  <aside class="profile frame" id="profile" aria-label="자캐 프로필" hidden>
+    <div class="panel-heading"><span class="eyebrow">열람용 인적 기록</span><button id="profile-close" aria-label="프로필 닫기">×</button></div>
+    <div class="profile-body">
+      <div class="profile-title"><canvas id="profile-avatar" width="80" height="112" aria-hidden="true"></canvas><div><h2 id="profile-name"></h2><span class="badge" id="profile-badge"></span></div></div>
+      <p id="profile-line"></p><small id="profile-tags"></small>
+      <div class="profile-actions"><button id="guarantee" aria-pressed="false">연대보증</button><button id="favorite" aria-pressed="false">관심 자캐</button></div>
+      <figure class="share"><canvas id="share-avatar" width="80" height="112" aria-hidden="true"></canvas><figcaption><small>X 공유 카드 미리보기</small><br><b id="share-name"></b><br><small id="share-line"></small></figcaption></figure>
+    </div>
+  </aside>
+</section>
+<section id="wardrobe" class="scene wardrobe" role="tabpanel" aria-labelledby="tab-wardrobe" hidden>
+  <header><p class="eyebrow">유예광장 · 피복 및 인적 사항 접수</p><h1>자필 기재란</h1><p class="muted">정정의 편의를 위해 연필로 기재하십시오.</p></header>
+  <div class="wardrobe-grid">
+    <div class="file frame">
+      <h2>인적 사항</h2>
+      <label>성명<input id="oc-name" maxlength="14" value="유리"></label>
+      <label>출신 태그<input id="oc-origin" maxlength="22" value="서쪽 검표소"></label>
+      <label>한 줄 소개<input id="oc-line" maxlength="80" value="낮은 빌렸고, 서명은 제가 했습니다."></label>
+      <p class="muted">기재한 성명과 피복은 광장에 즉시 반영됩니다.</p>
+    </div>
+    <figure class="fitting frame"><p class="eyebrow">정면 검인 · 80 × 112</p><canvas id="fitting-avatar" width="80" height="112" role="img" aria-label="현재 코디 도트 아바타"></canvas><figcaption><b id="fitting-name"></b> <small id="fitting-origin"></small><br><small id="fitting-line"></small></figcaption></figure>
+    <div class="parts frame">
+      <h2>피복 변경 신청</h2>
+      <div class="part-tabs" id="part-tabs" role="tablist" aria-label="파츠 종류"></div>
+      <div class="choices" id="part-choices" role="tabpanel"></div>
+      <fieldset><legend class="eyebrow">염색 견본</legend><div id="colors"></div></fieldset>
+    </div>
+  </div>
+</section>
+<section id="boss" class="scene" role="tabpanel" aria-labelledby="tab-boss" hidden>
+  <canvas id="boss-art" class="art" aria-hidden="true"></canvas>
+  <div class="party frame"><p class="eyebrow">파티 · 4인 수동 집행</p><div id="party-rows"></div></div>
+  <div class="boss-head frame">
+    <p class="eyebrow">주간 보스 · 체납 정산실</p><h1>독촉관 루브릭 — 연체 1등급</h1>
+    <div class="meter" id="boss-hp" role="meter" aria-label="루브릭 체력" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div class="cast"><span id="cast-name">고지서 발부 · 1.2s</span><div class="meter" aria-hidden="true"><i id="cast-fill"></i></div></div>
+  </div>
+  <div class="combat-status"><p><kbd>← →</kbd> 이동 · <kbd>Space</kbd> 회피</p><p id="combat-log" role="status">좌우 봉인 확인. 청록 이중선 내부 보호.</p></div>
+  <div class="skills frame">
+    <div class="skill-row" id="skill-row"></div>
+    <div class="dodge"><button id="dodge">회피 <kbd>Space</kbd></button><div class="meter" id="dodge-meter" role="meter" aria-label="회피 게이지" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+  </div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const rect = (ctx, color, x, y, w, h) => {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
+};
+function poly(ctx, color, points) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  points.forEach(([x,y], i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  ctx.closePath();
+  ctx.fill();
+}
+function stroke(ctx, color, points, width = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  points.forEach(([x,y], i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  ctx.stroke();
+}
+const shade = (hex, amount) => '#' + [1,3,5].map(i => clamp(parseInt(hex.slice(i,i+2),16) + amount,0,255).toString(16).padStart(2,'0')).join('');
+const palette = {
+  eyes:[['청록','#79c8bd'],['호박','#d4a16d'],['자수정','#b8a0d8'],['회청','#8b9fb8']],
+  skin:[['상아','#edc3a6'],['살구','#dba381'],['구리','#ac6f55'],['흑갈','#794c42']],
+  coat:[['남청','#586783'],['주홍','#a65b59'],['청록','#427e77'],['잿빛','#777380']]
+};
+const oc = {name:'유리',origin:'서쪽 검표소',line:'낮은 빌렸고, 서명은 제가 했습니다.',front:0,back:1,outfit:0,eyes:0,skin:0,coat:0,hair:'#a99ab3'};
+const people = [
+  {name:'서리',line:'연필로 적어 주세요. 내일 바꿀 겁니다.',tags:'과묵 · 야행성 · 기록광',badge:'연필 기재',front:2,back:2,outfit:1,eyes:2,skin:0,coat:2,hair:'#d2d2cb',x:35,y:66},
+  {name:'이븐',line:'체납 이력은 인적 사항에 포함되지 않습니다.',tags:'능청 · 실리주의 · 야간조',badge:'연대보증',front:1,back:0,outfit:0,eyes:1,skin:2,coat:1,hair:'#493d52',x:64,y:69},
+  {name:'모라',line:'분실물과 미결 서류를 함께 받습니다.',tags:'침착 · 수집가 · 소문통',badge:'연필 기재',front:3,back:1,outfit:1,eyes:3,skin:1,coat:3,hair:'#a47263',x:77,y:61}
+];
+function sprite(ctx, x, y, scale, p) {
+  ctx.save();
+  ctx.translate(Math.round(x),Math.round(y));
+  ctx.scale(scale,scale);
+  const hair = p.hair, skin = palette.skin[p.skin][1], coat = palette.coat[p.coat][1], ink = '#171722';
+  const R = (c,a,b,w,h) => rect(ctx,c,a,b,w,h);
+  const P = (c,pts) => poly(ctx,c,pts);
+  ctx.fillStyle='#0b0d1699';
+  ctx.beginPath(); ctx.ellipse(40,105,25,4,0,0,Math.PI*2); ctx.fill();
+  const back = [
+    [[21,22],[57,20],[59,42],[54,53],[23,50],[19,39]],
+    [[22,18],[57,18],[61,38],[57,55],[65,79],[52,74],[44,60],[24,66],[16,57],[20,36]],
+    [[24,18],[56,17],[61,32],[69,47],[69,59],[61,69],[62,51],[54,47],[21,49],[17,37]]
+  ][p.back];
+  P(ink,back);
+  ctx.save();ctx.translate(3,3);ctx.scale(.93,.91);P(shade(hair,-35),back);ctx.restore();
+  P(ink,[[27,66],[54,66],[56,83],[52,86],[52,99],[57,101],[57,105],[43,105],[40,82],[37,82],[34,105],[20,105],[20,101],[25,98],[25,85]]);
+  R('#514852',28,83,9,10); R('#3b3744',43,83,8,11);
+  R('#746473',27,93,8,2);R('#746473',44,94,7,2);
+  R('#554e5e',22,100,11,3);R('#554e5e',45,100,10,3);
+  const uniform = p.outfit === 0;
+  P(ink,[[28,43],[50,43],[60,49],[64,67],[59,76],[55,74],[uniform?59:52,uniform?88:79],[40,86],[uniform?20:26,uniform?88:79],[24,72],[16,72],[17,57],[21,49]]);
+  P(coat,[[29,46],[49,46],[57,51],[61,67],[56,70],[52,61],[51,71],[uniform?56:50,uniform?84:77],[40,82],[uniform?24:29,uniform?84:77],[28,65],[24,70],[19,68],[21,56],[24,51]]);
+  P(shade(coat,-24),[[46,49],[52,48],[59,57],[60,67],[55,66],[51,59],[49,72],[uniform?55:49,uniform?84:77],[42,80],[41,60]]);
+  P(shade(coat,24),[[26,49],[33,47],[32,57],[28,60],[27,55],[22,62],[23,54]]);
+  R(skin,18,69,6,6);R(shade(skin,-16),56,70,5,5);
+  R('#282433',29,68,22,3);R('#c2a076',37,67,7,5);R('#3f3841',39,68,3,2);
+  P('#d8c7b5',[[34,45],[45,45],[48,49],[40,61],[32,50]]);
+  R('#b59565',40,60,2,4); R('#b59565',46,55,4,2);
+  if (uniform) {
+    R('#b59565',27,78,2,4); R('#b59565',51,78,2,4);
+  } else {
+    R('#d4b189',23,56,5,3); R('#d4b189',53,56,5,3);
+    R('#2e3343',29,74,21,3);
+  }
+  P(ink,[[26,19],[52,18],[57,24],[57,37],[53,38],[52,44],[46,49],[34,49],[28,45],[25,38],[22,36],[22,29]]);
+  P(skin,[[27,23],[51,22],[54,29],[53,36],[50,37],[50,42],[45,46],[35,46],[30,42],[28,36],[25,35],[25,29]]);
+  P(shade(skin,-24),[[47,26],[53,27],[53,36],[50,37],[50,42],[45,46],[39,46],[47,41]]);
+  R(shade(skin,15),35,32,9,8);R('#231e2a',30,34,7,2);R('#231e2a',43,34,7,2);
+  const eye=palette.eyes[p.eyes][1];
+  R(eye,34,36,3,3);R(eye,45,36,3,3);R('#f1e8d8',34,36,1,1);R('#f1e8d8',45,36,1,1);R(shade(skin,-47),38,42,4,1);
+  const fringe = [
+    [[22,35],[21,22],[25,14],[32,10],[49,11],[56,15],[60,23],[58,36],[50,28],[46,23],[39,29],[32,30],[28,38],[28,29]],
+    [[21,35],[21,20],[29,12],[46,10],[55,14],[60,24],[57,32],[50,30],[45,34],[44,24],[36,32],[32,25],[27,34]],
+    [[21,34],[22,19],[30,12],[49,10],[57,15],[60,26],[57,35],[51,29],[48,26],[33,26],[32,33],[26,32]],
+    [[21,35],[22,20],[30,11],[49,10],[57,16],[60,28],[55,38],[51,29],[43,24],[40,19],[34,29],[27,34]]
+  ][p.front];
+  P(ink,fringe);
+  ctx.save();ctx.translate(3,2);ctx.scale(.93,.91);P(hair,fringe);ctx.restore();
+  P(shade(hair,26),[[25,21],[31,15],[39,13],[46,14],[38,17],[31,19],[27,25]]);
+  R(shade(hair,-22),52,19,3,7);R('#d3ac77',52,27,5,2);
+  ctx.restore();
+}
+function drawPortrait(canvas, model) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,80,112);
+  sprite(ctx,0,0,1,model);
+}
+function setText(id, value) { $(id).textContent = value; }
+function make(tag, text, className) {
+  const elem = document.createElement(tag);
+  if(text) elem.textContent = text;
+  if(className) elem.className = className;
+  return elem;
+}
+let view = 'plaza';
+let bossEntered = false;
+const names = ['plaza','wardrobe','boss'];
+function switchView(next) {
+  view = next;
+  names.forEach(name => {
+    $(name).hidden = name !== next;
+    $('tab-'+name).setAttribute('aria-selected',name === next);
+    $('tab-'+name).tabIndex = name === next ? 0 : -1;
+  });
+  held.clear();
+  if(next === 'plaza') drawPlaza();
+  if(next === 'boss' && !bossEntered) {
+    bossEntered = true;
+    battle.nextAttack = battle.time + 1200;
+  }
+}
+function wireTabs(buttons, activate) {
+  buttons.forEach((button,index) => {
+    button.addEventListener('keydown', e => {
+      const offsets = {ArrowLeft:-1,ArrowRight:1,Home:-index,End:buttons.length-1-index};
+      if (!(e.key in offsets)) return;
+      e.preventDefault();
+      const next = (index + offsets[e.key] + buttons.length) % buttons.length;
+      activate(next);
+      buttons[next].focus();
+    });
+  });
+}
+names.forEach(name => $('tab-'+name).onclick = () => switchView(name));
+wireTabs(names.map(name => $('tab-'+name)),index => switchView(names[index]));
+document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
+  switchView(button.dataset.view);
+  $('tab-'+button.dataset.view).focus();
+});
+document.querySelectorAll('[data-notice]').forEach(button => button.onclick = () => {
+  const status = document.querySelector('.quick-status');
+  status.textContent = button.dataset.notice;
+  status.hidden = false;
+});
+const actorNodes = [Object.assign(oc,{x:49,y:75,badge:'연필 기재'}),...people].map((person,index) => {
+  const node = make(index ? 'button' : 'div','','actor');
+  node.style.left = person.x+'%';
+  node.style.top = person.y+'%';
+  const name = make('strong',person.name);
+  const badge = make('span',person.badge,'badge'+(person.badge === '연필 기재' ? ' pencil' : ''));
+  const canvas = make('canvas');
+  canvas.width=80;canvas.height=112;
+  canvas.setAttribute('aria-hidden','true');
+  const speech = make('span','','speech');
+  speech.hidden = index !== 1;
+  if(index === 1) speech.textContent = '내일은 지울 서명입니다.';
+  node.append(name,badge,canvas,speech);
+  if(index) node.onclick = () => openProfile(person,node);
+  $('actors').append(node);
+  drawPortrait(canvas,person);
+  return {node,name,canvas,speech};
+});
+let activePerson, profileTrigger, speechTimer;
+function profileButtons() {
+  [['guarantee','guaranteed','연대보증','보증 기재됨'],['favorite','favorite','관심 자캐','관심 기재됨']].forEach(([id,key,off,on]) => {
+    $(id).setAttribute('aria-pressed',!!activePerson[key]);
+    setText(id,activePerson[key] ? on : off);
+  });
+}
+function openProfile(person,trigger) {
+  activePerson = person;profileTrigger = trigger;
+  setText('profile-name',person.name);
+  setText('profile-badge',person.badge);
+  $('profile-badge').classList.toggle('pencil',person.badge === '연필 기재');
+  setText('profile-line',person.line);
+  setText('profile-tags',person.tags);
+  setText('share-name',person.name+' · 유예광장');
+  setText('share-line',person.line);
+  drawPortrait($('profile-avatar'),person);
+  drawPortrait($('share-avatar'),person);
+  profileButtons();
+  $('profile').hidden = false;
+  $('profile-close').focus();
+}
+function closeProfile() {
+  $('profile').hidden = true;
+  profileTrigger?.focus();
+}
+$('profile-close').onclick = closeProfile;
+$('guarantee').onclick = () => {activePerson.guaranteed = !activePerson.guaranteed;profileButtons();};
+$('favorite').onclick = () => {activePerson.favorite = !activePerson.favorite;profileButtons();};
+$('chat-toggle').onclick = () => {
+  const closed = $('chat-body').hidden = !$('chat-body').hidden;
+  $('chat-toggle').setAttribute('aria-expanded',!closed);
+  setText('chat-toggle',closed ? '펼치기 +' : '접기 −');
+};
+function speak(message) {
+  const entry = make('div');
+  entry.append(make('b',oc.name),document.createTextNode(' · '+message));
+  const log = $('chat-log');
+  log.append(entry);
+  log.scrollTop = log.scrollHeight;
+  const bubble = actorNodes[0].speech;
+  bubble.textContent = message;
+  bubble.hidden = false;
+  clearTimeout(speechTimer);
+  speechTimer = setTimeout(() => {bubble.hidden = true;},6500);
+}
+$('chat-form').onsubmit = e => {
+  e.preventDefault();
+  const input = $('chat-input');
+  const message = input.value.trim();
+  if(message) speak(message);
+  input.value = '';
+};
+document.querySelectorAll('[data-emote]').forEach(button => button.onclick = () => speak(button.dataset.emote));
+const parts = [
+  ['front','앞머리',['비대칭 가르마','흐트러진 결','일자 단발','옆으로 넘김']],
+  ['back','뒷머리',['짧은 단','긴 겹단','묶은 꼬리']],
+  ['outfit','의상',['검표관 코트','현장 조끼']]
+];
+function refreshOC() {
+  drawPortrait($('fitting-avatar'),oc);
+  drawPortrait(actorNodes[0].canvas,oc);
+  actorNodes[0].name.textContent = oc.name;
+  setText('fitting-name',oc.name);
+  setText('fitting-origin',oc.origin);
+  setText('fitting-line',oc.line);
+}
+for(const property of ['name','origin','line']) {
+  const input = $('oc-'+property);
+  input.oninput = () => {
+    oc[property] = input.value.trim() || (property === 'name' ? '미기재' : '');
+    refreshOC();
+  };
+}
+const partButtons = parts.map(([key,label],index) => {
+  const button = make('button',label);
+  button.id = 'part-'+key;
+  button.setAttribute('role','tab');
+  button.setAttribute('aria-controls','part-choices');
+  button.onclick = () => showParts(index);
+  $('part-tabs').append(button);
+  return button;
+});
+function showParts(index) {
+  const [key,,options] = parts[index];
+  partButtons.forEach((button,i) => {
+    button.setAttribute('aria-selected',i === index);
+    button.tabIndex = i === index ? 0 : -1;
+  });
+  $('part-choices').setAttribute('aria-labelledby',partButtons[index].id);
+  $('part-choices').replaceChildren(...options.map((label,i) => {
+    const button = make('button',label);
+    button.setAttribute('aria-pressed',oc[key] === i);
+    button.onclick = () => {
+      oc[key] = i;
+      Array.from($('part-choices').children).forEach((choice,j) => choice.setAttribute('aria-pressed',j === i));
+      refreshOC();
+    };
+    return button;
+  }));
+}
+wireTabs(partButtons,showParts);
+showParts(0);
+for(const [key,label] of [['eyes','눈 색'],['skin','피부톤'],['coat','의상 색']]) {
+  const row = make('div','','color-row');
+  const swatches = make('div','','swatches');
+  row.append(make('span',label),swatches);
+  palette[key].forEach(([name,color],i) => {
+    const button = make('button','','swatch');
+    button.style.setProperty('--swatch',color);
+    button.title = name;
+    button.setAttribute('aria-label',label+' '+name);
+    button.setAttribute('aria-pressed',oc[key] === i);
+    button.onclick = () => {
+      oc[key] = i;
+      Array.from(swatches.children).forEach((swatch,j) => swatch.setAttribute('aria-pressed',j === i));
+      refreshOC();
+    };
+    swatches.append(button);
+  });
+  $('colors').append(row);
+}
+refreshOC();
+const started = performance.now();
+function syncDay() {
+  const seconds = Math.max(0,9678-Math.floor((performance.now()-started)/1000));
+  const hours = Math.floor(seconds/3600), minutes = Math.floor(seconds/60)%60;
+  setText('daylight',[hours,minutes,seconds%60].map(n => String(n).padStart(2,'0')).join(':'));
+  document.querySelector('.notice strong').textContent = hours+'시간 '+minutes+'분';
+}
+setInterval(syncDay,250);
+syncDay();
+</script>
+</body>
+</html>

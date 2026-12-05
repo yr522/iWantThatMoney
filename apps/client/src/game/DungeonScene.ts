@@ -1,6 +1,14 @@
 import * as PIXI from 'pixi.js';
-import type { CharacterProfile, ClassSkillDef } from '@moratorium/shared';
-import { OUTFIT_META, STARTER_CLASSES, WEAPON_META } from '@moratorium/shared';
+import type { CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
+import {
+  BAG_MAX_SLOTS,
+  OUTFIT_META,
+  RARITY_META,
+  STARTER_CLASSES,
+  WEAPON_META,
+  computeEquippedBonus,
+  rollEquipmentDrop,
+} from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 
@@ -25,6 +33,8 @@ export interface DungeonHudSnapshot {
   sessionExp: number;
   sessionLight: number;
   sessionShards: number;
+  sessionStones: number;
+  comboCount: number;
   bossDefeatedCount: number;
   autoHunt: boolean;
   speedMult: 1 | 2;
@@ -77,6 +87,8 @@ interface LootDropEntity {
   goldValue: number;
   shardValue: number;
   lightValue: number;
+  stoneValue: number;
+  gearItem?: EquipmentItem;
   x: number;
   y: number;
   z: number; // height above ground
@@ -165,9 +177,11 @@ export class DungeonScene {
   private maxMp = 100;
   private atk = 30;
   private def = 10;
+  private critBonus = 0;
   private potions = 3;
 
   // Endless side-scrolling & auto-hunt state
+  private runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   private scrollX = 0;
   private autoHunt = true;
   private speedMult: 1 | 2 = 1;
@@ -176,11 +190,15 @@ export class DungeonScene {
   private bossCountdown = KILLS_PER_BOSS;
   private elapsedSec = 0;
   private bagCount = 0;
-  private readonly bagMax = 20;
+  private readonly bagMax = BAG_MAX_SLOTS;
   private sessionGold = 0;
   private sessionExp = 0;
   private sessionLight = 0;
   private sessionShards = 0;
+  private sessionStones = 0;
+  private sessionDroppedItems: EquipmentItem[] = [];
+  private comboCount = 0;
+  private comboTimer = 0;
   private bossDefeatedCount = 0;
   private recentLoot: LootNotification | null = null;
   private recentLootTimer = 0;
@@ -225,13 +243,16 @@ export class DungeonScene {
     const cls = STARTER_CLASSES[profile.classId];
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
-    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus;
+    const gearBonus = computeEquippedBonus(profile.equippedGear);
+    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp;
     this.hp = this.maxHp;
     this.maxMp = cls.baseMp + (profile.level - 1) * 10;
     this.mp = this.maxMp;
-    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus;
-    this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus;
+    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk;
+    this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def;
+    this.critBonus = gearBonus.critRate / 100;
     this.potions = profile.potions;
+    this.bagCount = profile.inventory?.length ?? 0;
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -535,10 +556,14 @@ export class DungeonScene {
 
   public getSessionSummary() {
     return {
+      runId: this.runId,
+      elapsedSec: Math.floor(this.elapsedSec),
       gold: this.sessionGold,
       exp: this.sessionExp,
       residualLight: this.sessionLight,
       starShards: this.sessionShards,
+      enhanceStones: this.sessionStones,
+      droppedItems: this.sessionDroppedItems,
       bossDefeated: this.bossDefeatedCount > 0,
     };
   }
@@ -643,7 +668,9 @@ export class DungeonScene {
   }
 
   private damageEnemy(en: EnemyEntity, baseDmg: number, heavy: boolean) {
-    const isCrit = Math.random() < (heavy ? 0.35 : 0.22);
+    const isCrit = Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    this.comboCount += 1;
+    this.comboTimer = 2.6;
     const dmg = Math.round(baseDmg * (isCrit ? 1.5 : 0.92 + Math.random() * 0.16));
     en.hp = Math.max(0, en.hp - dmg);
     en.hurtFlash = 0.14;
@@ -694,25 +721,54 @@ export class DungeonScene {
   }
 
   private spawnLootDrop(x: number, y: number, guaranteedRare: boolean) {
-    const idx = guaranteedRare
-      ? 3 + Math.floor(Math.random() * 3)
-      : Math.floor(Math.random() * (LOOT_TABLE.length - 1));
-    const def = LOOT_TABLE[idx];
+    // 48% chance (or 100% on boss first drop) to drop a REAL equippable EquipmentItem!
+    const dropRealGear = guaranteedRare ? Math.random() < 0.7 : Math.random() < 0.45;
+    let name: string;
+    let rarity: 'common' | 'rare' | 'epic';
+    let colorHex: string;
+    let colorNum: number;
+    let goldVal = 0;
+    let shardVal = 0;
+    let lightVal = 8;
+    let stoneVal = 0;
+    let gearItem: EquipmentItem | undefined;
+
+    if (dropRealGear) {
+      gearItem = rollEquipmentDrop(this.stage, guaranteedRare);
+      name = gearItem.name;
+      rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
+      colorHex = RARITY_META[gearItem.rarity].color;
+      colorNum = parseInt(colorHex.replace('#', ''), 16);
+      goldVal = 15;
+      stoneVal = guaranteedRare ? 2 : 1;
+    } else {
+      const idx = guaranteedRare
+        ? 3 + Math.floor(Math.random() * 3)
+        : Math.floor(Math.random() * (LOOT_TABLE.length - 1));
+      const def = LOOT_TABLE[idx];
+      name = def.name;
+      rarity = def.rarity;
+      colorHex = def.hex;
+      colorNum = def.color;
+      goldVal = def.gold;
+      shardVal = def.shards;
+      lightVal = def.light;
+      stoneVal = Math.random() < 0.4 ? 1 : 0;
+    }
 
     const container = new PIXI.Container();
     const icon = new PIXI.Graphics();
-    icon.circle(0, -10, 9).fill(def.color).stroke({ color: 0x181622, width: 2 });
+    icon.circle(0, -10, 9).fill(colorNum).stroke({ color: 0x181622, width: 2 });
     icon.circle(-2, -13, 3).fill(0xffffff);
 
-    // Crisp rarity-colored tag just like Final Destiny!
     const tagBg = new PIXI.Graphics();
     const tagText = new PIXI.Text({
-      text: def.name,
+      text: name,
       style: {
         fontFamily: 'Pretendard, sans-serif',
         fontSize: 11,
         fontWeight: '800',
-        fill: def.hex,
+        fill: colorHex,
       },
     });
     tagText.anchor.set(0.5, 0);
@@ -726,12 +782,14 @@ export class DungeonScene {
 
     this.lootDrops.push({
       id: `loot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: def.name,
-      rarity: def.rarity,
-      iconColor: def.color,
-      goldValue: def.gold,
-      shardValue: def.shards,
-      lightValue: def.light,
+      name,
+      rarity,
+      iconColor: colorNum,
+      goldValue: goldVal,
+      shardValue: shardVal,
+      lightValue: lightVal,
+      stoneValue: stoneVal,
+      gearItem,
       x,
       y,
       z: 18,
@@ -849,6 +907,10 @@ export class DungeonScene {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
+    if (this.comboTimer > 0) {
+      this.comboTimer -= rawDt;
+      if (this.comboTimer <= 0) this.comboCount = 0;
+    }
     if (this.recentLootTimer > 0) {
       this.recentLootTimer -= rawDt;
       if (this.recentLootTimer <= 0) this.recentLoot = null;
@@ -1107,7 +1169,18 @@ export class DungeonScene {
           this.sessionGold += l.goldValue;
           this.sessionShards += l.shardValue;
           this.sessionLight += l.lightValue;
-          this.bagCount = Math.min(this.bagMax, this.bagCount + 1);
+          this.sessionStones += l.stoneValue;
+          if (l.gearItem) {
+            if (this.bagCount < this.bagMax) {
+              this.sessionDroppedItems.push(l.gearItem);
+              this.bagCount += 1;
+            } else {
+              // Bag full -> auto-dismantle into gold + enhance stone!
+              const rMeta = RARITY_META[l.gearItem.rarity];
+              this.sessionGold += rMeta.dismantleGold;
+              this.sessionStones += rMeta.dismantleStones;
+            }
+          }
           this.recentLoot = {
             id: l.id,
             name: l.name,
@@ -1216,6 +1289,8 @@ export class DungeonScene {
       sessionExp: this.sessionExp,
       sessionLight: this.sessionLight,
       sessionShards: this.sessionShards,
+      sessionStones: this.sessionStones,
+      comboCount: this.comboCount,
       bossDefeatedCount: this.bossDefeatedCount,
       autoHunt: this.autoHunt,
       speedMult: this.speedMult,

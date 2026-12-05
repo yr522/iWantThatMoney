@@ -418,3 +418,105 @@ export const SKIN_PRESETS = ['#FFE5D4', '#F8D2BA', '#EAB89B', '#C98E6B', '#FFF0E
 export const HAIR_PRESETS = ['#F3DC9B', '#E58A54', '#2C334D', '#D96B8A', '#7FB3F0', '#ECEFF6', '#694B8E', '#4F9E78'];
 export const EYE_PRESETS = ['#3B82F6', '#E11D48', '#10B981', '#F59E0B', '#8B5CF6', '#1F2937', '#06B6D4'];
 export const OUTFIT_PRESETS = ['#F8FAFC', '#2A4B9B', '#27293D', '#C94A5A', '#3B8A6E', '#7C5BBF', '#D89B3C', '#E8B4BC'];
+
+export const DAILY_GOLD_SOFT_CAP = 3000;
+export const BAG_MAX_SLOTS = 20;
+
+export const ENHANCE_TABLE: Array<{
+  level: number;
+  goldCost: number;
+  stoneCost: number;
+  successRate: number; // 0~100
+  statMult: number;
+}> = [
+  { level: 1, goldCost: 60, stoneCost: 1, successRate: 100, statMult: 1.12 },
+  { level: 2, goldCost: 100, stoneCost: 1, successRate: 100, statMult: 1.24 },
+  { level: 3, goldCost: 150, stoneCost: 2, successRate: 100, statMult: 1.38 },
+  { level: 4, goldCost: 220, stoneCost: 2, successRate: 95, statMult: 1.52 },
+  { level: 5, goldCost: 310, stoneCost: 3, successRate: 85, statMult: 1.68 },
+  { level: 6, goldCost: 420, stoneCost: 4, successRate: 75, statMult: 1.86 },
+  { level: 7, goldCost: 560, stoneCost: 5, successRate: 65, statMult: 2.06 },
+  { level: 8, goldCost: 720, stoneCost: 6, successRate: 58, statMult: 2.28 },
+  { level: 9, goldCost: 920, stoneCost: 8, successRate: 50, statMult: 2.52 },
+  { level: 10, goldCost: 1200, stoneCost: 10, successRate: 45, statMult: 2.8 },
+];
+
+export const RARITY_META = {
+  common: { label: '일반', color: '#D6D3D1', mult: 1.0, dismantleGold: 25, dismantleStones: 1 },
+  uncommon: { label: '고급', color: '#4ADE80', mult: 1.28, dismantleGold: 48, dismantleStones: 2 },
+  rare: { label: '희귀', color: '#60A5FA', mult: 1.62, dismantleGold: 95, dismantleStones: 4 },
+  epic: { label: '영웅', color: '#FACC15', mult: 2.1, dismantleGold: 180, dismantleStones: 7 },
+} as const;
+
+export const GEAR_TEMPLATES = [
+  { name: '강철 장검', slot: 'weapon' as const, atk: 12, def: 0, hp: 0, critRate: 2 },
+  { name: '여명의 지팡이', slot: 'weapon' as const, atk: 13, def: 0, hp: 10, critRate: 3 },
+  { name: '청풍 검날', slot: 'weapon' as const, atk: 14, def: 0, hp: 0, critRate: 5 },
+  { name: '기사단 흉갑', slot: 'armor' as const, atk: 0, def: 8, hp: 42, critRate: 0 },
+  { name: '별빛 로브', slot: 'armor' as const, atk: 3, def: 5, hp: 34, critRate: 2 },
+  { name: '은 반지', slot: 'ring' as const, atk: 6, def: 2, hp: 14, critRate: 4 },
+  { name: '태양석 반지', slot: 'ring' as const, atk: 8, def: 1, hp: 18, critRate: 6 },
+  { name: '은 목걸이', slot: 'necklace' as const, atk: 4, def: 4, hp: 28, critRate: 3 },
+  { name: '성좌 펜던트', slot: 'necklace' as const, atk: 6, def: 5, hp: 36, critRate: 4 },
+];
+
+import type { EquipmentItem, EquippedGear, ItemRarity } from './types.js';
+
+export function getEnhanceMultiplier(enhanceLevel: number): number {
+  if (enhanceLevel <= 0) return 1;
+  const row = ENHANCE_TABLE.find((e) => e.level === enhanceLevel);
+  return row ? row.statMult : 1 + enhanceLevel * 0.14;
+}
+
+export function getEffectiveItemStats(item: EquipmentItem) {
+  const m = getEnhanceMultiplier(item.enhanceLevel);
+  return {
+    atk: Math.round(item.atk * m),
+    def: Math.round(item.def * m),
+    hp: Math.round(item.hp * m),
+    critRate: item.critRate + Math.floor(item.enhanceLevel / 3),
+  };
+}
+
+export function computeEquippedBonus(gear?: EquippedGear) {
+  let atk = 0;
+  let def = 0;
+  let hp = 0;
+  let critRate = 0;
+  if (!gear) return { atk, def, hp, critRate };
+  for (const item of [gear.weapon, gear.armor, gear.ring, gear.necklace]) {
+    if (!item) continue;
+    const s = getEffectiveItemStats(item);
+    atk += s.atk;
+    def += s.def;
+    hp += s.hp;
+    critRate += s.critRate;
+  }
+  return { atk, def, hp, critRate };
+}
+
+export function rollEquipmentDrop(stage: number, isBoss: boolean): EquipmentItem {
+  const tpl = GEAR_TEMPLATES[Math.floor(Math.random() * GEAR_TEMPLATES.length)];
+  const r = Math.random();
+  let rarity: ItemRarity = 'common';
+  if (isBoss) {
+    rarity = r < 0.35 ? 'epic' : r < 0.85 ? 'rare' : 'uncommon';
+  } else {
+    rarity = r < 0.06 ? 'epic' : r < 0.24 ? 'rare' : r < 0.62 ? 'uncommon' : 'common';
+  }
+  const mult = RARITY_META[rarity].mult * (1 + (stage - 1) * 0.14);
+  return {
+    id: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: `${RARITY_META[rarity].label} ${tpl.name}`,
+    slot: tpl.slot,
+    rarity,
+    levelReq: Math.max(1, stage),
+    enhanceLevel: 0,
+    atk: Math.round(tpl.atk * mult),
+    def: Math.round(tpl.def * mult),
+    hp: Math.round(tpl.hp * mult),
+    critRate: Math.round(tpl.critRate * (rarity === 'epic' ? 1.5 : 1)),
+  };
+}
+
+

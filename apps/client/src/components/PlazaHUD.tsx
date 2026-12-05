@@ -14,6 +14,7 @@ import {
   Coins,
   Sparkles,
   MessageSquare,
+  Backpack,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -31,6 +32,7 @@ interface Props {
   onSendChat: (text: string) => void;
   onEmote: (emote: EmoteId) => void;
   onOpenWardrobe: () => void;
+  onOpenInventory: () => void;
   onOpenShop: () => void;
   onOpenQuests: () => void;
   onOpenPhotoMode: () => void;
@@ -51,6 +53,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onSendChat,
   onEmote,
   onOpenWardrobe,
+  onOpenInventory,
   onOpenShop,
   onOpenQuests,
   onOpenPhotoMode,
@@ -229,6 +232,19 @@ export const PlazaHUD: React.FC<Props> = ({
           >
             <Palette className="w-4 h-4 text-[#B87E22]" />
             옷장 · 염색
+          </button>
+
+          <button
+            onClick={onOpenInventory}
+            className="relative fantasy-hud-pill px-3.5 py-2.5 flex items-center gap-1.5 text-xs font-black text-[#261E16] hover:brightness-105 cursor-pointer"
+          >
+            <Backpack className="w-4 h-4 text-[#B87E22]" />
+            가방 · 강화
+            {(profile.inventory?.length ?? 0) > 0 && (
+              <span className="px-1.5 py-0.5 rounded-[3px] bg-[#1E2944] text-[#FFE07A] text-[10px] font-black">
+                {profile.inventory?.length}
+              </span>
+            )}
           </button>
 
           <button

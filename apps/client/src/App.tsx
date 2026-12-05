@@ -6,12 +6,14 @@ import type {
   CharacterProfile,
   ChatMessage,
   EmoteId,
+  EquipSlot,
+  EquipmentItem,
   OutfitId,
   QuestProgress,
   ShopItemDef,
   WeaponId,
 } from '@moratorium/shared';
-import { DAILY_QUESTS } from '@moratorium/shared';
+import { BAG_MAX_SLOTS, DAILY_QUESTS, ENHANCE_TABLE, RARITY_META } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
 import { PlazaNetworkClient } from './network/plazaClient';
@@ -20,6 +22,7 @@ import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { PlazaHUD } from './components/PlazaHUD';
 import { DungeonHUD } from './components/DungeonHUD';
 import { WardrobeModal } from './components/WardrobeModal';
+import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
@@ -65,6 +68,7 @@ export function App() {
 
   // Modals & UI state
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [photoMode, setPhotoMode] = useState(false);
@@ -93,9 +97,29 @@ export function App() {
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
 
-  // Persist state
+  // Persist state locally + auto-sync to server (protects X in-app WKWebView users!)
   useEffect(() => {
-    if (profile) localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+    if (!profile) return;
+    localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+    const timer = window.setTimeout(async () => {
+      try {
+        const host = window.location.hostname || 'localhost';
+        const res = await fetch(`http://${host}:2567/api/profile/save`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { ok: boolean; recoveryCode?: string };
+          if (data.ok && data.recoveryCode && data.recoveryCode !== profile.recoveryCode) {
+            setProfile((prev) => (prev ? { ...prev, recoveryCode: data.recoveryCode } : prev));
+          }
+        }
+      } catch {
+        // Offline / server not running — local persistence still works
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [profile]);
 
   useEffect(() => {
@@ -224,19 +248,20 @@ export function App() {
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || shopOpen || questOpen;
+    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen;
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setWardrobeOpen(false);
+        setInventoryOpen(false);
         setShopOpen(false);
         setQuestOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, shopOpen, questOpen]);
+  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -346,31 +371,218 @@ export function App() {
     audioManager.playCoin();
   };
 
-  const handleExitDungeon = (claimReward: boolean) => {
+  const handleEquipItem = (item: EquipmentItem) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const curGear = prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+      const oldEquipped = curGear[item.slot];
+      const nextInv = (prev.inventory ?? []).filter((i) => i.id !== item.id);
+      if (oldEquipped) nextInv.push(oldEquipped);
+      audioManager.playCoin();
+      return {
+        ...prev,
+        equippedGear: { ...curGear, [item.slot]: item },
+        inventory: nextInv,
+      };
+    });
+  };
+
+  const handleUnequipSlot = (slot: EquipSlot) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const curGear = prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+      const item = curGear[slot];
+      if (!item) return prev;
+      const nextInv = [...(prev.inventory ?? [])];
+      if (nextInv.length >= BAG_MAX_SLOTS) return prev;
+      nextInv.push(item);
+      return {
+        ...prev,
+        equippedGear: { ...curGear, [slot]: null },
+        inventory: nextInv,
+      };
+    });
+  };
+
+  const handleEnhanceItem = (itemId: string, isEquipped: boolean): { ok: boolean; success?: boolean; msg: string } => {
+    if (!profile) return { ok: false, msg: '프로필을 찾을 수 없습니다.' };
+    const curGear = profile.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+    const targetItem = isEquipped
+      ? [curGear.weapon, curGear.armor, curGear.ring, curGear.necklace].find((i) => i?.id === itemId) ?? null
+      : (profile.inventory ?? []).find((i) => i.id === itemId) ?? null;
+
+    if (!targetItem) return { ok: false, msg: '대상 장비를 찾을 수 없습니다.' };
+    const nextRow = ENHANCE_TABLE.find((r) => r.level === targetItem.enhanceLevel + 1);
+    if (!nextRow) return { ok: false, msg: '이미 최대 강화(+10)입니다!' };
+    const curStones = profile.enhanceStones ?? 0;
+    if (profile.gold < nextRow.goldCost || curStones < nextRow.stoneCost) {
+      return { ok: false, msg: '골드 또는 강화석이 부족합니다.' };
+    }
+
+    const success = Math.random() * 100 < nextRow.successRate;
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const updatedItem: EquipmentItem = {
+        ...targetItem,
+        enhanceLevel: success ? targetItem.enhanceLevel + 1 : targetItem.enhanceLevel,
+      };
+      const nextGear = { ...(prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null }) };
+      let nextInv = [...(prev.inventory ?? [])];
+      if (isEquipped) {
+        nextGear[targetItem.slot] = updatedItem;
+      } else {
+        nextInv = nextInv.map((i) => (i.id === itemId ? updatedItem : i));
+      }
+      return {
+        ...prev,
+        gold: prev.gold - nextRow.goldCost,
+        enhanceStones: (prev.enhanceStones ?? 0) - nextRow.stoneCost,
+        equippedGear: nextGear,
+        inventory: nextInv,
+      };
+    });
+
+    if (success) {
+      audioManager.playHeal();
+      return { ok: true, success: true, msg: `✨ 강화 성공! ${targetItem.name} (+${targetItem.enhanceLevel + 1})` };
+    }
+    audioManager.playHit();
+    return { ok: true, success: false, msg: `강화에 실패했지만 장비는 안전하게 유지되었습니다.` };
+  };
+
+  const handleDismantleItem = (itemId: string) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const item = (prev.inventory ?? []).find((i) => i.id === itemId);
+      if (!item) return prev;
+      const meta = RARITY_META[item.rarity];
+      audioManager.playCoin();
+      return {
+        ...prev,
+        gold: prev.gold + meta.dismantleGold,
+        enhanceStones: (prev.enhanceStones ?? 0) + meta.dismantleStones,
+        inventory: (prev.inventory ?? []).filter((i) => i.id !== itemId),
+      };
+    });
+  };
+
+  const handleBulkDismantle = () => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      let gainGold = 0;
+      let gainStones = 0;
+      const keep: EquipmentItem[] = [];
+      for (const item of prev.inventory ?? []) {
+        if (item.rarity === 'common' || item.rarity === 'uncommon') {
+          const m = RARITY_META[item.rarity];
+          gainGold += m.dismantleGold;
+          gainStones += m.dismantleStones;
+        } else {
+          keep.push(item);
+        }
+      }
+      if (gainGold === 0 && gainStones === 0) return prev;
+      audioManager.playCoin();
+      return {
+        ...prev,
+        gold: prev.gold + gainGold,
+        enhanceStones: (prev.enhanceStones ?? 0) + gainStones,
+        inventory: keep,
+      };
+    });
+  };
+
+  const handleRestoreCode = async (code: string): Promise<{ ok: boolean; msg: string }> => {
+    try {
+      const host = window.location.hostname || 'localhost';
+      const res = await fetch(`http://${host}:2567/api/profile/${encodeURIComponent(code.toUpperCase())}`);
+      const data = (await res.json()) as { ok: boolean; profile?: CharacterProfile; error?: string };
+      if (!data.ok || !data.profile) return { ok: false, msg: data.error ?? '복구 코드를 찾을 수 없습니다.' };
+      setProfile(data.profile);
+      audioManager.playHeal();
+      return { ok: true, msg: `✨ ${data.profile.nickname} (Lv.${data.profile.level}) 캐릭터를 복구했습니다!` };
+    } catch {
+      return { ok: false, msg: '서버에 연결할 수 없습니다.' };
+    }
+  };
+
+  const handleExitDungeon = async (claimReward: boolean) => {
     const summary = dungeonSceneRef.current?.getSessionSummary();
-    if (claimReward && summary && (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0)) {
+    if (
+      claimReward &&
+      summary &&
+      (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 || summary.droppedItems.length > 0)
+    ) {
+      let grantedGold = summary.gold;
+      let grantedExp = summary.exp;
+      let grantedLight = summary.residualLight;
+      let grantedShards = summary.starShards;
+      let grantedStones = summary.enhanceStones;
+
+      // Server-verified idempotent run settlement (with graceful offline fallback)
+      try {
+        const host = window.location.hostname || 'localhost';
+        const res = await fetch(`http://${host}:2567/api/dungeon/settle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: summary.runId,
+            recoveryCode: profile?.recoveryCode,
+            gold: summary.gold,
+            exp: summary.exp,
+            residualLight: summary.residualLight,
+            starShards: summary.starShards,
+            enhanceStones: summary.enhanceStones,
+            elapsedSec: summary.elapsedSec,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            ok: boolean;
+            duplicate?: boolean;
+            grantedGold?: number;
+            grantedExp?: number;
+            grantedLight?: number;
+            grantedShards?: number;
+            grantedStones?: number;
+          };
+          if (data.ok && !data.duplicate) {
+            grantedGold = data.grantedGold ?? grantedGold;
+            grantedExp = data.grantedExp ?? grantedExp;
+            grantedLight = data.grantedLight ?? grantedLight;
+            grantedShards = data.grantedShards ?? grantedShards;
+            grantedStones = data.grantedStones ?? grantedStones;
+          }
+        }
+      } catch {
+        // Offline fallback uses local summary
+      }
+
       setProfile((prev) => {
         if (!prev) return prev;
-        let nextExp = prev.exp + summary.exp;
+        let nextExp = prev.exp + grantedExp;
         let nextLvl = prev.level;
         let nextMaxExp = prev.maxExp;
         while (nextExp >= nextMaxExp) {
           nextExp -= nextMaxExp;
           nextLvl += 1;
-          nextMaxExp = Math.round(nextMaxExp * 1.35);
+          nextMaxExp = Math.round(nextMaxExp * 1.32);
         }
+        const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
         return {
           ...prev,
           level: nextLvl,
           exp: nextExp,
           maxExp: nextMaxExp,
-          gold: prev.gold + summary.gold,
-          residualLight: prev.residualLight + summary.residualLight,
-          starShards: prev.starShards + summary.starShards,
+          gold: prev.gold + grantedGold,
+          residualLight: prev.residualLight + grantedLight,
+          starShards: prev.starShards + grantedShards,
+          enhanceStones: (prev.enhanceStones ?? 0) + grantedStones,
+          inventory: mergedInv,
         };
       });
-      setWorldLight((w) => w + summary.residualLight);
-      netRef.current?.sendContributeLight(summary.residualLight);
+      setWorldLight((w) => w + grantedLight);
+      netRef.current?.sendContributeLight(grantedLight);
       incrementQuest('dq_dungeon', 1);
       if (summary.bossDefeated) incrementQuest('dq_boss', 1);
     }
@@ -415,6 +627,7 @@ export function App() {
           onSendChat={handleSendChat}
           onEmote={handleEmote}
           onOpenWardrobe={() => setWardrobeOpen(true)}
+          onOpenInventory={() => setInventoryOpen(true)}
           onOpenShop={() => setShopOpen(true)}
           onOpenQuests={() => setQuestOpen(true)}
           onOpenPhotoMode={() => {
@@ -461,6 +674,19 @@ export function App() {
           profile={profile}
           onClose={() => setWardrobeOpen(false)}
           onSave={handleSaveWardrobe}
+        />
+      )}
+
+      {inventoryOpen && (
+        <InventoryModal
+          profile={profile}
+          onClose={() => setInventoryOpen(false)}
+          onEquip={handleEquipItem}
+          onUnequip={handleUnequipSlot}
+          onEnhance={handleEnhanceItem}
+          onDismantleItem={handleDismantleItem}
+          onBulkDismantle={handleBulkDismantle}
+          onRestoreCode={handleRestoreCode}
         />
       )}
 

@@ -116,6 +116,11 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="rpg-frame-dark px-2.5 py-1 text-[11px] font-extrabold text-[#FFE07A]">
               STAGE {hud.stage}
             </div>
+            {hud.comboCount >= 2 && (
+              <div className="px-2.5 py-1 bg-gradient-to-r from-[#EA580C] to-[#FACC15] border-2 border-[#181622] rounded-[4px] text-xs font-black text-white rpg-text-outline animate-pulse">
+                {hud.comboCount} HIT!
+              </div>
+            )}
           </div>
         </div>
 

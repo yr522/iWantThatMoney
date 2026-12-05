@@ -36,8 +36,32 @@ export interface AvatarAppearance {
   accentColor: string;
 }
 
+export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'necklace';
+export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
+
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  slot: EquipSlot;
+  rarity: ItemRarity;
+  levelReq: number;
+  enhanceLevel: number;
+  atk: number;
+  def: number;
+  hp: number;
+  critRate: number; // percentage e.g. 5 = +5%
+}
+
+export interface EquippedGear {
+  weapon: EquipmentItem | null;
+  armor: EquipmentItem | null;
+  ring: EquipmentItem | null;
+  necklace: EquipmentItem | null;
+}
+
 export interface CharacterProfile {
   id: string;
+  recoveryCode?: string;
   nickname: string;
   title: string;
   bio: string;
@@ -46,10 +70,15 @@ export interface CharacterProfile {
   exp: number;
   maxExp: number;
   gold: number;
-  residualLight: number; // 잔광 에너지 (세계의 빚 상환 재화)
-  starShards: number;    // 제작 재료: 별빛 조각
+  dailyGoldEarned?: number;
+  dailyResetDate?: string;
+  enhanceStones?: number;
+  residualLight: number;
+  starShards: number;
   potions: number;
   appearance: AvatarAppearance;
+  equippedGear?: EquippedGear;
+  inventory?: EquipmentItem[];
   unlockedOutfits: OutfitId[];
   unlockedWeapons: WeaponId[];
   unlockedAccessories: AccessoryId[];

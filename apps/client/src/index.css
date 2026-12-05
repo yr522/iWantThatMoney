@@ -1,16 +1,47 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   Twilight Indigo × Champagne Gold × Ivory Parchment
+   Modern pixel RPG UI kit: crisp bevels, jewel sheen, tactile feedback.
+   NOTE: rules stay unlayered on purpose (same precedence as before), and avoid
+   touching position / background on elements where Tailwind supplies them.
+   ========================================================================== */
+
 :root {
-  --ui-ink: #1C1A24;
-  --ui-frame-dark: #252230;
-  --ui-frame-mid: #4B4558;
-  --ui-frame-light: #8A8198;
-  --ui-parchment: #FBF4E4;
-  --ui-parchment-2: #EFE2C6;
+  /* Ink & frame (twilight indigo-slate) */
+  --ui-ink: #1B1A26;
+  --ui-ink-deep: #100F19;
+  --ui-frame-dark: #24223A;
+  --ui-frame-mid: #3E3B5C;
+  --ui-frame-light: #8C88B4;
+  --ui-twilight-1: #363457;
+  --ui-twilight-2: #23223B;
+  --ui-twilight-3: #1A1A2C;
+
+  /* Parchment (crisp ivory-cream) */
+  --ui-parchment: #FFF9EC;
+  --ui-parchment-2: #F3E6C9;
+  --ui-parchment-3: #E6D3AC;
+  --ui-parchment-edge: #C9AE7C;
+
+  /* Champagne gold */
+  --ui-gold-pale: #FFF4C9;
   --ui-gold-bright: #FFE07A;
-  --ui-gold: #D89E38;
-  --ui-gold-dark: #7E5516;
-  --ui-navy: #1E2842;
+  --ui-gold: #E2AC48;
+  --ui-gold-deep: #B47A22;
+  --ui-gold-dark: #6E4712;
+  --ui-gold-ink: #2A1B07;
+
+  /* Navy & jewel accents */
+  --ui-navy: #1E2846;
+  --ui-navy-bright: #4560A0;
+  --ui-sapphire-glint: #9DB8FF;
+  --ui-aether: #BFD4FF;
+
+  /* Motion */
+  --ui-press: 70ms;
+  --ui-ease: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --ui-ease-soft: cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 * {
@@ -21,13 +52,23 @@ body {
   font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
   margin: 0;
   padding: 0;
-  background-color: #161B2E;
+  background-color: #151829;
   color: var(--ui-ink);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background: rgba(255, 224, 122, 0.55);
+  color: var(--ui-gold-ink);
 }
 
 .font-serif-kr {
   font-family: 'Gowun Batang', serif;
+  letter-spacing: -0.005em;
+  font-feature-settings: "kern" 1;
 }
 
 .pixelated {
@@ -35,133 +76,371 @@ body {
   image-rendering: crisp-edges;
 }
 
-/* Crisp 1px pixel-outlined game text (like Final Destiny / Maple / DNF HUD) */
+/* Crisp pixel-outlined game text with a faint luminous halo */
 .rpg-text-outline {
   text-shadow:
-    -1.5px -1.5px 0 #181622,
-     1.5px -1.5px 0 #181622,
-    -1.5px  1.5px 0 #181622,
-     1.5px  1.5px 0 #181622,
-     0px    2px   0 #181622;
+    -1.5px -1.5px 0 var(--ui-ink-deep),
+     1.5px -1.5px 0 var(--ui-ink-deep),
+    -1.5px  1.5px 0 var(--ui-ink-deep),
+     1.5px  1.5px 0 var(--ui-ink-deep),
+     0     -1.5px 0 var(--ui-ink-deep),
+     0      2.5px 0 var(--ui-ink-deep),
+    -1.5px  0     0 var(--ui-ink-deep),
+     1.5px  0     0 var(--ui-ink-deep),
+     0      0     8px rgba(255, 236, 180, 0.18);
 }
 
-/* Authentic Pixel-Beveled Dark Steel Game Frame (HUD bars, currency, portrait) */
+/* --------------------------------------------------------------------------
+   Twilight steel HUD frame (HP bars, currency, portrait)
+   Double bevel: outer dark keyline → lilac top-light → indigo body → gold hairline
+   -------------------------------------------------------------------------- */
 .rpg-frame-dark {
-  background: linear-gradient(180deg, #322E40 0%, #221F2D 100%);
-  border: 2px solid #14121C;
-  box-shadow:
-    inset 2px 2px 0 rgba(255, 255, 255, 0.2),
-    inset -2px -2px 0 rgba(0, 0, 0, 0.55),
-    0 4px 0 rgba(12, 10, 18, 0.5);
+  background:
+    linear-gradient(180deg, rgba(190, 200, 255, 0.10) 0%, rgba(190, 200, 255, 0) 42%),
+    linear-gradient(180deg, var(--ui-twilight-1) 0%, var(--ui-twilight-2) 58%, var(--ui-twilight-3) 100%);
+  border: 2px solid var(--ui-ink-deep);
   border-radius: 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(214, 220, 255, 0.38),
+    inset 1px 0 0 rgba(214, 220, 255, 0.14),
+    inset 0 -2px 0 rgba(6, 6, 14, 0.55),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.025),
+    inset 0 0 0 3px rgba(226, 172, 72, 0.12),
+    0 0 0 1px rgba(140, 136, 180, 0.22),
+    0 3px 0 rgba(8, 8, 16, 0.55),
+    0 6px 14px -4px rgba(8, 10, 24, 0.55);
+  transition:
+    box-shadow 160ms var(--ui-ease-soft),
+    filter 120ms var(--ui-ease-soft);
 }
 
-/* Authentic Pixel-Beveled Warm Parchment Modal Panel */
+/* Interactive frames (when used as a button) get a gentle aether rim */
+button.rpg-frame-dark:hover,
+.rpg-frame-dark.cursor-pointer:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(224, 230, 255, 0.5),
+    inset 1px 0 0 rgba(214, 220, 255, 0.2),
+    inset 0 -2px 0 rgba(6, 6, 14, 0.55),
+    inset 0 0 0 3px rgba(255, 224, 122, 0.22),
+    0 0 0 1px rgba(191, 212, 255, 0.45),
+    0 3px 0 rgba(8, 8, 16, 0.55),
+    0 0 14px rgba(157, 184, 255, 0.28);
+}
+
+/* --------------------------------------------------------------------------
+   Ivory parchment modal panel
+   Jewel-framed: dark ink keyline → champagne gold rim → ivory inner double bevel
+   -------------------------------------------------------------------------- */
 .fantasy-panel {
-  background: linear-gradient(180deg, #FDF7EA 0%, #F1E4C9 100%);
-  border: 3px solid #2A2118;
-  box-shadow:
-    inset 2px 2px 0 #FFFDF7,
-    inset -2px -2px 0 #D6C098,
-    0 0 0 2px #C9963B,
-    0 12px 32px rgba(14, 16, 28, 0.55);
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 60%),
+    radial-gradient(140% 80% at 50% 115%, rgba(214, 180, 118, 0.22) 0%, rgba(214, 180, 118, 0) 60%),
+    linear-gradient(180deg, var(--ui-parchment) 0%, #FAF0DB 45%, var(--ui-parchment-2) 100%);
+  border: 3px solid #2A2016;
   border-radius: 6px;
+  box-shadow:
+    /* inner double bevel */
+    inset 0 2px 0 #FFFFFF,
+    inset 2px 0 0 rgba(255, 255, 255, 0.7),
+    inset 0 -2px 0 var(--ui-parchment-3),
+    inset -2px 0 0 rgba(230, 211, 172, 0.7),
+    inset 0 0 0 4px rgba(255, 252, 244, 0.35),
+    inset 0 0 0 5px rgba(201, 174, 124, 0.45),
+    /* champagne gold rim + dark outer keyline */
+    0 0 0 2px var(--ui-gold),
+    0 0 0 3px var(--ui-gold-bright),
+    0 0 0 5px #2A2016,
+    /* luminous lift */
+    0 0 28px rgba(255, 214, 130, 0.16),
+    0 16px 40px -6px rgba(10, 12, 28, 0.6),
+    0 4px 0 rgba(14, 12, 22, 0.35);
+  animation: rpg-panel-in 220ms var(--ui-ease) both;
 }
 
-/* Compact Game HUD Pill (crisp pixel bevel, NOT soft SaaS rounded-2xl) */
+@keyframes rpg-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Compact ivory HUD pill
+   -------------------------------------------------------------------------- */
 .fantasy-hud-pill {
-  background: linear-gradient(180deg, rgba(252, 245, 230, 0.96) 0%, rgba(238, 224, 196, 0.96) 100%);
-  border: 2px solid #2B2218;
-  box-shadow:
-    inset 2px 2px 0 rgba(255, 255, 255, 0.85),
-    inset -2px -2px 0 rgba(173, 146, 98, 0.65),
-    0 3px 0 rgba(20, 16, 12, 0.45);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 48%),
+    linear-gradient(180deg, rgba(255, 250, 238, 0.97) 0%, rgba(243, 230, 201, 0.97) 100%);
+  border: 2px solid #2A2016;
   border-radius: 5px;
+  box-shadow:
+    inset 0 1.5px 0 #FFFFFF,
+    inset 1.5px 0 0 rgba(255, 255, 255, 0.6),
+    inset 0 -2px 0 rgba(201, 174, 124, 0.75),
+    inset 0 0 0 3px rgba(226, 172, 72, 0.14),
+    0 0 0 1px rgba(255, 224, 122, 0.35),
+    0 3px 0 rgba(20, 16, 12, 0.45),
+    0 6px 12px -4px rgba(12, 14, 30, 0.45);
+  transition:
+    box-shadow 160ms var(--ui-ease-soft),
+    transform var(--ui-press) var(--ui-ease-soft);
 }
 
+button.fantasy-hud-pill:hover,
+.fantasy-hud-pill.cursor-pointer:hover {
+  box-shadow:
+    inset 0 1.5px 0 #FFFFFF,
+    inset 1.5px 0 0 rgba(255, 255, 255, 0.7),
+    inset 0 -2px 0 rgba(201, 174, 124, 0.75),
+    inset 0 0 0 3px rgba(255, 224, 122, 0.3),
+    0 0 0 1px rgba(255, 224, 122, 0.7),
+    0 3px 0 rgba(20, 16, 12, 0.45),
+    0 0 14px rgba(255, 214, 130, 0.35);
+}
+
+button.fantasy-hud-pill:active,
+.fantasy-hud-pill.cursor-pointer:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 3px rgba(150, 120, 70, 0.35),
+    inset 0 0 0 3px rgba(226, 172, 72, 0.18),
+    0 0 0 1px rgba(255, 224, 122, 0.5),
+    0 1px 0 rgba(20, 16, 12, 0.45);
+}
+
+/* --------------------------------------------------------------------------
+   Twilight navy glass (sapphire body, champagne top-light)
+   -------------------------------------------------------------------------- */
 .fantasy-navy-glass {
-  background: linear-gradient(180deg, rgba(38, 45, 72, 0.95) 0%, rgba(24, 29, 48, 0.96) 100%);
-  border: 2px solid #141726;
-  box-shadow:
-    inset 2px 2px 0 rgba(243, 209, 122, 0.35),
-    inset -2px -2px 0 rgba(0, 0, 0, 0.5),
-    0 3px 0 rgba(10, 12, 22, 0.55);
+  background:
+    linear-gradient(180deg, rgba(157, 184, 255, 0.12) 0%, rgba(157, 184, 255, 0) 45%),
+    linear-gradient(180deg, rgba(40, 48, 82, 0.94) 0%, rgba(26, 31, 54, 0.95) 100%);
+  border: 2px solid #11142A;
   border-radius: 5px;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 228, 160, 0.5),
+    inset 1.5px 0 0 rgba(255, 228, 160, 0.16),
+    inset 0 -2px 0 rgba(4, 6, 16, 0.55),
+    inset 0 0 0 3px rgba(157, 184, 255, 0.08),
+    0 0 0 1px rgba(255, 224, 122, 0.22),
+    0 3px 0 rgba(8, 10, 22, 0.55),
+    0 8px 20px -6px rgba(6, 8, 24, 0.6);
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+  backdrop-filter: blur(6px) saturate(1.2);
 }
 
-/* Tactile Gold Game Button */
+/* --------------------------------------------------------------------------
+   Champagne gold button — the primary CTA
+   Layered: moving sheen stripe → top gloss → gold body
+   -------------------------------------------------------------------------- */
 .fantasy-btn-gold {
-  background: linear-gradient(180deg, #FFE07A 0%, #E0A236 65%, #C4831D 100%);
-  border: 2px solid #2C1E0A;
-  color: #261806;
+  background:
+    linear-gradient(115deg, rgba(255, 255, 255, 0) 38%, rgba(255, 255, 255, 0.55) 48%, rgba(255, 255, 255, 0) 58%) -160% 0 / 220% 100% no-repeat,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 46%),
+    linear-gradient(180deg, var(--ui-gold-bright) 0%, #F4C35C 38%, var(--ui-gold) 62%, var(--ui-gold-deep) 100%);
+  border: 2px solid var(--ui-gold-ink);
+  color: #24170A;
   font-weight: 800;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 0 rgba(255, 246, 210, 0.7);
   border-radius: 5px;
   box-shadow:
-    inset 2px 2px 0 rgba(255, 252, 232, 0.85),
-    inset -2px -2px 0 rgba(138, 86, 14, 0.65),
-    0 3px 0 #2C1E0A;
-  transition: transform 0.08s ease, filter 0.08s ease;
+    inset 0 2px 0 rgba(255, 250, 225, 0.95),
+    inset 2px 0 0 rgba(255, 244, 200, 0.5),
+    inset 0 -2px 0 rgba(130, 80, 14, 0.7),
+    inset -2px 0 0 rgba(150, 96, 20, 0.35),
+    0 0 0 1px rgba(255, 224, 122, 0.35),
+    0 3px 0 var(--ui-gold-ink),
+    0 6px 12px -4px rgba(60, 36, 4, 0.45);
+  transition:
+    transform var(--ui-press) var(--ui-ease-soft),
+    box-shadow 160ms var(--ui-ease-soft),
+    filter 120ms var(--ui-ease-soft),
+    background-position 520ms var(--ui-ease-soft);
 }
 
 .fantasy-btn-gold:hover {
-  filter: brightness(1.07);
+  filter: brightness(1.06) saturate(1.05);
+  background-position: 160% 0, 0 0, 0 0;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 252, 235, 1),
+    inset 2px 0 0 rgba(255, 244, 200, 0.6),
+    inset 0 -2px 0 rgba(130, 80, 14, 0.7),
+    inset -2px 0 0 rgba(150, 96, 20, 0.35),
+    0 0 0 1px rgba(255, 236, 160, 0.75),
+    0 4px 0 var(--ui-gold-ink),
+    0 0 18px rgba(255, 210, 110, 0.45),
+    0 8px 16px -4px rgba(60, 36, 4, 0.5);
 }
 
 .fantasy-btn-gold:active {
   transform: translateY(2px);
+  filter: brightness(0.98);
   box-shadow:
-    inset 2px 2px 0 rgba(255, 252, 232, 0.6),
-    0 1px 0 #2C1E0A;
+    inset 0 2px 4px rgba(110, 66, 10, 0.45),
+    inset 0 -1px 0 rgba(255, 240, 190, 0.5),
+    0 0 0 1px rgba(255, 224, 122, 0.45),
+    0 1px 0 var(--ui-gold-ink),
+    0 0 10px rgba(255, 210, 110, 0.3);
 }
 
-/* Tactile Navy Game Button */
+/* --------------------------------------------------------------------------
+   Sapphire navy button — secondary action
+   -------------------------------------------------------------------------- */
 .fantasy-btn-navy {
-  background: linear-gradient(180deg, #3A4D7E 0%, #243256 100%);
-  border: 2px solid #13192C;
+  background:
+    linear-gradient(115deg, rgba(255, 255, 255, 0) 38%, rgba(200, 216, 255, 0.28) 48%, rgba(255, 255, 255, 0) 58%) -160% 0 / 220% 100% no-repeat,
+    linear-gradient(180deg, rgba(191, 212, 255, 0.22) 0%, rgba(191, 212, 255, 0) 48%),
+    linear-gradient(180deg, #45598F 0%, #34467A 45%, #243258 100%);
+  border: 2px solid #10152A;
   color: #FFF8E7;
   font-weight: 700;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 0 rgba(8, 10, 24, 0.6);
   border-radius: 5px;
   box-shadow:
-    inset 2px 2px 0 rgba(134, 165, 235, 0.35),
-    inset -2px -2px 0 rgba(12, 17, 32, 0.6),
-    0 3px 0 #13192C;
-  transition: transform 0.08s ease, filter 0.08s ease;
+    inset 0 2px 0 rgba(191, 212, 255, 0.5),
+    inset 2px 0 0 rgba(157, 184, 255, 0.2),
+    inset 0 -2px 0 rgba(10, 14, 30, 0.6),
+    inset 0 0 0 3px rgba(255, 224, 122, 0.08),
+    0 0 0 1px rgba(157, 184, 255, 0.22),
+    0 3px 0 #10152A,
+    0 6px 12px -4px rgba(6, 8, 24, 0.5);
+  transition:
+    transform var(--ui-press) var(--ui-ease-soft),
+    box-shadow 160ms var(--ui-ease-soft),
+    filter 120ms var(--ui-ease-soft),
+    background-position 520ms var(--ui-ease-soft);
 }
 
 .fantasy-btn-navy:hover {
-  filter: brightness(1.12);
+  filter: brightness(1.1);
+  background-position: 160% 0, 0 0, 0 0;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 rgba(210, 225, 255, 0.65),
+    inset 2px 0 0 rgba(157, 184, 255, 0.25),
+    inset 0 -2px 0 rgba(10, 14, 30, 0.6),
+    inset 0 0 0 3px rgba(255, 224, 122, 0.16),
+    0 0 0 1px rgba(191, 212, 255, 0.55),
+    0 4px 0 #10152A,
+    0 0 16px rgba(130, 160, 255, 0.35);
 }
 
 .fantasy-btn-navy:active {
   transform: translateY(2px);
+  filter: brightness(0.96);
+  box-shadow:
+    inset 0 2px 4px rgba(6, 8, 20, 0.55),
+    inset 0 -1px 0 rgba(191, 212, 255, 0.25),
+    0 0 0 1px rgba(157, 184, 255, 0.35),
+    0 1px 0 #10152A;
 }
 
-/* Circular RPG Action Button (like Final Destiny bottom-right cluster!) */
+/* --------------------------------------------------------------------------
+   Circular action button (skill / attack cluster)
+   Background comes from Tailwind gradients — only rims, gloss & feedback here.
+   -------------------------------------------------------------------------- */
 .rpg-circle-btn {
   border-radius: 9999px;
-  border: 3px solid #1B1826;
+  border: 3px solid #17152A;
   box-shadow:
-    inset 2px 2px 0 rgba(255, 255, 255, 0.4),
-    inset -3px -3px 0 rgba(0, 0, 0, 0.45),
-    0 4px 0 rgba(12, 10, 18, 0.65);
-  transition: transform 0.08s ease, filter 0.08s ease;
+    inset 0 3px 0 rgba(255, 255, 255, 0.5),
+    inset 0 8px 10px -6px rgba(255, 255, 255, 0.45),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.35),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.12),
+    0 0 0 2px rgba(255, 224, 122, 0.55),
+    0 0 0 3px #17152A,
+    0 4px 0 rgba(10, 8, 18, 0.7),
+    0 8px 14px -4px rgba(6, 6, 18, 0.55);
+  transition:
+    transform var(--ui-press) var(--ui-ease),
+    box-shadow 160ms var(--ui-ease-soft),
+    filter 120ms var(--ui-ease-soft);
 }
 
-.rpg-circle-btn:active {
-  transform: translateY(2px) scale(0.96);
+.rpg-circle-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.6),
+    inset 0 8px 10px -6px rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.35),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.18),
+    0 0 0 2px rgba(255, 236, 160, 0.9),
+    0 0 0 3px #17152A,
+    0 5px 0 rgba(10, 8, 18, 0.7),
+    0 0 18px rgba(255, 220, 130, 0.45);
 }
 
-/* Custom warm scrollbar */
+.rpg-circle-btn:active:not(:disabled) {
+  transform: translateY(2px) scale(0.95);
+  box-shadow:
+    inset 0 3px 6px rgba(0, 0, 0, 0.35),
+    inset 0 -2px 0 rgba(255, 255, 255, 0.15),
+    0 0 0 2px rgba(255, 224, 122, 0.7),
+    0 0 0 3px #17152A,
+    0 1px 0 rgba(10, 8, 18, 0.7),
+    0 0 12px rgba(255, 220, 130, 0.35);
+}
+
+/* Shared disabled & focus treatment */
+.fantasy-btn-gold:disabled,
+.fantasy-btn-navy:disabled,
+.rpg-circle-btn:disabled {
+  cursor: not-allowed;
+  transform: none;
+  filter: grayscale(0.55) brightness(0.88);
+}
+
+.fantasy-btn-gold:focus-visible,
+.fantasy-btn-navy:focus-visible,
+.rpg-circle-btn:focus-visible,
+.fantasy-hud-pill:focus-visible,
+.rpg-frame-dark:focus-visible {
+  outline: 2px solid var(--ui-gold-bright);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fantasy-panel {
+    animation: none;
+  }
+  .fantasy-btn-gold,
+  .fantasy-btn-navy,
+  .rpg-circle-btn,
+  .fantasy-hud-pill,
+  .rpg-frame-dark {
+    transition: none;
+  }
+}
+
+/* Champagne-gold scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-gold-deep) rgba(139, 100, 32, 0.12);
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(139, 100, 32, 0.14);
+  background: rgba(139, 100, 32, 0.12);
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #B88635;
-  border-radius: 3px;
+  background: linear-gradient(180deg, var(--ui-gold-bright) 0%, var(--ui-gold) 50%, var(--ui-gold-deep) 100%);
+  border: 1px solid rgba(42, 27, 7, 0.55);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #FFF0B0 0%, var(--ui-gold-bright) 50%, var(--ui-gold) 100%);
 }

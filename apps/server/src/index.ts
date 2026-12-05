@@ -1,15 +1,59 @@
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { ChatMessage, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import type { CharacterProfile, ChatMessage, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { DAILY_GOLD_SOFT_CAP } from '@moratorium/shared';
 
 const PORT = Number(process.env.PORT ?? 2567);
 const MAX_CLIENTS_PER_CHANNEL = 40;
 
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Persistent Profile Store (JSON-backed now, 1-file swap to PostgreSQL/Drizzle later)
+const savedProfiles = new Map<string, CharacterProfile>(); // keyed by recoveryCode
+const settledRuns = new Set<string>(); // idempotent runId guard
+
+function loadProfilesFromDisk() {
+  try {
+    if (fs.existsSync(PROFILES_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf-8')) as Record<string, CharacterProfile>;
+      for (const [code, prof] of Object.entries(raw)) {
+        savedProfiles.set(code, prof);
+      }
+    }
+  } catch {
+    // ignore corrupt/empty file
+  }
+}
+
+function flushProfilesToDisk() {
+  try {
+    const obj: Record<string, CharacterProfile> = {};
+    for (const [code, prof] of savedProfiles.entries()) obj[code] = prof;
+    fs.writeFileSync(PROFILES_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch {
+    // ignore write error
+  }
+}
+
+function generateRecoveryCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const seg = (n: number) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  let code = `SOL-${seg(4)}-${seg(4)}`;
+  while (savedProfiles.has(code)) code = `SOL-${seg(4)}-${seg(4)}`;
+  return code;
+}
+
+loadProfilesFromDisk();
+
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 const players = new Map<string, { ws: WebSocket; snapshot: PlazaPlayerSnapshot }>();
 const recentChats: ChatMessage[] = [];
@@ -20,7 +64,88 @@ app.get('/health', (_req, res) => {
     ok: true,
     online: players.size,
     maxClients: MAX_CLIENTS_PER_CHANNEL,
+    savedProfiles: savedProfiles.size,
     worldResidualLight,
+  });
+});
+
+// Save or update character profile on server + issue Recovery Code
+app.post('/api/profile/save', (req, res) => {
+  const incoming = req.body?.profile as CharacterProfile | undefined;
+  if (!incoming || !incoming.id || !incoming.nickname) {
+    res.status(400).json({ ok: false, error: '유효하지 않은 프로필입니다.' });
+    return;
+  }
+  const code = incoming.recoveryCode && incoming.recoveryCode.startsWith('SOL-')
+    ? incoming.recoveryCode
+    : generateRecoveryCode();
+  const stored: CharacterProfile = { ...incoming, recoveryCode: code };
+  savedProfiles.set(code, stored);
+  flushProfilesToDisk();
+  res.json({ ok: true, recoveryCode: code, profile: stored });
+});
+
+// Restore character profile by Recovery Code (protects X in-app WKWebView users from data loss!)
+app.get('/api/profile/:code', (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const prof = savedProfiles.get(code);
+  if (!prof) {
+    res.status(404).json({ ok: false, error: '복구 코드를 찾을 수 없습니다.' });
+    return;
+  }
+  res.json({ ok: true, profile: prof });
+});
+
+// Idempotent Dungeon Run Settlement with daily soft cap + sanity clamp
+app.post('/api/dungeon/settle', (req, res) => {
+  const { runId, recoveryCode, gold, exp, residualLight, starShards, enhanceStones, elapsedSec } = req.body ?? {};
+  if (!runId || typeof runId !== 'string') {
+    res.status(400).json({ ok: false, error: 'runId가 필요합니다.' });
+    return;
+  }
+  if (settledRuns.has(runId)) {
+    res.json({ ok: true, duplicate: true, grantedGold: 0, grantedExp: 0 });
+    return;
+  }
+  settledRuns.add(runId);
+
+  // Sanity clamp based on elapsed time (prevents trivial DevTools gold injection)
+  const mins = Math.max(0.25, Math.min(60, Number(elapsedSec || 15) / 60));
+  const maxSaneGold = Math.round(mins * 950);
+  const clampedGold = Math.max(0, Math.min(maxSaneGold, Math.round(Number(gold || 0))));
+  const clampedExp = Math.max(0, Math.min(Math.round(mins * 600), Math.round(Number(exp || 0))));
+
+  let grantedGold = clampedGold;
+  let softCapped = false;
+
+  if (recoveryCode && savedProfiles.has(String(recoveryCode))) {
+    const prof = savedProfiles.get(String(recoveryCode))!;
+    const today = new Date().toISOString().slice(0, 10);
+    const earnedToday = prof.dailyResetDate === today ? (prof.dailyGoldEarned ?? 0) : 0;
+    if (earnedToday >= DAILY_GOLD_SOFT_CAP) {
+      grantedGold = Math.round(clampedGold * 0.3);
+      softCapped = true;
+    } else if (earnedToday + clampedGold > DAILY_GOLD_SOFT_CAP) {
+      const fullPart = DAILY_GOLD_SOFT_CAP - earnedToday;
+      const excessPart = clampedGold - fullPart;
+      grantedGold = fullPart + Math.round(excessPart * 0.3);
+      softCapped = true;
+    }
+    prof.dailyResetDate = today;
+    prof.dailyGoldEarned = earnedToday + grantedGold;
+    savedProfiles.set(String(recoveryCode), prof);
+    flushProfilesToDisk();
+  }
+
+  res.json({
+    ok: true,
+    duplicate: false,
+    softCapped,
+    grantedGold,
+    grantedExp: clampedExp,
+    grantedLight: Math.max(0, Math.min(1500, Math.round(Number(residualLight || 0)))),
+    grantedShards: Math.max(0, Math.min(40, Math.round(Number(starShards || 0)))),
+    grantedStones: Math.max(0, Math.min(60, Math.round(Number(enhanceStones || 0)))),
   });
 });
 
@@ -117,7 +242,7 @@ wss.on('connection', (ws) => {
   });
 });
 
-// 10Hz position snapshot tick (matching 05-architecture-proposal.md)
+// 10Hz position snapshot tick
 setInterval(() => {
   if (players.size === 0) return;
   const positions = Array.from(players.values()).map(({ snapshot }) => ({
@@ -131,5 +256,5 @@ setInterval(() => {
 }, 100);
 
 server.listen(PORT, () => {
-  console.log(`[Moratorium Plaza Server] Listening on http://localhost:${PORT} (WS: /plaza)`);
+  console.log(`[Moratorium Plaza Server] Listening on http://localhost:${PORT} (WS: /plaza, Profiles: ${savedProfiles.size})`);
 });

@@ -347,11 +347,11 @@ export function App() {
   };
 
   const handleExitDungeon = (claimReward: boolean) => {
-    if (claimReward && dungeonHud?.reward) {
-      const r = dungeonHud.reward;
+    const summary = dungeonSceneRef.current?.getSessionSummary();
+    if (claimReward && summary && (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0)) {
       setProfile((prev) => {
         if (!prev) return prev;
-        let nextExp = prev.exp + r.exp;
+        let nextExp = prev.exp + summary.exp;
         let nextLvl = prev.level;
         let nextMaxExp = prev.maxExp;
         while (nextExp >= nextMaxExp) {
@@ -364,14 +364,15 @@ export function App() {
           level: nextLvl,
           exp: nextExp,
           maxExp: nextMaxExp,
-          gold: prev.gold + r.gold,
-          residualLight: prev.residualLight + r.residualLight,
-          starShards: prev.starShards + r.starShards,
+          gold: prev.gold + summary.gold,
+          residualLight: prev.residualLight + summary.residualLight,
+          starShards: prev.starShards + summary.starShards,
         };
       });
-      setWorldLight((w) => w + r.residualLight);
+      setWorldLight((w) => w + summary.residualLight);
+      netRef.current?.sendContributeLight(summary.residualLight);
       incrementQuest('dq_dungeon', 1);
-      if (r.bossDefeated) incrementQuest('dq_boss', 1);
+      if (summary.bossDefeated) incrementQuest('dq_boss', 1);
     }
     setDungeonHud(null);
     setScreen('plaza');
@@ -446,6 +447,9 @@ export function App() {
           onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
           onDash={() => dungeonSceneRef.current?.triggerDash()}
           onPotion={() => dungeonSceneRef.current?.triggerPotion()}
+          onToggleAuto={() => dungeonSceneRef.current?.toggleAutoHunt()}
+          onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
+          onTogglePause={() => dungeonSceneRef.current?.togglePause()}
           onExitPlaza={handleExitDungeon}
           onRetry={() => setDungeonRunId((n) => n + 1)}
         />

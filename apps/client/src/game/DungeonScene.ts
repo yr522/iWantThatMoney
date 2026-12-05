@@ -4,13 +4,32 @@ import { OUTFIT_META, STARTER_CLASSES, WEAPON_META } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 
+export interface LootNotification {
+  id: string;
+  name: string;
+  rarity: 'common' | 'rare' | 'epic';
+  iconColor: string;
+}
+
 export interface DungeonHudSnapshot {
   hp: number;
   maxHp: number;
   mp: number;
   maxMp: number;
-  wave: number;
-  totalWaves: number;
+  stage: number;
+  bossCountdown: number;
+  elapsedSec: number;
+  bagCount: number;
+  bagMax: number;
+  sessionGold: number;
+  sessionExp: number;
+  sessionLight: number;
+  sessionShards: number;
+  bossDefeatedCount: number;
+  autoHunt: boolean;
+  speedMult: 1 | 2;
+  paused: boolean;
+  recentLoot: LootNotification | null;
   bossName: string | null;
   bossHp: number;
   bossMaxHp: number;
@@ -19,22 +38,19 @@ export interface DungeonHudSnapshot {
   dashCooldown: number;
   shieldActive: boolean;
   potions: number;
-  status: 'fighting' | 'victory' | 'defeat';
-  reward?: {
-    gold: number;
-    exp: number;
-    residualLight: number;
-    starShards: number;
-    bossDefeated: boolean;
-  };
+  status: 'fighting' | 'defeat';
 }
+
+type MobKind = 'slime_green' | 'slime_gold' | 'goblin' | 'collector' | 'boss';
 
 interface EnemyEntity {
   id: string;
+  kind: MobKind;
   name: string;
   isBoss: boolean;
   x: number;
   y: number;
+  vx: number; // knockback velocity!
   hp: number;
   maxHp: number;
   atk: number;
@@ -46,22 +62,51 @@ interface EnemyEntity {
   telegraphY: number;
   telegraphRadius: number;
   hurtFlash: number;
+  squashTimer: number;
   phase: number;
   container: PIXI.Container;
   bodyG: PIXI.Graphics;
   hpBar: PIXI.Graphics;
 }
 
+interface LootDropEntity {
+  id: string;
+  name: string;
+  rarity: 'common' | 'rare' | 'epic';
+  iconColor: number;
+  goldValue: number;
+  shardValue: number;
+  lightValue: number;
+  x: number;
+  y: number;
+  z: number; // height above ground
+  vx: number;
+  vz: number;
+  age: number;
+  container: PIXI.Container;
+}
+
+interface ParticleEntity {
+  g: PIXI.Graphics;
+  vx: number;
+  vy: number;
+  gravity: number;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingText {
   text: PIXI.Text;
   vy: number;
   life: number;
+  maxLife: number;
 }
 
 interface VfxEntity {
   g: PIXI.Graphics;
   vx: number;
   vy: number;
+  rotSpeed: number;
   life: number;
   maxLife: number;
   damage?: number;
@@ -70,8 +115,26 @@ interface VfxEntity {
 }
 
 const ARENA_W = 1120;
-const ARENA_MIN_Y = 340;
-const ARENA_MAX_Y = 535;
+const ROAD_TOP_Y = 350;
+const ROAD_BOTTOM_Y = 505;
+const KILLS_PER_BOSS = 10;
+
+const LOOT_TABLE: Array<{
+  name: string;
+  rarity: 'common' | 'rare' | 'epic';
+  color: number;
+  hex: string;
+  gold: number;
+  shards: number;
+  light: number;
+}> = [
+  { name: '금화 주머니', rarity: 'common', color: 0xfacc15, hex: '#FACC15', gold: 28, shards: 0, light: 6 },
+  { name: '은 반지', rarity: 'common', color: 0x86efac, hex: '#86EFAC', gold: 45, shards: 0, light: 10 },
+  { name: '가죽 헤어 밴드', rarity: 'common', color: 0xd6d3d1, hex: '#D6D3D1', gold: 38, shards: 0, light: 8 },
+  { name: '은 목걸이', rarity: 'rare', color: 0x93c5fd, hex: '#93C5FD', gold: 75, shards: 1, light: 18 },
+  { name: '별빛 조각', rarity: 'rare', color: 0x7cc6fe, hex: '#7CC6FE', gold: 35, shards: 1, light: 16 },
+  { name: '잔광 결정석', rarity: 'epic', color: 0xfde047, hex: '#FDE047', gold: 110, shards: 2, light: 32 },
+];
 
 export class DungeonScene {
   private app: PIXI.Application;
@@ -81,16 +144,20 @@ export class DungeonScene {
 
   private root = new PIXI.Container();
   private worldLayer = new PIXI.Container();
+  private bgFarLayer = new PIXI.Container();
+  private bgMidLayer = new PIXI.Container();
+  private roadLayer = new PIXI.Container();
   private telegraphLayer = new PIXI.Graphics();
   private entityLayer = new PIXI.Container();
+  private lootLayer = new PIXI.Container();
   private vfxLayer = new PIXI.Container();
 
   private playerContainer = new PIXI.Container();
   private playerSprite!: PIXI.Sprite;
   private playerTextures: Record<string, PIXI.Texture> = {};
 
-  private px = 220;
-  private py = 440;
+  private px = 280;
+  private py = 430;
   private pFacing: 1 | -1 = 1;
   private hp = 200;
   private maxHp = 200;
@@ -100,6 +167,25 @@ export class DungeonScene {
   private def = 10;
   private potions = 3;
 
+  // Endless side-scrolling & auto-hunt state
+  private scrollX = 0;
+  private autoHunt = true;
+  private speedMult: 1 | 2 = 1;
+  private paused = false;
+  private stage = 1;
+  private bossCountdown = KILLS_PER_BOSS;
+  private elapsedSec = 0;
+  private bagCount = 0;
+  private readonly bagMax = 20;
+  private sessionGold = 0;
+  private sessionExp = 0;
+  private sessionLight = 0;
+  private sessionShards = 0;
+  private bossDefeatedCount = 0;
+  private recentLoot: LootNotification | null = null;
+  private recentLootTimer = 0;
+
+  // Combat & Hit-Feel state
   private attackAnimTimer = 0;
   private basicAtkCd = 0;
   private skillCds: [number, number, number] = [0, 0, 0];
@@ -107,12 +193,15 @@ export class DungeonScene {
   private invulnTimer = 0;
   private shieldTimer = 0;
   private screenShake = 0;
+  private hitStopTimer = 0;
+  private spawnCooldown = 0.6;
   private animTimer = 0;
   private frame = 0;
+  private status: 'fighting' | 'defeat' = 'fighting';
 
-  private wave = 1;
-  private status: 'fighting' | 'victory' | 'defeat' = 'fighting';
   private enemies: EnemyEntity[] = [];
+  private lootDrops: LootDropEntity[] = [];
+  private particles: ParticleEntity[] = [];
   private vfxList: VfxEntity[] = [];
   private floatingTexts: FloatingText[] = [];
   private keys = new Set<string>();
@@ -151,13 +240,19 @@ export class DungeonScene {
   public init() {
     this.app.stage.addChild(this.root);
     this.root.addChild(this.worldLayer);
-    this.buildArenaBackground();
-    this.worldLayer.addChild(this.telegraphLayer);
-    this.worldLayer.addChild(this.entityLayer);
-    this.worldLayer.addChild(this.vfxLayer);
+    this.worldLayer.addChild(
+      this.bgFarLayer,
+      this.bgMidLayer,
+      this.roadLayer,
+      this.telegraphLayer,
+      this.lootLayer,
+      this.entityLayer,
+      this.vfxLayer,
+    );
 
+    this.buildScrollingForestAndRoad();
     this.buildPlayer();
-    this.spawnWave(1);
+    this.spawnEncounterPack();
     this.emitHud();
 
     window.addEventListener('keydown', this.onKeyDownBound);
@@ -165,39 +260,76 @@ export class DungeonScene {
     this.app.ticker.add(this.update, this);
   }
 
-  private buildArenaBackground() {
-    const bg = new PIXI.Graphics();
-    // Luminous Twilight Cathedral / Sunlit Ruin Hall (Medieval Fantasy, NOT muddy dark!)
-    bg.rect(0, 0, ARENA_W, 340).fill(0x222c4c);
-    // Warm sunlit arched windows in background
-    for (let x = 90; x < ARENA_W - 60; x += 210) {
-      bg.roundRect(x, 70, 96, 195, 48).fill(0x4c5882);
-      bg.roundRect(x + 8, 80, 80, 175, 40).fill(0xf3c969);
-      bg.roundRect(x + 8, 80, 80, 175, 40).stroke({ color: 0x2a3559, width: 3 });
-      // Sunbeam slant
-      bg.moveTo(x + 8, 255).lineTo(x + 88, 255).lineTo(x + 150, 520).lineTo(x + 30, 520).closePath().fill({ color: 0xffe599, alpha: 0.08 });
+  private buildScrollingForestAndRoad() {
+    // 1. Far Sunlit Sky & Forest Canopy (static backdrop)
+    const sky = new PIXI.Graphics();
+    sky.rect(0, 0, ARENA_W, 250).fill(0x284336);
+    sky.rect(0, 0, ARENA_W, 130).fill(0x3a6452);
+    // Sunbeams filtering through medieval woods
+    for (let x = 80; x < ARENA_W; x += 240) {
+      sky
+        .moveTo(x, 0)
+        .lineTo(x + 70, 0)
+        .lineTo(x + 150, 340)
+        .lineTo(x + 40, 340)
+        .closePath()
+        .fill({ color: 0xffe89c, alpha: 0.08 });
     }
-    // Stone pillars
-    for (let x = 30; x < ARENA_W; x += 210) {
-      bg.rect(x, 40, 38, 290).fill(0xd6cbb8).stroke({ color: 0x8e806a, width: 2 });
-      bg.rect(x - 6, 315, 50, 18).fill(0xc4b59c);
+    this.bgFarLayer.addChild(sky);
+
+    // 2. Repeating Midground Medieval Trees, Stumps & Lush Bushes (width = 2 * ARENA_W for seamless scroll!)
+    const mid = new PIXI.Graphics();
+    const span = ARENA_W * 2;
+    for (let x = 40; x < span; x += 155) {
+      // Tree trunk
+      mid.rect(x, 60, 44, 240).fill(0x523428);
+      mid.rect(x + 8, 60, 12, 240).fill(0x6d4736);
+      mid.rect(x - 10, 275, 64, 25).fill(0x472c21);
+      // Leaf canopy
+      mid.circle(x + 22, 62, 64).fill(0x2f6938);
+      mid.circle(x + 45, 76, 48).fill(0x448844);
+      mid.circle(x - 4, 82, 42).fill(0x57a04b);
     }
-    // Arena stone floor
-    bg.rect(0, 330, ARENA_W, 290).fill(0xd8ccb6);
-    bg.rect(0, 326, ARENA_W, 10).fill(0xb9a88c);
-    for (let r = 0; r < 6; r++) {
-      for (let c = 0; c < 17; c++) {
-        const tx = c * 64 + (r % 2 === 0 ? 6 : 28);
-        if (tx + 54 <= ARENA_W - 6) {
-          bg.roundRect(tx, 342 + r * 34, 54, 28, 4).stroke({
-            color: 0xb5a489,
-            width: 1.2,
-            alpha: 0.6,
-          });
-        }
-      }
+    // Lush bright pixel bushes along top edge of road (like Final Destiny!)
+    for (let x = 0; x < span; x += 48) {
+      const h = 34 + ((x * 13) % 24);
+      mid.roundRect(x, 318 - h, 56, h + 26, 12).fill(0x5da23d);
+      mid.roundRect(x + 6, 322 - h, 44, h * 0.55, 10).fill(0x88c94e);
+      mid.roundRect(x + 10, 325 - h, 24, 10, 4).fill(0xb9e56a);
     }
-    this.worldLayer.addChild(bg);
+    // Wooden crates / ruin stones for visual charm
+    for (let x = 220; x < span; x += 520) {
+      mid.roundRect(x, 286, 62, 42, 4).fill(0x7c5035).stroke({ color: 0x3b2316, width: 2 });
+      mid.rect(x + 6, 300, 50, 5).fill(0x4f301e);
+      mid.rect(x + 6, 314, 50, 5).fill(0x4f301e);
+    }
+    this.bgMidLayer.addChild(mid);
+
+    // 3. Repeating Warm Dirt Road + Grass Curb + Cliff Under-Edge (width = 2 * ARENA_W)
+    const road = new PIXI.Graphics();
+    // Main warm sandy-ochre road
+    road.rect(0, 336, span, 184).fill(0xc49556);
+    road.rect(0, 336, span, 18).fill(0xaa7b42);
+    road.rect(0, 506, span, 14).fill(0x9b6d38);
+
+    // Subtle stepping stones & road texture
+    for (let x = 20; x < span; x += 96) {
+      road.roundRect(x, 385 + ((x * 7) % 65), 36, 12, 4).fill({ color: 0xb08046, alpha: 0.6 });
+      road.roundRect(x + 48, 420 + ((x * 11) % 55), 24, 9, 3).fill({ color: 0xd8ad6d, alpha: 0.55 });
+    }
+
+    // Bottom lush grass overhang + dark rocky cliff face (signature side-scroller depth!)
+    road.rect(0, 520, span, 18).fill(0x63a642);
+    for (let x = 0; x < span; x += 36) {
+      road.rect(x, 520, 22, 10).fill(0x93d455);
+      road.rect(x + 12, 534, 14, 10).fill(0x467c32);
+    }
+    road.rect(0, 538, span, 100).fill(0x3a3748);
+    for (let x = 0; x < span; x += 64) {
+      road.roundRect(x + 4, 546, 54, 34, 4).fill(0x4f4b61).stroke({ color: 0x252230, width: 2 });
+      road.roundRect(x + 12, 582, 46, 36, 4).fill(0x433f54).stroke({ color: 0x252230, width: 2 });
+    }
+    this.roadLayer.addChild(road);
   }
 
   private buildPlayer() {
@@ -215,48 +347,79 @@ export class DungeonScene {
 
     this.playerSprite = new PIXI.Sprite(this.playerTextures['idle_0']);
     this.playerSprite.anchor.set(0.5, 0.94);
-    this.playerSprite.scale.set(1.7);
+    this.playerSprite.scale.set(1.65);
     this.playerContainer.addChild(this.playerSprite);
     this.playerContainer.position.set(this.px, this.py);
     this.entityLayer.addChild(this.playerContainer);
   }
 
-  private spawnWave(waveNum: number) {
-    this.wave = waveNum;
-    if (waveNum === 1) {
-      this.spawnEnemy('그림자 수금원 A', false, 760, 395, 130, 16, 95);
-      this.spawnEnemy('그림자 수금원 B', false, 880, 465, 130, 16, 100);
-      this.spawnEnemy('그림자 수금원 C', false, 810, 515, 145, 18, 92);
-    } else if (waveNum === 2) {
-      this.spawnEnemy('그림자 수금원', false, 780, 390, 160, 18, 105);
-      this.spawnEnemy('황금 사슬 기사', false, 890, 455, 240, 24, 88);
-      this.spawnEnemy('그림자 수금원', false, 820, 515, 160, 18, 105);
-    } else {
-      // BOSS WAVE: 주간 보스 「독촉관 루브릭」
-      this.spawnEnemy('주간 보스 · 독촉관 루브릭', true, 860, 445, 680, 32, 82);
+  private spawnEncounterPack() {
+    const scaleMult = 1 + (this.stage - 1) * 0.25;
+    if (this.bossCountdown <= 0) {
+      // Summon Stage Boss!
+      this.spawnEnemy(
+        'boss',
+        `STAGE ${this.stage} 보스 · 독촉관 루브릭`,
+        true,
+        ARENA_W - 110,
+        425,
+        Math.round(520 * scaleMult),
+        Math.round(26 * scaleMult),
+        88,
+      );
       audioManager.playSunsetBell();
+      this.spawnFloatingText(ARENA_W * 0.55, 290, `⚠️ 보스 출현! 독촉관 루브릭`, '#FFE07A');
+      this.screenShake = 0.28;
+      return;
     }
-    this.emitHud();
+
+    const packSize = Math.min(3, this.bossCountdown);
+    const pool: MobKind[] = ['slime_green', 'slime_gold', 'goblin', 'collector'];
+    for (let i = 0; i < packSize; i++) {
+      const kind = pool[Math.floor(Math.random() * pool.length)];
+      const spawnX = ARENA_W + 30 + i * 75;
+      const spawnY = ROAD_TOP_Y + 35 + ((i * 55 + Math.random() * 40) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 50));
+      const baseHp = kind === 'collector' ? 125 : kind === 'goblin' ? 95 : 75;
+      const baseAtk = kind === 'collector' ? 16 : kind === 'goblin' ? 13 : 10;
+      const label =
+        kind === 'slime_green'
+          ? '초원 슬라임'
+          : kind === 'slime_gold'
+            ? '황금 슬라임'
+            : kind === 'goblin'
+              ? '고블린 약탈자'
+              : '그림자 수금원';
+      this.spawnEnemy(kind, label, false, spawnX, spawnY, Math.round(baseHp * scaleMult), Math.round(baseAtk * scaleMult), 96 + Math.random() * 18);
+    }
   }
 
-  private spawnEnemy(name: string, isBoss: boolean, x: number, y: number, maxHp: number, atk: number, speed: number) {
+  private spawnEnemy(
+    kind: MobKind,
+    name: string,
+    isBoss: boolean,
+    x: number,
+    y: number,
+    maxHp: number,
+    atk: number,
+    speed: number,
+  ) {
     const container = new PIXI.Container();
     const bodyG = new PIXI.Graphics();
-    this.drawEnemySprite(bodyG, isBoss, false);
+    this.drawEnemySprite(bodyG, kind, false);
 
     const hpBar = new PIXI.Graphics();
     const label = new PIXI.Text({
       text: name,
       style: {
         fontFamily: 'Pretendard, sans-serif',
-        fontSize: isBoss ? 14 : 11,
-        fontWeight: '700',
-        fill: isBoss ? '#FFE082' : '#FFF8E7',
-        stroke: { color: '#1A1D33', width: 3 },
+        fontSize: isBoss ? 13 : 11,
+        fontWeight: '800',
+        fill: isBoss ? '#FFE07A' : '#FFFDF8',
+        stroke: { color: '#181622', width: 3.5 },
       },
     });
     label.anchor.set(0.5, 1);
-    label.position.set(0, isBoss ? -156 : -94);
+    label.position.set(0, isBoss ? -148 : kind.startsWith('slime') ? -48 : -84);
 
     container.addChild(bodyG, hpBar, label);
     container.position.set(x, y);
@@ -264,21 +427,24 @@ export class DungeonScene {
 
     this.enemies.push({
       id: `en_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind,
       name,
       isBoss,
       x,
       y,
+      vx: 0,
       hp: maxHp,
       maxHp,
       atk,
       speed,
       facing: -1,
-      attackTimer: isBoss ? 1.8 : 1.4 + Math.random(),
+      attackTimer: isBoss ? 1.5 : 1.2 + Math.random() * 0.8,
       telegraphTimer: 0,
       telegraphX: x,
       telegraphY: y,
-      telegraphRadius: isBoss ? 115 : 68,
+      telegraphRadius: isBoss ? 105 : 62,
       hurtFlash: 0,
+      squashTimer: 0,
       phase: 1,
       container,
       bodyG,
@@ -286,27 +452,51 @@ export class DungeonScene {
     });
   }
 
-  private drawEnemySprite(g: PIXI.Graphics, isBoss: boolean, flash: boolean) {
+  private drawEnemySprite(g: PIXI.Graphics, kind: MobKind, flash: boolean) {
     g.clear();
-    const s = isBoss ? 1.55 : 1.0;
+    if (kind === 'slime_green' || kind === 'slime_gold') {
+      const main = flash ? 0xffffff : kind === 'slime_green' ? 0x4ade80 : 0xfbbf24;
+      const hi = flash ? 0xffffff : kind === 'slime_green' ? 0xbbf7d0 : 0xfef08a;
+      const out = flash ? 0xffffff : kind === 'slime_green' ? 0x166534 : 0x92400e;
+      g.ellipse(0, 0, 22, 7).fill({ color: 0x181622, alpha: 0.3 });
+      g.roundRect(-20, -30, 40, 30, 14).fill(main).stroke({ color: out, width: 2.5 });
+      g.roundRect(-12, -25, 14, 7, 4).fill(hi);
+      // Cute pixel eyes
+      g.rect(-10, -16, 4, 5).fill(0x181622);
+      g.rect(4, -16, 4, 5).fill(0x181622);
+      g.rect(-9, -15, 2, 2).fill(0xffffff);
+      g.rect(5, -15, 2, 2).fill(0xffffff);
+      return;
+    }
+
+    if (kind === 'goblin') {
+      const skin = flash ? 0xffffff : 0x65a30d;
+      const armor = flash ? 0xffffff : 0x475569;
+      g.ellipse(0, 0, 20, 7).fill({ color: 0x181622, alpha: 0.3 });
+      g.roundRect(-14, -44, 28, 38, 6).fill(armor).stroke({ color: 0x1e293b, width: 2 });
+      g.circle(0, -54, 13).fill(skin).stroke({ color: 0x365314, width: 2 });
+      // Pointy ears + helmet
+      g.moveTo(-12, -56).lineTo(-22, -62).lineTo(-10, -50).closePath().fill(skin);
+      g.moveTo(12, -56).lineTo(22, -62).lineTo(10, -50).closePath().fill(skin);
+      g.arc(0, -58, 13, Math.PI, 0).fill(armor).stroke({ color: 0x1e293b, width: 2 });
+      g.rect(-6, -55, 3, 3).fill(0xef4444);
+      g.rect(3, -55, 3, 3).fill(0xef4444);
+      return;
+    }
+
+    const isBoss = kind === 'boss';
+    const s = isBoss ? 1.5 : 0.95;
     const coat = flash ? 0xffffff : isBoss ? 0x262848 : 0x383e63;
     const trim = flash ? 0xffffff : isBoss ? 0xf3c65f : 0xc9963b;
     const eye = isBoss ? 0xff5a5f : 0xf6ad55;
 
-    // Ground shadow
     g.ellipse(0, 0, 26 * s, 9 * s).fill({ color: 0x16192c, alpha: 0.35 });
-    // Flowing dark-indigo mantle
     g.roundRect(-20 * s, -64 * s, 40 * s, 60 * s, 10 * s).fill(coat).stroke({ color: trim, width: 2.5 });
-    // Gold sash & emblem
     g.rect(-6 * s, -60 * s, 12 * s, 54 * s).fill(trim);
-    // Head & Crown/Hood
     g.circle(0, -76 * s, 14 * s).fill(flash ? 0xffffff : 0x181b30).stroke({ color: trim, width: 2 });
-    // Glowing eyes
     g.rect(-7 * s, -78 * s, 4 * s, 3 * s).fill(eye);
     g.rect(3 * s, -78 * s, 4 * s, 3 * s).fill(eye);
-
     if (isBoss) {
-      // Golden Crown of Greed + Giant Ledger Hammer
       g.moveTo(-14 * s, -88 * s)
         .lineTo(-9 * s, -104 * s)
         .lineTo(0, -92 * s)
@@ -314,29 +504,63 @@ export class DungeonScene {
         .lineTo(14 * s, -88 * s)
         .closePath()
         .fill(0xf3c65f);
-      // Giant Golden Scepter/Hammer
       g.rect(18 * s, -86 * s, 6 * s, 72 * s).fill(0x8b6420);
       g.roundRect(8 * s, -96 * s, 26 * s, 18 * s, 4).fill(0xf3c65f).stroke({ color: 0x5c3e10, width: 2 });
     }
   }
 
+  // Public controls
+  public toggleAutoHunt(): boolean {
+    this.autoHunt = !this.autoHunt;
+    this.emitHud();
+    return this.autoHunt;
+  }
+
+  public toggleSpeed(): 1 | 2 {
+    this.speedMult = this.speedMult === 1 ? 2 : 1;
+    this.emitHud();
+    return this.speedMult;
+  }
+
+  public togglePause(): boolean {
+    this.paused = !this.paused;
+    this.emitHud();
+    return this.paused;
+  }
+
+  public setVirtualMove(dx: number, dy: number) {
+    this.virtualDir.x = dx;
+    this.virtualDir.y = dy;
+  }
+
+  public getSessionSummary() {
+    return {
+      gold: this.sessionGold,
+      exp: this.sessionExp,
+      residualLight: this.sessionLight,
+      starShards: this.sessionShards,
+      bossDefeated: this.bossDefeatedCount > 0,
+    };
+  }
+
   public triggerBasicAttack() {
-    if (this.status !== 'fighting' || this.basicAtkCd > 0) return;
-    this.basicAtkCd = 0.32;
-    this.attackAnimTimer = 0.24;
+    if (this.status !== 'fighting' || this.paused || this.basicAtkCd > 0) return;
+    this.basicAtkCd = 0.28;
+    this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
     if (isRanged) {
       audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 54, this.pFacing * 560, 0, Math.round(this.atk * 1.05), 0x7cc6fe);
+      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 620, 0, Math.round(this.atk * 1.05), 0x7cc6fe);
     } else {
       audioManager.playSlash();
-      this.spawnSlashArc(this.px + this.pFacing * 56, this.py - 46, 78, 0xfff3c4);
-      this.hitEnemiesInRadius(this.px + this.pFacing * 56, this.py, 92, Math.round(this.atk * 1.1));
+      // Big sweeping white-gold crescent smear (Final Destiny punch!)
+      this.spawnCrescentSmear(this.px + this.pFacing * 52, this.py - 46, 86, 0xfff8dc, 0xfacc15);
+      this.hitEnemiesInRadius(this.px + this.pFacing * 62, this.py, 108, Math.round(this.atk * 1.15), false);
     }
   }
 
   public triggerSkill(index: 0 | 1 | 2) {
-    if (this.status !== 'fighting') return;
+    if (this.status !== 'fighting' || this.paused) return;
     const cls = STARTER_CLASSES[this.profile.classId];
     const skill: ClassSkillDef = cls.skills[index];
     if (this.skillCds[index] > 0 || this.mp < skill.mpCost) return;
@@ -351,99 +575,197 @@ export class DungeonScene {
       const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
       this.hp = Math.min(this.maxHp, this.hp + healAmt);
       if (skill.kind === 'shield') this.shieldTimer = 4.5;
-      this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#38A169');
-      this.spawnRingVfx(this.px, this.py - 30, 88, colorNum);
+      this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
+      this.spawnRingVfx(this.px, this.py - 30, 92, colorNum);
     } else if (skill.kind === 'projectile') {
       audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 54, this.pFacing * 640, 0, Math.round(this.atk * skill.powerMultiplier), colorNum);
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 38, this.pFacing * 580, 0, Math.round(this.atk * skill.powerMultiplier * 0.55), colorNum);
+      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 54, this.pFacing * 680, 0, Math.round(this.atk * skill.powerMultiplier), colorNum);
+      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 34, this.pFacing * 620, 0, Math.round(this.atk * skill.powerMultiplier * 0.65), colorNum);
     } else if (skill.kind === 'dash_slash') {
       audioManager.playSlash();
-      const targetX = Math.max(60, Math.min(ARENA_W - 60, this.px + this.pFacing * 175));
-      this.spawnSlashArc((this.px + targetX) / 2, this.py - 46, skill.range * 0.65, colorNum);
+      this.spawnDashAfterimage();
+      const targetX = Math.max(80, Math.min(ARENA_W - 80, this.px + this.pFacing * 165));
+      this.spawnCrescentSmear((this.px + targetX) / 2, this.py - 46, 120, 0xffffff, colorNum);
       this.px = targetX;
-      this.invulnTimer = Math.max(this.invulnTimer, 0.35);
-      this.hitEnemiesInRadius(this.px, this.py, skill.range * 0.85, Math.round(this.atk * skill.powerMultiplier));
+      this.invulnTimer = Math.max(this.invulnTimer, 0.38);
+      this.hitEnemiesInRadius(this.px, this.py, skill.range * 0.9, Math.round(this.atk * skill.powerMultiplier), true);
     } else if (skill.kind === 'burst_aoe') {
       audioManager.playMagic();
-      this.screenShake = 0.25;
-      const cx = this.px + this.pFacing * 110;
-      this.spawnRingVfx(cx, this.py - 20, skill.range * 0.72, colorNum);
-      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier));
+      this.screenShake = 0.28;
+      const cx = this.px + this.pFacing * 115;
+      this.spawnRingVfx(cx, this.py - 20, skill.range * 0.78, colorNum);
+      this.spawnSparkBurst(cx, this.py - 35, colorNum, 16);
+      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
     } else {
-      // melee_aoe
       audioManager.playSlash();
-      this.screenShake = 0.14;
-      const cx = this.px + this.pFacing * 72;
-      this.spawnSlashArc(cx, this.py - 48, skill.range * 0.75, colorNum);
-      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier));
+      this.screenShake = 0.2;
+      const cx = this.px + this.pFacing * 76;
+      this.spawnCrescentSmear(cx, this.py - 48, 118, 0xffffff, colorNum);
+      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
     }
-
     this.emitHud();
   }
 
   public triggerDash() {
-    if (this.status !== 'fighting' || this.dashCd > 0) return;
-    this.dashCd = 1.6;
-    this.invulnTimer = 0.42;
-    this.spawnRingVfx(this.px, this.py - 30, 42, 0x90cdf4);
+    if (this.status !== 'fighting' || this.paused || this.dashCd > 0) return;
+    this.dashCd = 1.5;
+    this.invulnTimer = 0.45;
+    this.spawnDashAfterimage();
     this.px = Math.max(60, Math.min(ARENA_W - 60, this.px + this.pFacing * 135));
     audioManager.playSlash();
   }
 
   public triggerPotion() {
-    if (this.status !== 'fighting' || this.potions <= 0 || this.hp >= this.maxHp) return;
+    if (this.status !== 'fighting' || this.paused || this.potions <= 0 || this.hp >= this.maxHp) return;
     this.potions -= 1;
     this.onConsumePotion();
     const heal = Math.round(this.maxHp * 0.5);
     this.hp = Math.min(this.maxHp, this.hp + heal);
     audioManager.playHeal();
-    this.spawnFloatingText(this.px, this.py - 110, `+${heal} 물약!`, '#38A169');
-    this.spawnRingVfx(this.px, this.py - 30, 68, 0x68d391);
+    this.spawnFloatingText(this.px, this.py - 110, `+${heal} 물약!`, '#4ADE80');
+    this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
     this.emitHud();
   }
 
-  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number) {
+  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean) {
+    let hitAny = false;
     for (const en of this.enemies) {
       if (en.hp <= 0) continue;
       const dist = Math.hypot(en.x - cx, (en.y - cy) * 1.35);
       if (dist <= radius) {
-        this.damageEnemy(en, baseDmg);
+        this.damageEnemy(en, baseDmg, heavy);
+        hitAny = true;
       }
+    }
+    if (hitAny && heavy) {
+      this.hitStopTimer = 0.045; // Crisp 45ms hit-stop!
     }
   }
 
-  private damageEnemy(en: EnemyEntity, baseDmg: number) {
-    const isCrit = Math.random() < 0.22;
-    const dmg = Math.round(baseDmg * (isCrit ? 1.45 : 0.92 + Math.random() * 0.16));
+  private damageEnemy(en: EnemyEntity, baseDmg: number, heavy: boolean) {
+    const isCrit = Math.random() < (heavy ? 0.35 : 0.22);
+    const dmg = Math.round(baseDmg * (isCrit ? 1.5 : 0.92 + Math.random() * 0.16));
     en.hp = Math.max(0, en.hp - dmg);
     en.hurtFlash = 0.14;
-    this.drawEnemySprite(en.bodyG, en.isBoss, true);
+    en.squashTimer = 0.16;
+    // Physical knockback!
+    const dir = en.x >= this.px ? 1 : -1;
+    en.vx = dir * (en.isBoss ? 110 : heavy ? 320 : 210);
+    this.drawEnemySprite(en.bodyG, en.kind, true);
     audioManager.playHit();
-    this.spawnFloatingText(en.x, en.y - (en.isBoss ? 125 : 75), isCrit ? `${dmg}!` : `${dmg}`, isCrit ? '#F59E0B' : '#FFFFFF');
+    this.spawnSparkBurst(en.x, en.y - (en.isBoss ? 75 : 35), isCrit ? 0xfacc15 : 0xffffff, isCrit ? 12 : 7);
+    if (isCrit) {
+      this.screenShake = Math.max(this.screenShake, 0.16);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
+    }
+    this.spawnFloatingText(
+      en.x + (Math.random() - 0.5) * 20,
+      en.y - (en.isBoss ? 128 : 66),
+      isCrit ? `CRIT ${dmg}!` : `${dmg}`,
+      isCrit ? '#FDE047' : '#FFFFFF',
+    );
 
     if (en.isBoss && en.phase === 1 && en.hp <= en.maxHp * 0.5 && en.hp > 0) {
       en.phase = 2;
-      this.spawnFloatingText(en.x, en.y - 165, '2페이즈 · 압류 집행!', '#FC8181');
-      this.screenShake = 0.3;
+      this.spawnFloatingText(en.x, en.y - 165, '2페이즈 · 압류 집행!', '#FB7185');
+      this.screenShake = 0.32;
+    }
+
+    if (en.hp <= 0) {
+      this.onEnemyKilled(en);
     }
   }
 
-  private spawnSlashArc(x: number, y: number, radius: number, color: number) {
+  private onEnemyKilled(en: EnemyEntity) {
+    this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
+    this.sessionExp += en.isBoss ? 95 : 18;
+    if (en.isBoss) {
+      this.bossDefeatedCount += 1;
+      this.stage += 1;
+      this.bossCountdown = KILLS_PER_BOSS;
+      this.spawnFloatingText(en.x, en.y - 120, `STAGE ${this.stage - 1} 보스 격파!`, '#FFE07A');
+      // Boss loot shower!
+      for (let i = 0; i < 4; i++) this.spawnLootDrop(en.x, en.y, true);
+      audioManager.playCoin();
+    } else {
+      this.bossCountdown = Math.max(0, this.bossCountdown - 1);
+      if (Math.random() < 0.72) this.spawnLootDrop(en.x, en.y, false);
+    }
+  }
+
+  private spawnLootDrop(x: number, y: number, guaranteedRare: boolean) {
+    const idx = guaranteedRare
+      ? 3 + Math.floor(Math.random() * 3)
+      : Math.floor(Math.random() * (LOOT_TABLE.length - 1));
+    const def = LOOT_TABLE[idx];
+
+    const container = new PIXI.Container();
+    const icon = new PIXI.Graphics();
+    icon.circle(0, -10, 9).fill(def.color).stroke({ color: 0x181622, width: 2 });
+    icon.circle(-2, -13, 3).fill(0xffffff);
+
+    // Crisp rarity-colored tag just like Final Destiny!
+    const tagBg = new PIXI.Graphics();
+    const tagText = new PIXI.Text({
+      text: def.name,
+      style: {
+        fontFamily: 'Pretendard, sans-serif',
+        fontSize: 11,
+        fontWeight: '800',
+        fill: def.hex,
+      },
+    });
+    tagText.anchor.set(0.5, 0);
+    tagText.position.set(0, 3);
+    const tw = tagText.width + 10;
+    tagBg.roundRect(-tw / 2, 1, tw, 17, 3).fill({ color: 0x181622, alpha: 0.85 });
+
+    container.addChild(icon, tagBg, tagText);
+    container.position.set(x, y);
+    this.lootLayer.addChild(container);
+
+    this.lootDrops.push({
+      id: `loot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: def.name,
+      rarity: def.rarity,
+      iconColor: def.color,
+      goldValue: def.gold,
+      shardValue: def.shards,
+      lightValue: def.light,
+      x,
+      y,
+      z: 18,
+      vx: (Math.random() - 0.5) * 140,
+      vz: 210 + Math.random() * 90,
+      age: 0,
+      container,
+    });
+  }
+
+  private spawnCrescentSmear(x: number, y: number, radius: number, innerColor: number, outerColor: number) {
     const g = new PIXI.Graphics();
-    g.arc(0, 0, radius, -0.9, 0.9).stroke({ color, width: 10, alpha: 0.9 });
+    g.arc(0, 0, radius, -1.15, 0.95).stroke({ color: outerColor, width: 16, alpha: 0.55 });
+    g.arc(0, 0, radius * 0.92, -1.0, 0.85).stroke({ color: innerColor, width: 9, alpha: 0.95 });
     g.position.set(x, y);
     g.scale.x = this.pFacing;
     this.vfxLayer.addChild(g);
-    this.vfxList.push({ g, vx: this.pFacing * 40, vy: 0, life: 0.22, maxLife: 0.22 });
+    this.vfxList.push({ g, vx: this.pFacing * 65, vy: 0, rotSpeed: this.pFacing * 2.2, life: 0.18, maxLife: 0.18 });
+  }
+
+  private spawnDashAfterimage() {
+    const g = new PIXI.Graphics();
+    g.roundRect(-18, -95, 36, 90, 10).fill({ color: 0x7cc6fe, alpha: 0.45 });
+    g.position.set(this.px, this.py);
+    this.vfxLayer.addChild(g);
+    this.vfxList.push({ g, vx: 0, vy: 0, rotSpeed: 0, life: 0.25, maxLife: 0.25 });
   }
 
   private spawnRingVfx(x: number, y: number, radius: number, color: number) {
     const g = new PIXI.Graphics();
-    g.circle(0, 0, radius).fill({ color, alpha: 0.28 }).stroke({ color, width: 4, alpha: 0.9 });
+    g.circle(0, 0, radius).fill({ color, alpha: 0.25 }).stroke({ color, width: 4.5, alpha: 0.95 });
     g.position.set(x, y);
     this.vfxLayer.addChild(g);
-    this.vfxList.push({ g, vx: 0, vy: 0, life: 0.35, maxLife: 0.35 });
+    this.vfxList.push({ g, vx: 0, vy: 0, rotSpeed: 0, life: 0.32, maxLife: 0.32 });
   }
 
   private spawnProjectile(x: number, y: number, vx: number, vy: number, damage: number, color: number) {
@@ -451,7 +773,27 @@ export class DungeonScene {
     g.circle(0, 0, 12).fill({ color, alpha: 0.95 }).stroke({ color: 0xffffff, width: 2.5 });
     g.position.set(x, y);
     this.vfxLayer.addChild(g);
-    this.vfxList.push({ g, vx, vy, life: 0.9, maxLife: 0.9, damage, radius: 34, hitIds: new Set() });
+    this.vfxList.push({ g, vx, vy, rotSpeed: 0, life: 0.9, maxLife: 0.9, damage, radius: 34, hitIds: new Set() });
+  }
+
+  private spawnSparkBurst(x: number, y: number, color: number, count: number) {
+    for (let i = 0; i < count; i++) {
+      const g = new PIXI.Graphics();
+      const size = 3 + Math.random() * 4;
+      g.rect(-size / 2, -size / 2, size, size).fill(color);
+      g.position.set(x, y);
+      this.vfxLayer.addChild(g);
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 90 + Math.random() * 210;
+      this.particles.push({
+        g,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 60,
+        gravity: 460,
+        life: 0.28 + Math.random() * 0.2,
+        maxLife: 0.48,
+      });
+    }
   }
 
   private spawnFloatingText(x: number, y: number, str: string, color: string) {
@@ -459,21 +801,16 @@ export class DungeonScene {
       text: str,
       style: {
         fontFamily: 'Pretendard, sans-serif',
-        fontSize: 18,
-        fontWeight: '800',
+        fontSize: str.startsWith('CRIT') ? 21 : 17,
+        fontWeight: '900',
         fill: color,
-        stroke: { color: '#1B2236', width: 4 },
+        stroke: { color: '#181622', width: 4 },
       },
     });
     text.anchor.set(0.5);
     text.position.set(x, y);
     this.vfxLayer.addChild(text);
-    this.floatingTexts.push({ text, vy: -52, life: 0.85 });
-  }
-
-  public setVirtualMove(dx: number, dy: number) {
-    this.virtualDir.x = dx;
-    this.virtualDir.y = dy;
+    this.floatingTexts.push({ text, vy: -58, life: 0.78, maxLife: 0.78 });
   }
 
   private handleKeyDown(e: KeyboardEvent) {
@@ -494,21 +831,34 @@ export class DungeonScene {
   }
 
   private update(ticker: PIXI.Ticker) {
-    const dt = ticker.deltaMS / 1000;
+    if (this.paused) return;
+    const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
 
-    // Cooldowns & Regen
+    // Hit-stop freeze frame for juicy impact!
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer -= rawDt;
+      return;
+    }
+
+    const dt = rawDt * this.speedMult;
+    this.elapsedSec += dt;
+
     this.basicAtkCd = Math.max(0, this.basicAtkCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
+    if (this.recentLootTimer > 0) {
+      this.recentLootTimer -= rawDt;
+      if (this.recentLootTimer <= 0) this.recentLoot = null;
+    }
     for (let i = 0; i < 3; i++) this.skillCds[i] = Math.max(0, this.skillCds[i] - dt);
 
     if (this.status === 'fighting') {
-      this.mp = Math.min(this.maxMp, this.mp + dt * 7.5);
+      this.mp = Math.min(this.maxMp, this.mp + dt * 9.5);
 
-      // Player Movement (WASD / Arrows / Touch D-Pad)
+      // Manual input check
       let dx = this.virtualDir.x;
       let dy = this.virtualDir.y;
       if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
@@ -516,76 +866,156 @@ export class DungeonScene {
       if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
       if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
 
-      const moving = dx !== 0 || dy !== 0;
-      if (moving) {
+      const aliveEnemies = this.enemies.filter((e) => e.hp > 0);
+      let advancingScroll = false;
+
+      // AUTO-HUNT AI (일던 횡스크롤 자동사냥!) when no manual directional input
+      if (this.autoHunt && dx === 0 && dy === 0) {
+        // 1. Auto-potion if low HP
+        if (this.hp < this.maxHp * 0.42 && this.potions > 0) {
+          this.triggerPotion();
+        }
+        // 2. Check if standing inside an enemy telegraph -> Auto-Dash!
+        const danger = aliveEnemies.find((en) => {
+          if (en.telegraphTimer <= 0 || en.telegraphTimer > 0.45) return false;
+          const rx = en.telegraphRadius;
+          const ry = en.telegraphRadius * 0.52;
+          return Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry) <= 1.05;
+        });
+        if (danger && this.dashCd <= 0) {
+          this.pFacing = this.px > danger.telegraphX ? 1 : -1;
+          this.triggerDash();
+        } else if (aliveEnemies.length > 0) {
+          // 3. Target nearest alive enemy
+          let nearest = aliveEnemies[0];
+          let minD = Math.hypot(nearest.x - this.px, nearest.y - this.py);
+          for (const e of aliveEnemies) {
+            const d = Math.hypot(e.x - this.px, e.y - this.py);
+            if (d < minD) {
+              minD = d;
+              nearest = e;
+            }
+          }
+          const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
+          const desiredDist = isRanged ? 220 : 88;
+          const ddx = nearest.x - this.px;
+          const ddy = nearest.y - this.py;
+          this.pFacing = ddx >= 0 ? 1 : -1;
+
+          if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 28) {
+            dx = Math.abs(ddx) > desiredDist ? Math.sign(ddx) : 0;
+            dy = Math.abs(ddy) > 22 ? Math.sign(ddy) : 0;
+          } else {
+            // In attack range: weave skills off cooldown + basic attack!
+            const cls = STARTER_CLASSES[this.profile.classId];
+            if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2);
+            else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0);
+            else if (this.skillCds[1] <= 0 && this.mp >= cls.skills[1].mpCost && (cls.skills[1].kind !== 'heal' || this.hp < this.maxHp * 0.72)) {
+              this.triggerSkill(1);
+            } else {
+              this.triggerBasicAttack();
+            }
+          }
+        } else {
+          // 4. No enemies alive -> jog forward along the scrolling forest road!
+          this.pFacing = 1;
+          advancingScroll = true;
+          if (this.px < 330) dx = 0.6;
+          else if (this.px > 420) dx = -0.5;
+          if (Math.abs(this.py - 430) > 15) dy = Math.sign(430 - this.py) * 0.4;
+        }
+      }
+
+      const moving = dx !== 0 || dy !== 0 || advancingScroll;
+      if (dx !== 0 || dy !== 0) {
         const len = Math.hypot(dx, dy);
         const speed = 250;
-        this.px = Math.max(55, Math.min(ARENA_W - 55, this.px + (dx / len) * speed * dt));
-        this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (dy / len) * (speed * 0.78) * dt));
+        this.px = Math.max(70, Math.min(ARENA_W - 80, this.px + (dx / len) * speed * dt));
+        this.py = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + (dy / len) * (speed * 0.78) * dt));
         if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
       }
 
-      // Player Animation
-      this.animTimer += dt * (moving ? 9 : 3);
-      this.frame = Math.floor(this.animTimer);
-      if (this.attackAnimTimer > 0) {
-        this.playerSprite.texture = this.playerTextures[`attack_${this.frame % 2}`];
-      } else if (moving) {
-        this.playerSprite.texture = this.playerTextures[`walk_${this.frame % 4}`];
-      } else {
-        this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
+      // Scroll parallax road smoothly while jogging forward!
+      if (advancingScroll || (dx > 0 && this.px > 420)) {
+        const spd = advancingScroll ? 210 : 120;
+        this.scrollX = (this.scrollX + spd * dt) % ARENA_W;
+        this.bgMidLayer.x = -((this.scrollX * 0.55) % ARENA_W);
+        this.roadLayer.x = -(this.scrollX % ARENA_W);
       }
-      this.playerSprite.scale.x = 1.7 * this.pFacing;
+
+      // Spawn next encounter pack when road is clear
+      if (aliveEnemies.length === 0) {
+        this.spawnCooldown -= dt;
+        if (this.spawnCooldown <= 0) {
+          this.spawnCooldown = 1.05;
+          this.spawnEncounterPack();
+        }
+      }
+
+      // Player sprite animation
+      this.animTimer += dt * (moving ? 10 : 3);
+      this.frame = Math.floor(this.animTimer);
+      if (this.attackAnimTimer > 0) this.playerSprite.texture = this.playerTextures[`attack_${this.frame % 2}`];
+      else if (moving) this.playerSprite.texture = this.playerTextures[`walk_${this.frame % 4}`];
+      else this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
+      this.playerSprite.scale.x = 1.65 * this.pFacing;
       this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
       this.playerContainer.position.set(this.px, this.py);
       this.playerContainer.zIndex = Math.round(this.py);
 
-      // Enemies AI & FFXIV-style Orange Danger Telegraphs
+      // Update Enemies
       this.telegraphLayer.clear();
-      let aliveCount = 0;
-
       for (const en of this.enemies) {
         if (en.hp <= 0) {
           en.container.visible = false;
           continue;
         }
-        aliveCount++;
+
+        // Knockback friction & squash recovery
+        if (Math.abs(en.vx) > 2) {
+          en.x = Math.max(55, Math.min(ARENA_W - 45, en.x + en.vx * dt));
+          en.vx *= Math.pow(0.06, dt);
+        }
+        if (en.squashTimer > 0) {
+          en.squashTimer -= dt;
+          en.bodyG.scale.set(en.facing * 1.18, 0.84);
+        } else {
+          en.bodyG.scale.set(en.facing, 1);
+        }
 
         if (en.hurtFlash > 0) {
           en.hurtFlash -= dt;
-          if (en.hurtFlash <= 0) this.drawEnemySprite(en.bodyG, en.isBoss, false);
+          if (en.hurtFlash <= 0) this.drawEnemySprite(en.bodyG, en.kind, false);
         }
 
-        // Enemy HP bar
+        // Chunky pixel HP bar above enemy
         en.hpBar.clear();
-        const bw = en.isBoss ? 86 : 48;
-        const by = en.isBoss ? -144 : -86;
-        en.hpBar.rect(-bw / 2, by, bw, 6).fill(0x1b2236);
-        en.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 6).fill(en.isBoss ? 0xf59e0b : 0xef4444);
+        const bw = en.isBoss ? 86 : 44;
+        const by = en.isBoss ? -136 : en.kind.startsWith('slime') ? -40 : -76;
+        en.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
+        en.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
 
         if (en.telegraphTimer > 0) {
-          // Charging telegraphed AoE attack!
           en.telegraphTimer -= dt;
-          const progress = 1 - en.telegraphTimer / (en.isBoss ? 1.15 : 0.85);
+          const progress = 1 - en.telegraphTimer / (en.isBoss ? 1.1 : 0.85);
           this.telegraphLayer
             .ellipse(en.telegraphX, en.telegraphY, en.telegraphRadius, en.telegraphRadius * 0.52)
             .fill({ color: 0xf97316, alpha: 0.18 + progress * 0.25 })
             .stroke({ color: 0xfb923c, width: 2.5, alpha: 0.95 });
 
           if (en.telegraphTimer <= 0) {
-            // Detonate AoE with exact ellipse match to visual telegraph!
             this.spawnRingVfx(en.telegraphX, en.telegraphY, en.telegraphRadius, 0xf97316);
             const rx = en.telegraphRadius;
             const ry = en.telegraphRadius * 0.52;
             const normDist = Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry);
             if (normDist <= 1 && this.invulnTimer <= 0) {
-              const raw = Math.max(6, en.atk - Math.floor(this.def * 0.45));
+              const raw = Math.max(5, en.atk - Math.floor(this.def * 0.45));
               const dmg = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
               this.hp = Math.max(0, this.hp - dmg);
               this.invulnTimer = 0.55;
               this.screenShake = 0.2;
               audioManager.playHit();
-              this.spawnFloatingText(this.px, this.py - 105, `-${dmg}`, '#F87171');
+              this.spawnFloatingText(this.px, this.py - 105, `-${dmg}`, '#FB7185');
               if (this.hp <= 0) {
                 this.status = 'defeat';
                 this.emitHud();
@@ -593,26 +1023,24 @@ export class DungeonScene {
             }
           }
         } else {
-          // Chase player
           const dxE = this.px - en.x;
           const dyE = this.py - en.y;
           const dist = Math.hypot(dxE, dyE);
           en.facing = dxE >= 0 ? 1 : -1;
-          en.bodyG.scale.x = en.facing;
 
-          if (dist > (en.isBoss ? 92 : 66)) {
+          if (dist > (en.isBoss ? 92 : 68)) {
             const spd = en.phase === 2 ? en.speed * 1.25 : en.speed;
             en.x += (dxE / dist) * spd * dt;
             en.y += (dyE / dist) * (spd * 0.72) * dt;
           }
 
           en.attackTimer -= dt;
-          if (en.attackTimer <= 0 && dist < (en.isBoss ? 220 : 115)) {
-            en.telegraphTimer = en.isBoss ? 1.15 : 0.85;
+          if (en.attackTimer <= 0 && dist < (en.isBoss ? 210 : 112)) {
+            en.telegraphTimer = en.isBoss ? 1.1 : 0.85;
             en.telegraphX = this.px;
             en.telegraphY = this.py;
-            en.telegraphRadius = en.isBoss ? (en.phase === 2 ? 132 : 110) : 64;
-            en.attackTimer = en.isBoss ? (en.phase === 2 ? 2.1 : 2.8) : 2.2;
+            en.telegraphRadius = en.isBoss ? (en.phase === 2 ? 125 : 105) : 60;
+            en.attackTimer = en.isBoss ? (en.phase === 2 ? 2.0 : 2.7) : 2.2;
           }
         }
 
@@ -620,7 +1048,7 @@ export class DungeonScene {
         en.container.zIndex = Math.round(en.y);
       }
 
-      // Soft enemy-to-enemy separation so mobs never stack on the exact same pixel
+      // Soft separation so mobs stay distinct
       for (let i = 0; i < this.enemies.length; i++) {
         const a = this.enemies[i];
         if (a.hp <= 0) continue;
@@ -633,29 +1061,68 @@ export class DungeonScene {
           const minSep = a.isBoss || b.isBoss ? 72 : 48;
           if (distS < minSep) {
             const push = (minSep - distS) * 0.5;
-            const nx = dxS / distS;
-            const ny = dyS / distS;
-            a.x = Math.max(60, Math.min(ARENA_W - 60, a.x - nx * push));
-            a.y = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, a.y - ny * push));
-            b.x = Math.max(60, Math.min(ARENA_W - 60, b.x + nx * push));
-            b.y = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, b.y + ny * push));
-            a.container.position.set(a.x, a.y);
-            b.container.position.set(b.x, b.y);
+            a.x -= (dxS / distS) * push;
+            a.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, a.y - (dyS / distS) * push));
+            b.x += (dxS / distS) * push;
+            b.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, b.y + (dyS / distS) * push));
           }
         }
       }
 
-      // Check Wave Clear / Victory
-      if (aliveCount === 0 && this.status === 'fighting') {
-        if (this.wave < 3) {
-          this.spawnFloatingText(this.px, this.py - 125, `WAVE ${this.wave} 클리어!`, '#F3D17A');
-          this.spawnWave(this.wave + 1);
-        } else {
-          this.status = 'victory';
-          audioManager.playCoin();
-          this.emitHud();
+      // Clean up dead enemies array occasionally
+      if (this.enemies.length > 16) {
+        this.enemies = this.enemies.filter((e) => {
+          if (e.hp <= 0) {
+            this.entityLayer.removeChild(e.container);
+            e.container.destroy({ children: true });
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+
+    // Update Physical Bouncing Loot Drops + Magnetic Pickup!
+    for (let i = this.lootDrops.length - 1; i >= 0; i--) {
+      const l = this.lootDrops[i];
+      l.age += dt;
+      if (l.z > 0 || l.vz > 0) {
+        l.x += l.vx * dt;
+        l.z += l.vz * dt;
+        l.vz -= 680 * dt;
+        if (l.z <= 0) {
+          l.z = 0;
+          l.vz = Math.abs(l.vz) > 90 ? Math.abs(l.vz) * 0.38 : 0;
+          l.vx *= 0.45;
         }
       }
+      // Magnetic vacuum into player after 0.65s!
+      if (l.age > 0.65) {
+        const mdx = this.px - l.x;
+        const mdy = this.py - 30 - (l.y - l.z);
+        const dist = Math.hypot(mdx, mdy);
+        l.x += (mdx / Math.max(1, dist)) * 520 * dt;
+        l.y += (mdy / Math.max(1, dist)) * 520 * dt;
+        if (dist < 34) {
+          this.sessionGold += l.goldValue;
+          this.sessionShards += l.shardValue;
+          this.sessionLight += l.lightValue;
+          this.bagCount = Math.min(this.bagMax, this.bagCount + 1);
+          this.recentLoot = {
+            id: l.id,
+            name: l.name,
+            rarity: l.rarity,
+            iconColor: '#' + l.iconColor.toString(16).padStart(6, '0'),
+          };
+          this.recentLootTimer = 2.4;
+          audioManager.playCoin();
+          this.lootLayer.removeChild(l.container);
+          l.container.destroy({ children: true });
+          this.lootDrops.splice(i, 1);
+          continue;
+        }
+      }
+      l.container.position.set(l.x, l.y - l.z);
     }
 
     // Update VFX & Projectiles
@@ -664,14 +1131,15 @@ export class DungeonScene {
       v.life -= dt;
       v.g.x += v.vx * dt;
       v.g.y += v.vy * dt;
+      v.g.rotation += v.rotSpeed * dt;
       v.g.alpha = Math.max(0, v.life / v.maxLife);
 
       if (v.damage && v.radius && v.hitIds) {
         for (const en of this.enemies) {
           if (en.hp <= 0 || v.hitIds.has(en.id)) continue;
-          if (Math.hypot(en.x - v.g.x, en.y - 45 - v.g.y) <= v.radius + (en.isBoss ? 24 : 10)) {
+          if (Math.hypot(en.x - v.g.x, en.y - 42 - v.g.y) <= v.radius + (en.isBoss ? 24 : 12)) {
             v.hitIds.add(en.id);
-            this.damageEnemy(en, v.damage);
+            this.damageEnemy(en, v.damage, false);
           }
         }
       }
@@ -683,12 +1151,27 @@ export class DungeonScene {
       }
     }
 
+    // Update Hit Spark Particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.g.x += p.vx * dt;
+      p.g.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.g.alpha = Math.max(0, p.life / p.maxLife);
+      if (p.life <= 0) {
+        this.vfxLayer.removeChild(p.g);
+        p.g.destroy();
+        this.particles.splice(i, 1);
+      }
+    }
+
     // Update Floating Texts
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.life -= dt;
       ft.text.y += ft.vy * dt;
-      ft.text.alpha = Math.max(0, ft.life / 0.85);
+      ft.text.alpha = Math.max(0, ft.life / ft.maxLife);
       if (ft.life <= 0) {
         this.vfxLayer.removeChild(ft.text);
         ft.text.destroy();
@@ -698,22 +1181,20 @@ export class DungeonScene {
 
     this.entityLayer.sortableChildren = true;
 
-    // Fit Arena cleanly in usable viewport above bottom HUD + screen shake
+    // Fit Arena cleanly in viewport + screen shake
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
-    const hudReserveBottom = 110;
-    const usableH = Math.max(260, sh - hudReserveBottom);
-    const scale = Math.min(sw / ARENA_W, usableH / 620);
-    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 10 : 0;
-    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 10 : 0;
+    const scale = Math.max(sw / ARENA_W, sh / 620);
+    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
+    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
     this.worldLayer.scale.set(scale);
     this.worldLayer.position.set(
       (sw - ARENA_W * scale) / 2 + shakeX,
-      (usableH - 620 * scale) / 2 + shakeY,
+      (sh - 620 * scale) / 2 + shakeY,
     );
 
-    this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.1) {
+    this.hudEmitTimer += rawDt;
+    if (this.hudEmitTimer >= 0.08) {
       this.hudEmitTimer = 0;
       this.emitHud();
     }
@@ -726,8 +1207,20 @@ export class DungeonScene {
       maxHp: this.maxHp,
       mp: Math.round(this.mp),
       maxMp: this.maxMp,
-      wave: this.wave,
-      totalWaves: 3,
+      stage: this.stage,
+      bossCountdown: this.bossCountdown,
+      elapsedSec: Math.floor(this.elapsedSec),
+      bagCount: this.bagCount,
+      bagMax: this.bagMax,
+      sessionGold: this.sessionGold,
+      sessionExp: this.sessionExp,
+      sessionLight: this.sessionLight,
+      sessionShards: this.sessionShards,
+      bossDefeatedCount: this.bossDefeatedCount,
+      autoHunt: this.autoHunt,
+      speedMult: this.speedMult,
+      paused: this.paused,
+      recentLoot: this.recentLoot,
       bossName: boss ? boss.name : null,
       bossHp: boss ? Math.round(boss.hp) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
@@ -737,16 +1230,6 @@ export class DungeonScene {
       shieldActive: this.shieldTimer > 0,
       potions: this.potions,
       status: this.status,
-      reward:
-        this.status === 'victory'
-          ? {
-              gold: 240,
-              exp: 110,
-              residualLight: 85,
-              starShards: 3,
-              bossDefeated: true,
-            }
-          : undefined,
     });
   }
 

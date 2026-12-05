@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+:root {
+  --parchment-bg: #FBF7EE;
+  --parchment-card: #FFFDF8;
+  --parchment-soft: #F3EAD8;
+  --ink-primary: #2A231D;
+  --ink-muted: #6E6254;
+  --gold-main: #C9963B;
+  --gold-light: #F3D17A;
+  --gold-dark: #8B6420;
+  --navy-deep: #1E2944;
+  --navy-mid: #2C3D63;
+  --sky-accent: #4A7BD1;
+  --crimson-accent: #C94A5A;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+  margin: 0;
+  padding: 0;
+  background-color: var(--navy-deep);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif-kr {
+  font-family: 'Gowun Batang', serif;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Trendy Medieval Fantasy Panel Styling */
+.fantasy-panel {
+  background: linear-gradient(180deg, #FFFDF8 0%, #F7EFE0 100%);
+  border: 2px solid #C9963B;
+  box-shadow:
+    0 12px 32px rgba(20, 26, 46, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 2px rgba(201, 150, 59, 0.18);
+  border-radius: 14px;
+}
+
+.fantasy-hud-pill {
+  background: linear-gradient(180deg, rgba(255, 253, 248, 0.94) 0%, rgba(246, 237, 219, 0.94) 100%);
+  border: 1.5px solid #C9963B;
+  box-shadow:
+    0 6px 18px rgba(18, 24, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
+}
+
+.fantasy-navy-glass {
+  background: linear-gradient(180deg, rgba(30, 41, 68, 0.88) 0%, rgba(22, 30, 52, 0.92) 100%);
+  border: 1.5px solid rgba(243, 209, 122, 0.55);
+  box-shadow: 0 8px 24px rgba(10, 14, 28, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.fantasy-btn-gold {
+  background: linear-gradient(180deg, #F3C969 0%, #D49A35 100%);
+  border: 1.5px solid #8B6420;
+  color: #2A1E0E;
+  font-weight: 700;
+  box-shadow:
+    0 4px 12px rgba(139, 100, 32, 0.35),
+    inset 0 1px 0 rgba(255, 248, 224, 0.85);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.fantasy-btn-gold:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.fantasy-btn-gold:active {
+  transform: translateY(1px);
+}
+
+.fantasy-btn-navy {
+  background: linear-gradient(180deg, #324675 0%, #1F2D4E 100%);
+  border: 1.5px solid #C9963B;
+  color: #FFF8E7;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(15, 22, 42, 0.35);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.fantasy-btn-navy:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(201, 150, 59, 0.12);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(201, 150, 59, 0.55);
+  border-radius: 999px;
+}

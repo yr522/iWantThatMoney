@@ -1,0 +1,16 @@
+{
+  "name": "moratorium-rpg",
+  "private": true,
+  "version": "0.1.0-beta",
+  "description": "모라토리엄 : 빌린 낮의 도시 — 베타 플레이 프로토타입",
+  "workspaces": [
+    "packages/shared",
+    "apps/client",
+    "apps/server"
+  ],
+  "scripts": {
+    "dev:client": "npm --workspace=apps/client run dev",
+    "dev:server": "npm --workspace=apps/server run dev",
+    "build": "npm --workspace=packages/shared run build && npm --workspace=apps/client run build && npm --workspace=apps/server run build"
+  }
+}

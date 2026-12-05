@@ -15,6 +15,7 @@ import {
   Sparkles,
   MessageSquare,
   Backpack,
+  Flame,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -37,6 +38,7 @@ interface Props {
   onOpenQuests: () => void;
   onOpenPhotoMode: () => void;
   onEnterDungeon: () => void;
+  onOpenBossRaid: () => void;
   onTriggerSunset: () => void;
   onToggleBgm: () => void;
 }
@@ -58,6 +60,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenQuests,
   onOpenPhotoMode,
   onEnterDungeon,
+  onOpenBossRaid,
   onTriggerSunset,
   onToggleBgm,
 }) => {
@@ -270,10 +273,18 @@ export const PlazaHUD: React.FC<Props> = ({
 
           <button
             onClick={onEnterDungeon}
-            className="fantasy-btn-gold px-5 py-2.5 flex items-center gap-2 text-sm cursor-pointer"
+            className="fantasy-btn-gold px-4 py-2.5 flex items-center gap-1.5 text-xs md:text-sm cursor-pointer"
           >
             <Swords className="w-4 h-4" />
-            일던 자동사냥 입장
+            일던 자동사냥
+          </button>
+
+          <button
+            onClick={onOpenBossRaid}
+            className="fantasy-btn-navy px-4 py-2.5 flex items-center gap-1.5 text-xs md:text-sm cursor-pointer border-[#F97316]"
+          >
+            <Flame className="w-4 h-4 text-[#FB923C]" />
+            보스 레이드
           </button>
         </div>
       </div>

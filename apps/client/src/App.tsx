@@ -13,14 +13,16 @@ import type {
   ShopItemDef,
   WeaponId,
 } from '@moratorium/shared';
-import { BAG_MAX_SLOTS, DAILY_QUESTS, ENHANCE_TABLE, RARITY_META } from '@moratorium/shared';
+import { BAG_MAX_SLOTS, DAILY_QUESTS, ENHANCE_TABLE, RARITY_META, STARTER_CLASSES } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
+import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
 import { PlazaNetworkClient } from './network/plazaClient';
 import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { PlazaHUD } from './components/PlazaHUD';
 import { DungeonHUD } from './components/DungeonHUD';
+import { BossRaidHUD, type RaidRankEntry } from './components/BossRaidHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
@@ -30,8 +32,26 @@ import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v1';
 const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
+const STORAGE_RAID_RANK_KEY = 'moratorium_beta_raid_rank_v1';
 
-type ScreenMode = 'title' | 'plaza' | 'dungeon';
+type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss';
+
+const DEFAULT_LEADERBOARD: RaidRankEntry[] = [
+  { nickname: '기사단장 발렌', className: '기사', clearTimeSec: 38.4 },
+  { nickname: '별빛 리나', className: '마법사', clearTimeSec: 44.7 },
+  { nickname: '청풍 카이', className: '검사', clearTimeSec: 51.2 },
+  { nickname: '안내원 세라', className: '치유사', clearTimeSec: 63.5 },
+];
+
+function loadLeaderboard(): RaidRankEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_RAID_RANK_KEY);
+    if (raw) return JSON.parse(raw) as RaidRankEntry[];
+  } catch {
+    // ignore
+  }
+  return DEFAULT_LEADERBOARD;
+}
 
 function loadProfile(): CharacterProfile | null {
   try {
@@ -71,6 +91,9 @@ export function App() {
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
+  const [useAiCompanion, setUseAiCompanion] = useState(true);
+  const [raidLeaderboard, setRaidLeaderboard] = useState<RaidRankEntry[]>(() => loadLeaderboard());
   const [photoMode, setPhotoMode] = useState(false);
   const [sunsetActive, setSunsetActive] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
@@ -78,6 +101,7 @@ export function App() {
   const [onlineCount, setOnlineCount] = useState(1);
   const [dungeonRunId, setDungeonRunId] = useState(0);
   const [dungeonHud, setDungeonHud] = useState<DungeonHudSnapshot | null>(null);
+  const [bossHud, setBossHud] = useState<BossRaidHudSnapshot | null>(null);
   const [chats, setChats] = useState<ChatMessage[]>([
     {
       id: 'sys_welcome',
@@ -95,6 +119,7 @@ export function App() {
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaScene | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
+  const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
 
   // Persist state locally + auto-sync to server (protects X in-app WKWebView users!)
@@ -229,6 +254,18 @@ export function App() {
         );
         dungeonSceneRef.current = scene;
         scene.init();
+      } else if (screen === 'boss') {
+        const scene = new BossRaidScene(
+          app,
+          profile,
+          useAiCompanion,
+          (snap) => setBossHud(snap),
+          () => {
+            setProfile((prev) => (prev ? { ...prev, potions: Math.max(0, prev.potions - 1) } : prev));
+          },
+        );
+        bossSceneRef.current = scene;
+        scene.init();
       }
     })();
 
@@ -240,6 +277,8 @@ export function App() {
       plazaSceneRef.current = null;
       dungeonSceneRef.current?.destroy();
       dungeonSceneRef.current = null;
+      bossSceneRef.current?.destroy();
+      bossSceneRef.current = null;
       if (pixiAppRef.current) {
         pixiAppRef.current.destroy(true);
         pixiAppRef.current = null;
@@ -249,7 +288,7 @@ export function App() {
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen;
+    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen || bossLobbyOpen;
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -258,11 +297,12 @@ export function App() {
         setInventoryOpen(false);
         setShopOpen(false);
         setQuestOpen(false);
+        setBossLobbyOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen]);
+  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen, bossLobbyOpen]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -592,6 +632,53 @@ export function App() {
     setScreen('plaza');
   };
 
+  const handleExitBossRaid = (claimReward: boolean) => {
+    if (claimReward && bossHud?.status === 'victory' && bossHud.reward && profile) {
+      const r = bossHud.reward;
+      const clearSec = bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1));
+      const nextBoard = [
+        ...raidLeaderboard.filter((e) => !e.isSelf),
+        {
+          nickname: profile.nickname,
+          className: STARTER_CLASSES[profile.classId].name,
+          clearTimeSec: clearSec,
+          isSelf: true,
+        },
+      ]
+        .sort((a, b) => a.clearTimeSec - b.clearTimeSec)
+        .slice(0, 5);
+      setRaidLeaderboard(nextBoard);
+      localStorage.setItem(STORAGE_RAID_RANK_KEY, JSON.stringify(nextBoard));
+
+      setProfile((prev) => {
+        if (!prev) return prev;
+        let nextExp = prev.exp + r.exp;
+        let nextLvl = prev.level;
+        let nextMaxExp = prev.maxExp;
+        while (nextExp >= nextMaxExp) {
+          nextExp -= nextMaxExp;
+          nextLvl += 1;
+          nextMaxExp = Math.round(nextMaxExp * 1.32);
+        }
+        const mergedInv = [...(prev.inventory ?? []), r.epicDrop].slice(0, BAG_MAX_SLOTS);
+        return {
+          ...prev,
+          title: '탐욕을 꺾은 자',
+          level: nextLvl,
+          exp: nextExp,
+          maxExp: nextMaxExp,
+          gold: prev.gold + r.gold,
+          starShards: prev.starShards + r.starShards,
+          enhanceStones: (prev.enhanceStones ?? 0) + r.enhanceStones,
+          inventory: mergedInv,
+        };
+      });
+      incrementQuest('dq_boss', 1);
+    }
+    setBossHud(null);
+    setScreen('plaza');
+  };
+
   if (screen === 'title' || !profile) {
     return (
       <TitleCreateScreen
@@ -637,6 +724,7 @@ export function App() {
             plazaSceneRef.current?.setZoom(1.25);
           }}
           onEnterDungeon={() => setScreen('dungeon')}
+          onOpenBossRaid={() => setBossLobbyOpen(true)}
           onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
           onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
         />
@@ -668,6 +756,85 @@ export function App() {
           onExitPlaza={handleExitDungeon}
           onRetry={() => setDungeonRunId((n) => n + 1)}
         />
+      )}
+
+      {/* Boss Raid HUD */}
+      {screen === 'boss' && bossHud && (
+        <BossRaidHUD
+          profile={profile}
+          hud={bossHud}
+          leaderboard={raidLeaderboard}
+          onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
+          onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
+          onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
+          onDash={() => bossSceneRef.current?.triggerDash()}
+          onPotion={() => bossSceneRef.current?.triggerPotion()}
+          onExitPlaza={handleExitBossRaid}
+          onRetry={() => setDungeonRunId((n) => n + 1)}
+        />
+      )}
+
+      {/* Boss Raid Lobby Modal */}
+      {bossLobbyOpen && (
+        <div className="fixed inset-0 z-50 bg-[#121420]/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fantasy-panel w-full max-w-lg p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#D4BA8B] pb-2.5">
+              <div>
+                <div className="text-[11px] font-black text-[#C2410C]">수동 액션 · 주간 보스 레이드</div>
+                <h2 className="font-serif-kr text-xl font-bold text-[#241C15]">탐욕의 사도 · 루브릭</h2>
+              </div>
+              <button
+                onClick={() => setBossLobbyOpen(false)}
+                className="px-2.5 py-1 rounded bg-[#EFE2C6] text-xs font-bold cursor-pointer"
+              >
+                닫기
+              </button>
+            </div>
+
+            <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
+              <div>• <strong>패턴 3종</strong>: 전방 부채꼴 강타 / 추적 낙뢰 3연타 / 2페이즈 십자 심판 &amp; 황금 수호석</div>
+              <div>• <strong>클리어 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「탐욕을 꺾은 자」</strong></div>
+            </div>
+
+            <label className="flex items-center justify-between bg-[#F6EEDC] border-2 border-[#C9963B] rounded p-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-black text-[#1E2944]">동료 치유사 세라와 함께 입장 (AI 지원)</div>
+                <div className="text-[11px] text-[#6E6254]">7초마다 체력을 회복해 주며, 솔로 도전 시 해제할 수 있습니다.</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={useAiCompanion}
+                onChange={(e) => setUseAiCompanion(e.target.checked)}
+                className="w-5 h-5 accent-[#C9963B]"
+              />
+            </label>
+
+            <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3">
+              <div className="text-xs font-black text-[#1E2944] mb-1.5">🏆 주간 타임어택 랭킹 TOP 5</div>
+              <div className="space-y-1">
+                {raidLeaderboard.slice(0, 5).map((r, i) => (
+                  <div key={`${r.nickname}_${i}`} className="flex justify-between text-xs px-2 py-1 rounded bg-[#FAF4E8]">
+                    <span>
+                      <strong>#{i + 1}</strong> {r.nickname} ({r.className})
+                    </span>
+                    <span className="font-mono font-bold">{r.clearTimeSec.toFixed(1)}초</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={() => {
+                setBossLobbyOpen(false);
+                setPhotoMode(false);
+                setScreen('boss');
+              }}
+              className="fantasy-btn-gold w-full py-3 text-sm cursor-pointer"
+            >
+              🔥 보스 레이드 출격!
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Modals */}

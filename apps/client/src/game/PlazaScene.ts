@@ -253,7 +253,7 @@ export class PlazaScene {
   private async buildParallaxAndPlaza() {
     // Try loading downloaded Ansimuz mountain parallax
     try {
-      const tex = await PIXI.Assets.load('/assets/bg/parallax-mountain.png');
+      const tex = await PIXI.Assets.load('./assets/bg/parallax-mountain.png');
       tex.source.scaleMode = 'nearest';
       const spr = new PIXI.Sprite(tex);
       spr.width = WORLD_WIDTH;

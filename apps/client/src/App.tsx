@@ -104,6 +104,7 @@ export function App() {
     const timer = window.setTimeout(async () => {
       try {
         const host = window.location.hostname || 'localhost';
+        if (host !== 'localhost' && host !== '127.0.0.1') return;
         const res = await fetch(`http://${host}:2567/api/profile/save`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -522,6 +523,7 @@ export function App() {
       // Server-verified idempotent run settlement (with graceful offline fallback)
       try {
         const host = window.location.hostname || 'localhost';
+        if (host !== 'localhost' && host !== '127.0.0.1') throw new Error('static');
         const res = await fetch(`http://${host}:2567/api/dungeon/settle`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

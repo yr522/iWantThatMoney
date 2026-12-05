@@ -23,6 +23,11 @@ export class PlazaNetworkClient {
     this.disconnect();
 
     const host = window.location.hostname || 'localhost';
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    if (!isLocal) {
+      this.cb.onStatusChange(false, 1);
+      return;
+    }
     const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const url = `${wsProtocol}://${host}:2567/plaza`;
 

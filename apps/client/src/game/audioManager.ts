@@ -19,7 +19,7 @@ class AudioManager {
   public toggleBgm(): boolean {
     if (typeof window === 'undefined') return false;
     if (!this.bgm) {
-      this.bgm = new Audio('/assets/audio/village-bgm.mp3');
+      this.bgm = new Audio('./assets/audio/village-bgm.mp3');
       this.bgm.loop = true;
       this.bgm.volume = 0.28;
     }

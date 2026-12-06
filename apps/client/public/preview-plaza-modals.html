@@ -16,7 +16,7 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .stage{position:relative;width:1280px;height:720px;background:#2A3250;overflow:hidden;flex:none}
 .stage .hint{position:absolute;left:24px;top:20px;color:#8A93B5;font-size:13px}
 .dim{position:absolute;inset:0;background:var(--dim);display:flex;align-items:center;justify-content:center}
-.modal{width:720px;height:540px;background:var(--sheet);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(10,14,26,0.35)}
+.modal{width:720px;max-height:580px;background:var(--sheet);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(10,14,26,0.35)}
 .hd{height:60px;flex:none;display:flex;align-items:center;padding:0 12px 0 24px;border-bottom:1px solid var(--line2)}
 .hd .t{flex:1}
 .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--hint);font-weight:700;text-transform:uppercase;line-height:1.2}
@@ -26,7 +26,8 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .chip small{font-size:12px;color:var(--sub);font-weight:600}
 .x{width:36px;height:36px;border:1px solid transparent;background:transparent;border-radius:8px;font-size:22px;color:var(--sub)}
 .x:hover{background:var(--zone)}
-.bd{flex:1;overflow:auto;padding:20px 24px;min-height:0}
+.bd{flex:1;overflow:auto;padding:18px 24px;min-height:0;scrollbar-width:none}
+.bd::-webkit-scrollbar{display:none}
 .ft{flex:none;border-top:1px solid var(--line2);padding:14px 24px;display:flex;justify-content:flex-end;gap:10px;align-items:center}
 .ft .note{margin-right:auto;font-size:13px;color:var(--sub)}
 .btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600}
@@ -47,6 +48,19 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .g5{grid-template-columns:repeat(5,1fr)}
 .g2{grid-template-columns:repeat(2,1fr)}
 .g7{grid-template-columns:repeat(7,1fr)}
+.g6{grid-template-columns:repeat(6,1fr);gap:6px}
+.wscroll{display:flex;flex-wrap:nowrap;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.wscroll::-webkit-scrollbar{display:none}
+.wcard{position:relative;flex:none;width:112px;height:244px;border-radius:12px;background:var(--sheet2);border:1px solid var(--line2);overflow:hidden;cursor:pointer;display:flex;flex-direction:column;justify-content:flex-end;padding:0;text-align:left}
+.wcard.on{border:2px solid var(--cta)}
+.wcard .wcap{background:rgba(26,34,56,0.82);color:#fff;padding:8px 8px 7px}
+.wcard .wcap .n{font-size:12px;font-weight:700;line-height:1.2}
+.wcard .wcap .s{font-size:11px;color:var(--gold);margin-top:2px}
+.bgrid{max-height:210px;overflow-y:auto;scrollbar-width:none}
+.bgrid::-webkit-scrollbar{display:none}
+.bitem{position:relative;aspect-ratio:1/1;border-radius:10px;background:var(--sheet2);border:1px solid var(--line2);overflow:hidden;cursor:pointer;padding:0}
+.bitem.on{border:2px solid var(--cta)}
+.bitem .lv{position:absolute;top:5px;right:6px;font-size:11px;font-weight:800;color:var(--ink);background:rgba(250,246,238,0.88);padding:1px 4px;border-radius:4px;line-height:1.2}
 .item{position:relative;text-align:center;padding:12px 6px 10px;cursor:pointer;overflow:hidden}
 .item.on{border:2px solid var(--cta);padding:11px 5px 9px}
 .item .ic{height:44px;width:44px;margin:4px auto 8px;border-radius:10px;background:var(--sheet2);border:1px solid var(--line2)}
@@ -126,7 +140,7 @@ h4{font-size:13px;font-weight:800;color:var(--sub);margin-bottom:8px}
 
 <script>
 var KEYS=[["wardrobe","옷장"],["bag","가방"],["enhance","강화"],["shop","상점"],["craft","제작"],["market","거래소"],["quest","퀘스트"],["reward","보상"],["settings","설정"]];
-var S={tab:{},mail:0,open:null};
+var S={tab:{},mail:0,bag:1,open:null};
 function seg(k,list){var a=S.tab[k]||0;return '<div class="seg">'+list.map(function(t,i){return '<button data-tab="'+i+'" class="'+(i==a?'on':'')+'">'+t+'</button>'}).join('')+'</div>'}
 function shell(en,ko,body,foot,cur){
   return '<div class="modal"><div class="hd"><div class="t"><div class="eyebrow">'+en+'</div><div class="title">'+ko+'</div></div>'+
@@ -142,16 +156,36 @@ V.wardrobe=function(){
   var grid;
   if(a==4){var cols=["#1E2944","#E5A032","#B5483F","#2F7D5B","#3B6FB6","#7A4FB0","#F3ECDD","#8A8DA0"],nm=["미드나이트","앰버","브릭","포레스트","오션","바이올렛","크림","그레이"];
     grid='<div class="grid g4">'+cols.map(function(c,i){return '<div class="card item sel'+(i==1?' on':'')+'"><div class="sw" style="background:'+c+'"></div><div class="n">'+nm[i]+'</div><div class="s">염료 x'+(i+2)+'</div></div>'}).join('')+'</div>'}
-  else grid='<div class="grid g4">'+data.map(function(d,i){return item(d[0],d[1],d[2],i==0)}).join('')+'</div>';
+  else grid='<div class="wscroll">'+data.map(function(d,i){return '<button class="wcard sel'+(i==0?' on':'')+'"><div class="rk r-'+d[2]+'"></div><div class="wcap"><div class="n">'+d[0]+'</div><div class="s">'+d[1]+'</div></div></button>'}).join('')+'</div>';
   var body='<div class="cols"><div style="width:196px;flex:none"><div class="av"><div class="h"></div><div class="bo"></div><div class="lb">미리보기</div></div></div><div class="l">'+seg('wardrobe',names)+grid+'</div></div>';
   return shell("Wardrobe","옷장",body,'<span class="note">변경 사항 1개</span><button class="btn">초기화</button><button class="btn pri">적용</button>')};
 
 V.bag=function(){
   var slots=["무기","방어구","투구","장갑","신발","장신구"],eq=[1,1,1,0,1,0];
-  var s='<div class="grid g3" style="grid-template-columns:repeat(6,1fr)">'+slots.map(function(n,i){return '<div class="empty'+(eq[i]?' f':'')+'">'+n+'<span style="font-weight:600;color:var(--hint)">'+(eq[i]?'+'+(i+3):'비어 있음')+'</span></div>'}).join('')+'</div>';
-  var its=[["낡은 검","+3","n"],["강철 검","+7","r"],["은빛 갑옷","+5","r"],["수호 방패","+2","e"],["체력 물약","x12","n"],["마나 물약","x8","n"],["별빛 반지","+1","e"],["용린 망토","+0","l"],["철 투구","+4","n"],["가죽 장화","+2","n"]];
-  var g='<div class="grid g4">'+its.map(function(d,i){return item(d[0],RL[d[2]]+" · "+d[1],d[2],i==1)}).join('')+'</div>';
-  var body='<div class="cols"><div class="l"><h4>장착 중 (4/6)</h4>'+s+'<h4 class="mt">보유 아이템 (10/40)</h4>'+g+'</div><div class="side"><div class="ink"><div class="k">희귀 · 무기</div><h3>강철 검 +7</h3><p>잘 벼려진 강철로 만든 검. 광장 밖 몬스터에게 안정적인 피해를 준다.</p><div style="margin:12px 0 14px"><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>공격력</span><b style="color:#F2D694">+128</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>치명타율</span><b style="color:#F2D694">+4%</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>판매가</span><b style="color:#F2D694">2,400 G</b></div></div><div style="display:flex;flex-direction:column;gap:8px"><button class="btn pri block">장착</button><button class="btn block">판매</button></div></div></div></div>';
+  var s='<div class="grid" style="grid-template-columns:repeat(6,1fr);gap:6px">'+slots.map(function(n,i){return '<div class="empty'+(eq[i]?' f':'')+'">'+n+'<span style="font-weight:600;color:var(--hint)">'+(eq[i]?'+'+(i+3):'비어 있음')+'</span></div>'}).join('')+'</div>';
+  var its=[
+    ["낡은 검","+3","n","무기","초보 모험가가 쓰는 기본 검.","+42","+1%","400 G"],
+    ["강철 검","+7","r","무기","잘 벼려진 강철로 만든 검. 광장 밖 몬스터에게 안정적인 피해를 준다.","+128","+4%","2,400 G"],
+    ["은빛 갑옷","+5","r","방어구","가벼우면서 튼튼한 은빛 판금 갑옷.","+96","+2%","3,100 G"],
+    ["수호 방패","+2","e","방패","강한 충격도 막아내는 수호 기사의 방패.","+74","+3%","4,200 G"],
+    ["체력 물약","x12","n","소모품","사용 시 HP를 300 즉시 회복한다.","-","-","120 G"],
+    ["마나 물약","x8","n","소모품","사용 시 MP를 200 즉시 회복한다.","-","-","150 G"],
+    ["별빛 반지","+1","e","장신구","은은한 별빛이 깃든 반지.","+32","+6%","5,000 G"],
+    ["용린 망토","+0","l","장식","전설의 비늘로 엮은 망토.","+88","+8%","12,000 G"],
+    ["철 투구","+4","n","투구","단단한 철제 투구.","+48","+1%","900 G"],
+    ["가죽 장화","+2","n","신발","발걸음이 가벼워지는 가죽 장화.","+26","+2%","650 G"],
+    ["강화석","x15","r","재료","장비 강화에 사용되는 핵심 재료.","-","-","520 G"],
+    ["철광석","x42","n","재료","대장간 제작에 쓰이는 기본 광석.","-","-","18 G"],
+    ["루비 귀걸이","+3","e","장신구","마력을 증폭시키는 붉은 보석 귀걸이.","+44","+5%","4,600 G"],
+    ["사냥꾼 활","+6","r","무기","빠른 연사가 가능한 경량 활.","+115","+7%","2,800 G"],
+    ["비단 장갑","+1","n","장갑","손놀림을 부드럽게 해주는 장갑.","+19","+3%","500 G"],
+    ["보호 주문서","x2","e","소모품","강화 실패 시 수치 하락을 막아준다.","-","-","3,500 G"],
+    ["귀환 두루마리","x5","n","소모품","즉시 광장으로 돌아온다.","-","-","80 G"],
+    ["고대 부적","+4","l","장신구","오래된 수호의 힘이 깃든 부적.","+65","+9%","9,800 G"]
+  ];
+  var bi=S.bag!=null?S.bag:1, cur=its[bi]||its[1];
+  var g='<div class="bgrid"><div class="grid g6">'+its.map(function(d,i){return '<button class="bitem'+(i==bi?' on':'')+'" data-bag="'+i+'" title="'+d[0]+'"><div class="rk r-'+d[2]+'"></div><span class="lv">'+d[1]+'</span></button>'}).join('')+'</div></div>';
+  var body='<div class="cols"><div class="l"><h4>장착 중 (4/6)</h4>'+s+'<h4 class="mt">보유 아이템 (18/40)</h4>'+g+'</div><div class="side"><div class="ink"><div class="k">'+RL[cur[2]]+' · '+cur[3]+'</div><h3>'+cur[0]+' '+cur[1]+'</h3><p>'+cur[4]+'</p><div style="margin:12px 0 14px"><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>주요 스탯</span><b style="color:#F2D694">'+cur[5]+'</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>치명타율</span><b style="color:#F2D694">'+cur[6]+'</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>판매가</span><b style="color:#F2D694">'+cur[7]+'</b></div></div><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1">장착</button><button class="btn" style="flex:1">판매</button></div></div></div></div>';
   return shell("Inventory","가방",body,null,true)};
 
 V.enhance=function(){
@@ -235,6 +269,8 @@ dim.addEventListener('click',function(e){
   if(tabBtn){S.tab[S.open]=+tabBtn.getAttribute('data-tab');open(S.open);return}
   var mailBtn=t.closest('[data-mail]');
   if(mailBtn){S.mail=+mailBtn.getAttribute('data-mail');open(S.open);return}
+  var bagBtn=t.closest('[data-bag]');
+  if(bagBtn){S.bag=+bagBtn.getAttribute('data-bag');open(S.open);return}
   var s=t.closest('.sel');
   if(s){var p=s.parentNode;[].forEach.call(p.children,function(c){c.classList.remove('on')});s.classList.add('on')}
   var sg=t.closest('.seg button');

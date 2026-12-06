@@ -422,6 +422,61 @@ export const OUTFIT_PRESETS = ['#F8FAFC', '#2A4B9B', '#27293D', '#C94A5A', '#3B8
 export const DAILY_GOLD_SOFT_CAP = 3000;
 export const BAG_MAX_SLOTS = 20;
 
+export const ADVANCEMENT_META: Record<
+  StarterClassId,
+  { name: string; title: string; bonusAtk: number; bonusHp: number; bonusDef: number; description: string }
+> = {
+  knight: {
+    name: '성기사',
+    title: '태양의 성기사',
+    bonusAtk: 14,
+    bonusHp: 90,
+    bonusDef: 8,
+    description: '빛의 맹세를 완수한 수호자. 체력과 방어력, 공격력이 대폭 상승합니다.',
+  },
+  healer: {
+    name: '성좌 사제',
+    title: '별빛의 사제',
+    bonusAtk: 15,
+    bonusHp: 75,
+    bonusDef: 6,
+    description: '성좌의 가호를 직접 부리는 상위 치유사. 마법 공격력과 생존력이 크게 상승합니다.',
+  },
+  mage: {
+    name: '대마도사',
+    title: '잔광의 대마도사',
+    bonusAtk: 20,
+    bonusHp: 65,
+    bonusDef: 5,
+    description: '별빛과 잔광을 완벽히 다루는 마법의 정점. 폭발적인 공격력을 얻습니다.',
+  },
+  swordsman: {
+    name: '검성',
+    title: '바람의 검성',
+    bonusAtk: 19,
+    bonusHp: 80,
+    bonusDef: 6,
+    description: '찰나의 발도술을 완성한 검의 달인. 공격력과 기동 전투력이 대폭 상승합니다.',
+  },
+};
+
+export const ATTENDANCE_REWARDS: Array<{
+  day: number;
+  label: string;
+  gold: number;
+  stones: number;
+  shards: number;
+  potions?: number;
+}> = [
+  { day: 1, label: '200G + 강화석 3개', gold: 200, stones: 3, shards: 0 },
+  { day: 2, label: '300G + 물약 3개', gold: 300, stones: 0, shards: 0, potions: 3 },
+  { day: 3, label: '별빛 조각 3개 + 강화석 4개', gold: 150, stones: 4, shards: 3 },
+  { day: 4, label: '450G + 강화석 5개', gold: 450, stones: 5, shards: 0 },
+  { day: 5, label: '별빛 조각 5개 + 300G', gold: 300, stones: 2, shards: 5 },
+  { day: 6, label: '600G + 강화석 8개', gold: 600, stones: 8, shards: 2 },
+  { day: 7, label: '★ 1,000G + 조각 10 + 석 12', gold: 1000, stones: 12, shards: 10 },
+];
+
 export const ENHANCE_TABLE: Array<{
   level: number;
   goldCost: number;

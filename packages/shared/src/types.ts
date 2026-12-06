@@ -59,6 +59,16 @@ export interface EquippedGear {
   necklace: EquipmentItem | null;
 }
 
+export interface SocialBookmark {
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  level: number;
+  title: string;
+  bio: string;
+  appearance: AvatarAppearance;
+}
+
 export interface CharacterProfile {
   id: string;
   recoveryCode?: string;
@@ -66,6 +76,7 @@ export interface CharacterProfile {
   title: string;
   bio: string;
   classId: StarterClassId;
+  advancedClass?: string | null;
   level: number;
   exp: number;
   maxExp: number;
@@ -76,6 +87,12 @@ export interface CharacterProfile {
   residualLight: number;
   starShards: number;
   potions: number;
+  attendanceDays?: number;
+  lastAttendanceDate?: string;
+  lastActiveAt?: number;
+  bookmarkedOcs?: SocialBookmark[];
+  oathPartner?: { id: string; nickname: string; date: string } | null;
+  blockedIds?: string[];
   appearance: AvatarAppearance;
   equippedGear?: EquippedGear;
   inventory?: EquipmentItem[];

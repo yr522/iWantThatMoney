@@ -9,11 +9,20 @@ import type {
   EquipSlot,
   EquipmentItem,
   OutfitId,
+  PlazaPlayerSnapshot,
   QuestProgress,
   ShopItemDef,
   WeaponId,
 } from '@moratorium/shared';
-import { BAG_MAX_SLOTS, DAILY_QUESTS, ENHANCE_TABLE, RARITY_META, STARTER_CLASSES } from '@moratorium/shared';
+import {
+  ADVANCEMENT_META,
+  ATTENDANCE_REWARDS,
+  BAG_MAX_SLOTS,
+  DAILY_QUESTS,
+  ENHANCE_TABLE,
+  RARITY_META,
+  STARTER_CLASSES,
+} from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
@@ -27,6 +36,8 @@ import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
+import { SocialHubModal } from './components/SocialHubModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
@@ -91,6 +102,10 @@ export function App() {
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  const [socialHubOpen, setSocialHubOpen] = useState(false);
+  const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
+  const [currentChannel, setCurrentChannel] = useState(1);
+  const [offlineRewardAvailable, setOfflineRewardAvailable] = useState(true);
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
   const [useAiCompanion, setUseAiCompanion] = useState(true);
   const [raidLeaderboard, setRaidLeaderboard] = useState<RaidRankEntry[]>(() => loadLeaderboard());
@@ -207,6 +222,7 @@ export function App() {
             setPhotoMode(false);
             setScreen('dungeon');
           },
+          onSelectPlayer: (target) => setSelectedPlayer(target),
           onMoveSync: (x, y, facing, moving) => {
             netRef.current?.sendMove(x, y, facing, moving);
           },
@@ -288,7 +304,7 @@ export function App() {
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen || bossLobbyOpen;
+    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen || bossLobbyOpen || socialHubOpen || Boolean(selectedPlayer);
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -298,11 +314,13 @@ export function App() {
         setShopOpen(false);
         setQuestOpen(false);
         setBossLobbyOpen(false);
+        setSocialHubOpen(false);
+        setSelectedPlayer(null);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen, bossLobbyOpen]);
+  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen, bossLobbyOpen, socialHubOpen, selectedPlayer]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -679,6 +697,133 @@ export function App() {
     setScreen('plaza');
   };
 
+  const handleClaimAttendance = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    setProfile((prev) => {
+      if (!prev || prev.lastAttendanceDate === today) return prev;
+      const nextDay = ((prev.attendanceDays ?? 0) % 7) + 1;
+      const rew = ATTENDANCE_REWARDS[nextDay - 1];
+      audioManager.playCoin();
+      return {
+        ...prev,
+        attendanceDays: nextDay,
+        lastAttendanceDate: today,
+        gold: prev.gold + rew.gold,
+        enhanceStones: (prev.enhanceStones ?? 0) + rew.stones,
+        starShards: prev.starShards + rew.shards,
+        potions: prev.potions + (rew.potions ?? 0),
+      };
+    });
+  };
+
+  const handleClaimOfflineReward = () => {
+    if (!offlineRewardAvailable) return;
+    setOfflineRewardAvailable(false);
+    setProfile((prev) => {
+      if (!prev) return prev;
+      let nextExp = prev.exp + 85;
+      let nextLvl = prev.level;
+      let nextMaxExp = prev.maxExp;
+      while (nextExp >= nextMaxExp) {
+        nextExp -= nextMaxExp;
+        nextLvl += 1;
+        nextMaxExp = Math.round(nextMaxExp * 1.32);
+      }
+      audioManager.playHeal();
+      return {
+        ...prev,
+        level: nextLvl,
+        exp: nextExp,
+        maxExp: nextMaxExp,
+        gold: prev.gold + 180,
+        enhanceStones: (prev.enhanceStones ?? 0) + 3,
+      };
+    });
+  };
+
+  const handleAdvanceClass = () => {
+    setProfile((prev) => {
+      if (!prev || prev.advancedClass || prev.level < 5) return prev;
+      const adv = ADVANCEMENT_META[prev.classId];
+      audioManager.playHeal();
+      return {
+        ...prev,
+        advancedClass: adv.name,
+        title: adv.title,
+      };
+    });
+  };
+
+  const handleToggleBookmark = (target: PlazaPlayerSnapshot) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const cur = prev.bookmarkedOcs ?? [];
+      const exists = cur.some((b) => b.id === target.id);
+      const next = exists
+        ? cur.filter((b) => b.id !== target.id)
+        : [
+            ...cur,
+            {
+              id: target.id,
+              nickname: target.nickname,
+              classId: target.classId,
+              level: target.level,
+              title: target.title,
+              bio: '',
+              appearance: target.appearance,
+            },
+          ];
+      return { ...prev, bookmarkedOcs: next };
+    });
+  };
+
+  const handleProposeOath = (target: PlazaPlayerSnapshot) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      audioManager.playHeal();
+      return {
+        ...prev,
+        oathPartner: { id: target.id, nickname: target.nickname, date: new Date().toISOString().slice(0, 10) },
+      };
+    });
+  };
+
+  const handleWhisper = (target: PlazaPlayerSnapshot, msg: string) => {
+    if (!profile) return;
+    setChats((prev) => [
+      ...prev.slice(-39),
+      {
+        id: `wh_${Date.now()}`,
+        senderId: profile.id,
+        senderName: `귓속말 → ${target.nickname}`,
+        senderClass: profile.classId,
+        text: msg,
+        timestamp: Date.now(),
+        system: true,
+      },
+    ]);
+  };
+
+  const handleBlockPlayer = (target: PlazaPlayerSnapshot) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const next = Array.from(new Set([...(prev.blockedIds ?? []), target.id]));
+      return { ...prev, blockedIds: next };
+    });
+  };
+
+  const handleUnblockPlayer = (id: string) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return { ...prev, blockedIds: (prev.blockedIds ?? []).filter((b) => b !== id) };
+    });
+  };
+
+  const hubNotification =
+    offlineRewardAvailable ||
+    (profile ? profile.lastAttendanceDate !== new Date().toISOString().slice(0, 10) : false) ||
+    (profile ? !profile.advancedClass && profile.level >= 5 : false);
+
   if (screen === 'title' || !profile) {
     return (
       <TitleCreateScreen
@@ -708,17 +853,20 @@ export function App() {
           profile={profile}
           worldLight={worldLight}
           onlineCount={onlineCount}
+          currentChannel={currentChannel}
           wsConnected={wsConnected}
           sunsetActive={sunsetActive}
           bgmOn={bgmOn}
           chats={chats}
           claimableQuests={claimableQuests}
+          hubNotification={hubNotification}
           onSendChat={handleSendChat}
           onEmote={handleEmote}
           onOpenWardrobe={() => setWardrobeOpen(true)}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenShop={() => setShopOpen(true)}
           onOpenQuests={() => setQuestOpen(true)}
+          onOpenSocialHub={() => setSocialHubOpen(true)}
           onOpenPhotoMode={() => {
             setPhotoMode(true);
             plazaSceneRef.current?.setZoom(1.25);
@@ -873,6 +1021,47 @@ export function App() {
           questProgress={questProgress}
           onClose={() => setQuestOpen(false)}
           onClaim={handleClaimQuest}
+        />
+      )}
+
+      {socialHubOpen && (
+        <SocialHubModal
+          profile={profile}
+          currentChannel={currentChannel}
+          offlineRewardAvailable={offlineRewardAvailable}
+          onClose={() => setSocialHubOpen(false)}
+          onClaimAttendance={handleClaimAttendance}
+          onClaimOfflineReward={handleClaimOfflineReward}
+          onAdvanceClass={handleAdvanceClass}
+          onChangeChannel={(ch) => {
+            setCurrentChannel(ch);
+            setChats((prev) => [
+              ...prev.slice(-39),
+              {
+                id: `ch_${Date.now()}`,
+                senderId: 'system',
+                senderName: '안내',
+                senderClass: 'knight',
+                text: `솔라리스 중앙 광장 CH.${ch}(으)로 이동했습니다.`,
+                timestamp: Date.now(),
+                system: true,
+              },
+            ]);
+          }}
+          onUnblock={handleUnblockPlayer}
+        />
+      )}
+
+      {selectedPlayer && (
+        <PlayerProfileModal
+          target={selectedPlayer}
+          isBookmarked={(profile.bookmarkedOcs ?? []).some((b) => b.id === selectedPlayer.id)}
+          isOathPartner={profile.oathPartner?.id === selectedPlayer.id}
+          onClose={() => setSelectedPlayer(null)}
+          onToggleBookmark={handleToggleBookmark}
+          onProposeOath={handleProposeOath}
+          onWhisper={handleWhisper}
+          onBlock={handleBlockPlayer}
         />
       )}
     </div>

@@ -127,6 +127,7 @@ const AMBIENT_NPCS: Array<PlazaPlayerSnapshot & { lines: string[] }> = [
 export interface PlazaSceneOptions {
   profile: CharacterProfile;
   onEnterDungeon: () => void;
+  onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
   onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean) => void;
   onSunsetStateChange: (active: boolean) => void;
 }
@@ -146,6 +147,8 @@ export class PlazaScene {
   private portalGlow = new PIXI.Graphics();
 
   private actors = new Map<string, AvatarActor>();
+  private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
+  private blockedIds = new Set<string>();
   private selfActor!: AvatarActor;
   private keys = new Set<string>();
   private clickTarget: { x: number; y: number } | null = null;
@@ -384,8 +387,16 @@ export class PlazaScene {
     sprite.anchor.set(0.5, 0.94);
     sprite.scale.set(1.65);
 
+    const badge = snapshot.isNpc
+      ? '[NPC] '
+      : snapshot.level <= 4
+        ? '🌱 '
+        : snapshot.level >= 10
+          ? '👑 '
+          : '';
+
     const nameTag = new PIXI.Text({
-      text: snapshot.isNpc ? `[NPC] ${snapshot.nickname}` : `Lv.${snapshot.level} ${snapshot.nickname}`,
+      text: snapshot.isNpc ? `${badge}${snapshot.nickname}` : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`,
       style: {
         fontFamily: 'Pretendard, sans-serif',
         fontSize: 12,
@@ -396,6 +407,18 @@ export class PlazaScene {
     });
     nameTag.anchor.set(0.5, 0);
     nameTag.position.set(0, 6);
+
+    // Clickable avatar -> opens OC Profile Card!
+    if (snapshot.id !== this.opts.profile.id) {
+      sprite.eventMode = 'static';
+      sprite.cursor = 'pointer';
+      sprite.on('pointerdown', (e) => {
+        e.stopPropagation();
+        const latest = this.actorSnapshots.get(snapshot.id) ?? snapshot;
+        this.opts.onSelectPlayer(latest);
+      });
+    }
+    this.actorSnapshots.set(snapshot.id, snapshot);
 
     const bubbleBg = new PIXI.Graphics();
     bubbleBg.visible = false;
@@ -463,7 +486,14 @@ export class PlazaScene {
 
   public updateSelfProfile(profile: CharacterProfile) {
     if (!this.selfActor) return;
-    this.selfActor.nameTag.text = `Lv.${profile.level} ${profile.nickname}`;
+    const badge = profile.level <= 4 ? '🌱 ' : profile.level >= 10 ? '👑 ' : '';
+    this.selfActor.nameTag.text = `${badge}Lv.${profile.level} ${profile.nickname}`;
+    this.blockedIds = new Set(profile.blockedIds ?? []);
+    for (const [id, actor] of this.actors.entries()) {
+      if (id !== this.selfActor.id) {
+        actor.container.visible = !this.blockedIds.has(id);
+      }
+    }
     const nextKey = JSON.stringify(profile.appearance);
     if (nextKey !== this.selfActor.appearanceKey) {
       this.destroyActorTextures(this.selfActor);
@@ -476,9 +506,11 @@ export class PlazaScene {
 
   public upsertActor(snapshot: PlazaPlayerSnapshot & { lines?: string[] }) {
     if (snapshot.id === this.selfActor?.id) return;
+    this.actorSnapshots.set(snapshot.id, snapshot);
     const existing = this.actors.get(snapshot.id);
     if (!existing) {
       const created = this.createActor(snapshot);
+      created.container.visible = !this.blockedIds.has(snapshot.id);
       this.actors.set(snapshot.id, created);
       return;
     }

@@ -1,6 +1,7 @@
 import * as PIXI from 'pixi.js';
 import type { CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
 import {
+  ADVANCEMENT_META,
   OUTFIT_META,
   STARTER_CLASSES,
   WEAPON_META,
@@ -196,12 +197,13 @@ export class BossRaidScene {
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
     const gearBonus = computeEquippedBonus(profile.equippedGear);
-    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp;
+    const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
+    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
     this.hp = this.maxHp;
     this.maxMp = cls.baseMp + (profile.level - 1) * 10;
     this.mp = this.maxMp;
-    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk;
-    this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def;
+    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
+    this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = gearBonus.critRate / 100;
     this.potions = profile.potions;
 

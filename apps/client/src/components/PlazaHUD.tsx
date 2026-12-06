@@ -16,6 +16,7 @@ import {
   MessageSquare,
   Backpack,
   Flame,
+  Crown,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -25,17 +26,20 @@ interface Props {
   profile: CharacterProfile;
   worldLight: number;
   onlineCount: number;
+  currentChannel: number;
   wsConnected: boolean;
   sunsetActive: boolean;
   bgmOn: boolean;
   chats: ChatMessage[];
   claimableQuests: number;
+  hubNotification: boolean;
   onSendChat: (text: string) => void;
   onEmote: (emote: EmoteId) => void;
   onOpenWardrobe: () => void;
   onOpenInventory: () => void;
   onOpenShop: () => void;
   onOpenQuests: () => void;
+  onOpenSocialHub: () => void;
   onOpenPhotoMode: () => void;
   onEnterDungeon: () => void;
   onOpenBossRaid: () => void;
@@ -47,17 +51,20 @@ export const PlazaHUD: React.FC<Props> = ({
   profile,
   worldLight,
   onlineCount,
+  currentChannel,
   wsConnected,
   sunsetActive,
   bgmOn,
   chats,
   claimableQuests,
+  hubNotification,
   onSendChat,
   onEmote,
   onOpenWardrobe,
   onOpenInventory,
   onOpenShop,
   onOpenQuests,
+  onOpenSocialHub,
   onOpenPhotoMode,
   onEnterDungeon,
   onOpenBossRaid,
@@ -102,7 +109,7 @@ export const PlazaHUD: React.FC<Props> = ({
               </span>
               <span className="text-xs font-extrabold text-white rpg-text-outline">{profile.nickname}</span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#2A3B63] border border-[#C9963B]/60 text-[#FFE07A] rounded-[2px]">
-                {cls.name}
+                {profile.advancedClass ?? cls.name}
               </span>
             </div>
 
@@ -151,11 +158,15 @@ export const PlazaHUD: React.FC<Props> = ({
 
         {/* Top-Right: Channel, Photo Mode, BGM */}
         <div className="pointer-events-auto flex items-center gap-1.5">
-          <div className="rpg-frame-dark px-2.5 py-2 text-xs font-extrabold flex items-center gap-1.5 text-white">
+          <button
+            onClick={onOpenSocialHub}
+            className="rpg-frame-dark px-2.5 py-2 text-xs font-extrabold flex items-center gap-1.5 text-white hover:brightness-125 cursor-pointer"
+            title="채널 이동 · 소셜 · 출석 · 2차 전직"
+          >
             <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
             <Users className="w-3.5 h-3.5 text-[#FFE07A]" />
-            <span>{wsConnected ? `CH.1 (${onlineCount}/40)` : '광장 CH.1'}</span>
-          </div>
+            <span>{wsConnected ? `CH.${currentChannel} (${onlineCount}/40)` : `광장 CH.${currentChannel}`}</span>
+          </button>
           <button
             onClick={onOpenPhotoMode}
             className="rpg-frame-dark p-2 text-white hover:brightness-125 cursor-pointer"
@@ -256,6 +267,17 @@ export const PlazaHUD: React.FC<Props> = ({
           >
             <ShoppingBag className="w-4 h-4 text-[#B87E22]" />
             상점 · 제작
+          </button>
+
+          <button
+            onClick={onOpenSocialHub}
+            className="relative fantasy-hud-pill px-3 py-2.5 flex items-center gap-1.5 text-xs font-black text-[#261E16] hover:brightness-105 cursor-pointer"
+          >
+            <Crown className="w-4 h-4 text-[#B87E22]" />
+            수첩 · 보상
+            {hubNotification && (
+              <span className="absolute -top-1.5 -right-1 w-3 h-3 rounded-full bg-[#DC2626] border border-[#181622]" />
+            )}
           </button>
 
           <button

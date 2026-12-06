@@ -37,8 +37,17 @@ interface Props {
 
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
 const DUNGEON_NAME = '잔광의 숲';
+const SKILL_KEYS: ReadonlyArray<string> = ['Z', 'X', 'C'];
 
 const pct = (v: number, max: number) => Math.max(0, Math.min(100, (v / Math.max(1, max)) * 100));
+
+function formatCompactNum(n: number): string {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.floor(n));
+}
 
 const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
   switch (classId) {
@@ -56,13 +65,21 @@ const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
 const PartyCard: React.FC<{
   member: DungeonPartyMemberSnapshot;
   shieldActive: boolean;
-}> = ({ member, shieldActive }) => {
+  isRecentSpeaker: boolean;
+}> = ({ member, shieldActive, isRecentSpeaker }) => {
   const isRight = member.slot >= 2;
   const sizeCls = 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
+  const slideCls = isRecentSpeaker
+    ? isRight
+      ? '-translate-x-5 md:-translate-x-9'
+      : 'translate-x-5 md:translate-x-9'
+    : 'translate-x-0';
 
   return (
     <div
-      className={`pointer-events-none flex items-start gap-2.5 ${isRight ? 'flex-row-reverse' : 'flex-row'}`}
+      className={`pointer-events-none flex items-start gap-2.5 transition-transform duration-500 ease-out ${slideCls} ${
+        isRight ? 'flex-row-reverse' : 'flex-row'
+      }`}
     >
       {/* Tall vertical rectangular portrait (1.5x scale for 2:2 split, or fitted for 4-left stack) */}
       <div className="relative shrink-0">
@@ -90,11 +107,11 @@ const PartyCard: React.FC<{
           {member.isSelf && shieldActive && <Shield className="w-3 h-3 text-sky-300 shrink-0" />}
         </div>
 
-        {/* Cream editorial speech bubble — connected beside the portrait */}
+        {/* Flat cream speech bubble (no border, generous padding, up to 300px wide) */}
         {member.bubbleText && (
           <div
             key={member.bubbleText}
-            className={`cream-bubble relative px-3 py-1.5 w-max max-w-[155px] md:max-w-[220px] text-[11px] md:text-[13px] font-semibold leading-snug break-words ${
+            className={`cream-bubble relative px-4 py-2.5 md:px-5 md:py-3 w-max max-w-[200px] md:max-w-[300px] text-xs md:text-[13.5px] font-semibold leading-relaxed break-words ${
               isRight ? 'tail-right' : 'tail-left'
             }`}
             style={{ ['--bubble-origin' as string]: isRight ? 'right center' : 'left center' }}
@@ -180,30 +197,30 @@ export const DungeonHUD: React.FC<Props> = ({
                   draggable={false}
                   className="cutin-art h-full w-[78%] max-w-[1040px] object-cover object-center select-none"
                 />
-                {/* Caster name (left) with ghost echo burst */}
-                <div className="absolute left-[15%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
+                {/* Caster name (pulled closer to center, larger size) with ghost echo burst */}
+                <div className="absolute left-[22%] md:left-[24%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
                   <span className="party-badge">{hud.activeCutIn.slot + 1}P</span>
                   <div className="relative">
-                    <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-xl md:text-4xl text-[#F2D694] whitespace-nowrap">
+                    <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl font-extrabold text-[#F2D694] whitespace-nowrap">
                       {hud.activeCutIn.speakerName}
                     </span>
-                    <span className="relative font-editorial text-xl md:text-4xl text-white rpg-text-outline whitespace-nowrap">
+                    <span className="relative font-editorial text-3xl md:text-5xl font-extrabold text-white rpg-text-outline whitespace-nowrap">
                       {hud.activeCutIn.speakerName}
                     </span>
                   </div>
                 </div>
-                {/* Skill name (right) with ghost echo burst */}
-                <div className="absolute right-[15%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
+                {/* Skill name (pulled closer to center) with ghost echo burst */}
+                <div className="absolute right-[22%] md:right-[24%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
                   <span className="eyebrow !text-[#F2D694] tracking-[0.3em]">✦ ULTIMATE</span>
                   <div className="relative">
                     <span
-                      className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-2xl md:text-5xl text-[#FFF7D6] whitespace-nowrap"
+                      className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl text-[#FFF7D6] whitespace-nowrap"
                       style={{ textShadow: `0 0 24px ${hud.activeCutIn.accentColor}` }}
                     >
                       {hud.activeCutIn.skillName}
                     </span>
                     <span
-                      className="relative font-editorial text-2xl md:text-5xl text-[#FBF3DF] whitespace-nowrap"
+                      className="relative font-editorial text-3xl md:text-5xl text-[#FBF3DF] whitespace-nowrap"
                       style={{ textShadow: `0 0 18px ${hud.activeCutIn.accentColor}, 0 2px 4px rgba(0,0,0,0.85)` }}
                     >
                       {hud.activeCutIn.skillName}
@@ -223,7 +240,12 @@ export const DungeonHUD: React.FC<Props> = ({
         {leftMembers.length > 0 && (
           <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px]">
             {leftMembers.map((m) => (
-              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
+              <PartyCard
+                key={m.slot}
+                member={m}
+                shieldActive={hud.shieldActive}
+                isRecentSpeaker={hud.lastSpeakerSlot === m.slot}
+              />
             ))}
           </div>
         )}
@@ -232,20 +254,37 @@ export const DungeonHUD: React.FC<Props> = ({
         {rightMembers.length > 0 && (
           <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px]">
             {rightMembers.map((m) => (
-              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
+              <PartyCard
+                key={m.slot}
+                member={m}
+                shieldActive={hud.shieldActive}
+                isRecentSpeaker={hud.lastSpeakerSlot === m.slot}
+              />
             ))}
           </div>
         )}
 
-        {/* ---- Top-right: Elapsed timer & Exit to Plaza ---- */}
-        <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-1.5 z-30">
-          <div className="glass glass-pill h-8 md:h-9 px-3 flex items-center gap-1.5 text-xs font-bold text-white tabular-nums">
-            <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
-            <span>{mm}:{ss}</span>
+        {/* ---- Top-right: 3-section rounded-rectangle status card (Time | Gold | EXP) + Exit to Plaza ---- */}
+        <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-2 z-30">
+          <div className="glass rounded-xl px-3 h-9 md:h-10 flex items-center gap-2.5 text-xs font-bold tabular-nums">
+            <div className="flex items-center gap-1 text-white" title="소요 시간">
+              <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
+              <span>{mm}:{ss}</span>
+            </div>
+            <span className="w-px h-4 bg-white/15" />
+            <div className="flex items-center gap-1 text-[#F2D694]" title="획득 골드">
+              <span className="text-[10px] font-extrabold text-[#F2D694]/75">G</span>
+              <span>{formatCompactNum(hud.sessionGold)}</span>
+            </div>
+            <span className="w-px h-4 bg-white/15" />
+            <div className="flex items-center gap-1 text-[#A9D4FF]" title="획득 경험치">
+              <span className="text-[10px] font-extrabold text-[#A9D4FF]/75">EXP</span>
+              <span>{formatCompactNum(hud.sessionExp)}</span>
+            </div>
           </div>
           <button
             onClick={handleRequestExit}
-            className="fantasy-btn-gold h-8 md:h-9 px-3 text-xs flex items-center gap-1 cursor-pointer"
+            className="fantasy-btn-gold h-9 md:h-10 px-3 text-xs flex items-center gap-1 cursor-pointer"
             title="광장으로 돌아갑니다"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -370,16 +409,82 @@ export const DungeonHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* ---- Bottom-center: Bag chip (top-right outside dock) + Single-row Astral Glass dock ---- */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] md:bottom-4 flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-30rem)]">
+        {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills(Z,X,C) -> Potion(V) -> AUTO/2x -> Chat ---- */}
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)]">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
           <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#F2D694] tabular-nums mr-1">
             <Backpack className="w-3.5 h-3.5" />
             <span>{hud.bagCount}/{hud.bagMax}</span>
           </div>
 
-          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-1.5 md:gap-2 pl-2 pr-2 py-1.5 overflow-x-auto no-scrollbar max-w-full">
-            {/* Left side: AUTO, Speed, 3 Skills, Potion */}
+          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-2.5 pl-3 pr-2.5 pt-3 pb-2 overflow-visible max-w-full">
+            {/* 1. Skills (Z, X, C) on the far left — gold interior when ready, cream keycap on top edge */}
+            {cls.skills.map((sk, idx) => {
+              const cd = hud.cooldowns[idx] ?? 0;
+              const ratio = cd > 0 ? Math.min(1, cd / Math.max(0.1, sk.cooldownSec)) : 0;
+              const noMp = hud.mp < sk.mpCost;
+              const isReady = cd <= 0 && !noMp;
+              const isUlt = idx === 2;
+              const keyLabel = SKILL_KEYS[idx];
+              return (
+                <div key={sk.id} className="relative shrink-0">
+                  <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                    {keyLabel}
+                  </span>
+                  <button
+                    onClick={() => onSkill(idx as 0 | 1 | 2)}
+                    disabled={!isReady}
+                    className={`glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] flex flex-col items-center justify-center overflow-hidden cursor-pointer transition ${
+                      isUlt ? 'ult-ring' : ''
+                    } ${
+                      isReady
+                        ? '!bg-gradient-to-b !from-[#FBE7B0] !via-[#E5BA64] !to-[#B98A36] !border-[#FFF5D6] !text-[#1A2238] shadow-[0_0_16px_rgba(242,214,148,0.55)]'
+                        : 'text-white/55'
+                    }`}
+                    title={`${sk.name} [${keyLabel}] (MP ${sk.mpCost}) - ${sk.description}`}
+                    aria-label={`${sk.name} (${keyLabel})${isUlt ? ' 필살기' : ''}`}
+                  >
+                    <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#5C3D0C]' : 'text-[#F2D694]'}`}>
+                      {isUlt ? '✦' : 'SKILL'}
+                    </span>
+                    <span className="text-[9.5px] font-extrabold leading-tight text-center mt-0.5 px-0.5 line-clamp-2">
+                      {sk.name}
+                    </span>
+                    {cd > 0 && (
+                      <span
+                        className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums"
+                        style={{
+                          background: `conic-gradient(rgba(6,10,24,0.84) ${ratio * 360}deg, rgba(6,10,24,0.4) 0deg)`,
+                        }}
+                      >
+                        {cd.toFixed(1)}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* 2. Potion (V) with cream keycap */}
+            <div className="relative shrink-0">
+              <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                V
+              </span>
+              <button
+                onClick={onPotion}
+                disabled={hud.potions <= 0}
+                className="glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] text-[#86EFAC] flex flex-col items-center justify-center cursor-pointer disabled:opacity-45"
+                title="회복 물약 (V)"
+                aria-label="회복 물약 (V)"
+              >
+                <FlaskConical className="w-4 h-4" />
+                <span className="text-[10px] font-bold leading-none text-white tabular-nums">{hud.potions}</span>
+              </button>
+            </div>
+
+            <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
+
+            {/* 3. AUTO & Speed */}
             <button
               onClick={onToggleAuto}
               aria-pressed={hud.autoHunt}
@@ -404,57 +509,7 @@ export const DungeonHUD: React.FC<Props> = ({
               {hud.speedMult}x
             </button>
 
-            {/* 3 class skills — conic cooldown, #3 = ultimate gold ring */}
-            {cls.skills.map((sk, idx) => {
-              const cd = hud.cooldowns[idx] ?? 0;
-              const ratio = cd > 0 ? Math.min(1, cd / Math.max(0.1, sk.cooldownSec)) : 0;
-              const noMp = hud.mp < sk.mpCost;
-              const disabled = cd > 0 || noMp;
-              const isUlt = idx === 2;
-              return (
-                <button
-                  key={sk.id}
-                  onClick={() => onSkill(idx as 0 | 1 | 2)}
-                  disabled={disabled}
-                  className={`glass-circle relative shrink-0 w-11 h-11 md:w-12 md:h-12 flex flex-col items-center justify-center overflow-hidden cursor-pointer ${
-                    isUlt ? 'ult-ring' : ''
-                  } ${noMp && cd <= 0 ? 'text-white/45' : 'text-white'}`}
-                  title={`${sk.name} (MP ${sk.mpCost}) - ${sk.description}`}
-                  aria-label={`${sk.name}${isUlt ? ' (필살기)' : ''}`}
-                >
-                  <span className={`text-[9px] font-bold leading-none ${isUlt ? 'text-[#FBE7B0]' : 'text-[#F2D694]'}`}>
-                    {isUlt ? '✦' : sk.key}
-                  </span>
-                  <span className="text-[9px] font-semibold leading-tight text-center mt-0.5 px-0.5 line-clamp-2">{sk.name}</span>
-                  {cd > 0 && (
-                    <span
-                      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums"
-                      style={{
-                        background: `conic-gradient(rgba(6,10,24,0.82) ${ratio * 360}deg, rgba(6,10,24,0.35) 0deg)`,
-                      }}
-                    >
-                      {cd.toFixed(1)}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-
-            {/* Potion */}
-            <button
-              onClick={onPotion}
-              disabled={hud.potions <= 0}
-              className="glass-circle relative shrink-0 w-11 h-11 md:w-12 md:h-12 text-[#86EFAC] flex flex-col items-center justify-center cursor-pointer disabled:opacity-45"
-              title="회복 물약 (R)"
-              aria-label="회복 물약"
-            >
-              <FlaskConical className="w-4 h-4" />
-              <span className="text-[10px] font-bold leading-none text-white tabular-nums">{hud.potions}</span>
-            </button>
-
-            <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
-
-            {/* Right side: Party chat input */}
+            {/* 4. Party chat input on the right (up to 65 chars) */}
             <form
               className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 shrink"
               onSubmit={(e) => {
@@ -467,7 +522,7 @@ export const DungeonHUD: React.FC<Props> = ({
                 value={chat}
                 onChange={(e) => setChat(e.target.value)}
                 onKeyDown={(e) => e.stopPropagation()}
-                maxLength={42}
+                maxLength={65}
                 placeholder="Party chat"
                 aria-label="파티 채팅"
                 className="flex-1 min-w-0 bg-transparent outline-none text-xs md:text-[13px] text-white placeholder:text-white/40"

@@ -80,6 +80,7 @@ export interface DungeonHudSnapshot {
   expBonusPct: number;
   partyMembers: DungeonPartyMemberSnapshot[];
   activeCutIn: SkillCutInSnapshot | null;
+  lastSpeakerSlot: 0 | 1 | 2 | 3 | null;
 }
 
 interface PartyCompanionEntity {
@@ -367,6 +368,8 @@ export class DungeonScene {
   private partySize: 1 | 2 | 3 | 4 = 2;
   private companions: PartyCompanionEntity[] = [];
   private partyBubbles: Record<number, { text: string; timer: number }> = {};
+  private lastSpeakerSlot: 0 | 1 | 2 | 3 | null = null;
+  private lastSpeakerTimer = 0;
   private banterTimer = 4.5;
   private activeCutIn: SkillCutInSnapshot | null = null;
   private cutInTimer = 0;
@@ -543,9 +546,11 @@ export class DungeonScene {
   }
 
   public sendPartyChat(text: string, slot: 0 | 1 | 2 | 3 = 0) {
-    const trimmed = text.trim().slice(0, 42);
+    const trimmed = text.trim().slice(0, 65);
     if (!trimmed) return;
     this.partyBubbles[slot] = { text: trimmed, timer: 5.2 };
+    this.lastSpeakerSlot = slot;
+    this.lastSpeakerTimer = 2.6;
     this.emitHud();
   }
 
@@ -1164,14 +1169,15 @@ export class DungeonScene {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
-    if (k === 'z' || k === 'j') this.triggerBasicAttack();
-    else if (k === '1') this.triggerSkill(0);
-    else if (k === '2') this.triggerSkill(1);
-    else if (k === '3') this.triggerSkill(2);
+    if (k === 'z' || k === '1') this.triggerSkill(0);
+    else if (k === 'x' || k === '2') this.triggerSkill(1);
+    else if (k === 'c' || k === '3') this.triggerSkill(2);
+    else if (k === 'v' || k === 'r') this.triggerPotion();
+    else if (k === 'j') this.triggerBasicAttack();
     else if (k === ' ' || k === 'shift') {
       e.preventDefault();
       this.triggerDash();
-    } else if (k === 'r') this.triggerPotion();
+    }
   }
 
   private handleKeyUp(e: KeyboardEvent) {
@@ -1209,6 +1215,10 @@ export class DungeonScene {
     if (this.cutInTimer > 0) {
       this.cutInTimer -= rawDt;
       if (this.cutInTimer <= 0) this.activeCutIn = null;
+    }
+    if (this.lastSpeakerTimer > 0) {
+      this.lastSpeakerTimer -= rawDt;
+      if (this.lastSpeakerTimer <= 0) this.lastSpeakerSlot = null;
     }
     for (const slotKey of Object.keys(this.partyBubbles)) {
       const idx = Number(slotKey);
@@ -1776,6 +1786,7 @@ export class DungeonScene {
         })),
       ],
       activeCutIn: this.activeCutIn,
+      lastSpeakerSlot: this.lastSpeakerSlot,
     });
   }
 

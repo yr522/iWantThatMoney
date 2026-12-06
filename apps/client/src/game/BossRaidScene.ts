@@ -746,16 +746,19 @@ export class BossRaidScene {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
-    if (k === 'z' || k === 'j') this.triggerBasicAttack();
-    else if (k === '1') this.triggerSkill(0);
-    else if (k === '2') this.triggerSkill(1);
-    else if (k === '3') this.triggerSkill(2);
+    if (k === 'z' || k === '1') this.triggerSkill(0);
+    else if (k === 'x' || k === '2') this.triggerSkill(1);
+    else if (k === 'c' || k === '3') this.triggerSkill(2);
+    else if (k === 'v' || k === 'r') this.triggerPotion();
+    else if (k === 'j') this.triggerBasicAttack();
     else if (k === ' ' || k === 'shift') {
       e.preventDefault();
       this.triggerDash();
-    } else if (k === 'r') this.triggerPotion();
+    }
   }
 
   private handleKeyUp(e: KeyboardEvent) {

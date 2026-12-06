@@ -680,17 +680,16 @@ button.fantasy-hud-pill:active,
 .fill-hp-gold { background: linear-gradient(90deg, #B98A36 0%, #E2B865 50%, #FBE7B0 100%); }
 .fill-mp-blue { background: linear-gradient(90deg, #4F5BFF 0%, #6E8BFF 50%, #7CE0FF 100%); }
 
-/* Cream editorial speech bubble with a triangle tail */
+/* Pure flat cream speech bubble (no border, no gradient, generous padding) */
 .cream-bubble {
   background: #FAF6EE;
   color: #241C15;
-  border: 1px solid var(--gold-400);
-  border-radius: 14px;
-  box-shadow: 0 8px 22px -10px rgba(4, 8, 22, 0.6), 0 0 0 3px rgba(250, 246, 238, 0.18);
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 10px 24px -10px rgba(4, 8, 22, 0.55);
   transform-origin: var(--bubble-origin, left center);
   animation: bubble-pop-in 260ms var(--ui-ease) both;
 }
-.cream-bubble::before,
 .cream-bubble::after {
   content: '';
   position: absolute;
@@ -701,25 +700,15 @@ button.fantasy-hud-pill:active,
   transform: translateY(-50%);
 }
 /* Tail pointing left (bubble sits to the right of a left-side card) */
-.cream-bubble.tail-left::before {
-  left: -9px;
-  border-width: 7px 9px 7px 0;
-  border-color: transparent var(--gold-400) transparent transparent;
-}
 .cream-bubble.tail-left::after {
-  left: -7.5px;
-  border-width: 6px 8px 6px 0;
+  left: -8px;
+  border-width: 7px 9px 7px 0;
   border-color: transparent #FAF6EE transparent transparent;
 }
 /* Tail pointing right (bubble sits to the left of a right-side card) */
-.cream-bubble.tail-right::before {
-  right: -9px;
-  border-width: 7px 0 7px 9px;
-  border-color: transparent transparent transparent var(--gold-400);
-}
 .cream-bubble.tail-right::after {
-  right: -7.5px;
-  border-width: 6px 0 6px 8px;
+  right: -8px;
+  border-width: 7px 0 7px 9px;
   border-color: transparent transparent transparent #FAF6EE;
 }
 @keyframes bubble-pop-in {

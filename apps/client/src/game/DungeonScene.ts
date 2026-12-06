@@ -169,7 +169,7 @@ export class DungeonScene {
   private playerSprite!: PIXI.Sprite;
   private playerTextures: Record<string, PIXI.Texture> = {};
 
-  private px = 280;
+  private px = 440;
   private py = 430;
   private pFacing: 1 | -1 = 1;
   private hp = 200;
@@ -184,6 +184,8 @@ export class DungeonScene {
   // Endless side-scrolling & auto-hunt state
   private runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   private scrollX = 0;
+  private scrollSpeed = 0;
+  private encounterState: 'advancing' | 'engaged' = 'advancing';
   private autoHunt = true;
   private speedMult: 1 | 2 = 1;
   private paused = false;
@@ -382,12 +384,12 @@ export class DungeonScene {
   private spawnEncounterPack() {
     const scaleMult = 1 + (this.stage - 1) * 0.25;
     if (this.bossCountdown <= 0) {
-      // Summon Stage Boss!
+      // Summon Stage Boss off-screen right -> rides fast conveyor into center!
       this.spawnEnemy(
         'boss',
         `STAGE ${this.stage} 보스 · 독촉관 루브릭`,
         true,
-        ARENA_W - 110,
+        ARENA_W + 40,
         425,
         Math.round(520 * scaleMult),
         Math.round(26 * scaleMult),
@@ -403,7 +405,7 @@ export class DungeonScene {
     const pool: MobKind[] = ['slime_green', 'slime_gold', 'goblin', 'collector'];
     for (let i = 0; i < packSize; i++) {
       const kind = pool[Math.floor(Math.random() * pool.length)];
-      const spawnX = ARENA_W + 30 + i * 75;
+      const spawnX = ARENA_W + 20 + i * 56;
       const spawnY = ROAD_TOP_Y + 35 + ((i * 55 + Math.random() * 40) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 50));
       const baseHp = kind === 'collector' ? 125 : kind === 'goblin' ? 95 : 75;
       const baseAtk = kind === 'collector' ? 16 : kind === 'goblin' ? 13 : 10;
@@ -934,10 +936,29 @@ export class DungeonScene {
       if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
 
       const aliveEnemies = this.enemies.filter((e) => e.hp > 0);
-      let advancingScroll = false;
+      const HOME_X = 440;
+      const ENGAGE_STOP_X = 720;
+      const MAX_AUTO_X = 630;
+      const MIN_AUTO_X = 240;
 
-      // AUTO-HUNT AI (일던 횡스크롤 자동사냥!) when no manual directional input
-      if (this.autoHunt && dx === 0 && dy === 0) {
+      // 2-Phase Conveyor State Machine with strict hysteresis:
+      // - 'advancing' -> 'engaged' when lead enemy enters center zone (x <= 720)
+      // - 'engaged' -> 'advancing' ONLY when all enemies in pack are defeated!
+      let leadEnemyX = Infinity;
+      for (const e of aliveEnemies) {
+        if (e.x < leadEnemyX) leadEnemyX = e.x;
+      }
+      if (aliveEnemies.length === 0) {
+        this.encounterState = 'advancing';
+      } else if (this.encounterState === 'advancing' && leadEnemyX <= ENGAGE_STOP_X) {
+        this.encounterState = 'engaged';
+      }
+
+      const isAdvancing = this.encounterState === 'advancing';
+      const hasManualInput = dx !== 0 || dy !== 0;
+
+      // AUTO-HUNT AI (중앙 고정 + 유동 교전) when no manual directional input
+      if (this.autoHunt && !hasManualInput) {
         // 1. Auto-potion if low HP
         if (this.hp < this.maxHp * 0.42 && this.potions > 0) {
           this.triggerPotion();
@@ -950,10 +971,11 @@ export class DungeonScene {
           return Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry) <= 1.05;
         });
         if (danger && this.dashCd <= 0) {
-          this.pFacing = this.px > danger.telegraphX ? 1 : -1;
+          // Prefer dashing back toward center rather than into the right wall
+          this.pFacing = this.px > HOME_X ? -1 : this.px > danger.telegraphX ? 1 : -1;
           this.triggerDash();
-        } else if (aliveEnemies.length > 0) {
-          // 3. Target nearest alive enemy
+        } else if (!isAdvancing && aliveEnemies.length > 0) {
+          // 3. Engaged combat: dynamic fluid movement around center!
           let nearest = aliveEnemies[0];
           let minD = Math.hypot(nearest.x - this.px, nearest.y - this.py);
           for (const e of aliveEnemies) {
@@ -964,16 +986,32 @@ export class DungeonScene {
             }
           }
           const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
-          const desiredDist = isRanged ? 220 : 88;
+          const desiredDist = isRanged ? 215 : 86;
           const ddx = nearest.x - this.px;
           const ddy = nearest.y - this.py;
           this.pFacing = ddx >= 0 ? 1 : -1;
 
+          // Keep player dynamically anchored around center band (never drifting permanently to right edge)
           if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 28) {
-            dx = Math.abs(ddx) > desiredDist ? Math.sign(ddx) : 0;
-            dy = Math.abs(ddy) > 22 ? Math.sign(ddy) : 0;
+            if (Math.abs(ddx) > desiredDist) {
+              const wantRight = ddx > 0;
+              if (wantRight && this.px >= MAX_AUTO_X) {
+                // Hold center stance while enemy closes the remaining gap
+                dx = 0;
+              } else if (!wantRight && this.px <= MIN_AUTO_X) {
+                dx = 0;
+              } else {
+                dx = Math.sign(ddx);
+              }
+            }
+            if (Math.abs(ddy) > 22) dy = Math.sign(ddy);
           } else {
-            // In attack range: weave skills off cooldown + basic attack!
+            // Subtle fluid combat micro-positioning + skills/basic attack
+            if (isRanged && Math.abs(ddx) < 120 && this.px > MIN_AUTO_X + 20) {
+              dx = -0.45; // ranged kiting step back toward center
+            } else if (this.px > MAX_AUTO_X - 40 && ddx > 40) {
+              dx = -0.25; // gentle drift back toward center
+            }
             const cls = STARTER_CLASSES[this.profile.classId];
             if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2);
             else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0);
@@ -984,37 +1022,72 @@ export class DungeonScene {
             }
           }
         } else {
-          // 4. No enemies alive -> jog forward along the scrolling forest road!
+          // 4. Advancing phase: jog smoothly in center band while road & next pack scroll rapidly in!
           this.pFacing = 1;
-          advancingScroll = true;
-          if (this.px < 330) dx = 0.6;
-          else if (this.px > 420) dx = -0.5;
-          if (Math.abs(this.py - 430) > 15) dy = Math.sign(430 - this.py) * 0.4;
+          if (this.px < HOME_X - 24) dx = 0.65;
+          else if (this.px > HOME_X + 24) dx = -0.75;
+          if (Math.abs(this.py - 430) > 14) dy = Math.sign(430 - this.py) * 0.45;
         }
       }
 
-      const moving = dx !== 0 || dy !== 0 || advancingScroll;
+      // Compute unified conveyor scroll speed (fast scroll-in, exact stop at ENGAGE_STOP_X, 0 when engaged!)
+      let conveyorShift = 0;
+      if (isAdvancing) {
+        if (aliveEnemies.length === 0) {
+          this.scrollSpeed += (480 - this.scrollSpeed) * Math.min(1, dt * 12);
+          conveyorShift = this.scrollSpeed * dt;
+        } else {
+          const remaining = Math.max(0, leadEnemyX - ENGAGE_STOP_X);
+          const targetScrollSpeed = Math.max(190, Math.min(520, remaining * 2.6 + 140));
+          this.scrollSpeed += (targetScrollSpeed - this.scrollSpeed) * Math.min(1, dt * 12);
+          conveyorShift = Math.min(this.scrollSpeed * dt, remaining);
+          if (remaining - conveyorShift <= 0.5) {
+            this.encounterState = 'engaged';
+            this.scrollSpeed = 0;
+          }
+        }
+      } else {
+        // Monsters alive in center -> map scrolling stays strictly 0!
+        this.scrollSpeed = 0;
+      }
+
+      // Manual right-walk scroll support when AUTO is OFF and no engaged pack
+      let manualWorldShift = 0;
+      const moving = dx !== 0 || dy !== 0 || conveyorShift > 0.2;
       if (dx !== 0 || dy !== 0) {
         const len = Math.hypot(dx, dy);
         const speed = 250;
-        this.px = Math.max(70, Math.min(ARENA_W - 80, this.px + (dx / len) * speed * dt));
+        const nextX = this.px + (dx / len) * speed * dt;
+        if (!this.autoHunt && isAdvancing && nextX > 680) {
+          manualWorldShift = nextX - 680;
+          this.px = 680;
+        } else {
+          this.px = Math.max(70, Math.min(ARENA_W - 80, nextX));
+        }
         this.py = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + (dy / len) * (speed * 0.78) * dt));
-        if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
+        if (dx !== 0 && (hasManualInput || !isAdvancing)) this.pFacing = dx > 0 ? 1 : -1;
       }
 
-      // Scroll parallax road smoothly while jogging forward!
-      if (advancingScroll || (dx > 0 && this.px > 420)) {
-        const spd = advancingScroll ? 210 : 120;
-        this.scrollX = (this.scrollX + spd * dt) % ARENA_W;
+      // Apply unified world conveyor shift to background, enemies, loot, VFX, and particles!
+      const worldShift = conveyorShift + manualWorldShift;
+      if (worldShift > 0.01) {
+        this.scrollX = (this.scrollX + worldShift) % ARENA_W;
         this.bgMidLayer.x = -((this.scrollX * 0.55) % ARENA_W);
         this.roadLayer.x = -(this.scrollX % ARENA_W);
+        for (const en of aliveEnemies) {
+          en.x -= worldShift;
+          en.telegraphX -= worldShift;
+        }
+        for (const l of this.lootDrops) l.x -= worldShift;
+        for (const v of this.vfxList) v.g.x -= worldShift;
+        for (const p of this.particles) p.g.x -= worldShift;
       }
 
-      // Spawn next encounter pack when road is clear
+      // Spawn next encounter pack quickly when road is clear
       if (aliveEnemies.length === 0) {
         this.spawnCooldown -= dt;
         if (this.spawnCooldown <= 0) {
-          this.spawnCooldown = 1.05;
+          this.spawnCooldown = 0.38;
           this.spawnEncounterPack();
         }
       }
@@ -1038,9 +1111,9 @@ export class DungeonScene {
           continue;
         }
 
-        // Knockback friction & squash recovery
+        // Knockback friction & squash recovery (clamp max X to 940 so mobs never leave arena)
         if (Math.abs(en.vx) > 2) {
-          en.x = Math.max(55, Math.min(ARENA_W - 45, en.x + en.vx * dt));
+          en.x = Math.max(55, Math.min(940, en.x + en.vx * dt));
           en.vx *= Math.pow(0.06, dt);
         }
         if (en.squashTimer > 0) {
@@ -1089,7 +1162,7 @@ export class DungeonScene {
               }
             }
           }
-        } else {
+        } else if (!isAdvancing) {
           const dxE = this.px - en.x;
           const dyE = this.py - en.y;
           const dist = Math.hypot(dxE, dyE);

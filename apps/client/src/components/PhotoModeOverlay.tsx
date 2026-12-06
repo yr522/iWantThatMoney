@@ -58,7 +58,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
         </div>
         <button
           onClick={() => {
-            onZoomChange(1.3);
+            onZoomChange(1);
             onLightingChange('day');
             onClose();
           }}

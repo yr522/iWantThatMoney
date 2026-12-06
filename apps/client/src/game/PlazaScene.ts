@@ -167,7 +167,7 @@ export class PlazaScene {
   private sunsetActive = false;
   private sunsetElapsed = 0;
   private manualLighting: LightingMode = 'day';
-  private zoomLevel = 1.3;
+  private zoomLevel = 1;
 
   private userTempTextures: {
     idle: PIXI.Texture;

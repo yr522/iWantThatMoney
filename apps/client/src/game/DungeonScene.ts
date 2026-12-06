@@ -102,6 +102,7 @@ interface PartyCompanionEntity {
   mp: number;
   maxMp: number;
   atkCd: number;
+  skillCd: number;
   ultCd: number;
   animTimer: number;
   frame: number;
@@ -653,6 +654,7 @@ export class DungeonScene {
       accentColor,
     };
     this.cutInTimer = 1.65;
+    this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);
     this.emitHud();
   }
 
@@ -723,7 +725,8 @@ export class DungeonScene {
         mp: 100,
         maxMp: 100,
         atkCd: 0.4 + i * 0.25,
-        ultCd: 9 + i * 4,
+        skillCd: 2.2 + i * 1.5,
+        ultCd: 5.5 + i * 4.2,
         animTimer: i * 1.3,
         frame: 0,
         attackAnimTimer: 0,
@@ -1500,6 +1503,7 @@ export class DungeonScene {
       // Update AI Party Companions (P2..P4) — jog in formation & fight alongside P1!
       for (const ally of this.companions) {
         ally.atkCd = Math.max(0, ally.atkCd - dt);
+        ally.skillCd = Math.max(0, ally.skillCd - dt);
         ally.ultCd = Math.max(0, ally.ultCd - dt);
         ally.attackAnimTimer = Math.max(0, ally.attackAnimTimer - dt);
         ally.mp = Math.min(ally.maxMp, ally.mp + dt * 8);
@@ -1526,6 +1530,44 @@ export class DungeonScene {
             ally.x = Math.max(70, Math.min(ARENA_W - 80, ally.x + (adx / len) * 215 * dt));
             ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
             allyMoving = true;
+          } else if (ally.ultCd <= 0 && !this.activeCutIn) {
+            const allyCls = STARTER_CLASSES[ally.classId];
+            const ult = allyCls.skills[2];
+            // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
+            ally.ultCd = Math.max(12, ult.cooldownSec + ally.slot * 2.2);
+            ally.atkCd = 0.65;
+            ally.attackAnimTimer = 0.36;
+            const colorNum = parseInt(ult.color.replace('#', ''), 16);
+            this.triggerCutIn(ally.slot, ally.nickname, ult.name, ult.color);
+            const ultDmg = Math.round(this.atk * ult.powerMultiplier * 0.85);
+            if (ult.kind === 'heal' || ult.kind === 'shield') {
+              const heal = Math.round(this.maxHp * 0.28);
+              this.hp = Math.min(this.maxHp, this.hp + heal);
+              this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
+              this.spawnRingVfx(this.px, this.py - 28, 105, colorNum);
+              this.hitEnemiesInRadius(target.x, target.y, ult.range, Math.round(this.atk * 1.6), true);
+            } else {
+              const cx = ally.x + ally.facing * 95;
+              this.spawnRingVfx(cx, ally.y - 24, ult.range * 0.78, colorNum);
+              this.spawnSparkBurst(cx, ally.y - 36, colorNum, 14);
+              this.hitEnemiesInRadius(cx, ally.y, ult.range, ultDmg, true);
+            }
+          } else if (ally.skillCd <= 0) {
+            const allyCls = STARTER_CLASSES[ally.classId];
+            const sk = allyCls.skills[0];
+            ally.skillCd = Math.max(4.5, sk.cooldownSec + ally.slot * 0.9);
+            ally.atkCd = 0.52;
+            ally.attackAnimTimer = 0.3;
+            const colorNum = parseInt(sk.color.replace('#', ''), 16);
+            const skDmg = Math.round(this.atk * sk.powerMultiplier * 0.8);
+            if (isRanged) {
+              this.spawnProjectile(ally.x + ally.facing * 26, ally.y - 50, ally.facing * 650, 0, skDmg, colorNum);
+              this.spawnRingVfx(ally.x + ally.facing * 24, ally.y - 44, 46, colorNum);
+            } else {
+              const cx = ally.x + ally.facing * 64;
+              this.spawnCrescentSmear(cx, ally.y - 46, 104, 0xffffff, colorNum);
+              this.hitEnemiesInRadius(cx, ally.y, sk.range, skDmg, false);
+            }
           } else if (ally.atkCd <= 0) {
             ally.atkCd = isRanged ? 0.72 : 0.56;
             ally.attackAnimTimer = 0.24;

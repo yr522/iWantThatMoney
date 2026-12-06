@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>트렌디 RPG UI 테마 쇼케이스 (PC + 모바일 실물 비교)</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Pretendard Variable', Pretendard, sans-serif;
+      background: #0F1320;
+      color: #F4F1EA;
+      padding: 18px 14px 48px;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 20px; }
+    header h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    header p { font-size: 13px; color: #A6B0C8; margin-top: 6px; }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    @media (min-width: 720px) { .tabs { grid-template-columns: repeat(4, 1fr); } }
+    .tab-btn {
+      padding: 12px 10px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(255,255,255,0.14);
+      background: #181E30;
+      color: #C7D0E4;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s;
+    }
+    .tab-btn small { display: block; font-size: 11px; font-weight: 500; opacity: 0.75; margin-top: 2px; }
+    .tab-btn.active {
+      border-color: #F3D17A;
+      background: linear-gradient(180deg, #273252, #1B233B);
+      color: #FFFDF8;
+      box-shadow: 0 0 0 2px rgba(243, 209, 122, 0.25);
+    }
+
+    .grid-demo {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+    }
+    @media (min-width: 900px) { .grid-demo { grid-template-columns: 1.45fr 1fr; } }
+
+    .stage-box {
+      background: #141929;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .stage-label {
+      font-size: 12px;
+      font-weight: 800;
+      color: #F3D17A;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Simulated Game World Background (Sunlit Medieval Fantasy) */
+    .game-bg {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: linear-gradient(180deg, #4B7BC2 0%, #8FC3EC 42%, #FCE2B4 64%, #C89B62 64%, #B5874F 100%);
+    }
+    .game-bg::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 72% 24%, rgba(255, 248, 212, 0.9) 0%, rgba(255, 232, 163, 0.25) 18%, transparent 40%),
+        linear-gradient(180deg, transparent 58%, rgba(44, 78, 42, 0.45) 58%, rgba(44, 78, 42, 0.45) 64%, transparent 64%);
+      pointer-events: none;
+    }
+    .pc-frame { height: 390px; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; }
+    .mobile-shell {
+      width: 320px;
+      max-width: 100%;
+      margin: 0 auto;
+      border-radius: 26px;
+      padding: 8px;
+      background: #090C14;
+      border: 2px solid #2C3550;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.55);
+    }
+    .mobile-frame {
+      height: 560px;
+      border-radius: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+    }
+
+    /* Fake pixel hero silhouette in center */
+    .hero-dummy {
+      position: absolute;
+      left: 50%;
+      top: 56%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .hero-chip {
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      text-shadow: 0 1px 4px #000;
+      margin-top: 4px;
+    }
+
+    /* ================= THEME A: ASTRAL GLASS ================= */
+    .theme-a .hud-card {
+      background: rgba(16, 22, 40, 0.56);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(242, 214, 148, 0.48);
+      border-radius: 12px;
+      color: #FFFDF8;
+      box-shadow: 0 8px 24px rgba(10, 14, 28, 0.28);
+    }
+    .theme-a .hud-btn {
+      background: rgba(16, 22, 40, 0.62);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(242, 214, 148, 0.42);
+      border-radius: 10px;
+      color: #FFFDF8;
+      font-weight: 700;
+    }
+    .theme-a .hud-cta {
+      background: linear-gradient(135deg, #F5DA95 0%, #D4A146 100%);
+      border: 1px solid #FFF4D2;
+      border-radius: 10px;
+      color: #1F180B;
+      font-weight: 800;
+      box-shadow: 0 6px 18px rgba(212, 161, 70, 0.4);
+    }
+    .theme-a .modal-sheet {
+      background: rgba(19, 25, 45, 0.86);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(242, 214, 148, 0.5);
+      border-radius: 16px;
+      color: #FFFDF8;
+    }
+    .theme-a .item-slot {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(125, 211, 252, 0.5);
+      border-radius: 10px;
+      color: #E0F2FE;
+    }
+
+    /* ================= THEME B: MODERN MINIMAL PIXEL ================= */
+    .theme-b .hud-card {
+      background: #1B1F30;
+      border: 2px solid #0B0D14;
+      box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.2), 0 3px 0 #0B0D14;
+      border-radius: 4px;
+      color: #F8FAFC;
+    }
+    .theme-b .hud-btn {
+      background: #252B42;
+      border: 2px solid #0B0D14;
+      box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.18), 0 3px 0 #0B0D14;
+      border-radius: 4px;
+      color: #E2E8F0;
+      font-weight: 800;
+    }
+    .theme-b .hud-cta {
+      background: linear-gradient(180deg, #34D399 0%, #059669 100%);
+      border: 2px solid #0B0D14;
+      box-shadow: inset 1.5px 1.5px 0 rgba(255,255,255,0.45), 0 3px 0 #0B0D14;
+      border-radius: 4px;
+      color: #06281E;
+      font-weight: 900;
+    }
+    .theme-b .modal-sheet {
+      background: #1B1F30;
+      border: 2px solid #0B0D14;
+      box-shadow: inset 2px 2px 0 rgba(255,255,255,0.16), 0 6px 0 #0B0D14;
+      border-radius: 6px;
+      color: #F8FAFC;
+    }
+    .theme-b .item-slot {
+      background: #121521;
+      border: 2px solid #34D399;
+      border-radius: 4px;
+      color: #A7F3D0;
+    }
+
+    /* ================= THEME C: EDITORIAL STORYBOOK ================= */
+    .theme-c .hud-card {
+      background: #FAF6EE;
+      border: 1.5px solid #1A2238;
+      box-shadow: 3px 3px 0 #1A2238;
+      border-radius: 8px;
+      color: #1A2238;
+    }
+    .theme-c .hud-btn {
+      background: #FFFFFF;
+      border: 1.5px solid #1A2238;
+      box-shadow: 2px 2px 0 #1A2238;
+      border-radius: 8px;
+      color: #1A2238;
+      font-weight: 800;
+    }
+    .theme-c .hud-cta {
+      background: #1A2238;
+      border: 1.5px solid #D99B26;
+      box-shadow: 3px 3px 0 #D99B26;
+      border-radius: 8px;
+      color: #FAF6EE;
+      font-weight: 800;
+    }
+    .theme-c .modal-sheet {
+      background: #FAF6EE;
+      border: 2px solid #1A2238;
+      box-shadow: 0 12px 28px rgba(26, 34, 56, 0.35);
+      border-radius: 14px;
+      color: #1A2238;
+    }
+    .theme-c .item-slot {
+      background: #FFFFFF;
+      border: 1.5px solid #D99B26;
+      border-top: 4px solid #3B5BDB;
+      border-radius: 8px;
+      color: #1A2238;
+    }
+
+    /* ================= THEME D: HYBRID (A HUD + C MODAL) ================= */
+    .theme-d .hud-card {
+      background: rgba(18, 24, 44, 0.62);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(242, 214, 148, 0.52);
+      border-radius: 12px;
+      color: #FFFDF8;
+      box-shadow: 0 6px 20px rgba(10, 14, 28, 0.3);
+    }
+    .theme-d .hud-btn {
+      background: rgba(18, 24, 44, 0.66);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(242, 214, 148, 0.4);
+      border-radius: 10px;
+      color: #FFFDF8;
+      font-weight: 700;
+    }
+    .theme-d .hud-cta {
+      background: linear-gradient(135deg, #F7DC94 0%, #D69E36 100%);
+      border: 1px solid #FFF7DD;
+      border-radius: 10px;
+      color: #1D1508;
+      font-weight: 800;
+      box-shadow: 0 6px 18px rgba(214, 158, 54, 0.42);
+    }
+    .theme-d .modal-sheet {
+      background: #FBF7EE;
+      border: 1.5px solid #C9963B;
+      box-shadow: 0 14px 36px rgba(15, 20, 38, 0.45);
+      border-radius: 16px;
+      color: #1A2238;
+    }
+    .theme-d .item-slot {
+      background: #FFFFFF;
+      border: 1.5px solid #E2D2B5;
+      border-top: 4px solid #3B5BDB;
+      border-radius: 10px;
+      color: #1A2238;
+    }
+
+    /* Shared mini HUD element spacing */
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; position: relative; z-index: 2; }
+    .row-b { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; position: relative; z-index: 2; }
+    .hp-bar { height: 7px; background: rgba(0,0,0,0.35); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+    .hp-fill { width: 78%; height: 100%; background: linear-gradient(90deg, #F43F5E, #FB923C); }
+    .mp-fill { width: 64%; height: 100%; background: linear-gradient(90deg, #3B82F6, #38BDF8); }
+    .dock { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .btn-sm { padding: 7px 11px; font-size: 11px; }
+    .m-dock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
+    .m-dock-btn { padding: 9px 4px; font-size: 11px; text-align: center; }
+    .sheet-inner { padding: 12px; position: relative; z-index: 3; }
+    .slot-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+    .slot-cell { padding: 8px 6px; font-size: 10px; font-weight: 800; text-align: center; }
+    .meta-note {
+      margin-top: 16px;
+      background: #181E30;
+      border: 1px solid rgba(243, 209, 122, 0.3);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 13px;
+      color: #D7DFEF;
+    }
+    .meta-note strong { color: #F3D17A; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🎨 트렌디 RPG UI 테마 실물 비교 보드</h1>
+      <p>아래 4개 테마를 눌러 <strong>PC HUD + 모바일(375px) 바텀시트 실물</strong>을 바로 비교하고 골라주세요!</p>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="setTheme('a', this)">
+        테마 A · 아스트랄 글래스
+        <small>원신 / 스타레일 / FF14 감성</small>
+      </button>
+      <button class="tab-btn" onclick="setTheme('b', this)">
+        테마 B · 모던 미니멀 픽셀
+        <small>데이브 / 파이널 데스티니 / 메이플M</small>
+      </button>
+      <button class="tab-btn" onclick="setTheme('c', this)">
+        테마 C · 에디토리얼 매거진
+        <small>리버스1999 / 로오히 / 트릭컬</small>
+      </button>
+      <button class="tab-btn" onclick="setTheme('d', this)">
+        ⭐ 테마 D · 추천 하이브리드
+        <small>글래스 HUD + 에디토리얼 모달</small>
+      </button>
+    </div>
+
+    <div id="demoRoot" class="grid-demo theme-a">
+      <!-- PC Preview -->
+      <div class="stage-box">
+        <div class="stage-label">
+          <span>🖥️ PC 인게임 광장 + 옷장/가방 모달 미리보기</span>
+          <span id="themeTag">THEME A · ASTRAL GLASS</span>
+        </div>
+        <div class="game-bg pc-frame">
+          <!-- Top HUD -->
+          <div class="row">
+            <div class="hud-card" style="padding:8px 12px; min-width:190px;">
+              <div style="font-size:12px; font-weight:800;">✦ Lv.6 세라핀 <span style="opacity:.75;font-size:10px;">검성</span></div>
+              <div class="hp-bar"><div class="hp-fill"></div></div>
+              <div style="font-size:10px; margin-top:4px; opacity:.9;">💰 3,188G &nbsp;·&nbsp; ✨ 조각 18</div>
+            </div>
+            <div class="hud-card" style="padding:7px 14px; text-align:center;">
+              <div style="font-size:10px; opacity:.8;">솔라리스 중앙 광장 · CH.1</div>
+              <div style="font-size:12px; font-weight:800;">☀️ 02:41:00</div>
+            </div>
+            <div class="dock">
+              <div class="hud-btn btn-sm">📷 포토</div>
+              <div class="hud-btn btn-sm">🔊 BGM</div>
+            </div>
+          </div>
+
+          <!-- Center Mini Modal Preview -->
+          <div style="display:flex; justify-content:center; align-items:center; z-index:2;">
+            <div class="modal-sheet sheet-inner" style="width: 310px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:13px; font-weight:900;">장비 가방 · 전투력 743</span>
+                <span style="font-size:10px; opacity:.75;">11 / 20</span>
+              </div>
+              <div class="slot-grid">
+                <div class="item-slot slot-cell">+1 태양석 반지<br/><span style="font-size:9px;opacity:.8;">영웅 · 공+24</span></div>
+                <div class="item-slot slot-cell">여명의 지팡이<br/><span style="font-size:9px;opacity:.8;">희귀 · 공+18</span></div>
+                <div class="item-slot slot-cell">성좌 펜던트<br/><span style="font-size:9px;opacity:.8;">고급 · 체+42</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom HUD -->
+          <div class="row-b">
+            <div class="hud-card" style="padding:7px 10px; width:210px; font-size:11px;">
+              <div style="opacity:.9;"><strong>[세라]</strong> 보스 레이드 같이 가실 분~</div>
+            </div>
+            <div class="dock">
+              <div class="hud-btn btn-sm">🎨 옷장</div>
+              <div class="hud-btn btn-sm">🎒 가방</div>
+              <div class="hud-btn btn-sm">🏪 거래소</div>
+              <div class="hud-cta btn-sm">⚔️ 일던 자동</div>
+              <div class="hud-cta btn-sm">🔥 보스</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Preview -->
+      <div class="stage-box">
+        <div class="stage-label">
+          <span>📱 모바일 (375px · X 인앱) 개편 미리보기</span>
+          <span>하단 4독 + 바텀시트</span>
+        </div>
+        <div class="mobile-shell">
+          <div class="game-bg mobile-frame">
+            <!-- Mobile Slim Top -->
+            <div class="row">
+              <div class="hud-card" style="padding:6px 10px; flex:1;">
+                <div style="display:flex; justify-content:space-between; font-size:11px; font-weight:800;">
+                  <span>Lv.6 세라핀</span>
+                  <span>3,188G</span>
+                </div>
+                <div class="hp-bar"><div class="hp-fill"></div></div>
+                <div class="hp-bar" style="height:4px; margin-top:3px;"><div class="mp-fill"></div></div>
+              </div>
+              <div class="hud-btn" style="padding:7px 9px; font-size:11px;">CH.1</div>
+            </div>
+
+            <!-- Mobile Bottom Sheet Card -->
+            <div class="modal-sheet sheet-inner" style="margin-top:auto; margin-bottom:8px;">
+              <div style="width:36px; height:4px; border-radius:99px; background:rgba(150,150,150,0.45); margin:0 auto 8px;"></div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:12px; font-weight:900;">🎨 자캐 염색 &amp; 프로필</span>
+                <span style="font-size:10px; opacity:.7;">무료 HEX</span>
+              </div>
+              <div class="slot-grid" style="grid-template-columns: repeat(4, 1fr);">
+                <div class="item-slot slot-cell">헤어</div>
+                <div class="item-slot slot-cell">눈색</div>
+                <div class="item-slot slot-cell">의상</div>
+                <div class="item-slot slot-cell">헤일로</div>
+              </div>
+              <div class="hud-cta" style="margin-top:8px; padding:8px; text-align:center; font-size:11px;">
+                X 공유 카드 PNG 저장
+              </div>
+            </div>
+
+            <!-- Mobile 4-Button Thumb Dock (No Clutter!) -->
+            <div class="m-dock">
+              <div class="hud-cta m-dock-btn">⚔️ 일던</div>
+              <div class="hud-cta m-dock-btn">🔥 보스</div>
+              <div class="hud-btn m-dock-btn">🎨 옷장</div>
+              <div class="hud-btn m-dock-btn">☰ 메뉴</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="themeDesc" class="meta-note">
+      <strong>테마 A · 아스트랄 글래스:</strong> 반투명 유리 질감 + 1px 샴페인 골드 라인. 배경 도트와 자캐가 탁 트여 보이고 2026년 상용 서브컬처 RPG 감성이 가장 강합니다.
+    </div>
+  </div>
+
+  <script>
+    const DESCS = {
+      a: ['THEME A · ASTRAL GLASS', '<strong>테마 A · 아스트랄 글래스:</strong> 반투명 유리 질감 + 1px 샴페인 골드 라인. 배경 도트와 자캐가 탁 트여 보이고 2026년 상용 서브컬처 RPG 감성이 가장 강합니다.'],
+      b: ['THEME B · MODERN PIXEL', '<strong>테마 B · 모던 미니멀 픽셀:</strong> 딥 슬레이트 + 각진 2px 픽셀 베벨 + 민트/코랄 포인트. 도트 캐릭터와 이질감 0%, 전투 타격감·시인성 최강입니다.'],
+      c: ['THEME C · EDITORIAL STORYBOOK', '<strong>테마 C · 에디토리얼 매거진:</strong> 화사한 크림 아이보리 + 딥 네이비 잉크 + 트레이딩 카드형 슬롯. X(트위터) 자캐 스샷 바이럴 감성이 가장 강합니다.'],
+      d: ['THEME D · RECOMMENDED HYBRID', '<strong>⭐ 테마 D · 추천 하이브리드 (A + C):</strong> 광장·전투 HUD는 초경량 반투명 글래스(A)로 시야를 열고, 옷장·가방·프로필 모달은 화사한 크림 에디토리얼 카드(C)로 X 스샷 감성을 극대화합니다.'],
+    };
+    function setTheme(id, btn) {
+      const root = document.getElementById('demoRoot');
+      root.className = 'grid-demo theme-' + id;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('themeTag').textContent = DESCS[id][0];
+      document.getElementById('themeDesc').innerHTML = DESCS[id][1];
+    }
+  </script>
+</body>
+</html>

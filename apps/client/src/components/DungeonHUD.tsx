@@ -56,13 +56,9 @@ const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
 const PartyCard: React.FC<{
   member: DungeonPartyMemberSnapshot;
   shieldActive: boolean;
-  forceLeft?: boolean;
-  compactStack?: boolean;
-}> = ({ member, shieldActive, forceLeft = false, compactStack = false }) => {
-  const isRight = !forceLeft && member.slot >= 2;
-  const sizeCls = compactStack
-    ? 'w-[76px] h-[104px] md:w-[104px] md:h-[138px]'
-    : 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
+}> = ({ member, shieldActive }) => {
+  const isRight = member.slot >= 2;
+  const sizeCls = 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
 
   return (
     <div
@@ -148,10 +144,8 @@ export const DungeonHUD: React.FC<Props> = ({
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
   const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
   const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
-  const isLeftAll4 =
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('layout') === 'left4';
-  const leftMembers = isLeftAll4 ? members : members.filter((m) => m.slot === 0 || m.slot === 1);
-  const rightMembers = isLeftAll4 ? [] : members.filter((m) => m.slot === 2 || m.slot === 3);
+  const leftMembers = members.filter((m) => m.slot === 0 || m.slot === 1);
+  const rightMembers = members.filter((m) => m.slot === 2 || m.slot === 3);
   const isPartyBuffActive = hud.partySize >= 2;
   const showPartyPopup = isHoverDevice ? partyHovered : partyPopupOpen;
 
@@ -172,44 +166,52 @@ export const DungeonHUD: React.FC<Props> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20">
-      {/* ================= ULTIMATE CUT-IN (canvas 위 · HUD 컨트롤 아래) ================= */}
+      {/* ================= ULTIMATE CUT-IN (프로필 UI보다 윗 레이어 z-30 · 순수 검정 배경 · 좌우 페이드 일러스트 슬라이드 · 잔상 글씨 · 방향성 발광 테두리) ================= */}
       {hud.activeCutIn && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden" aria-hidden>
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden" aria-hidden>
           <div className="w-[130%] shrink-0" style={{ transform: 'rotate(-5deg)' }}>
             <div key={hud.activeCutIn.id} className="skill-cutin relative">
-              <div className="cutin-goldline" />
-              <div className="relative h-[24vh] min-h-[120px] max-h-[260px] overflow-hidden bg-[#111729]">
+              <div className="cutin-goldline cutin-goldline-top" />
+              <div className="relative h-[24vh] min-h-[120px] max-h-[260px] overflow-hidden bg-black flex items-center justify-center">
+                {/* Centered eye-crop illustration with subtle left/right alpha fade & right->left slide-in */}
                 <img
                   src={hud.activeCutIn.cutInUrl}
                   alt=""
                   draggable={false}
-                  className="absolute inset-0 w-full h-full object-cover object-center select-none"
+                  className="cutin-art h-full w-[78%] max-w-[1040px] object-cover object-center select-none"
                 />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background: `linear-gradient(90deg, rgba(11,16,32,0.85) 0%, rgba(11,16,32,0) 28%, rgba(11,16,32,0) 72%, rgba(11,16,32,0.85) 100%), linear-gradient(90deg, ${hud.activeCutIn.accentColor}33, transparent 40%, transparent 60%, ${hud.activeCutIn.accentColor}33)`,
-                  }}
-                />
-                {/* Caster name (left) */}
-                <div className="absolute left-[14%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
+                {/* Caster name (left) with ghost echo burst */}
+                <div className="absolute left-[15%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
                   <span className="party-badge">{hud.activeCutIn.slot + 1}P</span>
-                  <span className="font-editorial text-xl md:text-4xl text-white rpg-text-outline">
-                    {hud.activeCutIn.speakerName}
-                  </span>
+                  <div className="relative">
+                    <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-xl md:text-4xl text-[#F2D694] whitespace-nowrap">
+                      {hud.activeCutIn.speakerName}
+                    </span>
+                    <span className="relative font-editorial text-xl md:text-4xl text-white rpg-text-outline whitespace-nowrap">
+                      {hud.activeCutIn.speakerName}
+                    </span>
+                  </div>
                 </div>
-                {/* Skill name (right) */}
-                <div className="absolute right-[14%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
+                {/* Skill name (right) with ghost echo burst */}
+                <div className="absolute right-[15%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
                   <span className="eyebrow !text-[#F2D694] tracking-[0.3em]">✦ ULTIMATE</span>
-                  <span
-                    className="font-editorial text-2xl md:text-5xl text-[#FBF3DF]"
-                    style={{ textShadow: `0 0 18px ${hud.activeCutIn.accentColor}, 0 2px 4px rgba(4,8,22,0.7)` }}
-                  >
-                    {hud.activeCutIn.skillName}
-                  </span>
+                  <div className="relative">
+                    <span
+                      className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-2xl md:text-5xl text-[#FFF7D6] whitespace-nowrap"
+                      style={{ textShadow: `0 0 24px ${hud.activeCutIn.accentColor}` }}
+                    >
+                      {hud.activeCutIn.skillName}
+                    </span>
+                    <span
+                      className="relative font-editorial text-2xl md:text-5xl text-[#FBF3DF] whitespace-nowrap"
+                      style={{ textShadow: `0 0 18px ${hud.activeCutIn.accentColor}, 0 2px 4px rgba(0,0,0,0.85)` }}
+                    >
+                      {hud.activeCutIn.skillName}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <div className="cutin-goldline" />
+              <div className="cutin-goldline cutin-goldline-bottom" />
             </div>
           </div>
         </div>
@@ -217,21 +219,11 @@ export const DungeonHUD: React.FC<Props> = ({
 
       {/* ================= HUD CONTROLS ================= */}
       <div className="absolute inset-0 z-20">
-        {/* ---- Left vertically-centered column (1P & 2P in 2:2 split, or 1P~4P in ?layout=left4 A/B test) ---- */}
+        {/* ---- Left vertically-centered column (1P & 2P — locked A-layout for Idle Dungeon) ---- */}
         {leftMembers.length > 0 && (
-          <div
-            className={`pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start ${
-              isLeftAll4 ? 'gap-2.5 md:gap-3.5' : 'gap-10 md:gap-[76px]'
-            }`}
-          >
+          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px]">
             {leftMembers.map((m) => (
-              <PartyCard
-                key={m.slot}
-                member={m}
-                shieldActive={hud.shieldActive}
-                forceLeft={isLeftAll4}
-                compactStack={isLeftAll4}
-              />
+              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
             ))}
           </div>
         )}

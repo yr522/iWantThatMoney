@@ -2,6 +2,7 @@ import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { computeClampedCameraX } from './viewport';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
@@ -387,6 +388,10 @@ export class PlazaScene {
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/hair_test.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/dress_test.png'),
       ]);
+      [idle, walk1, walk2, walk3, hair, dress].forEach((tex) => {
+        tex.source.scaleMode = 'linear';
+        tex.source.autoGenerateMipmaps = true;
+      });
       this.userTempTextures = { idle, walk1, walk2, walk3, hair, dress };
     } catch {
       this.userTempTextures = null;
@@ -877,12 +882,21 @@ export class PlazaScene {
 
     this.actorLayer.sortableChildren = true;
 
-    // 6. Smooth Camera Follow + Zoom
-    const targetCamX = Math.max(0, Math.min(WORLD_WIDTH - sw / this.zoomLevel, this.selfActor.x - sw / (2 * this.zoomLevel)));
+    // 6. Responsive Height-Locked Camera Follow + Zoom (no stretching, centered if view >= world)
+    const baseScale = Math.max(0.5, sh / 640);
+    const effectiveScale = baseScale * this.zoomLevel;
+    const viewWorldW = sw / effectiveScale;
+    const targetCamX = computeClampedCameraX(this.selfActor.x, WORLD_WIDTH, viewWorldW);
     this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 6);
-    this.worldLayer.scale.set(this.zoomLevel);
-    const verticalOffset = Math.max(0, (sh - 640 * this.zoomLevel) * 0.5);
-    this.worldLayer.position.set(-this.cameraX * this.zoomLevel, verticalOffset);
+    this.worldLayer.scale.set(effectiveScale);
+    const verticalOffset = (sh - 640 * effectiveScale) * 0.5;
+    this.worldLayer.position.set(-this.cameraX * effectiveScale, verticalOffset);
+    if (this.mountainSprite) {
+      this.mountainSprite.width = sw + 240;
+      this.mountainSprite.height = Math.round(270 * baseScale);
+      this.mountainSprite.y = Math.max(0, sh - this.mountainSprite.height - Math.round(140 * baseScale));
+    }
+    this.app.stage.hitArea = this.app.screen;
   }
 
   private destroyActorTextures(actor: AvatarActor) {

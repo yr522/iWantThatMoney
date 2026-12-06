@@ -51,7 +51,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4">
+    <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between p-4">
       <div className="flex justify-between items-center">
         <div className="pointer-events-auto fantasy-navy-glass px-4 py-2 rounded-xl text-xs font-bold text-[#F3D17A] flex items-center gap-2">
           <Camera className="w-4 h-4" /> 포토 스튜디오 모드 (HUD 숨김)

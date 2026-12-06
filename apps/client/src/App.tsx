@@ -32,6 +32,7 @@ import {
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
+import { computeStageViewport, VIEWPORT_POLICIES, type StageViewportMetrics } from './game/viewport';
 import { PlazaNetworkClient } from './network/plazaClient';
 import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
@@ -168,12 +169,87 @@ export function App() {
   ]);
 
   // Imperative PixiJS v8 refs (zero @pixi/react overhead)
+  const outerShellRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaScene | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
+
+  const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
+    computeStageViewport(
+      typeof window !== 'undefined' ? window.innerWidth : 1280,
+      typeof window !== 'undefined' ? window.innerHeight : 720,
+      VIEWPORT_POLICIES.plaza,
+    ),
+  );
+
+  // Fluid responsive stage frame: rAF-throttled ResizeObserver + DPR monitor watcher
+  useEffect(() => {
+    const policy =
+      screen === 'boss'
+        ? VIEWPORT_POLICIES.boss
+        : screen === 'dungeon'
+          ? VIEWPORT_POLICIES.dungeon
+          : VIEWPORT_POLICIES.plaza;
+
+    let rafId = 0;
+    const recalc = () => {
+      rafId = 0;
+      const el = outerShellRef.current;
+      const w = el ? el.clientWidth : window.innerWidth;
+      const h = el ? el.clientHeight : window.innerHeight;
+      const next = computeStageViewport(w, h, policy);
+      setViewportMetrics((prev) =>
+        prev.stageWidth === next.stageWidth &&
+        prev.stageHeight === next.stageHeight &&
+        prev.uiScale === next.uiScale &&
+        prev.logicalWidth === next.logicalWidth
+          ? prev
+          : next,
+      );
+      const app = pixiAppRef.current;
+      if (app && app.renderer) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        app.renderer.resolution = dpr;
+        app.renderer.resize(next.stageWidth, next.stageHeight);
+        app.stage.hitArea = app.screen;
+      }
+    };
+
+    const schedule = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(recalc);
+    };
+
+    recalc();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+    if (ro && outerShellRef.current) ro.observe(outerShellRef.current);
+    window.addEventListener('resize', schedule);
+    window.visualViewport?.addEventListener('resize', schedule);
+
+    // Watch DPR changes when dragging the window across monitors
+    let dprMql: MediaQueryList | null = null;
+    const bindDpr = () => {
+      dprMql?.removeEventListener('change', onDprChange);
+      dprMql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      dprMql.addEventListener('change', onDprChange);
+    };
+    const onDprChange = () => {
+      schedule();
+      bindDpr();
+    };
+    if (typeof window.matchMedia === 'function') bindDpr();
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('resize', schedule);
+      dprMql?.removeEventListener('change', onDprChange);
+    };
+  }, [screen]);
 
   // Persist state locally + auto-sync to server (protects X in-app WKWebView users!)
   useEffect(() => {
@@ -236,11 +312,13 @@ export function App() {
 
     (async () => {
       await app.init({
-        resizeTo: host,
-        backgroundColor: 0x1e2944,
-        antialias: false,
+        width: host.clientWidth || viewportMetrics.stageWidth,
+        height: host.clientHeight || viewportMetrics.stageHeight,
+        backgroundColor: 0x0d1326,
+        antialias: true,
         resolution: Math.min(window.devicePixelRatio || 1, 2),
         autoDensity: true,
+        roundPixels: true,
         preserveDrawingBuffer: true,
       });
 
@@ -252,6 +330,13 @@ export function App() {
       host.innerHTML = '';
       host.appendChild(app.canvas);
       pixiAppRef.current = app;
+
+      // Sync renderer immediately in case window resized or screen aspect changed during async app.init()
+      const latestW = host.clientWidth || viewportMetrics.stageWidth;
+      const latestH = host.clientHeight || viewportMetrics.stageHeight;
+      app.renderer.resolution = Math.min(window.devicePixelRatio || 1, 2);
+      app.renderer.resize(latestW, latestH);
+      app.stage.hitArea = app.screen;
 
       if (screen === 'plaza') {
         const scene = new PlazaScene(app, {
@@ -964,86 +1049,110 @@ export function App() {
     );
   }
 
+  const isLetterboxed =
+    viewportMetrics.stageWidth < viewportMetrics.windowWidth - 2 ||
+    viewportMetrics.stageHeight < viewportMetrics.windowHeight - 2;
+
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#1E2944]">
-      {/* Imperative PixiJS v8 Viewport */}
-      <div ref={canvasHostRef} className="w-full h-full" />
+    <div
+      ref={outerShellRef}
+      className="relative w-screen h-[100dvh] overflow-hidden bg-[#0D1326] flex items-center justify-center select-none"
+    >
+      {/* Clamped Game Stage Frame (Canvas + HUD stay locked to this aspect-safe viewport) */}
+      <div
+        className={`relative overflow-hidden bg-[#1E2944] ${
+          isLetterboxed ? 'border border-[#E5C989]/20 shadow-[0_0_70px_rgba(0,0,0,0.75)]' : ''
+        }`}
+        style={
+          {
+            width: `${viewportMetrics.stageWidth}px`,
+            height: `${viewportMetrics.stageHeight}px`,
+            '--ui-scale': String(viewportMetrics.uiScale),
+            '--stage-w': `${viewportMetrics.stageWidth}px`,
+            '--stage-h': `${viewportMetrics.stageHeight}px`,
+            fontSize: `${Math.round(16 * viewportMetrics.uiScale)}px`,
+          } as React.CSSProperties
+        }
+      >
+        {/* Imperative PixiJS v8 Viewport */}
+        <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Plaza HUD or Photo Mode */}
-      {screen === 'plaza' && !photoMode && (
-        <PlazaHUD
-          profile={profile}
-          worldLight={worldLight}
-          onlineCount={onlineCount}
-          currentChannel={currentChannel}
-          wsConnected={wsConnected}
-          sunsetActive={sunsetActive}
-          bgmOn={bgmOn}
-          chats={chats}
-          claimableQuests={claimableQuests}
-          hubNotification={hubNotification}
-          onSendChat={handleSendChat}
-          onEmote={handleEmote}
-          onOpenWardrobe={() => setWardrobeOpen(true)}
-          onOpenInventory={() => setInventoryOpen(true)}
-          onOpenShop={() => setShopOpen(true)}
-          onOpenMarket={() => setMarketOpen(true)}
-          onOpenQuests={() => setQuestOpen(true)}
-          onOpenSocialHub={() => setSocialHubOpen(true)}
-          onOpenPhotoMode={() => {
-            setPhotoMode(true);
-            plazaSceneRef.current?.setZoom(1.25);
-          }}
-          onEnterDungeon={() => setScreen('dungeon')}
-          onOpenBossRaid={() => setBossLobbyOpen(true)}
-          onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
-          onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
-        />
-      )}
+        {/* Plaza HUD or Photo Mode */}
+        {screen === 'plaza' && !photoMode && (
+          <PlazaHUD
+            profile={profile}
+            worldLight={worldLight}
+            onlineCount={onlineCount}
+            currentChannel={currentChannel}
+            wsConnected={wsConnected}
+            sunsetActive={sunsetActive}
+            bgmOn={bgmOn}
+            chats={chats}
+            claimableQuests={claimableQuests}
+            hubNotification={hubNotification}
+            onSendChat={handleSendChat}
+            onEmote={handleEmote}
+            onOpenWardrobe={() => setWardrobeOpen(true)}
+            onOpenInventory={() => setInventoryOpen(true)}
+            onOpenShop={() => setShopOpen(true)}
+            onOpenMarket={() => setMarketOpen(true)}
+            onOpenQuests={() => setQuestOpen(true)}
+            onOpenSocialHub={() => setSocialHubOpen(true)}
+            onOpenPhotoMode={() => {
+              setPhotoMode(true);
+              plazaSceneRef.current?.setZoom(1.25);
+            }}
+            onEnterDungeon={() => setScreen('dungeon')}
+            onOpenBossRaid={() => setBossLobbyOpen(true)}
+            onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
+            onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
+          />
+        )}
 
-      {screen === 'plaza' && photoMode && (
-        <PhotoModeOverlay
-          profile={profile}
-          onClose={() => setPhotoMode(false)}
-          onLightingChange={(m: LightingMode) => plazaSceneRef.current?.setLightingMode(m)}
-          onZoomChange={(z) => plazaSceneRef.current?.setZoom(z)}
-          onEmote={handleEmote}
-          onCaptureCanvas={() => plazaSceneRef.current?.captureCanvasDataUrl() ?? ''}
-        />
-      )}
+        {screen === 'plaza' && photoMode && (
+          <PhotoModeOverlay
+            profile={profile}
+            onClose={() => setPhotoMode(false)}
+            onLightingChange={(m: LightingMode) => plazaSceneRef.current?.setLightingMode(m)}
+            onZoomChange={(z) => plazaSceneRef.current?.setZoom(z)}
+            onEmote={handleEmote}
+            onCaptureCanvas={() => plazaSceneRef.current?.captureCanvasDataUrl() ?? ''}
+          />
+        )}
 
-      {/* Dungeon HUD */}
-      {screen === 'dungeon' && dungeonHud && (
-        <DungeonHUD
-          profile={profile}
-          hud={dungeonHud}
-          onBasicAttack={() => dungeonSceneRef.current?.triggerBasicAttack()}
-          onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
-          onDash={() => dungeonSceneRef.current?.triggerDash()}
-          onPotion={() => dungeonSceneRef.current?.triggerPotion()}
-          onToggleAuto={() => dungeonSceneRef.current?.toggleAutoHunt()}
-          onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
-          onTogglePause={() => dungeonSceneRef.current?.togglePause()}
-          onExitPlaza={handleExitDungeon}
-          onRetry={() => setDungeonRunId((n) => n + 1)}
-        />
-      )}
+        {/* Dungeon HUD */}
+        {screen === 'dungeon' && dungeonHud && (
+          <DungeonHUD
+            profile={profile}
+            hud={dungeonHud}
+            onBasicAttack={() => dungeonSceneRef.current?.triggerBasicAttack()}
+            onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
+            onDash={() => dungeonSceneRef.current?.triggerDash()}
+            onPotion={() => dungeonSceneRef.current?.triggerPotion()}
+            onToggleAuto={() => dungeonSceneRef.current?.toggleAutoHunt()}
+            onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
+            onTogglePause={() => dungeonSceneRef.current?.togglePause()}
+            onExitPlaza={handleExitDungeon}
+            onRetry={() => setDungeonRunId((n) => n + 1)}
+          />
+        )}
 
-      {/* Boss Raid HUD */}
-      {screen === 'boss' && bossHud && (
-        <BossRaidHUD
-          profile={profile}
-          hud={bossHud}
-          leaderboard={raidLeaderboard}
-          onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
-          onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
-          onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
-          onDash={() => bossSceneRef.current?.triggerDash()}
-          onPotion={() => bossSceneRef.current?.triggerPotion()}
-          onExitPlaza={handleExitBossRaid}
-          onRetry={() => setDungeonRunId((n) => n + 1)}
-        />
-      )}
+        {/* Boss Raid HUD */}
+        {screen === 'boss' && bossHud && (
+          <BossRaidHUD
+            profile={profile}
+            hud={bossHud}
+            leaderboard={raidLeaderboard}
+            onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
+            onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
+            onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
+            onDash={() => bossSceneRef.current?.triggerDash()}
+            onPotion={() => bossSceneRef.current?.triggerPotion()}
+            onExitPlaza={handleExitBossRaid}
+            onRetry={() => setDungeonRunId((n) => n + 1)}
+          />
+        )}
+      </div>
 
       {/* Boss Raid Lobby Modal */}
       {bossLobbyOpen && (

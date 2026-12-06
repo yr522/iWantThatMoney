@@ -1259,10 +1259,10 @@ export class DungeonScene {
 
     this.entityLayer.sortableChildren = true;
 
-    // Fit Arena cleanly in viewport + screen shake
+    // Fit Arena cleanly in clamped stage viewport (preserve aspect ratio, never stretch or clip!)
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
-    const scale = Math.max(sw / ARENA_W, sh / 620);
+    const scale = Math.min(sw / ARENA_W, sh / 620);
     const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
     const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
     this.worldLayer.scale.set(scale);

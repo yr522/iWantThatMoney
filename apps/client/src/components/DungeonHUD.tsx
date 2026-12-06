@@ -55,7 +55,7 @@ export const DungeonHUD: React.FC<Props> = ({
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-[max(0.625rem,env(safe-area-inset-bottom))] md:p-4">
+    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-[max(0.625rem,env(safe-area-inset-bottom))] md:p-4">
       {/* ================= TOP BAR ================= */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         {/* Top-Left: gold-ring portrait + capsule HP/MP + boss counter */}

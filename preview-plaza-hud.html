@@ -46,23 +46,23 @@
     .stage.mobile { width: 390px; height: 844px; }
     .surface { background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(10px); }
     .top { position: absolute; inset: 20px 20px auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; }
-    .profile { width: 220px; padding: 10px; border-radius: 12px; }
-    .identity { display: flex; align-items: center; gap: 9px; }
-    .portrait { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: #29364E; color: var(--gold); }
+    .profile { width: 292px; padding: 12px; border-radius: 12px; }
+    .identity { display: flex; align-items: center; gap: 12px; }
+    .portrait { width: 64px; height: 64px; flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: #29364E; color: var(--gold); }
+    .portrait .icon { width: 28px; height: 28px; }
+    .profile-meta { flex: 1; min-width: 0; }
     .job { font-size: 12px; color: var(--muted); }
-    .exp { height: 3px; margin: 8px 0; border-radius: 3px; background: rgba(255,255,255,.16); }
+    .exp { height: 4px; margin: 7px 0 6px; border-radius: 3px; background: rgba(255,255,255,.16); }
     .exp span { display: block; width: 62%; height: 100%; border-radius: inherit; background: #E2B865; }
     .wallet, .wallet span { display: flex; align-items: center; gap: 5px; font-size: 12px; }
     .wallet { gap: 14px; font-weight: 700; }
     .wallet .icon, .pill .icon { width: 14px; height: 14px; color: var(--gold); }
-    .pill { display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 11px; border-radius: 20px; white-space: nowrap; font-size: 12px; font-weight: 700; }
+    .pill { display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 20px; white-space: nowrap; font-size: 12px; font-weight: 700; }
     .is-sunset { color: var(--gold); border-color: var(--accent); }
     .utilities { justify-self: end; display: flex; gap: 6px; }
-    .utility { display: grid; place-items: center; width: 36px; height: 36px; color: var(--muted); }
-    .utility[aria-pressed="true"] { color: var(--gold); }
     .avatar { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%,-50%); display: grid; justify-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
     .avatar .icon { width: 52px; height: 52px; color: #8290A9; stroke-width: 1; }
-    .left { position: absolute; left: 20px; bottom: 20px; width: 304px; }
+    .left { position: absolute; left: 20px; bottom: 20px; width: 420px; }
     .chat { padding: 10px; border-radius: 12px; }
     .chat-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; padding-left: 2px; }
     .chat-head strong { font-size: 12px; color: var(--gold); }
@@ -74,22 +74,33 @@
     .chat input::placeholder { color: var(--muted); }
     .emotes { position: absolute; bottom: calc(100% + 6px); right: 0; display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--solid); }
     .emotes button { min-width: 44px; min-height: 44px; font-size: 12px; }
+    .side-actions { position: absolute; right: 20px; top: 54%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; width: 184px; }
+    .side-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; font-weight: 700; }
+    .side-actions .primary { min-height: 64px; font-size: 15px; border-radius: 12px; }
+    .side-actions .primary .icon { width: 20px; height: 20px; color: inherit; }
+    .side-actions .secondary { min-height: 46px; font-size: 13px; border-radius: 10px; background: var(--glass); border-color: var(--line); backdrop-filter: blur(10px); }
+    .side-actions .secondary .icon { width: 16px; height: 16px; color: var(--gold); }
     .bottom { position: absolute; right: 20px; bottom: 20px; display: flex; align-items: end; gap: 12px; }
-    .dock { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 4px; border-radius: 12px; }
+    .dock { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 4px; border-radius: 12px; }
     .dock button, .mobile-nav button { display: grid; place-content: center; justify-items: center; gap: 5px; font-size: 12px; font-weight: 700; }
-    .dock button { width: 76px; min-height: 54px; }
+    .dock button { width: 78px; min-height: 54px; }
     .dock .icon, .mobile-nav .icon { color: var(--gold); }
-    .actions { display: flex; gap: 6px; }
-    .actions button { min-height: 44px; padding: 0 12px; font-weight: 700; }
+    .dock .drawer-trigger { border-left: 1px solid var(--line); border-radius: 0 8px 8px 0; }
+    .dock .drawer-trigger[aria-expanded="true"] { color: var(--gold); background: rgba(255,255,255,.08); }
+    .util-drawer { position: absolute; right: 0; bottom: calc(100% + 8px); display: flex; flex-direction: column; gap: 4px; width: 152px; padding: 6px; border-radius: 12px; background: var(--solid); }
+    .util-drawer button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 10px; font-size: 12px; font-weight: 700; text-align: left; }
+    .util-drawer button .icon { width: 16px; height: 16px; color: var(--muted); }
+    .util-drawer button[aria-pressed="true"] .icon { color: var(--gold); }
     .primary, .mobile-nav .primary { color: var(--ink); background: var(--accent); }
     .primary:hover, .mobile-nav .primary:hover { background: var(--gold); }
     .secondary { border-color: var(--line); }
     .mobile-only { display: none; }
     .mobile .mobile-only { display: revert; }
     .mobile .pc-only { display: none; }
-    .mobile .top { inset: 12px 12px auto; grid-template-columns: 1fr 103px; gap: 6px; }
-    .mobile .profile { width: auto; grid-row: span 2; padding: 8px; }
-    .mobile .portrait { width: 34px; height: 34px; }
+    .mobile .top { inset: 12px 12px auto; grid-template-columns: 1fr 92px; gap: 6px; }
+    .mobile .profile { width: auto; grid-row: span 2; padding: 10px; }
+    .mobile .portrait { width: 48px; height: 48px; }
+    .mobile .portrait .icon { width: 22px; height: 22px; }
     .mobile .exp { margin: 5px 0; }
     .mobile .pill { height: 38px; }
     .mobile .utilities { width: 100%; }
@@ -154,22 +165,27 @@
         <section class="profile surface" aria-label="캐릭터 정보">
           <div class="identity">
             <div class="portrait" data-icon="user"></div>
-            <div><strong>Lv.12 아리아</strong><div class="job">기사단 견습</div></div>
-          </div>
-          <div class="exp" role="progressbar" aria-label="경험치" aria-valuenow="62"><span></span></div>
-          <div class="wallet">
-            <span aria-label="골드 12,450"><i data-icon="coin"></i>12,450G</span>
-            <span aria-label="별조각 48"><i data-icon="gem"></i>48</span>
+            <div class="profile-meta">
+              <div><strong>Lv.12 아리아</strong></div>
+              <div class="job">기사단 견습</div>
+              <div class="exp" role="progressbar" aria-label="경험치" aria-valuenow="62"><span></span></div>
+              <div class="wallet">
+                <span aria-label="골드 12,450"><i data-icon="coin"></i>12,450G</span>
+                <span aria-label="별조각 48"><i data-icon="gem"></i>48</span>
+              </div>
+            </div>
           </div>
         </section>
         <div class="pill surface" id="time"><i data-icon="sun"></i>낮 14:20</div>
         <div class="utilities">
-          <div class="pill surface">CH.1 (18/40)</div>
-          <button class="utility surface pc-only" data-icon="camera" aria-label="카메라 고정" aria-pressed="false"></button>
-          <button class="utility surface pc-only" data-icon="music" aria-label="BGM" aria-pressed="true"></button>
+          <div class="pill surface">CH.1</div>
         </div>
       </div>
       <div class="avatar"><i data-icon="user"></i>아리아</div>
+      <div class="side-actions pc-only" aria-label="주 행동">
+        <button class="primary" data-feedback><i data-icon="sword"></i>일던 자동사냥</button>
+        <button class="secondary" data-feedback><i data-icon="shield"></i>보스 레이드</button>
+      </div>
       <div class="left">
         <button class="chat-preview surface mobile-only" aria-controls="chat" aria-expanded="false"><i data-icon="chat-icon"></i><span>루멘: 오늘 일던 같이 가실 분?</span><i data-icon="up"></i></button>
         <section class="chat surface" id="chat" aria-label="광장 채팅">
@@ -201,11 +217,14 @@
           <button data-feedback><i data-icon="trade"></i>생활·거래소</button>
           <button data-feedback><i data-icon="book"></i>수첩·보상</button>
           <button data-feedback><i data-icon="quest"></i>일일 퀘스트</button>
+          <button class="utility mobile-only" aria-label="스크린샷" aria-pressed="false"><i data-icon="camera"></i>스크린샷</button>
+          <button class="utility mobile-only" aria-label="BGM" aria-pressed="true"><i data-icon="music"></i>BGM</button>
+          <button class="drawer-trigger pc-only" id="util-drawer-toggle" aria-controls="util-drawer" aria-expanded="false"><i data-icon="up"></i>서랍</button>
+          <div class="util-drawer surface pc-only" id="util-drawer" hidden>
+            <button class="utility" aria-label="스크린샷" aria-pressed="false"><i data-icon="camera"></i>스크린샷</button>
+            <button class="utility" aria-label="BGM" aria-pressed="true"><i data-icon="music"></i>BGM 켜짐</button>
+          </div>
         </section>
-        <div class="actions pc-only">
-          <button class="primary" data-feedback>일던 자동사냥</button>
-          <button class="secondary" data-feedback>보스 레이드</button>
-        </div>
         <nav class="mobile-nav surface mobile-only" aria-label="주 행동">
           <button class="primary" data-feedback aria-label="일던 자동사냥"><i data-icon="sword"></i>일던</button>
           <button class="secondary" data-feedback aria-label="보스 레이드"><i data-icon="shield"></i>보스</button>
@@ -228,9 +247,16 @@
     const chatPreview = document.querySelector('.chat-preview');
     const emotes = document.querySelector('#emotes');
     const emoteToggle = document.querySelector('#emote-toggle');
+    const utilDrawer = document.querySelector('#util-drawer');
+    const utilDrawerToggle = document.querySelector('#util-drawer-toggle');
     const notice = document.querySelector('.notice');
     let currentView;
     let noticeTimeout;
+
+    function setUtilDrawer(open) {
+      utilDrawer.hidden = !open;
+      utilDrawerToggle.setAttribute('aria-expanded', open);
+    }
 
     function setEmotes(open) {
       emotes.hidden = !open;
@@ -296,8 +322,13 @@
     document.querySelectorAll('.utility').forEach(button => button.addEventListener('click', () => {
       const pressed = button.getAttribute('aria-pressed') !== 'true';
       button.setAttribute('aria-pressed', pressed);
-      showNotice(button.getAttribute('aria-label') + (pressed ? ' 켜짐' : ' 꺼짐'));
+      const label = button.getAttribute('aria-label');
+      if (label === 'BGM' && button.closest('#util-drawer')) {
+        button.lastChild.textContent = pressed ? 'BGM 켜짐' : 'BGM 꺼짐';
+      }
+      showNotice(label + (pressed ? ' 켜짐' : ' 꺼짐'));
     }));
+    utilDrawerToggle.addEventListener('click', () => setUtilDrawer(utilDrawer.hidden));
     menuToggle.addEventListener('click', () => {
       if (currentView === 'mobile-open') closeMenu();
       else {

@@ -1,7 +1,8 @@
 import * as PIXI from 'pixi.js';
-import type { CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
+import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
 import {
   ADVANCEMENT_META,
+  BOSS_ROSTER,
   OUTFIT_META,
   STARTER_CLASSES,
   WEAPON_META,
@@ -98,6 +99,7 @@ const ARENA_MAX_Y = 535;
 export class BossRaidScene {
   private app: PIXI.Application;
   private profile: CharacterProfile;
+  private bossId: BossId;
   private withAiCompanion: boolean;
   private onHudUpdate: (snap: BossRaidHudSnapshot) => void;
   private onConsumePotion: () => void;
@@ -183,12 +185,14 @@ export class BossRaidScene {
   constructor(
     app: PIXI.Application,
     profile: CharacterProfile,
+    bossId: BossId,
     withAiCompanion: boolean,
     onHudUpdate: (snap: BossRaidHudSnapshot) => void,
     onConsumePotion: () => void,
   ) {
     this.app = app;
     this.profile = profile;
+    this.bossId = bossId;
     this.withAiCompanion = withAiCompanion;
     this.onHudUpdate = onHudUpdate;
     this.onConsumePotion = onConsumePotion;
@@ -198,17 +202,20 @@ export class BossRaidScene {
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
     const gearBonus = computeEquippedBonus(profile.equippedGear);
     const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
-    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
+    const buff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
+    const baseMaxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
+    const baseAtk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
+    this.maxHp = Math.round(baseMaxHp * (1 + (buff?.hpBonusPct ?? 0) / 100));
     this.hp = this.maxHp;
     this.maxMp = cls.baseMp + (profile.level - 1) * 10;
     this.mp = this.maxMp;
-    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
+    this.atk = Math.round(baseAtk * (1 + (buff?.atkBonusPct ?? 0) / 100));
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
-    this.critBonus = gearBonus.critRate / 100;
+    this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.potions = profile.potions;
 
-    // Scale boss slightly for AI companion fairness
-    this.bossMaxHp = withAiCompanion ? 2100 : 1750;
+    const bossDef = BOSS_ROSTER[bossId];
+    this.bossMaxHp = withAiCompanion ? bossDef.baseHp + 250 : bossDef.baseHp;
     this.bossHp = this.bossMaxHp;
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
@@ -226,7 +233,7 @@ export class BossRaidScene {
     this.buildBoss();
 
     audioManager.playSunsetBell();
-    this.showAlert('⚔️ 주간 보스 「탐욕의 사도 루브릭」 전투 시작! 주황 장판을 회피하세요!', 3.2);
+    this.showAlert(`⚔️ 주간 보스 「${BOSS_ROSTER[this.bossId].name}」 전투 시작! 주황 장판을 회피하세요!`, 3.2);
     this.emitHud();
 
     window.addEventListener('keydown', this.onKeyDownBound);
@@ -338,12 +345,12 @@ export class BossRaidScene {
   private buildBoss() {
     this.drawBossSprite(false);
     const label = new PIXI.Text({
-      text: '탐욕의 사도 · 루브릭',
+      text: BOSS_ROSTER[this.bossId].name,
       style: {
         fontFamily: 'Pretendard, sans-serif',
         fontSize: 14,
         fontWeight: '900',
-        fill: '#FFE07A',
+        fill: this.bossId === 'selene' ? '#DDD6FE' : '#FFE07A',
         stroke: { color: '#181622', width: 4 },
       },
     });
@@ -359,9 +366,10 @@ export class BossRaidScene {
     g.clear();
     const s = 1.72;
     const isP2 = this.bossPhase === 2;
-    const coat = flash ? 0xffffff : isP2 ? 0x3b172c : 0x222645;
-    const trim = flash ? 0xffffff : isP2 ? 0xff7b54 : 0xf3c65f;
-    const eye = isP2 ? 0xff2e63 : 0xfacc15;
+    const isSelene = this.bossId === 'selene';
+    const coat = flash ? 0xffffff : isSelene ? (isP2 ? 0x4c1d95 : 0x312e81) : (isP2 ? 0x3b172c : 0x222645);
+    const trim = flash ? 0xffffff : isSelene ? (isP2 ? 0xf472b6 : 0xc4b5fd) : (isP2 ? 0xff7b54 : 0xf3c65f);
+    const eye = isSelene ? 0x38bdf8 : isP2 ? 0xff2e63 : 0xfacc15;
 
     // Ground aura
     g.ellipse(0, 0, 44, 14).fill({ color: isP2 ? 0xdc2626 : 0x16192c, alpha: isP2 ? 0.42 : 0.35 });
@@ -993,7 +1001,7 @@ export class BossRaidScene {
       maxHp: this.maxHp,
       mp: Math.round(this.mp),
       maxMp: this.maxMp,
-      bossName: '주간 보스 · 탐욕의 사도 루브릭',
+      bossName: `주간 보스 · ${BOSS_ROSTER[this.bossId].name}`,
       bossHp: Math.round(this.bossHp),
       bossMaxHp: this.bossMaxHp,
       bossPhase: this.bossPhase,

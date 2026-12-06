@@ -69,6 +69,28 @@ export interface SocialBookmark {
   appearance: AvatarAppearance;
 }
 
+export type BossId = 'rubric' | 'selene';
+
+export interface ActiveFoodBuff {
+  id: string;
+  name: string;
+  atkBonusPct: number;
+  hpBonusPct: number;
+  critBonusPct: number;
+  expiresAt: number; // timestamp ms
+}
+
+export interface MarketListing {
+  id: string;
+  sellerName: string;
+  itemName: string;
+  kind: 'equipment' | 'stones' | 'shards';
+  price: number;
+  amount?: number;
+  equipment?: EquipmentItem;
+  isMine?: boolean;
+}
+
 export interface CharacterProfile {
   id: string;
   recoveryCode?: string;
@@ -87,6 +109,10 @@ export interface CharacterProfile {
   residualLight: number;
   starShards: number;
   potions: number;
+  herbs?: number;
+  wheat?: number;
+  starBerries?: number;
+  activeBuff?: ActiveFoodBuff | null;
   attendanceDays?: number;
   lastAttendanceDate?: string;
   lastActiveAt?: number;

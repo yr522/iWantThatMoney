@@ -246,13 +246,16 @@ export class DungeonScene {
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
     const gearBonus = computeEquippedBonus(profile.equippedGear);
     const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
-    this.maxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
+    const buff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
+    const baseHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
+    const baseAtk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
+    this.maxHp = Math.round(baseHp * (1 + (buff?.hpBonusPct ?? 0) / 100));
     this.hp = this.maxHp;
     this.maxMp = cls.baseMp + (profile.level - 1) * 10;
     this.mp = this.maxMp;
-    this.atk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
+    this.atk = Math.round(baseAtk * (1 + (buff?.atkBonusPct ?? 0) / 100));
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
-    this.critBonus = gearBonus.critRate / 100;
+    this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.potions = profile.potions;
     this.bagCount = profile.inventory?.length ?? 0;
 

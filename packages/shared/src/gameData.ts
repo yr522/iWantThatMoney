@@ -477,6 +477,61 @@ export const ATTENDANCE_REWARDS: Array<{
   { day: 7, label: '★ 1,000G + 조각 10 + 석 12', gold: 1000, stones: 12, shards: 10 },
 ];
 
+export const MARKET_FEE_RATE = 0.07; // 7% gold sink
+
+export const COOKING_RECIPES = [
+  {
+    id: 'food_croissant',
+    name: '황금 크루아상',
+    description: '10분간 공격력 +15% 상승 (던전·보스 레이드 적용)',
+    wheatCost: 2,
+    herbCost: 1,
+    berryCost: 0,
+    atkBonusPct: 15,
+    hpBonusPct: 0,
+    critBonusPct: 0,
+  },
+  {
+    id: 'food_herbtea',
+    name: '별빛 허브티',
+    description: '10분간 최대 체력 +20% 상승 (보스 생존력 대폭 강화)',
+    wheatCost: 0,
+    herbCost: 2,
+    berryCost: 1,
+    atkBonusPct: 0,
+    hpBonusPct: 20,
+    critBonusPct: 0,
+  },
+  {
+    id: 'food_stew',
+    name: '기사단 특제 스튜',
+    description: '10분간 공격력 +10% & 치명타 +10% 동시 상승!',
+    wheatCost: 2,
+    herbCost: 1,
+    berryCost: 2,
+    atkBonusPct: 10,
+    hpBonusPct: 0,
+    critBonusPct: 10,
+  },
+];
+
+export const BOSS_ROSTER = {
+  rubric: {
+    id: 'rubric' as const,
+    name: '탐욕의 사도 · 루브릭',
+    subtitle: '근접 강타 · 추적 낙뢰 · 십자 심판',
+    rewardTitle: '탐욕을 꺾은 자',
+    baseHp: 1850,
+  },
+  selene: {
+    id: 'selene' as const,
+    name: '교만의 여왕 · 셀레네',
+    subtitle: '성광 거울 링 · 연속 별빛 낙뢰 · 2페이즈 전방위 심판',
+    rewardTitle: '교만을 꿰뚫은 자',
+    baseHp: 2150,
+  },
+};
+
 export const ENHANCE_TABLE: Array<{
   level: number;
   goldCost: number;

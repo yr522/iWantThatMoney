@@ -17,6 +17,7 @@ import {
   Backpack,
   Flame,
   Crown,
+  Store,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -38,6 +39,7 @@ interface Props {
   onOpenWardrobe: () => void;
   onOpenInventory: () => void;
   onOpenShop: () => void;
+  onOpenMarket: () => void;
   onOpenQuests: () => void;
   onOpenSocialHub: () => void;
   onOpenPhotoMode: () => void;
@@ -63,6 +65,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenWardrobe,
   onOpenInventory,
   onOpenShop,
+  onOpenMarket,
   onOpenQuests,
   onOpenSocialHub,
   onOpenPhotoMode,
@@ -267,6 +270,14 @@ export const PlazaHUD: React.FC<Props> = ({
           >
             <ShoppingBag className="w-4 h-4 text-[#B87E22]" />
             상점 · 제작
+          </button>
+
+          <button
+            onClick={onOpenMarket}
+            className="fantasy-hud-pill px-3.5 py-2.5 flex items-center gap-1.5 text-xs font-black text-[#261E16] hover:brightness-105 cursor-pointer"
+          >
+            <Store className="w-4 h-4 text-[#B87E22]" />
+            생활 · 거래소
           </button>
 
           <button

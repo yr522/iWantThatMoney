@@ -3,11 +3,13 @@ import * as PIXI from 'pixi.js';
 import type {
   AccessoryId,
   AvatarAppearance,
+  BossId,
   CharacterProfile,
   ChatMessage,
   EmoteId,
   EquipSlot,
   EquipmentItem,
+  MarketListing,
   OutfitId,
   PlazaPlayerSnapshot,
   QuestProgress,
@@ -18,10 +20,14 @@ import {
   ADVANCEMENT_META,
   ATTENDANCE_REWARDS,
   BAG_MAX_SLOTS,
+  BOSS_ROSTER,
+  COOKING_RECIPES,
   DAILY_QUESTS,
   ENHANCE_TABLE,
+  MARKET_FEE_RATE,
   RARITY_META,
   STARTER_CLASSES,
+  rollEquipmentDrop,
 } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
@@ -38,6 +44,7 @@ import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { SocialHubModal } from './components/SocialHubModal';
+import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
@@ -101,12 +108,43 @@ export function App() {
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
+  const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [socialHubOpen, setSocialHubOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
   const [offlineRewardAvailable, setOfflineRewardAvailable] = useState(true);
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
+  const [selectedBossId, setSelectedBossId] = useState<BossId>('rubric');
+  const [marketListings, setMarketListings] = useState<MarketListing[]>(() => [
+    {
+      id: 'mkt_1',
+      sellerName: '재봉사 루미',
+      itemName: '강화석 묶음 (x5)',
+      kind: 'stones',
+      amount: 5,
+      price: 220,
+    },
+    {
+      id: 'mkt_2',
+      sellerName: '별빛 리나',
+      itemName: '별빛 조각 (x3)',
+      kind: 'shards',
+      amount: 3,
+      price: 260,
+    },
+    (() => {
+      const eq = rollEquipmentDrop(3, true);
+      return {
+        id: 'mkt_3',
+        sellerName: '기사단장 발렌',
+        itemName: eq.name,
+        kind: 'equipment' as const,
+        price: 420,
+        equipment: eq,
+      };
+    })(),
+  ]);
   const [useAiCompanion, setUseAiCompanion] = useState(true);
   const [raidLeaderboard, setRaidLeaderboard] = useState<RaidRankEntry[]>(() => loadLeaderboard());
   const [photoMode, setPhotoMode] = useState(false);
@@ -274,6 +312,7 @@ export function App() {
         const scene = new BossRaidScene(
           app,
           profile,
+          selectedBossId,
           useAiCompanion,
           (snap) => setBossHud(snap),
           () => {
@@ -304,7 +343,7 @@ export function App() {
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || questOpen || bossLobbyOpen || socialHubOpen || Boolean(selectedPlayer);
+    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || socialHubOpen || Boolean(selectedPlayer);
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -312,6 +351,7 @@ export function App() {
         setWardrobeOpen(false);
         setInventoryOpen(false);
         setShopOpen(false);
+        setMarketOpen(false);
         setQuestOpen(false);
         setBossLobbyOpen(false);
         setSocialHubOpen(false);
@@ -320,7 +360,7 @@ export function App() {
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, inventoryOpen, shopOpen, questOpen, bossLobbyOpen, socialHubOpen, selectedPlayer]);
+  }, [wardrobeOpen, inventoryOpen, shopOpen, marketOpen, questOpen, bossLobbyOpen, socialHubOpen, selectedPlayer]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -819,6 +859,88 @@ export function App() {
     });
   };
 
+  const handleBuyMarketListing = (listingId: string): { ok: boolean; msg: string } => {
+    const target = marketListings.find((l) => l.id === listingId);
+    if (!target || !profile) return { ok: false, msg: '매물을 찾을 수 없습니다.' };
+    if (profile.gold < target.price) return { ok: false, msg: '골드가 부족합니다.' };
+    if (target.kind === 'equipment' && (profile.inventory?.length ?? 0) >= BAG_MAX_SLOTS) {
+      return { ok: false, msg: '가방이 가득 차서 구매할 수 없습니다.' };
+    }
+    setMarketListings((prev) => prev.filter((l) => l.id !== listingId));
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        gold: prev.gold - target.price,
+        enhanceStones: (prev.enhanceStones ?? 0) + (target.kind === 'stones' ? (target.amount ?? 1) : 0),
+        starShards: prev.starShards + (target.kind === 'shards' ? (target.amount ?? 1) : 0),
+        inventory: target.equipment ? [...(prev.inventory ?? []), target.equipment] : prev.inventory,
+      };
+    });
+    audioManager.playCoin();
+    return { ok: true, msg: `거래소에서 「${target.itemName}」을(를) 구매했습니다!` };
+  };
+
+  const handleSellEquipment = (item: EquipmentItem, price: number): { ok: boolean; msg: string } => {
+    const netGold = Math.floor(price * (1 - MARKET_FEE_RATE));
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        gold: prev.gold + netGold,
+        inventory: (prev.inventory ?? []).filter((i) => i.id !== item.id),
+      };
+    });
+    audioManager.playCoin();
+    return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 7% 제외 +${netGold}G 수령.` };
+  };
+
+  const handleGatherMaterials = (): { msg: string } => {
+    const gHerb = 1 + Math.floor(Math.random() * 2);
+    const gWheat = 1 + Math.floor(Math.random() * 2);
+    const gBerry = Math.random() < 0.65 ? 1 : 0;
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            herbs: (prev.herbs ?? 0) + gHerb,
+            wheat: (prev.wheat ?? 0) + gWheat,
+            starBerries: (prev.starBerries ?? 0) + gBerry,
+          }
+        : prev,
+    );
+    audioManager.playCoin();
+    return { msg: `🌿 여명 허브 +${gHerb}, 🌾 황금 밀 +${gWheat}${gBerry ? `, 🫐 별빛 열매 +${gBerry}` : ''} 채집!` };
+  };
+
+  const handleCookFood = (recipeId: string): { ok: boolean; msg: string } => {
+    const rec = COOKING_RECIPES.find((r) => r.id === recipeId);
+    if (!rec || !profile) return { ok: false, msg: '레시피를 찾을 수 없습니다.' };
+    if ((profile.wheat ?? 0) < rec.wheatCost || (profile.herbs ?? 0) < rec.herbCost || (profile.starBerries ?? 0) < rec.berryCost) {
+      return { ok: false, msg: '채집 재료가 부족합니다.' };
+    }
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            wheat: (prev.wheat ?? 0) - rec.wheatCost,
+            herbs: (prev.herbs ?? 0) - rec.herbCost,
+            starBerries: (prev.starBerries ?? 0) - rec.berryCost,
+            activeBuff: {
+              id: rec.id,
+              name: rec.name,
+              atkBonusPct: rec.atkBonusPct,
+              hpBonusPct: rec.hpBonusPct,
+              critBonusPct: rec.critBonusPct,
+              expiresAt: Date.now() + 10 * 60 * 1000,
+            },
+          }
+        : prev,
+    );
+    audioManager.playHeal();
+    return { ok: true, msg: `🍽️ 「${rec.name}」 섭취 완료! 10분간 전투 버프가 적용됩니다.` };
+  };
+
   const hubNotification =
     offlineRewardAvailable ||
     (profile ? profile.lastAttendanceDate !== new Date().toISOString().slice(0, 10) : false) ||
@@ -865,6 +987,7 @@ export function App() {
           onOpenWardrobe={() => setWardrobeOpen(true)}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenShop={() => setShopOpen(true)}
+          onOpenMarket={() => setMarketOpen(true)}
           onOpenQuests={() => setQuestOpen(true)}
           onOpenSocialHub={() => setSocialHubOpen(true)}
           onOpenPhotoMode={() => {
@@ -928,8 +1051,8 @@ export function App() {
           <div className="fantasy-panel w-full max-w-lg p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-[#D4BA8B] pb-2.5">
               <div>
-                <div className="text-[11px] font-black text-[#C2410C]">수동 액션 · 주간 보스 레이드</div>
-                <h2 className="font-serif-kr text-xl font-bold text-[#241C15]">탐욕의 사도 · 루브릭</h2>
+                <div className="text-[11px] font-black text-[#C2410C]">수동 액션 · 주간 보스 로테이션 (2종)</div>
+                <h2 className="font-serif-kr text-xl font-bold text-[#241C15]">{BOSS_ROSTER[selectedBossId].name}</h2>
               </div>
               <button
                 onClick={() => setBossLobbyOpen(false)}
@@ -939,9 +1062,29 @@ export function App() {
               </button>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              {(['rubric', 'selene'] as BossId[]).map((bid) => {
+                const b = BOSS_ROSTER[bid];
+                const active = selectedBossId === bid;
+                return (
+                  <button
+                    key={bid}
+                    onClick={() => setSelectedBossId(bid)}
+                    className={`p-2.5 rounded border-2 text-left cursor-pointer ${
+                      active ? 'bg-[#1E2944] text-white border-[#FACC15]' : 'bg-[#FFFDF7] border-[#D4BA8B] text-[#241C15]'
+                    }`}
+                  >
+                    <div className="text-xs font-black">{b.name}</div>
+                    <div className={`text-[10px] mt-0.5 ${active ? 'text-[#FFE07A]' : 'text-[#6E6254]'}`}>
+                      {b.subtitle}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
-              <div>• <strong>패턴 3종</strong>: 전방 부채꼴 강타 / 추적 낙뢰 3연타 / 2페이즈 십자 심판 &amp; 황금 수호석</div>
-              <div>• <strong>클리어 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「탐욕을 꺾은 자」</strong></div>
+              <div>• <strong>보스 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「{BOSS_ROSTER[selectedBossId].rewardTitle}」</strong></div>
             </div>
 
             <label className="flex items-center justify-between bg-[#F6EEDC] border-2 border-[#C9963B] rounded p-3 cursor-pointer">
@@ -1012,6 +1155,18 @@ export function App() {
           profile={profile}
           onClose={() => setShopOpen(false)}
           onBuyItem={handleBuyItem}
+        />
+      )}
+
+      {marketOpen && (
+        <MarketLifeModal
+          profile={profile}
+          listings={marketListings}
+          onClose={() => setMarketOpen(false)}
+          onBuyListing={handleBuyMarketListing}
+          onSellEquipment={handleSellEquipment}
+          onGather={handleGatherMaterials}
+          onCookFood={handleCookFood}
         />
       )}
 

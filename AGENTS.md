@@ -40,6 +40,8 @@
 - **UI 비주얼 철칙**
   - 캐릭터/월드: 6.5~7.5등신 던파풍 픽셀아트
   - UI: **도트풍 금지** — Theme D (Astral Glass HUD + Cream Editorial 모달), PC/모바일 모두 대응
+- **커밋 & 푸시 필수**
+  - 모든 업무(문서·코딩·아트 등) 완료 시 반드시 `main` 브랜치에 커밋 및 푸시한다.
 - **원격 테스트 배포**
   - 주요 변경 후 반드시 `apps/client/dist`를 `gh-pages` 브랜치에 배포
   - 테스트 URL: https://yr522.github.io/iWantThatMoney/

@@ -13,6 +13,7 @@ import {
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
 export interface LootNotification {
   id: string;
@@ -308,6 +309,8 @@ export class DungeonScene {
   private fgLayer = new PIXI.Container();
   private lootLayer = new PIXI.Container();
   private vfxLayer = new PIXI.Container();
+  private atmosphere: AtmosphereFilterHandle | null = null;
+  private shaderTime = 0;
   private destroyed = false;
 
   private playerContainer = new PIXI.Container();
@@ -437,6 +440,14 @@ export class DungeonScene {
       this.fgLayer,
       this.vfxLayer,
     );
+
+    // Experimental Atmosphere ("조·온·습") GLSL Shader on worldLayer only (excludes HTML UI!)
+    try {
+      this.atmosphere = createAtmosphereFilter();
+      this.worldLayer.filters = [this.atmosphere.filter];
+    } catch {
+      this.atmosphere = null;
+    }
 
     this.buildScrollingForestAndRoad();
     this.buildPlayer();
@@ -609,7 +620,8 @@ export class DungeonScene {
     this.playerSprite = new PIXI.Sprite(this.playerTextures['idle_0']);
     this.playerSprite.anchor.set(0.5, 0.94);
     this.playerSprite.scale.set(1.65);
-    this.playerContainer.addChild(this.playerSprite, this.playerBarsG);
+    const playerShadow = createGroundShadow(30, 10);
+    this.playerContainer.addChild(playerShadow, this.playerSprite, this.playerBarsG);
     this.playerContainer.position.set(this.px, this.py);
     this.entityLayer.addChild(this.playerContainer);
   }
@@ -687,7 +699,8 @@ export class DungeonScene {
       tag.position.set(0, 4);
 
       const hpBar = new PIXI.Graphics();
-      container.addChild(sprite, hpBar, tag);
+      const allyShadow = createGroundShadow(26, 9);
+      container.addChild(allyShadow, sprite, hpBar, tag);
       const startX = Math.max(90, this.px + preset.homeOffsetX);
       const startY = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + preset.homeOffsetY));
       container.position.set(startX, startY);
@@ -1273,6 +1286,8 @@ export class DungeonScene {
   private update(ticker: PIXI.Ticker) {
     if (this.paused) return;
     const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
+    this.shaderTime += rawDt;
+    this.atmosphere?.setTime(this.shaderTime);
 
     // Hit-stop freeze frame for juicy impact!
     if (this.hitStopTimer > 0) {

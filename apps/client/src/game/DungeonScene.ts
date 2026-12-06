@@ -499,13 +499,14 @@ export class DungeonScene {
           this.bgFarLayer.addChild(sp);
         }
 
-        // 2. MID/FAR-GROUND (trees behind wooden fence, period = ARENA_W for seamless 1.0x scroll)
+        // 2. MID/FAR-GROUND (organic clustered trees + wooden fence + reused mossy rocks along road edge)
         this.bgMidLayer.removeChildren();
-        const treePlacements: Array<{ x: number; kind: 1 | 2; scaleH: number; flip?: boolean }> = [
-          { x: 115, kind: 1, scaleH: 395 },
-          { x: 345, kind: 2, scaleH: 350 },
-          { x: 640, kind: 1, scaleH: 375, flip: true },
-          { x: 965, kind: 2, scaleH: 360, flip: true },
+        const treePlacements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
+          { x: 75, kind: 1, scaleH: 430, y: 362 },
+          { x: 215, kind: 2, scaleH: 305, y: 358, flip: true },
+          { x: 520, kind: 2, scaleH: 390, y: 364 },
+          { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
+          { x: 985, kind: 1, scaleH: 440, y: 365 },
         ];
         for (let rep = 0; rep < 2; rep++) {
           const offsetX = rep * ARENA_W;
@@ -515,7 +516,7 @@ export class DungeonScene {
             sp.anchor.set(0.5, 1.0);
             const ratio = tp.scaleH / tex.height;
             sp.scale.set(tp.flip ? -ratio : ratio, ratio);
-            sp.position.set(offsetX + tp.x, 362);
+            sp.position.set(offsetX + tp.x, tp.y);
             this.bgMidLayer.addChild(sp);
           }
         }
@@ -529,8 +530,26 @@ export class DungeonScene {
           sp.position.set(i * fenceW, 364);
           this.bgMidLayer.addChild(sp);
         }
+        // Reused mossy rocks nestled irregularly along the fence base & tree roots
+        const midRocks: Array<{ x: number; w: number; y: number; flip?: boolean }> = [
+          { x: 145, w: 96, y: 369 },
+          { x: 435, w: 70, y: 366, flip: true },
+          { x: 740, w: 108, y: 370 },
+          { x: 1030, w: 78, y: 367, flip: true },
+        ];
+        for (let rep = 0; rep < 2; rep++) {
+          const offsetX = rep * ARENA_W;
+          for (const rk of midRocks) {
+            const sp = new PIXI.Sprite(fgRockTex);
+            sp.anchor.set(0.5, 1.0);
+            const ratio = rk.w / fgRockTex.width;
+            sp.scale.set(rk.flip ? -ratio : ratio, ratio);
+            sp.position.set(offsetX + rk.x, rk.y);
+            this.bgMidLayer.addChild(sp);
+          }
+        }
 
-        // 3. FLOOR (flat grayish dirt road, mirrored tiles for seamless scrolling + underfill)
+        // 3. FLOOR (flat grayish dirt road, extended cleanly to bottom edge)
         this.roadLayer.removeChildren();
         const underfill = new PIXI.Graphics();
         underfill.rect(0, 480, ARENA_W * 2, 160).fill(0x6e6765);
@@ -538,23 +557,23 @@ export class DungeonScene {
 
         const floorTileW = ARENA_W;
         const floorScaleX = floorTileW / floorTex.width;
-        const floorScaleY = 1.48;
+        const floorScaleY = 1.92;
         for (let i = 0; i < 2; i++) {
           const sp = new PIXI.Sprite(floorTex);
           sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
           sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
-          // Align solid dirt strip (y=520..670 in 724px source) to cover y=340..565
+          // Align solid dirt strip (y=520..670 in 724px source) to cover y=340..628
           sp.y = 340 - 520 * floorScaleY;
           this.roadLayer.addChild(sp);
         }
 
-        // 4. FOREGROUND (mossy dark rocks + broken wooden fences below characters, period = ARENA_W)
+        // 4. FOREGROUND (larger perspective-scaled mossy rocks + broken wooden fences below characters)
         this.fgLayer.removeChildren();
         const fgPlacements: Array<{ x: number; kind: 'rock' | 'fence'; w: number; y: number; flip?: boolean }> = [
-          { x: 95, kind: 'rock', w: 205, y: 632 },
-          { x: 255, kind: 'fence', w: 225, y: 628 },
-          { x: 865, kind: 'rock', w: 195, y: 632, flip: true },
-          { x: 1020, kind: 'fence', w: 220, y: 628, flip: true },
+          { x: 90, kind: 'rock', w: 295, y: 646 },
+          { x: 285, kind: 'fence', w: 320, y: 642 },
+          { x: 845, kind: 'rock', w: 280, y: 648, flip: true },
+          { x: 1030, kind: 'fence', w: 310, y: 642, flip: true },
         ];
         for (let rep = 0; rep < 2; rep++) {
           const offsetX = rep * ARENA_W;

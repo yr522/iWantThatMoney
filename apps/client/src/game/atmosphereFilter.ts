@@ -16,6 +16,7 @@ uniform float uTime;
 uniform float uWarmth;
 uniform float uHumidity;
 uniform float uSunbeam;
+uniform float uBloom;
 uniform float uVignette;
 
 void main(void) {
@@ -23,32 +24,52 @@ void main(void) {
   vec4 base = texture(uTexture, uv);
   vec3 col = base.rgb;
 
-  // Luminance for split-toning (Temperature: warm highlights, cool tranquil forest shadows)
+  // 1. Lightweight 5-tap Soft Bloom (concentrated on bright highlights & upper sky/canopy)
+  vec2 texel = vec2(0.0022, 0.0038);
+  vec3 blur = (
+    texture(uTexture, uv + vec2( texel.x,  texel.y)).rgb +
+    texture(uTexture, uv + vec2(-texel.x,  texel.y)).rgb +
+    texture(uTexture, uv + vec2( texel.x, -texel.y)).rgb +
+    texture(uTexture, uv + vec2(-texel.x, -texel.y)).rgb +
+    col
+  ) * 0.2;
+  float blurLuma = dot(blur, vec3(0.299, 0.587, 0.114));
+  float upperMask = 1.0 - smoothstep(0.10, 0.72, uv.y);
+  float bloomStrength = smoothstep(0.42, 0.92, blurLuma) * (0.45 + 0.55 * upperMask) * uBloom;
+  col += blur * vec3(1.04, 1.02, 0.94) * bloomStrength;
+
+  // 2. Temperature Split-Grading (warm sunlit highlights, cool damp forest shadows)
   float luma = dot(col, vec3(0.299, 0.587, 0.114));
-  vec3 warmTint = vec3(1.045, 1.015, 0.955);
-  vec3 coolTint = vec3(0.935, 0.985, 1.035);
-  vec3 splitGrade = mix(coolTint, warmTint, smoothstep(0.18, 0.82, luma));
+  vec3 warmTint = vec3(1.06, 1.025, 0.94);
+  vec3 coolTint = vec3(0.90, 0.97, 1.05);
+  vec3 splitGrade = mix(coolTint, warmTint, smoothstep(0.16, 0.80, luma));
   col = mix(col, col * splitGrade, uWarmth);
 
-  // Humidity / Atmospheric Haze (soft drifting mist in upper/mid forest band, keeps floor crisp)
-  float hazeBand = smoothstep(0.02, 0.28, uv.y) * (1.0 - smoothstep(0.42, 0.72, uv.y));
-  float drift = 0.5 + 0.5 * sin(uv.x * 7.5 - uTime * 0.28 + sin(uv.y * 5.0 + uTime * 0.14));
-  float mistAmount = hazeBand * (0.45 + 0.55 * drift) * uHumidity;
-  vec3 mistColor = vec3(0.79, 0.86, 0.85);
+  // 3. Humidity / Atmospheric Haze (clearly perceptible misty forest air across upper-mid depth)
+  float hazeBand = smoothstep(0.0, 0.24, uv.y) * (1.0 - smoothstep(0.46, 0.82, uv.y));
+  float drift1 = 0.5 + 0.5 * sin(uv.x * 6.5 - uTime * 0.25 + sin(uv.y * 4.5 + uTime * 0.12));
+  float drift2 = 0.5 + 0.5 * cos(uv.x * 11.0 + uTime * 0.16 - uv.y * 3.0);
+  float mistAmount = hazeBand * (0.50 + 0.35 * drift1 + 0.15 * drift2) * uHumidity;
+  vec3 mistColor = vec3(0.82, 0.89, 0.88);
   col = mix(col, mistColor, mistAmount);
 
-  // Lighting / Soft Diagonal Forest Sunbeams (top-left -> bottom-right)
+  // 4. Diagonal Forest Sunbeams (top-left -> bottom-right)
   float rayCoord = uv.x * 1.15 - uv.y * 0.58;
-  float ray1 = pow(0.5 + 0.5 * sin(rayCoord * 11.0 + uTime * 0.18), 3.0);
-  float ray2 = pow(0.5 + 0.5 * sin(rayCoord * 19.0 - uTime * 0.11 + 1.4), 4.0);
-  float rayMask = (1.0 - smoothstep(0.15, 0.88, uv.y)) * smoothstep(0.0, 0.25, uv.x);
+  float ray1 = pow(0.5 + 0.5 * sin(rayCoord * 10.5 + uTime * 0.18), 2.6);
+  float ray2 = pow(0.5 + 0.5 * sin(rayCoord * 18.0 - uTime * 0.11 + 1.3), 3.4);
+  float rayMask = (1.0 - smoothstep(0.12, 0.86, uv.y)) * smoothstep(0.0, 0.22, uv.x);
   float rays = (ray1 * 0.65 + ray2 * 0.35) * rayMask * uSunbeam;
-  col += vec3(1.0, 0.96, 0.84) * rays;
+  col += vec3(1.0, 0.97, 0.85) * rays;
 
-  // Subtle Edge Vignette (draws focus to center combat road)
+  // 5. Vertical Light-to-Dark Depth Gradient (bright airy top -> grounded darker bottom)
+  float topGlow = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.10;
+  float bottomShade = smoothstep(0.52, 1.0, uv.y) * 0.26;
+  col = col * (1.0 + topGlow - bottomShade);
+
+  // 6. Edge Vignette
   vec2 centered = uv - 0.5;
   float dist = length(centered * vec2(1.15, 1.05));
-  float vig = 1.0 - smoothstep(0.42, 0.95, dist) * uVignette;
+  float vig = 1.0 - smoothstep(0.44, 0.96, dist) * uVignette;
   col *= vig;
 
   finalColor = vec4(col, base.a);
@@ -62,9 +83,10 @@ void main(void) {
 export function createAtmosphereFilter(): AtmosphereFilterHandle {
   const uniforms = {
     uTime: { value: 0, type: 'f32' as const },
-    uWarmth: { value: 0.55, type: 'f32' as const },
-    uHumidity: { value: 0.14, type: 'f32' as const },
-    uSunbeam: { value: 0.085, type: 'f32' as const },
+    uWarmth: { value: 0.68, type: 'f32' as const },
+    uHumidity: { value: 0.26, type: 'f32' as const },
+    uSunbeam: { value: 0.145, type: 'f32' as const },
+    uBloom: { value: 0.34, type: 'f32' as const },
     uVignette: { value: 0.22, type: 'f32' as const },
   };
 
@@ -86,12 +108,38 @@ export function createAtmosphereFilter(): AtmosphereFilterHandle {
   };
 }
 
+let cachedShadowTex: PIXI.Texture | null = null;
+
+function getSoftShadowTexture(): PIXI.Texture {
+  if (cachedShadowTex) return cachedShadowTex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size / 2;
+    const cy = size / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, cx);
+    grad.addColorStop(0.0, 'rgba(8, 11, 22, 0.70)');
+    grad.addColorStop(0.45, 'rgba(8, 11, 22, 0.45)');
+    grad.addColorStop(0.78, 'rgba(8, 11, 22, 0.14)');
+    grad.addColorStop(1.0, 'rgba(8, 11, 22, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  cachedShadowTex = PIXI.Texture.from(canvas);
+  return cachedShadowTex;
+}
+
 /**
- * Round, dark 2-layer elliptical ground contact shadow under a character's feet.
+ * Single soft feathered elliptical ground contact shadow (peak opacity 70%, smooth fade to 0%).
  */
-export function createGroundShadow(radiusX = 28, radiusY = 9): PIXI.Graphics {
-  const g = new PIXI.Graphics();
-  g.ellipse(0, 2, radiusX, radiusY).fill({ color: 0x0b101d, alpha: 0.3 });
-  g.ellipse(0, 2, radiusX * 0.68, radiusY * 0.68).fill({ color: 0x070a14, alpha: 0.56 });
-  return g;
+export function createGroundShadow(radiusX = 28, radiusY = 9): PIXI.Sprite {
+  const sprite = new PIXI.Sprite(getSoftShadowTexture());
+  sprite.anchor.set(0.5, 0.5);
+  sprite.width = radiusX * 2;
+  sprite.height = radiusY * 2;
+  sprite.position.set(0, 2);
+  return sprite;
 }

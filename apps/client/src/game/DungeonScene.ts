@@ -305,8 +305,10 @@ export class DungeonScene {
   private roadLayer = new PIXI.Container();
   private telegraphLayer = new PIXI.Graphics();
   private entityLayer = new PIXI.Container();
+  private fgLayer = new PIXI.Container();
   private lootLayer = new PIXI.Container();
   private vfxLayer = new PIXI.Container();
+  private destroyed = false;
 
   private playerContainer = new PIXI.Container();
   private playerSprite!: PIXI.Sprite;
@@ -432,6 +434,7 @@ export class DungeonScene {
       this.telegraphLayer,
       this.lootLayer,
       this.entityLayer,
+      this.fgLayer,
       this.vfxLayer,
     );
 
@@ -448,75 +451,127 @@ export class DungeonScene {
   }
 
   private buildScrollingForestAndRoad() {
-    // 1. Far Sunlit Sky & Forest Canopy (static backdrop)
-    const sky = new PIXI.Graphics();
-    sky.rect(0, 0, ARENA_W, 250).fill(0x284336);
-    sky.rect(0, 0, ARENA_W, 130).fill(0x3a6452);
-    // Sunbeams filtering through medieval woods
-    for (let x = 80; x < ARENA_W; x += 240) {
-      sky
-        .moveTo(x, 0)
-        .lineTo(x + 70, 0)
-        .lineTo(x + 150, 340)
-        .lineTo(x + 40, 340)
-        .closePath()
-        .fill({ color: 0xffe89c, alpha: 0.08 });
-    }
-    this.bgFarLayer.addChild(sky);
+    // Immediate neutral fallback while PNG layers load
+    const fallbackBg = new PIXI.Graphics();
+    fallbackBg.rect(0, 0, ARENA_W, 350).fill(0x7c9798);
+    fallbackBg.rect(0, 350, ARENA_W, 270).fill(0x746d6b);
+    this.bgFarLayer.addChild(fallbackBg);
 
-    // 2. Repeating Midground Medieval Trees, Stumps & Lush Bushes (width = 2 * ARENA_W for seamless scroll!)
-    const mid = new PIXI.Graphics();
-    const span = ARENA_W * 2;
-    for (let x = 40; x < span; x += 155) {
-      // Tree trunk
-      mid.rect(x, 60, 44, 240).fill(0x523428);
-      mid.rect(x + 8, 60, 12, 240).fill(0x6d4736);
-      mid.rect(x - 10, 275, 64, 25).fill(0x472c21);
-      // Leaf canopy
-      mid.circle(x + 22, 62, 64).fill(0x2f6938);
-      mid.circle(x + 45, 76, 48).fill(0x448844);
-      mid.circle(x - 4, 82, 42).fill(0x57a04b);
-    }
-    // Lush bright pixel bushes along top edge of road (like Final Destiny!)
-    for (let x = 0; x < span; x += 48) {
-      const h = 34 + ((x * 13) % 24);
-      mid.roundRect(x, 318 - h, 56, h + 26, 12).fill(0x5da23d);
-      mid.roundRect(x + 6, 322 - h, 44, h * 0.55, 10).fill(0x88c94e);
-      mid.roundRect(x + 10, 325 - h, 24, 10, 4).fill(0xb9e56a);
-    }
-    // Wooden crates / ruin stones for visual charm
-    for (let x = 220; x < span; x += 520) {
-      mid.roundRect(x, 286, 62, 42, 4).fill(0x7c5035).stroke({ color: 0x3b2316, width: 2 });
-      mid.rect(x + 6, 300, 50, 5).fill(0x4f301e);
-      mid.rect(x + 6, 314, 50, 5).fill(0x4f301e);
-    }
-    this.bgMidLayer.addChild(mid);
+    const urls = {
+      bg: './assets/maps/forest/bg-forest.png',
+      floor: './assets/maps/forest/floor-dirt.png',
+      midFence: './assets/maps/forest/mid-fence.png',
+      tree1: './assets/maps/forest/mid-tree-1.png',
+      tree2: './assets/maps/forest/mid-tree-2.png',
+      fgRock: './assets/maps/forest/fg-rock.png',
+      fgFence: './assets/maps/forest/fg-fence.png',
+    };
 
-    // 3. Repeating Warm Dirt Road + Grass Curb + Cliff Under-Edge (width = 2 * ARENA_W)
-    const road = new PIXI.Graphics();
-    // Main warm sandy-ochre road
-    road.rect(0, 336, span, 184).fill(0xc49556);
-    road.rect(0, 336, span, 18).fill(0xaa7b42);
-    road.rect(0, 506, span, 14).fill(0x9b6d38);
+    void Promise.all([
+      PIXI.Assets.load<PIXI.Texture>(urls.bg),
+      PIXI.Assets.load<PIXI.Texture>(urls.floor),
+      PIXI.Assets.load<PIXI.Texture>(urls.midFence),
+      PIXI.Assets.load<PIXI.Texture>(urls.tree1),
+      PIXI.Assets.load<PIXI.Texture>(urls.tree2),
+      PIXI.Assets.load<PIXI.Texture>(urls.fgRock),
+      PIXI.Assets.load<PIXI.Texture>(urls.fgFence),
+    ])
+      .then(([bgTex, floorTex, midFenceTex, tree1Tex, tree2Tex, fgRockTex, fgFenceTex]) => {
+        if (this.destroyed) return;
 
-    // Subtle stepping stones & road texture
-    for (let x = 20; x < span; x += 96) {
-      road.roundRect(x, 385 + ((x * 7) % 65), 36, 12, 4).fill({ color: 0xb08046, alpha: 0.6 });
-      road.roundRect(x + 48, 420 + ((x * 11) % 55), 24, 9, 3).fill({ color: 0xd8ad6d, alpha: 0.55 });
-    }
+        for (const t of [bgTex, floorTex, midFenceTex, tree1Tex, tree2Tex, fgRockTex, fgFenceTex]) {
+          t.source.scaleMode = 'nearest';
+        }
 
-    // Bottom lush grass overhang + dark rocky cliff face (signature side-scroller depth!)
-    road.rect(0, 520, span, 18).fill(0x63a642);
-    for (let x = 0; x < span; x += 36) {
-      road.rect(x, 520, 22, 10).fill(0x93d455);
-      road.rect(x + 12, 534, 14, 10).fill(0x467c32);
-    }
-    road.rect(0, 538, span, 100).fill(0x3a3748);
-    for (let x = 0; x < span; x += 64) {
-      road.roundRect(x + 4, 546, 54, 34, 4).fill(0x4f4b61).stroke({ color: 0x252230, width: 2 });
-      road.roundRect(x + 12, 582, 46, 36, 4).fill(0x433f54).stroke({ color: 0x252230, width: 2 });
-    }
-    this.roadLayer.addChild(road);
+        // 1. BACKGROUND (full occluded-area-filled daytime forest, 2x mirrored tiles for 0.2x parallax)
+        this.bgFarLayer.removeChildren();
+        for (let i = 0; i < 2; i++) {
+          const sp = new PIXI.Sprite(bgTex);
+          sp.width = ARENA_W;
+          sp.height = 630;
+          if (i % 2 === 1) {
+            sp.scale.x = -Math.abs(sp.scale.x);
+            sp.x = (i + 1) * ARENA_W;
+          } else {
+            sp.x = i * ARENA_W;
+          }
+          sp.y = 0;
+          this.bgFarLayer.addChild(sp);
+        }
+
+        // 2. MID/FAR-GROUND (trees behind wooden fence, period = ARENA_W for seamless 1.0x scroll)
+        this.bgMidLayer.removeChildren();
+        const treePlacements: Array<{ x: number; kind: 1 | 2; scaleH: number; flip?: boolean }> = [
+          { x: 115, kind: 1, scaleH: 395 },
+          { x: 345, kind: 2, scaleH: 350 },
+          { x: 640, kind: 1, scaleH: 375, flip: true },
+          { x: 965, kind: 2, scaleH: 360, flip: true },
+        ];
+        for (let rep = 0; rep < 2; rep++) {
+          const offsetX = rep * ARENA_W;
+          for (const tp of treePlacements) {
+            const tex = tp.kind === 1 ? tree1Tex : tree2Tex;
+            const sp = new PIXI.Sprite(tex);
+            sp.anchor.set(0.5, 1.0);
+            const ratio = tp.scaleH / tex.height;
+            sp.scale.set(tp.flip ? -ratio : ratio, ratio);
+            sp.position.set(offsetX + tp.x, 362);
+            this.bgMidLayer.addChild(sp);
+          }
+        }
+        // Repeating weathered wooden fence along upper edge of road (4 modules = ARENA_W)
+        const fenceW = ARENA_W / 4;
+        const fenceScale = fenceW / midFenceTex.width;
+        for (let i = 0; i < 8; i++) {
+          const sp = new PIXI.Sprite(midFenceTex);
+          sp.anchor.set(0, 1.0);
+          sp.scale.set(fenceScale);
+          sp.position.set(i * fenceW, 364);
+          this.bgMidLayer.addChild(sp);
+        }
+
+        // 3. FLOOR (flat grayish dirt road, mirrored tiles for seamless scrolling + underfill)
+        this.roadLayer.removeChildren();
+        const underfill = new PIXI.Graphics();
+        underfill.rect(0, 480, ARENA_W * 2, 160).fill(0x6e6765);
+        this.roadLayer.addChild(underfill);
+
+        const floorTileW = ARENA_W;
+        const floorScaleX = floorTileW / floorTex.width;
+        const floorScaleY = 1.48;
+        for (let i = 0; i < 2; i++) {
+          const sp = new PIXI.Sprite(floorTex);
+          sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
+          sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
+          // Align solid dirt strip (y=520..670 in 724px source) to cover y=340..565
+          sp.y = 340 - 520 * floorScaleY;
+          this.roadLayer.addChild(sp);
+        }
+
+        // 4. FOREGROUND (mossy dark rocks + broken wooden fences below characters, period = ARENA_W)
+        this.fgLayer.removeChildren();
+        const fgPlacements: Array<{ x: number; kind: 'rock' | 'fence'; w: number; y: number; flip?: boolean }> = [
+          { x: 95, kind: 'rock', w: 205, y: 632 },
+          { x: 255, kind: 'fence', w: 225, y: 628 },
+          { x: 865, kind: 'rock', w: 195, y: 632, flip: true },
+          { x: 1020, kind: 'fence', w: 220, y: 628, flip: true },
+        ];
+        for (let rep = 0; rep < 2; rep++) {
+          const offsetX = rep * ARENA_W;
+          for (const fp of fgPlacements) {
+            const tex = fp.kind === 'rock' ? fgRockTex : fgFenceTex;
+            const sp = new PIXI.Sprite(tex);
+            sp.anchor.set(0.5, 1.0);
+            const ratio = fp.w / tex.width;
+            sp.scale.set(fp.flip ? -ratio : ratio, ratio);
+            sp.position.set(offsetX + fp.x, fp.y);
+            this.fgLayer.addChild(sp);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep neutral fallback if asset loading fails
+      });
   }
 
   private buildPlayer() {
@@ -1366,8 +1421,10 @@ export class DungeonScene {
       const worldShift = conveyorShift + manualWorldShift;
       if (worldShift > 0.01) {
         this.scrollX = (this.scrollX + worldShift) % ARENA_W;
-        this.bgMidLayer.x = -((this.scrollX * 0.55) % ARENA_W);
+        this.bgFarLayer.x = -((this.scrollX * 0.2) % ARENA_W);
+        this.bgMidLayer.x = -(this.scrollX % ARENA_W);
         this.roadLayer.x = -(this.scrollX % ARENA_W);
+        this.fgLayer.x = -(this.scrollX % ARENA_W);
         for (const en of aliveEnemies) {
           en.x -= worldShift;
           en.telegraphX -= worldShift;
@@ -1796,6 +1853,7 @@ export class DungeonScene {
   }
 
   public destroy() {
+    this.destroyed = true;
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     this.app.ticker.remove(this.update, this);

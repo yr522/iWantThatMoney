@@ -32,6 +32,9 @@ interface AvatarActor {
   textures: Record<string, PIXI.Texture>;
   isCustomSprite?: boolean;
   baseScale?: number;
+  customLayers?: PIXI.Container;
+  dressSprite?: PIXI.Sprite;
+  hairSprite?: PIXI.Sprite;
 }
 
 const WORLD_WIDTH = 1720;
@@ -170,6 +173,8 @@ export class PlazaScene {
     walk1: PIXI.Texture;
     walk2: PIXI.Texture;
     walk3: PIXI.Texture;
+    hair: PIXI.Texture;
+    dress: PIXI.Texture;
   } | null = null;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -374,13 +379,15 @@ export class PlazaScene {
 
   private async loadUserTempSprites() {
     try {
-      const [idle, walk1, walk2, walk3] = await Promise.all([
+      const [idle, walk1, walk2, walk3, hair, dress] = await Promise.all([
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/idle_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk1_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk2_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk3_woman.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/hair_test.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/dress_test.png'),
       ]);
-      this.userTempTextures = { idle, walk1, walk2, walk3 };
+      this.userTempTextures = { idle, walk1, walk2, walk3, hair, dress };
     } catch {
       this.userTempTextures = null;
     }
@@ -421,7 +428,21 @@ export class PlazaScene {
     const baseScale = isCustom ? 0.25 : 1.65;
     const sprite = new PIXI.Sprite(textures['idle_0']);
     sprite.anchor.set(0.5, isCustom ? 0.92 : 0.94);
-    sprite.scale.set(baseScale);
+
+    let customLayers: PIXI.Container | undefined;
+    let dressSprite: PIXI.Sprite | undefined;
+    let hairSprite: PIXI.Sprite | undefined;
+    if (isCustom) {
+      customLayers = new PIXI.Container();
+      customLayers.scale.set(baseScale);
+      dressSprite = new PIXI.Sprite(this.userTempTextures!.dress);
+      dressSprite.anchor.set(0.5, 0.92);
+      hairSprite = new PIXI.Sprite(this.userTempTextures!.hair);
+      hairSprite.anchor.set(0.5, 0.92);
+      customLayers.addChild(sprite, dressSprite, hairSprite);
+    } else {
+      sprite.scale.set(baseScale);
+    }
 
     const badge = snapshot.isNpc
       ? '[NPC] '
@@ -472,7 +493,7 @@ export class PlazaScene {
     bubbleText.anchor.set(0.5, 1);
     bubbleText.visible = false;
 
-    container.addChild(sprite, nameTag, bubbleBg, bubbleText);
+    container.addChild(customLayers ?? sprite, nameTag, bubbleBg, bubbleText);
     container.position.set(snapshot.x, snapshot.y);
     this.actorLayer.addChild(container);
 
@@ -503,6 +524,9 @@ export class PlazaScene {
       textures,
       isCustomSprite: isCustom,
       baseScale,
+      customLayers,
+      dressSprite,
+      hairSprite,
     };
   }
 
@@ -830,11 +854,19 @@ export class PlazaScene {
       }
 
       const bs = actor.baseScale ?? 1.65;
-      if (actor.isCustomSprite && !actor.moving) {
-        // Gentle idle breathing anchored at feet
-        const breath = Math.sin(actor.animTimer * 1.4) * 0.018;
-        actor.sprite.scale.x = bs * (1 - breath * 0.45) * actor.facing;
-        actor.sprite.scale.y = bs * (1 + breath);
+      if (actor.isCustomSprite && actor.customLayers) {
+        const showIdleLayers = !actor.moving;
+        if (actor.dressSprite) actor.dressSprite.visible = showIdleLayers;
+        if (actor.hairSprite) actor.hairSprite.visible = showIdleLayers;
+        if (!actor.moving) {
+          // Gentle idle breathing anchored at feet (body + dress + hair move in lockstep)
+          const breath = Math.sin(actor.animTimer * 1.4) * 0.018;
+          actor.customLayers.scale.x = bs * (1 - breath * 0.45) * actor.facing;
+          actor.customLayers.scale.y = bs * (1 + breath);
+        } else {
+          actor.customLayers.scale.x = bs * actor.facing;
+          actor.customLayers.scale.y = bs;
+        }
       } else {
         actor.sprite.scale.x = bs * actor.facing;
         actor.sprite.scale.y = bs;

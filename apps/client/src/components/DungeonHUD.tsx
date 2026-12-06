@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Shield,
+  Heart,
+  Swords,
   Flame,
   FlaskConical,
   RotateCcw,
@@ -13,7 +15,7 @@ import {
   Users,
   Sparkles,
 } from 'lucide-react';
-import type { CharacterProfile } from '@moratorium/shared';
+import type { CharacterProfile, StarterClassId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
 import type { DungeonHudSnapshot, DungeonPartyMemberSnapshot } from '../game/DungeonScene';
 
@@ -36,83 +38,67 @@ interface Props {
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
 const DUNGEON_NAME = '잔광의 숲';
 
-/* slot 0 = top-left, 1 = bottom-left, 2 = top-right (below timer/exit bar), 3 = bottom-right.
-   Bottom cards sit above the dock on narrow screens, at the corners from md+. */
-const CORNER_POS: Record<0 | 1 | 2 | 3, string> = {
-  0: 'left-2 top-[max(0.5rem,env(safe-area-inset-top))] md:left-4 md:top-4',
-  1: 'left-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+5.75rem)] md:left-4 md:bottom-4',
-  2: 'right-2 top-[calc(max(0.5rem,env(safe-area-inset-top))+2.75rem)] md:right-4 md:top-16',
-  3: 'right-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+5.75rem)] md:right-4 md:bottom-4',
-};
-
 const pct = (v: number, max: number) => Math.max(0, Math.min(100, (v / Math.max(1, max)) * 100));
+
+const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
+  switch (classId) {
+    case 'knight':
+      return <Shield className="w-3.5 h-3.5 text-[#F2D694] shrink-0" />;
+    case 'healer':
+      return <Heart className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />;
+    case 'mage':
+      return <Sparkles className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />;
+    case 'swordsman':
+      return <Swords className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />;
+  }
+};
 
 const PartyCard: React.FC<{ member: DungeonPartyMemberSnapshot; shieldActive: boolean }> = ({ member, shieldActive }) => {
   const isRight = member.slot >= 2;
 
-  const portrait = (
-    <div className="relative shrink-0">
-      <div className="hex-frame hex-cut w-14 h-14 md:w-[84px] md:h-[84px]">
-        <div className="hex-inner hex-cut">
-          <img
-            src={member.portraitUrl}
-            alt={member.nickname}
-            draggable={false}
-            className="w-full h-full object-cover object-top select-none"
-          />
-        </div>
-      </div>
-      <span className={`party-badge absolute -top-1 ${isRight ? '-right-1' : '-left-1'}`}>{member.slot + 1}P</span>
-
-      {/* Cream editorial speech bubble — attached beside the portrait */}
-      {member.bubbleText && (
-        <div
-          key={member.bubbleText}
-          className={`cream-bubble absolute top-1/2 -translate-y-1/2 px-3 py-1.5 w-max max-w-[150px] md:max-w-[220px] text-[11px] md:text-[13px] font-semibold leading-snug break-words ${
-            isRight ? 'tail-right right-[calc(100%+12px)]' : 'tail-left left-[calc(100%+12px)]'
-          }`}
-          style={{ ['--bubble-origin' as string]: isRight ? 'right center' : 'left center' }}
-        >
-          {member.bubbleText}
-        </div>
-      )}
-    </div>
-  );
-
-  const stats = (
-    <div className="glass glass-strong relative px-2.5 py-1.5 w-[132px] md:w-[188px]">
-      <div className={`flex items-center gap-1 mb-1 ${isRight ? 'justify-end' : ''}`}>
-        <span className="text-[11px] md:text-xs font-bold text-white truncate">{member.nickname}</span>
-        {member.isSelf && shieldActive && <Shield className="w-3 h-3 text-sky-300 shrink-0" />}
-        <span className="hidden md:inline text-[10px] text-[#F2D694]/80 truncate">{member.className}</span>
-      </div>
-      <div className="flex items-center gap-1.5 mb-1">
-        <span className="w-5 text-[9px] md:text-[10px] font-bold text-[#F2D694]">HP</span>
-        <div className="relative capsule-track flex-1 h-3 md:h-3.5">
-          <div className="capsule-fill fill-hp-gold" style={{ width: `${pct(member.hp, member.maxHp)}%` }} />
-          <div className="absolute inset-0 flex items-center justify-center text-[8.5px] md:text-[9.5px] font-bold text-white tabular-nums rpg-text-outline">
-            {member.hp.toLocaleString()}/{member.maxHp.toLocaleString()}
-          </div>
-        </div>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <span className="w-5 text-[9px] md:text-[10px] font-bold text-[#A9D4FF]">MP</span>
-        <div className="relative capsule-track flex-1 h-3 md:h-3.5">
-          <div className="capsule-fill fill-mp-blue" style={{ width: `${pct(member.mp, member.maxMp)}%` }} />
-          <div className="absolute inset-0 flex items-center justify-center text-[8.5px] md:text-[9.5px] font-bold text-white tabular-nums rpg-text-outline">
-            {member.mp.toLocaleString()}/{member.maxMp.toLocaleString()}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   return (
     <div
-      className={`pointer-events-none absolute flex flex-col gap-1 ${isRight ? 'items-end' : 'items-start'} ${CORNER_POS[member.slot]}`}
+      className={`pointer-events-none flex items-start gap-2.5 ${isRight ? 'flex-row-reverse' : 'flex-row'}`}
     >
-      {portrait}
-      {stats}
+      {/* Tall vertical rectangular portrait (larger visual prominence) */}
+      <div className="relative shrink-0">
+        <div className="w-[74px] h-[100px] md:w-[100px] md:h-[136px] rounded-2xl p-[1.5px] bg-gradient-to-b from-[#F5DC9F] via-[#D9B15F] to-[#8C6D32] shadow-[0_8px_24px_rgba(4,8,22,0.65)]">
+          <div className="w-full h-full rounded-[14px] overflow-hidden bg-[#12192E] relative">
+            <img
+              src={member.portraitUrl}
+              alt={member.nickname}
+              draggable={false}
+              className="w-full h-full object-cover object-top select-none"
+            />
+            <div className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[#090E1E]/80 to-transparent" />
+          </div>
+        </div>
+        <span className={`party-badge absolute -top-1.5 ${isRight ? '-right-1.5' : '-left-1.5'}`}>
+          {member.slot + 1}P
+        </span>
+      </div>
+
+      {/* Beside portrait: Class icon + Nickname (NO HP/MP bars, NO class name text) + Speech bubble */}
+      <div className={`flex flex-col gap-2 pt-1 ${isRight ? 'items-end' : 'items-start'}`}>
+        <div className="glass glass-pill px-2.5 py-1 flex items-center gap-1.5 max-w-[140px] md:max-w-[170px]">
+          <ClassIcon classId={member.classId} />
+          <span className="text-xs md:text-[13px] font-bold text-white truncate">{member.nickname}</span>
+          {member.isSelf && shieldActive && <Shield className="w-3 h-3 text-sky-300 shrink-0" />}
+        </div>
+
+        {/* Cream editorial speech bubble — connected beside the portrait */}
+        {member.bubbleText && (
+          <div
+            key={member.bubbleText}
+            className={`cream-bubble relative px-3 py-1.5 w-max max-w-[155px] md:max-w-[220px] text-[11px] md:text-[13px] font-semibold leading-snug break-words ${
+              isRight ? 'tail-right' : 'tail-left'
+            }`}
+            style={{ ['--bubble-origin' as string]: isRight ? 'right center' : 'left center' }}
+          >
+            {member.bubbleText}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -132,15 +118,32 @@ export const DungeonHUD: React.FC<Props> = ({
   const [chat, setChat] = useState('');
   const [partyPopupOpen, setPartyPopupOpen] = useState(false);
   const [partyHovered, setPartyHovered] = useState(false);
+  const [isHoverDevice, setIsHoverDevice] = useState(true);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+
+  // Distinguish PC (hover-only) vs Mobile/Touch (tap-toggle only)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const sync = () => {
+      setIsHoverDevice(mq.matches);
+      setPartyPopupOpen(false);
+      setPartyHovered(false);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const cls = STARTER_CLASSES[profile.classId];
   const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
   const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
   const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
+  const leftMembers = members.filter((m) => m.slot === 0 || m.slot === 1);
+  const rightMembers = members.filter((m) => m.slot === 2 || m.slot === 3);
   const isPartyBuffActive = hud.partySize >= 2;
-  const showPartyPopup = partyHovered || partyPopupOpen;
+  const showPartyPopup = isHoverDevice ? partyHovered : partyPopupOpen;
 
   const submitChat = () => {
     const text = chat.trim();
@@ -204,10 +207,23 @@ export const DungeonHUD: React.FC<Props> = ({
 
       {/* ================= HUD CONTROLS ================= */}
       <div className="absolute inset-0 z-20">
-        {/* ---- 4-corner party cards (empty slots not rendered) ---- */}
-        {members.map((m) => (
-          <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
-        ))}
+        {/* ---- Left vertically-centered column (1P & 2P, gap = ~1/2 of portrait height) ---- */}
+        {leftMembers.length > 0 && (
+          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-12 md:gap-[68px]">
+            {leftMembers.map((m) => (
+              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
+            ))}
+          </div>
+        )}
+
+        {/* ---- Right vertically-centered column (3P & 4P, gap = ~1/2 of portrait height) ---- */}
+        {rightMembers.length > 0 && (
+          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-12 md:gap-[68px]">
+            {rightMembers.map((m) => (
+              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
+            ))}
+          </div>
+        )}
 
         {/* ---- Top-right: Elapsed timer & Exit to Plaza ---- */}
         <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-1.5 z-30">
@@ -244,15 +260,21 @@ export const DungeonHUD: React.FC<Props> = ({
               </span>
             </div>
 
-            {/* Party count badge (1/4 ~ 4/4) with golden glow on 2+ & hover/tap buff popup */}
+            {/* Party count badge (1/4 ~ 4/4): PC = hover-only, Mobile = tap-toggle only */}
             <div
               className="relative"
-              onMouseEnter={() => setPartyHovered(true)}
-              onMouseLeave={() => setPartyHovered(false)}
+              onMouseEnter={() => {
+                if (isHoverDevice) setPartyHovered(true);
+              }}
+              onMouseLeave={() => {
+                if (isHoverDevice) setPartyHovered(false);
+              }}
             >
               <button
                 type="button"
-                onClick={() => setPartyPopupOpen((v) => !v)}
+                onClick={() => {
+                  if (!isHoverDevice) setPartyPopupOpen((v) => !v);
+                }}
                 aria-expanded={showPartyPopup}
                 className={`glass glass-pill h-9 md:h-11 px-3.5 flex items-center gap-1.5 text-xs md:text-sm font-extrabold tabular-nums cursor-pointer transition ${
                   isPartyBuffActive

@@ -105,6 +105,7 @@ interface PartyCompanionEntity {
   attackAnimTimer: number;
   container: PIXI.Container;
   sprite: PIXI.Sprite;
+  hpBar: PIXI.Graphics;
   textures: Record<string, PIXI.Texture>;
   lines: string[];
 }
@@ -307,6 +308,7 @@ export class DungeonScene {
 
   private playerContainer = new PIXI.Container();
   private playerSprite!: PIXI.Sprite;
+  private playerBarsG = new PIXI.Graphics();
   private playerTextures: Record<string, PIXI.Texture> = {};
 
   private px = 440;
@@ -527,7 +529,7 @@ export class DungeonScene {
     this.playerSprite = new PIXI.Sprite(this.playerTextures['idle_0']);
     this.playerSprite.anchor.set(0.5, 0.94);
     this.playerSprite.scale.set(1.65);
-    this.playerContainer.addChild(this.playerSprite);
+    this.playerContainer.addChild(this.playerSprite, this.playerBarsG);
     this.playerContainer.position.set(this.px, this.py);
     this.entityLayer.addChild(this.playerContainer);
   }
@@ -602,7 +604,8 @@ export class DungeonScene {
       tag.anchor.set(0.5, 0);
       tag.position.set(0, 4);
 
-      container.addChild(sprite, tag);
+      const hpBar = new PIXI.Graphics();
+      container.addChild(sprite, hpBar, tag);
       const startX = Math.max(90, this.px + preset.homeOffsetX);
       const startY = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + preset.homeOffsetY));
       container.position.set(startX, startY);
@@ -631,6 +634,7 @@ export class DungeonScene {
         attackAnimTimer: 0,
         container,
         sprite,
+        hpBar,
         textures,
         lines: preset.lines,
       });
@@ -1365,6 +1369,17 @@ export class DungeonScene {
       else this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
       this.playerSprite.scale.x = 1.65 * this.pFacing;
       this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
+      // Overhead Red HP bar + Blue MP bar (MP bar ONLY on self character!)
+      this.playerBarsG.clear();
+      const pbw = 56;
+      const pby = -152;
+      const hpRatio = Math.max(0, Math.min(1, this.hp / Math.max(1, this.maxHp)));
+      const mpRatio = Math.max(0, Math.min(1, this.mp / Math.max(1, this.maxMp)));
+      this.playerBarsG.roundRect(-pbw / 2 - 1, pby - 1, pbw + 2, 8, 2).fill(0x181622);
+      this.playerBarsG.roundRect(-pbw / 2, pby, pbw * hpRatio, 6, 1.5).fill(0xef4444);
+      this.playerBarsG.roundRect(-pbw / 2 - 1, pby + 8, pbw + 2, 6, 2).fill(0x181622);
+      this.playerBarsG.roundRect(-pbw / 2, pby + 9, pbw * mpRatio, 4, 1).fill(0x38bdf8);
+
       this.playerContainer.position.set(this.px, this.py);
       this.playerContainer.zIndex = Math.round(this.py);
 
@@ -1429,6 +1444,14 @@ export class DungeonScene {
         else if (allyMoving) ally.sprite.texture = ally.textures[`walk_${ally.frame % 4}`];
         else ally.sprite.texture = ally.textures[`idle_${ally.frame % 2}`];
         ally.sprite.scale.x = 1.55 * ally.facing;
+        // Overhead Red HP bar ONLY (no MP bar on companions)
+        ally.hpBar.clear();
+        const abw = 50;
+        const aby = -142;
+        const aHpRatio = Math.max(0, Math.min(1, ally.hp / Math.max(1, ally.maxHp)));
+        ally.hpBar.roundRect(-abw / 2 - 1, aby - 1, abw + 2, 7, 2).fill(0x181622);
+        ally.hpBar.roundRect(-abw / 2, aby, abw * aHpRatio, 5, 1.5).fill(0xef4444);
+
         ally.container.position.set(ally.x, ally.y);
         ally.container.zIndex = Math.round(ally.y);
       }

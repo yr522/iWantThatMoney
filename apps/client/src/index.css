@@ -11,6 +11,27 @@
    classes that Tailwind positions — opt in with `relative` in markup instead.
    ========================================================================== */
 
+/* ==========================================================================
+   Stage-proportional UI unit  `--u`
+   - App.tsx (refit) injects the clamped stage rect as --gx / --gy / --gw / --gh
+     on <html> and the stage frame (see game/viewport.ts → applyStageCssVars).
+   - --u = real CSS px of ONE design-px on the 1280×720 reference mockup:
+       --u = min(gh / 720, gw / 1280)
+   - Root font-size is set from JS as clamp(13px, 16 * u, 22px), so existing
+     rem-based Tailwind HUD (PlazaHUD / DungeonHUD / BossRaidHUD) keeps scaling.
+   RULE for NEW UI: size with  calc(N * var(--u))  where N = px in the 1280×720
+   mockup, and guard text with  max(12px, calc(N * var(--u))).
+   Avoid fixed px for HUD geometry. Do not use --u inside the title screen
+   (it is not stage-framed).
+   ========================================================================== */
+:root {
+  --gx: 0px;
+  --gy: 0px;
+  --gw: 1280px;
+  --gh: 720px;
+  --u: min(calc(var(--gh) / 720), calc(var(--gw) / 1280));
+}
+
 :root {
   /* Astral glass (HUD) */
   --glass-bg: rgba(17, 23, 41, 0.62);

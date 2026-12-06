@@ -32,7 +32,12 @@ import {
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
-import { computeStageViewport, VIEWPORT_POLICIES, type StageViewportMetrics } from './game/viewport';
+import {
+  applyStageCssVars,
+  computeStageViewport,
+  VIEWPORT_POLICIES,
+  type StageViewportMetrics,
+} from './game/viewport';
 import { PlazaNetworkClient } from './network/plazaClient';
 import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
@@ -171,6 +176,7 @@ export function App() {
   // Imperative PixiJS v8 refs (zero @pixi/react overhead)
   const outerShellRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaScene | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
@@ -186,20 +192,24 @@ export function App() {
     ),
   );
 
-  // Sync root rem font-size so Tailwind rem-based HUD spacing/buttons/text scale cleanly with uiScale
+  // Sync root rem font-size (continuous clamp(13px, 16*u, 22px)) so Tailwind rem-based
+  // HUD spacing/buttons/text scale smoothly with the stage. Title screen stays at 16px.
   useEffect(() => {
     const root = document.documentElement;
     if (screen === 'title') {
       root.style.fontSize = '16px';
       return;
     }
-    root.style.fontSize = `${Math.round(16 * viewportMetrics.uiScale)}px`;
+    root.style.fontSize = `${viewportMetrics.rootFontPx}px`;
     return () => {
       root.style.fontSize = '16px';
     };
-  }, [screen, viewportMetrics.uiScale]);
+  }, [screen, viewportMetrics.rootFontPx]);
 
-  // Fluid responsive stage frame: rAF-throttled ResizeObserver + DPR monitor watcher
+  // Fluid responsive stage frame.
+  // 3-stage refit (now / next rAF / +300ms) on resize · fullscreenchange · visualViewport resize ·
+  // orientationchange — some browsers report the final window size late, so we re-measure until it settles.
+  // ResizeObserver + DPR watcher stay on a cheap rAF-throttled path.
   useEffect(() => {
     const policy =
       screen === 'boss'
@@ -209,16 +219,22 @@ export function App() {
           : VIEWPORT_POLICIES.plaza;
 
     let rafId = 0;
-    const recalc = () => {
-      rafId = 0;
+    let refitRafId = 0;
+    let refitTimer = 0;
+
+    const refit = () => {
       const el = outerShellRef.current;
       const w = el ? el.clientWidth : window.innerWidth;
       const h = el ? el.clientHeight : window.innerHeight;
       const next = computeStageViewport(w, h, policy);
+      // Imperative CSS var injection (no React render lag) — feeds `--u` in index.css
+      applyStageCssVars(next, document.documentElement, stageFrameRef.current);
       setViewportMetrics((prev) =>
         prev.stageWidth === next.stageWidth &&
         prev.stageHeight === next.stageHeight &&
-        prev.uiScale === next.uiScale &&
+        prev.windowWidth === next.windowWidth &&
+        prev.windowHeight === next.windowHeight &&
+        prev.rootFontPx === next.rootFontPx &&
         prev.logicalWidth === next.logicalWidth
           ? prev
           : next,
@@ -232,16 +248,39 @@ export function App() {
       }
     };
 
+    // rAF-throttled single refit (ResizeObserver / DPR change)
     const schedule = () => {
-      if (!rafId) rafId = window.requestAnimationFrame(recalc);
+      if (!rafId)
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          refit();
+        });
     };
 
-    recalc();
+    // 3-stage refit: immediately → next frame → 300ms later (late-settling window sizes)
+    const refitTriple = () => {
+      refit();
+      if (refitRafId) window.cancelAnimationFrame(refitRafId);
+      refitRafId = window.requestAnimationFrame(() => {
+        refitRafId = 0;
+        refit();
+      });
+      if (refitTimer) window.clearTimeout(refitTimer);
+      refitTimer = window.setTimeout(() => {
+        refitTimer = 0;
+        refit();
+      }, 300);
+    };
+
+    refitTriple();
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
     if (ro && outerShellRef.current) ro.observe(outerShellRef.current);
-    window.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('resize', schedule);
+    window.addEventListener('resize', refitTriple);
+    window.addEventListener('orientationchange', refitTriple);
+    document.addEventListener('fullscreenchange', refitTriple);
+    document.addEventListener('webkitfullscreenchange', refitTriple);
+    window.visualViewport?.addEventListener('resize', refitTriple);
 
     // Watch DPR changes when dragging the window across monitors
     let dprMql: MediaQueryList | null = null;
@@ -258,9 +297,14 @@ export function App() {
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (refitRafId) window.cancelAnimationFrame(refitRafId);
+      if (refitTimer) window.clearTimeout(refitTimer);
       ro?.disconnect();
-      window.removeEventListener('resize', schedule);
-      window.visualViewport?.removeEventListener('resize', schedule);
+      window.removeEventListener('resize', refitTriple);
+      window.removeEventListener('orientationchange', refitTriple);
+      document.removeEventListener('fullscreenchange', refitTriple);
+      document.removeEventListener('webkitfullscreenchange', refitTriple);
+      window.visualViewport?.removeEventListener('resize', refitTriple);
       dprMql?.removeEventListener('change', onDprChange);
     };
   }, [screen]);
@@ -1085,6 +1129,7 @@ export function App() {
     >
       {/* Clamped Game Stage Frame (Canvas + HUD stay locked to this aspect-safe viewport) */}
       <div
+        ref={stageFrameRef}
         className={`relative overflow-hidden bg-[#1E2944] ${
           isLetterboxed ? 'border border-[#E5C989]/20 shadow-[0_0_70px_rgba(0,0,0,0.75)]' : ''
         }`}
@@ -1092,10 +1137,14 @@ export function App() {
           {
             width: `${viewportMetrics.stageWidth}px`,
             height: `${viewportMetrics.stageHeight}px`,
+            '--gx': `${viewportMetrics.stageX}px`,
+            '--gy': `${viewportMetrics.stageY}px`,
+            '--gw': `${viewportMetrics.stageWidth}px`,
+            '--gh': `${viewportMetrics.stageHeight}px`,
             '--ui-scale': String(viewportMetrics.uiScale),
             '--stage-w': `${viewportMetrics.stageWidth}px`,
             '--stage-h': `${viewportMetrics.stageHeight}px`,
-            fontSize: `${Math.round(16 * viewportMetrics.uiScale)}px`,
+            fontSize: `${viewportMetrics.rootFontPx}px`,
           } as React.CSSProperties
         }
       >

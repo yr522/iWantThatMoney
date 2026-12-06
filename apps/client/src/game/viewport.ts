@@ -16,10 +16,53 @@ export interface StageViewportMetrics {
   logicalHeight: number;
   /** Uniform scale factor from logical coordinates -> CSS stage pixels */
   stageScale: number;
-  /** Stepped UI scale factor (avoids layout jitter & subpixel text blur while dragging) */
+  /** Stage frame offset inside the outer shell (CSS px) — flex-centered pillar/letterbox gutter */
+  stageX: number;
+  stageY: number;
+  /**
+   * Design unit `u`: how many real CSS px one 1280×720 design-px occupies on the current stage.
+   * u = min(stageHeight / 720, stageWidth / 1280). Mirrors CSS `--u` (index.css).
+   */
+  uiUnit: number;
+  /** Continuous root font-size (px) = clamp(13, 16 * u, 22), rounded to 0.5px for crisp text */
+  rootFontPx: number;
+  /** rootFontPx / 16 — kept for legacy `--ui-scale` consumers */
   uiScale: number;
   /** Current clamped aspect ratio */
   aspect: number;
+}
+
+/** Reference design canvas — all HUD mockups are authored at 1280×720 */
+export const UI_DESIGN_WIDTH = 1280;
+export const UI_DESIGN_HEIGHT = 720;
+/** Root font-size clamp (px). Min keeps text legible on tiny windows / mobile. */
+export const UI_FONT_BASE_PX = 16;
+export const UI_FONT_MIN_PX = 13;
+export const UI_FONT_MAX_PX = 22;
+
+/** u = min(gh / 720, gw / 1280) */
+export function computeUiUnit(stageWidth: number, stageHeight: number): number {
+  return Math.min(stageHeight / UI_DESIGN_HEIGHT, stageWidth / UI_DESIGN_WIDTH);
+}
+
+/** clamp(13px, 16 * u, 22px), snapped to 0.5px to avoid sub-pixel text shimmer while dragging */
+export function computeRootFontPx(uiUnit: number): number {
+  const raw = Math.min(UI_FONT_MAX_PX, Math.max(UI_FONT_MIN_PX, UI_FONT_BASE_PX * uiUnit));
+  return Math.round(raw * 2) / 2;
+}
+
+/**
+ * Writes stage geometry to CSS custom properties (--gx/--gy/--gw/--gh) on the given
+ * elements so pure-CSS `--u` (index.css) can derive the HUD design unit.
+ */
+export function applyStageCssVars(metrics: StageViewportMetrics, ...targets: Array<HTMLElement | null | undefined>): void {
+  for (const el of targets) {
+    if (!el) continue;
+    el.style.setProperty('--gx', `${metrics.stageX}px`);
+    el.style.setProperty('--gy', `${metrics.stageY}px`);
+    el.style.setProperty('--gw', `${metrics.stageWidth}px`);
+    el.style.setProperty('--gh', `${metrics.stageHeight}px`);
+  }
 }
 
 export const VIEWPORT_POLICIES: Record<'plaza' | 'dungeon' | 'boss', ViewportPolicy> = {
@@ -29,17 +72,6 @@ export const VIEWPORT_POLICIES: Record<'plaza' | 'dungeon' | 'boss', ViewportPol
   // Strict 16:9 for fair boss telegraph framing across all monitors
   boss: { baseHeight: 720, minAspect: 16 / 9, maxAspect: 16 / 9 },
 };
-
-/**
- * Computes stepped UI scale based on stage height so text stays sharp and
- * dragging the browser window never causes continuous jitter.
- */
-export function computeSteppedUiScale(stageHeight: number): number {
-  if (stageHeight < 560) return 0.95;
-  if (stageHeight < 860) return 1.15;
-  if (stageHeight < 1080) return 1.3;
-  return 1.4;
-}
 
 /**
  * Computes the clamped stage frame & logical viewport dimensions.
@@ -62,6 +94,8 @@ export function computeStageViewport(
   if (isMobilePortrait) {
     const logicalHeight = policy.baseHeight;
     const logicalWidth = Math.max(480, Math.round(logicalHeight * rawAspect));
+    const uiUnit = computeUiUnit(safeW, safeH);
+    const rootFontPx = computeRootFontPx(uiUnit);
     return {
       windowWidth: safeW,
       windowHeight: safeH,
@@ -70,7 +104,11 @@ export function computeStageViewport(
       logicalWidth,
       logicalHeight,
       stageScale: safeH / logicalHeight,
-      uiScale: 0.92,
+      stageX: 0,
+      stageY: 0,
+      uiUnit,
+      rootFontPx,
+      uiScale: rootFontPx / UI_FONT_BASE_PX,
       aspect: rawAspect,
     };
   }
@@ -92,7 +130,8 @@ export function computeStageViewport(
   const logicalHeight = policy.baseHeight;
   const logicalWidth = Math.round(logicalHeight * aspect);
   const stageScale = stageHeight / logicalHeight;
-  const uiScale = computeSteppedUiScale(stageHeight);
+  const uiUnit = computeUiUnit(stageWidth, stageHeight);
+  const rootFontPx = computeRootFontPx(uiUnit);
 
   return {
     windowWidth: safeW,
@@ -102,7 +141,11 @@ export function computeStageViewport(
     logicalWidth,
     logicalHeight,
     stageScale,
-    uiScale,
+    stageX: Math.max(0, Math.floor((safeW - stageWidth) / 2)),
+    stageY: Math.max(0, Math.floor((safeH - stageHeight) / 2)),
+    uiUnit,
+    rootFontPx,
+    uiScale: rootFontPx / UI_FONT_BASE_PX,
     aspect,
   };
 }

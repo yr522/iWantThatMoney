@@ -33,14 +33,14 @@
 }
 
 :root {
-  /* Astral glass (HUD) */
-  --glass-bg: rgba(17, 23, 41, 0.62);
-  --glass-bg-strong: rgba(17, 23, 41, 0.78);
+  /* Astral glass (HUD) — flat translucent navy + 1px border, zero gradients */
+  --glass-bg: rgba(30, 41, 68, 0.72);
+  --glass-bg-strong: rgba(30, 41, 68, 0.88);
   --glass-hi: rgba(255, 255, 255, 0.07);
-  --glass-line: rgba(242, 214, 148, 0.42);
-  --glass-line-soft: rgba(242, 214, 148, 0.22);
-  --glass-blur: 14px;
-  --glass-shadow: 0 10px 30px -12px rgba(4, 8, 22, 0.65), 0 2px 8px -2px rgba(4, 8, 22, 0.35);
+  --glass-line: rgba(255, 255, 255, 0.16);
+  --glass-line-soft: rgba(255, 255, 255, 0.12);
+  --glass-blur: 10px;
+  --glass-shadow: 0 8px 24px -12px rgba(4, 8, 22, 0.5);
 
   /* Cream editorial (modals) */
   --paper: #FAF6EE;
@@ -144,36 +144,28 @@ body {
 .glass,
 .rpg-frame-dark,
 .fantasy-navy-glass {
-  background:
-    linear-gradient(180deg, var(--glass-hi) 0%, rgba(255, 255, 255, 0) 55%),
-    var(--glass-bg);
+  background: var(--glass-bg);
   border: 1px solid var(--glass-line);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  border-radius: 12px;
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
   transition:
     border-color 160ms var(--ui-ease-soft),
-    box-shadow 160ms var(--ui-ease-soft),
     background-color 160ms var(--ui-ease-soft),
     transform var(--ui-press) var(--ui-ease-soft);
 }
 
 .glass-strong {
-  background:
-    linear-gradient(180deg, var(--glass-hi) 0%, rgba(255, 255, 255, 0) 55%),
-    var(--glass-bg-strong);
+  background: var(--glass-bg-strong);
 }
 
 button.glass:hover:not(:disabled),
 button.rpg-frame-dark:hover:not(:disabled),
 .rpg-frame-dark.cursor-pointer:hover,
 .glass.cursor-pointer:hover {
-  border-color: rgba(242, 214, 148, 0.75);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 0 0 3px rgba(242, 214, 148, 0.08),
-    var(--glass-shadow);
+  border-color: rgba(242, 214, 148, 0.55);
+  background-color: rgba(30, 41, 68, 0.84);
 }
 
 button.glass:active:not(:disabled),
@@ -186,36 +178,11 @@ button.rpg-frame-dark:active:not(:disabled) {
   border-radius: 9999px;
 }
 
-/* ✦ Corner sparkles — add `relative` in markup */
-.glass-sparkle::before,
-.glass-sparkle::after {
-  content: '✦';
-  position: absolute;
-  font-size: 9px;
-  line-height: 1;
-  color: var(--gold-200);
-  text-shadow: 0 0 6px rgba(242, 214, 148, 0.8);
-  pointer-events: none;
-  opacity: 0.9;
-}
-.glass-sparkle::before {
-  top: -5px;
-  left: -4px;
-}
-.glass-sparkle::after {
-  bottom: -5px;
-  right: -4px;
-}
-
-/* Circular gold-ring portrait */
+/* Flat portrait frame (zero gradients, 1px border) */
 .gold-ring {
-  border-radius: 9999px;
-  background: radial-gradient(circle at 50% 35%, #3C4C7A 0%, #1E2846 70%);
-  box-shadow:
-    0 0 0 1.5px var(--gold-200),
-    0 0 0 3.5px rgba(17, 23, 41, 0.85),
-    0 0 0 4.5px var(--glass-line),
-    0 0 14px rgba(242, 214, 148, 0.35);
+  border-radius: 10px;
+  background: #29364E;
+  border: 1px solid var(--glass-line);
   overflow: hidden;
 }
 
@@ -246,10 +213,10 @@ button.rpg-frame-dark:active:not(:disabled) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: width 140ms linear;
 }
-.fill-hp   { background: linear-gradient(90deg, var(--hp-b), var(--hp-a)); }
-.fill-mp   { background: linear-gradient(90deg, var(--mp-b), var(--mp-a)); }
-.fill-exp  { background: linear-gradient(90deg, var(--exp-b), var(--exp-a)); }
-.fill-boss { background: linear-gradient(90deg, #C2183C 0%, #F2496B 55%, #FFB36B 100%); }
+.fill-hp   { background: var(--hp-b); }
+.fill-mp   { background: var(--mp-b); }
+.fill-exp  { background: var(--exp-b); }
+.fill-boss { background: #F2496B; }
 
 /* Floating glass action dock */
 .glass-dock {
@@ -402,15 +369,12 @@ button.fantasy-hud-pill:active,
   box-shadow: 0 1px 0 rgba(26, 34, 56, 0.03), 0 6px 18px -12px rgba(26, 34, 56, 0.25);
 }
 
-/* Solid navy feature card (selected item detail etc.) */
+/* Solid navy feature card (zero gradients) */
 .ink-card {
-  background:
-    radial-gradient(120% 80% at 100% 0%, rgba(242, 214, 148, 0.16) 0%, rgba(242, 214, 148, 0) 55%),
-    var(--ink);
-  border: 1px solid rgba(242, 214, 148, 0.35);
-  border-radius: 16px;
+  background: #1E2944;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
   color: #F5F1E6;
-  box-shadow: 0 14px 30px -16px rgba(26, 34, 56, 0.7);
 }
 
 /* Collectible trading-card slot with glowing rarity top bar.
@@ -537,21 +501,19 @@ button.fantasy-hud-pill:active,
    ========================================================================== */
 
 .fantasy-btn-gold {
-  background: linear-gradient(180deg, #F2D694 0%, #E2B865 100%);
-  border: 1px solid rgba(185, 138, 54, 0.55);
-  color: var(--ink);
-  font-weight: 800;
+  background: #E5A032;
+  border: 1px solid #E5A032;
+  color: #191610;
+  font-weight: 700;
   letter-spacing: -0.005em;
-  border-radius: 9999px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 6px 16px -8px rgba(185, 138, 54, 0.7);
+  border-radius: 10px;
   transition:
     transform var(--ui-press) var(--ui-ease-soft),
-    box-shadow 160ms var(--ui-ease-soft),
-    filter 120ms var(--ui-ease-soft);
+    background-color 140ms var(--ui-ease-soft);
 }
 .fantasy-btn-gold:hover:not(:disabled) {
-  filter: brightness(1.04);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 0 0 3px rgba(242, 214, 148, 0.25), 0 10px 22px -10px rgba(185, 138, 54, 0.8);
+  background: #F2D694;
+  border-color: #F2D694;
 }
 .fantasy-btn-gold:active:not(:disabled) {
   transform: scale(0.97);

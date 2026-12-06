@@ -1,16 +1,23 @@
-import React, { useState } from 'react';
-import { X, ShoppingBag, Coins, Sparkles, CheckCircle2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, ShoppingBag } from 'lucide-react';
 import type { AccessoryId, CharacterProfile, OutfitId, ShopItemDef, WeaponId } from '@moratorium/shared';
 import { SHOP_ITEMS } from '@moratorium/shared';
+import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
+  initialTab?: 'shop' | 'craft';
   profile: CharacterProfile;
   onClose: () => void;
   onBuyItem: (item: ShopItemDef) => void;
 }
 
-export const ShopCraftModal: React.FC<Props> = ({ profile, onClose, onBuyItem }) => {
-  const [filter, setFilter] = useState<'all' | 'outfit' | 'accessory' | 'weapon' | 'consumable'>('all');
+const PAGE_SIZE = 8;
+
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem }) => {
+  const [mode] = useState<'shop' | 'craft'>(initialTab);
+  const [shopCat, setShopCat] = useState<'consumable' | 'weapon' | 'costume'>('consumable');
+  const [page, setPage] = useState(1);
+  const [selectedCraftIdx, setSelectedCraftIdx] = useState(0);
 
   const isOwned = (item: ShopItemDef) => {
     if (item.category === 'outfit') return profile.unlockedOutfits.includes(item.targetId as OutfitId);
@@ -19,46 +26,156 @@ export const ShopCraftModal: React.FC<Props> = ({ profile, onClose, onBuyItem })
     return false;
   };
 
-  const filtered = SHOP_ITEMS.filter((i) => filter === 'all' || i.category === filter);
+  const shopFiltered = useMemo(() => {
+    if (shopCat === 'consumable') return SHOP_ITEMS.filter((i) => i.category === 'consumable');
+    if (shopCat === 'weapon') return SHOP_ITEMS.filter((i) => i.category === 'weapon');
+    return SHOP_ITEMS.filter((i) => i.category === 'outfit' || i.category === 'accessory');
+  }, [shopCat]);
 
-  return (
-    <div className="fixed inset-0 z-50 bg-[#141A2E]/65 backdrop-blur-sm flex items-center justify-center p-3 md:p-6">
-      <div className="fantasy-panel w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#DFC79A] bg-[#F6EEDC]/80">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="w-5 h-5 text-[#C9963B]" />
-            <h2 className="font-serif-kr text-lg font-bold text-[#2A231D]">상점 &amp; 의상 제작 공방</h2>
+  const craftItems = useMemo(
+    () => SHOP_ITEMS.filter((i) => i.category !== 'consumable'),
+    []
+  );
+
+  const maxPage = Math.max(1, Math.ceil(shopFiltered.length / PAGE_SIZE));
+  const curPage = Math.min(page, maxPage);
+  const pageItems = shopFiltered.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
+
+  const selectedCraft = craftItems[selectedCraftIdx] ?? craftItems[0] ?? null;
+
+  const formatPrice = (item: ShopItemDef) => {
+    if (item.goldCost > 0 && item.shardCost > 0) return `${item.goldCost.toLocaleString()}G`;
+    if (item.shardCost > 0) return `별 ${item.shardCost}`;
+    return `${item.goldCost.toLocaleString()} G`;
+  };
+
+  if (mode === 'craft') {
+    const owned = selectedCraft ? isOwned(selectedCraft) : false;
+    const canAfford = selectedCraft
+      ? profile.gold >= selectedCraft.goldCost && profile.starShards >= selectedCraft.shardCost
+      : false;
+
+    return (
+      <DraggableModalShell
+        eyebrow="Craft"
+        title="제작"
+        onClose={onClose}
+        currencies={{ gold: profile.gold, starShards: profile.starShards }}
+        footer={
+          selectedCraft ? (
+            <>
+              <span className="mr-auto text-[12px] text-[#4A5170]">
+                {owned ? '이미 보유 중인 아이템입니다.' : canAfford ? '제작 가능합니다.' : '재화가 부족합니다.'}
+              </span>
+              <button
+                type="button"
+                disabled={owned || !canAfford}
+                onClick={() => onBuyItem(selectedCraft)}
+                className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+              >
+                {owned ? '보유 중' : '제작하기'}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-col sm:flex-row gap-4 items-start">
+          <div className="w-full sm:w-[206px] shrink-0 space-y-2 max-h-[340px] overflow-y-auto no-scrollbar">
+            {craftItems.map((item, idx) => {
+              const active = idx === selectedCraftIdx;
+              const itemOwned = isOwned(item);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedCraftIdx(idx)}
+                  className={`w-full text-left bg-white rounded-xl flex items-center gap-2.5 cursor-pointer ${
+                    active
+                      ? 'border-2 border-[#E5A032] px-3 py-2.5'
+                      : 'border border-[#EADFC8] px-[13px] py-[11px]'
+                  }`}
+                >
+                  <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
+                    <ShoppingBag className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-bold truncate">{item.name}</div>
+                    <div className="text-[11px] text-[#8A8DA0]">
+                      {itemOwned ? '보유 중' : formatPrice(item)}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFFDF8] border border-[#C9963B] text-xs font-extrabold text-[#8B6420]">
-              <Coins className="w-3.5 h-3.5 text-[#D49A35]" />
-              {profile.gold.toLocaleString()} G
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1E2944] border border-[#C9963B] text-xs font-extrabold text-[#F3D17A]">
-              <Sparkles className="w-3.5 h-3.5" />
-              별빛 조각 {profile.starShards}개
-            </div>
-            <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer">
-              <X className="w-5 h-5 text-[#5C4E3E]" />
-            </button>
+
+          <div className="flex-1 min-w-0 w-full space-y-3">
+            {selectedCraft && (
+              <>
+                <div className="bg-[#1E2944] text-white rounded-xl p-4">
+                  <div className="text-[12px] font-bold text-[#F2D694]">완성품</div>
+                  <h3 className="text-[17px] font-extrabold mt-1 mb-2">{selectedCraft.name}</h3>
+                  <p className="text-[13px] text-[#DDE1EE] mb-3">{selectedCraft.description}</p>
+                  <div className="flex justify-between py-1.5 border-t border-[#34406A] text-[13px]">
+                    <span className="text-[#DDE1EE]">제작 시간</span>
+                    <b className="text-[#F2D694]">즉시</b>
+                  </div>
+                </div>
+                <div className="bg-white border border-[#EADFC8] rounded-xl p-4 space-y-2 text-[13px] tabular-nums">
+                  <div className="text-[12px] font-bold text-[#4A5170]">필요 재화</div>
+                  {selectedCraft.goldCost > 0 && (
+                    <div className="flex items-center justify-between py-1.5 border-t border-[#EADFC8]">
+                      <span className="text-[#4A5170] font-semibold">골드</span>
+                      <span className={profile.gold >= selectedCraft.goldCost ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
+                        {profile.gold.toLocaleString()} / {selectedCraft.goldCost.toLocaleString()} G
+                      </span>
+                    </div>
+                  )}
+                  {selectedCraft.shardCost > 0 && (
+                    <div className="flex items-center justify-between py-1.5 border-t border-[#EADFC8]">
+                      <span className="text-[#4A5170] font-semibold">별조각</span>
+                      <span className={profile.starShards >= selectedCraft.shardCost ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
+                        {profile.starShards} / {selectedCraft.shardCost}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
+      </DraggableModalShell>
+    );
+  }
 
-        {/* Category Filter */}
-        <div className="px-5 pt-3 pb-2 flex flex-wrap gap-1.5 border-b border-[#EFE3CA]">
-          {[
-            { id: 'all', label: '전체' },
-            { id: 'outfit', label: '의상 제작' },
-            { id: 'accessory', label: '헤일로 · 장식' },
-            { id: 'weapon', label: '무기' },
-            { id: 'consumable', label: '회복 물약' },
-          ].map((c) => (
+  return (
+    <DraggableModalShell
+      eyebrow="Shop"
+      title="상점"
+      onClose={onClose}
+      currencies={{ gold: profile.gold, starShards: profile.starShards }}
+    >
+      {/* Tabs + Interactive Pager on same line */}
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+          {(
+            [
+              { id: 'consumable', label: '소모품' },
+              { id: 'weapon', label: '장비' },
+              { id: 'costume', label: '코스튬' },
+            ] as const
+          ).map((c) => (
             <button
               key={c.id}
-              onClick={() => setFilter(c.id as typeof filter)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                filter === c.id ? 'bg-[#1E2944] text-[#F3D17A]' : 'bg-[#F3EAD8] text-[#5C4E3E]'
+              type="button"
+              onClick={() => {
+                setShopCat(c.id);
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
+                shopCat === c.id
+                  ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
+                  : 'text-[#4A5170] font-semibold'
               }`}
             >
               {c.label}
@@ -66,73 +183,64 @@ export const ShopCraftModal: React.FC<Props> = ({ profile, onClose, onBuyItem })
           ))}
         </div>
 
-        {/* Grid */}
-        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto">
-          {filtered.map((item) => {
-            const owned = isOwned(item);
-            const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;
-            return (
-              <div
-                key={item.id}
-                className="bg-[#FFFDF8] border border-[#DFC79A] rounded-xl p-4 flex flex-col justify-between gap-3 shadow-sm"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="font-bold text-sm text-[#2A231D] flex items-center gap-1.5">
-                      {item.name}
-                      {item.badge && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#C94A5A] text-white font-bold">
-                          {item.badge}
-                        </span>
-                      )}
-                    </div>
-                    {owned && (
-                      <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> 보유중
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#6E6254] mt-1 leading-relaxed">{item.description}</p>
-                  {(item.atkBonus || item.defBonus || item.hpBonus) && (
-                    <div className="flex gap-2 mt-2 text-[11px] font-bold text-[#2A4B9B]">
-                      {item.atkBonus && <span>공격력 +{item.atkBonus}</span>}
-                      {item.hpBonus && <span>체력 +{item.hpBonus}</span>}
-                      {item.defBonus && <span>방어력 +{item.defBonus}</span>}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-[#F0E4CC]">
-                  <div className="flex items-center gap-2 text-xs font-extrabold">
-                    <span className={profile.gold >= item.goldCost ? 'text-[#8B6420]' : 'text-rose-600'}>
-                      {item.goldCost} G
-                    </span>
-                    {item.shardCost > 0 && (
-                      <span className={profile.starShards >= item.shardCost ? 'text-[#2A4B9B]' : 'text-rose-600'}>
-                        + 별빛 조각 {item.shardCost}
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    disabled={owned || !canAfford}
-                    onClick={() => onBuyItem(item)}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                      owned
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
-                        : canAfford
-                          ? 'fantasy-btn-gold'
-                          : 'bg-[#E8DFCE] text-[#9A8E7E] cursor-not-allowed'
-                    }`}
-                  >
-                    {owned ? '보유 완료' : item.shardCost > 0 ? '제작 & 착용' : '구매'}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A5170] tabular-nums">
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={curPage <= 1}
+            aria-label="이전 페이지"
+            className="w-7 h-7 rounded-lg border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span>{curPage}페이지</span>
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
+            disabled={curPage >= maxPage}
+            aria-label="다음 페이지"
+            className="w-7 h-7 rounded-lg border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
-    </div>
+
+      {/* Compact 2-column x 4-row grid with price directly on buy button */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {pageItems.map((item) => {
+          const owned = isOwned(item);
+          const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;
+          return (
+            <div
+              key={item.id}
+              className="bg-white border border-[#EADFC8] rounded-xl px-2.5 py-2 flex items-center gap-2.5"
+            >
+              <div className="w-10 h-10 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
+                <ShoppingBag className="w-4 h-4" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] font-bold text-[#1A2238] truncate">{item.name}</div>
+                <div className="text-[12px] text-[#4A5170] truncate mt-0.5">{item.description}</div>
+              </div>
+              <button
+                type="button"
+                disabled={owned || !canAfford}
+                onClick={() => onBuyItem(item)}
+                className={`min-w-[74px] px-2.5 py-1.5 rounded-lg text-[12px] font-bold tabular-nums shrink-0 cursor-pointer ${
+                  owned
+                    ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
+                    : canAfford
+                      ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694]'
+                      : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                }`}
+              >
+                {owned ? '보유 중' : formatPrice(item)}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </DraggableModalShell>
   );
 };

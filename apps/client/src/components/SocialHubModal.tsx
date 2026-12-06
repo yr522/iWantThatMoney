@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, CalendarCheck, Sparkles, Users, Heart, Star, Ban, Radio, Gift, Crown } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { ADVANCEMENT_META, ATTENDANCE_REWARDS, STARTER_CLASSES } from '@moratorium/shared';
+import { ADVANCEMENT_META, ATTENDANCE_REWARDS } from '@moratorium/shared';
+import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
   profile: CharacterProfile;
@@ -15,18 +16,28 @@ interface Props {
   onUnblock: (id: string) => void;
 }
 
+interface MailEntry {
+  id: string;
+  from: string;
+  title: string;
+  reward: string;
+  exp: string;
+  date: string;
+  msg: string;
+  isOffline?: boolean;
+}
+
 export const SocialHubModal: React.FC<Props> = ({
   profile,
-  currentChannel,
   offlineRewardAvailable,
   onClose,
   onClaimAttendance,
   onClaimOfflineReward,
   onAdvanceClass,
-  onChangeChannel,
-  onUnblock,
 }) => {
-  const [tab, setTab] = useState<'attendance' | 'advance' | 'social'>('attendance');
+  const [tab, setTab] = useState<'attendance' | 'advance' | 'mail'>('attendance');
+  const [selectedMailIdx, setSelectedMailIdx] = useState(0);
+  const [claimedMailIds, setClaimedMailIds] = useState<string[]>([]);
 
   const today = new Date().toISOString().slice(0, 10);
   const claimedToday = profile.lastAttendanceDate === today;
@@ -35,219 +46,243 @@ export const SocialHubModal: React.FC<Props> = ({
   const advInfo = ADVANCEMENT_META[profile.classId];
   const canAdvance = !profile.advancedClass && profile.level >= 5;
 
+  const mails: MailEntry[] = [
+    ...(offlineRewardAvailable
+      ? [
+          {
+            id: 'offline_reward',
+            from: '시스템',
+            title: '오프라인 방치 수확 보상',
+            reward: '180G · 강화석 x3',
+            exp: 'D-7',
+            date: today,
+            msg: '접속하지 않은 동안 모험가가 자동으로 모아둔 전리품입니다. 지금 바로 수령할 수 있습니다.',
+            isOffline: true,
+          },
+        ]
+      : []),
+    {
+      id: 'welcome_mail',
+      from: '운영팀',
+      title: '솔라리스 광장 환영 선물',
+      reward: '별조각 10',
+      exp: 'D-13',
+      date: today,
+      msg: '모라토리엄 : 빌린 낮의 도시에 오신 것을 환영합니다. 즐거운 모험 되세요!',
+    },
+  ];
+
+  const curMail = mails[Math.min(selectedMailIdx, Math.max(0, mails.length - 1))] ?? null;
+
+  const handleClaimMail = (m: MailEntry) => {
+    if (m.isOffline) {
+      onClaimOfflineReward();
+    } else {
+      setClaimedMailIds((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]));
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#121420]/75 backdrop-blur-sm flex items-center justify-center p-3 md:p-5">
-      <div className="fantasy-panel w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b-2 border-[#C9963B]/50 bg-[#F3E6CC]">
-          <div className="flex items-center gap-2">
-            <Crown className="w-5 h-5 text-[#B45309]" />
-            <h2 className="font-serif-kr text-lg font-bold text-[#241C15]">모험가 수첩 · 보상 · 전직 · 소셜</h2>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded hover:bg-black/10 cursor-pointer">
-            <X className="w-5 h-5 text-[#4A3D2F]" />
+    <DraggableModalShell
+      eyebrow="Rewards"
+      title="보상"
+      variant="reward"
+      onClose={onClose}
+      footer={
+        <button
+          type="button"
+          onClick={() => {
+            if (!claimedToday) onClaimAttendance();
+            if (offlineRewardAvailable) onClaimOfflineReward();
+          }}
+          className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer"
+        >
+          모두 받기
+        </button>
+      }
+    >
+      {/* Segment Tabs */}
+      <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5 mb-3.5">
+        {(
+          [
+            { id: 'attendance', label: '출석 보상' },
+            { id: 'advance', label: '업적 · 전직' },
+            { id: 'mail', label: '우편함' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
+              tab === t.id
+                ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
+                : 'text-[#4A5170] font-semibold'
+            }`}
+          >
+            {t.label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        {/* Tabs */}
-        <div className="px-5 pt-3 pb-2 flex gap-2 border-b border-[#E5D4B3]">
-          {[
-            { id: 'attendance', label: '출석 · 방치 보상', icon: <CalendarCheck className="w-3.5 h-3.5" /> },
-            { id: 'advance', label: '2차 전직 (Lv.5)', icon: <Sparkles className="w-3.5 h-3.5" /> },
-            { id: 'social', label: '소셜 · 채널', icon: <Users className="w-3.5 h-3.5" /> },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`px-3.5 py-1.5 rounded-[4px] text-xs font-black flex items-center gap-1.5 cursor-pointer ${
-                tab === t.id ? 'bg-[#1E2944] text-[#FFE07A]' : 'bg-[#EFE2C6] text-[#4A3D2F]'
-              }`}
-            >
-              {t.icon} {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="p-5 overflow-y-auto space-y-4">
-          {/* TAB 1: Attendance + Offline Idle Reward */}
-          {tab === 'attendance' && (
-            <>
-              <div className="rpg-frame-dark p-4 text-white flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-black text-[#FFE07A] flex items-center gap-1.5">
-                    <Gift className="w-4 h-4" /> 오프라인 방치 수확 보상
-                  </div>
-                  <p className="text-xs text-[#DCE6FA] mt-1">
-                    접속하지 않은 동안 모험가가 자동으로 모아둔 전리품(<strong>+180G · +85 EXP · 강화석 3개</strong>)을 수령합니다.
-                  </p>
-                </div>
+      {/* TAB 1: ATTENDANCE */}
+      {tab === 'attendance' && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-7 gap-1.5">
+            {ATTENDANCE_REWARDS.slice(0, 7).map((r, idx) => {
+              const dayNum = idx + 1;
+              const isDone = dayNum <= daysDone;
+              const isNow = !claimedToday && dayNum === daysDone + 1;
+              return (
                 <button
-                  disabled={!offlineRewardAvailable}
-                  onClick={onClaimOfflineReward}
-                  className={`px-4 py-2 text-xs cursor-pointer ${
-                    offlineRewardAvailable ? 'fantasy-btn-gold' : 'bg-white/10 text-white/40 rounded cursor-not-allowed'
+                  key={r.day}
+                  type="button"
+                  disabled={!isNow}
+                  onClick={onClaimAttendance}
+                  className={`rounded-[10px] px-1 py-3 text-center transition ${
+                    isDone
+                      ? 'bg-[#EFE8DA] border border-[#EADFC8] text-[#8A8DA0]'
+                      : isNow
+                        ? 'bg-white border-2 border-[#E5A032] text-[#1A2238] cursor-pointer'
+                        : 'bg-transparent border border-dashed border-[#D9C5A0] text-[#8A8DA0]'
                   }`}
                 >
-                  {offlineRewardAvailable ? '방치 보상 받기' : '오늘 수령 완료'}
-                </button>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-black text-[#8B6420]">7일 출석 체크 ({daysDone}/7일)</span>
-                  <button
-                    disabled={claimedToday}
-                    onClick={onClaimAttendance}
-                    className={`px-3.5 py-1.5 text-xs cursor-pointer ${
-                      claimedToday ? 'bg-[#E5D7BC] text-[#8A7D6A] rounded font-bold cursor-not-allowed' : 'fantasy-btn-gold'
+                  <div className="text-[11px] font-bold">{dayNum}일차</div>
+                  <div className="text-[11px] font-bold my-2 leading-tight truncate">{r.label}</div>
+                  <span
+                    className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      isNow ? 'bg-[#FBEBCB] text-[#7A4E08]' : 'bg-[#EFE8DA] text-[#8A8DA0]'
                     }`}
                   >
-                    {claimedToday ? '오늘 출석 완료 ✓' : `${(daysDone % 7) + 1}일차 출석 도장 찍기`}
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {ATTENDANCE_REWARDS.map((r) => {
-                    const done = daysDone >= r.day;
-                    return (
-                      <div
-                        key={r.day}
-                        className={`p-2.5 rounded-[4px] border-2 text-xs ${
-                          done
-                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                            : r.day === 7
-                              ? 'bg-[#FEF3C7] border-[#D97706] text-[#92400E]'
-                              : 'bg-[#FFFDF7] border-[#D4BA8B] text-[#241C15]'
-                        }`}
-                      >
-                        <div className="font-black">{r.day}일차 {done && '✓'}</div>
-                        <div className="text-[11px] font-semibold mt-0.5">{r.label}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
+                    {isDone ? '완료' : isNow ? '수령' : '잠김'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-          {/* TAB 2: 2nd Class Advancement */}
-          {tab === 'advance' && (
-            <div className="space-y-3">
-              <div className="rpg-frame-dark p-5 text-white space-y-2.5">
-                <div className="text-xs font-black text-[#FFE07A]">
-                  {STARTER_CLASSES[profile.classId].name} → 2차 특수 전직
-                </div>
-                <h3 className="font-serif-kr text-2xl font-bold text-white">
-                  {advInfo.name} <span className="text-sm text-[#93C5FD]">({advInfo.title})</span>
-                </h3>
-                <p className="text-xs text-[#DCE6FA]">{advInfo.description}</p>
-                <div className="flex flex-wrap gap-3 pt-1 text-xs font-black text-[#4ADE80]">
-                  <span>공격력 +{advInfo.bonusAtk}</span>
-                  <span>최대 체력 +{advInfo.bonusHp}</span>
-                  <span>방어력 +{advInfo.bonusDef}</span>
-                </div>
-              </div>
+          <div className="bg-white border border-[#EADFC8] rounded-xl px-4 py-3 flex items-center justify-between gap-4">
+            <span className="text-[13px] font-bold tabular-nums">이번 주 출석 {Math.min(daysDone, 7)} / 7</span>
+            <div className="flex-1 max-w-[220px] h-2 rounded-full bg-[#EADFC8] overflow-hidden">
+              <div
+                className="h-full bg-[#E5A032] rounded-full"
+                style={{ width: `${Math.min(100, Math.round((daysDone / 7) * 100))}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
-              {profile.advancedClass ? (
-                <div className="p-3 rounded bg-emerald-50 border-2 border-emerald-400 text-emerald-900 text-xs font-black text-center">
-                  ✨ 이미 「{profile.advancedClass}」 2차 전직을 완료했습니다!
+      {/* TAB 2: ACHIEVEMENT / 2ND CLASS ADVANCEMENT */}
+      {tab === 'advance' && (
+        <div className="space-y-2.5">
+          <div className="bg-white border border-[#EADFC8] rounded-xl p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-bold text-[#1A2238]">2차 전직 · {advInfo.name}</div>
+              <div className="text-[12px] text-[#4A5170] mt-0.5">
+                {advInfo.description} (ATK +{advInfo.bonusAtk} · HP +{advInfo.bonusHp} · DEF +{advInfo.bonusDef})
+              </div>
+              <div className="flex items-center gap-2 mt-2">
+                <div className="w-[150px] h-2 rounded-full bg-[#EADFC8] overflow-hidden">
+                  <div
+                    className="h-full bg-[#E5A032] rounded-full"
+                    style={{ width: `${Math.min(100, Math.round((profile.level / 5) * 100))}%` }}
+                  />
                 </div>
-              ) : (
-                <button
-                  disabled={!canAdvance}
-                  onClick={onAdvanceClass}
-                  className={`w-full py-3 text-sm cursor-pointer ${
-                    canAdvance ? 'fantasy-btn-gold' : 'bg-[#E5D7BC] text-[#8A7D6A] rounded font-bold cursor-not-allowed'
+                <span className="text-[12px] font-bold tabular-nums">Lv.{profile.level} / 5</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canAdvance}
+              onClick={onAdvanceClass}
+              className={`px-3.5 py-2 rounded-lg text-[12px] font-bold shrink-0 cursor-pointer ${
+                profile.advancedClass
+                  ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
+                  : canAdvance
+                    ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694]'
+                    : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+              }`}
+            >
+              {profile.advancedClass ? '전직 완료' : '전직하기'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: 2-COLUMN MAILBOX (Left List + Right Selected Detail) */}
+      {tab === 'mail' && (
+        <div className="flex gap-3 items-stretch h-[230px]">
+          <div className="flex-1 min-w-0 space-y-2 overflow-y-auto no-scrollbar">
+            {mails.map((m, idx) => {
+              const active = idx === selectedMailIdx;
+              const isClaimed = !m.isOffline && claimedMailIds.includes(m.id);
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => setSelectedMailIdx(idx)}
+                  className={`bg-white rounded-xl flex items-center gap-2.5 cursor-pointer ${
+                    active
+                      ? 'border-2 border-[#E5A032] px-3 py-2.5'
+                      : 'border border-[#EADFC8] px-[13px] py-[11px]'
                   }`}
                 >
-                  {canAdvance
-                    ? `✨ ${advInfo.name}(으)로 2차 전직하기!`
-                    : `전직 조건: 레벨 5 달성 필요 (현재 Lv.${profile.level} — 일던 자동사냥으로 빠르게 레벨업!)`}
+                  <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-bold truncate">{m.title}</div>
+                    <div className="text-[11px] text-[#8A8DA0] truncate">
+                      {m.from} · 만료 {m.exp}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isClaimed}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleClaimMail(m);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer ${
+                      isClaimed
+                        ? 'bg-[#EFE8DA] text-[#8A8DA0] cursor-default'
+                        : 'border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA]'
+                    }`}
+                  >
+                    {isClaimed ? '완료' : '받기'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="w-[216px] shrink-0 flex flex-col">
+            {curMail && (
+              <div className="flex-1 bg-[#1E2944] text-white rounded-xl p-3.5 flex flex-col">
+                <div className="text-[11px] font-bold text-[#F2D694]">
+                  {curMail.from} · 만료 {curMail.exp}
+                </div>
+                <h3 className="text-[14px] font-extrabold mt-1 mb-1.5 leading-snug">{curMail.title}</h3>
+                <p className="text-[12px] leading-relaxed text-[#DDE1EE] line-clamp-3">{curMail.msg}</p>
+                <div className="my-2.5 text-[12px]">
+                  <div className="flex justify-between py-1.5 border-t border-[#34406A]">
+                    <span className="text-[#DDE1EE]">첨부 보상</span>
+                    <b className="text-[#F2D694]">{curMail.reward}</b>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!curMail.isOffline && claimedMailIds.includes(curMail.id)}
+                  onClick={() => handleClaimMail(curMail)}
+                  className="mt-auto w-full py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#34406A] disabled:text-[#8A8DA0] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer"
+                >
+                  {!curMail.isOffline && claimedMailIds.includes(curMail.id) ? '수령 완료' : '보상 받기'}
                 </button>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: Social, Oath, Bookmarks, Blocklist, Channels */}
-          {tab === 'social' && (
-            <div className="space-y-4">
-              {/* Channel Switcher */}
-              <div className="bg-[#FFFDF7] border-2 border-[#D4BA8B] rounded p-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-black text-[#1E2944] flex items-center gap-1.5">
-                  <Radio className="w-4 h-4 text-[#C9963B]" /> 광장 채널 이동 (현재 CH.{currentChannel})
-                </div>
-                <div className="flex gap-1.5">
-                  {[1, 2, 3].map((ch) => (
-                    <button
-                      key={ch}
-                      onClick={() => onChangeChannel(ch)}
-                      className={`px-3 py-1 rounded text-xs font-black cursor-pointer ${
-                        currentChannel === ch ? 'bg-[#1E2944] text-[#FFE07A]' : 'bg-[#EFE2C6] text-[#4A3D2F]'
-                      }`}
-                    >
-                      CH.{ch}
-                    </button>
-                  ))}
-                </div>
               </div>
-
-              {/* Oath Partner */}
-              <div className="bg-[#FFFDF7] border-2 border-[#D4BA8B] rounded p-3">
-                <div className="text-xs font-black text-rose-700 flex items-center gap-1.5 mb-1">
-                  <Heart className="w-4 h-4 fill-rose-500 text-rose-500" /> 인연 서약 파트너
-                </div>
-                {profile.oathPartner ? (
-                  <div className="text-xs font-bold text-[#241C15]">
-                    💍 <strong>{profile.oathPartner.nickname}</strong>님과 인연 서약 중 ({profile.oathPartner.date})
-                  </div>
-                ) : (
-                  <div className="text-xs text-[#6E6254]">
-                    광장에서 다른 캐릭터나 NPC를 클릭해 인연 서약을 맺어보세요!
-                  </div>
-                )}
-              </div>
-
-              {/* Bookmarked OCs */}
-              <div className="bg-[#FFFDF7] border-2 border-[#D4BA8B] rounded p-3">
-                <div className="text-xs font-black text-[#8B6420] flex items-center gap-1.5 mb-1.5">
-                  <Star className="w-4 h-4 text-[#D97706]" /> 관심 자캐 목록 ({profile.bookmarkedOcs?.length ?? 0})
-                </div>
-                {(profile.bookmarkedOcs?.length ?? 0) === 0 ? (
-                  <div className="text-xs text-[#6E6254]">아직 등록한 관심 자캐가 없습니다. 광장에서 캐릭터를 클릭해 등록해보세요!</div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {profile.bookmarkedOcs!.map((oc) => (
-                      <div key={oc.id} className="p-2 rounded bg-[#FAF4E8] border border-[#DFC79A] text-xs">
-                        <div className="font-black text-[#241C15]">Lv.{oc.level} {oc.nickname}</div>
-                        <div className="text-[10px] text-[#6E6254]">{STARTER_CLASSES[oc.classId].name} · {oc.title}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Blocked List */}
-              {(profile.blockedIds?.length ?? 0) > 0 && (
-                <div className="bg-[#FFFDF7] border-2 border-[#D4BA8B] rounded p-3">
-                  <div className="text-xs font-black text-[#6E6254] flex items-center gap-1.5 mb-1.5">
-                    <Ban className="w-4 h-4" /> 차단 목록 ({profile.blockedIds!.length})
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {profile.blockedIds!.map((id) => (
-                      <button
-                        key={id}
-                        onClick={() => onUnblock(id)}
-                        className="px-2.5 py-1 rounded bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800 cursor-pointer"
-                      >
-                        {id} (해제)
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+    </DraggableModalShell>
   );
 };

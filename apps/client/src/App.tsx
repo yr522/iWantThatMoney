@@ -52,6 +52,7 @@ import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { SocialHubModal } from './components/SocialHubModal';
 import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
+import { SettingsModal } from './components/SettingsModal';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v1';
@@ -113,10 +114,14 @@ export function App() {
   // Modals & UI state
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [inventoryInitialTab, setInventoryInitialTab] = useState<'bag' | 'enhance'>('bag');
   const [shopOpen, setShopOpen] = useState(false);
+  const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [socialHubOpen, setSocialHubOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'settings' | 'server'>('settings');
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
   const [offlineRewardAvailable, setOfflineRewardAvailable] = useState(true);
@@ -1167,11 +1172,29 @@ export function App() {
             onSendChat={handleSendChat}
             onEmote={handleEmote}
             onOpenWardrobe={() => setWardrobeOpen(true)}
-            onOpenInventory={() => setInventoryOpen(true)}
-            onOpenShop={() => setShopOpen(true)}
+            onOpenInventory={() => {
+              setInventoryInitialTab('bag');
+              setInventoryOpen(true);
+            }}
+            onOpenEnhance={() => {
+              setInventoryInitialTab('enhance');
+              setInventoryOpen(true);
+            }}
+            onOpenShop={() => {
+              setShopInitialTab('shop');
+              setShopOpen(true);
+            }}
+            onOpenCraft={() => {
+              setShopInitialTab('craft');
+              setShopOpen(true);
+            }}
             onOpenMarket={() => setMarketOpen(true)}
             onOpenQuests={() => setQuestOpen(true)}
             onOpenSocialHub={() => setSocialHubOpen(true)}
+            onOpenSettings={(tab = 'settings') => {
+              setSettingsInitialTab(tab);
+              setSettingsOpen(true);
+            }}
             onOpenPhotoMode={() => {
               setPhotoMode(true);
               plazaSceneRef.current?.setZoom(1.25);
@@ -1326,6 +1349,7 @@ export function App() {
 
       {inventoryOpen && (
         <InventoryModal
+          initialTab={inventoryInitialTab}
           profile={profile}
           onClose={() => setInventoryOpen(false)}
           onEquip={handleEquipItem}
@@ -1339,6 +1363,7 @@ export function App() {
 
       {shopOpen && (
         <ShopCraftModal
+          initialTab={shopInitialTab}
           profile={profile}
           onClose={() => setShopOpen(false)}
           onBuyItem={handleBuyItem}
@@ -1391,6 +1416,31 @@ export function App() {
             ]);
           }}
           onUnblock={handleUnblockPlayer}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          initialTab={settingsInitialTab}
+          bgmOn={bgmOn}
+          currentChannel={currentChannel}
+          onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
+          onChangeChannel={(ch) => {
+            setCurrentChannel(ch);
+            setChats((prev) => [
+              ...prev.slice(-39),
+              {
+                id: `ch_${Date.now()}`,
+                senderId: 'system',
+                senderName: '안내',
+                senderClass: 'knight',
+                text: `솔라리스 중앙 광장 CH.${ch}(으)로 이동했습니다.`,
+                timestamp: Date.now(),
+                system: true,
+              },
+            ]);
+          }}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

@@ -1,27 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sun,
-  Sunset,
-  Palette,
+  Shirt,
   ShoppingBag,
   ScrollText,
   Camera,
   Swords,
-  Volume2,
-  VolumeX,
+  Shield,
   Send,
-  Users,
   Coins,
-  Sparkles,
-  MessageSquare,
+  Gem,
   Backpack,
-  Flame,
-  Crown,
-  Store,
-  Menu,
-  X,
-  ChevronDown,
+  Hammer,
+  ArrowLeftRight,
+  Gift,
+  LayoutGrid,
   ChevronUp,
+  ChevronDown,
+  Smile,
+  MessageSquare,
+  Music,
+  X,
+  Wrench,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -42,10 +42,13 @@ interface Props {
   onEmote: (emote: EmoteId) => void;
   onOpenWardrobe: () => void;
   onOpenInventory: () => void;
+  onOpenEnhance: () => void;
   onOpenShop: () => void;
+  onOpenCraft: () => void;
   onOpenMarket: () => void;
   onOpenQuests: () => void;
   onOpenSocialHub: () => void;
+  onOpenSettings: (initialTab?: 'settings' | 'server') => void;
   onOpenPhotoMode: () => void;
   onEnterDungeon: () => void;
   onOpenBossRaid: () => void;
@@ -54,20 +57,17 @@ interface Props {
 }
 
 const EMOTES: { id: EmoteId; label: string }[] = [
-  { id: 'wave', label: '👋 인사' },
-  { id: 'heart', label: '💛 하트' },
-  { id: 'cheer', label: '✨ 환호' },
-  { id: 'sit', label: '🪑 휴식' },
+  { id: 'wave', label: '인사' },
+  { id: 'heart', label: '하트' },
+  { id: 'cheer', label: '환호' },
+  { id: 'sit', label: '휴식' },
 ];
 
 export const PlazaHUD: React.FC<Props> = ({
   profile,
   worldLight,
-  onlineCount,
   currentChannel,
-  wsConnected,
   sunsetActive,
-  bgmOn,
   chats,
   claimableQuests,
   hubNotification,
@@ -75,25 +75,27 @@ export const PlazaHUD: React.FC<Props> = ({
   onEmote,
   onOpenWardrobe,
   onOpenInventory,
+  onOpenEnhance,
   onOpenShop,
+  onOpenCraft,
   onOpenMarket,
   onOpenQuests,
   onOpenSocialHub,
+  onOpenSettings,
   onOpenPhotoMode,
   onEnterDungeon,
   onOpenBossRaid,
   onTriggerSunset,
-  onToggleBgm,
 }) => {
   const [chatInput, setChatInput] = useState('');
-  const [chatOpen, setChatOpen] = useState(true); // desktop chat panel
-  const [mobileChatOpen, setMobileChatOpen] = useState(false); // mobile: collapsed 1-line preview by default
-  const [menuOpen, setMenuOpen] = useState(false); // mobile slide-up drawer
+  const [emoteOpen, setEmoteOpen] = useState(false);
+  const [utilDrawerOpen, setUtilDrawerOpen] = useState(false);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const hudRootRef = useRef<HTMLDivElement | null>(null);
   const cls = STARTER_CLASSES[profile.classId];
-  const expPct = Math.min(100, Math.round((profile.exp / profile.maxExp) * 100));
-  const bagCount = profile.inventory?.length ?? 0;
-  const menuHasAlert = claimableQuests > 0 || hubNotification;
+  const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, profile.maxExp)) * 100));
 
   const extraMinutes = Math.floor(worldLight / 250);
   const totalMins = 161 + extraMinutes;
@@ -101,6 +103,26 @@ export const PlazaHUD: React.FC<Props> = ({
   const mins = String(totalMins % 60).padStart(2, '0');
 
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
+  const menuHasAlert = claimableQuests > 0 || hubNotification;
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (mobileMenuOpen && !target.closest('[data-mobile-menu]') && !target.closest('[data-mobile-menu-toggle]')) {
+        setMobileMenuOpen(false);
+      }
+      if (utilDrawerOpen && !target.closest('[data-util-drawer]') && !target.closest('[data-util-drawer-toggle]')) {
+        setUtilDrawerOpen(false);
+      }
+      if (emoteOpen && !target.closest('[data-emote-box]') && !target.closest('[data-emote-toggle]')) {
+        setEmoteOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [mobileMenuOpen, utilDrawerOpen, emoteOpen]);
 
   const submitChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,302 +132,369 @@ export const PlazaHUD: React.FC<Props> = ({
     setChatInput('');
   };
 
-  const runAndClose = (fn: () => void) => () => {
-    setMenuOpen(false);
-    fn();
-  };
+  const dockItems = [
+    { key: 'wardrobe', label: '옷장', icon: <Shirt className="w-[18px] h-[18px]" />, onClick: onOpenWardrobe, alert: false },
+    { key: 'bag', label: '가방', icon: <Backpack className="w-[18px] h-[18px]" />, onClick: onOpenInventory, alert: false },
+    { key: 'enhance', label: '강화', icon: <Hammer className="w-[18px] h-[18px]" />, onClick: onOpenEnhance, alert: false },
+    { key: 'shop', label: '상점', icon: <ShoppingBag className="w-[18px] h-[18px]" />, onClick: onOpenShop, alert: false },
+    { key: 'craft', label: '제작', icon: <Wrench className="w-[18px] h-[18px]" />, onClick: onOpenCraft, alert: false },
+    { key: 'market', label: '거래소', icon: <ArrowLeftRight className="w-[18px] h-[18px]" />, onClick: onOpenMarket, alert: false },
+    { key: 'quest', label: '퀘스트', icon: <ScrollText className="w-[18px] h-[18px]" />, onClick: onOpenQuests, alert: claimableQuests > 0 },
+  ];
 
-  /* ---------- shared fragments ---------- */
-
-  const chatLog = (heightCls: string) => (
-    <div className={`${heightCls} overflow-y-auto space-y-1 text-xs pr-1 leading-relaxed`}>
-      {chats.map((m) => (
-        <div key={m.id} className={m.system ? 'text-[#F2D694] font-semibold' : 'text-[#E9E4D6]'}>
-          {!m.system && <span className="font-bold text-[#9CC3FF] mr-1">[{m.senderName}]</span>}
-          <span>{m.text}</span>
-        </div>
-      ))}
-    </div>
-  );
-
-  const chatForm = (
-    <form onSubmit={submitChat} className="flex gap-1.5">
-      <input
-        value={chatInput}
-        onChange={(e) => setChatInput(e.target.value)}
-        maxLength={100}
-        placeholder="광장에 말 걸기... (WASD / 클릭 이동)"
-        className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white/8 border border-white/12 text-[#F5F1E6] placeholder:text-white/40 text-xs font-medium focus:outline-none focus:border-[#F2D694]/70 focus:bg-white/12"
-      />
-      <button
-        type="submit"
-        aria-label="채팅 전송"
-        className="fantasy-btn-gold w-10 h-10 shrink-0 flex items-center justify-center cursor-pointer"
-      >
-        <Send className="w-4 h-4" />
-      </button>
-    </form>
-  );
-
-  const emoteRow = (
-    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-      {EMOTES.map((em) => (
-        <button
-          key={em.id}
-          onClick={() => onEmote(em.id)}
-          className="glass glass-pill shrink-0 h-9 px-3 text-[11px] font-bold text-[#F5F1E6] cursor-pointer"
-        >
-          {em.label}
-        </button>
-      ))}
-    </div>
-  );
-
-  // Secondary menu entries (desktop dock + mobile drawer share the same list)
-  const menuItems: {
-    key: string;
-    label: string;
-    icon: React.ReactNode;
-    onClick: () => void;
-    badge?: React.ReactNode;
-  }[] = [
-    {
-      key: 'inventory',
-      label: '가방 · 강화',
-      icon: <Backpack className="w-5 h-5" />,
-      onClick: onOpenInventory,
-      badge:
-        bagCount > 0 ? (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1A2238] border border-[#F2D694]/70 text-[#F2D694] text-[10px] font-bold tabular-nums flex items-center justify-center">
-            {bagCount}
-          </span>
-        ) : null,
-    },
-    { key: 'shop', label: '상점 · 제작', icon: <ShoppingBag className="w-5 h-5" />, onClick: onOpenShop },
-    { key: 'market', label: '생활 · 거래소', icon: <Store className="w-5 h-5" />, onClick: onOpenMarket },
-    {
-      key: 'hub',
-      label: '수첩 · 보상',
-      icon: <Crown className="w-5 h-5" />,
-      onClick: onOpenSocialHub,
-      badge: hubNotification ? <span className="badge-dot absolute -top-0.5 -right-0.5 w-2.5 h-2.5" /> : null,
-    },
-    {
-      key: 'quests',
-      label: '일일 퀘스트',
-      icon: <ScrollText className="w-5 h-5" />,
-      onClick: onOpenQuests,
-      badge:
-        claimableQuests > 0 ? (
-          <span className="badge-dot absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-white text-[10px] font-bold tabular-nums flex items-center justify-center">
-            {claimableQuests}
-          </span>
-        ) : null,
-    },
+  const mobileSquareItems = [
+    ...dockItems,
+    { key: 'reward', label: '보상', icon: <Gift className="w-4 h-4" />, onClick: onOpenSocialHub, alert: hubNotification },
+    { key: 'photo', label: '사진', icon: <Camera className="w-4 h-4" />, onClick: onOpenPhotoMode, alert: false },
+    { key: 'server', label: '서버 전환', icon: <ArrowLeftRight className="w-4 h-4" />, onClick: () => onOpenSettings('server'), alert: false },
+    { key: 'settings', label: '설정', icon: <Music className="w-4 h-4" />, onClick: () => onOpenSettings('settings'), alert: false },
   ];
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-[max(0.625rem,env(safe-area-inset-bottom))] md:p-4">
+    <div
+      ref={hudRootRef}
+      className="pointer-events-none absolute inset-0 z-20 select-none text-white"
+    >
       {/* ================= TOP BAR ================= */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        {/* Top-Left: gold-ring portrait + name + EXP + currency */}
-        <div className="pointer-events-auto glass glass-sparkle relative pl-2 pr-3.5 py-2 flex items-center gap-3">
-          <div className="relative shrink-0">
-            <div className="gold-ring w-12 h-12 md:w-14 md:h-14 relative">
-              <div className="absolute -top-2 -left-4 md:-top-1 md:-left-3">
-                <AvatarPreviewCanvas appearance={profile.appearance} scale={1.25} state="idle" />
+      <div className="absolute inset-x-3 top-3 md:inset-x-5 md:top-5 grid grid-cols-[1fr_92px] md:grid-cols-[1fr_auto_1fr] items-start gap-1.5 md:gap-0">
+        {/* Top-Left: Profile Card (292px PC, expanded portrait) */}
+        <section
+          aria-label="캐릭터 정보"
+          className="pointer-events-auto row-span-2 md:row-span-1 md:w-[292px] bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5 md:p-3"
+        >
+          <div className="flex items-center gap-2.5 md:gap-3">
+            <div className="w-12 h-12 md:w-16 md:h-16 shrink-0 rounded-[10px] bg-[#29364E] border border-white/16 overflow-hidden relative flex items-center justify-center">
+              <div className="scale-[0.95] md:scale-[1.15] translate-y-1">
+                <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
               </div>
             </div>
-            <span className="level-chip absolute -bottom-1.5 left-1/2 -translate-x-1/2">Lv.{profile.level}</span>
-          </div>
-
-          <div className="min-w-[132px] md:min-w-[168px]">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-bold text-white truncate max-w-[96px] md:max-w-none">{profile.nickname}</span>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F2D694]/12 border border-[#F2D694]/35 text-[#F2D694] whitespace-nowrap">
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] md:text-[14px] font-bold text-white truncate leading-tight">
+                Lv.{profile.level} {profile.nickname}
+              </div>
+              <div className="text-[12px] text-white/64 truncate leading-tight mt-0.5">
                 {profile.advancedClass ?? cls.name}
-              </span>
-            </div>
-
-            {/* EXP capsule */}
-            <div className="mt-1.5 flex items-center gap-2">
-              <div className="capsule-track flex-1 h-1.5">
-                <div className="capsule-fill fill-exp" style={{ width: `${expPct}%` }} />
               </div>
-              <span className="text-[10px] font-semibold text-[#C9CFE3] tabular-nums">EXP {expPct}%</span>
-            </div>
-
-            <div className="mt-1.5 flex items-center gap-3 text-[11px] font-semibold tabular-nums">
-              <span className="flex items-center gap-1 text-[#F2D694]">
-                <Coins className="w-3.5 h-3.5" /> {profile.gold.toLocaleString()}G
-              </span>
-              <span className="flex items-center gap-1 text-[#9CC3FF]">
-                <Sparkles className="w-3.5 h-3.5" /> {profile.starShards}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Top-Right: channel, photo, BGM */}
-        <div className="pointer-events-auto flex items-center gap-1.5 md:order-3">
-          <button
-            onClick={onOpenSocialHub}
-            className="glass glass-pill h-10 px-3.5 text-xs font-semibold flex items-center gap-1.5 text-[#F5F1E6] tabular-nums cursor-pointer"
-            title="채널 이동 · 소셜 · 출석 · 2차 전직"
-          >
-            <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-amber-400'}`} />
-            <Users className="w-3.5 h-3.5 text-[#F2D694]" />
-            <span className="hidden sm:inline">
-              {wsConnected ? `CH.${currentChannel} (${onlineCount}/40)` : `광장 CH.${currentChannel}`}
-            </span>
-            <span className="sm:hidden">CH.{currentChannel}</span>
-          </button>
-          <button
-            onClick={onOpenPhotoMode}
-            className="hidden md:flex glass glass-pill w-10 h-10 items-center justify-center cursor-pointer"
-            title="포토 스튜디오 모드 (HUD 숨기기 & 스냅샷)"
-            aria-label="포토 스튜디오"
-          >
-            <Camera className="w-4 h-4 text-[#F2D694]" />
-          </button>
-          <button
-            onClick={onToggleBgm}
-            className="glass glass-pill w-10 h-10 flex items-center justify-center cursor-pointer"
-            title={bgmOn ? '배경음악 끄기' : '중세 마을 배경음악 켜기'}
-            aria-label={bgmOn ? '배경음악 끄기' : '배경음악 켜기'}
-          >
-            {bgmOn ? <Volume2 className="w-4 h-4 text-[#86EFAC]" /> : <VolumeX className="w-4 h-4 text-white/45" />}
-          </button>
-        </div>
-
-        {/* Top-Center: borrowed-noon timer + sunset trigger */}
-        <div className="pointer-events-auto glass glass-pill w-full md:w-auto md:order-2 pl-3.5 pr-1.5 py-1.5 text-[#F5F1E6] flex items-center gap-3">
-          <Sun className={`w-5 h-5 shrink-0 ${sunsetActive ? 'text-[#FF9B7A] animate-pulse' : 'text-[#F2D694]'}`} />
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-semibold text-[#F2D694] leading-tight truncate">
-              {sunsetActive ? '⚠️ 탐욕의 손이 낮을 앗아갑니다!' : '빌린 낮 남은 시간'}
-            </div>
-            <div className="text-sm font-bold tracking-wide tabular-nums leading-tight truncate">
-              {hrs}:{mins}:00{' '}
-              <span className="text-[11px] font-medium text-[#C9CFE3]">· 잔광 {worldLight.toLocaleString()}</span>
+              <div
+                className="h-1 my-1.5 rounded-full bg-white/16 overflow-hidden"
+                role="progressbar"
+                aria-label="경험치"
+                aria-valuenow={expPct}
+              >
+                <div className="h-full bg-[#E2B865] rounded-full" style={{ width: `${expPct}%` }} />
+              </div>
+              <div className="flex items-center gap-3 text-[12px] font-bold tabular-nums">
+                <span className="flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5 text-[#F2D694]" />
+                  {profile.gold.toLocaleString()}G
+                </span>
+                <span className="flex items-center gap-1">
+                  <Gem className="w-3.5 h-3.5 text-[#F2D694]" />
+                  {profile.starShards}
+                </span>
+              </div>
             </div>
           </div>
+        </section>
+
+        {/* Top-Center: Time Pill */}
+        <button
+          type="button"
+          onClick={onTriggerSunset}
+          disabled={sunsetActive}
+          title="클릭하여 일몰 연출 보기"
+          className={`pointer-events-auto justify-self-stretch md:justify-self-center h-[38px] md:h-9 px-3 rounded-full bg-[#1E2944]/72 backdrop-blur-[10px] border text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums cursor-pointer transition ${
+            sunsetActive
+              ? 'border-[#E5A032] text-[#F2D694]'
+              : 'border-white/16 text-white hover:bg-[#1E2944]/88'
+          }`}
+        >
+          <Sun className="w-3.5 h-3.5 text-[#F2D694] shrink-0" />
+          <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
+        </button>
+
+        {/* Top-Right: CH.N Pill Only */}
+        <div className="pointer-events-auto justify-self-stretch md:justify-self-end flex">
           <button
-            onClick={onTriggerSunset}
-            disabled={sunsetActive}
-            className="fantasy-btn-gold h-9 px-3.5 text-[11px] flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
-            title="하늘에서 거대한 손이 해를 앗아가는 일몰 연출을 즉시 감상합니다"
+            type="button"
+            onClick={() => onOpenSettings('server')}
+            className="w-full md:w-auto h-[38px] md:h-9 px-3 rounded-full bg-[#1E2944]/72 backdrop-blur-[10px] border border-white/16 hover:bg-[#1E2944]/88 text-[12px] font-bold text-white flex items-center justify-center whitespace-nowrap tabular-nums cursor-pointer"
           >
-            <Sunset className="w-3.5 h-3.5" />
-            일몰 연출
+            CH.{currentChannel}
           </button>
         </div>
       </div>
 
-      {/* ================= BOTTOM — DESKTOP (md+) ================= */}
-      <div className="hidden md:flex flex-wrap items-end justify-between gap-3 lg:gap-4">
-        {/* Chat + emotes */}
-        <div className="pointer-events-auto w-[300px] lg:w-[360px] flex flex-col gap-2">
-          <div className="flex items-center gap-1.5">
-            {emoteRow}
+      {/* ================= RIGHT SIDE ACTIONS (PC) ================= */}
+      <div
+        aria-label="주 행동"
+        className="hidden md:flex pointer-events-auto absolute right-5 top-[184px] flex-col gap-2 w-[184px]"
+      >
+        <button
+          type="button"
+          onClick={onEnterDungeon}
+          className="w-full min-h-[64px] rounded-xl bg-[#E5A032] hover:bg-[#F2D694] text-[#191610] text-[15px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+        >
+          <Swords className="w-5 h-5" />
+          일던 자동사냥
+        </button>
+        <button
+          type="button"
+          onClick={onOpenBossRaid}
+          className="w-full min-h-[46px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+        >
+          <Shield className="w-4 h-4 text-[#F2D694]" />
+          보스 레이드
+        </button>
+        <button
+          type="button"
+          onClick={onOpenSocialHub}
+          className="relative w-full min-h-[40px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+        >
+          <Gift className="w-4 h-4 text-[#F2D694]" />
+          보상
+          {hubNotification && (
+            <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-2 right-2.5" />
+          )}
+        </button>
+      </div>
+
+      {/* ================= BOTTOM LEFT: CHAT (PC 292px aligned with Profile) ================= */}
+      <div className="hidden md:block pointer-events-auto absolute left-5 bottom-5 w-[292px]">
+        <section
+          aria-label="광장 채팅"
+          className="relative bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5"
+        >
+          <div className="flex items-center justify-between mb-1.5 pl-0.5">
+            <strong className="text-[12px] text-[#F2D694]">광장 채팅</strong>
             <button
-              onClick={() => setChatOpen((v) => !v)}
-              className="ml-auto glass glass-pill w-9 h-9 shrink-0 flex items-center justify-center text-[#F2D694] cursor-pointer"
-              title="채팅창 접기/펼치기"
-              aria-label="채팅창 접기/펼치기"
+              type="button"
+              data-emote-toggle
+              onClick={() => setEmoteOpen((v) => !v)}
+              aria-label="이모트"
+              aria-expanded={emoteOpen}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-white/64 hover:bg-white/8 hover:text-[#F2D694] cursor-pointer"
             >
-              <MessageSquare className="w-4 h-4" />
+              <Smile className="w-4 h-4" />
             </button>
           </div>
 
-          {chatOpen && (
-            <div className="glass p-3 flex flex-col gap-2.5">
-              {chatLog('h-28')}
-              {chatForm}
+          <ul className="h-[64px] overflow-y-auto no-scrollbar space-y-0.5 text-[12px] leading-[20px] mb-2 px-0.5">
+            {chats.slice(-20).map((m) => (
+              <li key={m.id} className={m.system ? 'text-[#F2D694] font-semibold' : 'text-white'}>
+                {!m.system && <b className="text-white/64 mr-1.5 font-semibold">{m.senderName}</b>}
+                <span>{m.text}</span>
+              </li>
+            ))}
+          </ul>
+
+          <form
+            onSubmit={submitChat}
+            className="flex items-center gap-1 p-0.5 bg-[#222B42] border border-white/16 rounded-lg"
+          >
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              maxLength={100}
+              placeholder="메시지 입력"
+              className="flex-1 min-w-0 bg-transparent border-0 px-2 py-1 text-[12px] text-white placeholder:text-white/50 focus:outline-none"
+            />
+            <button
+              type="submit"
+              aria-label="보내기"
+              className="w-7 h-7 rounded-md flex items-center justify-center text-white/64 hover:bg-white/8 hover:text-[#F2D694] cursor-pointer shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </form>
+
+          {emoteOpen && (
+            <div
+              data-emote-box
+              className="absolute bottom-[calc(100%+6px)] right-0 flex gap-1 p-1 rounded-[10px] bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
+            >
+              {EMOTES.map((em) => (
+                <button
+                  key={em.id}
+                  type="button"
+                  onClick={() => {
+                    onEmote(em.id);
+                    setEmoteOpen(false);
+                  }}
+                  className="min-w-[44px] min-h-[38px] px-2 rounded-lg text-[12px] font-bold text-white hover:bg-white/10 cursor-pointer"
+                >
+                  {em.label}
+                </button>
+              ))}
             </div>
           )}
-        </div>
-
-        {/* Floating glass action dock */}
-        <div className="pointer-events-auto flex items-end gap-2.5">
-          <div className="glass glass-dock glass-sparkle relative flex items-center gap-0.5">
-            <button
-              onClick={onOpenWardrobe}
-              title="옷장 · 염색"
-              className="dock-btn relative px-2.5 lg:px-3 py-1.5 flex flex-col items-center justify-center gap-1 cursor-pointer"
-            >
-              <Palette className="w-5 h-5" />
-              <span className="hidden lg:block text-[11px] font-semibold whitespace-nowrap">옷장 · 염색</span>
-            </button>
-            {menuItems.map((it) => (
-              <button
-                key={it.key}
-                onClick={it.onClick}
-                title={it.label}
-                className="dock-btn relative px-2.5 lg:px-3 py-1.5 flex flex-col items-center justify-center gap-1 cursor-pointer"
-              >
-                <span className="relative">
-                  {it.icon}
-                  {it.badge}
-                </span>
-                <span className="hidden lg:block text-[11px] font-semibold whitespace-nowrap">{it.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <button
-              onClick={onOpenBossRaid}
-              className="fantasy-btn-navy h-11 px-5 flex items-center justify-center gap-1.5 text-sm cursor-pointer"
-            >
-              <Flame className="w-4 h-4 text-[#FF9B7A]" />
-              보스 레이드
-            </button>
-            <button
-              onClick={onEnterDungeon}
-              className="fantasy-btn-gold h-11 px-5 flex items-center justify-center gap-1.5 text-sm cursor-pointer"
-            >
-              <Swords className="w-4 h-4" />
-              일던 자동사냥
-            </button>
-          </div>
-        </div>
+        </section>
       </div>
 
-      {/* ================= BOTTOM — MOBILE (< md) ================= */}
-      <div className="md:hidden flex flex-col gap-2">
-        {/* Chat: compact 1-line preview → tap to expand */}
-        <div className="pointer-events-auto">
-          {mobileChatOpen ? (
-            <div className="glass p-2.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                {emoteRow}
-                <button
-                  onClick={() => setMobileChatOpen(false)}
-                  className="ml-1.5 w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#F2D694] cursor-pointer"
-                  aria-label="채팅 접기"
-                >
-                  <ChevronDown className="w-5 h-5" />
-                </button>
-              </div>
-              {chatLog('h-24')}
-              {chatForm}
+      {/* ================= BOTTOM RIGHT: 8-BUTTON SINGLE-ROW DOCK (PC) ================= */}
+      <div className="hidden md:flex pointer-events-auto absolute right-5 bottom-5 items-end">
+        <section
+          aria-label="광장 메뉴"
+          className="relative grid grid-cols-8 gap-0.5 p-1 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px]"
+        >
+          {dockItems.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              onClick={it.onClick}
+              className="relative w-[62px] min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white hover:bg-white/8 cursor-pointer transition"
+            >
+              <span className="text-[#F2D694]">{it.icon}</span>
+              <span>{it.label}</span>
+              {it.alert && <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-1.5 right-2" />}
+            </button>
+          ))}
+
+          {/* 8th Button: 메뉴 (Drawer Trigger) */}
+          <button
+            type="button"
+            data-util-drawer-toggle
+            onClick={() => setUtilDrawerOpen((v) => !v)}
+            aria-expanded={utilDrawerOpen}
+            className={`w-[62px] min-h-[48px] border-l border-white/16 rounded-r-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold cursor-pointer transition ${
+              utilDrawerOpen ? 'bg-white/8 text-[#F2D694]' : 'text-white hover:bg-white/8'
+            }`}
+          >
+            <span className="text-[#F2D694]">
+              {utilDrawerOpen ? <ChevronDown className="w-[18px] h-[18px]" /> : <ChevronUp className="w-[18px] h-[18px]" />}
+            </span>
+            <span>메뉴</span>
+          </button>
+
+          {/* Vertical 3-Item Drawer Popover matching 62px width */}
+          {utilDrawerOpen && (
+            <div
+              data-util-drawer
+              className="absolute right-1 bottom-[calc(100%+4px)] w-[62px] rounded-[10px] overflow-hidden bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] flex flex-col"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setUtilDrawerOpen(false);
+                  onOpenPhotoMode();
+                }}
+                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 whitespace-nowrap cursor-pointer"
+              >
+                사진
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUtilDrawerOpen(false);
+                  onOpenSettings('server');
+                }}
+                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
+              >
+                서버 전환
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUtilDrawerOpen(false);
+                  onOpenSettings('settings');
+                }}
+                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
+              >
+                설정
+              </button>
             </div>
+          )}
+        </section>
+      </div>
+
+      {/* ================= MOBILE BOTTOM (< md) ================= */}
+      <div className="md:hidden">
+        {/* Chat preview or expanded chat */}
+        <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">
+          {mobileChatOpen ? (
+            <section className="bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <strong className="text-[12px] text-[#F2D694]">광장 채팅</strong>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-emote-toggle
+                    onClick={() => setEmoteOpen((v) => !v)}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white/64 cursor-pointer"
+                    aria-label="이모트"
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileChatOpen(false)}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white/64 cursor-pointer"
+                    aria-label="채팅 접기"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              {emoteOpen && (
+                <div data-emote-box className="flex gap-1 mb-2">
+                  {EMOTES.map((em) => (
+                    <button
+                      key={em.id}
+                      type="button"
+                      onClick={() => {
+                        onEmote(em.id);
+                        setEmoteOpen(false);
+                      }}
+                      className="flex-1 h-9 rounded-lg bg-white/8 text-[12px] font-bold text-white cursor-pointer"
+                    >
+                      {em.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <ul className="h-[72px] overflow-y-auto no-scrollbar space-y-0.5 text-[12px] leading-[20px] mb-2">
+                {chats.slice(-20).map((m) => (
+                  <li key={m.id} className={m.system ? 'text-[#F2D694] font-semibold' : 'text-white'}>
+                    {!m.system && <b className="text-white/64 mr-1.5 font-semibold">{m.senderName}</b>}
+                    <span>{m.text}</span>
+                  </li>
+                ))}
+              </ul>
+              <form
+                onSubmit={submitChat}
+                className="flex items-center gap-1 p-0.5 bg-[#222B42] border border-white/16 rounded-lg"
+              >
+                <input
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  maxLength={100}
+                  placeholder="메시지 입력"
+                  className="flex-1 min-w-0 bg-transparent border-0 px-2 py-1 text-[12px] text-white placeholder:text-white/50 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  aria-label="보내기"
+                  className="w-8 h-8 rounded-md flex items-center justify-center text-white/64 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </section>
           ) : (
             <button
+              type="button"
               onClick={() => setMobileChatOpen(true)}
-              className="glass glass-pill w-full h-10 px-3.5 flex items-center gap-2 text-left cursor-pointer"
-              aria-label="채팅 펼치기"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] flex items-center gap-2 text-left text-[12px] cursor-pointer"
             >
-              <span className="text-[#F2D694] text-[11px]">✦</span>
-              <span className="flex-1 min-w-0 truncate text-xs text-[#E9E4D6]">
+              <MessageSquare className="w-4 h-4 text-[#F2D694] shrink-0" />
+              <span className="flex-1 min-w-0 truncate text-white">
                 {lastChat ? (
                   <>
-                    {!lastChat.system && <span className="font-bold text-[#9CC3FF] mr-1">[{lastChat.senderName}]</span>}
+                    {!lastChat.system && <b className="text-white/64 mr-1">{lastChat.senderName}:</b>}
                     <span className={lastChat.system ? 'text-[#F2D694]' : ''}>{lastChat.text}</span>
                   </>
                 ) : (
-                  <span className="text-white/45">광장에 말 걸기...</span>
+                  <span className="text-white/50">광장에 말 걸기...</span>
                 )}
               </span>
               <ChevronUp className="w-4 h-4 text-[#F2D694] shrink-0" />
@@ -413,92 +502,63 @@ export const PlazaHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Dock + slide-up drawer */}
-        <div className="relative pointer-events-auto">
-          {menuOpen && (
-            <>
-              {/* tap-outside scrim */}
+        {/* Mobile Bottom Bar: [보스 / 일던 / 메뉴] <-> In-place horizontal scroll square menu bar */}
+        <div className="pointer-events-auto absolute inset-x-3 bottom-3">
+          {mobileMenuOpen ? (
+            <div
+              data-mobile-menu
+              className="flex flex-nowrap overflow-x-auto no-scrollbar gap-1 p-1 rounded-xl bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
+            >
+              {mobileSquareItems.map((it) => (
+                <button
+                  key={it.key}
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    it.onClick();
+                  }}
+                  className="relative flex-none w-[54px] h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-bold text-white whitespace-nowrap cursor-pointer active:bg-white/10"
+                >
+                  <span className="text-[#F2D694]">{it.icon}</span>
+                  <span>{it.label}</span>
+                  {it.alert && <span className="w-1.5 h-1.5 rounded-full bg-[#E5A032] absolute top-1 right-1" />}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <nav
+              aria-label="주 행동"
+              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
+            >
               <button
-                aria-label="메뉴 닫기"
-                onClick={() => setMenuOpen(false)}
-                className="fixed inset-0 -z-10 bg-[#0B1020]/35 cursor-default"
-              />
-              <div className="glass glass-strong glass-drawer absolute bottom-full left-0 right-0 mb-2 px-3 pt-2 pb-3">
-                <div className="sheet-handle mx-auto mb-2 bg-white/25" />
-                <div className="flex items-center justify-between px-1 mb-2">
-                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#F2D694]">✦ Menu</span>
-                  <button
-                    onClick={() => setMenuOpen(false)}
-                    className="w-9 h-9 -mr-1 rounded-full flex items-center justify-center text-white/70 cursor-pointer"
-                    aria-label="메뉴 닫기"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    ...menuItems,
-                    {
-                      key: 'photo',
-                      label: '포토 스튜디오',
-                      icon: <Camera className="w-5 h-5" />,
-                      onClick: onOpenPhotoMode,
-                      badge: null as React.ReactNode,
-                    },
-                  ].map((it) => (
-                    <button
-                      key={it.key}
-                      onClick={runAndClose(it.onClick)}
-                      className="min-h-[76px] rounded-2xl bg-white/6 border border-white/10 active:scale-95 transition flex flex-col items-center justify-center gap-1.5 text-[#F5F1E6] cursor-pointer"
-                    >
-                      <span className="relative text-[#F2D694]">
-                        {it.icon}
-                        {it.badge}
-                      </span>
-                      <span className="text-[11px] font-semibold">{it.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
+                type="button"
+                onClick={onOpenBossRaid}
+                className="min-h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white cursor-pointer"
+              >
+                <Shield className="w-[18px] h-[18px] text-[#F2D694]" />
+                <span>보스</span>
+              </button>
+              <button
+                type="button"
+                onClick={onEnterDungeon}
+                className="min-h-[54px] rounded-lg bg-[#E5A032] text-[#191610] flex flex-col items-center justify-center gap-1 text-[12px] font-bold cursor-pointer"
+              >
+                <Swords className="w-[18px] h-[18px]" />
+                <span>일던</span>
+              </button>
+              <button
+                type="button"
+                data-mobile-menu-toggle
+                onClick={() => setMobileMenuOpen(true)}
+                aria-expanded={mobileMenuOpen}
+                className="relative min-h-[54px] rounded-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white cursor-pointer"
+              >
+                <LayoutGrid className="w-[18px] h-[18px] text-[#F2D694]" />
+                <span>메뉴</span>
+                {menuHasAlert && <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-2 right-5" />}
+              </button>
+            </nav>
           )}
-
-          {/* EXACTLY 4 thumb-friendly tabs */}
-          <nav className="glass glass-dock glass-sparkle relative grid grid-cols-4 gap-1" aria-label="주요 메뉴">
-            <button
-              onClick={runAndClose(onEnterDungeon)}
-              className="dock-btn h-14 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <Swords className="w-5 h-5" />
-              <span className="text-[11px] font-semibold">일던</span>
-            </button>
-            <button
-              onClick={runAndClose(onOpenBossRaid)}
-              className="dock-btn h-14 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <Flame className="w-5 h-5" />
-              <span className="text-[11px] font-semibold">보스</span>
-            </button>
-            <button
-              onClick={runAndClose(onOpenWardrobe)}
-              className="dock-btn h-14 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <Palette className="w-5 h-5" />
-              <span className="text-[11px] font-semibold">옷장</span>
-            </button>
-            <button
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-pressed={menuOpen}
-              aria-expanded={menuOpen}
-              className="dock-btn relative h-14 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <span className="relative">
-                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-                {menuHasAlert && !menuOpen && <span className="badge-dot absolute -top-0.5 -right-1 w-2.5 h-2.5" />}
-              </span>
-              <span className="text-[11px] font-semibold">메뉴</span>
-            </button>
-          </nav>
         </div>
       </div>
     </div>

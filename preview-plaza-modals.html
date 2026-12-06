@@ -16,7 +16,7 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .stage{position:relative;width:1280px;height:720px;background:#2A3250;overflow:hidden;flex:none}
 .stage .hint{position:absolute;left:24px;top:20px;color:#8A93B5;font-size:13px}
 .dim{position:absolute;inset:0;background:var(--dim);display:flex;align-items:center;justify-content:center}
-.modal{width:860px;max-height:580px;background:var(--sheet);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(10,14,26,0.35)}
+.modal{width:720px;height:540px;background:var(--sheet);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(10,14,26,0.35)}
 .hd{height:60px;flex:none;display:flex;align-items:center;padding:0 12px 0 24px;border-bottom:1px solid var(--line2)}
 .hd .t{flex:1}
 .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--hint);font-weight:700;text-transform:uppercase;line-height:1.2}
@@ -37,9 +37,9 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .seg{display:inline-flex;background:var(--zone);border-radius:10px;padding:3px;gap:2px;margin-bottom:16px}
 .seg button{border:0;background:transparent;padding:7px 16px;border-radius:8px;font-size:14px;font-weight:600;color:var(--sub)}
 .seg button.on{background:#fff;color:var(--ink);font-weight:800;border:1px solid var(--line2)}
-.cols{display:flex;gap:20px;align-items:flex-start}
+.cols{display:flex;gap:16px;align-items:flex-start}
 .cols>.l{flex:1;min-width:0}
-.side{width:260px;flex:none}
+.side{width:224px;flex:none}
 .card{background:var(--card);border:1px solid var(--line2);border-radius:12px}
 .pad{padding:14px 16px}
 .grid{display:grid;gap:10px}
@@ -85,12 +85,12 @@ td{padding:10px 12px;border-bottom:1px solid var(--line2);font-weight:600}
 td.r,th.r{text-align:right}
 .search{flex:1;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;font-size:14px;font-family:inherit;color:var(--ink)}
 .search::placeholder{color:var(--hint)}
-.day{padding:14px 6px;text-align:center;border-radius:12px;border:1px solid var(--line2);background:#fff}
+.day{padding:12px 4px;text-align:center;border-radius:10px;border:1px solid var(--line2);background:#fff}
 .day .d{font-size:12px;font-weight:700;color:var(--sub)}
-.day .rw{font-size:13px;font-weight:700;margin:10px 0 8px;line-height:1.3}
+.day .rw{font-size:12px;font-weight:700;margin:8px 0 8px;line-height:1.3}
 .day.done{background:var(--zone);color:var(--hint)}
 .day.done .d,.day.done .rw{color:var(--hint)}
-.day.now{border:2px solid var(--cta);padding:13px 5px}
+.day.now{border:2px solid var(--cta);padding:11px 3px}
 .day.lock{background:transparent;border-style:dashed;color:var(--hint)}
 .day.lock .d,.day.lock .rw{color:var(--hint)}
 .opt{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line2);font-size:14px;font-weight:700;gap:20px}
@@ -126,7 +126,7 @@ h4{font-size:13px;font-weight:800;color:var(--sub);margin-bottom:8px}
 
 <script>
 var KEYS=[["wardrobe","옷장"],["bag","가방"],["enhance","강화"],["shop","상점"],["craft","제작"],["market","거래소"],["quest","퀘스트"],["reward","보상"],["settings","설정"]];
-var S={tab:{},open:null};
+var S={tab:{},mail:0,open:null};
 function seg(k,list){var a=S.tab[k]||0;return '<div class="seg">'+list.map(function(t,i){return '<button data-tab="'+i+'" class="'+(i==a?'on':'')+'">'+t+'</button>'}).join('')+'</div>'}
 function shell(en,ko,body,foot,cur){
   return '<div class="modal"><div class="hd"><div class="t"><div class="eyebrow">'+en+'</div><div class="title">'+ko+'</div></div>'+
@@ -143,14 +143,14 @@ V.wardrobe=function(){
   if(a==4){var cols=["#1E2944","#E5A032","#B5483F","#2F7D5B","#3B6FB6","#7A4FB0","#F3ECDD","#8A8DA0"],nm=["미드나이트","앰버","브릭","포레스트","오션","바이올렛","크림","그레이"];
     grid='<div class="grid g4">'+cols.map(function(c,i){return '<div class="card item sel'+(i==1?' on':'')+'"><div class="sw" style="background:'+c+'"></div><div class="n">'+nm[i]+'</div><div class="s">염료 x'+(i+2)+'</div></div>'}).join('')+'</div>'}
   else grid='<div class="grid g4">'+data.map(function(d,i){return item(d[0],d[1],d[2],i==0)}).join('')+'</div>';
-  var body='<div class="cols"><div style="width:240px;flex:none"><div class="av"><div class="h"></div><div class="bo"></div><div class="lb">미리보기</div></div></div><div class="l">'+seg('wardrobe',names)+grid+'</div></div>';
+  var body='<div class="cols"><div style="width:196px;flex:none"><div class="av"><div class="h"></div><div class="bo"></div><div class="lb">미리보기</div></div></div><div class="l">'+seg('wardrobe',names)+grid+'</div></div>';
   return shell("Wardrobe","옷장",body,'<span class="note">변경 사항 1개</span><button class="btn">초기화</button><button class="btn pri">적용</button>')};
 
 V.bag=function(){
   var slots=["무기","방어구","투구","장갑","신발","장신구"],eq=[1,1,1,0,1,0];
   var s='<div class="grid g3" style="grid-template-columns:repeat(6,1fr)">'+slots.map(function(n,i){return '<div class="empty'+(eq[i]?' f':'')+'">'+n+'<span style="font-weight:600;color:var(--hint)">'+(eq[i]?'+'+(i+3):'비어 있음')+'</span></div>'}).join('')+'</div>';
   var its=[["낡은 검","+3","n"],["강철 검","+7","r"],["은빛 갑옷","+5","r"],["수호 방패","+2","e"],["체력 물약","x12","n"],["마나 물약","x8","n"],["별빛 반지","+1","e"],["용린 망토","+0","l"],["철 투구","+4","n"],["가죽 장화","+2","n"]];
-  var g='<div class="grid g5">'+its.map(function(d,i){return item(d[0],RL[d[2]]+" · "+d[1],d[2],i==1)}).join('')+'</div>';
+  var g='<div class="grid g4">'+its.map(function(d,i){return item(d[0],RL[d[2]]+" · "+d[1],d[2],i==1)}).join('')+'</div>';
   var body='<div class="cols"><div class="l"><h4>장착 중 (4/6)</h4>'+s+'<h4 class="mt">보유 아이템 (10/40)</h4>'+g+'</div><div class="side"><div class="ink"><div class="k">희귀 · 무기</div><h3>강철 검 +7</h3><p>잘 벼려진 강철로 만든 검. 광장 밖 몬스터에게 안정적인 피해를 준다.</p><div style="margin:12px 0 14px"><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>공격력</span><b style="color:#F2D694">+128</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>치명타율</span><b style="color:#F2D694">+4%</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid #34406A"><span>판매가</span><b style="color:#F2D694">2,400 G</b></div></div><div style="display:flex;flex-direction:column;gap:8px"><button class="btn pri block">장착</button><button class="btn block">판매</button></div></div></div></div>';
   return shell("Inventory","가방",body,null,true)};
 
@@ -162,7 +162,7 @@ V.enhance=function(){
    st.map(function(s){return '<div class="stat"><span class="a">'+s[0]+'</span><span class="b">'+s[1]+'</span><span class="ar">&rarr;</span><span class="c">'+s[2]+'</span></div>'}).join('')+'</div>'+
    '<div class="grid g2 mt"><div class="card pad"><div class="lab">성공 확률</div><div style="font-size:22px;font-weight:800;margin:4px 0 8px">62%</div><div class="bar"><i style="width:62%"></i></div></div><div class="card pad"><div class="lab">소모 골드</div><div style="font-size:22px;font-weight:800;margin:4px 0 8px">3,200 G</div><div class="s" style="font-size:12px;color:var(--hint)">보유 12,480 G</div></div></div>'+
    '<div class="card pad mt"><div class="lab" style="margin-bottom:6px">필요 재료</div><div class="stat"><span class="a">강화석</span><span class="c">3 / 5</span></div><div class="stat"><span class="a">보호 주문서 (선택)</span><span class="c" style="color:var(--hint)">0 / 1</span></div></div>';
-  return shell("Enhance","강화",'<div class="cols"><div style="width:250px;flex:none">'+list+'</div><div class="l">'+right+'</div></div>','<span class="note">실패 시 강화 수치가 1 하락할 수 있습니다.</span><button class="btn pri">강화 실행</button>',true)};
+  return shell("Enhance","강화",'<div class="cols"><div style="width:206px;flex:none">'+list+'</div><div class="l">'+right+'</div></div>','<span class="note">실패 시 강화 수치가 1 하락할 수 있습니다.</span><button class="btn pri">강화 실행</button>',true)};
 
 V.shop=function(){
   var a=S.tab.shop||0,D=[[["체력 물약","HP 300 즉시 회복","120 G"],["마나 물약","MP 200 즉시 회복","150 G"],["경험치 부스터","30분간 경험치 +20%","900 G"],["귀환 두루마리","광장으로 즉시 이동","80 G"]],
@@ -181,7 +181,7 @@ V.craft=function(){
   mat[2]='<div class="stat"><span class="a">가죽 조각</span><span class="c">4 / 2</span><span style="width:70px;text-align:right"><span class="tag ok">충분</span></span></div>';
   mat[3]='<div class="stat"><span class="a">골드</span><span class="c">12,480 / 3,200</span><span style="width:70px;text-align:right"><span class="tag ok">충분</span></span></div>';
   var right='<div class="ink" style="margin-bottom:14px"><div class="k">완성품 · 희귀 무기</div><h3>강철 검</h3><div class="row" style="justify-content:space-between;border-top:1px solid #34406A;padding:6px 0;font-size:13px"><span>공격력</span><b style="color:#F2D694">+120</b></div><div class="row" style="justify-content:space-between;border-top:1px solid #34406A;padding:6px 0;font-size:13px"><span>제작 시간</span><b style="color:#F2D694">즉시</b></div></div><div class="card pad"><div class="lab">필요 재료</div>'+mat.join('')+'</div>';
-  return shell("Craft","제작",'<div class="cols"><div style="width:250px;flex:none">'+list+'</div><div class="l">'+right+'</div></div>','<span class="note">강화석이 2개 부족합니다.</span><button class="btn pri">제작하기</button>',true)};
+  return shell("Craft","제작",'<div class="cols"><div style="width:206px;flex:none">'+list+'</div><div class="l">'+right+'</div></div>','<span class="note">강화석이 2개 부족합니다.</span><button class="btn pri">제작하기</button>',true)};
 
 V.market=function(){
   var r=[["강철 검 +5","하늘별","1","4,200 G"],["철광석","모험가J","50","18 G"],["강화석","달빛","10","520 G"],["봄 소풍 의상","루나","1","72 별"],["은빛 갑옷 +3","다람쥐","1","5,900 G"],["가죽 조각","초코","30","35 G"]];
@@ -198,9 +198,19 @@ V.quest=function(){
 V.reward=function(){
   var a=S.tab.reward||0,body;
   if(a==0){var d=[["골드 500","done"],["강화석 x1","done"],["물약 x5","done"],["별조각 10","now"],["골드 1,000","lock"],["강화석 x3","lock"],["희귀 상자","lock"]];
-    body='<div class="grid g7">'+d.map(function(x,i){var st={done:"수령 완료",now:"오늘 수령 가능",lock:"잠김"}[x[1]];return '<div class="day '+x[1]+'"><div class="d">'+(i+1)+'일차</div><div class="rw">'+x[0]+'</div><span class="tag'+(x[1]=="now"?' gold':'')+'" style="white-space:nowrap">'+st+'</span></div>'}).join('')+'</div><div class="card pad mt row" style="justify-content:space-between"><span style="font-size:14px;font-weight:700">이번 주 출석 3 / 7</span><div class="bar" style="width:300px"><i style="width:43%"></i></div></div>'}
-  else if(a==1){body='<div class="list">'+[["슬라임 사냥꾼","슬라임 100마리 처치","80/100",80],["대장장이 견습","아이템 10회 강화","10/10",100],["수집가","아이템 50종 보유","31/50",62]].map(function(x){return '<div class="card" style="cursor:default"><div class="m"><div class="n">'+x[0]+'</div><div class="s">'+x[1]+'</div><div class="row" style="gap:10px;margin-top:8px"><div class="bar" style="width:200px"><i style="width:'+x[3]+'%"></i></div><span style="font-size:13px;font-weight:700">'+x[2]+'</span></div></div>'+(x[3]==100?'<button class="btn pri sm">받기</button>':'<button class="btn dis sm">진행 중</button>')+'</div>'}).join('')+'</div>'}
-  else body='<div class="list">'+[["운영팀","점검 보상 안내","별조각 30","D-6"],["시스템","레이드 참여 보상","강화석 x2","D-3"],["달빛","선물이 도착했어요","골드 1,000","D-13"]].map(function(x){return '<div class="card" style="cursor:default"><div class="ic"></div><div class="m"><div class="n">'+x[1]+'</div><div class="s">보낸 이 '+x[0]+' · 만료 '+x[3]+'</div></div><span class="tag gold">'+x[2]+'</span><button class="btn sm">받기</button></div>'}).join('')+'</div>';
+    body='<div class="grid g7">'+d.map(function(x,i){var st={done:"완료",now:"수령",lock:"잠김"}[x[1]];return '<div class="day '+x[1]+'"><div class="d">'+(i+1)+'일차</div><div class="rw">'+x[0]+'</div><span class="tag'+(x[1]=="now"?' gold':'')+'" style="white-space:nowrap">'+st+'</span></div>'}).join('')+'</div><div class="card pad mt row" style="justify-content:space-between"><span style="font-size:14px;font-weight:700">이번 주 출석 3 / 7</span><div class="bar" style="width:240px"><i style="width:43%"></i></div></div>'}
+  else if(a==1){body='<div class="list">'+[["슬라임 사냥꾼","슬라임 100마리 처치","80/100",80],["대장장이 견습","아이템 10회 강화","10/10",100],["수집가","아이템 50종 보유","31/50",62]].map(function(x){return '<div class="card" style="cursor:default"><div class="m"><div class="n">'+x[0]+'</div><div class="s">'+x[1]+'</div><div class="row" style="gap:10px;margin-top:8px"><div class="bar" style="width:180px"><i style="width:'+x[3]+'%"></i></div><span style="font-size:13px;font-weight:700">'+x[2]+'</span></div></div>'+(x[3]==100?'<button class="btn pri sm">받기</button>':'<button class="btn dis sm">진행 중</button>')+'</div>'}).join('')+'</div>'}
+  else {
+    var mails=[
+      {from:"운영팀",title:"점검 보상 안내",reward:"별조각 30",exp:"D-6",date:"2026.12.06",msg:"정기 점검에 협조해 주셔서 감사합니다. 소정의 보상을 우편으로 지급해 드립니다."},
+      {from:"시스템",title:"레이드 참여 보상",reward:"강화석 x2",exp:"D-3",date:"2026.12.06",msg:"보스 레이드 클리어 참여 보상이 도착했습니다. 기간 내에 수령해 주세요."},
+      {from:"달빛",title:"선물이 도착했어요",reward:"골드 1,000",exp:"D-13",date:"2026.12.05",msg:"광장에서 같이 사냥해 줘서 고마워요! 다음에 또 같이 돌아요."}
+    ];
+    var mi=S.mail||0, cur=mails[mi]||mails[0];
+    var mlist='<div class="list">'+mails.map(function(m,i){return '<div class="card'+(i==mi?' on':'')+'" data-mail="'+i+'"><div class="ic"></div><div class="m"><div class="n">'+m.title+'</div><div class="s">'+m.from+' · 만료 '+m.exp+'</div></div><button class="btn sm" onclick="event.stopPropagation()">받기</button></div>'}).join('')+'</div>';
+    var mdetail='<div class="side" style="width:248px"><div class="ink"><div class="k">'+cur.from+' · 만료 '+cur.exp+'</div><h3>'+cur.title+'</h3><p>'+cur.msg+'</p><div style="margin:14px 0"><div class="row" style="justify-content:space-between;font-size:13px;padding:8px 0;border-top:1px solid #34406A"><span>첨부 보상</span><b style="color:#F2D694">'+cur.reward+'</b></div><div class="row" style="justify-content:space-between;font-size:13px;padding:8px 0;border-top:1px solid #34406A"><span>수신일</span><b style="color:#DDE1EE">'+cur.date+'</b></div></div><button class="btn pri block">보상 받기</button></div></div>';
+    body='<div class="cols"><div class="l">'+mlist+'</div>'+mdetail+'</div>';
+  }
   return shell("Rewards","보상",seg('reward',["출석 보상","업적","우편함"])+body,'<button class="btn pri">모두 받기</button>',false)};
 
 V.settings=function(){
@@ -223,6 +233,8 @@ dim.addEventListener('click',function(e){
   if(t===dim||t.closest('[data-close]')){open(null);return}
   var tabBtn=t.closest('[data-tab]');
   if(tabBtn){S.tab[S.open]=+tabBtn.getAttribute('data-tab');open(S.open);return}
+  var mailBtn=t.closest('[data-mail]');
+  if(mailBtn){S.mail=+mailBtn.getAttribute('data-mail');open(S.open);return}
   var s=t.closest('.sel');
   if(s){var p=s.parentNode;[].forEach.call(p.children,function(c){c.classList.remove('on')});s.classList.add('on')}
   var sg=t.closest('.seg button');

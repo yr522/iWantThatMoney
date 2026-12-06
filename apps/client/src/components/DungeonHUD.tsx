@@ -5,15 +5,13 @@ import {
   Flame,
   FlaskConical,
   RotateCcw,
-  Pause,
-  Play,
   FastForward,
-  Skull,
   Backpack,
   Clock,
   Send,
   MessageSquare,
   Users,
+  Sparkles,
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -36,14 +34,15 @@ interface Props {
 }
 
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
+const DUNGEON_NAME = '잔광의 숲';
 
-/* slot 0 = top-left, 1 = bottom-left, 2 = top-right, 3 = bottom-right.
+/* slot 0 = top-left, 1 = bottom-left, 2 = top-right (below timer/exit bar), 3 = bottom-right.
    Bottom cards sit above the dock on narrow screens, at the corners from md+. */
 const CORNER_POS: Record<0 | 1 | 2 | 3, string> = {
   0: 'left-2 top-[max(0.5rem,env(safe-area-inset-top))] md:left-4 md:top-4',
-  1: 'left-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.75rem)] md:left-4 md:bottom-4',
-  2: 'right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4',
-  3: 'right-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.75rem)] md:right-4 md:bottom-4',
+  1: 'left-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+5.75rem)] md:left-4 md:bottom-4',
+  2: 'right-2 top-[calc(max(0.5rem,env(safe-area-inset-top))+2.75rem)] md:right-4 md:top-16',
+  3: 'right-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+5.75rem)] md:right-4 md:bottom-4',
 };
 
 const pct = (v: number, max: number) => Math.max(0, Math.min(100, (v / Math.max(1, max)) * 100));
@@ -125,24 +124,37 @@ export const DungeonHUD: React.FC<Props> = ({
   onPotion,
   onToggleAuto,
   onToggleSpeed,
-  onTogglePause,
   onExitPlaza,
   onRetry,
   onSetPartySize,
   onSendPartyChat,
 }) => {
   const [chat, setChat] = useState('');
+  const [partyPopupOpen, setPartyPopupOpen] = useState(false);
+  const [partyHovered, setPartyHovered] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+
   const cls = STARTER_CLASSES[profile.classId];
   const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
-  const stageLabel = String(hud.stage).padStart(2, '0');
+  const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
   const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
+  const isPartyBuffActive = hud.partySize >= 2;
+  const showPartyPopup = partyHovered || partyPopupOpen;
 
   const submitChat = () => {
     const text = chat.trim();
     if (!text) return;
     onSendPartyChat(text);
     setChat('');
+  };
+
+  const handleRequestExit = () => {
+    if (hud.status === 'fighting') {
+      setExitConfirmOpen(true);
+    } else {
+      onExitPlaza(true);
+    }
   };
 
   return (
@@ -197,86 +209,106 @@ export const DungeonHUD: React.FC<Props> = ({
           <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
         ))}
 
-        {/* ---- Top-center: STAGE & party bar ---- */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[max(0.5rem,env(safe-area-inset-top))] md:top-4 flex flex-col items-center gap-1.5 w-[min(calc(100vw-19rem),560px)] md:w-[min(calc(100vw-28rem),560px)] min-w-[200px]">
-          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-3 px-3 md:px-5 h-9 md:h-11">
-            <span className="font-editorial text-sm md:text-xl text-white whitespace-nowrap">
-              <span className="text-[#F2D694]">✦</span> STAGE {stageLabel}
-            </span>
-            <span className="w-px h-4 bg-[#F2D694]/40" />
-            <span className="text-[10px] md:text-xs font-bold tracking-wide text-white/80 whitespace-nowrap">
-              PARTY EXP <span className="font-editorial text-sm md:text-lg text-[#F2D694]">+{hud.expBonusPct}%</span>
-            </span>
+        {/* ---- Top-right: Elapsed timer & Exit to Plaza ---- */}
+        <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-1.5 z-30">
+          <div className="glass glass-pill h-8 md:h-9 px-3 flex items-center gap-1.5 text-xs font-bold text-white tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
+            <span>{mm}:{ss}</span>
           </div>
+          <button
+            onClick={handleRequestExit}
+            className="fantasy-btn-gold h-8 md:h-9 px-3 text-xs flex items-center gap-1 cursor-pointer"
+            title="광장으로 돌아갑니다"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            광장 복귀
+          </button>
+        </div>
 
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
-            {/* Party size toggle */}
-            <div className="glass glass-pill h-8 pl-2 pr-1 flex items-center gap-0.5" role="group" aria-label="파티 인원">
-              <Users className="w-3.5 h-3.5 text-[#F2D694] mr-0.5" />
-              {PARTY_SIZES.map((n) => (
-                <button
-                  key={n}
-                  onClick={() => onSetPartySize(n)}
-                  aria-pressed={hud.partySize === n}
-                  className={`h-6 min-w-7 px-1.5 rounded-full text-[10.5px] font-bold cursor-pointer transition ${
-                    hud.partySize === n
-                      ? 'bg-[#F2D694] text-[#1A2238] shadow-[0_0_10px_rgba(242,214,148,0.5)]'
-                      : 'text-white/65 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  {n}P
-                </button>
-              ))}
+        {/* ---- Top-center: Minimal Dungeon Name + Stage/BOSS & Party Count Badge ---- */}
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[max(0.5rem,env(safe-area-inset-top))] md:top-4 flex flex-col items-center gap-2 z-30">
+          <div className="pointer-events-auto flex items-center gap-2">
+            {/* Dungeon title + stage or BOSS */}
+            <div className="glass glass-pill glass-sparkle relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
+              <span className="text-xs md:text-sm font-bold text-[#DCE3F5] whitespace-nowrap">
+                <span className="text-[#F2D694] mr-1">✦</span>
+                {DUNGEON_NAME}
+              </span>
+              <span className="w-px h-4 bg-[#F2D694]/40" />
+              <span
+                className={`font-editorial text-sm md:text-lg whitespace-nowrap ${
+                  hud.bossName ? 'text-[#FF9B7A]' : 'text-[#F2D694]'
+                }`}
+              >
+                {stageLabel}
+              </span>
             </div>
 
-            <div className="glass glass-pill h-8 px-3 flex items-center gap-1.5 text-[11px] font-bold text-white tabular-nums">
-              <Skull className="w-3.5 h-3.5 text-[#F2D694]" />
-              <span>{hud.bossName ? 'BOSS 출현!' : `${hud.bossCountdown} BOSS`}</span>
-            </div>
-
-            <button
-              onClick={onTogglePause}
-              className="glass glass-pill w-8 h-8 flex items-center justify-center text-white cursor-pointer"
-              title={hud.paused ? '계속하기' : '일시정지'}
-              aria-label={hud.paused ? '계속하기' : '일시정지'}
+            {/* Party count badge (1/4 ~ 4/4) with golden glow on 2+ & hover/tap buff popup */}
+            <div
+              className="relative"
+              onMouseEnter={() => setPartyHovered(true)}
+              onMouseLeave={() => setPartyHovered(false)}
             >
-              {hud.paused ? <Play className="w-3.5 h-3.5 text-[#86EFAC]" /> : <Pause className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              onClick={() => onExitPlaza(true)}
-              className="fantasy-btn-gold h-8 px-3 text-[11px] flex items-center gap-1 cursor-pointer"
-              title="지금까지 자동사냥으로 모은 보상을 모두 정산하고 광장으로 돌아갑니다"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              광장 복귀
-            </button>
+              <button
+                type="button"
+                onClick={() => setPartyPopupOpen((v) => !v)}
+                aria-expanded={showPartyPopup}
+                className={`glass glass-pill h-9 md:h-11 px-3.5 flex items-center gap-1.5 text-xs md:text-sm font-extrabold tabular-nums cursor-pointer transition ${
+                  isPartyBuffActive
+                    ? '!border-[#F2D694] text-[#FBF3DF] shadow-[0_0_16px_rgba(242,214,148,0.48),inset_0_0_10px_rgba(242,214,148,0.18)]'
+                    : 'text-white/80 hover:text-white'
+                }`}
+                title="파티 버프 보기"
+              >
+                <Users className={`w-4 h-4 ${isPartyBuffActive ? 'text-[#F2D694]' : 'text-white/70'}`} />
+                <span>{hud.partySize}/4</span>
+              </button>
+
+              {showPartyPopup && (
+                <div className="glass glass-strong absolute left-1/2 -translate-x-1/2 md:left-[calc(100%+10px)] md:translate-x-0 top-[calc(100%+8px)] md:top-0 w-56 p-3 rounded-2xl border !border-[#F2D694]/50 shadow-[0_12px_36px_rgba(4,8,22,0.7)] text-left z-40">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#F2D694] mb-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>파티 협동 버프 ({hud.partySize}/4)</span>
+                  </div>
+                  {isPartyBuffActive ? (
+                    <ul className="space-y-1 text-[11px] text-[#E6ECFA] leading-snug mb-2.5">
+                      <li>• 획득 경험치 <strong className="text-[#F2D694]">+{hud.expBonusPct}%</strong></li>
+                      <li>• 파티원 협동 화력 &amp; 자동 지원 활성화</li>
+                      <li>• 몬스터 출현 증가 (전리품 파밍 유리)</li>
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-white/70 leading-snug mb-2.5">
+                      2인 이상 파티 입장 시 <strong className="text-[#F2D694]">경험치 최대 +50%</strong>와 협동 버프가 적용됩니다.
+                    </p>
+                  )}
+                  <div className="pt-2 border-t border-white/10">
+                    <div className="text-[10px] font-bold text-white/55 mb-1">파티 인원 전환 (테스트)</div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {PARTY_SIZES.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => onSetPartySize(n)}
+                          className={`h-6 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                            hud.partySize === n
+                              ? 'bg-[#F2D694] text-[#1A2238]'
+                              : 'bg-white/10 text-white/75 hover:bg-white/20'
+                          }`}
+                        >
+                          {n}P
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Session info chips */}
-          <div className="hidden sm:flex items-center gap-1.5">
-            <div className="glass glass-pill h-7 px-2.5 flex items-center gap-1 text-[10.5px] font-bold text-[#F2D694] tabular-nums">
-              <Backpack className="w-3 h-3" />
-              {hud.bagCount}/{hud.bagMax}
-            </div>
-            <div className="glass glass-pill h-7 px-2.5 flex items-center gap-1 text-[10.5px] font-bold text-white tabular-nums">
-              <Clock className="w-3 h-3 text-[#9CC3FF]" />
-              {mm}:{ss}
-            </div>
-            <div className="glass glass-pill h-7 px-2.5 flex items-center gap-2 text-[10.5px] font-semibold text-[#DCE3F5] tabular-nums">
-              <span>+{hud.sessionGold}G</span>
-              <span>EXP +{hud.sessionExp}</span>
-              <span className="text-[#F2D694]">잔광 +{hud.sessionLight}</span>
-            </div>
-            {hud.comboCount >= 2 && (
-              <div className="h-7 px-2.5 rounded-full flex items-center bg-gradient-to-r from-[#F2496B] to-[#F2D694] text-[11px] font-extrabold text-white tabular-nums shadow-[0_0_16px_rgba(242,73,107,0.45)] rpg-text-outline animate-pulse">
-                {hud.comboCount} HIT!
-              </div>
-            )}
-          </div>
-
-          {/* Boss HP */}
+          {/* Boss HP (only while Boss is active) */}
           {hud.bossName && (
-            <div className="glass px-4 py-2 w-full max-w-[360px]">
+            <div className="glass px-4 py-2 w-[280px] md:w-[360px]">
               <div className="flex items-center justify-between text-[11px] font-bold mb-1.5">
                 <span className="text-[#F2D694] flex items-center gap-1">
                   <Flame className="w-3.5 h-3.5 text-[#FF9B7A]" />
@@ -304,38 +336,16 @@ export const DungeonHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* ---- Bottom-center: single-row Astral Glass dock ---- */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] md:bottom-4 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-30rem)]">
-          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-1.5 md:gap-2 pl-2 pr-2 py-1.5 overflow-x-auto no-scrollbar">
-            {/* Party chat */}
-            <form
-              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 shrink"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitChat();
-              }}
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-[#F2D694]/80 shrink-0" />
-              <input
-                value={chat}
-                onChange={(e) => setChat(e.target.value)}
-                onKeyDown={(e) => e.stopPropagation()}
-                maxLength={42}
-                placeholder="Party chat"
-                aria-label="파티 채팅"
-                className="flex-1 min-w-0 bg-transparent outline-none text-xs md:text-[13px] text-white placeholder:text-white/40"
-              />
-              <button
-                type="submit"
-                className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[#F2D694] hover:bg-white/10 cursor-pointer"
-                aria-label="전송"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+        {/* ---- Bottom-center: Bag chip (top-right outside dock) + Single-row Astral Glass dock ---- */}
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] md:bottom-4 flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-30rem)]">
+          {/* Bag UI positioned outside the top-right corner of the bottom dock */}
+          <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#F2D694] tabular-nums mr-1">
+            <Backpack className="w-3.5 h-3.5" />
+            <span>{hud.bagCount}/{hud.bagMax}</span>
+          </div>
 
-            <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
-
+          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-1.5 md:gap-2 pl-2 pr-2 py-1.5 overflow-x-auto no-scrollbar max-w-full">
+            {/* Left side: AUTO, Speed, 3 Skills, Potion */}
             <button
               onClick={onToggleAuto}
               aria-pressed={hud.autoHunt}
@@ -386,7 +396,7 @@ export const DungeonHUD: React.FC<Props> = ({
                     <span
                       className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums"
                       style={{
-                        background: `conic-gradient(rgba(6,10,24,0.78) ${ratio * 360}deg, rgba(6,10,24,0.2) 0deg)`,
+                        background: `conic-gradient(rgba(6,10,24,0.82) ${ratio * 360}deg, rgba(6,10,24,0.35) 0deg)`,
                       }}
                     >
                       {cd.toFixed(1)}
@@ -407,19 +417,110 @@ export const DungeonHUD: React.FC<Props> = ({
               <FlaskConical className="w-4 h-4" />
               <span className="text-[10px] font-bold leading-none text-white tabular-nums">{hud.potions}</span>
             </button>
+
+            <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
+
+            {/* Right side: Party chat input */}
+            <form
+              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 shrink"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitChat();
+              }}
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-[#F2D694]/80 shrink-0" />
+              <input
+                value={chat}
+                onChange={(e) => setChat(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                maxLength={42}
+                placeholder="Party chat"
+                aria-label="파티 채팅"
+                className="flex-1 min-w-0 bg-transparent outline-none text-xs md:text-[13px] text-white placeholder:text-white/40"
+              />
+              <button
+                type="submit"
+                className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[#F2D694] hover:bg-white/10 cursor-pointer"
+                aria-label="전송"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
           </div>
         </div>
       </div>
 
-      {/* Defeat overlay (cream editorial) */}
+      {/* Early Exit Confirmation Modal (shows accumulated rewards before returning to Plaza) */}
+      {exitConfirmOpen && hud.status === 'fighting' && (
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
+            <div className="eyebrow">Exit Dungeon</div>
+            <h3 className="font-editorial text-2xl md:text-3xl text-[#1A2238]">중도 퇴장하시겠습니까?</h3>
+            <p className="text-xs text-[#4A5170] leading-relaxed">
+              지금까지 <strong className="text-[#1A2238]">{DUNGEON_NAME} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.
+            </p>
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">획득 골드</div>
+                <div className="font-extrabold text-[#B45309] tabular-nums">+{hud.sessionGold.toLocaleString()}G</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">획득 경험치</div>
+                <div className="font-extrabold text-[#1D4ED8] tabular-nums">+{hud.sessionExp.toLocaleString()}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
+                <div className="font-extrabold text-[#1A2238] tabular-nums">
+                  +{hud.sessionLight} / +{hud.sessionStones}
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setExitConfirmOpen(false)}
+                className="flex-1 fantasy-btn-navy h-11 text-sm cursor-pointer"
+              >
+                계속 사냥
+              </button>
+              <button
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  onExitPlaza(true);
+                }}
+                className="flex-1 fantasy-btn-gold h-11 text-sm cursor-pointer"
+              >
+                정산 후 퇴장
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Defeat overlay (cream editorial, with full reward summary) */}
       {hud.status === 'defeat' && (
         <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
             <div className="eyebrow">Defeated</div>
             <h3 className="font-editorial text-3xl text-[#1A2238]">전투 불능</h3>
             <p className="text-xs text-[#4A5170] leading-relaxed">
-              지금까지 모은 전리품(<strong className="text-[#1A2238]">+{hud.sessionGold}G · 잔광 +{hud.sessionLight}</strong>)을 챙겨 광장으로 돌아가거나 다시 도전할 수 있습니다!
+              지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 다시 도전할 수 있습니다.
             </p>
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">획득 골드</div>
+                <div className="font-extrabold text-[#B45309] tabular-nums">+{hud.sessionGold.toLocaleString()}G</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">획득 경험치</div>
+                <div className="font-extrabold text-[#1D4ED8] tabular-nums">+{hud.sessionExp.toLocaleString()}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
+                <div className="font-extrabold text-[#1A2238] tabular-nums">
+                  +{hud.sessionLight} / +{hud.sessionStones}
+                </div>
+              </div>
+            </div>
             <div className="flex gap-2">
               <button onClick={() => onExitPlaza(true)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
                 보상 정산 후 광장

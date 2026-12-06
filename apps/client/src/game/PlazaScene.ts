@@ -30,6 +30,8 @@ interface AvatarActor {
   npcLineTimer?: number;
   npcLines?: string[];
   textures: Record<string, PIXI.Texture>;
+  isCustomSprite?: boolean;
+  baseScale?: number;
 }
 
 const WORLD_WIDTH = 1720;
@@ -163,6 +165,13 @@ export class PlazaScene {
   private manualLighting: LightingMode = 'day';
   private zoomLevel = 1;
 
+  private userTempTextures: {
+    idle: PIXI.Texture;
+    walk1: PIXI.Texture;
+    walk2: PIXI.Texture;
+    walk3: PIXI.Texture;
+  } | null = null;
+
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
 
@@ -182,6 +191,7 @@ export class PlazaScene {
 
     this.buildSkyAndSun();
     await this.buildParallaxAndPlaza();
+    await this.loadUserTempSprites();
     this.buildSelfActor(this.opts.profile);
     AMBIENT_NPCS.forEach((npc) => this.upsertActor(npc));
 
@@ -362,6 +372,20 @@ export class PlazaScene {
     this.worldLayer.addChild(portalLabel);
   }
 
+  private async loadUserTempSprites() {
+    try {
+      const [idle, walk1, walk2, walk3] = await Promise.all([
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/idle_woman.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk1_woman.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk2_woman.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk3_woman.png'),
+      ]);
+      this.userTempTextures = { idle, walk1, walk2, walk3 };
+    } catch {
+      this.userTempTextures = null;
+    }
+  }
+
   private buildTexturesForAppearance(appearance: AvatarAppearance): Record<string, PIXI.Texture> {
     const map: Record<string, PIXI.Texture> = {};
     const makeTex = (key: string, state: 'idle' | 'walk' | 'emote', frame: number, emote: EmoteId | null = null) => {
@@ -380,12 +404,24 @@ export class PlazaScene {
     return map;
   }
 
-  private createActor(snapshot: PlazaPlayerSnapshot & { lines?: string[] }): AvatarActor {
+  private createActor(snapshot: PlazaPlayerSnapshot & { lines?: string[] }, useCustomSprite = false): AvatarActor {
     const container = new PIXI.Container();
-    const textures = this.buildTexturesForAppearance(snapshot.appearance);
+    const isCustom = useCustomSprite && this.userTempTextures !== null;
+    const textures: Record<string, PIXI.Texture> = isCustom
+      ? {
+          idle_0: this.userTempTextures!.idle,
+          idle_1: this.userTempTextures!.idle,
+          // Ping-pong walk cycle: 1 -> 2 -> 3 -> 2 -> 1 ...
+          walk_0: this.userTempTextures!.walk1,
+          walk_1: this.userTempTextures!.walk2,
+          walk_2: this.userTempTextures!.walk3,
+          walk_3: this.userTempTextures!.walk2,
+        }
+      : this.buildTexturesForAppearance(snapshot.appearance);
+    const baseScale = isCustom ? 0.25 : 1.65;
     const sprite = new PIXI.Sprite(textures['idle_0']);
-    sprite.anchor.set(0.5, 0.94);
-    sprite.scale.set(1.65);
+    sprite.anchor.set(0.5, isCustom ? 0.92 : 0.94);
+    sprite.scale.set(baseScale);
 
     const badge = snapshot.isNpc
       ? '[NPC] '
@@ -465,22 +501,27 @@ export class PlazaScene {
       npcLineTimer: 2 + Math.random() * 5,
       npcLines: snapshot.lines,
       textures,
+      isCustomSprite: isCustom,
+      baseScale,
     };
   }
 
   private buildSelfActor(profile: CharacterProfile) {
-    this.selfActor = this.createActor({
-      id: profile.id,
-      nickname: profile.nickname,
-      title: profile.title,
-      classId: profile.classId,
-      level: profile.level,
-      x: 610,
-      y: 470,
-      facing: 1,
-      moving: false,
-      appearance: profile.appearance,
-    });
+    this.selfActor = this.createActor(
+      {
+        id: profile.id,
+        nickname: profile.nickname,
+        title: profile.title,
+        classId: profile.classId,
+        level: profile.level,
+        x: 610,
+        y: 470,
+        facing: 1,
+        moving: false,
+        appearance: profile.appearance,
+      },
+      true,
+    );
     this.actors.set(profile.id, this.selfActor);
   }
 
@@ -495,7 +536,7 @@ export class PlazaScene {
       }
     }
     const nextKey = JSON.stringify(profile.appearance);
-    if (nextKey !== this.selfActor.appearanceKey) {
+    if (nextKey !== this.selfActor.appearanceKey && !this.selfActor.isCustomSprite) {
       this.destroyActorTextures(this.selfActor);
       this.selfActor.appearance = profile.appearance;
       this.selfActor.appearanceKey = nextKey;
@@ -777,18 +818,27 @@ export class PlazaScene {
         }
       }
 
-      actor.animTimer += dt * (actor.moving ? 8 : 2.6);
+      actor.animTimer += dt * (actor.moving ? (actor.isCustomSprite ? 7.5 : 8) : 2.6);
       const nextFrame = Math.floor(actor.animTimer);
       if (nextFrame !== actor.frame) {
         actor.frame = nextFrame;
         let texKey = `idle_${actor.frame % 2}`;
         if (actor.moving) texKey = `walk_${actor.frame % 4}`;
-        else if (actor.emote) texKey = `emote_${actor.emote}_${actor.frame % 2}`;
+        else if (actor.emote && !actor.isCustomSprite) texKey = `emote_${actor.emote}_${actor.frame % 2}`;
         const t = actor.textures[texKey];
         if (t) actor.sprite.texture = t;
       }
 
-      actor.sprite.scale.x = 1.65 * actor.facing;
+      const bs = actor.baseScale ?? 1.65;
+      if (actor.isCustomSprite && !actor.moving) {
+        // Gentle idle breathing anchored at feet
+        const breath = Math.sin(actor.animTimer * 1.4) * 0.018;
+        actor.sprite.scale.x = bs * (1 - breath * 0.45) * actor.facing;
+        actor.sprite.scale.y = bs * (1 + breath);
+      } else {
+        actor.sprite.scale.x = bs * actor.facing;
+        actor.sprite.scale.y = bs;
+      }
       actor.container.position.set(actor.x, actor.y);
       actor.container.zIndex = Math.round(actor.y);
     }
@@ -804,6 +854,7 @@ export class PlazaScene {
   }
 
   private destroyActorTextures(actor: AvatarActor) {
+    if (actor.isCustomSprite) return;
     Object.values(actor.textures).forEach((tex) => tex.destroy(true));
   }
 

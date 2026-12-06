@@ -212,3 +212,64 @@ export interface PlazaPlayerSnapshot {
   appearance: AvatarAppearance;
   isNpc?: boolean;
 }
+
+export type DungeonZoneId =
+  | 'zone1_forest'
+  | 'zone2_river'
+  | 'zone3_wheat'
+  | 'zone4_gate'
+  | 'zone5_iris';
+
+export interface DungeonZoneMobDef {
+  id: string;
+  name: string;
+  spriteUrl: string;
+  heightPx: number;
+  hpWeight?: number;
+  atkWeight?: number;
+}
+
+export interface DungeonZoneDef {
+  id: DungeonZoneId;
+  index: number;
+  name: string;
+  subtitle: string;
+  timeTag: string;
+  description: string;
+  minLevel: number;
+  maxLevel: number;
+  refLevel: number;
+  mobBaseHp: number;
+  bossBaseHp: number;
+  mobBaseAtk: number;
+  bossBaseAtk: number;
+  mobExp: number;
+  bossExp: number;
+  mobGold: number;
+  bossGold: number;
+  dropSummary: string;
+  bossTitle: string;
+  isCultistZone?: boolean;
+  assets: {
+    bg: string;
+    floor: string;
+    midPrimary: string;
+    midSecondary: string;
+    midFence?: string;
+    fgPrimary: string;
+    fgSecondary?: string;
+    fallbackSkyHex: number;
+    fallbackGroundHex: number;
+  };
+  atmosphere: {
+    warmth: number;
+    humidity: number;
+    sunbeam: number;
+    bloom: number;
+    vignette: number;
+    mistColor: [number, number, number];
+    rayColor: [number, number, number];
+  };
+  mobs: DungeonZoneMobDef[];
+  boss: DungeonZoneMobDef;
+}

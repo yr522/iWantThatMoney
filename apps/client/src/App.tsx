@@ -6,6 +6,7 @@ import type {
   BossId,
   CharacterProfile,
   ChatMessage,
+  DungeonZoneId,
   EmoteId,
   EquipSlot,
   EquipmentItem,
@@ -26,7 +27,9 @@ import {
   ENHANCE_TABLE,
   MARKET_FEE_RATE,
   RARITY_META,
+  SEASON_0_MAX_LEVEL,
   STARTER_CLASSES,
+  maxExpForLevel,
   rollEquipmentDrop,
 } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
@@ -43,6 +46,7 @@ import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { PlazaHUD } from './components/PlazaHUD';
 import { DungeonHUD } from './components/DungeonHUD';
+import { DungeonSelectModal } from './components/DungeonSelectModal';
 import { BossRaidHUD, type RaidRankEntry } from './components/BossRaidHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
@@ -126,6 +130,8 @@ export function App() {
   const [currentChannel, setCurrentChannel] = useState(1);
   const [offlineRewardAvailable, setOfflineRewardAvailable] = useState(true);
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
+  const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
+  const [selectedZoneId, setSelectedZoneId] = useState<DungeonZoneId>('zone1_forest');
   const [selectedBossId, setSelectedBossId] = useState<BossId>('rubric');
   const [marketListings, setMarketListings] = useState<MarketListing[]>(() => [
     {
@@ -406,7 +412,7 @@ export function App() {
           profile,
           onEnterDungeon: () => {
             setPhotoMode(false);
-            setScreen('dungeon');
+            setDungeonSelectOpen(true);
           },
           onSelectPlayer: (target) => setSelectedPlayer(target),
           onMoveSync: (x, y, facing, moving) => {
@@ -453,6 +459,7 @@ export function App() {
           () => {
             setProfile((prev) => (prev ? { ...prev, potions: Math.max(0, prev.potions - 1) } : prev));
           },
+          selectedZoneId,
         );
         dungeonSceneRef.current = scene;
         scene.init();
@@ -487,11 +494,11 @@ export function App() {
         pixiAppRef.current = null;
       }
     };
-  }, [screen, dungeonRunId]);
+  }, [screen, dungeonRunId, selectedZoneId]);
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || socialHubOpen || Boolean(selectedPlayer);
+    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || dungeonSelectOpen || socialHubOpen || Boolean(selectedPlayer);
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -502,13 +509,14 @@ export function App() {
         setMarketOpen(false);
         setQuestOpen(false);
         setBossLobbyOpen(false);
+        setDungeonSelectOpen(false);
         setSocialHubOpen(false);
         setSelectedPlayer(null);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, inventoryOpen, shopOpen, marketOpen, questOpen, bossLobbyOpen, socialHubOpen, selectedPlayer]);
+  }, [wardrobeOpen, inventoryOpen, shopOpen, marketOpen, questOpen, bossLobbyOpen, dungeonSelectOpen, socialHubOpen, selectedPlayer]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -817,12 +825,13 @@ export function App() {
             if (!prev) return prev;
             let nextExp = prev.exp + grantedExp;
             let nextLvl = prev.level;
-            let nextMaxExp = prev.maxExp;
-            while (nextExp >= nextMaxExp) {
+            let nextMaxExp = maxExpForLevel(nextLvl);
+            while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
               nextExp -= nextMaxExp;
               nextLvl += 1;
-              nextMaxExp = Math.round(nextMaxExp * 1.32);
+              nextMaxExp = maxExpForLevel(nextLvl);
             }
+            if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
             const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
             return {
               ...prev,
@@ -871,12 +880,13 @@ export function App() {
         if (!prev) return prev;
         let nextExp = prev.exp + r.exp;
         let nextLvl = prev.level;
-        let nextMaxExp = prev.maxExp;
-        while (nextExp >= nextMaxExp) {
+        let nextMaxExp = maxExpForLevel(nextLvl);
+        while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
           nextExp -= nextMaxExp;
           nextLvl += 1;
-          nextMaxExp = Math.round(nextMaxExp * 1.32);
+          nextMaxExp = maxExpForLevel(nextLvl);
         }
+        if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
         const mergedInv = [...(prev.inventory ?? []), r.epicDrop].slice(0, BAG_MAX_SLOTS);
         return {
           ...prev,
@@ -922,12 +932,13 @@ export function App() {
       if (!prev) return prev;
       let nextExp = prev.exp + 85;
       let nextLvl = prev.level;
-      let nextMaxExp = prev.maxExp;
-      while (nextExp >= nextMaxExp) {
+      let nextMaxExp = maxExpForLevel(nextLvl);
+      while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
         nextExp -= nextMaxExp;
         nextLvl += 1;
-        nextMaxExp = Math.round(nextMaxExp * 1.32);
+        nextMaxExp = maxExpForLevel(nextLvl);
       }
+      if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
       audioManager.playHeal();
       return {
         ...prev,
@@ -1199,7 +1210,7 @@ export function App() {
               setPhotoMode(true);
               plazaSceneRef.current?.setZoom(1.25);
             }}
-            onEnterDungeon={() => setScreen('dungeon')}
+            onEnterDungeon={() => setDungeonSelectOpen(true)}
             onOpenBossRaid={() => setBossLobbyOpen(true)}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
@@ -1256,6 +1267,22 @@ export function App() {
       </div>
 
       {/* Boss Raid Lobby Modal */}
+      {dungeonSelectOpen && (
+        <DungeonSelectModal
+          playerLevel={profile.level}
+          selectedZoneId={selectedZoneId}
+          gold={profile.gold}
+          starShards={profile.starShards}
+          onSelectAndEnter={(zoneId) => {
+            setSelectedZoneId(zoneId);
+            setDungeonSelectOpen(false);
+            setPhotoMode(false);
+            setScreen('dungeon');
+          }}
+          onClose={() => setDungeonSelectOpen(false)}
+        />
+      )}
+
       {bossLobbyOpen && (
         <div className="fixed inset-0 z-50 bg-[#121420]/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-lg p-5 space-y-4">

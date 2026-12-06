@@ -1,8 +1,18 @@
 import * as PIXI from 'pixi.js';
-import type { AvatarAppearance, CharacterProfile, ClassSkillDef, EquipmentItem, StarterClassId } from '@moratorium/shared';
+import type {
+  AvatarAppearance,
+  CharacterProfile,
+  ClassSkillDef,
+  DungeonZoneDef,
+  DungeonZoneId,
+  DungeonZoneMobDef,
+  EquipmentItem,
+  StarterClassId,
+} from '@moratorium/shared';
 import {
   ADVANCEMENT_META,
   BAG_MAX_SLOTS,
+  DUNGEON_ZONES,
   OUTFIT_META,
   RARITY_META,
   STARTER_CLASSES,
@@ -49,6 +59,11 @@ export interface SkillCutInSnapshot {
 }
 
 export interface DungeonHudSnapshot {
+  zoneId: DungeonZoneId;
+  zoneIndex: number;
+  zoneName: string;
+  zoneTimeTag: string;
+  recommendedRange: string;
   hp: number;
   maxHp: number;
   mp: number;
@@ -222,6 +237,7 @@ interface EnemyEntity {
   expMult: number;
   container: PIXI.Container;
   bodyG: PIXI.Graphics;
+  sprite?: PIXI.Sprite;
   hpBar: PIXI.Graphics;
 }
 
@@ -297,8 +313,10 @@ const LOOT_TABLE: Array<{
 export class DungeonScene {
   private app: PIXI.Application;
   private profile: CharacterProfile;
+  private zone: DungeonZoneDef;
   private onHudUpdate: (snap: DungeonHudSnapshot) => void;
   private onConsumePotion: () => void;
+  private enemyTexCache = new Map<string, PIXI.Texture>();
 
   private root = new PIXI.Container();
   private worldLayer = new PIXI.Container();
@@ -400,9 +418,11 @@ export class DungeonScene {
     profile: CharacterProfile,
     onHudUpdate: (snap: DungeonHudSnapshot) => void,
     onConsumePotion: () => void,
+    zoneId: DungeonZoneId = 'zone1_forest',
   ) {
     this.app = app;
     this.profile = profile;
+    this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
     this.onHudUpdate = onHudUpdate;
     this.onConsumePotion = onConsumePotion;
 
@@ -444,7 +464,7 @@ export class DungeonScene {
 
     // Experimental Atmosphere ("조·온·습") GLSL Shader on worldLayer only (excludes HTML UI!)
     try {
-      this.atmosphere = createAtmosphereFilter();
+      this.atmosphere = createAtmosphereFilter(this.zone.atmosphere);
       this.worldLayer.filters = [this.atmosphere.filter];
     } catch {
       this.atmosphere = null;
@@ -462,40 +482,40 @@ export class DungeonScene {
     this.app.ticker.add(this.update, this);
   }
 
+  private async safeLoadTexture(url?: string): Promise<PIXI.Texture | null> {
+    if (!url) return null;
+    try {
+      const tex = await PIXI.Assets.load<PIXI.Texture>(url);
+      if (tex?.source) tex.source.scaleMode = 'nearest';
+      return tex;
+    } catch {
+      return null;
+    }
+  }
+
   private buildScrollingForestAndRoad() {
+    const assets = this.zone.assets;
     // Immediate neutral fallback while PNG layers load
     const fallbackBg = new PIXI.Graphics();
-    fallbackBg.rect(0, 0, ARENA_W, 350).fill(0x7c9798);
-    fallbackBg.rect(0, 350, ARENA_W, 270).fill(0x746d6b);
+    fallbackBg.rect(0, 0, ARENA_W, 355).fill(assets.fallbackSkyHex);
+    fallbackBg.rect(0, 355, ARENA_W, 275).fill(assets.fallbackGroundHex);
     this.bgFarLayer.addChild(fallbackBg);
 
-    const urls = {
-      bg: './assets/maps/forest/bg-forest.png',
-      floor: './assets/maps/forest/floor-dirt.png',
-      midFence: './assets/maps/forest/mid-fence.png',
-      tree1: './assets/maps/forest/mid-tree-1.png',
-      tree2: './assets/maps/forest/mid-tree-2.png',
-      fgRock: './assets/maps/forest/fg-rock.png',
-      fgFence: './assets/maps/forest/fg-fence.png',
-    };
+    const isForest = this.zone.id === 'zone1_forest';
 
     void Promise.all([
-      PIXI.Assets.load<PIXI.Texture>(urls.bg),
-      PIXI.Assets.load<PIXI.Texture>(urls.floor),
-      PIXI.Assets.load<PIXI.Texture>(urls.midFence),
-      PIXI.Assets.load<PIXI.Texture>(urls.tree1),
-      PIXI.Assets.load<PIXI.Texture>(urls.tree2),
-      PIXI.Assets.load<PIXI.Texture>(urls.fgRock),
-      PIXI.Assets.load<PIXI.Texture>(urls.fgFence),
-    ])
-      .then(([bgTex, floorTex, midFenceTex, tree1Tex, tree2Tex, fgRockTex, fgFenceTex]) => {
-        if (this.destroyed) return;
+      this.safeLoadTexture(assets.bg),
+      this.safeLoadTexture(assets.floor),
+      this.safeLoadTexture(assets.midPrimary),
+      this.safeLoadTexture(assets.midSecondary),
+      this.safeLoadTexture(assets.midFence),
+      this.safeLoadTexture(assets.fgPrimary),
+      this.safeLoadTexture(assets.fgSecondary),
+    ]).then(([bgTex, floorTex, mid1Tex, mid2Tex, midFenceTex, fg1Tex, fg2Tex]) => {
+      if (this.destroyed) return;
 
-        for (const t of [bgTex, floorTex, midFenceTex, tree1Tex, tree2Tex, fgRockTex, fgFenceTex]) {
-          t.source.scaleMode = 'nearest';
-        }
-
-        // 1. BACKGROUND (full occluded-area-filled daytime forest, 2x mirrored tiles for 0.2x parallax)
+      // 1. BACKGROUND (0.2x parallax, mirrored seamless 2x)
+      if (bgTex) {
         this.bgFarLayer.removeChildren();
         for (let i = 0; i < 2; i++) {
           const sp = new PIXI.Sprite(bgTex);
@@ -510,20 +530,30 @@ export class DungeonScene {
           sp.y = 0;
           this.bgFarLayer.addChild(sp);
         }
+      }
 
-        // 2. MID/FAR-GROUND (organic clustered trees + wooden fence + reused mossy rocks along road edge)
+      // 2. MID/FAR-GROUND (organic clustered props + breathing space, 1.0x synced to road top)
+      if (mid1Tex || mid2Tex) {
         this.bgMidLayer.removeChildren();
-        const treePlacements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
-          { x: 75, kind: 1, scaleH: 430, y: 362 },
-          { x: 215, kind: 2, scaleH: 305, y: 358, flip: true },
-          { x: 520, kind: 2, scaleH: 390, y: 364 },
-          { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
-          { x: 985, kind: 1, scaleH: 440, y: 365 },
-        ];
+        const placements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = isForest
+          ? [
+              { x: 75, kind: 1, scaleH: 430, y: 362 },
+              { x: 215, kind: 2, scaleH: 305, y: 358, flip: true },
+              { x: 520, kind: 2, scaleH: 390, y: 364 },
+              { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
+              { x: 985, kind: 1, scaleH: 440, y: 365 },
+            ]
+          : [
+              { x: 165, kind: 1, scaleH: 350, y: 365 },
+              { x: 430, kind: 2, scaleH: 205, y: 364, flip: true },
+              { x: 775, kind: 1, scaleH: 315, y: 364, flip: true },
+              { x: 1015, kind: 2, scaleH: 215, y: 365 },
+            ];
         for (let rep = 0; rep < 2; rep++) {
           const offsetX = rep * ARENA_W;
-          for (const tp of treePlacements) {
-            const tex = tp.kind === 1 ? tree1Tex : tree2Tex;
+          for (const tp of placements) {
+            const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
+            if (!tex) continue;
             const sp = new PIXI.Sprite(tex);
             sp.anchor.set(0.5, 1.0);
             const ratio = tp.scaleH / tex.height;
@@ -532,65 +562,82 @@ export class DungeonScene {
             this.bgMidLayer.addChild(sp);
           }
         }
-        // Repeating weathered wooden fence along upper edge of road (4 modules = ARENA_W)
-        const fenceW = ARENA_W / 4;
-        const fenceScale = fenceW / midFenceTex.width;
-        for (let i = 0; i < 8; i++) {
-          const sp = new PIXI.Sprite(midFenceTex);
-          sp.anchor.set(0, 1.0);
-          sp.scale.set(fenceScale);
-          sp.position.set(i * fenceW, 364);
-          this.bgMidLayer.addChild(sp);
-        }
-        // Reused mossy rocks nestled irregularly along the fence base & tree roots
-        const midRocks: Array<{ x: number; w: number; y: number; flip?: boolean }> = [
-          { x: 145, w: 96, y: 369 },
-          { x: 435, w: 70, y: 366, flip: true },
-          { x: 740, w: 108, y: 370 },
-          { x: 1030, w: 78, y: 367, flip: true },
-        ];
-        for (let rep = 0; rep < 2; rep++) {
-          const offsetX = rep * ARENA_W;
-          for (const rk of midRocks) {
-            const sp = new PIXI.Sprite(fgRockTex);
-            sp.anchor.set(0.5, 1.0);
-            const ratio = rk.w / fgRockTex.width;
-            sp.scale.set(rk.flip ? -ratio : ratio, ratio);
-            sp.position.set(offsetX + rk.x, rk.y);
+        if (midFenceTex) {
+          const fenceW = ARENA_W / 4;
+          const fenceScale = fenceW / midFenceTex.width;
+          for (let i = 0; i < 8; i++) {
+            const sp = new PIXI.Sprite(midFenceTex);
+            sp.anchor.set(0, 1.0);
+            sp.scale.set(fenceScale);
+            sp.position.set(i * fenceW, 364);
             this.bgMidLayer.addChild(sp);
           }
         }
+        if (fg1Tex) {
+          const midProps: Array<{ x: number; w: number; y: number; flip?: boolean }> = [
+            { x: 145, w: 96, y: 369 },
+            { x: 435, w: 72, y: 366, flip: true },
+            { x: 740, w: 108, y: 370 },
+            { x: 1030, w: 80, y: 367, flip: true },
+          ];
+          for (let rep = 0; rep < 2; rep++) {
+            const offsetX = rep * ARENA_W;
+            for (const rk of midProps) {
+              const sp = new PIXI.Sprite(fg1Tex);
+              sp.anchor.set(0.5, 1.0);
+              const ratio = rk.w / fg1Tex.width;
+              sp.scale.set(rk.flip ? -ratio : ratio, ratio);
+              sp.position.set(offsetX + rk.x, rk.y);
+              this.bgMidLayer.addChild(sp);
+            }
+          }
+        }
+      }
 
-        // 3. FLOOR (flat grayish dirt road, extended cleanly to bottom edge)
-        this.roadLayer.removeChildren();
-        const underfill = new PIXI.Graphics();
-        underfill.rect(0, 480, ARENA_W * 2, 160).fill(0x6e6765);
-        this.roadLayer.addChild(underfill);
+      // 3. FLOOR (flat horizontal road strip, extended cleanly to bottom edge)
+      this.roadLayer.removeChildren();
+      const underfill = new PIXI.Graphics();
+      underfill.rect(0, 355, ARENA_W * 2, 285).fill(assets.fallbackGroundHex);
+      this.roadLayer.addChild(underfill);
 
+      if (floorTex) {
+        // Exact measured opaque vertical bounds (yMin..yMax in 724px source) per zone floor PNG
+        const floorBounds: Record<DungeonZoneId, { minY: number; maxY: number }> = {
+          zone1_forest: { minY: 492, maxY: 668 },
+          zone2_river: { minY: 340, maxY: 720 },
+          zone3_wheat: { minY: 300, maxY: 720 },
+          zone4_gate: { minY: 616, maxY: 720 },
+          zone5_iris: { minY: 516, maxY: 720 },
+        };
+        const { minY, maxY } = floorBounds[this.zone.id];
+        const targetTop = 340;
+        const targetH = 296; // covers y=340..636 cleanly to bottom edge
         const floorTileW = ARENA_W;
         const floorScaleX = floorTileW / floorTex.width;
-        const floorScaleY = 1.92;
+        const floorScaleY = targetH / Math.max(1, maxY - minY);
         for (let i = 0; i < 2; i++) {
           const sp = new PIXI.Sprite(floorTex);
           sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
           sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
-          // Align solid dirt strip (y=520..670 in 724px source) to cover y=340..628
-          sp.y = 340 - 520 * floorScaleY;
+          sp.y = targetTop - minY * floorScaleY;
           this.roadLayer.addChild(sp);
         }
+      }
 
-        // 4. FOREGROUND (larger perspective-scaled mossy rocks + broken wooden fences below characters)
+      // 4. FOREGROUND (larger perspective-scaled framing props at lower left/right corners)
+      if (fg1Tex || fg2Tex) {
         this.fgLayer.removeChildren();
-        const fgPlacements: Array<{ x: number; kind: 'rock' | 'fence'; w: number; y: number; flip?: boolean }> = [
-          { x: 90, kind: 'rock', w: 295, y: 646 },
-          { x: 285, kind: 'fence', w: 320, y: 642 },
-          { x: 845, kind: 'rock', w: 280, y: 648, flip: true },
-          { x: 1030, kind: 'fence', w: 310, y: 642, flip: true },
+        const fgPlacements: Array<{ x: number; kind: 1 | 2; w: number; y: number; flip?: boolean }> = [
+          { x: 90, kind: 1, w: 290, y: 646 },
+          { x: 285, kind: 2, w: 300, y: 642 },
+          { x: 845, kind: 1, w: 275, y: 648, flip: true },
+          { x: 1030, kind: 2, w: 295, y: 642, flip: true },
         ];
         for (let rep = 0; rep < 2; rep++) {
           const offsetX = rep * ARENA_W;
           for (const fp of fgPlacements) {
-            const tex = fp.kind === 'rock' ? fgRockTex : fgFenceTex;
+            const tex = fp.kind === 1 ? (fg1Tex ?? fg2Tex) : (fg2Tex ?? fg1Tex);
+            if (!tex) continue;
             const sp = new PIXI.Sprite(tex);
             sp.anchor.set(0.5, 1.0);
             const ratio = fp.w / tex.width;
@@ -599,10 +646,8 @@ export class DungeonScene {
             this.fgLayer.addChild(sp);
           }
         }
-      })
-      .catch(() => {
-        // Keep neutral fallback if asset loading fails
-      });
+      }
+    });
   }
 
   private buildPlayer() {
@@ -757,54 +802,50 @@ export class DungeonScene {
   }
 
   private spawnEncounterPack() {
-    const scaleMult = 1 + (this.stage - 1) * 0.25;
-    // Party scaling: more mobs & stronger HP, yet still faster clear time with party DPS + EXP bonus!
+    // Mild cycle scaling inside the selected zone (calibrated to Codex 150s cycle model)
+    const scaleMult = 1 + (this.stage - 1) * 0.06;
     const partyHpMult = 1 + (this.partySize - 1) * 0.55;
     const partyAtkMult = 1 + (this.partySize - 1) * 0.14;
     if (this.bossCountdown <= 0) {
-      // Summon Stage Boss off-screen right -> rides fast conveyor into center!
+      const bossDef = this.zone.boss;
       this.spawnEnemy(
         'boss',
-        `STAGE ${this.stage} 보스 · 독촉관 루브릭`,
+        `${bossDef.name}`,
         true,
         ARENA_W + 40,
         425,
-        Math.round(520 * scaleMult * partyHpMult),
-        Math.round(26 * scaleMult * partyAtkMult),
+        Math.round(this.zone.bossBaseHp * scaleMult * partyHpMult),
+        Math.round(this.zone.bossBaseAtk * scaleMult * partyAtkMult),
         88,
+        bossDef,
       );
       audioManager.playSunsetBell();
-      this.spawnFloatingText(ARENA_W * 0.55, 290, `⚠️ 보스 출현! 독촉관 루브릭`, '#FFE07A');
+      this.spawnFloatingText(ARENA_W * 0.55, 290, `⚠️ 보스 출현! ${bossDef.name}`, '#FFE07A');
       this.screenShake = 0.28;
       return;
     }
 
     const desiredPack = 2 + this.partySize; // 1P: 3, 2P: 4, 3P: 5, 4P: 6
     const packSize = Math.min(desiredPack, Math.max(1, this.bossCountdown));
-    const pool: MobKind[] = ['slime_green', 'slime_gold', 'goblin', 'collector'];
+    const zoneMobs = this.zone.mobs;
+    const fallbackKinds: MobKind[] = ['slime_green', 'goblin', 'collector', 'slime_gold'];
     for (let i = 0; i < packSize; i++) {
-      const kind = pool[Math.floor(Math.random() * pool.length)];
+      const mobDef = zoneMobs[i % zoneMobs.length];
+      const kind = fallbackKinds[i % fallbackKinds.length];
       const spawnX = ARENA_W + 20 + i * 48;
       const spawnY = ROAD_TOP_Y + 30 + ((i * 42 + Math.random() * 28) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 44));
-      const baseHp = kind === 'collector' ? 125 : kind === 'goblin' ? 95 : 75;
-      const baseAtk = kind === 'collector' ? 16 : kind === 'goblin' ? 13 : 10;
-      const label =
-        kind === 'slime_green'
-          ? '초원 슬라임'
-          : kind === 'slime_gold'
-            ? '황금 슬라임'
-            : kind === 'goblin'
-              ? '고블린 약탈자'
-              : '그림자 수금원';
+      const hpW = mobDef.hpWeight ?? 1;
+      const atkW = mobDef.atkWeight ?? 1;
       this.spawnEnemy(
         kind,
-        label,
+        mobDef.name,
         false,
         spawnX,
         spawnY,
-        Math.round(baseHp * scaleMult * partyHpMult),
-        Math.round(baseAtk * scaleMult * partyAtkMult),
+        Math.round(this.zone.mobBaseHp * hpW * scaleMult * partyHpMult),
+        Math.round(this.zone.mobBaseAtk * atkW * scaleMult * partyAtkMult),
         96 + Math.random() * 18,
+        mobDef,
       );
     }
   }
@@ -818,12 +859,15 @@ export class DungeonScene {
     maxHp: number,
     atk: number,
     speed: number,
+    mobDef?: DungeonZoneMobDef,
   ) {
     const container = new PIXI.Container();
+    const shadow = createGroundShadow(isBoss ? 44 : 24, isBoss ? 13 : 8);
     const bodyG = new PIXI.Graphics();
     this.drawEnemySprite(bodyG, kind, false);
 
     const hpBar = new PIXI.Graphics();
+    const labelOffsetY = mobDef ? -(mobDef.heightPx + 14) : isBoss ? -148 : kind.startsWith('slime') ? -48 : -84;
     const label = new PIXI.Text({
       text: name,
       style: {
@@ -835,13 +879,13 @@ export class DungeonScene {
       },
     });
     label.anchor.set(0.5, 1);
-    label.position.set(0, isBoss ? -148 : kind.startsWith('slime') ? -48 : -84);
+    label.position.set(0, labelOffsetY);
 
-    container.addChild(bodyG, hpBar, label);
+    container.addChild(shadow, bodyG, hpBar, label);
     container.position.set(x, y);
     this.entityLayer.addChild(container);
 
-    this.enemies.push({
+    const entity: EnemyEntity = {
       id: `en_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       kind,
       name,
@@ -866,7 +910,33 @@ export class DungeonScene {
       container,
       bodyG,
       hpBar,
-    });
+    };
+
+    // Load high-craft pixel PNG sprite asynchronously (falls back cleanly to vector bodyG)
+    if (mobDef?.spriteUrl) {
+      const attachSprite = (tex: PIXI.Texture) => {
+        if (this.destroyed || entity.hp <= 0 || container.destroyed) return;
+        const sp = new PIXI.Sprite(tex);
+        sp.anchor.set(0.5, 0.96);
+        const scale = mobDef.heightPx / Math.max(1, tex.height);
+        sp.scale.set(scale);
+        bodyG.visible = false;
+        container.addChildAt(sp, 1);
+        entity.sprite = sp;
+      };
+      const cached = this.enemyTexCache.get(mobDef.spriteUrl);
+      if (cached) {
+        attachSprite(cached);
+      } else {
+        void this.safeLoadTexture(mobDef.spriteUrl).then((tex) => {
+          if (!tex) return;
+          this.enemyTexCache.set(mobDef.spriteUrl, tex);
+          attachSprite(tex);
+        });
+      }
+    }
+
+    this.enemies.push(entity);
   }
 
   private drawEnemySprite(g: PIXI.Graphics, kind: MobKind, flash: boolean) {
@@ -1087,7 +1157,11 @@ export class DungeonScene {
     // Physical knockback!
     const dir = en.x >= this.px ? 1 : -1;
     en.vx = dir * (en.isBoss ? 110 : heavy ? 320 : 210);
-    this.drawEnemySprite(en.bodyG, en.kind, true);
+    if (en.sprite) {
+      en.sprite.tint = 0xffc8c8;
+    } else {
+      this.drawEnemySprite(en.bodyG, en.kind, true);
+    }
     audioManager.playHit();
     this.spawnSparkBurst(en.x, en.y - (en.isBoss ? 75 : 35), isCrit ? 0xfacc15 : 0xffffff, isCrit ? 12 : 7);
     // Normal crits use squash + flash + sparks + yellow CRIT text (NO camera shake, preventing 4P/endgame earthquake!)
@@ -1104,7 +1178,8 @@ export class DungeonScene {
 
     if (en.isBoss && en.phase === 1 && en.hp <= en.maxHp * 0.5 && en.hp > 0) {
       en.phase = 2;
-      this.spawnFloatingText(en.x, en.y - 165, '2페이즈 · 압류 집행!', '#FB7185');
+      const phaseText = this.zone.isCultistZone ? '2페이즈 · 나태의 안개 전개!' : '2페이즈 · 광폭화!';
+      this.spawnFloatingText(en.x, en.y - 165, phaseText, '#FB7185');
       this.screenShake = 0.32;
     }
 
@@ -1115,12 +1190,15 @@ export class DungeonScene {
 
   private onEnemyKilled(en: EnemyEntity) {
     this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
-    this.sessionExp += Math.round((en.isBoss ? 95 : 18) * en.expMult);
+    const baseExp = en.isBoss ? this.zone.bossExp : this.zone.mobExp;
+    const baseGold = en.isBoss ? this.zone.bossGold : this.zone.mobGold;
+    this.sessionExp += Math.round(baseExp * en.expMult);
+    this.sessionGold += baseGold;
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
       this.stage += 1;
       this.bossCountdown = KILLS_PER_BOSS;
-      this.spawnFloatingText(en.x, en.y - 120, `STAGE ${this.stage - 1} 보스 격파!`, '#FFE07A');
+      this.spawnFloatingText(en.x, en.y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
       // Boss loot shower!
       for (let i = 0; i < 4; i++) this.spawnLootDrop(en.x, en.y, true);
       audioManager.playCoin();
@@ -1646,7 +1724,10 @@ export class DungeonScene {
 
         if (en.hurtFlash > 0) {
           en.hurtFlash -= dt;
-          if (en.hurtFlash <= 0) this.drawEnemySprite(en.bodyG, en.kind, false);
+          if (en.hurtFlash <= 0) {
+            if (en.sprite) en.sprite.tint = 0xffffff;
+            else this.drawEnemySprite(en.bodyG, en.kind, false);
+          }
         }
 
         // Chunky pixel HP bar above enemy
@@ -1875,6 +1956,11 @@ export class DungeonScene {
   private emitHud() {
     const boss = this.enemies.find((e) => e.isBoss && e.hp > 0);
     this.onHudUpdate({
+      zoneId: this.zone.id,
+      zoneIndex: this.zone.index,
+      zoneName: this.zone.name,
+      zoneTimeTag: this.zone.timeTag,
+      recommendedRange: `Lv.${this.zone.minLevel}~${this.zone.maxLevel}`,
       hp: Math.round(this.hp),
       maxHp: this.maxHp,
       mp: Math.round(this.mp),

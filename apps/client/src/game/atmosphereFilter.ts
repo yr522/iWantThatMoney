@@ -1,5 +1,15 @@
 import * as PIXI from 'pixi.js';
 
+export interface AtmospherePreset {
+  warmth?: number;
+  humidity?: number;
+  sunbeam?: number;
+  bloom?: number;
+  vignette?: number;
+  mistColor?: [number, number, number];
+  rayColor?: [number, number, number];
+}
+
 export interface AtmosphereFilterHandle {
   filter: PIXI.Filter;
   setTime: (sec: number) => void;
@@ -18,6 +28,8 @@ uniform float uHumidity;
 uniform float uSunbeam;
 uniform float uBloom;
 uniform float uVignette;
+uniform vec3 uMistColor;
+uniform vec3 uRayColor;
 
 void main(void) {
   vec2 uv = vTextureCoord;
@@ -50,7 +62,7 @@ void main(void) {
   float drift1 = 0.5 + 0.5 * sin(uv.x * 6.5 - uTime * 0.25 + sin(uv.y * 4.5 + uTime * 0.12));
   float drift2 = 0.5 + 0.5 * cos(uv.x * 11.0 + uTime * 0.16 - uv.y * 3.0);
   float mistAmount = hazeBand * (0.50 + 0.35 * drift1 + 0.15 * drift2) * uHumidity;
-  vec3 mistColor = vec3(0.82, 0.89, 0.88);
+  vec3 mistColor = uMistColor;
   col = mix(col, mistColor, mistAmount);
 
   // 4. Diagonal Forest Sunbeams (top-left -> bottom-right)
@@ -59,7 +71,7 @@ void main(void) {
   float ray2 = pow(0.5 + 0.5 * sin(rayCoord * 18.0 - uTime * 0.11 + 1.3), 3.4);
   float rayMask = (1.0 - smoothstep(0.12, 0.86, uv.y)) * smoothstep(0.0, 0.22, uv.x);
   float rays = (ray1 * 0.65 + ray2 * 0.35) * rayMask * uSunbeam;
-  col += vec3(1.0, 0.97, 0.85) * rays;
+  col += uRayColor * rays;
 
   // 5. Vertical Light-to-Dark Depth Gradient (bright airy top -> grounded darker bottom)
   float topGlow = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.10;
@@ -81,14 +93,16 @@ void main(void) {
  * Creates a PixiJS v8 GLSL Atmosphere ("조·온·습") Filter for the game world layer only
  * (HTML UI overlays remain 100% untouched).
  */
-export function createAtmosphereFilter(): AtmosphereFilterHandle {
+export function createAtmosphereFilter(preset: AtmospherePreset = {}): AtmosphereFilterHandle {
   const uniforms = {
     uTime: { value: 0, type: 'f32' as const },
-    uWarmth: { value: 0.68, type: 'f32' as const },
-    uHumidity: { value: 0.26, type: 'f32' as const },
-    uSunbeam: { value: 0.145, type: 'f32' as const },
-    uBloom: { value: 0.34, type: 'f32' as const },
-    uVignette: { value: 0.30, type: 'f32' as const },
+    uWarmth: { value: preset.warmth ?? 0.68, type: 'f32' as const },
+    uHumidity: { value: preset.humidity ?? 0.26, type: 'f32' as const },
+    uSunbeam: { value: preset.sunbeam ?? 0.145, type: 'f32' as const },
+    uBloom: { value: preset.bloom ?? 0.34, type: 'f32' as const },
+    uVignette: { value: preset.vignette ?? 0.30, type: 'f32' as const },
+    uMistColor: { value: new Float32Array(preset.mistColor ?? [0.82, 0.89, 0.88]), type: 'vec3<f32>' as const },
+    uRayColor: { value: new Float32Array(preset.rayColor ?? [1.0, 0.97, 0.85]), type: 'vec3<f32>' as const },
   };
 
   const filter = PIXI.Filter.from({

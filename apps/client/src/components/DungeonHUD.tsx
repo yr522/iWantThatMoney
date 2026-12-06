@@ -180,10 +180,10 @@ export const DungeonHUD: React.FC<Props> = ({
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[max(0.5rem,env(safe-area-inset-top))] md:top-4 flex flex-col items-center gap-2 z-30">
           <div className="pointer-events-auto flex items-center gap-2">
             {/* Dungeon title + stage or BOSS */}
-            <div className="glass glass-pill glass-sparkle relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
+            <div className="glass glass-pill relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
               <span className="text-xs md:text-sm font-bold text-[#DCE3F5] whitespace-nowrap">
-                <span className="text-[#F2D694] mr-1">✦</span>
-                {DUNGEON_NAME}
+                <span className="text-[#F2D694] mr-1">Z{hud.zoneIndex}</span>
+                {hud.zoneName}
               </span>
               <span className="w-px h-4 bg-[#F2D694]/40" />
               <span
@@ -435,7 +435,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="eyebrow">Exit Dungeon</div>
             <h3 className="font-editorial text-2xl md:text-3xl text-[#1A2238]">중도 퇴장하시겠습니까?</h3>
             <p className="text-xs text-[#4A5170] leading-relaxed">
-              지금까지 <strong className="text-[#1A2238]">{DUNGEON_NAME} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.
+              지금까지 <strong className="text-[#1A2238]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>

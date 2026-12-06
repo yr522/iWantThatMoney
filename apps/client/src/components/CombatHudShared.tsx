@@ -104,7 +104,8 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden" aria-hidden>
-      <div className="w-[130%] shrink-0" style={{ transform: 'rotate(-5deg)' }}>
+      <div key={`bg-${cutIn.id}`} className="cutin-backdrop absolute inset-0 bg-black/45" />
+      <div className="relative w-[130%] shrink-0" style={{ transform: 'rotate(-5deg)' }}>
         <div key={cutIn.id} className="skill-cutin relative">
           <div className="cutin-goldline cutin-goldline-top" />
           <div className="relative h-[24vh] min-h-[120px] max-h-[260px] overflow-hidden bg-black flex items-center justify-center">

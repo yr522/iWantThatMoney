@@ -477,6 +477,7 @@ export class BossRaidScene {
         cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
       };
       this.cutInTimer = 1.65;
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);
     }
 
     if (skill.kind === 'heal' || skill.kind === 'shield') {

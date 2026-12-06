@@ -1,5 +1,5 @@
 import * as PIXI from 'pixi.js';
-import type { CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
+import type { AvatarAppearance, CharacterProfile, ClassSkillDef, EquipmentItem, StarterClassId } from '@moratorium/shared';
 import {
   ADVANCEMENT_META,
   BAG_MAX_SLOTS,
@@ -18,6 +18,32 @@ export interface LootNotification {
   name: string;
   rarity: 'common' | 'rare' | 'epic';
   iconColor: string;
+}
+
+export interface DungeonPartyMemberSnapshot {
+  slot: 0 | 1 | 2 | 3;
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  className: string;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  portraitUrl: string;
+  cutInUrl: string;
+  isSelf: boolean;
+  bubbleText: string | null;
+  bubbleAge: number;
+}
+
+export interface SkillCutInSnapshot {
+  id: number;
+  slot: 0 | 1 | 2 | 3;
+  speakerName: string;
+  skillName: string;
+  cutInUrl: string;
+  accentColor: string;
 }
 
 export interface DungeonHudSnapshot {
@@ -50,7 +76,120 @@ export interface DungeonHudSnapshot {
   shieldActive: boolean;
   potions: number;
   status: 'fighting' | 'defeat';
+  partySize: 1 | 2 | 3 | 4;
+  expBonusPct: number;
+  partyMembers: DungeonPartyMemberSnapshot[];
+  activeCutIn: SkillCutInSnapshot | null;
 }
+
+interface PartyCompanionEntity {
+  slot: 1 | 2 | 3;
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  portraitUrl: string;
+  cutInUrl: string;
+  x: number;
+  y: number;
+  homeOffsetX: number;
+  homeOffsetY: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  atkCd: number;
+  ultCd: number;
+  animTimer: number;
+  frame: number;
+  attackAnimTimer: number;
+  container: PIXI.Container;
+  sprite: PIXI.Sprite;
+  textures: Record<string, PIXI.Texture>;
+  lines: string[];
+}
+
+const PARTY_EXP_BONUS: Record<1 | 2 | 3 | 4, number> = {
+  1: 0,
+  2: 15,
+  3: 30,
+  4: 50,
+};
+
+const COMPANION_PRESETS: Array<{
+  slot: 1 | 2 | 3;
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  homeOffsetX: number;
+  homeOffsetY: number;
+  appearance: AvatarAppearance;
+  lines: string[];
+}> = [
+  {
+    slot: 1,
+    id: 'ally_ria',
+    nickname: '성녀 리아',
+    classId: 'healer',
+    homeOffsetX: -72,
+    homeOffsetY: 28,
+    appearance: {
+      hairStyle: 'long_straight',
+      outfit: 'healer_robe',
+      weapon: 'dawn_staff',
+      accessory: 'sun_halo',
+      skinColor: '#FFE8D8',
+      hairColor: '#A5B4FC',
+      eyeColor: '#38BDF8',
+      outfitPrimary: '#FAF8F5',
+      outfitSecondary: '#3B5998',
+      accentColor: '#F3C65F',
+    },
+    lines: ['너도 좋은 하루 보내!', '힐 들어갈게요, 걱정 마세요 ✨', '파티로 도니까 훨씬 빠르네요!'],
+  },
+  {
+    slot: 2,
+    id: 'ally_kai',
+    nickname: '창공 카이',
+    classId: 'swordsman',
+    homeOffsetX: -36,
+    homeOffsetY: -34,
+    appearance: {
+      hairStyle: 'short_tousled',
+      outfit: 'dawn_paladin',
+      weapon: 'sunburst_greatsword',
+      accessory: 'royal_cape',
+      skinColor: '#F9D9C2',
+      hairColor: '#1E293B',
+      eyeColor: '#F59E0B',
+      outfitPrimary: '#F1F5F9',
+      outfitSecondary: '#1E3A5F',
+      accentColor: '#E8A838',
+    },
+    lines: ['앞열은 나한테 맡겨!', '필살기 타이밍 좋았어!', '경험치 보너스 달달하다~'],
+  },
+  {
+    slot: 3,
+    id: 'ally_noah',
+    nickname: '별빛 노아',
+    classId: 'mage',
+    homeOffsetX: -98,
+    homeOffsetY: -22,
+    appearance: {
+      hairStyle: 'high_ponytail',
+      outfit: 'starlight_dress',
+      weapon: 'star_grimoire',
+      accessory: 'blue_ribbon',
+      skinColor: '#FFF0E6',
+      hairColor: '#E2A8F5',
+      eyeColor: '#A855F7',
+      outfitPrimary: '#EEF2FF',
+      outfitSecondary: '#4C1D95',
+      accentColor: '#F3C65F',
+    },
+    lines: ['성좌 마법 준비 완료!', '다 같이 싸우니 든든하네 ✦', '보스 나오면 바로 터뜨릴게!'],
+  },
+];
 
 type MobKind = 'slime_green' | 'slime_gold' | 'goblin' | 'collector' | 'boss';
 
@@ -75,6 +214,7 @@ interface EnemyEntity {
   hurtFlash: number;
   squashTimer: number;
   phase: number;
+  expMult: number;
   container: PIXI.Container;
   bodyG: PIXI.Graphics;
   hpBar: PIXI.Graphics;
@@ -220,6 +360,15 @@ export class DungeonScene {
   private frame = 0;
   private status: 'fighting' | 'defeat' = 'fighting';
 
+  // 1~4P Party Co-op, Chat Bubbles & Ultimate Skill Cut-in state
+  private partySize: 1 | 2 | 3 | 4 = 2;
+  private companions: PartyCompanionEntity[] = [];
+  private partyBubbles: Record<number, { text: string; timer: number }> = {};
+  private banterTimer = 4.5;
+  private activeCutIn: SkillCutInSnapshot | null = null;
+  private cutInTimer = 0;
+  private cutInSeq = 0;
+
   private enemies: EnemyEntity[] = [];
   private lootDrops: LootDropEntity[] = [];
   private particles: ParticleEntity[] = [];
@@ -280,6 +429,8 @@ export class DungeonScene {
 
     this.buildScrollingForestAndRoad();
     this.buildPlayer();
+    this.rebuildPartyCompanions();
+    this.sendPartyChat('좋은 하루 보내!', 0);
     this.spawnEncounterPack();
     this.emitHud();
 
@@ -381,8 +532,116 @@ export class DungeonScene {
     this.entityLayer.addChild(this.playerContainer);
   }
 
+  public setPartySize(size: 1 | 2 | 3 | 4) {
+    if (this.partySize === size) return;
+    this.partySize = size;
+    this.rebuildPartyCompanions();
+    this.emitHud();
+  }
+
+  public sendPartyChat(text: string, slot: 0 | 1 | 2 | 3 = 0) {
+    const trimmed = text.trim().slice(0, 42);
+    if (!trimmed) return;
+    this.partyBubbles[slot] = { text: trimmed, timer: 5.2 };
+    this.emitHud();
+  }
+
+  private triggerCutIn(slot: 0 | 1 | 2 | 3, speakerName: string, skillName: string, accentColor: string) {
+    this.cutInSeq += 1;
+    this.activeCutIn = {
+      id: this.cutInSeq,
+      slot,
+      speakerName,
+      skillName,
+      cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+      accentColor,
+    };
+    this.cutInTimer = 1.65;
+    this.emitHud();
+  }
+
+  private rebuildPartyCompanions() {
+    for (const c of this.companions) {
+      this.entityLayer.removeChild(c.container);
+      Object.values(c.textures).forEach((t) => t.destroy(true));
+      c.container.destroy({ children: true });
+    }
+    this.companions = [];
+
+    const needed = this.partySize - 1;
+    for (let i = 0; i < needed; i++) {
+      const preset = COMPANION_PRESETS[i];
+      const textures: Record<string, PIXI.Texture> = {};
+      const make = (key: string, state: 'idle' | 'walk' | 'attack', frame: number) => {
+        const canvas = bakeAvatarCanvas(preset.appearance, state, frame);
+        const tex = PIXI.Texture.from(canvas);
+        tex.source.scaleMode = 'nearest';
+        textures[key] = tex;
+      };
+      make('idle_0', 'idle', 0);
+      make('idle_1', 'idle', 1);
+      for (let f = 0; f < 4; f++) make(`walk_${f}`, 'walk', f);
+      make('attack_0', 'attack', 0);
+      make('attack_1', 'attack', 1);
+
+      const container = new PIXI.Container();
+      const sprite = new PIXI.Sprite(textures['idle_0']);
+      sprite.anchor.set(0.5, 0.94);
+      sprite.scale.set(1.55);
+
+      const tag = new PIXI.Text({
+        text: `${preset.slot + 1}P ${preset.nickname}`,
+        style: {
+          fontFamily: 'Pretendard, sans-serif',
+          fontSize: 11,
+          fontWeight: '800',
+          fill: '#F3D17A',
+          stroke: { color: '#181622', width: 3 },
+        },
+      });
+      tag.anchor.set(0.5, 0);
+      tag.position.set(0, 4);
+
+      container.addChild(sprite, tag);
+      const startX = Math.max(90, this.px + preset.homeOffsetX);
+      const startY = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + preset.homeOffsetY));
+      container.position.set(startX, startY);
+      this.entityLayer.addChild(container);
+
+      this.companions.push({
+        slot: preset.slot,
+        id: preset.id,
+        nickname: preset.nickname,
+        classId: preset.classId,
+        portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
+        cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+        x: startX,
+        y: startY,
+        homeOffsetX: preset.homeOffsetX,
+        homeOffsetY: preset.homeOffsetY,
+        facing: 1,
+        hp: Math.round(this.maxHp * 0.9),
+        maxHp: Math.round(this.maxHp * 0.9),
+        mp: 100,
+        maxMp: 100,
+        atkCd: 0.4 + i * 0.25,
+        ultCd: 9 + i * 4,
+        animTimer: i * 1.3,
+        frame: 0,
+        attackAnimTimer: 0,
+        container,
+        sprite,
+        textures,
+        lines: preset.lines,
+      });
+    }
+  }
+
   private spawnEncounterPack() {
     const scaleMult = 1 + (this.stage - 1) * 0.25;
+    // Party scaling: more mobs & stronger HP, yet still faster clear time with party DPS + EXP bonus!
+    const partyHpMult = 1 + (this.partySize - 1) * 0.55;
+    const partyAtkMult = 1 + (this.partySize - 1) * 0.14;
     if (this.bossCountdown <= 0) {
       // Summon Stage Boss off-screen right -> rides fast conveyor into center!
       this.spawnEnemy(
@@ -391,8 +650,8 @@ export class DungeonScene {
         true,
         ARENA_W + 40,
         425,
-        Math.round(520 * scaleMult),
-        Math.round(26 * scaleMult),
+        Math.round(520 * scaleMult * partyHpMult),
+        Math.round(26 * scaleMult * partyAtkMult),
         88,
       );
       audioManager.playSunsetBell();
@@ -401,12 +660,13 @@ export class DungeonScene {
       return;
     }
 
-    const packSize = Math.min(3, this.bossCountdown);
+    const desiredPack = 2 + this.partySize; // 1P: 3, 2P: 4, 3P: 5, 4P: 6
+    const packSize = Math.min(desiredPack, Math.max(1, this.bossCountdown));
     const pool: MobKind[] = ['slime_green', 'slime_gold', 'goblin', 'collector'];
     for (let i = 0; i < packSize; i++) {
       const kind = pool[Math.floor(Math.random() * pool.length)];
-      const spawnX = ARENA_W + 20 + i * 56;
-      const spawnY = ROAD_TOP_Y + 35 + ((i * 55 + Math.random() * 40) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 50));
+      const spawnX = ARENA_W + 20 + i * 48;
+      const spawnY = ROAD_TOP_Y + 30 + ((i * 42 + Math.random() * 28) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 44));
       const baseHp = kind === 'collector' ? 125 : kind === 'goblin' ? 95 : 75;
       const baseAtk = kind === 'collector' ? 16 : kind === 'goblin' ? 13 : 10;
       const label =
@@ -417,7 +677,16 @@ export class DungeonScene {
             : kind === 'goblin'
               ? '고블린 약탈자'
               : '그림자 수금원';
-      this.spawnEnemy(kind, label, false, spawnX, spawnY, Math.round(baseHp * scaleMult), Math.round(baseAtk * scaleMult), 96 + Math.random() * 18);
+      this.spawnEnemy(
+        kind,
+        label,
+        false,
+        spawnX,
+        spawnY,
+        Math.round(baseHp * scaleMult * partyHpMult),
+        Math.round(baseAtk * scaleMult * partyAtkMult),
+        96 + Math.random() * 18,
+      );
     }
   }
 
@@ -474,6 +743,7 @@ export class DungeonScene {
       hurtFlash: 0,
       squashTimer: 0,
       phase: 1,
+      expMult: 1 + PARTY_EXP_BONUS[this.partySize] / 100,
       container,
       bodyG,
       hpBar,
@@ -602,6 +872,11 @@ export class DungeonScene {
     this.attackAnimTimer = 0.34;
     const colorNum = parseInt(skill.color.replace('#', ''), 16);
 
+    // Trigger dramatic horizontal skill cut-in banner on Ultimate (Skill 3, index 2)!
+    if (index === 2) {
+      this.triggerCutIn(0, this.profile.nickname, skill.name, skill.color);
+    }
+
     if (skill.kind === 'heal' || skill.kind === 'shield') {
       audioManager.playHeal();
       const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
@@ -712,7 +987,7 @@ export class DungeonScene {
 
   private onEnemyKilled(en: EnemyEntity) {
     this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
-    this.sessionExp += en.isBoss ? 95 : 18;
+    this.sessionExp += Math.round((en.isBoss ? 95 : 18) * en.expMult);
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
       this.stage += 1;
@@ -879,6 +1154,8 @@ export class DungeonScene {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
     if (k === 'z' || k === 'j') this.triggerBasicAttack();
@@ -921,6 +1198,24 @@ export class DungeonScene {
     if (this.recentLootTimer > 0) {
       this.recentLootTimer -= rawDt;
       if (this.recentLootTimer <= 0) this.recentLoot = null;
+    }
+    if (this.cutInTimer > 0) {
+      this.cutInTimer -= rawDt;
+      if (this.cutInTimer <= 0) this.activeCutIn = null;
+    }
+    for (const slotKey of Object.keys(this.partyBubbles)) {
+      const idx = Number(slotKey);
+      this.partyBubbles[idx].timer -= rawDt;
+      if (this.partyBubbles[idx].timer <= 0) delete this.partyBubbles[idx];
+    }
+    if (this.companions.length > 0) {
+      this.banterTimer -= rawDt;
+      if (this.banterTimer <= 0) {
+        this.banterTimer = 9 + Math.random() * 6;
+        const speaker = this.companions[Math.floor(Math.random() * this.companions.length)];
+        const line = speaker.lines[Math.floor(Math.random() * speaker.lines.length)];
+        this.sendPartyChat(line, speaker.slot);
+      }
     }
     for (let i = 0; i < 3; i++) this.skillCds[i] = Math.max(0, this.skillCds[i] - dt);
 
@@ -1072,6 +1367,71 @@ export class DungeonScene {
       this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
       this.playerContainer.position.set(this.px, this.py);
       this.playerContainer.zIndex = Math.round(this.py);
+
+      // Update AI Party Companions (P2..P4) — jog in formation & fight alongside P1!
+      for (const ally of this.companions) {
+        ally.atkCd = Math.max(0, ally.atkCd - dt);
+        ally.ultCd = Math.max(0, ally.ultCd - dt);
+        ally.attackAnimTimer = Math.max(0, ally.attackAnimTimer - dt);
+        ally.mp = Math.min(ally.maxMp, ally.mp + dt * 8);
+
+        let allyMoving = isAdvancing;
+        if (!isAdvancing && aliveEnemies.length > 0) {
+          let target = aliveEnemies[0];
+          let minD = Math.hypot(target.x - ally.x, target.y - ally.y);
+          for (const e of aliveEnemies) {
+            const d = Math.hypot(e.x - ally.x, e.y - ally.y);
+            if (d < minD) {
+              minD = d;
+              target = e;
+            }
+          }
+          const isRanged = ally.classId === 'mage' || ally.classId === 'healer';
+          const range = isRanged ? 245 : 98;
+          const adx = target.x - ally.x;
+          const ady = target.y - ally.y;
+          ally.facing = adx >= 0 ? 1 : -1;
+
+          if (Math.abs(adx) > range || Math.abs(ady) > 38) {
+            const len = Math.hypot(adx, ady) || 1;
+            ally.x = Math.max(70, Math.min(ARENA_W - 80, ally.x + (adx / len) * 215 * dt));
+            ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
+            allyMoving = true;
+          } else if (ally.atkCd <= 0) {
+            ally.atkCd = isRanged ? 0.72 : 0.56;
+            ally.attackAnimTimer = 0.24;
+            const dmg = Math.round(this.atk * 0.78);
+            if (ally.classId === 'healer' && this.hp < this.maxHp * 0.75) {
+              const heal = Math.round(this.maxHp * 0.14);
+              this.hp = Math.min(this.maxHp, this.hp + heal);
+              this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (리아)`, '#4ADE80');
+              this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
+            } else if (isRanged) {
+              const col = ally.classId === 'mage' ? 0xc084fc : 0x38bdf8;
+              this.spawnProjectile(ally.x + ally.facing * 24, ally.y - 46, ally.facing * 600, 0, dmg, col);
+            } else {
+              this.spawnCrescentSmear(ally.x + ally.facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8);
+              this.hitEnemiesInRadius(ally.x + ally.facing * 52, ally.y, 95, dmg, false);
+            }
+          }
+        } else {
+          // Jog in clean formation around P1 during advancing scroll
+          const tx = Math.max(85, Math.min(ARENA_W - 100, this.px + ally.homeOffsetX));
+          const ty = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + ally.homeOffsetY));
+          ally.x += (tx - ally.x) * Math.min(1, dt * 6);
+          ally.y += (ty - ally.y) * Math.min(1, dt * 6);
+          ally.facing = 1;
+        }
+
+        ally.animTimer += dt * (allyMoving ? 9.5 : 3);
+        ally.frame = Math.floor(ally.animTimer);
+        if (ally.attackAnimTimer > 0) ally.sprite.texture = ally.textures[`attack_${ally.frame % 2}`];
+        else if (allyMoving) ally.sprite.texture = ally.textures[`walk_${ally.frame % 4}`];
+        else ally.sprite.texture = ally.textures[`idle_${ally.frame % 2}`];
+        ally.sprite.scale.x = 1.55 * ally.facing;
+        ally.container.position.set(ally.x, ally.y);
+        ally.container.zIndex = Math.round(ally.y);
+      }
 
       // Update Enemies
       this.telegraphLayer.clear();
@@ -1353,6 +1713,43 @@ export class DungeonScene {
       shieldActive: this.shieldTimer > 0,
       potions: this.potions,
       status: this.status,
+      partySize: this.partySize,
+      expBonusPct: PARTY_EXP_BONUS[this.partySize],
+      partyMembers: [
+        {
+          slot: 0,
+          id: this.profile.id,
+          nickname: this.profile.nickname,
+          classId: this.profile.classId,
+          className: STARTER_CLASSES[this.profile.classId].name,
+          hp: Math.round(this.hp),
+          maxHp: this.maxHp,
+          mp: Math.round(this.mp),
+          maxMp: this.maxMp,
+          portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
+          cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+          isSelf: true,
+          bubbleText: this.partyBubbles[0]?.text ?? null,
+          bubbleAge: this.partyBubbles[0]?.timer ?? 0,
+        },
+        ...this.companions.map((c) => ({
+          slot: c.slot,
+          id: c.id,
+          nickname: c.nickname,
+          classId: c.classId,
+          className: STARTER_CLASSES[c.classId].name,
+          hp: Math.round(c.hp),
+          maxHp: c.maxHp,
+          mp: Math.round(c.mp),
+          maxMp: c.maxMp,
+          portraitUrl: c.portraitUrl,
+          cutInUrl: c.cutInUrl,
+          isSelf: false,
+          bubbleText: this.partyBubbles[c.slot]?.text ?? null,
+          bubbleAge: this.partyBubbles[c.slot]?.timer ?? 0,
+        })),
+      ],
+      activeCutIn: this.activeCutIn,
     });
   }
 
@@ -1361,6 +1758,10 @@ export class DungeonScene {
     window.removeEventListener('keyup', this.onKeyUpBound);
     this.app.ticker.remove(this.update, this);
     Object.values(this.playerTextures).forEach((t) => t.destroy(true));
+    for (const c of this.companions) {
+      Object.values(c.textures).forEach((t) => t.destroy(true));
+    }
+    this.companions = [];
     this.root.destroy({ children: true });
   }
 }

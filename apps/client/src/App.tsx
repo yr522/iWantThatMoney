@@ -176,6 +176,7 @@ export function App() {
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
+  const settlingDungeonRef = useRef(false);
 
   const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
     computeStageViewport(
@@ -704,88 +705,99 @@ export function App() {
   };
 
   const handleExitDungeon = async (claimReward: boolean) => {
-    const summary = dungeonSceneRef.current?.getSessionSummary();
-    if (
-      claimReward &&
-      summary &&
-      (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 || summary.droppedItems.length > 0)
-    ) {
-      let grantedGold = summary.gold;
-      let grantedExp = summary.exp;
-      let grantedLight = summary.residualLight;
-      let grantedShards = summary.starShards;
-      let grantedStones = summary.enhanceStones;
+    if (settlingDungeonRef.current) return;
+    settlingDungeonRef.current = true;
+    try {
+      const summary = dungeonSceneRef.current?.getSessionSummary();
+      if (
+        claimReward &&
+        summary &&
+        (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 || summary.droppedItems.length > 0)
+      ) {
+        let grantedGold = summary.gold;
+        let grantedExp = summary.exp;
+        let grantedLight = summary.residualLight;
+        let grantedShards = summary.starShards;
+        let grantedStones = summary.enhanceStones;
+        let isDuplicate = false;
 
-      // Server-verified idempotent run settlement (with graceful offline fallback)
-      try {
-        const host = window.location.hostname || 'localhost';
-        if (host !== 'localhost' && host !== '127.0.0.1') throw new Error('static');
-        const res = await fetch(`http://${host}:2567/api/dungeon/settle`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            runId: summary.runId,
-            recoveryCode: profile?.recoveryCode,
-            gold: summary.gold,
-            exp: summary.exp,
-            residualLight: summary.residualLight,
-            starShards: summary.starShards,
-            enhanceStones: summary.enhanceStones,
-            elapsedSec: summary.elapsedSec,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            ok: boolean;
-            duplicate?: boolean;
-            grantedGold?: number;
-            grantedExp?: number;
-            grantedLight?: number;
-            grantedShards?: number;
-            grantedStones?: number;
-          };
-          if (data.ok && !data.duplicate) {
-            grantedGold = data.grantedGold ?? grantedGold;
-            grantedExp = data.grantedExp ?? grantedExp;
-            grantedLight = data.grantedLight ?? grantedLight;
-            grantedShards = data.grantedShards ?? grantedShards;
-            grantedStones = data.grantedStones ?? grantedStones;
+        // Server-verified idempotent run settlement (with graceful offline fallback)
+        try {
+          const host = window.location.hostname || 'localhost';
+          if (host !== 'localhost' && host !== '127.0.0.1') throw new Error('static');
+          const res = await fetch(`http://${host}:2567/api/dungeon/settle`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              runId: summary.runId,
+              recoveryCode: profile?.recoveryCode,
+              gold: summary.gold,
+              exp: summary.exp,
+              residualLight: summary.residualLight,
+              starShards: summary.starShards,
+              enhanceStones: summary.enhanceStones,
+              elapsedSec: summary.elapsedSec,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              ok: boolean;
+              duplicate?: boolean;
+              grantedGold?: number;
+              grantedExp?: number;
+              grantedLight?: number;
+              grantedShards?: number;
+              grantedStones?: number;
+            };
+            if (data.duplicate) {
+              isDuplicate = true;
+            } else if (data.ok) {
+              grantedGold = data.grantedGold ?? grantedGold;
+              grantedExp = data.grantedExp ?? grantedExp;
+              grantedLight = data.grantedLight ?? grantedLight;
+              grantedShards = data.grantedShards ?? grantedShards;
+              grantedStones = data.grantedStones ?? grantedStones;
+            }
           }
+        } catch {
+          // Offline fallback uses local summary
         }
-      } catch {
-        // Offline fallback uses local summary
-      }
 
-      setProfile((prev) => {
-        if (!prev) return prev;
-        let nextExp = prev.exp + grantedExp;
-        let nextLvl = prev.level;
-        let nextMaxExp = prev.maxExp;
-        while (nextExp >= nextMaxExp) {
-          nextExp -= nextMaxExp;
-          nextLvl += 1;
-          nextMaxExp = Math.round(nextMaxExp * 1.32);
+        if (!isDuplicate) {
+          setProfile((prev) => {
+            if (!prev) return prev;
+            let nextExp = prev.exp + grantedExp;
+            let nextLvl = prev.level;
+            let nextMaxExp = prev.maxExp;
+            while (nextExp >= nextMaxExp) {
+              nextExp -= nextMaxExp;
+              nextLvl += 1;
+              nextMaxExp = Math.round(nextMaxExp * 1.32);
+            }
+            const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
+            return {
+              ...prev,
+              level: nextLvl,
+              exp: nextExp,
+              maxExp: nextMaxExp,
+              gold: prev.gold + grantedGold,
+              residualLight: prev.residualLight + grantedLight,
+              starShards: prev.starShards + grantedShards,
+              enhanceStones: (prev.enhanceStones ?? 0) + grantedStones,
+              inventory: mergedInv,
+            };
+          });
+          setWorldLight((w) => w + grantedLight);
+          netRef.current?.sendContributeLight(grantedLight);
+          incrementQuest('dq_dungeon', 1);
+          if (summary.bossDefeated) incrementQuest('dq_boss', 1);
         }
-        const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
-        return {
-          ...prev,
-          level: nextLvl,
-          exp: nextExp,
-          maxExp: nextMaxExp,
-          gold: prev.gold + grantedGold,
-          residualLight: prev.residualLight + grantedLight,
-          starShards: prev.starShards + grantedShards,
-          enhanceStones: (prev.enhanceStones ?? 0) + grantedStones,
-          inventory: mergedInv,
-        };
-      });
-      setWorldLight((w) => w + grantedLight);
-      netRef.current?.sendContributeLight(grantedLight);
-      incrementQuest('dq_dungeon', 1);
-      if (summary.bossDefeated) incrementQuest('dq_boss', 1);
+      }
+      setDungeonHud(null);
+      setScreen('plaza');
+    } finally {
+      settlingDungeonRef.current = false;
     }
-    setDungeonHud(null);
-    setScreen('plaza');
   };
 
   const handleExitBossRaid = (claimReward: boolean) => {
@@ -1147,6 +1159,8 @@ export function App() {
             onTogglePause={() => dungeonSceneRef.current?.togglePause()}
             onExitPlaza={handleExitDungeon}
             onRetry={() => setDungeonRunId((n) => n + 1)}
+            onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
+            onSendPartyChat={(txt) => dungeonSceneRef.current?.sendPartyChat(txt, 0)}
           />
         )}
 

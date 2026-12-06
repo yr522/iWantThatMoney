@@ -53,16 +53,24 @@ const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
   }
 };
 
-const PartyCard: React.FC<{ member: DungeonPartyMemberSnapshot; shieldActive: boolean }> = ({ member, shieldActive }) => {
-  const isRight = member.slot >= 2;
+const PartyCard: React.FC<{
+  member: DungeonPartyMemberSnapshot;
+  shieldActive: boolean;
+  forceLeft?: boolean;
+  compactStack?: boolean;
+}> = ({ member, shieldActive, forceLeft = false, compactStack = false }) => {
+  const isRight = !forceLeft && member.slot >= 2;
+  const sizeCls = compactStack
+    ? 'w-[76px] h-[104px] md:w-[104px] md:h-[138px]'
+    : 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
 
   return (
     <div
       className={`pointer-events-none flex items-start gap-2.5 ${isRight ? 'flex-row-reverse' : 'flex-row'}`}
     >
-      {/* Tall vertical rectangular portrait (larger visual prominence) */}
+      {/* Tall vertical rectangular portrait (1.5x scale for 2:2 split, or fitted for 4-left stack) */}
       <div className="relative shrink-0">
-        <div className="w-[74px] h-[100px] md:w-[100px] md:h-[136px] rounded-2xl p-[1.5px] bg-gradient-to-b from-[#F5DC9F] via-[#D9B15F] to-[#8C6D32] shadow-[0_8px_24px_rgba(4,8,22,0.65)]">
+        <div className={`${sizeCls} rounded-2xl p-[1.5px] bg-gradient-to-b from-[#F5DC9F] via-[#D9B15F] to-[#8C6D32] shadow-[0_8px_24px_rgba(4,8,22,0.65)]`}>
           <div className="w-full h-full rounded-[14px] overflow-hidden bg-[#12192E] relative">
             <img
               src={member.portraitUrl}
@@ -140,8 +148,10 @@ export const DungeonHUD: React.FC<Props> = ({
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
   const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
   const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
-  const leftMembers = members.filter((m) => m.slot === 0 || m.slot === 1);
-  const rightMembers = members.filter((m) => m.slot === 2 || m.slot === 3);
+  const isLeftAll4 =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('layout') === 'left4';
+  const leftMembers = isLeftAll4 ? members : members.filter((m) => m.slot === 0 || m.slot === 1);
+  const rightMembers = isLeftAll4 ? [] : members.filter((m) => m.slot === 2 || m.slot === 3);
   const isPartyBuffActive = hud.partySize >= 2;
   const showPartyPopup = isHoverDevice ? partyHovered : partyPopupOpen;
 
@@ -207,18 +217,28 @@ export const DungeonHUD: React.FC<Props> = ({
 
       {/* ================= HUD CONTROLS ================= */}
       <div className="absolute inset-0 z-20">
-        {/* ---- Left vertically-centered column (1P & 2P, gap = ~1/2 of portrait height) ---- */}
+        {/* ---- Left vertically-centered column (1P & 2P in 2:2 split, or 1P~4P in ?layout=left4 A/B test) ---- */}
         {leftMembers.length > 0 && (
-          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-12 md:gap-[68px]">
+          <div
+            className={`pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start ${
+              isLeftAll4 ? 'gap-2.5 md:gap-3.5' : 'gap-10 md:gap-[76px]'
+            }`}
+          >
             {leftMembers.map((m) => (
-              <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
+              <PartyCard
+                key={m.slot}
+                member={m}
+                shieldActive={hud.shieldActive}
+                forceLeft={isLeftAll4}
+                compactStack={isLeftAll4}
+              />
             ))}
           </div>
         )}
 
-        {/* ---- Right vertically-centered column (3P & 4P, gap = ~1/2 of portrait height) ---- */}
+        {/* ---- Right vertically-centered column (3P & 4P in 2:2 split) ---- */}
         {rightMembers.length > 0 && (
-          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-12 md:gap-[68px]">
+          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px]">
             {rightMembers.map((m) => (
               <PartyCard key={m.slot} member={m} shieldActive={hud.shieldActive} />
             ))}

@@ -356,6 +356,7 @@ export class DungeonScene {
   private invulnTimer = 0;
   private shieldTimer = 0;
   private screenShake = 0;
+  private shakeCooldown = 0;
   private hitStopTimer = 0;
   private spawnCooldown = 0.6;
   private animTimer = 0;
@@ -967,9 +968,10 @@ export class DungeonScene {
     this.drawEnemySprite(en.bodyG, en.kind, true);
     audioManager.playHit();
     this.spawnSparkBurst(en.x, en.y - (en.isBoss ? 75 : 35), isCrit ? 0xfacc15 : 0xffffff, isCrit ? 12 : 7);
-    if (isCrit) {
-      this.screenShake = Math.max(this.screenShake, 0.16);
-      this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
+    // Normal crits use squash + flash + sparks + yellow CRIT text (NO camera shake, preventing 4P/endgame earthquake!)
+    if (heavy && this.shakeCooldown <= 0) {
+      this.screenShake = 0.14;
+      this.shakeCooldown = 0.85;
     }
     this.spawnFloatingText(
       en.x + (Math.random() - 0.5) * 20,
@@ -1195,6 +1197,7 @@ export class DungeonScene {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
+    this.shakeCooldown = Math.max(0, this.shakeCooldown - rawDt);
     if (this.comboTimer > 0) {
       this.comboTimer -= rawDt;
       if (this.comboTimer <= 0) this.comboCount = 0;
@@ -1689,8 +1692,8 @@ export class DungeonScene {
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
     const scale = Math.min(sw / ARENA_W, sh / 620);
-    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
-    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
+    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
+    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
     this.worldLayer.scale.set(scale);
     this.worldLayer.position.set(
       (sw - ARENA_W * scale) / 2 + shakeX,

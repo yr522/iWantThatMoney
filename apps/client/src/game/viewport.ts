@@ -35,10 +35,10 @@ export const VIEWPORT_POLICIES: Record<'plaza' | 'dungeon' | 'boss', ViewportPol
  * dragging the browser window never causes continuous jitter.
  */
 export function computeSteppedUiScale(stageHeight: number): number {
-  if (stageHeight < 560) return 0.85;
-  if (stageHeight < 860) return 1.0;
-  if (stageHeight < 1080) return 1.1;
-  return 1.2;
+  if (stageHeight < 560) return 0.95;
+  if (stageHeight < 860) return 1.15;
+  if (stageHeight < 1080) return 1.3;
+  return 1.4;
 }
 
 /**

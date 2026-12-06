@@ -185,6 +185,19 @@ export function App() {
     ),
   );
 
+  // Sync root rem font-size so Tailwind rem-based HUD spacing/buttons/text scale cleanly with uiScale
+  useEffect(() => {
+    const root = document.documentElement;
+    if (screen === 'title') {
+      root.style.fontSize = '16px';
+      return;
+    }
+    root.style.fontSize = `${Math.round(16 * viewportMetrics.uiScale)}px`;
+    return () => {
+      root.style.fontSize = '16px';
+    };
+  }, [screen, viewportMetrics.uiScale]);
+
   // Fluid responsive stage frame: rAF-throttled ResizeObserver + DPR monitor watcher
   useEffect(() => {
     const policy =

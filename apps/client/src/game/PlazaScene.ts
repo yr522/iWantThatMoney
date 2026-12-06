@@ -167,7 +167,7 @@ export class PlazaScene {
   private sunsetActive = false;
   private sunsetElapsed = 0;
   private manualLighting: LightingMode = 'day';
-  private zoomLevel = 1;
+  private zoomLevel = 1.3;
 
   private userTempTextures: {
     idle: PIXI.Texture;
@@ -461,7 +461,7 @@ export class PlazaScene {
       text: snapshot.isNpc ? `${badge}${snapshot.nickname}` : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`,
       style: {
         fontFamily: 'Pretendard, sans-serif',
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: '700',
         fill: snapshot.isNpc ? '#FFF3C4' : '#FFFFFF',
         stroke: { color: '#1E2944', width: 3.5 },
@@ -656,7 +656,7 @@ export class PlazaScene {
   }
 
   public setZoom(zoom: number) {
-    this.zoomLevel = Math.max(0.85, Math.min(1.6, zoom));
+    this.zoomLevel = Math.max(1.0, Math.min(1.6, zoom));
   }
 
   public captureCanvasDataUrl(): string {

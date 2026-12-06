@@ -18,7 +18,8 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .dim{position:absolute;inset:0;background:var(--dim);display:flex;align-items:center;justify-content:center}
 .modal{width:720px;max-height:580px;background:var(--sheet);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(10,14,26,0.35)}
 .modal.modal-reward{width:620px;height:460px}
-.hd{height:60px;flex:none;display:flex;align-items:center;padding:0 12px 0 24px;border-bottom:1px solid var(--line2)}
+.hd{height:60px;flex:none;display:flex;align-items:center;padding:0 12px 0 24px;border-bottom:1px solid var(--line2);cursor:grab;user-select:none}
+.hd.dragging{cursor:grabbing}
 .hd .t{flex:1}
 .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--hint);font-weight:700;text-transform:uppercase;line-height:1.2}
 .title{font-size:19px;font-weight:800;line-height:1.2}
@@ -153,7 +154,7 @@ h4{font-size:13px;font-weight:800;color:var(--sub);margin-bottom:8px}
 
 <script>
 var KEYS=[["wardrobe","옷장"],["bag","가방"],["enhance","강화"],["shop","상점"],["craft","제작"],["market","거래소"],["quest","퀘스트"],["reward","보상"],["settings","설정"]];
-var S={tab:{},mail:0,bag:1,shopPage:1,open:null};
+var S={tab:{},mail:0,bag:1,shopPage:1,open:null,pos:{x:0,y:0}};
 function seg(k,list){var a=S.tab[k]||0;return '<div class="seg">'+list.map(function(t,i){return '<button data-tab="'+i+'" class="'+(i==a?'on':'')+'">'+t+'</button>'}).join('')+'</div>'}
 function shell(en,ko,body,foot,cur,cls){
   return '<div class="modal'+(cls?' '+cls:'')+'"><div class="hd"><div class="t"><div class="eyebrow">'+en+'</div><div class="title">'+ko+'</div></div>'+
@@ -278,10 +279,33 @@ V.settings=function(){
 
 var dim=document.getElementById('dim'),tb=document.getElementById('tb');
 tb.innerHTML=KEYS.map(function(k){return '<button data-k="'+k[0]+'">'+k[1]+'</button>'}).join('');
-function open(k){S.open=k;dim.innerHTML=k?V[k]():'';dim.style.display=k?'flex':'none';
+function open(k,resetPos){
+  if(resetPos||k!==S.open)S.pos={x:0,y:0};
+  S.open=k;dim.innerHTML=k?V[k]():'';dim.style.display=k?'flex':'none';
+  var m=dim.querySelector('.modal');
+  if(m&&(S.pos.x||S.pos.y))m.style.transform='translate('+S.pos.x+'px,'+S.pos.y+'px)';
   [].forEach.call(tb.children,function(b){b.className=b.getAttribute('data-k')==k?'on':''});
   try{var u=new URL(location.href);if(k)u.searchParams.set('modal',k);else u.searchParams.delete('modal');history.replaceState(null,'',u)}catch(e){}}
-tb.addEventListener('click',function(e){var k=e.target.getAttribute('data-k');if(k){S.tab[k]=S.tab[k]||0;open(k)}});
+tb.addEventListener('click',function(e){var k=e.target.getAttribute('data-k');if(k){S.tab[k]=S.tab[k]||0;open(k,true)}});
+var drag=null;
+dim.addEventListener('pointerdown',function(e){
+  var hd=e.target.closest('.hd');
+  if(!hd||e.target.closest('[data-close]'))return;
+  var m=dim.querySelector('.modal');if(!m)return;
+  hd.classList.add('dragging');
+  drag={sx:e.clientX-S.pos.x,sy:e.clientY-S.pos.y,m:m,hd:hd};
+  hd.setPointerCapture&&hd.setPointerCapture(e.pointerId);
+});
+window.addEventListener('pointermove',function(e){
+  if(!drag)return;
+  S.pos.x=e.clientX-drag.sx;S.pos.y=e.clientY-drag.sy;
+  drag.m.style.transform='translate('+S.pos.x+'px,'+S.pos.y+'px)';
+});
+window.addEventListener('pointerup',function(){
+  if(!drag)return;
+  drag.hd.classList.remove('dragging');
+  drag=null;
+});
 dim.addEventListener('click',function(e){
   var t=e.target;
   if(t===dim||t.closest('[data-close]')){open(null);return}

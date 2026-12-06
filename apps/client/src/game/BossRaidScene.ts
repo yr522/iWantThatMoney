@@ -11,6 +11,8 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import type { SkillCutInData } from '../components/CombatHudShared';
 
 export interface BossRaidHudSnapshot {
   hp: number;
@@ -30,6 +32,7 @@ export interface BossRaidHudSnapshot {
   potions: number;
   hasAiCompanion: boolean;
   sealsAlive: number;
+  activeCutIn: SkillCutInData | null;
   status: 'fighting' | 'victory' | 'defeat';
   clearTimeSec?: number;
   reward?: {
@@ -113,6 +116,7 @@ export class BossRaidScene {
   // Player
   private playerContainer = new PIXI.Container();
   private playerSprite!: PIXI.Sprite;
+  private playerBarsG = new PIXI.Graphics();
   private playerTextures: Record<string, PIXI.Texture> = {};
   private px = 250;
   private py = 435;
@@ -129,6 +133,7 @@ export class BossRaidScene {
   // Optional AI Healer Companion ("동료 치유사 세라")
   private aiContainer: PIXI.Container | null = null;
   private aiSprite: PIXI.Sprite | null = null;
+  private aiBarsG: PIXI.Graphics | null = null;
   private aiTextures: Record<string, PIXI.Texture> = {};
   private aiX = 160;
   private aiY = 445;
@@ -178,6 +183,10 @@ export class BossRaidScene {
   private hudEmitTimer = 0;
   private status: 'fighting' | 'victory' | 'defeat' = 'fighting';
   private rewardData: BossRaidHudSnapshot['reward'];
+  private activeCutIn: SkillCutInData | null = null;
+  private cutInTimer = 0;
+  private cutInSeq = 0;
+  private inputLocked = false;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -295,7 +304,7 @@ export class BossRaidScene {
     this.playerSprite = new PIXI.Sprite(this.playerTextures['idle_0']);
     this.playerSprite.anchor.set(0.5, 0.94);
     this.playerSprite.scale.set(1.68);
-    this.playerContainer.addChild(this.playerSprite);
+    this.playerContainer.addChild(this.playerSprite, this.playerBarsG);
     this.playerContainer.position.set(this.px, this.py);
     this.entityLayer.addChild(this.playerContainer);
   }
@@ -337,7 +346,8 @@ export class BossRaidScene {
     tag.anchor.set(0.5, 0);
     tag.position.set(0, 6);
 
-    this.aiContainer.addChild(this.aiSprite, tag);
+    this.aiBarsG = new PIXI.Graphics();
+    this.aiContainer.addChild(this.aiSprite, this.aiBarsG, tag);
     this.aiContainer.position.set(this.aiX, this.aiY);
     this.entityLayer.addChild(this.aiContainer);
   }
@@ -431,7 +441,7 @@ export class BossRaidScene {
   }
 
   public triggerBasicAttack() {
-    if (this.status !== 'fighting' || this.basicAtkCd > 0) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.basicAtkCd > 0) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
@@ -446,7 +456,7 @@ export class BossRaidScene {
   }
 
   public triggerSkill(index: 0 | 1 | 2) {
-    if (this.status !== 'fighting') return;
+    if (this.inputLocked || this.status !== 'fighting') return;
     const cls = STARTER_CLASSES[this.profile.classId];
     const skill: ClassSkillDef = cls.skills[index];
     if (this.skillCds[index] > 0 || this.mp < skill.mpCost) return;
@@ -455,6 +465,19 @@ export class BossRaidScene {
     this.skillCds[index] = skill.cooldownSec;
     this.attackAnimTimer = 0.34;
     const colorNum = parseInt(skill.color.replace('#', ''), 16);
+
+    if (index === 2) {
+      this.cutInSeq += 1;
+      this.activeCutIn = {
+        id: this.cutInSeq,
+        slot: 0,
+        speakerName: this.profile.nickname,
+        skillName: skill.name,
+        accentColor: skill.color,
+        cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+      };
+      this.cutInTimer = 1.65;
+    }
 
     if (skill.kind === 'heal' || skill.kind === 'shield') {
       audioManager.playHeal();
@@ -493,12 +516,24 @@ export class BossRaidScene {
   }
 
   public triggerDash() {
-    if (this.status !== 'fighting' || this.dashCd > 0) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.dashCd > 0) return;
     this.dashCd = 1.4;
     this.invulnTimer = 0.48;
     this.spawnDashAfterimage();
-    const moveDirX = this.virtualDir.x || (this.keys.has('a') || this.keys.has('arrowleft') ? -1 : this.keys.has('d') || this.keys.has('arrowright') ? 1 : this.pFacing);
-    const moveDirY = this.virtualDir.y || (this.keys.has('w') || this.keys.has('arrowup') ? -1 : this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0);
+    const moveDirX =
+      this.virtualDir.x ||
+      (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)
+        ? -1
+        : isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)
+          ? 1
+          : this.pFacing);
+    const moveDirY =
+      this.virtualDir.y ||
+      (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)
+        ? -1
+        : isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)
+          ? 1
+          : 0);
     const len = Math.hypot(moveDirX, moveDirY) || 1;
     this.px = Math.max(60, Math.min(ARENA_W - 60, this.px + (moveDirX / len) * 155));
     this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (moveDirY / len) * 110));
@@ -506,7 +541,7 @@ export class BossRaidScene {
   }
 
   public triggerPotion() {
-    if (this.status !== 'fighting' || this.potions <= 0 || this.hp >= this.maxHp) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.potions <= 0 || this.hp >= this.maxHp) return;
     this.potions -= 1;
     this.onConsumePotion();
     const heal = Math.round(this.maxHp * 0.5);
@@ -745,24 +780,34 @@ export class BossRaidScene {
     this.floatingTexts.push({ text, vy: -58, life: 0.8, maxLife: 0.8 });
   }
 
+  public setInputLocked(locked: boolean) {
+    this.inputLocked = locked;
+    if (locked) {
+      this.keys.clear();
+      this.virtualDir = { x: 0, y: 0 };
+    }
+  }
+
   private handleKeyDown(e: KeyboardEvent) {
+    if (this.inputLocked) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const k = e.key.toLowerCase();
-    this.keys.add(k);
-    if (k === 'z' || k === '1') this.triggerSkill(0);
-    else if (k === 'x' || k === '2') this.triggerSkill(1);
-    else if (k === 'c' || k === '3') this.triggerSkill(2);
-    else if (k === 'v' || k === 'r') this.triggerPotion();
-    else if (k === 'j') this.triggerBasicAttack();
-    else if (k === ' ' || k === 'shift') {
+    const code = e.code;
+    this.keys.add(code);
+    if (e.repeat) return;
+    if (code === COMBAT_KEYS.SKILL_CODES[0] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[0]) this.triggerSkill(0);
+    else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
+    else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
+    else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
+    else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
+    else if (COMBAT_KEYS.DASH_CODES.includes(code as (typeof COMBAT_KEYS.DASH_CODES)[number])) {
       e.preventDefault();
       this.triggerDash();
     }
   }
 
   private handleKeyUp(e: KeyboardEvent) {
-    this.keys.delete(e.key.toLowerCase());
+    this.keys.delete(e.code);
   }
 
   private update(ticker: PIXI.Ticker) {
@@ -773,6 +818,10 @@ export class BossRaidScene {
     }
 
     this.basicAtkCd = Math.max(0, this.basicAtkCd - dt);
+    if (this.cutInTimer > 0) {
+      this.cutInTimer -= dt;
+      if (this.cutInTimer <= 0) this.activeCutIn = null;
+    }
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
@@ -796,10 +845,10 @@ export class BossRaidScene {
       // Manual Movement (WASD / Arrows / Touch D-Pad)
       let dx = this.virtualDir.x;
       let dy = this.virtualDir.y;
-      if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
-      if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
-      if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
-      if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) dx -= 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) dx += 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) dy -= 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) dy += 1;
 
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
@@ -818,6 +867,13 @@ export class BossRaidScene {
       else this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
       this.playerSprite.scale.x = 1.68 * this.pFacing;
       this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
+      drawOverheadBars(
+        this.playerBarsG,
+        -154,
+        this.hp / Math.max(1, this.maxHp),
+        this.mp / Math.max(1, this.maxMp),
+        56,
+      );
       this.playerContainer.position.set(this.px, this.py);
       this.playerContainer.zIndex = Math.round(this.py);
 
@@ -830,6 +886,9 @@ export class BossRaidScene {
         this.aiContainer.position.set(this.aiX, this.aiY);
         this.aiContainer.zIndex = Math.round(this.aiY);
         this.aiSprite.texture = this.aiTextures[`idle_${this.frame % 2}`];
+        if (this.aiBarsG) {
+          drawOverheadBars(this.aiBarsG, -142, 1, null, 48);
+        }
 
         this.aiHealCd -= dt;
         if (this.aiHealCd <= 0 && this.hp < this.maxHp * 0.8) {
@@ -1017,6 +1076,7 @@ export class BossRaidScene {
       potions: this.potions,
       hasAiCompanion: this.withAiCompanion,
       sealsAlive: this.seals.filter((s) => s.hp > 0).length,
+      activeCutIn: this.activeCutIn,
       status: this.status,
       clearTimeSec: this.status === 'victory' ? Number(this.elapsedSec.toFixed(1)) : undefined,
       reward: this.rewardData,

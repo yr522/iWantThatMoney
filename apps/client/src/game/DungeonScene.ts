@@ -12,6 +12,7 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
 
 export interface LootNotification {
   id: string;
@@ -382,6 +383,7 @@ export class DungeonScene {
   private floatingTexts: FloatingText[] = [];
   private keys = new Set<string>();
   private virtualDir = { x: 0, y: 0 };
+  private inputLocked = false;
   private hudEmitTimer = 0;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -855,8 +857,16 @@ export class DungeonScene {
     };
   }
 
-  public triggerBasicAttack() {
-    if (this.status !== 'fighting' || this.paused || this.basicAtkCd > 0) return;
+  public setInputLocked(locked: boolean) {
+    this.inputLocked = locked;
+    if (locked) {
+      this.keys.clear();
+      this.virtualDir = { x: 0, y: 0 };
+    }
+  }
+
+  public triggerBasicAttack(fromUser = true) {
+    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused || this.basicAtkCd > 0) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
@@ -871,8 +881,8 @@ export class DungeonScene {
     }
   }
 
-  public triggerSkill(index: 0 | 1 | 2) {
-    if (this.status !== 'fighting' || this.paused) return;
+  public triggerSkill(index: 0 | 1 | 2, fromUser = true) {
+    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused) return;
     const cls = STARTER_CLASSES[this.profile.classId];
     const skill: ClassSkillDef = cls.skills[index];
     if (this.skillCds[index] > 0 || this.mp < skill.mpCost) return;
@@ -924,7 +934,7 @@ export class DungeonScene {
   }
 
   public triggerDash() {
-    if (this.status !== 'fighting' || this.paused || this.dashCd > 0) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.dashCd > 0) return;
     this.dashCd = 1.5;
     this.invulnTimer = 0.45;
     this.spawnDashAfterimage();
@@ -933,7 +943,7 @@ export class DungeonScene {
   }
 
   public triggerPotion() {
-    if (this.status !== 'fighting' || this.paused || this.potions <= 0 || this.hp >= this.maxHp) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.potions <= 0 || this.hp >= this.maxHp) return;
     this.potions -= 1;
     this.onConsumePotion();
     const heal = Math.round(this.maxHp * 0.5);
@@ -1165,23 +1175,25 @@ export class DungeonScene {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    if (this.inputLocked) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const k = e.key.toLowerCase();
-    this.keys.add(k);
-    if (k === 'z' || k === '1') this.triggerSkill(0);
-    else if (k === 'x' || k === '2') this.triggerSkill(1);
-    else if (k === 'c' || k === '3') this.triggerSkill(2);
-    else if (k === 'v' || k === 'r') this.triggerPotion();
-    else if (k === 'j') this.triggerBasicAttack();
-    else if (k === ' ' || k === 'shift') {
+    const code = e.code;
+    this.keys.add(code);
+    if (e.repeat) return;
+    if (code === COMBAT_KEYS.SKILL_CODES[0] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[0]) this.triggerSkill(0);
+    else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
+    else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
+    else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
+    else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
+    else if (COMBAT_KEYS.DASH_CODES.includes(code as (typeof COMBAT_KEYS.DASH_CODES)[number])) {
       e.preventDefault();
       this.triggerDash();
     }
   }
 
   private handleKeyUp(e: KeyboardEvent) {
-    this.keys.delete(e.key.toLowerCase());
+    this.keys.delete(e.code);
   }
 
   private update(ticker: PIXI.Ticker) {
@@ -1242,10 +1254,10 @@ export class DungeonScene {
       // Manual input check
       let dx = this.virtualDir.x;
       let dy = this.virtualDir.y;
-      if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
-      if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
-      if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
-      if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) dx -= 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) dx += 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) dy -= 1;
+      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) dy += 1;
 
       const aliveEnemies = this.enemies.filter((e) => e.hp > 0);
       const HOME_X = 440;
@@ -1295,12 +1307,12 @@ export class DungeonScene {
             if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
           } else {
             const cls = STARTER_CLASSES[this.profile.classId];
-            if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2);
-            else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0);
+            if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2, false);
+            else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0, false);
             else if (this.skillCds[1] <= 0 && this.mp >= cls.skills[1].mpCost && (cls.skills[1].kind !== 'heal' || this.hp < this.maxHp * 0.72)) {
-              this.triggerSkill(1);
+              this.triggerSkill(1, false);
             } else {
-              this.triggerBasicAttack();
+              this.triggerBasicAttack(false);
             }
           }
         } else {
@@ -1383,15 +1395,13 @@ export class DungeonScene {
       this.playerSprite.scale.x = 1.65 * this.pFacing;
       this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
       // Overhead Red HP bar + Blue MP bar (MP bar ONLY on self character!)
-      this.playerBarsG.clear();
-      const pbw = 56;
-      const pby = -152;
-      const hpRatio = Math.max(0, Math.min(1, this.hp / Math.max(1, this.maxHp)));
-      const mpRatio = Math.max(0, Math.min(1, this.mp / Math.max(1, this.maxMp)));
-      this.playerBarsG.roundRect(-pbw / 2 - 1, pby - 1, pbw + 2, 8, 2).fill(0x181622);
-      this.playerBarsG.roundRect(-pbw / 2, pby, pbw * hpRatio, 6, 1.5).fill(0xef4444);
-      this.playerBarsG.roundRect(-pbw / 2 - 1, pby + 8, pbw + 2, 6, 2).fill(0x181622);
-      this.playerBarsG.roundRect(-pbw / 2, pby + 9, pbw * mpRatio, 4, 1).fill(0x38bdf8);
+      drawOverheadBars(
+        this.playerBarsG,
+        -152,
+        this.hp / Math.max(1, this.maxHp),
+        this.mp / Math.max(1, this.maxMp),
+        56,
+      );
 
       this.playerContainer.position.set(this.px, this.py);
       this.playerContainer.zIndex = Math.round(this.py);
@@ -1458,12 +1468,7 @@ export class DungeonScene {
         else ally.sprite.texture = ally.textures[`idle_${ally.frame % 2}`];
         ally.sprite.scale.x = 1.55 * ally.facing;
         // Overhead Red HP bar ONLY (no MP bar on companions)
-        ally.hpBar.clear();
-        const abw = 50;
-        const aby = -142;
-        const aHpRatio = Math.max(0, Math.min(1, ally.hp / Math.max(1, ally.maxHp)));
-        ally.hpBar.roundRect(-abw / 2 - 1, aby - 1, abw + 2, 7, 2).fill(0x181622);
-        ally.hpBar.roundRect(-abw / 2, aby, abw * aHpRatio, 5, 1.5).fill(0xef4444);
+        drawOverheadBars(ally.hpBar, -142, ally.hp / Math.max(1, ally.maxHp), null, 50);
 
         ally.container.position.set(ally.x, ally.y);
         ally.container.zIndex = Math.round(ally.y);

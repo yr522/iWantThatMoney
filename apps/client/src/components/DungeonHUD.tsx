@@ -1,9 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
-  Shield,
-  Heart,
-  Swords,
   Flame,
   FlaskConical,
   RotateCcw,
@@ -15,9 +12,11 @@ import {
   Users,
   Sparkles,
 } from 'lucide-react';
-import type { CharacterProfile, StarterClassId } from '@moratorium/shared';
+import type { CharacterProfile } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
-import type { DungeonHudSnapshot, DungeonPartyMemberSnapshot } from '../game/DungeonScene';
+import type { DungeonHudSnapshot } from '../game/DungeonScene';
+import { COMBAT_KEYS } from '../game/combatKeys';
+import { PartyPortraitCard, SkillCutInOverlay } from './CombatHudShared';
 
 interface Props {
   profile: CharacterProfile;
@@ -33,11 +32,12 @@ interface Props {
   onRetry: () => void;
   onSetPartySize: (size: 1 | 2 | 3 | 4) => void;
   onSendPartyChat: (text: string) => void;
+  onInputLock?: (locked: boolean) => void;
 }
 
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
 const DUNGEON_NAME = '잔광의 숲';
-const SKILL_KEYS: ReadonlyArray<string> = ['Z', 'X', 'C'];
+const SKILL_KEYS = COMBAT_KEYS.SKILL_LABELS;
 
 const pct = (v: number, max: number) => Math.max(0, Math.min(100, (v / Math.max(1, max)) * 100));
 
@@ -48,81 +48,6 @@ function formatCompactNum(n: number): string {
   if (abs >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
   return String(Math.floor(n));
 }
-
-const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
-  switch (classId) {
-    case 'knight':
-      return <Shield className="w-3.5 h-3.5 text-[#F2D694] shrink-0" />;
-    case 'healer':
-      return <Heart className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />;
-    case 'mage':
-      return <Sparkles className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />;
-    case 'swordsman':
-      return <Swords className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />;
-  }
-};
-
-const PartyCard: React.FC<{
-  member: DungeonPartyMemberSnapshot;
-  shieldActive: boolean;
-  isRecentSpeaker: boolean;
-}> = ({ member, shieldActive, isRecentSpeaker }) => {
-  const isRight = member.slot >= 2;
-  const sizeCls = 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
-  const slideCls = isRecentSpeaker
-    ? isRight
-      ? '-translate-x-5 md:-translate-x-9'
-      : 'translate-x-5 md:translate-x-9'
-    : 'translate-x-0';
-
-  return (
-    <div
-      className={`pointer-events-none flex items-start gap-2.5 transition-transform duration-500 ease-out ${slideCls} ${
-        isRight ? 'flex-row-reverse' : 'flex-row'
-      }`}
-    >
-      {/* Tall vertical rectangular portrait (1.5x scale for 2:2 split, or fitted for 4-left stack) */}
-      <div className="relative shrink-0">
-        <div className={`${sizeCls} rounded-2xl p-[1.5px] bg-gradient-to-b from-[#F5DC9F] via-[#D9B15F] to-[#8C6D32] shadow-[0_8px_24px_rgba(4,8,22,0.65)]`}>
-          <div className="w-full h-full rounded-[14px] overflow-hidden bg-[#12192E] relative">
-            <img
-              src={member.portraitUrl}
-              alt={member.nickname}
-              draggable={false}
-              className="w-full h-full object-cover object-top select-none"
-            />
-            <div className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[#090E1E]/80 to-transparent" />
-          </div>
-        </div>
-        <span className={`party-badge absolute -top-1.5 ${isRight ? '-right-1.5' : '-left-1.5'}`}>
-          {member.slot + 1}P
-        </span>
-      </div>
-
-      {/* Beside portrait: Class icon + Nickname (NO HP/MP bars, NO class name text) + Speech bubble */}
-      <div className={`flex flex-col gap-2 pt-1 ${isRight ? 'items-end' : 'items-start'}`}>
-        <div className="glass glass-pill px-2.5 py-1 flex items-center gap-1.5 max-w-[140px] md:max-w-[170px]">
-          <ClassIcon classId={member.classId} />
-          <span className="text-xs md:text-[13px] font-bold text-white truncate">{member.nickname}</span>
-          {member.isSelf && shieldActive && <Shield className="w-3 h-3 text-sky-300 shrink-0" />}
-        </div>
-
-        {/* Flat cream speech bubble (no border, generous padding, up to 300px wide) */}
-        {member.bubbleText && (
-          <div
-            key={member.bubbleText}
-            className={`cream-bubble relative px-4 py-2.5 md:px-5 md:py-3 w-max max-w-[200px] md:max-w-[300px] text-xs md:text-[13.5px] font-semibold leading-relaxed break-words ${
-              isRight ? 'tail-right' : 'tail-left'
-            }`}
-            style={{ ['--bubble-origin' as string]: isRight ? 'right center' : 'left center' }}
-          >
-            {member.bubbleText}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
 
 export const DungeonHUD: React.FC<Props> = ({
   profile,
@@ -135,12 +60,17 @@ export const DungeonHUD: React.FC<Props> = ({
   onRetry,
   onSetPartySize,
   onSendPartyChat,
+  onInputLock,
 }) => {
   const [chat, setChat] = useState('');
   const [partyPopupOpen, setPartyPopupOpen] = useState(false);
   const [partyHovered, setPartyHovered] = useState(false);
   const [isHoverDevice, setIsHoverDevice] = useState(true);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    onInputLock?.(exitConfirmOpen || hud.status !== 'fighting');
+  }, [exitConfirmOpen, hud.status, onInputLock]);
 
   // Distinguish PC (hover-only) vs Mobile/Touch (tap-toggle only)
   useEffect(() => {
@@ -183,68 +113,21 @@ export const DungeonHUD: React.FC<Props> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20">
-      {/* ================= ULTIMATE CUT-IN (프로필 UI보다 윗 레이어 z-30 · 순수 검정 배경 · 좌우 페이드 일러스트 슬라이드 · 잔상 글씨 · 방향성 발광 테두리) ================= */}
-      {hud.activeCutIn && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden" aria-hidden>
-          <div className="w-[130%] shrink-0" style={{ transform: 'rotate(-5deg)' }}>
-            <div key={hud.activeCutIn.id} className="skill-cutin relative">
-              <div className="cutin-goldline cutin-goldline-top" />
-              <div className="relative h-[24vh] min-h-[120px] max-h-[260px] overflow-hidden bg-black flex items-center justify-center">
-                {/* Centered eye-crop illustration with subtle left/right alpha fade & right->left slide-in */}
-                <img
-                  src={hud.activeCutIn.cutInUrl}
-                  alt=""
-                  draggable={false}
-                  className="cutin-art h-full w-[78%] max-w-[1040px] object-cover object-center select-none"
-                />
-                {/* Caster name (pulled closer to center, larger size) with ghost echo burst */}
-                <div className="absolute left-[22%] md:left-[24%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
-                  <span className="party-badge">{hud.activeCutIn.slot + 1}P</span>
-                  <div className="relative">
-                    <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl font-extrabold text-[#F2D694] whitespace-nowrap">
-                      {hud.activeCutIn.speakerName}
-                    </span>
-                    <span className="relative font-editorial text-3xl md:text-5xl font-extrabold text-white rpg-text-outline whitespace-nowrap">
-                      {hud.activeCutIn.speakerName}
-                    </span>
-                  </div>
-                </div>
-                {/* Skill name (pulled closer to center) with ghost echo burst */}
-                <div className="absolute right-[22%] md:right-[24%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
-                  <span className="eyebrow !text-[#F2D694] tracking-[0.3em]">✦ ULTIMATE</span>
-                  <div className="relative">
-                    <span
-                      className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl text-[#FFF7D6] whitespace-nowrap"
-                      style={{ textShadow: `0 0 24px ${hud.activeCutIn.accentColor}` }}
-                    >
-                      {hud.activeCutIn.skillName}
-                    </span>
-                    <span
-                      className="relative font-editorial text-3xl md:text-5xl text-[#FBF3DF] whitespace-nowrap"
-                      style={{ textShadow: `0 0 18px ${hud.activeCutIn.accentColor}, 0 2px 4px rgba(0,0,0,0.85)` }}
-                    >
-                      {hud.activeCutIn.skillName}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="cutin-goldline cutin-goldline-bottom" />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ================= ULTIMATE CUT-IN ================= */}
+      <SkillCutInOverlay cutIn={hud.activeCutIn} />
 
       {/* ================= HUD CONTROLS ================= */}
-      <div className="absolute inset-0 z-20">
+      <div className="absolute inset-0 z-20" inert={exitConfirmOpen || hud.status !== 'fighting' ? true : undefined}>
         {/* ---- Left vertically-centered column (1P & 2P — locked A-layout for Idle Dungeon) ---- */}
         {leftMembers.length > 0 && (
           <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px]">
             {leftMembers.map((m) => (
-              <PartyCard
+              <PartyPortraitCard
                 key={m.slot}
                 member={m}
                 shieldActive={hud.shieldActive}
                 isRecentSpeaker={hud.lastSpeakerSlot === m.slot}
+                layout="a"
               />
             ))}
           </div>
@@ -254,11 +137,12 @@ export const DungeonHUD: React.FC<Props> = ({
         {rightMembers.length > 0 && (
           <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px]">
             {rightMembers.map((m) => (
-              <PartyCard
+              <PartyPortraitCard
                 key={m.slot}
                 member={m}
                 shieldActive={hud.shieldActive}
                 isRecentSpeaker={hud.lastSpeakerSlot === m.slot}
+                layout="a"
               />
             ))}
           </div>

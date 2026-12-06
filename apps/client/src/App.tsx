@@ -1210,6 +1210,7 @@ export function App() {
             onRetry={() => setDungeonRunId((n) => n + 1)}
             onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
             onSendPartyChat={(txt) => dungeonSceneRef.current?.sendPartyChat(txt, 0)}
+            onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}
           />
         )}
 
@@ -1226,6 +1227,7 @@ export function App() {
             onPotion={() => bossSceneRef.current?.triggerPotion()}
             onExitPlaza={handleExitBossRaid}
             onRetry={() => setDungeonRunId((n) => n + 1)}
+            onInputLock={(locked) => bossSceneRef.current?.setInputLocked(locked)}
           />
         )}
       </div>

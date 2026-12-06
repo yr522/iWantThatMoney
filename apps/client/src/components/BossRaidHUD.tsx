@@ -92,7 +92,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       nickname: '치유사 세라',
       classId: 'healer',
       isSelf: false,
-      portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
+      portraitUrl: './assets/temp-cutin/p2-portrait.jpg',
       bubbleText: null,
     });
   }

@@ -643,14 +643,20 @@ export class DungeonScene {
     this.emitHud();
   }
 
-  private triggerCutIn(slot: 0 | 1 | 2 | 3, speakerName: string, skillName: string, accentColor: string) {
+  private triggerCutIn(
+    slot: 0 | 1 | 2 | 3,
+    speakerName: string,
+    skillName: string,
+    accentColor: string,
+    cutInUrl = './assets/temp-cutin/robin-cutin.jpg',
+  ) {
     this.cutInSeq += 1;
     this.activeCutIn = {
       id: this.cutInSeq,
       slot,
       speakerName,
       skillName,
-      cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+      cutInUrl,
       accentColor,
     };
     this.cutInTimer = 1.65;
@@ -708,13 +714,24 @@ export class DungeonScene {
       container.position.set(startX, startY);
       this.entityLayer.addChild(container);
 
+      const portraitUrls = [
+        './assets/temp-cutin/p2-portrait.jpg',
+        './assets/temp-cutin/p3-portrait.jpg',
+        './assets/temp-cutin/p4-portrait.webp',
+      ];
+      const cutInUrls = [
+        './assets/temp-cutin/p2-cutin.jpg',
+        './assets/temp-cutin/p3-cutin.jpg',
+        './assets/temp-cutin/p4-cutin.webp',
+      ];
+
       this.companions.push({
         slot: preset.slot,
         id: preset.id,
         nickname: preset.nickname,
         classId: preset.classId,
-        portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
-        cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+        portraitUrl: portraitUrls[i] ?? './assets/temp-cutin/robin-portrait.jpg',
+        cutInUrl: cutInUrls[i] ?? './assets/temp-cutin/robin-cutin.jpg',
         x: startX,
         y: startY,
         homeOffsetX: preset.homeOffsetX,
@@ -1538,7 +1555,7 @@ export class DungeonScene {
             ally.atkCd = 0.65;
             ally.attackAnimTimer = 0.36;
             const colorNum = parseInt(ult.color.replace('#', ''), 16);
-            this.triggerCutIn(ally.slot, ally.nickname, ult.name, ult.color);
+            this.triggerCutIn(ally.slot, ally.nickname, ult.name, ult.color, ally.cutInUrl);
             const ultDmg = Math.round(this.atk * ult.powerMultiplier * 0.85);
             if (ult.kind === 'heal' || ult.kind === 'shield') {
               const heal = Math.round(this.maxHp * 0.28);

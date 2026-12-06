@@ -937,12 +937,10 @@ export class DungeonScene {
 
       const aliveEnemies = this.enemies.filter((e) => e.hp > 0);
       const HOME_X = 440;
-      const ENGAGE_STOP_X = 720;
-      const MAX_AUTO_X = 630;
-      const MIN_AUTO_X = 240;
+      const ENGAGE_STOP_X = 640;
 
       // 2-Phase Conveyor State Machine with strict hysteresis:
-      // - 'advancing' -> 'engaged' when lead enemy enters center zone (x <= 720)
+      // - 'advancing' -> 'engaged' when lead enemy enters center zone (x <= 640)
       // - 'engaged' -> 'advancing' ONLY when all enemies in pack are defeated!
       let leadEnemyX = Infinity;
       for (const e of aliveEnemies) {
@@ -957,25 +955,14 @@ export class DungeonScene {
       const isAdvancing = this.encounterState === 'advancing';
       const hasManualInput = dx !== 0 || dy !== 0;
 
-      // AUTO-HUNT AI (중앙 고정 + 유동 교전) when no manual directional input
+      // Clean, decisive AUTO-HUNT AI (no kiting/evasion jitter, always attacks cleanly in center!)
       if (this.autoHunt && !hasManualInput) {
         // 1. Auto-potion if low HP
         if (this.hp < this.maxHp * 0.42 && this.potions > 0) {
           this.triggerPotion();
         }
-        // 2. Check if standing inside an enemy telegraph -> Auto-Dash!
-        const danger = aliveEnemies.find((en) => {
-          if (en.telegraphTimer <= 0 || en.telegraphTimer > 0.45) return false;
-          const rx = en.telegraphRadius;
-          const ry = en.telegraphRadius * 0.52;
-          return Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry) <= 1.05;
-        });
-        if (danger && this.dashCd <= 0) {
-          // Prefer dashing back toward center rather than into the right wall
-          this.pFacing = this.px > HOME_X ? -1 : this.px > danger.telegraphX ? 1 : -1;
-          this.triggerDash();
-        } else if (!isAdvancing && aliveEnemies.length > 0) {
-          // 3. Engaged combat: dynamic fluid movement around center!
+        if (!isAdvancing && aliveEnemies.length > 0) {
+          // 2. Engaged combat: approach nearest enemy directly and attack without hesitation
           let nearest = aliveEnemies[0];
           let minD = Math.hypot(nearest.x - this.px, nearest.y - this.py);
           for (const e of aliveEnemies) {
@@ -986,32 +973,15 @@ export class DungeonScene {
             }
           }
           const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
-          const desiredDist = isRanged ? 215 : 86;
+          const desiredDist = isRanged ? 230 : 105;
           const ddx = nearest.x - this.px;
           const ddy = nearest.y - this.py;
           this.pFacing = ddx >= 0 ? 1 : -1;
 
-          // Keep player dynamically anchored around center band (never drifting permanently to right edge)
-          if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 28) {
-            if (Math.abs(ddx) > desiredDist) {
-              const wantRight = ddx > 0;
-              if (wantRight && this.px >= MAX_AUTO_X) {
-                // Hold center stance while enemy closes the remaining gap
-                dx = 0;
-              } else if (!wantRight && this.px <= MIN_AUTO_X) {
-                dx = 0;
-              } else {
-                dx = Math.sign(ddx);
-              }
-            }
-            if (Math.abs(ddy) > 22) dy = Math.sign(ddy);
+          if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 36) {
+            if (Math.abs(ddx) > desiredDist) dx = Math.sign(ddx);
+            if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
           } else {
-            // Subtle fluid combat micro-positioning + skills/basic attack
-            if (isRanged && Math.abs(ddx) < 120 && this.px > MIN_AUTO_X + 20) {
-              dx = -0.45; // ranged kiting step back toward center
-            } else if (this.px > MAX_AUTO_X - 40 && ddx > 40) {
-              dx = -0.25; // gentle drift back toward center
-            }
             const cls = STARTER_CLASSES[this.profile.classId];
             if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2);
             else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0);
@@ -1022,11 +992,11 @@ export class DungeonScene {
             }
           }
         } else {
-          // 4. Advancing phase: jog smoothly in center band while road & next pack scroll rapidly in!
+          // 3. Advancing phase: jog smoothly back to center while conveyor brings next wave in
           this.pFacing = 1;
-          if (this.px < HOME_X - 24) dx = 0.65;
-          else if (this.px > HOME_X + 24) dx = -0.75;
-          if (Math.abs(this.py - 430) > 14) dy = Math.sign(430 - this.py) * 0.45;
+          if (this.px < HOME_X - 20) dx = 0.75;
+          else if (this.px > HOME_X + 20) dx = -0.85;
+          if (Math.abs(this.py - 430) > 14) dy = Math.sign(430 - this.py) * 0.5;
         }
       }
 

@@ -803,6 +803,29 @@ button.fantasy-hud-pill:active,
   text-shadow: 0 0 8px rgba(124, 224, 255, 0.9);
 }
 
+/* Bottom-right loot toast: short slide-up -> hold -> smooth fade-out (no bounce) */
+.loot-toast {
+  animation: loot-toast-flow 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes loot-toast-flow {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  74% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skill-cutin {
     animation-name: skill-cutin-fade;

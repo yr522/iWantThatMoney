@@ -63,13 +63,14 @@ void main(void) {
 
   // 5. Vertical Light-to-Dark Depth Gradient (bright airy top -> grounded darker bottom)
   float topGlow = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.10;
-  float bottomShade = smoothstep(0.52, 1.0, uv.y) * 0.26;
+  float bottomShade = smoothstep(0.48, 1.0, uv.y) * 0.36;
   col = col * (1.0 + topGlow - bottomShade);
 
-  // 6. Edge Vignette
+  // 6. Edge Vignette (preserves bright upper sky/light while framing sides & bottom)
   vec2 centered = uv - 0.5;
   float dist = length(centered * vec2(1.15, 1.05));
-  float vig = 1.0 - smoothstep(0.44, 0.96, dist) * uVignette;
+  float vigTopPreserve = smoothstep(0.08, 0.45, uv.y);
+  float vig = 1.0 - smoothstep(0.42, 0.94, dist) * uVignette * (0.22 + 0.78 * vigTopPreserve);
   col *= vig;
 
   finalColor = vec4(col, base.a);
@@ -87,7 +88,7 @@ export function createAtmosphereFilter(): AtmosphereFilterHandle {
     uHumidity: { value: 0.26, type: 'f32' as const },
     uSunbeam: { value: 0.145, type: 'f32' as const },
     uBloom: { value: 0.34, type: 'f32' as const },
-    uVignette: { value: 0.22, type: 'f32' as const },
+    uVignette: { value: 0.30, type: 'f32' as const },
   };
 
   const filter = PIXI.Filter.from({

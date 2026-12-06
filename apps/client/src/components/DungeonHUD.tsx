@@ -280,18 +280,23 @@ export const DungeonHUD: React.FC<Props> = ({
               </div>
             </div>
           )}
+        </div>
 
-          {/* Live loot banner */}
-          {hud.recentLoot && (
-            <div className="glass glass-sparkle relative pl-1.5 pr-3.5 py-1.5 flex items-center gap-2 animate-bounce">
+        {/* ---- Bottom-right: Live loot toast (short slide-up -> hold -> fade-out, no bounce) ---- */}
+        {hud.recentLoot && (
+          <div className="pointer-events-none absolute right-2 md:right-4 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+0.75rem)] md:bottom-5 z-20">
+            <div
+              key={hud.recentLoot.id}
+              className="loot-toast glass glass-sparkle relative pl-1.5 pr-3.5 py-1.5 flex items-center gap-2"
+            >
               <span
                 className="w-7 h-7 rounded-lg border border-white/30 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]"
                 style={{ backgroundColor: hud.recentLoot.iconColor }}
               />
               <span className="text-xs font-bold text-white">{hud.recentLoot.name} 획득!</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills(Z,X,C) -> Potion(V) -> AUTO/2x -> Chat ---- */}
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)]">

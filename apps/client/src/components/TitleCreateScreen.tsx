@@ -8,6 +8,7 @@ import {
   OUTFIT_PRESETS,
   SKIN_PRESETS,
   STARTER_CLASSES,
+  maxExpForLevel,
 } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 
@@ -69,7 +70,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
       classId,
       level: 1,
       exp: 0,
-      maxExp: 100,
+      maxExp: maxExpForLevel(1),
       gold: 180,
       residualLight: 50,
       starShards: 2,

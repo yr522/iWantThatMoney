@@ -85,7 +85,17 @@ function loadLeaderboard(): RaidRankEntry[] {
 function loadProfile(): CharacterProfile | null {
   try {
     const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
-    return raw ? (JSON.parse(raw) as CharacterProfile) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CharacterProfile;
+    const normalizedLevel = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(parsed.level || 1)));
+    const normalizedMaxExp = maxExpForLevel(normalizedLevel);
+    const normalizedExp = Math.max(0, Math.min(Math.floor(parsed.exp || 0), normalizedMaxExp));
+    return {
+      ...parsed,
+      level: normalizedLevel,
+      maxExp: normalizedMaxExp,
+      exp: normalizedExp,
+    };
   } catch {
     return null;
   }
@@ -1169,6 +1179,23 @@ export function App() {
 
         {/* Plaza HUD or Photo Mode */}
         {screen === 'plaza' && !photoMode && (
+          <div
+            className="contents"
+            inert={
+              wardrobeOpen ||
+              inventoryOpen ||
+              shopOpen ||
+              marketOpen ||
+              questOpen ||
+              bossLobbyOpen ||
+              dungeonSelectOpen ||
+              socialHubOpen ||
+              settingsOpen ||
+              Boolean(selectedPlayer)
+                ? true
+                : undefined
+            }
+          >
           <PlazaHUD
             profile={profile}
             worldLight={worldLight}
@@ -1215,6 +1242,7 @@ export function App() {
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           />
+          </div>
         )}
 
         {screen === 'plaza' && photoMode && (

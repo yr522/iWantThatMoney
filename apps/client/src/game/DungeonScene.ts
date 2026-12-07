@@ -317,6 +317,7 @@ export class DungeonScene {
   private onHudUpdate: (snap: DungeonHudSnapshot) => void;
   private onConsumePotion: () => void;
   private enemyTexCache = new Map<string, PIXI.Texture>();
+  private loadedZoneAssetUrls = new Set<string>();
 
   private root = new PIXI.Container();
   private worldLayer = new PIXI.Container();
@@ -483,10 +484,15 @@ export class DungeonScene {
     this.app.ticker.add(this.update, this);
   }
 
-  private async safeLoadTexture(url?: string): Promise<PIXI.Texture | null> {
-    if (!url) return null;
+  private async safeLoadTexture(url?: string, trackZoneAsset = false): Promise<PIXI.Texture | null> {
+    if (!url || this.destroyed) return null;
     try {
       const tex = await PIXI.Assets.load<PIXI.Texture>(url);
+      if (this.destroyed) {
+        if (trackZoneAsset) void PIXI.Assets.unload(url).catch(() => {});
+        return null;
+      }
+      if (trackZoneAsset) this.loadedZoneAssetUrls.add(url);
       if (tex?.source) tex.source.scaleMode = 'nearest';
       return tex;
     } catch {
@@ -496,29 +502,29 @@ export class DungeonScene {
 
   private buildScrollingForestAndRoad() {
     const assets = this.zone.assets;
-    // Immediate neutral fallback while PNG layers load
+    // Wide neutral fallback covering full 21:9 + scroll range while PNG layers load
     const fallbackBg = new PIXI.Graphics();
-    fallbackBg.rect(0, 0, ARENA_W, 355).fill(assets.fallbackSkyHex);
-    fallbackBg.rect(0, 355, ARENA_W, 275).fill(assets.fallbackGroundHex);
+    fallbackBg.rect(-ARENA_W, 0, ARENA_W * 6, 355).fill(assets.fallbackSkyHex);
+    fallbackBg.rect(-ARENA_W, 355, ARENA_W * 6, 275).fill(assets.fallbackGroundHex);
     this.bgFarLayer.addChild(fallbackBg);
 
     const isForest = this.zone.id === 'zone1_forest';
 
     void Promise.all([
-      this.safeLoadTexture(assets.bg),
-      this.safeLoadTexture(assets.floor),
-      this.safeLoadTexture(assets.midPrimary),
-      this.safeLoadTexture(assets.midSecondary),
-      this.safeLoadTexture(assets.midFence),
-      this.safeLoadTexture(assets.fgPrimary),
-      this.safeLoadTexture(assets.fgSecondary),
+      this.safeLoadTexture(assets.bg, true),
+      this.safeLoadTexture(assets.floor, true),
+      this.safeLoadTexture(assets.midPrimary, true),
+      this.safeLoadTexture(assets.midSecondary, true),
+      this.safeLoadTexture(assets.midFence, true),
+      this.safeLoadTexture(assets.fgPrimary, true),
+      this.safeLoadTexture(assets.fgSecondary, true),
     ]).then(([bgTex, floorTex, mid1Tex, mid2Tex, midFenceTex, fg1Tex, fg2Tex]) => {
       if (this.destroyed) return;
 
-      // 1. BACKGROUND (0.2x parallax, mirrored 2*ARENA_W seamless cycle with left overhang i=-1..2)
+      // 1. BACKGROUND (0.2x parallax, mirrored 2*ARENA_W seamless cycle with 21:9 overhang i=-1..3)
       if (bgTex) {
         this.bgFarLayer.removeChildren();
-        for (let i = -1; i <= 2; i++) {
+        for (let i = -1; i <= 3; i++) {
           const sp = new PIXI.Sprite(bgTex);
           sp.width = ARENA_W;
           sp.height = 630;
@@ -650,10 +656,10 @@ export class DungeonScene {
         }
       }
 
-      // 3. FLOOR (flat horizontal road strip, mirrored 2*ARENA_W seamless cycle with left overhang i=-1..2)
+      // 3. FLOOR (flat horizontal road strip, mirrored 2*ARENA_W seamless cycle with 21:9 overhang i=-1..3)
       this.roadLayer.removeChildren();
       const underfill = new PIXI.Graphics();
-      underfill.rect(-ARENA_W, 440, ARENA_W * 5, 200).fill(assets.fallbackGroundHex);
+      underfill.rect(-ARENA_W, 440, ARENA_W * 6, 200).fill(assets.fallbackGroundHex);
       this.roadLayer.addChild(underfill);
 
       if (floorTex) {
@@ -675,7 +681,7 @@ export class DungeonScene {
           const rowScaleY = 1.52;
           const rowH = (solidBot - solidTop) * rowScaleY;
           for (let row = 0; row < 2; row++) {
-            for (let i = -1; i <= 2; i++) {
+            for (let i = -1; i <= 3; i++) {
               const sp = new PIXI.Sprite(floorTex);
               const mirrored = ((i % 2) + 2) % 2 === 1;
               sp.scale.set(mirrored ? -floorScaleX : floorScaleX, rowScaleY);
@@ -686,7 +692,7 @@ export class DungeonScene {
           }
         } else {
           const floorScaleY = targetH / Math.max(1, solidBot - solidTop);
-          for (let i = -1; i <= 2; i++) {
+          for (let i = -1; i <= 3; i++) {
             const sp = new PIXI.Sprite(floorTex);
             const mirrored = ((i % 2) + 2) % 2 === 1;
             sp.scale.set(mirrored ? -floorScaleX : floorScaleX, floorScaleY);
@@ -1002,7 +1008,7 @@ export class DungeonScene {
         attachSprite(cached);
       } else {
         void this.safeLoadTexture(mobDef.spriteUrl).then((tex) => {
-          if (!tex) return;
+          if (!tex || this.destroyed) return;
           this.enemyTexCache.set(mobDef.spriteUrl, tex);
           attachSprite(tex);
         });
@@ -1295,7 +1301,8 @@ export class DungeonScene {
     let gearItem: EquipmentItem | undefined;
 
     if (dropRealGear) {
-      gearItem = rollEquipmentDrop(this.stage, guaranteedRare);
+      // Scale dropped gear by zone tier (minLevel) + current stage
+      gearItem = rollEquipmentDrop(this.zone.minLevel + this.stage - 1, guaranteedRare);
       name = gearItem.name;
       rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
       colorHex = RARITY_META[gearItem.rarity].color;
@@ -1455,7 +1462,7 @@ export class DungeonScene {
   }
 
   private update(ticker: PIXI.Ticker) {
-    if (this.paused) return;
+    if (this.paused || this.inputLocked) return;
     const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
     this.shaderTime += rawDt;
     this.atmosphere?.setTime(this.shaderTime);
@@ -2116,6 +2123,12 @@ export class DungeonScene {
       Object.values(c.textures).forEach((t) => t.destroy(true));
     }
     this.companions = [];
+    this.enemyTexCache.clear();
     this.root.destroy({ children: true });
+    // Unload zone-specific background/prop PNGs from global PIXI.Assets cache to keep mobile memory low
+    for (const url of this.loadedZoneAssetUrls) {
+      void PIXI.Assets.unload(url).catch(() => {});
+    }
+    this.loadedZoneAssetUrls.clear();
   }
 }

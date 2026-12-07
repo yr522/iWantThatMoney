@@ -35,7 +35,8 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   const activeZone: DungeonZoneDef =
     DUNGEON_ZONE_LIST.find((z) => z.id === activeId) ?? DUNGEON_ZONE_LIST[0];
 
-  const cycleExp4P = Math.round(1.35 * (10 * activeZone.mobExp + activeZone.bossExp));
+  // Match DungeonScene.ts PARTY_EXP_BONUS[4] (+50%) with per-kill rounding
+  const cycleExp4P = 10 * Math.round(activeZone.mobExp * 1.5) + Math.round(activeZone.bossExp * 1.5);
   const cycleGold = 10 * activeZone.mobGold + activeZone.bossGold;
   const isOverLevel = playerLevel < activeZone.minLevel;
 

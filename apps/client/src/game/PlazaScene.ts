@@ -460,7 +460,7 @@ export class PlazaScene {
     const nameTag = new PIXI.Text({
       text: snapshot.isNpc ? `${badge}${snapshot.nickname}` : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`,
       style: {
-        fontFamily: 'Pretendard, sans-serif',
+        fontFamily: 'Esamanru, Pretendard, sans-serif',
         fontSize: 13,
         fontWeight: '700',
         fill: snapshot.isNpc ? '#FFF3C4' : '#FFFFFF',
@@ -487,7 +487,7 @@ export class PlazaScene {
     const bubbleText = new PIXI.Text({
       text: '',
       style: {
-        fontFamily: 'Pretendard, sans-serif',
+        fontFamily: 'Esamanru, Pretendard, sans-serif',
         fontSize: 12,
         fontWeight: '600',
         fill: '#2A231D',

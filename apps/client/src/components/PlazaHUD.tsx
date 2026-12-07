@@ -172,7 +172,7 @@ export const PlazaHUD: React.FC<Props> = ({
             <div className="flex-1 min-w-0">
               <div className="text-[13px] md:text-[14px] font-bold text-white truncate leading-tight">
                 <span className="font-accent text-[#F2D694] mr-1">Lv.{profile.level}</span>
-                {profile.nickname}
+                <span style={{ fontFamily: 'var(--font-editorial)' }}>{profile.nickname}</span>
               </div>
               <div className="text-[12px] text-white/64 truncate leading-tight mt-0.5">
                 {profile.advancedClass ?? cls.name}
@@ -235,7 +235,7 @@ export const PlazaHUD: React.FC<Props> = ({
         <button
           type="button"
           onClick={onEnterDungeon}
-          className="w-full min-h-[64px] rounded-xl bg-[#E5A032] hover:bg-[#F2D694] text-[#191610] text-[15px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+          className="w-full min-h-[66px] rounded-xl bg-[#E5A032] hover:bg-[#F2D694] text-[#191610] font-accent text-[18px] tracking-wide flex items-center justify-center gap-2 cursor-pointer transition"
         >
           <UiIcon id="dungeon" className="w-5 h-5" fallback={<Swords className="w-5 h-5" />} />
           일던 자동사냥
@@ -243,7 +243,7 @@ export const PlazaHUD: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenBossRaid}
-          className="w-full min-h-[46px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+          className="w-full min-h-[50px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white font-accent text-[16px] tracking-wide flex items-center justify-center gap-2 cursor-pointer transition"
         >
           <span className="text-[#F2D694] flex items-center">
             <UiIcon id="boss" className="w-4 h-4" fallback={<Shield className="w-4 h-4 text-[#F2D694]" />} />
@@ -269,6 +269,7 @@ export const PlazaHUD: React.FC<Props> = ({
       <div className="hidden md:block pointer-events-auto absolute left-5 bottom-5 w-[292px]">
         <section
           aria-label="광장 채팅"
+          style={{ fontFamily: 'var(--font-editorial)' }}
           className="relative bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5"
         >
           <div className="flex items-center justify-between mb-1.5 pl-0.5">
@@ -341,6 +342,7 @@ export const PlazaHUD: React.FC<Props> = ({
       <div className="hidden md:flex pointer-events-auto absolute right-5 bottom-5 items-end">
         <section
           aria-label="광장 메뉴"
+          style={{ fontFamily: 'var(--font-editorial)' }}
           className="relative grid grid-cols-8 gap-0.5 p-1 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px]"
         >
           {dockItems.map((it) => (
@@ -416,7 +418,10 @@ export const PlazaHUD: React.FC<Props> = ({
       {/* ================= MOBILE BOTTOM (< md) ================= */}
       <div className="md:hidden">
         {/* Chat preview or expanded chat */}
-        <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">
+        <div
+          style={{ fontFamily: 'var(--font-editorial)' }}
+          className="pointer-events-auto absolute inset-x-3 bottom-[84px]"
+        >
           {mobileChatOpen ? (
             <section className="bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5">
               <div className="flex items-center justify-between mb-1.5">
@@ -509,7 +514,10 @@ export const PlazaHUD: React.FC<Props> = ({
         </div>
 
         {/* Mobile Bottom Bar: [보스 / 일던 / 메뉴] <-> In-place horizontal scroll square menu bar */}
-        <div className="pointer-events-auto absolute inset-x-3 bottom-3">
+        <div
+          style={{ fontFamily: 'var(--font-editorial)' }}
+          className="pointer-events-auto absolute inset-x-3 bottom-3"
+        >
           {mobileMenuOpen ? (
             <div
               data-mobile-menu
@@ -539,7 +547,7 @@ export const PlazaHUD: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onOpenBossRaid}
-                className="min-h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white cursor-pointer"
+                className="min-h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 font-accent text-[14px] text-white cursor-pointer"
               >
                 <span className="text-[#F2D694] flex items-center">
                   <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px] text-[#F2D694]" />} />
@@ -549,7 +557,7 @@ export const PlazaHUD: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onEnterDungeon}
-                className="min-h-[54px] rounded-lg bg-[#E5A032] text-[#191610] flex flex-col items-center justify-center gap-1 text-[12px] font-bold cursor-pointer"
+                className="min-h-[54px] rounded-lg bg-[#E5A032] text-[#191610] flex flex-col items-center justify-center gap-1 font-accent text-[14px] cursor-pointer"
               >
                 <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
                 <span>일던</span>

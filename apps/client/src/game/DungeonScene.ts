@@ -352,6 +352,7 @@ export class DungeonScene {
   // Endless side-scrolling & auto-hunt state
   private runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   private scrollX = 0;
+  private midLoopW = ARENA_W;
   private scrollSpeed = 0;
   private encounterState: 'advancing' | 'engaged' = 'advancing';
   private autoHunt = true;
@@ -532,34 +533,86 @@ export class DungeonScene {
         }
       }
 
-      // 2. MID/FAR-GROUND (organic clustered props + breathing space, 1.0x synced to road top)
+      // 2. MID/FAR-GROUND (exact measured bottom-opaque anchors synced to road top edge y=350)
       if (mid1Tex || mid2Tex) {
         this.bgMidLayer.removeChildren();
-        const placements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = isForest
-          ? [
-              { x: 75, kind: 1, scaleH: 430, y: 362 },
-              { x: 215, kind: 2, scaleH: 305, y: 358, flip: true },
-              { x: 520, kind: 2, scaleH: 390, y: 364 },
-              { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
-              { x: 985, kind: 1, scaleH: 440, y: 365 },
-            ]
-          : [
-              { x: 165, kind: 1, scaleH: 350, y: 365 },
-              { x: 430, kind: 2, scaleH: 205, y: 364, flip: true },
-              { x: 775, kind: 1, scaleH: 315, y: 364, flip: true },
-              { x: 1015, kind: 2, scaleH: 215, y: 365 },
-            ];
-        for (let rep = 0; rep < 2; rep++) {
-          const offsetX = rep * ARENA_W;
-          for (const tp of placements) {
+        const midAnchors: Record<DungeonZoneId, { a1: number; a2: number }> = {
+          zone1_forest: { a1: 1.0, a2: 1.0 },
+          zone2_river: { a1: 0.972, a2: 0.825 },
+          zone3_wheat: { a1: 0.988, a2: 0.842 },
+          zone4_gate: { a1: 0.976, a2: 0.849 },
+          zone5_iris: { a1: 0.970, a2: 0.936 },
+        };
+        const { a1, a2 } = midAnchors[this.zone.id];
+
+        if (isForest) {
+          const placements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
+            { x: 75, kind: 1, scaleH: 430, y: 362 },
+            { x: 215, kind: 2, scaleH: 305, y: 358, flip: true },
+            { x: 520, kind: 2, scaleH: 390, y: 364 },
+            { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
+            { x: 985, kind: 1, scaleH: 440, y: 365 },
+          ];
+          for (let rep = 0; rep < 2; rep++) {
+            const offsetX = rep * ARENA_W;
+            for (const tp of placements) {
+              const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
+              if (!tex) continue;
+              const sp = new PIXI.Sprite(tex);
+              sp.anchor.set(0.5, 1.0);
+              const ratio = tp.scaleH / tex.height;
+              sp.scale.set(tp.flip ? -ratio : ratio, ratio);
+              sp.position.set(offsetX + tp.x, tp.y);
+              this.bgMidLayer.addChild(sp);
+            }
+          }
+        } else if (this.zone.id === 'zone3_wheat') {
+          // Wheat field: extend midground loop to 3*ARENA_W (3450px) so windmill appears RARELY (1 per 3 screens!)
+          this.midLoopW = ARENA_W * 3;
+          const baseWheatProps: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
+            { x: 240, kind: 2, scaleH: 190, y: 360 },
+            { x: 690, kind: 2, scaleH: 175, y: 358, flip: true },
+            { x: 1180, kind: 2, scaleH: 200, y: 360 },
+            { x: 1720, kind: 1, scaleH: 310, y: 362 }, // Single rare windmill per 3450px loop!
+            { x: 2210, kind: 2, scaleH: 185, y: 359, flip: true },
+            { x: 2680, kind: 2, scaleH: 195, y: 360 },
+            { x: 3120, kind: 2, scaleH: 178, y: 358, flip: true },
+          ];
+          // Draw main 3*ARENA_W band + wrap-around copy for first ARENA_W so loop wrap is seamless
+          for (const tp of baseWheatProps) {
             const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
             if (!tex) continue;
-            const sp = new PIXI.Sprite(tex);
-            sp.anchor.set(0.5, 1.0);
-            const ratio = tp.scaleH / tex.height;
-            sp.scale.set(tp.flip ? -ratio : ratio, ratio);
-            sp.position.set(offsetX + tp.x, tp.y);
-            this.bgMidLayer.addChild(sp);
+            const addCopy = (px: number) => {
+              const sp = new PIXI.Sprite(tex);
+              sp.anchor.set(0.5, tp.kind === 1 ? a1 : a2);
+              const ratio = tp.scaleH / tex.height;
+              sp.scale.set(tp.flip ? -ratio : ratio, ratio);
+              sp.position.set(px, tp.y);
+              this.bgMidLayer.addChild(sp);
+            };
+            addCopy(tp.x);
+            if (tp.x < ARENA_W + 200) addCopy(tp.x + this.midLoopW);
+          }
+        } else {
+          // Zones 2, 4, 5: grounded right onto road top edge (y=358..364) with measured bottom anchors
+          const placements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
+            { x: 165, kind: 1, scaleH: 345, y: 362 },
+            { x: 430, kind: 2, scaleH: 215, y: 360, flip: true },
+            { x: 775, kind: 1, scaleH: 310, y: 360, flip: true },
+            { x: 1015, kind: 2, scaleH: 225, y: 362 },
+          ];
+          for (let rep = 0; rep < 2; rep++) {
+            const offsetX = rep * ARENA_W;
+            for (const tp of placements) {
+              const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
+              if (!tex) continue;
+              const sp = new PIXI.Sprite(tex);
+              sp.anchor.set(0.5, tp.kind === 1 ? a1 : a2);
+              const ratio = tp.scaleH / tex.height;
+              sp.scale.set(tp.flip ? -ratio : ratio, ratio);
+              sp.position.set(offsetX + tp.x, tp.y);
+              this.bgMidLayer.addChild(sp);
+            }
           }
         }
         if (midFenceTex) {
@@ -575,16 +628,17 @@ export class DungeonScene {
         }
         if (fg1Tex) {
           const midProps: Array<{ x: number; w: number; y: number; flip?: boolean }> = [
-            { x: 145, w: 96, y: 369 },
-            { x: 435, w: 72, y: 366, flip: true },
-            { x: 740, w: 108, y: 370 },
-            { x: 1030, w: 80, y: 367, flip: true },
+            { x: 145, w: 96, y: 366 },
+            { x: 435, w: 72, y: 364, flip: true },
+            { x: 740, w: 108, y: 366 },
+            { x: 1030, w: 80, y: 365, flip: true },
           ];
-          for (let rep = 0; rep < 2; rep++) {
+          const reps = Math.ceil((this.midLoopW + ARENA_W) / ARENA_W);
+          for (let rep = 0; rep < reps; rep++) {
             const offsetX = rep * ARENA_W;
             for (const rk of midProps) {
               const sp = new PIXI.Sprite(fg1Tex);
-              sp.anchor.set(0.5, 1.0);
+              sp.anchor.set(0.5, 0.96);
               const ratio = rk.w / fg1Tex.width;
               sp.scale.set(rk.flip ? -ratio : ratio, ratio);
               sp.position.set(offsetX + rk.x, rk.y);
@@ -594,33 +648,48 @@ export class DungeonScene {
         }
       }
 
-      // 3. FLOOR (flat horizontal road strip, extended cleanly to bottom edge)
+      // 3. FLOOR (flat horizontal road strip, solid top aligned strictly to y=350, bottom to y=636)
       this.roadLayer.removeChildren();
       const underfill = new PIXI.Graphics();
-      underfill.rect(0, 355, ARENA_W * 2, 285).fill(assets.fallbackGroundHex);
+      underfill.rect(0, 440, ARENA_W * 2, 200).fill(assets.fallbackGroundHex);
       this.roadLayer.addChild(underfill);
 
       if (floorTex) {
-        // Exact measured opaque vertical bounds (yMin..yMax in 724px source) per zone floor PNG
-        const floorBounds: Record<DungeonZoneId, { minY: number; maxY: number }> = {
-          zone1_forest: { minY: 492, maxY: 668 },
-          zone2_river: { minY: 340, maxY: 720 },
-          zone3_wheat: { minY: 300, maxY: 720 },
-          zone4_gate: { minY: 616, maxY: 720 },
-          zone5_iris: { minY: 516, maxY: 720 },
+        // Measured solid (>=50% width opaque) vertical bounds per zone floor PNG
+        const floorBounds: Record<DungeonZoneId, { solidTop: number; solidBot: number }> = {
+          zone1_forest: { solidTop: 518, solidBot: 670 },
+          zone2_river: { solidTop: 368, solidBot: 722 },
+          zone3_wheat: { solidTop: 352, solidBot: 722 },
+          zone4_gate: { solidTop: 616, solidBot: 722 },
+          zone5_iris: { solidTop: 548, solidBot: 722 },
         };
-        const { minY, maxY } = floorBounds[this.zone.id];
-        const targetTop = 340;
-        const targetH = 296; // covers y=340..636 cleanly to bottom edge
+        const { solidTop, solidBot } = floorBounds[this.zone.id];
+        const targetTop = 350;
+        const targetH = 286; // covers y=350..636 with zero gap above road edge
         const floorTileW = ARENA_W;
         const floorScaleX = floorTileW / floorTex.width;
-        const floorScaleY = targetH / Math.max(1, maxY - minY);
-        for (let i = 0; i < 2; i++) {
-          const sp = new PIXI.Sprite(floorTex);
-          sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
-          sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
-          sp.y = targetTop - minY * floorScaleY;
-          this.roadLayer.addChild(sp);
+        if (this.zone.id === 'zone4_gate') {
+          // Cobblestone strip is thin (106px): stack 2 proportional rows to avoid vertical stretching
+          const rowScaleY = 1.52;
+          const rowH = (solidBot - solidTop) * rowScaleY;
+          for (let row = 0; row < 2; row++) {
+            for (let i = 0; i < 2; i++) {
+              const sp = new PIXI.Sprite(floorTex);
+              sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, rowScaleY);
+              sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
+              sp.y = targetTop + row * (rowH - 14) - solidTop * rowScaleY;
+              this.roadLayer.addChild(sp);
+            }
+          }
+        } else {
+          const floorScaleY = targetH / Math.max(1, solidBot - solidTop);
+          for (let i = 0; i < 2; i++) {
+            const sp = new PIXI.Sprite(floorTex);
+            sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
+            sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
+            sp.y = targetTop - solidTop * floorScaleY;
+            this.roadLayer.addChild(sp);
+          }
         }
       }
 
@@ -1554,7 +1623,7 @@ export class DungeonScene {
       if (worldShift > 0.01) {
         this.scrollX = (this.scrollX + worldShift) % ARENA_W;
         this.bgFarLayer.x = -((this.scrollX * 0.2) % ARENA_W);
-        this.bgMidLayer.x = -(this.scrollX % ARENA_W);
+        this.bgMidLayer.x = -(this.scrollX % this.midLoopW);
         this.roadLayer.x = -(this.scrollX % ARENA_W);
         this.fgLayer.x = -(this.scrollX % ARENA_W);
         for (const en of aliveEnemies) {

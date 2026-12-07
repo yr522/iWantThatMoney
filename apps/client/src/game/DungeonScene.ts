@@ -515,14 +515,15 @@ export class DungeonScene {
     ]).then(([bgTex, floorTex, mid1Tex, mid2Tex, midFenceTex, fg1Tex, fg2Tex]) => {
       if (this.destroyed) return;
 
-      // 1. BACKGROUND (0.2x parallax, mirrored seamless 2x)
+      // 1. BACKGROUND (0.2x parallax, mirrored 2*ARENA_W seamless cycle with left overhang i=-1..2)
       if (bgTex) {
         this.bgFarLayer.removeChildren();
-        for (let i = 0; i < 2; i++) {
+        for (let i = -1; i <= 2; i++) {
           const sp = new PIXI.Sprite(bgTex);
           sp.width = ARENA_W;
           sp.height = 630;
-          if (i % 2 === 1) {
+          const mirrored = ((i % 2) + 2) % 2 === 1;
+          if (mirrored) {
             sp.scale.x = -Math.abs(sp.scale.x);
             sp.x = (i + 1) * ARENA_W;
           } else {
@@ -553,7 +554,7 @@ export class DungeonScene {
             { x: 830, kind: 1, scaleH: 315, y: 357, flip: true },
             { x: 985, kind: 1, scaleH: 440, y: 365 },
           ];
-          for (let rep = 0; rep < 2; rep++) {
+          for (let rep = -1; rep < 3; rep++) {
             const offsetX = rep * ARENA_W;
             for (const tp of placements) {
               const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
@@ -567,18 +568,18 @@ export class DungeonScene {
             }
           }
         } else if (this.zone.id === 'zone3_wheat') {
-          // Wheat field: extend midground loop to 3*ARENA_W (3450px) so windmill appears RARELY (1 per 3 screens!)
+          // Wheat field: extend midground loop to 3*ARENA_W (3360px) so windmill appears RARELY (1 per 3 screens!)
           this.midLoopW = ARENA_W * 3;
           const baseWheatProps: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
             { x: 240, kind: 2, scaleH: 190, y: 360 },
             { x: 690, kind: 2, scaleH: 175, y: 358, flip: true },
             { x: 1180, kind: 2, scaleH: 200, y: 360 },
-            { x: 1720, kind: 1, scaleH: 310, y: 362 }, // Single rare windmill per 3450px loop!
+            { x: 1720, kind: 1, scaleH: 310, y: 362 }, // Single rare windmill per 3360px loop!
             { x: 2210, kind: 2, scaleH: 185, y: 359, flip: true },
             { x: 2680, kind: 2, scaleH: 195, y: 360 },
             { x: 3120, kind: 2, scaleH: 178, y: 358, flip: true },
           ];
-          // Draw main 3*ARENA_W band + wrap-around copy for first ARENA_W so loop wrap is seamless
+          // Draw left overhang (-midLoopW tail) + main 3*ARENA_W + right wrap (+midLoopW head) for zero-seam scrolling
           for (const tp of baseWheatProps) {
             const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
             if (!tex) continue;
@@ -591,17 +592,18 @@ export class DungeonScene {
               this.bgMidLayer.addChild(sp);
             };
             addCopy(tp.x);
-            if (tp.x < ARENA_W + 200) addCopy(tp.x + this.midLoopW);
+            if (tp.x < ARENA_W + 300) addCopy(tp.x + this.midLoopW);
+            if (tp.x > this.midLoopW - ARENA_W - 300) addCopy(tp.x - this.midLoopW);
           }
         } else {
-          // Zones 2, 4, 5: grounded right onto road top edge (y=358..364) with measured bottom anchors
+          // Zones 2, 4, 5: grounded right onto road top edge (y=358..364) with left & right overhang (rep=-1..2)
           const placements: Array<{ x: number; kind: 1 | 2; scaleH: number; y: number; flip?: boolean }> = [
             { x: 165, kind: 1, scaleH: 345, y: 362 },
             { x: 430, kind: 2, scaleH: 215, y: 360, flip: true },
             { x: 775, kind: 1, scaleH: 310, y: 360, flip: true },
             { x: 1015, kind: 2, scaleH: 225, y: 362 },
           ];
-          for (let rep = 0; rep < 2; rep++) {
+          for (let rep = -1; rep < 3; rep++) {
             const offsetX = rep * ARENA_W;
             for (const tp of placements) {
               const tex = tp.kind === 1 ? (mid1Tex ?? mid2Tex) : (mid2Tex ?? mid1Tex);
@@ -618,7 +620,7 @@ export class DungeonScene {
         if (midFenceTex) {
           const fenceW = ARENA_W / 4;
           const fenceScale = fenceW / midFenceTex.width;
-          for (let i = 0; i < 8; i++) {
+          for (let i = -4; i < 12; i++) {
             const sp = new PIXI.Sprite(midFenceTex);
             sp.anchor.set(0, 1.0);
             sp.scale.set(fenceScale);
@@ -633,8 +635,8 @@ export class DungeonScene {
             { x: 740, w: 108, y: 366 },
             { x: 1030, w: 80, y: 365, flip: true },
           ];
-          const reps = Math.ceil((this.midLoopW + ARENA_W) / ARENA_W);
-          for (let rep = 0; rep < reps; rep++) {
+          const reps = Math.ceil((this.midLoopW + ARENA_W * 2) / ARENA_W);
+          for (let rep = -1; rep < reps; rep++) {
             const offsetX = rep * ARENA_W;
             for (const rk of midProps) {
               const sp = new PIXI.Sprite(fg1Tex);
@@ -648,10 +650,10 @@ export class DungeonScene {
         }
       }
 
-      // 3. FLOOR (flat horizontal road strip, solid top aligned strictly to y=350, bottom to y=636)
+      // 3. FLOOR (flat horizontal road strip, mirrored 2*ARENA_W seamless cycle with left overhang i=-1..2)
       this.roadLayer.removeChildren();
       const underfill = new PIXI.Graphics();
-      underfill.rect(0, 440, ARENA_W * 2, 200).fill(assets.fallbackGroundHex);
+      underfill.rect(-ARENA_W, 440, ARENA_W * 5, 200).fill(assets.fallbackGroundHex);
       this.roadLayer.addChild(underfill);
 
       if (floorTex) {
@@ -673,27 +675,29 @@ export class DungeonScene {
           const rowScaleY = 1.52;
           const rowH = (solidBot - solidTop) * rowScaleY;
           for (let row = 0; row < 2; row++) {
-            for (let i = 0; i < 2; i++) {
+            for (let i = -1; i <= 2; i++) {
               const sp = new PIXI.Sprite(floorTex);
-              sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, rowScaleY);
-              sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
+              const mirrored = ((i % 2) + 2) % 2 === 1;
+              sp.scale.set(mirrored ? -floorScaleX : floorScaleX, rowScaleY);
+              sp.x = mirrored ? (i + 1) * floorTileW : i * floorTileW;
               sp.y = targetTop + row * (rowH - 14) - solidTop * rowScaleY;
               this.roadLayer.addChild(sp);
             }
           }
         } else {
           const floorScaleY = targetH / Math.max(1, solidBot - solidTop);
-          for (let i = 0; i < 2; i++) {
+          for (let i = -1; i <= 2; i++) {
             const sp = new PIXI.Sprite(floorTex);
-            sp.scale.set(i % 2 === 1 ? -floorScaleX : floorScaleX, floorScaleY);
-            sp.x = i % 2 === 1 ? (i + 1) * floorTileW : i * floorTileW;
+            const mirrored = ((i % 2) + 2) % 2 === 1;
+            sp.scale.set(mirrored ? -floorScaleX : floorScaleX, floorScaleY);
+            sp.x = mirrored ? (i + 1) * floorTileW : i * floorTileW;
             sp.y = targetTop - solidTop * floorScaleY;
             this.roadLayer.addChild(sp);
           }
         }
       }
 
-      // 4. FOREGROUND (larger perspective-scaled framing props at lower left/right corners)
+      // 4. FOREGROUND (larger perspective-scaled framing props with left & right overhang rep=-1..2)
       if (fg1Tex || fg2Tex) {
         this.fgLayer.removeChildren();
         const fgPlacements: Array<{ x: number; kind: 1 | 2; w: number; y: number; flip?: boolean }> = [
@@ -702,7 +706,7 @@ export class DungeonScene {
           { x: 845, kind: 1, w: 275, y: 648, flip: true },
           { x: 1030, kind: 2, w: 295, y: 642, flip: true },
         ];
-        for (let rep = 0; rep < 2; rep++) {
+        for (let rep = -1; rep < 3; rep++) {
           const offsetX = rep * ARENA_W;
           for (const fp of fgPlacements) {
             const tex = fp.kind === 1 ? (fg1Tex ?? fg2Tex) : (fg2Tex ?? fg1Tex);
@@ -1621,10 +1625,12 @@ export class DungeonScene {
       // Apply unified world conveyor shift to background, enemies, loot, VFX, and particles!
       const worldShift = conveyorShift + manualWorldShift;
       if (worldShift > 0.01) {
-        this.scrollX = (this.scrollX + worldShift) % ARENA_W;
-        this.bgFarLayer.x = -((this.scrollX * 0.2) % ARENA_W);
+        // Accumulate scrollX continuously so each layer wraps smoothly on its exact cycle
+        this.scrollX += worldShift;
+        const mirrorLoopW = ARENA_W * 2;
+        this.bgFarLayer.x = -((this.scrollX * 0.2) % mirrorLoopW);
         this.bgMidLayer.x = -(this.scrollX % this.midLoopW);
-        this.roadLayer.x = -(this.scrollX % ARENA_W);
+        this.roadLayer.x = -(this.scrollX % mirrorLoopW);
         this.fgLayer.x = -(this.scrollX % ARENA_W);
         for (const en of aliveEnemies) {
           en.x -= worldShift;

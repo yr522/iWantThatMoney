@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ShoppingBag } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Leaf, ShoppingBag, UtensilsCrossed } from 'lucide-react';
 import type { AccessoryId, CharacterProfile, OutfitId, ShopItemDef, WeaponId } from '@moratorium/shared';
-import { SHOP_ITEMS } from '@moratorium/shared';
+import { COOKING_RECIPES, SHOP_ITEMS } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -9,15 +9,19 @@ interface Props {
   profile: CharacterProfile;
   onClose: () => void;
   onBuyItem: (item: ShopItemDef) => void;
+  onGather: () => { msg: string };
+  onCookFood: (recipeId: string) => { ok: boolean; msg: string };
 }
 
 const PAGE_SIZE = 8;
 
-export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem }) => {
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onGather, onCookFood }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
   const [shopCat, setShopCat] = useState<'consumable' | 'weapon' | 'costume'>('consumable');
   const [page, setPage] = useState(1);
   const [selectedCraftIdx, setSelectedCraftIdx] = useState(0);
+  const [craftTab, setCraftTab] = useState<'gear' | 'life'>('gear');
+  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const isOwned = (item: ShopItemDef) => {
     if (item.category === 'outfit') return profile.unlockedOutfits.includes(item.targetId as OutfitId);
@@ -62,7 +66,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         onClose={onClose}
         currencies={{ gold: profile.gold, starShards: profile.starShards }}
         footer={
-          selectedCraft ? (
+          craftTab === 'gear' && selectedCraft ? (
             <>
               <span className="mr-auto text-[12px] text-[#4A5170]">
                 {owned ? '이미 보유 중인 아이템입니다.' : canAfford ? '제작 가능합니다.' : '재화가 부족합니다.'}
@@ -79,6 +83,89 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           ) : undefined
         }
       >
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+            {(
+              [
+                { id: 'gear', label: '장비 제작' },
+                { id: 'life', label: '채집 · 요리' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setCraftTab(t.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
+                  craftTab === t.id
+                    ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
+                    : 'text-[#4A5170] font-semibold'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {toast && (
+            <span className={`text-[12px] font-bold flex items-center gap-1 ${toast.ok ? 'text-[#2F7D5B]' : 'text-[#B5483F]'}`}>
+              <Check className="w-3.5 h-3.5" /> {toast.text}
+            </span>
+          )}
+        </div>
+
+        {craftTab === 'life' && (
+          <div className="space-y-3">
+            <div className="bg-[#1E2944] text-white rounded-xl p-4 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[12px] font-bold text-[#F2D694] flex items-center gap-1.5">
+                  <Leaf className="w-4 h-4" /> 보유 채집 재료
+                </div>
+                <div className="text-[13px] font-bold mt-1 tabular-nums">
+                  허브 {profile.herbs ?? 0} · 밀 {profile.wheat ?? 0} · 별열매 {profile.starBerries ?? 0}
+                </div>
+                {profile.activeBuff && profile.activeBuff.expiresAt > Date.now() && (
+                  <div className="text-[11px] text-[#F2D694] mt-1">적용 중인 버프: {profile.activeBuff.name}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onGather();
+                  setToast({ text: res.msg, ok: true });
+                }}
+                className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
+              >
+                채집하기
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {COOKING_RECIPES.map((rec) => (
+                <div key={rec.id} className="bg-white border border-[#EADFC8] rounded-xl p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-bold flex items-center gap-1.5 truncate">
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-[#E5A032] shrink-0" />
+                      {rec.name}
+                    </div>
+                    <div className="text-[11px] text-[#4A5170] mt-0.5 truncate">
+                      허브 {rec.herbCost} · 밀 {rec.wheatCost} · 별열매 {rec.berryCost}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = onCookFood(rec.id);
+                      setToast({ text: res.msg, ok: res.ok });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
+                  >
+                    요리
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {craftTab === 'gear' && (
         <div className="flex flex-col sm:flex-row gap-4 items-start">
           <div className="w-full sm:w-[206px] shrink-0 space-y-2 max-h-[340px] overflow-y-auto no-scrollbar">
             {craftItems.map((item, idx) => {
@@ -144,6 +231,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             )}
           </div>
         </div>
+        )}
       </DraggableModalShell>
     );
   }

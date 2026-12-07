@@ -22,6 +22,8 @@ import {
   Music,
   X,
   Wrench,
+  UserRound,
+  Mail,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -39,6 +41,7 @@ interface Props {
   chats: ChatMessage[];
   claimableQuests: number;
   hubNotification: boolean;
+  mailNotification: boolean;
   onSendChat: (text: string) => void;
   onEmote: (emote: EmoteId) => void;
   onOpenWardrobe: () => void;
@@ -49,7 +52,10 @@ interface Props {
   onOpenMarket: () => void;
   onOpenQuests: () => void;
   onOpenSocialHub: () => void;
-  onOpenSettings: (initialTab?: 'settings' | 'server') => void;
+  onOpenProfile: () => void;
+  onOpenMail: () => void;
+  onOpenServer: () => void;
+  onOpenSettings: () => void;
   onOpenPhotoMode: () => void;
   onEnterDungeon: () => void;
   onOpenBossRaid: () => void;
@@ -72,6 +78,7 @@ export const PlazaHUD: React.FC<Props> = ({
   chats,
   claimableQuests,
   hubNotification,
+  mailNotification,
   onSendChat,
   onEmote,
   onOpenWardrobe,
@@ -82,6 +89,9 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenMarket,
   onOpenQuests,
   onOpenSocialHub,
+  onOpenProfile,
+  onOpenMail,
+  onOpenServer,
   onOpenSettings,
   onOpenPhotoMode,
   onEnterDungeon,
@@ -104,7 +114,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const mins = String(totalMins % 60).padStart(2, '0');
 
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
-  const menuHasAlert = claimableQuests > 0 || hubNotification;
+  const menuHasAlert = claimableQuests > 0 || hubNotification || mailNotification;
 
   useEffect(() => {
     if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
@@ -135,20 +145,22 @@ export const PlazaHUD: React.FC<Props> = ({
 
   const dockItems = [
     { key: 'wardrobe', label: '옷장', icon: <UiIcon id="wardrobe" fallback={<Shirt className="w-[18px] h-[18px]" />} />, onClick: onOpenWardrobe, alert: false },
+    { key: 'profile', label: '프로필', icon: <UserRound className="w-[18px] h-[18px]" />, onClick: onOpenProfile, alert: false },
     { key: 'bag', label: '가방', icon: <UiIcon id="bag" fallback={<Backpack className="w-[18px] h-[18px]" />} />, onClick: onOpenInventory, alert: false },
     { key: 'enhance', label: '강화', icon: <UiIcon id="enhance" fallback={<Hammer className="w-[18px] h-[18px]" />} />, onClick: onOpenEnhance, alert: false },
     { key: 'shop', label: '상점', icon: <UiIcon id="shop" fallback={<ShoppingBag className="w-[18px] h-[18px]" />} />, onClick: onOpenShop, alert: false },
     { key: 'craft', label: '제작', icon: <UiIcon id="craft" fallback={<Wrench className="w-[18px] h-[18px]" />} />, onClick: onOpenCraft, alert: false },
     { key: 'market', label: '거래소', icon: <UiIcon id="market" fallback={<ArrowLeftRight className="w-[18px] h-[18px]" />} />, onClick: onOpenMarket, alert: false },
     { key: 'quest', label: '퀘스트', icon: <UiIcon id="quest" fallback={<ScrollText className="w-[18px] h-[18px]" />} />, onClick: onOpenQuests, alert: claimableQuests > 0 },
+    { key: 'mail', label: '우편', icon: <Mail className="w-[18px] h-[18px]" />, onClick: onOpenMail, alert: mailNotification },
   ];
 
   const mobileSquareItems = [
     ...dockItems,
     { key: 'reward', label: '보상', icon: <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4" />} />, onClick: onOpenSocialHub, alert: hubNotification },
     { key: 'photo', label: '사진', icon: <UiIcon id="photo" className="w-4 h-4" fallback={<Camera className="w-4 h-4" />} />, onClick: onOpenPhotoMode, alert: false },
-    { key: 'server', label: '서버 전환', icon: <UiIcon id="server" className="w-4 h-4" fallback={<ArrowLeftRight className="w-4 h-4" />} />, onClick: () => onOpenSettings('server'), alert: false },
-    { key: 'settings', label: '설정', icon: <UiIcon id="settings" className="w-4 h-4" fallback={<Music className="w-4 h-4" />} />, onClick: () => onOpenSettings('settings'), alert: false },
+    { key: 'server', label: '서버 전환', icon: <UiIcon id="server" className="w-4 h-4" fallback={<ArrowLeftRight className="w-4 h-4" />} />, onClick: onOpenServer, alert: false },
+    { key: 'settings', label: '설정', icon: <UiIcon id="settings" className="w-4 h-4" fallback={<Music className="w-4 h-4" />} />, onClick: onOpenSettings, alert: false },
   ];
 
   return (
@@ -219,7 +231,7 @@ export const PlazaHUD: React.FC<Props> = ({
         <div className="pointer-events-auto justify-self-stretch md:justify-self-end flex">
           <button
             type="button"
-            onClick={() => onOpenSettings('server')}
+            onClick={onOpenServer}
             className="w-full md:w-auto h-[38px] md:h-9 px-3 rounded-full bg-[#1E2944]/72 backdrop-blur-[10px] border border-white/16 hover:bg-[#1E2944]/88 text-[12px] font-bold text-white flex items-center justify-center whitespace-nowrap tabular-nums cursor-pointer"
           >
             CH.{currentChannel}
@@ -338,12 +350,12 @@ export const PlazaHUD: React.FC<Props> = ({
         </section>
       </div>
 
-      {/* ================= BOTTOM RIGHT: 8-BUTTON SINGLE-ROW DOCK (PC) ================= */}
+      {/* ================= BOTTOM RIGHT: 10-BUTTON SINGLE-ROW DOCK (PC) ================= */}
       <div className="hidden md:flex pointer-events-auto absolute right-5 bottom-5 items-end">
         <section
           aria-label="광장 메뉴"
           style={{ fontFamily: 'var(--font-editorial)' }}
-          className="relative grid grid-cols-8 gap-0.5 p-1 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px]"
+          className="relative grid grid-cols-10 gap-0.5 p-1 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px]"
         >
           {dockItems.map((it) => (
             <button
@@ -358,7 +370,7 @@ export const PlazaHUD: React.FC<Props> = ({
             </button>
           ))}
 
-          {/* 8th Button: 메뉴 (Drawer Trigger) */}
+          {/* 10th Button: 메뉴 (Drawer Trigger) */}
           <button
             type="button"
             data-util-drawer-toggle
@@ -394,7 +406,7 @@ export const PlazaHUD: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setUtilDrawerOpen(false);
-                  onOpenSettings('server');
+                  onOpenServer();
                 }}
                 className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
               >
@@ -404,7 +416,7 @@ export const PlazaHUD: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setUtilDrawerOpen(false);
-                  onOpenSettings('settings');
+                  onOpenSettings();
                 }}
                 className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
               >

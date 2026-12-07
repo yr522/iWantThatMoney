@@ -19,15 +19,13 @@ import { DraggableModalShell } from './DraggableModalShell';
 interface Props {
   profile: CharacterProfile;
   onClose: () => void;
-  onSave: (nextAppearance: AvatarAppearance, nextNickname: string, nextBio: string, didDye: boolean) => void;
+  onSave: (nextAppearance: AvatarAppearance, didDye: boolean) => void;
 }
 
-type WardrobeTab = 'hair' | 'outfit' | 'weapon' | 'accessory' | 'dye' | 'profile';
+type WardrobeTab = 'hair' | 'outfit' | 'weapon' | 'accessory' | 'dye';
 
 export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => {
   const [draft, setDraft] = useState<AvatarAppearance>({ ...profile.appearance });
-  const [nickname, setNickname] = useState(profile.nickname);
-  const [bio, setBio] = useState(profile.bio);
   const [tab, setTab] = useState<WardrobeTab>('hair');
   const [savedToast, setSavedToast] = useState(false);
 
@@ -38,15 +36,10 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
   const totalAtk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus;
   const totalDef = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus;
 
-  const hasChanges =
-    JSON.stringify(draft) !== JSON.stringify(profile.appearance) ||
-    nickname.trim() !== profile.nickname ||
-    bio.trim() !== profile.bio;
+  const hasChanges = JSON.stringify(draft) !== JSON.stringify(profile.appearance);
 
   const handleReset = () => {
     setDraft({ ...profile.appearance });
-    setNickname(profile.nickname);
-    setBio(profile.bio);
   };
 
   const handleSave = () => {
@@ -57,7 +50,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
       draft.outfitSecondary !== profile.appearance.outfitSecondary ||
       draft.accentColor !== profile.appearance.accentColor;
 
-    onSave(draft, nickname.trim() || profile.nickname, bio.trim(), didDye);
+    onSave(draft, didDye);
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1800);
   };
@@ -65,8 +58,6 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
   const handleDownloadCard = () => {
     const tempProfile: CharacterProfile = {
       ...profile,
-      nickname: nickname.trim() || profile.nickname,
-      bio: bio.trim(),
       appearance: draft,
     };
     const dataUrl = renderShareCardPng(tempProfile);
@@ -122,7 +113,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
           <div className="h-[296px] bg-[#F3ECDD] border border-[#D9C5A0] rounded-xl relative flex flex-col items-center justify-center overflow-hidden">
             <AvatarPreviewCanvas appearance={draft} scale={1.9} state="idle" />
             <div className="absolute inset-x-0 bottom-3 text-center text-[12px] font-bold text-[#4A5170]">
-              {nickname || profile.nickname}
+              {profile.nickname}
             </div>
           </div>
         </div>
@@ -137,7 +128,6 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
                 { id: 'weapon', label: '무기' },
                 { id: 'accessory', label: '장식' },
                 { id: 'dye', label: '염색' },
-                { id: 'profile', label: '프로필' },
               ] as const
             ).map((t) => (
               <button
@@ -311,30 +301,6 @@ export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => 
             </div>
           )}
 
-          {/* Profile Tab */}
-          {tab === 'profile' && (
-            <div className="bg-white border border-[#EADFC8] rounded-xl p-4 space-y-3 h-[244px]">
-              <div>
-                <label className="block text-[12px] font-bold text-[#4A5170] mb-1">캐릭터 이름</label>
-                <input
-                  value={nickname}
-                  onChange={(e) => setNickname(e.target.value)}
-                  maxLength={14}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-semibold focus:outline-none focus:border-[#E5A032]"
-                />
-              </div>
-              <div>
-                <label className="block text-[12px] font-bold text-[#4A5170] mb-1">자캐 한 줄 소개</label>
-                <textarea
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  maxLength={80}
-                  rows={3}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] resize-none focus:outline-none focus:border-[#E5A032]"
-                />
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </DraggableModalShell>

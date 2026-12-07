@@ -65,6 +65,9 @@ import { SocialHubModal } from './components/SocialHubModal';
 import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
+import { ProfileEditModal } from './components/ProfileEditModal';
+import { MailModal } from './components/MailModal';
+import { ServerModal } from './components/ServerModal';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v1';
@@ -158,7 +161,9 @@ export function App() {
   const [questOpen, setQuestOpen] = useState(false);
   const [socialHubOpen, setSocialHubOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'settings' | 'server'>('settings');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
   // Snapshot actual offline elapsed seconds ONCE on session start (never counts active online time!)
@@ -538,7 +543,7 @@ export function App() {
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || dungeonSelectOpen || socialHubOpen || Boolean(selectedPlayer);
+    const anyModal = wardrobeOpen || profileOpen || mailOpen || serverOpen || settingsOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || dungeonSelectOpen || socialHubOpen || Boolean(selectedPlayer);
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -592,21 +597,22 @@ export function App() {
 
   const handleSaveWardrobe = (
     nextAppearance: AvatarAppearance,
-    nextNickname: string,
-    nextBio: string,
     didDye: boolean,
   ) => {
     setProfile((prev) =>
       prev
         ? {
             ...prev,
-            nickname: nextNickname,
-            bio: nextBio,
             appearance: nextAppearance,
           }
         : prev,
     );
     if (didDye) incrementQuest('dq_dye', 1);
+    audioManager.playCoin();
+  };
+
+  const handleSaveProfile = (nextNickname: string, nextBio: string) => {
+    setProfile((prev) => (prev ? { ...prev, nickname: nextNickname, bio: nextBio } : prev));
     audioManager.playCoin();
   };
 
@@ -1228,6 +1234,9 @@ export function App() {
               dungeonSelectOpen ||
               socialHubOpen ||
               settingsOpen ||
+              profileOpen ||
+              mailOpen ||
+              serverOpen ||
               Boolean(selectedPlayer)
                 ? true
                 : undefined
@@ -1244,6 +1253,7 @@ export function App() {
             chats={chats}
             claimableQuests={claimableQuests}
             hubNotification={hubNotification}
+            mailNotification={offlineRewardAvailable}
             onSendChat={handleSendChat}
             onEmote={handleEmote}
             onOpenWardrobe={() => setWardrobeOpen(true)}
@@ -1266,10 +1276,10 @@ export function App() {
             onOpenMarket={() => setMarketOpen(true)}
             onOpenQuests={() => setQuestOpen(true)}
             onOpenSocialHub={() => setSocialHubOpen(true)}
-            onOpenSettings={(tab = 'settings') => {
-              setSettingsInitialTab(tab);
-              setSettingsOpen(true);
-            }}
+            onOpenProfile={() => setProfileOpen(true)}
+            onOpenMail={() => setMailOpen(true)}
+            onOpenServer={() => setServerOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
             onOpenPhotoMode={() => {
               setPhotoMode(true);
               plazaSceneRef.current?.setZoom(1.25);
@@ -1449,7 +1459,6 @@ export function App() {
           onEnhance={handleEnhanceItem}
           onDismantleItem={handleDismantleItem}
           onBulkDismantle={handleBulkDismantle}
-          onRestoreCode={handleRestoreCode}
         />
       )}
 
@@ -1459,6 +1468,8 @@ export function App() {
           profile={profile}
           onClose={() => setShopOpen(false)}
           onBuyItem={handleBuyItem}
+          onGather={handleGatherMaterials}
+          onCookFood={handleCookFood}
         />
       )}
 
@@ -1469,8 +1480,6 @@ export function App() {
           onClose={() => setMarketOpen(false)}
           onBuyListing={handleBuyMarketListing}
           onSellEquipment={handleSellEquipment}
-          onGather={handleGatherMaterials}
-          onCookFood={handleCookFood}
         />
       )}
 
@@ -1511,12 +1520,21 @@ export function App() {
         />
       )}
 
-      {settingsOpen && (
-        <SettingsModal
-          initialTab={settingsInitialTab}
-          bgmOn={bgmOn}
+      {profileOpen && (
+        <ProfileEditModal profile={profile} onClose={() => setProfileOpen(false)} onSave={handleSaveProfile} />
+      )}
+
+      {mailOpen && (
+        <MailModal
+          offlineRewardAvailable={offlineRewardAvailable}
+          onClaimOfflineReward={handleClaimOfflineReward}
+          onClose={() => setMailOpen(false)}
+        />
+      )}
+
+      {serverOpen && (
+        <ServerModal
           currentChannel={currentChannel}
-          onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           onChangeChannel={(ch) => {
             setCurrentChannel(ch);
             setChats((prev) => [
@@ -1532,6 +1550,16 @@ export function App() {
               },
             ]);
           }}
+          onClose={() => setServerOpen(false)}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          bgmOn={bgmOn}
+          recoveryCode={profile.recoveryCode}
+          onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
+          onRestoreCode={handleRestoreCode}
           onClose={() => setSettingsOpen(false)}
         />
       )}

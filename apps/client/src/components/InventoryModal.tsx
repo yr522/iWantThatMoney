@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Check } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
@@ -22,7 +21,6 @@ interface Props {
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: () => void;
-  onRestoreCode: (code: string) => Promise<{ ok: boolean; msg: string }>;
 }
 
 const SLOT_LABELS: Record<EquipSlot, string> = {
@@ -43,13 +41,10 @@ export const InventoryModal: React.FC<Props> = ({
   onEnhance,
   onDismantleItem,
   onBulkDismantle,
-  onRestoreCode,
 }) => {
-  const [tab, setTab] = useState<'bag' | 'enhance' | 'backup'>(initialTab);
+  const tab = initialTab;
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
-  const [restoreInput, setRestoreInput] = useState('');
-  const [copied, setCopied] = useState(false);
 
   const inventory = profile.inventory ?? [];
   const equipped = profile.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
@@ -99,28 +94,13 @@ export const InventoryModal: React.FC<Props> = ({
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
-  const handleCopyCode = () => {
-    if (!profile.recoveryCode) return;
-    navigator.clipboard?.writeText(profile.recoveryCode).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
-  const handleRestore = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!restoreInput.trim()) return;
-    const res = await onRestoreCode(restoreInput.trim());
-    setFeedback({ text: res.msg, good: res.ok });
-    if (res.ok) setRestoreInput('');
-  };
-
   // Pad to 18 tiles (6x3) for clean grid
   const bagGridSlots = Array.from({ length: Math.max(18, inventory.length) }, (_, idx) => inventory[idx] ?? null);
 
   return (
     <DraggableModalShell
       eyebrow={tab === 'enhance' ? 'Enhance' : 'Inventory'}
-      title={tab === 'enhance' ? '강화' : tab === 'backup' ? '계정 복구' : '가방'}
+      title={tab === 'enhance' ? '강화' : '가방'}
       onClose={onClose}
       currencies={{ gold: profile.gold, starShards: profile.starShards }}
       footer={
@@ -147,35 +127,8 @@ export const InventoryModal: React.FC<Props> = ({
         ) : undefined
       }
     >
-      {/* Top Segment Tabs */}
-      <div className="flex items-center justify-between mb-3.5 gap-2">
-        <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
-          {(
-            [
-              { id: 'bag', label: '가방' },
-              { id: 'enhance', label: '강화' },
-              { id: 'backup', label: '복구 코드' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                setTab(t.id);
-                setFeedback(null);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
-                tab === t.id
-                  ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
-                  : 'text-[#4A5170] font-semibold'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'bag' && inventory.length > 0 && (
+      {tab === 'bag' && inventory.length > 0 && (
+        <div className="flex justify-end mb-3.5">
           <button
             type="button"
             onClick={onBulkDismantle}
@@ -183,8 +136,8 @@ export const InventoryModal: React.FC<Props> = ({
           >
             일반 일괄 분해
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* TAB 1: BAG (6x3 image tiles, zero inner padding, full-height right ink card) */}
       {tab === 'bag' && (
@@ -583,46 +536,6 @@ export const InventoryModal: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 3: RECOVERY CODE */}
-      {tab === 'backup' && (
-        <div className="space-y-3">
-          <div className="bg-white border border-[#EADFC8] rounded-xl p-4 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12px] font-bold text-[#4A5170]">내 계정 복구 코드</div>
-              <div className="text-[16px] font-extrabold tracking-wider mt-1">
-                {profile.recoveryCode ?? '생성 중'}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="px-3.5 py-2 rounded-[10px] border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4 text-[#2F7D5B]" /> : <Copy className="w-4 h-4" />}
-              {copied ? '복사됨' : '복사'}
-            </button>
-          </div>
-          <form onSubmit={handleRestore} className="bg-white border border-[#EADFC8] rounded-xl p-4 flex gap-2">
-            <input
-              value={restoreInput}
-              onChange={(e) => setRestoreInput(e.target.value)}
-              placeholder="복구 코드 입력"
-              className="flex-1 px-3 py-2 rounded-[10px] border border-[#D9C5A0] bg-[#FAF6EE] text-[13px]"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold cursor-pointer"
-            >
-              불러오기
-            </button>
-          </form>
-          {feedback && (
-            <div className={`text-[12px] font-bold ${feedback.good ? 'text-[#2F7D5B]' : 'text-[#B5483F]'}`}>
-              {feedback.text}
-            </div>
-          )}
-        </div>
-      )}
     </DraggableModalShell>
   );
 };

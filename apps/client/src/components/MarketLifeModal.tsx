@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Leaf, UtensilsCrossed } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { CharacterProfile, EquipmentItem, MarketListing } from '@moratorium/shared';
-import { COOKING_RECIPES, MARKET_FEE_RATE, RARITY_META } from '@moratorium/shared';
+import { MARKET_FEE_RATE, RARITY_META } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -10,8 +10,6 @@ interface Props {
   onClose: () => void;
   onBuyListing: (listingId: string) => { ok: boolean; msg: string };
   onSellEquipment: (item: EquipmentItem, price: number) => { ok: boolean; msg: string };
-  onGather: () => { msg: string };
-  onCookFood: (recipeId: string) => { ok: boolean; msg: string };
 }
 
 export const MarketLifeModal: React.FC<Props> = ({
@@ -20,20 +18,13 @@ export const MarketLifeModal: React.FC<Props> = ({
   onClose,
   onBuyListing,
   onSellEquipment,
-  onGather,
-  onCookFood,
 }) => {
-  const [tab, setTab] = useState<'market' | 'sell' | 'life'>('market');
+  const [tab, setTab] = useState<'market' | 'sell'>('market');
   const [query, setQuery] = useState('');
   const [sellPrice, setSellPrice] = useState(180);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
-  const herbs = profile.herbs ?? 0;
-  const wheat = profile.wheat ?? 0;
-  const berries = profile.starBerries ?? 0;
-  const activeBuff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
-
   const filteredListings = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return listings;
@@ -92,7 +83,6 @@ export const MarketLifeModal: React.FC<Props> = ({
             [
               { id: 'market', label: '거래소' },
               { id: 'sell', label: '내 물품 등록' },
-              { id: 'life', label: '채집 · 요리' },
             ] as const
           ).map((t) => (
             <button
@@ -243,63 +233,6 @@ export const MarketLifeModal: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 3: GATHER & COOK */}
-      {tab === 'life' && (
-        <div className="space-y-3">
-          <div className="bg-[#1E2944] text-white rounded-xl p-4 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12px] font-bold text-[#F2D694] flex items-center gap-1.5">
-                <Leaf className="w-4 h-4" /> 보유 채집 재료
-              </div>
-              <div className="text-[13px] font-bold mt-1 tabular-nums">
-                허브 {herbs} · 밀 {wheat} · 별열매 {berries}
-              </div>
-              {activeBuff && (
-                <div className="text-[11px] text-[#F2D694] mt-1">적용 중인 버프: {activeBuff.name}</div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const res = onGather();
-                setToast({ text: res.msg, ok: true });
-              }}
-              className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
-            >
-              채집하기
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {COOKING_RECIPES.map((rec) => (
-              <div
-                key={rec.id}
-                className="bg-white border border-[#EADFC8] rounded-xl p-3 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-[13px] font-bold flex items-center gap-1.5 truncate">
-                    <UtensilsCrossed className="w-3.5 h-3.5 text-[#E5A032] shrink-0" />
-                    {rec.name}
-                  </div>
-                  <div className="text-[11px] text-[#4A5170] mt-0.5 truncate">
-                    허브 {rec.herbCost} · 밀 {rec.wheatCost} · 별열매 {rec.berryCost}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onCookFood(rec.id);
-                    setToast({ text: res.msg, ok: res.ok });
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
-                >
-                  요리
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </DraggableModalShell>
   );
 };

@@ -658,8 +658,8 @@ export class DungeonScene {
         // Measured solid (>=50% width opaque) vertical bounds per zone floor PNG
         const floorBounds: Record<DungeonZoneId, { solidTop: number; solidBot: number }> = {
           zone1_forest: { solidTop: 518, solidBot: 670 },
-          zone2_river: { solidTop: 368, solidBot: 722 },
-          zone3_wheat: { solidTop: 352, solidBot: 722 },
+          zone2_river: { solidTop: 497, solidBot: 723 },
+          zone3_wheat: { solidTop: 484, solidBot: 723 },
           zone4_gate: { solidTop: 616, solidBot: 722 },
           zone5_iris: { solidTop: 548, solidBot: 722 },
         };

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Sword, Shield, Gem, Sparkles, Copy, Check } from 'lucide-react';
+import { Copy, Check } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
@@ -8,6 +8,7 @@ import {
   getEffectiveItemStats,
 } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
+import { GearIcon } from './GameIcon';
 
 interface Props {
   initialTab?: 'bag' | 'enhance';
@@ -29,13 +30,6 @@ const SLOT_LABELS: Record<EquipSlot, string> = {
 };
 
 const SLOT_LIST: EquipSlot[] = ['weapon', 'armor', 'ring', 'necklace'];
-
-function SlotGlyph({ slot, className = 'w-5 h-5' }: { slot: EquipSlot; className?: string }) {
-  if (slot === 'weapon') return <Sword className={className} />;
-  if (slot === 'armor') return <Shield className={className} />;
-  if (slot === 'ring') return <Gem className={className} />;
-  return <Sparkles className={className} />;
-}
 
 export const InventoryModal: React.FC<Props> = ({
   initialTab = 'bag',
@@ -213,10 +207,19 @@ export const InventoryModal: React.FC<Props> = ({
                         style={{ backgroundColor: RARITY_META[eq.rarity].color }}
                       />
                     )}
-                    <span>{SLOT_LABELS[slot]}</span>
-                    <span className="text-[11px] font-semibold text-[#8A8DA0]">
-                      {eq ? `+${eq.enhanceLevel}` : '비어 있음'}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {eq ? (
+                        <span className="text-[#2C334D] flex items-center justify-center">
+                          <GearIcon slot={slot} itemName={eq.name} className="w-6 h-6" alt={eq.name} />
+                        </span>
+                      ) : null}
+                      <div className="flex flex-col items-start leading-tight">
+                        <span>{SLOT_LABELS[slot]}</span>
+                        <span className="text-[11px] font-semibold text-[#8A8DA0]">
+                          {eq ? `+${eq.enhanceLevel}` : '비어 있음'}
+                        </span>
+                      </div>
+                    </div>
                   </button>
                 );
               })}
@@ -250,8 +253,8 @@ export const InventoryModal: React.FC<Props> = ({
                       className="absolute inset-x-0 top-0 h-[3px]"
                       style={{ backgroundColor: RARITY_META[item.rarity].color }}
                     />
-                    <span className="text-[#4A5170]">
-                      <SlotGlyph slot={item.slot} className="w-5 h-5" />
+                    <span className="text-[#2C334D] flex items-center justify-center">
+                      <GearIcon slot={item.slot} itemName={item.name} className="w-6 h-6 sm:w-8 sm:h-8" alt={item.name} />
                     </span>
                     <span className="absolute top-1 right-1 text-[11px] font-extrabold text-[#1A2238] bg-[#FAF6EE]/90 px-1 rounded leading-tight tabular-nums">
                       +{item.enhanceLevel}
@@ -267,12 +270,24 @@ export const InventoryModal: React.FC<Props> = ({
             <div className="flex-1 bg-[#1E2944] text-white rounded-xl p-4 flex flex-col">
               {activeSelected && activeStats ? (
                 <>
-                  <div className="text-[12px] font-bold text-[#F2D694]">
-                    {RARITY_META[activeSelected.item.rarity].label} · {SLOT_LABELS[activeSelected.item.slot]}
+                  <div className="flex items-center gap-2.5 mb-2">
+                    <div className="w-11 h-11 rounded-[10px] bg-[#FAF6EE] border border-[#EADFC8] flex items-center justify-center text-[#2C334D] shrink-0">
+                      <GearIcon
+                        slot={activeSelected.item.slot}
+                        itemName={activeSelected.item.name}
+                        className="w-8 h-8"
+                        alt={activeSelected.item.name}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-bold text-[#F2D694]">
+                        {RARITY_META[activeSelected.item.rarity].label} · {SLOT_LABELS[activeSelected.item.slot]}
+                      </div>
+                      <h3 className="text-[15px] font-extrabold leading-snug truncate">
+                        {activeSelected.item.name} +{activeSelected.item.enhanceLevel}
+                      </h3>
+                    </div>
                   </div>
-                  <h3 className="text-[16px] font-extrabold mt-1 mb-2 leading-snug">
-                    {activeSelected.item.name} +{activeSelected.item.enhanceLevel}
-                  </h3>
                   <p className="text-[12px] leading-relaxed text-[#DDE1EE]">
                     {activeSelected.equipped ? '현재 캐릭터에 장착 중인 장비입니다.' : '가방에 보관 중인 장비입니다.'}
                   </p>
@@ -366,8 +381,8 @@ export const InventoryModal: React.FC<Props> = ({
                         : 'border border-[#EADFC8] px-[13px] py-[11px]'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
-                      <SlotGlyph slot={entry.item.slot} className="w-4 h-4" />
+                    <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#2C334D] shrink-0">
+                      <GearIcon slot={entry.item.slot} itemName={entry.item.name} className="w-6 h-6" alt={entry.item.name} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[13px] font-bold truncate">{entry.item.name}</div>

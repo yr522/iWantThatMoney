@@ -26,6 +26,7 @@ import {
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { UiIcon } from './GameIcon';
 
 interface Props {
   profile: CharacterProfile;
@@ -133,21 +134,21 @@ export const PlazaHUD: React.FC<Props> = ({
   };
 
   const dockItems = [
-    { key: 'wardrobe', label: '옷장', icon: <Shirt className="w-[18px] h-[18px]" />, onClick: onOpenWardrobe, alert: false },
-    { key: 'bag', label: '가방', icon: <Backpack className="w-[18px] h-[18px]" />, onClick: onOpenInventory, alert: false },
-    { key: 'enhance', label: '강화', icon: <Hammer className="w-[18px] h-[18px]" />, onClick: onOpenEnhance, alert: false },
-    { key: 'shop', label: '상점', icon: <ShoppingBag className="w-[18px] h-[18px]" />, onClick: onOpenShop, alert: false },
-    { key: 'craft', label: '제작', icon: <Wrench className="w-[18px] h-[18px]" />, onClick: onOpenCraft, alert: false },
-    { key: 'market', label: '거래소', icon: <ArrowLeftRight className="w-[18px] h-[18px]" />, onClick: onOpenMarket, alert: false },
-    { key: 'quest', label: '퀘스트', icon: <ScrollText className="w-[18px] h-[18px]" />, onClick: onOpenQuests, alert: claimableQuests > 0 },
+    { key: 'wardrobe', label: '옷장', icon: <UiIcon id="wardrobe" fallback={<Shirt className="w-[18px] h-[18px]" />} />, onClick: onOpenWardrobe, alert: false },
+    { key: 'bag', label: '가방', icon: <UiIcon id="bag" fallback={<Backpack className="w-[18px] h-[18px]" />} />, onClick: onOpenInventory, alert: false },
+    { key: 'enhance', label: '강화', icon: <UiIcon id="enhance" fallback={<Hammer className="w-[18px] h-[18px]" />} />, onClick: onOpenEnhance, alert: false },
+    { key: 'shop', label: '상점', icon: <UiIcon id="shop" fallback={<ShoppingBag className="w-[18px] h-[18px]" />} />, onClick: onOpenShop, alert: false },
+    { key: 'craft', label: '제작', icon: <UiIcon id="craft" fallback={<Wrench className="w-[18px] h-[18px]" />} />, onClick: onOpenCraft, alert: false },
+    { key: 'market', label: '거래소', icon: <UiIcon id="market" fallback={<ArrowLeftRight className="w-[18px] h-[18px]" />} />, onClick: onOpenMarket, alert: false },
+    { key: 'quest', label: '퀘스트', icon: <UiIcon id="quest" fallback={<ScrollText className="w-[18px] h-[18px]" />} />, onClick: onOpenQuests, alert: claimableQuests > 0 },
   ];
 
   const mobileSquareItems = [
     ...dockItems,
-    { key: 'reward', label: '보상', icon: <Gift className="w-4 h-4" />, onClick: onOpenSocialHub, alert: hubNotification },
-    { key: 'photo', label: '사진', icon: <Camera className="w-4 h-4" />, onClick: onOpenPhotoMode, alert: false },
-    { key: 'server', label: '서버 전환', icon: <ArrowLeftRight className="w-4 h-4" />, onClick: () => onOpenSettings('server'), alert: false },
-    { key: 'settings', label: '설정', icon: <Music className="w-4 h-4" />, onClick: () => onOpenSettings('settings'), alert: false },
+    { key: 'reward', label: '보상', icon: <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4" />} />, onClick: onOpenSocialHub, alert: hubNotification },
+    { key: 'photo', label: '사진', icon: <UiIcon id="photo" className="w-4 h-4" fallback={<Camera className="w-4 h-4" />} />, onClick: onOpenPhotoMode, alert: false },
+    { key: 'server', label: '서버 전환', icon: <UiIcon id="server" className="w-4 h-4" fallback={<ArrowLeftRight className="w-4 h-4" />} />, onClick: () => onOpenSettings('server'), alert: false },
+    { key: 'settings', label: '설정', icon: <UiIcon id="settings" className="w-4 h-4" fallback={<Music className="w-4 h-4" />} />, onClick: () => onOpenSettings('settings'), alert: false },
   ];
 
   return (
@@ -235,7 +236,7 @@ export const PlazaHUD: React.FC<Props> = ({
           onClick={onEnterDungeon}
           className="w-full min-h-[64px] rounded-xl bg-[#E5A032] hover:bg-[#F2D694] text-[#191610] text-[15px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
         >
-          <Swords className="w-5 h-5" />
+          <UiIcon id="dungeon" className="w-5 h-5" fallback={<Swords className="w-5 h-5" />} />
           일던 자동사냥
         </button>
         <button
@@ -243,7 +244,9 @@ export const PlazaHUD: React.FC<Props> = ({
           onClick={onOpenBossRaid}
           className="w-full min-h-[46px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
         >
-          <Shield className="w-4 h-4 text-[#F2D694]" />
+          <span className="text-[#F2D694] flex items-center">
+            <UiIcon id="boss" className="w-4 h-4" fallback={<Shield className="w-4 h-4 text-[#F2D694]" />} />
+          </span>
           보스 레이드
         </button>
         <button
@@ -251,7 +254,9 @@ export const PlazaHUD: React.FC<Props> = ({
           onClick={onOpenSocialHub}
           className="relative w-full min-h-[40px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
         >
-          <Gift className="w-4 h-4 text-[#F2D694]" />
+          <span className="text-[#F2D694] flex items-center">
+            <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4 text-[#F2D694]" />} />
+          </span>
           보상
           {hubNotification && (
             <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-2 right-2.5" />
@@ -535,7 +540,9 @@ export const PlazaHUD: React.FC<Props> = ({
                 onClick={onOpenBossRaid}
                 className="min-h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white cursor-pointer"
               >
-                <Shield className="w-[18px] h-[18px] text-[#F2D694]" />
+                <span className="text-[#F2D694] flex items-center">
+                  <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px] text-[#F2D694]" />} />
+                </span>
                 <span>보스</span>
               </button>
               <button
@@ -543,7 +550,7 @@ export const PlazaHUD: React.FC<Props> = ({
                 onClick={onEnterDungeon}
                 className="min-h-[54px] rounded-lg bg-[#E5A032] text-[#191610] flex flex-col items-center justify-center gap-1 text-[12px] font-bold cursor-pointer"
               >
-                <Swords className="w-[18px] h-[18px]" />
+                <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
                 <span>일던</span>
               </button>
               <button

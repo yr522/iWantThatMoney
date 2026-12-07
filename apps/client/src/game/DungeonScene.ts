@@ -12,6 +12,7 @@ import type {
 import {
   ADVANCEMENT_META,
   BAG_MAX_SLOTS,
+  BOSS_EPIC_PITY_THRESHOLD,
   DAYLIGHT_BLESSING_MULT,
   DUNGEON_ZONES,
   OUTFIT_META,
@@ -20,7 +21,7 @@ import {
   WEAPON_META,
   computeEquippedBonus,
   getRemainingDaylightBlessingSec,
-  rollEquipmentDrop,
+  rollEquipmentDropForZone,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
@@ -368,6 +369,7 @@ export class DungeonScene {
   private elapsedSec = 0;
   private blessingRemainingSec = 0;
   private blessingUsedSec = 0;
+  private bossEpicPityCount = 0;
   private bagCount = 0;
   private readonly bagMax = BAG_MAX_SLOTS;
   private sessionGold = 0;
@@ -437,7 +439,7 @@ export class DungeonScene {
     const cls = STARTER_CLASSES[profile.classId];
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
-    const gearBonus = computeEquippedBonus(profile.equippedGear);
+    const gearBonus = computeEquippedBonus(profile.equippedGear, profile.level);
     const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
     const buff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
     const baseHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
@@ -455,6 +457,7 @@ export class DungeonScene {
       profile.daylightBlessingSecUsed,
       profile.daylightBlessingDate,
     );
+    this.bossEpicPityCount = Math.max(0, Math.floor(profile.bossEpicPityCount ?? 0));
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -1115,6 +1118,7 @@ export class DungeonScene {
       zoneId: this.zone.id,
       elapsedSec: Math.floor(this.elapsedSec),
       blessingUsedSec: Math.floor(this.blessingUsedSec),
+      bossEpicPityCount: this.bossEpicPityCount,
       gold: this.sessionGold,
       exp: this.sessionExp,
       residualLight: this.sessionLight,
@@ -1291,8 +1295,14 @@ export class DungeonScene {
       this.stage += 1;
       this.bossCountdown = KILLS_PER_BOSS;
       this.spawnFloatingText(en.x, en.y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
-      // Boss loot shower!
-      for (let i = 0; i < 4; i++) this.spawnLootDrop(en.x, en.y, true);
+      // Boss loot shower! Track 5-boss epic pity once per boss kill (not per loot orb)
+      const pityTriggered = this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
+      let gotEpicThisBoss = false;
+      for (let i = 0; i < 4; i++) {
+        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered);
+        if (droppedRarity === 'epic') gotEpicThisBoss = true;
+      }
+      this.bossEpicPityCount = gotEpicThisBoss ? 0 : this.bossEpicPityCount + 1;
       audioManager.playCoin();
     } else {
       this.bossCountdown = Math.max(0, this.bossCountdown - 1);
@@ -1300,11 +1310,17 @@ export class DungeonScene {
     }
   }
 
-  private spawnLootDrop(x: number, y: number, guaranteedRare: boolean) {
-    // 48% chance (or 100% on boss first drop) to drop a REAL equippable EquipmentItem!
-    const dropRealGear = guaranteedRare ? Math.random() < 0.7 : Math.random() < 0.45;
+  private spawnLootDrop(
+    x: number,
+    y: number,
+    guaranteedRare: boolean,
+    forceBossPityEpic = false,
+  ): 'common' | 'uncommon' | 'rare' | 'epic' | null {
+    // 48% chance (or 100% on boss pity epic) to drop a REAL equippable EquipmentItem!
+    const dropRealGear = forceBossPityEpic ? true : guaranteedRare ? Math.random() < 0.7 : Math.random() < 0.45;
     let name: string;
     let rarity: 'common' | 'rare' | 'epic';
+    let droppedGearRarity: 'common' | 'uncommon' | 'rare' | 'epic' | null = null;
     let colorHex: string;
     let colorNum: number;
     let goldVal = 0;
@@ -1314,8 +1330,12 @@ export class DungeonScene {
     let gearItem: EquipmentItem | undefined;
 
     if (dropRealGear) {
-      // Scale dropped gear by zone tier (minLevel) + current stage
-      gearItem = rollEquipmentDrop(this.zone.minLevel + this.stage - 1, guaranteedRare);
+      // Drop zone-themed set equipment with v5 Stat Budget & per-boss-kill 5-pity
+      const rolled = rollEquipmentDropForZone(this.zone.id, guaranteedRare, {
+        forceRarity: forceBossPityEpic ? 'epic' : undefined,
+      });
+      gearItem = rolled.item;
+      droppedGearRarity = gearItem.rarity;
       name = gearItem.name;
       rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
       colorHex = RARITY_META[gearItem.rarity].color;
@@ -1379,6 +1399,7 @@ export class DungeonScene {
       age: 0,
       container,
     });
+    return droppedGearRarity;
   }
 
   private spawnCrescentSmear(x: number, y: number, radius: number, innerColor: number, outerColor: number) {

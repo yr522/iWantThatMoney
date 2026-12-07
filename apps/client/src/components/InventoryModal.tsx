@@ -6,6 +6,7 @@ import {
   ENHANCE_FAIL_PITY_STEP,
   ENHANCE_TABLE,
   RARITY_META,
+  computeEquippedBonus,
   getEffectiveEnhanceSuccessRate,
   getEffectiveItemStats,
 } from '@moratorium/shared';
@@ -53,6 +54,10 @@ export const InventoryModal: React.FC<Props> = ({
   const inventory = profile.inventory ?? [];
   const equipped = profile.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
   const stones = profile.enhanceStones ?? 0;
+  const equippedSummary = useMemo(
+    () => computeEquippedBonus(equipped, profile.level),
+    [equipped, profile.level],
+  );
 
   // All gear candidates for Enhance tab (equipped first, then bag)
   const enhanceCandidates = useMemo(() => {
@@ -288,11 +293,68 @@ export const InventoryModal: React.FC<Props> = ({
                       <h3 className="text-[15px] font-extrabold leading-snug truncate">
                         {activeSelected.item.name} +{activeSelected.item.enhanceLevel}
                       </h3>
+                      <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={
+                            profile.level < (activeSelected.item.levelReq ?? 1)
+                              ? 'text-[#FCA5A5] font-bold'
+                              : 'text-[#A9D4FF]'
+                          }
+                        >
+                          요구 Lv.{activeSelected.item.levelReq ?? 1}
+                        </span>
+                        {activeSelected.item.setName && (
+                          <span className="text-[#E5C882] truncate">· {activeSelected.item.setName}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <p className="text-[12px] leading-relaxed text-[#DDE1EE]">
                     {activeSelected.equipped ? '현재 캐릭터에 장착 중인 장비입니다.' : '가방에 보관 중인 장비입니다.'}
                   </p>
+
+                  {activeSelected.item.affixes && activeSelected.item.affixes.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {activeSelected.item.affixes.map((af, idx) => (
+                        <div
+                          key={`${af.kind}_${idx}`}
+                          className="text-[11px] font-semibold text-[#C7D2FE] flex items-center justify-between bg-[#141D34] rounded-md px-2 py-1"
+                        >
+                          <span>
+                            {af.kind === 'unique' ? '★' : '✦'} {af.label}
+                          </span>
+                          <span className="text-[#F2D694] tabular-nums">
+                            {[
+                              af.atk ? `공+${af.atk}` : '',
+                              af.def ? `방+${af.def}` : '',
+                              af.hp ? `HP+${af.hp}` : '',
+                              af.critRate ? `치명+${af.critRate}%` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {equippedSummary.activeSets.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-[#34406A] space-y-1">
+                      {equippedSummary.activeSets.map((s) => (
+                        <div key={s.set.id} className="text-[11px] leading-snug">
+                          <div className="font-bold text-[#F2D694]">
+                            {s.set.name} ({s.count}/4)
+                          </div>
+                          <div className={s.has2 ? 'text-[#86EFAC]' : 'text-[#8A8DA0]'}>
+                            2세트: {s.set.bonus2.summary}
+                          </div>
+                          <div className={s.has4 ? 'text-[#86EFAC]' : 'text-[#8A8DA0]'}>
+                            4세트: {s.set.bonus4.summary}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="my-3 text-[13px] tabular-nums">
                     {activeStats.atk > 0 && (
@@ -334,10 +396,13 @@ export const InventoryModal: React.FC<Props> = ({
                       <>
                         <button
                           type="button"
+                          disabled={profile.level < (activeSelected.item.levelReq ?? 1)}
                           onClick={() => onEquip(activeSelected.item)}
-                          className="flex-1 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer"
+                          className="flex-1 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#3A4360] disabled:text-[#9AA4BE] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
                         >
-                          장착
+                          {profile.level < (activeSelected.item.levelReq ?? 1)
+                            ? `Lv.${activeSelected.item.levelReq} 필요`
+                            : '장착'}
                         </button>
                         <button
                           type="button"

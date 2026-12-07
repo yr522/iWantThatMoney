@@ -39,12 +39,53 @@ export interface AvatarAppearance {
 export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'necklace';
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
 
+export type GearSetId =
+  | 'dawn_forest'
+  | 'willow_river'
+  | 'golden_wheat'
+  | 'east_gate'
+  | 'twilight_iris';
+
+export interface ItemAffix {
+  kind: 'prefix' | 'suffix' | 'unique';
+  label: string;
+  atk?: number;
+  def?: number;
+  hp?: number;
+  critRate?: number;
+}
+
+export interface GearSetBonus {
+  atk?: number;
+  def?: number;
+  hp?: number;
+  critRate?: number;
+  summary: string;
+}
+
+export interface GearSetDef {
+  id: GearSetId;
+  zoneId: DungeonZoneId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  themeTag: string;
+  reqLevel: number;
+  ilvl: number;
+  pieceNames: Record<EquipSlot, string>;
+  bonus2: GearSetBonus;
+  bonus4: GearSetBonus;
+}
+
 export interface EquipmentItem {
   id: string;
   name: string;
   slot: EquipSlot;
   rarity: ItemRarity;
   levelReq: number;
+  ilvl?: number;
+  setId?: GearSetId;
+  setName?: string;
+  affixes?: ItemAffix[];
   enhanceLevel: number;
   enhanceFailCount?: number;
   atk: number;
@@ -107,6 +148,7 @@ export interface CharacterProfile {
   honorPoints?: number;
   daylightBlessingDate?: string;
   daylightBlessingSecUsed?: number;
+  bossEpicPityCount?: number;
   gold: number;
   dailyGoldEarned?: number;
   dailyResetDate?: string;

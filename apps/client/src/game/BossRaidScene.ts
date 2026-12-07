@@ -7,7 +7,7 @@ import {
   STARTER_CLASSES,
   WEAPON_META,
   computeEquippedBonus,
-  rollEquipmentDrop,
+  rollEquipmentDropForLevel,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
@@ -209,7 +209,7 @@ export class BossRaidScene {
     const cls = STARTER_CLASSES[profile.classId];
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
     const weaponBonus = WEAPON_META[profile.appearance.weapon];
-    const gearBonus = computeEquippedBonus(profile.equippedGear);
+    const gearBonus = computeEquippedBonus(profile.equippedGear, profile.level);
     const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
     const buff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
     const baseMaxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
@@ -629,7 +629,7 @@ export class BossRaidScene {
         exp: 240,
         starShards: 6,
         enhanceStones: 10,
-        epicDrop: rollEquipmentDrop(Math.max(3, this.profile.level), true),
+        epicDrop: rollEquipmentDropForLevel(Math.max(1, this.profile.level), true, { forceRarity: 'epic' }),
       };
       this.emitHud();
     }

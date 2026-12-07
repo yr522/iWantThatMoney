@@ -38,7 +38,7 @@ import {
   getEffectiveEnhanceSuccessRate,
   getKstDateKey,
   maxExpForLevel,
-  rollEquipmentDrop,
+  rollEquipmentDropForZone,
 } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
@@ -116,6 +116,7 @@ function loadProfile(): CharacterProfile | null {
       exp: normalizedExp,
       balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
       honorPoints: Math.max(0, Math.floor(parsed.honorPoints ?? 0)),
+      bossEpicPityCount: Math.max(0, Math.floor(parsed.bossEpicPityCount ?? 0)),
       lastActiveAt: parsed.lastActiveAt ?? Date.now(),
     };
   } catch {
@@ -190,7 +191,7 @@ export function App() {
       price: 260,
     },
     (() => {
-      const eq = rollEquipmentDrop(3, true);
+      const { item: eq } = rollEquipmentDropForZone('zone1_forest', true);
       return {
         id: 'mkt_3',
         sellerName: '기사단장 발렌',
@@ -668,6 +669,10 @@ export function App() {
   const handleEquipItem = (item: EquipmentItem) => {
     setProfile((prev) => {
       if (!prev) return prev;
+      if (prev.level < (item.levelReq ?? 1)) {
+        audioManager.playHit();
+        return prev;
+      }
       const curGear = prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
       const oldEquipped = curGear[item.slot];
       const nextInv = (prev.inventory ?? []).filter((i) => i.id !== item.id);
@@ -886,6 +891,7 @@ export function App() {
               honorPoints: gained.honorPoints,
               daylightBlessingDate: todayKey,
               daylightBlessingSecUsed: nextUsed,
+              bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
               lastActiveAt: Date.now(),
               gold: prev.gold + grantedGold,
               residualLight: prev.residualLight + grantedLight,

@@ -567,24 +567,169 @@ export const ENHANCE_TABLE: Array<{
 
 export const RARITY_META = {
   common: { label: '일반', color: '#D6D3D1', mult: 1.0, dismantleGold: 25, dismantleStones: 1 },
-  uncommon: { label: '고급', color: '#4ADE80', mult: 1.28, dismantleGold: 48, dismantleStones: 2 },
-  rare: { label: '희귀', color: '#60A5FA', mult: 1.62, dismantleGold: 95, dismantleStones: 4 },
-  epic: { label: '영웅', color: '#FACC15', mult: 2.1, dismantleGold: 180, dismantleStones: 7 },
+  uncommon: { label: '고급', color: '#4ADE80', mult: 1.18, dismantleGold: 48, dismantleStones: 2 },
+  rare: { label: '희귀', color: '#60A5FA', mult: 1.38, dismantleGold: 95, dismantleStones: 4 },
+  epic: { label: '영웅', color: '#FACC15', mult: 1.62, dismantleGold: 180, dismantleStones: 7 },
 } as const;
 
-export const GEAR_TEMPLATES = [
-  { name: '강철 장검', slot: 'weapon' as const, atk: 12, def: 0, hp: 0, critRate: 2 },
-  { name: '여명의 지팡이', slot: 'weapon' as const, atk: 13, def: 0, hp: 10, critRate: 3 },
-  { name: '청풍 검날', slot: 'weapon' as const, atk: 14, def: 0, hp: 0, critRate: 5 },
-  { name: '기사단 흉갑', slot: 'armor' as const, atk: 0, def: 8, hp: 42, critRate: 0 },
-  { name: '별빛 로브', slot: 'armor' as const, atk: 3, def: 5, hp: 34, critRate: 2 },
-  { name: '은 반지', slot: 'ring' as const, atk: 6, def: 2, hp: 14, critRate: 4 },
-  { name: '태양석 반지', slot: 'ring' as const, atk: 8, def: 1, hp: 18, critRate: 6 },
-  { name: '은 목걸이', slot: 'necklace' as const, atk: 4, def: 4, hp: 28, critRate: 3 },
-  { name: '성좌 펜던트', slot: 'necklace' as const, atk: 6, def: 5, hp: 36, critRate: 4 },
+export const BOSS_EPIC_PITY_THRESHOLD = 5;
+export const MAX_EQUIP_CRIT_RATE = 45; // % cap from equipment + set bonuses
+
+export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
+  dawn_forest: {
+    id: 'dawn_forest',
+    zoneId: 'zone1_forest',
+    tier: 1,
+    name: '여명의 숲길 세트',
+    themeTag: 'Zone 1 · 숲길 수련',
+    reqLevel: 1,
+    ilvl: 4,
+    pieceNames: {
+      weapon: '숲길 수련 장검',
+      armor: '여명의 가죽 흉갑',
+      ring: '이끼빛 은반지',
+      necklace: '초원의 새싹 목걸이',
+    },
+    bonus2: { hp: 30, summary: '최대 HP +30' },
+    bonus4: { atk: 10, def: 6, summary: '공격력 +10 · 방어력 +6' },
+  },
+  willow_river: {
+    id: 'willow_river',
+    zoneId: 'zone2_river',
+    tier: 2,
+    name: '버들 나루터 세트',
+    themeTag: 'Zone 2 · 강변 수호',
+    reqLevel: 7,
+    ilvl: 10,
+    pieceNames: {
+      weapon: '청류 나루터 검',
+      armor: '버들물결 경갑',
+      ring: '강변 물방울 반지',
+      necklace: '나루터 진주 목걸이',
+    },
+    bonus2: { def: 6, hp: 60, summary: '방어력 +6 · 최대 HP +60' },
+    bonus4: { atk: 16, critRate: 3, summary: '공격력 +16 · 치명타 +3%' },
+  },
+  golden_wheat: {
+    id: 'golden_wheat',
+    zoneId: 'zone3_wheat',
+    tier: 3,
+    name: '황금 풍차 세트',
+    themeTag: 'Zone 3 · 수확제 기사',
+    reqLevel: 13,
+    ilvl: 16,
+    pieceNames: {
+      weapon: '황금 이삭 대검',
+      armor: '풍차지기 판금갑',
+      ring: '햇살 밀알 반지',
+      necklace: '수확제의 호박 목걸이',
+    },
+    bonus2: { atk: 10, hp: 80, summary: '공격력 +10 · 최대 HP +80' },
+    bonus4: { atk: 22, critRate: 4, summary: '공격력 +22 · 치명타 +4%' },
+  },
+  east_gate: {
+    id: 'east_gate',
+    zoneId: 'zone4_gate',
+    tier: 4,
+    name: '동쪽 성벽 수호자 세트',
+    themeTag: 'Zone 4 · 국경 수비대',
+    reqLevel: 19,
+    ilvl: 22,
+    pieceNames: {
+      weapon: '관문 수호자의 창검',
+      armor: '성벽 백은 갑주',
+      ring: '봉인석 인장 반지',
+      necklace: '관문 수비대 펜던트',
+    },
+    bonus2: { def: 14, hp: 100, summary: '방어력 +14 · 최대 HP +100' },
+    bonus4: { atk: 30, critRate: 5, summary: '공격력 +30 · 치명타 +5%' },
+  },
+  twilight_iris: {
+    id: 'twilight_iris',
+    zoneId: 'zone5_iris',
+    tier: 5,
+    name: '황혼의 아이리스 세트',
+    themeTag: 'Zone 5 · 시즌 0 최종',
+    reqLevel: 25,
+    ilvl: 28,
+    pieceNames: {
+      weapon: '황혼빛 성좌 검',
+      armor: '아이리스 잔광 예복',
+      ring: '보랏빛 들꽃 반지',
+      necklace: '별빛 황혼의 성배 목걸이',
+    },
+    bonus2: { atk: 18, hp: 120, summary: '공격력 +18 · 최대 HP +120' },
+    bonus4: { atk: 38, def: 10, critRate: 4, summary: '공격력 +38 · 방어력 +10 · 치명타 +4%' },
+  },
+};
+
+export const GEAR_SET_BY_ZONE: Record<DungeonZoneId, GearSetDef> = {
+  zone1_forest: GEAR_SETS.dawn_forest,
+  zone2_river: GEAR_SETS.willow_river,
+  zone3_wheat: GEAR_SETS.golden_wheat,
+  zone4_gate: GEAR_SETS.east_gate,
+  zone5_iris: GEAR_SETS.twilight_iris,
+};
+
+const GEAR_SLOTS: readonly EquipSlot[] = ['weapon', 'armor', 'ring', 'necklace'];
+
+const PREFIX_POOL: ReadonlyArray<{
+  label: string;
+  weights: { atk?: number; def?: number; hp?: number; critRate?: number };
+}> = [
+  { label: '맹렬한', weights: { atk: 1.0 } },
+  { label: '견고한', weights: { def: 1.0 } },
+  { label: '활력의', weights: { hp: 1.0 } },
+  { label: '예리한', weights: { critRate: 0.6, atk: 0.4 } },
+  { label: '균형 잡힌', weights: { atk: 0.5, hp: 0.5 } },
 ];
 
-import type { DungeonZoneDef, DungeonZoneId, EquipmentItem, EquippedGear, ItemRarity } from './types.js';
+const SUFFIX_POOL: ReadonlyArray<{
+  label: string;
+  weights: { atk?: number; def?: number; hp?: number; critRate?: number };
+}> = [
+  { label: '일격', weights: { atk: 1.0 } },
+  { label: '수호', weights: { def: 0.6, hp: 0.4 } },
+  { label: '축복', weights: { hp: 1.0 } },
+  { label: '통찰', weights: { critRate: 0.65, atk: 0.35 } },
+  { label: '잔광', weights: { atk: 0.6, critRate: 0.4 } },
+];
+
+const SLOT_BUDGET_WEIGHTS: Record<
+  EquipSlot,
+  { atk: number; def: number; hp: number; critRate: number }
+> = {
+  weapon: { atk: 0.8, def: 0, hp: 0, critRate: 0.2 },
+  armor: { atk: 0, def: 0.45, hp: 0.55, critRate: 0 },
+  ring: { atk: 0.55, def: 0, hp: 0.15, critRate: 0.3 },
+  necklace: { atk: 0.15, def: 0.3, hp: 0.45, critRate: 0.1 },
+};
+
+function budgetToStats(
+  budget: number,
+  weights: { atk?: number; def?: number; hp?: number; critRate?: number },
+  minCritOne = false,
+): { atk: number; def: number; hp: number; critRate: number } {
+  // Stat Budget weights from v5 spec: ATK 1.0, DEF 1.0, HP 10 per 1.5, CRIT 1% per 3.0
+  const atk = weights.atk ? Math.max(1, Math.round(budget * weights.atk)) : 0;
+  const def = weights.def ? Math.max(1, Math.round(budget * weights.def)) : 0;
+  const hp = weights.hp ? Math.max(5, Math.round(((budget * weights.hp) / 1.5) * 10)) : 0;
+  let critRate = weights.critRate ? Math.round((budget * weights.critRate) / 3.0) : 0;
+  if (minCritOne && weights.critRate && critRate < 1) critRate = 1;
+  return { atk, def, hp, critRate };
+}
+
+import type {
+  DungeonZoneDef,
+  DungeonZoneId,
+  EquipSlot,
+  EquipmentItem,
+  EquippedGear,
+  GearSetDef,
+  GearSetId,
+  ItemAffix,
+  ItemRarity,
+} from './types.js';
 
 export const SEASON_0_MAX_LEVEL = 30;
 
@@ -981,45 +1126,182 @@ export function getEffectiveItemStats(item: EquipmentItem) {
   };
 }
 
-export function computeEquippedBonus(gear?: EquippedGear) {
+export interface ActiveGearSetSummary {
+  set: GearSetDef;
+  count: number;
+  has2: boolean;
+  has4: boolean;
+}
+
+export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) {
   let atk = 0;
   let def = 0;
   let hp = 0;
   let critRate = 0;
-  if (!gear) return { atk, def, hp, critRate };
+  const activeSets: ActiveGearSetSummary[] = [];
+  if (!gear) return { atk, def, hp, critRate, activeSets };
+
+  const setCounts = new Map<GearSetId, number>();
   for (const item of [gear.weapon, gear.armor, gear.ring, gear.necklace]) {
     if (!item) continue;
+    // Defensive levelReq check (prevents equip bypass via stale saves or direct mutations)
+    if (playerLevel !== undefined && (item.levelReq ?? 1) > playerLevel) continue;
     const s = getEffectiveItemStats(item);
     atk += s.atk;
     def += s.def;
     hp += s.hp;
     critRate += s.critRate;
+    if (item.setId && GEAR_SETS[item.setId]) {
+      setCounts.set(item.setId, (setCounts.get(item.setId) ?? 0) + 1);
+    }
   }
-  return { atk, def, hp, critRate };
+
+  // Cumulative 2-piece and 4-piece set bonuses (NOT multiplied by enhance level)
+  for (const [setId, count] of setCounts.entries()) {
+    const setDef = GEAR_SETS[setId];
+    const has2 = count >= 2;
+    const has4 = count >= 4;
+    if (has2) {
+      atk += setDef.bonus2.atk ?? 0;
+      def += setDef.bonus2.def ?? 0;
+      hp += setDef.bonus2.hp ?? 0;
+      critRate += setDef.bonus2.critRate ?? 0;
+    }
+    if (has4) {
+      atk += setDef.bonus4.atk ?? 0;
+      def += setDef.bonus4.def ?? 0;
+      hp += setDef.bonus4.hp ?? 0;
+      critRate += setDef.bonus4.critRate ?? 0;
+    }
+    activeSets.push({ set: setDef, count, has2, has4 });
+  }
+
+  return {
+    atk,
+    def,
+    hp,
+    critRate: Math.min(MAX_EQUIP_CRIT_RATE, critRate),
+    activeSets,
+  };
 }
 
-export function rollEquipmentDrop(stage: number, isBoss: boolean): EquipmentItem {
-  const tpl = GEAR_TEMPLATES[Math.floor(Math.random() * GEAR_TEMPLATES.length)];
-  const r = Math.random();
-  let rarity: ItemRarity = 'common';
-  if (isBoss) {
-    rarity = r < 0.35 ? 'epic' : r < 0.85 ? 'rare' : 'uncommon';
+export interface RollEquipmentOptions {
+  bossEpicPityCount?: number;
+  forceRarity?: ItemRarity;
+  slot?: EquipSlot;
+}
+
+/**
+ * Season 0 v5 Equipment Generator:
+ * - TotalBudget(ilvl, rarity) = (12 + 4 * ilvl) * RARITY_META[rarity].mult
+ * - Base slot stats use 1.00x; rarity surplus (+0.18 / +0.20 / +0.24) is allocated strictly into
+ *   Prefix / Suffix / Epic Unique affixes (zero double-counting).
+ * - Boss 5-pity: 4 consecutive non-epic boss drops guarantee Epic on the 5th drop.
+ */
+export function rollEquipmentDropForZone(
+  zoneId: DungeonZoneId,
+  isBoss: boolean,
+  options: RollEquipmentOptions = {},
+): { item: EquipmentItem; nextBossEpicPityCount: number } {
+  const setDef = GEAR_SET_BY_ZONE[zoneId] ?? GEAR_SETS.dawn_forest;
+  const slot: EquipSlot = options.slot ?? GEAR_SLOTS[Math.floor(Math.random() * GEAR_SLOTS.length)];
+  const currentPity = Math.max(0, Math.floor(options.bossEpicPityCount ?? 0));
+
+  let rarity: ItemRarity;
+  if (options.forceRarity) {
+    rarity = options.forceRarity;
+  } else if (isBoss && currentPity >= BOSS_EPIC_PITY_THRESHOLD - 1) {
+    rarity = 'epic';
   } else {
-    rarity = r < 0.06 ? 'epic' : r < 0.24 ? 'rare' : r < 0.62 ? 'uncommon' : 'common';
+    const r = Math.random();
+    if (isBoss) {
+      // v5 Boss online drop table: Epic 13% / Rare 42% / Uncommon 35% / Common 10%
+      rarity = r < 0.13 ? 'epic' : r < 0.55 ? 'rare' : r < 0.90 ? 'uncommon' : 'common';
+    } else {
+      // v5 Mob online drop table: Epic 0.2% / Rare 5.8% / Uncommon 22% / Common 72%
+      rarity = r < 0.002 ? 'epic' : r < 0.06 ? 'rare' : r < 0.28 ? 'uncommon' : 'common';
+    }
   }
-  const mult = RARITY_META[rarity].mult * (1 + (stage - 1) * 0.14);
-  return {
+
+  const nextBossEpicPityCount = isBoss ? (rarity === 'epic' ? 0 : currentPity + 1) : currentPity;
+
+  const baseBudget = 12 + 4 * setDef.ilvl;
+  const baseStats = budgetToStats(
+    baseBudget,
+    SLOT_BUDGET_WEIGHTS[slot],
+    slot === 'weapon' || slot === 'ring',
+  );
+
+  let atk = baseStats.atk;
+  let def = baseStats.def;
+  let hp = baseStats.hp;
+  let critRate = baseStats.critRate;
+  const affixes: ItemAffix[] = [];
+  let displayName = setDef.pieceNames[slot];
+
+  if (rarity === 'uncommon' || rarity === 'rare' || rarity === 'epic') {
+    const prefix = PREFIX_POOL[Math.floor(Math.random() * PREFIX_POOL.length)];
+    const pStats = budgetToStats(baseBudget * 0.18, prefix.weights);
+    atk += pStats.atk;
+    def += pStats.def;
+    hp += pStats.hp;
+    critRate += pStats.critRate;
+    affixes.push({ kind: 'prefix', label: prefix.label, ...pStats });
+    displayName = `${prefix.label} ${displayName}`;
+  }
+
+  if (rarity === 'rare' || rarity === 'epic') {
+    const suffix = SUFFIX_POOL[Math.floor(Math.random() * SUFFIX_POOL.length)];
+    const sStats = budgetToStats(baseBudget * 0.2, suffix.weights);
+    atk += sStats.atk;
+    def += sStats.def;
+    hp += sStats.hp;
+    critRate += sStats.critRate;
+    affixes.push({ kind: 'suffix', label: suffix.label, ...sStats });
+    displayName = `${displayName} (${suffix.label})`;
+  }
+
+  if (rarity === 'epic') {
+    const uStats = budgetToStats(baseBudget * 0.24, SLOT_BUDGET_WEIGHTS[slot]);
+    atk += uStats.atk;
+    def += uStats.def;
+    hp += uStats.hp;
+    critRate += uStats.critRate;
+    affixes.push({ kind: 'unique', label: `${setDef.name} 각인`, ...uStats });
+  }
+
+  const item: EquipmentItem = {
     id: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name: `${RARITY_META[rarity].label} ${tpl.name}`,
-    slot: tpl.slot,
+    name: displayName,
+    slot,
     rarity,
-    levelReq: Math.max(1, stage),
+    levelReq: setDef.reqLevel,
+    ilvl: setDef.ilvl,
+    setId: setDef.id,
+    setName: setDef.name,
+    affixes,
     enhanceLevel: 0,
-    atk: Math.round(tpl.atk * mult),
-    def: Math.round(tpl.def * mult),
-    hp: Math.round(tpl.hp * mult),
-    critRate: Math.round(tpl.critRate * (rarity === 'epic' ? 1.5 : 1)),
+    enhanceFailCount: 0,
+    atk,
+    def,
+    hp,
+    critRate,
   };
+
+  return { item, nextBossEpicPityCount };
+}
+
+export function rollEquipmentDropForLevel(
+  level: number,
+  isBoss: boolean,
+  options: RollEquipmentOptions = {},
+): EquipmentItem {
+  const zone = getRecommendedZoneForLevel(level);
+  return rollEquipmentDropForZone(zone.id, isBoss, options).item;
+}
+
+export function rollEquipmentDrop(level: number, isBoss: boolean): EquipmentItem {
+  return rollEquipmentDropForLevel(level, isBoss);
 }
 
 

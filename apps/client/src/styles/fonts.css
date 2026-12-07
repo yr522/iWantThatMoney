@@ -30,7 +30,17 @@
   font-display: swap;
 }
 
-/* 2. 제목 / 모달 헤더 / 로어용 (이사만루체: Medium 500, Bold 700) */
+/* 2. 제목 / 모달 헤더 / 채팅·메뉴·캐릭터명용 (이사만루체 Light 통일)
+   ※ 굵기별(Medium 500, Bold 700) 분리가 필요해지면 아래 주석 블록을 복원하세요. */
+@font-face {
+  font-family: 'Esamanru';
+  src: url('../assets/fonts/esamanru-Light.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* (보관) 굵기 분리용 Medium / Bold
 @font-face {
   font-family: 'Esamanru';
   src: url('../assets/fonts/esamanru-Medium.ttf') format('truetype');
@@ -46,6 +56,7 @@
   font-style: normal;
   font-display: swap;
 }
+*/
 
 /* 3. 강조 / 배지 / 포인트용 (빗썸고딕: 기울어진 볼드체) */
 @font-face {

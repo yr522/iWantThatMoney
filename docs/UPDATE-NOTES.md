@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
-> 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md)  
-> 최종 반영 커밋: `708f5e4` (2026-12-07) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
+> 최종 반영 커밋: `b5647aa` (2026-12-08) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -13,13 +13,24 @@
 | **M1** | 장비 가방 · 강화 · 타격감 고도화 | ✅ 완료 | 20칸 가방, 4등급 장비 드랍/장착/일괄분해, `+1~+10` 강화, 복구코드(`SOL-XXXX`), `gh-pages` 배포 | 없음 |
 | **M2** | 수동 보스 레이드 & 랭킹 | 🟡 기능 완료 (솔로/AI) | 독립 보스 아레나, 3종 텔레그래프 패턴 + 2페이즈, AI 힐러 세라, **B안(좌측 집중) HUD 통일 & `Z/X/C/V·Space·J` + `e.code` 한글 IME 대응**, 타임어택 랭킹, 주간 보스 2종(루브릭/셀레네) | 서버 기반 2~4인 실시간 멀티 레이드 동기화 |
 | **M3** | 소셜 고도화 · 거래소 · 영속 저장 | 🟡 기능 완료 (파일 DB) | 타인 OC 프로필/서약/즐겨찾기/차단, 7일 출석, 오프라인 보상, 채널(CH.1~3), Lv.5 2차 전직, 거래소(수수료 7%), 채집·요리 전투 버프, 서버 파일 영속화 | PostgreSQL + Drizzle ORM 전환, X OAuth 2.0 로그인 |
-| **UI 개편** | 트렌디 비(非)도트 PC·모바일 UI | ✅ 완료 | 도트풍 UI 전면 제거 → **Theme D (Astral Glass HUD + Cream Editorial 모달)** 적용, 모바일 `375px` 하단 4탭 독/바텀시트 대응, **`--u` 비례 스케일링 & 3단 `refit()`** | 보조 모달 6종 모바일 바텀시트 추가 통일(선택) |
-| **1~4P 일던** | 1~4인 협동 자동전투 · 4레이어 맵 · 셰이더 | ✅ 완료 | A안 2:2 개별 프사/컷인(`1P~4P`) + 65자 무테두리 크림 말풍선 + **4레이어 낮 숲 픽셀 맵(배경·원경·바닥·근경)** + **조·온·습 GLSL 셰이더(`worldLayer` 전용) & 소프트 발밑 그림자** + AI 동료 스킬/필살기 컷인(시차 쿨타임·240ms 히트스톱) + 우측 하단 슬라이드-페이드 루트 토스트 | 실시간 멀티 파티원 네트워크 동기화 (Phase 2) |
-| **M4** | 아트 퀄리티업 & X 공개 런칭 | 🟡 진행 중 | 6~7등신 던파풍 픽셀아트(2D 원화→도트 필터) 확정, 유저 테스트 소체/헤어/드레스 실기 테스트 완료, GitHub Actions 자동 배포 구축 | 전체 몬스터·보스·광장 고밀도 에셋 교체, iOS 실기기 테스트, 서울 VM·HTTPS/WSS·GRAC 오픈 베타 |
+| **UI 개편** | 트렌디 비(非)도트 PC·모바일 UI | ✅ 완료 | 도트풍 UI 전면 제거 → **Theme D (Astral Glass HUD + Cream Editorial 모달)** 적용, 모바일 `375px` 하단 4탭 독/바텀시트 대응, **`--u` 비례 스케일링 & 3단 `refit()`**, **로컬 폰트 3종(이사만루 Light/빗썸고딕/Pretendard)·교체형 UI/장비 아이콘·광장 HTML 오버레이** | 보조 모달 6종 모바일 바텀시트 추가 통일(선택) |
+| **1~4P 일던** | 1~4인 협동 자동전투 · 4레이어 맵 · 셰이더 | ✅ 완료 | A안 2:2 개별 프사/컷인(`1P~4P`) + 65자 무테두리 크림 말풍선 + **시즌0 5개 구역(Lv.1~30) 4레이어 픽셀 맵 & 10종 몬스터** + **조·온·습 GLSL 셰이더(`worldLayer` 전용) & 소프트 발밑 그림자** + AI 동료 스킬/필살기 컷인 + 루트 토스트 | 실시간 멀티 파티원 네트워크 동기화 (Phase 2) |
+| **M4** | 아트 퀄리티업 & X 공개 런칭 | 🟡 진행 중 | 6~7등신 던파풍 픽셀아트(2D 원화→도트 필터) 확정, 유저 테스트 소체/헤어/드레스 실기 테스트 완료, **시즌0 밸런스·경제 v5 명세 확정**, GitHub Actions 자동 배포 구축 | 전체 보스·광장 고밀도 에셋 교체, v5 밸런스/장비 코드 이식, iOS 실기기 테스트, 서울 VM·HTTPS/WSS·GRAC 오픈 베타 |
 
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### 🔤 로컬 폰트 3종 · 교체형 아이콘 · 광장 HTML 말풍선 오버레이 (`2026-12-08`)
+- `b5647aa` / `784334c` **refactor(plaza)**: 광장 캐릭터 이름표·채팅 말풍선을 Pixi 캔버스 텍스트에서 **네이티브 HTML/DOM 오버레이(`data-plaza-text-overlay`, `translate3d` 동기화)**로 전환 — 해상도 확대 시 뭉개짐·VRAM 텍스처 부하 제거, 차단 유저 초기 동기화 보완
+- `68024e7` / `4405011` / `b4e8c0d` / `2a92b6c` **feat/style(ui)**: 외부 CDN 제거 및 **로컬 폰트 3종 번들**(`src/styles/fonts.css` 중앙 교체 구조) 적용 — 메인화면·광장 채팅·메뉴·캐릭터명·모달 헤드라인은 **이사만루 Light**, `일던 자동사냥`/`보스 레이드`/`Lv.N` 배지는 **빗썸고딕(확대)**, 본문·수치는 **Pretendard** 적용
+- `71adff2` / `ba93da1` **feat(ui)**: 교체 가능한 중앙 레지스트리(`iconRegistry.ts`, `GameIcon.tsx`) 구축 및 **SunGraphica 벡터 UI 아이콘 17종 + Clockwork Raven 32×32 장비 아이콘** 이식 (`itch.io` 후보 3에이전트 투표 반영)
+
+### ⚖️ 시즌0 밸런스·경제 명세 v5 · 5개 구역 4레이어 확장 (`2026-12-07`)
+- `503d3c5` / `c0db643` / `46e6dd7`~`47ee19f` **docs(balance,market)**: **시즌0 밸런스 & 경제 명세서 v5**(`11-season0-balance-and-economy-spec.md`) 확정 (Lv.30 일괄 해금, 총 350 실효시간, 일일 「낮의 가호」 90분 150% + 이후 100% 무제한, 오프라인 70%/12h, 초과 EXP 명예 상점, `reqLevel` 장비제, 골드 일일캡 폐지+3대 싱크) 및 `Apocrypha` / `대피소 B1`(2,337명 신청·80명 합격) 시장조사 추가
+- `4342e02` / `28cfdb5` / `5791bc0` / `1917d42` / `d9ca83a` **feat/art/fix(dungeon)**: **시즌0 Lv.1~30 5개 구역**(잔광의 숲 · 시간의 강변 · 정지된 밀밭 · 황금 관문 · 홍채의 첨탑) 4레이어 맵·10종 픽셀 몬스터·`DungeonSelectModal` 확장, 2.5D 벨트스크롤 평탄 도로·2x 미러 루프·좌측 오버행 및 Codex QA 수정(21:9 오버행, 텍스처 언로드, EXP 동기화, 구역별 장비 티어 등)
+- `f8239a1` / `f3d1c3c` / `0432097` / `6b0b519` **docs(GDD-v2,market)**: Phase 0 정적 커스터마이징 스튜디오·직관적 방치 전환 로드맵, 4직업×2라인 2차 전직 초안, 『세계수의 아래』·『Hazebound』 실기 분석 추가
+- `57ae1bb` / `080b720` **docs(rules)**: `AGENTS.md` 신규 절차 상시 지침화 및 `docs/codex-prompts-log.txt`(이미지 생성 프롬프트 전용 누적 로그) 도입
 
 ### 🌲 4레이어 낮 숲 맵 · 조·온·습 GLSL 셰이더 · 보스 레이드 B안 통일 (`2026-12-07`)
 - `708f5e4` **feat(party)**: `2P·3P·4P` 개별 크롭 포트레잇(`360×480`) 및 눈매 컷인(`1040×260`) 적용 (`DungeonScene.ts` + `BossRaidHUD.tsx`)

@@ -84,7 +84,10 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
   };
 
   return (
-    <div className="relative min-h-screen w-full overflow-y-auto bg-gradient-to-b from-[#233258] via-[#415382] to-[#D89A6A] flex items-center justify-center p-4 md:p-8">
+    <div
+      className="relative min-h-screen w-full overflow-y-auto bg-gradient-to-b from-[#233258] via-[#415382] to-[#D89A6A] flex items-center justify-center p-4 md:p-8"
+      style={{ fontFamily: 'var(--font-editorial)' }}
+    >
       {/* Subtle sunlit halo backdrop */}
       <div
         className="pointer-events-none fixed inset-0 opacity-35"

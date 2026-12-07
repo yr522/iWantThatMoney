@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./styles/fonts.css";
 
 /* ==========================================================================
    Theme D — Astral Glass HUD × Cream Editorial Modal  (GDD-v2 / 05 · concept v2)
@@ -87,7 +88,7 @@
 }
 
 body {
-  font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-ui);
   margin: 0;
   padding: 0;
   background-color: #111729;
@@ -105,17 +106,23 @@ body {
 }
 
 .font-serif-kr {
-  font-family: 'Gowun Batang', serif;
+  font-family: var(--font-editorial);
   letter-spacing: -0.01em;
   font-feature-settings: "kern" 1;
 }
 
 /* Editorial display headline (magazine masthead) */
 .font-editorial {
-  font-family: 'Gowun Batang', 'Times New Roman', serif;
+  font-family: var(--font-editorial);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
+}
+
+/* Slanted bold accent font (badges, callouts, numeric highlights) */
+.font-accent {
+  font-family: var(--font-accent);
+  letter-spacing: 0.01em;
 }
 
 /* Small uppercase eyebrow label */
@@ -630,7 +637,7 @@ button.fantasy-hud-pill:active,
   background: var(--ink);
   border: 1px solid var(--gold-200);
   color: var(--gold-200);
-  font-family: 'Gowun Batang', 'Times New Roman', serif;
+  font-family: var(--font-editorial);
   font-weight: 700;
   font-size: 11px;
   line-height: 1;

@@ -171,7 +171,8 @@ export const PlazaHUD: React.FC<Props> = ({
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-[13px] md:text-[14px] font-bold text-white truncate leading-tight">
-                Lv.{profile.level} {profile.nickname}
+                <span className="font-accent text-[#F2D694] mr-1">Lv.{profile.level}</span>
+                {profile.nickname}
               </div>
               <div className="text-[12px] text-white/64 truncate leading-tight mt-0.5">
                 {profile.advancedClass ?? cls.name}

@@ -1,0 +1,63 @@
+/* ==========================================================================
+   로컬 폰트 중앙 설정 (교체 가이드)
+   --------------------------------------------------------------------------
+   나중에 다른 폰트로 교체하고 싶을 때는 아래 2곳만 수정하면 전체 UI에 반영됩니다.
+
+   1) `apps/client/src/assets/fonts/` 폴더에 새 폰트 파일(.woff2, .ttf, .otf)을 넣기
+   2) 아래 @font-face의 `src: url(...)` 경로와 `:root`의 `--font-*` 변수만 변경하기
+      - `--font-ui`       : 기본 본문, HUD, 버튼, 채팅, 수치 (Pretendard)
+      - `--font-editorial`: 모달 타이틀, 로어, 구역/보스명 헤드라인 (이사만루체)
+      - `--font-accent`   : 기울어진 볼드 포인트 (빗썸고딕 — 배지, 강조 수치 등)
+
+   ※ 파일명에 맞춰 format('woff2') / format('truetype') / format('opentype') 지정
+   ========================================================================== */
+
+/* 1. 기본 UI / 본문용 (Pretendard: Light 300, Medium 500)
+   ※ font-family를 'Pretendard'로 두어 CSS뿐 아니라 Canvas/Pixi 텍스트도 동일 로컬 폰트 사용 */
+@font-face {
+  font-family: 'Pretendard';
+  src: url('../assets/fonts/Pretendard-Light.woff2') format('woff2');
+  font-weight: 100 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Pretendard';
+  src: url('../assets/fonts/Pretendard-Medium.woff2') format('woff2');
+  font-weight: 500 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 2. 제목 / 모달 헤더 / 로어용 (이사만루체: Medium 500, Bold 700) */
+@font-face {
+  font-family: 'Esamanru';
+  src: url('../assets/fonts/esamanru-Medium.ttf') format('truetype');
+  font-weight: 100 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Esamanru';
+  src: url('../assets/fonts/esamanru-Bold.ttf') format('truetype');
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 3. 강조 / 배지 / 포인트용 (빗썸고딕: 기울어진 볼드체) */
+@font-face {
+  font-family: 'BithumbGothic';
+  src: url('../assets/fonts/BithumbGothic-Original.ttf') format('truetype');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-ui: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  --font-editorial: 'Esamanru', var(--font-ui);
+  --font-accent: 'BithumbGothic', var(--font-editorial);
+}

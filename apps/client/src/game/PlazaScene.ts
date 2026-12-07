@@ -457,8 +457,11 @@ export class PlazaScene {
           ? '👑 '
           : '';
 
+    const textRes = Math.min(4, Math.max(3, (window.devicePixelRatio || 1) * 2));
+
     const nameTag = new PIXI.Text({
       text: snapshot.isNpc ? `${badge}${snapshot.nickname}` : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`,
+      resolution: textRes,
       style: {
         fontFamily: 'Esamanru, Pretendard, sans-serif',
         fontSize: 13,
@@ -469,6 +472,7 @@ export class PlazaScene {
     });
     nameTag.anchor.set(0.5, 0);
     nameTag.position.set(0, 6);
+    nameTag.roundPixels = false;
 
     // Clickable avatar -> opens OC Profile Card!
     if (snapshot.id !== this.opts.profile.id) {
@@ -486,16 +490,19 @@ export class PlazaScene {
     bubbleBg.visible = false;
     const bubbleText = new PIXI.Text({
       text: '',
+      resolution: textRes,
+      textureStyle: { scaleMode: 'linear' },
       style: {
         fontFamily: 'Esamanru, Pretendard, sans-serif',
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: '600',
-        fill: '#2A231D',
+        fill: '#1A2238',
         wordWrap: true,
-        wordWrapWidth: 185,
+        wordWrapWidth: 196,
       },
     });
     bubbleText.anchor.set(0.5, 1);
+    bubbleText.roundPixels = false;
     bubbleText.visible = false;
 
     container.addChild(customLayers ?? sprite, nameTag, bubbleBg, bubbleText);

@@ -3,8 +3,10 @@ import { Copy, Check } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
+  ENHANCE_FAIL_PITY_STEP,
   ENHANCE_TABLE,
   RARITY_META,
+  getEffectiveEnhanceSuccessRate,
   getEffectiveItemStats,
 } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
@@ -455,15 +457,34 @@ export const InventoryModal: React.FC<Props> = ({
                     <div className="grid grid-cols-2 gap-2.5">
                       <div className="bg-white border border-[#EADFC8] rounded-xl p-3.5">
                         <div className="text-[12px] font-bold text-[#4A5170]">성공 확률</div>
-                        <div className="text-[20px] font-extrabold my-1 tabular-nums">
-                          {Math.round(nextEnhanceRow.successRate * 100)}%
-                        </div>
-                        <div className="h-2 rounded-full bg-[#EADFC8] overflow-hidden">
-                          <div
-                            className="h-full bg-[#E5A032] rounded-full"
-                            style={{ width: `${Math.round(nextEnhanceRow.successRate * 100)}%` }}
-                          />
-                        </div>
+                        {(() => {
+                          const fails = activeSelected.item.enhanceFailCount ?? 0;
+                          const effRate = getEffectiveEnhanceSuccessRate(nextEnhanceRow.successRate, fails);
+                          const bonusPct = Math.max(0, effRate - nextEnhanceRow.successRate);
+                          return (
+                            <>
+                              <div className="text-[20px] font-extrabold my-1 tabular-nums flex items-baseline gap-1.5">
+                                <span>{effRate}%</span>
+                                {bonusPct > 0 && (
+                                  <span className="text-[11px] font-bold text-[#2F7D5B]">
+                                    (+{bonusPct}% 보정)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="h-2 rounded-full bg-[#EADFC8] overflow-hidden">
+                                <div
+                                  className="h-full bg-[#E5A032] rounded-full"
+                                  style={{ width: `${effRate}%` }}
+                                />
+                              </div>
+                              {fails > 0 && (
+                                <div className="text-[11px] text-[#8A8DA0] mt-1 tabular-nums">
+                                  실패 {fails}회 누적 (+{ENHANCE_FAIL_PITY_STEP}%/회)
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                       <div className="bg-white border border-[#EADFC8] rounded-xl p-3.5">
                         <div className="text-[12px] font-bold text-[#4A5170]">소모 골드</div>

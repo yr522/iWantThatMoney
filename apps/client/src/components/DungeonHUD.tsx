@@ -151,6 +151,18 @@ export const DungeonHUD: React.FC<Props> = ({
         {/* ---- Top-right: 3-section rounded-rectangle status card (Time | Gold | EXP) + Exit to Plaza ---- */}
         <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-2 z-30">
           <div className="glass rounded-xl px-3 h-9 md:h-10 flex items-center gap-2.5 text-xs font-bold tabular-nums">
+            {hud.blessingActive && (
+              <>
+                <div
+                  className="flex items-center gap-1 text-[#FFE07A]"
+                  title="낮의 가호: 일일 첫 90분 EXP·골드 150%"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#F2D694]" />
+                  <span>150% · {Math.ceil(hud.blessingRemainingSec / 60)}m</span>
+                </div>
+                <span className="w-px h-4 bg-white/15" />
+              </>
+            )}
             <div className="flex items-center gap-1 text-white" title="소요 시간">
               <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
               <span>{mm}:{ss}</span>

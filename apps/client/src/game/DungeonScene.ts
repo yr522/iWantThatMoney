@@ -12,12 +12,14 @@ import type {
 import {
   ADVANCEMENT_META,
   BAG_MAX_SLOTS,
+  DAYLIGHT_BLESSING_MULT,
   DUNGEON_ZONES,
   OUTFIT_META,
   RARITY_META,
   STARTER_CLASSES,
   WEAPON_META,
   computeEquippedBonus,
+  getRemainingDaylightBlessingSec,
   rollEquipmentDrop,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
@@ -95,6 +97,8 @@ export interface DungeonHudSnapshot {
   status: 'fighting' | 'defeat';
   partySize: 1 | 2 | 3 | 4;
   expBonusPct: number;
+  blessingActive: boolean;
+  blessingRemainingSec: number;
   partyMembers: DungeonPartyMemberSnapshot[];
   activeCutIn: SkillCutInSnapshot | null;
   lastSpeakerSlot: 0 | 1 | 2 | 3 | null;
@@ -362,6 +366,8 @@ export class DungeonScene {
   private stage = 1;
   private bossCountdown = KILLS_PER_BOSS;
   private elapsedSec = 0;
+  private blessingRemainingSec = 0;
+  private blessingUsedSec = 0;
   private bagCount = 0;
   private readonly bagMax = BAG_MAX_SLOTS;
   private sessionGold = 0;
@@ -445,6 +451,10 @@ export class DungeonScene {
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.potions = profile.potions;
     this.bagCount = profile.inventory?.length ?? 0;
+    this.blessingRemainingSec = getRemainingDaylightBlessingSec(
+      profile.daylightBlessingSecUsed,
+      profile.daylightBlessingDate,
+    );
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -1102,7 +1112,9 @@ export class DungeonScene {
   public getSessionSummary() {
     return {
       runId: this.runId,
+      zoneId: this.zone.id,
       elapsedSec: Math.floor(this.elapsedSec),
+      blessingUsedSec: Math.floor(this.blessingUsedSec),
       gold: this.sessionGold,
       exp: this.sessionExp,
       residualLight: this.sessionLight,
@@ -1271,8 +1283,9 @@ export class DungeonScene {
     this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
     const baseExp = en.isBoss ? this.zone.bossExp : this.zone.mobExp;
     const baseGold = en.isBoss ? this.zone.bossGold : this.zone.mobGold;
-    this.sessionExp += Math.round(baseExp * en.expMult);
-    this.sessionGold += baseGold;
+    const blessingMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
+    this.sessionExp += Math.round(baseExp * en.expMult * blessingMult);
+    this.sessionGold += Math.round(baseGold * blessingMult);
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
       this.stage += 1;
@@ -1475,6 +1488,13 @@ export class DungeonScene {
 
     const dt = rawDt * this.speedMult;
     this.elapsedSec += dt;
+    if (this.blessingRemainingSec > 0) {
+      // Consume Daylight Blessing in real-world seconds (independent of 2x combat speed)
+      const realDt = dt / this.speedMult;
+      const consume = Math.min(this.blessingRemainingSec, realDt);
+      this.blessingRemainingSec -= consume;
+      this.blessingUsedSec += consume;
+    }
 
     this.basicAtkCd = Math.max(0, this.basicAtkCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
@@ -1928,7 +1948,8 @@ export class DungeonScene {
         l.x += (mdx / Math.max(1, dist)) * 520 * dt;
         l.y += (mdy / Math.max(1, dist)) * 520 * dt;
         if (dist < 34) {
-          this.sessionGold += l.goldValue;
+          const lootGoldMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
+          this.sessionGold += Math.round(l.goldValue * lootGoldMult);
           this.sessionShards += l.shardValue;
           this.sessionLight += l.lightValue;
           this.sessionStones += l.stoneValue;
@@ -2074,6 +2095,8 @@ export class DungeonScene {
       status: this.status,
       partySize: this.partySize,
       expBonusPct: PARTY_EXP_BONUS[this.partySize],
+      blessingActive: this.blessingRemainingSec > 0,
+      blessingRemainingSec: Math.ceil(this.blessingRemainingSec),
       partyMembers: [
         {
           slot: 0,

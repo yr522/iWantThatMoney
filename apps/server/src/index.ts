@@ -4,8 +4,8 @@ import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { CharacterProfile, ChatMessage, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { DAILY_GOLD_SOFT_CAP } from '@moratorium/shared';
+import type { CharacterProfile, ChatMessage, DungeonZoneId, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { DAYLIGHT_BLESSING_MULT, DUNGEON_ZONES } from '@moratorium/shared';
 
 const PORT = Number(process.env.PORT ?? 2567);
 const MAX_CLIENTS_PER_CHANNEL = 40;
@@ -96,9 +96,9 @@ app.get('/api/profile/:code', (req, res) => {
   res.json({ ok: true, profile: prof });
 });
 
-// Idempotent Dungeon Run Settlement with daily soft cap + sanity clamp
+// Idempotent Dungeon Run Settlement with zone-aware sanity clamp (v5: no daily gold cap)
 app.post('/api/dungeon/settle', (req, res) => {
-  const { runId, recoveryCode, gold, exp, residualLight, starShards, enhanceStones, elapsedSec } = req.body ?? {};
+  const { runId, zoneId, gold, exp, residualLight, starShards, enhanceStones, elapsedSec } = req.body ?? {};
   if (!runId || typeof runId !== 'string') {
     res.status(400).json({ ok: false, error: 'runId가 필요합니다.' });
     return;
@@ -109,43 +109,31 @@ app.post('/api/dungeon/settle', (req, res) => {
   }
   settledRuns.add(runId);
 
-  // Sanity clamp based on elapsed time (prevents trivial DevTools gold injection)
-  const mins = Math.max(0.25, Math.min(60, Number(elapsedSec || 15) / 60));
-  const maxSaneGold = Math.round(mins * 950);
-  const clampedGold = Math.max(0, Math.min(maxSaneGold, Math.round(Number(gold || 0))));
-  const clampedExp = Math.max(0, Math.min(Math.round(mins * 600), Math.round(Number(exp || 0))));
-
-  let grantedGold = clampedGold;
-  let softCapped = false;
-
-  if (recoveryCode && savedProfiles.has(String(recoveryCode))) {
-    const prof = savedProfiles.get(String(recoveryCode))!;
-    const today = new Date().toISOString().slice(0, 10);
-    const earnedToday = prof.dailyResetDate === today ? (prof.dailyGoldEarned ?? 0) : 0;
-    if (earnedToday >= DAILY_GOLD_SOFT_CAP) {
-      grantedGold = Math.round(clampedGold * 0.3);
-      softCapped = true;
-    } else if (earnedToday + clampedGold > DAILY_GOLD_SOFT_CAP) {
-      const fullPart = DAILY_GOLD_SOFT_CAP - earnedToday;
-      const excessPart = clampedGold - fullPart;
-      grantedGold = fullPart + Math.round(excessPart * 0.3);
-      softCapped = true;
-    }
-    prof.dailyResetDate = today;
-    prof.dailyGoldEarned = earnedToday + grantedGold;
-    savedProfiles.set(String(recoveryCode), prof);
-    flushProfilesToDisk();
-  }
+  // Zone-aware sanity clamp based on elapsed time (accounts for 150% Daylight Blessing + boss/mob loot drops)
+  const zone = DUNGEON_ZONES[zoneId as DungeonZoneId] ?? DUNGEON_ZONES.zone1_forest;
+  const rawElapsed = Number(elapsedSec);
+  const safeElapsed = Number.isFinite(rawElapsed) ? rawElapsed : 15;
+  const mins = Math.max(0.25, Math.min(180, safeElapsed / 60));
+  const headroom = DAYLIGHT_BLESSING_MULT * 1.6;
+  const maxSaneExp = Math.round(mins * zone.targetExpPerMin * headroom + 500);
+  const maxSaneGold = Math.round(mins * (zone.targetGoldPerHour / 60) * headroom + 450);
+  const rawGold = Number(gold);
+  const rawExp = Number(exp);
+  const rawLight = Number(residualLight);
+  const rawShards = Number(starShards);
+  const rawStones = Number(enhanceStones);
+  const grantedGold = Math.max(0, Math.min(maxSaneGold, Math.round(Number.isFinite(rawGold) ? rawGold : 0)));
+  const grantedExp = Math.max(0, Math.min(maxSaneExp, Math.round(Number.isFinite(rawExp) ? rawExp : 0)));
 
   res.json({
     ok: true,
     duplicate: false,
-    softCapped,
+    softCapped: false,
     grantedGold,
-    grantedExp: clampedExp,
-    grantedLight: Math.max(0, Math.min(1500, Math.round(Number(residualLight || 0)))),
-    grantedShards: Math.max(0, Math.min(40, Math.round(Number(starShards || 0)))),
-    grantedStones: Math.max(0, Math.min(60, Math.round(Number(enhanceStones || 0)))),
+    grantedExp,
+    grantedLight: Math.max(0, Math.min(1500, Math.round(Number.isFinite(rawLight) ? rawLight : 0))),
+    grantedShards: Math.max(0, Math.min(40, Math.round(Number.isFinite(rawShards) ? rawShards : 0))),
+    grantedStones: Math.max(0, Math.min(60, Math.round(Number.isFinite(rawStones) ? rawStones : 0))),
   });
 });
 

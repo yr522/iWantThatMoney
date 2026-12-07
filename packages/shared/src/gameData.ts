@@ -419,7 +419,13 @@ export const HAIR_PRESETS = ['#F3DC9B', '#E58A54', '#2C334D', '#D96B8A', '#7FB3F
 export const EYE_PRESETS = ['#3B82F6', '#E11D48', '#10B981', '#F59E0B', '#8B5CF6', '#1F2937', '#06B6D4'];
 export const OUTFIT_PRESETS = ['#F8FAFC', '#2A4B9B', '#27293D', '#C94A5A', '#3B8A6E', '#7C5BBF', '#D89B3C', '#E8B4BC'];
 
-export const DAILY_GOLD_SOFT_CAP = 3000;
+export const BALANCE_SCHEMA_VERSION = 5;
+export const DAYLIGHT_BLESSING_DURATION_SEC = 90 * 60; // 90 minutes (5,400s) daily 150% bonus
+export const DAYLIGHT_BLESSING_MULT = 1.5;
+export const OFFLINE_REWARD_RATE = 0.7; // 70% of online base rate
+export const OFFLINE_REWARD_MAX_SEC = 12 * 60 * 60; // max 12h accumulation (8.4 effective hours)
+export const OFFLINE_REWARD_MIN_SEC = 60; // minimum 1 minute to claim
+export const ENHANCE_FAIL_PITY_STEP = 5; // +5% success rate per fail on the same item
 export const BAG_MAX_SLOTS = 20;
 
 export const ADVANCEMENT_META: Record<
@@ -477,7 +483,15 @@ export const ATTENDANCE_REWARDS: Array<{
   { day: 7, label: '★ 1,000G + 조각 10 + 석 12', gold: 1000, stones: 12, shards: 10 },
 ];
 
-export const MARKET_FEE_RATE = 0.07; // 7% gold sink
+export const MARKET_FEE_RATE = 0.08; // 8% gold sink (2% listing + 6% sale)
+export const MARKET_MIN_FEE = 1;
+
+export function computeMarketNetGold(price: number): { fee: number; netGold: number } {
+  const safePrice = Math.max(0, Math.floor(price));
+  if (safePrice <= 0) return { fee: 0, netGold: 0 };
+  const fee = Math.min(safePrice, Math.max(MARKET_MIN_FEE, Math.floor(safePrice * MARKET_FEE_RATE)));
+  return { fee, netGold: Math.max(0, safePrice - fee) };
+}
 
 export const COOKING_RECIPES = [
   {
@@ -575,12 +589,107 @@ import type { DungeonZoneDef, DungeonZoneId, EquipmentItem, EquippedGear, ItemRa
 export const SEASON_0_MAX_LEVEL = 30;
 
 /**
- * Season 0 (Lv.1 ~ Lv.30) smooth leveling curve calibrated with Codex 4P auto-hunt simulation:
- * - Lv.1 -> 30 total EXP: 464,000 EXP (~12.9h cumulative 4P auto-hunt, ~2 weeks at 55m/day)
+ * Season 0 (Lv.1 ~ Lv.30) v5 finalized leveling curve:
+ * - Total EXP (Lv.1 -> 30, 29 transitions): 31,004,400 EXP = 350 effective hours (4P online 100% baseline)
+ * - Zone 1 (Lv.1~6):   441,000 EXP (21.0h @ 350/min) — fast Lv.1->2 (~10m) & Lv.2->3 (~36m) early hook
+ * - Zone 2 (Lv.7~12):  1,562,400 EXP (42.0h @ 620/min)
+ * - Zone 3 (Lv.13~18): 4,410,000 EXP (70.0h @ 1,050/min)
+ * - Zone 4 (Lv.19~24): 8,788,500 EXP (94.5h @ 1,550/min)
+ * - Zone 5 (Lv.25~30): 15,802,500 EXP (122.5h @ 2,150/min) — Lv.28->30 time share = 14.7% (<= 15%)
  */
+export const SEASON_0_EXP_TABLE: readonly number[] = [
+  // Zone 1 (Lv.1 -> 7): sum = 441,000
+  3500, 12500, 35000, 80000, 135000, 175000,
+  // Zone 2 (Lv.7 -> 13): sum = 1,562,400
+  210000, 235000, 255000, 275000, 290000, 297400,
+  // Zone 3 (Lv.13 -> 19): sum = 4,410,000
+  520000, 610000, 700000, 790000, 865000, 925000,
+  // Zone 4 (Lv.19 -> 25): sum = 8,788,500
+  1150000, 1280000, 1410000, 1540000, 1660000, 1748500,
+  // Zone 5 (Lv.25 -> 30): sum = 15,802,500
+  2923460, 3081490, 3160500, 3286920, 3350130,
+];
+
 export function maxExpForLevel(lv: number): number {
   const clamped = Math.max(1, Math.min(SEASON_0_MAX_LEVEL - 1, Math.floor(lv)));
-  return 2000 + 1000 * (clamped - 1);
+  return SEASON_0_EXP_TABLE[clamped - 1] ?? SEASON_0_EXP_TABLE[SEASON_0_EXP_TABLE.length - 1];
+}
+
+export function getKstDateKey(nowMs: number = Date.now()): string {
+  // Fixed UTC+9 (KST) calendar date so daily resets are deterministic across timezones
+  const kst = new Date(nowMs + 9 * 60 * 60 * 1000);
+  return kst.toISOString().slice(0, 10);
+}
+
+export function getRemainingDaylightBlessingSec(
+  usedSec?: number,
+  savedDate?: string,
+  todayKey: string = getKstDateKey(),
+): number {
+  const effectiveUsed = savedDate === todayKey ? Math.max(0, Math.floor(usedSec ?? 0)) : 0;
+  return Math.max(0, DAYLIGHT_BLESSING_DURATION_SEC - effectiveUsed);
+}
+
+export function getEffectiveEnhanceSuccessRate(baseRate: number, failCount = 0): number {
+  const safeFail = Math.max(0, Math.floor(failCount));
+  return Math.min(100, Math.max(0, Math.round(baseRate + safeFail * ENHANCE_FAIL_PITY_STEP)));
+}
+
+export function applyExpGain(
+  currentLevel: number,
+  currentExp: number,
+  gainExp: number,
+  currentHonorPoints = 0,
+): {
+  level: number;
+  exp: number;
+  maxExp: number;
+  honorPoints: number;
+  honorGained: number;
+  leveledUp: boolean;
+} {
+  let level = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(currentLevel || 1)));
+  let exp = Math.max(0, Math.floor(currentExp || 0));
+  let honorPoints = Math.max(0, Math.floor(currentHonorPoints || 0));
+  let honorGained = 0;
+  const startLevel = level;
+  const safeGain = Math.max(0, Math.floor(gainExp || 0));
+
+  if (level >= SEASON_0_MAX_LEVEL) {
+    honorGained = safeGain;
+    honorPoints += safeGain;
+    return {
+      level: SEASON_0_MAX_LEVEL,
+      exp: 0,
+      maxExp: maxExpForLevel(SEASON_0_MAX_LEVEL),
+      honorPoints,
+      honorGained,
+      leveledUp: false,
+    };
+  }
+
+  exp += safeGain;
+  let maxExp = maxExpForLevel(level);
+  while (level < SEASON_0_MAX_LEVEL && exp >= maxExp) {
+    exp -= maxExp;
+    level += 1;
+    maxExp = maxExpForLevel(level);
+  }
+
+  if (level >= SEASON_0_MAX_LEVEL) {
+    honorGained = exp;
+    honorPoints += exp;
+    exp = 0;
+  }
+
+  return {
+    level,
+    exp,
+    maxExp,
+    honorPoints,
+    honorGained,
+    leveledUp: level > startLevel,
+  };
 }
 
 export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
@@ -598,10 +707,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossBaseHp: 2250,
     mobBaseAtk: 10,
     bossBaseAtk: 22,
-    mobExp: 20,
-    bossExp: 80,
-    mobGold: 10,
-    bossGold: 50,
+    mobExp: 42,
+    bossExp: 163,
+    mobGold: 3,
+    bossGold: 20,
+    targetExpPerMin: 350,
+    targetGoldPerHour: 1200,
     dropSummary: '초급 장비 · 강화석 · 약초',
     bossTitle: '이끼 뿔 멧돼지',
     assets: {
@@ -644,10 +755,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossBaseHp: 4520,
     mobBaseAtk: 18,
     bossBaseAtk: 36,
-    mobExp: 60,
-    bossExp: 100,
-    mobGold: 18,
-    bossGold: 90,
+    mobExp: 74,
+    bossExp: 293,
+    mobGold: 6,
+    bossGold: 28,
+    targetExpPerMin: 620,
+    targetGoldPerHour: 2100,
     dropSummary: '고급 장비 · 강화석 · 별빛 조각',
     bossTitle: '나루터 이끼 거북',
     assets: {
@@ -688,10 +801,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossBaseHp: 6800,
     mobBaseAtk: 28,
     bossBaseAtk: 52,
-    mobExp: 100,
-    bossExp: 120,
-    mobGold: 28,
-    bossGold: 140,
+    mobExp: 126,
+    bossExp: 490,
+    mobGold: 10,
+    bossGold: 42,
+    targetExpPerMin: 1050,
+    targetGoldPerHour: 3400,
     dropSummary: '희귀 장비 · 황금 밀 · 강화석',
     bossTitle: '들판의 붉은 수확자',
     assets: {
@@ -732,10 +847,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossBaseHp: 9200,
     mobBaseAtk: 40,
     bossBaseAtk: 74,
-    mobExp: 140,
-    bossExp: 180,
-    mobGold: 40,
-    bossGold: 200,
+    mobExp: 186,
+    bossExp: 723,
+    mobGold: 15,
+    bossGold: 67,
+    targetExpPerMin: 1550,
+    targetGoldPerHour: 5200,
     dropSummary: '희귀~영웅 장비 · 강화석 · 별빛 조각',
     bossTitle: '나태의 전도사 · 모로스',
     isCultistZone: true,
@@ -777,10 +894,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossBaseHp: 11930,
     mobBaseAtk: 56,
     bossBaseAtk: 98,
-    mobExp: 180,
-    bossExp: 200,
-    mobGold: 55,
-    bossGold: 275,
+    mobExp: 258,
+    bossExp: 1003,
+    mobGold: 22,
+    bossGold: 92,
+    targetExpPerMin: 2150,
+    targetGoldPerHour: 7500,
     dropSummary: '영웅 장비 · 별빛 조각 다량 · 시즌 0 칭호 재료',
     bossTitle: '황혼의 대사제 · 레테',
     isCultistZone: true,
@@ -817,6 +936,34 @@ export const DUNGEON_ZONE_LIST: DungeonZoneDef[] = [
   DUNGEON_ZONES.zone4_gate,
   DUNGEON_ZONES.zone5_iris,
 ];
+
+export function getRecommendedZoneForLevel(level: number): DungeonZoneDef {
+  const clamped = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(level || 1)));
+  return (
+    DUNGEON_ZONE_LIST.find((z) => clamped >= z.minLevel && clamped <= z.maxLevel) ??
+    DUNGEON_ZONES.zone1_forest
+  );
+}
+
+export function calculateOfflineReward(level: number, elapsedSec: number): {
+  zone: DungeonZoneDef;
+  clampedSec: number;
+  exp: number;
+  gold: number;
+  enhanceStones: number;
+} {
+  const zone = getRecommendedZoneForLevel(level);
+  const clampedSec = Math.max(0, Math.min(OFFLINE_REWARD_MAX_SEC, Math.floor(elapsedSec || 0)));
+  if (clampedSec < OFFLINE_REWARD_MIN_SEC) {
+    return { zone, clampedSec, exp: 0, gold: 0, enhanceStones: 0 };
+  }
+  const mins = clampedSec / 60;
+  const hours = clampedSec / 3600;
+  const exp = Math.round(mins * zone.targetExpPerMin * OFFLINE_REWARD_RATE);
+  const gold = Math.round(hours * zone.targetGoldPerHour * OFFLINE_REWARD_RATE);
+  const enhanceStones = Math.max(1, Math.floor(hours * (1 + zone.index * 0.6)));
+  return { zone, clampedSec, exp, gold, enhanceStones };
+}
 
 export function getEnhanceMultiplier(enhanceLevel: number): number {
   if (enhanceLevel <= 0) return 1;

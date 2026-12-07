@@ -183,7 +183,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                   4인 1사이클 (10킬+보스)
                 </div>
                 <div className="text-[11.5px] font-extrabold text-[#FAF6EE] tabular-nums">
-                  약 2분 30초 · +{cycleExp4P.toLocaleString()} EXP
+                  {activeZone.targetExpPerMin.toLocaleString()} EXP/분 · {cycleExp4P.toLocaleString()}/사이클
                 </div>
               </div>
             </div>
@@ -196,7 +196,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
               </span>
               <span className="flex items-center gap-1 text-[#F3D58A] font-extrabold tabular-nums">
                 <Coins className="w-3.5 h-3.5" />
-                ~{cycleGold.toLocaleString()}G / 사이클
+                ~{activeZone.targetGoldPerHour.toLocaleString()}G/시간 ({cycleGold}G/사이클)
               </span>
             </div>
 

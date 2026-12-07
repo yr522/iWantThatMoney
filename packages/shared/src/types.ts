@@ -46,6 +46,7 @@ export interface EquipmentItem {
   rarity: ItemRarity;
   levelReq: number;
   enhanceLevel: number;
+  enhanceFailCount?: number;
   atk: number;
   def: number;
   hp: number;
@@ -102,6 +103,10 @@ export interface CharacterProfile {
   level: number;
   exp: number;
   maxExp: number;
+  balanceSchemaVersion?: number;
+  honorPoints?: number;
+  daylightBlessingDate?: string;
+  daylightBlessingSecUsed?: number;
   gold: number;
   dailyGoldEarned?: number;
   dailyResetDate?: string;
@@ -247,6 +252,8 @@ export interface DungeonZoneDef {
   bossExp: number;
   mobGold: number;
   bossGold: number;
+  targetExpPerMin: number;
+  targetGoldPerHour: number;
   dropSummary: string;
   bossTitle: string;
   isCultistZone?: boolean;

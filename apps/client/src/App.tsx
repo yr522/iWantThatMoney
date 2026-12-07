@@ -21,14 +21,22 @@ import {
   ADVANCEMENT_META,
   ATTENDANCE_REWARDS,
   BAG_MAX_SLOTS,
+  BALANCE_SCHEMA_VERSION,
   BOSS_ROSTER,
   COOKING_RECIPES,
   DAILY_QUESTS,
+  DAYLIGHT_BLESSING_DURATION_SEC,
   ENHANCE_TABLE,
   MARKET_FEE_RATE,
+  OFFLINE_REWARD_MIN_SEC,
   RARITY_META,
   SEASON_0_MAX_LEVEL,
   STARTER_CLASSES,
+  applyExpGain,
+  calculateOfflineReward,
+  computeMarketNetGold,
+  getEffectiveEnhanceSuccessRate,
+  getKstDateKey,
   maxExpForLevel,
   rollEquipmentDrop,
 } from '@moratorium/shared';
@@ -89,12 +97,26 @@ function loadProfile(): CharacterProfile | null {
     const parsed = JSON.parse(raw) as CharacterProfile;
     const normalizedLevel = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(parsed.level || 1)));
     const normalizedMaxExp = maxExpForLevel(normalizedLevel);
-    const normalizedExp = Math.max(0, Math.min(Math.floor(parsed.exp || 0), normalizedMaxExp));
+    let normalizedExp: number;
+    if (parsed.balanceSchemaVersion !== BALANCE_SCHEMA_VERSION) {
+      // Migrate legacy save proportionally so players keep their exact level & EXP bar ratio
+      const oldMax = Math.max(1, Number(parsed.maxExp || 1));
+      const ratio = Math.max(0, Math.min(0.99, Number(parsed.exp || 0) / oldMax));
+      normalizedExp = normalizedLevel >= SEASON_0_MAX_LEVEL ? 0 : Math.round(ratio * normalizedMaxExp);
+    } else {
+      normalizedExp =
+        normalizedLevel >= SEASON_0_MAX_LEVEL
+          ? 0
+          : Math.max(0, Math.min(Math.floor(parsed.exp || 0), normalizedMaxExp - 1));
+    }
     return {
       ...parsed,
       level: normalizedLevel,
       maxExp: normalizedMaxExp,
       exp: normalizedExp,
+      balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
+      honorPoints: Math.max(0, Math.floor(parsed.honorPoints ?? 0)),
+      lastActiveAt: parsed.lastActiveAt ?? Date.now(),
     };
   } catch {
     return null;
@@ -138,7 +160,14 @@ export function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<'settings' | 'server'>('settings');
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
-  const [offlineRewardAvailable, setOfflineRewardAvailable] = useState(true);
+  // Snapshot actual offline elapsed seconds ONCE on session start (never counts active online time!)
+  const [offlinePendingSec, setOfflinePendingSec] = useState<number>(() => {
+    const p = loadProfile();
+    if (!p?.lastActiveAt) return 0;
+    const elapsed = Math.floor((Date.now() - p.lastActiveAt) / 1000);
+    return elapsed >= OFFLINE_REWARD_MIN_SEC ? elapsed : 0;
+  });
+  const offlineRewardAvailable = offlinePendingSec >= OFFLINE_REWARD_MIN_SEC;
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
   const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState<DungeonZoneId>('zone1_forest');
@@ -333,7 +362,7 @@ export function App() {
   // Persist state locally + auto-sync to server (protects X in-app WKWebView users!)
   useEffect(() => {
     if (!profile) return;
-    localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+    localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...profile, lastActiveAt: Date.now() }));
     const timer = window.setTimeout(async () => {
       try {
         const host = window.location.hostname || 'localhost';
@@ -684,12 +713,14 @@ export function App() {
       return { ok: false, msg: '골드 또는 강화석이 부족합니다.' };
     }
 
-    const success = Math.random() * 100 < nextRow.successRate;
+    const effectiveRate = getEffectiveEnhanceSuccessRate(nextRow.successRate, targetItem.enhanceFailCount ?? 0);
+    const success = Math.random() * 100 < effectiveRate;
     setProfile((prev) => {
       if (!prev) return prev;
       const updatedItem: EquipmentItem = {
         ...targetItem,
         enhanceLevel: success ? targetItem.enhanceLevel + 1 : targetItem.enhanceLevel,
+        enhanceFailCount: success ? 0 : (targetItem.enhanceFailCount ?? 0) + 1,
       };
       const nextGear = { ...(prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null }) };
       let nextInv = [...(prev.inventory ?? [])];
@@ -712,7 +743,11 @@ export function App() {
       return { ok: true, success: true, msg: `✨ 강화 성공! ${targetItem.name} (+${targetItem.enhanceLevel + 1})` };
     }
     audioManager.playHit();
-    return { ok: true, success: false, msg: `강화에 실패했지만 장비는 안전하게 유지되었습니다.` };
+    return {
+      ok: true,
+      success: false,
+      msg: `강화에 실패했지만 장비는 안전합니다. (다음 시도 성공률 +5% 보정 누적)`,
+    };
   };
 
   const handleDismantleItem = (itemId: string) => {
@@ -764,6 +799,10 @@ export function App() {
       const data = (await res.json()) as { ok: boolean; profile?: CharacterProfile; error?: string };
       if (!data.ok || !data.profile) return { ok: false, msg: data.error ?? '복구 코드를 찾을 수 없습니다.' };
       setProfile(data.profile);
+      const restoredElapsed = data.profile.lastActiveAt
+        ? Math.floor((Date.now() - data.profile.lastActiveAt) / 1000)
+        : 0;
+      setOfflinePendingSec(restoredElapsed >= OFFLINE_REWARD_MIN_SEC ? restoredElapsed : 0);
       audioManager.playHeal();
       return { ok: true, msg: `✨ ${data.profile.nickname} (Lv.${data.profile.level}) 캐릭터를 복구했습니다!` };
     } catch {
@@ -797,6 +836,7 @@ export function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               runId: summary.runId,
+              zoneId: summary.zoneId,
               recoveryCode: profile?.recoveryCode,
               gold: summary.gold,
               exp: summary.exp,
@@ -831,23 +871,22 @@ export function App() {
         }
 
         if (!isDuplicate) {
+          const todayKey = getKstDateKey();
           setProfile((prev) => {
             if (!prev) return prev;
-            let nextExp = prev.exp + grantedExp;
-            let nextLvl = prev.level;
-            let nextMaxExp = maxExpForLevel(nextLvl);
-            while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
-              nextExp -= nextMaxExp;
-              nextLvl += 1;
-              nextMaxExp = maxExpForLevel(nextLvl);
-            }
-            if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
+            const gained = applyExpGain(prev.level, prev.exp, grantedExp, prev.honorPoints);
+            const prevUsed = prev.daylightBlessingDate === todayKey ? (prev.daylightBlessingSecUsed ?? 0) : 0;
+            const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
             const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
             return {
               ...prev,
-              level: nextLvl,
-              exp: nextExp,
-              maxExp: nextMaxExp,
+              level: gained.level,
+              exp: gained.exp,
+              maxExp: gained.maxExp,
+              honorPoints: gained.honorPoints,
+              daylightBlessingDate: todayKey,
+              daylightBlessingSecUsed: nextUsed,
+              lastActiveAt: Date.now(),
               gold: prev.gold + grantedGold,
               residualLight: prev.residualLight + grantedLight,
               starShards: prev.starShards + grantedShards,
@@ -888,22 +927,16 @@ export function App() {
 
       setProfile((prev) => {
         if (!prev) return prev;
-        let nextExp = prev.exp + r.exp;
-        let nextLvl = prev.level;
-        let nextMaxExp = maxExpForLevel(nextLvl);
-        while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
-          nextExp -= nextMaxExp;
-          nextLvl += 1;
-          nextMaxExp = maxExpForLevel(nextLvl);
-        }
-        if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
+        const gained = applyExpGain(prev.level, prev.exp, r.exp, prev.honorPoints);
         const mergedInv = [...(prev.inventory ?? []), r.epicDrop].slice(0, BAG_MAX_SLOTS);
         return {
           ...prev,
           title: '탐욕을 꺾은 자',
-          level: nextLvl,
-          exp: nextExp,
-          maxExp: nextMaxExp,
+          level: gained.level,
+          exp: gained.exp,
+          maxExp: gained.maxExp,
+          honorPoints: gained.honorPoints,
+          lastActiveAt: Date.now(),
           gold: prev.gold + r.gold,
           starShards: prev.starShards + r.starShards,
           enhanceStones: (prev.enhanceStones ?? 0) + r.enhanceStones,
@@ -936,27 +969,24 @@ export function App() {
   };
 
   const handleClaimOfflineReward = () => {
-    if (!offlineRewardAvailable) return;
-    setOfflineRewardAvailable(false);
+    if (!offlineRewardAvailable || !profile) return;
+    const reward = calculateOfflineReward(profile.level, offlinePendingSec);
+    setOfflinePendingSec(0);
+    if (reward.clampedSec < OFFLINE_REWARD_MIN_SEC) return;
+    const now = Date.now();
     setProfile((prev) => {
       if (!prev) return prev;
-      let nextExp = prev.exp + 85;
-      let nextLvl = prev.level;
-      let nextMaxExp = maxExpForLevel(nextLvl);
-      while (nextLvl < SEASON_0_MAX_LEVEL && nextExp >= nextMaxExp) {
-        nextExp -= nextMaxExp;
-        nextLvl += 1;
-        nextMaxExp = maxExpForLevel(nextLvl);
-      }
-      if (nextLvl >= SEASON_0_MAX_LEVEL) nextExp = Math.min(nextExp, nextMaxExp);
+      const gained = applyExpGain(prev.level, prev.exp, reward.exp, prev.honorPoints);
       audioManager.playHeal();
       return {
         ...prev,
-        level: nextLvl,
-        exp: nextExp,
-        maxExp: nextMaxExp,
-        gold: prev.gold + 180,
-        enhanceStones: (prev.enhanceStones ?? 0) + 3,
+        level: gained.level,
+        exp: gained.exp,
+        maxExp: gained.maxExp,
+        honorPoints: gained.honorPoints,
+        lastActiveAt: now,
+        gold: prev.gold + reward.gold,
+        enhanceStones: (prev.enhanceStones ?? 0) + reward.enhanceStones,
       };
     });
   };
@@ -1062,7 +1092,8 @@ export function App() {
   };
 
   const handleSellEquipment = (item: EquipmentItem, price: number): { ok: boolean; msg: string } => {
-    const netGold = Math.floor(price * (1 - MARKET_FEE_RATE));
+    const { netGold } = computeMarketNetGold(price);
+    const feePct = Math.round(MARKET_FEE_RATE * 100);
     setProfile((prev) => {
       if (!prev) return prev;
       return {
@@ -1072,7 +1103,7 @@ export function App() {
       };
     });
     audioManager.playCoin();
-    return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 7% 제외 +${netGold}G 수령.` };
+    return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 ${feePct}% 제외 +${netGold}G 수령.` };
   };
 
   const handleGatherMaterials = (): { msg: string } => {

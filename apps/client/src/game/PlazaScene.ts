@@ -10,9 +10,8 @@ interface AvatarActor {
   id: string;
   container: PIXI.Container;
   sprite: PIXI.Sprite;
-  nameTag: PIXI.Text;
-  bubbleBg: PIXI.Graphics;
-  bubbleText: PIXI.Text;
+  nameEl: HTMLDivElement;
+  bubbleEl: HTMLDivElement;
   bubbleTimer: number;
   x: number;
   y: number;
@@ -155,6 +154,7 @@ export class PlazaScene {
   private actors = new Map<string, AvatarActor>();
   private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
   private blockedIds = new Set<string>();
+  private overlayEl: HTMLDivElement | null = null;
   private selfActor!: AvatarActor;
   private keys = new Set<string>();
   private clickTarget: { x: number; y: number } | null = null;
@@ -184,6 +184,7 @@ export class PlazaScene {
   constructor(app: PIXI.Application, opts: PlazaSceneOptions) {
     this.app = app;
     this.opts = opts;
+    this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
   }
@@ -194,6 +195,17 @@ export class PlazaScene {
     this.root.addChild(this.worldLayer);
     this.worldLayer.addChild(this.actorLayer);
     this.root.addChild(this.tintOverlay);
+
+    // Native HTML/DOM overlay for crisp, zero-VRAM-overhead name tags & speech bubbles
+    const host = this.app.canvas.parentElement;
+    if (host) {
+      const overlay = document.createElement('div');
+      overlay.setAttribute('data-plaza-text-overlay', 'true');
+      overlay.style.cssText =
+        'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:10;user-select:none;';
+      host.appendChild(overlay);
+      this.overlayEl = overlay;
+    }
 
     this.buildSkyAndSun();
     await this.buildParallaxAndPlaza();
@@ -457,22 +469,24 @@ export class PlazaScene {
           ? '👑 '
           : '';
 
-    const textRes = Math.min(4, Math.max(3, (window.devicePixelRatio || 1) * 2));
-
-    const nameTag = new PIXI.Text({
-      text: snapshot.isNpc ? `${badge}${snapshot.nickname}` : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`,
-      resolution: textRes,
-      style: {
-        fontFamily: 'Esamanru, Pretendard, sans-serif',
-        fontSize: 13,
-        fontWeight: '700',
-        fill: snapshot.isNpc ? '#FFF3C4' : '#FFFFFF',
-        stroke: { color: '#1E2944', width: 3.5 },
-      },
-    });
-    nameTag.anchor.set(0.5, 0);
-    nameTag.position.set(0, 6);
-    nameTag.roundPixels = false;
+    const nameEl = document.createElement('div');
+    nameEl.textContent = snapshot.isNpc
+      ? `${badge}${snapshot.nickname}`
+      : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`;
+    nameEl.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:0',
+      'font-family:var(--font-editorial)',
+      'font-size:13px',
+      'font-weight:700',
+      'line-height:1.2',
+      'white-space:nowrap',
+      `color:${snapshot.isNpc ? '#FFF3C4' : '#FFFFFF'}`,
+      'text-shadow:0 1px 3px rgba(30,41,68,0.95),1px 0 0 #1E2944,-1px 0 0 #1E2944,0 1px 0 #1E2944,0 -1px 0 #1E2944',
+      'will-change:transform',
+      'visibility:hidden',
+    ].join(';');
 
     // Clickable avatar -> opens OC Profile Card!
     if (snapshot.id !== this.opts.profile.id) {
@@ -486,26 +500,31 @@ export class PlazaScene {
     }
     this.actorSnapshots.set(snapshot.id, snapshot);
 
-    const bubbleBg = new PIXI.Graphics();
-    bubbleBg.visible = false;
-    const bubbleText = new PIXI.Text({
-      text: '',
-      resolution: textRes,
-      textureStyle: { scaleMode: 'linear' },
-      style: {
-        fontFamily: 'Esamanru, Pretendard, sans-serif',
-        fontSize: 13,
-        fontWeight: '600',
-        fill: '#1A2238',
-        wordWrap: true,
-        wordWrapWidth: 196,
-      },
-    });
-    bubbleText.anchor.set(0.5, 1);
-    bubbleText.roundPixels = false;
-    bubbleText.visible = false;
+    const bubbleEl = document.createElement('div');
+    bubbleEl.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:0',
+      'display:none',
+      'font-family:var(--font-editorial)',
+      'font-size:13px',
+      'line-height:1.4',
+      'color:#1A2238',
+      'background:rgba(255,253,248,0.96)',
+      'border:1.5px solid #C9963B',
+      'border-radius:10px',
+      'padding:6px 12px',
+      'max-width:220px',
+      'text-align:center',
+      'word-break:keep-all',
+      'overflow-wrap:break-word',
+      'box-shadow:0 4px 12px rgba(26,34,56,0.18)',
+      'will-change:transform',
+    ].join(';');
 
-    container.addChild(customLayers ?? sprite, nameTag, bubbleBg, bubbleText);
+    this.overlayEl?.append(nameEl, bubbleEl);
+
+    container.addChild(customLayers ?? sprite);
     container.position.set(snapshot.x, snapshot.y);
     this.actorLayer.addChild(container);
 
@@ -513,9 +532,8 @@ export class PlazaScene {
       id: snapshot.id,
       container,
       sprite,
-      nameTag,
-      bubbleBg,
-      bubbleText,
+      nameEl,
+      bubbleEl,
       bubbleTimer: 0,
       x: snapshot.x,
       y: snapshot.y,
@@ -564,7 +582,7 @@ export class PlazaScene {
   public updateSelfProfile(profile: CharacterProfile) {
     if (!this.selfActor) return;
     const badge = profile.level <= 4 ? '🌱 ' : profile.level >= 10 ? '👑 ' : '';
-    this.selfActor.nameTag.text = `${badge}Lv.${profile.level} ${profile.nickname}`;
+    this.selfActor.nameEl.textContent = `${badge}Lv.${profile.level} ${profile.nickname}`;
     this.blockedIds = new Set(profile.blockedIds ?? []);
     for (const [id, actor] of this.actors.entries()) {
       if (id !== this.selfActor.id) {
@@ -617,6 +635,8 @@ export class PlazaScene {
     for (const [id, actor] of this.actors.entries()) {
       if (!keepIds.has(id)) {
         this.destroyActorTextures(actor);
+        actor.nameEl.remove();
+        actor.bubbleEl.remove();
         this.actorLayer.removeChild(actor.container);
         actor.container.destroy({ children: true });
         this.actors.delete(id);
@@ -627,20 +647,8 @@ export class PlazaScene {
   public showChatBubble(senderId: string, text: string) {
     const actor = this.actors.get(senderId);
     if (!actor) return;
-    actor.bubbleText.text = text.slice(0, 48);
-    const bounds = actor.bubbleText.getLocalBounds();
-    const padX = 12;
-    const padY = 7;
-    const w = Math.max(46, bounds.width + padX * 2);
-    const h = bounds.height + padY * 2;
-    actor.bubbleBg.clear();
-    actor.bubbleBg
-      .roundRect(-w / 2, -168 - h, w, h, 10)
-      .fill({ color: 0xfffdf8, alpha: 0.96 })
-      .stroke({ color: 0xc9963b, width: 1.5 });
-    actor.bubbleText.position.set(0, -168 - padY);
-    actor.bubbleBg.visible = true;
-    actor.bubbleText.visible = true;
+    actor.bubbleEl.textContent = text.slice(0, 48);
+    actor.bubbleEl.style.display = 'block';
     actor.bubbleTimer = 5.0;
   }
 
@@ -849,8 +857,7 @@ export class PlazaScene {
       if (actor.bubbleTimer > 0) {
         actor.bubbleTimer -= dt;
         if (actor.bubbleTimer <= 0) {
-          actor.bubbleBg.visible = false;
-          actor.bubbleText.visible = false;
+          actor.bubbleEl.style.display = 'none';
         }
       }
 
@@ -904,6 +911,32 @@ export class PlazaScene {
       this.mountainSprite.y = Math.max(0, sh - this.mountainSprite.height - Math.round(140 * baseScale));
     }
     this.app.stage.hitArea = this.app.screen;
+
+    // 7. Sync HTML/DOM name tags & speech bubbles (native DPI crispness, zero GPU text texture overhead)
+    for (const actor of this.actors.values()) {
+      const sx = (actor.x - this.cameraX) * effectiveScale;
+      const sy = actor.y * effectiveScale + verticalOffset;
+      const visible = actor.container.visible && sx > -260 && sx < sw + 260;
+      const z = Math.round(actor.y);
+
+      if (visible) {
+        actor.nameEl.style.visibility = 'visible';
+        actor.nameEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy + 6 * effectiveScale).toFixed(1)}px, 0) translate(-50%, 0)`;
+        actor.nameEl.style.zIndex = String(z);
+      } else {
+        actor.nameEl.style.visibility = 'hidden';
+      }
+
+      if (actor.bubbleTimer > 0) {
+        if (visible) {
+          actor.bubbleEl.style.visibility = 'visible';
+          actor.bubbleEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 168 * effectiveScale).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          actor.bubbleEl.style.zIndex = String(z + 1000);
+        } else {
+          actor.bubbleEl.style.visibility = 'hidden';
+        }
+      }
+    }
   }
 
   private destroyActorTextures(actor: AvatarActor) {
@@ -918,8 +951,12 @@ export class PlazaScene {
     this.app.stage.off('pointerdown');
     for (const actor of this.actors.values()) {
       this.destroyActorTextures(actor);
+      actor.nameEl.remove();
+      actor.bubbleEl.remove();
     }
     this.actors.clear();
+    this.overlayEl?.remove();
+    this.overlayEl = null;
     this.root.destroy({ children: true });
   }
 }

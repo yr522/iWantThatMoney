@@ -6,6 +6,7 @@ import {
   OUTFIT_META,
   STARTER_CLASSES,
   WEAPON_META,
+  BASE_CRIT_DAMAGE_MULT,
   computeEquippedBonus,
   rollEquipmentDropForLevel,
 } from '@moratorium/shared';
@@ -128,6 +129,7 @@ export class BossRaidScene {
   private atk = 35;
   private def = 14;
   private critBonus = 0;
+  private critDamageMult = BASE_CRIT_DAMAGE_MULT;
   private potions = 3;
 
   // Optional AI Healer Companion ("동료 치유사 세라")
@@ -221,6 +223,7 @@ export class BossRaidScene {
     this.atk = Math.round(baseAtk * (1 + (buff?.atkBonusPct ?? 0) / 100));
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
+    this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
     this.potions = profile.potions;
 
     const bossDef = BOSS_ROSTER[bossId];
@@ -588,7 +591,7 @@ export class BossRaidScene {
     const sealsAlive = this.seals.filter((s) => s.hp > 0).length;
     const sealReduction = sealsAlive > 0 ? 0.55 : 1.0;
     const isCrit = Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
-    const dmg = Math.max(1, Math.round(baseDmg * sealReduction * (isCrit ? 1.5 : 0.94 + Math.random() * 0.14)));
+    const dmg = Math.max(1, Math.round(baseDmg * sealReduction * (isCrit ? this.critDamageMult : 0.94 + Math.random() * 0.14)));
 
     this.bossHp = Math.max(0, this.bossHp - dmg);
     this.bossHurtFlash = 0.12;

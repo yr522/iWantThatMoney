@@ -49,11 +49,14 @@ export type SetEquipSlot = (typeof SET_SLOTS)[number];
 export type StandaloneEquipSlot = (typeof STANDALONE_SLOTS)[number];
 export type EquipSlot = (typeof EQUIP_SLOTS)[number];
 
+export type CritStatKey = 'critRate' | 'critDamage';
+
 export interface SlotStatWeights {
   atk?: number;
   def?: number;
   hp?: number;
   critRate?: number;
+  critDamage?: number;
 }
 
 export interface SlotDef {
@@ -63,7 +66,9 @@ export interface SlotDef {
   /** Share of the per-ilvl stat budget (all slots sum to 4.00) */
   budgetMult: number;
   weights: SlotStatWeights;
-  /** Guarantee at least +1% crit when the slot has a crit weight (tiny budgets round to 0) */
+  /** If set, the slot's crit weight is assigned 50/50 (equal chance) to one of these stats on drop */
+  critStatPool?: readonly CritStatKey[];
+  /** Guarantee at least +1% critRate or +2% critDamage when the slot has a crit weight */
   minCritOne: boolean;
   /** Relative weight in random drop slot selection */
   dropWeight: number;
@@ -94,6 +99,7 @@ export interface ItemAffix {
   def?: number;
   hp?: number;
   critRate?: number;
+  critDamage?: number;
 }
 
 export interface GearSetBonus {
@@ -101,6 +107,7 @@ export interface GearSetBonus {
   def?: number;
   hp?: number;
   critRate?: number;
+  critDamage?: number;
   summary: string;
 }
 
@@ -133,6 +140,7 @@ export interface EquipmentItem {
   def: number;
   hp: number;
   critRate: number; // percentage e.g. 5 = +5%
+  critDamage?: number; // percentage points added to base 150% crit multiplier e.g. 10 = +10%
 }
 
 export type EquippedGear = Record<EquipSlot, EquipmentItem | null>;

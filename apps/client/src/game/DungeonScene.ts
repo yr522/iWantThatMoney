@@ -19,6 +19,7 @@ import {
   RARITY_META,
   STARTER_CLASSES,
   WEAPON_META,
+  BASE_CRIT_DAMAGE_MULT,
   computeEquippedBonus,
   getRemainingDaylightBlessingSec,
   rollEquipmentDropForZone,
@@ -353,6 +354,7 @@ export class DungeonScene {
   private atk = 30;
   private def = 10;
   private critBonus = 0;
+  private critDamageMult = BASE_CRIT_DAMAGE_MULT;
   private potions = 3;
 
   // Endless side-scrolling & auto-hunt state
@@ -451,6 +453,7 @@ export class DungeonScene {
     this.atk = Math.round(baseAtk * (1 + (buff?.atkBonusPct ?? 0) / 100));
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
+    this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
     this.potions = profile.potions;
     this.bagCount = profile.inventory?.length ?? 0;
     this.blessingRemainingSec = getRemainingDaylightBlessingSec(
@@ -1245,7 +1248,7 @@ export class DungeonScene {
     const isCrit = Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
     this.comboCount += 1;
     this.comboTimer = 2.6;
-    const dmg = Math.round(baseDmg * (isCrit ? 1.5 : 0.92 + Math.random() * 0.16));
+    const dmg = Math.round(baseDmg * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
     en.hp = Math.max(0, en.hp - dmg);
     en.hurtFlash = 0.14;
     en.squashTimer = 0.16;

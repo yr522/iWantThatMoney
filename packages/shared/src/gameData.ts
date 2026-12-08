@@ -573,7 +573,9 @@ export const RARITY_META = {
 } as const;
 
 export const BOSS_EPIC_PITY_THRESHOLD = 5;
+export const BASE_CRIT_DAMAGE_MULT = 1.5; // 150% base critical hit damage
 export const MAX_EQUIP_CRIT_RATE = 45; // % cap from equipment + set bonuses
+export const MAX_EQUIP_CRIT_DAMAGE = 150; // +150% cap from equipment + set bonuses (max 300% total)
 
 export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
   dawn_forest: {
@@ -684,11 +686,11 @@ export const GEAR_SET_BY_ZONE: Record<DungeonZoneId, GearSetDef> = {
 export const SLOT_DEFS: Record<EquipSlot, SlotDef> = {
   weapon: { label: '무기', isSetSlot: false, budgetMult: 1.1, weights: { atk: 1.0 }, minCritOne: false, dropWeight: 1.5, hideable: true, zOrder: 70 },
   head: { label: '머리', isSetSlot: true, budgetMult: 0.3, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 60 },
-  face: { label: '얼굴', isSetSlot: false, budgetMult: 0.6, weights: { atk: 0.4, critRate: 0.6 }, minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 65 },
+  face: { label: '얼굴', isSetSlot: false, budgetMult: 0.6, weights: { atk: 0.4, critRate: 0.6 }, critStatPool: ['critRate', 'critDamage'], minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 65 },
   neck: { label: '목', isSetSlot: false, budgetMult: 0.4, weights: { def: 0.375, hp: 0.625 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 55 },
   top: { label: '상의', isSetSlot: true, budgetMult: 0.5, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 40 },
   bottom: { label: '하의', isSetSlot: true, budgetMult: 0.4, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 20 },
-  gloves: { label: '장갑', isSetSlot: true, budgetMult: 0.4, weights: { atk: 0.4, critRate: 0.6 }, minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 50 },
+  gloves: { label: '장갑', isSetSlot: true, budgetMult: 0.4, weights: { atk: 0.4, critRate: 0.6 }, critStatPool: ['critRate', 'critDamage'], minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 50 },
   shoes: { label: '신발', isSetSlot: true, budgetMult: 0.3, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 10 },
 };
 
@@ -753,20 +755,44 @@ const SUFFIX_POOL: ReadonlyArray<{
 
 function budgetToStats(
   budget: number,
-  weights: { atk?: number; def?: number; hp?: number; critRate?: number },
+  weights: { atk?: number; def?: number; hp?: number; critRate?: number; critDamage?: number },
   minCritOne = false,
-): { atk: number; def: number; hp: number; critRate: number } {
-  // Stat Budget weights from v5 spec: ATK 1.0, DEF 1.0, HP 10 per 1.5, CRIT 1% per 3.0
+): { atk: number; def: number; hp: number; critRate: number; critDamage: number } {
+  // Stat Budget weights from v5 spec: ATK 1.0, DEF 1.0, HP 10 per 1.5, CRIT_RATE 1% per 3.0, CRIT_DMG 1% per 1.5
   const atk = weights.atk ? Math.max(1, Math.round(budget * weights.atk)) : 0;
   const def = weights.def ? Math.max(1, Math.round(budget * weights.def)) : 0;
   const hp = weights.hp ? Math.max(5, Math.round(((budget * weights.hp) / 1.5) * 10)) : 0;
   let critRate = weights.critRate ? Math.round((budget * weights.critRate) / 3.0) : 0;
+  let critDamage = weights.critDamage ? Math.round((budget * weights.critDamage) / 1.5) : 0;
   if (minCritOne && weights.critRate && critRate < 1) critRate = 1;
-  return { atk, def, hp, critRate };
+  if (minCritOne && weights.critDamage && critDamage < 2) critDamage = 2;
+  return { atk, def, hp, critRate, critDamage };
+}
+
+function resolveSlotWeightsForRoll(
+  slotDef: SlotDef,
+  forceCritStat?: CritStatKey,
+  rand: () => number = Math.random,
+): SlotStatWeights {
+  const pool = slotDef.critStatPool;
+  const critWeight = slotDef.weights.critRate ?? slotDef.weights.critDamage ?? 0;
+  if (!pool || pool.length === 0 || critWeight <= 0) {
+    return slotDef.weights;
+  }
+  const chosen: CritStatKey =
+    forceCritStat && pool.includes(forceCritStat)
+      ? forceCritStat
+      : pool[Math.floor(rand() * pool.length)];
+  const next: SlotStatWeights = { ...slotDef.weights };
+  delete next.critRate;
+  delete next.critDamage;
+  next[chosen] = critWeight;
+  return next;
 }
 
 import { EQUIP_SLOTS, SET_SLOTS } from './types.js';
 import type {
+  CritStatKey,
   DungeonZoneDef,
   DungeonZoneId,
   EquipSlot,
@@ -778,6 +804,7 @@ import type {
   ItemRarity,
   SetEquipSlot,
   SlotDef,
+  SlotStatWeights,
   StandaloneEquipSlot,
 } from './types.js';
 
@@ -1168,11 +1195,14 @@ export function getEnhanceMultiplier(enhanceLevel: number): number {
 
 export function getEffectiveItemStats(item: EquipmentItem) {
   const m = getEnhanceMultiplier(item.enhanceLevel);
+  const baseCritDamage = item.critDamage ?? 0;
+  const critEnhanceStep = Math.floor(item.enhanceLevel / 3);
   return {
     atk: Math.round(item.atk * m),
     def: Math.round(item.def * m),
     hp: Math.round(item.hp * m),
-    critRate: item.critRate + Math.floor(item.enhanceLevel / 3),
+    critRate: item.critRate > 0 ? item.critRate + critEnhanceStep : 0,
+    critDamage: baseCritDamage > 0 ? baseCritDamage + critEnhanceStep * 2 : 0,
   };
 }
 
@@ -1188,8 +1218,9 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
   let def = 0;
   let hp = 0;
   let critRate = 0;
+  let critDamage = 0;
   const activeSets: ActiveGearSetSummary[] = [];
-  if (!gear) return { atk, def, hp, critRate, activeSets };
+  if (!gear) return { atk, def, hp, critRate, critDamage, activeSets };
 
   const setCounts = new Map<GearSetId, number>();
   for (const slot of EQUIP_SLOTS) {
@@ -1202,6 +1233,7 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
     def += s.def;
     hp += s.hp;
     critRate += s.critRate;
+    critDamage += s.critDamage;
     // Only the 5 set slots count toward set bonuses (standalone weapon/face/neck never do)
     if (SLOT_DEFS[slot].isSetSlot && item.setId && GEAR_SETS[item.setId]) {
       setCounts.set(item.setId, (setCounts.get(item.setId) ?? 0) + 1);
@@ -1218,12 +1250,14 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
       def += setDef.bonus2.def ?? 0;
       hp += setDef.bonus2.hp ?? 0;
       critRate += setDef.bonus2.critRate ?? 0;
+      critDamage += setDef.bonus2.critDamage ?? 0;
     }
     if (has4) {
       atk += setDef.bonus4.atk ?? 0;
       def += setDef.bonus4.def ?? 0;
       hp += setDef.bonus4.hp ?? 0;
       critRate += setDef.bonus4.critRate ?? 0;
+      critDamage += setDef.bonus4.critDamage ?? 0;
     }
     activeSets.push({ set: setDef, count, has2, has4 });
   }
@@ -1233,6 +1267,7 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
     def,
     hp,
     critRate: Math.min(MAX_EQUIP_CRIT_RATE, critRate),
+    critDamage: Math.min(MAX_EQUIP_CRIT_DAMAGE, critDamage),
     activeSets,
   };
 }
@@ -1241,6 +1276,7 @@ export interface RollEquipmentOptions {
   bossEpicPityCount?: number;
   forceRarity?: ItemRarity;
   slot?: EquipSlot;
+  forceCritStat?: CritStatKey;
 }
 
 /**
@@ -1280,12 +1316,14 @@ export function rollEquipmentDropForZone(
 
   // slotBudget = (12 + 4 * ilvl) * slot share; affix budgets scale off the same slot budget
   const baseBudget = (12 + 4 * setDef.ilvl) * slotDef.budgetMult;
-  const baseStats = budgetToStats(baseBudget, slotDef.weights, slotDef.minCritOne);
+  const effectiveWeights = resolveSlotWeightsForRoll(slotDef, options.forceCritStat);
+  const baseStats = budgetToStats(baseBudget, effectiveWeights, slotDef.minCritOne);
 
   let atk = baseStats.atk;
   let def = baseStats.def;
   let hp = baseStats.hp;
   let critRate = baseStats.critRate;
+  let critDamage = baseStats.critDamage;
   const affixes: ItemAffix[] = [];
   let displayName = slotDef.isSetSlot
     ? setDef.pieceNames[slot as SetEquipSlot]
@@ -1298,6 +1336,7 @@ export function rollEquipmentDropForZone(
     def += pStats.def;
     hp += pStats.hp;
     critRate += pStats.critRate;
+    critDamage += pStats.critDamage;
     affixes.push({ kind: 'prefix', label: prefix.label, ...pStats });
     displayName = `${prefix.label} ${displayName}`;
   }
@@ -1309,16 +1348,18 @@ export function rollEquipmentDropForZone(
     def += sStats.def;
     hp += sStats.hp;
     critRate += sStats.critRate;
+    critDamage += sStats.critDamage;
     affixes.push({ kind: 'suffix', label: suffix.label, ...sStats });
     displayName = `${displayName} (${suffix.label})`;
   }
 
   if (rarity === 'epic') {
-    const uStats = budgetToStats(baseBudget * 0.24, slotDef.weights);
+    const uStats = budgetToStats(baseBudget * 0.24, effectiveWeights);
     atk += uStats.atk;
     def += uStats.def;
     hp += uStats.hp;
     critRate += uStats.critRate;
+    critDamage += uStats.critDamage;
     affixes.push({ kind: 'unique', label: `${setDef.name} 각인`, ...uStats });
   }
 
@@ -1338,6 +1379,7 @@ export function rollEquipmentDropForZone(
     def,
     hp,
     critRate,
+    ...(critDamage > 0 ? { critDamage } : {}),
   };
 
   return { item, nextBossEpicPityCount };

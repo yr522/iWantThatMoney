@@ -297,7 +297,8 @@ export const InventoryModal: React.FC<Props> = ({
                               af.atk ? `공+${af.atk}` : '',
                               af.def ? `방+${af.def}` : '',
                               af.hp ? `HP+${af.hp}` : '',
-                              af.critRate ? `치명+${af.critRate}%` : '',
+                              af.critRate ? `치확+${af.critRate}%` : '',
+                              af.critDamage ? `치피+${af.critDamage}%` : '',
                             ]
                               .filter(Boolean)
                               .join(' ')}
@@ -346,8 +347,14 @@ export const InventoryModal: React.FC<Props> = ({
                     )}
                     {activeStats.critRate > 0 && (
                       <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">치명타율</span>
+                        <span className="text-[#DDE1EE]">치명타 확률</span>
                         <b className="text-[#F2D694]">+{activeStats.critRate}%</b>
+                      </div>
+                    )}
+                    {activeStats.critDamage > 0 && (
+                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
+                        <span className="text-[#DDE1EE]">치명타 피해</span>
+                        <b className="text-[#F2D694]">+{activeStats.critDamage}%</b>
                       </div>
                     )}
                   </div>
@@ -481,6 +488,22 @@ export const InventoryModal: React.FC<Props> = ({
                         <span className="text-[#4A5170] w-14 text-right">{activeStats.hp}</span>
                         <span className="w-7 text-center text-[#8A8DA0]">→</span>
                         <span className="w-14 text-right font-extrabold">{nextStats?.hp ?? activeStats.hp}</span>
+                      </div>
+                    )}
+                    {activeStats.critRate > 0 && (
+                      <div className="flex items-center py-2">
+                        <span className="flex-1 text-[#4A5170] font-semibold">치명타 확률</span>
+                        <span className="text-[#4A5170] w-14 text-right">+{activeStats.critRate}%</span>
+                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
+                        <span className="w-14 text-right font-extrabold">+{nextStats?.critRate ?? activeStats.critRate}%</span>
+                      </div>
+                    )}
+                    {activeStats.critDamage > 0 && (
+                      <div className="flex items-center py-2">
+                        <span className="flex-1 text-[#4A5170] font-semibold">치명타 피해</span>
+                        <span className="text-[#4A5170] w-14 text-right">+{activeStats.critDamage}%</span>
+                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
+                        <span className="w-14 text-right font-extrabold">+{nextStats?.critDamage ?? activeStats.critDamage}%</span>
                       </div>
                     )}
                   </div>

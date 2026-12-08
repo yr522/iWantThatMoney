@@ -426,7 +426,7 @@ export const OFFLINE_REWARD_RATE = 0.7; // 70% of online base rate
 export const OFFLINE_REWARD_MAX_SEC = 12 * 60 * 60; // max 12h accumulation (8.4 effective hours)
 export const OFFLINE_REWARD_MIN_SEC = 60; // minimum 1 minute to claim
 export const ENHANCE_FAIL_PITY_STEP = 5; // +5% success rate per fail on the same item
-export const BAG_MAX_SLOTS = 20;
+export const BAG_MAX_SLOTS = 60;
 
 export const ADVANCEMENT_META: Record<
   StarterClassId,
@@ -571,6 +571,18 @@ export const RARITY_META = {
   rare: { label: '희귀', color: '#60A5FA', mult: 1.38, dismantleGold: 95, dismantleStones: 4 },
   epic: { label: '영웅', color: '#FACC15', mult: 1.62, dismantleGold: 180, dismantleStones: 7 },
 } as const;
+
+/** Pure helper to convert dismantled equipment items into gold and enhance stones. */
+export function dismantleItems(items: readonly EquipmentItem[]): { gold: number; stones: number } {
+  let gold = 0;
+  let stones = 0;
+  for (const item of items) {
+    const meta = RARITY_META[item.rarity] ?? RARITY_META.common;
+    gold += meta.dismantleGold;
+    stones += meta.dismantleStones;
+  }
+  return { gold, stones };
+}
 
 export const BOSS_EPIC_PITY_THRESHOLD = 5;
 export const BASE_CRIT_DAMAGE_MULT = 1.5; // 150% base critical hit damage

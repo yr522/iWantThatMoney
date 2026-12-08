@@ -21,6 +21,7 @@ import {
   WEAPON_META,
   BASE_CRIT_DAMAGE_MULT,
   computeEquippedBonus,
+  dismantleItems,
   getRemainingDaylightBlessingSec,
   rollEquipmentDropForZone,
 } from '@moratorium/shared';
@@ -374,6 +375,7 @@ export class DungeonScene {
   private bossEpicPityCount = 0;
   private bagCount = 0;
   private readonly bagMax = BAG_MAX_SLOTS;
+  private autoDismantleBelowRare = false;
   private sessionGold = 0;
   private sessionExp = 0;
   private sessionLight = 0;
@@ -456,6 +458,7 @@ export class DungeonScene {
     this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
     this.potions = profile.potions;
     this.bagCount = profile.inventory?.length ?? 0;
+    this.autoDismantleBelowRare = Boolean(profile.autoDismantleBelowRare);
     this.blessingRemainingSec = getRemainingDaylightBlessingSec(
       profile.daylightBlessingSecUsed,
       profile.daylightBlessingDate,
@@ -1302,15 +1305,21 @@ export class DungeonScene {
       const pityTriggered = this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
       let gotEpicThisBoss = false;
       for (let i = 0; i < 4; i++) {
-        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered);
+        // Only the 1st orb rolls for boss gear (20% or 100% on 5-pity); orbs 2..4 always drop currency/stones
+        const allowGear = i === 0;
+        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered, allowGear);
         if (droppedRarity === 'epic') gotEpicThisBoss = true;
       }
-      this.bossEpicPityCount = gotEpicThisBoss ? 0 : this.bossEpicPityCount + 1;
+      if (!gotEpicThisBoss) this.bossEpicPityCount += 1;
       audioManager.playCoin();
     } else {
       this.bossCountdown = Math.max(0, this.bossCountdown - 1);
-      if (Math.random() < 0.72) this.spawnLootDrop(en.x, en.y, false);
+      if (Math.random() < 0.72) this.spawnLootDrop(en.x, en.y, false, false, true);
     }
+  }
+
+  public setAutoDismantleBelowRare(enabled: boolean) {
+    this.autoDismantleBelowRare = enabled;
   }
 
   private spawnLootDrop(
@@ -1318,9 +1327,16 @@ export class DungeonScene {
     y: number,
     guaranteedRare: boolean,
     forceBossPityEpic = false,
+    allowGear = true,
   ): 'common' | 'uncommon' | 'rare' | 'epic' | null {
-    // 48% chance (or 100% on boss pity epic) to drop a REAL equippable EquipmentItem!
-    const dropRealGear = forceBossPityEpic ? true : guaranteedRare ? Math.random() < 0.7 : Math.random() < 0.45;
+    // Mob: 0.72 * 0.05 = 3.6% gear per kill; Boss: 1 orb at 20% (or 100% on 5-pity)
+    const dropRealGear = !allowGear
+      ? false
+      : forceBossPityEpic
+        ? true
+        : guaranteedRare
+          ? Math.random() < 0.2
+          : Math.random() < 0.05;
     let name: string;
     let rarity: 'common' | 'rare' | 'epic';
     let droppedGearRarity: 'common' | 'uncommon' | 'rare' | 'epic' | null = null;
@@ -1337,14 +1353,28 @@ export class DungeonScene {
       const rolled = rollEquipmentDropForZone(this.zone.id, guaranteedRare, {
         forceRarity: forceBossPityEpic ? 'epic' : undefined,
       });
-      gearItem = rolled.item;
-      droppedGearRarity = gearItem.rarity;
-      name = gearItem.name;
-      rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
-      colorHex = RARITY_META[gearItem.rarity].color;
-      colorNum = parseInt(colorHex.replace('#', ''), 16);
-      goldVal = 15;
-      stoneVal = guaranteedRare ? 2 : 1;
+      droppedGearRarity = rolled.item.rarity;
+      const shouldAutoDismantle =
+        this.autoDismantleBelowRare &&
+        (rolled.item.rarity === 'common' || rolled.item.rarity === 'uncommon');
+      if (shouldAutoDismantle) {
+        const conv = dismantleItems([rolled.item]);
+        gearItem = undefined;
+        name = `${rolled.item.name} [분해 +${conv.gold}G]`;
+        rarity = 'common';
+        colorHex = '#F2D694';
+        colorNum = 0xf2d694;
+        goldVal = conv.gold;
+        stoneVal = conv.stones;
+      } else {
+        gearItem = rolled.item;
+        name = gearItem.name;
+        rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
+        colorHex = RARITY_META[gearItem.rarity].color;
+        colorNum = parseInt(colorHex.replace('#', ''), 16);
+        goldVal = 15;
+        stoneVal = guaranteedRare ? 2 : 1;
+      }
     } else {
       const idx = guaranteedRare
         ? 3 + Math.floor(Math.random() * 3)
@@ -1978,14 +2008,15 @@ export class DungeonScene {
           this.sessionLight += l.lightValue;
           this.sessionStones += l.stoneValue;
           if (l.gearItem) {
+            if (l.gearItem.rarity === 'epic') this.bossEpicPityCount = 0;
             if (this.bagCount < this.bagMax) {
               this.sessionDroppedItems.push(l.gearItem);
               this.bagCount += 1;
             } else {
               // Bag full -> auto-dismantle into gold + enhance stone!
-              const rMeta = RARITY_META[l.gearItem.rarity];
-              this.sessionGold += rMeta.dismantleGold;
-              this.sessionStones += rMeta.dismantleStones;
+              const conv = dismantleItems([l.gearItem]);
+              this.sessionGold += conv.gold;
+              this.sessionStones += conv.stones;
             }
           }
           this.recentLoot = {

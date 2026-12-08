@@ -42,6 +42,7 @@ import {
   applyExpGain,
   calculateOfflineReward,
   computeMarketNetGold,
+  dismantleItems,
   getEffectiveEnhanceSuccessRate,
   getKstDateKey,
   maxExpForLevel,
@@ -781,45 +782,52 @@ export function App() {
   };
 
   const handleDismantleItem = (itemId: string) => {
+    let dismantled = false;
     setProfile((prev) => {
       if (!prev) return prev;
       const item = (prev.inventory ?? []).find((i) => i.id === itemId);
       if (!item) return prev;
-      const meta = RARITY_META[item.rarity];
-      audioManager.playCoin();
+      dismantled = true;
+      const conv = dismantleItems([item]);
       return {
         ...prev,
-        gold: prev.gold + meta.dismantleGold,
-        enhanceStones: (prev.enhanceStones ?? 0) + meta.dismantleStones,
+        gold: prev.gold + conv.gold,
+        enhanceStones: (prev.enhanceStones ?? 0) + conv.stones,
         inventory: (prev.inventory ?? []).filter((i) => i.id !== itemId),
       };
     });
+    if (dismantled) audioManager.playCoin();
   };
 
   const handleBulkDismantle = () => {
+    let dismantled = false;
     setProfile((prev) => {
       if (!prev) return prev;
-      let gainGold = 0;
-      let gainStones = 0;
+      const toDismantle: EquipmentItem[] = [];
       const keep: EquipmentItem[] = [];
       for (const item of prev.inventory ?? []) {
         if (item.rarity === 'common' || item.rarity === 'uncommon') {
-          const m = RARITY_META[item.rarity];
-          gainGold += m.dismantleGold;
-          gainStones += m.dismantleStones;
+          toDismantle.push(item);
         } else {
           keep.push(item);
         }
       }
-      if (gainGold === 0 && gainStones === 0) return prev;
-      audioManager.playCoin();
+      if (toDismantle.length === 0) return prev;
+      dismantled = true;
+      const conv = dismantleItems(toDismantle);
       return {
         ...prev,
-        gold: prev.gold + gainGold,
-        enhanceStones: (prev.enhanceStones ?? 0) + gainStones,
+        gold: prev.gold + conv.gold,
+        enhanceStones: (prev.enhanceStones ?? 0) + conv.stones,
         inventory: keep,
       };
     });
+    if (dismantled) audioManager.playCoin();
+  };
+
+  const handleToggleAutoDismantle = (enabled: boolean) => {
+    dungeonSceneRef.current?.setAutoDismantleBelowRare(enabled);
+    setProfile((prev) => (prev ? { ...prev, autoDismantleBelowRare: enabled } : prev));
   };
 
   const handleRestoreCode = async (code: string): Promise<{ ok: boolean; msg: string }> => {
@@ -909,7 +917,10 @@ export function App() {
             const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
             const existingInv = prev.inventory ?? [];
             const freeSlots = Math.max(0, BAG_MAX_SLOTS - existingInv.length);
-            const mergedInv = [...existingInv, ...summary.droppedItems.slice(0, freeSlots)];
+            const keptDrops = summary.droppedItems.slice(0, freeSlots);
+            const overflowDrops = summary.droppedItems.slice(freeSlots);
+            const overflowConv = dismantleItems(overflowDrops);
+            const mergedInv = [...existingInv, ...keptDrops];
             return {
               ...prev,
               level: gained.level,
@@ -920,10 +931,10 @@ export function App() {
               daylightBlessingSecUsed: nextUsed,
               bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
               lastActiveAt: Date.now(),
-              gold: prev.gold + grantedGold,
+              gold: prev.gold + grantedGold + overflowConv.gold,
               residualLight: prev.residualLight + grantedLight,
               starShards: prev.starShards + grantedShards,
-              enhanceStones: (prev.enhanceStones ?? 0) + grantedStones,
+              enhanceStones: (prev.enhanceStones ?? 0) + grantedStones + overflowConv.stones,
               inventory: mergedInv,
             };
           });
@@ -962,7 +973,9 @@ export function App() {
         if (!prev) return prev;
         const gained = applyExpGain(prev.level, prev.exp, r.exp, prev.honorPoints);
         const existingInv = prev.inventory ?? [];
-        const mergedInv = existingInv.length < BAG_MAX_SLOTS ? [...existingInv, r.epicDrop] : existingInv;
+        const hasSpace = existingInv.length < BAG_MAX_SLOTS;
+        const mergedInv = hasSpace ? [...existingInv, r.epicDrop] : existingInv;
+        const overflowConv = hasSpace ? { gold: 0, stones: 0 } : dismantleItems([r.epicDrop]);
         return {
           ...prev,
           title: '탐욕을 꺾은 자',
@@ -971,9 +984,9 @@ export function App() {
           maxExp: gained.maxExp,
           honorPoints: gained.honorPoints,
           lastActiveAt: Date.now(),
-          gold: prev.gold + r.gold,
+          gold: prev.gold + r.gold + overflowConv.gold,
           starShards: prev.starShards + r.starShards,
-          enhanceStones: (prev.enhanceStones ?? 0) + r.enhanceStones,
+          enhanceStones: (prev.enhanceStones ?? 0) + r.enhanceStones + overflowConv.stones,
           inventory: mergedInv,
         };
       });
@@ -1481,6 +1494,7 @@ export function App() {
           onEnhance={handleEnhanceItem}
           onDismantleItem={handleDismantleItem}
           onBulkDismantle={handleBulkDismantle}
+          onToggleAutoDismantle={handleToggleAutoDismantle}
         />
       )}
 

@@ -25,6 +25,7 @@ interface Props {
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: () => void;
+  onToggleAutoDismantle: (enabled: boolean) => void;
 }
 
 // Labels / set-vs-standalone come from the single SLOT_DEFS table (no local slot constants)
@@ -50,6 +51,7 @@ export const InventoryModal: React.FC<Props> = ({
   onEnhance,
   onDismantleItem,
   onBulkDismantle,
+  onToggleAutoDismantle,
 }) => {
   const tab = initialTab;
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
@@ -106,8 +108,8 @@ export const InventoryModal: React.FC<Props> = ({
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
-  // Pad to 18 tiles (6x3) for clean grid
-  const bagGridSlots = Array.from({ length: Math.max(18, inventory.length) }, (_, idx) => inventory[idx] ?? null);
+  // Render all BAG_MAX_SLOTS (60) inside scrollable 6-column grid
+  const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => inventory[idx] ?? null);
 
   return (
     <DraggableModalShell
@@ -139,15 +141,26 @@ export const InventoryModal: React.FC<Props> = ({
         ) : undefined
       }
     >
-      {tab === 'bag' && inventory.length > 0 && (
-        <div className="flex justify-end mb-3.5">
-          <button
-            type="button"
-            onClick={onBulkDismantle}
-            className="px-3 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-semibold text-[#4A5170] hover:bg-[#EFE8DA] cursor-pointer"
-          >
-            일반 일괄 분해
-          </button>
+      {tab === 'bag' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <label className="flex items-center gap-2 text-[12px] font-semibold text-[#4A5170] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={Boolean(profile.autoDismantleBelowRare)}
+              onChange={(e) => onToggleAutoDismantle(e.target.checked)}
+              className="w-4 h-4 accent-[#E5A032]"
+            />
+            고급 이하 자동 분해
+          </label>
+          {inventory.length > 0 && (
+            <button
+              type="button"
+              onClick={onBulkDismantle}
+              className="px-3 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-semibold text-[#4A5170] hover:bg-[#EFE8DA] cursor-pointer"
+            >
+              고급 이하 일괄 분해
+            </button>
+          )}
         </div>
       )}
 
@@ -203,8 +216,8 @@ export const InventoryModal: React.FC<Props> = ({
             <div className="text-[12px] font-extrabold text-[#4A5170] mb-2">
               보유 아이템 ({inventory.length}/{BAG_MAX_SLOTS})
             </div>
-            <div className="grid grid-cols-6 gap-1.5">
-              {bagGridSlots.slice(0, 18).map((item, idx) => {
+            <div className="grid grid-cols-6 gap-1.5 max-h-[240px] overflow-y-auto pr-1">
+              {bagGridSlots.map((item, idx) => {
                 if (!item) {
                   return (
                     <div

@@ -194,6 +194,7 @@ export interface CharacterProfile {
   daylightBlessingDate?: string;
   daylightBlessingSecUsed?: number;
   bossEpicPityCount?: number;
+  autoDismantleBelowRare?: boolean;
   gold: number;
   dailyGoldEarned?: number;
   dailyResetDate?: string;

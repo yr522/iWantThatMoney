@@ -1,5 +1,5 @@
 import type { AvatarAppearance, CharacterProfile, EmoteId } from '@moratorium/shared';
-import { STARTER_CLASSES } from '@moratorium/shared';
+import { STARTER_CLASSES, resolveAvatarLayers } from '@moratorium/shared';
 
 export type AvatarAnimState = 'idle' | 'walk' | 'attack' | 'emote';
 
@@ -76,6 +76,27 @@ export function drawPixelAvatar(
   const acc = makeRamp(appearance.accentColor, true);
   const silver = makeRamp('#C9D3E3', false);
 
+  // 8-slot cosmetic resolution: hidden -> cosmetic -> default look (top/bottom fall back to a basic outfit)
+  const { slots: layer, hidden } = resolveAvatarLayers(appearance);
+  const outfitId = layer.top; // null when top is hidden -> basic tunic (no cape / pauldrons / dress)
+  const weaponId = layer.weapon;
+  const basic = makeRamp('#4A5170', false);
+  const gold = makeRamp('#D9A93A', true);
+  const crimson = makeRamp('#A63A32', true);
+  const leather = makeRamp('#6B4E2E', true);
+  const bottomMode: 'outfit' | 'skirt' | 'trousers' | 'basic' =
+    layer.bottom === 'pleated_skirt'
+      ? 'skirt'
+      : layer.bottom === 'tailored_trousers'
+        ? 'trousers'
+        : hidden.bottom
+          ? 'basic'
+          : 'outfit';
+  const shoeRamp =
+    hidden.shoes ? skin : layer.shoes === 'gold_boots' ? gold : layer.shoes === 'crimson_boots' ? crimson : null;
+  const handRamp =
+    layer.gloves === 'silver_gauntlets' ? silver : layer.gloves === 'leather_gloves' ? leather : skin;
+
   const px = (x: number, y: number, w: number, h: number, color: string) => {
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
@@ -109,7 +130,7 @@ export function drawPixelAvatar(
   px(cx - 8, 87, 16, 5, 'rgba(28, 34, 58, 0.22)');
 
   // 2. Back Accessory: Sun Halo (just like DNF ref #1!)
-  if (appearance.accessory === 'sun_halo') {
+  if (layer.head === 'sun_halo') {
     const hy = baseY + 5;
     const pulse = frame % 2 === 0 ? 0 : -1;
     // Outer glow rays
@@ -130,13 +151,13 @@ export function drawPixelAvatar(
 
   // 3. Back Cape (Royal Cape or Knight/Paladin/Mantle built-in cape)
   const hasCape =
-    appearance.accessory === 'royal_cape' ||
-    appearance.outfit === 'knight_tunic' ||
-    appearance.outfit === 'dawn_paladin' ||
-    appearance.outfit === 'celestial_mantle';
+    layer.neck === 'royal_cape' ||
+    outfitId === 'knight_tunic' ||
+    outfitId === 'dawn_paladin' ||
+    outfitId === 'celestial_mantle';
   if (hasCape) {
     const capeSway = state === 'walk' ? (walkPhase % 2 === 0 ? -1 : 1) : 0;
-    const capeColor = appearance.outfit === 'celestial_mantle' ? sec : prim;
+    const capeColor = outfitId === 'celestial_mantle' ? sec : prim;
     px(cx - 14 + capeSway, baseY + 22, 28, 50, capeColor.outline);
     px(cx - 13 + capeSway, baseY + 23, 26, 48, capeColor.shadow);
     px(cx - 11 + capeSway, baseY + 24, 22, 45, capeColor.mid);
@@ -162,7 +183,7 @@ export function drawPixelAvatar(
   }
 
   // Blue ribbon accessory behind/top of hair
-  if (appearance.accessory === 'blue_ribbon') {
+  if (layer.head === 'blue_ribbon') {
     px(cx - 11, baseY + 4, 6, 4, '#21459C');
     px(cx - 10, baseY + 5, 4, 2, '#538BFF');
     px(cx + 5, baseY + 3, 7, 4, '#21459C');
@@ -171,8 +192,10 @@ export function drawPixelAvatar(
 
   // 5. Legs (long, sleek 6.5-head anime legs — ~30px tall!)
   const legTopY = baseY + 44;
-  const isDress = appearance.outfit === 'starlight_dress' || appearance.outfit === 'healer_robe';
-  const tightsColor = appearance.outfit === 'knight_tunic' || appearance.outfit === 'dawn_paladin' ? sec : skin;
+  const isDress = outfitId === 'starlight_dress' || outfitId === 'healer_robe';
+  const isKnightly = outfitId === 'knight_tunic' || outfitId === 'dawn_paladin';
+  const trouserRamp = bottomMode === 'trousers' ? sec : bottomMode === 'basic' ? basic : null;
+  const tightsColor = trouserRamp ?? (isKnightly ? sec : skin);
 
   // Left Leg
   const lx = cx - 6 + legLOffset;
@@ -180,8 +203,7 @@ export function drawPixelAvatar(
   px(lx, legTopY, 4, 25, tightsColor.mid);
   px(lx + 1, legTopY + 1, 2, 20, tightsColor.highlight);
   // Left Boot / Greave
-  const bootColor =
-    appearance.outfit === 'knight_tunic' || appearance.outfit === 'dawn_paladin' ? silver : sec;
+  const bootColor = shoeRamp ?? (isKnightly ? silver : sec);
   px(lx - 1, legTopY + 19, 6, 11, bootColor.outline);
   px(lx, legTopY + 20, 4, 9, bootColor.mid);
   px(lx + 1, legTopY + 20, 2, 7, bootColor.highlight);
@@ -222,8 +244,12 @@ export function drawPixelAvatar(
   px(cx - 6, ty + 20, 12, 1, acc.highlight);
   px(cx - 1, ty + 18, 2, 5, acc.highlight);
 
-  // Skirt / Coat Tails / Tunic Hem
-  if (isDress) {
+  // Skirt / Coat Tails / Tunic Hem (bottom cosmetic overrides the outfit-driven hem)
+  if (bottomMode === 'trousers' || bottomMode === 'basic') {
+    // Trousers are drawn on the legs themselves; only a short hem line under the belt
+    px(cx - 8, ty + 22, 16, 3, (bottomMode === 'trousers' ? sec : basic).outline);
+    px(cx - 7, ty + 22, 14, 2, (bottomMode === 'trousers' ? sec : basic).mid);
+  } else if (bottomMode === 'skirt' || (bottomMode === 'outfit' && isDress)) {
     px(cx - 10, ty + 22, 20, 14, prim.outline);
     px(cx - 9, ty + 23, 18, 12, prim.mid);
     px(cx - 6, ty + 23, 6, 11, prim.highlight);
@@ -239,11 +265,7 @@ export function drawPixelAvatar(
   }
 
   // Shoulder Pauldrons for knight/paladin/duelist
-  if (
-    appearance.outfit === 'knight_tunic' ||
-    appearance.outfit === 'dawn_paladin' ||
-    appearance.outfit === 'crimson_duelist'
-  ) {
+  if (outfitId === 'knight_tunic' || outfitId === 'dawn_paladin' || outfitId === 'crimson_duelist') {
     px(cx - 11, ty - 1, 6, 7, silver.outline);
     px(cx - 10, ty, 4, 5, silver.mid);
     px(cx - 9, ty, 2, 3, silver.highlight);
@@ -253,11 +275,17 @@ export function drawPixelAvatar(
   }
 
   // Dawn Scarf accessory
-  if (appearance.accessory === 'dawn_scarf') {
+  if (layer.neck === 'dawn_scarf') {
     px(cx - 6, ty - 1, 12, 4, '#A63A32');
     px(cx - 5, ty, 10, 2, '#E86A42');
     px(cx + 3, ty + 2, 4, 11, '#A63A32');
     px(cx + 4, ty + 3, 2, 9, '#F39C6B');
+  }
+  // Pearl choker (neck cosmetic)
+  if (layer.neck === 'pearl_choker') {
+    px(cx - 3, ty - 3, 6, 1, '#EDE6D8');
+    px(cx - 2, ty - 2, 4, 1, '#FFFDF5');
+    px(cx - 1, ty - 1, 2, 1, acc.highlight);
   }
 
   // 7. Arms & Hands
@@ -266,19 +294,21 @@ export function drawPixelAvatar(
   // Left arm (back/shield side)
   px(cx - 11, armLY + armSwing * 0.25, 4, 16, prim.outline);
   px(cx - 10, armLY + 1 + armSwing * 0.25, 2, 13, prim.mid);
-  px(cx - 10, armLY + 13 + armSwing * 0.25, 3, 4, skin.mid);
+  px(cx - 10, armLY + 13 + armSwing * 0.25, 3, 4, handRamp.mid);
+  if (handRamp !== skin) px(cx - 11, armLY + 10 + armSwing * 0.25, 4, 4, handRamp.outline); // gauntlet cuff
   // Right arm (weapon side)
   const rArmX = cx + 7;
   px(rArmX, armRY - armSwing * 0.3, 4, 16, prim.outline);
   px(rArmX + 1, armRY + 1 - armSwing * 0.3, 2, 13, prim.highlight);
-  px(rArmX + 1, armRY + 13 - armSwing * 0.3, 3, 4, skin.mid);
+  px(rArmX + 1, armRY + 13 - armSwing * 0.3, 3, 4, handRamp.mid);
+  if (handRamp !== skin) px(rArmX, armRY + 10 - armSwing * 0.3, 4, 4, handRamp.outline); // gauntlet cuff
 
   // 8. Weapon (crisp side-view medieval fantasy weapon!)
   const wx = rArmX + 2;
   const wy = armRY + 12 - armSwing * 0.4;
-  if (appearance.weapon === 'iron_longsword' || appearance.weapon === 'sunburst_greatsword') {
-    const bladeLen = appearance.weapon === 'sunburst_greatsword' ? 28 : 22;
-    const bladeC = appearance.weapon === 'sunburst_greatsword' ? acc : silver;
+  if (weaponId === 'iron_longsword' || weaponId === 'sunburst_greatsword') {
+    const bladeLen = weaponId === 'sunburst_greatsword' ? 28 : 22;
+    const bladeC = weaponId === 'sunburst_greatsword' ? acc : silver;
     if (state === 'attack') {
       // Forward horizontal slash pose
       px(wx + 1, wy - 2, bladeLen, 4, bladeC.outline);
@@ -293,7 +323,7 @@ export function drawPixelAvatar(
       px(wx - 1, wy - 1, 6, 3, acc.outline);
       px(wx, wy, 4, 1, acc.highlight);
     }
-  } else if (appearance.weapon === 'azure_blade') {
+  } else if (weaponId === 'azure_blade') {
     const len = 24;
     for (let i = 0; i < len; i++) {
       const dx = state === 'attack' ? wx + i : wx + 2 + i * 0.5;
@@ -302,14 +332,14 @@ export function drawPixelAvatar(
       px(dx + 0.5, dy, 1.5, 1.5, '#7DD3FC');
     }
     px(wx, wy, 4, 2, acc.highlight);
-  } else if (appearance.weapon === 'dawn_staff' || appearance.weapon === 'seraph_scepter') {
+  } else if (weaponId === 'dawn_staff' || weaponId === 'seraph_scepter') {
     px(wx + 2, wy - 18, 2, 34, '#6B4E2E');
     px(wx + 2, wy - 18, 1, 32, '#B68952');
     // Glowing crystal head
     px(wx - 1, wy - 24, 8, 7, acc.outline);
     px(wx, wy - 23, 6, 5, acc.mid);
     px(wx + 1, wy - 22, 4, 3, '#FFFDF0');
-  } else if (appearance.weapon === 'star_grimoire') {
+  } else if (weaponId === 'star_grimoire') {
     // Floating open magical book!
     const floatY = wy - 10 + (frame % 2 === 0 ? -1 : 1);
     px(wx + 2, floatY, 10, 8, sec.outline);
@@ -335,6 +365,25 @@ export function drawPixelAvatar(
   px(hx + 8, hy + 6, 2, 3, eye.outline);
   px(hx + 8, hy + 7, 2, 2, eye.mid);
   px(hx + 8, hy + 6, 1, 1, '#FFFFFF');
+  // Face cosmetics (drawn over the eyes, under the hair)
+  if (layer.face === 'round_glasses') {
+    const frame = '#8A6420';
+    px(hx + 2, hy + 5, 4, 1, frame);
+    px(hx + 2, hy + 9, 4, 1, frame);
+    px(hx + 2, hy + 6, 1, 3, frame);
+    px(hx + 5, hy + 6, 1, 3, frame);
+    px(hx + 7, hy + 5, 4, 1, frame);
+    px(hx + 7, hy + 9, 4, 1, frame);
+    px(hx + 7, hy + 6, 1, 3, frame);
+    px(hx + 10, hy + 6, 1, 3, frame);
+    px(hx + 6, hy + 7, 1, 1, frame);
+  } else if (layer.face === 'star_mask') {
+    px(hx + 1, hy + 5, 10, 1, '#27293D');
+    px(hx + 1, hy + 9, 10, 1, '#27293D');
+    px(hx + 1, hy + 6, 1, 3, '#27293D');
+    px(hx + 10, hy + 6, 1, 3, '#27293D');
+    px(hx + 5, hy + 6, 2, 2, '#F2D694');
+  }
 
   // 10. Front Hair & Bangs (with luminous anime highlight band!)
   px(cx - 8, baseY, 16, 7, hair.outline);
@@ -350,6 +399,13 @@ export function drawPixelAvatar(
   px(cx - 4, baseY + 5, 3, 3, hair.mid);
   px(cx + 1, baseY + 5, 3, 3, hair.mid);
   px(cx - 1, baseY + 5, 2, 2, hair.highlight);
+
+  // Head cosmetic: silver circlet over the hair crown
+  if (layer.head === 'iron_circlet') {
+    px(cx - 8, baseY + 3, 16, 2, silver.outline);
+    px(cx - 7, baseY + 3, 14, 1, silver.highlight);
+    px(cx - 1, baseY + 2, 2, 3, acc.highlight);
+  }
 
   // Emote floating icon above head
   if (state === 'emote' && emote === 'heart') {

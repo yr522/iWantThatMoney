@@ -4,8 +4,12 @@ import {
   BAG_MAX_SLOTS,
   ENHANCE_FAIL_PITY_STEP,
   ENHANCE_TABLE,
+  EQUIP_SLOTS,
   RARITY_META,
+  SET_PIECE_COUNT,
+  SLOT_DEFS,
   computeEquippedBonus,
+  createEmptyGear,
   getEffectiveEnhanceSuccessRate,
   getEffectiveItemStats,
 } from '@moratorium/shared';
@@ -23,14 +27,19 @@ interface Props {
   onBulkDismantle: () => void;
 }
 
-const SLOT_LABELS: Record<EquipSlot, string> = {
-  weapon: '무기',
-  armor: '방어구',
-  ring: '반지',
-  necklace: '목걸이',
-};
+// Labels / set-vs-standalone come from the single SLOT_DEFS table (no local slot constants)
+const SLOT_LIST = EQUIP_SLOTS;
+const slotLabel = (slot: EquipSlot) => SLOT_DEFS[slot].label;
 
-const SLOT_LIST: EquipSlot[] = ['weapon', 'armor', 'ring', 'necklace'];
+const SlotKindBadge: React.FC<{ slot: EquipSlot }> = ({ slot }) => (
+  <span
+    className={`text-[10px] font-extrabold px-1 rounded leading-tight ${
+      SLOT_DEFS[slot].isSetSlot ? 'bg-[#E5C882] text-[#5A3E0A]' : 'bg-[#C7D2FE] text-[#2C334D]'
+    }`}
+  >
+    {SLOT_DEFS[slot].isSetSlot ? '세트' : '단품'}
+  </span>
+);
 
 export const InventoryModal: React.FC<Props> = ({
   initialTab = 'bag',
@@ -47,7 +56,10 @@ export const InventoryModal: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
-  const equipped = profile.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+  const equipped = useMemo(
+    () => ({ ...createEmptyGear(), ...profile.equippedGear }),
+    [profile.equippedGear],
+  );
   const stones = profile.enhanceStones ?? 0;
   const equippedSummary = useMemo(
     () => computeEquippedBonus(equipped, profile.level),
@@ -144,7 +156,7 @@ export const InventoryModal: React.FC<Props> = ({
         <div className="flex flex-col sm:flex-row gap-4 items-stretch">
           <div className="flex-1 min-w-0">
             <div className="text-[12px] font-extrabold text-[#4A5170] mb-2">장착 중</div>
-            <div className="grid grid-cols-4 gap-1.5 mb-3.5">
+            <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1.5 mb-3.5">
               {SLOT_LIST.map((slot) => {
                 const eq = equipped[slot];
                 const isSel = activeSelected?.equipped && activeSelected.item.slot === slot;
@@ -174,7 +186,10 @@ export const InventoryModal: React.FC<Props> = ({
                         </span>
                       ) : null}
                       <div className="flex flex-col items-start leading-tight">
-                        <span>{SLOT_LABELS[slot]}</span>
+                        <span className="flex items-center gap-1">
+                          {slotLabel(slot)}
+                          <SlotKindBadge slot={slot} />
+                        </span>
                         <span className="text-[11px] font-semibold text-[#8A8DA0]">
                           {eq ? `+${eq.enhanceLevel}` : '비어 있음'}
                         </span>
@@ -241,7 +256,8 @@ export const InventoryModal: React.FC<Props> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[12px] font-bold text-[#F2D694]">
-                        {RARITY_META[activeSelected.item.rarity].label} · {SLOT_LABELS[activeSelected.item.slot]}
+                        {RARITY_META[activeSelected.item.rarity].label} · {slotLabel(activeSelected.item.slot)}{' '}
+                        <SlotKindBadge slot={activeSelected.item.slot} />
                       </div>
                       <h3 className="text-[15px] font-extrabold leading-snug truncate">
                         {activeSelected.item.name} +{activeSelected.item.enhanceLevel}
@@ -296,7 +312,7 @@ export const InventoryModal: React.FC<Props> = ({
                       {equippedSummary.activeSets.map((s) => (
                         <div key={s.set.id} className="text-[11px] leading-snug">
                           <div className="font-bold text-[#F2D694]">
-                            {s.set.name} ({s.count}/4)
+                            {s.set.name} ({s.count}/{SET_PIECE_COUNT})
                           </div>
                           <div className={s.has2 ? 'text-[#86EFAC]' : 'text-[#8A8DA0]'}>
                             2세트: {s.set.bonus2.summary}
@@ -407,7 +423,7 @@ export const InventoryModal: React.FC<Props> = ({
                     <div className="flex-1 min-w-0">
                       <div className="text-[13px] font-bold truncate">{entry.item.name}</div>
                       <div className="text-[11px] text-[#8A8DA0]">
-                        {SLOT_LABELS[entry.item.slot]} {entry.equipped ? '· 장착' : ''}
+                        {slotLabel(entry.item.slot)} {entry.equipped ? '· 장착' : ''}
                       </div>
                     </div>
                     <span

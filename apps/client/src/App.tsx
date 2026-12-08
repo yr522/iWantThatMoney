@@ -23,6 +23,13 @@ import {
   BAG_MAX_SLOTS,
   BALANCE_SCHEMA_VERSION,
   BOSS_ROSTER,
+  EQUIP_SLOTS,
+  LEGACY_ACCESSORY_SLOT,
+  GEAR_BACKUP_STORAGE_KEY,
+  GEAR_SCHEMA_VERSION,
+  applyCosmetic,
+  createEmptyGear,
+  migrateGearAndAppearance,
   COOKING_RECIPES,
   DAILY_QUESTS,
   DAYLIGHT_BLESSING_DURATION_SEC,
@@ -97,7 +104,18 @@ function loadProfile(): CharacterProfile | null {
   try {
     const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CharacterProfile;
+    let parsed = JSON.parse(raw) as CharacterProfile;
+    if ((parsed.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION) {
+      // One-time raw backup before the destructive 4-slot -> 8-slot migration (never overwrite an existing backup)
+      try {
+        if (!localStorage.getItem(GEAR_BACKUP_STORAGE_KEY)) {
+          localStorage.setItem(GEAR_BACKUP_STORAGE_KEY, raw);
+        }
+      } catch {
+        // storage full / unavailable: continue; migration is pure and in-memory
+      }
+      parsed = migrateGearAndAppearance(parsed);
+    }
     const normalizedLevel = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(parsed.level || 1)));
     const normalizedMaxExp = maxExpForLevel(normalizedLevel);
     let normalizedExp: number;
@@ -633,15 +651,16 @@ export function App() {
       if (item.category === 'outfit') {
         const oid = item.targetId as OutfitId;
         if (!next.unlockedOutfits.includes(oid)) next.unlockedOutfits.push(oid);
-        next.appearance.outfit = oid;
+        next.appearance = applyCosmetic(next.appearance, 'top', oid);
       } else if (item.category === 'weapon') {
         const wid = item.targetId as WeaponId;
         if (!next.unlockedWeapons.includes(wid)) next.unlockedWeapons.push(wid);
-        next.appearance.weapon = wid;
+        next.appearance = applyCosmetic(next.appearance, 'weapon', wid);
       } else if (item.category === 'accessory') {
         const aid = item.targetId as AccessoryId;
         if (!next.unlockedAccessories.includes(aid)) next.unlockedAccessories.push(aid);
-        next.appearance.accessory = aid;
+        const accSlot = LEGACY_ACCESSORY_SLOT[aid];
+        if (accSlot) next.appearance = applyCosmetic(next.appearance, accSlot, aid);
       } else if (item.category === 'consumable') {
         next.potions += 3;
       }
@@ -679,7 +698,7 @@ export function App() {
         audioManager.playHit();
         return prev;
       }
-      const curGear = prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+      const curGear = { ...createEmptyGear(), ...prev.equippedGear };
       const oldEquipped = curGear[item.slot];
       const nextInv = (prev.inventory ?? []).filter((i) => i.id !== item.id);
       if (oldEquipped) nextInv.push(oldEquipped);
@@ -695,7 +714,7 @@ export function App() {
   const handleUnequipSlot = (slot: EquipSlot) => {
     setProfile((prev) => {
       if (!prev) return prev;
-      const curGear = prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+      const curGear = { ...createEmptyGear(), ...prev.equippedGear };
       const item = curGear[slot];
       if (!item) return prev;
       const nextInv = [...(prev.inventory ?? [])];
@@ -711,9 +730,9 @@ export function App() {
 
   const handleEnhanceItem = (itemId: string, isEquipped: boolean): { ok: boolean; success?: boolean; msg: string } => {
     if (!profile) return { ok: false, msg: '프로필을 찾을 수 없습니다.' };
-    const curGear = profile.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null };
+    const curGear = { ...createEmptyGear(), ...profile.equippedGear };
     const targetItem = isEquipped
-      ? [curGear.weapon, curGear.armor, curGear.ring, curGear.necklace].find((i) => i?.id === itemId) ?? null
+      ? EQUIP_SLOTS.map((s) => curGear[s]).find((i) => i?.id === itemId) ?? null
       : (profile.inventory ?? []).find((i) => i.id === itemId) ?? null;
 
     if (!targetItem) return { ok: false, msg: '대상 장비를 찾을 수 없습니다.' };
@@ -733,7 +752,7 @@ export function App() {
         enhanceLevel: success ? targetItem.enhanceLevel + 1 : targetItem.enhanceLevel,
         enhanceFailCount: success ? 0 : (targetItem.enhanceFailCount ?? 0) + 1,
       };
-      const nextGear = { ...(prev.equippedGear ?? { weapon: null, armor: null, ring: null, necklace: null }) };
+      const nextGear = { ...createEmptyGear(), ...prev.equippedGear };
       let nextInv = [...(prev.inventory ?? [])];
       if (isEquipped) {
         nextGear[targetItem.slot] = updatedItem;
@@ -888,7 +907,9 @@ export function App() {
             const gained = applyExpGain(prev.level, prev.exp, grantedExp, prev.honorPoints);
             const prevUsed = prev.daylightBlessingDate === todayKey ? (prev.daylightBlessingSecUsed ?? 0) : 0;
             const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
-            const mergedInv = [...(prev.inventory ?? []), ...summary.droppedItems].slice(0, BAG_MAX_SLOTS);
+            const existingInv = prev.inventory ?? [];
+            const freeSlots = Math.max(0, BAG_MAX_SLOTS - existingInv.length);
+            const mergedInv = [...existingInv, ...summary.droppedItems.slice(0, freeSlots)];
             return {
               ...prev,
               level: gained.level,
@@ -940,7 +961,8 @@ export function App() {
       setProfile((prev) => {
         if (!prev) return prev;
         const gained = applyExpGain(prev.level, prev.exp, r.exp, prev.honorPoints);
-        const mergedInv = [...(prev.inventory ?? []), r.epicDrop].slice(0, BAG_MAX_SLOTS);
+        const existingInv = prev.inventory ?? [];
+        const mergedInv = existingInv.length < BAG_MAX_SLOTS ? [...existingInv, r.epicDrop] : existingInv;
         return {
           ...prev,
           title: '탐욕을 꺾은 자',

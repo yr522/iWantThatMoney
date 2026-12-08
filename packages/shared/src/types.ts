@@ -34,9 +34,50 @@ export interface AvatarAppearance {
   outfitPrimary: string;
   outfitSecondary: string;
   accentColor: string;
+  /** 8-slot cosmetic (transmog) overrides. Cosmetic id per slot; absent = default look. */
+  cosmetics?: Partial<Record<EquipSlot, string>>;
+  /** Per-slot hide toggles (top/bottom fall back to the basic outfit instead of vanishing). */
+  hiddenCosmetics?: Partial<Record<EquipSlot, boolean>>;
 }
 
-export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'necklace';
+/** Single source of truth for slot identity. Per-slot tuning lives in SLOT_DEFS (gameData.ts). */
+export const SET_SLOTS = ['head', 'top', 'bottom', 'gloves', 'shoes'] as const;
+export const STANDALONE_SLOTS = ['weapon', 'face', 'neck'] as const;
+export const EQUIP_SLOTS = ['weapon', 'head', 'face', 'neck', 'top', 'bottom', 'gloves', 'shoes'] as const;
+
+export type SetEquipSlot = (typeof SET_SLOTS)[number];
+export type StandaloneEquipSlot = (typeof STANDALONE_SLOTS)[number];
+export type EquipSlot = (typeof EQUIP_SLOTS)[number];
+
+export interface SlotStatWeights {
+  atk?: number;
+  def?: number;
+  hp?: number;
+  critRate?: number;
+}
+
+export interface SlotDef {
+  label: string;
+  /** true = part of the 5-piece set (counts toward 2/4 set bonuses); false = standalone piece */
+  isSetSlot: boolean;
+  /** Share of the per-ilvl stat budget (all slots sum to 4.00) */
+  budgetMult: number;
+  weights: SlotStatWeights;
+  /** Guarantee at least +1% crit when the slot has a crit weight (tiny budgets round to 0) */
+  minCritOne: boolean;
+  /** Relative weight in random drop slot selection */
+  dropWeight: number;
+  /** Cosmetic of this slot can be hidden via the wardrobe toggle */
+  hideable: boolean;
+  /** Render order (low = drawn first / behind) */
+  zOrder: number;
+}
+
+export interface CosmeticDef {
+  id: string;
+  slot: EquipSlot;
+  name: string;
+}
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
 
 export type GearSetId =
@@ -71,7 +112,7 @@ export interface GearSetDef {
   themeTag: string;
   reqLevel: number;
   ilvl: number;
-  pieceNames: Record<EquipSlot, string>;
+  pieceNames: Record<SetEquipSlot, string>;
   bonus2: GearSetBonus;
   bonus4: GearSetBonus;
 }
@@ -94,12 +135,7 @@ export interface EquipmentItem {
   critRate: number; // percentage e.g. 5 = +5%
 }
 
-export interface EquippedGear {
-  weapon: EquipmentItem | null;
-  armor: EquipmentItem | null;
-  ring: EquipmentItem | null;
-  necklace: EquipmentItem | null;
-}
+export type EquippedGear = Record<EquipSlot, EquipmentItem | null>;
 
 export interface SocialBookmark {
   id: string;
@@ -145,6 +181,7 @@ export interface CharacterProfile {
   exp: number;
   maxExp: number;
   balanceSchemaVersion?: number;
+  gearSchemaVersion?: number;
   honorPoints?: number;
   daylightBlessingDate?: string;
   daylightBlessingSecUsed?: number;

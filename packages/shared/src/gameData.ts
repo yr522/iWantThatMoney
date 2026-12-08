@@ -585,10 +585,11 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
     reqLevel: 1,
     ilvl: 4,
     pieceNames: {
-      weapon: '숲길 수련 장검',
-      armor: '여명의 가죽 흉갑',
-      ring: '이끼빛 은반지',
-      necklace: '초원의 새싹 목걸이',
+      head: '새벽 이슬 가죽 두건',
+      top: '여명의 가죽 흉갑',
+      bottom: '숲길 수련 가죽 바지',
+      gloves: '이끼빛 가죽 장갑',
+      shoes: '초원 산책 가죽 장화',
     },
     bonus2: { hp: 30, summary: '최대 HP +30' },
     bonus4: { atk: 10, def: 6, summary: '공격력 +10 · 방어력 +6' },
@@ -602,10 +603,11 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
     reqLevel: 7,
     ilvl: 10,
     pieceNames: {
-      weapon: '청류 나루터 검',
-      armor: '버들물결 경갑',
-      ring: '강변 물방울 반지',
-      necklace: '나루터 진주 목걸이',
+      head: '버들잎 사공 모자',
+      top: '버들물결 경갑',
+      bottom: '나루터 물결 각반',
+      gloves: '강변 물방울 장갑',
+      shoes: '청류 징검다리 장화',
     },
     bonus2: { def: 6, hp: 60, summary: '방어력 +6 · 최대 HP +60' },
     bonus4: { atk: 16, critRate: 3, summary: '공격력 +16 · 치명타 +3%' },
@@ -619,10 +621,11 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
     reqLevel: 13,
     ilvl: 16,
     pieceNames: {
-      weapon: '황금 이삭 대검',
-      armor: '풍차지기 판금갑',
-      ring: '햇살 밀알 반지',
-      necklace: '수확제의 호박 목걸이',
+      head: '황금 이삭 장식 투구',
+      top: '풍차지기 판금갑',
+      bottom: '수확제 판금 하갑',
+      gloves: '햇살 밀알 건틀릿',
+      shoes: '밀밭 순례 철장화',
     },
     bonus2: { atk: 10, hp: 80, summary: '공격력 +10 · 최대 HP +80' },
     bonus4: { atk: 22, critRate: 4, summary: '공격력 +22 · 치명타 +4%' },
@@ -636,10 +639,11 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
     reqLevel: 19,
     ilvl: 22,
     pieceNames: {
-      weapon: '관문 수호자의 창검',
-      armor: '성벽 백은 갑주',
-      ring: '봉인석 인장 반지',
-      necklace: '관문 수비대 펜던트',
+      head: '관문 수호자의 철제 투구',
+      top: '성벽 백은 갑주',
+      bottom: '봉인석 백은 다리갑',
+      gloves: '수비대 인장 건틀릿',
+      shoes: '성벽 순찰 군화',
     },
     bonus2: { def: 14, hp: 100, summary: '방어력 +14 · 최대 HP +100' },
     bonus4: { atk: 30, critRate: 5, summary: '공격력 +30 · 치명타 +5%' },
@@ -653,10 +657,11 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
     reqLevel: 25,
     ilvl: 28,
     pieceNames: {
-      weapon: '황혼빛 성좌 검',
-      armor: '아이리스 잔광 예복',
-      ring: '보랏빛 들꽃 반지',
-      necklace: '별빛 황혼의 성배 목걸이',
+      head: '황혼 아이리스 서클렛',
+      top: '아이리스 잔광 예복',
+      bottom: '들꽃 자수 황혼 치마바지',
+      gloves: '보랏빛 들꽃 장갑',
+      shoes: '별빛 황혼 의식 장화',
     },
     bonus2: { atk: 18, hp: 120, summary: '공격력 +18 · 최대 HP +120' },
     bonus4: { atk: 38, def: 10, critRate: 4, summary: '공격력 +38 · 방어력 +10 · 치명타 +4%' },
@@ -671,7 +676,58 @@ export const GEAR_SET_BY_ZONE: Record<DungeonZoneId, GearSetDef> = {
   zone5_iris: GEAR_SETS.twilight_iris,
 };
 
-const GEAR_SLOTS: readonly EquipSlot[] = ['weapon', 'armor', 'ring', 'necklace'];
+/**
+ * Single per-slot tuning table. budgetMult sums to 4.00 so total stat budget per ilvl
+ * matches the v5 curve (weapon 1.10 + head 0.30 + face 0.60 + neck 0.40 + top 0.50 +
+ * bottom 0.40 + gloves 0.40 + shoes 0.30).
+ */
+export const SLOT_DEFS: Record<EquipSlot, SlotDef> = {
+  weapon: { label: '무기', isSetSlot: false, budgetMult: 1.1, weights: { atk: 1.0 }, minCritOne: false, dropWeight: 1.5, hideable: true, zOrder: 70 },
+  head: { label: '머리', isSetSlot: true, budgetMult: 0.3, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 60 },
+  face: { label: '얼굴', isSetSlot: false, budgetMult: 0.6, weights: { atk: 0.4, critRate: 0.6 }, minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 65 },
+  neck: { label: '목', isSetSlot: false, budgetMult: 0.4, weights: { def: 0.375, hp: 0.625 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 55 },
+  top: { label: '상의', isSetSlot: true, budgetMult: 0.5, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 40 },
+  bottom: { label: '하의', isSetSlot: true, budgetMult: 0.4, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 20 },
+  gloves: { label: '장갑', isSetSlot: true, budgetMult: 0.4, weights: { atk: 0.4, critRate: 0.6 }, minCritOne: true, dropWeight: 1.0, hideable: true, zOrder: 50 },
+  shoes: { label: '신발', isSetSlot: true, budgetMult: 0.3, weights: { def: 0.4, hp: 0.6 }, minCritOne: false, dropWeight: 1.0, hideable: true, zOrder: 10 },
+};
+
+export const SET_PIECE_COUNT = SET_SLOTS.length; // 5
+
+export const GEAR_SCHEMA_VERSION = 2;
+export const GEAR_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_v1';
+
+/** Always build empty gear from EQUIP_SLOTS — never hand-write slot literals elsewhere. */
+export function createEmptyGear(): EquippedGear {
+  const gear = {} as EquippedGear;
+  for (const slot of EQUIP_SLOTS) gear[slot] = null;
+  return gear;
+}
+
+export function isEquipSlot(value: unknown): value is EquipSlot {
+  return typeof value === 'string' && (EQUIP_SLOTS as readonly string[]).includes(value);
+}
+
+/** Standalone pieces (weapon/face/neck) drop without a set. 5 zones x 3 slots. */
+export const STANDALONE_GEAR_NAMES: Record<DungeonZoneId, Record<StandaloneEquipSlot, string>> = {
+  zone1_forest: { weapon: '숲길 수련 장검', face: '이끼빛 수련 안대', neck: '초원의 새싹 목걸이' },
+  zone2_river: { weapon: '청류 나루터 검', face: '강변 물안개 가면', neck: '나루터 진주 목걸이' },
+  zone3_wheat: { weapon: '황금 이삭 대검', face: '풍차지기 황동 안경', neck: '수확제의 호박 목걸이' },
+  zone4_gate: { weapon: '관문 수호자의 창검', face: '봉인석 인장 면갑', neck: '관문 수비대 펜던트' },
+  zone5_iris: { weapon: '황혼빛 성좌 검', face: '보랏빛 들꽃 베일', neck: '별빛 황혼의 성배 목걸이' },
+};
+
+/** Weighted random slot pick driven by SLOT_DEFS[slot].dropWeight. */
+export function pickDropSlot(rand: () => number = Math.random): EquipSlot {
+  let total = 0;
+  for (const s of EQUIP_SLOTS) total += SLOT_DEFS[s].dropWeight;
+  let roll = rand() * total;
+  for (const s of EQUIP_SLOTS) {
+    roll -= SLOT_DEFS[s].dropWeight;
+    if (roll < 0) return s;
+  }
+  return EQUIP_SLOTS[EQUIP_SLOTS.length - 1];
+}
 
 const PREFIX_POOL: ReadonlyArray<{
   label: string;
@@ -695,16 +751,6 @@ const SUFFIX_POOL: ReadonlyArray<{
   { label: '잔광', weights: { atk: 0.6, critRate: 0.4 } },
 ];
 
-const SLOT_BUDGET_WEIGHTS: Record<
-  EquipSlot,
-  { atk: number; def: number; hp: number; critRate: number }
-> = {
-  weapon: { atk: 0.8, def: 0, hp: 0, critRate: 0.2 },
-  armor: { atk: 0, def: 0.45, hp: 0.55, critRate: 0 },
-  ring: { atk: 0.55, def: 0, hp: 0.15, critRate: 0.3 },
-  necklace: { atk: 0.15, def: 0.3, hp: 0.45, critRate: 0.1 },
-};
-
 function budgetToStats(
   budget: number,
   weights: { atk?: number; def?: number; hp?: number; critRate?: number },
@@ -719,6 +765,7 @@ function budgetToStats(
   return { atk, def, hp, critRate };
 }
 
+import { EQUIP_SLOTS, SET_SLOTS } from './types.js';
 import type {
   DungeonZoneDef,
   DungeonZoneId,
@@ -729,6 +776,9 @@ import type {
   GearSetId,
   ItemAffix,
   ItemRarity,
+  SetEquipSlot,
+  SlotDef,
+  StandaloneEquipSlot,
 } from './types.js';
 
 export const SEASON_0_MAX_LEVEL = 30;
@@ -1142,7 +1192,8 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
   if (!gear) return { atk, def, hp, critRate, activeSets };
 
   const setCounts = new Map<GearSetId, number>();
-  for (const item of [gear.weapon, gear.armor, gear.ring, gear.necklace]) {
+  for (const slot of EQUIP_SLOTS) {
+    const item = gear[slot];
     if (!item) continue;
     // Defensive levelReq check (prevents equip bypass via stale saves or direct mutations)
     if (playerLevel !== undefined && (item.levelReq ?? 1) > playerLevel) continue;
@@ -1151,7 +1202,8 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
     def += s.def;
     hp += s.hp;
     critRate += s.critRate;
-    if (item.setId && GEAR_SETS[item.setId]) {
+    // Only the 5 set slots count toward set bonuses (standalone weapon/face/neck never do)
+    if (SLOT_DEFS[slot].isSetSlot && item.setId && GEAR_SETS[item.setId]) {
       setCounts.set(item.setId, (setCounts.get(item.setId) ?? 0) + 1);
     }
   }
@@ -1204,7 +1256,8 @@ export function rollEquipmentDropForZone(
   options: RollEquipmentOptions = {},
 ): { item: EquipmentItem; nextBossEpicPityCount: number } {
   const setDef = GEAR_SET_BY_ZONE[zoneId] ?? GEAR_SETS.dawn_forest;
-  const slot: EquipSlot = options.slot ?? GEAR_SLOTS[Math.floor(Math.random() * GEAR_SLOTS.length)];
+  const slot: EquipSlot = options.slot ?? pickDropSlot();
+  const slotDef = SLOT_DEFS[slot];
   const currentPity = Math.max(0, Math.floor(options.bossEpicPityCount ?? 0));
 
   let rarity: ItemRarity;
@@ -1225,19 +1278,18 @@ export function rollEquipmentDropForZone(
 
   const nextBossEpicPityCount = isBoss ? (rarity === 'epic' ? 0 : currentPity + 1) : currentPity;
 
-  const baseBudget = 12 + 4 * setDef.ilvl;
-  const baseStats = budgetToStats(
-    baseBudget,
-    SLOT_BUDGET_WEIGHTS[slot],
-    slot === 'weapon' || slot === 'ring',
-  );
+  // slotBudget = (12 + 4 * ilvl) * slot share; affix budgets scale off the same slot budget
+  const baseBudget = (12 + 4 * setDef.ilvl) * slotDef.budgetMult;
+  const baseStats = budgetToStats(baseBudget, slotDef.weights, slotDef.minCritOne);
 
   let atk = baseStats.atk;
   let def = baseStats.def;
   let hp = baseStats.hp;
   let critRate = baseStats.critRate;
   const affixes: ItemAffix[] = [];
-  let displayName = setDef.pieceNames[slot];
+  let displayName = slotDef.isSetSlot
+    ? setDef.pieceNames[slot as SetEquipSlot]
+    : STANDALONE_GEAR_NAMES[setDef.zoneId][slot as StandaloneEquipSlot];
 
   if (rarity === 'uncommon' || rarity === 'rare' || rarity === 'epic') {
     const prefix = PREFIX_POOL[Math.floor(Math.random() * PREFIX_POOL.length)];
@@ -1262,7 +1314,7 @@ export function rollEquipmentDropForZone(
   }
 
   if (rarity === 'epic') {
-    const uStats = budgetToStats(baseBudget * 0.24, SLOT_BUDGET_WEIGHTS[slot]);
+    const uStats = budgetToStats(baseBudget * 0.24, slotDef.weights);
     atk += uStats.atk;
     def += uStats.def;
     hp += uStats.hp;
@@ -1277,8 +1329,8 @@ export function rollEquipmentDropForZone(
     rarity,
     levelReq: setDef.reqLevel,
     ilvl: setDef.ilvl,
-    setId: setDef.id,
-    setName: setDef.name,
+    // Standalone pieces (weapon/face/neck) carry no set identity
+    ...(slotDef.isSetSlot ? { setId: setDef.id, setName: setDef.name } : {}),
     affixes,
     enhanceLevel: 0,
     enhanceFailCount: 0,

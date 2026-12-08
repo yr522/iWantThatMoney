@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sword, Shield, Gem, Sparkles } from 'lucide-react';
+import { Sword, Shield, Gem, Crown, Glasses, Shirt, Hand, Footprints, type LucideIcon } from 'lucide-react';
 import type { EquipSlot } from '@moratorium/shared';
 import {
   UI_ICONS,
@@ -46,6 +46,17 @@ export const UiIcon: React.FC<UiIconProps> = ({ id, fallback, className = 'w-[18
   );
 };
 
+const SLOT_FALLBACK_ICONS: Record<EquipSlot, LucideIcon> = {
+  weapon: Sword,
+  head: Crown,
+  face: Glasses,
+  neck: Gem,
+  top: Shield,
+  bottom: Shirt,
+  gloves: Hand,
+  shoes: Footprints,
+};
+
 interface GearIconProps {
   slot: EquipSlot;
   itemName?: string;
@@ -68,13 +79,11 @@ export const GearIcon: React.FC<GearIconProps> = ({
 
   useEffect(() => {
     setImgFailed(false);
-  }, [entry.src]);
+  }, [entry?.src]);
 
-  if (imgFailed) {
-    if (slot === 'weapon') return <Sword className={className} />;
-    if (slot === 'armor') return <Shield className={className} />;
-    if (slot === 'ring') return <Gem className={className} />;
-    return <Sparkles className={className} />;
+  if (!entry || imgFailed) {
+    const Fallback = SLOT_FALLBACK_ICONS[slot];
+    return <Fallback className={className} />;
   }
 
   if (entry.mode === 'mask') {

@@ -3,6 +3,9 @@ import { Sparkles, Shield, Heart, Wand2, Swords, ArrowRight, RotateCcw } from 'l
 import type { AvatarAppearance, CharacterProfile, HairStyleId, StarterClassId } from '@moratorium/shared';
 import {
   EYE_PRESETS,
+  GEAR_SCHEMA_VERSION,
+  createEmptyGear,
+  migrateAppearanceCosmetics,
   HAIR_PRESETS,
   HAIR_STYLES,
   OUTFIT_PRESETS,
@@ -75,7 +78,10 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
       residualLight: 50,
       starShards: 2,
       potions: 3,
-      appearance: previewAppearance,
+      appearance: migrateAppearanceCosmetics(previewAppearance),
+      gearSchemaVersion: GEAR_SCHEMA_VERSION,
+      equippedGear: createEmptyGear(),
+      inventory: [],
       unlockedOutfits: [selectedClass.defaultOutfit],
       unlockedWeapons: [selectedClass.defaultWeapon],
       unlockedAccessories: ['none', previewAppearance.accessory],

@@ -79,11 +79,16 @@ export interface GearIconEntry {
  * - 방어구/반지/목걸이: Clockwork Raven Studios - FREE RPG Icon Pack (32x32 픽셀아트 PNG)
  * - 무기: SunGraphica 무기 SVG (추후 무기 전용 도트/일러스트 팩 추가 시 여기 경로만 교체)
  */
-export const GEAR_ICONS_BY_SLOT: Record<EquipSlot, GearIconEntry> = {
+export const GEAR_ICONS_BY_SLOT: Record<EquipSlot, GearIconEntry | null> = {
   weapon: { src: './assets/icons/gear/weapon-longsword.svg', mode: 'mask' },
-  armor: { src: './assets/icons/gear/armor-plate.png', mode: 'image', pixelated: true },
-  ring: { src: './assets/icons/gear/ring-silver.png', mode: 'image', pixelated: true },
-  necklace: { src: './assets/icons/gear/necklace-silver.png', mode: 'image', pixelated: true },
+  top: { src: './assets/icons/gear/armor-plate.png', mode: 'image', pixelated: true },
+  gloves: { src: './assets/icons/gear/ring-silver.png', mode: 'image', pixelated: true }, // 임시: 전용 장갑 아이콘 전까지 기존 에셋 재사용
+  neck: { src: './assets/icons/gear/necklace-silver.png', mode: 'image', pixelated: true },
+  // 전용 에셋이 없는 슬롯은 null → GameIcon의 슬롯별 Lucide fallback 사용 (에셋 추가 시 여기에만 등록)
+  head: null,
+  face: null,
+  bottom: null,
+  shoes: null,
 };
 
 /**
@@ -93,15 +98,17 @@ export const GEAR_ICONS_BY_NAME: Array<{ slot: EquipSlot; match: string; icon: G
   { slot: 'weapon', match: '강철 장검', icon: { src: './assets/icons/gear/weapon-longsword.svg', mode: 'mask' } },
   { slot: 'weapon', match: '여명의 지팡이', icon: { src: './assets/icons/gear/weapon-staff.svg', mode: 'mask' } },
   { slot: 'weapon', match: '청풍 검날', icon: { src: './assets/icons/gear/weapon-blade.svg', mode: 'mask' } },
-  { slot: 'armor', match: '기사단 흉갑', icon: { src: './assets/icons/gear/armor-plate.png', mode: 'image', pixelated: true } },
-  { slot: 'armor', match: '별빛 로브', icon: { src: './assets/icons/gear/armor-robe.png', mode: 'image', pixelated: true } },
-  { slot: 'ring', match: '은 반지', icon: { src: './assets/icons/gear/ring-silver.png', mode: 'image', pixelated: true } },
-  { slot: 'ring', match: '태양석 반지', icon: { src: './assets/icons/gear/ring-sun.png', mode: 'image', pixelated: true } },
-  { slot: 'necklace', match: '은 목걸이', icon: { src: './assets/icons/gear/necklace-silver.png', mode: 'image', pixelated: true } },
-  { slot: 'necklace', match: '성좌 펜던트', icon: { src: './assets/icons/gear/necklace-constellation.png', mode: 'image', pixelated: true } },
+  { slot: 'top', match: '기사단 흉갑', icon: { src: './assets/icons/gear/armor-plate.png', mode: 'image', pixelated: true } },
+  { slot: 'top', match: '별빛 로브', icon: { src: './assets/icons/gear/armor-robe.png', mode: 'image', pixelated: true } },
+  { slot: 'top', match: '가죽 흉갑', icon: { src: './assets/icons/gear/armor-leather.png', mode: 'image', pixelated: true } },
+  { slot: 'gloves', match: '은 반지', icon: { src: './assets/icons/gear/ring-silver.png', mode: 'image', pixelated: true } },
+  { slot: 'gloves', match: '태양석 반지', icon: { src: './assets/icons/gear/ring-sun.png', mode: 'image', pixelated: true } },
+  { slot: 'neck', match: '은 목걸이', icon: { src: './assets/icons/gear/necklace-silver.png', mode: 'image', pixelated: true } },
+  { slot: 'neck', match: '성좌 펜던트', icon: { src: './assets/icons/gear/necklace-constellation.png', mode: 'image', pixelated: true } },
 ];
 
-export function resolveGearIcon(slot: EquipSlot, itemName?: string): GearIconEntry {
+/** Returns null when the slot has no dedicated asset (caller renders a Lucide fallback). */
+export function resolveGearIcon(slot: EquipSlot, itemName?: string): GearIconEntry | null {
   if (itemName) {
     const matched = GEAR_ICONS_BY_NAME.find(
       (entry) => entry.slot === slot && itemName.includes(entry.match),

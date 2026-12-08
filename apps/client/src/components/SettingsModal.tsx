@@ -4,8 +4,10 @@ import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
   bgmOn: boolean;
+  sfxOn: boolean;
   recoveryCode?: string;
   onToggleBgm: () => void;
+  onToggleSfx: () => void;
   onRestoreCode: (code: string) => Promise<{ ok: boolean; msg: string }>;
   onClose: () => void;
 }
@@ -21,8 +23,7 @@ const Toggle: React.FC<{ on: boolean; onClick: () => void }> = ({ on, onClick })
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, recoveryCode, onToggleBgm, onRestoreCode, onClose }) => {
-  const [sfxOn, setSfxOn] = useState(true);
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, recoveryCode, onToggleBgm, onToggleSfx, onRestoreCode, onClose }) => {
   const [quality, setQuality] = useState<'low' | 'mid' | 'high'>('mid');
   const [restoreInput, setRestoreInput] = useState('');
   const [copied, setCopied] = useState(false);
@@ -53,7 +54,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, recoveryCode, onToggleBg
           <button
             type="button"
             onClick={() => {
-              setSfxOn(true);
+              if (!sfxOn) onToggleSfx();
               setQuality('mid');
             }}
             className="px-4 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] cursor-pointer"
@@ -78,7 +79,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, recoveryCode, onToggleBg
           </div>
           <div className="flex items-center justify-between py-3.5 border-b border-[#EADFC8] text-[14px] font-bold">
             <span>효과음</span>
-            <Toggle on={sfxOn} onClick={() => setSfxOn((v) => !v)} />
+            <Toggle on={sfxOn} onClick={onToggleSfx} />
           </div>
           <div className="flex items-center justify-between py-3.5 text-[14px] font-bold">
             <span>그래픽 품질</span>

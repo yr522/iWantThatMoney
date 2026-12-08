@@ -231,6 +231,7 @@ export function App() {
   const [photoMode, setPhotoMode] = useState(false);
   const [sunsetActive, setSunsetActive] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
+  const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
   const [wsConnected, setWsConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
   const [dungeonRunId, setDungeonRunId] = useState(0);
@@ -1593,8 +1594,10 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           bgmOn={bgmOn}
+          sfxOn={sfxOn}
           recoveryCode={profile.recoveryCode}
           onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
+          onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}
           onRestoreCode={handleRestoreCode}
           onClose={() => setSettingsOpen(false)}
         />

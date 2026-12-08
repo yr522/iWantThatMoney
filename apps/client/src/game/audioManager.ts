@@ -1,8 +1,20 @@
+const SFX_STORAGE_KEY = 'moratorium_sfx_enabled';
+
+function readStoredSfx(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    const raw = window.localStorage.getItem(SFX_STORAGE_KEY);
+    return raw === null ? true : raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 class AudioManager {
   private ctx: AudioContext | null = null;
   private bgm: HTMLAudioElement | null = null;
   private bgmEnabled = false;
-  private sfxEnabled = true;
+  private sfxEnabled = readStoredSfx();
 
   private ensureCtx(): AudioContext | null {
     if (!this.sfxEnabled) return null;
@@ -35,6 +47,26 @@ class AudioManager {
 
   public isBgmEnabled(): boolean {
     return this.bgmEnabled;
+  }
+
+  public isSfxEnabled(): boolean {
+    return this.sfxEnabled;
+  }
+
+  public setSfxEnabled(enabled: boolean): boolean {
+    this.sfxEnabled = enabled;
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(SFX_STORAGE_KEY, String(enabled));
+      }
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+    return this.sfxEnabled;
+  }
+
+  public toggleSfx(): boolean {
+    return this.setSfxEnabled(!this.sfxEnabled);
   }
 
   public playSlash() {

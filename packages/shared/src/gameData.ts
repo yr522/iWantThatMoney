@@ -758,12 +758,12 @@ function budgetToStats(
   weights: { atk?: number; def?: number; hp?: number; critRate?: number; critDamage?: number },
   minCritOne = false,
 ): { atk: number; def: number; hp: number; critRate: number; critDamage: number } {
-  // Stat Budget weights from v5 spec: ATK 1.0, DEF 1.0, HP 10 per 1.5, CRIT_RATE 1% per 3.0, CRIT_DMG 1% per 1.5
+  // Stat Budget weights: ATK 1.0, DEF 1.0, HP 10 per 1.5, CRIT_RATE 1% per 3.0, CRIT_DMG 1% per 2.25
   const atk = weights.atk ? Math.max(1, Math.round(budget * weights.atk)) : 0;
   const def = weights.def ? Math.max(1, Math.round(budget * weights.def)) : 0;
   const hp = weights.hp ? Math.max(5, Math.round(((budget * weights.hp) / 1.5) * 10)) : 0;
   let critRate = weights.critRate ? Math.round((budget * weights.critRate) / 3.0) : 0;
-  let critDamage = weights.critDamage ? Math.round((budget * weights.critDamage) / 1.5) : 0;
+  let critDamage = weights.critDamage ? Math.round((budget * weights.critDamage) / 2.25) : 0;
   if (minCritOne && weights.critRate && critRate < 1) critRate = 1;
   if (minCritOne && weights.critDamage && critDamage < 2) critDamage = 2;
   return { atk, def, hp, critRate, critDamage };
@@ -1195,14 +1195,43 @@ export function getEnhanceMultiplier(enhanceLevel: number): number {
 
 export function getEffectiveItemStats(item: EquipmentItem) {
   const m = getEnhanceMultiplier(item.enhanceLevel);
-  const baseCritDamage = item.critDamage ?? 0;
-  const critEnhanceStep = Math.floor(item.enhanceLevel / 3);
+  const critMult = 1 + (m - 1) * 0.5;
+  const totalCritDamage = item.critDamage ?? 0;
+
+  // Separate affix (sub-stat) sums so only main stats scale with enhancement.
+  let affixAtk = 0;
+  let affixDef = 0;
+  let affixHp = 0;
+  let affixCritRate = 0;
+  let affixCritDamage = 0;
+  if (item.affixes && item.affixes.length > 0) {
+    for (const af of item.affixes) {
+      affixAtk += af.atk ?? 0;
+      affixDef += af.def ?? 0;
+      affixHp += af.hp ?? 0;
+      affixCritRate += af.critRate ?? 0;
+      affixCritDamage += af.critDamage ?? 0;
+    }
+  }
+
+  const safeAffixAtk = Math.min(item.atk, affixAtk);
+  const safeAffixDef = Math.min(item.def, affixDef);
+  const safeAffixHp = Math.min(item.hp, affixHp);
+  const safeAffixCritRate = Math.min(item.critRate, affixCritRate);
+  const safeAffixCritDamage = Math.min(totalCritDamage, affixCritDamage);
+
+  const baseAtk = item.atk - safeAffixAtk;
+  const baseDef = item.def - safeAffixDef;
+  const baseHp = item.hp - safeAffixHp;
+  const baseCritRate = item.critRate - safeAffixCritRate;
+  const baseCritDamage = totalCritDamage - safeAffixCritDamage;
+
   return {
-    atk: Math.round(item.atk * m),
-    def: Math.round(item.def * m),
-    hp: Math.round(item.hp * m),
-    critRate: item.critRate > 0 ? item.critRate + critEnhanceStep : 0,
-    critDamage: baseCritDamage > 0 ? baseCritDamage + critEnhanceStep * 2 : 0,
+    atk: Math.round(baseAtk * m) + safeAffixAtk,
+    def: Math.round(baseDef * m) + safeAffixDef,
+    hp: Math.round(baseHp * m) + safeAffixHp,
+    critRate: (baseCritRate > 0 ? Math.round(baseCritRate * critMult) : 0) + safeAffixCritRate,
+    critDamage: (baseCritDamage > 0 ? Math.round(baseCritDamage * critMult) : 0) + safeAffixCritDamage,
   };
 }
 

@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 최종 반영 커밋: `53aaab2` (2026-12-08) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 최종 반영 커밋: `2fdbef4` (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -10,16 +10,26 @@
 | 마일스톤 | 계획서 목표 | 상태 | 핵심 달성 내용 | 잔여 항목 (Phase 2) |
 | :--- | :--- | :---: | :--- | :--- |
 | **M0** | 베타 플레이 프로토타입 | ✅ 완료 | 모노레포, 실시간 광장 WS, 6.5등신 픽셀 아바타/염색/X카드, 일던 자동사냥·타격감 | 없음 |
-| **M1** | 장비 가방 · 강화 · 타격감 고도화 | ✅ 완료 | 20칸 가방, 4등급 장비 드랍/장착/일괄분해, `+1~+10` 강화, 복구코드(`SOL-XXXX`), `gh-pages` 배포 | 없음 |
+| **M1** | 장비 가방 · 강화 · 타격감 고도화 | ✅ 완료 | **60칸 가방(스크롤)**, **8슬롯 통합(5피스 세트+3단품)**, 4등급 장비 드랍/장착/**자동·일괄분해**, `+1~+10` 주옵션 강화, 복구코드(`SOL-XXXX`), `gh-pages` 배포 | 없음 |
 | **M2** | 수동 보스 레이드 & 랭킹 | 🟡 기능 완료 (솔로/AI) | 독립 보스 아레나, 3종 텔레그래프 패턴 + 2페이즈, AI 힐러 세라, **B안(좌측 집중) HUD 통일 & `Z/X/C/V·Space·J` + `e.code` 한글 IME 대응**, 타임어택 랭킹, 주간 보스 2종(루브릭/셀레네) | 서버 기반 2~4인 실시간 멀티 레이드 동기화 |
 | **M3** | 소셜 고도화 · 거래소 · 영속 저장 | 🟡 기능 완료 (파일 DB) | 타인 OC 프로필/서약/즐겨찾기/차단, 7일 출석, 오프라인 보상, 채널(CH.1~3), Lv.5 2차 전직, 거래소(수수료 7%), 채집·요리 전투 버프, 서버 파일 영속화 | PostgreSQL + Drizzle ORM 전환, X OAuth 2.0 로그인 |
 | **UI 개편** | 트렌디 비(非)도트 PC·모바일 UI | ✅ 완료 | 도트풍 UI 전면 제거 → **Theme D (Astral Glass HUD + Cream Editorial 모달)** 적용, 모바일 `375px` 하단 4탭 독/바텀시트 대응, **`--u` 비례 스케일링 & 3단 `refit()`**, **로컬 폰트 3종(이사만루 Light/빗썸고딕/Pretendard)·교체형 UI/장비 아이콘·광장 HTML 오버레이** | 보조 모달 6종 모바일 바텀시트 추가 통일(선택) |
 | **1~4P 일던** | 1~4인 협동 자동전투 · 4레이어 맵 · 셰이더 | ✅ 완료 | A안 2:2 개별 프사/컷인(`1P~4P`) + 65자 무테두리 크림 말풍선 + **시즌0 5개 구역(Lv.1~30) 4레이어 픽셀 맵 & 10종 몬스터** + **조·온·습 GLSL 셰이더(`worldLayer` 전용) & 소프트 발밑 그림자** + AI 동료 스킬/필살기 컷인 + 루트 토스트 | 실시간 멀티 파티원 네트워크 동기화 (Phase 2) |
-| **M4** | 아트 퀄리티업 & X 공개 런칭 | 🟡 진행 중 | 6~7등신 던파풍 픽셀아트(2D 원화→도트 필터) 확정, 유저 테스트 소체/헤어/드레스 실기 테스트 완료, **시즌0 밸런스·경제 v5 및 Zone 1~5 테마 장비 세트 인게임 이식 완료**, GitHub Actions 자동 배포 구축 | 전체 보스·광장 고밀도 에셋 교체, iOS 실기기 테스트, 서울 VM·HTTPS/WSS·GRAC 오픈 베타 |
+| **M4** | 아트 퀄리티업 & X 공개 런칭 | 🟡 진행 중 | 6~7등신 던파풍 픽셀아트(2D 원화→도트 필터) 확정, 유저 테스트 소체/헤어/드레스 실기 테스트 완료, **시즌0 밸런스·경제 v5 · 8슬롯 통합 · 치확/치피 50:50 · 12h 방치 드롭률 조정 완료**, GitHub Actions 자동 배포 구축 | 전체 보스·광장 고밀도 에셋 교체, iOS 실기기 테스트, 서울 VM·HTTPS/WSS·GRAC 오픈 베타 |
 
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### 🎒 8슬롯 통합 · 치확/치피 50:50 · 주옵션 강화 · 12h 방치 드롭률 & 오디오 수정 (`2026-12-08 ~ 12-09`)
+- `2fdbef4` **fix(audio)**: `SettingsModal` 효과음 토글이 임시 로컬 상태만 바꾸던 문제 수정 — `AudioManager`의 `isSfxEnabled`/`setSfxEnabled`/`toggleSfx` 및 `localStorage`(`moratorium_sfx_enabled`) 영속화와 직접 연결
+- `2d949f8` **balance(loot)**: **가방 60칸 확장(`BAG_MAX_SLOTS = 60`)** 및 12시간 최대 방치 기준 드롭률 조정(일반 몹 `72% × 5% = 3.6%`, 보스 1번 오브 `20%` / 5천장 `100%` 에픽 확정 + 2~4번 오브 재화 샤워), `dismantleItems` 공용 함수 추출, `autoDismantleBelowRare` 토글(스폰 시점 즉시 재화 오브 변환), 던전·레이드 정산 초과분 자동 환산, *코덱스 QA 반영*(실제 에픽 오브 회수 시점에 천장 초기화, 빈 가방 60칸 그리드 렌더링)
+- `d00d50f` **balance(gear)**: **주옵션 전용 강화**(접사 합계 고정 + `Math.min` 클램핑 방어) · **치확/치피 비례 강화 통일**(`critMult = 1 + (statMult - 1) * 0.5`, 10강 `1.90x`) · **`critDamage` 예산 단가 `1.5 → 2.25` 조정** (클로드 코드 피드백 반영)
+- `bfe5ad1` **chore(balance)**: 재사용 가능한 시즌 0 밸런스 시뮬레이션 CLI(`scripts/balance-sim.mjs`, `npm run sim:balance`) 추가 (`@moratorium/shared` 실수식 1:1 검증)
+- `aed61c0` **feat(gear)**: `얼굴`·`장갑` 2번째 주옵션 **치명타 확률 50% / 치명타 피해 50%** 랜덤 롤(`critStatPool`), `BASE_CRIT_DAMAGE_MULT(1.5x)` + 장비 `critDamage`(상한 `+150%`) 전투 적용 및 `InventoryModal` 상세·강화 미리보기 표시
+- `c2c689a` **feat(gear)**: **장비 & 치장 8슬롯 1:1 통합**(`무기·머리·얼굴·목·상의·하의·장갑·신발`, 단일 진실 원천 `SLOT_DEFS`, 총 예산 `4.00B`), **5피스 세트(`머리·상의·하의·장갑·신발`, 2/4세트)** + **3종 단품(`무기·얼굴·목`)**, 무기 드롭 가중치 `1.5`, `GEAR_SCHEMA_VERSION = 2` 세이브 백업 및 멱등 마이그레이션, 코덱스 QA 3건 반영 및 `localhost:5173` 실기 검증
+- `b9744d3` **refactor(ui)**: 우측 하단 메뉴바(`옷장·프로필·가방·강화·상점·제작·거래소·퀘스트·우편·메뉴`) 및 서랍 구조 재편 — `ProfileEditModal`·`ServerModal`·`MailModal` 분리, 복구코드 `SettingsModal` 이관, 가방·강화 탭 독립, 채집/요리 `ShopCraftModal` 편입
+- `75a802a` **docs**: `AGENTS.md`에 **장기 운영 기준 코드 작성 원칙 (필수)** 추가
 
 ### ⚔️ 시즌 0 v5 성장 곡선·경제 인게임 이식 & Zone 1~5 테마 장비 세트 (`2026-12-08`)
 - `53aaab2` **feat(gear)**: **Zone 1~5 레벨 구간별 동일 테마 장비 세트 5종(20부위)** 구현 (`여명의 숲길` / `버들 나루터` / `황금 풍차` / `동쪽 성벽 수호자` / `황혼의 아이리스`), v5 Stat Budget 공식(`1.00 / 1.18 / 1.38 / 1.62x`, Affix 비중복 배분), 2/4세트 누적 효과(18~20% 균일·강화 미적용), 장비 치명타 45% 캡, 보스 처치 5회 영웅 천장, `reqLevel` 이중 방어 및 `InventoryModal` 세트·옵션 표시

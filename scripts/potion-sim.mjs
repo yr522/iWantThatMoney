@@ -16,6 +16,10 @@
 
 import {
   ADVANCEMENT_META,
+  MP_REGEN_PER_SEC,
+  POTION_COOLDOWN_SEC,
+  POTION_DEFS,
+  potionsOfKind,
   DUNGEON_ZONES,
   EQUIP_SLOTS,
   GEAR_SET_BY_ZONE,
@@ -51,10 +55,11 @@ function parseArgs(argv) {
     engage: 0.6, // fraction of a mob's lifetime it is close enough to attack
     heal: 0.5, // HP potion heal (fraction of max HP)
     mpHeal: 0.5, // MP potion restore (fraction of max MP)
-    cd: 8, // shared potion cooldown (sec)
+    cd: POTION_COOLDOWN_SEC, // shared potion cooldown (sec)
+    flat: false, // use real POTION_DEFS flat-amount grades & prices
     hpThr: 0.4,
     mpThr: 0.3,
-    mpRegen: CURRENT_MP_REGEN,
+    mpRegen: MP_REGEN_PER_SEC,
     damagedFrac: 0.35, // share of fighting time HP < 72% (gate of auto heal-skill)
     selfHealEff: 0.7, // share of class self-heal skill capacity that is actually useful
     stage: 1,
@@ -91,6 +96,7 @@ function parseArgs(argv) {
     else if (a === '--atk-mult') { o.atkMult = num(n, 1); i++; }
     else if (a === '--knight-heal') { o.knightHeal = num(n, 0.25); i++; }
     else if (a === '--solve') o.solve = true;
+    else if (a === '--flat') o.flat = true;
     else if (a === '--ladder' && n) { o.ladder = n.split(',').map(Number); i++; }
     else if (a === '--target') { o.target = num(n, 0.12); i++; }
     else if (a === '--stage') { o.stage = Math.max(1, num(n, 1)); i++; }
@@ -173,7 +179,7 @@ function selfHealPerCycle(st, o) {
 }
 
 // ---- MP economy model (time-stepped, mirrors the AI skill priority 3 > 1 > 2) ---------------
-function simulateMp(st, o, withPotion, fightFrac, seconds = 3600) {
+function simulateMp(st, o, withPotion, fightFrac, seconds = 3600, restoreAbs = null) {
   const dt = 0.1;
   const sk = st.cls.skills;
   const cds = [0, 0, 0];
@@ -197,7 +203,7 @@ function simulateMp(st, o, withPotion, fightFrac, seconds = 3600) {
       const healGate = sk[1].kind !== 'heal' || ((t * 7919) % 1) < o.damagedFrac;
       if (!tryCast(2)) if (!tryCast(0)) tryCast(1, healGate);
       if (withPotion && potCd <= 0 && mp < st.maxMp * o.mpThr) {
-        mp = Math.min(st.maxMp, mp + st.maxMp * o.mpHeal);
+        mp = Math.min(st.maxMp, mp + (restoreAbs ?? st.maxMp * o.mpHeal));
         potCd = o.cd; potions++;
       }
     }
@@ -256,6 +262,29 @@ function analyseZone(zone, o) {
   };
 }
 
+function pickGrade(kind, level, maxValue, thr) {
+  const typicalMissing = maxValue * (1 - thr);
+  let pick = potionsOfKind(kind)[0];
+  for (const d of potionsOfKind(kind)) if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
+  return pick;
+}
+
+function analyseFlat(zone, o) {
+  const st = playerStats(zone, o.classId, o.rarity);
+  const cyclesPerHour = 3600 / CYCLE_SEC;
+  const dmg = incomingDamagePerCycle(zone, st, o);
+  const net = Math.max(0, dmg.total - selfHealPerCycle(st, o));
+  const hp = pickGrade('hp', st.level, st.maxHp, o.hpThr);
+  const mp = pickGrade('mp', st.level, st.maxMp, o.mpThr);
+  const hpPotions = Math.min((cyclesPerHour * net) / hp.amount, (3600 * 0.75) / o.cd);
+  const fightFrac = Math.min(0.95, (KILLS_PER_BOSS * MOB_TTK[zone.index - 1] * 0.55 + BOSS_TTK[zone.index - 1]) / CYCLE_SEC + 0.05);
+  const mpSim = simulateMp(st, o, true, fightFrac, 3600, mp.amount);
+  const income = cyclesPerHour * (KILLS_PER_BOSS * zone.mobGold + zone.bossGold);
+  const hpCost = hpPotions * hp.price;
+  const mpCost = mpSim.potionsPerHour * mp.price;
+  return { zone: zone.id, cls: o.classId, hpGrade: hp.grade, mpGrade: mp.grade, hpPotions: +hpPotions.toFixed(1), mpPotions: +mpSim.potionsPerHour.toFixed(1), hpCost: Math.round(hpCost), mpCost: Math.round(mpCost), income: Math.round(income), pct: +(((hpCost + mpCost) / income) * 100).toFixed(1), hpPct: +((hpCost / income) * 100).toFixed(1), mpPct: +((mpCost / income) * 100).toFixed(1) };
+}
+
 function fmt(n) { return n == null ? 'n/a(소모 0)' : `${Math.round(n)}G`; }
 
 function main() {
@@ -279,6 +308,16 @@ Potion Sink Simulation CLI
   const zones = o.zone === 'all' ? all : all.filter((z) => z.id === o.zone);
   if (zones.length === 0) { console.error(`Unknown zone: ${o.zone}`); process.exit(1); }
   if (!STARTER_CLASSES[o.classId]) { console.error(`Unknown class: ${o.classId}`); process.exit(1); }
+
+  if (o.flat) {
+    const classes = Object.keys(STARTER_CLASSES);
+    const per = zones.map((z) => classes.map((c) => analyseFlat(z, { ...o, classId: c })));
+    console.log('\n=== FLAT potion cost (package v1 prices) | rarity=' + o.rarity + ' party=' + o.party + 'P regen=' + o.mpRegen + ' ===');
+    console.table(per.flat().map((r) => ({ 존: r.zone, 클래스: r.cls, 'HP등급': r.hpGrade, 'MP등급': r.mpGrade, 'HP/h': r.hpPotions, 'MP/h': r.mpPotions, 'HP비용': r.hpCost, 'MP비용': r.mpCost, '소득': r.income, 'HP%': r.hpPct, 'MP%': r.mpPct, '합계%': r.pct })));
+    console.log('--- 구역 평균 (오프라인 차감표용: EXPECTED_POTION_COST_PER_HOUR) ---');
+    console.table(per.map((rows) => ({ 존: rows[0].zone, '평균 비용/h': Math.round(rows.reduce((a, r) => a + r.hpCost + r.mpCost, 0) / rows.length), '평균 %': +(rows.reduce((a, r) => a + r.pct, 0) / rows.length).toFixed(1) })));
+    return;
+  }
 
   if (o.solve) {
     const out = zones.map((z) => {

@@ -1,9 +1,13 @@
 import * as PIXI from 'pixi.js';
-import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem } from '@moratorium/shared';
+import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem, PotionId } from '@moratorium/shared';
 import {
   ADVANCEMENT_META,
   BOSS_ROSTER,
+  MP_REGEN_PER_SEC,
   OUTFIT_META,
+  POTION_COOLDOWN_SEC,
+  POTION_DEFS,
+  migratePotionsV1,
   STARTER_CLASSES,
   WEAPON_META,
   BASE_CRIT_DAMAGE_MULT,
@@ -13,6 +17,7 @@ import {
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import { PotionController } from './potionController';
 import type { SkillCutInData } from '../components/CombatHudShared';
 
 export interface BossRaidHudSnapshot {
@@ -30,7 +35,11 @@ export interface BossRaidHudSnapshot {
   cooldowns: [number, number, number];
   dashCooldown: number;
   shieldActive: boolean;
-  potions: number;
+  hpPotions: number;
+  mpPotions: number;
+  hpPotionCd: number;
+  mpPotionCd: number;
+  potionCdMax: number;
   hasAiCompanion: boolean;
   sealsAlive: number;
   activeCutIn: SkillCutInData | null;
@@ -106,7 +115,7 @@ export class BossRaidScene {
   private bossId: BossId;
   private withAiCompanion: boolean;
   private onHudUpdate: (snap: BossRaidHudSnapshot) => void;
-  private onConsumePotion: () => void;
+  private potionCtl: PotionController;
 
   private root = new PIXI.Container();
   private worldLayer = new PIXI.Container();
@@ -130,7 +139,6 @@ export class BossRaidScene {
   private def = 14;
   private critBonus = 0;
   private critDamageMult = BASE_CRIT_DAMAGE_MULT;
-  private potions = 3;
 
   // Optional AI Healer Companion ("동료 치유사 세라")
   private aiContainer: PIXI.Container | null = null;
@@ -199,14 +207,13 @@ export class BossRaidScene {
     bossId: BossId,
     withAiCompanion: boolean,
     onHudUpdate: (snap: BossRaidHudSnapshot) => void,
-    onConsumePotion: () => void,
+    onConsumePotion: (id: PotionId) => void,
   ) {
     this.app = app;
     this.profile = profile;
     this.bossId = bossId;
     this.withAiCompanion = withAiCompanion;
     this.onHudUpdate = onHudUpdate;
-    this.onConsumePotion = onConsumePotion;
 
     const cls = STARTER_CLASSES[profile.classId];
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
@@ -224,7 +231,16 @@ export class BossRaidScene {
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
-    this.potions = profile.potions;
+    const migrated = migratePotionsV1(profile);
+    // Boss raid is manual play: no auto-use and no auto-buy (see docs/12 §3)
+    this.potionCtl = new PotionController({
+      level: profile.level,
+      stock: migrated.potionStock ?? {},
+      settings: migrated.potionSettings!,
+      maxHp: this.maxHp,
+      maxMp: this.maxMp,
+      onConsume: onConsumePotion,
+    });
 
     const bossDef = BOSS_ROSTER[bossId];
     this.bossMaxHp = withAiCompanion ? bossDef.baseHp + 250 : bossDef.baseHp;
@@ -488,7 +504,7 @@ export class BossRaidScene {
       const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
       this.hp = Math.min(this.maxHp, this.hp + healAmt);
       if (skill.kind === 'shield') this.shieldTimer = 4.5;
-      this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
+      if (healAmt > 0) this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
       this.spawnRingVfx(this.px, this.py - 30, 92, colorNum);
     } else if (skill.kind === 'projectile') {
       audioManager.playMagic();
@@ -544,16 +560,25 @@ export class BossRaidScene {
     audioManager.playSlash();
   }
 
-  public triggerPotion() {
-    if (this.inputLocked || this.status !== 'fighting' || this.potions <= 0 || this.hp >= this.maxHp) return;
-    this.potions -= 1;
-    this.onConsumePotion();
-    const heal = Math.round(this.maxHp * 0.5);
-    this.hp = Math.min(this.maxHp, this.hp + heal);
+  public triggerPotion(kind: 'hp' | 'mp' = 'hp') {
+    if (this.inputLocked || this.status !== 'fighting') return;
+    const res = this.potionCtl.tryUse(kind, kind === 'hp' ? this.hp : this.mp, kind === 'hp' ? this.maxHp : this.maxMp);
+    if (!res) return;
     audioManager.playHeal();
-    this.spawnFloatingText(this.px, this.py - 110, `+${heal} 물약!`, '#4ADE80');
-    this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
+    if (kind === 'hp') {
+      this.hp = Math.min(this.maxHp, this.hp + POTION_DEFS[res.id].amount);
+      this.spawnFloatingText(this.px, this.py - 110, `+${res.restored} 물약!`, '#4ADE80');
+      this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
+    } else {
+      this.mp = Math.min(this.maxMp, this.mp + POTION_DEFS[res.id].amount);
+      this.spawnFloatingText(this.px, this.py - 96, `+${res.restored} MP`, '#60A5FA');
+      this.spawnRingVfx(this.px, this.py - 30, 64, 0x60a5fa);
+    }
     this.emitHud();
+  }
+
+  public triggerMpPotion() {
+    this.triggerPotion('mp');
   }
 
   private hitTargetsInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean) {
@@ -803,6 +828,7 @@ export class BossRaidScene {
     else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
     else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
     else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
+    else if (COMBAT_KEYS.MP_POTION_CODES.includes(code as (typeof COMBAT_KEYS.MP_POTION_CODES)[number])) this.triggerMpPotion();
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
     else if (COMBAT_KEYS.DASH_CODES.includes(code as (typeof COMBAT_KEYS.DASH_CODES)[number])) {
       e.preventDefault();
@@ -844,7 +870,8 @@ export class BossRaidScene {
 
     if (this.status === 'fighting') {
       this.elapsedSec += dt;
-      this.mp = Math.min(this.maxMp, this.mp + dt * 9.5);
+      this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
+      this.potionCtl.tick(dt);
 
       // Manual Movement (WASD / Arrows / Touch D-Pad)
       let dx = this.virtualDir.x;
@@ -1077,7 +1104,11 @@ export class BossRaidScene {
       cooldowns: [this.skillCds[0], this.skillCds[1], this.skillCds[2]],
       dashCooldown: this.dashCd,
       shieldActive: this.shieldTimer > 0,
-      potions: this.potions,
+      hpPotions: this.potionCtl.getCount('hp'),
+      mpPotions: this.potionCtl.getCount('mp'),
+      hpPotionCd: this.potionCtl.getCooldown('hp'),
+      mpPotionCd: this.potionCtl.getCooldown('mp'),
+      potionCdMax: POTION_COOLDOWN_SEC,
       hasAiCompanion: this.withAiCompanion,
       sealsAlive: this.seals.filter((s) => s.hp > 0).length,
       activeCutIn: this.activeCutIn,

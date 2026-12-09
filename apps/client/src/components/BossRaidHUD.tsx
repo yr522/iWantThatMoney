@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Flame,
   Wind,
-  FlaskConical,
   Swords,
   Trophy,
   RotateCcw,
@@ -18,7 +17,7 @@ import type { CharacterProfile } from '@moratorium/shared';
 import { RARITY_META, STARTER_CLASSES } from '@moratorium/shared';
 import type { BossRaidHudSnapshot } from '../game/BossRaidScene';
 import { COMBAT_KEYS } from '../game/combatKeys';
-import { PartyPortraitCard, SkillCutInOverlay, type PartyMemberDisplay } from './CombatHudShared';
+import { PartyPortraitCard, PotionButton, SkillCutInOverlay, type PartyMemberDisplay } from './CombatHudShared';
 
 export interface RaidRankEntry {
   nickname: string;
@@ -36,6 +35,7 @@ interface Props {
   onSkill: (idx: 0 | 1 | 2) => void;
   onDash: () => void;
   onPotion: () => void;
+  onMpPotion: () => void;
   onExitPlaza: (claimReward: boolean) => void;
   onRetry: () => void;
   onInputLock?: (locked: boolean) => void;
@@ -50,6 +50,7 @@ export const BossRaidHUD: React.FC<Props> = ({
   onSkill,
   onDash,
   onPotion,
+  onMpPotion,
   onExitPlaza,
   onRetry,
   onInputLock,
@@ -244,21 +245,25 @@ export const BossRaidHUD: React.FC<Props> = ({
             );
           })}
 
-          {/* Potion (V) */}
-          <div className="relative shrink-0">
-            <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
-              {COMBAT_KEYS.POTION_LABEL}
-            </span>
-            <button
-              onClick={onPotion}
-              disabled={hud.potions <= 0}
-              aria-label={`회복 물약 (${COMBAT_KEYS.POTION_LABEL})`}
-              className="glass-circle w-11 h-11 md:w-[50px] md:h-[50px] text-[#86EFAC] flex flex-col items-center justify-center cursor-pointer disabled:opacity-45"
-            >
-              <FlaskConical className="w-4 h-4" />
-              <span className="text-[10px] font-bold leading-none text-white tabular-nums mt-0.5">{hud.potions}</span>
-            </button>
-          </div>
+          {/* Potions: HP (V) / MP (B) */}
+          <PotionButton
+            kind="hp"
+            keyLabel={COMBAT_KEYS.POTION_LABEL}
+            count={hud.hpPotions}
+            cooldown={hud.hpPotionCd}
+            cooldownMax={hud.potionCdMax}
+            onClick={onPotion}
+            sizeClass="w-11 h-11 md:w-[50px] md:h-[50px]"
+          />
+          <PotionButton
+            kind="mp"
+            keyLabel={COMBAT_KEYS.MP_POTION_LABEL}
+            count={hud.mpPotions}
+            cooldown={hud.mpPotionCd}
+            cooldownMax={hud.potionCdMax}
+            onClick={onMpPotion}
+            sizeClass="w-11 h-11 md:w-[50px] md:h-[50px]"
+          />
 
           {/* Dash (Space) */}
           <div className="relative shrink-0">

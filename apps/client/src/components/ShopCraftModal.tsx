@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Leaf, ShoppingBag, UtensilsCrossed } from 'lucide-react';
-import type { AccessoryId, CharacterProfile, OutfitId, ShopItemDef, WeaponId } from '@moratorium/shared';
-import { COOKING_RECIPES, SHOP_ITEMS } from '@moratorium/shared';
+import type { AccessoryId, CharacterProfile, OutfitId, PotionId, ShopItemDef, WeaponId } from '@moratorium/shared';
+import { COOKING_RECIPES, POTION_IDS, POTION_DEFS, POTION_MAX_STACK, SHOP_ITEMS, getPotionCount } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -9,13 +9,14 @@ interface Props {
   profile: CharacterProfile;
   onClose: () => void;
   onBuyItem: (item: ShopItemDef) => void;
+  onBuyPotion: (id: PotionId, qty: number) => void;
   onGather: () => { msg: string };
   onCookFood: (recipeId: string) => { ok: boolean; msg: string };
 }
 
 const PAGE_SIZE = 8;
 
-export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onGather, onCookFood }) => {
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onGather, onCookFood }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
   const [shopCat, setShopCat] = useState<'consumable' | 'weapon' | 'costume'>('consumable');
   const [page, setPage] = useState(1);
@@ -31,7 +32,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
   };
 
   const shopFiltered = useMemo(() => {
-    if (shopCat === 'consumable') return SHOP_ITEMS.filter((i) => i.category === 'consumable');
+    if (shopCat === 'consumable') return [];
     if (shopCat === 'weapon') return SHOP_ITEMS.filter((i) => i.category === 'weapon');
     return SHOP_ITEMS.filter((i) => i.category === 'outfit' || i.category === 'accessory');
   }, [shopCat]);
@@ -271,7 +272,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           ))}
         </div>
 
-        <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A5170] tabular-nums">
+        <div className={`inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A5170] tabular-nums ${shopCat === 'consumable' ? 'invisible' : ''}`}>
           <button
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
@@ -294,8 +295,57 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         </div>
       </div>
 
+      {shopCat === 'consumable' && (
+        <div className="space-y-2" data-testid="potion-shop">
+          {POTION_IDS.map((id) => {
+            const def = POTION_DEFS[id];
+            const locked = profile.level < def.minLevel;
+            const owned = getPotionCount(profile.potionStock, id);
+            return (
+              <div
+                key={id}
+                className={`bg-white border border-[#EADFC8] rounded-xl px-3 py-2.5 flex items-center gap-3 ${locked ? 'opacity-55' : ''}`}
+              >
+                <div
+                  className={`w-10 h-10 rounded-lg border border-[#EADFC8] flex items-center justify-center shrink-0 text-[12px] font-black ${
+                    def.kind === 'hp' ? 'bg-[#E8F5EC] text-[#2F7D5B]' : 'bg-[#E6EEFB] text-[#2F5FA8]'
+                  }`}
+                >
+                  {def.kind === 'hp' ? 'HP' : 'MP'}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-bold text-[#1A2238] truncate">{def.name}</div>
+                  <div className="text-[12px] text-[#4A5170] truncate mt-0.5">
+                    {locked ? `Lv.${def.minLevel} 이상 사용 가능` : def.description} · 보유 {owned}개
+                  </div>
+                </div>
+                {([1, 10] as const).map((qty) => {
+                  const cost = def.price * qty;
+                  const canBuy = !locked && profile.gold >= cost && getPotionCount(profile.potionStock, id) + qty <= POTION_MAX_STACK;
+                  return (
+                    <button
+                      key={qty}
+                      type="button"
+                      disabled={!canBuy}
+                      onClick={() => onBuyPotion(id, qty)}
+                      className={`min-w-[74px] px-2 py-1.5 rounded-lg text-[12px] font-bold tabular-nums shrink-0 ${
+                        canBuy
+                          ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
+                          : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                      }`}
+                    >
+                      ×{qty} · {cost.toLocaleString()}G
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Compact 2-column x 4-row grid with price directly on buy button */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${shopCat === 'consumable' ? 'hidden' : ''}`}>
         {pageItems.map((item) => {
           const owned = isOwned(item);
           const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;

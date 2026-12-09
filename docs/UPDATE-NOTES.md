@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 최종 반영 커밋: `2fdbef4` (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 최종 반영: 회복 물약 시스템 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -20,6 +20,14 @@
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### 🧪 회복 물약 HP/MP 분리 · 자동 사용/구매 · 오프라인 물약비 차감 (`2026-12-09`)
+- **feat(potion)**: 단일 `potions`를 **HP/MP 각 3등급(고정 회복량, 하급/중급/상급)** 6종으로 교체, 종류별 8초 공유 쿨다운, AUTO 사냥 중 HP 40%/MP 30% 자동 사용(설정 변경 가능), 재고 3개 미만 시 골드 자동 구매 토글, 수동 `V`(HP)/`B`(MP), 상점 물약 탭(×1/×10), 설정 "자동 물약" 섹션, HUD 물약 버튼 2개(쿨다운 베일)
+- **balance**: 기사 `수호의 성벽` **회복 0%**(보호막만), MP 자연 회복 **9.5 → 5/s**, 오프라인 방치 골드에서 구역별 예상 물약비 차감(Zone 1 15.8% ~ Zone 5 9.4%), 치유사 자힐 유지
+- **migration**: `migratePotionsV1`(멱등) + `moratorium_profile_backup_potion_v1` 백업, 구 물약 → 하급 HP 물약 + 마나 물약 5개 지급
+- **chore(sim)**: `npm run sim:potion`(`--flat`/`--solve`) 추가. 상세: `docs/12-quest-potion-consumable-spec.md` §7~§9, `docs/11-…` §8
+- **알려진 한계**: 던전 `stage` 무제한 증가 미반영, 퀘스트 구조화(일일/주간) 미착수, 일부 UI(퇴장 모달 지출 줄·모바일 도크) 실기 미확인
+- **QA 반영**: 자동 구매 골드는 구매 즉시 차감(정산 일괄 차감 폐기), 복구 코드 복원 마이그레이션, 상점 스택 999 상한
 
 ### 🎒 8슬롯 통합 · 치확/치피 50:50 · 주옵션 강화 · 12h 방치 드롭률 & 오디오 수정 (`2026-12-08 ~ 12-09`)
 - `2fdbef4` **fix(audio)**: `SettingsModal` 효과음 토글이 임시 로컬 상태만 바꾸던 문제 수정 — `AudioManager`의 `isSfxEnabled`/`setSfxEnabled`/`toggleSfx` 및 `localStorage`(`moratorium_sfx_enabled`) 영속화와 직접 연결

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Flame,
-  FlaskConical,
   RotateCcw,
   FastForward,
   Backpack,
@@ -16,7 +15,7 @@ import type { CharacterProfile } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
 import type { DungeonHudSnapshot } from '../game/DungeonScene';
 import { COMBAT_KEYS } from '../game/combatKeys';
-import { PartyPortraitCard, SkillCutInOverlay } from './CombatHudShared';
+import { PartyPortraitCard, PotionButton, SkillCutInOverlay } from './CombatHudShared';
 
 interface Props {
   profile: CharacterProfile;
@@ -25,6 +24,7 @@ interface Props {
   onSkill: (idx: 0 | 1 | 2) => void;
   onDash: () => void;
   onPotion: () => void;
+  onMpPotion: () => void;
   onToggleAuto: () => void;
   onToggleSpeed: () => void;
   onTogglePause: () => void;
@@ -54,6 +54,7 @@ export const DungeonHUD: React.FC<Props> = ({
   hud,
   onSkill,
   onPotion,
+  onMpPotion,
   onToggleAuto,
   onToggleSpeed,
   onExitPlaza,
@@ -366,22 +367,25 @@ export const DungeonHUD: React.FC<Props> = ({
               );
             })}
 
-            {/* 2. Potion (V) with cream keycap */}
-            <div className="relative shrink-0">
-              <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
-                V
-              </span>
-              <button
-                onClick={onPotion}
-                disabled={hud.potions <= 0}
-                className="glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] text-[#86EFAC] flex flex-col items-center justify-center cursor-pointer disabled:opacity-45"
-                title="회복 물약 (V)"
-                aria-label="회복 물약 (V)"
-              >
-                <FlaskConical className="w-4 h-4" />
-                <span className="text-[10px] font-bold leading-none text-white tabular-nums">{hud.potions}</span>
-              </button>
-            </div>
+            {/* 2. Potions: HP (V) / MP (B) with cooldown veil */}
+            <PotionButton
+              kind="hp"
+              keyLabel={COMBAT_KEYS.POTION_LABEL}
+              count={hud.hpPotions}
+              cooldown={hud.hpPotionCd}
+              cooldownMax={hud.potionCdMax}
+              onClick={onPotion}
+              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px]"
+            />
+            <PotionButton
+              kind="mp"
+              keyLabel={COMBAT_KEYS.MP_POTION_LABEL}
+              count={hud.mpPotions}
+              cooldown={hud.mpPotionCd}
+              cooldownMax={hud.potionCdMax}
+              onClick={onMpPotion}
+              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px]"
+            />
 
             <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
 
@@ -465,6 +469,11 @@ export const DungeonHUD: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+            {hud.potionGoldSpent > 0 && (
+              <div className="text-[11px] font-bold text-[#6B7280] mb-3 text-right tabular-nums">
+                물약 자동 구매 −{hud.potionGoldSpent.toLocaleString()}G (구매 즉시 차감)
+              </div>
+            )}
             <div className="flex gap-2">
               <button
                 onClick={() => setExitConfirmOpen(false)}
@@ -511,6 +520,11 @@ export const DungeonHUD: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+            {hud.potionGoldSpent > 0 && (
+              <div className="text-[11px] font-bold text-[#6B7280] mb-3 text-right tabular-nums">
+                물약 자동 구매 −{hud.potionGoldSpent.toLocaleString()}G (구매 즉시 차감)
+              </div>
+            )}
             <div className="flex gap-2">
               <button onClick={() => onExitPlaza(true)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
                 보상 정산 후 광장

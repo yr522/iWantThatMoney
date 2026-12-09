@@ -31,7 +31,7 @@ export const MailModal: React.FC<Props> = ({ offlineRewardAvailable, onClaimOffl
             title: '오프라인 방치 수확 보상',
             reward: '180G · 강화석 x3',
             exp: 'D-7',
-            msg: '접속하지 않은 동안 모험가가 자동으로 모아둔 전리품입니다. 지금 바로 수령할 수 있습니다.',
+            msg: '접속하지 않은 동안 모험가가 자동으로 모아둔 전리품입니다. 사냥 중 쓴 물약 비용(예상치)을 뺀 순수익이 지급됩니다.',
             isOffline: true,
           },
         ]

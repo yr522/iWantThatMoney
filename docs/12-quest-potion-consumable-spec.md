@@ -134,3 +134,35 @@ npm run sim:potion -- --class knight --self-heal-eff 0 --party 1 --json
 ### 8-3. 추가 결정 필요
 - **D6**: 3등급이 어떻게 달라지는가(회복 %를 달리할지 / 가격만 다르고 레벨 구간으로 구분할지). 회복 %가 같으면 상급을 살 이유가 없다.
 - 기사 방패 설명·밸런스 변경이 `BossRaidScene`과 AI 동료 로직에 미치는 영향 확인(구현 단계).
+
+---
+
+## 9. 구현 결과 (패키지 v1, 2026-12-09)
+
+### 9-1. 확정 사항 (D6 포함)
+- **D6 등급 차별화**: 회복 %가 아니라 **고정 회복량**으로 한다(에이전트 임의 결정). 고정량이라 레벨이 오르면 하급은 효율이 떨어져 자연스럽게 상위 등급으로 이동하고, 소모 골드가 받은 피해량에 비례한다.
+- 자동 선택 규칙: 부족분에 **낭비 없이 들어가는 가장 큰 등급**, 없으면 보유한 가장 작은 등급(`choosePotionToUse`). 자동 구매 등급은 `최대치 × (1 − 임계값)`에 맞는 가장 큰 해금 등급(`chooseAutoBuyPotion`).
+- **보스 레이드는 수동 전용**: 자동 사용·자동 구매 없음(수동 `V`=HP, `B`=MP). 레이드 단독 플레이이고 정산 골드가 별도 구조라서(에이전트 임의 결정).
+- 던전 자동 구매는 **구매 즉시 프로필 골드에서 차감**한다(보유 골드 한도, 세션 골드 미사용). 정산 시점 일괄 차감 방식은 Codex QA에서 재시도/새로고침/정산 경합 시 미결제 물약이 남는 문제가 확인되어 폐기했다.
+- Codex QA 반영: 복구 코드 복원 시 마이그레이션 적용, 상점 스택 상한(999) 초과 구매 차단, 레거시 물약 이월 시 상한 절삭 제거. 미반영(저위험): 오프라인 수령 분할 시 반올림으로 최대 수십 G 차이.
+### 9-2. 코드 구조
+| 파일 | 내용 |
+|---|---|
+| `packages/shared/src/potions.ts` | 물약 정의·상수, `choosePotionToUse`, `chooseAutoBuyPotion`, `planAutoBuy`, `estimateOfflinePotionCost`, `migratePotionsV1`(멱등), `adjustPotionStock` |
+| `packages/shared/src/gameData.ts` | 기사 `수호의 성벽` 회복 0, `shop_potion` 제거, `calculateOfflineReward`에 물약비 차감(`grossGold`/`potionCost`/net `gold`) |
+| `apps/client/src/game/potionController.ts` | 씬 공용 런타임(재고 미러·종류별 쿨다운·자동 사용·자동 구매) |
+| `DungeonScene.ts` / `BossRaidScene.ts` | 컨트롤러 연동, MP 회복 `MP_REGEN_PER_SEC`, `B` 키 MP 물약, HUD 스냅샷 확장 |
+| `App.tsx` | 세이브 마이그레이션+백업(`moratorium_profile_backup_potion_v1`), 물약 구매/설정 핸들러, 정산 차감 |
+| `CombatHudShared.tsx` | `PotionButton`(키캡·보유 수·쿨다운 베일) |
+| `ShopCraftModal.tsx` / `SettingsModal.tsx` | 물약 상점 탭(×1/×10), 자동 물약 설정 |
+| `scripts/potion-sim.mjs` | `--flat`(실제 가격 모드), `--solve`, `--knight-heal`, `--atk-mult` |
+
+### 9-3. 검증
+- `PotionController` 단위 테스트 20건 통과(등급 선택·쿨다운·레벨 제한·임계값·자동 구매 한도/골드 부족/OFF/레이드 비활성).
+- `localhost:5173` 실기: 구세이브(물약 7개) → `hp_minor 7` + 마나 물약 5 지급·백업 생성·구필드 제거 확인, 상점 구매(5,000G → 4,880G, 재고 반영), 설정 저장, 재고 1/1에서 던전 진입 시 15/15 자동 보충, 정산 `4,880 + 135 − 56 = 4,959G` 일치.
+- **미검증**: 던전 내 실제 피해 상황에서의 자동 사용 발동(브라우저 창이 백그라운드라 게임 시간이 거의 흐르지 않음), 퇴장 모달의 "물약 자동 구매" 줄 렌더링, 모바일 레이아웃의 2버튼 도크.
+
+### 9-4. 알려진 한계 / 후속
+- 골드가 매우 적으면 HP 보충이 먼저 골드를 소진해 MP 보충이 거의 안 된다(예: 100G → HP 96G, MP 4G).
+- 퀘스트(G3: 일일/주간 구조화)는 이번 구현 범위에 포함하지 않았다.
+- 던전 중 설정 변경은 다음 입장부터 적용된다.

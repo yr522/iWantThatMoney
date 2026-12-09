@@ -11,6 +11,8 @@ export const COMBAT_KEYS = {
 
   POTION_CODES: ['KeyV', 'KeyR'] as const,
   POTION_LABEL: 'V',
+  MP_POTION_CODES: ['KeyB'] as const,
+  MP_POTION_LABEL: 'B',
 
   BASIC_ATTACK_CODE: 'KeyJ',
   BASIC_ATTACK_LABEL: 'J',

@@ -13,6 +13,8 @@ import type {
   MarketListing,
   OutfitId,
   PlazaPlayerSnapshot,
+  PotionId,
+  PotionSettings,
   QuestProgress,
   ShopItemDef,
   WeaponId,
@@ -27,6 +29,12 @@ import {
   LEGACY_ACCESSORY_SLOT,
   GEAR_BACKUP_STORAGE_KEY,
   GEAR_SCHEMA_VERSION,
+  POTION_DEFS,
+  POTION_MAX_STACK,
+  POTION_SCHEMA_VERSION,
+  adjustPotionStock,
+  migratePotionsV1,
+  normalizePotionSettings,
   applyCosmetic,
   createEmptyGear,
   migrateGearAndAppearance,
@@ -91,6 +99,8 @@ const DEFAULT_LEADERBOARD: RaidRankEntry[] = [
   { nickname: '안내원 세라', className: '치유사', clearTimeSec: 63.5 },
 ];
 
+const POTION_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_potion_v1';
+
 function loadLeaderboard(): RaidRankEntry[] {
   try {
     const raw = localStorage.getItem(STORAGE_RAID_RANK_KEY);
@@ -117,6 +127,15 @@ function loadProfile(): CharacterProfile | null {
       }
       parsed = migrateGearAndAppearance(parsed);
     }
+    if ((parsed.potionSchemaVersion ?? 0) < POTION_SCHEMA_VERSION) {
+      // One-time raw backup before the single-potion -> HP/MP potion migration (never overwrite an existing backup)
+      try {
+        if (!localStorage.getItem(POTION_BACKUP_STORAGE_KEY)) localStorage.setItem(POTION_BACKUP_STORAGE_KEY, raw);
+      } catch {
+        // storage full / unavailable: migration is pure and in-memory
+      }
+    }
+    parsed = migratePotionsV1(parsed);
     const normalizedLevel = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(parsed.level || 1)));
     const normalizedMaxExp = maxExpForLevel(normalizedLevel);
     let normalizedExp: number;
@@ -521,8 +540,12 @@ export function App() {
           app,
           profile,
           (snap) => setDungeonHud(snap),
-          () => {
-            setProfile((prev) => (prev ? { ...prev, potions: Math.max(0, prev.potions - 1) } : prev));
+          {
+            onConsume: (id) => setProfile((prev) => (prev ? adjustPotionStock(prev, id, -1) : prev)),
+            onBuy: (id, qty, cost) =>
+              setProfile((prev) =>
+                prev ? { ...adjustPotionStock(prev, id, qty), gold: Math.max(0, prev.gold - cost) } : prev,
+              ),
           },
           selectedZoneId,
         );
@@ -535,9 +558,7 @@ export function App() {
           selectedBossId,
           useAiCompanion,
           (snap) => setBossHud(snap),
-          () => {
-            setProfile((prev) => (prev ? { ...prev, potions: Math.max(0, prev.potions - 1) } : prev));
-          },
+          (id) => setProfile((prev) => (prev ? adjustPotionStock(prev, id, -1) : prev)),
         );
         bossSceneRef.current = scene;
         scene.init();
@@ -663,12 +684,29 @@ export function App() {
         if (!next.unlockedAccessories.includes(aid)) next.unlockedAccessories.push(aid);
         const accSlot = LEGACY_ACCESSORY_SLOT[aid];
         if (accSlot) next.appearance = applyCosmetic(next.appearance, accSlot, aid);
-      } else if (item.category === 'consumable') {
-        next.potions += 3;
       }
       audioManager.playCoin();
       return next;
     });
+  };
+
+  const handleBuyPotion = (id: PotionId, qty: number) => {
+    const def = POTION_DEFS[id];
+    setProfile((prev) => {
+      if (!prev || qty <= 0 || prev.level < def.minLevel) return prev;
+      const room = POTION_MAX_STACK - (prev.potionStock?.[id] ?? 0);
+      if (room < qty) return prev;
+      const cost = def.price * qty;
+      if (prev.gold < cost) return prev;
+      audioManager.playCoin();
+      return { ...adjustPotionStock(prev, id, qty), gold: prev.gold - cost };
+    });
+  };
+
+  const handleChangePotionSettings = (patch: Partial<PotionSettings>) => {
+    setProfile((prev) =>
+      prev ? { ...prev, potionSettings: normalizePotionSettings({ ...prev.potionSettings, ...patch }) } : prev,
+    );
   };
 
   const handleClaimQuest = (questId: string) => {
@@ -837,7 +875,7 @@ export function App() {
       const res = await fetch(`http://${host}:2567/api/profile/${encodeURIComponent(code.toUpperCase())}`);
       const data = (await res.json()) as { ok: boolean; profile?: CharacterProfile; error?: string };
       if (!data.ok || !data.profile) return { ok: false, msg: data.error ?? '복구 코드를 찾을 수 없습니다.' };
-      setProfile(data.profile);
+      setProfile(migratePotionsV1(data.profile));
       const restoredElapsed = data.profile.lastActiveAt
         ? Math.floor((Date.now() - data.profile.lastActiveAt) / 1000)
         : 0;
@@ -932,7 +970,7 @@ export function App() {
               daylightBlessingSecUsed: nextUsed,
               bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
               lastActiveAt: Date.now(),
-              gold: prev.gold + grantedGold + overflowConv.gold,
+              gold: Math.max(0, prev.gold + grantedGold + overflowConv.gold),
               residualLight: prev.residualLight + grantedLight,
               starShards: prev.starShards + grantedShards,
               enhanceStones: (prev.enhanceStones ?? 0) + grantedStones + overflowConv.stones,
@@ -1004,14 +1042,14 @@ export function App() {
       const nextDay = ((prev.attendanceDays ?? 0) % 7) + 1;
       const rew = ATTENDANCE_REWARDS[nextDay - 1];
       audioManager.playCoin();
+      const withPotions = rew.potions ? adjustPotionStock(prev, 'hp_minor', rew.potions) : prev;
       return {
-        ...prev,
+        ...withPotions,
         attendanceDays: nextDay,
         lastAttendanceDate: today,
         gold: prev.gold + rew.gold,
         enhanceStones: (prev.enhanceStones ?? 0) + rew.stones,
         starShards: prev.starShards + rew.shards,
-        potions: prev.potions + (rew.potions ?? 0),
       };
     });
   };
@@ -1348,6 +1386,7 @@ export function App() {
             onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
             onDash={() => dungeonSceneRef.current?.triggerDash()}
             onPotion={() => dungeonSceneRef.current?.triggerPotion()}
+            onMpPotion={() => dungeonSceneRef.current?.triggerMpPotion()}
             onToggleAuto={() => dungeonSceneRef.current?.toggleAutoHunt()}
             onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
             onTogglePause={() => dungeonSceneRef.current?.togglePause()}
@@ -1370,6 +1409,7 @@ export function App() {
             onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
             onDash={() => bossSceneRef.current?.triggerDash()}
             onPotion={() => bossSceneRef.current?.triggerPotion()}
+            onMpPotion={() => bossSceneRef.current?.triggerMpPotion()}
             onExitPlaza={handleExitBossRaid}
             onRetry={() => setDungeonRunId((n) => n + 1)}
             onInputLock={(locked) => bossSceneRef.current?.setInputLocked(locked)}
@@ -1505,6 +1545,7 @@ export function App() {
           profile={profile}
           onClose={() => setShopOpen(false)}
           onBuyItem={handleBuyItem}
+          onBuyPotion={handleBuyPotion}
           onGather={handleGatherMaterials}
           onCookFood={handleCookFood}
         />
@@ -1595,6 +1636,8 @@ export function App() {
         <SettingsModal
           bgmOn={bgmOn}
           sfxOn={sfxOn}
+          potionSettings={normalizePotionSettings(profile.potionSettings)}
+          onChangePotionSettings={handleChangePotionSettings}
           recoveryCode={profile.recoveryCode}
           onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}

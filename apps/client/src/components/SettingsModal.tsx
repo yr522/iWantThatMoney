@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { Copy, Check } from 'lucide-react';
+import type { PotionSettings } from '@moratorium/shared';
+import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
   bgmOn: boolean;
   sfxOn: boolean;
+  potionSettings: PotionSettings;
+  onChangePotionSettings: (patch: Partial<PotionSettings>) => void;
   recoveryCode?: string;
   onToggleBgm: () => void;
   onToggleSfx: () => void;
@@ -23,7 +27,7 @@ const Toggle: React.FC<{ on: boolean; onClick: () => void }> = ({ on, onClick })
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, recoveryCode, onToggleBgm, onToggleSfx, onRestoreCode, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, recoveryCode, onToggleBgm, onToggleSfx, onRestoreCode, onClose }) => {
   const [quality, setQuality] = useState<'low' | 'mid' | 'high'>('mid');
   const [restoreInput, setRestoreInput] = useState('');
   const [copied, setCopied] = useState(false);
@@ -105,6 +109,47 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, recoveryCode, onT
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Auto potion (applies from the next dungeon entry) */}
+        <div className="bg-white border border-[#EADFC8] rounded-xl px-4">
+          <div className="py-3 border-b border-[#EADFC8]">
+            <div className="text-[14px] font-bold">자동 물약</div>
+            <div className="text-[12px] text-[#8A8DA0] mt-0.5">AUTO 사냥 중 기준 이하로 떨어지면 자동으로 마십니다. 다음 던전 입장부터 적용됩니다.</div>
+          </div>
+          {(
+            [
+              { key: 'hpThreshold', label: '체력 물약 사용 기준', options: HP_THRESHOLD_OPTIONS },
+              { key: 'mpThreshold', label: '마나 물약 사용 기준', options: MP_THRESHOLD_OPTIONS },
+            ] as const
+          ).map((row) => (
+            <div key={row.key} className="flex items-center justify-between py-3 border-b border-[#EADFC8] text-[14px] font-bold">
+              <span>{row.label}</span>
+              <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+                {row.options.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => onChangePotionSettings({ [row.key]: v })}
+                    className={`px-2.5 py-1 rounded-lg text-[12px] cursor-pointer tabular-nums ${
+                      Math.abs(potionSettings[row.key] - v) < 0.001
+                        ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
+                        : 'text-[#4A5170] font-semibold'
+                    }`}
+                  >
+                    {Math.round(v * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className="flex items-center justify-between py-3.5 text-[14px] font-bold">
+            <div>
+              <div>물약 자동 구매</div>
+              <div className="text-[12px] font-medium text-[#8A8DA0] mt-0.5">재고가 3개 미만이면 골드로 보충합니다. 골드가 없으면 회복 없이 계속 사냥합니다.</div>
+            </div>
+            <Toggle on={potionSettings.autoBuy} onClick={() => onChangePotionSettings({ autoBuy: !potionSettings.autoBuy })} />
           </div>
         </div>
 

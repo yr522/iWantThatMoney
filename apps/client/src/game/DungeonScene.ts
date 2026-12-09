@@ -7,6 +7,7 @@ import type {
   DungeonZoneId,
   DungeonZoneMobDef,
   EquipmentItem,
+  PotionId,
   StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -15,7 +16,11 @@ import {
   BOSS_EPIC_PITY_THRESHOLD,
   DAYLIGHT_BLESSING_MULT,
   DUNGEON_ZONES,
+  MP_REGEN_PER_SEC,
   OUTFIT_META,
+  POTION_DEFS,
+  POTION_COOLDOWN_SEC,
+  migratePotionsV1,
   RARITY_META,
   STARTER_CLASSES,
   WEAPON_META,
@@ -28,6 +33,7 @@ import {
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import { PotionController } from './potionController';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
 export interface LootNotification {
@@ -96,7 +102,15 @@ export interface DungeonHudSnapshot {
   cooldowns: [number, number, number];
   dashCooldown: number;
   shieldActive: boolean;
-  potions: number;
+  hpPotions: number;
+  mpPotions: number;
+  /** remaining cooldown seconds / total (for HUD dimming) */
+  hpPotionCd: number;
+  mpPotionCd: number;
+  potionCdMax: number;
+  autoBuyOn: boolean;
+  /** gold spent on auto-bought potions this run (charged at settlement) */
+  potionGoldSpent: number;
   status: 'fighting' | 'defeat';
   partySize: 1 | 2 | 3 | 4;
   expBonusPct: number;
@@ -322,7 +336,9 @@ export class DungeonScene {
   private profile: CharacterProfile;
   private zone: DungeonZoneDef;
   private onHudUpdate: (snap: DungeonHudSnapshot) => void;
-  private onConsumePotion: () => void;
+  private potionCtl: PotionController;
+  private potionGoldSpent = 0;
+  private autoBuyOn = false;
   private enemyTexCache = new Map<string, PIXI.Texture>();
   private loadedZoneAssetUrls = new Set<string>();
 
@@ -356,7 +372,6 @@ export class DungeonScene {
   private def = 10;
   private critBonus = 0;
   private critDamageMult = BASE_CRIT_DAMAGE_MULT;
-  private potions = 3;
 
   // Endless side-scrolling & auto-hunt state
   private runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -431,14 +446,13 @@ export class DungeonScene {
     app: PIXI.Application,
     profile: CharacterProfile,
     onHudUpdate: (snap: DungeonHudSnapshot) => void,
-    onConsumePotion: () => void,
+    potionCallbacks: { onConsume: (id: PotionId) => void; onBuy: (id: PotionId, qty: number, cost: number) => void },
     zoneId: DungeonZoneId = 'zone1_forest',
   ) {
     this.app = app;
     this.profile = profile;
     this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
     this.onHudUpdate = onHudUpdate;
-    this.onConsumePotion = onConsumePotion;
 
     const cls = STARTER_CLASSES[profile.classId];
     const outfitBonus = OUTFIT_META[profile.appearance.outfit];
@@ -456,7 +470,22 @@ export class DungeonScene {
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
-    this.potions = profile.potions;
+    const migrated = migratePotionsV1(profile);
+    this.autoBuyOn = Boolean(migrated.potionSettings?.autoBuy);
+    this.potionCtl = new PotionController({
+      level: profile.level,
+      stock: migrated.potionStock ?? {},
+      settings: migrated.potionSettings!,
+      maxHp: this.maxHp,
+      maxMp: this.maxMp,
+      onConsume: potionCallbacks.onConsume,
+      onBuy: (id, qty, cost) => {
+        this.potionGoldSpent += cost;
+        potionCallbacks.onBuy(id, qty, cost);
+      },
+      // Session gold is only settled on exit, so auto-buy may spend it; the spend is charged at settlement
+      getGold: () => Math.max(0, profile.gold - this.potionGoldSpent),
+    });
     this.bagCount = profile.inventory?.length ?? 0;
     this.autoDismantleBelowRare = Boolean(profile.autoDismantleBelowRare);
     this.blessingRemainingSec = getRemainingDaylightBlessingSec(
@@ -1126,6 +1155,7 @@ export class DungeonScene {
       blessingUsedSec: Math.floor(this.blessingUsedSec),
       bossEpicPityCount: this.bossEpicPityCount,
       gold: this.sessionGold,
+      potionGoldSpent: this.potionGoldSpent,
       exp: this.sessionExp,
       residualLight: this.sessionLight,
       starShards: this.sessionShards,
@@ -1180,7 +1210,7 @@ export class DungeonScene {
       const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
       this.hp = Math.min(this.maxHp, this.hp + healAmt);
       if (skill.kind === 'shield') this.shieldTimer = 4.5;
-      this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
+      if (healAmt > 0) this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
       this.spawnRingVfx(this.px, this.py - 30, 92, colorNum);
     } else if (skill.kind === 'projectile') {
       audioManager.playMagic();
@@ -1220,15 +1250,28 @@ export class DungeonScene {
     audioManager.playSlash();
   }
 
-  public triggerPotion() {
-    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.potions <= 0 || this.hp >= this.maxHp) return;
-    this.potions -= 1;
-    this.onConsumePotion();
-    const heal = Math.round(this.maxHp * 0.5);
-    this.hp = Math.min(this.maxHp, this.hp + heal);
-    audioManager.playHeal();
-    this.spawnFloatingText(this.px, this.py - 110, `+${heal} 물약!`, '#4ADE80');
-    this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
+  public triggerPotion(kind: 'hp' | 'mp' = 'hp') {
+    if (this.inputLocked || this.status !== 'fighting' || this.paused) return;
+    this.applyPotionResult(this.potionCtl.tryUse(kind, kind === 'hp' ? this.hp : this.mp, kind === 'hp' ? this.maxHp : this.maxMp));
+  }
+
+  public triggerMpPotion() {
+    this.triggerPotion('mp');
+  }
+
+  private applyPotionResult(res: { kind: 'hp' | 'mp'; id: PotionId; restored: number } | null) {
+    if (!res) return;
+    if (res.kind === 'hp') {
+      this.hp = Math.min(this.maxHp, this.hp + POTION_DEFS[res.id].amount);
+      audioManager.playHeal();
+      this.spawnFloatingText(this.px, this.py - 110, `+${res.restored} 물약!`, '#4ADE80');
+      this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
+    } else {
+      this.mp = Math.min(this.maxMp, this.mp + POTION_DEFS[res.id].amount);
+      audioManager.playHeal();
+      this.spawnFloatingText(this.px, this.py - 96, `+${res.restored} MP`, '#60A5FA');
+      this.spawnRingVfx(this.px, this.py - 30, 64, 0x60a5fa);
+    }
     this.emitHud();
   }
 
@@ -1517,6 +1560,7 @@ export class DungeonScene {
     else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
     else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
     else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
+    else if (COMBAT_KEYS.MP_POTION_CODES.includes(code as (typeof COMBAT_KEYS.MP_POTION_CODES)[number])) this.triggerMpPotion();
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
     else if (COMBAT_KEYS.DASH_CODES.includes(code as (typeof COMBAT_KEYS.DASH_CODES)[number])) {
       e.preventDefault();
@@ -1590,7 +1634,8 @@ export class DungeonScene {
     for (let i = 0; i < 3; i++) this.skillCds[i] = Math.max(0, this.skillCds[i] - dt);
 
     if (this.status === 'fighting') {
-      this.mp = Math.min(this.maxMp, this.mp + dt * 9.5);
+      this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
+      this.potionCtl.tick(dt);
 
       // Manual input check
       let dx = this.virtualDir.x;
@@ -1622,10 +1667,8 @@ export class DungeonScene {
 
       // Clean, decisive AUTO-HUNT AI (no kiting/evasion jitter, always attacks cleanly in center!)
       if (this.autoHunt && !hasManualInput) {
-        // 1. Auto-potion if low HP
-        if (this.hp < this.maxHp * 0.42 && this.potions > 0) {
-          this.triggerPotion();
-        }
+        // 1. Auto-potion (HP / MP) at the player's configured thresholds
+        for (const r of this.potionCtl.autoUse(this.hp, this.mp)) this.applyPotionResult(r);
         if (!isAdvancing && aliveEnemies.length > 0) {
           // 2. Engaged combat: approach nearest enemy directly and attack without hesitation
           let nearest = aliveEnemies[0];
@@ -2146,7 +2189,13 @@ export class DungeonScene {
       cooldowns: [this.skillCds[0], this.skillCds[1], this.skillCds[2]],
       dashCooldown: this.dashCd,
       shieldActive: this.shieldTimer > 0,
-      potions: this.potions,
+      hpPotions: this.potionCtl.getCount('hp'),
+      mpPotions: this.potionCtl.getCount('mp'),
+      hpPotionCd: this.potionCtl.getCooldown('hp'),
+      mpPotionCd: this.potionCtl.getCooldown('mp'),
+      potionCdMax: POTION_COOLDOWN_SEC,
+      autoBuyOn: this.autoBuyOn,
+      potionGoldSpent: this.potionGoldSpent,
       status: this.status,
       partySize: this.partySize,
       expBonusPct: PARTY_EXP_BONUS[this.partySize],

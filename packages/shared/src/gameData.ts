@@ -1,3 +1,4 @@
+import { estimateOfflinePotionCost } from './potions.js';
 import type {
   AccessoryId,
   DailyQuestDef,
@@ -41,10 +42,10 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         id: 'knight_w',
         key: '2',
         name: '수호의 성벽',
-        description: '체력을 25% 회복하고 4초간 피해 감소 보호막을 두릅니다.',
+        description: '4.5초간 받는 피해를 절반으로 줄이는 수호의 보호막을 두릅니다.',
         mpCost: 22,
         cooldownSec: 8,
-        powerMultiplier: 0.25,
+        powerMultiplier: 0, // potion v1: shield no longer heals (docs/12 §8)
         range: 0,
         kind: 'shield',
         color: '#63B3ED',
@@ -363,15 +364,6 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     goldCost: 340,
     shardCost: 4,
     atkBonus: 15,
-  },
-  {
-    id: 'shop_potion',
-    name: '여명의 회복 물약 x3',
-    category: 'consumable',
-    targetId: 'potion_3',
-    description: '던전 전투 중 체력을 50% 즉시 회복하는 물약 3개를 구매합니다.',
-    goldCost: 60,
-    shardCost: 0,
   },
 ];
 
@@ -1183,20 +1175,25 @@ export function calculateOfflineReward(level: number, elapsedSec: number): {
   zone: DungeonZoneDef;
   clampedSec: number;
   exp: number;
+  /** Net gold after the estimated potion upkeep is deducted */
   gold: number;
+  grossGold: number;
+  potionCost: number;
   enhanceStones: number;
 } {
   const zone = getRecommendedZoneForLevel(level);
   const clampedSec = Math.max(0, Math.min(OFFLINE_REWARD_MAX_SEC, Math.floor(elapsedSec || 0)));
   if (clampedSec < OFFLINE_REWARD_MIN_SEC) {
-    return { zone, clampedSec, exp: 0, gold: 0, enhanceStones: 0 };
+    return { zone, clampedSec, exp: 0, gold: 0, grossGold: 0, potionCost: 0, enhanceStones: 0 };
   }
   const mins = clampedSec / 60;
   const hours = clampedSec / 3600;
   const exp = Math.round(mins * zone.targetExpPerMin * OFFLINE_REWARD_RATE);
-  const gold = Math.round(hours * zone.targetGoldPerHour * OFFLINE_REWARD_RATE);
+  const grossGold = Math.round(hours * zone.targetGoldPerHour * OFFLINE_REWARD_RATE);
+  const potionCost = Math.min(grossGold, estimateOfflinePotionCost(zone.index, hours, OFFLINE_REWARD_RATE));
+  const gold = grossGold - potionCost;
   const enhanceStones = Math.max(1, Math.floor(hours * (1 + zone.index * 0.6)));
-  return { zone, clampedSec, exp, gold, enhanceStones };
+  return { zone, clampedSec, exp, gold, grossGold, potionCost, enhanceStones };
 }
 
 export function getEnhanceMultiplier(enhanceLevel: number): number {

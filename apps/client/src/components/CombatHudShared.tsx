@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Shield, Sparkles, Swords } from 'lucide-react';
+import { Droplet, Heart, Shield, Sparkles, Swords } from 'lucide-react';
 import type { StarterClassId } from '@moratorium/shared';
 
 export interface SkillCutInData {
@@ -147,6 +147,45 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
           <div className="cutin-goldline cutin-goldline-bottom" />
         </div>
       </div>
+    </div>
+  );
+};
+
+/**
+ * Circular potion button shared by dungeon and boss raid docks: keycap, owned count and a
+ * cooldown veil that drains from the top while the potion is recharging.
+ */
+export const PotionButton: React.FC<{
+  kind: 'hp' | 'mp';
+  keyLabel: string;
+  count: number;
+  cooldown: number;
+  cooldownMax: number;
+  onClick: () => void;
+  sizeClass: string;
+}> = ({ kind, keyLabel, count, cooldown, cooldownMax, onClick, sizeClass }) => {
+  const label = kind === 'hp' ? '회복 물약' : '마나 물약';
+  const ready = cooldown <= 0;
+  const veil = Math.round(Math.min(1, cooldown / Math.max(0.1, cooldownMax)) * 100);
+  return (
+    <div className="relative shrink-0">
+      <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+        {keyLabel}
+      </span>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={count <= 0}
+        title={`${label} (${keyLabel})`}
+        aria-label={`${label} (${keyLabel}) ${count}개`}
+        className={`glass-circle relative overflow-hidden flex flex-col items-center justify-center cursor-pointer disabled:opacity-45 ${sizeClass} ${
+          kind === 'hp' ? 'text-[#86EFAC]' : 'text-[#93C5FD]'
+        }`}
+      >
+        <Droplet className="w-4 h-4" fill={ready && count > 0 ? 'currentColor' : 'none'} />
+        <span className="text-[10px] font-bold leading-none text-white tabular-nums mt-0.5">{count}</span>
+        {!ready && <span className="absolute inset-x-0 top-0 bg-black/55" style={{ height: `${veil}%` }} />}
+      </button>
     </div>
   );
 };

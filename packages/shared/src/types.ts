@@ -1,3 +1,5 @@
+import type { PotionSettings, PotionStock } from './potions.js';
+
 export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman';
 
 export type HairStyleId = 'long_straight' | 'high_ponytail' | 'layered_bob' | 'short_tousled';
@@ -201,7 +203,11 @@ export interface CharacterProfile {
   enhanceStones?: number;
   residualLight: number;
   starShards: number;
-  potions: number;
+  /** @deprecated pre-potion-v1 single potion count; migrated into `potionStock` by migratePotionsV1 */
+  potions?: number;
+  potionStock?: PotionStock;
+  potionSettings?: PotionSettings;
+  potionSchemaVersion?: number;
   herbs?: number;
   wheat?: number;
   starBerries?: number;

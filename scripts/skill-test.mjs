@@ -177,5 +177,53 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   eq(S.newUnequippedSkills({ ...base, skillWindowSeenLevel: 'bad' }).map((s) => s.id), ['knight_c'], 'garbage seen level = never opened');
   eq(S.newUnequippedSkills({ ...base, skillWindowSeenLevel: 99 }).map((s) => s.id), [], 'seen level clamps to current level');
 }
+// ---- P4: ranged step-in (autoEngageDistance) & survival tie-break ----------------------------
+{
+  const mage = ['mage_q', 'mage_w', 'mage_e', 'mage_a', 'mage_b'].map((id) => S.getSkillDef('mage', id));
+  const base = { mp: 300, maxMp: 300, hpRatio: 1, cooldowns: [0, 0, 0, 0, 0], readyAt: [0, 0, 0, 0, 0] };
+  const farCtx = { ...base, enemiesInRange: (r) => (r >= 230 ? 1 : 0) };
+  const R = { standoff: S.AUTO_STANDOFF_RANGED, aliveEnemies: 4 };
+  // 서리 고리 (nova 170, needs 2) is ready but nobody is inside 170 → step in to 170 × ratio
+  eq(S.autoEngageDistance(mage, farCtx, R), 170 * S.AUTO_ENGAGE_RANGE_RATIO, 'engage: ranged steps in for a ready nova');
+  eq(S.autoEngageDistance(mage, farCtx, { ...R, aliveEnemies: 1 }), null, 'engage: not enough enemies alive → keep stand-off');
+  eq(S.autoEngageDistance(mage, { ...farCtx, cooldowns: [0, 0, 0, 0, 3] }, R), null, 'engage: nova on cooldown → keep stand-off');
+  eq(S.autoEngageDistance(mage, { ...farCtx, mp: 10 }, R), null, 'engage: nova unaffordable → keep stand-off');
+  eq(S.autoEngageDistance(mage, { ...base, enemiesInRange: () => 3 }, R), null, 'engage: already satisfied → no step-in');
+  // Codex P4 #1: spread pack — the 2nd enemy 300 px behind the 1st can't fit a 170 reach → don't step in
+  eq(S.autoEngageDistance(mage, farCtx, { ...R, clusterSpan: (n) => (n <= 1 ? 0 : 300) }), null, 'engage: spread pack → keep stand-off');
+  eq(S.autoEngageDistance(mage, farCtx, { ...R, clusterSpan: (n) => (n <= 1 ? 0 : 60) }), 85, 'engage: tight pack → step in');
+  // Codex P4 #2: same ultimate MP reserve as pickAutoSkill (ult 42 MP, ready in 1 s; nova 20 → needs 62)
+  eq(S.autoEngageDistance(mage, { ...farCtx, mp: 50, cooldowns: [0, 0, 1, 0, 0] }, R), null, 'engage: ultimate MP reserve respected');
+  eq(S.autoEngageDistance(mage, { ...farCtx, mp: 70, cooldowns: [0, 0, 1, 0, 0] }, R), 85, 'engage: enough MP for nova + reserve');
+  // melee at its stand-off (105) already has the target inside 방패 돌진 (150); 빛의 사슬's step-in point is
+  // beyond the stand-off, so it never pulls the knight closer than it already stands
+  const knight = ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b'].map((id) => S.getSkillDef('knight', id));
+  eq(S.autoEngageDistance(knight, { ...base, enemiesInRange: (r) => (r >= 105 ? 1 : 0) }, { standoff: S.AUTO_STANDOFF_MELEE, aliveEnemies: 4 }), null, 'engage: melee at contact needs no step-in');
+  // AutoEngageGate: give up after AUTO_ENGAGE_GIVE_UP_SEC, then hold the stand-off for AUTO_ENGAGE_RETRY_SEC
+  const gate = new S.AutoEngageGate();
+  eq(gate.filter(0, 85), 85, 'gate: step-in allowed');
+  eq(gate.filter(1.0, 85), 85, 'gate: still trying');
+  eq(gate.filter(1.6, 85), null, 'gate: gave up after 1.5 s');
+  eq(gate.filter(3.0, 85), null, 'gate: retry suppressed');
+  eq(gate.filter(4.7, 85), 85, 'gate: retry after the hold');
+  eq(gate.filter(5.0, null), null, 'gate: cast happened → resets');
+  eq(gate.filter(5.1, 85), 85, 'gate: fresh step-in after a reset');
+  // once stepped in, pickAutoSkill fires the nova (priority 3 beats the rotation)
+  const nearCtx = { ...base, enemiesInRange: () => 3 };
+  eq(S.pickAutoSkill(mage, nearCtx), 2, 'engage: ultimate still first when ready');
+  eq(S.pickAutoSkill(mage, { ...nearCtx, cooldowns: [0, 0, 5, 0, 0] }), 4, 'engage: stepped-in nova fires next');
+
+  // survival tie-break: two incomingHit skills of equal priority alternate by longest idle
+  const healer = ['healer_q', 'healer_w', 'healer_e', 'healer_a', null].map((id) => (id ? S.getSkillDef('healer', id) : null));
+  const sw = ['sword_q', 'sword_w', 'sword_e', 'sword_a', null].map((id) => (id ? S.getSkillDef('swordsman', id) : null));
+  ok(S.getSkillDef('healer', 'healer_a').ai.when === 'incomingHit', 'healer_a dodges on an incoming hit (P4)');
+  const hit = { ...base, cooldowns: [0, 0, 9, 0, 0], enemiesInRange: () => 1, incomingHitSec: 0.2 };
+  eq(S.pickAutoSkill(healer, hit), 3, 'healer_a: fires on an incoming hit');
+  eq(S.pickAutoSkill(healer, { ...hit, incomingHitSec: null, hpRatio: 0.5 }), 3, 'healer_a: HP 60 % fallback kept');
+  const two = [sw[0], sw[1], sw[2], sw[3], { ...sw[3], id: 'sword_a2' }];
+  eq(S.pickAutoSkill(two, { ...hit, readyAt: [0, 0, 0, 5, 1] }), 4, 'survival tie: longest-idle survival skill wins');
+  eq(S.pickAutoSkill(two, { ...hit, readyAt: [0, 0, 0, 1, 5] }), 3, 'survival tie: order flips with idle time');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

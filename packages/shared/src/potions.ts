@@ -126,10 +126,13 @@ export function planAutoBuy(kind: PotionKind, id: PotionId, stock: PotionStock |
 
 /**
  * Expected potion gold spent per hour of online auto-hunt, per zone index (1..5).
- * Source: `npm run sim:potion -- --flat` class average (uncommon gear, 4P) at package v1 prices (docs/12 §9).
+ * Source (P4, 2026-12-10): `npm run sim:skills` 4-class average, default 5-slot loadout, uncommon gear, 2P
+ * (dungeon default: one healer companion), 1 h session incl. stage growth — calibrated against live play
+ * (docs/13 §12, docs/11 §11). Nearly all of it is MP potions. Zone 1 keeps the pre-P4 190 G (Lv.1~6 run
+ * 3~4 skills; protects new players from the 1 G MP-potion floor).
  * Offline rewards deduct `hours * cost * OFFLINE_REWARD_RATE` so the sink holds while idle.
  */
-export const EXPECTED_POTION_COST_PER_HOUR: readonly number[] = [190, 208, 344, 459, 703];
+export const EXPECTED_POTION_COST_PER_HOUR: readonly number[] = [190, 305, 485, 685, 800];
 
 export function estimateOfflinePotionCost(zoneIndex: number, hours: number, offlineRate: number): number {
   const perHour = EXPECTED_POTION_COST_PER_HOUR[Math.max(0, Math.min(EXPECTED_POTION_COST_PER_HOUR.length - 1, zoneIndex - 1))] ?? 0;

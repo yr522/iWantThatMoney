@@ -30,6 +30,10 @@ import {
   getRemainingDaylightBlessingSec,
   getPrimarySkill,
   getUltimateSkill,
+  AUTO_STANDOFF_MELEE,
+  AUTO_STANDOFF_RANGED,
+  AutoEngageGate,
+  autoEngageDistance,
   pickAutoSkill,
   type AutoSkillContext,
   resolveLoadoutDefs,
@@ -419,6 +423,8 @@ export class DungeonScene {
   /** Equipped skill per loadout slot (null = empty); resolved once per run, loadout edits happen outside combat. */
   private skillSlots: (ClassSkillDef | null)[] = [];
   private skillTimers = new SkillSlotTimers();
+  /** Abandons a ranged step-in that doesn't produce its cast (docs/13 §12). */
+  private engageGate = new AutoEngageGate();
   /** CC / ground zones / channel / counter state for P2 skills (docs/13 §4). */
   private skillRt = new SkillRuntime();
   private skillHost: SkillHost = this.createSkillHost();
@@ -1757,7 +1763,18 @@ export class DungeonScene {
             }
           }
           const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
-          const desiredDist = isRanged ? 230 : 105;
+          // Ranged stand-off, but step in while a short-reach `enemiesNear` skill is ready (docs/13 §12).
+          const standoff = isRanged ? AUTO_STANDOFF_RANGED : AUTO_STANDOFF_MELEE;
+          const engage = autoEngageDistance(this.skillSlots, autoCtx, {
+            standoff,
+            aliveEnemies: aliveEnemies.length,
+            clusterSpan: (count) => {
+              if (count <= 1) return 0;
+              const d = aliveEnemies.map((e) => Math.hypot(e.x - nearest.x, e.y - nearest.y)).sort((a, b) => a - b);
+              return d[Math.min(count, d.length) - 1] ?? 0;
+            },
+          });
+          const desiredDist = this.engageGate.filter(this.elapsedSec, engage) ?? standoff;
           const ddx = nearest.x - this.px;
           const ddy = nearest.y - this.py;
           this.pFacing = ddx >= 0 ? 1 : -1;

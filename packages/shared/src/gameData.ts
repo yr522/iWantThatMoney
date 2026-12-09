@@ -177,7 +177,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         id: 'healer_a',
         name: '별빛 도약',
         description: '뒤로 도약하고, 떠난 자리에 3초간 치유 표식을 남깁니다(초당 최대 HP 3%).',
-        mpCost: 14,
+        mpCost: 10, // P4: 14 → 10 (같은 역할의 점멸·그림자 회피와 통일, docs/11 §11)
         cooldownSec: 8,
         powerMultiplier: 0,
         range: 160,
@@ -185,7 +185,8 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         color: '#A7F3D0',
         slotType: 'normal',
         unlockLevel: 3,
-        ai: { when: 'hpBelow', value: 0.6, priority: 3 },
+        // P4: dodge on an incoming hit like the other A skills (the HP 60 % fallback keeps the original intent).
+        ai: { when: 'incomingHit', value: 0.6, priority: 3 },
         fx: {
           move: { dist: 160, dir: 'back', invulnSec: 0.25 },
           zone: { sec: 3, radius: 90, at: 'origin', healPctPerSec: 0.03 },
@@ -195,9 +196,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         id: 'healer_b',
         name: '정화의 종',
         description: '맑은 종소리를 울려 주변 적을 1초간 기절시킵니다.',
-        mpCost: 20,
+        mpCost: 18, // P4: 20 → 18
         cooldownSec: 10,
-        powerMultiplier: 1.0,
+        powerMultiplier: 1.5, // P4: ×1.0 → ×1.5 — 원거리는 걸어 들어가 써야 해서 보상 (docs/11 §11)
         range: 150,
         kind: 'nova',
         color: '#BAE6FD',
@@ -302,7 +303,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         description: '주변에 서리를 퍼뜨려 적을 1.2초간 얼립니다.',
         mpCost: 20,
         cooldownSec: 9,
-        powerMultiplier: 1.3,
+        powerMultiplier: 1.7, // P4: ×1.3 → ×1.7 (docs/11 §11)
         range: 170,
         kind: 'nova',
         color: '#7DD3FC',
@@ -419,10 +420,10 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'sword_c',
         name: '연환 검무',
-        description: '1.2초 동안 제자리에서 6연타를 펼칩니다(타당 ×0.5, 총 ×3.0). 회피로 끊을 수 있습니다.',
+        description: '1.2초 동안 제자리에서 6연타를 펼칩니다(타당 ×0.8, 총 ×4.8). 회피로 끊을 수 있습니다.',
         mpCost: 28,
         cooldownSec: 10,
-        powerMultiplier: 3.0,
+        powerMultiplier: 4.8, // P4: ×3.0 → ×4.8 — 채널링 1.2초 동안 막히는 평타(≈×4.9 상당) 기회비용 보상 (docs/11 §11)
         range: 140,
         kind: 'channel',
         color: '#F472B6',

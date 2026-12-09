@@ -270,22 +270,6 @@ export interface ShopItemDef {
   badge?: string;
 }
 
-export interface DailyQuestDef {
-  id: string;
-  title: string;
-  description: string;
-  target: number;
-  rewardGold: number;
-  rewardLight: number;
-  rewardShards: number;
-}
-
-export interface QuestProgress {
-  questId: string;
-  current: number;
-  claimed: boolean;
-}
-
 export interface ChatMessage {
   id: string;
   senderId: string;

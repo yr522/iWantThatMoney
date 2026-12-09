@@ -5,6 +5,8 @@ import type {
   AvatarAppearance,
   BossId,
   CharacterProfile,
+  QuestMetric,
+  QuestState,
   ChatMessage,
   DungeonZoneId,
   EmoteId,
@@ -15,7 +17,6 @@ import type {
   PlazaPlayerSnapshot,
   PotionId,
   PotionSettings,
-  QuestProgress,
   ShopItemDef,
   WeaponId,
 } from '@moratorium/shared';
@@ -39,7 +40,12 @@ import {
   createEmptyGear,
   migrateGearAndAppearance,
   COOKING_RECIPES,
-  DAILY_QUESTS,
+  applyQuestEvent,
+  claimQuestEntry,
+  countClaimableQuests,
+  getQuestDef,
+  parseQuestState,
+  rolloverQuestState,
   DAYLIGHT_BLESSING_DURATION_SEC,
   ENHANCE_TABLE,
   MARKET_FEE_RATE,
@@ -86,7 +92,7 @@ import { MailModal } from './components/MailModal';
 import { ServerModal } from './components/ServerModal';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
-const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v1';
+const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v2';
 const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
 const STORAGE_RAID_RANK_KEY = 'moratorium_beta_raid_rank_v1';
 
@@ -165,18 +171,13 @@ function loadProfile(): CharacterProfile | null {
   }
 }
 
-function loadQuests(): Record<string, QuestProgress> {
+function loadQuests(): QuestState {
   try {
     const raw = localStorage.getItem(STORAGE_QUESTS_KEY);
-    if (raw) return JSON.parse(raw) as Record<string, QuestProgress>;
+    return parseQuestState(raw ? JSON.parse(raw) : null);
   } catch {
-    // ignore
+    return parseQuestState(null);
   }
-  const init: Record<string, QuestProgress> = {};
-  DAILY_QUESTS.forEach((q) => {
-    init[q.id] = { questId: q.id, current: 0, claimed: false };
-  });
-  return init;
 }
 
 export function App() {
@@ -187,7 +188,7 @@ export function App() {
     const raw = localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
     return raw ? Number(raw) || 6240 : 6240;
   });
-  const [questProgress, setQuestProgress] = useState<Record<string, QuestProgress>>(() => loadQuests());
+  const [questProgress, setQuestProgress] = useState<QuestState>(() => loadQuests());
 
   // Modals & UI state
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
@@ -438,22 +439,25 @@ export function App() {
     localStorage.setItem(STORAGE_WORLD_LIGHT_KEY, String(worldLight));
   }, [worldLight]);
 
-  const incrementQuest = useCallback((questId: string, amount = 1) => {
-    setQuestProgress((prev) => {
-      const cur = prev[questId] ?? { questId, current: 0, claimed: false };
-      return {
-        ...prev,
-        [questId]: { ...cur, current: cur.current + amount },
-      };
-    });
+  const questRef = useRef(questProgress);
+  questRef.current = questProgress;
+
+  const reportQuest = useCallback((metric: QuestMetric, amount = 1) => {
+    setQuestProgress((prev) => applyQuestEvent(prev, metric, amount));
   }, []);
 
-  const claimableQuests = useMemo(() => {
-    return DAILY_QUESTS.filter((q) => {
-      const p = questProgress[q.id];
-      return p && !p.claimed && p.current >= q.target;
-    }).length;
-  }, [questProgress]);
+  // Daily/weekly rollover (KST) while the page stays open
+  useEffect(() => {
+    const tick = () => setQuestProgress((prev) => rolloverQuestState(prev));
+    const id = window.setInterval(tick, 30_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  const claimableQuests = useMemo(() => countClaimableQuests(questProgress), [questProgress]);
 
   // Mount & manage PixiJS v8 scenes cleanly
   useEffect(() => {
@@ -628,7 +632,7 @@ export function App() {
       setChats((prev) => [...prev.slice(-39), msg]);
       plazaSceneRef.current?.showChatBubble(profile.id, text);
     }
-    incrementQuest('dq_chat', 1);
+    reportQuest('chat');
   };
 
   const handleEmote = (emote: EmoteId) => {
@@ -648,7 +652,7 @@ export function App() {
           }
         : prev,
     );
-    if (didDye) incrementQuest('dq_dye', 1);
+    if (didDye) reportQuest('dye');
     audioManager.playCoin();
   };
 
@@ -710,24 +714,28 @@ export function App() {
   };
 
   const handleClaimQuest = (questId: string) => {
-    const def = DAILY_QUESTS.find((q) => q.id === questId);
+    const def = getQuestDef(questId);
     if (!def) return;
-    setQuestProgress((prev) => ({
-      ...prev,
-      [questId]: { questId, current: def.target, claimed: true },
-    }));
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            gold: prev.gold + def.rewardGold,
-            residualLight: prev.residualLight + def.rewardLight,
-            starShards: prev.starShards + def.rewardShards,
-          }
-        : prev,
-    );
-    setWorldLight((w) => w + def.rewardLight);
-    netRef.current?.sendContributeLight(def.rewardLight);
+    // Roll over first (expired quests cannot pay) and use the ref so double invocations cannot both pass
+    const claimed = claimQuestEntry(rolloverQuestState(questRef.current), questId);
+    if (!claimed) return;
+    questRef.current = claimed;
+    setQuestProgress(claimed);
+    const { rewards } = def;
+    setProfile((prev) => {
+      if (!prev) return prev;
+      let next: CharacterProfile = {
+        ...prev,
+        gold: prev.gold + rewards.gold,
+        residualLight: prev.residualLight + rewards.light,
+        starShards: prev.starShards + rewards.shards,
+        enhanceStones: (prev.enhanceStones ?? 0) + rewards.stones,
+      };
+      for (const p of rewards.potions ?? []) next = adjustPotionStock(next, p.id, p.qty);
+      return next;
+    });
+    setWorldLight((w) => w + rewards.light);
+    netRef.current?.sendContributeLight(rewards.light);
     audioManager.playCoin();
   };
 
@@ -785,6 +793,7 @@ export function App() {
 
     const effectiveRate = getEffectiveEnhanceSuccessRate(nextRow.successRate, targetItem.enhanceFailCount ?? 0);
     const success = Math.random() * 100 < effectiveRate;
+    reportQuest('enhance_attempt');
     setProfile((prev) => {
       if (!prev) return prev;
       const updatedItem: EquipmentItem = {
@@ -979,8 +988,7 @@ export function App() {
           });
           setWorldLight((w) => w + grantedLight);
           netRef.current?.sendContributeLight(grantedLight);
-          incrementQuest('dq_dungeon', 1);
-          if (summary.bossDefeated) incrementQuest('dq_boss', 1);
+          reportQuest('dungeon_clear');
         }
       }
       setDungeonHud(null);
@@ -1029,7 +1037,7 @@ export function App() {
           inventory: mergedInv,
         };
       });
-      incrementQuest('dq_boss', 1);
+      reportQuest('boss_raid_clear');
     }
     setBossHud(null);
     setScreen('plaza');
@@ -1037,6 +1045,7 @@ export function App() {
 
   const handleClaimAttendance = () => {
     const today = new Date().toISOString().slice(0, 10);
+    if (profile && profile.lastAttendanceDate !== today) reportQuest('attendance');
     setProfile((prev) => {
       if (!prev || prev.lastAttendanceDate === today) return prev;
       const nextDay = ((prev.attendanceDays ?? 0) % 7) + 1;
@@ -1235,6 +1244,7 @@ export function App() {
         : prev,
     );
     audioManager.playHeal();
+    reportQuest('cook');
     return { ok: true, msg: `🍽️ 「${rec.name}」 섭취 완료! 10분간 전투 버프가 적용됩니다.` };
   };
 
@@ -1564,7 +1574,7 @@ export function App() {
       {questOpen && (
         <QuestModal
           worldLight={worldLight}
-          questProgress={questProgress}
+          questState={questProgress}
           onClose={() => setQuestOpen(false)}
           onClaim={handleClaimQuest}
         />

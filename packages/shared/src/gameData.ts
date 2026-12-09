@@ -1,7 +1,6 @@
 import { estimateOfflinePotionCost } from './potions.js';
 import type {
   AccessoryId,
-  DailyQuestDef,
   HairStyleId,
   OutfitId,
   ShopItemDef,
@@ -364,45 +363,6 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     goldCost: 340,
     shardCost: 4,
     atkBonus: 15,
-  },
-];
-
-export const DAILY_QUESTS: DailyQuestDef[] = [
-  {
-    id: 'dq_chat',
-    title: '광장에 첫 인사 남기기',
-    description: '중앙 광장 채팅창에 한 마디 인사를 남겨보세요.',
-    target: 1,
-    rewardGold: 120,
-    rewardLight: 30,
-    rewardShards: 1,
-  },
-  {
-    id: 'dq_dye',
-    title: '나만의 색으로 염색하기',
-    description: '옷장에서 헤어·눈·의상 중 하나 이상의 색상을 변경하고 저장하세요.',
-    target: 1,
-    rewardGold: 150,
-    rewardLight: 25,
-    rewardShards: 1,
-  },
-  {
-    id: 'dq_dungeon',
-    title: '잔광 던전 1회 돌파',
-    description: '던전에 입장해 그림자 수금원들을 물리치고 잔광 에너지를 회수하세요.',
-    target: 1,
-    rewardGold: 260,
-    rewardLight: 80,
-    rewardShards: 3,
-  },
-  {
-    id: 'dq_boss',
-    title: '주간 보스 「독촉관 루브릭」 격파',
-    description: '던전 최종 보스 독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾으세요.',
-    target: 1,
-    rewardGold: 420,
-    rewardLight: 150,
-    rewardShards: 5,
   },
 ];
 

@@ -154,7 +154,7 @@ npm run sim:potion -- --class knight --self-heal-eff 0 --party 1 --json
 | `DungeonScene.ts` / `BossRaidScene.ts` | 컨트롤러 연동, MP 회복 `MP_REGEN_PER_SEC`, `B` 키 MP 물약, HUD 스냅샷 확장 |
 | `App.tsx` | 세이브 마이그레이션+백업(`moratorium_profile_backup_potion_v1`), 물약 구매/설정 핸들러, 정산 차감 |
 | `CombatHudShared.tsx` | `PotionButton`(키캡·보유 수·쿨다운 베일) |
-| `ShopCraftModal.tsx` / `SettingsModal.tsx` | 물약 상점 탭(2열 카드, 개당 가격 버튼 호버/탭 시 ×5/×10), 자동 물약 설정 |
+| `ShopCraftModal.tsx` / `SettingsModal.tsx` | 물약 상점 탭(2열 카드, 금액 버튼=1개 구매, 호버/클릭 시 버튼 위로 ×5/×10 팝오버), 자동 물약 설정 |
 | `scripts/potion-sim.mjs` | `--flat`(실제 가격 모드), `--solve`, `--knight-heal`, `--atk-mult` |
 
 ### 9-3. 검증

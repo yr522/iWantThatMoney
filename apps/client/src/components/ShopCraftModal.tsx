@@ -313,6 +313,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             const locked = profile.level < def.minLevel;
             const owned = getPotionCount(profile.potionStock, id);
             const pickerOpen = !locked && openPotionId === id;
+            const canBuyOne = !locked && profile.gold >= def.price && owned + 1 <= POTION_MAX_STACK;
             return (
               <div
                 key={id}
@@ -334,55 +335,61 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                     {locked ? `Lv.${def.minLevel} 이상 사용 가능` : def.description}
                   </div>
                 </div>
-                {/* Price button; hovering (or tapping on touch) reveals the ×5 / ×10 buy buttons on top of it */}
+                {/* ×1 buy button. Hover (or click/tap) pops the ×5 / ×10 buttons up directly above it. */}
                 <div
                   className="group relative min-w-[74px] h-[30px] shrink-0"
                   onMouseLeave={() => setOpenPotionId((cur) => (cur === id ? null : cur))}
                 >
-                  <button
-                    type="button"
-                    disabled={locked}
-                    onClick={() => setOpenPotionId((cur) => (cur === id ? null : id))}
-                    aria-label={`${def.name} 개당 ${def.price}G, 구매 수량 선택`}
-                    className={`w-full h-full px-2.5 rounded-lg text-[12px] font-bold tabular-nums transition-opacity duration-100 ${
-                      locked
-                        ? 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
-                        : `bg-[#E5A032] text-[#191610] cursor-pointer group-hover:opacity-0 ${pickerOpen ? 'opacity-0' : ''}`
-                    }`}
-                  >
-                    {def.price.toLocaleString()}G
-                  </button>
                   {!locked && (
+                    // pb-1 keeps a hover bridge between the popover and the button so it doesn't flicker closed
                     <div
-                      className={`absolute inset-0 flex gap-1 transition-opacity duration-100 ${
+                      className={`absolute bottom-full left-0 right-0 pb-1 z-20 transition-opacity duration-100 ${
                         pickerOpen
                           ? 'opacity-100 pointer-events-auto'
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
                       }`}
                     >
-                      {POTION_SHOP_BUNDLES.map((qty) => {
-                        const cost = def.price * qty;
-                        const canBuy = profile.gold >= cost && owned + qty <= POTION_MAX_STACK;
-                        return (
-                          <button
-                            key={qty}
-                            type="button"
-                            disabled={!canBuy}
-                            onClick={() => onBuyPotion(id, qty)}
-                            title={`×${qty} · ${cost.toLocaleString()}G`}
-                            aria-label={`${def.name} ${qty}개 구매 (${cost.toLocaleString()}G)`}
-                            className={`flex-1 min-w-0 rounded-lg text-[12px] font-bold tabular-nums ${
-                              canBuy
-                                ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
-                                : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
-                            }`}
-                          >
-                            ×{qty}
-                          </button>
-                        );
-                      })}
+                      <div className="flex gap-1 h-[30px]">
+                        {POTION_SHOP_BUNDLES.map((qty) => {
+                          const cost = def.price * qty;
+                          const canBuy = profile.gold >= cost && owned + qty <= POTION_MAX_STACK;
+                          return (
+                            <button
+                              key={qty}
+                              type="button"
+                              disabled={!canBuy}
+                              onClick={() => onBuyPotion(id, qty)}
+                              title={`×${qty} · ${cost.toLocaleString()}G`}
+                              aria-label={`${def.name} ${qty}개 구매 (${cost.toLocaleString()}G)`}
+                              className={`flex-1 min-w-0 rounded-lg text-[12px] font-bold tabular-nums shadow-[0_2px_6px_rgba(26,34,56,0.18)] ${
+                                canBuy
+                                  ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
+                                  : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                              }`}
+                            >
+                              ×{qty}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
+                  <button
+                    type="button"
+                    disabled={!canBuyOne}
+                    onClick={() => {
+                      onBuyPotion(id, 1);
+                      setOpenPotionId(id);
+                    }}
+                    aria-label={`${def.name} 1개 구매 (${def.price}G)`}
+                    className={`w-full h-full px-2.5 rounded-lg text-[12px] font-bold tabular-nums ${
+                      canBuyOne
+                        ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
+                        : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                    }`}
+                  >
+                    {def.price.toLocaleString()}G
+                  </button>
                 </div>
               </div>
             );

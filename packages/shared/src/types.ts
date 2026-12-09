@@ -250,6 +250,68 @@ export interface SkillAiRule {
   priority: number;
 }
 
+/** Crowd control applied to hit targets. Bosses resist (docs/13 §3-2): duration ×0.3, `launch` → stagger. */
+export interface SkillCrowdControl {
+  type: 'stun' | 'slow' | 'freeze' | 'launch';
+  sec: number;
+  /** movement multiplier while slowed (0..1), `slow` only */
+  slowMult?: number;
+}
+
+/** Ground effect left by a skill (healing mark, sanctuary, fire field). */
+export interface SkillZoneFx {
+  sec: number;
+  radius: number;
+  /** where the zone is placed: caster position after the cast, the cast origin, or in front of the caster */
+  at: 'self' | 'origin' | 'front';
+  frontOffset?: number;
+  /** periodic damage: every `tickSec`, ATK × `tickMult` to targets inside */
+  tickSec?: number;
+  tickMult?: number;
+  /** player heal per second (fraction of max HP) while standing inside */
+  healPctPerSec?: number;
+  /** damage taken multiplier for the player inside (e.g. 0.8 = −20%) */
+  dmgTakenMult?: number;
+  /** player damage multiplier inside (e.g. 1.1 = +10%) */
+  atkMult?: number;
+}
+
+/**
+ * Effect parameters for the P2 skill kinds (docs/13 §3-2). Every field is optional and only read by the
+ * kinds that use it; damage multipliers stay in `powerMultiplier` (multi-hit skills store the TOTAL there).
+ */
+export interface SkillFx {
+  cc?: SkillCrowdControl;
+  /** reposition the caster */
+  move?: { dist: number; dir: 'forward' | 'back' | 'awayFromNearest'; invulnSec?: number };
+  zone?: SkillZoneFx;
+  /** pull targets in front toward the caster */
+  pull?: boolean;
+  /** stance: the first hit within the window is negated and answered with `powerMultiplier` */
+  counterWindowSec?: number;
+  /** channel: `hits` evenly spread over `sec`, caster rooted, cancelled by dash */
+  channel?: { sec: number; hits: number };
+  /** guaranteed crit on the next skill cast within this many seconds */
+  nextSkillCritSec?: number;
+}
+
+export type ClassSkillKind =
+  | 'melee_aoe'
+  | 'projectile'
+  | 'heal'
+  | 'dash_slash'
+  | 'burst_aoe'
+  | 'shield'
+  // P2 (docs/13 §3-2)
+  | 'dash_stun'
+  | 'pull'
+  | 'counter'
+  | 'reposition'
+  | 'nova'
+  | 'zone'
+  | 'launch'
+  | 'channel';
+
 export interface ClassSkillDef {
   id: string;
   name: string;
@@ -258,11 +320,12 @@ export interface ClassSkillDef {
   cooldownSec: number;
   powerMultiplier: number;
   range: number;
-  kind: 'melee_aoe' | 'projectile' | 'heal' | 'dash_slash' | 'burst_aoe' | 'shield';
+  kind: ClassSkillKind;
   color: string;
   slotType: SkillSlotType;
   unlockLevel: number;
   ai: SkillAiRule;
+  fx?: SkillFx;
 }
 
 export interface StarterClassDef {

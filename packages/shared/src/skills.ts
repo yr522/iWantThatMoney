@@ -195,16 +195,27 @@ export interface AutoSkillContext {
   enemiesInRange: (range: number) => number;
   /** seconds until a telegraphed enemy hit lands on the player; null/undefined when none */
   incomingHitSec?: number | null;
+  /** while still approaching: only survival skills (hpBelow / incomingHit) may fire */
+  survivalOnly?: boolean;
 }
 
-/** Window in which an `incomingHit` skill (counter / evade) is worth casting. */
-export const INCOMING_HIT_WINDOW_SEC = 0.6;
+/** Upper bound of the window in which an `incomingHit` skill (counter / evade) is worth casting. */
+export const INCOMING_HIT_WINDOW_SEC = 0.45;
+
+/**
+ * Per-skill reaction window: a dodge only helps if its i-frames still cover the hit when it lands
+ * (점멸 0.3s, 그림자 회피 0.35s), a counter only while its stance lasts. Capped by INCOMING_HIT_WINDOW_SEC.
+ */
+export function incomingHitWindowOf(def: ClassSkillDef): number {
+  const cover = def.fx?.move?.invulnSec ?? def.fx?.counterWindowSec ?? INCOMING_HIT_WINDOW_SEC;
+  return Math.min(INCOMING_HIT_WINDOW_SEC, cover);
+}
 
 function isSurvivalTriggered(def: ClassSkillDef, ctx: AutoSkillContext): boolean | null {
   const { when, value } = def.ai;
   if (when === 'hpBelow') return ctx.hpRatio < (value ?? 0.5);
   if (when === 'incomingHit') {
-    if (ctx.incomingHitSec != null && ctx.incomingHitSec >= 0 && ctx.incomingHitSec <= INCOMING_HIT_WINDOW_SEC) return true;
+    if (ctx.incomingHitSec != null && ctx.incomingHitSec >= 0 && ctx.incomingHitSec <= incomingHitWindowOf(def)) return true;
     // Fallback until the scene supplies telegraph timing (docs/13 §5): behave as an HP-threshold skill.
     return value != null ? ctx.hpRatio < value : false;
   }
@@ -223,7 +234,7 @@ export function pickAutoSkill(slots: readonly (ClassSkillDef | null)[], ctx: Aut
   // Same trigger condition gates both casting and MP reservation, so an ultimate that cannot fire
   // (e.g. `enemiesNear` unmet) never locks MP away from normal skills.
   const ultWanted = !!ult && conditionMet(ult, ctx);
-  if (ult && ultWanted && ready(ultIdx, ult)) return ultIdx;
+  if (ult && ultWanted && !ctx.survivalOnly && ready(ultIdx, ult)) return ultIdx;
 
   let survival: { i: number; def: ClassSkillDef } | null = null;
   let best: { i: number; def: ClassSkillDef } | null = null;
@@ -247,7 +258,7 @@ export function pickAutoSkill(slots: readonly (ClassSkillDef | null)[], ctx: Aut
     }
   }
   if (survival) return survival.i;
-  if (!best) return null;
+  if (!best || ctx.survivalOnly) return null;
 
   // If the next skill in the rotation is not affordable yet, bank MP (basic attack) instead of letting a
   // cheaper skill jump the queue — otherwise the cheapest skill monopolizes MP and the cycle collapses.

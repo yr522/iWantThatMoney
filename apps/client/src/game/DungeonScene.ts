@@ -31,6 +31,7 @@ import {
   getPrimarySkill,
   getUltimateSkill,
   pickAutoSkill,
+  type AutoSkillContext,
   resolveLoadoutDefs,
   rollEquipmentDropForZone,
   SkillSlotTimers,
@@ -39,6 +40,7 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
+import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
 export interface LootNotification {
@@ -417,6 +419,10 @@ export class DungeonScene {
   /** Equipped skill per loadout slot (null = empty); resolved once per run, loadout edits happen outside combat. */
   private skillSlots: (ClassSkillDef | null)[] = [];
   private skillTimers = new SkillSlotTimers();
+  /** CC / ground zones / channel / counter state for P2 skills (docs/13 §4). */
+  private skillRt = new SkillRuntime();
+  private skillHost: SkillHost = this.createSkillHost();
+  private zoneLayer = new PIXI.Graphics();
   private dashCd = 0;
   private invulnTimer = 0;
   private shieldTimer = 0;
@@ -516,6 +522,7 @@ export class DungeonScene {
       this.bgFarLayer,
       this.bgMidLayer,
       this.roadLayer,
+      this.zoneLayer,
       this.telegraphLayer,
       this.lootLayer,
       this.entityLayer,
@@ -1186,6 +1193,7 @@ export class DungeonScene {
 
   public triggerBasicAttack(fromUser = true) {
     if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused || this.basicAtkCd > 0) return;
+    if (this.skillRt.isChanneling()) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
@@ -1204,56 +1212,96 @@ export class DungeonScene {
   public triggerSkill(slot: number, fromUser = true) {
     if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused) return;
     const skill = this.skillSlots[slot];
-    if (!skill || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무): only dash can break it.
+    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnimTimer = 0.34;
-    const colorNum = parseInt(skill.color.replace('#', ''), 16);
 
     // Trigger dramatic horizontal skill cut-in banner on Ultimates
     if (skill.slotType === 'ultimate') {
       this.triggerCutIn(0, this.profile.nickname, skill.name, skill.color);
     }
 
-    if (skill.kind === 'heal' || skill.kind === 'shield') {
-      audioManager.playHeal();
-      const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
-      this.hp = Math.min(this.maxHp, this.hp + healAmt);
-      if (skill.kind === 'shield') this.shieldTimer = 4.5;
-      if (healAmt > 0) this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
-      this.spawnRingVfx(this.px, this.py - 30, 92, colorNum);
-    } else if (skill.kind === 'projectile') {
-      audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 54, this.pFacing * 680, 0, Math.round(this.atk * skill.powerMultiplier), colorNum);
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 34, this.pFacing * 620, 0, Math.round(this.atk * skill.powerMultiplier * 0.65), colorNum);
-    } else if (skill.kind === 'dash_slash') {
-      audioManager.playSlash();
-      this.spawnDashAfterimage();
-      const targetX = Math.max(80, Math.min(ARENA_W - 80, this.px + this.pFacing * 165));
-      this.spawnCrescentSmear((this.px + targetX) / 2, this.py - 46, 120, 0xffffff, colorNum);
-      this.px = targetX;
-      this.invulnTimer = Math.max(this.invulnTimer, 0.38);
-      this.hitEnemiesInRadius(this.px, this.py, skill.range * 0.9, Math.round(this.atk * skill.powerMultiplier), true);
-    } else if (skill.kind === 'burst_aoe') {
-      audioManager.playMagic();
-      this.screenShake = 0.28;
-      const cx = this.px + this.pFacing * 115;
-      this.spawnRingVfx(cx, this.py - 20, skill.range * 0.78, colorNum);
-      this.spawnSparkBurst(cx, this.py - 35, colorNum, 16);
-      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
-    } else {
-      audioManager.playSlash();
-      this.screenShake = 0.2;
-      const cx = this.px + this.pFacing * 76;
-      this.spawnCrescentSmear(cx, this.py - 48, 118, 0xffffff, colorNum);
-      this.hitEnemiesInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
-    }
+    castSkill(skill, this.skillHost, this.skillRt);
     this.emitHud();
+  }
+
+  /** Seconds until the soonest enemy wind-up that covers the player lands (null when none). Feeds `incomingHit`. */
+  private incomingHitSec(): number | null {
+    let best: number | null = null;
+    for (const en of this.enemies) {
+      if (en.hp <= 0 || en.telegraphTimer <= 0) continue;
+      const rx = en.telegraphRadius;
+      const ry = rx * 0.52;
+      if (Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry) > 1) continue;
+      if (best === null || en.telegraphTimer < best) best = en.telegraphTimer;
+    }
+    return best;
+  }
+
+  /** Scene adapter for the shared skill runtime (docs/13 §4). Legacy tuning keeps pre-P2 numbers. */
+  private createSkillHost(): SkillHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const scene = this;
+    const toTarget = (en: EnemyEntity): SkillTarget => ({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss });
+    return {
+      get atk() {
+        return scene.atk;
+      },
+      get maxHp() {
+        return scene.maxHp;
+      },
+      arenaW: ARENA_W,
+      tuning: { dashDist: 165, dashMargin: 80, dashCrescent: 120, dashRangeMult: 0.9, burstRingMult: 0.78, meleeCrescent: 118 },
+      player: () => ({ x: scene.px, y: scene.py, facing: scene.pFacing }),
+      setPlayerX: (x) => {
+        scene.px = Math.max(70, Math.min(ARENA_W - 80, x));
+      },
+      addInvuln: (sec) => {
+        scene.invulnTimer = Math.max(scene.invulnTimer, sec);
+      },
+      setShield: (sec) => {
+        scene.shieldTimer = sec;
+      },
+      healPlayer: (amount) => {
+        if (amount <= 0) return;
+        scene.hp = Math.min(scene.maxHp, scene.hp + amount);
+        scene.spawnFloatingText(scene.px, scene.py - 112, `+${amount}`, '#4ADE80');
+      },
+      targets: () => scene.enemies.filter((e) => e.hp > 0).map(toTarget),
+      // only survivors are returned: CC is never applied to a target the hit just killed
+      hitInRadius: (cx, cy, r, dmg, heavy) =>
+        scene.hitEnemiesInRadius(cx, cy, r, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
+      damageTarget: (id, dmg, heavy) => {
+        const en = scene.enemies.find((e) => e.id === id && e.hp > 0);
+        if (en) scene.damageEnemy(en, dmg, heavy);
+      },
+      moveTarget: (id, x, y) => {
+        const en = scene.enemies.find((e) => e.id === id && e.hp > 0);
+        if (!en || en.isBoss) return;
+        en.x = Math.max(55, Math.min(940, x));
+        en.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
+        en.vx = 0;
+      },
+      spawnProjectile: (x, y, vx, vy, dmg, color) => scene.spawnProjectile(x, y, vx, vy, dmg, color),
+      fx: {
+        ring: (x, y, r, c) => scene.spawnRingVfx(x, y, r, c),
+        spark: (x, y, c, n) => scene.spawnSparkBurst(x, y, c, n),
+        crescent: (x, y, r, i, o) => scene.spawnCrescentSmear(x, y, r, i, o),
+        afterimage: () => scene.spawnDashAfterimage(),
+        text: (x, y, s, c) => scene.spawnFloatingText(x, y, s, c),
+        shake: (sec) => {
+          scene.screenShake = sec;
+        },
+      },
+    };
   }
 
   public triggerDash() {
     if (this.inputLocked || this.status !== 'fighting' || this.paused || this.dashCd > 0) return;
+    this.skillRt.cancelChannel();
     this.dashCd = 1.5;
     this.invulnTimer = 0.45;
     this.spawnDashAfterimage();
@@ -1286,26 +1334,30 @@ export class DungeonScene {
     this.emitHud();
   }
 
-  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean) {
-    let hitAny = false;
+  /** Damages every living enemy in range; returns the enemies that were hit (CC is applied by the caller). */
+  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean): EnemyEntity[] {
+    const hit: EnemyEntity[] = [];
     for (const en of this.enemies) {
       if (en.hp <= 0) continue;
       const dist = Math.hypot(en.x - cx, (en.y - cy) * 1.35);
       if (dist <= radius) {
+        hit.push(en);
         this.damageEnemy(en, baseDmg, heavy);
-        hitAny = true;
       }
     }
-    if (hitAny && heavy) {
+    if (hit.length > 0 && heavy) {
       this.hitStopTimer = 0.045; // Crisp 45ms hit-stop!
     }
+    return hit;
   }
 
   private damageEnemy(en: EnemyEntity, baseDmg: number, heavy: boolean) {
-    const isCrit = Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
     this.comboCount += 1;
     this.comboTimer = 2.6;
-    const dmg = Math.round(baseDmg * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
+    // Sanctuary ATK buff (player standing in zone) × stagger vulnerability (boss hit by 올려베기)
+    const mods = this.skillRt.playerAtkMult(this.px, this.py) * this.skillRt.damageTakenMultOf(en.id);
+    const dmg = Math.round(baseDmg * mods * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
     en.hp = Math.max(0, en.hp - dmg);
     en.hurtFlash = 0.14;
     en.squashTimer = 0.16;
@@ -1675,10 +1727,24 @@ export class DungeonScene {
       const isAdvancing = this.encounterState === 'advancing';
       const hasManualInput = dx !== 0 || dy !== 0;
 
+      const channeling = this.skillRt.isChanneling();
       // Clean, decisive AUTO-HUNT AI (no kiting/evasion jitter, always attacks cleanly in center!)
-      if (this.autoHunt && !hasManualInput) {
+      if (this.autoHunt && !hasManualInput && !channeling) {
         // 1. Auto-potion (HP / MP) at the player's configured thresholds
         for (const r of this.potionCtl.autoUse(this.hp, this.mp)) this.applyPotionResult(r);
+        const autoCtx: AutoSkillContext = {
+          mp: this.mp,
+          maxMp: this.maxMp,
+          hpRatio: this.hp / Math.max(1, this.maxHp),
+          cooldowns: this.skillTimers.cooldowns,
+          readyAt: this.skillTimers.readyAt,
+          enemiesInRange: (range: number) => {
+            let n = 0;
+            for (const e of aliveEnemies) if (Math.hypot(e.x - this.px, e.y - this.py) <= range) n++;
+            return n;
+          },
+          incomingHitSec: this.incomingHitSec(),
+        };
         if (!isAdvancing && aliveEnemies.length > 0) {
           // 2. Engaged combat: approach nearest enemy directly and attack without hesitation
           let nearest = aliveEnemies[0];
@@ -1697,22 +1763,19 @@ export class DungeonScene {
           this.pFacing = ddx >= 0 ? 1 : -1;
 
           if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 36) {
-            if (Math.abs(ddx) > desiredDist) dx = Math.sign(ddx);
-            if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
+            // Still approaching: only survival skills (evade / counter / emergency heal) may fire.
+            autoCtx.survivalOnly = true;
+            const slot = pickAutoSkill(this.skillSlots, autoCtx);
+            if (slot !== null) {
+              // dodge / heal this frame; don't walk back into the wind-up on the same frame
+              this.triggerSkill(slot, false);
+            } else {
+              if (Math.abs(ddx) > desiredDist) dx = Math.sign(ddx);
+              if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
+            }
           } else {
             // Auto skill cycle (docs/13 §5): ultimate → survival → rotation by priority / longest idle.
-            const slot = pickAutoSkill(this.skillSlots, {
-              mp: this.mp,
-              maxMp: this.maxMp,
-              hpRatio: this.hp / Math.max(1, this.maxHp),
-              cooldowns: this.skillTimers.cooldowns,
-              readyAt: this.skillTimers.readyAt,
-              enemiesInRange: (range) => {
-                let n = 0;
-                for (const e of aliveEnemies) if (Math.hypot(e.x - this.px, e.y - this.py) <= range) n++;
-                return n;
-              },
-            });
+            const slot = pickAutoSkill(this.skillSlots, autoCtx);
             if (slot !== null) this.triggerSkill(slot, false);
             else this.triggerBasicAttack(false);
           }
@@ -1744,6 +1807,12 @@ export class DungeonScene {
       } else {
         // Monsters alive in center -> map scrolling stays strictly 0!
         this.scrollSpeed = 0;
+      }
+
+      // Rooted while channeling (연환 검무)
+      if (channeling) {
+        dx = 0;
+        dy = 0;
       }
 
       // Manual right-walk scroll support when AUTO is OFF and no engaged pack
@@ -1780,7 +1849,12 @@ export class DungeonScene {
         for (const l of this.lootDrops) l.x -= worldShift;
         for (const v of this.vfxList) v.g.x -= worldShift;
         for (const p of this.particles) p.g.x -= worldShift;
+        this.skillRt.shiftX(-worldShift);
       }
+
+      // Skill runtime: CC timers, ground zones (heal / fire / sanctuary), channel hits, counter window
+      this.skillRt.tick(dt, this.skillHost);
+      this.skillRt.drawZones(this.zoneLayer);
 
       // Spawn next encounter pack quickly when road is clear
       if (aliveEnemies.length === 0) {
@@ -1951,6 +2025,14 @@ export class DungeonScene {
         en.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
         en.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
 
+        // Crowd control (P2 skills): stunned / frozen / airborne mobs drop their wind-up; bosses resist and keep it.
+        const canAct = this.skillRt.canAct(en.id);
+        if (!canAct && !en.isBoss && en.telegraphTimer > 0) {
+          en.telegraphTimer = 0;
+          en.attackTimer = Math.max(en.attackTimer, 0.6);
+        }
+        if (en.sprite && en.hurtFlash <= 0) en.sprite.tint = this.skillRt.isFrozen(en.id) ? 0xa5f3fc : 0xffffff;
+
         if (en.telegraphTimer > 0) {
           en.telegraphTimer -= dt;
           const progress = 1 - en.telegraphTimer / (en.isBoss ? 1.1 : 0.85);
@@ -1964,9 +2046,14 @@ export class DungeonScene {
             const rx = en.telegraphRadius;
             const ry = en.telegraphRadius * 0.52;
             const normDist = Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry);
-            if (normDist <= 1 && this.invulnTimer <= 0) {
+            const counter = normDist <= 1 && this.invulnTimer <= 0 ? this.skillRt.tryConsumeCounter() : null;
+            if (counter) {
+              // 성광 반격: the first hit inside the stance window is negated and answered.
+              castCounterStrike(counter, this.skillHost, this.skillRt, en.x);
+            } else if (normDist <= 1 && this.invulnTimer <= 0) {
               const raw = Math.max(5, en.atk - Math.floor(this.def * 0.45));
-              const dmg = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
+              const shielded = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
+              const dmg = Math.max(1, Math.round(shielded * this.skillRt.playerDamageTakenMult(this.px, this.py)));
               this.hp = Math.max(0, this.hp - dmg);
               this.invulnTimer = 0.55;
               this.screenShake = 0.2;
@@ -1978,14 +2065,14 @@ export class DungeonScene {
               }
             }
           }
-        } else if (!isAdvancing) {
+        } else if (!isAdvancing && canAct) {
           const dxE = this.px - en.x;
           const dyE = this.py - en.y;
           const dist = Math.hypot(dxE, dyE);
           en.facing = dxE >= 0 ? 1 : -1;
 
           if (dist > (en.isBoss ? 92 : 68)) {
-            const spd = en.phase === 2 ? en.speed * 1.25 : en.speed;
+            const spd = (en.phase === 2 ? en.speed * 1.25 : en.speed) * this.skillRt.moveMult(en.id);
             en.x += (dxE / dist) * spd * dt;
             en.y += (dyE / dist) * (spd * 0.72) * dt;
           }
@@ -2000,7 +2087,7 @@ export class DungeonScene {
           }
         }
 
-        en.container.position.set(en.x, en.y);
+        en.container.position.set(en.x, en.y - this.skillRt.liftOf(en.id));
         en.container.zIndex = Math.round(en.y);
       }
 

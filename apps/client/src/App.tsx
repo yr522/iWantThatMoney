@@ -573,10 +573,18 @@ export function App() {
         bossSceneRef.current = scene;
         scene.init();
       }
+      // Dev-only inspection handle for in-browser QA (stripped from production builds).
+      if (import.meta.env.DEV) {
+        (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
+          dungeon: dungeonSceneRef.current,
+          boss: bossSceneRef.current,
+        };
+      }
     })();
 
     return () => {
       destroyed = true;
+      if (import.meta.env.DEV) delete (window as unknown as { __moraScenes?: unknown }).__moraScenes;
       netRef.current?.disconnect();
       netRef.current = null;
       plazaSceneRef.current?.destroy();

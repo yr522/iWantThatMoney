@@ -20,6 +20,10 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
+import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
+
+/** Skill-runtime target id of the raid boss (seals use their own ids). */
+const BOSS_TARGET_ID = 'boss';
 import type { SkillCutInData } from '../components/CombatHudShared';
 
 export interface BossRaidHudSnapshot {
@@ -188,6 +192,10 @@ export class BossRaidScene {
   /** Equipped skill per loadout slot (null = empty); resolved once per raid. */
   private skillSlots: (ClassSkillDef | null)[] = [];
   private skillTimers = new SkillSlotTimers();
+  /** CC / ground zones / channel / counter state for P2 skills (docs/13 §4). */
+  private skillRt = new SkillRuntime();
+  private skillHost: SkillHost = this.createSkillHost();
+  private zoneLayer = new PIXI.Graphics();
   private dashCd = 0;
   private invulnTimer = 0;
   private shieldTimer = 0;
@@ -262,7 +270,7 @@ export class BossRaidScene {
     this.app.stage.addChild(this.root);
     this.root.addChild(this.worldLayer);
     this.buildCathedralArena();
-    this.worldLayer.addChild(this.telegraphLayer, this.entityLayer, this.vfxLayer);
+    this.worldLayer.addChild(this.zoneLayer, this.telegraphLayer, this.entityLayer, this.vfxLayer);
 
     this.buildPlayer();
     if (this.withAiCompanion) this.buildAiCompanion();
@@ -469,6 +477,7 @@ export class BossRaidScene {
 
   public triggerBasicAttack() {
     if (this.inputLocked || this.status !== 'fighting' || this.basicAtkCd > 0) return;
+    if (this.skillRt.isChanneling()) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
@@ -486,12 +495,12 @@ export class BossRaidScene {
   public triggerSkill(slot: number) {
     if (this.inputLocked || this.status !== 'fighting') return;
     const skill = this.skillSlots[slot];
-    if (!skill || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무): only dash can break it.
+    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnimTimer = 0.34;
-    const colorNum = parseInt(skill.color.replace('#', ''), 16);
 
     if (skill.slotType === 'ultimate') {
       this.cutInSeq += 1;
@@ -507,44 +516,77 @@ export class BossRaidScene {
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);
     }
 
-    if (skill.kind === 'heal' || skill.kind === 'shield') {
-      audioManager.playHeal();
-      const healAmt = Math.round(this.maxHp * skill.powerMultiplier);
-      this.hp = Math.min(this.maxHp, this.hp + healAmt);
-      if (skill.kind === 'shield') this.shieldTimer = 4.5;
-      if (healAmt > 0) this.spawnFloatingText(this.px, this.py - 110, `+${healAmt} HP`, '#4ADE80');
-      this.spawnRingVfx(this.px, this.py - 30, 92, colorNum);
-    } else if (skill.kind === 'projectile') {
-      audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 54, this.pFacing * 680, 0, Math.round(this.atk * skill.powerMultiplier), colorNum);
-      this.spawnProjectile(this.px + this.pFacing * 30, this.py - 34, this.pFacing * 620, 0, Math.round(this.atk * skill.powerMultiplier * 0.65), colorNum);
-    } else if (skill.kind === 'dash_slash') {
-      audioManager.playSlash();
-      this.spawnDashAfterimage();
-      const targetX = Math.max(70, Math.min(ARENA_W - 70, this.px + this.pFacing * 175));
-      this.spawnCrescentSmear((this.px + targetX) / 2, this.py - 46, 125, 0xffffff, colorNum);
-      this.px = targetX;
-      this.invulnTimer = Math.max(this.invulnTimer, 0.38);
-      this.hitTargetsInRadius(this.px, this.py, skill.range * 0.95, Math.round(this.atk * skill.powerMultiplier), true);
-    } else if (skill.kind === 'burst_aoe') {
-      audioManager.playMagic();
-      this.screenShake = 0.28;
-      const cx = this.px + this.pFacing * 115;
-      this.spawnRingVfx(cx, this.py - 20, skill.range * 0.8, colorNum);
-      this.spawnSparkBurst(cx, this.py - 35, colorNum, 16);
-      this.hitTargetsInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
-    } else {
-      audioManager.playSlash();
-      this.screenShake = 0.2;
-      const cx = this.px + this.pFacing * 76;
-      this.spawnCrescentSmear(cx, this.py - 48, 120, 0xffffff, colorNum);
-      this.hitTargetsInRadius(cx, this.py, skill.range, Math.round(this.atk * skill.powerMultiplier), true);
-    }
+    castSkill(skill, this.skillHost, this.skillRt);
     this.emitHud();
+  }
+
+  /** Scene adapter for the shared skill runtime (docs/13 §4). Targets: boss ('boss') + phase-2 seals (immovable). */
+  private createSkillHost(): SkillHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const scene = this;
+    return {
+      get atk() {
+        return scene.atk;
+      },
+      get maxHp() {
+        return scene.maxHp;
+      },
+      arenaW: ARENA_W,
+      tuning: { dashDist: 175, dashMargin: 70, dashCrescent: 125, dashRangeMult: 0.95, burstRingMult: 0.8, meleeCrescent: 120 },
+      player: () => ({ x: scene.px, y: scene.py, facing: scene.pFacing }),
+      setPlayerX: (x) => {
+        scene.px = Math.max(55, Math.min(ARENA_W - 55, x));
+      },
+      addInvuln: (sec) => {
+        scene.invulnTimer = Math.max(scene.invulnTimer, sec);
+      },
+      setShield: (sec) => {
+        scene.shieldTimer = sec;
+      },
+      healPlayer: (amount) => {
+        if (amount <= 0) return;
+        scene.hp = Math.min(scene.maxHp, scene.hp + amount);
+        scene.spawnFloatingText(scene.px, scene.py - 112, `+${amount}`, '#4ADE80');
+      },
+      targets: () => scene.liveTargets(),
+      // CC only reaches a living boss: seals are inert objects and never receive crowd control
+      hitInRadius: (cx, cy, r, dmg, heavy) =>
+        scene.hitTargetsInRadius(cx, cy, r, dmg, heavy).filter((t) => t.id === BOSS_TARGET_ID && scene.bossHp > 0),
+      damageTarget: (id, dmg, heavy) => {
+        if (id === BOSS_TARGET_ID) {
+          if (scene.bossHp > 0) scene.damageBoss(dmg, heavy);
+          return;
+        }
+        const s = scene.seals.find((x) => x.id === id && x.hp > 0);
+        if (s) scene.damageSeal(s, dmg);
+      },
+      moveTarget: () => {
+        // boss and seals are immovable
+      },
+      spawnProjectile: (x, y, vx, vy, dmg, color) => scene.spawnProjectile(x, y, vx, vy, dmg, color),
+      fx: {
+        ring: (x, y, r, c) => scene.spawnRingVfx(x, y, r, c),
+        spark: (x, y, c, n) => scene.spawnSparkBurst(x, y, c, n),
+        crescent: (x, y, r, i, o) => scene.spawnCrescentSmear(x, y, r, i, o),
+        afterimage: () => scene.spawnDashAfterimage(),
+        text: (x, y, s, c) => scene.spawnFloatingText(x, y, s, c),
+        shake: (sec) => {
+          scene.screenShake = sec;
+        },
+      },
+    };
+  }
+
+  private liveTargets(): SkillTarget[] {
+    const out: SkillTarget[] = [];
+    if (this.bossHp > 0) out.push({ id: BOSS_TARGET_ID, x: this.bossX, y: this.bossY, isBoss: true });
+    for (const s of this.seals) if (s.hp > 0) out.push({ id: s.id, x: s.x, y: s.y, isBoss: true });
+    return out;
   }
 
   public triggerDash() {
     if (this.inputLocked || this.status !== 'fighting' || this.dashCd > 0) return;
+    this.skillRt.cancelChannel();
     this.dashCd = 1.4;
     this.invulnTimer = 0.48;
     this.spawnDashAfterimage();
@@ -589,26 +631,28 @@ export class BossRaidScene {
     this.triggerPotion('mp');
   }
 
-  private hitTargetsInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean) {
-    let hitAny = false;
+  /** Damages seals + boss in range; returns what was hit (CC is applied by the caller). */
+  private hitTargetsInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean): SkillTarget[] {
+    const hit: SkillTarget[] = [];
     // Check seals first
     for (const s of this.seals) {
       if (s.hp <= 0) continue;
       if (Math.hypot(s.x - cx, (s.y - cy) * 1.35) <= radius + 20) {
+        hit.push({ id: s.id, x: s.x, y: s.y, isBoss: true });
         this.damageSeal(s, baseDmg);
-        hitAny = true;
       }
     }
     // Check boss
     if (this.bossHp > 0 && Math.hypot(this.bossX - cx, (this.bossY - cy) * 1.35) <= radius + 36) {
+      hit.push({ id: BOSS_TARGET_ID, x: this.bossX, y: this.bossY, isBoss: true });
       this.damageBoss(baseDmg, heavy);
-      hitAny = true;
     }
-    if (hitAny && heavy) this.hitStopTimer = 0.045;
+    if (hit.length > 0 && heavy) this.hitStopTimer = 0.045;
+    return hit;
   }
 
   private damageSeal(s: SealEntity, baseDmg: number) {
-    const dmg = Math.round(baseDmg * 1.15);
+    const dmg = Math.round(baseDmg * 1.15 * this.skillRt.playerAtkMult(this.px, this.py));
     s.hp = Math.max(0, s.hp - dmg);
     audioManager.playHit();
     this.spawnSparkBurst(s.x, s.y - 24, 0xfacc15, 8);
@@ -623,8 +667,10 @@ export class BossRaidScene {
   private damageBoss(baseDmg: number, heavy: boolean) {
     const sealsAlive = this.seals.filter((s) => s.hp > 0).length;
     const sealReduction = sealsAlive > 0 ? 0.55 : 1.0;
-    const isCrit = Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
-    const dmg = Math.max(1, Math.round(baseDmg * sealReduction * (isCrit ? this.critDamageMult : 0.94 + Math.random() * 0.14)));
+    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    // Sanctuary ATK buff × stagger vulnerability (올려베기 on a boss)
+    const mods = this.skillRt.playerAtkMult(this.px, this.py) * this.skillRt.damageTakenMultOf(BOSS_TARGET_ID);
+    const dmg = Math.max(1, Math.round(baseDmg * sealReduction * mods * (isCrit ? this.critDamageMult : 0.94 + Math.random() * 0.14)));
 
     this.bossHp = Math.max(0, this.bossHp - dmg);
     this.bossHurtFlash = 0.12;
@@ -730,6 +776,15 @@ export class BossRaidScene {
     if (this.invulnTimer > 0) return;
 
     let hit = false;
+    const resolveHit = () => {
+      const counter = this.skillRt.tryConsumeCounter();
+      if (counter) {
+        // 성광 반격: the first hit inside the stance window is negated and answered.
+        castCounterStrike(counter, this.skillHost, this.skillRt, this.bossX);
+        return true;
+      }
+      return false;
+    };
     if (tg.kind === 'circle') {
       const rx = tg.radius;
       const ry = tg.radius * 0.52;
@@ -745,9 +800,10 @@ export class BossRaidScene {
       hit = Math.abs(this.px - tg.x) <= tg.radius || Math.abs(this.py - tg.y) <= tg.radius * 0.65;
     }
 
-    if (hit) {
+    if (hit && !resolveHit()) {
       const raw = Math.max(10, tg.damage - Math.floor(this.def * 0.4));
-      const dmg = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
+      const shielded = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
+      const dmg = Math.max(1, Math.round(shielded * this.skillRt.playerDamageTakenMult(this.px, this.py)));
       this.hp = Math.max(0, this.hp - dmg);
       this.invulnTimer = 0.6;
       audioManager.playHit();
@@ -888,6 +944,11 @@ export class BossRaidScene {
       if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) dy -= 1;
       if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) dy += 1;
 
+      // Rooted while channeling (연환 검무)
+      if (this.skillRt.isChanneling()) {
+        dx = 0;
+        dy = 0;
+      }
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
         const len = Math.hypot(dx, dy);
@@ -954,10 +1015,12 @@ export class BossRaidScene {
       const dxb = this.px - this.bossX;
       const dyb = this.py - this.bossY;
       const distB = Math.hypot(dxb, dyb);
-      if (this.telegraphs.length === 0) {
+      // Boss CC (resisted: stun/freeze ×0.3, slow ≥60% speed). Already-cast telegraphs still land.
+      const bossCanAct = this.skillRt.canAct(BOSS_TARGET_ID);
+      if (this.telegraphs.length === 0 && bossCanAct) {
         this.bossFacing = dxb >= 0 ? 1 : -1;
         if (distB > 135) {
-          const bSpd = this.bossPhase === 2 ? 105 : 78;
+          const bSpd = (this.bossPhase === 2 ? 105 : 78) * this.skillRt.moveMult(BOSS_TARGET_ID);
           this.bossX += (dxb / distB) * bSpd * dt;
           this.bossY = Math.max(ARENA_MIN_Y + 15, Math.min(ARENA_MAX_Y - 15, this.bossY + (dyb / distB) * bSpd * 0.7 * dt));
         }
@@ -965,11 +1028,15 @@ export class BossRaidScene {
       this.bossContainer.position.set(this.bossX, this.bossY);
       this.bossContainer.zIndex = Math.round(this.bossY);
 
-      this.bossPatternCd -= dt;
+      if (bossCanAct) this.bossPatternCd -= dt;
       if (this.bossPatternCd <= 0) {
         this.triggerNextBossPattern();
         this.bossPatternCd = this.bossPhase === 2 ? 2.6 : 3.4;
       }
+
+      // Skill runtime: CC timers, ground zones, channel hits, counter window
+      this.skillRt.tick(dt, this.skillHost);
+      this.skillRt.drawZones(this.zoneLayer);
 
       // Draw & update Seals HP bars
       for (const s of this.seals) {
@@ -1014,8 +1081,10 @@ export class BossRaidScene {
         }
 
         if (tg.timer <= 0) {
-          this.detonateTelegraph(tg);
           this.telegraphs.splice(i, 1);
+          this.detonateTelegraph(tg);
+          // A counter riposte can kill the boss here (victory clears `telegraphs`) — stop iterating.
+          if (this.status !== 'fighting') break;
         }
       }
     }

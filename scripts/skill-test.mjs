@@ -8,41 +8,43 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
 const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b));
 
-// --- loadout: legacy save gets classic Z/X/C ---
+// --- loadout: legacy save keeps classic Z/X/C; Lv.3/8 unlocks fill F/G, Lv.13 has no free slot ---
 for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   const ids = S.STARTER_CLASSES[cid].skills.map((s) => s.id);
   const n = S.computeSkillLoadout({ classId: cid, level: 20 });
-  eq(n.skillLoadout, [ids[0], ids[1], ids[2], null, null], cid + ' legacy layout');
+  eq(n.skillLoadout, [ids[0], ids[1], ids[2], ids[3], ids[4]], cid + ' legacy layout');
+  eq(S.computeSkillLoadout({ classId: cid, level: 1 }).skillLoadout, [ids[0], ids[1], ids[2], null, null], cid + ' Lv.1 layout');
   eq(n.skillUnlocksSeen, ids, cid + ' seen');
   const p = S.normalizeSkillLoadout({ classId: cid, level: 20 });
   ok(S.normalizeSkillLoadout(p) === p, cid + ' idempotent (same object)');
 }
 // --- garbage input repaired ---
-let n = S.computeSkillLoadout({ classId: 'knight', level: 5, skillLoadout: ['knight_e', 'knight_q', 'knight_q', 'mage_q', 42, 'x'], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
+let n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_e', 'knight_q', 'knight_q', 'mage_q', 42, 'x'], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
 eq(n.skillLoadout, ['knight_w', 'knight_q', 'knight_e', null, null], 'invalid slots dropped, damaged Z repaired with unequipped knight_w, ult refilled');
 // player emptied a seen normal skill: stays empty
-n = S.computeSkillLoadout({ classId: 'knight', level: 5, skillLoadout: ['knight_q', null, 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
+n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', null, 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
 eq(n.skillLoadout, ['knight_q', null, 'knight_e', null, null], 'emptied slot preserved');
 // ult slot cannot be emptied
-n = S.computeSkillLoadout({ classId: 'knight', level: 5, skillLoadout: ['knight_q', 'knight_w', null, null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
+n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_w', null, null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
 eq(n.skillLoadout[2], 'knight_e', 'ult slot always filled');
 // short array / non-array
 eq(S.computeSkillLoadout({ classId: 'mage', level: 1, skillLoadout: 'bad' }).skillLoadout, ['mage_q', 'mage_w', 'mage_e', null, null], 'non-array loadout');
 // unknown class seen ids filtered
 eq(S.computeSkillLoadout({ classId: 'mage', level: 1, skillLoadout: [], skillUnlocksSeen: ['knight_q'] }).skillUnlocksSeen, ['mage_q', 'mage_w', 'mage_e'], 'foreign seen filtered');
-// newly unlocked skill auto-equips into first empty normal slot (simulate with fake future skill)
-const knight = S.STARTER_CLASSES.knight;
-const fake = { ...knight.skills[0], id: 'knight_fake', unlockLevel: 3 };
-knight.skills.push(fake);
-n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
+// newly unlocked skill auto-equips into first empty normal slot (real knight_a, Lv.3)
+const seen3 = ['knight_q', 'knight_w', 'knight_e'];
+n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: seen3 });
 eq(n.skillLoadout[3], null, 'locked skill not equipped');
-n = S.computeSkillLoadout({ classId: 'knight', level: 3, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
-eq(n.skillLoadout, ['knight_q', 'knight_w', 'knight_e', 'knight_fake', null], 'new unlock auto-equipped into F');
-n = S.computeSkillLoadout({ classId: 'knight', level: 3, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e', 'knight_fake'] });
+n = S.computeSkillLoadout({ classId: 'knight', level: 3, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: seen3 });
+eq(n.skillLoadout, ['knight_q', 'knight_w', 'knight_e', 'knight_a', null], 'new unlock auto-equipped into F');
+n = S.computeSkillLoadout({ classId: 'knight', level: 3, skillLoadout: ['knight_q', 'knight_w', 'knight_e', null, null], skillUnlocksSeen: [...seen3, 'knight_a'] });
 eq(n.skillLoadout[3], null, 'seen skill not re-equipped');
-n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_w', 'knight_e', 'knight_fake', null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e', 'knight_fake'] });
+n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_w', 'knight_e', 'knight_a', null], skillUnlocksSeen: [...seen3, 'knight_a'] });
 eq(n.skillLoadout[3], null, 'equipped but locked (level rollback) removed');
-knight.skills.pop();
+// Lv.13: 5 normal skills > 4 normal slots → existing build kept, knight_c waits for the player's choice
+n = S.computeSkillLoadout({ classId: 'knight', level: 13, skillLoadout: ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b'], skillUnlocksSeen: [...seen3, 'knight_a', 'knight_b'] });
+eq(n.skillLoadout, ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b'], 'Lv.13 keeps current build');
+ok(n.skillUnlocksSeen.includes('knight_c'), 'Lv.13 skill marked seen');
 
 // --- companions helpers ---
 eq(S.getUltimateSkill('mage').id, 'mage_e', 'ultimate helper');
@@ -90,7 +92,7 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
 }
 // --- Codex P1 QA regressions ---
 // #4 duplicate id must not leave a permanently empty slot
-n = S.computeSkillLoadout({ classId: 'knight', level: 5, skillLoadout: ['knight_q', 'knight_q', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
+n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_q', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
 eq(n.skillLoadout, ['knight_q', 'knight_w', 'knight_e', null, null], 'duplicate slot repaired');
 // #1 healer: survival heal under 72% is intentionally preferred over Z (docs/13 §5-4)
 eq(S.pickAutoSkill(defs('healer'), ctx({ mp: 30, hpRatio: 0.7, cooldowns: [0, 0, 5, 0, 0] })), 1, 'healer heal first at 70% hp');
@@ -105,5 +107,49 @@ eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 20, cooldowns: [0, 0, 5, 0, 0], ready
 eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 28, cooldowns: [0, 0, 5, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'casts X once affordable');
 // deadlock guard: reservation dropped when cost+ult exceeds the MP pool
 eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 30, maxMp: 60, cooldowns: [0, 0, 1, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'reserve skipped when pool too small');
+// --- P2 data sanity: 6 skills per class, 1 ultimate, unlock 1/1/1/3/8/13, kind-specific fx present ---
+for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+  const sk = S.STARTER_CLASSES[cid].skills;
+  eq(sk.length, 6, cid + ' has 6 skills');
+  eq(sk.filter((s) => s.slotType === 'ultimate').length, 1, cid + ' one ultimate');
+  eq(sk.map((s) => s.unlockLevel).sort((a, b) => a - b), [1, 1, 1, 3, 8, 13], cid + ' unlock levels');
+  for (const s of sk) {
+    const fx = s.fx ?? {};
+    const need = { dash_stun: fx.cc && fx.move, pull: fx.pull, counter: fx.counterWindowSec, reposition: fx.move, nova: fx.cc, zone: fx.zone, launch: fx.cc, channel: fx.channel }[s.kind];
+    if (need !== undefined) ok(!!need, s.id + ' has fx for ' + s.kind);
+    ok(s.mpCost > 0 && s.cooldownSec > 0, s.id + ' cost/cd');
+  }
+}
+// survivalOnly (still approaching): offense + ultimate suppressed, survival allowed
+{
+  const k = S.resolveLoadoutDefs({ classId: 'mage', level: 8 }); // mage_q, mage_w, mage_e, mage_a(blink), mage_b
+  eq(S.pickAutoSkill(k, ctx({ survivalOnly: true })), null, 'survivalOnly blocks ult/offense');
+  eq(S.pickAutoSkill(k, ctx({ survivalOnly: true, incomingHitSec: 0.25 })), 3, 'survivalOnly allows blink on incoming hit');
+  eq(S.pickAutoSkill(k, ctx({ survivalOnly: true, incomingHitSec: 0.4 })), null, 'blink waits until its 0.3s i-frames cover the hit');
+  eq(S.pickAutoSkill(k, ctx({ survivalOnly: true, incomingHitSec: 0.9 })), null, 'incoming hit too far → no blink');
+}
+// counter (knight_c) only on an incoming hit, never as filler
+{
+  const k = [S.getSkillDef('knight', 'knight_c'), null, null, null, null];
+  eq(S.pickAutoSkill(k, ctx()), null, 'counter not used without incoming hit');
+  eq(S.pickAutoSkill(k, ctx({ incomingHitSec: 0.4 })), 0, 'counter on incoming hit (stance 0.6s, window capped 0.45s)');
+  eq(S.incomingHitWindowOf(S.getSkillDef('swordsman', 'sword_a')), 0.35, 'dodge window = i-frames');
+}
+// full 5-slot rotation at Lv.13 (default build): every equipped skill fires in 60s of engaged combat
+for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+  const slots = S.resolveLoadoutDefs({ classId: cid, level: 13 });
+  const maxMp = S.STARTER_CLASSES[cid].baseMp + 12 * 10;
+  const t = new S.SkillSlotTimers();
+  let mp = maxMp, now = 0; const casts = [0, 0, 0, 0, 0];
+  for (let step = 0; step < 600; step++) {
+    const dt = 0.1; now += dt; t.tick(dt, now); mp = Math.min(maxMp, mp + 5 * dt);
+    const hpRatio = step % 100 > 70 ? 0.4 : 1;
+    const incomingHitSec = step % 25 === 0 ? 0.2 : null;
+    const s = S.pickAutoSkill(slots, { mp, maxMp, hpRatio, cooldowns: t.cooldowns, readyAt: t.readyAt, enemiesInRange: () => 3, incomingHitSec });
+    if (s != null) { mp -= slots[s].mpCost; t.start(s, slots[s].cooldownSec); casts[s]++; }
+  }
+  console.log('60s Lv13', cid, slots.map((d) => d?.id), casts);
+  ok(casts.every((c) => c > 0), cid + ' Lv13 all 5 slots cycle');
+}
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

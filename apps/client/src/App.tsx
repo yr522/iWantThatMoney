@@ -35,6 +35,7 @@ import {
   POTION_SCHEMA_VERSION,
   adjustPotionStock,
   migratePotionsV1,
+  normalizeSkillLoadout,
   normalizePotionSettings,
   applyCosmetic,
   createEmptyGear,
@@ -156,7 +157,7 @@ function loadProfile(): CharacterProfile | null {
           ? 0
           : Math.max(0, Math.min(Math.floor(parsed.exp || 0), normalizedMaxExp - 1));
     }
-    return {
+    return normalizeSkillLoadout({
       ...parsed,
       level: normalizedLevel,
       maxExp: normalizedMaxExp,
@@ -165,7 +166,7 @@ function loadProfile(): CharacterProfile | null {
       honorPoints: Math.max(0, Math.floor(parsed.honorPoints ?? 0)),
       bossEpicPityCount: Math.max(0, Math.floor(parsed.bossEpicPityCount ?? 0)),
       lastActiveAt: parsed.lastActiveAt ?? Date.now(),
-    };
+    });
   } catch {
     return null;
   }
@@ -183,6 +184,11 @@ function loadQuests(): QuestState {
 export function App() {
   const [savedProfile] = useState<CharacterProfile | null>(() => loadProfile());
   const [profile, setProfile] = useState<CharacterProfile | null>(() => loadProfile());
+  // Skill loadout follows level / class: auto-equips newly unlocked skills (new character, level-up, restore).
+  // normalizeSkillLoadout returns the same object when nothing changes, so this never loops.
+  useEffect(() => {
+    setProfile((prev) => (prev ? normalizeSkillLoadout(prev) : prev));
+  }, [profile?.level, profile?.classId]);
   const [screen, setScreen] = useState<ScreenMode>('title');
   const [worldLight, setWorldLight] = useState<number>(() => {
     const raw = localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
@@ -884,7 +890,7 @@ export function App() {
       const res = await fetch(`http://${host}:2567/api/profile/${encodeURIComponent(code.toUpperCase())}`);
       const data = (await res.json()) as { ok: boolean; profile?: CharacterProfile; error?: string };
       if (!data.ok || !data.profile) return { ok: false, msg: data.error ?? '복구 코드를 찾을 수 없습니다.' };
-      setProfile(migratePotionsV1(data.profile));
+      setProfile(normalizeSkillLoadout(migratePotionsV1(data.profile)));
       const restoredElapsed = data.profile.lastActiveAt
         ? Math.floor((Date.now() - data.profile.lastActiveAt) / 1000)
         : 0;

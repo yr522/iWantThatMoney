@@ -12,11 +12,13 @@ import {
   WEAPON_META,
   BASE_CRIT_DAMAGE_MULT,
   computeEquippedBonus,
+  resolveLoadoutDefs,
   rollEquipmentDropForLevel,
+  SkillSlotTimers,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
 import type { SkillCutInData } from '../components/CombatHudShared';
 
@@ -32,7 +34,10 @@ export interface BossRaidHudSnapshot {
   patternAlert: string | null;
   elapsedSec: number;
   comboCount: number;
-  cooldowns: [number, number, number];
+  /** Remaining cooldown per loadout slot (index = slot, see docs/13 §2). */
+  cooldowns: number[];
+  /** Equipped skill id per loadout slot (null = empty), as the scene resolved it for this run. */
+  skillIds: (string | null)[];
   dashCooldown: number;
   shieldActive: boolean;
   hpPotions: number;
@@ -180,7 +185,9 @@ export class BossRaidScene {
   private elapsedSec = 0;
   private attackAnimTimer = 0;
   private basicAtkCd = 0;
-  private skillCds: [number, number, number] = [0, 0, 0];
+  /** Equipped skill per loadout slot (null = empty); resolved once per raid. */
+  private skillSlots: (ClassSkillDef | null)[] = [];
+  private skillTimers = new SkillSlotTimers();
   private dashCd = 0;
   private invulnTimer = 0;
   private shieldTimer = 0;
@@ -231,6 +238,7 @@ export class BossRaidScene {
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
+    this.skillSlots = resolveLoadoutDefs(profile);
     const migrated = migratePotionsV1(profile);
     // Boss raid is manual play: no auto-use and no auto-buy (see docs/12 §3)
     this.potionCtl = new PotionController({
@@ -474,18 +482,18 @@ export class BossRaidScene {
     }
   }
 
-  public triggerSkill(index: 0 | 1 | 2) {
+  /** Casts the skill equipped in loadout `slot` (0..4). Empty / cooling / low-MP slots are ignored. */
+  public triggerSkill(slot: number) {
     if (this.inputLocked || this.status !== 'fighting') return;
-    const cls = STARTER_CLASSES[this.profile.classId];
-    const skill: ClassSkillDef = cls.skills[index];
-    if (this.skillCds[index] > 0 || this.mp < skill.mpCost) return;
+    const skill = this.skillSlots[slot];
+    if (!skill || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
-    this.skillCds[index] = skill.cooldownSec;
+    this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnimTimer = 0.34;
     const colorNum = parseInt(skill.color.replace('#', ''), 16);
 
-    if (index === 2) {
+    if (skill.slotType === 'ultimate') {
       this.cutInSeq += 1;
       this.activeCutIn = {
         id: this.cutInSeq,
@@ -824,9 +832,8 @@ export class BossRaidScene {
     const code = e.code;
     this.keys.add(code);
     if (e.repeat) return;
-    if (code === COMBAT_KEYS.SKILL_CODES[0] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[0]) this.triggerSkill(0);
-    else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
-    else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
+    const skillSlot = skillSlotForCode(code);
+    if (skillSlot !== null) this.triggerSkill(skillSlot);
     else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
     else if (COMBAT_KEYS.MP_POTION_CODES.includes(code as (typeof COMBAT_KEYS.MP_POTION_CODES)[number])) this.triggerMpPotion();
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
@@ -857,7 +864,7 @@ export class BossRaidScene {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
-    for (let i = 0; i < 3; i++) this.skillCds[i] = Math.max(0, this.skillCds[i] - dt);
+    this.skillTimers.tick(dt, this.elapsedSec);
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -1101,7 +1108,8 @@ export class BossRaidScene {
       patternAlert: this.patternAlert,
       elapsedSec: this.elapsedSec,
       comboCount: this.comboCount,
-      cooldowns: [this.skillCds[0], this.skillCds[1], this.skillCds[2]],
+      cooldowns: [...this.skillTimers.cooldowns],
+      skillIds: this.skillSlots.map((s) => s?.id ?? null),
       dashCooldown: this.dashCd,
       shieldActive: this.shieldTimer > 0,
       hpPotions: this.potionCtl.getCount('hp'),

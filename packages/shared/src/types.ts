@@ -224,11 +224,34 @@ export interface CharacterProfile {
   unlockedOutfits: OutfitId[];
   unlockedWeapons: WeaponId[];
   unlockedAccessories: AccessoryId[];
+  /** Equipped skill ids per slot (length 5, index = slot; slot 2 = ultimate). Normalized by normalizeSkillLoadout. */
+  skillLoadout?: (string | null)[];
+  /** Skill ids already auto-offered on unlock, so a slot the player emptied is never refilled automatically. */
+  skillUnlocksSeen?: string[];
+}
+
+/** Skill slot category: 4 normal slots + 1 dedicated ultimate slot (docs/13 §2). */
+export type SkillSlotType = 'normal' | 'ultimate';
+
+/**
+ * Auto-hunt usage condition (docs/13 §5).
+ * - always: use whenever ready
+ * - hpBelow: only when HP ratio < value (survival skill)
+ * - enemiesNear: only when at least `value` enemies are within the skill's range
+ * - incomingHit: when an enemy hit is about to land (falls back to hpBelow `value` until wired)
+ * - never: manual only
+ */
+export type SkillAiWhen = 'always' | 'hpBelow' | 'enemiesNear' | 'incomingHit' | 'never';
+
+export interface SkillAiRule {
+  when: SkillAiWhen;
+  value?: number;
+  /** Higher = preferred among ready damage skills. Ties rotate by longest idle time. */
+  priority: number;
 }
 
 export interface ClassSkillDef {
   id: string;
-  key: '1' | '2' | '3';
   name: string;
   description: string;
   mpCost: number;
@@ -237,6 +260,9 @@ export interface ClassSkillDef {
   range: number;
   kind: 'melee_aoe' | 'projectile' | 'heal' | 'dash_slash' | 'burst_aoe' | 'shield';
   color: string;
+  slotType: SkillSlotType;
+  unlockLevel: number;
+  ai: SkillAiRule;
 }
 
 export interface StarterClassDef {
@@ -253,7 +279,8 @@ export interface StarterClassDef {
   defaultPrimary: string;
   defaultSecondary: string;
   defaultAccent: string;
-  skills: [ClassSkillDef, ClassSkillDef, ClassSkillDef];
+  /** All class skills (any order); casting is always by loadout slot / skill id, never by array index. */
+  skills: ClassSkillDef[];
 }
 
 export interface ShopItemDef {

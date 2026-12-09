@@ -3,3 +3,4 @@ export * from './gameData.js';
 export * from './cosmetics.js';
 export * from './potions.js';
 export * from './quests.js';
+export * from './skills.js';

@@ -27,7 +27,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
     skills: [
       {
         id: 'knight_q',
-        key: '1',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '성광 베기',
         description: '전방 넓은 범위에 황금빛 검기를 날려 피해를 줍니다.',
         mpCost: 15,
@@ -39,7 +41,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'knight_w',
-        key: '2',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '수호의 성벽',
         description: '4.5초간 받는 피해를 절반으로 줄이는 수호의 보호막을 두릅니다.',
         mpCost: 22,
@@ -51,7 +55,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'knight_e',
-        key: '3',
+        slotType: 'ultimate',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 9 },
         name: '태양의 심판',
         description: '하늘에서 빛의 검을 떨어뜨려 주변 모든 적에게 큰 피해를 줍니다.',
         mpCost: 35,
@@ -80,7 +86,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
     skills: [
       {
         id: 'healer_q',
-        key: '1',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '빛의 화살',
         description: '원거리의 적을 관통하는 황금빛 성광탄을 발사합니다.',
         mpCost: 14,
@@ -92,7 +100,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'healer_w',
-        key: '2',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'hpBelow', value: 0.72, priority: 2 },
         name: '여명의 기도',
         description: '체력을 즉시 45% 회복하고 주변에 치유의 파동을 퍼뜨립니다.',
         mpCost: 26,
@@ -104,7 +114,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'healer_e',
-        key: '3',
+        slotType: 'ultimate',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 9 },
         name: '성좌의 광륜',
         description: '주변 넓은 영역에 별빛 성역을 펼쳐 강력한 정화 피해를 줍니다.',
         mpCost: 36,
@@ -133,7 +145,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
     skills: [
       {
         id: 'mage_q',
-        key: '1',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '별빛 볼트',
         description: '빠르게 날아가는 푸른 마력탄을 2연속 발사합니다.',
         mpCost: 16,
@@ -145,7 +159,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'mage_w',
-        key: '2',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '유성 낙하',
         description: '전방에 작은 유성을 떨어뜨려 범위 폭발 피해를 줍니다.',
         mpCost: 28,
@@ -157,7 +173,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'mage_e',
-        key: '3',
+        slotType: 'ultimate',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 9 },
         name: '잔광 초신성',
         description: '응축한 잔광 마력을 폭발시켜 화면 내 적에게 치명적 피해를 줍니다.',
         mpCost: 42,
@@ -186,7 +204,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
     skills: [
       {
         id: 'sword_q',
-        key: '1',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '질풍 발도',
         description: '전방으로 빠르게 돌진하며 경로의 모든 적을 베어 넘깁니다.',
         mpCost: 15,
@@ -198,7 +218,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'sword_w',
-        key: '2',
+        slotType: 'normal',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 2 },
         name: '초승달 연격',
         description: '검기를 크게 휘둘러 전방 적들에게 강한 치명타 피해를 줍니다.',
         mpCost: 22,
@@ -210,7 +232,9 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'sword_e',
-        key: '3',
+        slotType: 'ultimate',
+        unlockLevel: 1,
+        ai: { when: 'always', priority: 9 },
         name: '황혼 일섬',
         description: '순간 가속해 잔상을 남기며 거대한 일섬으로 적을 양단합니다.',
         mpCost: 34,

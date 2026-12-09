@@ -14,8 +14,10 @@ import {
   SKIN_PRESETS,
   STARTER_CLASSES,
   maxExpForLevel,
+  resolveLoadoutDefs,
 } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { COMBAT_KEYS } from '../game/combatKeys';
 
 interface Props {
   existingProfile: CharacterProfile | null;
@@ -155,12 +157,14 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
             <div className="w-full bg-[#FFFDF8]/95 rounded-xl p-3.5 border border-[#C9963B]/60 z-10">
               <div className="text-xs font-bold text-[#8B6420] mb-1">{selectedClass.name} 핵심 스킬</div>
               <div className="grid grid-cols-3 gap-1.5">
-                {selectedClass.skills.map((sk) => (
-                  <div key={sk.id} className="bg-[#F6EEDC] rounded-lg px-2 py-1.5 text-center border border-[#DFC79A]">
-                    <div className="text-[10px] font-extrabold text-[#8B6420]">{sk.key} 키</div>
-                    <div className="text-[11px] font-bold text-[#2A231D] truncate">{sk.name}</div>
-                  </div>
-                ))}
+                {resolveLoadoutDefs({ classId: selectedClass.id, level: 1 }).map((sk, slot) =>
+                  sk ? (
+                    <div key={sk.id} className="bg-[#F6EEDC] rounded-lg px-2 py-1.5 text-center border border-[#DFC79A]">
+                      <div className="text-[10px] font-extrabold text-[#8B6420]">{COMBAT_KEYS.SKILL_LABELS[slot]} 키</div>
+                      <div className="text-[11px] font-bold text-[#2A231D] truncate">{sk.name}</div>
+                    </div>
+                  ) : null,
+                )}
               </div>
             </div>
           </div>

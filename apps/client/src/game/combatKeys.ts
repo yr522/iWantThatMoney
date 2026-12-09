@@ -5,9 +5,10 @@ import type * as PIXI from 'pixi.js';
  * so Korean IME input mode never breaks key detection).
  */
 export const COMBAT_KEYS = {
-  SKILL_CODES: ['KeyZ', 'KeyX', 'KeyC'] as const,
-  SKILL_LEGACY_CODES: ['Digit1', 'Digit2', 'Digit3'] as const,
-  SKILL_LABELS: ['Z', 'X', 'C'] as const,
+  /** Index = loadout slot (docs/13 §2). Slot 2 (C / 3) is the ultimate slot. */
+  SKILL_CODES: ['KeyZ', 'KeyX', 'KeyC', 'KeyF', 'KeyG'] as const,
+  SKILL_LEGACY_CODES: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'] as const,
+  SKILL_LABELS: ['Z', 'X', 'C', 'F', 'G'] as const,
 
   POTION_CODES: ['KeyV', 'KeyR'] as const,
   POTION_LABEL: 'V',
@@ -25,6 +26,14 @@ export const COMBAT_KEYS = {
   MOVE_UP: ['KeyW', 'ArrowUp'] as const,
   MOVE_DOWN: ['KeyS', 'ArrowDown'] as const,
 } as const;
+
+/** Loadout slot bound to a KeyboardEvent.code, or null when the key is not a skill key. */
+export function skillSlotForCode(code: string): number | null {
+  const main = (COMBAT_KEYS.SKILL_CODES as readonly string[]).indexOf(code);
+  if (main >= 0) return main;
+  const legacy = (COMBAT_KEYS.SKILL_LEGACY_CODES as readonly string[]).indexOf(code);
+  return legacy >= 0 ? legacy : null;
+}
 
 export function isAnyCodePressed(keys: Set<string>, codes: readonly string[]): boolean {
   for (const c of codes) {

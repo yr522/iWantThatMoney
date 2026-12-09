@@ -13,6 +13,7 @@
     "dev:server": "npm --workspace=apps/server run dev",
     "build": "npm --workspace=packages/shared run build && npm --workspace=apps/client run build && npm --workspace=apps/server run build",
     "sim:balance": "node scripts/balance-sim.mjs",
-    "sim:potion": "node scripts/potion-sim.mjs"
+    "sim:potion": "node scripts/potion-sim.mjs",
+    "test:skills": "npm --workspace=packages/shared run build && node scripts/skill-test.mjs"
   }
 }

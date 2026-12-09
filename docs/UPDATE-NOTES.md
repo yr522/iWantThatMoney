@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 최종 반영: 회복 물약 · 일일/주간 퀘스트 · 상점 물약 UI (`5f61394`, 2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 최종 반영: 1차 직업 스킬 확장 P1(5슬롯 로드아웃 · 자동 스킬 사이클) · 회복 물약 · 일일/주간 퀘스트 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -20,6 +20,15 @@
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### ⚔️ 1차 직업 스킬 확장 P1 — 5슬롯 로드아웃 · 자동 스킬 사이클 (`2026-12-09`)
+- **docs**: `docs/13-class-skill-expansion-spec.md` 신규. 직업당 스킬 3 → 6개(신규 A 이동·생존 Lv.3 / B 군중제어 Lv.8 / C 수동 보상형 Lv.13), 5슬롯(일반 4 + 궁극기 1), 코덱스 구상안 리뷰 8건 반영
+- **refactor(skill)**: 스킬을 배열 순서가 아니라 **로드아웃 슬롯·스킬 ID 기준**으로 시전. 키 `Z X C F G`(궁극기는 기존대로 `C`), 레거시 `1~5`. 궁극기 컷인 판정은 `slotType`, 동료 AI는 직업별 기본·궁극기 헬퍼 사용. HUD는 장착 슬롯만 표시(신규 스킬 전이라 화면 변화 없음). 생성 화면 스킬 키 표기 `1/2/3 키` → `Z/X/C 키`
+- **feat(auto)**: 자동사냥 스킬 사이클 `pickAutoSkill` — 궁극기 우선 → 생존 스킬 → 우선순위·가장 오래 기다린 스킬 순환, 다음 순번 MP 모으기, 궁극기 MP 예약. 상세: `docs/11-…` §9, `docs/13-…` §5
+- **migration**: 프로필 `skillLoadout`·`skillUnlocksSeen` 추가. `normalizeSkillLoadout`(멱등)을 로컬 로드·복구 코드·레벨/직업 변경·서버 저장에 적용, 기존 세이브는 `Z/X/C` 그대로
+- **test**: `npm run test:skills` 48건 통과. 실기: 던전 AUTO 순환, 수동 `Z`/`3`, 빈 슬롯 `F`/`G` 무시, 보스 레이드 `X`/`C`·컷인
+- **QA 반영**: 조건부 궁극기 MP 예약 해제, 손상 로드아웃 칸 복구, 최대 MP 초과 대기 교착 방지, 테스트 저장소 편입. 의도 유지: 치유사 HP 72% 미만 자힐 우선, 다음 순번 MP 모으기
+- **알려진 한계**: 던전 도중 해금된 스킬은 다음 입장부터 사용, `incomingHit`(피격 예고 반응)은 P2 연결 전
 
 ### 🛒 상점 물약 탭 UI 통일 (`2026-12-09`)
 - `feb3700` · `5f61394` **ui(shop)**: 물약 탭을 장비/코스튬 탭과 같은 2열 카드 형식으로 통일(HP 왼쪽 열·MP 오른쪽 열, 이름 옆 보유 수). 금액 버튼은 그대로 **1개 구매**이고, 마우스를 올리거나 클릭(터치는 탭)하면 그 버튼 **바로 위에** 같은 양식의 절반 폭 `×5`/`×10` 버튼 2개가 팝오버로 떠서 묶음 구매

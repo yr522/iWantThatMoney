@@ -28,11 +28,16 @@ import {
   computeEquippedBonus,
   dismantleItems,
   getRemainingDaylightBlessingSec,
+  getPrimarySkill,
+  getUltimateSkill,
+  pickAutoSkill,
+  resolveLoadoutDefs,
   rollEquipmentDropForZone,
+  SkillSlotTimers,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed } from './combatKeys';
+import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
@@ -99,7 +104,10 @@ export interface DungeonHudSnapshot {
   bossHp: number;
   bossMaxHp: number;
   bossPhase: number;
-  cooldowns: [number, number, number];
+  /** Remaining cooldown per loadout slot (index = slot, see docs/13 §2). */
+  cooldowns: number[];
+  /** Equipped skill id per loadout slot (null = empty), as the scene resolved it for this run. */
+  skillIds: (string | null)[];
   dashCooldown: number;
   shieldActive: boolean;
   hpPotions: number;
@@ -406,7 +414,9 @@ export class DungeonScene {
   // Combat & Hit-Feel state
   private attackAnimTimer = 0;
   private basicAtkCd = 0;
-  private skillCds: [number, number, number] = [0, 0, 0];
+  /** Equipped skill per loadout slot (null = empty); resolved once per run, loadout edits happen outside combat. */
+  private skillSlots: (ClassSkillDef | null)[] = [];
+  private skillTimers = new SkillSlotTimers();
   private dashCd = 0;
   private invulnTimer = 0;
   private shieldTimer = 0;
@@ -470,6 +480,7 @@ export class DungeonScene {
     this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
     this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
     this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
+    this.skillSlots = resolveLoadoutDefs(profile);
     const migrated = migratePotionsV1(profile);
     this.autoBuyOn = Boolean(migrated.potionSettings?.autoBuy);
     this.potionCtl = new PotionController({
@@ -1189,19 +1200,19 @@ export class DungeonScene {
     }
   }
 
-  public triggerSkill(index: 0 | 1 | 2, fromUser = true) {
+  /** Casts the skill equipped in loadout `slot` (0..4). Empty / cooling / low-MP slots are ignored. */
+  public triggerSkill(slot: number, fromUser = true) {
     if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused) return;
-    const cls = STARTER_CLASSES[this.profile.classId];
-    const skill: ClassSkillDef = cls.skills[index];
-    if (this.skillCds[index] > 0 || this.mp < skill.mpCost) return;
+    const skill = this.skillSlots[slot];
+    if (!skill || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
-    this.skillCds[index] = skill.cooldownSec;
+    this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnimTimer = 0.34;
     const colorNum = parseInt(skill.color.replace('#', ''), 16);
 
-    // Trigger dramatic horizontal skill cut-in banner on Ultimate (Skill 3, index 2)!
-    if (index === 2) {
+    // Trigger dramatic horizontal skill cut-in banner on Ultimates
+    if (skill.slotType === 'ultimate') {
       this.triggerCutIn(0, this.profile.nickname, skill.name, skill.color);
     }
 
@@ -1556,9 +1567,8 @@ export class DungeonScene {
     const code = e.code;
     this.keys.add(code);
     if (e.repeat) return;
-    if (code === COMBAT_KEYS.SKILL_CODES[0] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[0]) this.triggerSkill(0);
-    else if (code === COMBAT_KEYS.SKILL_CODES[1] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[1]) this.triggerSkill(1);
-    else if (code === COMBAT_KEYS.SKILL_CODES[2] || code === COMBAT_KEYS.SKILL_LEGACY_CODES[2]) this.triggerSkill(2);
+    const skillSlot = skillSlotForCode(code);
+    if (skillSlot !== null) this.triggerSkill(skillSlot);
     else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
     else if (COMBAT_KEYS.MP_POTION_CODES.includes(code as (typeof COMBAT_KEYS.MP_POTION_CODES)[number])) this.triggerMpPotion();
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
@@ -1631,7 +1641,7 @@ export class DungeonScene {
         this.sendPartyChat(line, speaker.slot);
       }
     }
-    for (let i = 0; i < 3; i++) this.skillCds[i] = Math.max(0, this.skillCds[i] - dt);
+    this.skillTimers.tick(dt, this.elapsedSec);
 
     if (this.status === 'fighting') {
       this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
@@ -1690,14 +1700,21 @@ export class DungeonScene {
             if (Math.abs(ddx) > desiredDist) dx = Math.sign(ddx);
             if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
           } else {
-            const cls = STARTER_CLASSES[this.profile.classId];
-            if (this.skillCds[2] <= 0 && this.mp >= cls.skills[2].mpCost) this.triggerSkill(2, false);
-            else if (this.skillCds[0] <= 0 && this.mp >= cls.skills[0].mpCost) this.triggerSkill(0, false);
-            else if (this.skillCds[1] <= 0 && this.mp >= cls.skills[1].mpCost && (cls.skills[1].kind !== 'heal' || this.hp < this.maxHp * 0.72)) {
-              this.triggerSkill(1, false);
-            } else {
-              this.triggerBasicAttack(false);
-            }
+            // Auto skill cycle (docs/13 §5): ultimate → survival → rotation by priority / longest idle.
+            const slot = pickAutoSkill(this.skillSlots, {
+              mp: this.mp,
+              maxMp: this.maxMp,
+              hpRatio: this.hp / Math.max(1, this.maxHp),
+              cooldowns: this.skillTimers.cooldowns,
+              readyAt: this.skillTimers.readyAt,
+              enemiesInRange: (range) => {
+                let n = 0;
+                for (const e of aliveEnemies) if (Math.hypot(e.x - this.px, e.y - this.py) <= range) n++;
+                return n;
+              },
+            });
+            if (slot !== null) this.triggerSkill(slot, false);
+            else this.triggerBasicAttack(false);
           }
         } else {
           // 3. Advancing phase: jog smoothly back to center while conveyor brings next wave in
@@ -1825,8 +1842,7 @@ export class DungeonScene {
             ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
             allyMoving = true;
           } else if (ally.ultCd <= 0 && !this.activeCutIn) {
-            const allyCls = STARTER_CLASSES[ally.classId];
-            const ult = allyCls.skills[2];
+            const ult = getUltimateSkill(ally.classId);
             // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
             ally.ultCd = Math.max(12, ult.cooldownSec + ally.slot * 2.2);
             ally.atkCd = 0.65;
@@ -1847,8 +1863,7 @@ export class DungeonScene {
               this.hitEnemiesInRadius(cx, ally.y, ult.range, ultDmg, true);
             }
           } else if (ally.skillCd <= 0) {
-            const allyCls = STARTER_CLASSES[ally.classId];
-            const sk = allyCls.skills[0];
+            const sk = getPrimarySkill(ally.classId);
             ally.skillCd = Math.max(4.5, sk.cooldownSec + ally.slot * 0.9);
             ally.atkCd = 0.52;
             ally.attackAnimTimer = 0.3;
@@ -2186,7 +2201,8 @@ export class DungeonScene {
       bossHp: boss ? Math.round(boss.hp) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
       bossPhase: boss ? boss.phase : 1,
-      cooldowns: [this.skillCds[0], this.skillCds[1], this.skillCds[2]],
+      cooldowns: [...this.skillTimers.cooldowns],
+      skillIds: this.skillSlots.map((s) => s?.id ?? null),
       dashCooldown: this.dashCd,
       shieldActive: this.shieldTimer > 0,
       hpPotions: this.potionCtl.getCount('hp'),

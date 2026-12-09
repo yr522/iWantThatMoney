@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Flame,
@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { STARTER_CLASSES } from '@moratorium/shared';
+import { getSkillDef } from '@moratorium/shared';
 import type { DungeonHudSnapshot } from '../game/DungeonScene';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay } from './CombatHudShared';
@@ -21,7 +21,8 @@ interface Props {
   profile: CharacterProfile;
   hud: DungeonHudSnapshot;
   onBasicAttack: () => void;
-  onSkill: (idx: 0 | 1 | 2) => void;
+  /** Loadout slot index (docs/13 §2). */
+  onSkill: (slot: number) => void;
   onDash: () => void;
   onPotion: () => void;
   onMpPotion: () => void;
@@ -87,7 +88,9 @@ export const DungeonHUD: React.FC<Props> = ({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  const cls = STARTER_CLASSES[profile.classId];
+  // Equipped loadout (slot index = key binding); empty slots are hidden.
+  const skillKey = hud.skillIds.join('|');
+  const skillSlots = useMemo(() => hud.skillIds.map((id) => getSkillDef(profile.classId, id)), [profile.classId, skillKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
   const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
@@ -321,12 +324,13 @@ export const DungeonHUD: React.FC<Props> = ({
 
           <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-2.5 pl-3 pr-2.5 pt-3 pb-2 overflow-visible max-w-full">
             {/* 1. Skills (Z, X, C) on the far left — gold interior when ready, cream keycap on top edge */}
-            {cls.skills.map((sk, idx) => {
+            {skillSlots.map((sk, idx) => {
+            if (!sk) return null;
               const cd = hud.cooldowns[idx] ?? 0;
               const ratio = cd > 0 ? Math.min(1, cd / Math.max(0.1, sk.cooldownSec)) : 0;
               const noMp = hud.mp < sk.mpCost;
               const isReady = cd <= 0 && !noMp;
-              const isUlt = idx === 2;
+              const isUlt = sk.slotType === 'ultimate';
               const keyLabel = SKILL_KEYS[idx];
               return (
                 <div key={sk.id} className="relative shrink-0">
@@ -334,7 +338,7 @@ export const DungeonHUD: React.FC<Props> = ({
                     {keyLabel}
                   </span>
                   <button
-                    onClick={() => onSkill(idx as 0 | 1 | 2)}
+                    onClick={() => onSkill(idx)}
                     disabled={!isReady}
                     className={`glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] flex flex-col items-center justify-center overflow-hidden cursor-pointer transition ${
                       isUlt ? 'ult-ring' : ''

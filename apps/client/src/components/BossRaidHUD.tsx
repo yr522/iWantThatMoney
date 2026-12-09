@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Flame,
@@ -14,7 +14,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { RARITY_META, STARTER_CLASSES } from '@moratorium/shared';
+import { RARITY_META, getSkillDef } from '@moratorium/shared';
 import type { BossRaidHudSnapshot } from '../game/BossRaidScene';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay, type PartyMemberDisplay } from './CombatHudShared';
@@ -32,7 +32,8 @@ interface Props {
   leaderboard: RaidRankEntry[];
   onMoveDir: (dx: number, dy: number) => void;
   onBasicAttack: () => void;
-  onSkill: (idx: 0 | 1 | 2) => void;
+  /** Loadout slot index (docs/13 §2). */
+  onSkill: (slot: number) => void;
   onDash: () => void;
   onPotion: () => void;
   onMpPotion: () => void;
@@ -68,7 +69,9 @@ export const BossRaidHUD: React.FC<Props> = ({
     }
   }, [hud.status, exitConfirmOpen]);
 
-  const cls = STARTER_CLASSES[profile.classId];
+  // Equipped loadout (slot index = key binding); empty slots are hidden.
+  const skillKey = hud.skillIds.join('|');
+  const skillSlots = useMemo(() => hud.skillIds.map((id) => getSkillDef(profile.classId, id)), [profile.classId, skillKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const bossPct = Math.max(0, Math.round((hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100));
 
   const formatTime = (sec: number) => {
@@ -199,12 +202,13 @@ export const BossRaidHUD: React.FC<Props> = ({
 
         {/* Unified Action Dock: Skills (Z, X, C) -> Potion (V) -> Dash (Space) -> Basic Attack (J) */}
         <div className="pointer-events-auto glass rounded-3xl sm:glass-pill glass-sparkle relative flex flex-wrap sm:flex-nowrap items-center justify-end gap-1.5 md:gap-2.5 pl-2.5 pr-2 sm:pl-3 sm:pr-2.5 pt-3 pb-2 overflow-visible max-w-[calc(100vw-110px)] sm:max-w-full">
-          {cls.skills.map((sk, idx) => {
+          {skillSlots.map((sk, idx) => {
+            if (!sk) return null;
             const cd = hud.cooldowns[idx] ?? 0;
             const ratio = cd > 0 ? Math.min(1, cd / Math.max(0.1, sk.cooldownSec)) : 0;
             const noMp = hud.mp < sk.mpCost;
             const isReady = cd <= 0 && !noMp;
-            const isUlt = idx === 2;
+            const isUlt = sk.slotType === 'ultimate';
             const keyLabel = COMBAT_KEYS.SKILL_LABELS[idx];
             return (
               <div key={sk.id} className="relative shrink-0">
@@ -212,7 +216,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                   {keyLabel}
                 </span>
                 <button
-                  onClick={() => onSkill(idx as 0 | 1 | 2)}
+                  onClick={() => onSkill(idx)}
                   disabled={!isReady}
                   title={`${sk.name} [${keyLabel}] (MP ${sk.mpCost})`}
                   aria-label={`${sk.name} (${keyLabel})`}

@@ -1,0 +1,267 @@
+/**
+ * Class skill loadout + auto-hunt skill cycle (docs/13).
+ *
+ * - Casting is always by loadout SLOT (0..4) → skill id, never by `skills[]` array index.
+ * - Slot 2 is the dedicated ultimate slot (keeps the legacy C/3 key for ultimates).
+ * - Everything here is pure / scene-independent so DungeonScene, BossRaidScene and tests share it.
+ */
+import { STARTER_CLASSES } from './gameData.js';
+import type { CharacterProfile, ClassSkillDef, SkillSlotType, StarterClassId } from './types.js';
+
+export const SKILL_SLOT_COUNT = 5;
+export const ULTIMATE_SLOT_INDEX = 2;
+/** Fill order for newly unlocked normal skills (Z, X, F, G). */
+const NORMAL_SLOT_ORDER = [0, 1, 3, 4] as const;
+/** Ultimate MP reservation window (docs/13 §5-3). */
+export const ULT_MP_RESERVE_WINDOW_SEC = 2;
+
+export type SkillLoadout = (string | null)[];
+
+export function slotTypeOf(slot: number): SkillSlotType {
+  return slot === ULTIMATE_SLOT_INDEX ? 'ultimate' : 'normal';
+}
+
+export function getClassSkills(classId: StarterClassId): ClassSkillDef[] {
+  return STARTER_CLASSES[classId]?.skills ?? [];
+}
+
+export function getSkillDef(classId: StarterClassId, skillId: string | null | undefined): ClassSkillDef | null {
+  if (!skillId) return null;
+  return getClassSkills(classId).find((s) => s.id === skillId) ?? null;
+}
+
+/** First ultimate of the class (used by AI companions). */
+export function getUltimateSkill(classId: StarterClassId): ClassSkillDef {
+  const skills = getClassSkills(classId);
+  return skills.find((s) => s.slotType === 'ultimate') ?? skills[skills.length - 1];
+}
+
+/** First Lv.1 normal skill of the class (used by AI companions). */
+export function getPrimarySkill(classId: StarterClassId): ClassSkillDef {
+  const skills = getClassSkills(classId);
+  return skills.find((s) => s.slotType === 'normal' && s.unlockLevel <= 1) ?? skills[0];
+}
+
+export function isSkillUnlocked(def: ClassSkillDef, level: number): boolean {
+  return Math.floor(level || 1) >= def.unlockLevel;
+}
+
+/** Unlocked skills in deterministic auto-equip order (unlock level, then definition order). */
+function unlockedInOrder(classId: StarterClassId, level: number): ClassSkillDef[] {
+  return getClassSkills(classId)
+    .map((def, i) => ({ def, i }))
+    .filter(({ def }) => isSkillUnlocked(def, level))
+    .sort((a, b) => a.def.unlockLevel - b.def.unlockLevel || a.i - b.i)
+    .map(({ def }) => def);
+}
+
+export interface NormalizedSkillState {
+  skillLoadout: SkillLoadout;
+  skillUnlocksSeen: string[];
+}
+
+/**
+ * Validates and repairs a loadout (idempotent):
+ * - drops ids of another class, locked skills, duplicates and slot-type mismatches
+ * - the ultimate slot is always filled when an ultimate is unlocked
+ * - skills unlocked for the first time (not in `skillUnlocksSeen`) go into the first empty normal slot;
+ *   slots the player deliberately emptied are never refilled with already-seen skills
+ * Legacy saves (no loadout) get the classic Z/X/C layout.
+ */
+export function computeSkillLoadout(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
+): NormalizedSkillState {
+  const { classId } = profile;
+  const level = Math.max(1, Math.floor(profile.level || 1));
+  const raw = Array.isArray(profile.skillLoadout) ? profile.skillLoadout : null;
+  const classIds = new Set(getClassSkills(classId).map((s) => s.id));
+  const seen = new Set(
+    raw && Array.isArray(profile.skillUnlocksSeen)
+      ? profile.skillUnlocksSeen.filter((id): id is string => typeof id === 'string' && classIds.has(id))
+      : [],
+  );
+
+  const slots: SkillLoadout = Array.from({ length: SKILL_SLOT_COUNT }, () => null);
+  const used = new Set<string>();
+  // Slots whose stored value was missing or invalid (vs. an explicit `null` the player chose).
+  const damaged = new Set<number>();
+  if (raw) {
+    for (let i = 0; i < SKILL_SLOT_COUNT; i++) {
+      if (raw[i] === null) continue;
+      const def = getSkillDef(classId, typeof raw[i] === 'string' ? (raw[i] as string) : null);
+      if (!def || used.has(def.id) || !isSkillUnlocked(def, level) || def.slotType !== slotTypeOf(i)) {
+        damaged.add(i);
+        continue;
+      }
+      slots[i] = def.id;
+      used.add(def.id);
+    }
+  }
+
+  for (const def of unlockedInOrder(classId, level)) {
+    const firstTime = !seen.has(def.id);
+    seen.add(def.id);
+    if (used.has(def.id)) continue;
+    if (def.slotType === 'ultimate') {
+      if (slots[ULTIMATE_SLOT_INDEX] === null) {
+        slots[ULTIMATE_SLOT_INDEX] = def.id;
+        used.add(def.id);
+      }
+      continue;
+    }
+    if (!firstTime) continue;
+    const empty = NORMAL_SLOT_ORDER.find((i) => slots[i] === null);
+    if (empty === undefined) continue;
+    slots[empty] = def.id;
+    used.add(def.id);
+  }
+
+  // Repair damaged normal slots with unlocked, unequipped normal skills in default order
+  // (e.g. a duplicated id dropped `knight_w` → it comes back instead of leaving X empty forever).
+  for (const i of NORMAL_SLOT_ORDER) {
+    if (!damaged.has(i) || slots[i] !== null) continue;
+    const def = unlockedInOrder(classId, level).find((d) => d.slotType === 'normal' && !used.has(d.id));
+    if (!def) break;
+    slots[i] = def.id;
+    used.add(def.id);
+  }
+
+  // Keep `seen` in definition order for stable saves.
+  const skillUnlocksSeen = getClassSkills(classId)
+    .map((s) => s.id)
+    .filter((id) => seen.has(id));
+  return { skillLoadout: slots, skillUnlocksSeen };
+}
+
+/** Returns the same object when nothing changed (cheap to call on every load / level-up). */
+export function normalizeSkillLoadout<T extends CharacterProfile>(profile: T): T {
+  const next = computeSkillLoadout(profile);
+  const same =
+    Array.isArray(profile.skillLoadout) &&
+    Array.isArray(profile.skillUnlocksSeen) &&
+    JSON.stringify(profile.skillLoadout) === JSON.stringify(next.skillLoadout) &&
+    JSON.stringify(profile.skillUnlocksSeen) === JSON.stringify(next.skillUnlocksSeen);
+  return same ? profile : { ...profile, ...next };
+}
+
+/** Skill defs per slot (null = empty slot). */
+export function resolveLoadoutDefs(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
+): (ClassSkillDef | null)[] {
+  const { skillLoadout } = computeSkillLoadout(profile);
+  return skillLoadout.map((id) => getSkillDef(profile.classId, id));
+}
+
+/**
+ * Per-slot cooldown timers that also remember WHEN each slot became ready,
+ * so the auto cycle can rotate "longest idle first" (docs/13 §5-5).
+ */
+export class SkillSlotTimers {
+  readonly cooldowns: number[];
+  readonly readyAt: number[];
+
+  constructor(slotCount = SKILL_SLOT_COUNT) {
+    this.cooldowns = Array.from({ length: slotCount }, () => 0);
+    this.readyAt = Array.from({ length: slotCount }, () => 0);
+  }
+
+  tick(dt: number, now: number) {
+    for (let i = 0; i < this.cooldowns.length; i++) {
+      if (this.cooldowns[i] <= 0) continue;
+      this.cooldowns[i] = Math.max(0, this.cooldowns[i] - dt);
+      if (this.cooldowns[i] === 0) this.readyAt[i] = now;
+    }
+  }
+
+  start(slot: number, cooldownSec: number) {
+    this.cooldowns[slot] = Math.max(0, cooldownSec);
+  }
+
+  isReady(slot: number): boolean {
+    return (this.cooldowns[slot] ?? 0) <= 0;
+  }
+}
+
+export interface AutoSkillContext {
+  mp: number;
+  /** MP pool size; lets the selector skip waits that could never be satisfied. */
+  maxMp?: number;
+  /** current HP / max HP (0..1) */
+  hpRatio: number;
+  cooldowns: readonly number[];
+  /** scene time when each slot last became ready (SkillSlotTimers.readyAt) */
+  readyAt: readonly number[];
+  /** number of living enemies within `range` of the player (scene supplies geometry) */
+  enemiesInRange: (range: number) => number;
+  /** seconds until a telegraphed enemy hit lands on the player; null/undefined when none */
+  incomingHitSec?: number | null;
+}
+
+/** Window in which an `incomingHit` skill (counter / evade) is worth casting. */
+export const INCOMING_HIT_WINDOW_SEC = 0.6;
+
+function isSurvivalTriggered(def: ClassSkillDef, ctx: AutoSkillContext): boolean | null {
+  const { when, value } = def.ai;
+  if (when === 'hpBelow') return ctx.hpRatio < (value ?? 0.5);
+  if (when === 'incomingHit') {
+    if (ctx.incomingHitSec != null && ctx.incomingHitSec >= 0 && ctx.incomingHitSec <= INCOMING_HIT_WINDOW_SEC) return true;
+    // Fallback until the scene supplies telegraph timing (docs/13 §5): behave as an HP-threshold skill.
+    return value != null ? ctx.hpRatio < value : false;
+  }
+  return null; // not a survival skill
+}
+
+/**
+ * Auto-hunt skill choice (docs/13 §5). Returns the loadout slot to cast, or null for basic attack.
+ * 1) ultimate first  2) survival skills  3) ultimate MP reservation  4) priority, then longest idle.
+ */
+export function pickAutoSkill(slots: readonly (ClassSkillDef | null)[], ctx: AutoSkillContext): number | null {
+  const ready = (i: number, def: ClassSkillDef) => (ctx.cooldowns[i] ?? 0) <= 0 && ctx.mp >= def.mpCost;
+
+  const ultIdx = slots.findIndex((d) => d?.slotType === 'ultimate');
+  const ult = ultIdx >= 0 ? slots[ultIdx] : null;
+  // Same trigger condition gates both casting and MP reservation, so an ultimate that cannot fire
+  // (e.g. `enemiesNear` unmet) never locks MP away from normal skills.
+  const ultWanted = !!ult && conditionMet(ult, ctx);
+  if (ult && ultWanted && ready(ultIdx, ult)) return ultIdx;
+
+  let survival: { i: number; def: ClassSkillDef } | null = null;
+  let best: { i: number; def: ClassSkillDef } | null = null;
+  for (let i = 0; i < slots.length; i++) {
+    const def = slots[i];
+    if (!def || i === ultIdx || def.ai.when === 'never' || (ctx.cooldowns[i] ?? 0) > 0) continue;
+    const surv = isSurvivalTriggered(def, ctx);
+    if (surv === true) {
+      if (ctx.mp >= def.mpCost && (!survival || def.ai.priority > survival.def.ai.priority)) survival = { i, def };
+      continue;
+    }
+    if (surv === false) continue;
+    if (def.ai.when === 'enemiesNear' && ctx.enemiesInRange(def.range) < (def.ai.value ?? 1)) continue;
+    // Offense target is chosen BEFORE the MP check: priority, then longest idle since its cooldown ended.
+    if (
+      !best ||
+      def.ai.priority > best.def.ai.priority ||
+      (def.ai.priority === best.def.ai.priority && (ctx.readyAt[i] ?? 0) < (ctx.readyAt[best.i] ?? 0))
+    ) {
+      best = { i, def };
+    }
+  }
+  if (survival) return survival.i;
+  if (!best) return null;
+
+  // If the next skill in the rotation is not affordable yet, bank MP (basic attack) instead of letting a
+  // cheaper skill jump the queue — otherwise the cheapest skill monopolizes MP and the cycle collapses.
+  let reserveFor = ult && ultWanted && (ctx.cooldowns[ultIdx] ?? 0) <= ULT_MP_RESERVE_WINDOW_SEC ? ult.mpCost : 0;
+  // Guard: never wait for an MP total the pool can't hold (would stall the rotation forever).
+  if (ctx.maxMp != null && best.def.mpCost + reserveFor > ctx.maxMp) reserveFor = 0;
+  if (ctx.maxMp != null && best.def.mpCost > ctx.maxMp) return null;
+  if (ctx.mp < best.def.mpCost + reserveFor) return null;
+  return best.i;
+}
+
+/** Auto-use condition only (ignores cooldown / MP). */
+function conditionMet(def: ClassSkillDef, ctx: AutoSkillContext): boolean {
+  if (def.ai.when === 'never') return false;
+  if (def.ai.when === 'enemiesNear') return ctx.enemiesInRange(def.range) >= (def.ai.value ?? 1);
+  return isSurvivalTriggered(def, ctx) ?? true;
+}

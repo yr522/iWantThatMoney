@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { CharacterProfile, ChatMessage, DungeonZoneId, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { DAYLIGHT_BLESSING_MULT, DUNGEON_ZONES } from '@moratorium/shared';
+import { DAYLIGHT_BLESSING_MULT, DUNGEON_ZONES, normalizeSkillLoadout } from '@moratorium/shared';
 
 const PORT = Number(process.env.PORT ?? 2567);
 const MAX_CLIENTS_PER_CHANNEL = 40;
@@ -79,7 +79,8 @@ app.post('/api/profile/save', (req, res) => {
   const code = incoming.recoveryCode && incoming.recoveryCode.startsWith('SOL-')
     ? incoming.recoveryCode
     : generateRecoveryCode();
-  const stored: CharacterProfile = { ...incoming, recoveryCode: code };
+  // Same loadout validation as the client (class / unlock level / slot type / duplicates), docs/13 §4.
+  const stored: CharacterProfile = normalizeSkillLoadout({ ...incoming, recoveryCode: code });
   savedProfiles.set(code, stored);
   flushProfilesToDisk();
   res.json({ ok: true, recoveryCode: code, profile: stored });

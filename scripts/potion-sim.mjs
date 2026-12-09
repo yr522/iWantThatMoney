@@ -58,6 +58,11 @@ function parseArgs(argv) {
     damagedFrac: 0.35, // share of fighting time HP < 72% (gate of auto heal-skill)
     selfHealEff: 0.7, // share of class self-heal skill capacity that is actually useful
     stage: 1,
+    atkMult: 1, // multiplier on mobBaseAtk/bossBaseAtk (what-if)
+    knightHeal: null, // override knight shield heal ratio (current 0.25)
+    solve: false, // solve atkMult per zone for target budget with a price ladder
+    ladder: [5, 10, 18, 30, 45], // HP potion price per zone (solve mode)
+    target: 0.12,
     hpShare: 0.65, // HP share of the potion budget (rest = MP)
     json: false,
     help: false,
@@ -83,6 +88,11 @@ function parseArgs(argv) {
     else if (a === '--mp-regen') { o.mpRegen = num(n, o.mpRegen); i++; }
     else if (a === '--damaged-frac') { o.damagedFrac = num(n, o.damagedFrac); i++; }
     else if (a === "--self-heal-eff") { o.selfHealEff = num(n, o.selfHealEff); i++; }
+    else if (a === '--atk-mult') { o.atkMult = num(n, 1); i++; }
+    else if (a === '--knight-heal') { o.knightHeal = num(n, 0.25); i++; }
+    else if (a === '--solve') o.solve = true;
+    else if (a === '--ladder' && n) { o.ladder = n.split(',').map(Number); i++; }
+    else if (a === '--target') { o.target = num(n, 0.12); i++; }
     else if (a === '--stage') { o.stage = Math.max(1, num(n, 1)); i++; }
     else if (a === '--hp-share') { o.hpShare = num(n, o.hpShare); i++; }
   }
@@ -126,8 +136,8 @@ function incomingDamagePerCycle(zone, st, o) {
   const partyAtk = 1 + (o.party - 1) * 0.14;
   const mitigation = Math.floor(st.def * DEF_MITIGATION);
   const avgW = zone.mobs.reduce((s, m) => s + (m.atkWeight ?? 1), 0) / zone.mobs.length;
-  const mobHit = Math.max(MIN_HIT, Math.round(zone.mobBaseAtk * avgW * scale * partyAtk) - mitigation);
-  const bossHit = Math.max(MIN_HIT, Math.round(zone.bossBaseAtk * scale * partyAtk) - mitigation);
+  const mobHit = Math.max(MIN_HIT, Math.round(zone.mobBaseAtk * o.atkMult * avgW * scale * partyAtk) - mitigation);
+  const bossHit = Math.max(MIN_HIT, Math.round(zone.bossBaseAtk * o.atkMult * scale * partyAtk) - mitigation);
 
   // mobs are killed one after another inside a pack: mob k is alive for k*TTK seconds
   let mobSeconds = 0;
@@ -137,7 +147,19 @@ function incomingDamagePerCycle(zone, st, o) {
   const bossRate = 0.5 / BOSS_ATTACK_PERIOD_P1 + 0.5 / BOSS_ATTACK_PERIOD_P2;
   const bossDmg = BOSS_TTK[zi] * o.bossHit * bossHit * bossRate;
 
-  return { mobHit, bossHit, mobDmg, bossDmg, total: mobDmg + bossDmg };
+  const sf = shieldDamageFactor(st);
+  return { mobHit, bossHit, mobDmg: mobDmg * sf, bossDmg: bossDmg * sf, total: (mobDmg + bossDmg) * sf };
+}
+
+function skillPower(st, o) {
+  const sk = st.cls.skills[1];
+  return sk.kind === 'shield' && o.knightHeal != null ? o.knightHeal : sk.powerMultiplier;
+}
+
+// Shield halves incoming damage while active (DungeonScene shieldTimer 4.5s) -> uptime = duration / cooldown
+function shieldDamageFactor(st) {
+  const sk = st.cls.skills[1];
+  return sk.kind === 'shield' ? 1 - 0.5 * Math.min(1, 4.5 / sk.cooldownSec) : 1;
 }
 
 function selfHealPerCycle(st, o) {
@@ -147,7 +169,7 @@ function selfHealPerCycle(st, o) {
   const fighting = CYCLE_SEC * 0.75;
   const gate = sk.kind === 'heal' ? o.damagedFrac : 1;
   const casts = (fighting * gate) / sk.cooldownSec;
-  return casts * sk.powerMultiplier * st.maxHp * o.selfHealEff;
+  return casts * skillPower(st, o) * st.maxHp * o.selfHealEff;
 }
 
 // ---- MP economy model (time-stepped, mirrors the AI skill priority 3 > 1 > 2) ---------------
@@ -257,6 +279,29 @@ Potion Sink Simulation CLI
   const zones = o.zone === 'all' ? all : all.filter((z) => z.id === o.zone);
   if (zones.length === 0) { console.error(`Unknown zone: ${o.zone}`); process.exit(1); }
   if (!STARTER_CLASSES[o.classId]) { console.error(`Unknown class: ${o.classId}`); process.exit(1); }
+
+  if (o.solve) {
+    const out = zones.map((z) => {
+      const price = o.ladder[z.index - 1];
+      let lo = 0.5, hi = 60;
+      for (let k = 0; k < 40; k++) {
+        const mid = (lo + hi) / 2;
+        const r = analyseZone(z, { ...o, atkMult: mid });
+        if ((r.hpPotionsPerHour * price) / r.income < o.target * o.hpShare) lo = mid; else hi = mid;
+      }
+      const m = (lo + hi) / 2;
+      const r = analyseZone(z, { ...o, atkMult: m });
+      return {
+        존: z.id, '단가(G)': price, 'ATK 배수': +m.toFixed(2), '몹ATK→': Math.round(z.mobBaseAtk * m), '보스ATK→': Math.round(z.bossBaseAtk * m),
+        '몹 1타': r.mobHit, '보스 1타': r.bossHit, 'HP물약/h': r.hpPotionsPerHour, '피해/최대HP %': r.dmgPctMaxHp,
+        'HP물약비 %소득': +(((r.hpPotionsPerHour * price) / r.income) * 100).toFixed(1),
+      };
+    });
+    console.log(`
+=== SOLVE atk multiplier | class=${o.classId} rarity=${o.rarity} knightHeal=${o.knightHeal ?? 'current'} target=${o.target * 100}% x HPshare ${o.hpShare} ladder=${o.ladder.join('/')} ===`);
+    console.table(out);
+    return;
+  }
 
   const rows = zones.map((z) => analyseZone(z, o));
   if (o.json) { console.log(JSON.stringify({ params: o, rows }, null, 2)); return; }

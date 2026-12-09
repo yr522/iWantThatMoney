@@ -144,6 +144,61 @@ export function normalizeSkillLoadout<T extends CharacterProfile>(profile: T): T
   return same ? profile : { ...profile, ...next };
 }
 
+export type EquipSkillError = 'badSlot' | 'unknownSkill' | 'locked' | 'wrongSlotType' | 'ultimateRequired';
+export type EquipSkillResult = { ok: true; skillLoadout: SkillLoadout } | { ok: false; error: EquipSkillError };
+
+/**
+ * Skill window action (docs/13 §6 P3): put `skillId` into `slot`, or empty the slot with `null`.
+ * - A skill already equipped elsewhere swaps places with the slot's current skill.
+ * - Normal skills only go into normal slots (Z X F G); the ultimate stays in C and cannot be emptied.
+ * Works on the normalized loadout, so the result is always a valid, idempotent loadout.
+ */
+export function equipSkill(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
+  slot: number,
+  skillId: string | null,
+): EquipSkillResult {
+  if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOT_COUNT) return { ok: false, error: 'badSlot' };
+  const slots = [...computeSkillLoadout(profile).skillLoadout];
+  if (skillId === null) {
+    if (slotTypeOf(slot) === 'ultimate') return { ok: false, error: 'ultimateRequired' };
+    slots[slot] = null;
+    return { ok: true, skillLoadout: slots };
+  }
+  const def = getSkillDef(profile.classId, skillId);
+  if (!def) return { ok: false, error: 'unknownSkill' };
+  if (!isSkillUnlocked(def, profile.level)) return { ok: false, error: 'locked' };
+  if (def.slotType !== slotTypeOf(slot)) return { ok: false, error: 'wrongSlotType' };
+  const from = slots.indexOf(def.id);
+  if (from !== slot) {
+    if (from >= 0) slots[from] = slots[slot];
+    slots[slot] = def.id;
+  }
+  return { ok: true, skillLoadout: slots };
+}
+
+/** Unlocked normal skills that are not in any slot (candidates for the skill window). */
+export function unequippedUnlockedSkills(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
+): ClassSkillDef[] {
+  const equipped = new Set(computeSkillLoadout(profile).skillLoadout.filter((id): id is string => !!id));
+  return unlockedInOrder(profile.classId, profile.level).filter((d) => !equipped.has(d.id));
+}
+
+/**
+ * Skills that unlocked after the player last opened the skill window and are not equipped
+ * (e.g. the Lv.13 skill when all 4 normal slots are full). Drives the menu badge + chat notice.
+ */
+export function newUnequippedSkills(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'skillWindowSeenLevel'>,
+): ClassSkillDef[] {
+  // Saved / restored data is untrusted: non-numbers count as "never opened", values clamp to 1..level.
+  const raw = Number(profile.skillWindowSeenLevel);
+  const level = Math.max(1, Math.floor(profile.level || 1));
+  const seenLevel = Number.isFinite(raw) ? Math.min(level, Math.max(1, Math.floor(raw))) : 1;
+  return unequippedUnlockedSkills(profile).filter((d) => d.unlockLevel > seenLevel);
+}
+
 /** Skill defs per slot (null = empty slot). */
 export function resolveLoadoutDefs(
   profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,

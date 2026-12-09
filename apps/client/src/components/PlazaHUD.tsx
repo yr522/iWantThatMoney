@@ -24,6 +24,7 @@ import {
   Wrench,
   UserRound,
   Mail,
+  Sparkles,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
@@ -40,6 +41,8 @@ interface Props {
   bgmOn: boolean;
   chats: ChatMessage[];
   claimableQuests: number;
+  /** a newly unlocked skill is waiting in the skill window */
+  skillAlert: boolean;
   hubNotification: boolean;
   mailNotification: boolean;
   onSendChat: (text: string) => void;
@@ -51,6 +54,7 @@ interface Props {
   onOpenCraft: () => void;
   onOpenMarket: () => void;
   onOpenQuests: () => void;
+  onOpenSkills: () => void;
   onOpenSocialHub: () => void;
   onOpenProfile: () => void;
   onOpenMail: () => void;
@@ -77,6 +81,7 @@ export const PlazaHUD: React.FC<Props> = ({
   sunsetActive,
   chats,
   claimableQuests,
+  skillAlert,
   hubNotification,
   mailNotification,
   onSendChat,
@@ -88,6 +93,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenCraft,
   onOpenMarket,
   onOpenQuests,
+  onOpenSkills,
   onOpenSocialHub,
   onOpenProfile,
   onOpenMail,
@@ -114,7 +120,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const mins = String(totalMins % 60).padStart(2, '0');
 
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
-  const menuHasAlert = claimableQuests > 0 || hubNotification || mailNotification;
+  const menuHasAlert = claimableQuests > 0 || skillAlert || hubNotification || mailNotification;
 
   useEffect(() => {
     if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
@@ -145,6 +151,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
   const dockItems = [
     { key: 'wardrobe', label: '옷장', icon: <UiIcon id="wardrobe" fallback={<Shirt className="w-[18px] h-[18px]" />} />, onClick: onOpenWardrobe, alert: false },
+    { key: 'skill', label: '스킬', icon: <Sparkles className="w-[18px] h-[18px]" />, onClick: onOpenSkills, alert: skillAlert },
     { key: 'profile', label: '프로필', icon: <UserRound className="w-[18px] h-[18px]" />, onClick: onOpenProfile, alert: false },
     { key: 'bag', label: '가방', icon: <UiIcon id="bag" fallback={<Backpack className="w-[18px] h-[18px]" />} />, onClick: onOpenInventory, alert: false },
     { key: 'enhance', label: '강화', icon: <UiIcon id="enhance" fallback={<Hammer className="w-[18px] h-[18px]" />} />, onClick: onOpenEnhance, alert: false },

@@ -124,7 +124,7 @@ export const DungeonHUD: React.FC<Props> = ({
       <div className="absolute inset-0 z-20" inert={exitConfirmOpen || hud.status !== 'fighting' ? true : undefined}>
         {/* ---- Left vertically-centered column (1P & 2P — locked A-layout for Idle Dungeon) ---- */}
         {leftMembers.length > 0 && (
-          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px]">
+          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px] short:gap-8!">
             {leftMembers.map((m) => (
               <PartyPortraitCard
                 key={m.slot}
@@ -139,7 +139,7 @@ export const DungeonHUD: React.FC<Props> = ({
 
         {/* ---- Right vertically-centered column (3P & 4P in 2:2 split) ---- */}
         {rightMembers.length > 0 && (
-          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px]">
+          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px] short:gap-8!">
             {rightMembers.map((m) => (
               <PartyPortraitCard
                 key={m.slot}
@@ -315,15 +315,18 @@ export const DungeonHUD: React.FC<Props> = ({
         )}
 
         {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills(Z,X,C) -> Potion(V) -> AUTO/2x -> Chat ---- */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)]">
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 short:bottom-2! flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)] short:max-w-[calc(100vw-12rem)]!">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
           <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#F2D694] tabular-nums mr-1">
             <Backpack className="w-3.5 h-3.5" />
             <span>{hud.bagCount}/{hud.bagMax}</span>
           </div>
 
-          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-2.5 pl-3 pr-2.5 pt-3 pb-2 overflow-visible max-w-full">
-            {/* 1. Skills (Z, X, C) on the far left — gold interior when ready, cream keycap on top edge */}
+          {/* Wraps instead of overflowing: phones (< sm) always use two rows (5 skill slots on top); tablets and short
+              landscape screens wrap the chat / controls onto a second row only when the full loadout does not fit (docs/13 P3). */}
+          <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-2.5 pl-3 pr-2.5 pt-3 pb-2 overflow-visible max-w-full flex-wrap justify-center gap-y-3.5 max-sm:rounded-[22px] short:rounded-[22px] max-sm:w-[calc(100vw-1rem)]">
+            {/* 1. Skills (Z X C F G) on the far left — gold interior when ready, cream keycap on top edge */}
+            <div className="flex items-center gap-2 md:gap-2.5 shrink-0 max-sm:basis-full max-sm:justify-center">
             {skillSlots.map((sk, idx) => {
             if (!sk) return null;
               const cd = hud.cooldowns[idx] ?? 0;
@@ -340,7 +343,7 @@ export const DungeonHUD: React.FC<Props> = ({
                   <button
                     onClick={() => onSkill(idx)}
                     disabled={!isReady}
-                    className={`glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] flex flex-col items-center justify-center overflow-hidden cursor-pointer transition ${
+                    className={`glass-circle relative w-12 h-12 md:w-[54px] md:h-[54px] short:w-11! short:h-11! flex flex-col items-center justify-center overflow-hidden cursor-pointer transition ${
                       isUlt ? 'ult-ring' : ''
                     } ${
                       isReady
@@ -370,6 +373,7 @@ export const DungeonHUD: React.FC<Props> = ({
                 </div>
               );
             })}
+            </div>
 
             {/* 2. Potions: HP (V) / MP (B) with cooldown veil */}
             <PotionButton
@@ -379,7 +383,7 @@ export const DungeonHUD: React.FC<Props> = ({
               cooldown={hud.hpPotionCd}
               cooldownMax={hud.potionCdMax}
               onClick={onPotion}
-              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px]"
+              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px] short:w-11! short:h-11!"
             />
             <PotionButton
               kind="mp"
@@ -388,7 +392,7 @@ export const DungeonHUD: React.FC<Props> = ({
               cooldown={hud.mpPotionCd}
               cooldownMax={hud.potionCdMax}
               onClick={onMpPotion}
-              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px]"
+              sizeClass="w-12 h-12 md:w-[54px] md:h-[54px] short:w-11! short:h-11!"
             />
 
             <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
@@ -397,7 +401,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <button
               onClick={onToggleAuto}
               aria-pressed={hud.autoHunt}
-              className={`h-10 md:h-11 px-3.5 rounded-full border text-xs font-bold tracking-wider flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+              className={`h-10 md:h-11 short:h-9! px-3.5 rounded-full border text-xs font-bold tracking-wider flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
                 hud.autoHunt ? 'auto-on bg-[#0E2A3A]/70' : 'border-white/15 bg-white/5 text-white/55'
               }`}
             >
@@ -408,7 +412,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <button
               onClick={onToggleSpeed}
               aria-pressed={hud.speedMult === 2}
-              className={`h-10 md:h-11 px-3 rounded-full border text-xs font-bold flex items-center gap-1 shrink-0 tabular-nums cursor-pointer transition ${
+              className={`h-10 md:h-11 short:h-9! px-3 rounded-full border text-xs font-bold flex items-center gap-1 shrink-0 tabular-nums cursor-pointer transition ${
                 hud.speedMult === 2
                   ? 'border-[#F2D694]/70 bg-[#F2D694]/15 text-[#F2D694]'
                   : 'border-white/15 bg-white/5 text-white/80'
@@ -420,7 +424,7 @@ export const DungeonHUD: React.FC<Props> = ({
 
             {/* 4. Party chat input on the right (up to 65 chars) */}
             <form
-              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 shrink"
+              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 short:w-40! short:h-9! shrink max-sm:flex-1 max-sm:w-auto short:grow"
               onSubmit={(e) => {
                 e.preventDefault();
                 submitChat();

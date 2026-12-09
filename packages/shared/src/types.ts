@@ -228,6 +228,8 @@ export interface CharacterProfile {
   skillLoadout?: (string | null)[];
   /** Skill ids already auto-offered on unlock, so a slot the player emptied is never refilled automatically. */
   skillUnlocksSeen?: string[];
+  /** Level at which the player last opened the skill window; unequipped skills unlocked above it get a "new" badge. */
+  skillWindowSeenLevel?: number;
 }
 
 /** Skill slot category: 4 normal slots + 1 dedicated ultimate slot (docs/13 §2). */

@@ -36,6 +36,10 @@ import {
   adjustPotionStock,
   migratePotionsV1,
   normalizeSkillLoadout,
+  equipSkill,
+  computeSkillLoadout,
+  newUnequippedSkills,
+  getClassSkills,
   normalizePotionSettings,
   applyCosmetic,
   createEmptyGear,
@@ -74,6 +78,7 @@ import {
 } from './game/viewport';
 import { PlazaNetworkClient } from './network/plazaClient';
 import { audioManager } from './game/audioManager';
+import { COMBAT_KEYS } from './game/combatKeys';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { PlazaHUD } from './components/PlazaHUD';
 import { DungeonHUD } from './components/DungeonHUD';
@@ -83,6 +88,7 @@ import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
+import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { SocialHubModal } from './components/SocialHubModal';
 import { MarketLifeModal } from './components/MarketLifeModal';
@@ -204,6 +210,7 @@ export function App() {
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  const [skillOpen, setSkillOpen] = useState(false);
   const [socialHubOpen, setSocialHubOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -464,6 +471,73 @@ export function App() {
   }, []);
 
   const claimableQuests = useMemo(() => countClaimableQuests(questProgress), [questProgress]);
+
+  // ---- Skill window (docs/13 P3) ----
+  const newSkills = useMemo(
+    () => (profile ? newUnequippedSkills(profile) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      profile?.classId,
+      profile?.level,
+      profile?.skillWindowSeenLevel,
+      profile?.skillLoadout?.join('|'),
+      profile?.skillUnlocksSeen?.join('|'),
+    ],
+  );
+  // NEW badges captured when the window opens (opening marks them seen, but they stay visible while it is open).
+  const [skillModalNewIds, setSkillModalNewIds] = useState<ReadonlySet<string>>(() => new Set());
+  const handleOpenSkills = useCallback(() => {
+    setSkillModalNewIds(new Set(newSkills.map((s) => s.id)));
+    setProfile((prev) =>
+      prev && prev.skillWindowSeenLevel !== prev.level ? { ...prev, skillWindowSeenLevel: prev.level } : prev,
+    );
+    setSkillOpen(true);
+  }, [newSkills]);
+  const handleEquipSkill = useCallback((slot: number, skillId: string | null) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      // Normalize first so the unlock record (skillUnlocksSeen) travels with the edited loadout:
+      // a just-auto-equipped skill that the player removes must not be re-added by a later normalize.
+      const base = normalizeSkillLoadout(prev);
+      const r = equipSkill(base, slot, skillId);
+      return r.ok ? normalizeSkillLoadout({ ...base, skillLoadout: r.skillLoadout }) : base;
+    });
+  }, []);
+
+  // Level-up notice for newly unlocked skills: auto-equipped → which key; no free slot → where to equip.
+  // Keyed by character id + class: loading / restoring another character resets the baseline (no false "level-up").
+  const prevSkillLevelRef = useRef<{ id: string; classId: string; level: number } | null>(null);
+  useEffect(() => {
+    if (!profile) return;
+    const prev = prevSkillLevelRef.current;
+    prevSkillLevelRef.current = { id: profile.id, classId: profile.classId, level: profile.level };
+    if (!prev || prev.id !== profile.id || prev.classId !== profile.classId || profile.level <= prev.level) return;
+    const unlockedNow = getClassSkills(profile.classId).filter(
+      (s) => s.unlockLevel > prev.level && s.unlockLevel <= profile.level,
+    );
+    if (unlockedNow.length === 0) return;
+    // normalize effect may not have committed yet: use the loadout it will produce
+    const loadout = computeSkillLoadout(profile).skillLoadout;
+    const lines = unlockedNow.map((s) => {
+      const slot = loadout.indexOf(s.id);
+      return slot >= 0
+        ? `새 스킬 「${s.name}」 해금! ${COMBAT_KEYS.SKILL_LABELS[slot]} 키에 장착되었습니다.`
+        : `새 스킬 「${s.name}」 해금! 슬롯이 가득 차 있어요 — 메뉴 › 스킬에서 교체할 수 있습니다.`;
+    });
+    setChats((c) => [
+      ...c.slice(-(40 - lines.length)),
+      ...lines.map((text, i) => ({
+        id: `skill_${Date.now()}_${i}`,
+        senderId: 'system',
+        senderName: '안내',
+        senderClass: 'knight' as const,
+        text,
+        timestamp: Date.now(),
+        system: true,
+      })),
+    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.id, profile?.level, profile?.classId]);
 
   // Mount & manage PixiJS v8 scenes cleanly
   useEffect(() => {
@@ -1350,6 +1424,7 @@ export function App() {
             bgmOn={bgmOn}
             chats={chats}
             claimableQuests={claimableQuests}
+            skillAlert={newSkills.length > 0}
             hubNotification={hubNotification}
             mailNotification={offlineRewardAvailable}
             onSendChat={handleSendChat}
@@ -1373,6 +1448,7 @@ export function App() {
             }}
             onOpenMarket={() => setMarketOpen(true)}
             onOpenQuests={() => setQuestOpen(true)}
+            onOpenSkills={handleOpenSkills}
             onOpenSocialHub={() => setSocialHubOpen(true)}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenMail={() => setMailOpen(true)}
@@ -1585,8 +1661,16 @@ export function App() {
         />
       )}
 
-      {questOpen && (
-        <QuestModal
+      {skillOpen && profile && (
+        <SkillModal
+          profile={profile}
+          newSkillIds={skillModalNewIds}
+          onClose={() => setSkillOpen(false)}
+          onEquip={handleEquipSkill}
+        />
+      )}
+
+      {questOpen && (        <QuestModal
           worldLight={worldLight}
           questState={questProgress}
           onClose={() => setQuestOpen(false)}

@@ -44,7 +44,7 @@ export const PartyPortraitCard: React.FC<{
   const sizeCls =
     layout === 'b'
       ? 'w-[56px] h-[76px] md:w-[80px] md:h-[108px]'
-      : 'w-[96px] h-[130px] md:w-[150px] md:h-[204px]';
+      : 'w-[96px] h-[130px] md:w-[150px] md:h-[204px] short:w-[72px]! short:h-[98px]!';
   const slideCls = isRecentSpeaker
     ? isRight
       ? '-translate-x-5 md:-translate-x-9'

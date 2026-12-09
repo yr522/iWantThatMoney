@@ -151,5 +151,31 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   console.log('60s Lv13', cid, slots.map((d) => d?.id), casts);
   ok(casts.every((c) => c > 0), cid + ' Lv13 all 5 slots cycle');
 }
+// --- P3 skill window: equip / swap / unequip ---
+{
+  const base = { classId: 'knight', level: 13, skillLoadout: ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b'], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b', 'knight_c'] };
+  let r = S.equipSkill(base, 3, 'knight_c');
+  eq(r.ok && r.skillLoadout, ['knight_q', 'knight_w', 'knight_e', 'knight_c', 'knight_b'], 'equip C-skill into F replaces knight_a');
+  r = S.equipSkill(base, 0, 'knight_b');
+  eq(r.ok && r.skillLoadout, ['knight_b', 'knight_w', 'knight_e', 'knight_a', 'knight_q'], 'equipped skill swaps places');
+  r = S.equipSkill(base, 1, null);
+  eq(r.ok && r.skillLoadout, ['knight_q', null, 'knight_e', 'knight_a', 'knight_b'], 'unequip normal slot');
+  const after = S.normalizeSkillLoadout({ ...base, skillLoadout: r.skillLoadout });
+  eq(after.skillLoadout[1], null, 'unequipped slot stays empty after normalize');
+  eq(S.equipSkill(base, 2, null), { ok: false, error: 'ultimateRequired' }, 'ultimate cannot be emptied');
+  eq(S.equipSkill(base, 2, 'knight_q'), { ok: false, error: 'wrongSlotType' }, 'normal skill not allowed in C');
+  eq(S.equipSkill(base, 0, 'knight_e'), { ok: false, error: 'wrongSlotType' }, 'ultimate not allowed in Z');
+  eq(S.equipSkill({ ...base, level: 12 }, 3, 'knight_c'), { ok: false, error: 'locked' }, 'locked skill refused');
+  eq(S.equipSkill(base, 3, 'mage_q'), { ok: false, error: 'unknownSkill' }, 'foreign skill refused');
+  eq(S.equipSkill(base, 7, 'knight_q'), { ok: false, error: 'badSlot' }, 'bad slot refused');
+  eq(S.equipSkill(base, 0, 'knight_q').skillLoadout, base.skillLoadout, 'equip into own slot is a no-op');
+  // new-skill badge
+  eq(S.newUnequippedSkills(base).map((s) => s.id), ['knight_c'], 'Lv.13 unequipped skill is NEW');
+  eq(S.newUnequippedSkills({ ...base, skillWindowSeenLevel: 13 }).map((s) => s.id), [], 'badge cleared after opening window');
+  eq(S.newUnequippedSkills({ ...base, skillLoadout: ['knight_q', null, 'knight_e', 'knight_a', 'knight_b'], skillWindowSeenLevel: 13 }).map((s) => s.id), [], 'manually unequipped old skill is not NEW');
+  eq(S.unequippedUnlockedSkills(base).map((s) => s.id), ['knight_c'], 'unequipped list');
+  eq(S.newUnequippedSkills({ ...base, skillWindowSeenLevel: 'bad' }).map((s) => s.id), ['knight_c'], 'garbage seen level = never opened');
+  eq(S.newUnequippedSkills({ ...base, skillWindowSeenLevel: 99 }).map((s) => s.id), [], 'seen level clamps to current level');
+}
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

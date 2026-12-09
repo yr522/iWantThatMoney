@@ -57,6 +57,12 @@ export interface SkillHost {
 
 /** Boss crowd-control resistance (docs/13 §3-2). */
 export const BOSS_CC_DURATION_MULT = 0.3;
+/**
+ * Vertical squash of ground zones. Both scenes test hits as hypot(dx, dy × 1.35) ≤ r, so drawing / buff checks
+ * use ry = r / 1.35 and the zone you see is the zone that hits (for target centres; the raid adds the boss / seal
+ * body radius, +36 / +20, exactly like every other AoE).
+ */
+const ZONE_Y_RATIO = 1 / 1.35;
 /** zone heals are paid out in chunks of this many seconds' worth (one readable popup instead of per-frame "+1") */
 const ZONE_HEAL_FLUSH_SEC = 0.5;
 export const BOSS_STAGGER_SEC = 3;
@@ -193,7 +199,7 @@ export class SkillRuntime {
   }
 
   private static inZone(z: ActiveZone, x: number, y: number): boolean {
-    return Math.hypot((x - z.x) / z.fx.radius, (y - z.y) / (z.fx.radius * 0.52)) <= 1;
+    return Math.hypot((x - z.x) / z.fx.radius, (y - z.y) / (z.fx.radius * ZONE_Y_RATIO)) <= 1;
   }
 
   /** player damage-taken multiplier from zones the player stands in */
@@ -220,7 +226,7 @@ export class SkillRuntime {
     g.clear();
     for (const z of this.zones) {
       const fade = Math.min(1, z.remaining / 0.4);
-      g.ellipse(z.x, z.y, z.fx.radius, z.fx.radius * 0.52)
+      g.ellipse(z.x, z.y, z.fx.radius, z.fx.radius * ZONE_Y_RATIO)
         .fill({ color: z.color, alpha: 0.16 * fade })
         .stroke({ color: z.color, width: 2, alpha: 0.7 * fade });
     }

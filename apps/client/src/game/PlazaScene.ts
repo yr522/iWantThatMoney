@@ -4,6 +4,17 @@ import { computeCombatPower } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { computeClampedCameraX } from './viewport';
+import { createTownAtmosphereFilter, type TownAtmosphereHandle } from './townAtmosphereFilter';
+import {
+  NPC_POSTS,
+  PLAZA_BACK_LINE_Y,
+  PLAZA_PORTAL,
+  PLAZA_WORLD_WIDTH,
+  TOWN_PROPS,
+  TOWN_TEXTURES,
+  type TownAction,
+  type TownTextureKey,
+} from './plazaTownLayout';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
@@ -30,6 +41,8 @@ interface AvatarActor {
   npcHomeX?: number;
   npcLineTimer?: number;
   npcLines?: string[];
+  npcAction?: TownAction;
+  npcGreet?: string;
   textures: Record<string, PIXI.Texture>;
   isCustomSprite?: boolean;
   baseScale?: number;
@@ -38,101 +51,91 @@ interface AvatarActor {
   hairSprite?: PIXI.Sprite;
 }
 
-const WORLD_WIDTH = 1720;
+const WORLD_WIDTH = PLAZA_WORLD_WIDTH;
 const WALK_MIN_Y = 390;
 const WALK_MAX_Y = 560;
 
-const AMBIENT_NPCS: Array<PlazaPlayerSnapshot & { lines: string[] }> = [
+type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
+
+const npcLook = (
+  hairStyle: AvatarAppearance['hairStyle'],
+  outfit: AvatarAppearance['outfit'],
+  weapon: AvatarAppearance['weapon'],
+  accessory: AvatarAppearance['accessory'],
+  c: [skin: string, hair: string, eye: string, primary: string, secondary: string, accent: string],
+): AvatarAppearance => ({
+  hairStyle,
+  outfit,
+  weapon,
+  accessory,
+  skinColor: c[0],
+  hairColor: c[1],
+  eyeColor: c[2],
+  outfitPrimary: c[3],
+  outfitSecondary: c[4],
+  accentColor: c[5],
+});
+
+/**
+ * 기능 NPC. 각자 자기 건물/소품 앞(NPC_POSTS)에 서 있고, 클릭하면 인사말과 함께 해당 기능 창을 연다.
+ * title = 이름표 아래 기능 라벨.
+ */
+const AMBIENT_NPCS: NpcDef[] = [
   {
-    id: 'npc_sera',
-    nickname: '안내원 세라',
-    title: '광장 안내',
-    classId: 'healer',
-    level: 12,
-    x: 430,
-    y: 445,
-    facing: 1,
-    moving: false,
-    isNpc: true,
-    appearance: {
-      hairStyle: 'long_straight',
-      outfit: 'healer_robe',
-      weapon: 'dawn_staff',
-      accessory: 'sun_halo',
-      skinColor: '#FFE5D4',
-      hairColor: '#F3DC9B',
-      eyeColor: '#3B82F6',
-      outfitPrimary: '#FFFDF7',
-      outfitSecondary: '#2A4B9B',
-      accentColor: '#F3C65F',
-    },
-    lines: [
-      '빌린 낮의 광장에 오신 걸 환영해요!',
-      '오른쪽 차원문으로 잔광 던전에 들어갈 수 있어요 ✨',
-      '옷장에서 눈·헤어·의상 색상을 무료로 바꿔보세요!',
-    ],
+    id: 'npc_sera', nickname: '안내원 세라', title: '모험가 길드 · 의뢰', classId: 'healer', level: 12,
+    ...NPC_POSTS.guide, facing: 1, moving: false, isNpc: true, action: 'quest',
+    appearance: npcLook('long_straight', 'healer_robe', 'dawn_staff', 'sun_halo', ['#FFE5D4', '#F3DC9B', '#3B82F6', '#FFFDF7', '#2A4B9B', '#F3C65F']),
+    greet: '오늘의 의뢰를 확인해 볼까요?',
+    lines: ['빌린 낮의 광장에 오신 걸 환영해요!', '길드 의뢰를 완료하면 보상을 드려요.', '오른쪽 끝 차원문이 잔광 던전 입구예요 ✨'],
   },
   {
-    id: 'npc_rumi',
-    nickname: '재봉사 루미',
-    title: '의상 공방',
-    classId: 'mage',
-    level: 18,
-    x: 920,
-    y: 435,
-    facing: -1,
-    moving: false,
-    isNpc: true,
-    appearance: {
-      hairStyle: 'high_ponytail',
-      outfit: 'starlight_dress',
-      weapon: 'star_grimoire',
-      accessory: 'blue_ribbon',
-      skinColor: '#FFF0E6',
-      hairColor: '#D96B8A',
-      eyeColor: '#10B981',
-      outfitPrimary: '#F8FAFC',
-      outfitSecondary: '#7C5BBF',
-      accentColor: '#F3C65F',
-    },
-    lines: [
-      '던전에서 모은 골드와 별빛 조각으로 새 의상을 제작해 보세요!',
-      '태양의 광륜 헤일로가 요즘 광장에서 제일 인기예요 💛',
-    ],
+    id: 'npc_bron', nickname: '대장장이 브론', title: '대장간 · 장비 강화', classId: 'knight', level: 24,
+    ...NPC_POSTS.smith, facing: 1, moving: false, isNpc: true, action: 'enhance',
+    appearance: npcLook('short_tousled', 'swordsman_coat', 'iron_longsword', 'none', ['#E8B898', '#5A3A2A', '#B45309', '#8B5E3C', '#3F2A1E', '#F59E0B']),
+    greet: '강화석 가져왔나? 모루가 달궈져 있다네.',
+    lines: ['쇠는 뜨거울 때 두드려야지!', '강화석만 있으면 장비를 한 단계 올려주지.'],
   },
   {
-    id: 'npc_valen',
-    nickname: '기사단장 발렌',
-    title: '잔광 수호자',
-    classId: 'knight',
-    level: 30,
-    x: 1360,
-    y: 465,
-    facing: -1,
-    moving: false,
-    isNpc: true,
-    appearance: {
-      hairStyle: 'short_tousled',
-      outfit: 'dawn_paladin',
-      weapon: 'sunburst_greatsword',
-      accessory: 'royal_cape',
-      skinColor: '#F8D2BA',
-      hairColor: '#2C334D',
-      eyeColor: '#F59E0B',
-      outfitPrimary: '#F5F7FB',
-      outfitSecondary: '#27293D',
-      accentColor: '#E8A838',
-    },
-    lines: [
-      '저 거대한 손이 또 해를 앗아가려 하고 있군...',
-      '독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾아주게!',
-    ],
+    id: 'npc_marta', nickname: '잡화상 마르타', title: '잡화점 · 물약/보급', classId: 'healer', level: 15,
+    ...NPC_POSTS.grocer, facing: 1, moving: false, isNpc: true, action: 'shop',
+    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'dawn_scarf', ['#FFE2CC', '#B5653A', '#16A34A', '#FFF7E8', '#4F7A4A', '#F3C65F']),
+    greet: '물약 챙겼어요? 던전 가기 전엔 꼭!',
+    lines: ['물약은 넉넉히! 던전은 기다려주지 않아요.', '오늘 들어온 물약, 신선해요~'],
+  },
+  {
+    id: 'npc_rumi', nickname: '재봉사 루미', title: '의상 공방 · 옷장', classId: 'mage', level: 18,
+    ...NPC_POSTS.tailor, facing: -1, moving: false, isNpc: true, action: 'wardrobe',
+    appearance: npcLook('high_ponytail', 'starlight_dress', 'star_grimoire', 'blue_ribbon', ['#FFF0E6', '#D96B8A', '#10B981', '#F8FAFC', '#7C5BBF', '#F3C65F']),
+    greet: '어떤 모습으로 꾸며볼까요?',
+    lines: ['헤어·눈·의상 색은 언제든 바꿀 수 있어요!', '태양의 광륜 헤일로가 요즘 제일 인기예요 💛'],
+  },
+  {
+    id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'swordsman', level: 16,
+    ...NPC_POSTS.peddler, facing: -1, moving: false, isNpc: true, action: 'market',
+    appearance: npcLook('short_tousled', 'crimson_duelist', 'azure_blade', 'dawn_scarf', ['#F5CDB0', '#E2A54A', '#0EA5E9', '#7A2E2E', '#F2E6CC', '#F3C65F']),
+    greet: '전리품 정리하러 왔지? 값 쳐줄게!',
+    lines: ['던전에서 막 돌아왔어? 쓸 만한 거 있으면 보여줘!', '골라 골라~ 오늘만 이 가격!'],
+  },
+  {
+    id: 'npc_poko', nickname: '집배원 포코', title: '우편함 · 우편/보상', classId: 'mage', level: 8,
+    ...NPC_POSTS.courier, facing: 1, moving: false, isNpc: true, action: 'mail',
+    appearance: npcLook('layered_bob', 'mage_cloak', 'star_grimoire', 'blue_ribbon', ['#FFE9D6', '#3B5998', '#F59E0B', '#3B5998', '#F2E6CC', '#F3C65F']),
+    greet: '우편 왔어요! 자리를 비운 동안 모인 보상도요.',
+    lines: ['편지 배달 왔습니다~!', '자리를 비운 동안 쌓인 보상은 우편으로 받아요.'],
+  },
+  {
+    id: 'npc_valen', nickname: '기사단장 발렌', title: '잔광 수호자 · 보스 레이드', classId: 'knight', level: 30,
+    ...NPC_POSTS.commander, facing: -1, moving: false, isNpc: true, action: 'bossRaid',
+    appearance: npcLook('short_tousled', 'dawn_paladin', 'sunburst_greatsword', 'royal_cape', ['#F8D2BA', '#2C334D', '#F59E0B', '#F5F7FB', '#27293D', '#E8A838']),
+    greet: '동료를 모아 독촉관을 토벌하러 가겠나?',
+    lines: ['저 거대한 손이 또 해를 앗아가려 하고 있군...', '독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾아주게!'],
   },
 ];
-// NPCs have no gear: their power is the class/level baseline, computed by the same formula as players.
 for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);
 
 export interface PlazaSceneOptions {
+  /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
+  onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
   profile: CharacterProfile;
   onEnterDungeon: () => void;
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
@@ -153,6 +156,9 @@ export class PlazaScene {
   private actorLayer = new PIXI.Container();
   private tintOverlay = new PIXI.Graphics();
   private portalGlow = new PIXI.Graphics();
+  private frontLayer: PIXI.Container | null = null;
+  private townFx: TownAtmosphereHandle | null = null;
+  private fxTime = 0;
 
   private actors = new Map<string, AvatarActor>();
   private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
@@ -200,6 +206,14 @@ export class PlazaScene {
     this.root.addChild(this.worldLayer);
     this.worldLayer.addChild(this.actorLayer);
     this.root.addChild(this.tintOverlay);
+    try {
+      this.townFx = createTownAtmosphereFilter();
+      this.root.filters = [this.townFx.filter];
+    } catch (err) {
+      // 셰이더 컴파일 실패 시에도 마을은 정상 표시
+      console.warn('[plaza] town atmosphere filter disabled', err);
+      this.townFx = null;
+    }
 
     // Native HTML/DOM overlay for crisp, zero-VRAM-overhead name tags & speech bubbles
     const host = this.app.canvas.parentElement;
@@ -226,8 +240,8 @@ export class PlazaScene {
     this.app.stage.on('pointerdown', (ev) => {
       if (this.inputPaused) return;
       const local = this.worldLayer.toLocal(ev.global);
-      // Check if clicked near Dungeon Portal (x ~ 1540, y ~ 430)
-      if (Math.hypot(local.x - 1545, local.y - 430) < 95) {
+      // 차원문 텍스처가 없을 때도 입장 가능하도록 좌표 판정 유지
+      if (Math.hypot(local.x - PLAZA_PORTAL.x, local.y - (PLAZA_PORTAL.y - 110)) < PLAZA_PORTAL.radius) {
         this.opts.onEnterDungeon();
         return;
       }
@@ -286,102 +300,87 @@ export class PlazaScene {
     }
   }
 
-  private async buildParallaxAndPlaza() {
-    // Try loading downloaded Ansimuz mountain parallax
+  /** 텍스처 로드 실패 시 null — 누락 에셋 하나가 마을 전체 빌드를 막지 않게 한다. */
+  private async loadTownTexture(key: TownTextureKey): Promise<PIXI.Texture | null> {
     try {
-      const tex = await PIXI.Assets.load('./assets/bg/parallax-mountain.png');
+      const tex = await PIXI.Assets.load<PIXI.Texture>(TOWN_TEXTURES[key]);
       tex.source.scaleMode = 'nearest';
-      const spr = new PIXI.Sprite(tex);
-      spr.width = WORLD_WIDTH;
-      spr.height = 360;
-      spr.y = 70;
-      spr.alpha = 0.55;
+      return tex;
+    } catch {
+      console.warn(`[plaza] missing town texture: ${key}`);
+      return null;
+    }
+  }
+
+  private async buildParallaxAndPlaza() {
+    const keys = Object.keys(TOWN_TEXTURES) as TownTextureKey[];
+    const loaded = await Promise.all(keys.map((k) => this.loadTownTexture(k)));
+    const tex = new Map<TownTextureKey, PIXI.Texture>();
+    keys.forEach((k, i) => {
+      const t = loaded[i];
+      if (t) tex.set(k, t);
+    });
+
+    // 원경(산·성채 실루엣, 하늘은 투명) — 화면 기준 패럴랙스. 하늘/노을은 기존 절차적 하늘이 담당.
+    const backdrop = tex.get('backdrop');
+    if (backdrop) {
+      const spr = new PIXI.Sprite(backdrop);
+      spr.alpha = 0.95;
       this.mountainSprite = spr;
       this.skyLayer.addChildAt(spr, 1);
-    } catch {
-      // Fallback procedural distant hills
     }
 
-    // Trendy Bright Medieval Fantasy Town Architecture Backdrop
-    const town = new PIXI.Graphics();
+    // 바닥: 광장 석판 타일(반복). 뒷벽 기준선부터 월드 하단까지.
+    const floorTex = tex.get('floor');
+    const floorH = 640 + 120 - PLAZA_BACK_LINE_Y;
+    if (floorTex) {
+      const tileScale = 230 / floorTex.height; // 판석 크기를 캐릭터 발 폭 대비 2~3배로
+      const floor = new PIXI.TilingSprite({ texture: floorTex, width: WORLD_WIDTH, height: floorH });
+      floor.tileScale.set(tileScale);
+      floor.y = PLAZA_BACK_LINE_Y - 4;
+      this.worldLayer.addChildAt(floor, 0);
+    } else {
+      const g = new PIXI.Graphics().rect(0, PLAZA_BACK_LINE_Y - 4, WORLD_WIDTH, floorH).fill(0xe7dcc6);
+      this.worldLayer.addChildAt(g, 0);
+    }
 
-    // Distant sunlit castle spires & warm ivory medieval houses
-    const buildings = [
-      { x: 80, w: 170, h: 190, roof: 0x3b5998, wall: 0xf5efe2 },
-      { x: 270, w: 145, h: 155, roof: 0xc2594a, wall: 0xfbf6ea },
-      { x: 440, w: 210, h: 225, roof: 0x2f487a, wall: 0xf3ead8 }, // Guild Hall
-      { x: 690, w: 150, h: 165, roof: 0x457363, wall: 0xfaf4e6 },
-      { x: 870, w: 190, h: 195, roof: 0x3b5998, wall: 0xf7f1e3 }, // Tailor Shop
-      { x: 1100, w: 170, h: 175, roof: 0xb85b48, wall: 0xfbf6ea },
-      { x: 1300, w: 160, h: 210, roof: 0x2f487a, wall: 0xf2e9d8 },
-    ];
+    // 뒷벽 그늘 띠 — 건물 발밑을 바닥에 붙여 보이게 하는 접지 그림자.
+    const contact = new PIXI.Graphics();
+    contact.rect(0, PLAZA_BACK_LINE_Y - 2, WORLD_WIDTH, 14).fill({ color: 0x3b5998, alpha: 0.16 });
+    contact.rect(0, PLAZA_BACK_LINE_Y + 12, WORLD_WIDTH, 10).fill({ color: 0x3b5998, alpha: 0.06 });
+    this.worldLayer.addChildAt(contact, 1);
 
-    for (const b of buildings) {
-      const baseY = 372;
-      // Wall
-      town.rect(b.x, baseY - b.h, b.w, b.h).fill(b.wall);
-      town.rect(b.x, baseY - b.h, b.w, b.h).stroke({ color: 0xb8a487, width: 2 });
-      // Timber beams
-      town.rect(b.x, baseY - b.h + 40, b.w, 6).fill(0x9a7c58);
-      town.rect(b.x + b.w / 2 - 3, baseY - b.h + 40, 6, b.h - 40).fill(0x9a7c58);
-      // Warm arched windows
-      for (let wx = b.x + 24; wx < b.x + b.w - 30; wx += 48) {
-        town.roundRect(wx, baseY - b.h + 62, 24, 34, 10).fill(0xffe599);
-        town.roundRect(wx, baseY - b.h + 62, 24, 34, 10).stroke({ color: 0x7c5f3f, width: 2 });
+    const backLayer = new PIXI.Container();
+    this.worldLayer.addChildAt(backLayer, 2);
+    this.frontLayer = new PIXI.Container();
+    this.worldLayer.addChild(this.frontLayer);
+
+    for (const p of TOWN_PROPS) {
+      const t = tex.get(p.tex);
+      if (!t) continue;
+      const spr = new PIXI.Sprite(t);
+      spr.anchor.set(0.5, 1);
+      const s = p.h / t.height;
+      spr.scale.set(p.flip ? -s : s, s);
+      spr.position.set(p.x, p.y);
+      if (p.layer === 'back') backLayer.addChild(spr);
+      else if (p.layer === 'front') {
+        spr.tint = 0xc9cfdc; // 근경은 살짝 어둡고 차갑게 → 깊이감
+        this.frontLayer.addChild(spr);
+      } else {
+        spr.zIndex = Math.round(p.y);
+        this.actorLayer.addChild(spr);
       }
-      // Pitched Medieval Roof
-      town
-        .moveTo(b.x - 14, baseY - b.h + 4)
-        .lineTo(b.x + b.w / 2, baseY - b.h - 54)
-        .lineTo(b.x + b.w + 14, baseY - b.h + 4)
-        .closePath()
-        .fill(b.roof)
-        .stroke({ color: 0x24314d, width: 2 });
-      // Gold finial
-      town.circle(b.x + b.w / 2, baseY - b.h - 56, 5).fill(0xf3c969);
+      if (p.action) this.bindPropAction(spr, p.action);
     }
 
-    // Central Sunlit Fountain (x ~ 760)
-    town.ellipse(760, 390, 74, 22).fill(0xd9d2c5).stroke({ color: 0x9b8f7a, width: 2 });
-    town.ellipse(760, 384, 62, 16).fill(0x7cc6fe);
-    town.rect(750, 332, 20, 52).fill(0xe8e2d5).stroke({ color: 0x9b8f7a, width: 2 });
-    town.ellipse(760, 334, 28, 9).fill(0xe8e2d5).stroke({ color: 0x9b8f7a, width: 2 });
-    town.circle(760, 320, 8).fill(0xf3c969);
-
-    // Belt-scroll Plaza Cobblestone Floor (y: 372 to 680)
-    town.rect(0, 372, WORLD_WIDTH, 320).fill(0xe7dcc6);
-    // Top stone curb
-    town.rect(0, 368, WORLD_WIDTH, 12).fill(0xcab99b);
-    town.rect(0, 379, WORLD_WIDTH, 3).fill(0xaa9677);
-
-    // Subtle cobblestone tile pattern
-    for (let row = 0; row < 9; row++) {
-      const ry = 390 + row * 28;
-      for (let col = 0; col < 38; col++) {
-        const rx = col * 48 + (row % 2 === 0 ? 0 : 24);
-        town.roundRect(rx, ry, 42, 22, 5).stroke({ color: 0xcab898, width: 1.2, alpha: 0.65 });
-      }
-    }
-
-    // Warm street lanterns along the plaza
-    for (let lx = 200; lx < 1450; lx += 320) {
-      town.rect(lx - 3, 295, 6, 82).fill(0x3b445c);
-      town.circle(lx, 292, 11).fill(0xfff1b8);
-      town.circle(lx, 292, 24).fill({ color: 0xffdf7e, alpha: 0.22 });
-    }
-
-    // Right-side Dungeon Portal Gate (잔광 던전 입구, x ~ 1545)
-    town.roundRect(1490, 275, 110, 145, 55).fill(0x283556).stroke({ color: 0xd4a246, width: 4 });
-    town.roundRect(1504, 290, 82, 128, 40).fill(0x4b74d1);
-
-    this.worldLayer.addChildAt(town, 0);
-
-    // Portal animated glow + sign
-    this.portalGlow.position.set(1545, 355);
-    this.worldLayer.addChildAt(this.portalGlow, 1);
+    // 차원문 맥동 글로우 (차원문 아치 안쪽)
+    this.portalGlow.position.set(PLAZA_PORTAL.x, PLAZA_PORTAL.y - 120);
+    this.portalGlow.blendMode = 'add';
+    backLayer.addChild(this.portalGlow);
 
     const portalLabel = new PIXI.Text({
-      text: '⚔️ 잔광 던전 입장 (클릭)',
+      text: '⚔️ 잔광 던전 입장',
       style: {
         fontFamily: 'Pretendard, sans-serif',
         fontSize: 14,
@@ -391,8 +390,23 @@ export class PlazaScene {
       },
     });
     portalLabel.anchor.set(0.5);
-    portalLabel.position.set(1545, 256);
-    this.worldLayer.addChild(portalLabel);
+    portalLabel.position.set(PLAZA_PORTAL.x, PLAZA_PORTAL.y - 285);
+    backLayer.addChild(portalLabel);
+  }
+
+  private bindPropAction(target: PIXI.Container, action: TownAction) {
+    target.eventMode = 'static';
+    target.cursor = 'pointer';
+    target.on('pointerdown', (e) => {
+      if (this.inputPaused) return;
+      e.stopPropagation();
+      this.runTownAction(action);
+    });
+  }
+
+  private runTownAction(action: TownAction) {
+    if (action === 'dungeon') this.opts.onEnterDungeon();
+    else this.opts.onTownAction(action);
   }
 
   private async loadUserTempSprites() {
@@ -433,7 +447,10 @@ export class PlazaScene {
     return map;
   }
 
-  private createActor(snapshot: PlazaPlayerSnapshot & { lines?: string[] }, useCustomSprite = false): AvatarActor {
+  private createActor(
+    snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string },
+    useCustomSprite = false,
+  ): AvatarActor {
     const container = new PIXI.Container();
     const isCustom = useCustomSprite && this.userTempTextures !== null;
     const textures: Record<string, PIXI.Texture> = isCustom
@@ -467,7 +484,7 @@ export class PlazaScene {
     }
 
     const badge = snapshot.isNpc
-      ? '[NPC] '
+      ? ''
       : snapshot.level <= 4
         ? '🌱 '
         : snapshot.level >= 10
@@ -476,7 +493,7 @@ export class PlazaScene {
 
     const nameEl = document.createElement('div');
     nameEl.textContent = snapshot.isNpc
-      ? `${badge}${snapshot.nickname}`
+      ? `${snapshot.nickname}${snapshot.title ? `\n${snapshot.title}` : ''}`
       : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`;
     nameEl.style.cssText = [
       'position:absolute',
@@ -492,6 +509,11 @@ export class PlazaScene {
       'will-change:transform',
       'visibility:hidden',
     ].join(';');
+    if (snapshot.isNpc) {
+      // 2줄 이름표: 이름 + 기능 라벨
+      nameEl.style.whiteSpace = 'pre';
+      nameEl.style.textAlign = 'center';
+    }
 
     // Clickable avatar -> opens OC Profile Card!
     if (snapshot.id !== this.opts.profile.id) {
@@ -499,6 +521,14 @@ export class PlazaScene {
       sprite.cursor = 'pointer';
       sprite.on('pointerdown', (e) => {
         e.stopPropagation();
+        if (this.inputPaused) return;
+        const npc = this.actors.get(snapshot.id);
+        if (npc?.isNpc && npc.npcAction) {
+          if (npc.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
+          npc.npcLineTimer = 10;
+          this.runTownAction(npc.npcAction);
+          return;
+        }
         const latest = this.actorSnapshots.get(snapshot.id) ?? snapshot;
         this.opts.onSelectPlayer(latest);
       });
@@ -556,6 +586,8 @@ export class PlazaScene {
       npcHomeX: snapshot.x,
       npcLineTimer: 2 + Math.random() * 5,
       npcLines: snapshot.lines,
+      npcAction: snapshot.action,
+      npcGreet: snapshot.greet,
       textures,
       isCustomSprite: isCustom,
       baseScale,
@@ -604,7 +636,7 @@ export class PlazaScene {
     }
   }
 
-  public upsertActor(snapshot: PlazaPlayerSnapshot & { lines?: string[] }) {
+  public upsertActor(snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string }) {
     if (snapshot.id === this.selfActor?.id) return;
     this.actorSnapshots.set(snapshot.id, snapshot);
     const existing = this.actors.get(snapshot.id);
@@ -920,10 +952,26 @@ export class PlazaScene {
     this.worldLayer.scale.set(effectiveScale);
     const verticalOffset = (sh - 640 * effectiveScale) * 0.5;
     this.worldLayer.position.set(-this.cameraX * effectiveScale, verticalOffset);
+    const maxCam = Math.max(1, WORLD_WIDTH - viewWorldW);
+    const camFrac = Math.max(0, Math.min(1, this.cameraX / maxCam));
     if (this.mountainSprite) {
-      this.mountainSprite.width = sw + 240;
-      this.mountainSprite.height = Math.round(270 * baseScale);
-      this.mountainSprite.y = Math.max(0, sh - this.mountainSprite.height - Math.round(140 * baseScale));
+      // 원경: 화면 폭+여유 240px, 비율 유지, 하단을 광장 뒷벽선에 맞춤, 카메라의 일부만 따라 움직이는 패럴랙스
+      const tex = this.mountainSprite.texture;
+      const w = sw + 240;
+      const h = (w / tex.width) * tex.height;
+      this.mountainSprite.width = w;
+      this.mountainSprite.height = h;
+      this.mountainSprite.x = -camFrac * 240;
+      this.mountainSprite.y = PLAZA_BACK_LINE_Y * effectiveScale + verticalOffset - h + 8 * effectiveScale;
+    }
+    if (this.townFx) {
+      this.fxTime += dt;
+      this.townFx.update({
+        time: this.fxTime,
+        camFrac: (this.cameraX / WORLD_WIDTH) * 1.0,
+        sunFrac: this.sunContainer.x / Math.max(1, sw),
+        daylight: 1 - Math.min(1, skyProgress * 1.6),
+      });
     }
     this.app.stage.hitArea = this.app.screen;
 

@@ -586,6 +586,34 @@ export function App() {
             setPhotoMode(false);
             setDungeonSelectOpen(true);
           },
+          onTownAction: (action) => {
+            setPhotoMode(false);
+            switch (action) {
+              case 'quest':
+                setQuestOpen(true);
+                break;
+              case 'enhance':
+                setInventoryInitialTab('enhance');
+                setInventoryOpen(true);
+                break;
+              case 'shop':
+                setShopInitialTab('shop');
+                setShopOpen(true);
+                break;
+              case 'wardrobe':
+                setWardrobeOpen(true);
+                break;
+              case 'market':
+                setMarketOpen(true);
+                break;
+              case 'mail':
+                setMailOpen(true);
+                break;
+              case 'bossRaid':
+                setBossLobbyOpen(true);
+                break;
+            }
+          },
           onSelectPlayer: (target) => setSelectedPlayer(target),
           onMoveSync: (x, y, facing, moving) => {
             netRef.current?.sendMove(x, y, facing, moving);

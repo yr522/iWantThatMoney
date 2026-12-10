@@ -38,6 +38,7 @@ import {
   shopPotionsOfKind,
   rollEquipmentDropForZone,
   computeEnemyHitDamage,
+  COMPANION_HEAL,
   stageScale,
   gearOrbChance,
   dismantleGoldFactor,
@@ -93,6 +94,7 @@ function parseArgs(argv) {
     bossHpMult: null, // what-if boss-only HP multiplier (defaults to hpMult)
     rewardMult: 1, // what-if multiplier on per-kill EXP/gold
     lootScale: 1, // what-if multiplier on zone.lootGoldUnit (loot-orb gold)
+    compHeal: { ...COMPANION_HEAL }, // what-if: --comp-heal pct,cooldownSec,hpBelow
     json: false,
   };
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -118,6 +120,7 @@ function parseArgs(argv) {
     else if (a === '--boss-hp-mult') { o.bossHpMult = num(n, o.hpMult); i++; }
     else if (a === '--reward-mult') { o.rewardMult = num(n, o.rewardMult); i++; }
     else if (a === '--loot-scale') { o.lootScale = num(n, o.lootScale); i++; }
+    else if (a === '--comp-heal' && n) { const [p, c, b] = n.split(',').map(Number); o.compHeal = { pct: p, cooldownSec: c, hpBelow: Number.isFinite(b) ? b : o.compHeal.hpBelow }; i++; }
     else if (a === '--set' && n) { o.set = n; i++; } // what-if: --set healer_b.powerMultiplier=1.5,sword_c.mpCost=24
     else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, o.party))); i++; }
     else if (a === '--companions' && n) { o.companions = n.split(','); i++; }
@@ -261,11 +264,11 @@ function simulate(zone, st, slots, o, seed, uptime) {
   };
   // AI companions (DungeonScene "Update AI Party Companions"): damage scales off the PLAYER's atk.
   const comps = Array.from({ length: party - 1 }, (_, i) => ({
-    cls: o.companions[i % o.companions.length], slot: i + 1, atkCd: 0.4 + i * 0.25, skillCd: 2.2 + i * 1.5, ultCd: 5.5 + i * 4.2,
+    cls: o.companions[i % o.companions.length], slot: i + 1, atkCd: 0.4 + i * 0.25, skillCd: 2.2 + i * 1.5, ultCd: 5.5 + i * 4.2, healCd: 0,
   }));
   const tickCompanions = (a) => {
     for (const c of comps) {
-      c.atkCd -= DT; c.skillCd -= DT; c.ultCd -= DT;
+      c.atkCd -= DT; c.skillCd -= DT; c.ultCd -= DT; c.healCd -= DT;
       if (!a.length || rnd() >= uptime) continue; // same positioning gate as the player
       const ranged = c.cls === 'mage' || c.cls === 'healer';
       if (c.ultCd <= 0) {
@@ -278,10 +281,12 @@ function simulate(zone, st, slots, o, seed, uptime) {
         c.skillCd = Math.max(4.5, sk.cooldownSec + c.slot * 0.9); c.atkCd = 0.52;
         if (ranged) hitEnemy(a[0], st.atk * sk.powerMultiplier * 0.8, false, false);
         else aoe(sk.range, st.atk * sk.powerMultiplier * 0.8, false, null, false);
+      } else if (c.cls === 'healer' && c.healCd <= 0 && c.atkCd <= 0 && hp < st.maxHp * o.compHeal.hpBelow) {
+        c.healCd = o.compHeal.cooldownSec; c.atkCd = 0.72;
+        hp = Math.min(st.maxHp, hp + st.maxHp * o.compHeal.pct);
       } else if (c.atkCd <= 0) {
         c.atkCd = ranged ? 0.72 : 0.56;
-        if (c.cls === 'healer' && hp < st.maxHp * 0.75) hp = Math.min(st.maxHp, hp + st.maxHp * 0.14);
-        else if (ranged) hitEnemy(a[0], st.atk * 0.78, false, false);
+        if (ranged) hitEnemy(a[0], st.atk * 0.78, false, false);
         else aoe(95, st.atk * 0.78, false, null, false);
       }
     }

@@ -319,5 +319,15 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   eq(S.dismantleItems([item(4)]).stones, 1, 'dismantle: stones unchanged');
 }
 
+// --- healer sustain (docs/11 §16): no infinite heal cadence ---
+{
+  const w = S.STARTER_CLASSES.healer.skills.find((k) => k.id === 'healer_w');
+  ok(w.powerMultiplier / w.cooldownSec <= 0.03, 'healer: 여명의 기도 sustained heal ≤ 3 % max HP/s');
+  ok(w.description.includes(`${Math.round(w.powerMultiplier * 100)}%`), 'healer: 여명의 기도 description matches heal %');
+  const c = S.COMPANION_HEAL;
+  ok(c.cooldownSec >= 5 && c.pct / c.cooldownSec <= 0.03, 'companion heal: own cooldown, ≤ 3 % max HP/s');
+  ok(c.hpBelow > 0 && c.hpBelow < 1, 'companion heal: HP threshold in (0, 1)');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

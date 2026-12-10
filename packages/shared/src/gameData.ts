@@ -150,10 +150,10 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         unlockLevel: 1,
         ai: { when: 'hpBelow', value: 0.72, priority: 2 },
         name: '여명의 기도',
-        description: '체력을 즉시 45% 회복하고 주변에 치유의 파동을 퍼뜨립니다.',
+        description: '체력을 즉시 60% 회복하고 주변에 치유의 파동을 퍼뜨립니다.',
         mpCost: 26,
-        cooldownSec: 7.5,
-        powerMultiplier: 0.45,
+        cooldownSec: 24, // 2026-12-11: 7.5 → 24, 45 % → 60 % — 오버스펙 구역 무한 생존 방지 (docs/11 §16)
+        powerMultiplier: 0.6,
         range: 140,
         kind: 'heal',
         color: '#68D391',
@@ -1419,6 +1419,13 @@ export function gearOrbChance(isBoss: boolean, scale: number): number {
   const s = Math.max(1, Number.isFinite(scale) ? scale : 1);
   return isBoss ? Math.min(1, 0.2 * s) : Math.min(0.5, 0.05 * s);
 }
+
+/**
+ * AI healer companion (성녀 리아) heal, docs/11 §16. It used to heal 14 % max HP on every basic attack
+ * (0.72 s) below 75 % HP — ~19 %/s, so an over-spec dungeon could never kill the player. It now has its
+ * own cooldown; the basic attack always deals damage.
+ */
+export const COMPANION_HEAL = { hpBelow: 0.5, pct: 0.2, cooldownSec: 10 } as const;
 
 export function computeEnemyHitDamage(enemyAtk: number, def: number): number {
   const atk = Math.max(0, Number.isFinite(enemyAtk) ? enemyAtk : 0);

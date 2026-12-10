@@ -37,6 +37,7 @@ import {
   rollEquipmentDropForZone,
   SkillSlotTimers,
   computeEnemyHitDamage,
+  COMPANION_HEAL,
   getZoneKillRewards,
   stageScale,
   gearOrbChance,
@@ -163,6 +164,8 @@ interface PartyCompanionEntity {
   atkCd: number;
   skillCd: number;
   ultCd: number;
+  /** Healer companions only: own heal cooldown (COMPANION_HEAL). */
+  healCd: number;
   animTimer: number;
   frame: number;
   attackAnimTimer: number;
@@ -932,6 +935,7 @@ export class DungeonScene {
         atkCd: 0.4 + i * 0.25,
         skillCd: 2.2 + i * 1.5,
         ultCd: 5.5 + i * 4.2,
+        healCd: 0,
         animTimer: i * 1.3,
         frame: 0,
         attackAnimTimer: 0,
@@ -1964,16 +1968,20 @@ export class DungeonScene {
               this.spawnCrescentSmear(cx, ally.y - 46, 104, 0xffffff, colorNum);
               this.hitEnemiesInRadius(cx, ally.y, sk.range, skDmg, false);
             }
+          } else if (ally.classId === 'healer' && ally.healCd <= 0 && ally.atkCd <= 0 && this.hp < this.maxHp * COMPANION_HEAL.hpBelow) {
+            // Dedicated heal on its own cooldown (docs/11 §16) — no longer replaces every basic attack
+            ally.healCd = COMPANION_HEAL.cooldownSec;
+            ally.atkCd = isRanged ? 0.72 : 0.56;
+            ally.attackAnimTimer = 0.24;
+            const heal = Math.round(this.maxHp * COMPANION_HEAL.pct);
+            this.hp = Math.min(this.maxHp, this.hp + heal);
+            this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
+            this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
           } else if (ally.atkCd <= 0) {
             ally.atkCd = isRanged ? 0.72 : 0.56;
             ally.attackAnimTimer = 0.24;
             const dmg = Math.round(this.atk * 0.78);
-            if (ally.classId === 'healer' && this.hp < this.maxHp * 0.75) {
-              const heal = Math.round(this.maxHp * 0.14);
-              this.hp = Math.min(this.maxHp, this.hp + heal);
-              this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (리아)`, '#4ADE80');
-              this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
-            } else if (isRanged) {
+            if (isRanged) {
               const col = ally.classId === 'mage' ? 0xc084fc : 0x38bdf8;
               this.spawnProjectile(ally.x + ally.facing * 24, ally.y - 46, ally.facing * 600, 0, dmg, col);
             } else {

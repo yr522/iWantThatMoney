@@ -11,6 +11,7 @@
 ## 2. 적용 완료
 - 마을 HUD 재배치(PC·폰 가로), 폰 세로는 배치 유지 + 색 교체
 - 가방·강화 창, `DraggableModalShell`의 `tone="theme"` / `variant="wide"`
+- 던전 선택창 (2026-12-11, 유저 시안 기반 v6): [화면](assets/dungeon-select/08-live-pc.jpg)
 - 스킬 창이 열려도 광장 입력이 동작하던 버그 수정, Codex QA 8건 반영
 - main 푸시 · gh-pages 배포 완료. 세부 변경은 [UPDATE-NOTES.md](UPDATE-NOTES.md)
 

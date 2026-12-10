@@ -1605,7 +1605,6 @@ export function App() {
         <DungeonSelectModal
           playerLevel={profile.level}
           combatPower={computeCombatPower(profile)}
-          selectedZoneId={selectedZoneId}
           gold={profile.gold}
           starShards={profile.starShards}
           onSelectAndEnter={(zoneId) => {

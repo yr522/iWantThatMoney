@@ -2,6 +2,7 @@
 @import "./styles/fonts.css";
 @import "./styles/theme.css";
 @import "./styles/plaza-hud.css";
+@import "./styles/dungeon-select.css";
 
 /* Short landscape screens (phones held sideways): compact combat dock. Usage: short:w-11! */
 @custom-variant short (@media (min-width: 640px) and (max-height: 480px));

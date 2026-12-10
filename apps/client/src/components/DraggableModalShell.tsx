@@ -7,12 +7,12 @@ interface CurrencyInfo {
 }
 
 interface DraggableModalShellProps {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   onClose: () => void;
   currencies?: CurrencyInfo;
   footer?: React.ReactNode;
-  variant?: 'default' | 'reward' | 'compact' | 'wide';
+  variant?: 'default' | 'reward' | 'compact' | 'wide' | 'narrow';
   /**
    * 'legacy' = Theme D cream editorial sheet (windows not yet remade).
    * 'theme'  = UI remake palette from styles/theme.css (Dusk Plum by default).
@@ -85,6 +85,8 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
       ? 'w-[620px] max-w-[95vw] h-[460px] max-h-[88dvh]'
       : variant === 'wide'
         ? 'w-[860px] max-w-[95vw] max-h-[620px] max-md:max-h-[88dvh]'
+        : variant === 'narrow'
+          ? 'w-[700px] max-w-[95vw] max-h-[88dvh]'
         : variant === 'compact'
           ? 'w-[520px] max-w-[95vw] max-h-[86dvh]'
           : 'w-[720px] max-w-[95vw] max-h-[580px] max-md:max-h-[88dvh]';
@@ -131,8 +133,10 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
           }`}
         >
           <div className="flex-1 min-w-0">
-            <div className={`text-[11px] font-bold tracking-[0.14em] uppercase ${c.eyebrow} leading-tight`}>{eyebrow}</div>
-            <h2 className={`text-[19px] font-extrabold ${c.title} leading-tight truncate`}>{title}</h2>
+            {eyebrow && (
+              <div className={`text-[11px] font-bold tracking-[0.14em] uppercase ${c.eyebrow} leading-tight`}>{eyebrow}</div>
+            )}
+            <h2 className={`${variant === 'narrow' ? 'font-editorial text-[22px]' : 'text-[19px] font-extrabold'} ${c.title} leading-tight truncate`}>{title}</h2>
           </div>
 
           {currencies && (

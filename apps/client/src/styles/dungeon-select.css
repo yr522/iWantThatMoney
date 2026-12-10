@@ -1,0 +1,201 @@
+/* ==========================================================================
+   Dungeon select window (mockup: docs/assets/dungeon-select/mockup.html, v6).
+   Left: pinned recommendation + scrolling zone list. Right: zone detail.
+   Colors come from styles/theme.css.
+   ========================================================================== */
+.ds {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 16px;
+  /* shell chrome = 60px header + 36px body padding */
+  height: min(448px, calc(88dvh - 100px));
+  min-height: 340px;
+}
+.ds-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.ds-season {
+  flex: none;
+  height: 36px;
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--ui-sunken);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+.ds-season button { height: 100%; color: var(--ui-text-3); opacity: 0.5; cursor: default; }
+
+/* ---- zone cards: the card face overlaps the zone art with a rounded end ---- */
+.ds-card {
+  --face: var(--ui-raised);
+  --peek: 60px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.ds-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 40%;
+  z-index: -2;
+  background: var(--art) center / cover;
+}
+.ds-card::after {
+  content: '';
+  position: absolute;
+  inset: 0 var(--peek) 0 0;
+  z-index: -1;
+  background: var(--face);
+  border-radius: 0 24px 24px 0 / 0 14px 14px 0;
+  box-shadow: 3px 0 8px rgb(0 0 0 / 0.28);
+}
+.ds-card:hover { --face: var(--ui-raised-2); }
+.ds-card:focus-visible { outline: 2px solid var(--ui-point); outline-offset: -2px; }
+.ds-card small { font-size: 10.5px; line-height: 1; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.ds-card strong { font: 13px/1.15 var(--font-editorial); white-space: nowrap; }
+.ds-card.is-on { --face: var(--ui-point); color: var(--ui-point-ink); }
+.ds-card.is-on small { color: color-mix(in srgb, var(--ui-point-ink) 72%, transparent); }
+
+.ds-card.is-pinned { height: 84px; gap: 7px; padding: 0 14px; }
+.ds-card.is-pinned small { font-size: 12px; }
+.ds-card.is-pinned strong { font-size: 17px; }
+.ds-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--ui-point-ink);
+  color: var(--ui-point);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ds-label {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 2px 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--ui-text-3);
+}
+.ds-scroll { position: relative; flex: 1; min-height: 0; }
+.ds-list { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 8px; }
+.ds-list::-webkit-scrollbar { width: 5px; }
+.ds-list::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: 9px; }
+.ds-list::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: 9px; }
+/* fade only while more zones are hidden below */
+.ds-scroll.has-more::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 13px;
+  bottom: 0;
+  height: 34px;
+  background: linear-gradient(transparent, var(--ui-panel-solid));
+  pointer-events: none;
+}
+
+/* ---- detail ---- */
+.ds-art {
+  position: relative;
+  flex: 1;
+  min-height: 96px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--art) center / cover, var(--ui-sunken);
+}
+.ds-art::after {
+  content: '';
+  position: absolute;
+  inset: 45% 0 0;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--ui-sunken) 85%, transparent));
+}
+.ds-art h3 { position: absolute; left: 18px; bottom: 14px; z-index: 1; font: 24px/1.1 var(--font-editorial); }
+
+.ds-info { flex: none; margin-top: 8px; }
+.ds-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 46px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.ds-row dt { font-size: 14px; color: var(--ui-text-2); }
+.ds-row dd { margin: 0; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ds-row dd.is-warn { color: var(--ui-point); }
+.ds-row dd.is-danger { color: var(--ui-danger); }
+.ds-mine { margin-right: 8px; font-size: 12px; font-weight: 500; color: var(--ui-text-3); }
+
+.ds-drops { position: relative; display: flex; gap: 8px; }
+.ds-slot {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-sunken);
+  color: var(--ui-text-2);
+}
+.ds-slot img { width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; }
+.ds-slot i {
+  width: 22px;
+  height: 22px;
+  background: var(--ui-text);
+  mask: var(--icon) center / contain no-repeat;
+}
+button.ds-slot { cursor: pointer; }
+.ds-drop-list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 2;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 10px;
+  background: var(--ui-sunken);
+  box-shadow: var(--ui-shadow);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.8;
+  white-space: nowrap;
+}
+
+.ds-note { flex: none; margin-top: 8px; font-size: 11.5px; line-height: 1.4; color: var(--ui-danger); }
+
+.ds-actions { flex: none; display: grid; gap: 8px; margin-top: 10px; }
+.ds-actions button { border-radius: 10px; }
+.ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: not-allowed; }
+.ds-room span { margin-left: 6px; font-size: 11px; font-weight: 500; }
+.ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: pointer; }
+.ds-match:hover { background: var(--ui-point-hover); }
+
+@media (max-width: 639px) {
+  .ds { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .ds-scroll { flex: none; height: 150px; }
+  /* keep the entry buttons reachable without scrolling to the end (18px = shell body padding) */
+  .ds-actions { position: sticky; bottom: -18px; z-index: 3; padding: 8px 0 18px; margin: 2px 0 -18px; background: var(--ui-panel-solid); }
+  .ds-art { flex: none; height: 140px; }
+}

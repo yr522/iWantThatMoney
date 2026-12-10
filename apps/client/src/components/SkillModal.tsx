@@ -110,7 +110,7 @@ interface SlotProps {
 }
 
 const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target, onClick, onClear, aria, dropId, over }) => (
-  <div className="relative w-10 h-10 shrink-0" data-skill-drop={dropId}>
+  <div className="relative w-full h-12 sm:w-10 sm:h-10 shrink-0" data-skill-drop={dropId}>
     <button
       type="button"
       onClick={onClick}
@@ -124,7 +124,7 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
       {label ? (
         <span className="text-[11px] font-extrabold text-[#1A2238]">{label}</span>
       ) : def ? (
-        <Thumb def={def} textClass="text-[8.5px]" />
+        <Thumb def={def} textClass="text-[10px] sm:text-[8.5px]" />
       ) : (
         <span className="text-[14px] text-[#8A8DA0]">+</span>
       )}
@@ -226,11 +226,12 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
 
   return (
     <DraggableModalShell title="스킬" variant="skill" onClose={onClose}>
-      <div className="flex flex-col sm:flex-row gap-4">
+      {/* phones: list → detail → loadouts (the left column dissolves so its parts can be reordered) */}
+      <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
         {/* Left: skill list + the two loadouts */}
         {/* exactly as wide as the manual loadout row (6 slots + 5 gaps); the detail pane gets the rest */}
-        <div className="sm:w-[calc(6*2.5rem+5*0.375rem)] shrink-0 flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+        <div className="contents sm:flex sm:w-[calc(6*2.5rem+5*0.375rem)] shrink-0 sm:flex-col sm:gap-3">
+          <div className="order-1 sm:order-none flex items-center justify-between">
             <span className="text-[14px] font-extrabold text-[#1A2238]">
               {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
             </span>
@@ -238,7 +239,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               해금 {skills.filter((d) => isSkillUnlocked(d, profile.level)).length}/{skills.length}
             </span>
           </div>
-          <div className="grid grid-cols-[repeat(3,68px)] justify-between gap-y-2 content-start">
+          <div className="order-2 sm:order-none grid grid-cols-3 gap-2 sm:grid-cols-[repeat(3,68px)] sm:justify-between sm:gap-x-0 content-start">
             {skills.map((def) => {
               const open = isSkillUnlocked(def, profile.level);
               const draggable = open && def.slotType === 'normal';
@@ -254,7 +255,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
                   }}
                   aria-pressed={selected.id === def.id}
                   aria-label={`${def.name}${open ? '' : ` (Lv.${def.unlockLevel} 필요)`}`}
-                  className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 select-none ${
+                  className={`relative w-full h-[60px] sm:w-[68px] sm:h-[68px] rounded-xl overflow-hidden border-2 select-none ${
                     draggable ? 'cursor-grab touch-none' : 'cursor-pointer'
                   } ${
                     selected.id === def.id ? 'border-[#C8860D] shadow-[inset_0_0_0_1px_#C8860D]' : 'border-[#EADFC8] hover:border-[#EADFC8]'
@@ -279,12 +280,12 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
             })}
           </div>
 
-          <div className="border-t border-[#EADFC8] pt-2.5">
+          <div className="order-4 sm:order-none border-t border-[#EADFC8] pt-2.5">
             <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5 flex justify-between">
               <span>자동 사냥</span>
               <span className="text-[#C8860D]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
             </div>
-            <div className="flex gap-1.5">
+            <div className="grid grid-cols-6 gap-1.5 sm:flex">
               <LoadoutSlot def={null} label="기본" fixed aria="자동 기본 공격" />
               {autoSkillIds.map((id, i) => (
                 <LoadoutSlot
@@ -297,9 +298,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               <LoadoutSlot {...ultimateSlot} aria="자동 필살기" />
             </div>
           </div>
-          <div className="border-t border-[#EADFC8] pt-2.5">
+          <div className="order-4 sm:order-none border-t border-[#EADFC8] pt-2.5">
             <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5">수동 던전 · 보스</div>
-            <div className="flex gap-1.5 pb-1.5">
+            <div className="grid grid-cols-6 gap-1.5 pb-1.5 sm:flex">
               <LoadoutSlot def={null} label="기본" keyLabel={COMBAT_KEYS.BASIC_ATTACK_LABEL} fixed aria="수동 기본 공격" />
               {skillLoadout.map((id, i) => (
                 <LoadoutSlot
@@ -317,7 +318,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         </div>
 
         {/* Right: the selected skill */}
-        <div className="flex-1 min-w-0 sm:border-l sm:border-[#EADFC8] sm:pl-4 flex flex-col">
+        <div className="order-3 sm:order-none flex-1 min-w-0 sm:border-l sm:border-[#EADFC8] sm:pl-4 flex flex-col">
           <div className="flex items-start gap-3">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 mb-1">
@@ -336,9 +337,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               </div>
               <p className="text-[13px] leading-relaxed text-[#1A2238] mt-2.5 break-keep">{selected.description}</p>
             </div>
-            <div className="w-32 shrink-0">
-              <div className="w-32 h-32 rounded-2xl overflow-hidden border border-[#EADFC8]">
-                <Thumb def={selected} textClass="text-[16px]" className={unlocked ? '' : 'grayscale opacity-50'} />
+            <div className="w-20 sm:w-32 shrink-0">
+              <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl overflow-hidden border border-[#EADFC8]">
+                <Thumb def={selected} textClass="text-[12px] sm:text-[16px]" className={unlocked ? '' : 'grayscale opacity-50'} />
               </div>
             </div>
           </div>

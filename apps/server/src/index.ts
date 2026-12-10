@@ -125,7 +125,8 @@ app.post('/api/dungeon/settle', (req, res) => {
   const rawElapsed = Number(elapsedSec);
   const safeElapsed = Number.isFinite(rawElapsed) ? rawElapsed : 15;
   const mins = Math.max(0.25, Math.min(180, safeElapsed / 60));
-  const headroom = DAYLIGHT_BLESSING_MULT * 1.6;
+  // ×4 over target: an over-levelled party farming a low zone legitimately runs ~3.5× the zone target (docs/11 §15)
+  const headroom = DAYLIGHT_BLESSING_MULT * 4;
   const maxSaneExp = Math.round(mins * zone.targetExpPerMin * headroom + 500);
   const maxSaneGold = Math.round(mins * (zone.targetGoldPerHour / 60) * headroom + 450);
   const rawGold = Number(gold);

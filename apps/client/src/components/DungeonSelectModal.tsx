@@ -53,7 +53,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   // Same capped per-kill values DungeonScene uses (docs/11 §14); PARTY_EXP_BONUS[4] (+50%) with per-kill rounding
   const rewards = getZoneKillRewards(activeZone, playerLevel);
   const cycleExp4P = 10 * Math.round(rewards.mobExp * 1.5) + Math.round(rewards.bossExp * 1.5);
-  const cycleGold = 10 * rewards.mobGold + rewards.bossGold;
+  const cycleGold = Math.round(10 * rewards.mobGold + rewards.bossGold); // kill gold only (loot orbs extra)
   const capZone = rewards.capped ? getRecommendedZoneForLevel(playerLevel) : activeZone;
   const expPerMin = Math.min(activeZone.targetExpPerMin, capZone.targetExpPerMin);
   const goldPerHour = Math.min(activeZone.targetGoldPerHour, capZone.targetGoldPerHour);

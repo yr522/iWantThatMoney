@@ -736,13 +736,27 @@ export const RARITY_META = {
   epic: { label: '영웅', color: '#FACC15', mult: 1.62, dismantleGold: 180, dismantleStones: 7 },
 } as const;
 
+/** Item level used when an old save lacks `ilvl`: the set whose reqLevel matches, else zone 3 (factor 1.0). */
+const DISMANTLE_REF_ILVL = 16;
+
+/**
+ * Dismantle gold scales with item level like the stat budget (docs/11 §15): (12 + 4·ilvl) / (12 + 4·16).
+ * Zone 1 gear ≈ ×0.37, zone 3 = ×1.0, zone 5 ≈ ×1.63 — so a zone-1 drop never out-earns zone-1 kill gold.
+ */
+export function dismantleGoldFactor(item: Pick<EquipmentItem, 'ilvl' | 'levelReq'>): number {
+  const fromReq = Object.values(GEAR_SETS).find((g) => g.reqLevel === item.levelReq)?.ilvl;
+  const raw = Number.isFinite(item.ilvl) ? (item.ilvl as number) : (fromReq ?? DISMANTLE_REF_ILVL);
+  const ilvl = Math.max(1, raw);
+  return (12 + 4 * ilvl) / (12 + 4 * DISMANTLE_REF_ILVL);
+}
+
 /** Pure helper to convert dismantled equipment items into gold and enhance stones. */
 export function dismantleItems(items: readonly EquipmentItem[]): { gold: number; stones: number } {
   let gold = 0;
   let stones = 0;
   for (const item of items) {
     const meta = RARITY_META[item.rarity] ?? RARITY_META.common;
-    gold += meta.dismantleGold;
+    gold += Math.max(1, Math.round(meta.dismantleGold * dismantleGoldFactor(item)));
     stones += meta.dismantleStones;
   }
   return { gold, stones };
@@ -1101,15 +1115,16 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     minLevel: 1,
     maxLevel: 6,
     refLevel: 3,
-    mobBaseHp: 420,
-    bossBaseHp: 2250,
+    mobBaseHp: 1890,
+    bossBaseHp: 9000,
     mobBaseAtk: 19,
     bossBaseAtk: 32,
     recommendedPower: 0,
-    mobExp: 42,
-    bossExp: 163,
-    mobGold: 3,
-    bossGold: 20,
+    lootGoldUnit: 0.45,
+    mobExp: 19,
+    bossExp: 73,
+    mobGold: 0.45,
+    bossGold: 2.7,
     targetExpPerMin: 350,
     targetGoldPerHour: 1200,
     dropSummary: '초급 장비 · 강화석 · 약초',
@@ -1150,15 +1165,16 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     minLevel: 7,
     maxLevel: 12,
     refLevel: 9,
-    mobBaseHp: 830,
-    bossBaseHp: 4520,
+    mobBaseHp: 4230,
+    bossBaseHp: 22150,
     mobBaseAtk: 41,
     bossBaseAtk: 71,
     recommendedPower: 2400,
-    mobExp: 74,
-    bossExp: 293,
-    mobGold: 6,
-    bossGold: 28,
+    lootGoldUnit: 0.76,
+    mobExp: 38,
+    bossExp: 152,
+    mobGold: 0.76,
+    bossGold: 4.56,
     targetExpPerMin: 620,
     targetGoldPerHour: 2100,
     dropSummary: '고급 장비 · 강화석 · 별빛 조각',
@@ -1197,15 +1213,16 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     minLevel: 13,
     maxLevel: 18,
     refLevel: 15,
-    mobBaseHp: 1250,
-    bossBaseHp: 6800,
+    mobBaseHp: 7000,
+    bossBaseHp: 38080,
     mobBaseAtk: 86,
     bossBaseAtk: 150,
     recommendedPower: 4100,
-    mobExp: 126,
-    bossExp: 490,
-    mobGold: 10,
-    bossGold: 42,
+    lootGoldUnit: 1.62,
+    mobExp: 74,
+    bossExp: 289,
+    mobGold: 1.62,
+    bossGold: 9.72,
     targetExpPerMin: 1050,
     targetGoldPerHour: 3400,
     dropSummary: '희귀 장비 · 황금 밀 · 강화석',
@@ -1244,15 +1261,16 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     minLevel: 19,
     maxLevel: 24,
     refLevel: 21,
-    mobBaseHp: 1720,
-    bossBaseHp: 9200,
+    mobBaseHp: 10660,
+    bossBaseHp: 55200,
     mobBaseAtk: 143,
     bossBaseAtk: 251,
     recommendedPower: 6100,
-    mobExp: 186,
-    bossExp: 723,
-    mobGold: 15,
-    bossGold: 67,
+    lootGoldUnit: 3.4,
+    mobExp: 128,
+    bossExp: 499,
+    mobGold: 3.4,
+    bossGold: 20.4,
     targetExpPerMin: 1550,
     targetGoldPerHour: 5200,
     dropSummary: '희귀~영웅 장비 · 강화석 · 별빛 조각',
@@ -1292,15 +1310,16 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     minLevel: 25,
     maxLevel: 30,
     refLevel: 27,
-    mobBaseHp: 2220,
-    bossBaseHp: 11930,
+    mobBaseHp: 14990,
+    bossBaseHp: 84700,
     mobBaseAtk: 228,
     bossBaseAtk: 399,
     recommendedPower: 8100,
-    mobExp: 258,
-    bossExp: 1003,
-    mobGold: 22,
-    bossGold: 92,
+    lootGoldUnit: 5.87,
+    mobExp: 199,
+    bossExp: 772,
+    mobGold: 5.87,
+    bossGold: 35.22,
     targetExpPerMin: 2150,
     targetGoldPerHour: 7500,
     dropSummary: '영웅 장비 · 별빛 조각 다량 · 시즌 0 칭호 재료',
@@ -1354,6 +1373,52 @@ export function getRecommendedZoneForLevel(level: number): DungeonZoneDef {
  * character take the 5-damage floor in every zone. Boss raids keep their own pattern formula.
  */
 export const ENEMY_HIT_DEF_K = 100;
+
+/**
+ * Stage scaling (docs/11 §15): every cleared boss raises the stage by 1. Enemy HP/ATK **and** every
+ * per-kill reward (EXP, gold, loot-orb gold, gear-orb chance) are multiplied by the same factor, so
+ * EXP/gold per minute stays flat over a run — re-entering to farm stage 1 is no better than staying.
+ */
+export const STAGE_SCALE_PER_BOSS = 0.06;
+
+export function stageScale(stage: number): number {
+  const s = Math.max(1, Math.floor(Number.isFinite(stage) ? stage : 1));
+  return 1 + (s - 1) * STAGE_SCALE_PER_BOSS;
+}
+
+/** Dungeon loot orbs. `goldWeight` × zone.lootGoldUnit × stage scale = orb gold (docs/11 §15). */
+export interface LootOrbDef {
+  name: string;
+  tier: 'common' | 'rare' | 'epic';
+  color: number;
+  hex: string;
+  goldWeight: number;
+  shards: number;
+  light: number;
+}
+
+/** Rows 0..4 are the mob pool (gold weights average exactly 1.0); rows 3..5 are the boss pool. */
+export const LOOT_ORB_TABLE: readonly LootOrbDef[] = [
+  { name: '금화 주머니', tier: 'common', color: 0xfacc15, hex: '#FACC15', goldWeight: 0.63, shards: 0, light: 6 },
+  { name: '은 반지', tier: 'common', color: 0x86efac, hex: '#86EFAC', goldWeight: 1.02, shards: 0, light: 10 },
+  { name: '가죽 헤어 밴드', tier: 'common', color: 0xd6d3d1, hex: '#D6D3D1', goldWeight: 0.86, shards: 0, light: 8 },
+  { name: '은 목걸이', tier: 'rare', color: 0x93c5fd, hex: '#93C5FD', goldWeight: 1.7, shards: 1, light: 18 },
+  { name: '별빛 조각', tier: 'rare', color: 0x7cc6fe, hex: '#7CC6FE', goldWeight: 0.79, shards: 1, light: 16 },
+  { name: '잔광 결정석', tier: 'epic', color: 0xfde047, hex: '#FDE047', goldWeight: 2.49, shards: 2, light: 32 },
+];
+export const MOB_LOOT_POOL_SIZE = 5;
+export const BOSS_LOOT_POOL_START = 3;
+/** Chance a mob kill drops an orb at all; bosses always drop BOSS_LOOT_ORBS orbs. */
+export const MOB_LOOT_ORB_CHANCE = 0.72;
+export const BOSS_LOOT_ORBS = 4;
+/** Gold weight of a kept (not dismantled) gear orb. */
+export const GEAR_ORB_GOLD_WEIGHT = 0.34;
+
+/** Chance an orb is real gear, scaled by stage like every other reward (boss: first orb only, pity aside). */
+export function gearOrbChance(isBoss: boolean, scale: number): number {
+  const s = Math.max(1, Number.isFinite(scale) ? scale : 1);
+  return isBoss ? Math.min(1, 0.2 * s) : Math.min(0.5, 0.05 * s);
+}
 
 export function computeEnemyHitDamage(enemyAtk: number, def: number): number {
   const atk = Math.max(0, Number.isFinite(enemyAtk) ? enemyAtk : 0);

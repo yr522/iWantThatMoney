@@ -426,6 +426,8 @@ export interface DungeonZoneDef {
    * = previous zone max-level + previous-zone epic set +3 power × 0.8, rounded to 100 (docs/11 §14).
    */
   recommendedPower: number;
+  /** Gold of an average mob loot orb (goldWeight 1.0) at stage 1; also the gear-orb / kill gold scale (docs/11 §15). */
+  lootGoldUnit: number;
   mobExp: number;
   bossExp: number;
   mobGold: number;

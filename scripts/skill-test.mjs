@@ -287,5 +287,37 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   eq(S.getZoneKillRewards(z5, NaN).mobExp, z1.mobExp, 'reward: garbage level treated as Lv.1');
 }
 
+// --- zone pacing (docs/11 §15): stage-scaled rewards, zone gold units, loot orbs, dismantle by ilvl ---
+{
+  eq(S.stageScale(1), 1, 'stage: stage 1 = ×1');
+  ok(Math.abs(S.stageScale(11) - 1.6) < 1e-9, 'stage: +6 % per cleared boss');
+  eq(S.stageScale(NaN), 1, 'stage: garbage → ×1');
+  eq(S.gearOrbChance(false, 1), 0.05, 'gear: mob orb 5 % at stage 1');
+  eq(S.gearOrbChance(false, 100), 0.5, 'gear: mob orb capped at 50 %');
+  eq(S.gearOrbChance(true, 1), 0.2, 'gear: boss first orb 20 % at stage 1');
+  eq(S.gearOrbChance(true, 9), 1, 'gear: boss first orb capped at 100 %');
+  const mobPool = S.LOOT_ORB_TABLE.slice(0, S.MOB_LOOT_POOL_SIZE);
+  ok(Math.abs(mobPool.reduce((a, r) => a + r.goldWeight, 0) / mobPool.length - 1) < 0.01, 'loot: mob orb gold weights average 1.0 (= zone.lootGoldUnit)');
+
+  const Z = S.DUNGEON_ZONE_LIST;
+  for (let i = 0; i < Z.length; i++) {
+    const z = Z[i];
+    ok(z.mobGold === z.lootGoldUnit && Math.abs(z.bossGold - z.mobGold * 6) < 1e-9, `gold: ${z.id} kill gold = 1 unit (boss 6)`);
+    if (i > 0) {
+      const p = Z[i - 1];
+      for (const k of ['mobBaseHp', 'bossBaseHp', 'mobExp', 'bossExp', 'lootGoldUnit', 'targetExpPerMin', 'targetGoldPerHour']) {
+        ok(z[k] > p[k], `pacing: ${z.id} ${k} grows over ${p.id}`);
+      }
+    }
+  }
+
+  const item = (ilvl, rarity = 'common') => ({ id: 'x', name: 'x', slot: 'head', rarity, levelReq: 1, ilvl, affixes: [], enhanceLevel: 0, enhanceFailCount: 0, atk: 0, def: 0, hp: 0, critRate: 0 });
+  eq(S.dismantleItems([item(16)]).gold, 25, 'dismantle: zone 3 gear keeps the rarity base (×1.0)');
+  eq(S.dismantleItems([item(4)]).gold, Math.round(25 * (28 / 76)), 'dismantle: zone 1 gear ×0.37');
+  eq(S.dismantleItems([item(28, 'epic')]).gold, Math.round(180 * (124 / 76)), 'dismantle: zone 5 epic ×1.63');
+  eq(S.dismantleItems([{ ...item(undefined), levelReq: 25 }]).gold, Math.round(25 * (124 / 76)), 'dismantle: legacy item without ilvl uses its set ilvl');
+  eq(S.dismantleItems([item(4)]).stones, 1, 'dismantle: stones unchanged');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

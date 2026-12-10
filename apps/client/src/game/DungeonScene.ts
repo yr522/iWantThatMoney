@@ -38,6 +38,14 @@ import {
   SkillSlotTimers,
   computeEnemyHitDamage,
   getZoneKillRewards,
+  stageScale,
+  gearOrbChance,
+  LOOT_ORB_TABLE,
+  MOB_LOOT_POOL_SIZE,
+  BOSS_LOOT_POOL_START,
+  MOB_LOOT_ORB_CHANCE,
+  BOSS_LOOT_ORBS,
+  GEAR_ORB_GOLD_WEIGHT,
   type ZoneKillRewards,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
@@ -271,6 +279,8 @@ interface EnemyEntity {
   squashTimer: number;
   phase: number;
   expMult: number;
+  /** stageScale() at spawn — multiplies every reward of this kill (docs/11 §15). */
+  rewardScale: number;
   container: PIXI.Container;
   bodyG: PIXI.Graphics;
   sprite?: PIXI.Sprite;
@@ -329,22 +339,6 @@ const ROAD_TOP_Y = 350;
 const ROAD_BOTTOM_Y = 505;
 const KILLS_PER_BOSS = 10;
 
-const LOOT_TABLE: Array<{
-  name: string;
-  rarity: 'common' | 'rare' | 'epic';
-  color: number;
-  hex: string;
-  gold: number;
-  shards: number;
-  light: number;
-}> = [
-  { name: '금화 주머니', rarity: 'common', color: 0xfacc15, hex: '#FACC15', gold: 28, shards: 0, light: 6 },
-  { name: '은 반지', rarity: 'common', color: 0x86efac, hex: '#86EFAC', gold: 45, shards: 0, light: 10 },
-  { name: '가죽 헤어 밴드', rarity: 'common', color: 0xd6d3d1, hex: '#D6D3D1', gold: 38, shards: 0, light: 8 },
-  { name: '은 목걸이', rarity: 'rare', color: 0x93c5fd, hex: '#93C5FD', gold: 75, shards: 1, light: 18 },
-  { name: '별빛 조각', rarity: 'rare', color: 0x7cc6fe, hex: '#7CC6FE', gold: 35, shards: 1, light: 16 },
-  { name: '잔광 결정석', rarity: 'epic', color: 0xfde047, hex: '#FDE047', gold: 110, shards: 2, light: 32 },
-];
 
 export class DungeonScene {
   private app: PIXI.Application;
@@ -951,8 +945,8 @@ export class DungeonScene {
   }
 
   private spawnEncounterPack() {
-    // Mild cycle scaling inside the selected zone (calibrated to Codex 150s cycle model)
-    const scaleMult = 1 + (this.stage - 1) * 0.06;
+    // Stage scaling (docs/11 §15): enemy HP/ATK here, the same factor on rewards via EnemyEntity.rewardScale
+    const scaleMult = stageScale(this.stage);
     const partyHpMult = 1 + (this.partySize - 1) * 0.55;
     const partyAtkMult = 1 + (this.partySize - 1) * 0.14;
     if (this.bossCountdown <= 0) {
@@ -1056,6 +1050,7 @@ export class DungeonScene {
       squashTimer: 0,
       phase: 1,
       expMult: 1 + PARTY_EXP_BONUS[this.partySize] / 100,
+      rewardScale: stageScale(this.stage),
       container,
       bodyG,
       hpBar,
@@ -1176,7 +1171,7 @@ export class DungeonScene {
       elapsedSec: Math.floor(this.elapsedSec),
       blessingUsedSec: Math.floor(this.blessingUsedSec),
       bossEpicPityCount: this.bossEpicPityCount,
-      gold: this.sessionGold,
+      gold: this.settledSessionGold(),
       potionGoldSpent: this.potionGoldSpent,
       exp: this.sessionExp,
       residualLight: this.sessionLight,
@@ -1404,8 +1399,10 @@ export class DungeonScene {
     const baseExp = en.isBoss ? this.killRewards.bossExp : this.killRewards.mobExp;
     const baseGold = en.isBoss ? this.killRewards.bossGold : this.killRewards.mobGold;
     const blessingMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
-    this.sessionExp += Math.round(baseExp * en.expMult * blessingMult);
-    this.sessionGold += Math.round(baseGold * blessingMult);
+    const scale = en.rewardScale;
+    this.sessionExp += Math.round(baseExp * en.expMult * blessingMult * scale);
+    // Gold is accumulated exactly (zone 1 pays < 1G per kill) and floored only when shown/settled.
+    this.sessionGold += baseGold * blessingMult * scale;
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
       this.stage += 1;
@@ -1414,18 +1411,23 @@ export class DungeonScene {
       // Boss loot shower! Track 5-boss epic pity once per boss kill (not per loot orb)
       const pityTriggered = this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
       let gotEpicThisBoss = false;
-      for (let i = 0; i < 4; i++) {
-        // Only the 1st orb rolls for boss gear (20% or 100% on 5-pity); orbs 2..4 always drop currency/stones
+      for (let i = 0; i < BOSS_LOOT_ORBS; i++) {
+        // Only the 1st orb rolls for boss gear (gearOrbChance or 100% on 5-pity); the rest are currency/stones
         const allowGear = i === 0;
-        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered, allowGear);
+        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered, allowGear, scale);
         if (droppedRarity === 'epic') gotEpicThisBoss = true;
       }
       if (!gotEpicThisBoss) this.bossEpicPityCount += 1;
       audioManager.playCoin();
     } else {
       this.bossCountdown = Math.max(0, this.bossCountdown - 1);
-      if (Math.random() < 0.72) this.spawnLootDrop(en.x, en.y, false, false, true);
+      if (Math.random() < MOB_LOOT_ORB_CHANCE) this.spawnLootDrop(en.x, en.y, false, false, true, scale);
     }
+  }
+
+  /** Whole gold earned so far; the epsilon absorbs float drift (10 × 3.4 = 33.999…) before flooring. */
+  private settledSessionGold(): number {
+    return Math.floor(this.sessionGold + 1e-6);
   }
 
   public setAutoDismantleBelowRare(enabled: boolean) {
@@ -1438,15 +1440,11 @@ export class DungeonScene {
     guaranteedRare: boolean,
     forceBossPityEpic = false,
     allowGear = true,
+    scale = 1,
   ): 'common' | 'uncommon' | 'rare' | 'epic' | null {
-    // Mob: 0.72 * 0.05 = 3.6% gear per kill; Boss: 1 orb at 20% (or 100% on 5-pity)
-    const dropRealGear = !allowGear
-      ? false
-      : forceBossPityEpic
-        ? true
-        : guaranteedRare
-          ? Math.random() < 0.2
-          : Math.random() < 0.05;
+    // Gear chance (shared gearOrbChance): mob 5% × stage (cap 50%) of an orb; boss first orb 20% × stage (cap 100%, or pity)
+    const dropRealGear = !allowGear ? false : forceBossPityEpic ? true : Math.random() < gearOrbChance(guaranteedRare, scale);
+    const goldUnit = this.zone.lootGoldUnit * scale;
     let name: string;
     let rarity: 'common' | 'rare' | 'epic';
     let droppedGearRarity: 'common' | 'uncommon' | 'rare' | 'epic' | null = null;
@@ -1482,19 +1480,19 @@ export class DungeonScene {
         rarity = gearItem.rarity === 'epic' ? 'epic' : gearItem.rarity === 'rare' ? 'rare' : 'common';
         colorHex = RARITY_META[gearItem.rarity].color;
         colorNum = parseInt(colorHex.replace('#', ''), 16);
-        goldVal = 15;
+        goldVal = GEAR_ORB_GOLD_WEIGHT * goldUnit;
         stoneVal = guaranteedRare ? 2 : 1;
       }
     } else {
       const idx = guaranteedRare
-        ? 3 + Math.floor(Math.random() * 3)
-        : Math.floor(Math.random() * (LOOT_TABLE.length - 1));
-      const def = LOOT_TABLE[idx];
+        ? BOSS_LOOT_POOL_START + Math.floor(Math.random() * (LOOT_ORB_TABLE.length - BOSS_LOOT_POOL_START))
+        : Math.floor(Math.random() * MOB_LOOT_POOL_SIZE);
+      const def = LOOT_ORB_TABLE[idx];
       name = def.name;
-      rarity = def.rarity;
+      rarity = def.tier;
       colorHex = def.hex;
       colorNum = def.color;
-      goldVal = def.gold;
+      goldVal = def.goldWeight * goldUnit;
       shardVal = def.shards;
       lightVal = def.light;
       stoneVal = Math.random() < 0.4 ? 1 : 0;
@@ -2163,7 +2161,7 @@ export class DungeonScene {
         l.y += (mdy / Math.max(1, dist)) * 520 * dt;
         if (dist < 34) {
           const lootGoldMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
-          this.sessionGold += Math.round(l.goldValue * lootGoldMult);
+          this.sessionGold += l.goldValue * lootGoldMult;
           this.sessionShards += l.shardValue;
           this.sessionLight += l.lightValue;
           this.sessionStones += l.stoneValue;
@@ -2288,7 +2286,7 @@ export class DungeonScene {
       elapsedSec: Math.floor(this.elapsedSec),
       bagCount: this.bagCount,
       bagMax: this.bagMax,
-      sessionGold: this.sessionGold,
+      sessionGold: this.settledSessionGold(),
       sessionExp: this.sessionExp,
       sessionLight: this.sessionLight,
       sessionShards: this.sessionShards,

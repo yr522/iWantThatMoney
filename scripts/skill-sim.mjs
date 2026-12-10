@@ -38,6 +38,15 @@ import {
   shopPotionsOfKind,
   rollEquipmentDropForZone,
   computeEnemyHitDamage,
+  stageScale,
+  gearOrbChance,
+  dismantleGoldFactor,
+  LOOT_ORB_TABLE,
+  MOB_LOOT_POOL_SIZE,
+  BOSS_LOOT_POOL_START,
+  MOB_LOOT_ORB_CHANCE,
+  BOSS_LOOT_ORBS,
+  GEAR_ORB_GOLD_WEIGHT,
   getZoneKillRewards,
 } from '../packages/shared/dist/index.js';
 
@@ -80,6 +89,10 @@ function parseArgs(argv) {
     // (knight / mage / healer pack 2.4~3.0 s, boss 6~7 s, ~2,200~2,500 kills/h — docs/13 §12).
     uptime: 0.8,
     atkMult: 1, // what-if multiplier on zone mobBaseAtk/bossBaseAtk
+    hpMult: 1, // what-if multiplier on zone mobBaseHp/bossBaseHp
+    bossHpMult: null, // what-if boss-only HP multiplier (defaults to hpMult)
+    rewardMult: 1, // what-if multiplier on per-kill EXP/gold
+    lootScale: 1, // what-if multiplier on zone.lootGoldUnit (loot-orb gold)
     json: false,
   };
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -101,6 +114,10 @@ function parseArgs(argv) {
     else if (a === '--level-offset') { o.levelOffset = num(n, o.levelOffset); i++; }
     else if (a === '--uptime') { o.uptime = num(n, o.uptime); i++; }
     else if (a === '--atk-mult') { o.atkMult = num(n, o.atkMult); i++; }
+    else if (a === '--hp-mult') { o.hpMult = num(n, o.hpMult); i++; }
+    else if (a === '--boss-hp-mult') { o.bossHpMult = num(n, o.hpMult); i++; }
+    else if (a === '--reward-mult') { o.rewardMult = num(n, o.rewardMult); i++; }
+    else if (a === '--loot-scale') { o.lootScale = num(n, o.lootScale); i++; }
     else if (a === '--set' && n) { o.set = n; i++; } // what-if: --set healer_b.powerMultiplier=1.5,sword_c.mpCost=24
     else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, o.party))); i++; }
     else if (a === '--companions' && n) { o.companions = n.split(','); i++; }
@@ -159,6 +176,23 @@ function reach(range, alive) {
   return Math.min(alive, 1 + Math.floor(range / 60));
 }
 
+// ---- Loot-orb gold (expected value of DungeonScene.spawnLootDrop, pity ignored) -------------------
+const avgWeight = (rows) => rows.reduce((a, r) => a + r.goldWeight, 0) / rows.length;
+const MOB_ORB_W = avgWeight(LOOT_ORB_TABLE.slice(0, MOB_LOOT_POOL_SIZE));
+const BOSS_ORB_W = avgWeight(LOOT_ORB_TABLE.slice(BOSS_LOOT_POOL_START));
+// Rarity odds of rollEquipmentDropForZone (mob / boss tables) × RARITY_META.dismantleGold
+const MOB_GEAR_DISMANTLE = 0.72 * 25 + 0.22 * 48 + 0.058 * 95 + 0.002 * 180;
+const BOSS_GEAR_DISMANTLE = 0.1 * 25 + 0.35 * 48 + 0.42 * 95 + 0.13 * 180;
+/** Gear is counted at its kept-orb gold + eventual dismantle value (dismantle is not stage-scaled). */
+function expectedLootGold(zone, isBoss, sc, lootScale) {
+  const unit = zone.lootGoldUnit * lootScale * sc;
+  const dis = dismantleGoldFactor({ ilvl: GEAR_SET_BY_ZONE[zone.id].ilvl }) * (isBoss ? BOSS_GEAR_DISMANTLE : MOB_GEAR_DISMANTLE);
+  const p = gearOrbChance(isBoss, sc);
+  const gearOrb = GEAR_ORB_GOLD_WEIGHT * unit + dis;
+  if (!isBoss) return MOB_LOOT_ORB_CHANCE * (p * gearOrb + (1 - p) * MOB_ORB_W * unit);
+  return p * gearOrb + (1 - p) * BOSS_ORB_W * unit + (BOSS_LOOT_ORBS - 1) * BOSS_ORB_W * unit;
+}
+
 // ---- One simulated run ----------------------------------------------------------------------
 function simulate(zone, st, slots, o, seed, uptime) {
   const rnd = mulberry32(seed);
@@ -201,7 +235,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
     if (a[0]?.boss) return 1;
     return engageOk ? reach(r, a.length) : Math.min(1, reach(r, a.length)); // spread pack: only the front enemy
   };
-  const m = { stepIns: 0, compDmg: 0, kills: 0, bosses: 0, deaths: 0, hpPots: 0, mpPots: 0, dmg: 0, packTime: 0, bossTime: 0, packs: 0, casts: [0, 0, 0, 0, 0], dodged: 0, countered: 0, cancelled: 0 };
+  const m = { mobUnits: 0, bossUnits: 0, lootGold: 0, stepIns: 0, compDmg: 0, kills: 0, bosses: 0, deaths: 0, hpPots: 0, mpPots: 0, dmg: 0, packTime: 0, bossTime: 0, packs: 0, casts: [0, 0, 0, 0, 0], dodged: 0, countered: 0, cancelled: 0 };
 
   let enemies = [];
   let killsToBoss = KILLS_PER_BOSS;
@@ -211,18 +245,18 @@ function simulate(zone, st, slots, o, seed, uptime) {
 
   const spawn = () => {
     encounterStart = t;
-    const scale = 1 + (stage - 1) * 0.06;
+    const scale = stageScale(stage);
     mobHit = computeEnemyHitDamage(Math.round(zone.mobBaseAtk * o.atkMult * atkAvg * scale * partyAtk), st.def);
     bossHit = computeEnemyHitDamage(Math.round(zone.bossBaseAtk * o.atkMult * scale * partyAtk), st.def);
     if (killsToBoss <= 0) {
       encounterIsBoss = true;
-      const bhp = Math.round(zone.bossBaseHp * scale * partyHp);
+      const bhp = Math.round(zone.bossBaseHp * (o.bossHpMult ?? o.hpMult) * scale * partyHp);
       enemies = [{ boss: true, hp: bhp, maxHp: bhp, atkTimer: BOSS_PERIOD[0] * rnd(), wind: 0, willHit: false, cc: newCc() }];
       return;
     }
     encounterIsBoss = false;
     const n = Math.min(2 + party, killsToBoss);
-    const mhp = Math.round(zone.mobBaseHp * mobAvg * scale * partyHp);
+    const mhp = Math.round(zone.mobBaseHp * o.hpMult * mobAvg * scale * partyHp);
     enemies = Array.from({ length: n }, () => ({ boss: false, hp: mhp, maxHp: mhp, atkTimer: MOB_ATTACK_PERIOD * (0.5 + rnd()), wind: 0, willHit: false, cc: newCc() }));
   };
   // AI companions (DungeonScene "Update AI Party Companions"): damage scales off the PLAYER's atk.
@@ -476,8 +510,12 @@ function simulate(zone, st, slots, o, seed, uptime) {
     // encounter end
     if (enemies.length > 0 && alive().length === 0) {
       const dur = t - encounterStart;
-      if (encounterIsBoss) { m.bosses++; m.bossTime += dur; killsToBoss = KILLS_PER_BOSS; stage++; }
-      else { m.kills += enemies.length; m.packTime += dur; m.packs++; killsToBoss -= enemies.length; }
+      // DungeonScene: every reward of a kill × stageScale(stage at spawn) (docs/11 §15)
+      const sc = stageScale(stage);
+      const rewardScale = o.rewardMult * sc;
+      m.lootGold += encounterIsBoss ? expectedLootGold(zone, true, sc, o.lootScale) : enemies.length * expectedLootGold(zone, false, sc, o.lootScale);
+      if (encounterIsBoss) { m.bossUnits += rewardScale; m.bosses++; m.bossTime += dur; killsToBoss = KILLS_PER_BOSS; stage++; }
+      else { m.mobUnits += enemies.length * rewardScale; m.kills += enemies.length; m.packTime += dur; m.packs++; killsToBoss -= enemies.length; }
       enemies = [];
       channel = null;
       closeIn = false;
@@ -485,9 +523,11 @@ function simulate(zone, st, slots, o, seed, uptime) {
     }
   }
   const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
-  const gold = m.kills * kr.mobGold + m.bosses * kr.bossGold;
+  const gold = m.mobUnits * kr.mobGold + m.bossUnits * kr.bossGold + m.lootGold;
+  // DungeonScene PARTY_EXP_BONUS (1P 0 / 2P 15 / 3P 30 / 4P 50 %), no Daylight Blessing
+  const exp = (m.mobUnits * kr.mobExp + m.bossUnits * kr.bossExp) * (1 + [0, 0, 0.15, 0.3, 0.5][party]);
   const potCost = m.hpPots * hpPot.price + m.mpPots * mpPot.price;
-  return { ...m, stageEnd: stage, gold, potCost, hpGrade: hpPot.grade, mpGrade: mpPot.grade };
+  return { ...m, stageEnd: stage, gold, exp, potCost, hpGrade: hpPot.grade, mpGrade: mpPot.grade };
 }
 
 function loadoutsFor(classId, level) {
@@ -548,6 +588,7 @@ function main() {
           hpPotH: +perH('hpPots').toFixed(1),
           mpPotH: +perH('mpPots').toFixed(1),
           goldH: Math.round(income),
+          expMin: Math.round(perH('exp') / 60),
           potPct: +((perH('potCost') / Math.max(1, income)) * 100).toFixed(1),
           netH: Math.round(income - perH('potCost')),
           deathsH: +perH('deaths').toFixed(2),

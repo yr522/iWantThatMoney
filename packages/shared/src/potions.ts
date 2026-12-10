@@ -64,12 +64,12 @@ export const HP_THRESHOLD_OPTIONS = [0.3, 0.4, 0.5, 0.6] as const;
 export const MP_THRESHOLD_OPTIONS = [0.2, 0.3, 0.4, 0.5] as const;
 
 export const POTION_DEFS: Record<PotionId, PotionDef> = {
-  hp_minor: { id: 'hp_minor', kind: 'hp', grade: 'minor', source: 'shop', name: '하급 회복 물약', amount: 150, price: 3, minLevel: 1, description: '체력을 150 회복합니다.' },
-  hp_standard: { id: 'hp_standard', kind: 'hp', grade: 'standard', source: 'shop', name: '중급 회복 물약', amount: 500, price: 12, minLevel: 7, description: '체력을 500 회복합니다.' },
-  hp_greater: { id: 'hp_greater', kind: 'hp', grade: 'greater', source: 'shop', name: '상급 회복 물약', amount: 1200, price: 30, minLevel: 19, description: '체력을 1,200 회복합니다.' },
+  hp_minor: { id: 'hp_minor', kind: 'hp', grade: 'minor', source: 'shop', name: '하급 회복 물약', amount: 150, price: 2, minLevel: 1, description: '체력을 150 회복합니다.' },
+  hp_standard: { id: 'hp_standard', kind: 'hp', grade: 'standard', source: 'shop', name: '중급 회복 물약', amount: 500, price: 8, minLevel: 7, description: '체력을 500 회복합니다.' },
+  hp_greater: { id: 'hp_greater', kind: 'hp', grade: 'greater', source: 'shop', name: '상급 회복 물약', amount: 1200, price: 20, minLevel: 19, description: '체력을 1,200 회복합니다.' },
   mp_minor: { id: 'mp_minor', kind: 'mp', grade: 'minor', source: 'shop', name: '하급 마나 물약', amount: 100, price: 1, minLevel: 1, description: '마나를 100 회복합니다.' },
-  mp_standard: { id: 'mp_standard', kind: 'mp', grade: 'standard', source: 'shop', name: '중급 마나 물약', amount: 180, price: 4, minLevel: 7, description: '마나를 180 회복합니다.' },
-  mp_greater: { id: 'mp_greater', kind: 'mp', grade: 'greater', source: 'shop', name: '상급 마나 물약', amount: 260, price: 7, minLevel: 19, description: '마나를 260 회복합니다.' },
+  mp_standard: { id: 'mp_standard', kind: 'mp', grade: 'standard', source: 'shop', name: '중급 마나 물약', amount: 180, price: 3, minLevel: 7, description: '마나를 180 회복합니다.' },
+  mp_greater: { id: 'mp_greater', kind: 'mp', grade: 'greater', source: 'shop', name: '상급 마나 물약', amount: 260, price: 6, minLevel: 19, description: '마나를 260 회복합니다.' },
   hp_refined_minor: { id: 'hp_refined_minor', kind: 'hp', grade: 'minor', source: 'craft', name: '정제된 하급 회복 물약', amount: 150, price: 0, minLevel: 1, description: '체력을 150 회복합니다.' },
   hp_refined_standard: { id: 'hp_refined_standard', kind: 'hp', grade: 'standard', source: 'craft', name: '정제된 중급 회복 물약', amount: 500, price: 0, minLevel: 7, description: '체력을 500 회복합니다.' },
   hp_refined_greater: { id: 'hp_refined_greater', kind: 'hp', grade: 'greater', source: 'craft', name: '정제된 상급 회복 물약', amount: 1200, price: 0, minLevel: 19, description: '체력을 1,200 회복합니다.' },
@@ -191,13 +191,13 @@ export function craftPotion(profile: CharacterProfile, potionId: CraftedPotionId
 
 /**
  * Expected potion gold spent per hour of online auto-hunt, per zone index (1..5).
- * Source (P4, 2026-12-10): `npm run sim:skills` 4-class average, default 5-slot loadout, uncommon gear, 2P
+ * Source (zone rebalance 2026-12-11, docs/11 §15; first set in P4 2026-12-10): `npm run sim:skills` 4-class average, default 5-slot loadout, uncommon gear, 2P
  * (dungeon default: one healer companion), 1 h session incl. stage growth — calibrated against live play
  * (docs/13 §12, docs/11 §11). Nearly all of it is MP potions. Zone 1 keeps the pre-P4 190 G (Lv.1~6 run
  * 3~4 skills; protects new players from the 1 G MP-potion floor).
  * Offline rewards deduct `hours * cost * OFFLINE_REWARD_RATE` so the sink holds while idle.
  */
-export const EXPECTED_POTION_COST_PER_HOUR: readonly number[] = [190, 305, 485, 685, 800];
+export const EXPECTED_POTION_COST_PER_HOUR: readonly number[] = [190, 305, 405, 515, 670];
 
 export function estimateOfflinePotionCost(zoneIndex: number, hours: number, offlineRate: number): number {
   const perHour = EXPECTED_POTION_COST_PER_HOUR[Math.max(0, Math.min(EXPECTED_POTION_COST_PER_HOUR.length - 1, zoneIndex - 1))] ?? 0;

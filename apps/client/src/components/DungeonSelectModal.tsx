@@ -181,13 +181,14 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
             </div>
           </dl>
 
-          {(isUnderLevel || tier === 'danger') && (
-            <p className="ds-note">
-              {isUnderLevel
-                ? `권장 레벨 미달 — 처치 보상(EXP·골드)이 ${recommended.name} 수준으로 제한됩니다.`
-                : '전투력이 크게 낮아 빠르게 쓰러질 수 있습니다.'}
-            </p>
-          )}
+          {/* always rendered: the reserved line keeps the layout still when switching zones */}
+          <p className="ds-note" aria-live="polite">
+            {isUnderLevel
+              ? `권장 레벨 미달 — 처치 보상(EXP·골드)이 ${recommended.name} 수준으로 제한됩니다.`
+              : tier === 'danger'
+                ? '전투력이 크게 낮아 빠르게 쓰러질 수 있습니다.'
+                : null}
+          </p>
 
           <div className="ds-actions">
             <button type="button" className="ds-room" disabled>

@@ -183,7 +183,7 @@ button.ds-slot { cursor: pointer; }
   white-space: nowrap;
 }
 
-.ds-note { flex: none; margin-top: 8px; font-size: 11.5px; line-height: 1.4; color: var(--ui-danger); }
+.ds-note { flex: none; height: 16px; margin-top: 8px; overflow: hidden; font-size: 11.5px; line-height: 16px; color: var(--ui-danger); }
 
 .ds-actions { flex: none; display: grid; gap: 8px; margin-top: 10px; }
 .ds-actions button { border-radius: 10px; }
@@ -193,6 +193,7 @@ button.ds-slot { cursor: pointer; }
 .ds-match:hover { background: var(--ui-point-hover); }
 
 @media (max-width: 639px) {
+  .ds-note { height: 32px; } /* two lines on narrow phones */
   .ds { grid-template-columns: minmax(0, 1fr); height: auto; }
   .ds-scroll { flex: none; height: 150px; }
   /* keep the entry buttons reachable without scrolling to the end (18px = shell body padding) */

@@ -21,7 +21,7 @@ const POTION_SHOP_BUNDLES = [5, 10] as const;
 /** Quantities offered by the potion crafting footer */
 const POTION_CRAFT_QUANTITIES = [1, 5] as const;
 /** Always 4 rows tall on two-column widths, so switching tabs or pages never resizes the shop */
-const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[96px] sm:h-[408px]';
+const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[108px] sm:h-[456px]';
 
 /** 2-column grid fills row by row: interleave so HP stays in the left column and MP in the right */
 const POTION_SHOP_ORDER: PotionId[] = (() => {
@@ -359,7 +359,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 level={{ min: def.minLevel, met: !locked }}
                 ownedCount={owned}
                 thumbnail={
-                  <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" className="w-12 h-12" style={{ imageRendering: 'pixelated' }} />
+                  <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" className="w-16 h-16" style={{ imageRendering: 'pixelated' }} />
                 }
                 action={
                 // ×1 buy button. Hover (or click/tap) pops the ×5 / ×10 buttons up directly above it.
@@ -435,7 +435,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               key={item.id}
               name={item.name}
               description={item.description}
-              thumbnail={<ShoppingBag className="w-6 h-6 text-[#4A5170]" />}
+              thumbnail={<ShoppingBag className="w-7 h-7 text-[#4A5170]" />}
               action={
               <button
                 type="button"

@@ -61,7 +61,7 @@ export const ShopItemCard: React.FC<Props> = ({ name, description, thumbnail, le
           onClick={showAtThumb}
           onFocus={(e) => e.currentTarget.matches(':focus-visible') && showAtThumb()}
           onBlur={() => setTip(null)}
-          className="relative w-14 h-14 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0 cursor-help"
+          className="relative w-[68px] h-[68px] rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0 cursor-help"
         >
           <span className={level && !level.met ? 'opacity-45' : ''}>{thumbnail}</span>
           {level && (

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Lock, X as XIcon } from 'lucide-react';
 import type { CharacterProfile, ClassSkillDef, StarterClassId } from '@moratorium/shared';
 import {
+  AUTO_SKILL_POWER_BONUS,
   STARTER_CLASSES,
   ULTIMATE_SLOT_INDEX,
   computeSkillLoadout,
@@ -215,7 +216,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
           </div>
 
           <div className="border-t border-[#EADFC8] pt-2.5">
-            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">자동 사냥</div>
+            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">
+              자동 사냥 <span className="text-[#8B6420]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
+            </div>
             <div className="flex gap-1.5">
               <LoadoutSlot def={null} label="기본" fixed aria="자동 기본 공격" />
               {autoSkillIds.map((id, i) => (

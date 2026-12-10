@@ -27,6 +27,8 @@ import {
   SkillSlotTimers,
   computeEquippedBonus,
   computeSkillLoadout,
+  resolveAutoLoadoutDefs,
+  boostForAutoHunt,
   createEmptyGear,
   getPrimarySkill,
   getSkillDef,
@@ -121,6 +123,7 @@ function parseArgs(argv) {
     else if (a === '--reward-mult') { o.rewardMult = num(n, o.rewardMult); i++; }
     else if (a === '--loot-scale') { o.lootScale = num(n, o.lootScale); i++; }
     else if (a === '--comp-heal' && n) { const [p, c, b] = n.split(',').map(Number); o.compHeal = { pct: p, cooldownSec: c, hpBelow: Number.isFinite(b) ? b : o.compHeal.hpBelow }; i++; }
+    else if (a === '--auto-bonus' && n) { o.autoBonus = num(n, 1); i++; } // compare the old 5-slot auto bar with the 2-skill auto bar
     else if (a === '--set' && n) { o.set = n; i++; } // what-if: --set healer_b.powerMultiplier=1.5,sword_c.mpCost=24
     else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, o.party))); i++; }
     else if (a === '--companions' && n) { o.companions = n.split(','); i++; }
@@ -548,6 +551,13 @@ function loadoutsFor(classId, level) {
   return out;
 }
 
+/** Old auto-hunt (whole manual bar) vs the 2-skill auto bar with a damage bonus (docs/13 §13). */
+function autoCompare(classId, level, bonus) {
+  const old = computeSkillLoadout({ classId, level }).skillLoadout.map((id) => (id ? getSkillDef(classId, id) : null));
+  const now = resolveAutoLoadoutDefs({ classId, level }).map((d) => d && boostForAutoHunt(getSkillDef(classId, d.id), bonus));
+  return [{ name: '3:old', slots: old }, { name: 'auto', slots: now }];
+}
+
 /** Applies `--set id.field=value` overrides to the in-memory skill data (what-if tuning, game data untouched). */
 function applyOverrides(spec) {
   if (!spec) return [];
@@ -576,7 +586,7 @@ function main() {
     const uptime = o.uptime;
     for (const cid of classes) {
       const st = stats[cid];
-      for (const lo of loadoutsFor(cid, st.level)) {
+      for (const lo of o.autoBonus ? autoCompare(cid, st.level, o.autoBonus) : loadoutsFor(cid, st.level)) {
         const agg = [];
         for (let s = 0; s < o.seeds; s++) agg.push(simulate(zone, st, lo.slots, o, 1000 + s * 7919 + zone.index * 31, uptime));
         const avg = (k) => agg.reduce((a, r) => a + r[k], 0) / agg.length;

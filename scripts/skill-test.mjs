@@ -385,6 +385,13 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   const p = S.normalizeSkillLoadout(base);
   ok(S.normalizeSkillLoadout(p) === p, 'auto: normalize idempotent');
   eq(S.resolveAutoLoadoutDefs(base).map((d) => d?.id ?? null), ['knight_q', 'knight_w', 'knight_e', null, null], 'auto: 2 skills + ultimate');
+  const [aq, aw] = S.resolveAutoLoadoutDefs(base);
+  const q = S.getSkillDef('knight', 'knight_q');
+  ok(Math.abs(aq.powerMultiplier - q.powerMultiplier * S.AUTO_SKILL_POWER_BONUS) < 1e-9, 'auto: damage bonus applied');
+  eq(S.getSkillDef('knight', 'knight_q').powerMultiplier, 1.9, 'auto: bonus does not mutate skill data');
+  eq([aw.mpCost, aq.mpCost, aq.cooldownSec], [22, q.mpCost, q.cooldownSec], 'auto: MP and cooldown unchanged');
+  const heal = Object.values(S.STARTER_CLASSES.healer.skills).find((d) => d.kind === 'heal');
+  eq(S.boostForAutoHunt(heal).powerMultiplier, heal.powerMultiplier, 'auto: heals are not boosted');
   eq(S.equipAutoSkill(base, 0, 'knight_c').autoSkillIds, ['knight_c', 'knight_w'], 'auto: equip');
   eq(S.equipAutoSkill(base, 0, 'knight_w').autoSkillIds, ['knight_w', 'knight_q'], 'auto: equipped skill swaps');
   eq(S.equipAutoSkill(base, 1, null).autoSkillIds, ['knight_q', null], 'auto: empty');

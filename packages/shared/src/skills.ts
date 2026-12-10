@@ -11,6 +11,11 @@ import type { CharacterProfile, ClassSkillDef, SkillSlotType, StarterClassId } f
 export const SKILL_SLOT_COUNT = 5;
 /** Auto-hunt equips this many normal skills; basic attack + ultimate are fixed (docs/13 §13). */
 export const AUTO_SKILL_COUNT = 2;
+/**
+ * Auto-hunt carries two fewer normal skills than before, so the skills it does cast hit harder
+ * (docs/13 §13). A damage bonus rather than more casts: MP and MP potion use stay as they are.
+ */
+export const AUTO_SKILL_POWER_BONUS = 1.3;
 export const ULTIMATE_SLOT_INDEX = 2;
 /** Fill order for newly unlocked normal skills (Z, X, F, G). */
 const NORMAL_SLOT_ORDER = [0, 1, 3, 4] as const;
@@ -243,7 +248,21 @@ export function resolveAutoLoadoutDefs(
 ): (ClassSkillDef | null)[] {
   const { skillLoadout, autoSkillIds } = computeSkillLoadout(profile);
   const ids = [autoSkillIds[0], autoSkillIds[1], skillLoadout[ULTIMATE_SLOT_INDEX], null, null];
-  return ids.map((id) => getSkillDef(profile.classId, id));
+  return ids.map((id) => {
+    const def = getSkillDef(profile.classId, id);
+    return def && boostForAutoHunt(def);
+  });
+}
+
+/** Damage ×bonus (direct, riposte and zone ticks). Heals and shields use powerMultiplier as HP %, so they are left alone. */
+export function boostForAutoHunt(def: ClassSkillDef, bonus: number = AUTO_SKILL_POWER_BONUS): ClassSkillDef {
+  if (def.kind === 'heal' || def.kind === 'shield') return def;
+  const zone = def.fx?.zone;
+  return {
+    ...def,
+    powerMultiplier: def.powerMultiplier * bonus,
+    ...(zone?.tickMult ? { fx: { ...def.fx, zone: { ...zone, tickMult: zone.tickMult * bonus } } } : {}),
+  };
 }
 
 /** Unlocked normal skills that are not in any slot (candidates for the skill window). */

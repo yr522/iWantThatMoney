@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>던전 선택 시안 v5</title>
+<title>던전 선택 시안 v6</title>
 <style>
   @font-face { font-family: 'Pretendard'; src: url('../../../apps/client/src/assets/fonts/Pretendard-Light.woff2'); font-weight: 100 400; }
   @font-face { font-family: 'Pretendard'; src: url('../../../apps/client/src/assets/fonts/Pretendard-Medium.woff2'); font-weight: 500 900; }
@@ -36,11 +36,14 @@
   .card small { font-size: 12px; font-weight: 500; line-height: 1; color: var(--text3); font-variant-numeric: tabular-nums; }
   .card strong { font: 15px/1.1 'Esamanru'; white-space: nowrap; }
   .card em { position: absolute; right: 12px; top: 12px; font-style: normal; font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 6px; background: var(--ink); color: var(--point); }
-  /* 구역 배경: 오른쪽만, 사선 + 흐린 경계 */
-  .card { overflow: hidden; isolation: isolate; }
-  .card::before { content: ''; position: absolute; inset: 0 0 0 32%; z-index: -1; background: var(--bg) center / cover;
-    -webkit-mask-image: linear-gradient(122deg, transparent 33%, #000 53%); mask-image: linear-gradient(122deg, transparent 33%, #000 53%); }
+  /* 구역 배경: 카드 면(::after)이 그림 위에 둥근 끝으로 겹치고, 오른쪽 --peek 만큼만 드러남 */
+  .card { overflow: hidden; isolation: isolate; background: none; --face: var(--raised); --peek: 60px; }
+  .card.on { --face: var(--point); }
+  .card::before { content: ''; position: absolute; inset: 0 0 0 40%; z-index: -2; background: var(--bg) center / cover; }
+  .card::after { content: ''; position: absolute; inset: 0 var(--peek) 0 0; z-index: -1; background: var(--face);
+    border-radius: 0 24px 24px 0 / 0 14px 14px 0; box-shadow: 3px 0 8px rgb(0 0 0 / .28); }
   .card em { z-index: 1; }
+  body.narrow .card { --peek: 28px; }
   .pinned { height: 84px; gap: 8px; }
   .pinned strong { font-size: 18px; }
   .on { background: var(--point); color: var(--ink); }
@@ -74,6 +77,7 @@
 </style>
 </head>
 <body>
+<script>if (location.hash === '#wide') document.body.className = 'wide';</script>
 <div class="scrim">
   <section class="modal">
     <header>

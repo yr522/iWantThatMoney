@@ -10,6 +10,7 @@
 - 2026-12-11 · 던전 선택 시안 v3: 폭 880→700px, 추천 고정 칸 + 전체 던전 스크롤 목록 [캡처](./assets/dungeon-select/04-layout-v3.jpg)
 - 2026-12-11 · 던전 선택 시안 v4: 목록 칸 글자 축소, 목록의 추천 표시 제거 [캡처](./assets/dungeon-select/05-layout-v4.jpg)
 - 2026-12-11 · 던전 선택 시안 v5: 카드에 구역 배경(사선·흐린 경계) 추가 [캡처](./assets/dungeon-select/06-layout-v5.jpg)
+- 2026-12-11 · 던전 선택 시안 v6: 카드 면이 둥글게 겹치고 오른쪽에 배경이 드러나는 형태 [넓게](./assets/dungeon-select/07-layout-v6-wide.jpg) · [좁게](./assets/dungeon-select/07-layout-v6-narrow.jpg)
 
 ## 1. 마일스톤별 달성 현황 요약
 

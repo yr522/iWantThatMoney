@@ -61,17 +61,20 @@ float valueNoise(vec2 p) {
   );
 }
 
-// One drifting, twinkling speck per grid cell (only some cells are lit).
-float moteLayer(vec2 uv, float cells, float speed) {
+// Each grid cell shows a speck now and then: it fades in at a random spot, fades out, and the
+// next cycle rolls a new spot (and whether to appear at all). radius is in cell units.
+float moteLayer(vec2 uv, float cells, float radius) {
   vec2 p = uv * vec2(cells * 1.78, cells);
-  p += vec2(uTime * speed * 0.6, uTime * speed);
   vec2 id = floor(p);
   float seed = hash21(id);
-  vec2 offset = vec2(hash21(id + 7.1), hash21(id + 3.7)) * 0.6 + 0.2;
-  offset.x += 0.12 * sin(uTime * 0.8 + seed * 6.28);
+  float t = uTime / (2.8 + seed * 3.2) + seed * 17.0;
+  float phase = fract(t);
+  vec2 roll = id + mod(floor(t), 289.0) * vec2(13.7, 7.3);
+  vec2 offset = vec2(hash21(roll + 7.1), hash21(roll + 3.7)) * 0.6 + 0.2;
+  offset.y += (0.5 - phase) * 0.12; // slight upward drift while alive
+  float life = smoothstep(0.0, 0.35, phase) * (1.0 - smoothstep(0.6, 1.0, phase));
   float d = length(fract(p) - offset);
-  float twinkle = 0.55 + 0.45 * sin(uTime * (1.2 + seed * 2.0) + seed * 40.0);
-  return smoothstep(0.11, 0.0, d) * step(0.62, seed) * twinkle;
+  return smoothstep(radius, 0.0, d) * life * step(0.76, hash21(roll + 1.9));
 }
 
 void main(void) {
@@ -156,7 +159,7 @@ void main(void) {
 
   // Floating specks (petals, pollen, water glints)
   if (uMotes > 0.0) {
-    float motes = moteLayer(uv, 9.0, 0.045) + 0.7 * moteLayer(uv + 0.37, 17.0, 0.03);
+    float motes = moteLayer(uv, 6.0, 0.08) + 0.7 * moteLayer(uv + 0.37, 10.0, 0.075);
     col += uMoteColor * motes * uMotes;
   }
 

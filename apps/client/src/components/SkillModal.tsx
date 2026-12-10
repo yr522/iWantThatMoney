@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Lock, X as XIcon } from 'lucide-react';
 import type { CharacterProfile, ClassSkillDef, StarterClassId } from '@moratorium/shared';
 import {
@@ -25,6 +26,8 @@ interface Props {
 }
 
 const SLOT_KEYS = COMBAT_KEYS.SKILL_LABELS;
+/** Pointer travel before a press on a list tile becomes a drag (a shorter one stays a tap). */
+const DRAG_THRESHOLD_PX = 6;
 const CLASS_EMOJI: Record<StarterClassId, string> = { knight: '🛡️', healer: '✨', mage: '🔮', swordsman: '🗡️' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -100,10 +103,14 @@ interface SlotProps {
   onClick?: () => void;
   onClear?: () => void;
   aria: string;
+  /** set on slots a dragged skill may be dropped into */
+  dropId?: string;
+  /** a dragged skill is hovering this slot */
+  over?: boolean;
 }
 
-const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target, onClick, onClear, aria }) => (
-  <div className="relative w-10 h-10 shrink-0">
+const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target, onClick, onClear, aria, dropId, over }) => (
+  <div className="relative w-10 h-10 shrink-0" data-skill-drop={dropId}>
     <button
       type="button"
       onClick={onClick}
@@ -112,7 +119,7 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
       title={label ?? def?.name}
       className={`w-full h-full rounded-lg overflow-hidden border flex items-center justify-center ${
         target ? 'border-dashed border-[#C8860D]' : fixed ? 'border-[#C9B994]' : 'border-[#EADFC8]'
-      } ${onClick ? 'cursor-pointer' : 'cursor-default'} bg-[#F3ECDD]`}
+      } ${onClick ? 'cursor-pointer' : 'cursor-default'} ${over ? 'bg-[#F2D694] ring-2 ring-[#C8860D]' : 'bg-[#F3ECDD]'}`}
     >
       {label ? (
         <span className="text-[11px] font-extrabold text-[#4A5170]">{label}</span>
@@ -159,11 +166,54 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
   const skillIn = (id: string | null | undefined) => getSkillDef(profile.classId, id);
   const ultimate = skillIn(skillLoadout[ULTIMATE_SLOT_INDEX]);
 
+  // Drag a list tile onto a loadout slot. Pointer events (not HTML5 DnD) so it works with touch too.
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; over: string | null } | null>(null);
+  const pressRef = useRef<{ id: string; pointerId: number; x: number; y: number; active: boolean } | null>(null);
+  const dropRef = useRef<(dropId: string, skillId: string) => void>(() => {});
+  dropRef.current = (dropId, skillId) => {
+    const [bar, index] = dropId.split(':');
+    (bar === 'auto' ? onEquipAuto : onEquip)(Number(index), skillId);
+  };
+  useEffect(() => {
+    const dropAt = (x: number, y: number) =>
+      document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-skill-drop]')?.dataset.skillDrop ?? null;
+    const move = (e: PointerEvent) => {
+      const p = pressRef.current;
+      if (!p || e.pointerId !== p.pointerId) return;
+      if (!p.active) {
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_THRESHOLD_PX) return;
+        p.active = true;
+        setSelectedId(p.id); // lights up every slot that accepts this skill
+      }
+      setDrag({ id: p.id, x: e.clientX, y: e.clientY, over: dropAt(e.clientX, e.clientY) });
+    };
+    const end = (e: PointerEvent) => {
+      const p = pressRef.current;
+      if (!p || e.pointerId !== p.pointerId) return;
+      pressRef.current = null;
+      if (!p.active) return;
+      setDrag(null);
+      const dropId = e.type === 'pointerup' ? dropAt(e.clientX, e.clientY) : null;
+      if (dropId) dropRef.current(dropId, p.id);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+  }, []);
+  const dragged = drag ? getSkillDef(profile.classId, drag.id) : null;
+
   /** A normal slot: equips the selected skill when it can, otherwise shows what the slot holds. */
-  const normalSlot = (current: string | null, equip: (id: string) => void) => {
+  const normalSlot = (dropId: string, current: string | null, equip: (id: string) => void) => {
     const canEquip = unlocked && selected.slotType === 'normal' && current !== selected.id;
     return {
       def: skillIn(current),
+      dropId,
+      over: drag?.over === dropId,
       target: canEquip,
       onClick: canEquip ? () => equip(selected.id) : current ? () => setSelectedId(current) : undefined,
     };
@@ -186,14 +236,22 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
           <div className="grid grid-cols-[repeat(3,68px)] justify-between gap-y-2 content-start">
             {skills.map((def) => {
               const open = isSkillUnlocked(def, profile.level);
+              const draggable = open && def.slotType === 'normal';
               return (
                 <button
                   key={def.id}
                   type="button"
                   onClick={() => setSelectedId(def.id)}
+                  onPointerDown={(e) => {
+                    if (draggable && e.button === 0) {
+                      pressRef.current = { id: def.id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+                    }
+                  }}
                   aria-pressed={selected.id === def.id}
                   aria-label={`${def.name}${open ? '' : ` (Lv.${def.unlockLevel} 필요)`}`}
-                  className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 cursor-pointer ${
+                  className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 select-none ${
+                    draggable ? 'cursor-grab touch-none' : 'cursor-pointer'
+                  } ${
                     selected.id === def.id ? 'border-[#C8860D]' : 'border-[#EADFC8]'
                   }`}
                 >
@@ -225,7 +283,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               {autoSkillIds.map((id, i) => (
                 <LoadoutSlot
                   key={i}
-                  {...normalSlot(id, (skillId) => onEquipAuto(i, skillId))}
+                  {...normalSlot(`auto:${i}`, id, (skillId) => onEquipAuto(i, skillId))}
                   onClear={() => onEquipAuto(i, null)}
                   aria={`자동 스킬 ${i + 1}`}
                 />
@@ -240,7 +298,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               {skillLoadout.map((id, i) => (
                 <LoadoutSlot
                   key={i}
-                  {...(i === ULTIMATE_SLOT_INDEX ? ultimateSlot : normalSlot(id, (skillId) => onEquip(i, skillId)))}
+                  {...(i === ULTIMATE_SLOT_INDEX
+                    ? ultimateSlot
+                    : normalSlot(`manual:${i}`, id, (skillId) => onEquip(i, skillId)))}
                   onClear={i === ULTIMATE_SLOT_INDEX ? undefined : () => onEquip(i, null)}
                   keyLabel={SLOT_KEYS[i]}
                   aria={`${SLOT_KEYS[i]} 슬롯`}
@@ -290,11 +350,22 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
             ) : selected.slotType === 'ultimate' ? (
               '필살기는 자동·수동 모두에 고정 장착됩니다.'
             ) : (
-              '왼쪽 아래의 점선 칸을 누르면 그 칸에 장착합니다.'
+              '스킬을 장착 칸으로 끌어다 놓거나, 점선 칸을 누르면 장착합니다.'
             )}
           </p>
         </div>
       </div>
+      {drag &&
+        dragged &&
+        createPortal(
+          <div
+            className="fixed z-[70] w-14 h-14 rounded-xl overflow-hidden border border-[#C8860D] shadow-lg pointer-events-none opacity-90"
+            style={{ left: drag.x - 28, top: drag.y - 28 }}
+          >
+            <Thumb def={dragged} textClass="text-[10px]" />
+          </div>,
+          document.body
+        )}
     </DraggableModalShell>
   );
 };

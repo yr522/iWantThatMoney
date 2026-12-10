@@ -34,6 +34,8 @@ interface Props {
   onSetPartySize: (size: 1 | 2 | 3 | 4) => void;
   onSendPartyChat: (text: string) => void;
   onInputLock?: (locked: boolean) => void;
+  /** Hides the whole HUD, skill cut-ins included (Tab during auto hunt). */
+  hidden?: boolean;
 }
 
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
@@ -63,6 +65,7 @@ export const DungeonHUD: React.FC<Props> = ({
   onSetPartySize,
   onSendPartyChat,
   onInputLock,
+  hidden,
 }) => {
   const [chat, setChat] = useState('');
   const [partyPopupOpen, setPartyPopupOpen] = useState(false);
@@ -116,7 +119,7 @@ export const DungeonHUD: React.FC<Props> = ({
   };
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20">
+    <div className={`pointer-events-none absolute inset-0 z-20 ${hidden ? 'invisible' : ''}`}>
       {/* ================= ULTIMATE CUT-IN ================= */}
       <SkillCutInOverlay cutIn={hud.activeCutIn} />
 

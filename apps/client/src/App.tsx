@@ -298,6 +298,31 @@ export function App() {
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaScene | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
+  const [tabHideCombatUi, setTabHideCombatUi] = useState(false);
+  // Only while auto hunting: manual play, the result screen and menus always show the UI.
+  const canHideCombatUi = screen === 'dungeon' && Boolean(dungeonHud?.autoHunt) && dungeonHud?.status === 'fighting';
+  const combatUiHidden = tabHideCombatUi && canHideCombatUi;
+
+  useEffect(() => {
+    if (screen !== 'dungeon') setTabHideCombatUi(false);
+  }, [screen]);
+
+  useEffect(() => {
+    if (!canHideCombatUi) return;
+    const onTab = (e: KeyboardEvent) => {
+      if (e.code !== 'Tab' || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      setTabHideCombatUi((v) => !v);
+    };
+    window.addEventListener('keydown', onTab);
+    return () => window.removeEventListener('keydown', onTab);
+  }, [canHideCombatUi]);
+
+  useEffect(() => {
+    dungeonSceneRef.current?.setCombatUiHidden(combatUiHidden);
+  }, [combatUiHidden]);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
   const settlingDungeonRef = useRef(false);
@@ -1575,6 +1600,7 @@ export function App() {
           <DungeonHUD
             profile={profile}
             hud={dungeonHud}
+            hidden={combatUiHidden}
             onBasicAttack={() => dungeonSceneRef.current?.triggerBasicAttack()}
             onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
             onDash={() => dungeonSceneRef.current?.triggerDash()}

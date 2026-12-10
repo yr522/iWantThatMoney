@@ -62,6 +62,14 @@
 
 ---
 
+### 2-4. 사냥터별 선택 효과 (2026-12-11)
+
+- `atmosphereFilter.ts`의 `tintColor/tintStrength`(색 덧입힘), `dreamGlow`(번짐), `cloudShadow`(구름 그림자), `moteColor/motes`(떠다니는 입자). 모두 기본 0.
+- 값은 `gameData.ts`의 각 `zone.atmosphere`가 기준.
+- 밝은 하늘 배경(강변·밀밭)은 `bloom`을 `0.25` 이하로 둔다. 그보다 높으면 하늘이 하얗게 날아간다.
+
+---
+
 ## 3. 이전 적용 사례 — 일반던전 「잔광의 숲」 (낮 시간대)
 
 > 위 일반형 원칙을 최초로 검증·확정한 첫 번째 맵 사례.

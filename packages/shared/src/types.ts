@@ -474,6 +474,12 @@ export interface DungeonZoneDef {
     vignette: number;
     mistColor: [number, number, number];
     rayColor: [number, number, number];
+    tintColor?: [number, number, number];
+    tintStrength?: number;
+    dreamGlow?: number;
+    cloudShadow?: number;
+    moteColor?: [number, number, number];
+    motes?: number;
   };
   mobs: DungeonZoneMobDef[];
   boss: DungeonZoneMobDef;

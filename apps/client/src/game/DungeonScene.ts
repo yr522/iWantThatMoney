@@ -58,6 +58,9 @@ import { PotionController } from './potionController';
 import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
+/** Pixi `label` shared by every in-world UI object. */
+const COMBAT_UI = 'combat-ui';
+
 export interface LootNotification {
   id: string;
   name: string;
@@ -463,6 +466,7 @@ export class DungeonScene {
   private keys = new Set<string>();
   private virtualDir = { x: 0, y: 0 };
   private inputLocked = false;
+  private combatUiHidden = false;
   private hudEmitTimer = 0;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -822,6 +826,7 @@ export class DungeonScene {
     this.playerSprite.anchor.set(0.5, 0.94);
     this.playerSprite.scale.set(1.65);
     const playerShadow = createGroundShadow(30, 10);
+    this.playerBarsG.label = COMBAT_UI;
     this.playerContainer.addChild(playerShadow, this.playerSprite, this.playerBarsG);
     this.playerContainer.position.set(this.px, this.py);
     this.entityLayer.addChild(this.playerContainer);
@@ -841,6 +846,22 @@ export class DungeonScene {
     this.lastSpeakerSlot = slot;
     this.lastSpeakerTimer = 2.6;
     this.emitHud();
+  }
+
+  /** Hides in-world UI (names, HP bars, damage numbers, loot tags) for a clean view. */
+  public setCombatUiHidden(hidden: boolean) {
+    this.combatUiHidden = hidden;
+  }
+
+  private applyCombatUiVisibility() {
+    for (const layer of [this.entityLayer, this.lootLayer, this.vfxLayer]) {
+      for (const child of layer.children) {
+        if (child.label === COMBAT_UI) child.visible = !this.combatUiHidden;
+        for (const sub of child.children) {
+          if (sub.label === COMBAT_UI) sub.visible = !this.combatUiHidden;
+        }
+      }
+    }
   }
 
   private triggerCutIn(
@@ -907,6 +928,7 @@ export class DungeonScene {
       tag.position.set(0, 4);
 
       const hpBar = new PIXI.Graphics();
+      hpBar.label = tag.label = COMBAT_UI;
       const allyShadow = createGroundShadow(26, 9);
       container.addChild(allyShadow, sprite, hpBar, tag);
       const startX = Math.max(90, this.px + preset.homeOffsetX);
@@ -1037,6 +1059,7 @@ export class DungeonScene {
     label.anchor.set(0.5, 1);
     label.position.set(0, labelOffsetY);
 
+    hpBar.label = label.label = COMBAT_UI;
     container.addChild(shadow, bodyG, hpBar, label);
     container.position.set(x, y);
     this.entityLayer.addChild(container);
@@ -1535,6 +1558,7 @@ export class DungeonScene {
     const tw = tagText.width + 10;
     tagBg.roundRect(-tw / 2, 1, tw, 17, 3).fill({ color: 0x181622, alpha: 0.85 });
 
+    tagBg.label = tagText.label = COMBAT_UI;
     container.addChild(icon, tagBg, tagText);
     container.position.set(x, y);
     this.lootLayer.addChild(container);
@@ -1627,6 +1651,7 @@ export class DungeonScene {
     });
     text.anchor.set(0.5);
     text.position.set(x, y);
+    text.label = COMBAT_UI;
     this.vfxLayer.addChild(text);
     this.floatingTexts.push({ text, vy: -58, life: 0.78, maxLife: 0.78 });
   }
@@ -1656,6 +1681,7 @@ export class DungeonScene {
   private update(ticker: PIXI.Ticker) {
     if (this.paused || this.inputLocked) return;
     const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
+    this.applyCombatUiVisibility();
     this.shaderTime += rawDt;
     this.atmosphere?.setTime(this.shaderTime);
 

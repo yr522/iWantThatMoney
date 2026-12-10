@@ -8,6 +8,13 @@ export interface AtmospherePreset {
   vignette?: number;
   mistColor?: [number, number, number];
   rayColor?: [number, number, number];
+  /** Zone-only layers below. All default to 0 (off). */
+  tintColor?: [number, number, number];
+  tintStrength?: number;
+  dreamGlow?: number;
+  cloudShadow?: number;
+  moteColor?: [number, number, number];
+  motes?: number;
 }
 
 export interface AtmosphereFilterHandle {
@@ -30,6 +37,42 @@ uniform float uBloom;
 uniform float uVignette;
 uniform vec3 uMistColor;
 uniform vec3 uRayColor;
+uniform vec3 uTintColor;
+uniform float uTintStrength;
+uniform float uDreamGlow;
+uniform float uCloudShadow;
+uniform vec3 uMoteColor;
+uniform float uMotes;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+// One drifting, twinkling speck per grid cell (only some cells are lit).
+float moteLayer(vec2 uv, float cells, float speed) {
+  vec2 p = uv * vec2(cells * 1.78, cells);
+  p += vec2(uTime * speed * 0.6, uTime * speed);
+  vec2 id = floor(p);
+  float seed = hash21(id);
+  vec2 offset = vec2(hash21(id + 7.1), hash21(id + 3.7)) * 0.6 + 0.2;
+  offset.x += 0.12 * sin(uTime * 0.8 + seed * 6.28);
+  float d = length(fract(p) - offset);
+  float twinkle = 0.55 + 0.45 * sin(uTime * (1.2 + seed * 2.0) + seed * 40.0);
+  return smoothstep(0.11, 0.0, d) * step(0.62, seed) * twinkle;
+}
 
 void main(void) {
   vec2 uv = vTextureCoord;
@@ -73,6 +116,32 @@ void main(void) {
   float rays = (ray1 * 0.65 + ray2 * 0.35) * rayMask * uSunbeam;
   col += uRayColor * rays;
 
+  // Passing cloud shadows (wide, slow noise)
+  if (uCloudShadow > 0.0) {
+    float cloud = valueNoise(uv * vec2(3.2, 2.2) + vec2(-uTime * 0.07, uTime * 0.012));
+    col *= 1.0 - smoothstep(0.38, 0.75, cloud) * uCloudShadow;
+  }
+
+  // Dreamy wide glow: soft screen-blend of a wider neighbourhood
+  if (uDreamGlow > 0.0) {
+    vec2 wide = vec2(0.006, 0.0105);
+    vec3 halo = (
+      texture(uTexture, uv + vec2(wide.x, 0.0)).rgb +
+      texture(uTexture, uv - vec2(wide.x, 0.0)).rgb +
+      texture(uTexture, uv + vec2(0.0, wide.y)).rgb +
+      texture(uTexture, uv - vec2(0.0, wide.y)).rgb
+    ) * 0.25;
+    col = mix(col, 1.0 - (1.0 - col) * (1.0 - halo), uDreamGlow);
+  }
+
+  // Zone colour wash: recolour by luminance, warmer toward the top
+  if (uTintStrength > 0.0) {
+    vec3 tint = mix(uTintColor, uRayColor, (1.0 - uv.y) * 0.4);
+    float l = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 washed = tint * (l * 1.25) + tint * 0.08;
+    col = mix(col, washed, uTintStrength);
+  }
+
   // 5. Vertical Light-to-Dark Depth Gradient (bright airy top -> grounded darker bottom)
   float topGlow = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.10;
   float bottomShade = smoothstep(0.48, 1.0, uv.y) * 0.36;
@@ -84,6 +153,12 @@ void main(void) {
   float vigTopPreserve = smoothstep(0.08, 0.45, uv.y);
   float vig = 1.0 - smoothstep(0.42, 0.94, dist) * uVignette * (0.22 + 0.78 * vigTopPreserve);
   col *= vig;
+
+  // Floating specks (petals, pollen, water glints)
+  if (uMotes > 0.0) {
+    float motes = moteLayer(uv, 9.0, 0.045) + 0.7 * moteLayer(uv + 0.37, 17.0, 0.03);
+    col += uMoteColor * motes * uMotes;
+  }
 
   finalColor = vec4(col, base.a);
 }
@@ -103,6 +178,12 @@ export function createAtmosphereFilter(preset: AtmospherePreset = {}): Atmospher
     uVignette: { value: preset.vignette ?? 0.30, type: 'f32' as const },
     uMistColor: { value: new Float32Array(preset.mistColor ?? [0.82, 0.89, 0.88]), type: 'vec3<f32>' as const },
     uRayColor: { value: new Float32Array(preset.rayColor ?? [1.0, 0.97, 0.85]), type: 'vec3<f32>' as const },
+    uTintColor: { value: new Float32Array(preset.tintColor ?? [1, 1, 1]), type: 'vec3<f32>' as const },
+    uTintStrength: { value: preset.tintStrength ?? 0, type: 'f32' as const },
+    uDreamGlow: { value: preset.dreamGlow ?? 0, type: 'f32' as const },
+    uCloudShadow: { value: preset.cloudShadow ?? 0, type: 'f32' as const },
+    uMoteColor: { value: new Float32Array(preset.moteColor ?? [1, 1, 1]), type: 'vec3<f32>' as const },
+    uMotes: { value: preset.motes ?? 0, type: 'f32' as const },
   };
 
   const filter = PIXI.Filter.from({

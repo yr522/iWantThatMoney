@@ -108,10 +108,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
             <button type="button" disabled aria-label="다음 시즌">›</button>
           </div>
           <ZoneCard pinned zone={recommended} selected={zone.id === recommended.id} onSelect={() => select(recommended.id)} />
-          <div className="ds-label">
-            <span>전체 던전</span>
-            <span>{DUNGEON_ZONE_LIST.length}</span>
-          </div>
+          <div className="ds-label">전체 던전</div>
           <div className={`ds-scroll${hasMore ? ' has-more' : ''}`}>
             <div ref={listRef} className="ds-list" onScroll={syncScroll}>
               {DUNGEON_ZONE_LIST.map((z) => (

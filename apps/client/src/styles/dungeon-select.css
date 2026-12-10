@@ -6,7 +6,7 @@
 .ds {
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
-  gap: 16px;
+  gap: 24px;
   /* shell chrome = 60px header + 36px body padding */
   height: min(448px, calc(88dvh - 100px));
   min-height: 340px;
@@ -98,8 +98,13 @@
   line-height: 1;
   color: var(--ui-text-3);
 }
-.ds-scroll { position: relative; flex: 1; min-height: 0; }
-.ds-list { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 8px; }
+/* the scrollbar hangs in the column gap (5px bar + 8px padding), so cards match the season bar width */
+.ds-scroll { position: relative; flex: 1; min-height: 0; margin-right: -13px; }
+.ds-list { height: 100%; overflow-y: scroll; display: flex; flex-direction: column; gap: 6px; padding-right: 8px; }
+/* the global thin scrollbar-width would override the 5px bar below and change the card width */
+@supports selector(::-webkit-scrollbar) {
+  .ds-list { scrollbar-width: auto; scrollbar-color: auto; }
+}
 .ds-list::-webkit-scrollbar { width: 5px; }
 .ds-list::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: 9px; }
 .ds-list::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: 9px; }

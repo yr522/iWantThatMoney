@@ -35,6 +35,7 @@
 * 구역 설명·보스·EXP/골드 수치는 창에서 제외. 휴대폰은 위아래 배치 + 하단 버튼 고정.
 * 추천 던전을 고르면 고정 칸과 목록의 같은 칸이 함께 주황색으로 선택 표시된다.
 * 안내 문구 자리를 항상 확보해, 던전을 바꿔도 그림·정보·버튼 위치가 움직이지 않는다.
+* 스크롤 막대를 두 구역 사이 여백(24px)으로 빼서 시즌 바·추천 칸·목록 칸 너비를 224px로 통일. "전체 던전" 옆 개수 표시 제거.
 * 코드: `DungeonSelectModal.tsx`, `styles/dungeon-select.css`. 화면: [PC](./assets/dungeon-select/08-live-pc.jpg) · [고난도](./assets/dungeon-select/09-live-locked-zone.jpg) · [휴대폰](./assets/dungeon-select/10-live-mobile.jpg)
 
 ### 🔒 보상 구멍 수정 — 거래소 · 환영 우편 · 주간 보스 (`2026-12-11`)

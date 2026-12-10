@@ -97,7 +97,8 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
 
   return (
     <div
-      className="relative min-h-screen w-full overflow-y-auto bg-gradient-to-b from-[#233258] via-[#415382] to-[#D89A6A] flex items-center justify-center p-4 md:p-8"
+      // own scroll area (the page itself never scrolls); the child is centred with my-auto so its top is never clipped
+      className="relative h-dvh w-full overflow-y-auto overscroll-contain touch-pan-y bg-gradient-to-b from-[#233258] via-[#415382] to-[#D89A6A] flex justify-center p-4 md:p-8"
       style={{ fontFamily: 'var(--font-editorial)' }}
     >
       {/* Subtle sunlit halo backdrop */}
@@ -109,7 +110,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
         }}
       />
 
-      <div className="relative z-10 w-full max-w-5xl">
+      <div className="relative z-10 w-full max-w-5xl my-auto h-fit">
         {/* Header Title */}
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-5 gap-3">
           <div>

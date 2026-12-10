@@ -118,8 +118,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                 <ZoneCard
                   key={z.id}
                   zone={z}
-                  // the recommended zone is highlighted on its pinned card only
-                  selected={z.id === zone.id && z.id !== recommended.id}
+                  selected={z.id === zone.id}
                   onSelect={() => select(z.id)}
                 />
               ))}

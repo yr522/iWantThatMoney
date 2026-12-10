@@ -27,6 +27,8 @@ import {
   computeEquippedBonus,
   createEmptyGear,
   rollEquipmentDropForZone,
+  computeEnemyHitDamage,
+  getZoneKillRewards,
 } from '../packages/shared/dist/index.js';
 
 // ---- Constants read from DungeonScene (kept in sync by hand; see docs/12 §4) ----------------
@@ -35,8 +37,6 @@ const KILLS_PER_BOSS = 10;
 const MOB_ATTACK_PERIOD = 2.2;
 const BOSS_ATTACK_PERIOD_P1 = 2.7;
 const BOSS_ATTACK_PERIOD_P2 = 2.0;
-const DEF_MITIGATION = 0.45;
-const MIN_HIT = 5;
 const CURRENT_MP_REGEN = 9.5; // per sec
 const CURRENT_POTION_PRICE = 20; // shop_potion: 60G / 3
 const CURRENT_POTION_HEAL = 0.5;
@@ -140,10 +140,9 @@ function incomingDamagePerCycle(zone, st, o) {
   const zi = zone.index - 1;
   const scale = 1 + (o.stage - 1) * 0.06;
   const partyAtk = 1 + (o.party - 1) * 0.14;
-  const mitigation = Math.floor(st.def * DEF_MITIGATION);
   const avgW = zone.mobs.reduce((s, m) => s + (m.atkWeight ?? 1), 0) / zone.mobs.length;
-  const mobHit = Math.max(MIN_HIT, Math.round(zone.mobBaseAtk * o.atkMult * avgW * scale * partyAtk) - mitigation);
-  const bossHit = Math.max(MIN_HIT, Math.round(zone.bossBaseAtk * o.atkMult * scale * partyAtk) - mitigation);
+  const mobHit = computeEnemyHitDamage(Math.round(zone.mobBaseAtk * o.atkMult * avgW * scale * partyAtk), st.def);
+  const bossHit = computeEnemyHitDamage(Math.round(zone.bossBaseAtk * o.atkMult * scale * partyAtk), st.def);
 
   // mobs are killed one after another inside a pack: mob k is alive for k*TTK seconds
   let mobSeconds = 0;
@@ -230,7 +229,8 @@ function analyseZone(zone, o) {
   const mpYes = simulateMp(st, o, true, fightFrac);
   const mpPotions = mpYes.potionsPerHour;
 
-  const income = cyclesPerHour * (KILLS_PER_BOSS * zone.mobGold + zone.bossGold);
+  const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
+  const income = cyclesPerHour * (KILLS_PER_BOSS * kr.mobGold + kr.bossGold);
   const budget = (r) => r * income;
   const priceFor = (r) => ({
     hp: hpPotions > 0 ? (budget(r) * o.hpShare) / hpPotions : null,
@@ -279,7 +279,8 @@ function analyseFlat(zone, o) {
   const hpPotions = Math.min((cyclesPerHour * net) / hp.amount, (3600 * 0.75) / o.cd);
   const fightFrac = Math.min(0.95, (KILLS_PER_BOSS * MOB_TTK[zone.index - 1] * 0.55 + BOSS_TTK[zone.index - 1]) / CYCLE_SEC + 0.05);
   const mpSim = simulateMp(st, o, true, fightFrac, 3600, mp.amount);
-  const income = cyclesPerHour * (KILLS_PER_BOSS * zone.mobGold + zone.bossGold);
+  const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
+  const income = cyclesPerHour * (KILLS_PER_BOSS * kr.mobGold + kr.bossGold);
   const hpCost = hpPotions * hp.price;
   const mpCost = mpSim.potionsPerHour * mp.price;
   return { zone: zone.id, cls: o.classId, hpGrade: hp.grade, mpGrade: mp.grade, hpPotions: +hpPotions.toFixed(1), mpPotions: +mpSim.potionsPerHour.toFixed(1), hpCost: Math.round(hpCost), mpCost: Math.round(mpCost), income: Math.round(income), pct: +(((hpCost + mpCost) / income) * 100).toFixed(1), hpPct: +((hpCost / income) * 100).toFixed(1), mpPct: +((mpCost / income) * 100).toFixed(1) };

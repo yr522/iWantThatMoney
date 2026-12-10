@@ -2,14 +2,28 @@ import React, { useMemo, useState } from 'react';
 import {
   DUNGEON_ZONE_LIST,
   SEASON_0_MAX_LEVEL,
+  getRecommendedZoneForLevel,
+  getZoneKillRewards,
   type DungeonZoneDef,
   type DungeonZoneId,
 } from '@moratorium/shared';
 import { Clock, Coins, Compass, Crown, ShieldAlert, Sparkles, Swords } from 'lucide-react';
 import { DraggableModalShell } from './DraggableModalShell';
 
+/** Below this share of the recommended power the zone is flagged as a strong warning. */
+const POWER_DANGER_RATIO = 0.7;
+
+type PowerTier = 'ok' | 'low' | 'danger';
+
+function powerTier(power: number, zone: DungeonZoneDef): PowerTier {
+  if (zone.recommendedPower <= 0 || power >= zone.recommendedPower) return 'ok';
+  return power >= zone.recommendedPower * POWER_DANGER_RATIO ? 'low' : 'danger';
+}
+
 interface DungeonSelectModalProps {
   playerLevel: number;
+  /** Current combat power (computeCombatPower) — compared with each zone's recommendedPower. */
+  combatPower: number;
   selectedZoneId: DungeonZoneId;
   gold: number;
   starShards: number;
@@ -19,6 +33,7 @@ interface DungeonSelectModalProps {
 
 export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   playerLevel,
+  combatPower,
   selectedZoneId,
   gold,
   starShards,
@@ -35,10 +50,15 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   const activeZone: DungeonZoneDef =
     DUNGEON_ZONE_LIST.find((z) => z.id === activeId) ?? DUNGEON_ZONE_LIST[0];
 
-  // Match DungeonScene.ts PARTY_EXP_BONUS[4] (+50%) with per-kill rounding
-  const cycleExp4P = 10 * Math.round(activeZone.mobExp * 1.5) + Math.round(activeZone.bossExp * 1.5);
-  const cycleGold = 10 * activeZone.mobGold + activeZone.bossGold;
+  // Same capped per-kill values DungeonScene uses (docs/11 §14); PARTY_EXP_BONUS[4] (+50%) with per-kill rounding
+  const rewards = getZoneKillRewards(activeZone, playerLevel);
+  const cycleExp4P = 10 * Math.round(rewards.mobExp * 1.5) + Math.round(rewards.bossExp * 1.5);
+  const cycleGold = 10 * rewards.mobGold + rewards.bossGold;
+  const capZone = rewards.capped ? getRecommendedZoneForLevel(playerLevel) : activeZone;
+  const expPerMin = Math.min(activeZone.targetExpPerMin, capZone.targetExpPerMin);
+  const goldPerHour = Math.min(activeZone.targetGoldPerHour, capZone.targetGoldPerHour);
   const isOverLevel = playerLevel < activeZone.minLevel;
+  const activeTier = powerTier(combatPower, activeZone);
 
   return (
     <DraggableModalShell
@@ -59,7 +79,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
           {DUNGEON_ZONE_LIST.map((zone) => {
             const isSelected = zone.id === activeZone.id;
             const isRec = zone.id === recommendedId;
-            const isHard = playerLevel < zone.minLevel;
+            const isHard = playerLevel < zone.minLevel || powerTier(combatPower, zone) === 'danger';
             return (
               <button
                 key={zone.id}
@@ -85,7 +105,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                         추천
                       </span>
                     )}
-                    {!isRec && isHard && (
+                    {isHard && (
                       <span
                         className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
                           isSelected
@@ -183,9 +203,35 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                   4인 1사이클 (10킬+보스)
                 </div>
                 <div className="text-[11.5px] font-extrabold text-[#FAF6EE] tabular-nums">
-                  {activeZone.targetExpPerMin.toLocaleString()} EXP/분 · {cycleExp4P.toLocaleString()}/사이클
+                  {expPerMin.toLocaleString()} EXP/분 · {cycleExp4P.toLocaleString()}/사이클
                 </div>
               </div>
+            </div>
+
+            {/* Recommended combat power (informational — never blocks entry or scales combat) */}
+            <div
+              className={`rounded-[8px] border px-3 py-2 flex items-center justify-between gap-2 text-[11px] ${
+                activeTier === 'ok'
+                  ? 'bg-[#141928] border-[#2D3652]'
+                  : activeTier === 'low'
+                    ? 'bg-[#2E2718] border-[#7A6230]'
+                    : 'bg-[#331F2C] border-[#7C3A52]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[#D6DCEB] font-semibold">
+                <Swords className="w-3.5 h-3.5 text-[#E5A032]" />
+                권장 전투력
+                <b className="text-[#FAF6EE] font-extrabold tabular-nums">
+                  {activeZone.recommendedPower > 0 ? activeZone.recommendedPower.toLocaleString() : '제한 없음'}
+                </b>
+              </span>
+              <span
+                className={`font-extrabold tabular-nums ${
+                  activeTier === 'ok' ? 'text-[#8EE3B0]' : activeTier === 'low' ? 'text-[#F3D58A]' : 'text-[#F7B6C8]'
+                }`}
+              >
+                내 전투력 {combatPower.toLocaleString()}
+              </span>
             </div>
 
             {/* Rewards & Drops */}
@@ -196,14 +242,29 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
               </span>
               <span className="flex items-center gap-1 text-[#F3D58A] font-extrabold tabular-nums">
                 <Coins className="w-3.5 h-3.5" />
-                ~{activeZone.targetGoldPerHour.toLocaleString()}G/시간 ({cycleGold}G/사이클)
+                ~{goldPerHour.toLocaleString()}G/시간 ({cycleGold}G/사이클)
               </span>
             </div>
 
-            {isOverLevel && (
-              <div className="rounded-[8px] bg-[#331F2C] border border-[#7C3A52] px-3 py-1.5 text-[11px] font-semibold text-[#F7B6C8] flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                권장 레벨(Lv.{activeZone.minLevel})보다 낮지만 도전 입장은 가능합니다.
+            {(activeTier !== 'ok' || isOverLevel) && (
+              <div
+                className={`rounded-[8px] border px-3 py-1.5 text-[11px] font-semibold flex items-start gap-1.5 ${
+                  activeTier === 'low' && !isOverLevel
+                    ? 'bg-[#2E2718] border-[#7A6230] text-[#F3D58A]'
+                    : 'bg-[#331F2C] border-[#7C3A52] text-[#F7B6C8]'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-[1px]" />
+                <span className="flex flex-col gap-0.5">
+                  {activeTier === 'danger' && <span>전투력이 권장치보다 크게 낮아 몬스터에게 빠르게 쓰러질 수 있습니다.</span>}
+                  {activeTier === 'low' && <span>전투력이 권장치보다 조금 낮습니다. 물약을 넉넉히 챙기세요.</span>}
+                  {isOverLevel && (
+                    <span>
+                      권장 레벨(Lv.{activeZone.minLevel}) 미달 · 처치 보상(EXP·골드)이 {capZone.name} 수준으로 제한됩니다.
+                    </span>
+                  )}
+                  <span className="opacity-80">입장은 언제든 가능합니다.</span>
+                </span>
               </div>
             )}
           </div>

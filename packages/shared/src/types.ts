@@ -418,8 +418,14 @@ export interface DungeonZoneDef {
   refLevel: number;
   mobBaseHp: number;
   bossBaseHp: number;
+  /** Enemy base ATK before stage/party scaling; mitigated by `computeEnemyHitDamage` (docs/11 §14). */
   mobBaseAtk: number;
   bossBaseAtk: number;
+  /**
+   * Recommended combat power (informational only — no gameplay multiplier, entry is never blocked).
+   * = previous zone max-level + previous-zone epic set +3 power × 0.8, rounded to 100 (docs/11 §14).
+   */
+  recommendedPower: number;
   mobExp: number;
   bossExp: number;
   mobGold: number;

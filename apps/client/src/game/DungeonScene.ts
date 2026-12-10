@@ -36,6 +36,9 @@ import {
   resolveLoadoutDefs,
   rollEquipmentDropForZone,
   SkillSlotTimers,
+  computeEnemyHitDamage,
+  getZoneKillRewards,
+  type ZoneKillRewards,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
@@ -347,6 +350,8 @@ export class DungeonScene {
   private app: PIXI.Application;
   private profile: CharacterProfile;
   private zone: DungeonZoneDef;
+  /** Per-kill EXP/gold fixed at entry (capped when under the zone level range, docs/11 §14). */
+  private killRewards: ZoneKillRewards;
   private onHudUpdate: (snap: DungeonHudSnapshot) => void;
   private potionCtl: PotionController;
   private potionGoldSpent = 0;
@@ -472,6 +477,7 @@ export class DungeonScene {
     this.app = app;
     this.profile = profile;
     this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
+    this.killRewards = getZoneKillRewards(this.zone, profile.level);
     this.onHudUpdate = onHudUpdate;
 
     // Single stat source shared with the combat power score (packages/shared/src/combatPower.ts)
@@ -1395,8 +1401,8 @@ export class DungeonScene {
 
   private onEnemyKilled(en: EnemyEntity) {
     this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
-    const baseExp = en.isBoss ? this.zone.bossExp : this.zone.mobExp;
-    const baseGold = en.isBoss ? this.zone.bossGold : this.zone.mobGold;
+    const baseExp = en.isBoss ? this.killRewards.bossExp : this.killRewards.mobExp;
+    const baseGold = en.isBoss ? this.killRewards.bossGold : this.killRewards.mobGold;
     const blessingMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
     this.sessionExp += Math.round(baseExp * en.expMult * blessingMult);
     this.sessionGold += Math.round(baseGold * blessingMult);
@@ -2060,7 +2066,7 @@ export class DungeonScene {
               // 성광 반격: the first hit inside the stance window is negated and answered.
               castCounterStrike(counter, this.skillHost, this.skillRt, en.x);
             } else if (normDist <= 1 && this.invulnTimer <= 0) {
-              const raw = Math.max(5, en.atk - Math.floor(this.def * 0.45));
+              const raw = computeEnemyHitDamage(en.atk, this.def);
               const shielded = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
               const dmg = Math.max(1, Math.round(shielded * this.skillRt.playerDamageTakenMult(this.px, this.py)));
               this.hp = Math.max(0, this.hp - dmg);

@@ -225,5 +225,67 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   eq(S.pickAutoSkill(two, { ...hit, readyAt: [0, 0, 0, 1, 5] }), 3, 'survival tie: order flips with idle time');
 }
 
+// --- zone balance (docs/11 §14): enemy hit mitigation, recommended power, under-level reward cap ---
+{
+  eq(S.computeEnemyHitDamage(100, 0), 100, 'hit: no DEF → full ATK');
+  eq(S.computeEnemyHitDamage(100, 100), 50, 'hit: DEF = K halves damage');
+  eq(S.computeEnemyHitDamage(3, 10000), 1, 'hit: floor 1 (DEF never zeroes damage)');
+  eq(S.computeEnemyHitDamage(NaN, -5), 1, 'hit: garbage input stays safe');
+  ok(S.computeEnemyHitDamage(228, 297) > 5, 'hit: Z5 mob still hurts an end-of-zone epic+5 build (old floor was 5)');
+
+  // recommendedPower = previous zone maxLv + previous-zone epic set +3 (lowest class) × 0.8, ±5 % of the stored value.
+  // Affix rolls use Math.random inside the generator: swap in a seeded PRNG for this block so the
+  // result is identical on every run (a gear-curve change still trips it on purpose).
+  const outfit = { knight: 'knight_tunic', healer: 'healer_robe', mage: 'mage_cloak', swordsman: 'swordsman_coat' };
+  const weapon = { knight: 'iron_longsword', healer: 'dawn_staff', mage: 'star_grimoire', swordsman: 'azure_blade' };
+  const avgPower = (cls, level, zoneId, rarity, enh, n = 30) => {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const gear = S.createEmptyGear();
+      for (const slot of S.EQUIP_SLOTS) {
+        const it = S.rollEquipmentDropForZone(zoneId, false, { forceRarity: rarity, slot }).item;
+        it.enhanceLevel = enh;
+        gear[slot] = it;
+      }
+      sum += S.computeCombatPower({ classId: cls, level, appearance: { outfit: outfit[cls], weapon: weapon[cls] }, equippedGear: gear });
+    }
+    return sum / n;
+  };
+  const realRandom = Math.random;
+  let seed = 0x5eed1234;
+  Math.random = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let x = seed;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  try {
+    const Z = S.DUNGEON_ZONE_LIST;
+    eq(Z[0].recommendedPower, 0, 'power: zone 1 has no recommendation');
+    for (let i = 1; i < Z.length; i++) {
+      const prev = Z[i - 1];
+      const want = Math.min(...Object.keys(S.STARTER_CLASSES).map((c) => avgPower(c, prev.maxLevel, prev.id, 'epic', 3))) * 0.8;
+      const got = Z[i].recommendedPower;
+      ok(Math.abs(got - want) / want <= 0.05, `power: ${Z[i].id} recommendedPower ${got} within 5% of formula ${Math.round(want)}`);
+      // a normal player arriving with previous-zone rare +3 already meets it (no "1 short" punishment path)
+      ok(avgPower('healer', Z[i].minLevel, prev.id, 'rare', 3) >= got, `power: ${Z[i].id} reachable with previous-zone rare +3`);
+    }
+    ok(avgPower('knight', 6, 'zone1_forest', 'epic', 0) < Z[4].recommendedPower * 0.5, 'power: Lv.6 zone-1 epic set is far below zone 5');
+  } finally {
+    Math.random = realRandom;
+  }
+
+  // under-level reward cap
+  const z5 = S.DUNGEON_ZONES.zone5_iris;
+  const z1 = S.DUNGEON_ZONES.zone1_forest;
+  const capped = S.getZoneKillRewards(z5, 6);
+  eq([capped.mobExp, capped.bossExp, capped.mobGold, capped.bossGold, capped.capped], [z1.mobExp, z1.bossExp, z1.mobGold, z1.bossGold, true], 'reward: Lv.6 in zone 5 capped to zone 1');
+  const own = S.getZoneKillRewards(z5, 25);
+  eq([own.mobExp, own.capped], [z5.mobExp, false], 'reward: at minLevel uncapped');
+  eq(S.getZoneKillRewards(z1, 30).mobExp, z1.mobExp, 'reward: over-level in a lower zone keeps that zone values');
+  eq(S.getZoneKillRewards(z5, NaN).mobExp, z1.mobExp, 'reward: garbage level treated as Lv.1');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

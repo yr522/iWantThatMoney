@@ -1103,8 +1103,9 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     refLevel: 3,
     mobBaseHp: 420,
     bossBaseHp: 2250,
-    mobBaseAtk: 10,
-    bossBaseAtk: 22,
+    mobBaseAtk: 19,
+    bossBaseAtk: 32,
+    recommendedPower: 0,
     mobExp: 42,
     bossExp: 163,
     mobGold: 3,
@@ -1151,8 +1152,9 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     refLevel: 9,
     mobBaseHp: 830,
     bossBaseHp: 4520,
-    mobBaseAtk: 18,
-    bossBaseAtk: 36,
+    mobBaseAtk: 41,
+    bossBaseAtk: 71,
+    recommendedPower: 2400,
     mobExp: 74,
     bossExp: 293,
     mobGold: 6,
@@ -1197,8 +1199,9 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     refLevel: 15,
     mobBaseHp: 1250,
     bossBaseHp: 6800,
-    mobBaseAtk: 28,
-    bossBaseAtk: 52,
+    mobBaseAtk: 86,
+    bossBaseAtk: 150,
+    recommendedPower: 4100,
     mobExp: 126,
     bossExp: 490,
     mobGold: 10,
@@ -1243,8 +1246,9 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     refLevel: 21,
     mobBaseHp: 1720,
     bossBaseHp: 9200,
-    mobBaseAtk: 40,
-    bossBaseAtk: 74,
+    mobBaseAtk: 143,
+    bossBaseAtk: 251,
+    recommendedPower: 6100,
     mobExp: 186,
     bossExp: 723,
     mobGold: 15,
@@ -1290,8 +1294,9 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     refLevel: 27,
     mobBaseHp: 2220,
     bossBaseHp: 11930,
-    mobBaseAtk: 56,
-    bossBaseAtk: 98,
+    mobBaseAtk: 228,
+    bossBaseAtk: 399,
+    recommendedPower: 8100,
     mobExp: 258,
     bossExp: 1003,
     mobGold: 22,
@@ -1341,6 +1346,47 @@ export function getRecommendedZoneForLevel(level: number): DungeonZoneDef {
     DUNGEON_ZONE_LIST.find((z) => clamped >= z.minLevel && clamped <= z.maxLevel) ??
     DUNGEON_ZONES.zone1_forest
   );
+}
+
+/**
+ * Dungeon enemy → player hit mitigation (docs/11 §14). Ratio-based so DEF never zeroes damage:
+ * dmg = ATK × K / (K + DEF). The old subtractive `ATK − DEF×0.45` (min 5) made every at-level
+ * character take the 5-damage floor in every zone. Boss raids keep their own pattern formula.
+ */
+export const ENEMY_HIT_DEF_K = 100;
+
+export function computeEnemyHitDamage(enemyAtk: number, def: number): number {
+  const atk = Math.max(0, Number.isFinite(enemyAtk) ? enemyAtk : 0);
+  const d = Math.max(0, Number.isFinite(def) ? def : 0);
+  return Math.max(1, Math.round((atk * ENEMY_HIT_DEF_K) / (ENEMY_HIT_DEF_K + d)));
+}
+
+export interface ZoneKillRewards {
+  mobExp: number;
+  bossExp: number;
+  mobGold: number;
+  bossGold: number;
+  /** True when the player is below the zone's level range and rewards were capped. */
+  capped: boolean;
+}
+
+/**
+ * Per-kill EXP/gold for `zone` at `playerLevel` (docs/11 §14). Below the zone's minLevel each value is
+ * capped at the zone recommended for the player's level, so diving into a higher zone is never a
+ * faster way to level or farm gold. Gear drops are untouched (levelReq already locks them).
+ */
+export function getZoneKillRewards(zone: DungeonZoneDef, playerLevel: number): ZoneKillRewards {
+  const own = { mobExp: zone.mobExp, bossExp: zone.bossExp, mobGold: zone.mobGold, bossGold: zone.bossGold };
+  const level = Math.max(1, Math.floor(Number.isFinite(playerLevel) ? playerLevel : 1));
+  if (level >= zone.minLevel) return { ...own, capped: false };
+  const cap = getRecommendedZoneForLevel(level);
+  return {
+    mobExp: Math.min(own.mobExp, cap.mobExp),
+    bossExp: Math.min(own.bossExp, cap.bossExp),
+    mobGold: Math.min(own.mobGold, cap.mobGold),
+    bossGold: Math.min(own.bossGold, cap.bossGold),
+    capped: true,
+  };
 }
 
 export function calculateOfflineReward(level: number, elapsedSec: number): {

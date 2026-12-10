@@ -37,6 +37,8 @@ import {
   pickAutoSkill,
   shopPotionsOfKind,
   rollEquipmentDropForZone,
+  computeEnemyHitDamage,
+  getZoneKillRewards,
 } from '../packages/shared/dist/index.js';
 
 // ---- Constants mirrored from DungeonScene / skillRuntime (keep in sync; docs/13 §12) ---------
@@ -49,8 +51,6 @@ const MOB_ATTACK_PERIOD = 2.2;
 const MOB_WINDUP = 0.85;
 const BOSS_PERIOD = [2.7, 2.0]; // phase 1 / phase 2 (< 50% HP)
 const BOSS_WINDUP = 1.1;
-const DEF_MITIGATION = 0.45;
-const MIN_HIT = 5;
 const SHIELD_SEC = 4.5;
 const BOSS_CC_MULT = 0.3;
 const BOSS_STAGGER_SEC = 3;
@@ -79,6 +79,7 @@ function parseArgs(argv) {
     // knockback / spawn walk-in, target switching). 0.8 reproduces the live Zone 3 Lv.16 measurements
     // (knight / mage / healer pack 2.4~3.0 s, boss 6~7 s, ~2,200~2,500 kills/h — docs/13 §12).
     uptime: 0.8,
+    atkMult: 1, // what-if multiplier on zone mobBaseAtk/bossBaseAtk
     json: false,
   };
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -99,6 +100,7 @@ function parseArgs(argv) {
     else if (a === '--zone-stay') { o.zoneStay = num(n, o.zoneStay); i++; }
     else if (a === '--level-offset') { o.levelOffset = num(n, o.levelOffset); i++; }
     else if (a === '--uptime') { o.uptime = num(n, o.uptime); i++; }
+    else if (a === '--atk-mult') { o.atkMult = num(n, o.atkMult); i++; }
     else if (a === '--set' && n) { o.set = n; i++; } // what-if: --set healer_b.powerMultiplier=1.5,sword_c.mpCost=24
     else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, o.party))); i++; }
     else if (a === '--companions' && n) { o.companions = n.split(','); i++; }
@@ -166,7 +168,6 @@ function simulate(zone, st, slots, o, seed, uptime) {
   // DungeonScene.spawnEncounterPack: stage +6 %/boss on HP & ATK, party HP ×(1+0.55(p-1)), ATK ×(1+0.14(p-1))
   const partyHp = 1 + (party - 1) * 0.55;
   const partyAtk = 1 + (party - 1) * 0.14;
-  const mitigation = Math.floor(st.def * DEF_MITIGATION);
   let stage = 1;
   let mobHit = 0, bossHit = 0;
   const hpPot = pickGrade('hp', st.level, st.maxHp, HP_THR);
@@ -211,8 +212,8 @@ function simulate(zone, st, slots, o, seed, uptime) {
   const spawn = () => {
     encounterStart = t;
     const scale = 1 + (stage - 1) * 0.06;
-    mobHit = Math.max(MIN_HIT, Math.round(zone.mobBaseAtk * atkAvg * scale * partyAtk) - mitigation);
-    bossHit = Math.max(MIN_HIT, Math.round(zone.bossBaseAtk * scale * partyAtk) - mitigation);
+    mobHit = computeEnemyHitDamage(Math.round(zone.mobBaseAtk * o.atkMult * atkAvg * scale * partyAtk), st.def);
+    bossHit = computeEnemyHitDamage(Math.round(zone.bossBaseAtk * o.atkMult * scale * partyAtk), st.def);
     if (killsToBoss <= 0) {
       encounterIsBoss = true;
       const bhp = Math.round(zone.bossBaseHp * scale * partyHp);
@@ -483,7 +484,8 @@ function simulate(zone, st, slots, o, seed, uptime) {
       travel = o.travel;
     }
   }
-  const gold = m.kills * zone.mobGold + m.bosses * zone.bossGold;
+  const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
+  const gold = m.kills * kr.mobGold + m.bosses * kr.bossGold;
   const potCost = m.hpPots * hpPot.price + m.mpPots * mpPot.price;
   return { ...m, stageEnd: stage, gold, potCost, hpGrade: hpPot.grade, mpGrade: mpPot.grade };
 }

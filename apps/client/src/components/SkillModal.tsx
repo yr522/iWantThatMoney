@@ -230,8 +230,13 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         {/* Left: skill list + the two loadouts */}
         {/* exactly as wide as the manual loadout row (6 slots + 5 gaps); the detail pane gets the rest */}
         <div className="sm:w-[calc(6*2.5rem+5*0.375rem)] shrink-0 flex flex-col gap-3">
-          <div className="text-center text-[13px] font-extrabold text-[#1A2238]">
-            {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
+          <div className="flex items-center justify-between">
+            <span className="text-[14px] font-extrabold text-[#1A2238]">
+              {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
+            </span>
+            <span className="text-[11px] font-bold text-[#8A8DA0] tabular-nums">
+              해금 {skills.filter((d) => isSkillUnlocked(d, profile.level)).length}/{skills.length}
+            </span>
           </div>
           <div className="grid grid-cols-[repeat(3,68px)] justify-between gap-y-2 content-start">
             {skills.map((def) => {
@@ -252,7 +257,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
                   className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 select-none ${
                     draggable ? 'cursor-grab touch-none' : 'cursor-pointer'
                   } ${
-                    selected.id === def.id ? 'border-[#C8860D]' : 'border-[#EADFC8]'
+                    selected.id === def.id ? 'border-[#C8860D] shadow-[inset_0_0_0_1px_#C8860D]' : 'border-[#EADFC8] hover:border-[#D9C5A0]'
                   }`}
                 >
                   <Thumb def={def} textClass="text-[10.5px] pt-2.5" className={open ? '' : 'grayscale opacity-45'} />
@@ -275,8 +280,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
           </div>
 
           <div className="border-t border-[#EADFC8] pt-2.5">
-            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">
-              자동 사냥 <span className="text-[#8B6420]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
+            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5 flex justify-between">
+              <span>자동 사냥</span>
+              <span className="text-[#8B6420]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
             </div>
             <div className="flex gap-1.5">
               <LoadoutSlot def={null} label="기본" fixed aria="자동 기본 공격" />
@@ -292,7 +298,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
             </div>
           </div>
           <div className="border-t border-[#EADFC8] pt-2.5">
-            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">수동 던전 · 보스</div>
+            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5">수동 던전 · 보스</div>
             <div className="flex gap-1.5 pb-1.5">
               <LoadoutSlot def={null} label="기본" keyLabel={COMBAT_KEYS.BASIC_ATTACK_LABEL} fixed aria="수동 기본 공격" />
               {skillLoadout.map((id, i) => (
@@ -314,32 +320,43 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         <div className="flex-1 min-w-0 sm:border-l sm:border-[#EADFC8] sm:pl-4 flex flex-col">
           <div className="flex items-start gap-3">
             <div className="flex-1 min-w-0">
-              <div className="text-[20px] font-extrabold text-[#1A2238] leading-tight">{selected.name}</div>
-              <div className="text-[12px] font-bold text-[#8A8DA0] mt-1 tabular-nums">
-                소모 MP {selected.mpCost} · 쿨다운 {selected.cooldownSec}초
+              <div className="flex items-center gap-1.5 mb-1">
+                <span className="px-1.5 py-px rounded bg-[#EFE8DA] text-[10.5px] font-bold text-[#4A5170]">{kindTag(selected)}</span>
+                {selected.slotType === 'ultimate' && (
+                  <span className="px-1.5 py-px rounded bg-[#1E2944] text-[10.5px] font-bold text-[#F2D694]">필살기</span>
+                )}
+                <span className={`text-[10.5px] font-bold tabular-nums ${unlocked ? 'text-[#8A8DA0]' : 'text-[#C0392B]'}`}>
+                  Lv.{selected.unlockLevel}
+                </span>
               </div>
-              <p className="text-[13px] leading-relaxed text-[#4A5170] mt-2 break-keep">{selected.description}</p>
+              <div className="text-[22px] font-extrabold text-[#1A2238] leading-tight">{selected.name}</div>
+              <div className="flex gap-1.5 mt-2 tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-[#E4EEFB] text-[12px] font-bold text-[#2F5FA8]">MP {selected.mpCost}</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#EFE8DA] text-[12px] font-bold text-[#4A5170]">쿨다운 {selected.cooldownSec}초</span>
+              </div>
+              <p className="text-[13px] leading-relaxed text-[#4A5170] mt-2.5 break-keep">{selected.description}</p>
             </div>
             <div className="w-32 shrink-0">
               <div className="w-32 h-32 rounded-2xl overflow-hidden border border-[#EADFC8]">
                 <Thumb def={selected} textClass="text-[16px]" className={unlocked ? '' : 'grayscale opacity-50'} />
               </div>
-              <div className="flex gap-1 mt-1.5">
-                <span className="flex-1 text-center py-0.5 rounded-md border border-[#D9C5A0] bg-white text-[11px] font-bold text-[#4A5170]">
-                  {kindTag(selected)}
-                </span>
-                <span className="flex-1 text-center py-0.5 rounded-md border border-[#D9C5A0] bg-white text-[11px] font-bold text-[#4A5170]">
-                  {selected.slotType === 'ultimate' ? '필살기' : '일반'}
-                </span>
-              </div>
             </div>
           </div>
 
-          <div className="border-t border-[#EADFC8] mt-3 pt-3 space-y-1 text-[13px] font-bold text-[#1A2238] tabular-nums">
-            {effectLines(selected).map((line) => (
-              <div key={line}>{line}</div>
-            ))}
-            <div className="text-[12px] font-semibold text-[#8A8DA0] pt-1">자동 사용: {autoRuleText(selected)}</div>
+          <div className="mt-3.5 rounded-xl bg-[#F3ECDD] px-3.5 py-3">
+            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5">효과</div>
+            <div className="space-y-1 text-[13px] font-bold text-[#1A2238] tabular-nums">
+              {effectLines(selected).map((line) => (
+                <div key={line} className="flex items-center gap-1.5">
+                  <span className="w-1 h-1 rounded-full bg-[#C8860D] shrink-0" />
+                  {line}
+                </div>
+              ))}
+            </div>
+            <div className="mt-2.5 pt-2 border-t border-[#E2D6BE] flex justify-between gap-2 text-[12px]">
+              <span className="font-bold text-[#8A8DA0] shrink-0">자동 사용</span>
+              <span className="font-semibold text-[#4A5170] text-right">{autoRuleText(selected)}</span>
+            </div>
           </div>
 
           <p className="mt-auto pt-3 text-[11px] text-[#8A8DA0] leading-snug">

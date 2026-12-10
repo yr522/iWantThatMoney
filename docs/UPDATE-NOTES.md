@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 최종 반영: 1차 직업 스킬 확장 P4(밸런스 시뮬레이션 · 수치 확정, 2026-12-10) · P3(스킬 창 · 모바일 전투 HUD) · P2(신규 12스킬 · 상태이상 · 반격/장판/채널) · P1(5슬롯 로드아웃 · 자동 스킬 사이클) · 회복 물약 · 일일/주간 퀘스트 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 최종 반영: UI 리메이크 1차(Dusk Plum 테마 토큰 · 광장 HUD · 가방/강화 창, 2026-12-10) · 1차 직업 스킬 확장 P4(밸런스 시뮬레이션 · 수치 확정, 2026-12-10) · P3(스킬 창 · 모바일 전투 HUD) · P2(신규 12스킬 · 상태이상 · 반격/장판/채널) · P1(5슬롯 로드아웃 · 자동 스킬 사이클) · 회복 물약 · 일일/주간 퀘스트 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -20,6 +20,33 @@
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### 🎨 UI 리메이크 1차 — Dusk Plum 테마 · 광장 HUD · 가방/강화 창 (`2026-12-10`)
+- **design**: 코덱스와 UI 리메이크 시안을 진행했다. 자료는 `docs/assets/ui-remake/`에 있고, 비교 보드는 `index.html`이다.
+  - 실기 스크린샷 22장(`before/`)을 찍고, 로비 기준 테마 4종(`themes/`)을 뽑았다.
+  - 1순위 **T4 Dusk Plum**으로 전 화면 시안 21장(`mockups/`)을 만들었다.
+  - 2차 컬러 시안 4종(`themes/round2/`)도 비교한 뒤, 유저 결정으로 **Dusk Plum을 확정**했다.
+- **feat(theme)**: `styles/theme.css`를 신설했다. **상단 HEX 5개(main/sub/point/point-ink + 상태 2색)만 바꾸면 UI 팔레트 전체가 바뀐다.**
+  - 나머지 색은 `color-mix()`로 파생한다.
+  - Tailwind 유틸(`bg-ui-panel`, `text-ui-text-2`, `border-ui-line` 등)과 공용 프리미티브(`.ui-panel`, `.ui-btn-point/sub/ghost`, `.ui-dot`, `.ui-track`)를 쓴다.
+  - 후보 팔레트 프리셋은 주석에 남겼다.
+  - 비율은 60-30-10(main 60% / sub 30% / point 10%)이다.
+- **feat(plaza)**: 광장 HUD를 표준 PC RPG 배치로 다시 만들었다(`PlazaHUD.tsx`, `styles/plaza-hud.css`).
+  - 좌상단: 캐릭터 프레임. 누르면 프로필이 열린다.
+  - 상단 중앙: 낮 시간.
+  - 우상단: 골드·별조각·채널·보상·우편·설정을 한 줄에 모았다.
+  - 우측: 퀘스트 트래커(완료 퀘스트 우선, 최대 3개)와 일던/보스 버튼.
+  - 하단: 채팅(전체/대화/시스템 탭), 퀵슬롯(이모트 1~4·사진 5, 숫자키 단축), 메뉴바.
+  - 크기는 `--u` 스테이지 단위로 잡아 4:3~21:9에서 겹치지 않는다. 하단은 flex 한 줄이다.
+  - 폰 가로(높이 480px 이하)에서는 채팅 1줄, 메뉴 접기, 퀵슬롯 4칸으로 축약한다.
+  - 세로 모바일은 기존 구조에 새 토큰만 적용했다.
+- **feat(inventory)**: 가방/강화 창을 Dusk Plum으로 바꿨다(`InventoryModal.tsx`).
+  - 가방: 장착 8슬롯(2열), 보유 그리드(8열), 하단 상세 스트립(스탯·옵션·세트·장착/판매).
+  - 등급색은 작은 점과 얇은 바로만 표시한다.
+  - `DraggableModalShell`에 `tone="theme"`과 `variant="wide"`를 추가했다. 다른 창은 아직 레거시 크림 톤을 유지한다.
+- **fix**: 광장 창 열림 판정을 `plazaModalOpen` 하나로 합쳤다. 스킬 창이 빠져 있어 창이 열린 상태에서도 광장 입력·HUD 단축키가 동작하던 문제를 고쳤다.
+- **QA 반영(코덱스 8건 전부)**: 스킬 창 inert 누락, 좁은 데스크톱(가로 1024px 미만 또는 세로 560px 이하) 하단 겹침 → 축약 모드, 메뉴 ARIA 정리와 Esc 닫기·포커스 복귀, 그리드 메뉴 스타일 충돌, 채팅 필터의 세로 모바일 잔존 → 필터 버튼(`aria-pressed`)과 세로 화면은 전체 표시, 버튼 안 진행 정보 분리(프로필·퀘스트), 레이아웃 하나만 마운트(아바타 캔버스 중복 렌더 제거)·메뉴 항목 정의 공유, 토큰 안내 주석 정정.
+- **검증**: 클라이언트 tsc·빌드 통과. 실기 스크린샷은 `docs/assets/ui-remake/after/`에 있다(1600×900, 1000×700, 844×390, 390×844). 레거시 창(설정)은 변화가 없음을 확인했다.
 
 ### ⚖️ 1차 직업 스킬 확장 P4 — 밸런스 시뮬레이션 · 수치 확정 · 자동 순환 수정 (`2026-12-10`)
 - **fix(auto)**: 원거리 직업이 짧은 반경 광역기를 자동사냥에서 한 번도 쓰지 못하던 문제를 고쳤다. 대상은 마법사 서리 고리, 치유사 정화의 종이다.

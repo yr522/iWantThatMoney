@@ -674,9 +674,26 @@ export function App() {
     };
   }, [screen, dungeonRunId, selectedZoneId]);
 
+  // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
+  const plazaModalOpen =
+    wardrobeOpen ||
+    profileOpen ||
+    mailOpen ||
+    serverOpen ||
+    settingsOpen ||
+    inventoryOpen ||
+    shopOpen ||
+    marketOpen ||
+    questOpen ||
+    skillOpen ||
+    bossLobbyOpen ||
+    dungeonSelectOpen ||
+    socialHubOpen ||
+    Boolean(selectedPlayer);
+
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
-    const anyModal = wardrobeOpen || profileOpen || mailOpen || serverOpen || settingsOpen || inventoryOpen || shopOpen || marketOpen || questOpen || bossLobbyOpen || dungeonSelectOpen || socialHubOpen || Boolean(selectedPlayer);
+    const anyModal = plazaModalOpen;
     plazaSceneRef.current?.setInputPaused(anyModal);
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -694,7 +711,7 @@ export function App() {
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [wardrobeOpen, inventoryOpen, shopOpen, marketOpen, questOpen, bossLobbyOpen, dungeonSelectOpen, socialHubOpen, selectedPlayer]);
+  }, [plazaModalOpen]);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -1396,23 +1413,7 @@ export function App() {
         {screen === 'plaza' && !photoMode && (
           <div
             className="contents"
-            inert={
-              wardrobeOpen ||
-              inventoryOpen ||
-              shopOpen ||
-              marketOpen ||
-              questOpen ||
-              bossLobbyOpen ||
-              dungeonSelectOpen ||
-              socialHubOpen ||
-              settingsOpen ||
-              profileOpen ||
-              mailOpen ||
-              serverOpen ||
-              Boolean(selectedPlayer)
-                ? true
-                : undefined
-            }
+            inert={plazaModalOpen ? true : undefined}
           >
           <PlazaHUD
             profile={profile}
@@ -1423,6 +1424,7 @@ export function App() {
             sunsetActive={sunsetActive}
             bgmOn={bgmOn}
             chats={chats}
+            questState={questProgress}
             claimableQuests={claimableQuests}
             skillAlert={newSkills.length > 0}
             hubNotification={hubNotification}

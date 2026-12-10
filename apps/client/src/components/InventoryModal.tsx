@@ -32,15 +32,30 @@ interface Props {
 const SLOT_LIST = EQUIP_SLOTS;
 const slotLabel = (slot: EquipSlot) => SLOT_DEFS[slot].label;
 
+/** 세트/단품 tag — neutral outline so rarity colors stay the only colored accents. */
 const SlotKindBadge: React.FC<{ slot: EquipSlot }> = ({ slot }) => (
-  <span
-    className={`text-[10px] font-extrabold px-1 rounded leading-tight ${
-      SLOT_DEFS[slot].isSetSlot ? 'bg-[#E5C882] text-[#5A3E0A]' : 'bg-[#C7D2FE] text-[#2C334D]'
-    }`}
-  >
+  <span className="text-[10px] font-bold px-1 rounded border border-ui-line-strong text-ui-text-2 leading-tight">
     {SLOT_DEFS[slot].isSetSlot ? '세트' : '단품'}
   </span>
 );
+
+/** Small rarity dot (desaturated by the panel, never a full colored surface). */
+const RarityDot: React.FC<{ color: string; className?: string }> = ({ color, className = '' }) => (
+  <span className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${className}`} style={{ backgroundColor: color }} />
+);
+
+/** Stat rows shared by the bag detail strip and the enhance preview. */
+function statRows(s: ReturnType<typeof getEffectiveItemStats>): { label: string; value: string; key: keyof typeof s }[] {
+  const rows: { label: string; value: string; key: keyof typeof s }[] = [];
+  if (s.atk > 0) rows.push({ key: 'atk', label: '공격력', value: `+${s.atk}` });
+  if (s.def > 0) rows.push({ key: 'def', label: '방어력', value: `+${s.def}` });
+  if (s.hp > 0) rows.push({ key: 'hp', label: '최대 HP', value: `+${s.hp}` });
+  if (s.critRate > 0) rows.push({ key: 'critRate', label: '치명타 확률', value: `+${s.critRate}%` });
+  if (s.critDamage > 0) rows.push({ key: 'critDamage', label: '치명타 피해', value: `+${s.critDamage}%` });
+  return rows;
+}
+
+const card = 'bg-ui-raised border border-ui-line rounded-xl';
 
 export const InventoryModal: React.FC<Props> = ({
   initialTab = 'bag',
@@ -58,15 +73,9 @@ export const InventoryModal: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
-  const equipped = useMemo(
-    () => ({ ...createEmptyGear(), ...profile.equippedGear }),
-    [profile.equippedGear],
-  );
+  const equipped = useMemo(() => ({ ...createEmptyGear(), ...profile.equippedGear }), [profile.equippedGear]);
   const stones = profile.enhanceStones ?? 0;
-  const equippedSummary = useMemo(
-    () => computeEquippedBonus(equipped, profile.level),
-    [equipped, profile.level],
-  );
+  const equippedSummary = useMemo(() => computeEquippedBonus(equipped, profile.level), [equipped, profile.level]);
 
   // All gear candidates for Enhance tab (equipped first, then bag)
   const enhanceCandidates = useMemo(() => {
@@ -92,9 +101,7 @@ export const InventoryModal: React.FC<Props> = ({
     return enhanceCandidates[0] ?? null;
   }, [selected, equipped, inventory, enhanceCandidates]);
 
-  const nextEnhanceRow = activeSelected
-    ? ENHANCE_TABLE.find((r) => r.level === activeSelected.item.enhanceLevel + 1) ?? null
-    : null;
+  const nextEnhanceRow = activeSelected ? (ENHANCE_TABLE.find((r) => r.level === activeSelected.item.enhanceLevel + 1) ?? null) : null;
 
   const activeStats = activeSelected ? getEffectiveItemStats(activeSelected.item) : null;
   const nextStats =
@@ -111,8 +118,13 @@ export const InventoryModal: React.FC<Props> = ({
   // Render all BAG_MAX_SLOTS (60) inside scrollable 6-column grid
   const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => inventory[idx] ?? null);
 
+  const sel = activeSelected;
+  const levelLocked = sel ? profile.level < (sel.item.levelReq ?? 1) : false;
+
   return (
     <DraggableModalShell
+      tone="theme"
+      variant={tab === 'bag' ? 'wide' : 'default'}
       eyebrow={tab === 'enhance' ? 'Enhance' : 'Inventory'}
       title={tab === 'enhance' ? '강화' : '가방'}
       onClose={onClose}
@@ -120,20 +132,18 @@ export const InventoryModal: React.FC<Props> = ({
       footer={
         tab === 'enhance' ? (
           <>
-            <span className="mr-auto text-[12px] text-[#4A5170]">
+            <span className="mr-auto text-[13px] text-ui-text-2">
               {feedback ? (
-                <span className={feedback.good ? 'text-[#2F7D5B] font-bold' : 'text-[#B5483F] font-bold'}>
-                  {feedback.text}
-                </span>
+                <span className={`font-bold ${feedback.good ? 'text-ui-success' : 'text-ui-danger'}`}>{feedback.text}</span>
               ) : (
                 `보유 강화석 ${stones}개`
               )}
             </span>
             <button
               type="button"
-              disabled={!activeSelected || !nextEnhanceRow}
+              disabled={!sel || !nextEnhanceRow}
               onClick={handleDoEnhance}
-              className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+              className="ui-btn-point px-5 h-10 text-[14px]"
             >
               강화 실행
             </button>
@@ -141,171 +151,154 @@ export const InventoryModal: React.FC<Props> = ({
         ) : undefined
       }
     >
+      {/* ================= BAG ================= */}
       {tab === 'bag' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-          <label className="flex items-center gap-2 text-[12px] font-semibold text-[#4A5170] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={Boolean(profile.autoDismantleBelowRare)}
-              onChange={(e) => onToggleAutoDismantle(e.target.checked)}
-              className="w-4 h-4 accent-[#E5A032]"
-            />
-            고급 이하 자동 분해
-          </label>
-          {inventory.length > 0 && (
-            <button
-              type="button"
-              onClick={onBulkDismantle}
-              className="px-3 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-semibold text-[#4A5170] hover:bg-[#EFE8DA] cursor-pointer"
-            >
-              고급 이하 일괄 분해
-            </button>
-          )}
-        </div>
-      )}
+        <div className="flex flex-col gap-3 text-ui-text">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ui-text-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(profile.autoDismantleBelowRare)}
+                onChange={(e) => onToggleAutoDismantle(e.target.checked)}
+                className="w-4 h-4 accent-[var(--ui-point)]"
+              />
+              고급 이하 자동 분해
+            </label>
+            {inventory.length > 0 && (
+              <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-8 px-3 text-[12px] ml-auto">
+                고급 이하 일괄 분해
+              </button>
+            )}
+          </div>
 
-      {/* TAB 1: BAG (6x3 image tiles, zero inner padding, full-height right ink card) */}
-      {tab === 'bag' && (
-        <div className="flex flex-col sm:flex-row gap-4 items-stretch">
-          <div className="flex-1 min-w-0">
-            <div className="text-[12px] font-extrabold text-[#4A5170] mb-2">장착 중</div>
-            <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1.5 mb-3.5">
-              {SLOT_LIST.map((slot) => {
-                const eq = equipped[slot];
-                const isSel = activeSelected?.equipped && activeSelected.item.slot === slot;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => eq && setSelected({ item: eq, equipped: true })}
-                    className={`relative h-[54px] rounded-[10px] flex flex-col items-center justify-center text-[12px] font-bold cursor-pointer ${
-                      eq
-                        ? isSel
-                          ? 'bg-white border-2 border-[#E5A032] text-[#1A2238]'
-                          : 'bg-white border border-[#EADFC8] text-[#1A2238]'
-                        : 'bg-[#F3ECDD] border border-dashed border-[#D9C5A0] text-[#8A8DA0] cursor-default'
-                    }`}
-                  >
-                    {eq && (
-                      <div
-                        className="absolute inset-x-0 top-0 h-[3px] rounded-t-[10px]"
-                        style={{ backgroundColor: RARITY_META[eq.rarity].color }}
-                      />
-                    )}
-                    <div className="flex items-center gap-1.5">
-                      {eq ? (
-                        <span className="text-[#2C334D] flex items-center justify-center">
+          <div className="flex flex-col sm:flex-row gap-4">
+            {/* Equipped slots (2 columns) */}
+            <section className="sm:w-[272px] shrink-0" aria-label="장착 중">
+              <div className="text-[12px] font-bold text-ui-text-2 mb-2">장착 중</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SLOT_LIST.map((slot) => {
+                  const eq = equipped[slot];
+                  const isSel = sel?.equipped && sel.item.slot === slot;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={!eq}
+                      onClick={() => eq && setSelected({ item: eq, equipped: true })}
+                      className={`relative h-[56px] rounded-[10px] px-2 flex items-center gap-2 text-left transition ${
+                        eq
+                          ? isSel
+                            ? 'bg-ui-point-soft border border-ui-point cursor-pointer'
+                            : 'bg-ui-raised border border-ui-line hover:border-ui-line-strong cursor-pointer'
+                          : 'bg-ui-sunken border border-dashed border-ui-line cursor-default'
+                      }`}
+                    >
+                      <span
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          eq ? 'bg-ui-sunken text-ui-text' : 'text-ui-text-3'
+                        }`}
+                      >
+                        {eq ? (
                           <GearIcon slot={slot} itemName={eq.name} className="w-6 h-6" alt={eq.name} />
-                        </span>
-                      ) : null}
-                      <div className="flex flex-col items-start leading-tight">
-                        <span className="flex items-center gap-1">
+                        ) : (
+                          <GearIcon slot={slot} className="w-5 h-5 opacity-40" alt="" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex flex-col leading-tight whitespace-nowrap">
+                        <span className="flex items-center gap-1 text-[12px] font-bold">
                           {slotLabel(slot)}
                           <SlotKindBadge slot={slot} />
                         </span>
-                        <span className="text-[11px] font-semibold text-[#8A8DA0]">
+                        <span className="flex items-center gap-1 text-[11px] font-semibold text-ui-text-3 mt-0.5 tabular-nums">
+                          {eq && <RarityDot color={RARITY_META[eq.rarity].color} />}
                           {eq ? `+${eq.enhanceLevel}` : '비어 있음'}
                         </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="text-[12px] font-extrabold text-[#4A5170] mb-2">
-              보유 아이템 ({inventory.length}/{BAG_MAX_SLOTS})
-            </div>
-            <div className="grid grid-cols-6 gap-1.5 max-h-[240px] overflow-y-auto pr-1">
-              {bagGridSlots.map((item, idx) => {
-                if (!item) {
-                  return (
-                    <div
-                      key={`empty_${idx}`}
-                      className="aspect-square rounded-[10px] bg-[#EFE8DA]/60 border border-dashed border-[#D9C5A0]/70"
-                    />
+                      </span>
+                    </button>
                   );
-                }
-                const isSel = !activeSelected?.equipped && activeSelected?.item.id === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelected({ item, equipped: false })}
-                    title={item.name}
-                    className={`relative aspect-square rounded-[10px] bg-[#F3ECDD] overflow-hidden flex items-center justify-center p-0 cursor-pointer ${
-                      isSel ? 'border-2 border-[#E5A032]' : 'border border-[#EADFC8]'
-                    }`}
-                  >
-                    <div
-                      className="absolute inset-x-0 top-0 h-[3px]"
-                      style={{ backgroundColor: RARITY_META[item.rarity].color }}
-                    />
-                    <span className="text-[#2C334D] flex items-center justify-center">
-                      <GearIcon slot={item.slot} itemName={item.name} className="w-6 h-6 sm:w-8 sm:h-8" alt={item.name} />
-                    </span>
-                    <span className="absolute top-1 right-1 text-[11px] font-extrabold text-[#1A2238] bg-[#FAF6EE]/90 px-1 rounded leading-tight tabular-nums">
-                      +{item.enhanceLevel}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                })}
+              </div>
+            </section>
+
+            {/* Bag grid */}
+            <section className="flex-1 min-w-0" aria-label="보유 아이템">
+              <div className="text-[12px] font-bold text-ui-text-2 mb-2 tabular-nums">
+                보유 아이템 ({inventory.length}/{BAG_MAX_SLOTS})
+              </div>
+              <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 max-h-[248px] overflow-y-auto pr-1 ui-scroll">
+                {bagGridSlots.map((item, idx) => {
+                  if (!item) {
+                    return <div key={`empty_${idx}`} className="aspect-square rounded-[9px] bg-ui-sunken border border-ui-line/60" />;
+                  }
+                  const isSel = !sel?.equipped && sel?.item.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelected({ item, equipped: false })}
+                      title={item.name}
+                      className={`relative aspect-square rounded-[9px] bg-ui-raised overflow-hidden flex items-center justify-center cursor-pointer transition ${
+                        isSel ? 'border border-ui-point ring-1 ring-ui-point' : 'border border-ui-line hover:border-ui-line-strong'
+                      }`}
+                    >
+                      <span
+                        className="absolute inset-x-1.5 bottom-1 h-[2px] rounded-full opacity-80"
+                        style={{ backgroundColor: RARITY_META[item.rarity].color }}
+                      />
+                      <GearIcon slot={item.slot} itemName={item.name} className="w-7 h-7" alt={item.name} />
+                      <span className="absolute top-0.5 right-1 text-[10px] font-bold text-ui-text-2 tabular-nums">
+                        +{item.enhanceLevel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           </div>
 
-          {/* Right Full-Height Ink Detail Card */}
-          <div className="w-full sm:w-[224px] shrink-0 flex flex-col">
-            <div className="flex-1 bg-[#1E2944] text-white rounded-xl p-4 flex flex-col">
-              {activeSelected && activeStats ? (
-                <>
-                  <div className="flex items-center gap-2.5 mb-2">
-                    <div className="w-11 h-11 rounded-[10px] bg-[#FAF6EE] border border-[#EADFC8] flex items-center justify-center text-[#2C334D] shrink-0">
-                      <GearIcon
-                        slot={activeSelected.item.slot}
-                        itemName={activeSelected.item.name}
-                        className="w-8 h-8"
-                        alt={activeSelected.item.name}
-                      />
+          {/* Detail strip */}
+          <section aria-label="선택한 아이템" className={`${card} min-h-[96px] p-3.5`}>
+            {sel && activeStats ? (
+              <div className="flex flex-col md:flex-row gap-3 md:gap-5">
+                <div className="flex items-start gap-3 md:w-[240px] shrink-0 min-w-0">
+                  <div className="w-12 h-12 rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center shrink-0">
+                    <GearIcon slot={sel.item.slot} itemName={sel.item.name} className="w-8 h-8" alt={sel.item.name} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-ui-text-2">
+                      <RarityDot color={RARITY_META[sel.item.rarity].color} />
+                      {RARITY_META[sel.item.rarity].label} · {slotLabel(sel.item.slot)}
+                      <SlotKindBadge slot={sel.item.slot} />
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-[12px] font-bold text-[#F2D694]">
-                        {RARITY_META[activeSelected.item.rarity].label} · {slotLabel(activeSelected.item.slot)}{' '}
-                        <SlotKindBadge slot={activeSelected.item.slot} />
-                      </div>
-                      <h3 className="text-[15px] font-extrabold leading-snug truncate">
-                        {activeSelected.item.name} +{activeSelected.item.enhanceLevel}
-                      </h3>
-                      <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={
-                            profile.level < (activeSelected.item.levelReq ?? 1)
-                              ? 'text-[#FCA5A5] font-bold'
-                              : 'text-[#A9D4FF]'
-                          }
-                        >
-                          요구 Lv.{activeSelected.item.levelReq ?? 1}
-                        </span>
-                        {activeSelected.item.setName && (
-                          <span className="text-[#E5C882] truncate">· {activeSelected.item.setName}</span>
-                        )}
-                      </div>
+                    <h3 className="text-[15px] font-extrabold leading-snug truncate">
+                      {sel.item.name} +{sel.item.enhanceLevel}
+                    </h3>
+                    <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span className={levelLocked ? 'text-ui-danger font-bold' : 'text-ui-text-2'}>요구 Lv.{sel.item.levelReq ?? 1}</span>
+                      {sel.item.setName && <span className="text-ui-text-2 truncate">· {sel.item.setName}</span>}
+                      <span className="text-ui-text-3">· {sel.equipped ? '장착 중' : '가방 보관'}</span>
                     </div>
                   </div>
-                  <p className="text-[12px] leading-relaxed text-[#DDE1EE]">
-                    {activeSelected.equipped ? '현재 캐릭터에 장착 중인 장비입니다.' : '가방에 보관 중인 장비입니다.'}
-                  </p>
+                </div>
 
-                  {activeSelected.item.affixes && activeSelected.item.affixes.length > 0 && (
-                    <div className="mt-2 space-y-1">
-                      {activeSelected.item.affixes.map((af, idx) => (
-                        <div
+                <div className="flex-1 min-w-0 text-[12px] space-y-1.5">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                    {statRows(activeStats).map((r) => (
+                      <span key={r.key} className="text-ui-text-2">
+                        {r.label} <b className="text-ui-text">{r.value}</b>
+                      </span>
+                    ))}
+                  </div>
+                  {sel.item.affixes && sel.item.affixes.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {sel.item.affixes.map((af, idx) => (
+                        <span
                           key={`${af.kind}_${idx}`}
-                          className="text-[11px] font-semibold text-[#C7D2FE] flex items-center justify-between bg-[#141D34] rounded-md px-2 py-1"
+                          className="text-[11px] font-semibold bg-ui-sunken rounded-md px-2 py-0.5 tabular-nums"
                         >
-                          <span>
-                            {af.kind === 'unique' ? '★' : '✦'} {af.label}
-                          </span>
-                          <span className="text-[#F2D694] tabular-nums">
+                          {af.kind === 'unique' ? '★' : '✦'} {af.label}{' '}
+                          <span className="text-ui-point">
                             {[
                               af.atk ? `공+${af.atk}` : '',
                               af.def ? `방+${af.def}` : '',
@@ -316,141 +309,89 @@ export const InventoryModal: React.FC<Props> = ({
                               .filter(Boolean)
                               .join(' ')}
                           </span>
-                        </div>
+                        </span>
                       ))}
                     </div>
                   )}
-
-                  {equippedSummary.activeSets.length > 0 && (
-                    <div className="mt-2 pt-2 border-t border-[#34406A] space-y-1">
-                      {equippedSummary.activeSets.map((s) => (
-                        <div key={s.set.id} className="text-[11px] leading-snug">
-                          <div className="font-bold text-[#F2D694]">
-                            {s.set.name} ({s.count}/{SET_PIECE_COUNT})
-                          </div>
-                          <div className={s.has2 ? 'text-[#86EFAC]' : 'text-[#8A8DA0]'}>
-                            2세트: {s.set.bonus2.summary}
-                          </div>
-                          <div className={s.has4 ? 'text-[#86EFAC]' : 'text-[#8A8DA0]'}>
-                            4세트: {s.set.bonus4.summary}
-                          </div>
-                        </div>
-                      ))}
+                  {equippedSummary.activeSets.map((s) => (
+                    <div key={s.set.id} className="text-[11px] leading-snug">
+                      <b>
+                        {s.set.name} ({s.count}/{SET_PIECE_COUNT})
+                      </b>{' '}
+                      <span className={s.has2 ? 'text-ui-success' : 'text-ui-text-3'}>2세트: {s.set.bonus2.summary}</span>{' '}
+                      <span className={s.has4 ? 'text-ui-success' : 'text-ui-text-3'}>4세트: {s.set.bonus4.summary}</span>
                     </div>
-                  )}
+                  ))}
+                </div>
 
-                  <div className="my-3 text-[13px] tabular-nums">
-                    {activeStats.atk > 0 && (
-                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">공격력</span>
-                        <b className="text-[#F2D694]">+{activeStats.atk}</b>
-                      </div>
-                    )}
-                    {activeStats.def > 0 && (
-                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">방어력</span>
-                        <b className="text-[#F2D694]">+{activeStats.def}</b>
-                      </div>
-                    )}
-                    {activeStats.hp > 0 && (
-                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">최대 HP</span>
-                        <b className="text-[#F2D694]">+{activeStats.hp}</b>
-                      </div>
-                    )}
-                    {activeStats.critRate > 0 && (
-                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">치명타 확률</span>
-                        <b className="text-[#F2D694]">+{activeStats.critRate}%</b>
-                      </div>
-                    )}
-                    {activeStats.critDamage > 0 && (
-                      <div className="flex justify-between py-1.5 border-t border-[#34406A]">
-                        <span className="text-[#DDE1EE]">치명타 피해</span>
-                        <b className="text-[#F2D694]">+{activeStats.critDamage}%</b>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2 mt-auto">
-                    {activeSelected.equipped ? (
+                <div className="flex md:flex-col gap-2 md:w-[120px] shrink-0 md:justify-center">
+                  {sel.equipped ? (
+                    <button
+                      type="button"
+                      onClick={() => onUnequip(sel.item.slot)}
+                      className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]"
+                    >
+                      해제
+                    </button>
+                  ) : (
+                    <>
                       <button
                         type="button"
-                        onClick={() => onUnequip(activeSelected.item.slot)}
-                        className="flex-1 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[#1A2238] text-[13px] font-bold cursor-pointer"
+                        disabled={levelLocked}
+                        onClick={() => onEquip(sel.item)}
+                        className="ui-btn-point flex-1 md:flex-none h-9 text-[13px]"
                       >
-                        해제
+                        {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
                       </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={profile.level < (activeSelected.item.levelReq ?? 1)}
-                          onClick={() => onEquip(activeSelected.item)}
-                          className="flex-1 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#3A4360] disabled:text-[#9AA4BE] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          {profile.level < (activeSelected.item.levelReq ?? 1)
-                            ? `Lv.${activeSelected.item.levelReq} 필요`
-                            : '장착'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDismantleItem(activeSelected.item.id)}
-                          className="flex-1 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[#1A2238] text-[13px] font-bold hover:bg-[#EFE8DA] cursor-pointer"
-                        >
-                          판매
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="flex-1 flex items-center justify-center text-[13px] text-[#8A8DA0] text-center">
-                  선택한 아이템이 없습니다.
+                      <button
+                        type="button"
+                        onClick={() => onDismantleItem(sel.item.id)}
+                        className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]"
+                      >
+                        판매
+                      </button>
+                    </>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+            ) : (
+              <div className="h-full min-h-[68px] flex items-center justify-center text-[13px] text-ui-text-3">
+                선택한 아이템이 없습니다.
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* TAB 2: ENHANCE */}
+      {/* ================= ENHANCE ================= */}
       {tab === 'enhance' && (
-        <div className="flex flex-col sm:flex-row gap-4 items-start">
-          <div className="w-full sm:w-[206px] shrink-0 space-y-2 max-h-[340px] overflow-y-auto no-scrollbar">
+        <div className="flex flex-col sm:flex-row gap-4 items-start text-ui-text">
+          <div className="w-full sm:w-[216px] shrink-0 space-y-1.5 max-h-[360px] overflow-y-auto ui-scroll pr-0.5">
             {enhanceCandidates.length === 0 ? (
-              <div className="bg-white border border-[#EADFC8] rounded-xl p-4 text-[12px] text-[#8A8DA0] text-center">
-                강화할 장비가 없습니다.
-              </div>
+              <div className={`${card} p-4 text-[13px] text-ui-text-3 text-center`}>강화할 장비가 없습니다.</div>
             ) : (
               enhanceCandidates.map((entry) => {
-                const isSel =
-                  activeSelected?.item.id === entry.item.id && activeSelected.equipped === entry.equipped;
+                const isSel = sel?.item.id === entry.item.id && sel.equipped === entry.equipped;
                 return (
                   <button
                     key={`${entry.equipped ? 'eq' : 'bag'}_${entry.item.id}`}
                     type="button"
                     onClick={() => setSelected(entry)}
-                    className={`w-full text-left bg-white rounded-xl flex items-center gap-2.5 cursor-pointer ${
-                      isSel
-                        ? 'border-2 border-[#E5A032] px-3 py-2.5'
-                        : 'border border-[#EADFC8] px-[13px] py-[11px]'
+                    className={`w-full text-left rounded-xl flex items-center gap-2.5 px-3 py-2.5 cursor-pointer transition border ${
+                      isSel ? 'bg-ui-point-soft border-ui-point' : 'bg-ui-raised border-ui-line hover:border-ui-line-strong'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#2C334D] shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-ui-sunken border border-ui-line flex items-center justify-center shrink-0">
                       <GearIcon slot={entry.item.slot} itemName={entry.item.name} className="w-6 h-6" alt={entry.item.name} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[13px] font-bold truncate">{entry.item.name}</div>
-                      <div className="text-[11px] text-[#8A8DA0]">
+                      <div className="flex items-center gap-1 text-[11px] text-ui-text-3">
+                        <RarityDot color={RARITY_META[entry.item.rarity].color} />
                         {slotLabel(entry.item.slot)} {entry.equipped ? '· 장착' : ''}
                       </div>
                     </div>
-                    <span
-                      className={`text-[12px] font-bold px-2 py-0.5 rounded-md tabular-nums ${
-                        isSel ? 'bg-[#FBEBCB] text-[#7A4E08]' : 'bg-[#EFE8DA] text-[#4A5170]'
-                      }`}
-                    >
+                    <span className={`text-[12px] font-bold tabular-nums ${isSel ? 'text-ui-point' : 'text-ui-text-2'}`}>
                       +{entry.item.enhanceLevel}
                     </span>
                   </button>
@@ -459,96 +400,63 @@ export const InventoryModal: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="flex-1 min-w-0 w-full space-y-3">
-            {activeSelected && activeStats ? (
+          <div className="flex-1 min-w-0 w-full space-y-2.5">
+            {sel && activeStats ? (
               <>
-                <div className="bg-white border border-[#EADFC8] rounded-xl p-4">
+                <div className={`${card} p-4`}>
                   <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <div className="text-[11px] font-bold tracking-[0.12em] uppercase text-[#8A8DA0]">선택 장비</div>
-                      <div className="text-[16px] font-extrabold">{activeSelected.item.name}</div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold tracking-[0.12em] uppercase text-ui-text-3">선택 장비</div>
+                      <div className="text-[16px] font-extrabold truncate">{sel.item.name}</div>
                     </div>
-                    <div className="text-[20px] font-extrabold tabular-nums">
-                      +{activeSelected.item.enhanceLevel}{' '}
+                    <div className="text-[20px] font-extrabold tabular-nums shrink-0">
+                      +{sel.item.enhanceLevel}{' '}
                       {nextEnhanceRow && (
                         <>
-                          <span className="text-[#8A8DA0]">→</span>{' '}
-                          <span className="text-[#B87510]">+{nextEnhanceRow.level}</span>
+                          <span className="text-ui-text-3">→</span> <span className="text-ui-point">+{nextEnhanceRow.level}</span>
                         </>
                       )}
                     </div>
                   </div>
-                  <div className="divide-y divide-[#EADFC8] text-[13px] tabular-nums">
-                    {activeStats.atk > 0 && (
-                      <div className="flex items-center py-2">
-                        <span className="flex-1 text-[#4A5170] font-semibold">공격력</span>
-                        <span className="text-[#4A5170] w-14 text-right">{activeStats.atk}</span>
-                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
-                        <span className="w-14 text-right font-extrabold">{nextStats?.atk ?? activeStats.atk}</span>
-                      </div>
-                    )}
-                    {activeStats.def > 0 && (
-                      <div className="flex items-center py-2">
-                        <span className="flex-1 text-[#4A5170] font-semibold">방어력</span>
-                        <span className="text-[#4A5170] w-14 text-right">{activeStats.def}</span>
-                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
-                        <span className="w-14 text-right font-extrabold">{nextStats?.def ?? activeStats.def}</span>
-                      </div>
-                    )}
-                    {activeStats.hp > 0 && (
-                      <div className="flex items-center py-2">
-                        <span className="flex-1 text-[#4A5170] font-semibold">최대 HP</span>
-                        <span className="text-[#4A5170] w-14 text-right">{activeStats.hp}</span>
-                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
-                        <span className="w-14 text-right font-extrabold">{nextStats?.hp ?? activeStats.hp}</span>
-                      </div>
-                    )}
-                    {activeStats.critRate > 0 && (
-                      <div className="flex items-center py-2">
-                        <span className="flex-1 text-[#4A5170] font-semibold">치명타 확률</span>
-                        <span className="text-[#4A5170] w-14 text-right">+{activeStats.critRate}%</span>
-                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
-                        <span className="w-14 text-right font-extrabold">+{nextStats?.critRate ?? activeStats.critRate}%</span>
-                      </div>
-                    )}
-                    {activeStats.critDamage > 0 && (
-                      <div className="flex items-center py-2">
-                        <span className="flex-1 text-[#4A5170] font-semibold">치명타 피해</span>
-                        <span className="text-[#4A5170] w-14 text-right">+{activeStats.critDamage}%</span>
-                        <span className="w-7 text-center text-[#8A8DA0]">→</span>
-                        <span className="w-14 text-right font-extrabold">+{nextStats?.critDamage ?? activeStats.critDamage}%</span>
-                      </div>
-                    )}
+                  <div className="divide-y divide-ui-line text-[13px] tabular-nums">
+                    {statRows(activeStats).map((r) => {
+                      const pct = r.key === 'critRate' || r.key === 'critDamage';
+                      const cur = activeStats[r.key];
+                      const nxt = nextStats?.[r.key] ?? cur;
+                      return (
+                        <div key={r.key} className="flex items-center py-2">
+                          <span className="flex-1 text-ui-text-2 font-semibold">{r.label}</span>
+                          <span className="text-ui-text-2 w-14 text-right">{pct ? `+${cur}%` : cur}</span>
+                          <span className="w-7 text-center text-ui-text-3">→</span>
+                          <span className={`w-14 text-right font-extrabold ${nxt !== cur ? 'text-ui-point' : ''}`}>
+                            {pct ? `+${nxt}%` : nxt}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 {nextEnhanceRow ? (
                   <>
                     <div className="grid grid-cols-2 gap-2.5">
-                      <div className="bg-white border border-[#EADFC8] rounded-xl p-3.5">
-                        <div className="text-[12px] font-bold text-[#4A5170]">성공 확률</div>
+                      <div className={`${card} p-3.5`}>
+                        <div className="text-[12px] font-bold text-ui-text-2">성공 확률</div>
                         {(() => {
-                          const fails = activeSelected.item.enhanceFailCount ?? 0;
+                          const fails = sel.item.enhanceFailCount ?? 0;
                           const effRate = getEffectiveEnhanceSuccessRate(nextEnhanceRow.successRate, fails);
                           const bonusPct = Math.max(0, effRate - nextEnhanceRow.successRate);
                           return (
                             <>
                               <div className="text-[20px] font-extrabold my-1 tabular-nums flex items-baseline gap-1.5">
                                 <span>{effRate}%</span>
-                                {bonusPct > 0 && (
-                                  <span className="text-[11px] font-bold text-[#2F7D5B]">
-                                    (+{bonusPct}% 보정)
-                                  </span>
-                                )}
+                                {bonusPct > 0 && <span className="text-[11px] font-bold text-ui-success">(+{bonusPct}% 보정)</span>}
                               </div>
-                              <div className="h-2 rounded-full bg-[#EADFC8] overflow-hidden">
-                                <div
-                                  className="h-full bg-[#E5A032] rounded-full"
-                                  style={{ width: `${effRate}%` }}
-                                />
+                              <div className="ui-track h-2">
+                                <span style={{ width: `${effRate}%` }} />
                               </div>
                               {fails > 0 && (
-                                <div className="text-[11px] text-[#8A8DA0] mt-1 tabular-nums">
+                                <div className="text-[11px] text-ui-text-3 mt-1 tabular-nums">
                                   실패 {fails}회 누적 (+{ENHANCE_FAIL_PITY_STEP}%/회)
                                 </div>
                               )}
@@ -556,38 +464,29 @@ export const InventoryModal: React.FC<Props> = ({
                           );
                         })()}
                       </div>
-                      <div className="bg-white border border-[#EADFC8] rounded-xl p-3.5">
-                        <div className="text-[12px] font-bold text-[#4A5170]">소모 골드</div>
-                        <div className="text-[20px] font-extrabold my-1 tabular-nums">
-                          {nextEnhanceRow.goldCost.toLocaleString()} G
-                        </div>
-                        <div className="text-[12px] text-[#8A8DA0] tabular-nums">
-                          보유 {profile.gold.toLocaleString()} G
-                        </div>
+                      <div className={`${card} p-3.5`}>
+                        <div className="text-[12px] font-bold text-ui-text-2">소모 골드</div>
+                        <div className="text-[20px] font-extrabold my-1 tabular-nums">{nextEnhanceRow.goldCost.toLocaleString()} G</div>
+                        <div className="text-[12px] text-ui-text-3 tabular-nums">보유 {profile.gold.toLocaleString()} G</div>
                       </div>
                     </div>
-                    <div className="bg-white border border-[#EADFC8] rounded-xl p-3.5 flex items-center justify-between text-[13px] tabular-nums">
-                      <span className="text-[#4A5170] font-semibold">필요 강화석</span>
-                      <span className={stones >= nextEnhanceRow.stoneCost ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
+                    <div className={`${card} p-3.5 flex items-center justify-between text-[13px] tabular-nums`}>
+                      <span className="text-ui-text-2 font-semibold">필요 강화석</span>
+                      <span className={`font-extrabold ${stones >= nextEnhanceRow.stoneCost ? '' : 'text-ui-danger'}`}>
                         {stones} / {nextEnhanceRow.stoneCost}
                       </span>
                     </div>
                   </>
                 ) : (
-                  <div className="bg-white border border-[#EADFC8] rounded-xl p-4 text-[13px] font-bold text-[#2F7D5B] text-center">
-                    최대 강화 단계에 도달했습니다.
-                  </div>
+                  <div className={`${card} p-4 text-[13px] font-bold text-ui-success text-center`}>최대 강화 단계에 도달했습니다.</div>
                 )}
               </>
             ) : (
-              <div className="bg-white border border-[#EADFC8] rounded-xl p-6 text-[13px] text-[#8A8DA0] text-center">
-                강화할 장비를 선택해 주세요.
-              </div>
+              <div className={`${card} p-6 text-[13px] text-ui-text-3 text-center`}>강화할 장비를 선택해 주세요.</div>
             )}
           </div>
         </div>
       )}
-
     </DraggableModalShell>
   );
 };

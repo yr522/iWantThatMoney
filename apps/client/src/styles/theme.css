@@ -1,0 +1,160 @@
+/* ==========================================================================
+   UI COLOR THEME — "Dusk Plum" (UI remake 2026-12, docs/assets/ui-remake)
+   --------------------------------------------------------------------------
+   ★ To swap the whole palette, edit ONLY the HEX values in the "EDIT THESE" block:
+     a preset sets the 4 palette colors (main / sub / point / point-ink); the 2 status
+     colors (danger / success) are shared and rarely need changing.
+     Every other UI color below is DERIVED from them with color-mix(), so
+     panels, lines, hover states, muted text and soft accents follow along.
+   60-30-10 rule:
+     --theme-main   60%  panel surfaces
+     --theme-sub    30%  text · icons · secondary surfaces
+     --theme-point  10%  primary CTA · selection · progress · alert dots
+   Presets that were evaluated (copy a line set to switch):
+     Dusk Plum      main #2A2238  sub #F1E9DD  point #F0A35E  point-ink #2A1A0C
+     Midnight Ink   main #1E2433  sub #E9ECF2  point #F2B84B  point-ink #2A1E08
+     Carbon Lime    main #242622  sub #F7F8F2  point #C9F46B  point-ink #1C2410
+     Petrol Ice     main #17393A  sub #F2FFFE  point #9DF1ED  point-ink #0E2626
+     Mauve Electric main #514654  sub #FFF8FC  point #FF91C8  point-ink #3A1028
+   Scope: currently applied to the Plaza HUD and the Inventory/Enhance window
+   (DraggableModalShell tone="theme"). Other windows still use the legacy
+   cream tokens in index.css until they are remade.
+   ========================================================================== */
+:root {
+  /* ---- EDIT THESE ---- */
+  --theme-main: #2A2238;
+  --theme-sub: #F1E9DD;
+  --theme-point: #F0A35E;
+  --theme-point-ink: #2A1A0C; /* text/icon color placed ON the point color */
+  --theme-danger: #E8797F;     /* desaturated status color (errors, HP) */
+  --theme-success: #8FD1A8;    /* desaturated status color (success, set bonus) */
+
+  /* ---- DERIVED (do not edit) ---- */
+  --ui-panel: color-mix(in srgb, var(--theme-main) 90%, transparent);
+  --ui-panel-solid: var(--theme-main);
+  --ui-raised: color-mix(in srgb, var(--theme-main) 86%, var(--theme-sub));
+  --ui-raised-2: color-mix(in srgb, var(--theme-main) 78%, var(--theme-sub));
+  --ui-sunken: color-mix(in srgb, var(--theme-main) 72%, #000);
+  --ui-line: color-mix(in srgb, var(--theme-sub) 16%, transparent);
+  --ui-line-strong: color-mix(in srgb, var(--theme-sub) 28%, transparent);
+  --ui-hover: color-mix(in srgb, var(--theme-sub) 9%, transparent);
+  --ui-text: var(--theme-sub);
+  --ui-text-2: color-mix(in srgb, var(--theme-sub) 74%, transparent);
+  --ui-text-3: color-mix(in srgb, var(--theme-sub) 52%, transparent);
+  --ui-point: var(--theme-point);
+  --ui-point-hover: color-mix(in srgb, var(--theme-point) 82%, #fff);
+  --ui-point-soft: color-mix(in srgb, var(--theme-point) 20%, transparent);
+  --ui-point-ink: var(--theme-point-ink);
+  --ui-danger: var(--theme-danger);
+  --ui-success: var(--theme-success);
+  --ui-scrim: color-mix(in srgb, var(--theme-main) 55%, #000 20%);
+  --ui-shadow: 0 10px 28px -14px color-mix(in srgb, var(--theme-main) 70%, #000);
+}
+
+/* Tailwind color utilities → bg-ui-panel, text-ui-text-2, border-ui-line, ... */
+@theme inline {
+  --color-ui-panel: var(--ui-panel);
+  --color-ui-panel-solid: var(--ui-panel-solid);
+  --color-ui-raised: var(--ui-raised);
+  --color-ui-raised-2: var(--ui-raised-2);
+  --color-ui-sunken: var(--ui-sunken);
+  --color-ui-line: var(--ui-line);
+  --color-ui-line-strong: var(--ui-line-strong);
+  --color-ui-hover: var(--ui-hover);
+  --color-ui-text: var(--ui-text);
+  --color-ui-text-2: var(--ui-text-2);
+  --color-ui-text-3: var(--ui-text-3);
+  --color-ui-point: var(--ui-point);
+  --color-ui-point-hover: var(--ui-point-hover);
+  --color-ui-point-soft: var(--ui-point-soft);
+  --color-ui-point-ink: var(--ui-point-ink);
+  --color-ui-danger: var(--ui-danger);
+  --color-ui-success: var(--ui-success);
+}
+
+/* ---------- Shared themed primitives ---------- */
+.ui-panel {
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-text);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.ui-btn-point,
+.ui-btn-sub,
+.ui-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  border-radius: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ui-ease-soft),
+    border-color 140ms var(--ui-ease-soft),
+    transform var(--ui-press) var(--ui-ease-soft);
+}
+.ui-btn-point {
+  background: var(--ui-point);
+  color: var(--ui-point-ink);
+  border: 1px solid transparent;
+}
+.ui-btn-point:hover:not(:disabled) { background: var(--ui-point-hover); }
+.ui-btn-sub {
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+}
+.ui-btn-sub:hover:not(:disabled) { background: var(--ui-raised-2); border-color: var(--ui-line-strong); }
+.ui-btn-ghost {
+  background: transparent;
+  color: var(--ui-text-2);
+  border: 1px solid transparent;
+}
+.ui-btn-ghost:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-text); }
+.ui-btn-point:active:not(:disabled),
+.ui-btn-sub:active:not(:disabled),
+.ui-btn-ghost:active:not(:disabled) { transform: scale(0.97); }
+.ui-btn-point:disabled,
+.ui-btn-sub:disabled {
+  background: var(--ui-raised);
+  color: var(--ui-text-3);
+  border-color: var(--ui-line);
+  cursor: not-allowed;
+}
+.ui-btn-point:focus-visible,
+.ui-btn-sub:focus-visible,
+.ui-btn-ghost:focus-visible {
+  outline: 2px solid var(--ui-point);
+  outline-offset: 2px;
+}
+
+.ui-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--ui-point);
+  box-shadow: 0 0 0 2px var(--theme-main);
+}
+
+.ui-track {
+  background: color-mix(in srgb, var(--theme-sub) 14%, transparent);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+.ui-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-point);
+  transition: width 300ms var(--ui-ease-soft);
+}
+
+.ui-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
+}

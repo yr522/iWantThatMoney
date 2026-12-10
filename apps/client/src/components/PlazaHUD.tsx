@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sun,
   Shirt,
@@ -16,7 +16,6 @@ import {
   Gift,
   LayoutGrid,
   ChevronUp,
-  ChevronDown,
   Smile,
   MessageSquare,
   Music,
@@ -25,9 +24,15 @@ import {
   UserRound,
   Mail,
   Sparkles,
+  Settings,
+  Menu,
+  Hand,
+  Heart,
+  PartyPopper,
+  Armchair,
 } from 'lucide-react';
-import type { CharacterProfile, ChatMessage, EmoteId } from '@moratorium/shared';
-import { STARTER_CLASSES } from '@moratorium/shared';
+import type { CharacterProfile, ChatMessage, EmoteId, QuestState } from '@moratorium/shared';
+import { STARTER_CLASSES, questsOfPeriod } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 
@@ -40,6 +45,7 @@ interface Props {
   sunsetActive: boolean;
   bgmOn: boolean;
   chats: ChatMessage[];
+  questState: QuestState;
   claimableQuests: number;
   /** a newly unlocked skill is waiting in the skill window */
   skillAlert: boolean;
@@ -67,12 +73,52 @@ interface Props {
   onToggleBgm: () => void;
 }
 
-const EMOTES: { id: EmoteId; label: string }[] = [
-  { id: 'wave', label: '인사' },
-  { id: 'heart', label: '하트' },
-  { id: 'cheer', label: '환호' },
-  { id: 'sit', label: '휴식' },
+const EMOTES: { id: EmoteId; label: string; icon: React.ReactNode }[] = [
+  { id: 'wave', label: '인사', icon: <Hand /> },
+  { id: 'heart', label: '하트', icon: <Heart /> },
+  { id: 'cheer', label: '환호', icon: <PartyPopper /> },
+  { id: 'sit', label: '휴식', icon: <Armchair /> },
 ];
+
+type ChatFilter = 'all' | 'talk' | 'system';
+const CHAT_TABS: { id: ChatFilter; label: string }[] = [
+  { id: 'all', label: '전체' },
+  { id: 'talk', label: '대화' },
+  { id: 'system', label: '시스템' },
+];
+
+/** Max quests listed in the HUD tracker. */
+const TRACKER_LIMIT = 3;
+
+/** ≥md → PC layout; below that the portrait-phone layout. Only one layout is mounted. */
+const DESKTOP_QUERY = '(min-width: 768px)';
+/**
+ * Compact PC layout (one-line chat, collapsed menu, 4 quick slots): short landscape phones
+ * and narrow desktop windows where chat + quick slots + full menu bar (~790px incl. min sizes)
+ * would not fit on one row.
+ */
+const COMPACT_QUERY = '(min-width: 768px) and ((max-height: 560px) or (max-width: 1023.98px))';
+
+function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(query);
+    const onChange = () => setMatch(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [query]);
+  return match;
+}
+
+function isTypingTarget(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
+}
 
 export const PlazaHUD: React.FC<Props> = ({
   profile,
@@ -80,6 +126,7 @@ export const PlazaHUD: React.FC<Props> = ({
   currentChannel,
   sunsetActive,
   chats,
+  questState,
   claimableQuests,
   skillAlert,
   hubNotification,
@@ -105,10 +152,15 @@ export const PlazaHUD: React.FC<Props> = ({
   onTriggerSunset,
 }) => {
   const [chatInput, setChatInput] = useState('');
+  const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [emoteOpen, setEmoteOpen] = useState(false);
   const [utilDrawerOpen, setUtilDrawerOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const compactHud = useMediaQuery(COMPACT_QUERY);
+  const utilToggleRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
 
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const cls = STARTER_CLASSES[profile.classId];
@@ -122,6 +174,27 @@ export const PlazaHUD: React.FC<Props> = ({
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
   const menuHasAlert = claimableQuests > 0 || skillAlert || hubNotification || mailNotification;
 
+  const visibleChats = useMemo(() => {
+    const recent = chats.slice(-30);
+    if (chatFilter === 'system') return recent.filter((m) => m.system);
+    if (chatFilter === 'talk') return recent.filter((m) => !m.system);
+    return recent;
+  }, [chats, chatFilter]);
+
+  // Quest tracker: claimable first, then in progress; claimed quests drop out.
+  const trackedQuests = useMemo(() => {
+    const rows = [...questsOfPeriod('daily'), ...questsOfPeriod('weekly')]
+      .map((q) => {
+        const p = questState.progress[q.id];
+        const current = Math.min(q.target, p?.current ?? 0);
+        return { def: q, current, done: current >= q.target, claimed: Boolean(p?.claimed) };
+      })
+      .filter((r) => !r.claimed);
+    rows.sort((a, b) => Number(b.done) - Number(a.done));
+    return rows.slice(0, TRACKER_LIMIT);
+  }, [questState]);
+
+  // Close popovers on outside pointer
   useEffect(() => {
     if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -141,6 +214,43 @@ export const PlazaHUD: React.FC<Props> = ({
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [mobileMenuOpen, utilDrawerOpen, emoteOpen]);
 
+  // Escape closes the open popover and returns focus to its trigger
+  useEffect(() => {
+    if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (utilDrawerOpen) {
+        setUtilDrawerOpen(false);
+        utilToggleRef.current?.focus();
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        // the toggle re-mounts after the strip closes
+        requestAnimationFrame(() => mobileMenuToggleRef.current?.focus());
+      }
+      if (emoteOpen) setEmoteOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen, utilDrawerOpen, emoteOpen]);
+
+  // Quick-slot hotkeys 1~5 (ignored while typing or while a window makes the HUD inert)
+  const quickRef = useRef({ onEmote, onOpenPhotoMode });
+  quickRef.current = { onEmote, onOpenPhotoMode };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (isTypingTarget(document.activeElement)) return;
+      if (hudRootRef.current?.closest('[inert]')) return;
+      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
+      if (idx < 0) return;
+      if (idx < EMOTES.length) quickRef.current.onEmote(EMOTES[idx].id);
+      else quickRef.current.onOpenPhotoMode();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const submitChat = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = chatInput.trim();
@@ -149,453 +259,485 @@ export const PlazaHUD: React.FC<Props> = ({
     setChatInput('');
   };
 
+  const ic = 'w-[18px] h-[18px]';
   const dockItems = [
-    { key: 'wardrobe', label: '옷장', icon: <UiIcon id="wardrobe" fallback={<Shirt className="w-[18px] h-[18px]" />} />, onClick: onOpenWardrobe, alert: false },
-    { key: 'skill', label: '스킬', icon: <Sparkles className="w-[18px] h-[18px]" />, onClick: onOpenSkills, alert: skillAlert },
-    { key: 'profile', label: '프로필', icon: <UserRound className="w-[18px] h-[18px]" />, onClick: onOpenProfile, alert: false },
-    { key: 'bag', label: '가방', icon: <UiIcon id="bag" fallback={<Backpack className="w-[18px] h-[18px]" />} />, onClick: onOpenInventory, alert: false },
-    { key: 'enhance', label: '강화', icon: <UiIcon id="enhance" fallback={<Hammer className="w-[18px] h-[18px]" />} />, onClick: onOpenEnhance, alert: false },
-    { key: 'shop', label: '상점', icon: <UiIcon id="shop" fallback={<ShoppingBag className="w-[18px] h-[18px]" />} />, onClick: onOpenShop, alert: false },
-    { key: 'craft', label: '제작', icon: <UiIcon id="craft" fallback={<Wrench className="w-[18px] h-[18px]" />} />, onClick: onOpenCraft, alert: false },
-    { key: 'market', label: '거래소', icon: <UiIcon id="market" fallback={<ArrowLeftRight className="w-[18px] h-[18px]" />} />, onClick: onOpenMarket, alert: false },
-    { key: 'quest', label: '퀘스트', icon: <UiIcon id="quest" fallback={<ScrollText className="w-[18px] h-[18px]" />} />, onClick: onOpenQuests, alert: claimableQuests > 0 },
-    { key: 'mail', label: '우편', icon: <Mail className="w-[18px] h-[18px]" />, onClick: onOpenMail, alert: mailNotification },
+    {
+      key: 'wardrobe',
+      label: '옷장',
+      icon: <UiIcon id="wardrobe" className={ic} fallback={<Shirt />} />,
+      onClick: onOpenWardrobe,
+      alert: false,
+    },
+    { key: 'skill', label: '스킬', icon: <Sparkles />, onClick: onOpenSkills, alert: skillAlert },
+    { key: 'profile', label: '프로필', icon: <UserRound />, onClick: onOpenProfile, alert: false },
+    { key: 'bag', label: '가방', icon: <UiIcon id="bag" className={ic} fallback={<Backpack />} />, onClick: onOpenInventory, alert: false },
+    {
+      key: 'enhance',
+      label: '강화',
+      icon: <UiIcon id="enhance" className={ic} fallback={<Hammer />} />,
+      onClick: onOpenEnhance,
+      alert: false,
+    },
+    { key: 'shop', label: '상점', icon: <UiIcon id="shop" className={ic} fallback={<ShoppingBag />} />, onClick: onOpenShop, alert: false },
+    { key: 'craft', label: '제작', icon: <UiIcon id="craft" className={ic} fallback={<Wrench />} />, onClick: onOpenCraft, alert: false },
+    {
+      key: 'market',
+      label: '거래소',
+      icon: <UiIcon id="market" className={ic} fallback={<ArrowLeftRight />} />,
+      onClick: onOpenMarket,
+      alert: false,
+    },
+    {
+      key: 'quest',
+      label: '퀘스트',
+      icon: <UiIcon id="quest" className={ic} fallback={<ScrollText />} />,
+      onClick: onOpenQuests,
+      alert: claimableQuests > 0,
+    },
+  ];
+
+  const utilItems = [
+    { key: 'photo', label: '사진', icon: <Camera />, onClick: onOpenPhotoMode },
+    { key: 'server', label: '서버 전환', icon: <ArrowLeftRight />, onClick: onOpenServer },
+    { key: 'settings', label: '설정', icon: <Settings />, onClick: onOpenSettings },
   ];
 
   const mobileSquareItems = [
     ...dockItems,
-    { key: 'reward', label: '보상', icon: <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4" />} />, onClick: onOpenSocialHub, alert: hubNotification },
-    { key: 'photo', label: '사진', icon: <UiIcon id="photo" className="w-4 h-4" fallback={<Camera className="w-4 h-4" />} />, onClick: onOpenPhotoMode, alert: false },
-    { key: 'server', label: '서버 전환', icon: <UiIcon id="server" className="w-4 h-4" fallback={<ArrowLeftRight className="w-4 h-4" />} />, onClick: onOpenServer, alert: false },
-    { key: 'settings', label: '설정', icon: <UiIcon id="settings" className="w-4 h-4" fallback={<Music className="w-4 h-4" />} />, onClick: onOpenSettings, alert: false },
+    { key: 'mail', label: '우편', icon: <Mail className="w-4 h-4" />, onClick: onOpenMail, alert: mailNotification },
+    {
+      key: 'reward',
+      label: '보상',
+      icon: <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4" />} />,
+      onClick: onOpenSocialHub,
+      alert: hubNotification,
+    },
+    ...utilItems.map((u) => ({ ...u, alert: false })),
   ];
 
+  const renderChatLog = (list: ChatMessage[]) => (
+    <ul className="ph-chat-log no-scrollbar" aria-live="polite">
+      {list.map((m) => (
+        <li key={m.id} className={m.system ? 'is-system' : undefined}>
+          {!m.system && <b>{m.senderName}</b>}
+          <span>{m.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+
+  const chatForm = (
+    <form onSubmit={submitChat} className="ph-chat-form">
+      <input
+        value={chatInput}
+        onChange={(e) => setChatInput(e.target.value)}
+        maxLength={100}
+        placeholder="메시지 입력"
+        aria-label="채팅 메시지"
+      />
+      <button type="submit" aria-label="보내기" className="ui-btn-ghost">
+        <Send />
+      </button>
+    </form>
+  );
+
   return (
-    <div
-      ref={hudRootRef}
-      className="pointer-events-none absolute inset-0 z-20 select-none text-white"
-    >
-      {/* ================= TOP BAR ================= */}
-      <div className="absolute inset-x-3 top-3 md:inset-x-5 md:top-5 grid grid-cols-[1fr_92px] md:grid-cols-[1fr_auto_1fr] items-start gap-1.5 md:gap-0">
-        {/* Top-Left: Profile Card (292px PC, expanded portrait) */}
-        <section
-          aria-label="캐릭터 정보"
-          className="pointer-events-auto row-span-2 md:row-span-1 md:w-[292px] bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5 md:p-3"
-        >
-          <div className="flex items-center gap-2.5 md:gap-3">
-            <div className="w-12 h-12 md:w-16 md:h-16 shrink-0 rounded-[10px] bg-[#29364E] border border-white/16 overflow-hidden relative flex items-center justify-center">
-              <div className="scale-[0.95] md:scale-[1.15] translate-y-1">
-                <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
-              </div>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-[13px] md:text-[14px] font-bold text-white truncate leading-tight">
-                <span className="font-accent text-[#F2D694] mr-1">Lv.{profile.level}</span>
-                <span style={{ fontFamily: 'var(--font-editorial)' }}>{profile.nickname}</span>
-              </div>
-              <div className="text-[12px] text-white/64 truncate leading-tight mt-0.5">
-                {profile.advancedClass ?? cls.name}
-              </div>
-              <div
-                className="h-1 my-1.5 rounded-full bg-white/16 overflow-hidden"
-                role="progressbar"
-                aria-label="경험치"
-                aria-valuenow={expPct}
-              >
-                <div className="h-full bg-[#E2B865] rounded-full" style={{ width: `${expPct}%` }} />
-              </div>
-              <div className="flex items-center gap-3 text-[12px] font-bold tabular-nums">
-                <span className="flex items-center gap-1">
-                  <Coins className="w-3.5 h-3.5 text-[#F2D694]" />
-                  {profile.gold.toLocaleString()}G
-                </span>
-                <span className="flex items-center gap-1">
-                  <Gem className="w-3.5 h-3.5 text-[#F2D694]" />
-                  {profile.starShards}
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Top-Center: Time Pill */}
-        <button
-          type="button"
-          onClick={onTriggerSunset}
-          disabled={sunsetActive}
-          title="클릭하여 일몰 연출 보기"
-          className={`pointer-events-auto justify-self-stretch md:justify-self-center h-[38px] md:h-9 px-3 rounded-full bg-[#1E2944]/72 backdrop-blur-[10px] border text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums cursor-pointer transition ${
-            sunsetActive
-              ? 'border-[#E5A032] text-[#F2D694]'
-              : 'border-white/16 text-white hover:bg-[#1E2944]/88'
-          }`}
-        >
-          <Sun className="w-3.5 h-3.5 text-[#F2D694] shrink-0" />
-          <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
-        </button>
-
-        {/* Top-Right: CH.N Pill Only */}
-        <div className="pointer-events-auto justify-self-stretch md:justify-self-end flex">
-          <button
-            type="button"
-            onClick={onOpenServer}
-            className="w-full md:w-auto h-[38px] md:h-9 px-3 rounded-full bg-[#1E2944]/72 backdrop-blur-[10px] border border-white/16 hover:bg-[#1E2944]/88 text-[12px] font-bold text-white flex items-center justify-center whitespace-nowrap tabular-nums cursor-pointer"
-          >
-            CH.{currentChannel}
-          </button>
-        </div>
-      </div>
-
-      {/* ================= RIGHT SIDE ACTIONS (PC) ================= */}
-      <div
-        aria-label="주 행동"
-        className="hidden md:flex pointer-events-auto absolute right-5 top-[184px] flex-col gap-2 w-[184px]"
-      >
-        <button
-          type="button"
-          onClick={onEnterDungeon}
-          className="w-full min-h-[66px] rounded-xl bg-[#E5A032] hover:bg-[#F2D694] text-[#191610] font-accent text-[18px] tracking-wide flex items-center justify-center gap-2 cursor-pointer transition"
-        >
-          <UiIcon id="dungeon" className="w-5 h-5" fallback={<Swords className="w-5 h-5" />} />
-          일던 자동사냥
-        </button>
-        <button
-          type="button"
-          onClick={onOpenBossRaid}
-          className="w-full min-h-[50px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white font-accent text-[16px] tracking-wide flex items-center justify-center gap-2 cursor-pointer transition"
-        >
-          <span className="text-[#F2D694] flex items-center">
-            <UiIcon id="boss" className="w-4 h-4" fallback={<Shield className="w-4 h-4 text-[#F2D694]" />} />
-          </span>
-          보스 레이드
-        </button>
-        <button
-          type="button"
-          onClick={onOpenSocialHub}
-          className="relative w-full min-h-[40px] rounded-[10px] bg-[#1E2944]/72 hover:bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition"
-        >
-          <span className="text-[#F2D694] flex items-center">
-            <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4 text-[#F2D694]" />} />
-          </span>
-          보상
-          {hubNotification && (
-            <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-2 right-2.5" />
-          )}
-        </button>
-      </div>
-
-      {/* ================= BOTTOM LEFT: CHAT (PC 292px aligned with Profile) ================= */}
-      <div className="hidden md:block pointer-events-auto absolute left-5 bottom-5 w-[292px]">
-        <section
-          aria-label="광장 채팅"
-          style={{ fontFamily: 'var(--font-editorial)' }}
-          className="relative bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5"
-        >
-          <div className="flex items-center justify-between mb-1.5 pl-0.5">
-            <strong className="text-[12px] text-[#F2D694]">광장 채팅</strong>
+    <div ref={hudRootRef} className="ph-root pointer-events-none absolute inset-0 z-20 select-none">
+      {/* ================= PC / landscape (≥ md) ================= */}
+      {isDesktop ? (
+        <div>
+          {/* Top-left: character frame */}
+          <section aria-label="캐릭터 정보" className="ph-profile ui-panel pointer-events-auto">
             <button
               type="button"
-              data-emote-toggle
-              onClick={() => setEmoteOpen((v) => !v)}
-              aria-label="이모트"
-              aria-expanded={emoteOpen}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-white/64 hover:bg-white/8 hover:text-[#F2D694] cursor-pointer"
+              onClick={onOpenProfile}
+              className="ph-profile-btn"
+              aria-label={`프로필 열기 · Lv.${profile.level} ${profile.nickname}`}
             >
-              <Smile className="w-4 h-4" />
-            </button>
-          </div>
-
-          <ul className="h-[64px] overflow-y-auto no-scrollbar space-y-0.5 text-[12px] leading-[20px] mb-2 px-0.5">
-            {chats.slice(-20).map((m) => (
-              <li key={m.id} className={m.system ? 'text-[#F2D694] font-semibold' : 'text-white'}>
-                {!m.system && <b className="text-white/64 mr-1.5 font-semibold">{m.senderName}</b>}
-                <span>{m.text}</span>
-              </li>
-            ))}
-          </ul>
-
-          <form
-            onSubmit={submitChat}
-            className="flex items-center gap-1 p-0.5 bg-[#222B42] border border-white/16 rounded-lg"
-          >
-            <input
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              maxLength={100}
-              placeholder="메시지 입력"
-              className="flex-1 min-w-0 bg-transparent border-0 px-2 py-1 text-[12px] text-white placeholder:text-white/50 focus:outline-none"
-            />
-            <button
-              type="submit"
-              aria-label="보내기"
-              className="w-7 h-7 rounded-md flex items-center justify-center text-white/64 hover:bg-white/8 hover:text-[#F2D694] cursor-pointer shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
-
-          {emoteOpen && (
-            <div
-              data-emote-box
-              className="absolute bottom-[calc(100%+6px)] right-0 flex gap-1 p-1 rounded-[10px] bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
-            >
-              {EMOTES.map((em) => (
-                <button
-                  key={em.id}
-                  type="button"
-                  onClick={() => {
-                    onEmote(em.id);
-                    setEmoteOpen(false);
-                  }}
-                  className="min-w-[44px] min-h-[38px] px-2 rounded-lg text-[12px] font-bold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  {em.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* ================= BOTTOM RIGHT: 10-BUTTON SINGLE-ROW DOCK (PC) ================= */}
-      <div className="hidden md:flex pointer-events-auto absolute right-5 bottom-5 items-end">
-        <section
-          aria-label="광장 메뉴"
-          style={{ fontFamily: 'var(--font-editorial)' }}
-          className="relative grid grid-cols-10 gap-0.5 p-1 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px]"
-        >
-          {dockItems.map((it) => (
-            <button
-              key={it.key}
-              type="button"
-              onClick={it.onClick}
-              className="relative w-[62px] min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white hover:bg-white/8 cursor-pointer transition"
-            >
-              <span className="text-[#F2D694]">{it.icon}</span>
-              <span>{it.label}</span>
-              {it.alert && <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-1.5 right-2" />}
-            </button>
-          ))}
-
-          {/* 10th Button: 메뉴 (Drawer Trigger) */}
-          <button
-            type="button"
-            data-util-drawer-toggle
-            onClick={() => setUtilDrawerOpen((v) => !v)}
-            aria-expanded={utilDrawerOpen}
-            className={`w-[62px] min-h-[48px] border-l border-white/16 rounded-r-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold cursor-pointer transition ${
-              utilDrawerOpen ? 'bg-white/8 text-[#F2D694]' : 'text-white hover:bg-white/8'
-            }`}
-          >
-            <span className="text-[#F2D694]">
-              {utilDrawerOpen ? <ChevronDown className="w-[18px] h-[18px]" /> : <ChevronUp className="w-[18px] h-[18px]" />}
-            </span>
-            <span>메뉴</span>
-          </button>
-
-          {/* Vertical 3-Item Drawer Popover matching 62px width */}
-          {utilDrawerOpen && (
-            <div
-              data-util-drawer
-              className="absolute right-1 bottom-[calc(100%+4px)] w-[62px] rounded-[10px] overflow-hidden bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] flex flex-col"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setUtilDrawerOpen(false);
-                  onOpenPhotoMode();
-                }}
-                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 whitespace-nowrap cursor-pointer"
-              >
-                사진
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUtilDrawerOpen(false);
-                  onOpenServer();
-                }}
-                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
-              >
-                서버 전환
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUtilDrawerOpen(false);
-                  onOpenSettings();
-                }}
-                className="min-h-[44px] px-0.5 text-[12px] font-bold text-white hover:bg-white/10 border-t border-white/16 whitespace-nowrap cursor-pointer"
-              >
-                설정
-              </button>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* ================= MOBILE BOTTOM (< md) ================= */}
-      <div className="md:hidden">
-        {/* Chat preview or expanded chat */}
-        <div
-          style={{ fontFamily: 'var(--font-editorial)' }}
-          className="pointer-events-auto absolute inset-x-3 bottom-[84px]"
-        >
-          {mobileChatOpen ? (
-            <section className="bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px] rounded-xl p-2.5">
-              <div className="flex items-center justify-between mb-1.5">
-                <strong className="text-[12px] text-[#F2D694]">광장 채팅</strong>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    data-emote-toggle
-                    onClick={() => setEmoteOpen((v) => !v)}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white/64 cursor-pointer"
-                    aria-label="이모트"
-                  >
-                    <Smile className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileChatOpen(false)}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white/64 cursor-pointer"
-                    aria-label="채팅 접기"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+              <div className="ph-portrait">
+                <div>
+                  <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
                 </div>
               </div>
-              {emoteOpen && (
-                <div data-emote-box className="flex gap-1 mb-2">
-                  {EMOTES.map((em) => (
-                    <button
-                      key={em.id}
-                      type="button"
-                      onClick={() => {
-                        onEmote(em.id);
-                        setEmoteOpen(false);
-                      }}
-                      className="flex-1 h-9 rounded-lg bg-white/8 text-[12px] font-bold text-white cursor-pointer"
-                    >
-                      {em.label}
+              <div className="flex-1 min-w-0">
+                <div className="ph-name">
+                  <b>Lv.{profile.level}</b>
+                  {profile.nickname}
+                </div>
+                <div className="ph-class">{profile.advancedClass ?? cls.name}</div>
+              </div>
+            </button>
+            <div
+              className="ph-exp ui-track"
+              role="progressbar"
+              aria-label="경험치"
+              aria-valuenow={expPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <span style={{ width: `${expPct}%` }} />
+            </div>
+          </section>
+
+          {/* Top-center: borrowed-day pill */}
+          <button
+            type="button"
+            onClick={onTriggerSunset}
+            disabled={sunsetActive}
+            title="클릭하여 일몰 연출 보기"
+            className={`ph-time ui-panel pointer-events-auto ${sunsetActive ? 'is-sunset' : ''}`}
+          >
+            <Sun className="w-[15px] h-[15px]" />
+            <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
+          </button>
+
+          {/* Top-right: currency + system */}
+          <div className="ph-sysbar ui-panel pointer-events-auto" role="toolbar" aria-label="재화와 시스템">
+            <span className="ph-sys-item" title="골드">
+              <Coins />
+              {profile.gold.toLocaleString()}G
+            </span>
+            <span className="ph-sys-item" title="별조각">
+              <Gem />
+              별조각 {profile.starShards.toLocaleString()}
+            </span>
+            <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 서버 전환`}>
+              CH.{currentChannel}
+            </button>
+            <button type="button" className="ph-sys-btn" onClick={onOpenSocialHub} aria-label="보상" title="보상">
+              <Gift />
+              {hubNotification && <span className="ui-dot" />}
+            </button>
+            <button type="button" className="ph-sys-btn" onClick={onOpenMail} aria-label="우편" title="우편">
+              <Mail />
+              {mailNotification && <span className="ui-dot" />}
+            </button>
+            <button type="button" className="ph-sys-btn" onClick={onOpenSettings} aria-label="설정" title="설정">
+              <Settings />
+            </button>
+          </div>
+
+          {/* Right: quest tracker + content entry */}
+          <div className="ph-right pointer-events-auto">
+            {!compactHud && (
+              <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
+                <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
+                  <ScrollText />
+                  퀘스트
+                  {claimableQuests > 0 && <span className="ui-dot" />}
+                </button>
+                {trackedQuests.length > 0 ? (
+                  <ul>
+                    {trackedQuests.map((r) => (
+                      <li key={r.def.id} className={r.done ? 'is-done' : undefined}>
+                        <span className="ph-q-box" />
+                        <span className="ph-q-title">{r.def.title}</span>
+                        <span className="ph-q-count">{r.done ? '완료' : `${r.current}/${r.def.target}`}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="ph-quest-empty">진행 중인 퀘스트가 없습니다.</div>
+                )}
+              </section>
+            )}
+            <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
+              <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords />} />
+              일던 자동사냥
+            </button>
+            <button type="button" onClick={onOpenBossRaid} className="ph-cta-sub ui-btn-sub">
+              <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
+              보스 레이드
+            </button>
+          </div>
+
+          <div className="ph-bottom">
+            {/* Bottom-left: chat (full panel, or one-line preview on short landscape) */}
+            {compactHud && !mobileChatOpen ? (
+              <button type="button" className="ph-chat-line ui-panel pointer-events-auto" onClick={() => setMobileChatOpen(true)}>
+                <MessageSquare />
+                <span>
+                  {lastChat ? (lastChat.system ? lastChat.text : `${lastChat.senderName}: ${lastChat.text}`) : '광장에 말 걸기...'}
+                </span>
+                <ChevronUp />
+              </button>
+            ) : (
+              <section aria-label="광장 채팅" className="ph-chat ui-panel pointer-events-auto">
+                <div className="flex items-center gap-1">
+                  <div className="ph-chat-tabs flex-1" role="group" aria-label="채팅 필터">
+                    {CHAT_TABS.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        aria-pressed={chatFilter === t.id}
+                        className="ph-chat-tab"
+                        onClick={() => setChatFilter(t.id)}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  {compactHud && (
+                    <button type="button" className="ui-btn-ghost w-7 h-7" onClick={() => setMobileChatOpen(false)} aria-label="채팅 접기">
+                      <X className="w-4 h-4" />
                     </button>
-                  ))}
+                  )}
+                </div>
+                {renderChatLog(visibleChats)}
+                {chatForm}
+              </section>
+            )}
+
+            {/* Bottom-center: quick slots (emotes 1~4, photo 5) */}
+            <div className="ph-quick-wrap">
+              <div className="ph-quick pointer-events-auto" role="toolbar" aria-label="퀵슬롯">
+                {EMOTES.map((em, i) => (
+                  <button
+                    key={em.id}
+                    type="button"
+                    className="ph-slot ui-panel"
+                    onClick={() => onEmote(em.id)}
+                    aria-label={`이모트 ${em.label}`}
+                  >
+                    {em.icon}
+                    <span className="ph-slot-key">{i + 1}</span>
+                    <span className="ph-slot-tip">{em.label}</span>
+                  </button>
+                ))}
+                {!compactHud && (
+                  <button type="button" className="ph-slot ui-panel" onClick={onOpenPhotoMode} aria-label="사진 모드">
+                    <Camera />
+                    <span className="ph-slot-key">5</span>
+                    <span className="ph-slot-tip">사진</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Bottom-right: menu bar (collapses to one button on short landscape) */}
+            <nav aria-label="광장 메뉴" className="ph-menu ui-panel pointer-events-auto">
+              {!compactHud &&
+                dockItems.map((it) => (
+                  <button key={it.key} type="button" onClick={it.onClick} className="ph-menu-btn">
+                    {it.icon}
+                    <span>{it.label}</span>
+                    {it.alert && <span className="ui-dot" />}
+                  </button>
+                ))}
+              {!compactHud && <span className="ph-menu-sep" aria-hidden />}
+              <button
+                type="button"
+                data-util-drawer-toggle
+                ref={utilToggleRef}
+                onClick={() => setUtilDrawerOpen((v) => !v)}
+                aria-expanded={utilDrawerOpen}
+                className="ph-menu-btn"
+              >
+                <Menu />
+                <span>메뉴</span>
+                {compactHud && menuHasAlert && <span className="ui-dot" />}
+              </button>
+
+              {utilDrawerOpen && (
+                <div data-util-drawer className={`ph-pop ui-panel ${compactHud ? 'is-grid' : ''}`}>
+                  {compactHud
+                    ? [...dockItems, ...utilItems.map((u) => ({ ...u, alert: false }))].map((it) => (
+                        <button
+                          key={it.key}
+                          type="button"
+                          className="ph-menu-btn"
+                          onClick={() => {
+                            setUtilDrawerOpen(false);
+                            it.onClick();
+                          }}
+                        >
+                          {it.icon}
+                          <span>{it.label}</span>
+                          {it.alert && <span className="ui-dot" />}
+                        </button>
+                      ))
+                    : utilItems.map((it) => (
+                        <button
+                          key={it.key}
+                          type="button"
+                          onClick={() => {
+                            setUtilDrawerOpen(false);
+                            it.onClick();
+                          }}
+                        >
+                          {it.icon}
+                          {it.label}
+                        </button>
+                      ))}
                 </div>
               )}
-              <ul className="h-[72px] overflow-y-auto no-scrollbar space-y-0.5 text-[12px] leading-[20px] mb-2">
-                {chats.slice(-20).map((m) => (
-                  <li key={m.id} className={m.system ? 'text-[#F2D694] font-semibold' : 'text-white'}>
-                    {!m.system && <b className="text-white/64 mr-1.5 font-semibold">{m.senderName}</b>}
-                    <span>{m.text}</span>
-                  </li>
-                ))}
-              </ul>
-              <form
-                onSubmit={submitChat}
-                className="flex items-center gap-1 p-0.5 bg-[#222B42] border border-white/16 rounded-lg"
-              >
-                <input
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  maxLength={100}
-                  placeholder="메시지 입력"
-                  className="flex-1 min-w-0 bg-transparent border-0 px-2 py-1 text-[12px] text-white placeholder:text-white/50 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  aria-label="보내기"
-                  className="w-8 h-8 rounded-md flex items-center justify-center text-white/64 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
-              </form>
+            </nav>
+          </div>
+        </div>
+      ) : (
+        /* ================= MOBILE PORTRAIT (< md) ================= */
+        <div className="text-ui-text">
+          {/* Top row: profile + time / channel */}
+          <div className="absolute inset-x-3 top-3 grid grid-cols-[1fr_92px] items-start gap-1.5">
+            <section aria-label="캐릭터 정보" className="ui-panel pointer-events-auto row-span-2 p-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-12 h-12 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
+                  <div className="scale-[0.95] translate-y-1">
+                    <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+                  </div>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-extrabold truncate leading-tight">
+                    <span className="mr-1">Lv.{profile.level}</span>
+                    {profile.nickname}
+                  </div>
+                  <div className="text-[12px] text-ui-text-2 truncate leading-tight mt-0.5">{profile.advancedClass ?? cls.name}</div>
+                  <div className="ui-track h-1 my-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct}>
+                    <span style={{ width: `${expPct}%` }} />
+                  </div>
+                  <div className="flex items-center gap-3 text-[12px] font-bold tabular-nums">
+                    <span className="flex items-center gap-1">
+                      <Coins className="w-3.5 h-3.5 text-ui-text-2" />
+                      {profile.gold.toLocaleString()}G
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Gem className="w-3.5 h-3.5 text-ui-text-2" />
+                      {profile.starShards}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </section>
-          ) : (
             <button
               type="button"
-              onClick={() => setMobileChatOpen(true)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#1E2944]/72 border border-white/16 backdrop-blur-[10px] flex items-center gap-2 text-left text-[12px] cursor-pointer"
+              onClick={onTriggerSunset}
+              disabled={sunsetActive}
+              className={`ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${
+                sunsetActive ? 'border-ui-point! text-ui-point' : ''
+              }`}
             >
-              <MessageSquare className="w-4 h-4 text-[#F2D694] shrink-0" />
-              <span className="flex-1 min-w-0 truncate text-white">
-                {lastChat ? (
-                  <>
-                    {!lastChat.system && <b className="text-white/64 mr-1">{lastChat.senderName}:</b>}
-                    <span className={lastChat.system ? 'text-[#F2D694]' : ''}>{lastChat.text}</span>
-                  </>
-                ) : (
-                  <span className="text-white/50">광장에 말 걸기...</span>
-                )}
-              </span>
-              <ChevronUp className="w-4 h-4 text-[#F2D694] shrink-0" />
+              <Sun className="w-3.5 h-3.5 shrink-0" />
+              <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={onOpenServer}
+              className="ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center tabular-nums cursor-pointer"
+            >
+              CH.{currentChannel}
+            </button>
+          </div>
 
-        {/* Mobile Bottom Bar: [보스 / 일던 / 메뉴] <-> In-place horizontal scroll square menu bar */}
-        <div
-          style={{ fontFamily: 'var(--font-editorial)' }}
-          className="pointer-events-auto absolute inset-x-3 bottom-3"
-        >
-          {mobileMenuOpen ? (
-            <div
-              data-mobile-menu
-              className="flex flex-nowrap overflow-x-auto no-scrollbar gap-1 p-1 rounded-xl bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
-            >
-              {mobileSquareItems.map((it) => (
-                <button
-                  key={it.key}
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    it.onClick();
-                  }}
-                  className="relative flex-none w-[54px] h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-bold text-white whitespace-nowrap cursor-pointer active:bg-white/10"
-                >
-                  <span className="text-[#F2D694]">{it.icon}</span>
-                  <span>{it.label}</span>
-                  {it.alert && <span className="w-1.5 h-1.5 rounded-full bg-[#E5A032] absolute top-1 right-1" />}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <nav
-              aria-label="주 행동"
-              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#1E2944]/88 border border-white/16 backdrop-blur-[10px]"
-            >
+          {/* Chat preview or expanded chat */}
+          <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">
+            {mobileChatOpen ? (
+              <section className="ui-panel p-2.5">
+                <div className="flex items-center justify-between mb-1.5">
+                  <strong className="text-[12px]">광장 채팅</strong>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-emote-toggle
+                      onClick={() => setEmoteOpen((v) => !v)}
+                      className="ui-btn-ghost w-8 h-8"
+                      aria-label="이모트"
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+                    <button type="button" onClick={() => setMobileChatOpen(false)} className="ui-btn-ghost w-8 h-8" aria-label="채팅 접기">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                {emoteOpen && (
+                  <div data-emote-box className="flex gap-1 mb-2">
+                    {EMOTES.map((em) => (
+                      <button
+                        key={em.id}
+                        type="button"
+                        onClick={() => {
+                          onEmote(em.id);
+                          setEmoteOpen(false);
+                        }}
+                        className="ui-btn-sub flex-1 h-9 text-[12px]"
+                      >
+                        {em.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {renderChatLog(chats.slice(-30))}
+                {chatForm}
+              </section>
+            ) : (
               <button
                 type="button"
-                onClick={onOpenBossRaid}
-                className="min-h-[54px] rounded-lg border border-white/16 flex flex-col items-center justify-center gap-1 font-accent text-[14px] text-white cursor-pointer"
+                onClick={() => setMobileChatOpen(true)}
+                className="ui-panel w-full min-h-[44px] px-3 flex items-center gap-2 text-left text-[12px] cursor-pointer"
               >
-                <span className="text-[#F2D694] flex items-center">
-                  <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px] text-[#F2D694]" />} />
+                <MessageSquare className="w-4 h-4 text-ui-text-2 shrink-0" />
+                <span className="flex-1 min-w-0 truncate">
+                  {lastChat ? (
+                    <>
+                      {!lastChat.system && <b className="text-ui-text-2 mr-1">{lastChat.senderName}:</b>}
+                      <span className={lastChat.system ? 'text-ui-point' : ''}>{lastChat.text}</span>
+                    </>
+                  ) : (
+                    <span className="text-ui-text-3">광장에 말 걸기...</span>
+                  )}
                 </span>
-                <span>보스</span>
+                <ChevronUp className="w-4 h-4 text-ui-text-2 shrink-0" />
               </button>
-              <button
-                type="button"
-                onClick={onEnterDungeon}
-                className="min-h-[54px] rounded-lg bg-[#E5A032] text-[#191610] flex flex-col items-center justify-center gap-1 font-accent text-[14px] cursor-pointer"
-              >
-                <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
-                <span>일던</span>
-              </button>
-              <button
-                type="button"
-                data-mobile-menu-toggle
-                onClick={() => setMobileMenuOpen(true)}
-                aria-expanded={mobileMenuOpen}
-                className="relative min-h-[54px] rounded-lg flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-white cursor-pointer"
-              >
-                <LayoutGrid className="w-[18px] h-[18px] text-[#F2D694]" />
-                <span>메뉴</span>
-                {menuHasAlert && <span className="w-2 h-2 rounded-full bg-[#E5A032] absolute top-2 right-5" />}
-              </button>
-            </nav>
-          )}
+            )}
+          </div>
+
+          {/* Bottom bar: [보스 / 일던 / 메뉴] ↔ horizontal menu strip */}
+          <div className="pointer-events-auto absolute inset-x-3 bottom-3">
+            {mobileMenuOpen ? (
+              <div data-mobile-menu className="ui-panel flex flex-nowrap overflow-x-auto no-scrollbar gap-1 p-1">
+                {mobileSquareItems.map((it) => (
+                  <button
+                    key={it.key}
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      it.onClick();
+                    }}
+                    className="relative flex-none w-[54px] h-[54px] rounded-lg border border-ui-line flex flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-bold whitespace-nowrap cursor-pointer active:bg-ui-hover [&_svg]:w-4 [&_svg]:h-4"
+                  >
+                    {it.icon}
+                    <span>{it.label}</span>
+                    {it.alert && <span className="ui-dot absolute top-1 right-1 w-1.5! h-1.5!" />}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <nav aria-label="주 행동" className="ui-panel grid grid-cols-3 gap-1 p-1">
+                <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+                  <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px]" />} />
+                  <span>보스</span>
+                </button>
+                <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
+                  <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
+                  <span>일던</span>
+                </button>
+                <button
+                  type="button"
+                  data-mobile-menu-toggle
+                  ref={mobileMenuToggleRef}
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-expanded={mobileMenuOpen}
+                  className="ui-btn-ghost relative min-h-[54px] flex-col gap-1 text-[12px] text-ui-text!"
+                >
+                  <LayoutGrid className="w-[18px] h-[18px]" />
+                  <span>메뉴</span>
+                  {menuHasAlert && <span className="ui-dot absolute top-2 right-5" />}
+                </button>
+              </nav>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -19,6 +19,8 @@ import { DraggableModalShell } from './DraggableModalShell';
 const POTION_SHOP_BUNDLES = [5, 10] as const;
 /** Quantities offered by the potion crafting footer */
 const POTION_CRAFT_QUANTITIES = [1, 5] as const;
+/** Always 4 rows tall on two-column widths, so switching tabs or pages never resizes the shop */
+const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[58px] sm:h-[256px]';
 
 /** 2-column grid fills row by row: interleave so HP stays in the left column and MP in the right */
 const POTION_SHOP_ORDER: PotionId[] = (() => {
@@ -283,6 +285,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
 
   return (
     <DraggableModalShell
+      variant="shop"
       eyebrow="Shop"
       title="상점"
       onClose={onClose}
@@ -340,7 +343,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       </div>
 
       {shopCat === 'consumable' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" data-testid="potion-shop">
+        <div className={SHOP_GRID} data-testid="potion-shop">
           {POTION_SHOP_ORDER.map((id) => {
             const def = POTION_DEFS[id];
             const locked = profile.level < def.minLevel;
@@ -432,7 +435,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       )}
 
       {/* Compact 2-column x 4-row grid with price directly on buy button */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${shopCat === 'consumable' ? 'hidden' : ''}`}>
+      <div className={shopCat === 'consumable' ? 'hidden' : SHOP_GRID}>
         {pageItems.map((item) => {
           const owned = isOwned(item);
           const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;
@@ -446,7 +449,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-[13px] font-bold text-[#1A2238] truncate">{item.name}</div>
-                <div className="text-[12px] text-[#4A5170] truncate mt-0.5">{item.description}</div>
+                <div className="text-[12px] text-[#4A5170] truncate mt-0.5" title={item.description}>{item.description}</div>
               </div>
               <button
                 type="button"

@@ -28,6 +28,9 @@
 
 ## 2. 커밋 기반 상세 업데이트 로그
 
+### 🏪 상점창 폭 축소 (`2026-12-11`)
+* 폭 720px → 620px. 소모품·장비·코스튬 모두 4줄 높이로 고정해 탭을 바꿔도 창 크기가 그대로. 잘리는 장비·코스튬 설명은 마우스를 올리면 전체 표시. [화면](./assets/shop/shop-narrow.jpg)
+
 ### 🧴 상점 물약 아이콘 (`2026-12-11`)
 * 상점 소모품 탭의 HP/MP 글자 칸을 물약 그림으로 교체. 색 = 종류, 병 모양 = 등급. [화면](./assets/shop/potion-icons.jpg)
 * 임시 에셋: "Fantasy Potion Icons (FREE)" by TheSquawkyRaven (상업 이용 가능, 묶음 재배포 금지). 사용 중인 6개만 `public/assets/icons/potions/`에 라이선스와 함께 포함.

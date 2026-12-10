@@ -31,6 +31,8 @@ interface Props {
   profile: CharacterProfile;
   hud: BossRaidHudSnapshot;
   leaderboard: RaidRankEntry[];
+  /** This week's loot for this boss was already taken: the clear only counts for ranking. */
+  rewardLocked: boolean;
   onMoveDir: (dx: number, dy: number) => void;
   onBasicAttack: () => void;
   /** Loadout slot index (docs/13 §2). */
@@ -47,6 +49,7 @@ export const BossRaidHUD: React.FC<Props> = ({
   profile,
   hud,
   leaderboard,
+  rewardLocked,
   onMoveDir,
   onBasicAttack,
   onSkill,
@@ -359,10 +362,10 @@ export const BossRaidHUD: React.FC<Props> = ({
               <div className="editorial-card p-3">
                 <div className="text-[10px] font-bold text-[#8A8DA0] uppercase tracking-wider">획득 재화</div>
                 <div className="font-bold text-[#1A2238] mt-1 tabular-nums">
-                  +{hud.reward.gold}G · 강화석 +{hud.reward.enhanceStones} · 조각 +{hud.reward.starShards}
+                  {rewardLocked ? '이번 주 보상 수령 완료' : <>+{hud.reward.gold}G · 강화석 +{hud.reward.enhanceStones} · 조각 +{hud.reward.starShards}</>}
                 </div>
               </div>
-              <div
+              {!rewardLocked && <div
                 className="rarity-card relative overflow-hidden p-3"
                 style={{ ['--rarity' as string]: RARITY_META[hud.reward.epicDrop.rarity].color } as React.CSSProperties}
               >
@@ -370,7 +373,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                 <div className="font-bold mt-1" style={{ color: RARITY_META[hud.reward.epicDrop.rarity].color }}>
                   {hud.reward.epicDrop.name}
                 </div>
-              </div>
+              </div>}
             </div>
 
             <div className="editorial-card p-3.5">
@@ -397,7 +400,7 @@ export const BossRaidHUD: React.FC<Props> = ({
               onClick={() => onExitPlaza(true)}
               className="fantasy-btn-gold w-full h-12 text-sm flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4" /> 보상 수령 &amp; 광장으로 귀환
+              <Sparkles className="w-4 h-4" /> {rewardLocked ? '기록 남기고 광장으로 귀환' : <>보상 수령 &amp; 광장으로 귀환</>}
             </button>
           </div>
         </div>

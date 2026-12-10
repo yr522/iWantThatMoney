@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { Mail } from 'lucide-react';
+import { WELCOME_MAIL } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
-  offlineRewardAvailable: boolean;
+  /** Pending idle reward, or null when there is none. */
+  offlineReward: { gold: number; enhanceStones: number } | null;
+  welcomeClaimed: boolean;
   onClaimOfflineReward: () => void;
+  onClaimWelcome: () => void;
   onClose: () => void;
 }
 
@@ -18,18 +22,23 @@ interface MailEntry {
   isOffline?: boolean;
 }
 
-export const MailModal: React.FC<Props> = ({ offlineRewardAvailable, onClaimOfflineReward, onClose }) => {
+export const MailModal: React.FC<Props> = ({
+  offlineReward,
+  welcomeClaimed,
+  onClaimOfflineReward,
+  onClaimWelcome,
+  onClose,
+}) => {
   const [selectedMailIdx, setSelectedMailIdx] = useState(0);
-  const [claimedMailIds, setClaimedMailIds] = useState<string[]>([]);
 
   const mails: MailEntry[] = [
-    ...(offlineRewardAvailable
+    ...(offlineReward
       ? [
           {
             id: 'offline_reward',
             from: '시스템',
             title: '오프라인 방치 수확 보상',
-            reward: '180G · 강화석 x3',
+            reward: `${offlineReward.gold.toLocaleString()}G · 강화석 x${offlineReward.enhanceStones}`,
             exp: 'D-7',
             msg: '접속하지 않은 동안 모험가가 자동으로 모아둔 전리품입니다. 사냥 중 쓴 물약 비용(예상치)을 뺀 순수익이 지급됩니다.',
             isOffline: true,
@@ -37,20 +46,20 @@ export const MailModal: React.FC<Props> = ({ offlineRewardAvailable, onClaimOffl
         ]
       : []),
     {
-      id: 'welcome_mail',
+      id: WELCOME_MAIL.id,
       from: '운영팀',
       title: '솔라리스 광장 환영 선물',
-      reward: '별조각 10',
+      reward: `별조각 ${WELCOME_MAIL.starShards}`,
       exp: 'D-13',
       msg: '모라토리엄 : 빌린 낮의 도시에 오신 것을 환영합니다. 즐거운 모험 되세요!',
     },
   ];
 
   const curMail = mails[Math.min(selectedMailIdx, Math.max(0, mails.length - 1))] ?? null;
-  const isClaimed = (m: MailEntry) => !m.isOffline && claimedMailIds.includes(m.id);
+  const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
   const handleClaimMail = (m: MailEntry) => {
     if (m.isOffline) onClaimOfflineReward();
-    else setClaimedMailIds((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]));
+    else onClaimWelcome();
   };
 
   return (

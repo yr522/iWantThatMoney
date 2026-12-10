@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check } from 'lucide-react';
 import type { CharacterProfile, EquipmentItem, MarketListing } from '@moratorium/shared';
-import { MARKET_FEE_RATE, RARITY_META } from '@moratorium/shared';
+import { MARKET_FEE_RATE, RARITY_META, appraiseMarketPrice, computeMarketNetGold } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -9,7 +9,7 @@ interface Props {
   listings: MarketListing[];
   onClose: () => void;
   onBuyListing: (listingId: string) => { ok: boolean; msg: string };
-  onSellEquipment: (item: EquipmentItem, price: number) => { ok: boolean; msg: string };
+  onSellEquipment: (item: EquipmentItem) => { ok: boolean; msg: string };
 }
 
 export const MarketLifeModal: React.FC<Props> = ({
@@ -21,7 +21,8 @@ export const MarketLifeModal: React.FC<Props> = ({
 }) => {
   const [tab, setTab] = useState<'market' | 'sell'>('market');
   const [query, setQuery] = useState('');
-  const [sellPrice, setSellPrice] = useState(180);
+  /** Enhanced or rare+ gear needs a second click: selling cannot be undone. */
+  const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
@@ -50,7 +51,7 @@ export const MarketLifeModal: React.FC<Props> = ({
               onClick={() => setTab('sell')}
               className="px-4 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] cursor-pointer"
             >
-              내 물품 등록
+              장비 판매
             </button>
           </>
         ) : undefined
@@ -82,7 +83,7 @@ export const MarketLifeModal: React.FC<Props> = ({
           {(
             [
               { id: 'market', label: '거래소' },
-              { id: 'sell', label: '내 물품 등록' },
+              { id: 'sell', label: '장비 판매' },
             ] as const
           ).map((t) => (
             <button
@@ -188,16 +189,8 @@ export const MarketLifeModal: React.FC<Props> = ({
       {/* TAB 2: SELL EQUIPMENT */}
       {tab === 'sell' && (
         <div className="space-y-3">
-          <div className="bg-white border border-[#EADFC8] rounded-xl p-3 flex items-center justify-between gap-3">
-            <span className="text-[13px] font-bold text-[#4A5170]">등록 희망가 (G)</span>
-            <input
-              type="number"
-              min={10}
-              max={999999}
-              value={sellPrice}
-              onChange={(e) => setSellPrice(Math.max(10, Number(e.target.value) || 10))}
-              className="w-32 px-3 py-1.5 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-right text-[13px] font-bold tabular-nums"
-            />
+          <div className="bg-white border border-[#EADFC8] rounded-xl p-3 text-[12px] text-[#4A5170]">
+            장비는 감정가에 바로 팔립니다. 수수료 {Math.round(MARKET_FEE_RATE * 100)}%를 뺀 골드를 받으며, 강화 단계는 가격에 반영되지 않습니다.
           </div>
           <div className="max-h-[240px] overflow-y-auto no-scrollbar space-y-2">
             {inventory.length === 0 ? (
@@ -219,12 +212,20 @@ export const MarketLifeModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const res = onSellEquipment(item, sellPrice);
+                      const risky = item.enhanceLevel > 0 || item.rarity === 'rare' || item.rarity === 'epic';
+                      if (risky && confirmSellId !== item.id) {
+                        setConfirmSellId(item.id);
+                        return;
+                      }
+                      setConfirmSellId(null);
+                      const res = onSellEquipment(item);
                       setToast({ text: res.msg, ok: res.ok });
                     }}
                     className="px-3.5 py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer"
                   >
-                    {sellPrice.toLocaleString()}G 등록
+                    {confirmSellId === item.id
+                      ? '한 번 더 눌러 판매'
+                      : `${computeMarketNetGold(appraiseMarketPrice(item)).netGold.toLocaleString()}G에 판매`}
                   </button>
                 </div>
               ))

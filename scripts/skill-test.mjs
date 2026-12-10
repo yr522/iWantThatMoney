@@ -329,5 +329,19 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   ok(c.hpBelow > 0 && c.hpBelow < 1, 'companion heal: HP threshold in (0, 1)');
 }
 
+// --- reward guards (docs/11 §17): market appraisal, weekly boss loot ---
+{
+  const gear = (rarity, ilvl, enhanceLevel = 0) => ({ id: 'x', rarity, ilvl, enhanceLevel });
+  eq(S.appraiseMarketPrice(gear('epic', 16)), 360, 'market: price = dismantle gold x2');
+  eq(S.appraiseMarketPrice(gear('epic', 16, 10)), 360, 'market: enhancement adds no value');
+  ok(S.computeMarketNetGold(S.appraiseMarketPrice(gear('epic', 16))).netGold < 420, 'market: resale below the 420G listing (no buy-sell loop)');
+  const mon = Date.parse('2026-12-07T00:00:00+09:00');
+  const key = S.getKstWeekKey(mon);
+  ok(S.canClaimWeeklyReward(undefined, mon), 'raid: first clear pays');
+  ok(!S.canClaimWeeklyReward(key, mon + 6 * 86400000), 'raid: same KST week pays once');
+  ok(S.canClaimWeeklyReward(key, mon + 7 * 86400000), 'raid: reopens next Monday');
+  ok(!S.canClaimWeeklyReward(key, mon - 86400000), 'raid: rewound clock stays locked');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

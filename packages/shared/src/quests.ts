@@ -169,6 +169,11 @@ export function getKstWeekKey(nowMs: number = Date.now()): string {
   return new Date(kst.getTime() - sinceMonday * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** Weekly boss rewards: once per boss per KST week. The key only moves forward, so a rewound clock cannot re-open it. */
+export function canClaimWeeklyReward(claimedWeekKey: string | undefined, nowMs: number = Date.now()): boolean {
+  return !claimedWeekKey || getKstWeekKey(nowMs) > claimedWeekKey;
+}
+
 function kstDateKey(nowMs: number): string {
   return new Date(nowMs + KST_OFFSET_MS).toISOString().slice(0, 10);
 }

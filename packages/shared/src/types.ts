@@ -218,6 +218,10 @@ export interface CharacterProfile {
   bookmarkedOcs?: SocialBookmark[];
   oathPartner?: { id: string; nickname: string; date: string } | null;
   blockedIds?: string[];
+  /** One-time mail rewards already granted (e.g. the welcome gift). */
+  claimedMailIds?: string[];
+  /** KST week key (see getKstWeekKey) of the last weekly-boss reward taken, per boss. */
+  raidRewardWeeks?: Partial<Record<BossId, string>>;
   appearance: AvatarAppearance;
   equippedGear?: EquippedGear;
   inventory?: EquipmentItem[];

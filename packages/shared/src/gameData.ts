@@ -762,6 +762,18 @@ export function dismantleItems(items: readonly EquipmentItem[]): { gold: number;
   return { gold, stones };
 }
 
+/**
+ * Market appraisal: equipment sells at a fixed price, never a player-chosen one (there is no buyer to haggle with).
+ * Gold only, twice the dismantle gold; dismantling stays the way to get enhance stones. Enhancement adds nothing.
+ */
+export const MARKET_PRICE_DISMANTLE_MULT = 2;
+export function appraiseMarketPrice(item: EquipmentItem): number {
+  return dismantleItems([item]).gold * MARKET_PRICE_DISMANTLE_MULT;
+}
+
+/** System mail granted once per character. */
+export const WELCOME_MAIL = { id: 'welcome_mail', starShards: 10 } as const;
+
 export const BOSS_EPIC_PITY_THRESHOLD = 5;
 export const BASE_CRIT_DAMAGE_MULT = 1.5; // 150% base critical hit damage
 export const MAX_EQUIP_CRIT_RATE = 45; // % cap from equipment + set bonuses

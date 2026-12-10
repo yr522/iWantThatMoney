@@ -49,6 +49,10 @@ import {
   findBestGearLoadout,
   migrateGearAndAppearance,
   COOKING_RECIPES,
+  WELCOME_MAIL,
+  appraiseMarketPrice,
+  canClaimWeeklyReward,
+  getKstWeekKey,
   applyQuestEvent,
   claimQuestEntry,
   countClaimableQuests,
@@ -1166,12 +1170,14 @@ export function App() {
     if (claimReward && bossHud?.status === 'victory' && bossHud.reward && profile) {
       const r = bossHud.reward;
       const clearSec = bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1));
+      // Re-runs are for the record only, so a slower clear must not overwrite your best time.
+      const bestSec = Math.min(clearSec, ...raidLeaderboard.filter((x) => x.isSelf).map((x) => x.clearTimeSec));
       const nextBoard = [
         ...raidLeaderboard.filter((e) => !e.isSelf),
         {
           nickname: profile.nickname,
           className: STARTER_CLASSES[profile.classId].name,
-          clearTimeSec: clearSec,
+          clearTimeSec: bestSec,
           isSelf: true,
         },
       ]
@@ -1181,7 +1187,8 @@ export function App() {
       localStorage.setItem(STORAGE_RAID_RANK_KEY, JSON.stringify(nextBoard));
 
       setProfile((prev) => {
-        if (!prev) return prev;
+        // Ranking and quest progress count on every clear; loot only once per boss per week.
+        if (!prev || !canClaimWeeklyReward(prev.raidRewardWeeks?.[selectedBossId])) return prev;
         const gained = applyExpGain(prev.level, prev.exp, r.exp, prev.honorPoints);
         const existingInv = prev.inventory ?? [];
         const hasSpace = existingInv.length < BAG_MAX_SLOTS;
@@ -1190,6 +1197,7 @@ export function App() {
         return {
           ...prev,
           title: '탐욕을 꺾은 자',
+          raidRewardWeeks: { ...prev.raidRewardWeeks, [selectedBossId]: getKstWeekKey() },
           level: gained.level,
           exp: gained.exp,
           maxExp: gained.maxExp,
@@ -1246,6 +1254,18 @@ export function App() {
         lastActiveAt: now,
         gold: prev.gold + reward.gold,
         enhanceStones: (prev.enhanceStones ?? 0) + reward.enhanceStones,
+      };
+    });
+  };
+
+  const handleClaimWelcomeMail = () => {
+    setProfile((prev) => {
+      if (!prev || prev.claimedMailIds?.includes(WELCOME_MAIL.id)) return prev;
+      audioManager.playCoin();
+      return {
+        ...prev,
+        starShards: prev.starShards + WELCOME_MAIL.starShards,
+        claimedMailIds: [...(prev.claimedMailIds ?? []), WELCOME_MAIL.id],
       };
     });
   };
@@ -1350,11 +1370,12 @@ export function App() {
     return { ok: true, msg: `거래소에서 「${target.itemName}」을(를) 구매했습니다!` };
   };
 
-  const handleSellEquipment = (item: EquipmentItem, price: number): { ok: boolean; msg: string } => {
-    const { netGold } = computeMarketNetGold(price);
+  const handleSellEquipment = (item: EquipmentItem): { ok: boolean; msg: string } => {
+    if (!profile?.inventory?.some((i) => i.id === item.id)) return { ok: false, msg: '이미 가방에 없는 장비입니다.' };
+    const { netGold } = computeMarketNetGold(appraiseMarketPrice(item));
     const feePct = Math.round(MARKET_FEE_RATE * 100);
     setProfile((prev) => {
-      if (!prev) return prev;
+      if (!prev?.inventory?.some((i) => i.id === item.id)) return prev;
       return {
         ...prev,
         gold: prev.gold + netGold,
@@ -1565,6 +1586,7 @@ export function App() {
             profile={profile}
             hud={bossHud}
             leaderboard={raidLeaderboard}
+            rewardLocked={!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId])}
             onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
             onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
             onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
@@ -1635,6 +1657,9 @@ export function App() {
 
             <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
               <div>• <strong>보스 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「{BOSS_ROSTER[selectedBossId].rewardTitle}」</strong></div>
+              {!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId]) && (
+                <div className="font-black text-[#C2410C]">이번 주 보상은 받았습니다. 월요일 0시(KST)까지는 기록 도전만 가능합니다.</div>
+              )}
             </div>
 
             <label className="flex items-center justify-between bg-[#F6EEDC] border-2 border-[#C9963B] rounded p-3 cursor-pointer">
@@ -1776,8 +1801,10 @@ export function App() {
 
       {mailOpen && (
         <MailModal
-          offlineRewardAvailable={offlineRewardAvailable}
+          offlineReward={offlineRewardAvailable ? calculateOfflineReward(profile.level, offlinePendingSec) : null}
+          welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}
+          onClaimWelcome={handleClaimWelcomeMail}
           onClose={() => setMailOpen(false)}
         />
       )}

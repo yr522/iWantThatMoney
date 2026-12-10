@@ -575,7 +575,8 @@ export class DungeonScene {
     fallbackBg.rect(-ARENA_W, 355, ARENA_W * 6, 275).fill(assets.fallbackGroundHex);
     this.bgFarLayer.addChild(fallbackBg);
 
-    const isForest = this.zone.id === 'zone1_forest';
+    // tree placement is laid out for the forest art, which the starter dungeon reuses
+    const isForest = assets.midPrimary === DUNGEON_ZONES.zone1_forest.assets.midPrimary;
 
     void Promise.all([
       this.safeLoadTexture(assets.bg, true),
@@ -611,6 +612,7 @@ export class DungeonScene {
       if (mid1Tex || mid2Tex) {
         this.bgMidLayer.removeChildren();
         const midAnchors: Record<DungeonZoneId, { a1: number; a2: number }> = {
+          zone0_meadow: { a1: 1.0, a2: 1.0 },
           zone1_forest: { a1: 1.0, a2: 1.0 },
           zone2_river: { a1: 0.972, a2: 0.825 },
           zone3_wheat: { a1: 0.988, a2: 0.842 },
@@ -732,6 +734,7 @@ export class DungeonScene {
       if (floorTex) {
         // Measured solid (>=50% width opaque) vertical bounds per zone floor PNG
         const floorBounds: Record<DungeonZoneId, { solidTop: number; solidBot: number }> = {
+          zone0_meadow: { solidTop: 518, solidBot: 670 },
           zone1_forest: { solidTop: 518, solidBot: 670 },
           zone2_river: { solidTop: 497, solidBot: 723 },
           zone3_wheat: { solidTop: 484, solidBot: 723 },

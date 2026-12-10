@@ -88,6 +88,7 @@ export interface CosmeticDef {
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
 
 export type GearSetId =
+  | 'novice_meadow'
   | 'dawn_forest'
   | 'willow_river'
   | 'golden_wheat'
@@ -116,7 +117,8 @@ export interface GearSetBonus {
 export interface GearSetDef {
   id: GearSetId;
   zoneId: DungeonZoneId;
-  tier: 1 | 2 | 3 | 4 | 5;
+  /** 0 = beginner set from the Lv.1–3 starter dungeon */
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
   name: string;
   themeTag: string;
   reqLevel: number;
@@ -124,6 +126,10 @@ export interface GearSetDef {
   pieceNames: Record<SetEquipSlot, string>;
   bonus2: GearSetBonus;
   bonus4: GearSetBonus;
+  /** Slots this set's zone can drop (default: every slot) */
+  dropSlots?: readonly EquipSlot[];
+  /** Every drop from this set's zone has this rarity (no affixes, boss epic pity untouched) */
+  fixedRarity?: ItemRarity;
 }
 
 export interface EquipmentItem {
@@ -395,6 +401,7 @@ export interface PlazaPlayerSnapshot {
 }
 
 export type DungeonZoneId =
+  | 'zone0_meadow'
   | 'zone1_forest'
   | 'zone2_river'
   | 'zone3_wheat'
@@ -441,6 +448,11 @@ export interface DungeonZoneDef {
   dropSummary: string;
   bossTitle: string;
   isCultistZone?: boolean;
+  /**
+   * Starter dungeon outside the zone 1–5 progression (docs/11 §18): not in DUNGEON_ZONE_LIST, so the
+   * pacing curve, offline rewards and under-level reward caps never see it.
+   */
+  isStarter?: boolean;
   assets: {
     bg: string;
     floor: string;

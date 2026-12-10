@@ -343,5 +343,37 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   ok(!S.canClaimWeeklyReward(key, mon - 86400000), 'raid: rewound clock stays locked');
 }
 
+// --- starter dungeon (docs/11 §18): easy Lv.1–3 zone outside the progression, beginner set drops ---
+{
+  const z0 = S.DUNGEON_ZONES.zone0_meadow;
+  const z1 = S.DUNGEON_ZONES.zone1_forest;
+  ok(z0.isStarter && !S.DUNGEON_ZONE_LIST.includes(z0), 'starter: kept out of the progression list');
+  eq(S.DUNGEON_SELECT_LIST[0].id, 'zone0_meadow', 'starter: listed first in dungeon select');
+  ok(z0.mobBaseHp < z1.mobBaseHp && z0.bossBaseHp < z1.bossBaseHp && z0.mobBaseAtk < z1.mobBaseAtk && z0.bossBaseAtk < z1.bossBaseAtk, 'starter: easier than zone 1');
+  eq([1, 3].map((l) => S.getRecommendedDungeonForLevel(l).id), ['zone0_meadow', 'zone0_meadow'], 'starter: recommended at Lv.1–3');
+  eq(S.getRecommendedDungeonForLevel(4).id, 'zone1_forest', 'starter: Lv.4 moves on to zone 1');
+  eq(S.getRecommendedZoneForLevel(1).id, 'zone1_forest', 'starter: offline income / reward caps still use zone 1');
+  const set = S.GEAR_SETS.novice_meadow;
+  const allowed = new Set(['weapon', 'head', 'top', 'bottom', 'shoes']);
+  const slots = new Set();
+  let allCommon = true;
+  let pityKept = true;
+  let weaker = true;
+  for (let i = 0; i < 400; i++) {
+    const { item, nextBossEpicPityCount } = S.rollEquipmentDropForZone('zone0_meadow', i % 2 === 0, { bossEpicPityCount: 3 });
+    slots.add(item.slot);
+    if (item.rarity !== 'common' || item.affixes.length > 0) allCommon = false;
+    if (nextBossEpicPityCount !== 3) pityKept = false;
+    const ref = S.rollEquipmentDropForZone('zone1_forest', false, { slot: item.slot, forceRarity: 'common', forceCritStat: 'critRate' }).item;
+    const sum = (x) => x.atk + x.def + x.hp;
+    if (sum(item) > sum(ref)) weaker = false;
+  }
+  eq([...slots].sort(), [...allowed].sort(), 'starter: drops weapon / head / top / bottom / shoes only');
+  ok(allCommon, 'starter: every drop is common with no affixes');
+  ok(pityKept, 'starter: boss drops leave the epic pity counter alone');
+  ok(weaker, 'starter: beginner gear is weaker than zone 1 gear');
+  ok(set.bonus4.atk < S.GEAR_SETS.dawn_forest.bonus4.atk && set.bonus2.hp < S.GEAR_SETS.dawn_forest.bonus2.hp, 'starter: set bonus lighter than zone 1');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

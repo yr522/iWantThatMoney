@@ -780,6 +780,27 @@ export const MAX_EQUIP_CRIT_RATE = 45; // % cap from equipment + set bonuses
 export const MAX_EQUIP_CRIT_DAMAGE = 150; // +150% cap from equipment + set bonuses (max 300% total)
 
 export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
+  novice_meadow: {
+    id: 'novice_meadow',
+    zoneId: 'zone0_meadow',
+    tier: 0,
+    name: '견습 모험가 세트',
+    themeTag: 'Zone 0 · 첫걸음',
+    reqLevel: 1,
+    ilvl: 1,
+    pieceNames: {
+      head: '견습생 천 두건',
+      top: '견습생 누비 상의',
+      bottom: '견습생 무명 바지',
+      gloves: '견습생 천 장갑',
+      shoes: '견습생 가죽 신발',
+    },
+    bonus2: { hp: 15, summary: '최대 HP +15' },
+    bonus4: { atk: 4, def: 3, summary: '공격력 +4 · 방어력 +3' },
+    // weapon + 4 set pieces only (no gloves / face / neck), always common
+    dropSlots: ['weapon', 'head', 'top', 'bottom', 'shoes'],
+    fixedRarity: 'common',
+  },
   dawn_forest: {
     id: 'dawn_forest',
     zoneId: 'zone1_forest',
@@ -873,6 +894,7 @@ export const GEAR_SETS: Record<GearSetId, GearSetDef> = {
 };
 
 export const GEAR_SET_BY_ZONE: Record<DungeonZoneId, GearSetDef> = {
+  zone0_meadow: GEAR_SETS.novice_meadow,
   zone1_forest: GEAR_SETS.dawn_forest,
   zone2_river: GEAR_SETS.willow_river,
   zone3_wheat: GEAR_SETS.golden_wheat,
@@ -914,6 +936,7 @@ export function isEquipSlot(value: unknown): value is EquipSlot {
 
 /** Standalone pieces (weapon/face/neck) drop without a set. 5 zones x 3 slots. */
 export const STANDALONE_GEAR_NAMES: Record<DungeonZoneId, Record<StandaloneEquipSlot, string>> = {
+  zone0_meadow: { weapon: '견습생 목검', face: '견습생 안대', neck: '견습생 끈 목걸이' },
   zone1_forest: { weapon: '숲길 수련 장검', face: '이끼빛 수련 안대', neck: '초원의 새싹 목걸이' },
   zone2_river: { weapon: '청류 나루터 검', face: '강변 물안개 가면', neck: '나루터 진주 목걸이' },
   zone3_wheat: { weapon: '황금 이삭 대검', face: '풍차지기 황동 안경', neck: '수확제의 호박 목걸이' },
@@ -921,16 +944,17 @@ export const STANDALONE_GEAR_NAMES: Record<DungeonZoneId, Record<StandaloneEquip
   zone5_iris: { weapon: '황혼빛 성좌 검', face: '보랏빛 들꽃 베일', neck: '별빛 황혼의 성배 목걸이' },
 };
 
-/** Weighted random slot pick driven by SLOT_DEFS[slot].dropWeight. */
-export function pickDropSlot(rand: () => number = Math.random): EquipSlot {
+/** Weighted random slot pick driven by SLOT_DEFS[slot].dropWeight, limited to `slots`. */
+export function pickDropSlot(rand: () => number = Math.random, slots: readonly EquipSlot[] = EQUIP_SLOTS): EquipSlot {
+  const pool = slots.length > 0 ? slots : EQUIP_SLOTS;
   let total = 0;
-  for (const s of EQUIP_SLOTS) total += SLOT_DEFS[s].dropWeight;
+  for (const s of pool) total += SLOT_DEFS[s].dropWeight;
   let roll = rand() * total;
-  for (const s of EQUIP_SLOTS) {
+  for (const s of pool) {
     roll -= SLOT_DEFS[s].dropWeight;
     if (roll < 0) return s;
   }
-  return EQUIP_SLOTS[EQUIP_SLOTS.length - 1];
+  return pool[pool.length - 1];
 }
 
 const PREFIX_POOL: ReadonlyArray<{
@@ -1117,6 +1141,59 @@ export function applyExpGain(
 }
 
 export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
+  zone0_meadow: {
+    id: 'zone0_meadow',
+    index: 0,
+    isStarter: true,
+    name: '왕도 앞 햇살 초원',
+    subtitle: 'Zone 0 · 첫걸음 수련장',
+    timeTag: '아침 · 화창함',
+    description: '왕도 성문을 나서자마자 펼쳐지는 햇살 가득한 초원. 순한 슬라임과 장난꾸러기 고블린뿐이라 갓 모험을 시작한 이들이 몸을 푸는 곳입니다.',
+    minLevel: 1,
+    maxLevel: 3,
+    refLevel: 1,
+    // Deliberately outside the pacing curve (docs/11 §18): ~45 % of zone 1 HP, ~45 % ATK
+    mobBaseHp: 850,
+    bossBaseHp: 4000,
+    mobBaseAtk: 8,
+    bossBaseAtk: 14,
+    recommendedPower: 0,
+    lootGoldUnit: 0.25,
+    mobExp: 10,
+    bossExp: 40,
+    mobGold: 0.25,
+    bossGold: 1.5,
+    targetExpPerMin: 300,
+    targetGoldPerHour: 900,
+    dropSummary: '견습 모험가 장비 · 약초',
+    bossTitle: '도토리 고블린 대장',
+    assets: {
+      bg: './assets/maps/forest/bg-forest.png',
+      floor: './assets/maps/forest/floor-dirt.png',
+      midPrimary: './assets/maps/forest/mid-tree-1.png',
+      midSecondary: './assets/maps/forest/mid-tree-2.png',
+      midFence: './assets/maps/forest/mid-fence.png',
+      fgPrimary: './assets/maps/forest/fg-rock.png',
+      fgSecondary: './assets/maps/forest/fg-fence.png',
+      fallbackSkyHex: 0x8fb3a8,
+      fallbackGroundHex: 0x7a7060,
+    },
+    // brighter, warmer morning than zone 1 on the same art
+    atmosphere: {
+      warmth: 0.78,
+      humidity: 0.16,
+      sunbeam: 0.2,
+      bloom: 0.4,
+      vignette: 0.22,
+      mistColor: [0.92, 0.95, 0.86],
+      rayColor: [1.0, 0.96, 0.8],
+    },
+    mobs: [
+      { id: 'slime_meadow', name: '아기 초원 슬라임', spriteUrl: './assets/enemies/slime_meadow.png', heightPx: 56, hpWeight: 0.85, atkWeight: 0.85 },
+      { id: 'goblin_acorn', name: '꼬마 도토리 고블린', spriteUrl: './assets/enemies/goblin_acorn.png', heightPx: 74, hpWeight: 1.15, atkWeight: 1.15 },
+    ],
+    boss: { id: 'boss_goblin_chief', name: '도토리 고블린 대장', spriteUrl: './assets/enemies/goblin_acorn.png', heightPx: 128 },
+  },
   zone1_forest: {
     id: 'zone1_forest',
     index: 1,
@@ -1370,6 +1447,19 @@ export const DUNGEON_ZONE_LIST: DungeonZoneDef[] = [
   DUNGEON_ZONES.zone4_gate,
   DUNGEON_ZONES.zone5_iris,
 ];
+
+/** What the dungeon select window lists: the starter dungeon first, then the zone 1–5 progression. */
+export const DUNGEON_SELECT_LIST: DungeonZoneDef[] = [DUNGEON_ZONES.zone0_meadow, ...DUNGEON_ZONE_LIST];
+
+/**
+ * Dungeon the select window recommends: the starter dungeon while the player is inside its range,
+ * otherwise the progression zone. Rewards / offline income keep using getRecommendedZoneForLevel.
+ */
+export function getRecommendedDungeonForLevel(level: number): DungeonZoneDef {
+  const starter = DUNGEON_ZONES.zone0_meadow;
+  const lv = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
+  return lv <= starter.maxLevel ? starter : getRecommendedZoneForLevel(lv);
+}
 
 export function getRecommendedZoneForLevel(level: number): DungeonZoneDef {
   const clamped = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(level || 1)));
@@ -1632,13 +1722,15 @@ export function rollEquipmentDropForZone(
   options: RollEquipmentOptions = {},
 ): { item: EquipmentItem; nextBossEpicPityCount: number } {
   const setDef = GEAR_SET_BY_ZONE[zoneId] ?? GEAR_SETS.dawn_forest;
-  const slot: EquipSlot = options.slot ?? pickDropSlot();
+  const slot: EquipSlot = options.slot ?? pickDropSlot(Math.random, setDef.dropSlots);
   const slotDef = SLOT_DEFS[slot];
   const currentPity = Math.max(0, Math.floor(options.bossEpicPityCount ?? 0));
 
   let rarity: ItemRarity;
   if (options.forceRarity) {
     rarity = options.forceRarity;
+  } else if (setDef.fixedRarity) {
+    rarity = setDef.fixedRarity;
   } else if (isBoss && currentPity >= BOSS_EPIC_PITY_THRESHOLD - 1) {
     rarity = 'epic';
   } else {
@@ -1652,7 +1744,9 @@ export function rollEquipmentDropForZone(
     }
   }
 
-  const nextBossEpicPityCount = isBoss ? (rarity === 'epic' ? 0 : currentPity + 1) : currentPity;
+  // the starter dungeon's fixed-rarity drops never touch the boss epic pity counter
+  const nextBossEpicPityCount =
+    isBoss && !setDef.fixedRarity ? (rarity === 'epic' ? 0 : currentPity + 1) : currentPity;
 
   // slotBudget = (12 + 4 * ilvl) * slot share; affix budgets scale off the same slot budget
   const baseBudget = (12 + 4 * setDef.ilvl) * slotDef.budgetMult;

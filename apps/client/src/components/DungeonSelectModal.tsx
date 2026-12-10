@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  DUNGEON_ZONE_LIST,
+  DUNGEON_SELECT_LIST,
   SEASON_0_MAX_LEVEL,
-  getRecommendedZoneForLevel,
+  getRecommendedDungeonForLevel,
   type DungeonZoneDef,
   type DungeonZoneId,
   type EquipSlot,
@@ -67,13 +67,13 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   onSelectAndEnter,
   onClose,
 }) => {
-  const recommended = getRecommendedZoneForLevel(Math.min(playerLevel, SEASON_0_MAX_LEVEL));
+  const recommended = getRecommendedDungeonForLevel(Math.min(playerLevel, SEASON_0_MAX_LEVEL));
   const [activeId, setActiveId] = useState<DungeonZoneId>(recommended.id);
   const [dropsOpen, setDropsOpen] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const zone = DUNGEON_ZONE_LIST.find((z) => z.id === activeId) ?? recommended;
+  const zone = DUNGEON_SELECT_LIST.find((z) => z.id === activeId) ?? recommended;
   const tier = powerTier(combatPower, zone);
   const isUnderLevel = playerLevel < zone.minLevel;
 
@@ -111,7 +111,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
           <div className="ds-label">전체 던전</div>
           <div className={`ds-scroll${hasMore ? ' has-more' : ''}`}>
             <div ref={listRef} className="ds-list" onScroll={syncScroll}>
-              {DUNGEON_ZONE_LIST.map((z) => (
+              {DUNGEON_SELECT_LIST.map((z) => (
                 <ZoneCard
                   key={z.id}
                   zone={z}

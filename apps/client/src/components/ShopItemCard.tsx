@@ -1,0 +1,103 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+interface Props {
+  name: string;
+  description: string;
+  thumbnail: React.ReactNode;
+  /** Level requirement shown on the thumbnail; red while unmet */
+  level?: { min: number; met: boolean };
+  ownedCount?: number;
+  /** Buy button area, pinned to the bottom right */
+  action: React.ReactNode;
+}
+
+const TIP_WIDTH = 200;
+const TIP_GAP = 14;
+
+/**
+ * Shop cell: centered name, large thumbnail on the left, owned count and buy button on the right.
+ * The description is not printed on the card — it pops up beside the cursor over the thumbnail
+ * (tap on touch screens, focus for keyboard users).
+ */
+export const ShopItemCard: React.FC<Props> = ({ name, description, thumbnail, level, ownedCount, action }) => {
+  const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
+  const thumbRef = useRef<HTMLButtonElement>(null);
+  const tipId = useId();
+  const open = tip !== null;
+
+  // Touch has no "leave": close on a tap elsewhere, scroll or resize
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.type === 'pointerdown' && thumbRef.current?.contains(e.target as Node)) return;
+      setTip(null);
+    };
+    const events = ['pointerdown', 'scroll', 'resize'] as const;
+    events.forEach((t) => window.addEventListener(t, close, true));
+    return () => events.forEach((t) => window.removeEventListener(t, close, true));
+  }, [open]);
+
+  const showAtThumb = () => {
+    const r = thumbRef.current?.getBoundingClientRect();
+    if (r) setTip({ x: r.left, y: r.bottom - TIP_GAP + 6 });
+  };
+  const followMouse = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') setTip({ x: e.clientX, y: e.clientY });
+  };
+
+  return (
+    <div className="bg-white border border-[#EADFC8] rounded-2xl p-2 flex flex-col gap-1">
+      <div className="text-[13px] leading-[18px] font-bold text-[#1A2238] text-center truncate">{name}</div>
+      <div className="flex items-stretch gap-2.5">
+        <button
+          ref={thumbRef}
+          type="button"
+          aria-label={`${name} 설명`}
+          aria-describedby={open ? tipId : undefined}
+          onPointerEnter={followMouse}
+          onPointerMove={followMouse}
+          onPointerLeave={(e) => e.pointerType === 'mouse' && setTip(null)}
+          onClick={showAtThumb}
+          onFocus={(e) => e.currentTarget.matches(':focus-visible') && showAtThumb()}
+          onBlur={() => setTip(null)}
+          className="relative w-14 h-14 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0 cursor-help"
+        >
+          <span className={level && !level.met ? 'opacity-45' : ''}>{thumbnail}</span>
+          {level && (
+            <span
+              className={`absolute top-0 right-0 px-1 rounded-bl-md rounded-tr-[7px] bg-white/90 text-[10px] leading-[14px] font-extrabold tabular-nums ${
+                level.met ? 'text-[#1A2238]' : 'text-[#C0392B]'
+              }`}
+            >
+              Lv.{level.min}
+            </span>
+          )}
+        </button>
+        <div className="flex-1 min-w-0 flex flex-col items-end justify-end gap-1">
+          {ownedCount !== undefined && (
+            <span className="text-[11px] font-bold text-[#8A8DA0] tabular-nums pr-1">보유 {ownedCount}</span>
+          )}
+          <div className="w-full max-w-[160px]">{action}</div>
+        </div>
+      </div>
+
+      {tip &&
+        createPortal(
+          <div
+            id={tipId}
+            role="tooltip"
+            className="fixed z-[70] pointer-events-none rounded-lg bg-[#1E2944] text-white text-[12px] leading-[17px] px-2.5 py-1.5 shadow-lg break-keep"
+            style={{
+              width: TIP_WIDTH,
+              left: Math.max(8, Math.min(tip.x + TIP_GAP, window.innerWidth - TIP_WIDTH - 8)),
+              top: Math.min(tip.y + TIP_GAP, window.innerHeight - 70),
+            }}
+          >
+            {description}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};

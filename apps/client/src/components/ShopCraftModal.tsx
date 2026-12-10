@@ -14,13 +14,14 @@ import {
 import { CraftBench } from './CraftBench';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { DraggableModalShell } from './DraggableModalShell';
+import { ShopItemCard } from './ShopItemCard';
 
 /** Bundle sizes offered by the potion buy picker */
 const POTION_SHOP_BUNDLES = [5, 10] as const;
 /** Quantities offered by the potion crafting footer */
 const POTION_CRAFT_QUANTITIES = [1, 5] as const;
 /** Always 4 rows tall on two-column widths, so switching tabs or pages never resizes the shop */
-const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[58px] sm:h-[256px]';
+const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[96px] sm:h-[408px]';
 
 /** 2-column grid fills row by row: interleave so HP stays in the left column and MP in the right */
 const POTION_SHOP_ORDER: PotionId[] = (() => {
@@ -351,30 +352,19 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             const pickerOpen = !locked && openPotionId === id;
             const canBuyOne = !locked && profile.gold >= def.price && owned + 1 <= POTION_MAX_STACK;
             return (
-              <div
+              <ShopItemCard
                 key={id}
-                className={`bg-white border border-[#EADFC8] rounded-xl px-2.5 py-2 flex items-center gap-2.5 ${locked ? 'opacity-55' : ''}`}
-              >
-                <div className="w-10 h-10 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0">
-                  <img
-                    src={SHOP_POTION_ICONS[id as ShopPotionId]}
-                    alt=""
-                    className="w-8 h-8"
-                    style={{ imageRendering: 'pixelated' }}
-                  />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-1.5 min-w-0">
-                    <span className="text-[13px] font-bold text-[#1A2238] truncate">{def.name}</span>
-                    <span className="text-[11px] font-bold text-[#8A8DA0] tabular-nums shrink-0">보유 {owned}</span>
-                  </div>
-                  <div className="text-[12px] text-[#4A5170] truncate mt-0.5">
-                    {locked ? `Lv.${def.minLevel} 이상 사용 가능` : def.description}
-                  </div>
-                </div>
-                {/* ×1 buy button. Hover (or click/tap) pops the ×5 / ×10 buttons up directly above it. */}
+                name={def.name}
+                description={def.description}
+                level={{ min: def.minLevel, met: !locked }}
+                ownedCount={owned}
+                thumbnail={
+                  <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" className="w-12 h-12" style={{ imageRendering: 'pixelated' }} />
+                }
+                action={
+                // ×1 buy button. Hover (or click/tap) pops the ×5 / ×10 buttons up directly above it.
                 <div
-                  className="group relative min-w-[74px] h-[30px] shrink-0"
+                  className="group relative w-full h-[30px]"
                   onMouseLeave={() => setOpenPotionId((cur) => (cur === id ? null : cur))}
                 >
                   {!locked && (
@@ -428,7 +418,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                     {def.price.toLocaleString()}G
                   </button>
                 </div>
-              </div>
+                }
+              />
             );
           })}
         </div>
@@ -440,22 +431,17 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           const owned = isOwned(item);
           const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;
           return (
-            <div
+            <ShopItemCard
               key={item.id}
-              className="bg-white border border-[#EADFC8] rounded-xl px-2.5 py-2 flex items-center gap-2.5"
-            >
-              <div className="w-10 h-10 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-bold text-[#1A2238] truncate">{item.name}</div>
-                <div className="text-[12px] text-[#4A5170] truncate mt-0.5" title={item.description}>{item.description}</div>
-              </div>
+              name={item.name}
+              description={item.description}
+              thumbnail={<ShoppingBag className="w-6 h-6 text-[#4A5170]" />}
+              action={
               <button
                 type="button"
                 disabled={owned || !canAfford}
                 onClick={() => onBuyItem(item)}
-                className={`min-w-[74px] px-2.5 py-1.5 rounded-lg text-[12px] font-bold tabular-nums shrink-0 cursor-pointer ${
+                className={`w-full h-[30px] px-2.5 rounded-lg text-[12px] font-bold tabular-nums cursor-pointer ${
                   owned
                     ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
                     : canAfford
@@ -465,7 +451,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               >
                 {owned ? '보유 중' : formatPrice(item)}
               </button>
-            </div>
+              }
+            />
           );
         })}
       </div>

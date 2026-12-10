@@ -140,7 +140,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
             {eyebrow && (
               <div className={`text-[11px] font-bold tracking-[0.14em] uppercase ${c.eyebrow} leading-tight`}>{eyebrow}</div>
             )}
-            <h2 className={`${variant === 'narrow' ? 'font-editorial text-[22px]' : 'text-[19px] font-extrabold'} ${c.title} leading-tight truncate`}>{title}</h2>
+            <h2 className={`${variant === 'narrow' ? 'font-editorial text-[22px]' : variant === 'skill' ? 'text-[24px] font-extrabold' : 'text-[19px] font-extrabold'} ${c.title} leading-tight truncate`}>{title}</h2>
           </div>
 
           {currencies && (

@@ -110,7 +110,7 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
       disabled={!onClick}
       aria-label={`${aria}: ${label ?? def?.name ?? '비어 있음'}${fixed ? ' (고정)' : ''}`}
       title={label ?? def?.name}
-      className={`w-full h-full rounded-lg overflow-hidden border-2 flex items-center justify-center ${
+      className={`w-full h-full rounded-lg overflow-hidden border flex items-center justify-center ${
         target ? 'border-dashed border-[#C8860D]' : fixed ? 'border-[#C9B994]' : 'border-[#EADFC8]'
       } ${onClick ? 'cursor-pointer' : 'cursor-default'} bg-[#F3ECDD]`}
     >
@@ -175,7 +175,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
   };
 
   return (
-    <DraggableModalShell eyebrow="Skill" title="스킬" variant="skill" onClose={onClose}>
+    <DraggableModalShell title="스킬" variant="skill" onClose={onClose}>
       <div className="flex flex-col sm:flex-row gap-4">
         {/* Left: skill list + the two loadouts */}
         {/* exactly as wide as the manual loadout row (6 slots + 5 gaps); the detail pane gets the rest */}
@@ -183,7 +183,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
           <div className="text-center text-[13px] font-extrabold text-[#1A2238]">
             {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
           </div>
-          <div className="grid grid-cols-3 gap-2 justify-items-center content-start max-h-[210px] overflow-y-auto p-0.5">
+          <div className="grid grid-cols-[repeat(3,68px)] justify-between gap-y-2 content-start">
             {skills.map((def) => {
               const open = isSkillUnlocked(def, profile.level);
               return (
@@ -194,7 +194,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
                   aria-pressed={selected.id === def.id}
                   aria-label={`${def.name}${open ? '' : ` (Lv.${def.unlockLevel} 필요)`}`}
                   className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 cursor-pointer ${
-                    selected.id === def.id ? 'border-[#C8860D] ring-2 ring-[#E5A032]/45' : 'border-[#EADFC8]'
+                    selected.id === def.id ? 'border-[#C8860D]' : 'border-[#EADFC8]'
                   }`}
                 >
                   <Thumb def={def} textClass="text-[10.5px] pt-2.5" className={open ? '' : 'grayscale opacity-45'} />
@@ -260,9 +260,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               </div>
               <p className="text-[13px] leading-relaxed text-[#4A5170] mt-2 break-keep">{selected.description}</p>
             </div>
-            <div className="w-24 shrink-0">
-              <div className="w-24 h-24 rounded-2xl overflow-hidden border border-[#EADFC8]">
-                <Thumb def={selected} textClass="text-[13px]" className={unlocked ? '' : 'grayscale opacity-50'} />
+            <div className="w-32 shrink-0">
+              <div className="w-32 h-32 rounded-2xl overflow-hidden border border-[#EADFC8]">
+                <Thumb def={selected} textClass="text-[16px]" className={unlocked ? '' : 'grayscale opacity-50'} />
               </div>
               <div className="flex gap-1 mt-1.5">
                 <span className="flex-1 text-center py-0.5 rounded-md border border-[#D9C5A0] bg-white text-[11px] font-bold text-[#4A5170]">

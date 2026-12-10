@@ -418,3 +418,42 @@
 
 ---
 
+- 생성일:2026-12-11
+- 작업:던전 선택창 리메이크 시안
+- 목표:유저 와이어프레임 레이아웃 + Dusk Plum 테마의 던전 선택창 시안
+- 프롬포트:이미지 생성 도구로 게임 UI 시안 1장을 만들어 `docs/assets/dungeon-select/02-codex-mockup.png` 에 저장해. 코드는 수정하지 마. 같은 이미지는 최대 2번까지만 재생성해.
+
+첨부 1: 현재 게임의 던전 선택창 (웹 RPG, 1280x720).
+첨부 2: 내가 손으로 짠 리메이크 시안 (와이어프레임). **레이아웃과 정보 구성은 첨부 2를 그대로 따른다.** 회색·초록 채움은 자리 표시일 뿐이니 색은 따르지 않는다.
+
+[구성 — 첨부 2 그대로]
+- 가로 1280x720 화면. 뒤에는 첨부 1의 마을 화면이 어둡게 깔리고, 가운데에 창.
+- 창 상단: 제목 "던전 선택" + 닫기(X), 아래 구분선.
+- 왼쪽 열: 시즌 전환 바 "<  SEASON 0  >", 그 아래 던전 카드 5장을 세로로. 카드 왼쪽 위에 레벨 범위, 오른쪽 아래에 던전 이름. 선택된 카드는 강조색으로 채우고 오른쪽 위에 "추천".
+- 오른쪽 열(상세): 위쪽에 큰 던전 풍경 그림, 그림 왼쪽 아래에 큰 던전 이름. 그 아래 3줄 정보 "적정 레벨 / 적정 전투력 / 드롭 아이템"(라벨 왼쪽, 값 오른쪽, 드롭 아이템은 아이콘 칸 3개 + "+" 칸). 맨 아래에 버튼 2개: 작은 보조 버튼 "방 만들기", 큰 주 버튼 "자동 매칭".
+- 첨부 1에만 있는 설명문·보스 카드·EXP/골드 수치는 넣지 않는다. 정보는 적고 시원하게.
+
+[들어갈 글자 — 정확히]
+Lv. 1-6 솔라리스 외곽 숲길 (선택, 추천) / Lv. 7-12 버들 강변 나루터 / Lv. 13-18 햇살 밀밭 & 풍차 / Lv. 19-24 동쪽 국경 관문 / Lv. 25-30 보랏빛 아이리스 언덕
+적정 레벨 1 - 6 / 적정 전투력 제한 없음 / 드롭 아이템
+
+[스타일]
+- 테마 "Dusk Plum": 패널 #2A2238, 글자·보조면 #F1E9DD, 강조색 #F0A35E (강조색 위 글자 #2A1A0C). 60-30-10 비율.
+- UI는 도트풍 금지. 매끈하고 세련된 게임 UI, 한글이 또렷하게 읽혀야 함. 풍경 그림만 첨부 1의 숲 배경처럼.
+- 장식 과다·네온·그라데이션 남발 금지.
+
+---
+
+- 생성일:2026-12-11
+- 작업:던전 선택 UI 리메이크
+- 목표:Dusk Plum 시안 1장 생성
+- 프롬포트:Create a single polished 1280×720 16:9 Korean web RPG UI mockup, straight-on screenshot. Reference 1 is the existing game screenshot: retain the town scene behind a dark dimming overlay, with castle left and fountain right, replace the modal. Reference 2 is the exact layout and information hierarchy, ignore its placeholder colors and sample copy. Center a modal with a header “던전 선택” at left, X at right, and horizontal divider. Below it use the sketch's narrow left and wider right columns. At top left show “<  SEASON 0  >” then exactly five vertically stacked dungeon cards. Each card has its level at upper left and dungeon name at lower right. First card filled with accent and “추천” at upper right. Exact card text from top to bottom:
+“Lv. 1-6” / “솔라리스 외곽 숲길”
+“Lv. 7-12” / “버들 강변 나루터”
+“Lv. 13-18” / “햇살 밀밭 & 풍차”
+“Lv. 19-24” / “동쪽 국경 관문”
+“Lv. 25-30” / “보랏빛 아이리스 언덕”
+At upper right a large landscape of layered forests like reference 1, with large “솔라리스 외곽 숲길” on its lower left. Under it exactly three rows, left labels and right-aligned values: “적정 레벨” / “1 - 6”; “적정 전투력” / “제한 없음”; “드롭 아이템” / three item icon slots and one “+” slot. Divider below the rows. At the bottom stack two full-width buttons, smaller secondary “방 만들기” above taller primary “자동 매칭”. Use Dusk Plum colors approx 60/30/10: panel #2A2238, text and secondary surfaces #F1E9DD, accent #F0A35E with ink #2A1A0C. Clean anti-aliased modern, highly legible, precisely spelled Korean typography. Pixel art only in scenery. Spacious and restrained, minimal decoration, no neon, no conspicuous gradients. No additional modal text, zone labels, boss card, EXP, or gold stats. Follow the sketch layout closely.
+
+---
+

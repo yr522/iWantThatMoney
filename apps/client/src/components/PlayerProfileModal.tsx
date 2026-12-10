@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Star, Heart, MessageCircle, Ban, Flag, Check } from 'lucide-react';
+import { Star, Heart, MessageCircle, Ban, Flag, Check, Swords } from 'lucide-react';
 import type { PlazaPlayerSnapshot } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -7,6 +7,8 @@ import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
   target: PlazaPlayerSnapshot;
+  /** Viewer's own combat power, for the spec comparison line. */
+  myCombatPower: number;
   isBookmarked: boolean;
   isOathPartner: boolean;
   onClose: () => void;
@@ -16,8 +18,21 @@ interface Props {
   onBlock: (target: PlazaPlayerSnapshot) => void;
 }
 
+/** "나보다 +N / −N / 비슷함" — the quick spec read the comparison line exists for. */
+const PowerDiff: React.FC<{ diff: number }> = ({ diff }) => {
+  if (diff === 0) return <span className="text-[11px] font-bold text-[#8A8DA0]">(나와 같음)</span>;
+  const up = diff > 0;
+  return (
+    <span className={`text-[11px] font-bold ${up ? 'text-[#B5483F]' : 'text-[#2F7D5B]'}`}>
+      (나보다 {up ? '+' : '−'}
+      {Math.abs(diff).toLocaleString()})
+    </span>
+  );
+};
+
 export const PlayerProfileModal: React.FC<Props> = ({
   target,
+  myCombatPower,
   isBookmarked,
   isOathPartner,
   onClose,
@@ -53,6 +68,13 @@ export const PlayerProfileModal: React.FC<Props> = ({
           </div>
           <div className="flex-1 space-y-1.5 min-w-0">
             <div className="text-[12px] font-extrabold text-[#4A5170]">칭호: {target.title}</div>
+            {typeof target.combatPower === 'number' && (
+              <div className="flex items-center gap-1.5 text-[12px] text-[#4A5170] tabular-nums">
+                <Swords className="w-3.5 h-3.5 text-[#B5483F]" />
+                전투력 <b className="text-[14px] text-[#1A2238]">{target.combatPower.toLocaleString()}</b>
+                <PowerDiff diff={target.combatPower - myCombatPower} />
+              </div>
+            )}
             <div className="text-[12px] text-[#4A5170]">
               {target.isNpc ? '솔라리스 중앙 광장을 지키는 친절한 주민입니다.' : '솔라리스 광장에서 모험 중인 여행자입니다.'}
             </div>

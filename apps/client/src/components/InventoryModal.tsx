@@ -8,6 +8,8 @@ import {
   RARITY_META,
   SET_PIECE_COUNT,
   SLOT_DEFS,
+  combatPowerDeltaForItem,
+  computeCombatPower,
   computeEquippedBonus,
   createEmptyGear,
   getEffectiveEnhanceSuccessRate,
@@ -22,6 +24,8 @@ interface Props {
   onClose: () => void;
   onEquip: (item: EquipmentItem) => void;
   onUnequip: (slot: EquipSlot) => void;
+  /** Equip the highest combat-power loadout; returns how many slots changed and the power before/after. */
+  onAutoEquip: () => { changed: number; before: number; after: number };
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: () => void;
@@ -63,6 +67,7 @@ export const InventoryModal: React.FC<Props> = ({
   onClose,
   onEquip,
   onUnequip,
+  onAutoEquip,
   onEnhance,
   onDismantleItem,
   onBulkDismantle,
@@ -76,6 +81,23 @@ export const InventoryModal: React.FC<Props> = ({
   const equipped = useMemo(() => ({ ...createEmptyGear(), ...profile.equippedGear }), [profile.equippedGear]);
   const stones = profile.enhanceStones ?? 0;
   const equippedSummary = useMemo(() => computeEquippedBonus(equipped, profile.level), [equipped, profile.level]);
+  const combatPower = useMemo(() => computeCombatPower(profile), [profile]);
+  // Power change per bag item if it replaced its slot (only wearable items get an upgrade marker)
+  const bagDeltas = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const it of inventory) m.set(it.id, combatPowerDeltaForItem(profile, it));
+    return m;
+  }, [profile, inventory]);
+  const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean } | null>(null);
+
+  const handleAutoEquip = () => {
+    const r = onAutoEquip();
+    setBagNotice(
+      r.changed > 0
+        ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true }
+        : { text: "이미 가장 강한 장비를 장착 중입니다.", good: false },
+    );
+  };
 
   // All gear candidates for Enhance tab (equipped first, then bag)
   const enhanceCandidates = useMemo(() => {
@@ -172,6 +194,18 @@ export const InventoryModal: React.FC<Props> = ({
             )}
           </div>
 
+          {/* Combat power + auto-equip */}
+          <div className={`${card} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5`}>
+            <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
+            <span className="text-[20px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
+            {bagNotice && (
+              <span className={`text-[12px] font-bold ${bagNotice.good ? "text-ui-success" : "text-ui-text-3"}`}>{bagNotice.text}</span>
+            )}
+            <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-8 px-3.5 text-[12px] ml-auto">
+              최적 장비 자동 장착
+            </button>
+          </div>
+
           <div className="flex flex-col sm:flex-row gap-4">
             {/* Equipped slots (2 columns) */}
             <section className="sm:w-[272px] shrink-0" aria-label="장착 중">
@@ -250,6 +284,14 @@ export const InventoryModal: React.FC<Props> = ({
                       <span className="absolute top-0.5 right-1 text-[10px] font-bold text-ui-text-2 tabular-nums">
                         +{item.enhanceLevel}
                       </span>
+                      {(bagDeltas.get(item.id) ?? 0) > 0 && profile.level >= (item.levelReq ?? 1) && (
+                        <span
+                          className="absolute top-0 left-1 text-[11px] font-extrabold text-ui-success leading-tight"
+                          aria-label="전투력 상승"
+                        >
+                          ▲
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -284,6 +326,18 @@ export const InventoryModal: React.FC<Props> = ({
 
                 <div className="flex-1 min-w-0 text-[12px] space-y-1.5">
                   <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                    {!sel.equipped && (() => {
+                      const d = bagDeltas.get(sel.item.id) ?? 0;
+                      return (
+                        <span className="text-ui-text-2">
+                          장착 시 전투력{" "}
+                          <b className={d > 0 ? "text-ui-success" : d < 0 ? "text-ui-danger" : "text-ui-text"}>
+                            {d > 0 ? "+" : d < 0 ? "−" : "±"}
+                            {Math.abs(d).toLocaleString()}
+                          </b>
+                        </span>
+                      );
+                    })()}
                     {statRows(activeStats).map((r) => (
                       <span key={r.key} className="text-ui-text-2">
                         {r.label} <b className="text-ui-text">{r.value}</b>

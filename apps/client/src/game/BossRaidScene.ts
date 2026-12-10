@@ -1,17 +1,14 @@
 import * as PIXI from 'pixi.js';
 import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem, PotionId } from '@moratorium/shared';
 import {
-  ADVANCEMENT_META,
   BOSS_ROSTER,
   MP_REGEN_PER_SEC,
-  OUTFIT_META,
   POTION_COOLDOWN_SEC,
   POTION_DEFS,
   migratePotionsV1,
   STARTER_CLASSES,
-  WEAPON_META,
   BASE_CRIT_DAMAGE_MULT,
-  computeEquippedBonus,
+  computeCharacterStats,
   resolveLoadoutDefs,
   rollEquipmentDropForLevel,
   SkillSlotTimers,
@@ -230,22 +227,16 @@ export class BossRaidScene {
     this.withAiCompanion = withAiCompanion;
     this.onHudUpdate = onHudUpdate;
 
-    const cls = STARTER_CLASSES[profile.classId];
-    const outfitBonus = OUTFIT_META[profile.appearance.outfit];
-    const weaponBonus = WEAPON_META[profile.appearance.weapon];
-    const gearBonus = computeEquippedBonus(profile.equippedGear, profile.level);
-    const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
-    const buff = profile.activeBuff && profile.activeBuff.expiresAt > Date.now() ? profile.activeBuff : null;
-    const baseMaxHp = cls.baseHp + (profile.level - 1) * 22 + outfitBonus.hpBonus + gearBonus.hp + (adv?.bonusHp ?? 0);
-    const baseAtk = cls.baseAtk + (profile.level - 1) * 4 + weaponBonus.atkBonus + gearBonus.atk + (adv?.bonusAtk ?? 0);
-    this.maxHp = Math.round(baseMaxHp * (1 + (buff?.hpBonusPct ?? 0) / 100));
+    // Single stat source shared with the combat power score (packages/shared/src/combatPower.ts)
+    const stats = computeCharacterStats(profile, { includeBuff: true });
+    this.maxHp = stats.maxHp;
     this.hp = this.maxHp;
-    this.maxMp = cls.baseMp + (profile.level - 1) * 10;
+    this.maxMp = stats.maxMp;
     this.mp = this.maxMp;
-    this.atk = Math.round(baseAtk * (1 + (buff?.atkBonusPct ?? 0) / 100));
-    this.def = cls.baseDef + (profile.level - 1) * 2 + outfitBonus.defBonus + gearBonus.def + (adv?.bonusDef ?? 0);
-    this.critBonus = (gearBonus.critRate + (buff?.critBonusPct ?? 0)) / 100;
-    this.critDamageMult = BASE_CRIT_DAMAGE_MULT + gearBonus.critDamage / 100;
+    this.atk = stats.atk;
+    this.def = stats.def;
+    this.critBonus = stats.critBonus;
+    this.critDamageMult = stats.critDamageMult;
     this.skillSlots = resolveLoadoutDefs(profile);
     const migrated = migratePotionsV1(profile);
     // Boss raid is manual play: no auto-use and no auto-buy (see docs/12 §3)

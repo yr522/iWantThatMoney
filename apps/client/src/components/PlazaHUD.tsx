@@ -32,7 +32,7 @@ import {
   Armchair,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, QuestState } from '@moratorium/shared';
-import { STARTER_CLASSES, questsOfPeriod } from '@moratorium/shared';
+import { STARTER_CLASSES, computeCombatPower, questsOfPeriod } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 
@@ -164,6 +164,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const cls = STARTER_CLASSES[profile.classId];
+  const combatPower = useMemo(() => computeCombatPower(profile), [profile]);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, profile.maxExp)) * 100));
 
   const extraMinutes = Math.floor(worldLight / 250);
@@ -364,7 +365,10 @@ export const PlazaHUD: React.FC<Props> = ({
                   <b>Lv.{profile.level}</b>
                   {profile.nickname}
                 </div>
-                <div className="ph-class">{profile.advancedClass ?? cls.name}</div>
+                <div className="ph-class">
+                  {profile.advancedClass ?? cls.name}
+                  <span className="ph-power"> · 전투력 <b>{combatPower.toLocaleString()}</b></span>
+                </div>
               </div>
             </button>
             <div
@@ -591,7 +595,9 @@ export const PlazaHUD: React.FC<Props> = ({
                     <span className="mr-1">Lv.{profile.level}</span>
                     {profile.nickname}
                   </div>
-                  <div className="text-[12px] text-ui-text-2 truncate leading-tight mt-0.5">{profile.advancedClass ?? cls.name}</div>
+                  <div className="text-[12px] text-ui-text-2 truncate leading-tight mt-0.5">
+                    {profile.advancedClass ?? cls.name} · 전투력 <b className="text-ui-text tabular-nums">{combatPower.toLocaleString()}</b>
+                  </div>
                   <div className="ui-track h-1 my-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct}>
                     <span style={{ width: `${expPct}%` }} />
                   </div>

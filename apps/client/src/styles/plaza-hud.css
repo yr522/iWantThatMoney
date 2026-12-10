@@ -64,6 +64,10 @@
   color: var(--ui-text-2);
   margin-top: calc(2 * var(--hu));
 }
+.ph-power b {
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
 .ph-exp {
   /* in flow under the name column: indent = portrait (52) + gap (10) */
   margin: calc(5 * var(--hu)) calc(3 * var(--hu)) calc(2 * var(--hu)) calc(62 * var(--hu));

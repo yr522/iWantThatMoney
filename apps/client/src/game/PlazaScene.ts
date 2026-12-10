@@ -1,5 +1,6 @@
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { computeCombatPower } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { computeClampedCameraX } from './viewport';
@@ -128,6 +129,8 @@ const AMBIENT_NPCS: Array<PlazaPlayerSnapshot & { lines: string[] }> = [
     ],
   },
 ];
+// NPCs have no gear: their power is the class/level baseline, computed by the same formula as players.
+for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);
 
 export interface PlazaSceneOptions {
   profile: CharacterProfile;

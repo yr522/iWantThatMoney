@@ -18,8 +18,12 @@ export class PlazaNetworkClient {
     this.cb = cb;
   }
 
+  /** Latest self snapshot; updates made while the socket is still connecting go out with the join. */
+  private selfSnapshot: PlazaPlayerSnapshot | null = null;
+
   public connect(selfSnapshot: PlazaPlayerSnapshot) {
     this.selfId = selfSnapshot.id;
+    this.selfSnapshot = { ...selfSnapshot };
     this.disconnect();
 
     const host = window.location.hostname || 'localhost';
@@ -36,7 +40,7 @@ export class PlazaNetworkClient {
       this.ws = ws;
 
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'join', player: selfSnapshot }));
+        ws.send(JSON.stringify({ type: 'join', player: this.selfSnapshot ?? selfSnapshot }));
         this.cb.onStatusChange(true, this.remoteMap.size + 1);
       };
 
@@ -137,9 +141,10 @@ export class PlazaNetworkClient {
     }
   }
 
-  public sendAppearance(appearance: AvatarAppearance, nickname: string, level: number) {
+  public sendAppearance(appearance: AvatarAppearance, nickname: string, level: number, combatPower: number) {
+    if (this.selfSnapshot) this.selfSnapshot = { ...this.selfSnapshot, appearance, nickname, level, combatPower };
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'appearance', appearance, nickname, level }));
+      this.ws.send(JSON.stringify({ type: 'appearance', appearance, nickname, level, combatPower }));
     }
   }
 

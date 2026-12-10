@@ -44,7 +44,9 @@ import {
   getClassSkills,
   normalizePotionSettings,
   applyCosmetic,
+  computeCombatPower,
   createEmptyGear,
+  findBestGearLoadout,
   migrateGearAndAppearance,
   COOKING_RECIPES,
   applyQuestEvent,
@@ -601,6 +603,8 @@ export function App() {
           },
           onRemotePlayersChange: (players) => {
             plazaSceneRef.current?.syncRemotePlayers(players);
+            // Keep an open profile in sync (power / level / look can change while it is open)
+            setSelectedPlayer((prev) => (prev && !prev.isNpc ? (players.find((p) => p.id === prev.id) ?? prev) : prev));
           },
           onChatMessage: (msg) => {
             setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
@@ -615,6 +619,7 @@ export function App() {
           title: profile.title,
           classId: profile.classId,
           level: profile.level,
+          combatPower: computeCombatPower(profile),
           x: 610,
           y: 470,
           facing: 1,
@@ -719,7 +724,7 @@ export function App() {
   useEffect(() => {
     if (screen === 'plaza' && profile && plazaSceneRef.current) {
       plazaSceneRef.current.updateSelfProfile(profile);
-      netRef.current?.sendAppearance(profile.appearance, profile.nickname, profile.level);
+      netRef.current?.sendAppearance(profile.appearance, profile.nickname, profile.level, computeCombatPower(profile));
     }
   }, [profile, screen]);
 
@@ -871,6 +876,23 @@ export function App() {
         inventory: nextInv,
       };
     });
+  };
+
+  /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). */
+  const handleAutoEquip = (): { changed: number; before: number; after: number } => {
+    if (!profile) return { changed: 0, before: 0, after: 0 };
+    const r = findBestGearLoadout(profile);
+    if (r.changedSlots.length > 0) {
+      setProfile((prev) => {
+        if (!prev) return prev;
+        // Recompute from the latest state so a queued update is never overwritten with stale gear.
+        const latest = findBestGearLoadout(prev);
+        if (latest.changedSlots.length === 0) return prev;
+        return { ...prev, equippedGear: latest.gear, inventory: latest.inventory };
+      });
+      audioManager.playCoin();
+    }
+    return { changed: r.changedSlots.length, before: r.powerBefore, after: r.powerAfter };
   };
 
   const handleUnequipSlot = (slot: EquipSlot) => {
@@ -1643,6 +1665,7 @@ export function App() {
           onClose={() => setInventoryOpen(false)}
           onEquip={handleEquipItem}
           onUnequip={handleUnequipSlot}
+          onAutoEquip={handleAutoEquip}
           onEnhance={handleEnhanceItem}
           onDismantleItem={handleDismantleItem}
           onBulkDismantle={handleBulkDismantle}
@@ -1769,6 +1792,7 @@ export function App() {
       {selectedPlayer && (
         <PlayerProfileModal
           target={selectedPlayer}
+          myCombatPower={computeCombatPower(profile)}
           isBookmarked={(profile.bookmarkedOcs ?? []).some((b) => b.id === selectedPlayer.id)}
           isOathPartner={profile.oathPartner?.id === selectedPlayer.id}
           onClose={() => setSelectedPlayer(null)}

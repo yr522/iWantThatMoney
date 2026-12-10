@@ -55,6 +55,11 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
+/** Client-reported combat power: finite, non-negative integer, else dropped (profile shows nothing). */
+function sanitizeCombatPower(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined;
+}
+
 const players = new Map<string, { ws: WebSocket; snapshot: PlazaPlayerSnapshot }>();
 const recentChats: ChatMessage[] = [];
 let worldResidualLight = 6240;
@@ -166,6 +171,7 @@ wss.on('connection', (ws) => {
 
       if (msg.type === 'join' && msg.player && typeof msg.player === 'object') {
         const snapshot = msg.player as PlazaPlayerSnapshot;
+        snapshot.combatPower = sanitizeCombatPower(snapshot.combatPower);
         playerId = snapshot.id;
         players.set(playerId, { ws, snapshot });
 
@@ -195,6 +201,7 @@ wss.on('connection', (ws) => {
         entry.snapshot.appearance = msg.appearance as PlazaPlayerSnapshot['appearance'];
         if (typeof msg.nickname === 'string') entry.snapshot.nickname = msg.nickname;
         if (typeof msg.level === 'number') entry.snapshot.level = msg.level;
+        if (msg.combatPower !== undefined) entry.snapshot.combatPower = sanitizeCombatPower(msg.combatPower);
         broadcast({ type: 'player_update', player: entry.snapshot }, playerId);
       } else if (msg.type === 'emote') {
         entry.snapshot.emote = (msg.emote as EmoteId | null) ?? null;

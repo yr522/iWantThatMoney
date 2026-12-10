@@ -4,3 +4,4 @@ export * from './cosmetics.js';
 export * from './potions.js';
 export * from './quests.js';
 export * from './skills.js';
+export * from './combatPower.js';

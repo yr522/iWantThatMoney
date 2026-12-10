@@ -378,6 +378,8 @@ export interface PlazaPlayerSnapshot {
   title: string;
   classId: StarterClassId;
   level: number;
+  /** Combat power (전투력) computed by the owner client from computeCombatPower; NPCs carry a fixed value. */
+  combatPower?: number;
   x: number;
   y: number;
   facing: 1 | -1;

@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 최종 반영: UI 리메이크 1차(Dusk Plum 테마 토큰 · 광장 HUD · 가방/강화 창, 2026-12-10) · 1차 직업 스킬 확장 P4(밸런스 시뮬레이션 · 수치 확정, 2026-12-10) · P3(스킬 창 · 모바일 전투 HUD) · P2(신규 12스킬 · 상태이상 · 반격/장판/채널) · P1(5슬롯 로드아웃 · 자동 스킬 사이클) · 회복 물약 · 일일/주간 퀘스트 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
+> 최종 반영: 전투력 · 최적 장비 자동 장착 (2026-12-10) · UI 리메이크 1차(Dusk Plum 테마 토큰 · 광장 HUD · 가방/강화 창, 2026-12-10) · 1차 직업 스킬 확장 P4(밸런스 시뮬레이션 · 수치 확정, 2026-12-10) · P3(스킬 창 · 모바일 전투 HUD) · P2(신규 12스킬 · 상태이상 · 반격/장판/채널) · P1(5슬롯 로드아웃 · 자동 스킬 사이클) · 회복 물약 · 일일/주간 퀘스트 (2026-12-09) · 라이브 테스트: https://yr522.github.io/iWantThatMoney/
 
 ---
 
@@ -20,6 +20,17 @@
 ---
 
 ## 2. 커밋 기반 상세 업데이트 로그
+
+### ⚔️ 전투력 · 최적 장비 자동 장착 · 스펙 비교 (`2026-12-10`)
+- **feat(power)**: 전투력 계산을 추가했다. 공식과 가중치는 [밸런스 명세 §13](./11-season0-balance-and-economy-spec.md)에 있다.
+  - 캐릭터 스탯 계산을 `computeCharacterStats` 하나로 합쳤다. 일던·보스 레이드도 이 함수를 쓰므로 전투력과 실제 전투 스탯이 어긋나지 않는다. 전투 수치 자체는 바뀌지 않았다.
+- **feat(inventory)**: 가방 창에 현재 전투력과 **'최적 장비 자동 장착'** 버튼을 넣었다.
+  - 장착하면 전투력이 오르는 장비에는 초록 ▲ 표시가 붙는다.
+  - 가방 장비를 고르면 "장착 시 전투력 +N / −N"이 보인다.
+- **feat(social)**: 광장 HUD에 내 전투력을, 다른 플레이어 프로필에 그 사람의 전투력과 "나보다 +N / −N"을 표시한다.
+  - 전투력은 광장 접속·갱신 때 서버로 함께 보낸다. 서버는 숫자가 아니거나 음수인 값을 걸러낸다.
+  - 프로필 창이 열려 있는 동안 상대 전투력이 바뀌면 바로 갱신된다.
+- 화면: ![가방 — 자동 장착 전](./assets/combat-power/bag-before.jpg) ![가방 — 자동 장착 후](./assets/combat-power/bag-after-auto-equip.jpg) ![프로필 비교 — NPC](./assets/combat-power/profile-compare.jpg) ![프로필 비교 — 다른 플레이어, 열린 채로 실시간 갱신](./assets/combat-power/profile-live-update.jpg)
 
 ### 🧪 물약 제조 — 정제된 회복·마나 물약 8종 (`2026-12-10`)
 - **feat(craft)**: 제작 창에 **'물약 제조'** 탭을 추가했다. 장비 제작과 같은 레이아웃(`CraftBench` 공용 컴포넌트)이며 1개 / 5개 제작을 지원한다.

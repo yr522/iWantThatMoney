@@ -127,7 +127,7 @@ export const DungeonHUD: React.FC<Props> = ({
       <div className="absolute inset-0 z-20" inert={exitConfirmOpen || hud.status !== 'fighting' ? true : undefined}>
         {/* ---- Left vertically-centered column (1P & 2P — locked A-layout for Idle Dungeon) ---- */}
         {leftMembers.length > 0 && (
-          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex flex-col items-start gap-10 md:gap-[76px] short:gap-8!">
+          <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 max-sm:top-28 max-sm:translate-y-0 max-sm:gap-3! flex flex-col items-start gap-10 md:gap-[76px] short:gap-8!">
             {leftMembers.map((m) => (
               <PartyPortraitCard
                 key={m.slot}
@@ -142,7 +142,7 @@ export const DungeonHUD: React.FC<Props> = ({
 
         {/* ---- Right vertically-centered column (3P & 4P in 2:2 split) ---- */}
         {rightMembers.length > 0 && (
-          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex flex-col items-end gap-10 md:gap-[76px] short:gap-8!">
+          <div className="pointer-events-none absolute right-2 md:right-4 top-1/2 -translate-y-1/2 max-sm:top-28 max-sm:translate-y-0 max-sm:gap-3! flex flex-col items-end gap-10 md:gap-[76px] short:gap-8!">
             {rightMembers.map((m) => (
               <PartyPortraitCard
                 key={m.slot}
@@ -196,7 +196,7 @@ export const DungeonHUD: React.FC<Props> = ({
         </div>
 
         {/* ---- Top-center: Minimal Dungeon Name + Stage/BOSS & Party Count Badge ---- */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[max(0.5rem,env(safe-area-inset-top))] md:top-4 flex flex-col items-center gap-2 z-30">
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[max(0.5rem,env(safe-area-inset-top))] max-sm:top-[calc(max(0.5rem,env(safe-area-inset-top))+2.75rem)] md:top-4 flex flex-col items-center gap-2 z-30">
           <div className="pointer-events-auto flex items-center gap-2">
             {/* Dungeon title + stage or BOSS */}
             <div className="glass glass-pill relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
@@ -303,7 +303,7 @@ export const DungeonHUD: React.FC<Props> = ({
 
         {/* ---- Bottom-right: Live loot toast (short slide-up -> hold -> fade-out, no bounce) ---- */}
         {hud.recentLoot && (
-          <div className="pointer-events-none absolute right-2 md:right-4 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+0.75rem)] md:bottom-5 z-20">
+          <div className="pointer-events-none absolute right-2 md:right-4 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+0.75rem)] max-sm:bottom-48 md:bottom-5 z-20">
             <div
               key={hud.recentLoot.id}
               className="loot-toast glass glass-sparkle relative pl-1.5 pr-3.5 py-1.5 flex items-center gap-2"

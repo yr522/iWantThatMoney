@@ -342,6 +342,8 @@ interface VfxEntity {
 }
 
 const ARENA_W = 1120;
+/** World units visible across an upright phone screen. */
+const PORTRAIT_VIEW_W = 520;
 const ROAD_TOP_Y = 350;
 const ROAD_BOTTOM_Y = 505;
 const KILLS_PER_BOSS = 10;
@@ -2300,12 +2302,18 @@ export class DungeonScene {
     // Fit Arena cleanly in clamped stage viewport (preserve aspect ratio, never stretch or clip!)
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
-    const scale = Math.min(sw / ARENA_W, sh / 620);
+    // Upright phones: fitting the whole arena would leave a thin strip, so zoom in and follow the player.
+    const portrait = sw < sh;
+    const scale = Math.min(sw / (portrait ? PORTRAIT_VIEW_W : ARENA_W), sh / 620);
+    // Look a little ahead of the player, where the mobs are, without leaving the arena
+    const camX = portrait
+      ? Math.max(sw - ARENA_W * scale, Math.min(0, sw / 2 - (this.px + 90) * scale))
+      : (sw - ARENA_W * scale) / 2;
     const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
     const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
     this.worldLayer.scale.set(scale);
     this.worldLayer.position.set(
-      (sw - ARENA_W * scale) / 2 + shakeX,
+      camX + shakeX,
       (sh - 620 * scale) / 2 + shakeY,
     );
 

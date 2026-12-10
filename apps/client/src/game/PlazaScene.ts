@@ -156,6 +156,8 @@ export class PlazaScene {
 
   private actors = new Map<string, AvatarActor>();
   private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
+  /** Peers whose actor failed to build; logged once each so a bad snapshot doesn't flood the console. */
+  private renderFailedIds = new Set<string>();
   private blockedIds = new Set<string>();
   private overlayEl: HTMLDivElement | null = null;
   private selfActor!: AvatarActor;
@@ -622,10 +624,12 @@ export class PlazaScene {
     }
     const nextKey = JSON.stringify(snapshot.appearance);
     if (nextKey !== existing.appearanceKey) {
+      // Build first: if baking throws, the actor keeps its previous look instead of losing textures.
+      const nextTextures = this.buildTexturesForAppearance(snapshot.appearance);
       this.destroyActorTextures(existing);
       existing.appearance = snapshot.appearance;
       existing.appearanceKey = nextKey;
-      existing.textures = this.buildTexturesForAppearance(snapshot.appearance);
+      existing.textures = nextTextures;
     }
   }
 
@@ -633,7 +637,15 @@ export class PlazaScene {
     const keepIds = new Set<string>([this.selfActor.id, ...AMBIENT_NPCS.map((n) => n.id)]);
     for (const p of list) {
       keepIds.add(p.id);
-      this.upsertActor(p);
+      // Isolate each peer: a snapshot that still fails to render must not stop the rest of the list.
+      try {
+        this.upsertActor(p);
+      } catch (err) {
+        if (!this.renderFailedIds.has(p.id)) {
+          this.renderFailedIds.add(p.id);
+          console.warn(`[plaza] failed to render player ${p.id}`, err);
+        }
+      }
     }
     for (const [id, actor] of this.actors.entries()) {
       if (!keepIds.has(id)) {

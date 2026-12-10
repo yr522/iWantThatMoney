@@ -4,8 +4,18 @@ import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { CharacterProfile, ChatMessage, DungeonZoneId, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { DAYLIGHT_BLESSING_MULT, DUNGEON_ZONES, normalizeSkillLoadout } from '@moratorium/shared';
+import type { CharacterProfile, ChatMessage, DungeonZoneId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import {
+  DAYLIGHT_BLESSING_MULT,
+  DUNGEON_ZONES,
+  normalizeAppearance,
+  normalizeSkillLoadout,
+  sanitizeCombatPower,
+  sanitizeEmote,
+  sanitizePlayerLevel,
+  sanitizePlazaCoord,
+  sanitizePlazaSnapshot,
+} from '@moratorium/shared';
 
 const PORT = Number(process.env.PORT ?? 2567);
 const MAX_CLIENTS_PER_CHANNEL = 40;
@@ -54,11 +64,6 @@ loadProfilesFromDisk();
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
-
-/** Client-reported combat power: finite, non-negative integer, else dropped (profile shows nothing). */
-function sanitizeCombatPower(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined;
-}
 
 const players = new Map<string, { ws: WebSocket; snapshot: PlazaPlayerSnapshot }>();
 const recentChats: ChatMessage[] = [];
@@ -169,9 +174,10 @@ wss.on('connection', (ws) => {
     try {
       const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
 
-      if (msg.type === 'join' && msg.player && typeof msg.player === 'object') {
-        const snapshot = msg.player as PlazaPlayerSnapshot;
-        snapshot.combatPower = sanitizeCombatPower(snapshot.combatPower);
+      if (msg.type === 'join') {
+        // Untrusted input: repair every field so one bad client can't break rendering for the channel
+        const snapshot = sanitizePlazaSnapshot(msg.player);
+        if (!snapshot) return;
         playerId = snapshot.id;
         players.set(playerId, { ws, snapshot });
 
@@ -193,18 +199,18 @@ wss.on('connection', (ws) => {
       if (!entry) return;
 
       if (msg.type === 'move') {
-        entry.snapshot.x = Number(msg.x ?? entry.snapshot.x);
-        entry.snapshot.y = Number(msg.y ?? entry.snapshot.y);
+        entry.snapshot.x = sanitizePlazaCoord(msg.x) ?? entry.snapshot.x;
+        entry.snapshot.y = sanitizePlazaCoord(msg.y) ?? entry.snapshot.y;
         entry.snapshot.facing = msg.facing === -1 ? -1 : 1;
         entry.snapshot.moving = Boolean(msg.moving);
       } else if (msg.type === 'appearance' && msg.appearance) {
-        entry.snapshot.appearance = msg.appearance as PlazaPlayerSnapshot['appearance'];
-        if (typeof msg.nickname === 'string') entry.snapshot.nickname = msg.nickname;
-        if (typeof msg.level === 'number') entry.snapshot.level = msg.level;
+        entry.snapshot.appearance = normalizeAppearance(msg.appearance, entry.snapshot.classId);
+        if (typeof msg.nickname === 'string' && msg.nickname.trim()) entry.snapshot.nickname = msg.nickname.trim().slice(0, 24);
+        if (msg.level !== undefined) entry.snapshot.level = sanitizePlayerLevel(msg.level, entry.snapshot.level);
         if (msg.combatPower !== undefined) entry.snapshot.combatPower = sanitizeCombatPower(msg.combatPower);
         broadcast({ type: 'player_update', player: entry.snapshot }, playerId);
       } else if (msg.type === 'emote') {
-        entry.snapshot.emote = (msg.emote as EmoteId | null) ?? null;
+        entry.snapshot.emote = sanitizeEmote(msg.emote);
         broadcast({ type: 'player_emote', id: playerId, emote: entry.snapshot.emote });
       } else if (msg.type === 'chat' && typeof msg.text === 'string') {
         const clean = msg.text.trim().slice(0, 140);

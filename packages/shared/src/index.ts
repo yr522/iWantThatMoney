@@ -5,3 +5,4 @@ export * from './potions.js';
 export * from './quests.js';
 export * from './skills.js';
 export * from './combatPower.js';
+export * from './plazaSnapshot.js';

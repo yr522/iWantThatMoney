@@ -1,4 +1,5 @@
 import type { AvatarAppearance, ChatMessage, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
 
 export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
@@ -49,9 +50,10 @@ export class PlazaNetworkClient {
           const data = JSON.parse(ev.data as string) as Record<string, unknown>;
           if (data.type === 'welcome') {
             this.remoteMap.clear();
-            const list = (data.players as PlazaPlayerSnapshot[]) || [];
-            for (const p of list) {
-              if (p.id !== this.selfId) this.remoteMap.set(p.id, p);
+            const list = Array.isArray(data.players) ? data.players : [];
+            for (const raw of list) {
+              const p = sanitizePlazaSnapshot(raw);
+              if (p && p.id !== this.selfId) this.remoteMap.set(p.id, p);
             }
             if (typeof data.worldResidualLight === 'number') {
               this.cb.onWorldLightChange(data.worldResidualLight);
@@ -60,7 +62,7 @@ export class PlazaNetworkClient {
             chats.forEach((c) => this.cb.onChatMessage(c));
             this.emitRemote();
           } else if (data.type === 'player_join' || data.type === 'player_update') {
-            const p = data.player as PlazaPlayerSnapshot;
+            const p = sanitizePlazaSnapshot(data.player);
             if (p && p.id !== this.selfId) {
               this.remoteMap.set(p.id, p);
               this.emitRemote();
@@ -81,10 +83,10 @@ export class PlazaNetworkClient {
               if (pos.id === this.selfId) continue;
               const existing = this.remoteMap.get(pos.id);
               if (existing) {
-                existing.x = pos.x;
-                existing.y = pos.y;
-                existing.facing = pos.facing;
-                existing.moving = pos.moving;
+                existing.x = sanitizePlazaCoord(pos.x) ?? existing.x;
+                existing.y = sanitizePlazaCoord(pos.y) ?? existing.y;
+                existing.facing = pos.facing === -1 ? -1 : 1;
+                existing.moving = pos.moving === true;
                 changed = true;
               }
             }
@@ -93,7 +95,7 @@ export class PlazaNetworkClient {
             const id = String(data.id ?? '');
             const existing = this.remoteMap.get(id);
             if (existing) {
-              existing.emote = (data.emote as EmoteId | null) ?? null;
+              existing.emote = sanitizeEmote(data.emote);
               this.emitRemote();
             }
           } else if (data.type === 'chat' && data.message) {

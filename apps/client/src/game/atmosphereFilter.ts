@@ -15,6 +15,8 @@ export interface AtmospherePreset {
   cloudShadow?: number;
   moteColor?: [number, number, number];
   motes?: number;
+  /** Contrast lift that keeps colours crisp. */
+  clarity?: number;
 }
 
 export interface AtmosphereFilterHandle {
@@ -43,6 +45,7 @@ uniform float uDreamGlow;
 uniform float uCloudShadow;
 uniform vec3 uMoteColor;
 uniform float uMotes;
+uniform float uClarity;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -145,6 +148,9 @@ void main(void) {
     col = mix(col, washed, uTintStrength);
   }
 
+  // Clarity: contrast around mid-grey, applied after the washes so they do not flatten the image
+  col = clamp((col - 0.5) * (1.0 + uClarity) + 0.5, 0.0, 1.5);
+
   // 5. Vertical Light-to-Dark Depth Gradient (bright airy top -> grounded darker bottom)
   float topGlow = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.10;
   float bottomShade = smoothstep(0.48, 1.0, uv.y) * 0.36;
@@ -187,6 +193,7 @@ export function createAtmosphereFilter(preset: AtmospherePreset = {}): Atmospher
     uCloudShadow: { value: preset.cloudShadow ?? 0, type: 'f32' as const },
     uMoteColor: { value: new Float32Array(preset.moteColor ?? [1, 1, 1]), type: 'vec3<f32>' as const },
     uMotes: { value: preset.motes ?? 0, type: 'f32' as const },
+    uClarity: { value: preset.clarity ?? 0, type: 'f32' as const },
   };
 
   const filter = PIXI.Filter.from({

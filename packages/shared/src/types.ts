@@ -480,6 +480,7 @@ export interface DungeonZoneDef {
     cloudShadow?: number;
     moteColor?: [number, number, number];
     motes?: number;
+    clarity?: number;
   };
   mobs: DungeonZoneMobDef[];
   boss: DungeonZoneMobDef;

@@ -66,6 +66,7 @@
 
 - `atmosphereFilter.ts`의 `tintColor/tintStrength`(색 덧입힘), `dreamGlow`(번짐), `cloudShadow`(구름 그림자), `moteColor/motes`(떠다니는 입자). 모두 기본 0.
 - 값은 `gameData.ts`의 각 `zone.atmosphere`가 기준.
+- 안개가 컨셉인 사냥터(숲길)가 아니면 `humidity 0.1` 이하, `bloom 0.2` 이하로 두고 `clarity 0.1~0.18`로 선명도를 맞춘다.
 - 밝은 하늘 배경(강변·밀밭)은 `bloom`을 `0.25` 이하로 둔다. 그보다 높으면 하늘이 하얗게 날아간다.
 
 ---

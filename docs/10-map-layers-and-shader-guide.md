@@ -77,6 +77,7 @@
   - `bottomShade: -36%` (`uv.y 0.48~1.0` 하단 어두움)
   - `uVignette: 0.30` × `(0.22 + 0.78 * smoothstep(0.08, 0.45, uv.y))` (상단 빛 보존 비네팅)
   - `uWarmth: 0.68` · `uHumidity: 0.26`
+- **솔라리스 외곽 숲길 안개 강화 (2026-12-11, 유저 요청):** 이 사냥터만 `uHumidity 0.26 → 0.74`, `uVignette 0.30 → 0.85`, `uWarmth 0.68 → 1.0`, 안개색 `[0.82, 0.89, 0.88] → [0.87, 0.91, 0.91]`. 위 확정 수치는 다른 사냥터의 기본값으로 남긴다. 현재 값은 `gameData.ts`의 `zone1_forest.atmosphere`가 기준이다.
 - **발밑 그림자**: `createGroundShadow(30, 10)` (`1P`), `createGroundShadow(26, 9)` (`2P~4P`), 중심 `rgba(8, 11, 22, 0.70)`.
 
 ---

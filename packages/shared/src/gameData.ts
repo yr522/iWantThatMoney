@@ -1230,12 +1230,12 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
       fallbackGroundHex: 0x6e6765,
     },
     atmosphere: {
-      warmth: 0.68,
-      humidity: 0.26,
+      warmth: 1.0,
+      humidity: 0.74,
       sunbeam: 0.145,
       bloom: 0.34,
-      vignette: 0.30,
-      mistColor: [0.82, 0.89, 0.88],
+      vignette: 0.85,
+      mistColor: [0.87, 0.91, 0.91],
       rayColor: [1.0, 0.97, 0.85],
     },
     mobs: [

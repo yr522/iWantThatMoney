@@ -1231,7 +1231,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     },
     atmosphere: {
       warmth: 1.0,
-      humidity: 0.74,
+      humidity: 0.6,
       sunbeam: 0.145,
       bloom: 0.34,
       vignette: 0.85,

@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Check } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
 import { STARTER_CLASSES } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { renderShareCardPng } from '../game/avatarRenderer';
 import { DraggableModalShell } from './DraggableModalShell';
+import { CustomArtSettings, loadPickedImage } from './CustomArtSettings';
+import { ImageCropper } from './ImageCropper';
+import { CUSTOM_ART_SPECS, setCustomArt, type CustomArtKind } from '../game/customArt';
 
 interface Props {
   profile: CharacterProfile;
@@ -16,6 +19,15 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
   const [nickname, setNickname] = useState(profile.nickname);
   const [bio, setBio] = useState(profile.bio);
   const [savedToast, setSavedToast] = useState(false);
+  const [cropping, setCropping] = useState<{ kind: CustomArtKind; image: HTMLImageElement } | null>(null);
+  const [artError, setArtError] = useState<string | null>(null);
+  // Only the latest pick may open the cropper; closing the window bumps it too.
+  const pickSeq = useRef(0);
+  useEffect(() => () => void (pickSeq.current += 1), []);
+  useEffect(() => {
+    if (!cropping) return;
+    return () => URL.revokeObjectURL(cropping.image.src);
+  }, [cropping]);
   const cls = STARTER_CLASSES[profile.classId];
   const hasChanges = nickname.trim() !== profile.nickname || bio.trim() !== profile.bio;
 
@@ -33,12 +45,37 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
     a.click();
   };
 
+  const handlePick = (kind: CustomArtKind, file: File) => {
+    setArtError(null);
+    const seq = ++pickSeq.current;
+    loadPickedImage(file).then(
+      (image) => {
+        if (seq === pickSeq.current) setCropping({ kind, image });
+        else URL.revokeObjectURL(image.src);
+      },
+      (error: Error) => {
+        if (seq === pickSeq.current) setArtError(error.message);
+      },
+    );
+  };
+
+  const closeCropper = () => setCropping(null);
+
+  const handleCropped = (dataUrl: string) => {
+    if (cropping && !setCustomArt(cropping.kind, dataUrl)) {
+      setArtError('브라우저 저장 공간이 부족해 저장하지 못했습니다.');
+    }
+    closeCropper();
+  };
+
   return (
     <DraggableModalShell
       eyebrow="Profile"
       title="프로필"
-      onClose={onClose}
+      // While cropping, Esc / ✕ / backdrop only leave the cropper.
+      onClose={cropping ? closeCropper : onClose}
       footer={
+        cropping ? undefined : (
         <>
           <span className="mr-auto text-[12px] text-[#4A5170]">
             {savedToast ? (
@@ -67,8 +104,19 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             적용
           </button>
         </>
+        )
       }
     >
+      {cropping && (
+        <ImageCropper
+          image={cropping.image}
+          spec={CUSTOM_ART_SPECS[cropping.kind]}
+          onCancel={closeCropper}
+          onConfirm={handleCropped}
+        />
+      )}
+      {/* Hidden, not unmounted, so unsaved name / bio edits survive cropping. */}
+      <div hidden={!!cropping}>
       <div className="flex flex-col sm:flex-row gap-4 items-start">
         <div className="w-full sm:w-[196px] shrink-0 h-[240px] bg-[#F3ECDD] border border-[#D9C5A0] rounded-xl relative flex items-center justify-center overflow-hidden">
           <AvatarPreviewCanvas appearance={profile.appearance} scale={1.6} state="idle" />
@@ -97,6 +145,8 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             />
           </div>
         </div>
+      </div>
+      <CustomArtSettings error={artError} onPick={handlePick} />
       </div>
     </DraggableModalShell>
   );

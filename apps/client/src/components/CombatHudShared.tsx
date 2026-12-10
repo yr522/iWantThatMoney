@@ -1,6 +1,7 @@
 import React from 'react';
 import { Droplet, Heart, Shield, Sparkles, Swords } from 'lucide-react';
 import type { StarterClassId } from '@moratorium/shared';
+import { CUSTOM_ART_SPECS, useCustomArt } from '../game/customArt';
 
 export interface SkillCutInData {
   id: number;
@@ -40,6 +41,8 @@ export const PartyPortraitCard: React.FC<{
   /** 'a' = 2:2 split (Idle Dungeon), 'b' = compact left-only 4P stack (Manual Boss Raid) */
   layout?: 'a' | 'b';
 }> = ({ member, shieldActive, isRecentSpeaker = false, layout = 'a' }) => {
+  const art = useCustomArt();
+  const portraitUrl = (member.isSelf && art.portrait) || member.portraitUrl;
   const isRight = layout === 'a' && member.slot >= 2;
   const sizeCls =
     layout === 'b'
@@ -63,7 +66,7 @@ export const PartyPortraitCard: React.FC<{
         >
           <div className="w-full h-full rounded-[14px] overflow-hidden bg-[#12192E] relative">
             <img
-              src={member.portraitUrl}
+              src={portraitUrl}
               alt={member.nickname}
               draggable={false}
               className="w-full h-full object-cover object-top select-none"
@@ -100,7 +103,10 @@ export const PartyPortraitCard: React.FC<{
 };
 
 export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ cutIn }) => {
+  const art = useCustomArt();
   if (!cutIn) return null;
+  // Slot 0 is always the local player.
+  const cutInUrl = (cutIn.slot === 0 && art.cutIn) || cutIn.cutInUrl;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden" aria-hidden>
@@ -108,12 +114,14 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
       <div className="relative w-[130%] shrink-0" style={{ transform: 'rotate(-5deg)' }}>
         <div key={cutIn.id} className="skill-cutin relative">
           <div className="cutin-goldline cutin-goldline-top" />
-          <div className="relative h-[24vh] min-h-[120px] max-h-[260px] overflow-hidden bg-black flex items-center justify-center">
+          <div className="relative overflow-hidden bg-black flex items-center justify-center">
             <img
-              src={cutIn.cutInUrl}
+              src={cutInUrl}
               alt=""
               draggable={false}
-              className="cutin-art h-full w-[78%] max-w-[1040px] object-cover object-center select-none"
+              className="cutin-art shrink-0 object-cover object-center select-none"
+              // Always 4:1 (the crop ratio); only very narrow screens lose the faded sides.
+              style={{ aspectRatio: CUSTOM_ART_SPECS.cutIn.ratio, width: 'clamp(480px, 101vw, min(1040px, 160vh))' }}
             />
             <div className="absolute left-[22%] md:left-[24%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
               <span className="party-badge">{cutIn.slot + 1}P</span>

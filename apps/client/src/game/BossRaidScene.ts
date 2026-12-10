@@ -15,6 +15,7 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { CUSTOM_ART_SPECS } from './customArt';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
 import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
@@ -501,7 +502,7 @@ export class BossRaidScene {
         speakerName: this.profile.nickname,
         skillName: skill.name,
         accentColor: skill.color,
-        cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+        cutInUrl: CUSTOM_ART_SPECS.cutIn.fallbackUrl,
       };
       this.cutInTimer = 1.65;
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);

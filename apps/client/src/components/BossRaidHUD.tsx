@@ -16,6 +16,7 @@ import {
 import type { CharacterProfile } from '@moratorium/shared';
 import { RARITY_META, getSkillDef } from '@moratorium/shared';
 import type { BossRaidHudSnapshot } from '../game/BossRaidScene';
+import { CUSTOM_ART_SPECS } from '../game/customArt';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay, type PartyMemberDisplay } from './CombatHudShared';
 
@@ -86,7 +87,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       nickname: profile.nickname,
       classId: profile.classId,
       isSelf: true,
-      portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
+      portraitUrl: CUSTOM_ART_SPECS.portrait.fallbackUrl,
       bubbleText: null,
     },
   ];

@@ -39,6 +39,7 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { CUSTOM_ART_SPECS } from './customArt';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
 import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
@@ -835,7 +836,7 @@ export class DungeonScene {
     speakerName: string,
     skillName: string,
     accentColor: string,
-    cutInUrl = './assets/temp-cutin/robin-cutin.jpg',
+    cutInUrl = CUSTOM_ART_SPECS.cutIn.fallbackUrl,
   ) {
     this.cutInSeq += 1;
     this.activeCutIn = {
@@ -917,8 +918,8 @@ export class DungeonScene {
         id: preset.id,
         nickname: preset.nickname,
         classId: preset.classId,
-        portraitUrl: portraitUrls[i] ?? './assets/temp-cutin/robin-portrait.jpg',
-        cutInUrl: cutInUrls[i] ?? './assets/temp-cutin/robin-cutin.jpg',
+        portraitUrl: portraitUrls[i] ?? CUSTOM_ART_SPECS.portrait.fallbackUrl,
+        cutInUrl: cutInUrls[i] ?? CUSTOM_ART_SPECS.cutIn.fallbackUrl,
         x: startX,
         y: startY,
         homeOffsetX: preset.homeOffsetX,
@@ -2323,8 +2324,8 @@ export class DungeonScene {
           maxHp: this.maxHp,
           mp: Math.round(this.mp),
           maxMp: this.maxMp,
-          portraitUrl: './assets/temp-cutin/robin-portrait.jpg',
-          cutInUrl: './assets/temp-cutin/robin-cutin.jpg',
+          portraitUrl: CUSTOM_ART_SPECS.portrait.fallbackUrl,
+          cutInUrl: CUSTOM_ART_SPECS.cutIn.fallbackUrl,
           isSelf: true,
           bubbleText: this.partyBubbles[0]?.text ?? null,
           bubbleAge: this.partyBubbles[0]?.timer ?? 0,

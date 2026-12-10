@@ -113,6 +113,9 @@ export function createAtmosphereFilter(preset: AtmospherePreset = {}): Atmospher
     resources: {
       atmosphereUniforms: uniforms,
     },
+    // Pixi 필터 기본 해상도는 1 — HiDPI 화면에서 흐려지지 않도록 렌더러 설정을 상속.
+    resolution: 'inherit',
+    antialias: 'inherit',
   });
 
   return {

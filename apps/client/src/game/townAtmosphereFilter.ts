@@ -61,7 +61,9 @@ void main(void) {
     texture(uTexture, uv + vec2( texel.x, -texel.y)).rgb +
     texture(uTexture, uv + vec2(-texel.x, -texel.y)).rgb + col) * 0.2;
   float bl = dot(blur, vec3(0.299, 0.587, 0.114));
-  col += blur * vec3(1.05, 1.0, 0.86) * smoothstep(0.60, 0.95, bl) * 0.28 * day;
+  // 블룸은 하늘·지붕선 위쪽에만: 오프셋 샘플을 더하는 방식이라 캐릭터가 서는 대역에서는 윤곽이 겹쳐 보인다.
+  float bloomMask = 1.0 - smoothstep(0.30, 0.48, uv.y);
+  col += blur * vec3(1.05, 1.0, 0.86) * smoothstep(0.60, 0.95, bl) * 0.28 * bloomMask * day;
 
   // 2. Cream / slate-blue split grade.
   float luma = dot(col, vec3(0.299, 0.587, 0.114));
@@ -131,6 +133,9 @@ export function createTownAtmosphereFilter(): TownAtmosphereHandle {
   const filter = PIXI.Filter.from({
     gl: { vertex: PIXI.defaultFilterVert, fragment: FRAGMENT_GLSL },
     resources: { townUniforms: uniforms },
+    // Pixi 필터 기본 해상도는 1 — 상속하지 않으면 HiDPI 화면에서 월드 전체가 저해상도로 그려진 뒤 확대된다.
+    resolution: 'inherit',
+    antialias: 'inherit',
   });
   const u = filter.resources.townUniforms.uniforms;
   return {

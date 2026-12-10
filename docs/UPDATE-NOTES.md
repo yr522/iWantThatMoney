@@ -6,6 +6,7 @@
 ---
 
 - 2026-12-11 · 던전 선택 리메이크용 Dusk Plum 시안 1장 추가. [1280×720 시안](./assets/dungeon-select/02-codex-mockup.png)
+- 2026-12-11 · 던전 선택 시안 v2: 정렬·글자 체계 정리 [HTML](./assets/dungeon-select/mockup.html) · [캡처](./assets/dungeon-select/03-layout-v2.jpg)
 
 ## 1. 마일스톤별 달성 현황 요약
 

@@ -83,7 +83,7 @@ function autoRuleText(def: ClassSkillDef): string {
 const Thumb: React.FC<{ def: ClassSkillDef; className?: string; textClass: string }> = ({ def, className = '', textClass }) => (
   <span
     className={`w-full h-full flex items-center justify-center text-center font-extrabold leading-tight break-keep px-0.5 text-[#1A2238] ${textClass} ${className}`}
-    style={{ background: `linear-gradient(160deg, #fff 0%, ${def.color} 100%)` }}
+    style={{ backgroundColor: `color-mix(in srgb, ${def.color} 55%, #fff)` }}
   >
     {def.name}
   </span>
@@ -178,7 +178,8 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
     <DraggableModalShell eyebrow="Skill" title="스킬" variant="skill" onClose={onClose}>
       <div className="flex flex-col sm:flex-row gap-4">
         {/* Left: skill list + the two loadouts */}
-        <div className="sm:w-[272px] shrink-0 flex flex-col gap-3">
+        {/* exactly as wide as the manual loadout row (6 slots + 5 gaps); the detail pane gets the rest */}
+        <div className="sm:w-[calc(6*2.5rem+5*0.375rem)] shrink-0 flex flex-col gap-3">
           <div className="text-center text-[13px] font-extrabold text-[#1A2238]">
             {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
           </div>

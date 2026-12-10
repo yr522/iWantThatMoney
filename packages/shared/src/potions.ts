@@ -13,7 +13,7 @@ export type PotionKind = 'hp' | 'mp';
 export type PotionGrade = 'minor' | 'standard' | 'greater' | 'supreme';
 export type ShopPotionId = 'hp_minor' | 'hp_standard' | 'hp_greater' | 'mp_minor' | 'mp_standard' | 'mp_greater';
 /** Refined potions are obtained only by crafting (potion tab of the crafting window) */
-export type CraftedPotionId = 'hp_refined_minor' | 'hp_refined_standard' | 'hp_refined_greater' | 'hp_refined_supreme';
+export type CraftedPotionId = `${PotionKind}_refined_${PotionGrade}`;
 export type PotionId = ShopPotionId | CraftedPotionId;
 export type PotionSource = 'shop' | 'craft';
 export type PotionStock = Partial<Record<PotionId, number>>;
@@ -74,6 +74,10 @@ export const POTION_DEFS: Record<PotionId, PotionDef> = {
   hp_refined_standard: { id: 'hp_refined_standard', kind: 'hp', grade: 'standard', source: 'craft', name: '정제된 중급 회복 물약', amount: 500, price: 0, minLevel: 7, description: '체력을 500 회복합니다.' },
   hp_refined_greater: { id: 'hp_refined_greater', kind: 'hp', grade: 'greater', source: 'craft', name: '정제된 상급 회복 물약', amount: 1200, price: 0, minLevel: 19, description: '체력을 1,200 회복합니다.' },
   hp_refined_supreme: { id: 'hp_refined_supreme', kind: 'hp', grade: 'supreme', source: 'craft', name: '정제된 최상급 회복 물약', amount: 2500, price: 0, minLevel: 25, description: '체력을 2,500 회복합니다.' },
+  mp_refined_minor: { id: 'mp_refined_minor', kind: 'mp', grade: 'minor', source: 'craft', name: '정제된 하급 마나 물약', amount: 100, price: 0, minLevel: 1, description: '마나를 100 회복합니다.' },
+  mp_refined_standard: { id: 'mp_refined_standard', kind: 'mp', grade: 'standard', source: 'craft', name: '정제된 중급 마나 물약', amount: 180, price: 0, minLevel: 7, description: '마나를 180 회복합니다.' },
+  mp_refined_greater: { id: 'mp_refined_greater', kind: 'mp', grade: 'greater', source: 'craft', name: '정제된 상급 마나 물약', amount: 260, price: 0, minLevel: 19, description: '마나를 260 회복합니다.' },
+  mp_refined_supreme: { id: 'mp_refined_supreme', kind: 'mp', grade: 'supreme', source: 'craft', name: '정제된 최상급 마나 물약', amount: 340, price: 0, minLevel: 25, description: '마나를 340 회복합니다.' },
 };
 
 export const POTION_IDS = Object.keys(POTION_DEFS) as PotionId[];
@@ -150,6 +154,10 @@ export const POTION_RECIPES: readonly PotionRecipe[] = [
   { potionId: 'hp_refined_standard', herbCost: 2, wheatCost: 1, berryCost: 0 },
   { potionId: 'hp_refined_greater', herbCost: 3, wheatCost: 2, berryCost: 1 },
   { potionId: 'hp_refined_supreme', herbCost: 5, wheatCost: 3, berryCost: 3 },
+  { potionId: 'mp_refined_minor', herbCost: 1, wheatCost: 0, berryCost: 0 },
+  { potionId: 'mp_refined_standard', herbCost: 2, wheatCost: 1, berryCost: 0 },
+  { potionId: 'mp_refined_greater', herbCost: 3, wheatCost: 2, berryCost: 1 },
+  { potionId: 'mp_refined_supreme', herbCost: 5, wheatCost: 3, berryCost: 3 },
 ];
 
 export type PotionCraftBlock = 'level' | 'materials' | 'full';

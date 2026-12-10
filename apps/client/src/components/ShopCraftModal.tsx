@@ -262,7 +262,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   profile.level < def.minLevel
                     ? `Lv.${def.minLevel} 이상`
                     : `보유 ${getPotionCount(profile.potionStock, def.id)}`,
-                icon: <FlaskConical className="w-4 h-4" />,
+                icon: <FlaskConical className={`w-4 h-4 ${def.kind === 'hp' ? 'text-[#2F7D5B]' : 'text-[#2F5FA8]'}`} />,
               };
             })}
             selectedIndex={selectedPotionIdx}

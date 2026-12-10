@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, FlaskConical, Leaf, ShoppingBag, UtensilsCrossed } from 'lucide-react';
-import type { AccessoryId, CharacterProfile, CraftedPotionId, OutfitId, PotionId, ShopItemDef, WeaponId } from '@moratorium/shared';
+import type { AccessoryId, CharacterProfile, CraftedPotionId, OutfitId, PotionId, ShopItemDef, WeaponId, ShopPotionId } from '@moratorium/shared';
 import {
   COOKING_RECIPES,
   POTION_DEFS,
@@ -12,6 +12,7 @@ import {
   shopPotionsOfKind,
 } from '@moratorium/shared';
 import { CraftBench } from './CraftBench';
+import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { DraggableModalShell } from './DraggableModalShell';
 
 /** Bundle sizes offered by the potion buy picker */
@@ -351,12 +352,13 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 key={id}
                 className={`bg-white border border-[#EADFC8] rounded-xl px-2.5 py-2 flex items-center gap-2.5 ${locked ? 'opacity-55' : ''}`}
               >
-                <div
-                  className={`w-10 h-10 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0 text-[12px] font-black ${
-                    def.kind === 'hp' ? 'text-[#2F7D5B]' : 'text-[#2F5FA8]'
-                  }`}
-                >
-                  {def.kind === 'hp' ? 'HP' : 'MP'}
+                <div className="w-10 h-10 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center shrink-0">
+                  <img
+                    src={SHOP_POTION_ICONS[id as ShopPotionId]}
+                    alt=""
+                    className="w-8 h-8"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-baseline gap-1.5 min-w-0">

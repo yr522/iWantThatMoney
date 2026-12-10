@@ -1,4 +1,4 @@
-import type { EquipSlot } from '@moratorium/shared';
+import type { EquipSlot, ShopPotionId } from '@moratorium/shared';
 
 /**
  * ============================================================================
@@ -117,3 +117,16 @@ export function resolveGearIcon(slot: EquipSlot, itemName?: string): GearIconEnt
   }
   return GEAR_ICONS_BY_SLOT[slot];
 }
+
+/**
+ * 상점 물약 아이콘 (16×16 픽셀, "Fantasy Potion Icons (FREE)" by TheSquawkyRaven — 임시 에셋).
+ * 색은 종류(HP 빨강 / MP 파랑), 병 모양은 등급(하급 < 중급 < 상급)을 나타낸다.
+ */
+export const SHOP_POTION_ICONS: Record<ShopPotionId, string> = {
+  hp_minor: './assets/icons/potions/red_small.png',
+  hp_standard: './assets/icons/potions/red_medium.png',
+  hp_greater: './assets/icons/potions/red_medium_plus.png',
+  mp_minor: './assets/icons/potions/blue_small.png',
+  mp_standard: './assets/icons/potions/blue_medium.png',
+  mp_greater: './assets/icons/potions/blue_medium_plus.png',
+};

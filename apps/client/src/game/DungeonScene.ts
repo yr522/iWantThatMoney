@@ -34,6 +34,7 @@ import {
   pickAutoSkill,
   type AutoSkillContext,
   resolveLoadoutDefs,
+  resolveAutoLoadoutDefs,
   rollEquipmentDropForZone,
   SkillSlotTimers,
   computeEnemyHitDamage,
@@ -422,6 +423,9 @@ export class DungeonScene {
   private basicAtkCd = 0;
   /** Equipped skill per loadout slot (null = empty); resolved once per run, loadout edits happen outside combat. */
   private skillSlots: (ClassSkillDef | null)[] = [];
+  /** The two bars `skillSlots` switches between with the AUTO toggle (docs/13 §13). */
+  private manualSlots: (ClassSkillDef | null)[] = [];
+  private autoSlots: (ClassSkillDef | null)[] = [];
   private skillTimers = new SkillSlotTimers();
   /** Abandons a ranged step-in that doesn't produce its cast (docs/13 §12). */
   private engageGate = new AutoEngageGate();
@@ -487,7 +491,9 @@ export class DungeonScene {
     this.def = stats.def;
     this.critBonus = stats.critBonus;
     this.critDamageMult = stats.critDamageMult;
-    this.skillSlots = resolveLoadoutDefs(profile);
+    this.manualSlots = resolveLoadoutDefs(profile);
+    this.autoSlots = resolveAutoLoadoutDefs(profile);
+    this.skillSlots = this.autoHunt ? this.autoSlots : this.manualSlots;
     const migrated = migratePotionsV1(profile);
     this.autoBuyOn = Boolean(migrated.potionSettings?.autoBuy);
     this.potionCtl = new PotionController({
@@ -1150,6 +1156,10 @@ export class DungeonScene {
   // Public controls
   public toggleAutoHunt(): boolean {
     this.autoHunt = !this.autoHunt;
+    const next = this.autoHunt ? this.autoSlots : this.manualSlots;
+    this.skillTimers.rebind(this.skillSlots, next, this.elapsedSec);
+    this.skillSlots = next;
+    this.engageGate.reset();
     this.emitHud();
     return this.autoHunt;
   }

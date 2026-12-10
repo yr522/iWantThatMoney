@@ -39,6 +39,7 @@ import {
   migratePotionsV1,
   normalizeSkillLoadout,
   equipSkill,
+  equipAutoSkill,
   computeSkillLoadout,
   newUnequippedSkills,
   getClassSkills,
@@ -490,6 +491,7 @@ export function App() {
       profile?.skillWindowSeenLevel,
       profile?.skillLoadout?.join('|'),
       profile?.skillUnlocksSeen?.join('|'),
+      profile?.autoSkillIds?.join('|'),
     ],
   );
   // NEW badges captured when the window opens (opening marks them seen, but they stay visible while it is open).
@@ -512,6 +514,15 @@ export function App() {
     });
   }, []);
 
+  const handleEquipAutoSkill = useCallback((index: number, skillId: string | null) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const base = normalizeSkillLoadout(prev);
+      const r = equipAutoSkill(base, index, skillId);
+      return r.ok ? normalizeSkillLoadout({ ...base, autoSkillIds: r.autoSkillIds }) : base;
+    });
+  }, []);
+
   // Level-up notice for newly unlocked skills: auto-equipped → which key; no free slot → where to equip.
   // Keyed by character id + class: loading / restoring another character resets the baseline (no false "level-up").
   const prevSkillLevelRef = useRef<{ id: string; classId: string; level: number } | null>(null);
@@ -529,7 +540,7 @@ export function App() {
     const lines = unlockedNow.map((s) => {
       const slot = loadout.indexOf(s.id);
       return slot >= 0
-        ? `새 스킬 「${s.name}」 해금! ${COMBAT_KEYS.SKILL_LABELS[slot]} 키에 장착되었습니다.`
+        ? `새 스킬 「${s.name}」 해금! 수동 ${COMBAT_KEYS.SKILL_LABELS[slot]} 키에 장착되었습니다.`
         : `새 스킬 「${s.name}」 해금! 슬롯이 가득 차 있어요 — 메뉴 › 스킬에서 교체할 수 있습니다.`;
     });
     setChats((c) => [
@@ -1755,6 +1766,7 @@ export function App() {
           newSkillIds={skillModalNewIds}
           onClose={() => setSkillOpen(false)}
           onEquip={handleEquipSkill}
+          onEquipAuto={handleEquipAutoSkill}
         />
       )}
 

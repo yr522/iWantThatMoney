@@ -12,7 +12,7 @@ interface DraggableModalShellProps {
   onClose: () => void;
   currencies?: CurrencyInfo;
   footer?: React.ReactNode;
-  variant?: 'default' | 'reward' | 'compact' | 'wide' | 'narrow' | 'shop';
+  variant?: 'default' | 'reward' | 'compact' | 'wide' | 'narrow' | 'shop' | 'skill';
   /**
    * 'legacy' = Theme D cream editorial sheet (windows not yet remade).
    * 'theme'  = UI remake palette from styles/theme.css (Dusk Plum by default).
@@ -89,6 +89,8 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
           ? 'w-[700px] max-w-[95vw] max-h-[88dvh]'
         : variant === 'shop'
           ? 'w-[440px] max-w-[95vw] max-h-[88dvh]'
+        : variant === 'skill'
+          ? 'w-[660px] max-w-[95vw] max-h-[88dvh]'
         : variant === 'compact'
           ? 'w-[520px] max-w-[95vw] max-h-[86dvh]'
           : 'w-[720px] max-w-[95vw] max-h-[580px] max-md:max-h-[88dvh]';

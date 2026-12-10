@@ -1,14 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, X as XIcon } from 'lucide-react';
-import type { CharacterProfile, ClassSkillDef } from '@moratorium/shared';
+import type { CharacterProfile, ClassSkillDef, StarterClassId } from '@moratorium/shared';
 import {
-  SKILL_SLOT_COUNT,
+  STARTER_CLASSES,
   ULTIMATE_SLOT_INDEX,
   computeSkillLoadout,
   getClassSkills,
   getSkillDef,
   isSkillUnlocked,
-  slotTypeOf,
 } from '@moratorium/shared';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { DraggableModalShell } from './DraggableModalShell';
@@ -18,11 +17,50 @@ interface Props {
   /** ids that unlocked since the window was last opened and are still unequipped (shown as NEW) */
   newSkillIds: ReadonlySet<string>;
   onClose: () => void;
+  /** manual-play loadout (slot = key binding); null empties the slot */
   onEquip: (slot: number, skillId: string | null) => void;
+  /** auto-hunt loadout (index 0 or 1); null empties it */
+  onEquipAuto: (index: number, skillId: string | null) => void;
 }
 
 const SLOT_KEYS = COMBAT_KEYS.SKILL_LABELS;
-const NORMAL_SLOTS = Array.from({ length: SKILL_SLOT_COUNT }, (_, i) => i).filter((i) => i !== ULTIMATE_SLOT_INDEX);
+const CLASS_EMOJI: Record<StarterClassId, string> = { knight: '🛡️', healer: '✨', mage: '🔮', swordsman: '🗡️' };
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+function kindTag(def: ClassSkillDef): string {
+  if (def.kind === 'heal') return '회복';
+  if (def.kind === 'shield') return '보호';
+  if (def.kind === 'reposition') return '기동';
+  if (def.kind === 'zone' && !def.fx?.zone?.tickMult) return '지원';
+  return '공격';
+}
+
+/** Numbers behind the description, mirroring `castSkill` (game/skillRuntime.ts). */
+function effectLines(def: ClassSkillDef): string[] {
+  const p = def.powerMultiplier;
+  const { cc, move, zone, channel, nextSkillCritSec } = def.fx ?? {};
+  const out: string[] = [];
+  if (def.kind === 'heal') out.push(`회복 최대 HP ${pct(p)}`);
+  else if (def.kind === 'shield') out.push('보호막 4.5초 (받는 피해 감소)');
+  else if (def.kind === 'projectile') out.push(`마법탄 ${pct(p)} + ${pct(p * 0.65)}`);
+  else if (def.kind === 'counter') out.push(`반격 ${pct(p)}`);
+  else if (channel) out.push(`연타 ${pct(p / channel.hits)} × ${channel.hits}`);
+  else if (p > 0 && def.kind !== 'zone' && def.kind !== 'reposition') out.push(`${def.name} ${pct(p)}`);
+  if (zone) {
+    out.push(`장판 ${zone.sec}초`);
+    if (zone.tickSec && zone.tickMult) out.push(`지속 피해 ${pct(zone.tickMult)} × ${Math.floor(zone.sec / zone.tickSec)}`);
+    if (zone.healPctPerSec) out.push(`초당 HP ${pct(zone.healPctPerSec)} 회복`);
+    if (zone.dmgTakenMult) out.push(`받는 피해 -${pct(1 - zone.dmgTakenMult)}`);
+    if (zone.atkMult) out.push(`공격력 +${pct(zone.atkMult - 1)}`);
+  }
+  if (cc) {
+    const name = { stun: '기절', slow: '둔화', freeze: '빙결', launch: '띄우기' }[cc.type];
+    out.push(`${name} ${cc.sec}초`);
+  }
+  if (move?.invulnSec) out.push(`무적 ${move.invulnSec}초`);
+  if (nextSkillCritSec) out.push('다음 스킬 치명타');
+  return out;
+}
 
 /** Player-facing summary of the auto-hunt rule (docs/13 §5). */
 function autoRuleText(def: ClassSkillDef): string {
@@ -33,9 +71,7 @@ function autoRuleText(def: ClassSkillDef): string {
     case 'enemiesNear':
       return (value ?? 1) <= 1 ? '사거리 안에 적이 있을 때' : `사거리 안에 적 ${value}명 이상일 때`;
     case 'incomingHit':
-      return value != null
-        ? `적 공격 직전 (또는 HP ${Math.round(value * 100)}% 미만)`
-        : '적 공격이 닿기 직전';
+      return value != null ? `적 공격 직전 (또는 HP ${Math.round(value * 100)}% 미만)` : '적 공격이 닿기 직전';
     case 'never':
       return '자동 사용 안 함';
     default:
@@ -43,175 +79,218 @@ function autoRuleText(def: ClassSkillDef): string {
   }
 }
 
-function defaultSlot(loadout: (string | null)[]): number {
-  return NORMAL_SLOTS.find((i) => loadout[i] === null) ?? NORMAL_SLOTS[0];
+const Thumb: React.FC<{ def: ClassSkillDef; className?: string; textClass: string }> = ({ def, className = '', textClass }) => (
+  <span
+    className={`w-full h-full flex items-center justify-center text-center font-extrabold leading-tight break-keep px-0.5 text-[#1A2238] ${textClass} ${className}`}
+    style={{ background: `linear-gradient(160deg, #fff 0%, ${def.color} 100%)` }}
+  >
+    {def.name}
+  </span>
+);
+
+interface SlotProps {
+  def: ClassSkillDef | null;
+  keyLabel?: string;
+  /** shown instead of a skill (basic attack) */
+  label?: string;
+  fixed?: boolean;
+  /** the selected skill can go here */
+  target?: boolean;
+  onClick?: () => void;
+  onClear?: () => void;
+  aria: string;
 }
 
-export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onEquip }) => {
-  const skills = getClassSkills(profile.classId);
-  const loadout = useMemo(
-    () => computeSkillLoadout(profile).skillLoadout,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [profile.classId, profile.level, JSON.stringify(profile.skillLoadout), JSON.stringify(profile.skillUnlocksSeen)],
-  );
-  const [selected, setSelected] = useState<number>(() => defaultSlot(loadout));
-  const slotOf = (id: string) => loadout.indexOf(id);
-
-  /** Where tapping this skill would put it (null = cannot equip from here). */
-  const targetSlotFor = (def: ClassSkillDef): number | null => {
-    if (!isSkillUnlocked(def, profile.level)) return null;
-    if (def.slotType === 'ultimate') return ULTIMATE_SLOT_INDEX;
-    return selected; // never the ultimate slot (C is not selectable)
-  };
-
-  const normals = skills.filter((s) => s.slotType === 'normal');
-  const ults = skills.filter((s) => s.slotType === 'ultimate');
-
-  const renderSkill = (def: ClassSkillDef) => {
-    const unlocked = isSkillUnlocked(def, profile.level);
-    const at = slotOf(def.id);
-    const target = targetSlotFor(def);
-    const isNew = newSkillIds.has(def.id) && at < 0;
-    const inTarget = target !== null && at === target;
-    let action: React.ReactNode;
-    if (!unlocked) {
-      action = (
-        <span className="inline-flex items-center justify-center gap-1 w-[92px] py-1.5 rounded-lg bg-[#EFE8DA] text-[#8A8DA0] text-[12px] font-bold">
-          <Lock className="w-3.5 h-3.5" /> Lv.{def.unlockLevel}
-        </span>
-      );
-    } else if (def.slotType === 'ultimate') {
-      action = (
-        <span className="inline-block w-[92px] text-center py-1.5 rounded-lg bg-[#1E2944] text-[#F2D694] text-[12px] font-bold">
-          {SLOT_KEYS[ULTIMATE_SLOT_INDEX]} 고정
-        </span>
-      );
-    } else if (inTarget) {
-      action = (
-        <span className="inline-block w-[92px] text-center py-1.5 rounded-lg bg-[#E3F1E9] text-[#2F7D5B] text-[12px] font-bold">
-          장착 중
-        </span>
-      );
-    } else {
-      action = (
-        <button
-          type="button"
-          onClick={() => {
-            if (target === null) return;
-            onEquip(target, def.id);
-            setSelected(target);
-          }}
-          className="w-[92px] py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer"
-        >
-          {at >= 0 ? `${SLOT_KEYS[target ?? 0]}로 옮기기` : `${SLOT_KEYS[target ?? 0]}에 장착`}
-        </button>
-      );
-    }
-
-    return (
-      <div
-        key={def.id}
-        className={`bg-white border rounded-xl px-3.5 py-3 flex items-start gap-3 ${
-          unlocked ? 'border-[#EADFC8]' : 'border-[#EFE8DA] opacity-70'
-        }`}
+const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target, onClick, onClear, aria }) => (
+  <div className="relative w-10 h-10 shrink-0">
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!onClick}
+      aria-label={`${aria}: ${label ?? def?.name ?? '비어 있음'}${fixed ? ' (고정)' : ''}`}
+      title={label ?? def?.name}
+      className={`w-full h-full rounded-lg overflow-hidden border-2 flex items-center justify-center ${
+        target ? 'border-dashed border-[#C8860D]' : fixed ? 'border-[#C9B994]' : 'border-[#EADFC8]'
+      } ${onClick ? 'cursor-pointer' : 'cursor-default'} bg-[#F3ECDD]`}
+    >
+      {label ? (
+        <span className="text-[11px] font-extrabold text-[#4A5170]">{label}</span>
+      ) : def ? (
+        <Thumb def={def} textClass="text-[8.5px]" />
+      ) : (
+        <span className="text-[14px] text-[#B9B3A2]">+</span>
+      )}
+    </button>
+    {keyLabel && (
+      <span className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded bg-[#1E2944] text-[#FAF6EE] text-[9px] leading-[13px] font-black">
+        {keyLabel}
+      </span>
+    )}
+    {onClear && def && (
+      <button
+        type="button"
+        onClick={onClear}
+        aria-label={`${aria} 비우기`}
+        className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#FAF6EE] text-[#4A5170] border border-[#D9C5A0] flex items-center justify-center cursor-pointer"
       >
-        <span
-          className="mt-1 w-3 h-3 rounded-full shrink-0 border border-black/10"
-          style={{ backgroundColor: def.color }}
-          aria-hidden
-        />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[14px] font-bold text-[#1A2238]">{def.name}</span>
-            {def.slotType === 'ultimate' && (
-              <span className="px-1.5 py-0.5 rounded bg-[#1E2944] text-[#F2D694] text-[10px] font-bold">궁극기</span>
-            )}
-            {at >= 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#EFE8DA] text-[#4A5170] text-[10px] font-bold">
-                {SLOT_KEYS[at]} 슬롯
-              </span>
-            )}
-            {isNew && <span className="px-1.5 py-0.5 rounded bg-[#E5A032] text-[#191610] text-[10px] font-bold">NEW</span>}
-          </div>
-          <div className="text-[12px] text-[#4A5170] mt-0.5 leading-snug">{def.description}</div>
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1.5 text-[11px] font-semibold text-[#8A8DA0] tabular-nums">
-            <span>MP {def.mpCost}</span>
-            <span>쿨다운 {def.cooldownSec}초</span>
-            {def.powerMultiplier > 0 && def.kind !== 'heal' && def.kind !== 'shield' && <span>위력 ×{def.powerMultiplier}</span>}
-            <span>자동: {autoRuleText(def)}</span>
-          </div>
-        </div>
-        <div className="shrink-0 self-center">{action}</div>
-      </div>
-    );
+        <XIcon className="w-2.5 h-2.5" />
+      </button>
+    )}
+  </div>
+);
+
+export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onEquip, onEquipAuto }) => {
+  const skills = getClassSkills(profile.classId);
+  const { skillLoadout, autoSkillIds } = useMemo(
+    () => computeSkillLoadout(profile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      profile.classId,
+      profile.level,
+      JSON.stringify(profile.skillLoadout),
+      JSON.stringify(profile.autoSkillIds),
+      JSON.stringify(profile.skillUnlocksSeen),
+    ],
+  );
+  const [selectedId, setSelectedId] = useState(() => (skills.find((s) => newSkillIds.has(s.id)) ?? skills[0]).id);
+  const selected = getSkillDef(profile.classId, selectedId) ?? skills[0];
+  const unlocked = isSkillUnlocked(selected, profile.level);
+  const skillIn = (id: string | null | undefined) => getSkillDef(profile.classId, id);
+  const ultimate = skillIn(skillLoadout[ULTIMATE_SLOT_INDEX]);
+
+  /** A normal slot: equips the selected skill when it can, otherwise shows what the slot holds. */
+  const normalSlot = (current: string | null, equip: (id: string) => void) => {
+    const canEquip = unlocked && selected.slotType === 'normal' && current !== selected.id;
+    return {
+      def: skillIn(current),
+      target: canEquip,
+      onClick: canEquip ? () => equip(selected.id) : current ? () => setSelectedId(current) : undefined,
+    };
+  };
+  const ultimateSlot = {
+    def: ultimate,
+    fixed: true,
+    onClick: ultimate ? () => setSelectedId(ultimate.id) : undefined,
   };
 
   return (
-    <DraggableModalShell eyebrow="Skill" title="스킬" onClose={onClose}>
-      {/* Equipped slots */}
-      <div className="bg-[#1E2944] rounded-xl px-3 py-3 mb-2">
-        <div className="grid grid-cols-5 gap-2">
-          {Array.from({ length: SKILL_SLOT_COUNT }, (_, i) => {
-            const def = getSkillDef(profile.classId, loadout[i]);
-            const isUlt = slotTypeOf(i) === 'ultimate';
-            const isSel = selected === i;
-            return (
-              <div key={i} className="relative">
+    <DraggableModalShell eyebrow="Skill" title="스킬" variant="skill" onClose={onClose}>
+      <div className="flex flex-col sm:flex-row gap-4">
+        {/* Left: skill list + the two loadouts */}
+        <div className="sm:w-[272px] shrink-0 flex flex-col gap-3">
+          <div className="text-center text-[13px] font-extrabold text-[#1A2238]">
+            {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
+          </div>
+          <div className="grid grid-cols-3 gap-2 justify-items-center content-start max-h-[210px] overflow-y-auto p-0.5">
+            {skills.map((def) => {
+              const open = isSkillUnlocked(def, profile.level);
+              return (
                 <button
+                  key={def.id}
                   type="button"
-                  onClick={() => {
-                    if (!isUlt) setSelected(i);
-                  }}
-                  aria-pressed={isUlt ? undefined : isSel}
-                  aria-disabled={isUlt || undefined}
-                  aria-label={`${SLOT_KEYS[i]} 슬롯: ${def ? def.name : '비어 있음'}${isUlt ? ' (궁극기 고정)' : ''}`}
-                  className={`w-full h-[68px] rounded-xl border flex flex-col items-center justify-center px-1 transition ${
-                    isUlt
-                      ? 'border-[#E5A032]/40 bg-[#E5A032]/10 cursor-default'
-                      : isSel
-                        ? 'border-[#F2D694] bg-[#F2D694]/15 ring-2 ring-[#F2D694]/60 cursor-pointer'
-                        : 'border-white/16 bg-white/5 hover:bg-white/10 cursor-pointer'
+                  onClick={() => setSelectedId(def.id)}
+                  aria-pressed={selected.id === def.id}
+                  aria-label={`${def.name}${open ? '' : ` (Lv.${def.unlockLevel} 필요)`}`}
+                  className={`relative w-[68px] h-[68px] rounded-xl overflow-hidden border-2 cursor-pointer ${
+                    selected.id === def.id ? 'border-[#C8860D] ring-2 ring-[#E5A032]/45' : 'border-[#EADFC8]'
                   }`}
                 >
+                  <Thumb def={def} textClass="text-[10.5px] pt-2.5" className={open ? '' : 'grayscale opacity-45'} />
                   <span
-                    className={`w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center ${
-                      isUlt ? 'bg-[#E5A032] text-[#191610]' : 'bg-[#FAF6EE] text-[#1A2238]'
+                    className={`absolute top-0 right-0 px-1 rounded-bl-md bg-white/90 text-[10px] leading-[14px] font-extrabold tabular-nums ${
+                      open ? 'text-[#1A2238]' : 'text-[#C0392B]'
                     }`}
                   >
-                    {SLOT_KEYS[i]}
+                    Lv.{def.unlockLevel}
                   </span>
-                  <span
-                    className={`mt-1 text-[11px] font-bold leading-tight text-center line-clamp-2 ${
-                      def ? 'text-white' : 'text-white/40'
-                    }`}
-                  >
-                    {def ? def.name : '비어 있음'}
-                  </span>
+                  {def.slotType === 'ultimate' && (
+                    <span className="absolute top-0 left-0.5 text-[11px] text-[#8B6420]">✦</span>
+                  )}
+                  {newSkillIds.has(def.id) && !skillLoadout.includes(def.id) && (
+                    <span className="absolute bottom-0 inset-x-0 bg-[#E5A032] text-[#191610] text-[9px] font-black">NEW</span>
+                  )}
                 </button>
-                {def && !isUlt && (
-                  <button
-                    type="button"
-                    onClick={() => onEquip(i, null)}
-                    aria-label={`${SLOT_KEYS[i]} 슬롯 비우기`}
-                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#FAF6EE] text-[#4A5170] border border-[#D9C5A0] flex items-center justify-center hover:bg-white cursor-pointer"
-                  >
-                    <XIcon className="w-3 h-3" />
-                  </button>
-                )}
+              );
+            })}
+          </div>
+
+          <div className="border-t border-[#EADFC8] pt-2.5">
+            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">자동 사냥</div>
+            <div className="flex gap-1.5">
+              <LoadoutSlot def={null} label="기본" fixed aria="자동 기본 공격" />
+              {autoSkillIds.map((id, i) => (
+                <LoadoutSlot
+                  key={i}
+                  {...normalSlot(id, (skillId) => onEquipAuto(i, skillId))}
+                  onClear={() => onEquipAuto(i, null)}
+                  aria={`자동 스킬 ${i + 1}`}
+                />
+              ))}
+              <LoadoutSlot {...ultimateSlot} aria="자동 필살기" />
+            </div>
+          </div>
+          <div className="border-t border-[#EADFC8] pt-2.5">
+            <div className="text-[11px] font-bold text-[#4A5170] mb-1.5">수동 던전 · 보스</div>
+            <div className="flex gap-1.5 pb-1.5">
+              <LoadoutSlot def={null} label="기본" keyLabel={COMBAT_KEYS.BASIC_ATTACK_LABEL} fixed aria="수동 기본 공격" />
+              {skillLoadout.map((id, i) => (
+                <LoadoutSlot
+                  key={i}
+                  {...(i === ULTIMATE_SLOT_INDEX ? ultimateSlot : normalSlot(id, (skillId) => onEquip(i, skillId)))}
+                  onClear={i === ULTIMATE_SLOT_INDEX ? undefined : () => onEquip(i, null)}
+                  keyLabel={SLOT_KEYS[i]}
+                  aria={`${SLOT_KEYS[i]} 슬롯`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right: the selected skill */}
+        <div className="flex-1 min-w-0 sm:border-l sm:border-[#EADFC8] sm:pl-4 flex flex-col">
+          <div className="flex items-start gap-3">
+            <div className="flex-1 min-w-0">
+              <div className="text-[20px] font-extrabold text-[#1A2238] leading-tight">{selected.name}</div>
+              <div className="text-[12px] font-bold text-[#8A8DA0] mt-1 tabular-nums">
+                소모 MP {selected.mpCost} · 쿨다운 {selected.cooldownSec}초
               </div>
-            );
-          })}
+              <p className="text-[13px] leading-relaxed text-[#4A5170] mt-2 break-keep">{selected.description}</p>
+            </div>
+            <div className="w-24 shrink-0">
+              <div className="w-24 h-24 rounded-2xl overflow-hidden border border-[#EADFC8]">
+                <Thumb def={selected} textClass="text-[13px]" className={unlocked ? '' : 'grayscale opacity-50'} />
+              </div>
+              <div className="flex gap-1 mt-1.5">
+                <span className="flex-1 text-center py-0.5 rounded-md border border-[#D9C5A0] bg-white text-[11px] font-bold text-[#4A5170]">
+                  {kindTag(selected)}
+                </span>
+                <span className="flex-1 text-center py-0.5 rounded-md border border-[#D9C5A0] bg-white text-[11px] font-bold text-[#4A5170]">
+                  {selected.slotType === 'ultimate' ? '필살기' : '일반'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-[#EADFC8] mt-3 pt-3 space-y-1 text-[13px] font-bold text-[#1A2238] tabular-nums">
+            {effectLines(selected).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+            <div className="text-[12px] font-semibold text-[#8A8DA0] pt-1">자동 사용: {autoRuleText(selected)}</div>
+          </div>
+
+          <p className="mt-auto pt-3 text-[11px] text-[#8A8DA0] leading-snug">
+            {!unlocked ? (
+              <span className="inline-flex items-center gap-1 font-bold text-[#C0392B]">
+                <Lock className="w-3 h-3" /> Lv.{selected.unlockLevel}에 해금됩니다.
+              </span>
+            ) : selected.slotType === 'ultimate' ? (
+              '필살기는 자동·수동 모두에 고정 장착됩니다.'
+            ) : (
+              '왼쪽 아래의 점선 칸을 누르면 그 칸에 장착합니다.'
+            )}
+          </p>
         </div>
       </div>
-      <p className="text-[12px] text-[#8A8DA0] mb-3 leading-snug">
-        슬롯을 고른 뒤 아래 스킬의 장착 버튼을 누르세요. 이미 장착한 스킬은 자리를 바꿉니다. 궁극기는 {SLOT_KEYS[ULTIMATE_SLOT_INDEX]}{' '}
-        슬롯에 고정되며, 자동사냥은 장착한 스킬만 사용합니다.
-      </p>
-
-      <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#8A8DA0] mb-1.5">일반 스킬</div>
-      <div className="space-y-2 mb-4">{normals.map(renderSkill)}</div>
-      <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#8A8DA0] mb-1.5">궁극기</div>
-      <div className="space-y-2">{ults.map(renderSkill)}</div>
     </DraggableModalShell>
   );
 };

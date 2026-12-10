@@ -375,5 +375,36 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   ok(set.bonus4.atk < S.GEAR_SETS.dawn_forest.bonus4.atk && set.bonus2.hp < S.GEAR_SETS.dawn_forest.bonus2.hp, 'starter: set bonus lighter than zone 1');
 }
 
+// --- auto / manual loadouts (docs/13 §13) ---
+{
+  const base = { classId: 'knight', level: 13, skillLoadout: ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b'], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e', 'knight_a', 'knight_b', 'knight_c'] };
+  eq(S.computeSkillLoadout(base).autoSkillIds, ['knight_q', 'knight_w'], 'auto: legacy save takes the first two manual skills');
+  eq(S.computeSkillLoadout({ ...base, autoSkillIds: ['knight_c', null] }).autoSkillIds, ['knight_c', null], 'auto: stored choice and emptied slot kept');
+  eq(S.computeSkillLoadout({ ...base, autoSkillIds: ['knight_e', 'knight_q'] }).autoSkillIds, ['knight_w', 'knight_q'], 'auto: ultimate in a normal slot repaired');
+  eq(S.computeSkillLoadout({ classId: 'mage', level: 1, autoSkillIds: 'bad' }).autoSkillIds, ['mage_q', 'mage_w'], 'auto: garbage → default');
+  const p = S.normalizeSkillLoadout(base);
+  ok(S.normalizeSkillLoadout(p) === p, 'auto: normalize idempotent');
+  eq(S.resolveAutoLoadoutDefs(base).map((d) => d?.id ?? null), ['knight_q', 'knight_w', 'knight_e', null, null], 'auto: 2 skills + ultimate');
+  eq(S.equipAutoSkill(base, 0, 'knight_c').autoSkillIds, ['knight_c', 'knight_w'], 'auto: equip');
+  eq(S.equipAutoSkill(base, 0, 'knight_w').autoSkillIds, ['knight_w', 'knight_q'], 'auto: equipped skill swaps');
+  eq(S.equipAutoSkill(base, 1, null).autoSkillIds, ['knight_q', null], 'auto: empty');
+  eq(S.equipAutoSkill(base, 0, 'knight_e'), { ok: false, error: 'wrongSlotType' }, 'auto: ultimate refused');
+  eq(S.equipAutoSkill(base, 2, 'knight_q'), { ok: false, error: 'badSlot' }, 'auto: only two slots');
+
+  const timers = new S.SkillSlotTimers();
+  const manual = S.resolveLoadoutDefs(base);
+  const auto = S.resolveAutoLoadoutDefs({ ...base, autoSkillIds: ['knight_a', 'knight_q'] });
+  timers.start(0, 10); // knight_q on the manual bar
+  timers.rebind(manual, auto, 100);
+  eq([timers.cooldowns[0], timers.cooldowns[1]], [0, 10], 'rebind: cooldown follows the skill');
+  timers.tick(4, 104);
+  timers.rebind(auto, manual, 104);
+  eq(timers.cooldowns[0], 6, 'rebind: toggling back never resets');
+  timers.start(4, 10); // knight_b is only on the manual bar
+  timers.rebind(manual, auto, 104);
+  timers.rebind(auto, manual, 120);
+  eq(timers.cooldowns[4], 0, 'rebind: cooldown keeps running off the bar');
+}
+
 console.log(`pass ${pass} fail ${fail}`);
 if (fail > 0) process.exit(1);

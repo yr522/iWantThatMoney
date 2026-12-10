@@ -9,6 +9,8 @@ import { STARTER_CLASSES } from './gameData.js';
 import type { CharacterProfile, ClassSkillDef, SkillSlotType, StarterClassId } from './types.js';
 
 export const SKILL_SLOT_COUNT = 5;
+/** Auto-hunt equips this many normal skills; basic attack + ultimate are fixed (docs/13 §13). */
+export const AUTO_SKILL_COUNT = 2;
 export const ULTIMATE_SLOT_INDEX = 2;
 /** Fill order for newly unlocked normal skills (Z, X, F, G). */
 const NORMAL_SLOT_ORDER = [0, 1, 3, 4] as const;
@@ -57,6 +59,7 @@ function unlockedInOrder(classId: StarterClassId, level: number): ClassSkillDef[
 
 export interface NormalizedSkillState {
   skillLoadout: SkillLoadout;
+  autoSkillIds: SkillLoadout;
   skillUnlocksSeen: string[];
 }
 
@@ -69,7 +72,7 @@ export interface NormalizedSkillState {
  * Legacy saves (no loadout) get the classic Z/X/C layout.
  */
 export function computeSkillLoadout(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
 ): NormalizedSkillState {
   const { classId } = profile;
   const level = Math.max(1, Math.floor(profile.level || 1));
@@ -130,7 +133,40 @@ export function computeSkillLoadout(
   const skillUnlocksSeen = getClassSkills(classId)
     .map((s) => s.id)
     .filter((id) => seen.has(id));
-  return { skillLoadout: slots, skillUnlocksSeen };
+  return { skillLoadout: slots, autoSkillIds: computeAutoSkillIds(classId, level, profile.autoSkillIds, slots), skillUnlocksSeen };
+}
+
+/**
+ * Same repair rules as the manual loadout: an explicit `null` stays empty, an invalid entry (locked,
+ * ultimate, duplicate…) is refilled. Saves without the field start from the manual bar's first skills.
+ */
+function computeAutoSkillIds(classId: StarterClassId, level: number, stored: unknown, manual: SkillLoadout): SkillLoadout {
+  const raw = Array.isArray(stored) ? stored : null;
+  const usable = (id: unknown): ClassSkillDef | null => {
+    const def = getSkillDef(classId, typeof id === 'string' ? id : null);
+    return def && def.slotType === 'normal' && isSkillUnlocked(def, level) ? def : null;
+  };
+  const out: SkillLoadout = Array.from({ length: AUTO_SKILL_COUNT }, () => null);
+  const used = new Set<string>();
+  const damaged: number[] = [];
+  for (let i = 0; i < AUTO_SKILL_COUNT; i++) {
+    if (raw && raw[i] === null) continue;
+    const def = raw ? usable(raw[i]) : null;
+    if (!def || used.has(def.id)) {
+      damaged.push(i);
+      continue;
+    }
+    out[i] = def.id;
+    used.add(def.id);
+  }
+  const candidates = [...NORMAL_SLOT_ORDER.map((i) => manual[i]), ...unlockedInOrder(classId, level).map((d) => d.id)];
+  for (const i of damaged) {
+    const id = candidates.find((c) => !!c && !used.has(c) && !!usable(c));
+    if (!id) break;
+    out[i] = id;
+    used.add(id);
+  }
+  return out;
 }
 
 /** Returns the same object when nothing changed (cheap to call on every load / level-up). */
@@ -140,6 +176,7 @@ export function normalizeSkillLoadout<T extends CharacterProfile>(profile: T): T
     Array.isArray(profile.skillLoadout) &&
     Array.isArray(profile.skillUnlocksSeen) &&
     JSON.stringify(profile.skillLoadout) === JSON.stringify(next.skillLoadout) &&
+    JSON.stringify(profile.autoSkillIds) === JSON.stringify(next.autoSkillIds) &&
     JSON.stringify(profile.skillUnlocksSeen) === JSON.stringify(next.skillUnlocksSeen);
   return same ? profile : { ...profile, ...next };
 }
@@ -175,6 +212,38 @@ export function equipSkill(
     slots[slot] = def.id;
   }
   return { ok: true, skillLoadout: slots };
+}
+
+/** Skill window action for the auto-hunt bar: equip into (or empty) one of its two normal slots, swapping like equipSkill. */
+export function equipAutoSkill(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
+  index: number,
+  skillId: string | null,
+): { ok: true; autoSkillIds: SkillLoadout } | { ok: false; error: EquipSkillError } {
+  if (!Number.isInteger(index) || index < 0 || index >= AUTO_SKILL_COUNT) return { ok: false, error: 'badSlot' };
+  const ids = [...computeSkillLoadout(profile).autoSkillIds];
+  if (skillId !== null) {
+    const def = getSkillDef(profile.classId, skillId);
+    if (!def) return { ok: false, error: 'unknownSkill' };
+    if (!isSkillUnlocked(def, profile.level)) return { ok: false, error: 'locked' };
+    if (def.slotType !== 'normal') return { ok: false, error: 'wrongSlotType' };
+    const from = ids.indexOf(def.id);
+    if (from >= 0 && from !== index) ids[from] = ids[index];
+  }
+  ids[index] = skillId;
+  return { ok: true, autoSkillIds: ids };
+}
+
+/**
+ * Auto-hunt bar as scene slots (same length and ultimate index as the manual loadout, so timers,
+ * HUD and pickAutoSkill work on either): [skill, skill, ultimate, empty, empty].
+ */
+export function resolveAutoLoadoutDefs(
+  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
+): (ClassSkillDef | null)[] {
+  const { skillLoadout, autoSkillIds } = computeSkillLoadout(profile);
+  const ids = [autoSkillIds[0], autoSkillIds[1], skillLoadout[ULTIMATE_SLOT_INDEX], null, null];
+  return ids.map((id) => getSkillDef(profile.classId, id));
 }
 
 /** Unlocked normal skills that are not in any slot (candidates for the skill window). */
@@ -234,6 +303,25 @@ export class SkillSlotTimers {
 
   isReady(slot: number): boolean {
     return (this.cooldowns[slot] ?? 0) <= 0;
+  }
+
+  /** Cooldowns of skills that left the bar, kept as absolute scene times so they keep running off-bar. */
+  private readonly offBar = new Map<string, { until: number; readyAt: number }>();
+
+  /**
+   * Re-keys the timers when the bar changes (auto ↔ manual). Cooldowns follow the SKILL, not the slot,
+   * so toggling AUTO can never reset a cooldown.
+   */
+  rebind(from: readonly (ClassSkillDef | null)[], to: readonly (ClassSkillDef | null)[], now: number) {
+    from.forEach((d, i) => {
+      if (d) this.offBar.set(d.id, { until: now + this.cooldowns[i], readyAt: this.readyAt[i] });
+    });
+    for (let i = 0; i < this.cooldowns.length; i++) {
+      const kept = to[i] ? this.offBar.get(to[i]!.id) : undefined;
+      const left = kept ? Math.max(0, kept.until - now) : 0;
+      this.cooldowns[i] = left;
+      this.readyAt[i] = !kept ? 0 : kept.until <= now ? Math.max(kept.readyAt, kept.until) : kept.readyAt;
+    }
   }
 }
 

@@ -35,7 +35,7 @@ import {
   AutoEngageGate,
   autoEngageDistance,
   pickAutoSkill,
-  potionsOfKind,
+  shopPotionsOfKind,
   rollEquipmentDropForZone,
 } from '../packages/shared/dist/index.js';
 
@@ -147,8 +147,8 @@ function playerStats(zone, classId, rarity, levelOffset, trials = 80) {
 
 function pickGrade(kind, level, maxValue, thr) {
   const typicalMissing = maxValue * (1 - thr);
-  let pick = potionsOfKind(kind)[0];
-  for (const d of potionsOfKind(kind)) if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
+  let pick = shopPotionsOfKind(kind)[0];
+  for (const d of shopPotionsOfKind(kind)) if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
   return pick;
 }
 

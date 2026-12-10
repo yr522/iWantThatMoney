@@ -19,7 +19,7 @@ import {
   MP_REGEN_PER_SEC,
   POTION_COOLDOWN_SEC,
   POTION_DEFS,
-  potionsOfKind,
+  shopPotionsOfKind,
   DUNGEON_ZONES,
   EQUIP_SLOTS,
   GEAR_SET_BY_ZONE,
@@ -264,8 +264,8 @@ function analyseZone(zone, o) {
 
 function pickGrade(kind, level, maxValue, thr) {
   const typicalMissing = maxValue * (1 - thr);
-  let pick = potionsOfKind(kind)[0];
-  for (const d of potionsOfKind(kind)) if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
+  let pick = shopPotionsOfKind(kind)[0];
+  for (const d of shopPotionsOfKind(kind)) if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
   return pick;
 }
 

@@ -16,6 +16,7 @@ import type {
   OutfitId,
   PlazaPlayerSnapshot,
   PotionId,
+  CraftedPotionId,
   PotionSettings,
   ShopItemDef,
   WeaponId,
@@ -34,6 +35,7 @@ import {
   POTION_MAX_STACK,
   POTION_SCHEMA_VERSION,
   adjustPotionStock,
+  craftPotion,
   migratePotionsV1,
   normalizeSkillLoadout,
   equipSkill,
@@ -802,7 +804,7 @@ export function App() {
   const handleBuyPotion = (id: PotionId, qty: number) => {
     const def = POTION_DEFS[id];
     setProfile((prev) => {
-      if (!prev || qty <= 0 || prev.level < def.minLevel) return prev;
+      if (!prev || qty <= 0 || def.source !== 'shop' || prev.level < def.minLevel) return prev;
       const room = POTION_MAX_STACK - (prev.potionStock?.[id] ?? 0);
       if (room < qty) return prev;
       const cost = def.price * qty;
@@ -810,6 +812,13 @@ export function App() {
       audioManager.playCoin();
       return { ...adjustPotionStock(prev, id, qty), gold: prev.gold - cost };
     });
+  };
+
+  const handleCraftPotion = (id: CraftedPotionId, qty: number): { ok: boolean; msg: string } => {
+    if (!profile || craftPotion(profile, id, qty) === profile) return { ok: false, msg: '제작할 수 없습니다.' };
+    setProfile((prev) => (prev ? craftPotion(prev, id, qty) : prev));
+    audioManager.playHeal();
+    return { ok: true, msg: `「${POTION_DEFS[id].name}」 ×${qty} 제작 완료!` };
   };
 
   const handleChangePotionSettings = (patch: Partial<PotionSettings>) => {
@@ -1648,6 +1657,7 @@ export function App() {
           onClose={() => setShopOpen(false)}
           onBuyItem={handleBuyItem}
           onBuyPotion={handleBuyPotion}
+          onCraftPotion={handleCraftPotion}
           onGather={handleGatherMaterials}
           onCookFood={handleCookFood}
         />

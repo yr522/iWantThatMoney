@@ -1,16 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Leaf, ShoppingBag, UtensilsCrossed } from 'lucide-react';
-import type { AccessoryId, CharacterProfile, OutfitId, PotionId, ShopItemDef, WeaponId } from '@moratorium/shared';
-import { COOKING_RECIPES, POTION_DEFS, POTION_MAX_STACK, SHOP_ITEMS, getPotionCount, potionsOfKind } from '@moratorium/shared';
+import { Check, ChevronLeft, ChevronRight, FlaskConical, Leaf, ShoppingBag, UtensilsCrossed } from 'lucide-react';
+import type { AccessoryId, CharacterProfile, CraftedPotionId, OutfitId, PotionId, ShopItemDef, WeaponId } from '@moratorium/shared';
+import {
+  COOKING_RECIPES,
+  POTION_DEFS,
+  POTION_MAX_STACK,
+  POTION_RECIPES,
+  SHOP_ITEMS,
+  getPotionCount,
+  getPotionCraftBlock,
+  shopPotionsOfKind,
+} from '@moratorium/shared';
+import { CraftBench } from './CraftBench';
 import { DraggableModalShell } from './DraggableModalShell';
 
 /** Bundle sizes offered by the potion buy picker */
 const POTION_SHOP_BUNDLES = [5, 10] as const;
+/** Quantities offered by the potion crafting footer */
+const POTION_CRAFT_QUANTITIES = [1, 5] as const;
 
 /** 2-column grid fills row by row: interleave so HP stays in the left column and MP in the right */
 const POTION_SHOP_ORDER: PotionId[] = (() => {
-  const hp = potionsOfKind('hp').map((d) => d.id);
-  const mp = potionsOfKind('mp').map((d) => d.id);
+  const hp = shopPotionsOfKind('hp').map((d) => d.id);
+  const mp = shopPotionsOfKind('mp').map((d) => d.id);
   return hp.flatMap((id, i) => (mp[i] ? [id, mp[i]] : [id]));
 })();
 
@@ -20,19 +32,21 @@ interface Props {
   onClose: () => void;
   onBuyItem: (item: ShopItemDef) => void;
   onBuyPotion: (id: PotionId, qty: number) => void;
+  onCraftPotion: (id: CraftedPotionId, qty: number) => { ok: boolean; msg: string };
   onGather: () => { msg: string };
   onCookFood: (recipeId: string) => { ok: boolean; msg: string };
 }
 
 const PAGE_SIZE = 8;
 
-export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onGather, onCookFood }) => {
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onGather, onCookFood }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
   const [shopCat, setShopCat] = useState<'consumable' | 'weapon' | 'costume'>('consumable');
   const [page, setPage] = useState(1);
   const [openPotionId, setOpenPotionId] = useState<PotionId | null>(null);
   const [selectedCraftIdx, setSelectedCraftIdx] = useState(0);
-  const [craftTab, setCraftTab] = useState<'gear' | 'life'>('gear');
+  const [craftTab, setCraftTab] = useState<'gear' | 'potion' | 'life'>('gear');
+  const [selectedPotionIdx, setSelectedPotionIdx] = useState(0);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const isOwned = (item: ShopItemDef) => {
@@ -71,6 +85,24 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       ? profile.gold >= selectedCraft.goldCost && profile.starShards >= selectedCraft.shardCost
       : false;
 
+    const potionRecipe = POTION_RECIPES[selectedPotionIdx] ?? POTION_RECIPES[0];
+    const potionDef = POTION_DEFS[potionRecipe.potionId];
+    const potionBlock = getPotionCraftBlock(profile, potionRecipe, 1);
+    const potionOwned = getPotionCount(profile.potionStock, potionRecipe.potionId);
+    const potionCosts = [
+      { label: '허브', have: profile.herbs ?? 0, need: potionRecipe.herbCost },
+      { label: '밀', have: profile.wheat ?? 0, need: potionRecipe.wheatCost },
+      { label: '별열매', have: profile.starBerries ?? 0, need: potionRecipe.berryCost },
+    ].filter((c) => c.need > 0);
+    const potionStatus =
+      potionBlock === 'level'
+        ? `Lv.${potionDef.minLevel} 이상 제작할 수 있습니다.`
+        : potionBlock === 'full'
+          ? '더 이상 보유할 수 없습니다.'
+          : potionBlock === 'materials'
+            ? '재료가 부족합니다. 채집 · 요리 탭에서 채집할 수 있습니다.'
+            : '제작 가능합니다.';
+
     return (
       <DraggableModalShell
         eyebrow="Craft"
@@ -92,6 +124,24 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 {owned ? '보유 중' : '제작하기'}
               </button>
             </>
+          ) : craftTab === 'potion' ? (
+            <>
+              <span className="mr-auto text-[12px] text-[#4A5170]">{potionStatus}</span>
+              {POTION_CRAFT_QUANTITIES.map((qty) => (
+                <button
+                  key={qty}
+                  type="button"
+                  disabled={getPotionCraftBlock(profile, potionRecipe, qty) !== null}
+                  onClick={() => {
+                    const res = onCraftPotion(potionRecipe.potionId, qty);
+                    setToast({ text: res.msg, ok: res.ok });
+                  }}
+                  className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {qty}개 제작
+                </button>
+              ))}
+            </>
           ) : undefined
         }
       >
@@ -100,13 +150,17 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             {(
               [
                 { id: 'gear', label: '장비 제작' },
+                { id: 'potion', label: '물약 제조' },
                 { id: 'life', label: '채집 · 요리' },
               ] as const
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setCraftTab(t.id)}
+                onClick={() => {
+                  setCraftTab(t.id);
+                  setToast(null);
+                }}
                 className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
                   craftTab === t.id
                     ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
@@ -177,72 +231,50 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           </div>
         )}
 
-        {craftTab === 'gear' && (
-        <div className="flex flex-col sm:flex-row gap-4 items-start">
-          <div className="w-full sm:w-[206px] shrink-0 space-y-2 max-h-[340px] overflow-y-auto no-scrollbar">
-            {craftItems.map((item, idx) => {
-              const active = idx === selectedCraftIdx;
-              const itemOwned = isOwned(item);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedCraftIdx(idx)}
-                  className={`w-full text-left bg-white rounded-xl flex items-center gap-2.5 cursor-pointer ${
-                    active
-                      ? 'border-2 border-[#E5A032] px-3 py-2.5'
-                      : 'border border-[#EADFC8] px-[13px] py-[11px]'
-                  }`}
-                >
-                  <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
-                    <ShoppingBag className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13px] font-bold truncate">{item.name}</div>
-                    <div className="text-[11px] text-[#8A8DA0]">
-                      {itemOwned ? '보유 중' : formatPrice(item)}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+        {craftTab === 'gear' && selectedCraft && (
+          <CraftBench
+            entries={craftItems.map((item) => ({
+              key: item.id,
+              name: item.name,
+              subtitle: isOwned(item) ? '보유 중' : formatPrice(item),
+              icon: <ShoppingBag className="w-4 h-4" />,
+            }))}
+            selectedIndex={selectedCraftIdx}
+            onSelect={setSelectedCraftIdx}
+            name={selectedCraft.name}
+            description={selectedCraft.description}
+            costTitle="필요 재화"
+            costs={[
+              { label: '골드', have: profile.gold, need: selectedCraft.goldCost, unit: 'G' },
+              { label: '별조각', have: profile.starShards, need: selectedCraft.shardCost },
+            ].filter((c) => c.need > 0)}
+          />
+        )}
 
-          <div className="flex-1 min-w-0 w-full space-y-3">
-            {selectedCraft && (
-              <>
-                <div className="bg-[#1E2944] text-white rounded-xl p-4">
-                  <div className="text-[12px] font-bold text-[#F2D694]">완성품</div>
-                  <h3 className="text-[17px] font-extrabold mt-1 mb-2">{selectedCraft.name}</h3>
-                  <p className="text-[13px] text-[#DDE1EE] mb-3">{selectedCraft.description}</p>
-                  <div className="flex justify-between py-1.5 border-t border-[#34406A] text-[13px]">
-                    <span className="text-[#DDE1EE]">제작 시간</span>
-                    <b className="text-[#F2D694]">즉시</b>
-                  </div>
-                </div>
-                <div className="bg-white border border-[#EADFC8] rounded-xl p-4 space-y-2 text-[13px] tabular-nums">
-                  <div className="text-[12px] font-bold text-[#4A5170]">필요 재화</div>
-                  {selectedCraft.goldCost > 0 && (
-                    <div className="flex items-center justify-between py-1.5 border-t border-[#EADFC8]">
-                      <span className="text-[#4A5170] font-semibold">골드</span>
-                      <span className={profile.gold >= selectedCraft.goldCost ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
-                        {profile.gold.toLocaleString()} / {selectedCraft.goldCost.toLocaleString()} G
-                      </span>
-                    </div>
-                  )}
-                  {selectedCraft.shardCost > 0 && (
-                    <div className="flex items-center justify-between py-1.5 border-t border-[#EADFC8]">
-                      <span className="text-[#4A5170] font-semibold">별조각</span>
-                      <span className={profile.starShards >= selectedCraft.shardCost ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
-                        {profile.starShards} / {selectedCraft.shardCost}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+        {craftTab === 'potion' && (
+          <CraftBench
+            entries={POTION_RECIPES.map((r) => {
+              const def = POTION_DEFS[r.potionId];
+              return {
+                key: def.id,
+                name: def.name,
+                subtitle:
+                  profile.level < def.minLevel
+                    ? `Lv.${def.minLevel} 이상`
+                    : `보유 ${getPotionCount(profile.potionStock, def.id)}`,
+                icon: <FlaskConical className="w-4 h-4" />,
+              };
+            })}
+            selectedIndex={selectedPotionIdx}
+            onSelect={(idx) => {
+              setSelectedPotionIdx(idx);
+              setToast(null);
+            }}
+            name={potionDef.name}
+            description={`${potionDef.description} (보유 ${potionOwned}개)`}
+            costTitle="필요 재료 (1개당)"
+            costs={potionCosts}
+          />
         )}
       </DraggableModalShell>
     );

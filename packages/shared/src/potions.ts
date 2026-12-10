@@ -10,18 +10,23 @@ import type { CharacterProfile } from './types.js';
  */
 
 export type PotionKind = 'hp' | 'mp';
-export type PotionGrade = 'minor' | 'standard' | 'greater';
-export type PotionId = 'hp_minor' | 'hp_standard' | 'hp_greater' | 'mp_minor' | 'mp_standard' | 'mp_greater';
+export type PotionGrade = 'minor' | 'standard' | 'greater' | 'supreme';
+export type ShopPotionId = 'hp_minor' | 'hp_standard' | 'hp_greater' | 'mp_minor' | 'mp_standard' | 'mp_greater';
+/** Refined potions are obtained only by crafting (potion tab of the crafting window) */
+export type CraftedPotionId = 'hp_refined_minor' | 'hp_refined_standard' | 'hp_refined_greater' | 'hp_refined_supreme';
+export type PotionId = ShopPotionId | CraftedPotionId;
+export type PotionSource = 'shop' | 'craft';
 export type PotionStock = Partial<Record<PotionId, number>>;
 
 export interface PotionDef {
   id: PotionId;
   kind: PotionKind;
   grade: PotionGrade;
+  source: PotionSource;
   name: string;
   /** Flat HP or MP restored on use */
   amount: number;
-  /** Shop price per single potion (gold) */
+  /** Shop price per single potion (gold); 0 for crafted potions, which the shop never sells */
   price: number;
   /** Lowest character level allowed to buy / use */
   minLevel: number;
@@ -59,24 +64,30 @@ export const HP_THRESHOLD_OPTIONS = [0.3, 0.4, 0.5, 0.6] as const;
 export const MP_THRESHOLD_OPTIONS = [0.2, 0.3, 0.4, 0.5] as const;
 
 export const POTION_DEFS: Record<PotionId, PotionDef> = {
-  hp_minor: { id: 'hp_minor', kind: 'hp', grade: 'minor', name: '하급 회복 물약', amount: 150, price: 3, minLevel: 1, description: '체력을 150 회복합니다.' },
-  hp_standard: { id: 'hp_standard', kind: 'hp', grade: 'standard', name: '중급 회복 물약', amount: 500, price: 12, minLevel: 7, description: '체력을 500 회복합니다.' },
-  hp_greater: { id: 'hp_greater', kind: 'hp', grade: 'greater', name: '상급 회복 물약', amount: 1200, price: 30, minLevel: 19, description: '체력을 1,200 회복합니다.' },
-  mp_minor: { id: 'mp_minor', kind: 'mp', grade: 'minor', name: '하급 마나 물약', amount: 100, price: 1, minLevel: 1, description: '마나를 100 회복합니다.' },
-  mp_standard: { id: 'mp_standard', kind: 'mp', grade: 'standard', name: '중급 마나 물약', amount: 180, price: 4, minLevel: 7, description: '마나를 180 회복합니다.' },
-  mp_greater: { id: 'mp_greater', kind: 'mp', grade: 'greater', name: '상급 마나 물약', amount: 260, price: 7, minLevel: 19, description: '마나를 260 회복합니다.' },
+  hp_minor: { id: 'hp_minor', kind: 'hp', grade: 'minor', source: 'shop', name: '하급 회복 물약', amount: 150, price: 3, minLevel: 1, description: '체력을 150 회복합니다.' },
+  hp_standard: { id: 'hp_standard', kind: 'hp', grade: 'standard', source: 'shop', name: '중급 회복 물약', amount: 500, price: 12, minLevel: 7, description: '체력을 500 회복합니다.' },
+  hp_greater: { id: 'hp_greater', kind: 'hp', grade: 'greater', source: 'shop', name: '상급 회복 물약', amount: 1200, price: 30, minLevel: 19, description: '체력을 1,200 회복합니다.' },
+  mp_minor: { id: 'mp_minor', kind: 'mp', grade: 'minor', source: 'shop', name: '하급 마나 물약', amount: 100, price: 1, minLevel: 1, description: '마나를 100 회복합니다.' },
+  mp_standard: { id: 'mp_standard', kind: 'mp', grade: 'standard', source: 'shop', name: '중급 마나 물약', amount: 180, price: 4, minLevel: 7, description: '마나를 180 회복합니다.' },
+  mp_greater: { id: 'mp_greater', kind: 'mp', grade: 'greater', source: 'shop', name: '상급 마나 물약', amount: 260, price: 7, minLevel: 19, description: '마나를 260 회복합니다.' },
+  hp_refined_minor: { id: 'hp_refined_minor', kind: 'hp', grade: 'minor', source: 'craft', name: '정제된 하급 회복 물약', amount: 150, price: 0, minLevel: 1, description: '체력을 150 회복합니다.' },
+  hp_refined_standard: { id: 'hp_refined_standard', kind: 'hp', grade: 'standard', source: 'craft', name: '정제된 중급 회복 물약', amount: 500, price: 0, minLevel: 7, description: '체력을 500 회복합니다.' },
+  hp_refined_greater: { id: 'hp_refined_greater', kind: 'hp', grade: 'greater', source: 'craft', name: '정제된 상급 회복 물약', amount: 1200, price: 0, minLevel: 19, description: '체력을 1,200 회복합니다.' },
+  hp_refined_supreme: { id: 'hp_refined_supreme', kind: 'hp', grade: 'supreme', source: 'craft', name: '정제된 최상급 회복 물약', amount: 2500, price: 0, minLevel: 25, description: '체력을 2,500 회복합니다.' },
 };
 
 export const POTION_IDS = Object.keys(POTION_DEFS) as PotionId[];
-const GRADE_ORDER: PotionGrade[] = ['minor', 'standard', 'greater'];
 
-export function potionIdOf(kind: PotionKind, grade: PotionGrade): PotionId {
-  return `${kind}_${grade}` as PotionId;
+/** Every potion of one kind from smallest to largest; crafted comes before shop at the same amount */
+export function potionsOfKind(kind: PotionKind): PotionDef[] {
+  return POTION_IDS.map((id) => POTION_DEFS[id])
+    .filter((d) => d.kind === kind)
+    .sort((a, b) => a.amount - b.amount || Number(a.source === 'shop') - Number(b.source === 'shop'));
 }
 
-/** Grades of one kind from smallest to largest */
-export function potionsOfKind(kind: PotionKind): PotionDef[] {
-  return GRADE_ORDER.map((g) => POTION_DEFS[potionIdOf(kind, g)]);
+/** Potions the shop (and auto-buy) can sell, smallest to largest */
+export function shopPotionsOfKind(kind: PotionKind): PotionDef[] {
+  return potionsOfKind(kind).filter((d) => d.source === 'shop');
 }
 
 export function getPotionCount(stock: PotionStock | undefined, id: PotionId): number {
@@ -89,39 +100,85 @@ export function countPotionsOfKind(stock: PotionStock | undefined, kind: PotionK
 }
 
 /**
- * Which owned potion to drink: the largest grade (usable at this level) whose amount fits the missing
- * HP/MP with no waste; if none fits, the smallest owned grade. Returns null when nothing usable is owned.
+ * Which owned potion to drink: the largest one (usable at this level) whose amount fits the missing
+ * HP/MP with no waste; if none fits, the smallest owned one. At equal amounts the crafted potion is
+ * drunk first. Returns null when nothing usable is owned.
  */
 export function choosePotionToUse(kind: PotionKind, stock: PotionStock | undefined, level: number, missing: number): PotionId | null {
   const owned = potionsOfKind(kind).filter((d) => d.minLevel <= level && getPotionCount(stock, d.id) > 0);
   if (owned.length === 0) return null;
   let best: PotionDef | null = null;
   for (const d of owned) {
-    if (d.amount <= missing) best = d; // ascending order -> keeps the largest that fits
+    if (d.amount <= missing && (!best || d.amount > best.amount)) best = d;
   }
   return (best ?? owned[0]).id;
 }
 
-/** Grade the auto-buy routine refills: the largest unlocked grade that fits a typical refill need */
-export function chooseAutoBuyPotion(kind: PotionKind, level: number, maxValue: number, thresholdRatio: number): PotionId {
+/** Potion the auto-buy routine refills: the largest unlocked shop grade that fits a typical refill need */
+export function chooseAutoBuyPotion(kind: PotionKind, level: number, maxValue: number, thresholdRatio: number): ShopPotionId {
   const typicalMissing = maxValue * (1 - thresholdRatio);
-  let pick = potionsOfKind(kind)[0];
-  for (const d of potionsOfKind(kind)) {
+  const shop = shopPotionsOfKind(kind);
+  let pick = shop[0];
+  for (const d of shop) {
     if (d.minLevel <= level && d.amount <= typicalMissing) pick = d;
   }
-  return pick.id;
+  return pick.id as ShopPotionId;
 }
 
 /**
  * Pure auto-buy planner. Buys up to AUTO_BUY_TARGET_STOCK of `id` once owned stock of that kind falls
  * below AUTO_BUY_MIN_STOCK, limited by gold. Returns quantity to buy (0 if nothing to do).
  */
-export function planAutoBuy(kind: PotionKind, id: PotionId, stock: PotionStock | undefined, gold: number): number {
+export function planAutoBuy(kind: PotionKind, id: ShopPotionId, stock: PotionStock | undefined, gold: number): number {
   if (countPotionsOfKind(stock, kind) >= AUTO_BUY_MIN_STOCK) return 0;
   const price = POTION_DEFS[id].price;
   const want = AUTO_BUY_TARGET_STOCK - getPotionCount(stock, id);
   const affordable = Math.floor(Math.max(0, gold) / price);
   return Math.max(0, Math.min(want, affordable, POTION_MAX_STACK - getPotionCount(stock, id)));
+}
+
+export interface PotionRecipe {
+  potionId: CraftedPotionId;
+  herbCost: number;
+  wheatCost: number;
+  berryCost: number;
+}
+
+/** Material cost per single potion. Placeholder values using the cooking materials (docs/11 §12). */
+export const POTION_RECIPES: readonly PotionRecipe[] = [
+  { potionId: 'hp_refined_minor', herbCost: 1, wheatCost: 0, berryCost: 0 },
+  { potionId: 'hp_refined_standard', herbCost: 2, wheatCost: 1, berryCost: 0 },
+  { potionId: 'hp_refined_greater', herbCost: 3, wheatCost: 2, berryCost: 1 },
+  { potionId: 'hp_refined_supreme', herbCost: 5, wheatCost: 3, berryCost: 3 },
+];
+
+export type PotionCraftBlock = 'level' | 'materials' | 'full';
+
+/** Why `qty` potions cannot be crafted right now, or null when they can */
+export function getPotionCraftBlock(profile: CharacterProfile, recipe: PotionRecipe, qty: number): PotionCraftBlock | null {
+  if (profile.level < POTION_DEFS[recipe.potionId].minLevel) return 'level';
+  if (getPotionCount(profile.potionStock, recipe.potionId) + qty > POTION_MAX_STACK) return 'full';
+  const enough =
+    (profile.herbs ?? 0) >= recipe.herbCost * qty &&
+    (profile.wheat ?? 0) >= recipe.wheatCost * qty &&
+    (profile.starBerries ?? 0) >= recipe.berryCost * qty;
+  return enough ? null : 'materials';
+}
+
+/** Pure crafting step: spends materials and adds potions. Returns the input unchanged when blocked. */
+export function craftPotion(profile: CharacterProfile, potionId: CraftedPotionId, qty: number): CharacterProfile {
+  const recipe = POTION_RECIPES.find((r) => r.potionId === potionId);
+  if (!recipe || !Number.isInteger(qty) || qty <= 0 || getPotionCraftBlock(profile, recipe, qty)) return profile;
+  return adjustPotionStock(
+    {
+      ...profile,
+      herbs: (profile.herbs ?? 0) - recipe.herbCost * qty,
+      wheat: (profile.wheat ?? 0) - recipe.wheatCost * qty,
+      starBerries: (profile.starBerries ?? 0) - recipe.berryCost * qty,
+    },
+    potionId,
+    qty,
+  );
 }
 
 /**

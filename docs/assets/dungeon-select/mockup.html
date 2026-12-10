@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>던전 선택 시안 v4</title>
+<title>던전 선택 시안 v5</title>
 <style>
   @font-face { font-family: 'Pretendard'; src: url('../../../apps/client/src/assets/fonts/Pretendard-Light.woff2'); font-weight: 100 400; }
   @font-face { font-family: 'Pretendard'; src: url('../../../apps/client/src/assets/fonts/Pretendard-Medium.woff2'); font-weight: 500 900; }
@@ -36,6 +36,11 @@
   .card small { font-size: 12px; font-weight: 500; line-height: 1; color: var(--text3); font-variant-numeric: tabular-nums; }
   .card strong { font: 15px/1.1 'Esamanru'; white-space: nowrap; }
   .card em { position: absolute; right: 12px; top: 12px; font-style: normal; font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 6px; background: var(--ink); color: var(--point); }
+  /* 구역 배경: 오른쪽만, 사선 + 흐린 경계 */
+  .card { overflow: hidden; isolation: isolate; }
+  .card::before { content: ''; position: absolute; inset: 0 0 0 32%; z-index: -1; background: var(--bg) center / cover;
+    -webkit-mask-image: linear-gradient(122deg, transparent 33%, #000 53%); mask-image: linear-gradient(122deg, transparent 33%, #000 53%); }
+  .card em { z-index: 1; }
   .pinned { height: 84px; gap: 8px; }
   .pinned strong { font-size: 18px; }
   .on { background: var(--point); color: var(--ink); }
@@ -80,15 +85,15 @@
     <main>
       <div class="col">
         <div class="season"><i>‹</i><b>SEASON 0</b><i>›</i></div>
-        <div class="card pinned on"><small>Lv. 1–6</small><strong>솔라리스 외곽 숲길</strong><em>추천</em></div>
+        <div style="--bg:url('../../../apps/client/public/assets/maps/forest/bg-forest.png')" class="card pinned on"><small>Lv. 1–6</small><strong>솔라리스 외곽 숲길</strong><em>추천</em></div>
         <div class="label"><span>전체 던전</span><span>5</span></div>
         <div class="scroll">
           <div class="list">
-            <div class="card"><small>Lv. 1–6</small><strong>솔라리스 외곽 숲길</strong></div>
-            <div class="card"><small>Lv. 7–12</small><strong>버들 강변 나루터</strong></div>
-            <div class="card"><small>Lv. 13–18</small><strong>햇살 밀밭 &amp; 풍차</strong></div>
-            <div class="card"><small>Lv. 19–24</small><strong>동쪽 국경 관문</strong></div>
-            <div class="card"><small>Lv. 25–30</small><strong>보랏빛 아이리스 언덕</strong></div>
+            <div style="--bg:url('../../../apps/client/public/assets/maps/forest/bg-forest.png')" class="card"><small>Lv. 1–6</small><strong>솔라리스 외곽 숲길</strong></div>
+            <div style="--bg:url('../../../apps/client/public/assets/maps/river/bg-river.png')" class="card"><small>Lv. 7–12</small><strong>버들 강변 나루터</strong></div>
+            <div style="--bg:url('../../../apps/client/public/assets/maps/wheat/bg-wheat.png')" class="card"><small>Lv. 13–18</small><strong>햇살 밀밭 &amp; 풍차</strong></div>
+            <div style="--bg:url('../../../apps/client/public/assets/maps/gate/bg-gate.png')" class="card"><small>Lv. 19–24</small><strong>동쪽 국경 관문</strong></div>
+            <div style="--bg:url('../../../apps/client/public/assets/maps/iris/bg-iris.png')" class="card"><small>Lv. 25–30</small><strong>보랏빛 아이리스 언덕</strong></div>
           </div>
         </div>
       </div>

@@ -410,10 +410,6 @@ export const PlazaHUD: React.FC<Props> = ({
             <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 서버 전환`}>
               CH.{currentChannel}
             </button>
-            <button type="button" className="ph-sys-btn" onClick={() => onOpenEvents()} aria-label="이벤트" title="이벤트">
-              <Gift />
-              {eventNotification && <span className="ui-dot" />}
-            </button>
             <button type="button" className="ph-sys-btn" onClick={onOpenMail} aria-label="우편" title="우편">
               <Mail />
               {mailNotification && <span className="ui-dot" />}

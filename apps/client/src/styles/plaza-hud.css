@@ -386,32 +386,19 @@
 }
 .ph-pop.is-grid .ph-menu-btn { width: 52px; }
 
-/* ---- Event banner (under boss raid; phone: under the channel pill) ---- */
-.ph-event-banner {
-  position: relative;
+/* ---- Event button (under boss raid; phone: under the channel pill) ---- */
+.ph-event-banner { position: relative; }
+.ph-event-banner .ui-dot { position: absolute; top: 5px; right: 6px; width: 7px; height: 7px; }
+.ph-event-banner.is-compact {
+  height: 38px;
+  border-radius: 9999px;
   display: flex;
   align-items: center;
-  gap: 0.6em;
-  min-height: calc(46 * var(--hu));
-  padding: calc(7 * var(--hu)) calc(12 * var(--hu));
-  text-align: left;
-  color: var(--ui-text);
-  cursor: pointer;
-  border-color: color-mix(in srgb, var(--ui-point) 55%, var(--ui-line));
-}
-.ph-event-banner:hover { background: var(--ui-hover); }
-.ph-event-icon { flex: none; width: max(16px, calc(20 * var(--hu))); height: max(16px, calc(20 * var(--hu))); color: var(--ui-point); }
-.ph-event-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
-.ph-event-text b { font-size: var(--ph-fs); font-weight: 800; }
-.ph-event-text span { font-size: var(--ph-fs-sm); color: var(--ui-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ph-event-banner .ui-dot { position: absolute; top: 6px; right: 6px; }
-.ph-event-banner.is-compact {
-  min-height: 38px;
-  padding: 0 10px;
-  border-radius: 9999px;
   justify-content: center;
   gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.ph-event-banner.is-compact .ph-event-icon { width: 14px; height: 14px; }
-.ph-event-banner.is-compact .ph-event-text b { font-size: 12px; white-space: nowrap; }
+.ph-event-banner.is-compact svg { width: 14px; height: 14px; }
 .ph-event-banner.is-compact .ui-dot { top: 2px; right: 4px; width: 6px; height: 6px; }

@@ -18,6 +18,8 @@
 
 - 2026-12-11 · 보상 창 분리: 「보상」 창을 「이벤트」 창으로 바꾸고(출석 7일, 이후 이벤트는 `plazaEvents.ts`에 추가하면 탭·배너가 생김), 2차 전직은 스킬 창 상단으로 이동. 광장 보스 레이드 밑에 이벤트 배너(여러 개면 5초마다 넘김), 폰은 채널 버튼 밑에 「7일 출석」 버튼. 오프라인 보상은 우편에서만 받음 [광장](./assets/event-window/01-plaza-banner.jpg) · [이벤트 창](./assets/event-window/02-event-window.jpg) · [스킬 창](./assets/event-window/03-skill-advancement.jpg) · [폰](./assets/event-window/04-phone.jpg)
 
+- 2026-12-11 · 광장 이벤트 배너를 설명 없는 「이벤트」 버튼으로 단순화, 이벤트 창 탭 이름은 「출석」
+
 ## 1. 마일스톤별 달성 현황 요약
 
 | 마일스톤 | 계획서 목표 | 상태 | 핵심 달성 내용 | 잔여 항목 (Phase 2) |

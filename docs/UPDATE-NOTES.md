@@ -12,6 +12,8 @@
 - 2026-12-11 · 던전 선택 시안 v5: 카드에 구역 배경(사선·흐린 경계) 추가 [캡처](./assets/dungeon-select/06-layout-v5.jpg)
 - 2026-12-11 · 던전 선택 시안 v6: 카드 면이 둥글게 겹치고 오른쪽에 배경이 드러나는 형태 [넓게](./assets/dungeon-select/07-layout-v6-wide.jpg) · [좁게](./assets/dungeon-select/07-layout-v6-narrow.jpg)
 
+- 2026-12-11 · 결과창 버튼 모서리 통일: 남색 버튼(`.fantasy-btn-navy`)의 알약 모양을 금색 버튼과 같은 10px로 변경 [캡처](./assets/result-buttons/01-defeat.jpg)
+
 ## 1. 마일스톤별 달성 현황 요약
 
 | 마일스톤 | 계획서 목표 | 상태 | 핵심 달성 내용 | 잔여 항목 (Phase 2) |

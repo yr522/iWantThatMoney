@@ -630,21 +630,24 @@ export const ADVANCEMENT_META: Record<
   },
 };
 
+export type AttendanceRewardKind = 'gold' | 'stones' | 'shards' | 'potions';
+
 export const ATTENDANCE_REWARDS: Array<{
   day: number;
-  label: string;
+  /** Shown as the day's thumbnail */
+  main: AttendanceRewardKind;
   gold: number;
   stones: number;
   shards: number;
   potions?: number;
 }> = [
-  { day: 1, label: '200G + 강화석 3개', gold: 200, stones: 3, shards: 0 },
-  { day: 2, label: '300G + 물약 3개', gold: 300, stones: 0, shards: 0, potions: 3 },
-  { day: 3, label: '별빛 조각 3개 + 강화석 4개', gold: 150, stones: 4, shards: 3 },
-  { day: 4, label: '450G + 강화석 5개', gold: 450, stones: 5, shards: 0 },
-  { day: 5, label: '별빛 조각 5개 + 300G', gold: 300, stones: 2, shards: 5 },
-  { day: 6, label: '600G + 강화석 8개', gold: 600, stones: 8, shards: 2 },
-  { day: 7, label: '★ 1,000G + 조각 10 + 석 12', gold: 1000, stones: 12, shards: 10 },
+  { day: 1, main: 'stones', gold: 200, stones: 3, shards: 0 },
+  { day: 2, main: 'potions', gold: 300, stones: 0, shards: 0, potions: 3 },
+  { day: 3, main: 'shards', gold: 150, stones: 4, shards: 3 },
+  { day: 4, main: 'stones', gold: 450, stones: 5, shards: 0 },
+  { day: 5, main: 'shards', gold: 300, stones: 2, shards: 5 },
+  { day: 6, main: 'gold', gold: 600, stones: 8, shards: 2 },
+  { day: 7, main: 'shards', gold: 1000, stones: 12, shards: 10 },
 ];
 
 export const MARKET_FEE_RATE = 0.08; // 8% gold sink (2% listing + 6% sale)

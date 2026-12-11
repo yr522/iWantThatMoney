@@ -82,7 +82,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
 
   const sizeClass =
     variant === 'reward'
-      ? 'w-[620px] max-w-[95vw] h-[460px] max-h-[88dvh]'
+      ? 'w-[620px] max-w-[95vw] h-[560px] max-h-[92dvh]'
       : variant === 'wide'
         ? 'w-[860px] max-w-[95vw] max-h-[620px] max-md:max-h-[88dvh]'
         : variant === 'narrow'

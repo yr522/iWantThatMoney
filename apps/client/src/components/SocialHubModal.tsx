@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { ADVANCEMENT_META, ATTENDANCE_REWARDS } from '@moratorium/shared';
+import { ADVANCEMENT_META } from '@moratorium/shared';
+import { AttendanceGrid } from './AttendanceGrid';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -26,7 +27,9 @@ export const SocialHubModal: React.FC<Props> = ({
   const [tab, setTab] = useState<'attendance' | 'advance'>('attendance');
   const today = new Date().toISOString().slice(0, 10);
   const claimedToday = profile.lastAttendanceDate === today;
-  const daysDone = profile.attendanceDays ?? 0;
+  // After day 7 the cycle restarts, so an unclaimed day shows a fresh board
+  const claimedDays = profile.attendanceDays ?? 0;
+  const daysDone = !claimedToday && claimedDays >= 7 ? 0 : claimedDays;
 
   const advInfo = ADVANCEMENT_META[profile.classId];
   const canAdvance = !profile.advancedClass && profile.level >= 5;
@@ -76,38 +79,7 @@ export const SocialHubModal: React.FC<Props> = ({
       {/* TAB 1: ATTENDANCE */}
       {tab === 'attendance' && (
         <div className="space-y-3">
-          <div className="grid grid-cols-7 gap-1.5">
-            {ATTENDANCE_REWARDS.slice(0, 7).map((r, idx) => {
-              const dayNum = idx + 1;
-              const isDone = dayNum <= daysDone;
-              const isNow = !claimedToday && dayNum === daysDone + 1;
-              return (
-                <button
-                  key={r.day}
-                  type="button"
-                  disabled={!isNow}
-                  onClick={onClaimAttendance}
-                  className={`rounded-[10px] px-1 py-3 text-center transition ${
-                    isDone
-                      ? 'bg-[#EFE8DA] border border-[#EADFC8] text-[#8A8DA0]'
-                      : isNow
-                        ? 'bg-white border-2 border-[#E5A032] text-[#1A2238] cursor-pointer'
-                        : 'bg-transparent border border-dashed border-[#D9C5A0] text-[#8A8DA0]'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold">{dayNum}일차</div>
-                  <div className="text-[11px] font-bold my-2 leading-tight truncate">{r.label}</div>
-                  <span
-                    className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                      isNow ? 'bg-[#FBEBCB] text-[#7A4E08]' : 'bg-[#EFE8DA] text-[#8A8DA0]'
-                    }`}
-                  >
-                    {isDone ? '완료' : isNow ? '수령' : '잠김'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <AttendanceGrid daysDone={daysDone} claimedToday={claimedToday} onClaim={onClaimAttendance} />
 
           <div className="bg-white border border-[#EADFC8] rounded-xl px-4 py-3 flex items-center justify-between gap-4">
             <span className="text-[13px] font-bold tabular-nums">이번 주 출석 {Math.min(daysDone, 7)} / 7</span>

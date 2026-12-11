@@ -99,7 +99,9 @@ import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
 import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
-import { SocialHubModal } from './components/SocialHubModal';
+import { EventModal } from './components/EventModal';
+import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
+import { canAdvanceClass } from './components/AdvancementCard';
 import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
@@ -220,7 +222,7 @@ export function App() {
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [skillOpen, setSkillOpen] = useState(false);
-  const [socialHubOpen, setSocialHubOpen] = useState(false);
+  const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
@@ -763,7 +765,7 @@ export function App() {
     skillOpen ||
     bossLobbyOpen ||
     dungeonSelectOpen ||
-    socialHubOpen ||
+    eventOpen !== null ||
     Boolean(selectedPlayer);
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
@@ -780,7 +782,7 @@ export function App() {
         setQuestOpen(false);
         setBossLobbyOpen(false);
         setDungeonSelectOpen(false);
-        setSocialHubOpen(false);
+        setEventOpen(null);
         setSelectedPlayer(null);
       }
     };
@@ -1469,10 +1471,7 @@ export function App() {
     return { ok: true, msg: `🍽️ 「${rec.name}」 섭취 완료! 10분간 전투 버프가 적용됩니다.` };
   };
 
-  const hubNotification =
-    offlineRewardAvailable ||
-    (profile ? profile.lastAttendanceDate !== new Date().toISOString().slice(0, 10) : false) ||
-    (profile ? !profile.advancedClass && profile.level >= 5 : false);
+  const eventNotification = profile ? PLAZA_EVENTS.some((ev) => ev.hasAlert(profile)) : false;
 
   if (screen === 'title' || !profile) {
     return (
@@ -1542,8 +1541,8 @@ export function App() {
             chats={chats}
             questState={questProgress}
             claimableQuests={claimableQuests}
-            skillAlert={newSkills.length > 0}
-            hubNotification={hubNotification}
+            skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
+            eventNotification={eventNotification}
             mailNotification={offlineRewardAvailable}
             onSendChat={handleSendChat}
             onEmote={handleEmote}
@@ -1567,7 +1566,7 @@ export function App() {
             onOpenMarket={() => setMarketOpen(true)}
             onOpenQuests={() => setQuestOpen(true)}
             onOpenSkills={handleOpenSkills}
-            onOpenSocialHub={() => setSocialHubOpen(true)}
+            onOpenEvents={(id) => setEventOpen(id ?? PLAZA_EVENTS[0].id)}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenMail={() => setMailOpen(true)}
             onOpenServer={() => setServerOpen(true)}
@@ -1793,6 +1792,7 @@ export function App() {
           onClose={() => setSkillOpen(false)}
           onEquip={handleEquipSkill}
           onEquipAuto={handleEquipAutoSkill}
+          onAdvanceClass={handleAdvanceClass}
         />
       )}
 
@@ -1804,31 +1804,13 @@ export function App() {
         />
       )}
 
-      {socialHubOpen && (
-        <SocialHubModal
+      {eventOpen && (
+        <EventModal
+          key={eventOpen}
           profile={profile}
-          currentChannel={currentChannel}
-          offlineRewardAvailable={offlineRewardAvailable}
-          onClose={() => setSocialHubOpen(false)}
+          initialEventId={eventOpen}
+          onClose={() => setEventOpen(null)}
           onClaimAttendance={handleClaimAttendance}
-          onClaimOfflineReward={handleClaimOfflineReward}
-          onAdvanceClass={handleAdvanceClass}
-          onChangeChannel={(ch) => {
-            setCurrentChannel(ch);
-            setChats((prev) => [
-              ...prev.slice(-39),
-              {
-                id: `ch_${Date.now()}`,
-                senderId: 'system',
-                senderName: '안내',
-                senderClass: 'knight',
-                text: `솔라리스 중앙 광장 CH.${ch}(으)로 이동했습니다.`,
-                timestamp: Date.now(),
-                system: true,
-              },
-            ]);
-          }}
-          onUnblock={handleUnblockPlayer}
         />
       )}
 

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { EventBanner } from './EventBanner';
+import type { PlazaEventId } from './plazaEvents';
 import {
   Sun,
   Shirt,
@@ -49,7 +51,7 @@ interface Props {
   claimableQuests: number;
   /** a newly unlocked skill is waiting in the skill window */
   skillAlert: boolean;
-  hubNotification: boolean;
+  eventNotification: boolean;
   mailNotification: boolean;
   onSendChat: (text: string) => void;
   onEmote: (emote: EmoteId) => void;
@@ -61,7 +63,7 @@ interface Props {
   onOpenMarket: () => void;
   onOpenQuests: () => void;
   onOpenSkills: () => void;
-  onOpenSocialHub: () => void;
+  onOpenEvents: (eventId?: PlazaEventId) => void;
   onOpenProfile: () => void;
   onOpenMail: () => void;
   onOpenServer: () => void;
@@ -129,7 +131,7 @@ export const PlazaHUD: React.FC<Props> = ({
   questState,
   claimableQuests,
   skillAlert,
-  hubNotification,
+  eventNotification,
   mailNotification,
   onSendChat,
   onEmote,
@@ -141,7 +143,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenMarket,
   onOpenQuests,
   onOpenSkills,
-  onOpenSocialHub,
+  onOpenEvents,
   onOpenProfile,
   onOpenMail,
   onOpenServer,
@@ -173,7 +175,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const mins = String(totalMins % 60).padStart(2, '0');
 
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
-  const menuHasAlert = claimableQuests > 0 || skillAlert || hubNotification || mailNotification;
+  const menuHasAlert = claimableQuests > 0 || skillAlert || eventNotification || mailNotification;
 
   const visibleChats = useMemo(() => {
     const recent = chats.slice(-30);
@@ -307,11 +309,11 @@ export const PlazaHUD: React.FC<Props> = ({
     ...dockItems,
     { key: 'mail', label: '우편', icon: <Mail className="w-4 h-4" />, onClick: onOpenMail, alert: mailNotification },
     {
-      key: 'reward',
-      label: '보상',
+      key: 'event',
+      label: '이벤트',
       icon: <UiIcon id="reward" className="w-4 h-4" fallback={<Gift className="w-4 h-4" />} />,
-      onClick: onOpenSocialHub,
-      alert: hubNotification,
+      onClick: () => onOpenEvents(),
+      alert: eventNotification,
     },
     ...utilItems.map((u) => ({ ...u, alert: false })),
   ];
@@ -408,9 +410,9 @@ export const PlazaHUD: React.FC<Props> = ({
             <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 서버 전환`}>
               CH.{currentChannel}
             </button>
-            <button type="button" className="ph-sys-btn" onClick={onOpenSocialHub} aria-label="보상" title="보상">
+            <button type="button" className="ph-sys-btn" onClick={() => onOpenEvents()} aria-label="이벤트" title="이벤트">
               <Gift />
-              {hubNotification && <span className="ui-dot" />}
+              {eventNotification && <span className="ui-dot" />}
             </button>
             <button type="button" className="ph-sys-btn" onClick={onOpenMail} aria-label="우편" title="우편">
               <Mail />
@@ -453,6 +455,7 @@ export const PlazaHUD: React.FC<Props> = ({
               <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
               보스 레이드
             </button>
+            <EventBanner profile={profile} onOpen={onOpenEvents} className="ph-event-banner" />
           </div>
 
           <div className="ph-bottom">
@@ -632,6 +635,7 @@ export const PlazaHUD: React.FC<Props> = ({
             >
               CH.{currentChannel}
             </button>
+            <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
           </div>
 
           {/* Chat preview or expanded chat */}

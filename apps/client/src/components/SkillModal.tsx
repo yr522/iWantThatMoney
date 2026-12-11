@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AdvancementCard } from './AdvancementCard';
 import { createPortal } from 'react-dom';
 import { Lock, X as XIcon } from 'lucide-react';
 import type { CharacterProfile, ClassSkillDef, StarterClassId } from '@moratorium/shared';
@@ -23,6 +24,7 @@ interface Props {
   onEquip: (slot: number, skillId: string | null) => void;
   /** auto-hunt loadout (index 0 or 1); null empties it */
   onEquipAuto: (index: number, skillId: string | null) => void;
+  onAdvanceClass: () => void;
 }
 
 const SLOT_KEYS = COMBAT_KEYS.SKILL_LABELS;
@@ -147,7 +149,7 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
   </div>
 );
 
-export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onEquip, onEquipAuto }) => {
+export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onEquip, onEquipAuto, onAdvanceClass }) => {
   const skills = getClassSkills(profile.classId);
   const { skillLoadout, autoSkillIds } = useMemo(
     () => computeSkillLoadout(profile),
@@ -226,6 +228,9 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
 
   return (
     <DraggableModalShell title="스킬" variant="skill" onClose={onClose}>
+      <div className="mb-3">
+        <AdvancementCard profile={profile} onAdvance={onAdvanceClass} />
+      </div>
       {/* phones: list → detail → loadouts (the left column dissolves so its parts can be reordered) */}
       <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
         {/* Left: skill list + the two loadouts */}

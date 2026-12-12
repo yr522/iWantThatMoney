@@ -641,7 +641,7 @@ function main() {
 
 /** Fixed-stage sample for the potion model. Keep combat, party and loot rules in one place. */
 export function sampleEconomy(zone, options) {
-  const { classId, rarity, party, stage, hit, bossHit, engage } = options;
+  const { classId, rarity, party, stage, hit, bossHit, engage } = { ...parseArgs([]), ...options };
   const o = { ...parseArgs([]), party, fixedStage: stage, hit, bossHit, engage, hours: 0.25 };
   const st = playerStats(zone, classId, rarity, 0);
   const slots = loadoutsFor(classId, st.level)[0].slots;
@@ -651,8 +651,24 @@ export function sampleEconomy(zone, options) {
   const bosses = total('bosses');
   if (!bosses) throw new Error(zone.id + ': no boss kills in sample, lower --stage or check gear');
   const seconds = o.hours * 3600 * runs.length;
+  const perHour = key => total(key) * 3600 / seconds;
+  const hourly = Object.fromEntries(['exp','hpPots','mpPots','potCost'].map(k => [k, perHour(k)]));
+  hourly.dismantle = 0;
+  hourly.stones = 0;
+  // Same kept gear and eventual dismantle assumption as expectedLootGold.
+  for (const boss of [false, true]) {
+    const drops = boss ? perHour('bosses') : perHour('kills') * MOB_LOOT_ORB_CHANCE;
+    const gear = drops * gearOrbChance(boss, stageScale(stage));
+    const weights = zone.isStarter ? [1,0,0,0] : boss ? [.1,.35,.42,.13] : [.72,.22,.058,.002];
+    const stones = ['common','uncommon','rare','epic'].reduce((sum,k,i) =>
+      sum + weights[i] * RARITY_META[k].dismantleStones, 0);
+    hourly.stones += gear * (stones + (boss ? 2 : 1)) + .4 * (drops * (boss ? BOSS_LOOT_ORBS : 1) - gear);
+    hourly.dismantle += gear * dismantleGoldFactor({ ilvl: GEAR_SET_BY_ZONE[zone.id].ilvl }) *
+      (zone.isStarter ? RARITY_META.common.dismantleGold : boss ? BOSS_GEAR_DISMANTLE : MOB_GEAR_DISMANTLE);
+  }
   return {
     st: { ...st, cls: STARTER_CLASSES[classId] },
+    ...hourly,
     cycleSec: seconds / bosses,
     mobSec: total('packTime') / total('kills'),
     bossSec: total('bossTime') / bosses,

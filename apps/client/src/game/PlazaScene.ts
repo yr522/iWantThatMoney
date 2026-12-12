@@ -4,6 +4,7 @@ import { computeCombatPower } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { computeClampedCameraX } from './viewport';
+import { HeartWaveFx } from './heartWaveFx';
 import { createTownAtmosphereFilter, type TownAtmosphereHandle } from './townAtmosphereFilter';
 import {
   NPC_POSTS,
@@ -45,15 +46,16 @@ interface AvatarActor {
   npcGreet?: string;
   textures: Record<string, PIXI.Texture>;
   isCustomSprite?: boolean;
+  heartFx?: HeartWaveFx;
   baseScale?: number;
-  customLayers?: PIXI.Container;
-  dressSprite?: PIXI.Sprite;
-  hairSprite?: PIXI.Sprite;
 }
 
 const WORLD_WIDTH = PLAZA_WORLD_WIDTH;
 const WALK_MIN_Y = 390;
 const WALK_MAX_Y = 560;
+/** 하트 파동의 중심(발 기준 y): 커스텀 스탠딩 / 기본 픽셀 아바타 */
+const CUSTOM_CHEST_Y = -118;
+const PIXEL_CHEST_Y = -52;
 
 type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
 
@@ -185,8 +187,7 @@ export class PlazaScene {
     walk1: PIXI.Texture;
     walk2: PIXI.Texture;
     walk3: PIXI.Texture;
-    hair: PIXI.Texture;
-    dress: PIXI.Texture;
+    heart: PIXI.Texture;
   } | null = null;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -411,19 +412,18 @@ export class PlazaScene {
 
   private async loadUserTempSprites() {
     try {
-      const [idle, walk1, walk2, walk3, hair, dress] = await Promise.all([
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/idle_woman.png'),
+      const [idle, heart, walk1, walk2, walk3] = await Promise.all([
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/new_idle_woman.png'),
+        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/heart_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk1_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk2_woman.png'),
         PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk3_woman.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/hair_test.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/dress_test.png'),
       ]);
-      [idle, walk1, walk2, walk3, hair, dress].forEach((tex) => {
+      [idle, heart, walk1, walk2, walk3].forEach((tex) => {
         tex.source.scaleMode = 'linear';
         tex.source.autoGenerateMipmaps = true;
       });
-      this.userTempTextures = { idle, walk1, walk2, walk3, hair, dress };
+      this.userTempTextures = { idle, heart, walk1, walk2, walk3 };
     } catch {
       this.userTempTextures = null;
     }
@@ -457,6 +457,8 @@ export class PlazaScene {
       ? {
           idle_0: this.userTempTextures!.idle,
           idle_1: this.userTempTextures!.idle,
+          emote_heart_0: this.userTempTextures!.heart,
+          emote_heart_1: this.userTempTextures!.heart,
           // Ping-pong walk cycle: 1 -> 2 -> 3 -> 2 -> 1 ...
           walk_0: this.userTempTextures!.walk1,
           walk_1: this.userTempTextures!.walk2,
@@ -468,20 +470,7 @@ export class PlazaScene {
     const sprite = new PIXI.Sprite(textures['idle_0']);
     sprite.anchor.set(0.5, isCustom ? 0.92 : 0.94);
 
-    let customLayers: PIXI.Container | undefined;
-    let dressSprite: PIXI.Sprite | undefined;
-    let hairSprite: PIXI.Sprite | undefined;
-    if (isCustom) {
-      customLayers = new PIXI.Container();
-      customLayers.scale.set(baseScale);
-      dressSprite = new PIXI.Sprite(this.userTempTextures!.dress);
-      dressSprite.anchor.set(0.5, 0.92);
-      hairSprite = new PIXI.Sprite(this.userTempTextures!.hair);
-      hairSprite.anchor.set(0.5, 0.92);
-      customLayers.addChild(sprite, dressSprite, hairSprite);
-    } else {
-      sprite.scale.set(baseScale);
-    }
+    sprite.scale.set(baseScale);
 
     const badge = snapshot.isNpc
       ? ''
@@ -559,7 +548,7 @@ export class PlazaScene {
 
     this.overlayEl?.append(nameEl, bubbleEl);
 
-    container.addChild(customLayers ?? sprite);
+    container.addChild(sprite);
     container.position.set(snapshot.x, snapshot.y);
     this.actorLayer.addChild(container);
 
@@ -591,9 +580,6 @@ export class PlazaScene {
       textures,
       isCustomSprite: isCustom,
       baseScale,
-      customLayers,
-      dressSprite,
-      hairSprite,
     };
   }
 
@@ -682,6 +668,7 @@ export class PlazaScene {
     for (const [id, actor] of this.actors.entries()) {
       if (!keepIds.has(id)) {
         this.destroyActorTextures(actor);
+        actor.heartFx?.destroy();
         actor.nameEl.remove();
         actor.bubbleEl.remove();
         this.actorLayer.removeChild(actor.container);
@@ -909,34 +896,27 @@ export class PlazaScene {
       }
 
       actor.animTimer += dt * (actor.moving ? (actor.isCustomSprite ? 7.5 : 8) : 2.6);
-      const nextFrame = Math.floor(actor.animTimer);
-      if (nextFrame !== actor.frame) {
-        actor.frame = nextFrame;
-        let texKey = `idle_${actor.frame % 2}`;
-        if (actor.moving) texKey = `walk_${actor.frame % 4}`;
-        else if (actor.emote && !actor.isCustomSprite) texKey = `emote_${actor.emote}_${actor.frame % 2}`;
-        const t = actor.textures[texKey];
-        if (t) actor.sprite.texture = t;
+      actor.frame = Math.floor(actor.animTimer);
+      let texKey = `idle_${actor.frame % 2}`;
+      if (actor.moving) texKey = `walk_${actor.frame % 4}`;
+      else if (actor.emote) texKey = `emote_${actor.emote}_${actor.frame % 2}`;
+      // 커스텀 스프라이트는 그려 둔 감정표현만 바꾸고, 없으면 idle을 유지한다.
+      const tex = actor.textures[texKey] ?? actor.textures.idle_0;
+      if (actor.sprite.texture !== tex) actor.sprite.texture = tex;
+
+      const hearting = actor.emote === 'heart' && !actor.moving;
+      if (hearting && !actor.heartFx) {
+        actor.heartFx = new HeartWaveFx();
+        actor.heartFx.view.y = actor.isCustomSprite ? CUSTOM_CHEST_Y : PIXEL_CHEST_Y;
+        actor.container.addChildAt(actor.heartFx.view, 0);
       }
+      actor.heartFx?.update(dt, hearting);
 
       const bs = actor.baseScale ?? 1.65;
-      if (actor.isCustomSprite && actor.customLayers) {
-        const showIdleLayers = !actor.moving;
-        if (actor.dressSprite) actor.dressSprite.visible = showIdleLayers;
-        if (actor.hairSprite) actor.hairSprite.visible = showIdleLayers;
-        if (!actor.moving) {
-          // Gentle idle breathing anchored at feet (body + dress + hair move in lockstep)
-          const breath = Math.sin(actor.animTimer * 1.4) * 0.018;
-          actor.customLayers.scale.x = bs * (1 - breath * 0.45) * actor.facing;
-          actor.customLayers.scale.y = bs * (1 + breath);
-        } else {
-          actor.customLayers.scale.x = bs * actor.facing;
-          actor.customLayers.scale.y = bs;
-        }
-      } else {
-        actor.sprite.scale.x = bs * actor.facing;
-        actor.sprite.scale.y = bs;
-      }
+      // Gentle idle breathing anchored at feet (custom sprite only)
+      const breath = actor.isCustomSprite && !actor.moving ? Math.sin(actor.animTimer * 1.4) * 0.018 : 0;
+      actor.sprite.scale.x = bs * (1 - breath * 0.45) * actor.facing;
+      actor.sprite.scale.y = bs * (1 + breath);
       actor.container.position.set(actor.x, actor.y);
       actor.container.zIndex = Math.round(actor.y);
     }
@@ -1014,6 +994,7 @@ export class PlazaScene {
     this.app.stage.off('pointerdown');
     for (const actor of this.actors.values()) {
       this.destroyActorTextures(actor);
+      actor.heartFx?.destroy();
       actor.nameEl.remove();
       actor.bubbleEl.remove();
     }

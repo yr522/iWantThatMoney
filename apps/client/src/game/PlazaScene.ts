@@ -690,6 +690,7 @@ export class PlazaScene {
     if (!this.selfActor) return;
     this.selfActor.emote = emote;
     this.selfActor.emoteTimer = 4.2;
+    this.selfActor.heartFx?.restart();
   }
 
   public triggerGiantHandSunset() {

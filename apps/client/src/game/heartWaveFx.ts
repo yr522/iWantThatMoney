@@ -7,8 +7,11 @@ const HOT_PINK = 0xff1f8f;
 const SPAWN_INTERVAL = 0.2;
 /** 하트 하나가 커지며 사라지는 시간(초) */
 const RING_LIFE = 1.2;
-const START_SCALE = 0.3;
-const END_SCALE = 2.5;
+/** 감정표현 한 번에 나오는 하트 수 */
+const RING_COUNT = 5;
+const SIZE = 0.7;
+const START_SCALE = 0.3 * SIZE;
+const END_SCALE = 2.5 * SIZE;
 
 /** 원점 중심, 폭 약 100px의 하트 외곽선 */
 function traceHeart(g: PIXI.GraphicsContext): PIXI.GraphicsContext {
@@ -28,6 +31,7 @@ export class HeartWaveFx {
   private readonly shape = new PIXI.GraphicsContext();
   private rings: { gfx: PIXI.Graphics; age: number }[] = [];
   private cooldown = 0;
+  private spawned = 0;
 
   constructor() {
     // 옅고 굵은 선 위에 진한 가는 선을 겹쳐, 블러 필터 없이 번지는 느낌을 낸다.
@@ -40,13 +44,20 @@ export class HeartWaveFx {
     }
   }
 
+  /** 감정표현을 다시 눌렀을 때 처음부터 다시 낸다. */
+  public restart() {
+    this.cooldown = 0;
+    this.spawned = 0;
+  }
+
   public update(dt: number, emitting: boolean) {
     if (!emitting) {
-      this.cooldown = 0;
-    } else {
+      this.restart();
+    } else if (this.spawned < RING_COUNT) {
       this.cooldown -= dt;
       if (this.cooldown <= 0) {
         this.cooldown = SPAWN_INTERVAL;
+        this.spawned += 1;
         this.spawn();
       }
     }

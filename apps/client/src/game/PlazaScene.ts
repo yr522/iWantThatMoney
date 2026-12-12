@@ -910,6 +910,8 @@ export class PlazaScene {
         actor.heartFx = new HeartWaveFx();
         actor.heartFx.view.y = actor.isCustomSprite ? CUSTOM_CHEST_Y : PIXEL_CHEST_Y;
         actor.container.addChildAt(actor.heartFx.view, 0);
+        actor.heartFx.front.y = actor.heartFx.view.y;
+        actor.container.addChild(actor.heartFx.front);
       }
       actor.heartFx?.update(dt, hearting);
 

@@ -513,7 +513,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="eyebrow">Defeated</div>
             <h3 className="font-editorial text-3xl text-[#1A2238]">전투 불능</h3>
             <p className="text-xs text-[#4A5170] leading-relaxed">
-              지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 다시 도전할 수 있습니다.
+              지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 같은 던전에 다시 도전합니다.
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>
@@ -544,7 +544,7 @@ export const DungeonHUD: React.FC<Props> = ({
                 onClick={onRetry}
                 className="flex-1 fantasy-btn-gold h-12 text-sm flex items-center justify-center gap-1 cursor-pointer"
               >
-                <RotateCcw className="w-4 h-4" /> 다시 도전
+                <RotateCcw className="w-4 h-4" /> 정산 후 재도전
               </button>
             </div>
           </div>

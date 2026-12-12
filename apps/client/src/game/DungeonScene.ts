@@ -1219,8 +1219,9 @@ export class DungeonScene {
       residualLight: this.sessionLight,
       starShards: this.sessionShards,
       enhanceStones: this.sessionStones,
-      droppedItems: this.sessionDroppedItems,
+      droppedItems: [...this.sessionDroppedItems],
       bossDefeated: this.bossDefeatedCount > 0,
+      bossDefeatedCount: this.bossDefeatedCount,
     };
   }
 
@@ -1451,7 +1452,7 @@ export class DungeonScene {
       this.bossCountdown = KILLS_PER_BOSS;
       this.spawnFloatingText(en.x, en.y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
       // Boss loot shower! Track 5-boss epic pity once per boss kill (not per loot orb)
-      const pityTriggered = this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
+      const pityTriggered = !this.zone.isStarter && this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
       let gotEpicThisBoss = false;
       for (let i = 0; i < BOSS_LOOT_ORBS; i++) {
         // Only the 1st orb rolls for boss gear (gearOrbChance or 100% on 5-pity); the rest are currency/stones
@@ -1459,7 +1460,7 @@ export class DungeonScene {
         const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered, allowGear, scale);
         if (droppedRarity === 'epic') gotEpicThisBoss = true;
       }
-      if (!gotEpicThisBoss) this.bossEpicPityCount += 1;
+      if (!this.zone.isStarter && !gotEpicThisBoss) this.bossEpicPityCount += 1;
       audioManager.playCoin();
     } else {
       this.bossCountdown = Math.max(0, this.bossCountdown - 1);

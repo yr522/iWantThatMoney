@@ -15,41 +15,29 @@
  */
 
 import {
-  ADVANCEMENT_META,
+  stageScale,
   MP_REGEN_PER_SEC,
   POTION_COOLDOWN_SEC,
-  POTION_DEFS,
   shopPotionsOfKind,
   DUNGEON_ZONES,
-  EQUIP_SLOTS,
-  GEAR_SET_BY_ZONE,
   STARTER_CLASSES,
-  computeEquippedBonus,
-  createEmptyGear,
-  rollEquipmentDropForZone,
   computeEnemyHitDamage,
-  getZoneKillRewards,
 } from '../packages/shared/dist/index.js';
 
 // ---- Constants read from DungeonScene (kept in sync by hand; see docs/12 §4) ----------------
-const CYCLE_SEC = 150; // doc 11 §5: 10 mobs + 1 boss ≈ 2.5 min incl. travel
-const KILLS_PER_BOSS = 10;
+import { sampleEconomy, KILLS_PER_BOSS } from './skill-sim.mjs';
 const MOB_ATTACK_PERIOD = 2.2;
 const BOSS_ATTACK_PERIOD_P1 = 2.7;
 const BOSS_ATTACK_PERIOD_P2 = 2.0;
-const CURRENT_MP_REGEN = 9.5; // per sec
+const CURRENT_MP_REGEN = MP_REGEN_PER_SEC;
 const CURRENT_POTION_PRICE = 20; // shop_potion: 60G / 3
 const CURRENT_POTION_HEAL = 0.5;
-// doc 11 §3 target TTK midpoints (4P party basis), index = zone 1..5
-const MOB_TTK = [4.0, 4.5, 5.0, 5.5, 6.0];
-const BOSS_TTK = [22.5, 27.5, 31.5, 34.0, 40.0];
-
 function parseArgs(argv) {
   const o = {
     zone: 'all',
     classId: 'knight',
     rarity: 'rare',
-    party: 4, // 1..4
+    party: 2, // DungeonScene default
     hit: 0.75, // P(player is inside a landed telegraph) for mobs — auto-hunt does not dodge
     bossHit: 0.85,
     engage: 0.6, // fraction of a mob's lifetime it is close enough to attack
@@ -81,7 +69,7 @@ function parseArgs(argv) {
     else if (a === '--zone' && n) { o.zone = n; i++; }
     else if (a === '--class' && n) { o.classId = n; i++; }
     else if (a === '--rarity' && n) { o.rarity = n; i++; }
-    else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, 4))); i++; }
+    else if (a === '--party') { o.party = Math.max(1, Math.min(4, Math.floor(num(n, 2)))); i++; }
     else if (a === '--hit') { o.hit = num(n, o.hit); i++; }
     else if (a === '--boss-hit') { o.bossHit = num(n, o.bossHit); i++; }
     else if (a === '--engage') { o.engage = num(n, o.engage); i++; }
@@ -99,32 +87,24 @@ function parseArgs(argv) {
     else if (a === '--flat') o.flat = true;
     else if (a === '--ladder' && n) { o.ladder = n.split(',').map(Number); i++; }
     else if (a === '--target') { o.target = num(n, 0.12); i++; }
-    else if (a === '--stage') { o.stage = Math.max(1, num(n, 1)); i++; }
+    else if (a === '--stage') { o.stage = Math.max(1, Math.floor(num(n, 1))); i++; }
     else if (a === '--hp-share') { o.hpShare = num(n, o.hpShare); i++; }
   }
   return o;
 }
 
-// ---- Player stat model ----------------------------------------------------------------------
-function buildGear(zoneId, rarity) {
-  const gear = createEmptyGear();
-  for (const slot of EQUIP_SLOTS) {
-    gear[slot] = rollEquipmentDropForZone(zoneId, false, { slot, forceRarity: rarity }).item;
+// The solver varies incoming damage against the same simulated baseline on every iteration.
+const samples = new Map();
+function baseline(zone, o) {
+  const key = [zone.id, o.classId, o.rarity, o.stage, o.party, o.hit, o.bossHit, o.engage].join(':');
+  if (!samples.has(key)) {
+    const sample = sampleEconomy(zone, o);
+    for (const field of ['cycleSec', 'mobSec', 'bossSec', 'fightFrac', 'income', 'lootIncome']) {
+      if (!Number.isFinite(sample[field]) || sample[field] <= 0) throw Error(zone.id + ': invalid ' + field);
+    }
+    samples.set(key, sample);
   }
-  return gear;
-}
-
-function playerStats(zone, classId, rarity, trials = 120) {
-  const cls = STARTER_CLASSES[classId];
-  const level = GEAR_SET_BY_ZONE[zone.id].reqLevel;
-  const adv = level >= 5 ? ADVANCEMENT_META[classId] : undefined;
-  let hp = 0, def = 0;
-  for (let t = 0; t < trials; t++) {
-    const b = computeEquippedBonus(buildGear(zone.id, rarity), level);
-    hp += cls.baseHp + (level - 1) * 22 + b.hp + (adv?.bonusHp ?? 0);
-    def += cls.baseDef + (level - 1) * 2 + b.def + (adv?.bonusDef ?? 0);
-  }
-  return { level, maxHp: Math.round(hp / trials), def: def / trials, maxMp: cls.baseMp + (level - 1) * 10, cls };
+  return samples.get(key);
 }
 
 // ---- HP intake model ------------------------------------------------------------------------
@@ -137,8 +117,8 @@ function packSizes(party) {
 }
 
 function incomingDamagePerCycle(zone, st, o) {
-  const zi = zone.index - 1;
-  const scale = 1 + (o.stage - 1) * 0.06;
+  const { mobSec, bossSec } = o.sample;
+  const scale = stageScale(o.stage);
   const partyAtk = 1 + (o.party - 1) * 0.14;
   const avgW = zone.mobs.reduce((s, m) => s + (m.atkWeight ?? 1), 0) / zone.mobs.length;
   const mobHit = computeEnemyHitDamage(Math.round(zone.mobBaseAtk * o.atkMult * avgW * scale * partyAtk), st.def);
@@ -146,11 +126,11 @@ function incomingDamagePerCycle(zone, st, o) {
 
   // mobs are killed one after another inside a pack: mob k is alive for k*TTK seconds
   let mobSeconds = 0;
-  for (const k of packSizes(o.party)) mobSeconds += MOB_TTK[zi] * (k * (k + 1)) / 2;
+  for (const k of packSizes(o.party)) mobSeconds += mobSec * (k * (k + 1)) / 2;
   const mobDmg = mobSeconds * o.engage * (o.hit * mobHit) / MOB_ATTACK_PERIOD;
 
   const bossRate = 0.5 / BOSS_ATTACK_PERIOD_P1 + 0.5 / BOSS_ATTACK_PERIOD_P2;
-  const bossDmg = BOSS_TTK[zi] * o.bossHit * bossHit * bossRate;
+  const bossDmg = bossSec * o.bossHit * bossHit * bossRate;
 
   const sf = shieldDamageFactor(st);
   return { mobHit, bossHit, mobDmg: mobDmg * sf, bossDmg: bossDmg * sf, total: (mobDmg + bossDmg) * sf };
@@ -171,7 +151,7 @@ function selfHealPerCycle(st, o) {
   // Only the "heal"/"shield" skill (slot 2) heals; AI casts it on cooldown (shield) or when HP<72% (heal)
   const sk = st.cls.skills[1];
   if (sk.kind !== 'heal' && sk.kind !== 'shield') return 0;
-  const fighting = CYCLE_SEC * 0.75;
+  const fighting = o.sample.cycleSec * o.sample.fightFrac;
   const gate = sk.kind === 'heal' ? o.damagedFrac : 1;
   const casts = (fighting * gate) / sk.cooldownSec;
   return casts * skillPower(st, o) * st.maxHp * o.selfHealEff;
@@ -188,7 +168,7 @@ function simulateMp(st, o, withPotion, fightFrac, seconds = 3600, restoreAbs = n
   let casts = 0;
   let t = 0;
   while (t < seconds) {
-    const fighting = (t % CYCLE_SEC) < CYCLE_SEC * fightFrac;
+    const fighting = (t % o.sample.cycleSec) < o.sample.cycleSec * fightFrac;
     for (let i = 0; i < 3; i++) cds[i] = Math.max(0, cds[i] - dt);
     potCd = Math.max(0, potCd - dt);
     mp = Math.min(st.maxMp, mp + o.mpRegen * dt);
@@ -214,23 +194,21 @@ function simulateMp(st, o, withPotion, fightFrac, seconds = 3600, restoreAbs = n
 
 // ---- Report ---------------------------------------------------------------------------------
 function analyseZone(zone, o) {
-  const st = playerStats(zone, o.classId, o.rarity);
-  const cyclesPerHour = 3600 / CYCLE_SEC;
+  o = { ...o, sample: baseline(zone, o) };
+  const { st, fightFrac, income } = o.sample;
+  const cyclesPerHour = 3600 / o.sample.cycleSec;
   const dmg = incomingDamagePerCycle(zone, st, o);
   const heal = selfHealPerCycle(st, o);
   const netPerCycle = Math.max(0, dmg.total - heal);
   const hpPotionsPerHour = (cyclesPerHour * netPerCycle) / (o.heal * st.maxHp);
   // cooldown ceiling: potions can never be drunk faster than 1 per cooldown while fighting
-  const cdCeiling = (3600 * 0.75) / o.cd;
+  const cdCeiling = (3600 * o.sample.fightFrac) / o.cd;
   const hpPotions = Math.min(hpPotionsPerHour, cdCeiling);
 
-  const fightFrac = Math.min(0.95, (KILLS_PER_BOSS * MOB_TTK[zone.index - 1] * 0.55 + BOSS_TTK[zone.index - 1]) / CYCLE_SEC + 0.05);
   const mpNo = simulateMp(st, o, false, fightFrac);
   const mpYes = simulateMp(st, o, true, fightFrac);
   const mpPotions = mpYes.potionsPerHour;
 
-  const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
-  const income = cyclesPerHour * (KILLS_PER_BOSS * kr.mobGold + kr.bossGold);
   const budget = (r) => r * income;
   const priceFor = (r) => ({
     hp: hpPotions > 0 ? (budget(r) * o.hpShare) / hpPotions : null,
@@ -244,6 +222,8 @@ function analyseZone(zone, o) {
     def: +st.def.toFixed(1),
     maxMp: st.maxMp,
     income: Math.round(income),
+    cycleSec: +o.sample.cycleSec.toFixed(2),
+    lootIncome: Math.round(o.sample.lootIncome),
     incomeCheck: zone.targetGoldPerHour,
     mobHit: dmg.mobHit,
     bossHit: dmg.bossHit,
@@ -270,17 +250,15 @@ function pickGrade(kind, level, maxValue, thr) {
 }
 
 function analyseFlat(zone, o) {
-  const st = playerStats(zone, o.classId, o.rarity);
-  const cyclesPerHour = 3600 / CYCLE_SEC;
+  o = { ...o, sample: baseline(zone, o) };
+  const { st, fightFrac, income } = o.sample;
+  const cyclesPerHour = 3600 / o.sample.cycleSec;
   const dmg = incomingDamagePerCycle(zone, st, o);
   const net = Math.max(0, dmg.total - selfHealPerCycle(st, o));
   const hp = pickGrade('hp', st.level, st.maxHp, o.hpThr);
   const mp = pickGrade('mp', st.level, st.maxMp, o.mpThr);
-  const hpPotions = Math.min((cyclesPerHour * net) / hp.amount, (3600 * 0.75) / o.cd);
-  const fightFrac = Math.min(0.95, (KILLS_PER_BOSS * MOB_TTK[zone.index - 1] * 0.55 + BOSS_TTK[zone.index - 1]) / CYCLE_SEC + 0.05);
+  const hpPotions = Math.min((cyclesPerHour * net) / hp.amount, (3600 * o.sample.fightFrac) / o.cd);
   const mpSim = simulateMp(st, o, true, fightFrac, 3600, mp.amount);
-  const kr = getZoneKillRewards(zone, st.level); // same under-level cap as DungeonScene
-  const income = cyclesPerHour * (KILLS_PER_BOSS * kr.mobGold + kr.bossGold);
   const hpCost = hpPotions * hp.price;
   const mpCost = mpSim.potionsPerHour * mp.price;
   return { zone: zone.id, cls: o.classId, hpGrade: hp.grade, mpGrade: mp.grade, hpPotions: +hpPotions.toFixed(1), mpPotions: +mpSim.potionsPerHour.toFixed(1), hpCost: Math.round(hpCost), mpCost: Math.round(mpCost), income: Math.round(income), pct: +(((hpCost + mpCost) / income) * 100).toFixed(1), hpPct: +((hpCost / income) * 100).toFixed(1), mpPct: +((mpCost / income) * 100).toFixed(1) };
@@ -322,7 +300,9 @@ Potion Sink Simulation CLI
 
   if (o.solve) {
     const out = zones.map((z) => {
-      const price = o.ladder[z.index - 1];
+      // Legacy five-price ladders use the first tier for both the meadow and forest.
+      const price = o.ladder[o.ladder.length === 5 ? Math.max(0, z.index - 1) : z.index];
+      if (!Number.isFinite(price) || price <= 0) throw Error('Invalid --ladder for ' + z.id);
       let lo = 0.5, hi = 60;
       for (let k = 0; k < 40; k++) {
         const mid = (lo + hi) / 2;
@@ -346,12 +326,12 @@ Potion Sink Simulation CLI
   const rows = zones.map((z) => analyseZone(z, o));
   if (o.json) { console.log(JSON.stringify({ params: o, rows }, null, 2)); return; }
 
-  console.log(`\n=== Potion Sink Sim | class=${o.classId} rarity=${o.rarity} party=${o.party}P stage=${o.stage} ===`);
+  console.log(`\n=== 고정 스테이지 · 3슬롯 · 가호 제외 · 오브 및 추후 분해 포함 | Potion Sink Sim | class=${o.classId} rarity=${o.rarity} party=${o.party}P stage=${o.stage} ===`);
   console.log(`가정: hit=${o.hit} bossHit=${o.bossHit} engage=${o.engage} heal=${o.heal} cd=${o.cd}s thr(HP/MP)=${o.hpThr}/${o.mpThr} mpRegen=${o.mpRegen}/s selfHealEff=${o.selfHealEff}\n`);
 
   console.log('--- 1. 소득 검증 & 피해 모델 ---');
   console.table(rows.map((r) => ({
-    존: r.zone, Lv: r.level, HP: r.maxHp, DEF: r.def, '골드/h(계산)': r.income, '골드/h(목표)': r.incomeCheck,
+    존: r.zone, Lv: r.level, HP: r.maxHp, DEF: r.def, '주기(초)': r.cycleSec, '오브·분해/h': r.lootIncome, '총골드/h(추정)': r.income, '골드/h(목표)': r.incomeCheck,
     '몹 1타': r.mobHit, '보스 1타': r.bossHit, '사이클 피해': r.dmgPerCycle, '피해/최대HP %': r.dmgPctMaxHp, '자힐/사이클': r.selfHealPerCycle,
   })));
 
@@ -359,7 +339,7 @@ Potion Sink Simulation CLI
   console.table(rows.map((r) => ({
     존: r.zone, 'HP물약/h': r.hpPotionsPerHour, '쿨다운 상한/h': r.cdCeilingPerHour,
     'MP물약/h': r.mpPotionsPerHour, '캐스트/h(MP물약X)': r.mpCastsNoPotion, '캐스트/h(MP물약O)': r.mpCastsWithPotion,
-    '현행(20G,50%) 물약비/h': r.currentCostPerHour, '현행 비중 %': +((r.currentCostPerHour / r.income) * 100).toFixed(1),
+    '가정(20G,50%) 물약비/h': r.currentCostPerHour, '가정 비중 %': +((r.currentCostPerHour / r.income) * 100).toFixed(1),
   })));
 
   console.log(`--- 3. 목표 비중별 필요 단가 (HP:MP 예산 = ${Math.round(o.hpShare * 100)}:${Math.round((1 - o.hpShare) * 100)}) ---`);

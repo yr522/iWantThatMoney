@@ -5,6 +5,16 @@
 
 ---
 
+### 2026-12-13 · 일반 던전 정산과 퀘스트
+
+로컬 검증(게스트 기사) — 초원 보스 처치 전 정산한 2G·68 EXP는 지급되고 일일 의뢰는 0/1을 유지했다. 보스를 두 번 처치한 뒤 한 번 정산했을 때 일일 1/1, 주간 2/15가 됐다. 아이리스 언덕 패배 후 같은 던전의 STAGE 01로 재진입했다. 보상이 있는 재도전과 동시 클릭은 모의 세션으로 별도 확인했다.
+
+[재도전](./assets/dungeon-settlement/retry.jpg) · [초원 정산](./assets/dungeon-settlement/settlement.jpg) · [주간 진행도](./assets/dungeon-settlement/weekly.jpg)
+
+- 전투 불능 후 ‘정산 후 재도전’을 누르면 기존 사냥의 보상과 가호 사용량, 영웅 천장을 반영한 뒤 같은 던전을 시작한다. 같은 사냥의 중복 정산을 막고 초원에서 영웅 천장이 변하지 않도록 수정했다.
+- 일반 던전 일일·주간 의뢰를 보스 누적 처치 1회·15회로 변경했다. 보스 3마리를 처치하고 나가면 주간 진행도가 3 오른다. 보상과 기존 진행도는 유지한다.
+- 물약 시뮬레이터의 150초 고정 주기와 초원 계산 오류를 제거했다. 전투 표본과 전리품 기대값은 스킬 시뮬레이터와 공유한다. [산정 기준](./11-season0-balance-and-economy-spec.md) · [의뢰 기준](./12-quest-potion-consumable-spec.md)
+
 - 2026-12-11 · 던전 선택 리메이크용 Dusk Plum 시안 1장 추가. [1280×720 시안](./assets/dungeon-select/02-codex-mockup.png)
 - 2026-12-11 · 던전 선택 시안 v2: 정렬·글자 체계 정리 [HTML](./assets/dungeon-select/mockup.html) · [캡처](./assets/dungeon-select/03-layout-v2.jpg)
 - 2026-12-11 · 던전 선택 시안 v3: 폭 880→700px, 추천 고정 칸 + 전체 던전 스크롤 목록 [캡처](./assets/dungeon-select/04-layout-v3.jpg)

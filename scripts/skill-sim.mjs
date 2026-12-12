@@ -19,6 +19,7 @@ import {
   ADVANCEMENT_META,
   BASE_CRIT_DAMAGE_MULT,
   DUNGEON_ZONES,
+  RARITY_META,
   EQUIP_SLOTS,
   GEAR_SET_BY_ZONE,
   MP_REGEN_PER_SEC,
@@ -67,7 +68,7 @@ const SHIELD_SEC = 4.5;
 const BOSS_CC_MULT = 0.3;
 const BOSS_STAGGER_SEC = 3;
 const STAGGER_DMG = 1.15;
-const KILLS_PER_BOSS = 10;
+export const KILLS_PER_BOSS = 10;
 const HP_THR = 0.4;
 const MP_THR = 0.3;
 
@@ -150,7 +151,10 @@ function playerStats(zone, classId, rarity, levelOffset, trials = 80) {
   let hp = 0, atk = 0, def = 0, cr = 0, cd = 0;
   for (let t = 0; t < trials; t++) {
     const gear = createEmptyGear();
-    for (const slot of EQUIP_SLOTS) gear[slot] = rollEquipmentDropForZone(zone.id, false, { slot, forceRarity: rarity }).item;
+    const set = GEAR_SET_BY_ZONE[zone.id];
+    for (const slot of set.dropSlots ?? EQUIP_SLOTS) {
+      gear[slot] = rollEquipmentDropForZone(zone.id, false, { slot, forceRarity: set.fixedRarity ?? rarity }).item;
+    }
     const b = computeEquippedBonus(gear, level);
     hp += cls.baseHp + (level - 1) * 22 + b.hp + (adv?.bonusHp ?? 0);
     atk += cls.baseAtk + (level - 1) * 4 + b.atk + (adv?.bonusAtk ?? 0);
@@ -192,7 +196,7 @@ const BOSS_GEAR_DISMANTLE = 0.1 * 25 + 0.35 * 48 + 0.42 * 95 + 0.13 * 180;
 /** Gear is counted at its kept-orb gold + eventual dismantle value (dismantle is not stage-scaled). */
 function expectedLootGold(zone, isBoss, sc, lootScale) {
   const unit = zone.lootGoldUnit * lootScale * sc;
-  const dis = dismantleGoldFactor({ ilvl: GEAR_SET_BY_ZONE[zone.id].ilvl }) * (isBoss ? BOSS_GEAR_DISMANTLE : MOB_GEAR_DISMANTLE);
+  const dis = dismantleGoldFactor({ ilvl: GEAR_SET_BY_ZONE[zone.id].ilvl }) * (zone.isStarter ? RARITY_META.common.dismantleGold : isBoss ? BOSS_GEAR_DISMANTLE : MOB_GEAR_DISMANTLE);
   const p = gearOrbChance(isBoss, sc);
   const gearOrb = GEAR_ORB_GOLD_WEIGHT * unit + dis;
   if (!isBoss) return MOB_LOOT_ORB_CHANCE * (p * gearOrb + (1 - p) * MOB_ORB_W * unit);
@@ -208,7 +212,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
   // DungeonScene.spawnEncounterPack: stage +6 %/boss on HP & ATK, party HP ×(1+0.55(p-1)), ATK ×(1+0.14(p-1))
   const partyHp = 1 + (party - 1) * 0.55;
   const partyAtk = 1 + (party - 1) * 0.14;
-  let stage = 1;
+  let stage = o.fixedStage ?? 1;
   let mobHit = 0, bossHit = 0;
   const hpPot = pickGrade('hp', st.level, st.maxHp, HP_THR);
   const mpPot = pickGrade('mp', st.level, st.maxMp, MP_THR);
@@ -427,7 +431,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
             hp -= taken;
             invuln = Math.max(invuln, HIT_INVULN_SEC);
             // Defeat ends the run (DungeonScene status 'defeat'); model an immediate re-entry: stage resets to 1.
-            if (hp <= 0) { m.deaths++; hp = st.maxHp; mp = st.maxMp; stage = 1; killsToBoss = KILLS_PER_BOSS; enemies = []; travel = o.travel; break; }
+            if (hp <= 0) { m.deaths++; hp = st.maxHp; mp = st.maxMp; stage = o.fixedStage ?? 1; killsToBoss = KILLS_PER_BOSS; enemies = []; travel = o.travel; break; }
           }
         }
         continue;
@@ -522,7 +526,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
       const sc = stageScale(stage);
       const rewardScale = o.rewardMult * sc;
       m.lootGold += encounterIsBoss ? expectedLootGold(zone, true, sc, o.lootScale) : enemies.length * expectedLootGold(zone, false, sc, o.lootScale);
-      if (encounterIsBoss) { m.bossUnits += rewardScale; m.bosses++; m.bossTime += dur; killsToBoss = KILLS_PER_BOSS; stage++; }
+      if (encounterIsBoss) { m.bossUnits += rewardScale; m.bosses++; m.bossTime += dur; killsToBoss = KILLS_PER_BOSS; if (!o.fixedStage) stage++; }
       else { m.mobUnits += enemies.length * rewardScale; m.kills += enemies.length; m.packTime += dur; m.packs++; killsToBoss -= enemies.length; }
       enemies = [];
       channel = null;
@@ -635,4 +639,28 @@ function main() {
   console.table(d);
 }
 
-main();
+/** Fixed-stage sample for the potion model. Keep combat, party and loot rules in one place. */
+export function sampleEconomy(zone, options) {
+  const { classId, rarity, party, stage, hit, bossHit, engage } = options;
+  const o = { ...parseArgs([]), party, fixedStage: stage, hit, bossHit, engage, hours: 0.25 };
+  const st = playerStats(zone, classId, rarity, 0);
+  const slots = loadoutsFor(classId, st.level)[0].slots;
+  const runs = Array.from({ length: o.seeds }, (_, i) =>
+    simulate(zone, st, slots, o, 1000 + i * 7919 + zone.index * 31, o.uptime));
+  const total = key => runs.reduce((sum, run) => sum + run[key], 0);
+  const bosses = total('bosses');
+  if (!bosses) throw new Error(zone.id + ': no boss kills in sample, lower --stage or check gear');
+  const seconds = o.hours * 3600 * runs.length;
+  return {
+    st: { ...st, cls: STARTER_CLASSES[classId] },
+    cycleSec: seconds / bosses,
+    mobSec: total('packTime') / total('kills'),
+    bossSec: total('bossTime') / bosses,
+    fightFrac: (total('packTime') + total('bossTime')) / seconds,
+    income: total('gold') * 3600 / seconds,
+    lootIncome: total('lootGold') * 3600 / seconds,
+  };
+}
+
+import { pathToFileURL } from 'node:url';
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main();

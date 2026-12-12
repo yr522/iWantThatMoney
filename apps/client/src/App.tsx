@@ -327,7 +327,7 @@ export function App() {
   }, [combatUiHidden]);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
-  const settlingDungeonRef = useRef(false);
+  const settlingDungeonRef = useRef<string | null>(null);
 
   const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
     computeStageViewport(
@@ -1102,15 +1102,20 @@ export function App() {
     }
   };
 
-  const handleExitDungeon = async (claimReward: boolean) => {
-    if (settlingDungeonRef.current) return;
-    settlingDungeonRef.current = true;
+  const handleExitDungeon = async (claimReward: boolean, destination: 'plaza' | 'retry' = 'plaza') => {
+    const scene = dungeonSceneRef.current;
+    if (!scene) return;
+    const summary = scene.getSessionSummary();
+    if (settlingDungeonRef.current === summary.runId) return;
+    // Keep the run locked through React's effect cleanup, including offline settlement.
+    settlingDungeonRef.current = summary.runId;
+    scene.setInputLocked(true);
     try {
-      const summary = dungeonSceneRef.current?.getSessionSummary();
       if (
         claimReward &&
-        summary &&
-        (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 || summary.droppedItems.length > 0)
+        (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 ||
+          summary.starShards > 0 || summary.enhanceStones > 0 || summary.droppedItems.length > 0 ||
+          summary.bossDefeatedCount > 0 || summary.blessingUsedSec > 0)
       ) {
         let grantedGold = summary.gold;
         let grantedExp = summary.exp;
@@ -1194,13 +1199,16 @@ export function App() {
           });
           setWorldLight((w) => w + grantedLight);
           netRef.current?.sendContributeLight(grantedLight);
-          reportQuest('dungeon_clear');
+          reportQuest('dungeon_clear', summary.bossDefeatedCount);
         }
       }
       setDungeonHud(null);
-      setScreen('plaza');
-    } finally {
-      settlingDungeonRef.current = false;
+      if (destination === 'retry') setDungeonRunId((n) => n + 1);
+      else setScreen('plaza');
+    } catch (error) {
+      settlingDungeonRef.current = null;
+      scene.setInputLocked(false);
+      throw error;
     }
   };
 
@@ -1609,7 +1617,7 @@ export function App() {
             onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
             onTogglePause={() => dungeonSceneRef.current?.togglePause()}
             onExitPlaza={handleExitDungeon}
-            onRetry={() => setDungeonRunId((n) => n + 1)}
+            onRetry={() => void handleExitDungeon(true, 'retry')}
             onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
             onSendPartyChat={(txt) => dungeonSceneRef.current?.sendPartyChat(txt, 0)}
             onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}

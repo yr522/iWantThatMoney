@@ -13,7 +13,7 @@
 ### ① Cloudflare: 접속 주소 정하기
 
 1. [Cloudflare](https://dash.cloudflare.com/sign-up)에 가입한다.
-2. Workers & Pages를 열고 `workers.dev` 하위 주소를 정한다. 예를 들어 `sunset`으로 정하면 게임 주소는 `https://moratorium.sunset.workers.dev`다.
+2. Workers & Pages를 열고 `workers.dev` 하위 주소를 정한다. 예를 들어 `sunset`으로 정하면 게임 주소는 `https://play.sunset.workers.dev`다.
 3. 저장소 폴더에서 아래 명령을 실행하고, 열린 브라우저에서 허용을 누른다.
 
 ```powershell

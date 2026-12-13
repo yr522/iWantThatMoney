@@ -13,7 +13,7 @@ services:
       # Neon's direct address (not the pooled one).
       - key: DATABASE_URL
         sync: false
-      # Address players open, e.g. https://moratorium.<name>.workers.dev
+      # Address players open, e.g. https://play.<name>.workers.dev
       - key: PUBLIC_ORIGIN
         sync: false
       # The Cloudflare Worker needs the same value.

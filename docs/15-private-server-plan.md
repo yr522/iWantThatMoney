@@ -81,7 +81,7 @@ DB가 없다. `apps/server/src/index.ts`가 모든 캐릭터를 `data/profiles.j
 1. ✅ DB·마이그레이션·로컬 테스트용 Postgres
 2. ✅ 초대·세션·복구, 광장 인증
 3. ✅ 저장 대기열, 우편 이전, 공통 네트워크 모듈
-4. Docker·Render·Neon·Cloudflare 배포, 백업 (파일 준비 완료, 소유자 가입 후 배포)
+4. Docker·Render·Neon·Cloudflare 배포, 백업 (2026-12-13 배포 완료: https://play.moratorium.workers.dev, 매일 백업은 아직)
 5. 5인 리허설 후 초대
 
 개방 조건:

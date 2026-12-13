@@ -3,6 +3,7 @@
  * The server goes first because an open page may be older than the server, but never newer.
  */
 import { execFileSync, execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { requireSettings } from './private-settings.mjs';
 
 requireSettings('PUBLIC_ORIGIN', 'BACKEND_ORIGIN', 'RENDER_DEPLOY_HOOK');
@@ -46,5 +47,14 @@ if ((await runningVersion()) !== commit) {
 }
 
 run(`npm run worker -- deploy --var BACKEND_ORIGIN:${new URL(BACKEND_ORIGIN).origin}`);
+
+// Cloudflare needs a moment until the address serves the new page everywhere.
+const builtPage = readFileSync(new URL('../apps/client/dist-private/index.html', import.meta.url), 'utf8');
+const servedPage = () => fetch(PUBLIC_ORIGIN, { signal: AbortSignal.timeout(15_000) }).then((r) => r.text()).catch(() => undefined);
+const pageGiveUpAt = Date.now() + 3 * 60_000;
+while ((await servedPage()) !== builtPage) {
+  if (Date.now() > pageGiveUpAt) stop('화면을 올렸지만 3분이 지나도 새 화면이 보이지 않아요.');
+  await new Promise((r) => setTimeout(r, 5000));
+}
 run('node scripts/private-smoke.mjs', { SMOKE_INVITE: '' });
 console.log(`배포 완료: ${PUBLIC_ORIGIN}`);

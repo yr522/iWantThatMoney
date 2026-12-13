@@ -97,7 +97,13 @@ npm run admin:private -- invite 5
 
 ### 준비
 
-비공개 저장소에 `deploy/backup`의 `backup.sh`와 `backup-cert.pem`을 두고, `backup.yml`을 `.github/workflows/backup.yml`로 복사한다. DB 주소는 그 저장소의 Actions secret `DATABASE_URL`에 소유자가 넣는다.
+비공개 저장소는 `yr522/moratorium-backup`이다. `deploy/backup`의 파일과 공개 인증서를 두었고, 고칠 때는 양쪽을 함께 바꾼다. DB 주소는 소유자가 아래 명령으로 넣는다. Neon 비밀번호를 바꾸면 다시 넣는다.
+
+```powershell
+gh secret set DATABASE_URL --repo yr522/moratorium-backup
+```
+
+푸는 열쇠는 `~/.moratorium/backup-key.pem`이다.
 
 ### 복원
 

@@ -194,6 +194,15 @@ button.ds-slot { cursor: pointer; }
 .ds-actions button { border-radius: 10px; }
 .ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: not-allowed; }
 .ds-room span { margin-left: 6px; font-size: 11px; font-weight: 500; }
+.ds-room.is-active { width: 100%; color: var(--ui-text); cursor: pointer; }
+.ds-room.is-active:hover { border-color: var(--ui-line-strong); }
+.ds-col[inert] { opacity: 0.55; }
+/* as tall as the two buttons it replaces */
+.ds-wait { height: 96px; display: flex; flex-direction: column; justify-content: space-between; }
+.ds-wait-head { display: flex; align-items: baseline; justify-content: space-between; }
+.ds-wait-head strong { color: var(--ui-point); font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ds-wait-head span { color: var(--ui-text-2); font-size: 13px; font-weight: 700; }
+.ds-wait p { color: var(--ui-text-2); font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: pointer; }
 .ds-match:hover { background: var(--ui-point-hover); }
 

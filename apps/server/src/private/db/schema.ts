@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import type { CharacterProfile, Parcel, QuestState } from '@moratorium/shared';
+import { bigint, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import type { CharacterProfile, CustomArtKind, Parcel, QuestState } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
 export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt'> & {
@@ -80,6 +80,22 @@ export const letters = pgTable(
     unique('letters_send_key_unique').on(t.senderId, t.sendKey),
     index('letters_inbox_idx').on(t.recipientId, t.createdAt.desc()).where(sql`${t.deletedAt} is null`),
     check('letters_delete_check', sql`${t.deletedAt} is null or ${t.claimedAt} is not null or jsonb_array_length(${t.items}) = 0`),
+  ],
+);
+
+/** Portrait and skill cut-in a player chose. Kept apart from `profile`, which is sent with every save. */
+export const characterArt = pgTable(
+  'character_art',
+  {
+    characterId: uuid('character_id').notNull().references(() => characters.id),
+    kind: text('kind').$type<CustomArtKind>().notNull(),
+    /** Base64 JPEG without a data URL prefix. */
+    image: text('image').notNull(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.characterId, t.kind] }),
+    check('character_art_kind_check', sql`${t.kind} in ('portrait', 'cutIn')`),
   ],
 );
 

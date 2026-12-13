@@ -8,5 +8,6 @@ export * from './skills.js';
 export * from './combatPower.js';
 export * from './plazaSnapshot.js';
 
+export * from './party.js';
 export * from './post.js';
 export * from './starterProfile.js';

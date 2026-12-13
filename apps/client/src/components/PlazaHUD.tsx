@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChatLog } from './ChatLog';
 import { EventBanner } from './EventBanner';
 import type { PlazaEventId } from './plazaEvents';
 import {
@@ -181,10 +182,9 @@ export const PlazaHUD: React.FC<Props> = ({
   const menuHasAlert = claimableQuests > 0 || skillAlert || eventNotification || mailNotification;
 
   const visibleChats = useMemo(() => {
-    const recent = chats.slice(-30);
-    if (chatFilter === 'system') return recent.filter((m) => m.system);
-    if (chatFilter === 'talk') return recent.filter((m) => !m.system);
-    return recent;
+    if (chatFilter === 'system') return chats.filter((m) => m.system);
+    if (chatFilter === 'talk') return chats.filter((m) => !m.system);
+    return chats;
   }, [chats, chatFilter]);
 
   // Quest tracker: claimable first, then in progress; claimed quests drop out.
@@ -321,17 +321,6 @@ export const PlazaHUD: React.FC<Props> = ({
     },
     ...utilItems.map((u) => ({ ...u, alert: false })),
   ];
-
-  const renderChatLog = (list: ChatMessage[]) => (
-    <ul className="ph-chat-log no-scrollbar" aria-live="polite">
-      {list.map((m) => (
-        <li key={m.id} className={m.system ? 'is-system' : undefined}>
-          {!m.system && <b>{m.senderName}</b>}
-          <span>{m.text}</span>
-        </li>
-      ))}
-    </ul>
-  );
 
   const chatForm = (
     <form onSubmit={submitChat} className="ph-chat-form">
@@ -490,7 +479,7 @@ export const PlazaHUD: React.FC<Props> = ({
                     </button>
                   )}
                 </div>
-                {renderChatLog(visibleChats)}
+                <ChatLog key={chatFilter} messages={visibleChats} selfId={profile.id} />
                 {chatForm}
               </section>
             )}
@@ -676,7 +665,7 @@ export const PlazaHUD: React.FC<Props> = ({
                     ))}
                   </div>
                 )}
-                {renderChatLog(chats.slice(-30))}
+                <ChatLog messages={chats} selfId={profile.id} />
                 {chatForm}
               </section>
             ) : (

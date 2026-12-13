@@ -27,6 +27,7 @@ import {
   getRemainingDaylightBlessingSec,
   getPrimarySkill,
   getUltimateSkill,
+  partyUltimate,
   AUTO_STANDOFF_MELEE,
   AUTO_STANDOFF_RANGED,
   AutoEngageGate,
@@ -52,7 +53,7 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { CUSTOM_ART_SPECS } from './customArt';
+import { ALLY_ART, CUSTOM_ART_SPECS, type CustomArt } from './customArt';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
 import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
@@ -142,6 +143,8 @@ export interface DungeonHudSnapshot {
   potionGoldSpent: number;
   status: 'fighting' | 'defeat';
   partySize: 1 | 2 | 3 | 4;
+  /** With real players; otherwise the companions are AI. */
+  matched: boolean;
   expBonusPct: number;
   blessingActive: boolean;
   blessingRemainingSec: number;
@@ -149,6 +152,24 @@ export interface DungeonHudSnapshot {
   activeCutIn: SkillCutInSnapshot | null;
   lastSpeakerSlot: 0 | 1 | 2 | 3 | null;
 }
+
+/** A matched player. Everything they do besides ultimates and chat is computed here, like an AI companion. */
+export interface PartyMember {
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  appearance: AvatarAppearance;
+  art: CustomArt;
+}
+
+export interface PartyLink {
+  members: PartyMember[];
+  /** This player used an ultimate. */
+  onUltimate: (skillId: string) => void;
+}
+
+/** A party member's ultimate that can't be shown within this time (another cut-in, no enemy) is dropped. */
+const PENDING_ULT_SEC = 8;
 
 interface PartyCompanionEntity {
   slot: 1 | 2 | 3;
@@ -171,6 +192,9 @@ interface PartyCompanionEntity {
   ultCd: number;
   /** Healer companions only: own heal cooldown (COMPANION_HEAL). */
   healCd: number;
+  /** Matched players only: the ultimate they just used, waiting to be played. */
+  pendingUlt: { skill: ClassSkillDef; ttl: number } | null;
+  isPlayer: boolean;
   animTimer: number;
   frame: number;
   attackAnimTimer: number;
@@ -181,6 +205,7 @@ interface PartyCompanionEntity {
   lines: string[];
 }
 
+const DEFAULT_PARTY_SIZE = 2;
 const PARTY_EXP_BONUS: Record<1 | 2 | 3 | 4, number> = {
   1: 0,
   2: 15,
@@ -453,7 +478,9 @@ export class DungeonScene {
   private status: 'fighting' | 'defeat' = 'fighting';
 
   // 1~4P Party Co-op, Chat Bubbles & Ultimate Skill Cut-in state
-  private partySize: 1 | 2 | 3 | 4 = 2;
+  private partySize: 1 | 2 | 3 | 4 = DEFAULT_PARTY_SIZE;
+  /** Matched players still in the party. Without any, AI companions fill the party. */
+  private members: PartyMember[] = [];
   private companions: PartyCompanionEntity[] = [];
   private partyBubbles: Record<number, { text: string; timer: number }> = {};
   private lastSpeakerSlot: 0 | 1 | 2 | 3 | null = null;
@@ -483,8 +510,11 @@ export class DungeonScene {
     onHudUpdate: (snap: DungeonHudSnapshot) => void,
     potionCallbacks: { onConsume: (id: PotionId) => void; onBuy: (id: PotionId, qty: number, cost: number) => void },
     zoneId: DungeonZoneId = 'zone1_forest',
+    private readonly party: PartyLink | null = null,
   ) {
     this.app = app;
+    this.members = party?.members ?? [];
+    this.partySize = this.matchedPartySize();
     this.profile = profile;
     this.mealExpiry = profile.activeBuff?.expiresAt ?? 0;
     this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
@@ -838,8 +868,50 @@ export class DungeonScene {
     this.entityLayer.addChild(this.playerContainer);
   }
 
+  private matchedPartySize(): 1 | 2 | 3 | 4 {
+    return this.members.length ? (Math.min(4, this.members.length + 1) as 2 | 3 | 4) : DEFAULT_PARTY_SIZE;
+  }
+
+  /** The matched players changed: someone left, or their pictures arrived. */
+  public setMembers(members: PartyMember[]) {
+    const before = this.members;
+    this.members = members;
+    for (const gone of before.filter((b) => !members.some((m) => m.id === b.id))) {
+      this.spawnFloatingText(this.px, this.py - 170, `${gone.nickname} 님이 던전을 나갔어요`, '#FFFDF8');
+    }
+    if (before.length === members.length && before.every((m, i) => m.id === members[i].id)) {
+      for (const c of this.companions) {
+        const member = members.find((m) => m.id === c.id);
+        if (member) Object.assign(c, this.artOf(member.art, c.slot));
+      }
+    } else {
+      this.partyBubbles = this.partyBubbles[0] ? { 0: this.partyBubbles[0] } : {};
+      this.lastSpeakerSlot = null;
+      // A cut-in of slot n must not end up next to someone else's name.
+      if (this.activeCutIn?.slot) this.activeCutIn = null;
+      this.partySize = this.matchedPartySize();
+      this.rebuildPartyCompanions();
+    }
+    this.emitHud();
+  }
+
+  private artOf(art: CustomArt, slot: 1 | 2 | 3) {
+    return { portraitUrl: art.portrait ?? ALLY_ART[slot - 1].portrait, cutInUrl: art.cutIn ?? ALLY_ART[slot - 1].cutIn };
+  }
+
+  public memberChat(id: string, text: string) {
+    const ally = this.companions.find((c) => c.id === id);
+    if (ally) this.sendPartyChat(text, ally.slot);
+  }
+
+  public memberUltimate(id: string, skillId: string) {
+    const ally = this.companions.find((c) => c.id === id);
+    const skill = ally && partyUltimate(ally.classId, skillId);
+    if (skill) ally.pendingUlt = { skill, ttl: PENDING_ULT_SEC };
+  }
+
   public setPartySize(size: 1 | 2 | 3 | 4) {
-    if (this.partySize === size) return;
+    if (this.partySize === size || this.members.length) return;
     this.partySize = size;
     this.rebuildPartyCompanions();
     this.emitHud();
@@ -891,7 +963,9 @@ export class DungeonScene {
     this.emitHud();
   }
 
+  /** Companions who stay (same id) keep their place and cooldowns; only their slot may change. */
   private rebuildPartyCompanions() {
+    const before = new Map(this.companions.map((c) => [c.id, c]));
     for (const c of this.companions) {
       this.entityLayer.removeChild(c.container);
       Object.values(c.textures).forEach((t) => t.destroy(true));
@@ -901,7 +975,11 @@ export class DungeonScene {
 
     const needed = this.partySize - 1;
     for (let i = 0; i < needed; i++) {
-      const preset = COMPANION_PRESETS[i];
+      const member = this.members[i];
+      // Matched players take over the place in the formation, not the character.
+      const preset = member
+        ? { ...COMPANION_PRESETS[i], id: member.id, nickname: member.nickname, classId: member.classId, appearance: member.appearance, lines: [] }
+        : COMPANION_PRESETS[i];
       const textures: Record<string, PIXI.Texture> = {};
       const make = (key: string, state: 'idle' | 'walk' | 'attack', frame: number) => {
         const canvas = bakeAvatarCanvas(preset.appearance, state, frame);
@@ -942,24 +1020,12 @@ export class DungeonScene {
       container.position.set(startX, startY);
       this.entityLayer.addChild(container);
 
-      const portraitUrls = [
-        './assets/temp-cutin/p2-portrait.jpg',
-        './assets/temp-cutin/p3-portrait.jpg',
-        './assets/temp-cutin/p4-portrait.webp',
-      ];
-      const cutInUrls = [
-        './assets/temp-cutin/p2-cutin.jpg',
-        './assets/temp-cutin/p3-cutin.jpg',
-        './assets/temp-cutin/p4-cutin.webp',
-      ];
-
       this.companions.push({
         slot: preset.slot,
         id: preset.id,
         nickname: preset.nickname,
         classId: preset.classId,
-        portraitUrl: portraitUrls[i] ?? CUSTOM_ART_SPECS.portrait.fallbackUrl,
-        cutInUrl: cutInUrls[i] ?? CUSTOM_ART_SPECS.cutIn.fallbackUrl,
+        ...this.artOf(member?.art ?? {}, preset.slot),
         x: startX,
         y: startY,
         homeOffsetX: preset.homeOffsetX,
@@ -973,6 +1039,8 @@ export class DungeonScene {
         skillCd: 2.2 + i * 1.5,
         ultCd: 5.5 + i * 4.2,
         healCd: 0,
+        pendingUlt: null,
+        isPlayer: !!member,
         animTimer: i * 1.3,
         frame: 0,
         attackAnimTimer: 0,
@@ -982,6 +1050,12 @@ export class DungeonScene {
         textures,
         lines: preset.lines,
       });
+      const same = before.get(preset.id);
+      if (same) {
+        const { x, y, facing, hp, mp, atkCd, skillCd, ultCd, healCd, pendingUlt } = same;
+        Object.assign(this.companions[i], { x, y, facing, hp, mp, atkCd, skillCd, ultCd, healCd, pendingUlt });
+        container.position.set(x, y);
+      }
     }
   }
 
@@ -1268,6 +1342,7 @@ export class DungeonScene {
     // Trigger dramatic horizontal skill cut-in banner on Ultimates
     if (skill.slotType === 'ultimate') {
       this.triggerCutIn(0, this.profile.nickname, skill.name, skill.color);
+      this.party?.onUltimate(skill.id);
     }
 
     castSkill(skill, this.skillHost, this.skillRt);
@@ -1745,11 +1820,12 @@ export class DungeonScene {
       this.partyBubbles[idx].timer -= rawDt;
       if (this.partyBubbles[idx].timer <= 0) delete this.partyBubbles[idx];
     }
-    if (this.companions.length > 0) {
+    const talkers = this.companions.filter((c) => c.lines.length > 0);
+    if (talkers.length > 0) {
       this.banterTimer -= rawDt;
       if (this.banterTimer <= 0) {
         this.banterTimer = 9 + Math.random() * 6;
-        const speaker = this.companions[Math.floor(Math.random() * this.companions.length)];
+        const speaker = talkers[Math.floor(Math.random() * talkers.length)];
         const line = speaker.lines[Math.floor(Math.random() * speaker.lines.length)];
         this.sendPartyChat(line, speaker.slot);
       }
@@ -1962,6 +2038,7 @@ export class DungeonScene {
         ally.atkCd = Math.max(0, ally.atkCd - dt);
         ally.skillCd = Math.max(0, ally.skillCd - dt);
         ally.ultCd = Math.max(0, ally.ultCd - dt);
+        if (ally.pendingUlt && (ally.pendingUlt.ttl -= rawDt) <= 0) ally.pendingUlt = null;
         ally.attackAnimTimer = Math.max(0, ally.attackAnimTimer - dt);
         ally.mp = Math.min(ally.maxMp, ally.mp + dt * 8);
 
@@ -1987,8 +2064,9 @@ export class DungeonScene {
             ally.x = Math.max(70, Math.min(ARENA_W - 80, ally.x + (adx / len) * 215 * dt));
             ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
             allyMoving = true;
-          } else if (ally.ultCd <= 0 && !this.activeCutIn) {
-            const ult = getUltimateSkill(ally.classId);
+          } else if ((ally.isPlayer ? ally.pendingUlt !== null : ally.ultCd <= 0) && !this.activeCutIn) {
+            const ult = ally.pendingUlt?.skill ?? getUltimateSkill(ally.classId);
+            ally.pendingUlt = null;
             // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
             ally.ultCd = Math.max(12, ult.cooldownSec + ally.slot * 2.2);
             ally.atkCd = 0.65;
@@ -2384,6 +2462,7 @@ export class DungeonScene {
       potionGoldSpent: this.potionGoldSpent,
       status: this.status,
       partySize: this.partySize,
+      matched: this.members.length > 0,
       expBonusPct: PARTY_EXP_BONUS[this.partySize],
       blessingActive: this.blessingRemainingSec > 0,
       blessingRemainingSec: Math.ceil(this.blessingRemainingSec),

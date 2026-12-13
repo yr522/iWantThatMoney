@@ -260,7 +260,7 @@ export const DungeonHUD: React.FC<Props> = ({
                       2인 이상 파티 입장 시 <strong className="text-[#F2D694]">경험치 최대 +50%</strong>와 협동 버프가 적용됩니다.
                     </p>
                   )}
-                  <div className="pt-2 border-t border-white/10">
+                  {!hud.matched && <div className="pt-2 border-t border-white/10">
                     <div className="text-[10px] font-bold text-white/55 mb-1">파티 인원 전환 (테스트)</div>
                     <div className="grid grid-cols-4 gap-1">
                       {PARTY_SIZES.map((n) => (
@@ -278,7 +278,7 @@ export const DungeonHUD: React.FC<Props> = ({
                         </button>
                       ))}
                     </div>
-                  </div>
+                  </div>}
                 </div>
               )}
             </div>

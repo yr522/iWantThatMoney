@@ -2,7 +2,8 @@
  * One signed-in tab of the private server: what the game may ask for, and the rules for keeping progress
  * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
  */
-import type { CharacterProfile, Draft, Letter, QuestState } from '@moratorium/shared';
+import type { CharacterProfile, CustomArtKind, Draft, Letter, QuestState } from '@moratorium/shared';
+import type { ArtServer, CustomArt } from '../game/customArt';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
 
@@ -91,7 +92,11 @@ async function oneTabAtATime<T>(fn: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request('moratorium_online_start', fn) : fn();
 }
 
-export class OnlineSession {
+const JPEG_URL = 'data:image/jpeg;base64,';
+const toArt = (images: CustomArt): CustomArt =>
+  Object.fromEntries(Object.entries(images).map(([kind, image]) => [kind, JPEG_URL + image]));
+
+export class OnlineSession implements ArtServer {
   private statusListener: (status: SaveStatus, err?: unknown) => void = () => {};
   private status: [SaveStatus, unknown?] = ['saved'];
   private readonly queue: SaveQueue<SaveData>;
@@ -251,6 +256,13 @@ export class OnlineSession {
       if (err instanceof RequestError && err.status === 400) this.note(LETTER_KEY, null);
       throw err;
     }
+  }
+
+  ownArt = async () => toArt(await api<CustomArt>('/api/art', undefined, 20_000));
+  /** Pictures of someone in the same dungeon party. */
+  partyArt = async (characterId: string) => toArt(await api<CustomArt>(`/api/art/${characterId}`, undefined, 20_000));
+  async saveArt(kind: CustomArtKind, dataUrl: string | null) {
+    await api('/api/art', { playId: this.playId, kind, image: dataUrl && dataUrl.slice(dataUrl.indexOf(',') + 1) }, 30_000);
   }
 
   claimLetter = (letterId: string) => this.mail('claim', (version) => ({ version, letterId }));

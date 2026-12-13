@@ -1175,6 +1175,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '도토리 고블린 대장',
     assets: {
       bg: './assets/maps/forest/bg-forest.png',
+      preview: './assets/maps/forest/preview.webp',
       floor: './assets/maps/forest/floor-dirt.png',
       midPrimary: './assets/maps/forest/mid-tree-1.png',
       midSecondary: './assets/maps/forest/mid-tree-2.png',
@@ -1227,6 +1228,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '이끼 뿔 멧돼지',
     assets: {
       bg: './assets/maps/forest/bg-forest.png',
+      preview: './assets/maps/forest/preview.webp',
       floor: './assets/maps/forest/floor-dirt.png',
       midPrimary: './assets/maps/forest/mid-tree-1.png',
       midSecondary: './assets/maps/forest/mid-tree-2.png',
@@ -1277,6 +1279,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '나루터 이끼 거북',
     assets: {
       bg: './assets/maps/river/bg-river.png',
+      preview: './assets/maps/river/preview.webp',
       floor: './assets/maps/river/floor-river.png',
       midPrimary: './assets/maps/river/mid-willow.png',
       midSecondary: './assets/maps/river/mid-pier.png',
@@ -1328,6 +1331,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '들판의 붉은 수확자',
     assets: {
       bg: './assets/maps/wheat/bg-wheat.png',
+      preview: './assets/maps/wheat/preview.webp',
       floor: './assets/maps/wheat/floor-wheat.png',
       midPrimary: './assets/maps/wheat/mid-windmill.png',
       midSecondary: './assets/maps/wheat/mid-hay.png',
@@ -1381,6 +1385,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     isCultistZone: true,
     assets: {
       bg: './assets/maps/gate/bg-gate.png',
+      preview: './assets/maps/gate/preview.webp',
       floor: './assets/maps/gate/floor-gate.png',
       midPrimary: './assets/maps/gate/mid-pillar.png',
       midSecondary: './assets/maps/gate/mid-wall.png',
@@ -1434,6 +1439,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     isCultistZone: true,
     assets: {
       bg: './assets/maps/iris/bg-iris.png',
+      preview: './assets/maps/iris/preview.webp',
       floor: './assets/maps/iris/floor-iris.png',
       midPrimary: './assets/maps/iris/mid-tree.png',
       midSecondary: './assets/maps/iris/mid-bush.png',

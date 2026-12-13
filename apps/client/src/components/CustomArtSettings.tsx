@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { ImagePlus, RotateCcw } from 'lucide-react';
-import { CUSTOM_ART_SPECS, setCustomArt, useCustomArt, type CustomArtKind } from '../game/customArt';
+import { ONLINE } from '../network/online';
+import { CUSTOM_ART_SPECS, useArtState, type CustomArtKind } from '../game/customArt';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 // A small file can still decode to gigabytes of pixels, so the dimensions are capped too.
@@ -29,12 +30,15 @@ export function loadPickedImage(file: File): Promise<HTMLImageElement> {
 
 interface Props {
   error: string | null;
+  busy: boolean;
   onPick: (kind: CustomArtKind, file: File) => void;
+  /** Keeps a picture (`null`: the default one). */
+  onChange: (kind: CustomArtKind, dataUrl: string | null) => void;
 }
 
 /** Portrait and skill cut-in rows of the profile window. */
-export const CustomArtSettings: React.FC<Props> = ({ error, onPick }) => {
-  const art = useCustomArt();
+export const CustomArtSettings: React.FC<Props> = ({ error, busy, onPick, onChange }) => {
+  const { art, onlyHere } = useArtState();
   const inputRef = useRef<HTMLInputElement>(null);
   const kindRef = useRef<CustomArtKind>('portrait');
 
@@ -42,7 +46,9 @@ export const CustomArtSettings: React.FC<Props> = ({ error, onPick }) => {
     <section className="mt-4 bg-white border border-[#EADFC8] rounded-xl p-4">
       <h3 className="text-[13px] font-extrabold text-[#1A2238]">내 일러스트</h3>
       <p className="text-[12px] text-[#8A8DA0] mb-3">
-        지금은 이 브라우저에만 저장되며, 다른 플레이어에게는 보이지 않습니다. 자르면 바로 적용됩니다.
+        {ONLINE
+          ? '서버에 저장되며, 던전에서 함께하는 파티원에게도 보입니다. 자르면 바로 적용됩니다.'
+          : '이 브라우저에만 저장됩니다. 자르면 바로 적용됩니다.'}
       </p>
       <input
         ref={inputRef}
@@ -69,7 +75,7 @@ export const CustomArtSettings: React.FC<Props> = ({ error, onPick }) => {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-bold text-[#4A5170]">{spec.label}</span>
-                <span className="text-[11px] text-[#8A8DA0]">{custom ? '내 사진' : '기본 이미지'}</span>
+                <span className="text-[11px] text-[#8A8DA0]">{onlyHere[kind] ? '나만 보임' : custom ? '내 사진' : '기본 이미지'}</span>
               </div>
               <div className="flex-1 flex items-center justify-center">
                 <img
@@ -82,9 +88,20 @@ export const CustomArtSettings: React.FC<Props> = ({ error, onPick }) => {
                 />
               </div>
               <p className="text-[11px] text-[#8A8DA0]">{spec.hint}</p>
+              {custom && onlyHere[kind] && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onChange(kind, custom)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#E5A032] text-[12px] font-bold text-[#191610] hover:bg-[#F2D694] disabled:opacity-60 cursor-pointer"
+                >
+                  파티원에게도 보이기
+                </button>
+              )}
               <div className="flex gap-1.5">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => {
                     kindRef.current = kind;
                     inputRef.current?.click();
@@ -96,7 +113,8 @@ export const CustomArtSettings: React.FC<Props> = ({ error, onPick }) => {
                 {custom && (
                   <button
                     type="button"
-                    onClick={() => setCustomArt(kind, null)}
+                    disabled={busy}
+                    onClick={() => onChange(kind, null)}
                     className="px-2.5 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-semibold text-[#4A5170] hover:bg-[#EFE8DA] flex items-center gap-1 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" /> 기본

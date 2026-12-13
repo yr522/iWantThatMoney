@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile,
+  EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -244,6 +244,156 @@ describe('request protection', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 12; i++) statuses.push((await call('/api/auth/recover', { ip: '10.9.9.9', body: { code: `SOL-${i}` } })).status);
     assert.deepEqual(statuses, [...Array(10).fill(403), 429, 429]);
+  });
+});
+
+describe('matching and parties', () => {
+  const restart = async (options: Parameters<typeof startServer>[1]) => {
+    await server.stop();
+    server = await startServer(loadConfig(env()), options);
+  };
+  before(() => restart({ matchMs: 400, rejoinMs: 400 }));
+  beforeEach(reset);
+  after(() => restart({}));
+
+  const zoneId = 'zone1_forest';
+  async function online(nickname: string, classId?: string) {
+    const p = await newPlayer(nickname, classId);
+    const playId = await play(p.cookie);
+    const id = p.character.profile.id as string;
+    const conn = await connect(p.cookie, playId);
+    return { ...conn, ...p, id, playId, tell: (msg: object) => conn.ws.send(JSON.stringify(msg)) };
+  }
+  const names = (m: any) => m.members.map((p: any) => p.nickname).sort();
+
+  it('starts together everyone who chose the same zone within the wait', async () => {
+    const [a, b, c, watcher] = [await online('가가'), await online('나나'), await online('다다'), await online('구경')];
+    a.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(150);
+    b.tell({ type: 'match_join', zoneId, request: 7 });
+    c.tell({ type: 'match_join', zoneId: 'zone2_river', request: 1 });
+    b.tell({ type: 'match_join', zoneId: 'nowhere', request: 8 });
+    await wait(100);
+    const shown = a.of('match_wait').at(-1);
+    assert.deepEqual(names(shown), ['가가', '나나']);
+    assert.ok(shown.ms < 300, 'a later player does not restart the wait');
+    assert.equal(a.of('party_start').length, 0);
+    await wait(350);
+    assert.deepEqual([names(a.of('party_start')[0]), a.of('party_start')[0].request], [['나나'], 1]);
+    assert.deepEqual([names(b.of('party_start')[0]), b.of('party_start')[0].request], [['가가'], 7]);
+    assert.deepEqual(names(c.of('party_start')[0]), []);
+
+    // Off the plaza while hunting, also for someone who arrives now and after a save.
+    assert.ok(watcher.of('player_leave').some((m) => m.id === a.id));
+    const saved = await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 1, saveId: crypto.randomUUID(), profile: { ...a.character.profile, level: 4 } } });
+    assert.equal(saved.status, 200);
+    a.tell({ type: 'move', x: 5, y: 5, facing: 1, moving: true });
+    await wait(200);
+    assert.equal(watcher.of('player_update').length + watcher.of('tick').length, 0);
+
+    a.tell({ type: 'party_chat', text: '안녕' });
+    const ultimate = getClassSkills('knight').find((s) => s.slotType === 'ultimate')!.id;
+    for (const skillId of [getUltimateSkill('mage').id, 'nothing', ultimate]) a.tell({ type: 'party_skill', skillId });
+    await wait(60);
+    assert.deepEqual(b.of('party_chat'), [{ type: 'party_chat', id: a.id, text: '안녕' }]);
+    assert.deepEqual(b.of('party_skill'), [{ type: 'party_skill', id: a.id, skillId: ultimate }]);
+    assert.equal(c.of('party_chat').length + watcher.of('party_chat').length, 0);
+
+    a.tell({ type: 'party_leave' });
+    await wait(60);
+    assert.deepEqual(b.of('party_member_left'), [{ type: 'party_member_left', id: a.id }]);
+    assert.equal(watcher.of('player_join').at(-1).player.level, 4);
+    for (const p of [a, b, c, watcher]) p.ws.close();
+  });
+
+  it('puts a fifth player in another room', async () => {
+    const all = [];
+    for (const n of ['하나', '두리', '세찌', '네찌', '오찌']) all.push(await online(n));
+    all.forEach((p, i) => p.tell({ type: 'match_join', zoneId, request: i }));
+    await wait(550);
+    assert.deepEqual(all.map((p) => p.of('party_start')[0].members.length).sort(), [0, 3, 3, 3, 3]);
+    all.forEach((p) => p.ws.close());
+  });
+
+  it('leaves out players who cancelled or lost their connection', async () => {
+    const [a, b, c] = [await online('가가'), await online('나나'), await online('다다')];
+    for (const p of [a, b, c]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(100);
+    b.tell({ type: 'match_cancel' });
+    c.ws.terminate();
+    await wait(450);
+    assert.deepEqual(names(a.of('party_start')[0]), []);
+    assert.equal(b.of('party_start').length, 0);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('cancelling too late still ends up in the next room', async () => {
+    const a = await online('가가');
+    a.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(500);
+    a.tell({ type: 'match_cancel' });
+    a.tell({ type: 'match_join', zoneId, request: 2 });
+    await wait(500);
+    assert.deepEqual(a.of('party_start').map((m) => m.request), [1, 2]);
+    a.ws.close();
+  });
+
+  it('keeps the place of a lost connection for the same tab only', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    const together = async () => {
+      for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
+      await wait(500);
+    };
+    await together();
+    b.ws.terminate();
+    await wait(150);
+    const back = await connect(b.cookie, b.playId);
+    assert.deepEqual(names(back.of('welcome')[0].party), ['가가']);
+    await wait(400);
+    assert.equal(a.of('party_member_left').length, 0);
+
+    // Another tab takes over while the connection is lost.
+    back.ws.terminate();
+    await wait(50);
+    const tab = await connect(b.cookie, await play(b.cookie));
+    assert.equal(tab.of('welcome')[0].party, undefined);
+    assert.equal(a.of('party_member_left').length, 1);
+    a.ws.terminate();
+    await wait(550);
+    const late = await connect(a.cookie, a.playId);
+    assert.equal(late.of('welcome')[0].party, undefined, 'the place is given up after a while');
+    late.ws.close();
+    tab.ws.close();
+  });
+
+  it('stores pictures and shows them only within the party', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    const jpeg = (width: number, height: number) => {
+      const data = Buffer.alloc(40);
+      data.writeUInt32BE(0xffd8ffc0);
+      data.writeUInt16BE(17, 4);
+      data.writeUInt16BE(height, 7);
+      data.writeUInt16BE(width, 9);
+      return data.toString('base64');
+    };
+    const put = async (image: string | null, kind = 'portrait') => (await call('/api/art', { cookie: a.cookie, body: { playId: a.playId, kind, image } })).status;
+    assert.equal(await put(jpeg(450, 612)), 200);
+    assert.equal(await put(jpeg(1560, 390), 'cutIn'), 200);
+    for (const bad of [jpeg(9999, 612), Buffer.from('<svg/>').toString('base64'), 'not base64!']) assert.equal(await put(bad), 400);
+    assert.equal(await put(jpeg(450, 612), 'other'), 400);
+    assert.equal((await call('/api/art', { cookie: a.cookie, body: { playId: crypto.randomUUID(), kind: 'portrait', image: null } })).status, 409);
+
+    const look = (cookie?: string) => call(`/api/art/${a.id}`, { cookie });
+    assert.equal((await look()).status, 401);
+    assert.equal((await look(b.cookie)).status, 404);
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(500);
+    assert.deepEqual((await look(b.cookie)).body, { portrait: jpeg(450, 612), cutIn: jpeg(1560, 390) });
+    assert.equal(await put(null), 200);
+    assert.deepEqual((await call('/api/art', { cookie: a.cookie })).body, { cutIn: jpeg(1560, 390) });
+    a.ws.close();
+    b.ws.close();
   });
 });
 

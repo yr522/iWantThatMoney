@@ -1,4 +1,4 @@
-import type { ChatMessage, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import type { ChatMessage, DungeonZoneId, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
 import { sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
 
 export interface PlazaClientCallbacks {
@@ -8,6 +8,15 @@ export interface PlazaClientCallbacks {
   onEmote: (playerId: string, emote: EmoteId | null) => void;
   onChatRefused: () => void;
   onWorldLightChange: (amount: number) => void;
+  /** Who is waiting in this player's room, and how long until it starts. */
+  onMatchWait: (zoneId: DungeonZoneId, ms: number, members: PlazaPlayerSnapshot[]) => void;
+  /** The wait is over. `others` is empty when nobody else came. */
+  onPartyStart: (zoneId: DungeonZoneId, others: PlazaPlayerSnapshot[]) => void;
+  /** The party as the server knows it after a reconnect; empty when it no longer exists. */
+  onPartySync: (others: PlazaPlayerSnapshot[]) => void;
+  onPartyLeft: (playerId: string) => void;
+  onPartyChat: (playerId: string, text: string) => void;
+  onPartySkill: (playerId: string, skillId: string) => void;
   /** A letter arrived, or may have arrived while disconnected. */
   onMail: () => void;
   /** The server ended this tab on purpose; there is no reconnecting. */
@@ -34,6 +43,11 @@ export class PlazaNetworkClient {
   private sentPosition = '';
   /** Sitting lasts, so it is told again after a reconnect. */
   private sitting = false;
+  /** The match being waited for. Answers to an older request are ignored. */
+  private match: { zoneId: DungeonZoneId; request: number } | null = null;
+  private requests = 0;
+  /** Where this player is hunting; the server takes them off the plaza meanwhile. */
+  private dungeon: DungeonZoneId | null = null;
 
   constructor(
     private readonly url: string,
@@ -84,6 +98,14 @@ export class PlazaNetworkClient {
       this.sentPosition = '';
       this.sendPosition();
       if (this.sitting) this.send({ type: 'emote', emote: 'sit' });
+      const party = data.party as { members?: unknown } | undefined;
+      if (this.dungeon) {
+        if (!party) this.send({ type: 'solo_dungeon', zoneId: this.dungeon });
+        this.cb.onPartySync(this.others(party?.members));
+      } else if (party) {
+        this.send({ type: 'party_leave' });
+      }
+      if (this.match) this.send({ type: 'match_join', ...this.match });
       this.cb.onMail();
     } else if (data.type === 'player_join' || data.type === 'player_update') {
       const p = sanitizePlazaSnapshot(data.player);
@@ -118,10 +140,67 @@ export class PlazaNetworkClient {
       this.cb.onChatRefused();
     } else if (data.type === 'world_light' && typeof data.worldResidualLight === 'number') {
       this.cb.onWorldLightChange(data.worldResidualLight);
+    } else if (data.type === 'match_wait') {
+      if (!this.match || data.request !== this.match.request) return;
+      const members = (Array.isArray(data.members) ? data.members : []).map(sanitizePlazaSnapshot);
+      this.cb.onMatchWait(this.match.zoneId, Number(data.ms) || 0, members.filter((m) => m !== null));
+    } else if (data.type === 'party_start') {
+      if (!this.match || data.request !== this.match.request) {
+        // Started at the very moment it was cancelled here. Asking for a new match already leaves the old party.
+        if (!this.match && !this.dungeon) this.send({ type: 'party_leave' });
+        return;
+      }
+      this.dungeon = this.match.zoneId;
+      this.match = null;
+      this.cb.onPartyStart(this.dungeon, this.others(data.members));
+    } else if (data.type === 'party_member_left') {
+      this.cb.onPartyLeft(String(data.id ?? ''));
+    } else if (data.type === 'party_chat' && typeof data.text === 'string') {
+      this.cb.onPartyChat(String(data.id ?? ''), data.text);
+    } else if (data.type === 'party_skill' && typeof data.skillId === 'string') {
+      this.cb.onPartySkill(String(data.id ?? ''), data.skillId);
     } else if (data.type === 'mail') {
       this.cb.onMail();
     }
   }
+
+  private others(raw: unknown): PlazaPlayerSnapshot[] {
+    return (Array.isArray(raw) ? raw : []).map(sanitizePlazaSnapshot).filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[];
+  }
+
+  public get players(): PlazaPlayerSnapshot[] {
+    return Array.from(this.remoteMap.values());
+  }
+
+  public joinMatch(zoneId: DungeonZoneId) {
+    this.match = { zoneId, request: ++this.requests };
+    this.send({ type: 'match_join', ...this.match });
+  }
+
+  public cancelMatch() {
+    if (!this.match) return;
+    this.match = null;
+    this.send({ type: 'match_cancel' });
+  }
+
+  /** Hunting without a matched party. After a match has started this changes nothing. */
+  public enterDungeon(zoneId: DungeonZoneId) {
+    this.cancelMatch();
+    this.sitting = false;
+    if (this.dungeon) return;
+    this.dungeon = zoneId;
+    this.send({ type: 'solo_dungeon', zoneId });
+  }
+
+  public leaveDungeon() {
+    if (!this.dungeon) return;
+    this.dungeon = null;
+    this.sentPosition = '';
+    this.send({ type: 'party_leave' });
+  }
+
+  public sendPartyChat = (text: string): boolean => this.send({ type: 'party_chat', text });
+  public sendPartySkill = (skillId: string): boolean => this.send({ type: 'party_skill', skillId });
 
   private emitRemote() {
     this.cb.onStatusChange(this.welcomed, this.remoteMap.size + 1);

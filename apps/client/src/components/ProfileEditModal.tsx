@@ -23,6 +23,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [cropping, setCropping] = useState<{ kind: CustomArtKind; image: HTMLImageElement } | null>(null);
+  const [artBusy, setArtBusy] = useState(false);
   const [artError, setArtError] = useState<string | null>(null);
   // Only the latest pick may open the cropper; closing the window bumps it too.
   const pickSeq = useRef(0);
@@ -68,10 +69,19 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
 
   const closeCropper = () => setCropping(null);
 
-  const handleCropped = (dataUrl: string) => {
-    if (cropping && !setCustomArt(cropping.kind, dataUrl)) {
-      setArtError('브라우저 저장 공간이 부족해 저장하지 못했습니다.');
+  const handleArtChange = async (kind: CustomArtKind, dataUrl: string | null) => {
+    setArtBusy(true);
+    setArtError(null);
+    try {
+      await setCustomArt(kind, dataUrl);
+    } catch (err) {
+      setArtError((err as Error).message);
     }
+    setArtBusy(false);
+  };
+
+  const handleCropped = (dataUrl: string) => {
+    if (cropping) void handleArtChange(cropping.kind, dataUrl);
     closeCropper();
   };
 
@@ -155,7 +165,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
           </div>
         </div>
       </div>
-      <CustomArtSettings error={artError} onPick={handlePick} />
+      <CustomArtSettings error={artError} busy={artBusy} onPick={handlePick} onChange={(kind, dataUrl) => void handleArtChange(kind, dataUrl)} />
       </div>
     </DraggableModalShell>
   );

@@ -61,6 +61,7 @@ import {
   parseQuestState,
   rolloverQuestState,
   DAYLIGHT_BLESSING_DURATION_SEC,
+  DUNGEON_ZONES,
   ENHANCE_TABLE,
   MARKET_FEE_RATE,
   OFFLINE_REWARD_MIN_SEC,
@@ -77,7 +78,9 @@ import {
   rollEquipmentDropForZone,
 } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
-import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
+import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
+import { connectArt } from './game/customArt';
+import { warmZone } from './game/preload';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
 import {
   applyStageCssVars,
@@ -95,7 +98,7 @@ import { COMBAT_KEYS } from './game/combatKeys';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { PlazaHUD } from './components/PlazaHUD';
 import { DungeonHUD } from './components/DungeonHUD';
-import { DungeonSelectModal } from './components/DungeonSelectModal';
+import { DungeonSelectModal, type MatchWait } from './components/DungeonSelectModal';
 import { BossRaidHUD, type RaidRankEntry } from './components/BossRaidHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
@@ -119,6 +122,9 @@ const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v2';
 const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
 const STORAGE_RAID_RANK_KEY = 'moratorium_beta_raid_rank_v1';
+
+/** Shown until the server says how long the room really waits. */
+const MATCH_WAIT_MS = 10_000;
 
 type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss';
 
@@ -344,8 +350,10 @@ export function App({ online }: AppProps) {
     dungeonSceneRef.current?.setCombatUiHidden(combatUiHidden);
   }, [combatUiHidden]);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
+  /** The plaza shows other players only once its own pictures are loaded. */
+  const plazaReadyRef = useRef(false);
   const netRef = useRef<PlazaNetworkClient | null>(null);
-  // The plaza connection is closed during dungeons and reconnects, so contributions wait here until it is open.
+  // The connection is closed during boss raids and reconnects, so contributions wait here until it is open.
   const pendingLightRef = useRef(0);
   const lightTimerRef = useRef(0);
   const contributeLight = (amount: number) => {
@@ -356,6 +364,73 @@ export function App({ online }: AppProps) {
     window.clearTimeout(lightTimerRef.current);
     if (pendingLightRef.current > 0) lightTimerRef.current = window.setTimeout(() => contributeLight(0), 3000);
   };
+  useEffect(() => (session ? connectArt(session) : undefined), [session]);
+
+  // Matching (docs/17-auto-match.md): matched players of the current run, kept across retries.
+  const partyRef = useRef<PartyMember[]>([]);
+  const updateParty = (members: PartyMember[]) => {
+    partyRef.current = members;
+    dungeonSceneRef.current?.setMembers(members);
+  };
+  /** Party messages that arrived while the dungeon was still being set up. */
+  const earlyPartyRef = useRef<Array<(scene: DungeonScene) => void>>([]);
+  const withDungeon = (action: (scene: DungeonScene) => void) => {
+    if (dungeonSceneRef.current) action(dungeonSceneRef.current);
+    else earlyPartyRef.current.push(action);
+  };
+  const loadPartyArt = (id: string, attempt = 0) => {
+    const stillHere = () => partyRef.current.some((m) => m.id === id);
+    session?.partyArt(id).then(
+      (art) => stillHere() && updateParty(partyRef.current.map((m) => (m.id === id ? { ...m, art } : m))),
+      () => {
+        if (attempt < 3) window.setTimeout(() => stillHere() && loadPartyArt(id, attempt + 1), 3000);
+      },
+    );
+  };
+  const joinParty = (players: PlazaPlayerSnapshot[]) => {
+    const known = partyRef.current;
+    updateParty(players.map(({ id, nickname, classId, appearance }) => known.find((m) => m.id === id) ?? { id, nickname, classId, appearance, art: {} }));
+    for (const m of partyRef.current) if (!known.includes(m)) loadPartyArt(m.id);
+  };
+
+  const [match, setMatch] = useState<MatchWait | null>(null);
+  const matchTimerRef = useRef(0);
+  const startDungeon = (zoneId: DungeonZoneId, others: PlazaPlayerSnapshot[]) => {
+    window.clearTimeout(matchTimerRef.current);
+    setMatch(null);
+    partyRef.current = [];
+    earlyPartyRef.current = [];
+    joinParty(others);
+    setSelectedZoneId(zoneId);
+    setDungeonSelectOpen(false);
+    setPhotoMode(false);
+    setScreen('dungeon');
+  };
+  const waitForMatch = (zoneId: DungeonZoneId, ms: number, members: PlazaPlayerSnapshot[]) => {
+    setMatch({ endsAt: Date.now() + ms, members });
+    // No answer from the server: hunt alone instead of waiting forever.
+    window.clearTimeout(matchTimerRef.current);
+    matchTimerRef.current = window.setTimeout(() => {
+      netRef.current?.enterDungeon(zoneId);
+      startDungeon(zoneId, []);
+    }, ms + 3000);
+  };
+  const startMatch = (zoneId: DungeonZoneId) => {
+    // The demo has nobody to wait for.
+    if (!session) return startDungeon(zoneId, []);
+    warmZone(DUNGEON_ZONES[zoneId]);
+    waitForMatch(zoneId, MATCH_WAIT_MS, []);
+    netRef.current?.joinMatch(zoneId);
+  };
+  const cancelMatch = useCallback(() => {
+    window.clearTimeout(matchTimerRef.current);
+    netRef.current?.cancelMatch();
+    setMatch(null);
+  }, []);
+  useEffect(() => {
+    if (!dungeonSelectOpen) cancelMatch();
+  }, [dungeonSelectOpen, cancelMatch]);
+
   const settlingDungeonRef = useRef<string | null>(null);
 
   const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
@@ -594,6 +669,58 @@ export function App({ online }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.id, profile?.level, profile?.classId]);
 
+  // One connection for the plaza and dungeons, so a matched party stays together.
+  const wantsConnection = Boolean(session && profile) && (screen === 'plaza' || screen === 'dungeon');
+  useEffect(() => {
+    if (!wantsConnection || !session || !profile) return;
+    const net = new PlazaNetworkClient(session.plazaUrl, profile.id, {
+      onStatusChange: (connected, count) => {
+        setWsConnected(connected);
+        setOnlineCount(count);
+      },
+      onRemotePlayersChange: (players) => {
+        if (plazaReadyRef.current) plazaSceneRef.current?.syncRemotePlayers(players);
+        // Keep an open profile in sync (power / level / look can change while it is open)
+        setSelectedPlayer((prev) => (prev && !prev.isNpc ? (players.find((p) => p.id === prev.id) ?? prev) : prev));
+      },
+      onChatMessage: (msg) => {
+        setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
+        plazaSceneRef.current?.showChatBubble(msg.senderId, msg.text);
+      },
+      onEmote: (id, emote) => plazaSceneRef.current?.playRemoteEmote(id, emote),
+      onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
+      onWorldLightChange: (amount) => setWorldLight(amount),
+      onMatchWait: waitForMatch,
+      onPartyStart: startDungeon,
+      onPartySync: joinParty,
+      onPartyLeft: (id) => updateParty(partyRef.current.filter((m) => m.id !== id)),
+      onPartyChat: (id, text) => withDungeon((scene) => scene.memberChat(id, text)),
+      onPartySkill: (id, skillId) => withDungeon((scene) => scene.memberUltimate(id, skillId)),
+      onMail: () => {
+        refreshLetters();
+        contributeLight(0);
+      },
+      onEnded: (code) => session.stop(code),
+      onRefused: () => void session.checkStillPlaying(),
+    });
+    netRef.current = net;
+    net.connect();
+    return () => {
+      net.disconnect();
+      netRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsConnection, session, profile?.id]);
+
+  useEffect(() => {
+    if (screen === 'dungeon') netRef.current?.enterDungeon(selectedZoneId);
+    else {
+      partyRef.current = [];
+      netRef.current?.leaveDungeon();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
+
   // Mount & manage PixiJS v8 scenes cleanly
   useEffect(() => {
     if (screen === 'title' || !profile || !canvasHostRef.current) return;
@@ -679,34 +806,9 @@ export function App({ online }: AppProps) {
         plazaSceneRef.current = scene;
         await scene.init();
 
-        if (session && !destroyed) {
-          const net = new PlazaNetworkClient(session.plazaUrl, profile.id, {
-            onStatusChange: (connected, count) => {
-              setWsConnected(connected);
-              setOnlineCount(count);
-            },
-            onRemotePlayersChange: (players) => {
-              plazaSceneRef.current?.syncRemotePlayers(players);
-              // Keep an open profile in sync (power / level / look can change while it is open)
-              setSelectedPlayer((prev) => (prev && !prev.isNpc ? (players.find((p) => p.id === prev.id) ?? prev) : prev));
-            },
-            onChatMessage: (msg) => {
-              setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
-              plazaSceneRef.current?.showChatBubble(msg.senderId, msg.text);
-            },
-            onEmote: (id, emote) => plazaSceneRef.current?.playRemoteEmote(id, emote),
-            onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
-            onWorldLightChange: (amount) => setWorldLight(amount),
-            onMail: () => {
-              refreshLetters();
-              contributeLight(0);
-            },
-            onEnded: (code) => session.stop(code),
-            onRefused: () => void session.checkStillPlaying(),
-          });
-          netRef.current = net;
-          net.connect();
-        }
+        if (destroyed) return;
+        plazaReadyRef.current = true;
+        scene.syncRemotePlayers(netRef.current?.players ?? []);
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
           app,
@@ -720,9 +822,11 @@ export function App({ online }: AppProps) {
               ),
           },
           selectedZoneId,
+          preview ? null : { members: partyRef.current, onUltimate: (id) => netRef.current?.sendPartySkill(id) },
         );
         dungeonSceneRef.current = scene;
         scene.init();
+        for (const action of earlyPartyRef.current.splice(0)) action(scene);
       } else if (screen === 'boss') {
         const scene = new BossRaidScene(
           app,
@@ -747,8 +851,7 @@ export function App({ online }: AppProps) {
     return () => {
       destroyed = true;
       if (import.meta.env.DEV) delete (window as unknown as { __moraScenes?: unknown }).__moraScenes;
-      netRef.current?.disconnect();
-      netRef.current = null;
+      plazaReadyRef.current = false;
       plazaSceneRef.current?.destroy();
       plazaSceneRef.current = null;
       dungeonSceneRef.current?.destroy();
@@ -1568,7 +1671,10 @@ export function App({ online }: AppProps) {
             onExitPlaza={handleExitDungeon}
             onRetry={() => handleExitDungeon(true, 'retry')}
             onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
-            onSendPartyChat={(txt) => dungeonSceneRef.current?.sendPartyChat(txt, 0)}
+            onSendPartyChat={(txt) => {
+              dungeonSceneRef.current?.sendPartyChat(txt, 0);
+              netRef.current?.sendPartyChat(txt);
+            }}
             onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}
           />
         )}
@@ -1600,12 +1706,9 @@ export function App({ online }: AppProps) {
           combatPower={computeCombatPower(profile)}
           gold={profile.gold}
           starShards={profile.starShards}
-          onSelectAndEnter={(zoneId) => {
-            setSelectedZoneId(zoneId);
-            setDungeonSelectOpen(false);
-            setPhotoMode(false);
-            setScreen('dungeon');
-          }}
+          match={match}
+          onMatch={startMatch}
+          onCancelMatch={cancelMatch}
           onClose={() => setDungeonSelectOpen(false)}
         />
       )}

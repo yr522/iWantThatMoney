@@ -461,6 +461,8 @@ export interface DungeonZoneDef {
   isStarter?: boolean;
   assets: {
     bg: string;
+    /** Small version of `bg` for menus. */
+    preview: string;
     floor: string;
     midPrimary: string;
     midSecondary: string;

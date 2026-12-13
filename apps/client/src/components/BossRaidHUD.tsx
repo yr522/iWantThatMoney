@@ -16,7 +16,7 @@ import {
 import type { CharacterProfile } from '@moratorium/shared';
 import { RARITY_META, getSkillDef } from '@moratorium/shared';
 import type { BossRaidHudSnapshot } from '../game/BossRaidScene';
-import { CUSTOM_ART_SPECS } from '../game/customArt';
+import { ALLY_ART, CUSTOM_ART_SPECS } from '../game/customArt';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay, type PartyMemberDisplay } from './CombatHudShared';
 
@@ -100,7 +100,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       nickname: '치유사 세라',
       classId: 'healer',
       isSelf: false,
-      portraitUrl: './assets/temp-cutin/p2-portrait.jpg',
+      portraitUrl: ALLY_ART[0].portrait,
       bubbleText: null,
     });
   }

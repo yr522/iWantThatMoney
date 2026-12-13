@@ -3,14 +3,14 @@ import type { AddressInfo } from 'node:net';
 import { createApi } from './api.js';
 import type { Config } from './config.js';
 import { openDatabase, runMigrations } from './db/client.js';
-import { createPlaza } from './plaza.js';
+import { createPlaza, type PlazaOptions } from './plaza.js';
 
-export async function startServer(config: Config, options: { heartbeatMs?: number } = {}) {
+export async function startServer(config: Config, options: PlazaOptions = {}) {
   const { db, close: closeDb } = openDatabase(config.databaseUrl);
   let plaza: ReturnType<typeof createPlaza> | undefined;
   try {
     await runMigrations(db);
-    plaza = createPlaza(config, db, options.heartbeatMs);
+    plaza = createPlaza(config, db, options);
     const opened = plaza;
     await plaza.load();
     const server = createServer(createApi(config, db, plaza));

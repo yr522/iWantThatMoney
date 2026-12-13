@@ -1,10 +1,11 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { BIO_LENGTH_MAX, isStarterClassId, type CharacterProfile, type QuestState, type StarterClassId } from '@moratorium/shared';
+import { BIO_LENGTH_MAX, CUSTOM_ART_KINDS, isStarterClassId, type CharacterProfile, type QuestState, type StarterClassId } from '@moratorium/shared';
 import {
   ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, renewRecoveryCode, signedOut, signup, startPlay,
   type Character, type Credentials,
 } from './accounts.js';
+import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
 import { renameCharacter, saveCharacter } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
@@ -26,6 +27,7 @@ const playing = { playId: z.uuid() };
 const versioned = { ...playing, version: z.number().int().min(1) };
 const saveBody = z.object({ ...versioned, saveId: z.uuid(), profile: z.unknown() });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
+const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
 const removeBody = z.object({ ...playing, letterId: z.uuid() });
 const claimBody = z.object({ ...versioned, letterId: z.uuid() });
 const sendBody = z.object({
@@ -64,6 +66,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   const perIp = new KeyedLimiter(5, 60);
   const codeAttempts = new KeyedLimiter(1 / 60, 10);
+  const artChanges = new KeyedLimiter(1 / 10, 10);
 
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -76,6 +79,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   });
   // A full bag with bookmarks is about 40 KB; everything else is tiny.
   app.use('/api/character/save', express.json({ limit: '256kb' }));
+  app.use('/api/art', express.json({ limit: '1mb' }));
   app.use('/api', express.json({ limit: '16kb' }));
 
   const limitCodes = (req: Request) => {
@@ -152,6 +156,22 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const saved = await renameCharacter(db, readSessionCookie(config, req), playId, nickname);
     plaza.refresh(saved);
     res.json({ nickname: saved.nickname });
+  }));
+
+  app.post('/api/art', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    if (!artChanges.take(accountId)) throw new ApiError(429, 'rate_limited', '사진을 너무 자주 바꿨어요. 잠시 후 다시 시도해 주세요.');
+    const { playId, kind, image } = parse(artBody, req.body);
+    await saveArt(db, readSessionCookie(config, req), playId, kind, image);
+    res.json({ ok: true });
+  }));
+  // Others' pictures are shown only to the people they are in a dungeon with.
+  app.get(['/api/art', '/api/art/:characterId'], route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    const own = await getCharacter(db, accountId);
+    const wanted = req.params.characterId ? String(req.params.characterId) : own?.id;
+    if (!own || !wanted || !plaza.together(own.id, wanted)) throw new ApiError(404, 'not_found', '찾을 수 없습니다.');
+    res.json(await readArt(db, wanted));
   }));
 
   const sendMail = (res: Response, result: MailResult) => {

@@ -4,8 +4,10 @@ import {
   SEASON_0_MAX_LEVEL,
   getRecommendedDungeonForLevel,
   type DungeonZoneDef,
+  PARTY_MAX,
   type DungeonZoneId,
   type EquipSlot,
+  type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { GEAR_ICONS_BY_SLOT } from '../config/iconRegistry';
 import { DraggableModalShell } from './DraggableModalShell';
@@ -38,7 +40,7 @@ const ZoneCard: React.FC<ZoneCardProps> = ({ zone, selected, pinned, onSelect })
     type="button"
     onClick={onSelect}
     aria-pressed={selected}
-    style={urlVar('--art', zone.assets.bg)}
+    style={urlVar('--art', zone.assets.preview)}
     className={`ds-card${pinned ? ' is-pinned' : ''}${selected ? ' is-on' : ''}`}
   >
     <small>
@@ -49,13 +51,44 @@ const ZoneCard: React.FC<ZoneCardProps> = ({ zone, selected, pinned, onSelect })
   </button>
 );
 
+export interface MatchWait {
+  /** Local clock time at which the room starts. */
+  endsAt: number;
+  /** Everyone in the room, this player included. Empty until the server answers. */
+  members: PlazaPlayerSnapshot[];
+}
+
+const MatchPanel: React.FC<{ match: MatchWait; onCancel: () => void }> = ({ match, onCancel }) => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = Math.max(0, Math.ceil((match.endsAt - now) / 1000));
+  const names = match.members.map((m) => m.nickname);
+
+  return (
+    <div className="ds-wait">
+      <div className="ds-wait-head">
+        <strong>{left > 0 ? `${left}초 뒤 시작` : '곧 시작해요'}</strong>
+        <span>{Math.max(1, names.length)}/{PARTY_MAX}명</span>
+      </div>
+      <p role="status">{names.length > 1 ? names.join(', ') : '같은 던전을 고른 사람을 찾는 중이에요. 없으면 AI 동료와 시작해요.'}</p>
+      <button type="button" className="ds-room is-active" onClick={onCancel}>매칭 취소</button>
+    </div>
+  );
+};
+
 interface DungeonSelectModalProps {
   playerLevel: number;
   /** Current combat power (computeCombatPower) — compared with each zone's recommendedPower. */
   combatPower: number;
   gold: number;
   starShards: number;
-  onSelectAndEnter: (zoneId: DungeonZoneId) => void;
+  /** Set while waiting for others. The zone can't be changed meanwhile. */
+  match: MatchWait | null;
+  onMatch: (zoneId: DungeonZoneId) => void;
+  onCancelMatch: () => void;
   onClose: () => void;
 }
 
@@ -64,7 +97,9 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   combatPower,
   gold,
   starShards,
-  onSelectAndEnter,
+  match,
+  onMatch,
+  onCancelMatch,
   onClose,
 }) => {
   const recommended = getRecommendedDungeonForLevel(Math.min(playerLevel, SEASON_0_MAX_LEVEL));
@@ -101,7 +136,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
       currencies={{ gold, starShards }}
     >
       <div className="ds">
-        <div className="ds-col">
+        <div className="ds-col" inert={!!match}>
           <div className="ds-season">
             <button type="button" disabled aria-label="이전 시즌">‹</button>
             <span>SEASON 0</span>
@@ -124,7 +159,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
         </div>
 
         <div className="ds-col">
-          <div className="ds-art" style={urlVar('--art', zone.assets.bg)}>
+          <div className="ds-art" style={urlVar('--art', zone.assets.preview)}>
             <h3>{zone.name}</h3>
           </div>
 
@@ -188,12 +223,18 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
           </p>
 
           <div className="ds-actions">
-            <button type="button" className="ds-room" disabled>
-              방 만들기<span>준비 중</span>
-            </button>
-            <button type="button" className="ds-match" onClick={() => onSelectAndEnter(zone.id)}>
-              자동 매칭
-            </button>
+            {match ? (
+              <MatchPanel match={match} onCancel={onCancelMatch} />
+            ) : (
+              <>
+                <button type="button" className="ds-room" disabled>
+                  방 만들기<span>준비 중</span>
+                </button>
+                <button type="button" className="ds-match" onClick={() => onMatch(zone.id)}>
+                  자동 매칭
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -2,6 +2,8 @@
 
 2026-12-13 기준. 게임 수치 변경 없이 반복 지출의 여유를 살펴보는 비교 모델이다.
 
+만렙 1인 사냥 비교는 [§15-2 구역별 수치와 검증 기록](./11-season0-balance-and-economy-spec.md#zone-cycle)을 참조한다. 아래 표는 구역 요구 레벨 장비를 적용한 성장 모델이다.
+
 ## 실행
 
 - 기본 표는 `npm run sim:economy`, 검증은 `npm run test:economy`로 실행한다.

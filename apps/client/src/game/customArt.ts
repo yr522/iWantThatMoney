@@ -44,8 +44,9 @@ export const CUSTOM_ART_SPECS: Record<CustomArtKind, CustomArtSpec> = {
   },
 };
 
-/** Temporary pictures of party members who chose none, by party slot 2 to 4. */
-export const ALLY_ART: ReadonlyArray<Record<CustomArtKind, string>> = [
+/** Temporary pictures of whoever chose none, by place in the party (1P to 4P). */
+export const SEAT_ART: ReadonlyArray<Record<CustomArtKind, string>> = [
+  { portrait: CUSTOM_ART_SPECS.portrait.fallbackUrl, cutIn: CUSTOM_ART_SPECS.cutIn.fallbackUrl },
   { portrait: './assets/temp-cutin/p2-portrait.jpg', cutIn: './assets/temp-cutin/p2-cutin.jpg' },
   { portrait: './assets/temp-cutin/p3-portrait.jpg', cutIn: './assets/temp-cutin/p3-cutin.jpg' },
   { portrait: './assets/temp-cutin/p4-portrait.webp', cutIn: './assets/temp-cutin/p4-cutin.webp' },

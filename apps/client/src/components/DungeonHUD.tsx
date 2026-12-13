@@ -10,10 +10,13 @@ import {
   MessageSquare,
   Users,
   Sparkles,
+  Image as ImageIcon,
+  ImageOff,
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
 import { getSkillDef } from '@moratorium/shared';
 import type { DungeonHudSnapshot } from '../game/DungeonScene';
+import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay } from './CombatHudShared';
 
@@ -69,6 +72,7 @@ export const DungeonHUD: React.FC<Props> = ({
   hidden,
   preview,
 }) => {
+  const cutInOn = useCutInOn();
   const [chat, setChat] = useState('');
   const [partyPopupOpen, setPartyPopupOpen] = useState(false);
   const [partyHovered, setPartyHovered] = useState(false);
@@ -99,9 +103,8 @@ export const DungeonHUD: React.FC<Props> = ({
   const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
   const stageLabel = hud.bossName ? 'BOSS' : `${hud.stage}회차`;
-  const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
-  const leftMembers = members.filter((m) => m.slot === 0 || m.slot === 1);
-  const rightMembers = members.filter((m) => m.slot === 2 || m.slot === 3);
+  const leftMembers = hud.partyMembers.filter((m) => m.slot < 2);
+  const rightMembers = hud.partyMembers.filter((m) => m.slot >= 2);
   const isPartyBuffActive = hud.partySize >= 2;
   const showPartyPopup = isHoverDevice ? partyHovered : partyPopupOpen;
 
@@ -123,10 +126,25 @@ export const DungeonHUD: React.FC<Props> = ({
   return (
     <div className={`pointer-events-none absolute inset-0 z-20 ${hidden ? 'invisible' : ''}`}>
       {/* ================= ULTIMATE CUT-IN ================= */}
-      <SkillCutInOverlay cutIn={hud.activeCutIn} />
+      <SkillCutInOverlay cutIn={cutInOn ? hud.activeCutIn : null} />
 
       {/* ================= HUD CONTROLS ================= */}
       <div className="absolute inset-0 z-20" inert={exitConfirmOpen || hud.status !== 'fighting' ? true : undefined}>
+        {/* ---- Top-left: skill cut-ins on/off ---- */}
+        <button
+          type="button"
+          onClick={() => setCutInOn(!cutInOn)}
+          aria-pressed={cutInOn}
+          aria-label="스킬 컷인 연출"
+          title={cutInOn ? '스킬 컷인 끄기' : '스킬 컷인 켜기'}
+          className={`glass pointer-events-auto absolute left-2 top-[max(0.5rem,env(safe-area-inset-top))] md:left-4 md:top-4 z-30 h-9 md:h-10 w-9 sm:w-auto sm:px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition ${
+            cutInOn ? 'text-[#F2D694]' : 'text-white/55'
+          }`}
+        >
+          {cutInOn ? <ImageIcon className="w-3.5 h-3.5 shrink-0" /> : <ImageOff className="w-3.5 h-3.5 shrink-0" />}
+          <span className="max-sm:hidden">컷인 {cutInOn ? 'ON' : 'OFF'}</span>
+        </button>
+
         {/* ---- Left vertically-centered column (1P & 2P — locked A-layout for Idle Dungeon) ---- */}
         {leftMembers.length > 0 && (
           <div className="pointer-events-none absolute left-2 md:left-4 top-1/2 -translate-y-1/2 max-sm:top-28 max-sm:translate-y-0 max-sm:gap-3! flex flex-col items-start gap-10 md:gap-[76px] short:gap-8!">
@@ -283,6 +301,12 @@ export const DungeonHUD: React.FC<Props> = ({
               )}
             </div>
           </div>
+
+          {hud.reconnecting && (
+            <div role="status" className="glass glass-pill px-4 py-1.5 text-xs font-bold text-[#FFE07A] whitespace-nowrap">
+              파티와 다시 연결하는 중이에요
+            </div>
+          )}
 
           {/* Boss HP (only while Boss is active) */}
           {hud.bossName && (

@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile,
+  DUNGEON_ZONES, EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -265,6 +265,18 @@ describe('matching and parties', () => {
     return { ...conn, ...p, id, playId, tell: (msg: object) => conn.ws.send(JSON.stringify(msg)) };
   }
   const names = (m: any) => m.members.map((p: any) => p.nickname).sort();
+  type Online = Awaited<ReturnType<typeof online>>;
+  async function pair(a: Online, b: Online) {
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(500);
+  }
+  let seq = 0;
+  const act = (p: Online, deeds: Partial<PartyAct> = {}) =>
+    p.tell(encodeAct({ seq: ++seq, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0, ...deeds }));
+  const worlds = (p: Online) => p.of('party_world').map(decodeWorld);
+  const now = (p: Online) => worlds(p).at(-1)!;
+  const happened = (p: Online, type: string) => worlds(p).flatMap((w) => w.events).filter((e) => e.type === type);
+  const kill = (p: Online, ids: string[]) => act(p, { hits: ids.map((id) => ({ id, damage: 1e7, heavy: false, crit: false, fromX: 0 })) });
 
   it('starts together everyone who chose the same zone within the wait', async () => {
     const [a, b, c, watcher] = [await online('가가'), await online('나나'), await online('다다'), await online('구경')];
@@ -293,17 +305,114 @@ describe('matching and parties', () => {
 
     a.tell({ type: 'party_chat', text: '안녕' });
     const ultimate = getClassSkills('knight').find((s) => s.slotType === 'ultimate')!.id;
-    for (const skillId of [getUltimateSkill('mage').id, 'nothing', ultimate]) a.tell({ type: 'party_skill', skillId });
-    await wait(60);
+    act(a, { casts: [getUltimateSkill('mage').id, 'nothing', ultimate].map((skillId) => ({ skillId, x: 500, y: 430, facing: -1 })) });
+    act(b);
+    await wait(250);
     assert.deepEqual(b.of('party_chat'), [{ type: 'party_chat', id: a.id, text: '안녕' }]);
-    assert.deepEqual(b.of('party_skill'), [{ type: 'party_skill', id: a.id, skillId: ultimate }]);
+    const { seats } = b.of('party_start')[0];
+    assert.deepEqual(seats, a.of('party_start')[0].seats, 'the same numbers on every screen');
+    assert.deepEqual([seats[a.id], seats[b.id]], [0, 1]);
+    assert.deepEqual(happened(b, 'cast'), [{ type: 'cast', seat: 0, skillId: ultimate, x: 500, y: 430, facing: -1 }]);
     assert.equal(c.of('party_chat').length + watcher.of('party_chat').length, 0);
+    assert.equal(c.of('party_world').length + watcher.of('party_world').length, 0, 'alone, the client runs the dungeon');
 
     a.tell({ type: 'party_leave' });
     await wait(60);
     assert.deepEqual(b.of('party_member_left'), [{ type: 'party_member_left', id: a.id }]);
     assert.equal(watcher.of('player_join').at(-1).player.level, 4);
     for (const p of [a, b, c, watcher]) p.ws.close();
+  });
+
+  it('runs one dungeon for the whole party', async () => {
+    const [a, b, walker] = [await online('가가'), await online('나나'), await online('산책')];
+    await pair(a, b);
+    act(a);
+    await wait(250);
+    assert.equal(now(a).enemies.length, 0, 'waits for everyone to load');
+    act(b, { x: 300, hp: 0.5 });
+    await wait(250);
+    assert.ok(now(a).enemies.length > 0);
+    assert.deepEqual(now(a), now(b));
+    assert.deepEqual(now(a).seats.map((s) => [s.seat, s.x, s.hp, s.state]), [[0, 440, 1, 'fighting'], [1, 300, 0.5, 'fighting']]);
+
+    // Plaza traffic stays in the plaza.
+    const ticks = a.of('tick').length;
+    walker.tell({ type: 'move', x: 50, y: 400, facing: 1, moving: true });
+    await wait(150);
+    assert.equal(a.of('tick').length, ticks);
+
+    // Both are rewarded for what one of them killed.
+    kill(a, [now(a).enemies[0].id]);
+    await wait(250);
+    assert.deepEqual(happened(b, 'kill').map((e: any) => [e.seats, e.size]), [[[0, 1], 2]]);
+    assert.equal(now(a).bossCountdown, now(b).bossCountdown);
+
+    a.tell({ type: 'party_speed', speed: 2 });
+    for (const speed of [7, 'x', null]) b.tell({ type: 'party_speed', speed });
+    await wait(150);
+    assert.equal(now(b).speed, 2);
+
+    // A hidden tab neither gets news nor earns.
+    b.tell({ type: 'party_away' });
+    await wait(50);
+    const before = b.of('party_world').length;
+    kill(a, now(a).enemies.map((e) => e.id));
+    await wait(200);
+    assert.equal(b.of('party_world').length, before);
+    assert.deepEqual((happened(a, 'kill').at(-1) as any).seats, [0]);
+
+    // What someone did right before falling still counts, for both.
+    act(b);
+    await wait(700);
+    const kills = happened(b, 'kill').length;
+    act(a, { down: true, hits: [{ id: now(a).enemies[0].id, damage: 1e7, heavy: false, crit: false, fromX: 0 }] });
+    await wait(150);
+    assert.deepEqual(happened(b, 'kill').slice(kills).map((e: any) => e.seats), [[0, 1]]);
+    act(a);
+
+    // Down together, the first to start over starts the dungeon over.
+    act(b);
+    act(a, { down: true });
+    await wait(150);
+    assert.ok(now(a).bossCountdown < DUNGEON_ZONES[zoneId].mobs.length * 10 && now(a).seats[0].state === 'down');
+    const countdown = now(a).bossCountdown;
+    act(a);
+    await wait(120);
+    assert.equal(now(a).bossCountdown, countdown, 'someone was still fighting');
+    act(a, { down: true });
+    act(b, { down: true });
+    await wait(150);
+    act(b);
+    await wait(150);
+    assert.ok(now(b).bossCountdown > countdown);
+
+    // The last one gets the final state before the news that nobody is left.
+    a.tell({ type: 'party_leave' });
+    await wait(150);
+    const order = b.messages.map((m) => m.type).filter((t) => t.startsWith('party_'));
+    assert.deepEqual(order.slice(-2), ['party_world', 'party_member_left']);
+    assert.equal(walker.of('tick').length > 0 && a.of('tick').length > ticks, true, 'back in the plaza everyone is in place');
+    for (const p of [a, b, walker]) p.ws.close();
+  });
+
+  it('ignores nonsense in a party', async () => {
+    const [a, b] = [await online('가가'), await online('나나', 'mage')];
+    await pair(a, b);
+    act(a);
+    act(b);
+    await wait(250);
+    const { hp } = now(a).enemies[0];
+    const { id } = now(a).enemies[0];
+    const own = [440, 430, 1, 0, 100, 0];
+    for (const m of [{}, { n: 'x', p: own }, { n: 1 }, { n: 1, p: [1] }, { n: 1, p: own, h: 'x', c: 5, m: {}, s: [[1]], a: 'x', g: 'x' }, { n: 1, p: own, h: [[+id, null, 0, 0], [+id, -500, 0, 0]], g: 1 }]) {
+      a.tell({ type: 'party_act', ...m });
+    }
+    await wait(250);
+    assert.equal(now(a).enemies.find((e) => e.id === id)?.hp, hp);
+    assert.equal(happened(b, 'heal').length, 0, 'only healers heal others');
+    assert.equal(b.ws.readyState, WebSocket.OPEN);
+    a.ws.close();
+    b.ws.close();
   });
 
   it('puts a fifth player in another room', async () => {
@@ -350,6 +459,7 @@ describe('matching and parties', () => {
     await wait(150);
     const back = await connect(b.cookie, b.playId);
     assert.deepEqual(names(back.of('welcome')[0].party), ['가가']);
+    assert.equal(back.of('welcome')[0].party.seats[b.id], 1);
     await wait(400);
     assert.equal(a.of('party_member_left').length, 0);
 
@@ -391,6 +501,8 @@ describe('matching and parties', () => {
     await wait(500);
     assert.deepEqual((await look(b.cookie)).body, { portrait: jpeg(450, 612), cutIn: jpeg(1560, 390) });
     assert.equal(await put(null), 200);
+    await wait(50);
+    assert.deepEqual(b.of('party_art'), [{ type: 'party_art', id: a.id }]);
     assert.deepEqual((await call('/api/art', { cookie: a.cookie })).body, { cutIn: jpeg(1560, 390) });
     a.ws.close();
     b.ws.close();

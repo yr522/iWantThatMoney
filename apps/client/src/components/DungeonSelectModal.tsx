@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CUSTOM_ART_KINDS,
   DUNGEON_SELECT_LIST,
   SEASON_0_MAX_LEVEL,
   getRecommendedDungeonForLevel,
@@ -10,6 +11,7 @@ import {
   type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { GEAR_ICONS_BY_SLOT } from '../config/iconRegistry';
+import { setCustomArt, useArtState } from '../game/customArt';
 import { DraggableModalShell } from './DraggableModalShell';
 
 /** Below this share of the recommended power the zone is flagged as a strong warning. */
@@ -75,6 +77,32 @@ const MatchPanel: React.FC<{ match: MatchWait; onCancel: () => void }> = ({ matc
       </div>
       <p role="status">{names.length > 1 ? names.join(', ') : '같은 던전을 고른 사람을 찾는 중이에요. 없으면 AI 동료와 시작해요.'}</p>
       <button type="button" className="ds-room is-active" onClick={onCancel}>매칭 취소</button>
+    </div>
+  );
+};
+
+/** Pictures chosen before the server kept them stay in this browser until the player shares them. */
+const ShareArtNotice: React.FC = () => {
+  const { art, onlyHere } = useArtState();
+  const [state, setState] = useState<'idle' | 'sending' | 'failed'>('idle');
+  const kinds = CUSTOM_ART_KINDS.filter((kind) => onlyHere[kind] && art[kind]);
+  if (!kinds.length) return null;
+
+  const share = async () => {
+    setState('sending');
+    try {
+      for (const kind of kinds) await setCustomArt(kind, art[kind]!);
+      setState('idle');
+    } catch {
+      setState('failed');
+    }
+  };
+  return (
+    <div className="ds-share">
+      <span role="status">{state === 'failed' ? '올리지 못했어요. 다시 눌러 주세요.' : '내 사진이 아직 나한테만 보여요.'}</span>
+      <button type="button" disabled={state === 'sending'} onClick={share}>
+        {state === 'sending' ? '올리는 중' : '파티원에게도 보이기'}
+      </button>
     </div>
   );
 };
@@ -222,6 +250,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                 : null}
           </p>
 
+          <ShareArtNotice />
           <div className="ds-actions">
             {match ? (
               <MatchPanel match={match} onCancel={onCancelMatch} />

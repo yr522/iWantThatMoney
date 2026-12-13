@@ -1,11 +1,12 @@
 import React from 'react';
 import { Droplet, Heart, Shield, Sparkles, Swords } from 'lucide-react';
-import type { StarterClassId } from '@moratorium/shared';
+import type { Seat, StarterClassId } from '@moratorium/shared';
 import { CUSTOM_ART_SPECS, useCustomArt } from '../game/customArt';
 
 export interface SkillCutInData {
   id: number;
-  slot: 0 | 1 | 2 | 3;
+  slot: Seat;
+  isSelf: boolean;
   speakerName: string;
   skillName: string;
   accentColor: string;
@@ -13,7 +14,7 @@ export interface SkillCutInData {
 }
 
 export interface PartyMemberDisplay {
-  slot: 0 | 1 | 2 | 3;
+  slot: Seat;
   nickname: string;
   classId: StarterClassId;
   isSelf: boolean;
@@ -105,8 +106,7 @@ export const PartyPortraitCard: React.FC<{
 export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ cutIn }) => {
   const art = useCustomArt();
   if (!cutIn) return null;
-  // Slot 0 is always the local player.
-  const cutInUrl = (cutIn.slot === 0 && art.cutIn) || cutIn.cutInUrl;
+  const cutInUrl = (cutIn.isSelf && art.cutIn) || cutIn.cutInUrl;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden" aria-hidden>

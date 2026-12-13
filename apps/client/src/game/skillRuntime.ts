@@ -1,5 +1,5 @@
 import type * as PIXI from 'pixi.js';
-import type { ClassSkillDef, SkillCrowdControl, SkillZoneFx } from '@moratorium/shared';
+import { CrowdControl, STAGGER_DMG_MULT, type ClassSkillDef, type SkillCrowdControl, type SkillZoneFx } from '@moratorium/shared';
 import { audioManager } from './audioManager';
 
 /**
@@ -55,8 +55,6 @@ export interface SkillHost {
   };
 }
 
-/** Boss crowd-control resistance (docs/13 §3-2). */
-export const BOSS_CC_DURATION_MULT = 0.3;
 /**
  * Vertical squash of ground zones. Both scenes test hits as hypot(dx, dy × 1.35) ≤ r, so drawing / buff checks
  * use ry = r / 1.35 and the zone you see is the zone that hits (for target centres; the raid adds the boss / seal
@@ -65,19 +63,9 @@ export const BOSS_CC_DURATION_MULT = 0.3;
 const ZONE_Y_RATIO = 1 / 1.35;
 /** zone heals are paid out in chunks of this many seconds' worth (one readable popup instead of per-frame "+1") */
 const ZONE_HEAL_FLUSH_SEC = 0.5;
-export const BOSS_STAGGER_SEC = 3;
-export const STAGGER_DMG_MULT = 1.15;
-const LAUNCH_HEIGHT = 58;
 
-interface CcState {
-  stun: number;
-  freeze: number;
-  launch: number;
-  launchMax: number;
-  slow: number;
-  slowMult: number;
-  stagger: number;
-}
+/** Where crowd control takes effect: the raid's own state, or the dungeon world. */
+export type CrowdControlSink = Pick<CrowdControl, 'apply' | 'isStaggered' | 'tick'>;
 
 export interface ActiveZone {
   x: number;
@@ -104,7 +92,6 @@ interface ChannelState {
 const colorNum = (hex: string) => parseInt(hex.replace('#', ''), 16);
 
 export class SkillRuntime {
-  private cc = new Map<string, CcState>();
   readonly zones: ActiveZone[] = [];
   private zonesDrawn = false;
   private channel: ChannelState | null = null;
@@ -114,77 +101,22 @@ export class SkillRuntime {
   /** true only while a cast (or channel tick) whose hits must crit is resolving */
   forceCrit = false;
 
+  constructor(private readonly crowd: CrowdControlSink) {}
+
   // ---------- crowd control ----------
   applyCc(target: SkillTarget, cc: SkillCrowdControl, host: SkillHost) {
-    const s = this.ccOf(target.id);
+    this.crowd.apply(target.id, target.isBoss, cc);
     if (target.isBoss) {
-      if (cc.type === 'launch') {
-        s.stagger = Math.max(s.stagger, BOSS_STAGGER_SEC);
-        host.fx.text(target.x, target.y - 150, '흐트러짐!', '#FDE68A');
-        return;
-      }
-      if (cc.type === 'slow') {
-        // Bosses get a weaker slow (never below 60% speed).
-        s.slow = Math.max(s.slow, cc.sec);
-        s.slowMult = Math.max(0.6, cc.slowMult ?? 0.5);
-        return;
-      }
-      const sec = cc.sec * BOSS_CC_DURATION_MULT;
-      if (cc.type === 'stun') s.stun = Math.max(s.stun, sec);
-      else s.freeze = Math.max(s.freeze, sec);
+      if (cc.type === 'launch') host.fx.text(target.x, target.y - 150, '흐트러짐!', '#FDE68A');
       return;
-    }
-    if (cc.type === 'stun') s.stun = Math.max(s.stun, cc.sec);
-    else if (cc.type === 'freeze') s.freeze = Math.max(s.freeze, cc.sec);
-    else if (cc.type === 'launch') {
-      s.launch = Math.max(s.launch, cc.sec);
-      s.launchMax = Math.max(s.launchMax, cc.sec);
-    } else {
-      s.slow = Math.max(s.slow, cc.sec);
-      s.slowMult = cc.slowMult ?? 0.5;
     }
     const label = cc.type === 'stun' ? '기절' : cc.type === 'freeze' ? '빙결' : cc.type === 'launch' ? '띄움' : null;
     if (label) host.fx.text(target.x, target.y - 96, label, '#BAE6FD');
   }
 
-  /** false while stunned / frozen / airborne: the target neither moves nor starts attacks */
-  canAct(id: string): boolean {
-    const s = this.cc.get(id);
-    return !s || (s.stun <= 0 && s.freeze <= 0 && s.launch <= 0);
-  }
-
-  /** movement speed multiplier (0 when unable to act) */
-  moveMult(id: string): number {
-    const s = this.cc.get(id);
-    if (!s) return 1;
-    if (!this.canAct(id)) return 0;
-    return s.slow > 0 ? s.slowMult : 1;
-  }
-
-  isFrozen(id: string): boolean {
-    return (this.cc.get(id)?.freeze ?? 0) > 0;
-  }
-
-  /** visual lift while airborne */
-  liftOf(id: string): number {
-    const s = this.cc.get(id);
-    if (!s || s.launch <= 0 || s.launchMax <= 0) return 0;
-    const t = 1 - s.launch / s.launchMax;
-    return Math.sin(Math.PI * t) * LAUNCH_HEIGHT;
-  }
-
   /** extra damage taken while staggered */
   damageTakenMultOf(id: string): number {
-    return (this.cc.get(id)?.stagger ?? 0) > 0 ? STAGGER_DMG_MULT : 1;
-  }
-
-  private ccOf(id: string): CcState {
-    let s = this.cc.get(id);
-    if (!s) {
-      s = { stun: 0, freeze: 0, launch: 0, launchMax: 0, slow: 0, slowMult: 1, stagger: 0 };
-      this.cc.set(id, s);
-    }
-    return s;
+    return this.crowd.isStaggered(id) ? STAGGER_DMG_MULT : 1;
   }
 
   // ---------- zones ----------
@@ -289,16 +221,7 @@ export class SkillRuntime {
 
   // ---------- frame ----------
   tick(dt: number, host: SkillHost) {
-    for (const [id, s] of this.cc) {
-      s.stun = Math.max(0, s.stun - dt);
-      s.freeze = Math.max(0, s.freeze - dt);
-      s.launch = Math.max(0, s.launch - dt);
-      if (s.launch <= 0) s.launchMax = 0;
-      s.slow = Math.max(0, s.slow - dt);
-      if (s.slow <= 0) s.slowMult = 1;
-      s.stagger = Math.max(0, s.stagger - dt);
-      if (s.stun + s.freeze + s.launch + s.slow + s.stagger <= 0) this.cc.delete(id);
-    }
+    this.crowd.tick(dt);
     this.counterRemaining = Math.max(0, this.counterRemaining - dt);
     if (this.counterRemaining <= 0) this.counterDef = null;
     this.critPrimedRemaining = Math.max(0, this.critPrimedRemaining - dt);

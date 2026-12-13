@@ -162,7 +162,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { accountId } = await requireSession(req);
     if (!artChanges.take(accountId)) throw new ApiError(429, 'rate_limited', '사진을 너무 자주 바꿨어요. 잠시 후 다시 시도해 주세요.');
     const { playId, kind, image } = parse(artBody, req.body);
-    await saveArt(db, readSessionCookie(config, req), playId, kind, image);
+    plaza.artChanged(await saveArt(db, readSessionCookie(config, req), playId, kind, image));
     res.json({ ok: true });
   }));
   // Others' pictures are shown only to the people they are in a dungeon with.

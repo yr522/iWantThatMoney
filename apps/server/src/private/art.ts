@@ -36,7 +36,8 @@ export async function readArt(db: Database, characterId: string): Promise<Partia
   return Object.fromEntries(rows.map((r) => [r.kind, r.image]));
 }
 
-export async function saveArt(db: Database, token: string | undefined, playId: string, kind: CustomArtKind, image: string | null): Promise<void> {
+/** Returns whose picture it was. */
+export async function saveArt(db: Database, token: string | undefined, playId: string, kind: CustomArtKind, image: string | null): Promise<string> {
   if (image !== null) {
     const data = Buffer.from(image, 'base64');
     const size = data.length <= ART_MAX_BYTES ? jpegSize(data) : null;
@@ -45,7 +46,7 @@ export async function saveArt(db: Database, token: string | undefined, playId: s
       throw new ApiError(400, 'invalid_image', '저장할 수 없는 사진이에요. 다른 사진으로 다시 해 주세요.');
     }
   }
-  await withActivePlay(db, token, playId, async (tx, { id }) => {
+  return withActivePlay(db, token, playId, async (tx, { id }) => {
     if (image === null) await tx.delete(characterArt).where(and(eq(characterArt.characterId, id), eq(characterArt.kind, kind)));
     else {
       await tx
@@ -53,5 +54,6 @@ export async function saveArt(db: Database, token: string | undefined, playId: s
         .values({ characterId: id, kind, image })
         .onConflictDoUpdate({ target: [characterArt.characterId, characterArt.kind], set: { image, updatedAt: sql`now()` } });
     }
+    return id;
   });
 }

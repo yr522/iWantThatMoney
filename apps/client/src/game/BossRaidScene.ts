@@ -2,6 +2,7 @@ import * as PIXI from 'pixi.js';
 import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem, PotionId } from '@moratorium/shared';
 import {
   BOSS_ROSTER,
+  CrowdControl,
   MP_REGEN_PER_SEC,
   POTION_COOLDOWN_SEC,
   POTION_DEFS,
@@ -192,7 +193,8 @@ export class BossRaidScene {
   private skillSlots: (ClassSkillDef | null)[] = [];
   private skillTimers = new SkillSlotTimers();
   /** CC / ground zones / channel / counter state for P2 skills (docs/13 §4). */
-  private skillRt = new SkillRuntime();
+  private crowd = new CrowdControl();
+  private skillRt = new SkillRuntime(this.crowd);
   private skillHost: SkillHost = this.createSkillHost();
   private zoneLayer = new PIXI.Graphics();
   private dashCd = 0;
@@ -501,6 +503,7 @@ export class BossRaidScene {
       this.activeCutIn = {
         id: this.cutInSeq,
         slot: 0,
+        isSelf: true,
         speakerName: this.profile.nickname,
         skillName: skill.name,
         accentColor: skill.color,
@@ -1019,11 +1022,11 @@ export class BossRaidScene {
       const dyb = this.py - this.bossY;
       const distB = Math.hypot(dxb, dyb);
       // Boss CC (resisted: stun/freeze ×0.3, slow ≥60% speed). Already-cast telegraphs still land.
-      const bossCanAct = this.skillRt.canAct(BOSS_TARGET_ID);
+      const bossCanAct = this.crowd.canAct(BOSS_TARGET_ID);
       if (this.telegraphs.length === 0 && bossCanAct) {
         this.bossFacing = dxb >= 0 ? 1 : -1;
         if (distB > 135) {
-          const bSpd = (this.bossPhase === 2 ? 105 : 78) * this.skillRt.moveMult(BOSS_TARGET_ID);
+          const bSpd = (this.bossPhase === 2 ? 105 : 78) * this.crowd.moveMult(BOSS_TARGET_ID);
           this.bossX += (dxb / distB) * bSpd * dt;
           this.bossY = Math.max(ARENA_MIN_Y + 15, Math.min(ARENA_MAX_Y - 15, this.bossY + (dyb / distB) * bSpd * 0.7 * dt));
         }

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
-  PARTY_CHAT_MAX, computeCombatPower, partyUltimate, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  PARTY_CHAT_MAX, computeCombatPower, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
   type ChatMessage, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
@@ -34,7 +34,6 @@ interface Limits {
   move: TokenBucket;
   chat: TokenBucket;
   other: TokenBucket;
-  skill: TokenBucket;
 }
 
 /** A connection whose session and tab are being confirmed. It receives and sends nothing yet. */
@@ -112,6 +111,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const p = players.get(id);
       if (p) send(p, JSON.stringify(payload));
     },
+    sendRaw: (id, data) => {
+      const p = players.get(id);
+      if (p) send(p, data);
+    },
     onEnter: (id) => {
       const p = players.get(id);
       if (!p) return;
@@ -125,7 +128,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (!parties.inDungeon(p.snapshot.id)) return;
     parties.leave(p.snapshot.id);
     broadcast({ type: 'player_join', player: p.snapshot }, p.snapshot.id);
+    // Movement in the plaza was not sent to them meanwhile.
+    send(p, JSON.stringify(positionsOf(inPlaza())));
   }
+
+  const positionsOf = (list: Player[]) => ({
+    type: 'tick',
+    positions: list.map(({ snapshot: s }) => ({ id: s.id, x: Math.round(s.x), y: Math.round(s.y), facing: s.facing, moving: s.moving })),
+  });
 
   async function contributeLight(amount: number) {
     const [row] = await db
@@ -163,9 +173,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'party_chat' && typeof msg.text === 'string') {
       const text = msg.text.trim().slice(0, PARTY_CHAT_MAX);
       if (text && p.limits.chat.take()) parties.toOthers(s.id, { type: 'party_chat', id: s.id, text });
-    } else if (msg.type === 'party_skill') {
-      const skill = partyUltimate(s.classId, msg.skillId);
-      if (skill && p.limits.skill.take()) parties.toOthers(s.id, { type: 'party_skill', id: s.id, skillId: skill.id });
+    } else if (msg.type === 'party_act') {
+      parties.huntOf(s.id)?.act(s.id, msg);
+    } else if (msg.type === 'party_away') {
+      parties.huntOf(s.id)?.away(s.id);
+    } else if (msg.type === 'party_speed') {
+      if ((msg.speed === 1 || msg.speed === 2) && p.limits.other.take()) parties.huntOf(s.id)?.setSpeed(msg.speed);
     } else if (msg.type === 'move') {
       if (parties.inDungeon(s.id)) return;
       // A stop must never be dropped, or the character would keep walking on other screens.
@@ -199,7 +212,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function limitsFor(accountId: string): Limits {
     let limits = limitsByAccount.get(accountId);
     if (!limits) {
-      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), skill: new TokenBucket(1 / 5, 2) };
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10) };
       limitsByAccount.set(accountId, limits);
     }
     return limits;
@@ -303,10 +316,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const moved = [...players.values()].filter((p) => p.moved);
     if (!moved.length) return;
     for (const p of moved) p.moved = false;
-    broadcast({
-      type: 'tick',
-      positions: moved.map(({ snapshot: s }) => ({ id: s.id, x: Math.round(s.x), y: Math.round(s.y), facing: s.facing, moving: s.moving })),
-    });
+    const data = JSON.stringify(positionsOf(moved));
+    for (const p of inPlaza()) send(p, data);
   }, TICK_MS);
 
   const heartbeat = setInterval(() => {
@@ -346,6 +357,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     notify,
     disconnect,
     together: parties.together,
+    /** A character's pictures changed: those who can see them load them again. */
+    artChanged: (characterId: string) => parties.toOthers(characterId, { type: 'party_art', id: characterId }),
     online: () => players.size,
     async load() {
       const [row] = await db.select().from(worldState).where(eq(worldState.key, WORLD_LIGHT_KEY));

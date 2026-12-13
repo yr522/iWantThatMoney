@@ -1,6 +1,6 @@
 import { DUNGEON_SELECT_LIST, type DungeonZoneDef } from '@moratorium/shared';
 import { GEAR_ICONS_BY_NAME, GEAR_ICONS_BY_SLOT, SHOP_POTION_ICONS, UI_ICONS } from '../config/iconRegistry';
-import { ALLY_ART, CUSTOM_ART_SPECS } from './customArt';
+import { SEAT_ART } from './customArt';
 
 /** Loaded pictures are kept referenced, so the browser shows them at once instead of asking for them again. */
 const held = new Map<string, Promise<void>>();
@@ -37,8 +37,7 @@ export function preloadUiImages() {
     ...gear.flatMap((icon) => (icon ? [icon.src] : [])),
     ...Object.values(SHOP_POTION_ICONS),
     ...DUNGEON_SELECT_LIST.map((z) => z.assets.preview),
-    ...Object.values(CUSTOM_ART_SPECS).map((s) => s.fallbackUrl),
-    ...ALLY_ART.flatMap((a) => [a.portrait, a.cutIn]),
+    ...SEAT_ART.flatMap((a) => [a.portrait, a.cutIn]),
   ]);
 }
 

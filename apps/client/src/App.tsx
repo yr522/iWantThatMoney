@@ -15,6 +15,7 @@ import type {
   MarketListing,
   OutfitId,
   PlazaPlayerSnapshot,
+  Seat,
   PotionId,
   CraftedPotionId,
   PotionSettings,
@@ -90,7 +91,7 @@ import {
 } from './game/viewport';
 import { messageOf, RequestError } from './network/api';
 import type { OnlineStart } from './network/online';
-import { PlazaNetworkClient } from './network/plazaClient';
+import { PlazaNetworkClient, type PartyView } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
@@ -367,40 +368,37 @@ export function App({ online }: AppProps) {
   useEffect(() => (session ? connectArt(session) : undefined), [session]);
 
   // Matching (docs/17-auto-match.md): matched players of the current run, kept across retries.
-  const partyRef = useRef<PartyMember[]>([]);
-  const updateParty = (members: PartyMember[]) => {
-    partyRef.current = members;
-    dungeonSceneRef.current?.setMembers(members);
+  const partyRef = useRef<{ seat: Seat; members: PartyMember[] }>({ seat: 0, members: [] });
+  const updateParty = (members: PartyMember[], seat = partyRef.current.seat) => {
+    partyRef.current = { seat, members };
+    dungeonSceneRef.current?.setMembers(seat, members);
   };
-  /** Party messages that arrived while the dungeon was still being set up. */
-  const earlyPartyRef = useRef<Array<(scene: DungeonScene) => void>>([]);
-  const withDungeon = (action: (scene: DungeonScene) => void) => {
-    if (dungeonSceneRef.current) action(dungeonSceneRef.current);
-    else earlyPartyRef.current.push(action);
-  };
+  /** Party chat that arrived while the dungeon was still being set up. */
+  const earlyChatRef = useRef<Array<[id: string, text: string]>>([]);
   const loadPartyArt = (id: string, attempt = 0) => {
-    const stillHere = () => partyRef.current.some((m) => m.id === id);
+    const stillHere = () => partyRef.current.members.some((m) => m.id === id);
     session?.partyArt(id).then(
-      (art) => stillHere() && updateParty(partyRef.current.map((m) => (m.id === id ? { ...m, art } : m))),
-      () => {
-        if (attempt < 3) window.setTimeout(() => stillHere() && loadPartyArt(id, attempt + 1), 3000);
-      },
+      (art) => stillHere() && updateParty(partyRef.current.members.map((m) => (m.id === id ? { ...m, art } : m))),
+      () => window.setTimeout(() => stillHere() && loadPartyArt(id, attempt + 1), Math.min(30_000, 2000 * 2 ** attempt)),
     );
   };
-  const joinParty = (players: PlazaPlayerSnapshot[]) => {
-    const known = partyRef.current;
-    updateParty(players.map(({ id, nickname, classId, appearance }) => known.find((m) => m.id === id) ?? { id, nickname, classId, appearance, art: {} }));
-    for (const m of partyRef.current) if (!known.includes(m)) loadPartyArt(m.id);
+  const joinParty = ({ others, seats }: PartyView) => {
+    const known = partyRef.current.members;
+    updateParty(
+      others.map(({ id, nickname, classId, appearance }) => known.find((m) => m.id === id) ?? { id, seat: seats[id] ?? 0, nickname, classId, appearance, art: {} }),
+      (profile && seats[profile.id]) ?? 0,
+    );
+    for (const m of partyRef.current.members) if (!known.includes(m)) loadPartyArt(m.id);
   };
 
   const [match, setMatch] = useState<MatchWait | null>(null);
   const matchTimerRef = useRef(0);
-  const startDungeon = (zoneId: DungeonZoneId, others: PlazaPlayerSnapshot[]) => {
+  const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }) => {
     window.clearTimeout(matchTimerRef.current);
     setMatch(null);
-    partyRef.current = [];
-    earlyPartyRef.current = [];
-    joinParty(others);
+    partyRef.current = { seat: 0, members: [] };
+    earlyChatRef.current = [];
+    joinParty(party);
     setSelectedZoneId(zoneId);
     setDungeonSelectOpen(false);
     setPhotoMode(false);
@@ -412,12 +410,12 @@ export function App({ online }: AppProps) {
     window.clearTimeout(matchTimerRef.current);
     matchTimerRef.current = window.setTimeout(() => {
       netRef.current?.enterDungeon(zoneId);
-      startDungeon(zoneId, []);
+      startDungeon(zoneId);
     }, ms + 3000);
   };
   const startMatch = (zoneId: DungeonZoneId) => {
     // The demo has nobody to wait for.
-    if (!session) return startDungeon(zoneId, []);
+    if (!session) return startDungeon(zoneId);
     warmZone(DUNGEON_ZONES[zoneId]);
     waitForMatch(zoneId, MATCH_WAIT_MS, []);
     netRef.current?.joinMatch(zoneId);
@@ -693,9 +691,13 @@ export function App({ online }: AppProps) {
       onMatchWait: waitForMatch,
       onPartyStart: startDungeon,
       onPartySync: joinParty,
-      onPartyLeft: (id) => updateParty(partyRef.current.filter((m) => m.id !== id)),
-      onPartyChat: (id, text) => withDungeon((scene) => scene.memberChat(id, text)),
-      onPartySkill: (id, skillId) => withDungeon((scene) => scene.memberUltimate(id, skillId)),
+      onPartyLeft: (id) => updateParty(partyRef.current.members.filter((m) => m.id !== id)),
+      onPartyChat: (id, text) => {
+        if (dungeonSceneRef.current) dungeonSceneRef.current.memberChat(id, text);
+        else earlyChatRef.current.push([id, text]);
+      },
+      onPartyWorld: (state) => dungeonSceneRef.current?.receiveWorld(state),
+      onPartyArt: (id) => loadPartyArt(id),
       onMail: () => {
         refreshLetters();
         contributeLight(0);
@@ -715,7 +717,7 @@ export function App({ online }: AppProps) {
   useEffect(() => {
     if (screen === 'dungeon') netRef.current?.enterDungeon(selectedZoneId);
     else {
-      partyRef.current = [];
+      partyRef.current = { seat: 0, members: [] };
       netRef.current?.leaveDungeon();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -822,11 +824,20 @@ export function App({ online }: AppProps) {
               ),
           },
           selectedZoneId,
-          preview ? null : { members: partyRef.current, onUltimate: (id) => netRef.current?.sendPartySkill(id) },
+          preview
+            ? null
+            : {
+                ...partyRef.current,
+                send: (message) => netRef.current?.sendParty(message) ?? false,
+                onLost: () => {
+                  netRef.current?.leaveParty();
+                  updateParty([], 0);
+                },
+              },
         );
         dungeonSceneRef.current = scene;
         scene.init();
-        for (const action of earlyPartyRef.current.splice(0)) action(scene);
+        for (const [id, text] of earlyChatRef.current.splice(0)) scene.memberChat(id, text);
       } else if (screen === 'boss') {
         const scene = new BossRaidScene(
           app,
@@ -1672,7 +1683,7 @@ export function App({ online }: AppProps) {
             onRetry={() => handleExitDungeon(true, 'retry')}
             onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
             onSendPartyChat={(txt) => {
-              dungeonSceneRef.current?.sendPartyChat(txt, 0);
+              dungeonSceneRef.current?.sendPartyChat(txt);
               netRef.current?.sendPartyChat(txt);
             }}
             onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}

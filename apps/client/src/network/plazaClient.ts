@@ -1,5 +1,11 @@
-import type { ChatMessage, DungeonZoneId, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
+import type { ChatMessage, DungeonZoneId, EmoteId, PartyWorldState, PlazaPlayerSnapshot, Seat } from '@moratorium/shared';
+import { decodeWorld, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
+
+/** A matched party as the server describes it to one of its members. */
+export interface PartyView {
+  others: PlazaPlayerSnapshot[];
+  seats: Record<string, Seat>;
+}
 
 export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
@@ -10,13 +16,15 @@ export interface PlazaClientCallbacks {
   onWorldLightChange: (amount: number) => void;
   /** Who is waiting in this player's room, and how long until it starts. */
   onMatchWait: (zoneId: DungeonZoneId, ms: number, members: PlazaPlayerSnapshot[]) => void;
-  /** The wait is over. `others` is empty when nobody else came. */
-  onPartyStart: (zoneId: DungeonZoneId, others: PlazaPlayerSnapshot[]) => void;
+  /** The wait is over. Nobody else is in the party when no one came. */
+  onPartyStart: (zoneId: DungeonZoneId, party: PartyView) => void;
   /** The party as the server knows it after a reconnect; empty when it no longer exists. */
-  onPartySync: (others: PlazaPlayerSnapshot[]) => void;
+  onPartySync: (party: PartyView) => void;
   onPartyLeft: (playerId: string) => void;
   onPartyChat: (playerId: string, text: string) => void;
-  onPartySkill: (playerId: string, skillId: string) => void;
+  onPartyWorld: (state: PartyWorldState) => void;
+  /** A party member changed their pictures. */
+  onPartyArt: (playerId: string) => void;
   /** A letter arrived, or may have arrived while disconnected. */
   onMail: () => void;
   /** The server ended this tab on purpose; there is no reconnecting. */
@@ -48,6 +56,8 @@ export class PlazaNetworkClient {
   private requests = 0;
   /** Where this player is hunting; the server takes them off the plaza meanwhile. */
   private dungeon: DungeonZoneId | null = null;
+  /** Gave up waiting for the party; a late reconnect must not put this player back into it. */
+  private alone = false;
 
   constructor(
     private readonly url: string,
@@ -98,10 +108,10 @@ export class PlazaNetworkClient {
       this.sentPosition = '';
       this.sendPosition();
       if (this.sitting) this.send({ type: 'emote', emote: 'sit' });
-      const party = data.party as { members?: unknown } | undefined;
+      const party = this.alone ? undefined : (data.party as Record<string, unknown> | undefined);
       if (this.dungeon) {
         if (!party) this.send({ type: 'solo_dungeon', zoneId: this.dungeon });
-        this.cb.onPartySync(this.others(party?.members));
+        this.cb.onPartySync(this.partyView(party));
       } else if (party) {
         this.send({ type: 'party_leave' });
       }
@@ -152,20 +162,24 @@ export class PlazaNetworkClient {
       }
       this.dungeon = this.match.zoneId;
       this.match = null;
-      this.cb.onPartyStart(this.dungeon, this.others(data.members));
+      this.alone = false;
+      this.cb.onPartyStart(this.dungeon, this.partyView(data));
     } else if (data.type === 'party_member_left') {
       this.cb.onPartyLeft(String(data.id ?? ''));
     } else if (data.type === 'party_chat' && typeof data.text === 'string') {
       this.cb.onPartyChat(String(data.id ?? ''), data.text);
-    } else if (data.type === 'party_skill' && typeof data.skillId === 'string') {
-      this.cb.onPartySkill(String(data.id ?? ''), data.skillId);
+    } else if (data.type === 'party_world') {
+      if (this.dungeon && !this.alone) this.cb.onPartyWorld(decodeWorld(data));
+    } else if (data.type === 'party_art') {
+      this.cb.onPartyArt(String(data.id ?? ''));
     } else if (data.type === 'mail') {
       this.cb.onMail();
     }
   }
 
-  private others(raw: unknown): PlazaPlayerSnapshot[] {
-    return (Array.isArray(raw) ? raw : []).map(sanitizePlazaSnapshot).filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[];
+  private partyView(raw: Record<string, unknown> | undefined): PartyView {
+    const members = (Array.isArray(raw?.members) ? raw.members : []).map(sanitizePlazaSnapshot);
+    return { others: members.filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[], seats: (raw?.seats as Record<string, Seat> | undefined) ?? {} };
   }
 
   public get players(): PlazaPlayerSnapshot[] {
@@ -189,7 +203,15 @@ export class PlazaNetworkClient {
     this.sitting = false;
     if (this.dungeon) return;
     this.dungeon = zoneId;
+    this.alone = true;
     this.send({ type: 'solo_dungeon', zoneId });
+  }
+
+  /** Goes on without the matched party. */
+  public leaveParty() {
+    if (!this.dungeon) return;
+    this.alone = true;
+    this.send({ type: 'solo_dungeon', zoneId: this.dungeon });
   }
 
   public leaveDungeon() {
@@ -200,7 +222,8 @@ export class PlazaNetworkClient {
   }
 
   public sendPartyChat = (text: string): boolean => this.send({ type: 'party_chat', text });
-  public sendPartySkill = (skillId: string): boolean => this.send({ type: 'party_skill', skillId });
+  /** What this player does in the party's dungeon; see partyWire.ts. */
+  public sendParty = (message: object): boolean => this.send(message);
 
   private emitRemote() {
     this.cb.onStatusChange(this.welcomed, this.remoteMap.size + 1);

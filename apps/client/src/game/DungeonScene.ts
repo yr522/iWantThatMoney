@@ -5,13 +5,29 @@ import type {
   ClassSkillDef,
   DungeonZoneDef,
   DungeonZoneId,
-  DungeonZoneMobDef,
   EquipmentItem,
+  PartyCast,
+  PartyEvent,
+  PartySize,
+  PartyWorldState,
   PotionId,
+  Seat,
+  SeatState,
   StarterClassId,
+  WorldEnemy,
+  WorldEvent,
+  WorldStart,
 } from '@moratorium/shared';
 import {
+  ARENA_W,
   BAG_MAX_SLOTS,
+  DungeonWorld,
+  PARTY_EXP_BONUS,
+  PARTY_SEND_MS,
+  ROAD_BOTTOM_Y,
+  ROAD_TOP_Y,
+  getSkillDef,
+  telegraphSec,
   BOSS_EPIC_PITY_THRESHOLD,
   DAYLIGHT_BLESSING_MULT,
   DUNGEON_ZONES,
@@ -20,14 +36,12 @@ import {
   POTION_COOLDOWN_SEC,
   migratePotionsV1,
   RARITY_META,
-  STARTER_CLASSES,
   BASE_CRIT_DAMAGE_MULT,
   computeCharacterStats,
   dismantleItems,
   getRemainingDaylightBlessingSec,
   getPrimarySkill,
   getUltimateSkill,
-  partyUltimate,
   AUTO_STANDOFF_MELEE,
   AUTO_STANDOFF_RANGED,
   AutoEngageGate,
@@ -41,7 +55,6 @@ import {
   computeEnemyHitDamage,
   COMPANION_HEAL,
   getZoneKillRewards,
-  stageScale,
   gearOrbChance,
   LOOT_ORB_TABLE,
   MOB_LOOT_POOL_SIZE,
@@ -53,10 +66,13 @@ import {
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { ALLY_ART, CUSTOM_ART_SPECS, type CustomArt } from './customArt';
+import { isCutInOn } from './combatPrefs';
+import { SEAT_ART, type CustomArt } from './customArt';
+import { SharedWorld } from './sharedWorld';
+import type { SkillCutInData } from '../components/CombatHudShared';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
-import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
+import { castCounterStrike, castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillTarget } from './skillRuntime';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
 /** Pixi `label` shared by every in-world UI object. */
@@ -70,29 +86,17 @@ export interface LootNotification {
 }
 
 export interface DungeonPartyMemberSnapshot {
-  slot: 0 | 1 | 2 | 3;
+  /** Place in the party; 0 is 1P. */
+  slot: Seat;
   id: string;
   nickname: string;
   classId: StarterClassId;
-  className: string;
   hp: number;
   maxHp: number;
-  mp: number;
-  maxMp: number;
   portraitUrl: string;
   cutInUrl: string;
   isSelf: boolean;
   bubbleText: string | null;
-  bubbleAge: number;
-}
-
-export interface SkillCutInSnapshot {
-  id: number;
-  slot: 0 | 1 | 2 | 3;
-  speakerName: string;
-  skillName: string;
-  cutInUrl: string;
-  accentColor: string;
 }
 
 export interface DungeonHudSnapshot {
@@ -149,77 +153,105 @@ export interface DungeonHudSnapshot {
   blessingActive: boolean;
   blessingRemainingSec: number;
   partyMembers: DungeonPartyMemberSnapshot[];
-  activeCutIn: SkillCutInSnapshot | null;
-  lastSpeakerSlot: 0 | 1 | 2 | 3 | null;
+  activeCutIn: SkillCutInData | null;
+  lastSpeakerSlot: Seat | null;
+  /** The connection to the party's dungeon is lost for now. */
+  reconnecting: boolean;
 }
 
-/** A matched player. Everything they do besides ultimates and chat is computed here, like an AI companion. */
+/** A matched player. */
 export interface PartyMember {
   id: string;
+  seat: Seat;
   nickname: string;
   classId: StarterClassId;
   appearance: AvatarAppearance;
   art: CustomArt;
 }
 
+/** The server runs the dungeon of a matched party (docs/18-party-combat.md). */
 export interface PartyLink {
+  /** This player's own place. */
+  seat: Seat;
+  /** The others. */
   members: PartyMember[];
-  /** This player used an ultimate. */
-  onUltimate: (skillId: string) => void;
+  /** False when there is no connection. */
+  send: (message: object) => boolean;
+  /** No news for so long that this player goes on alone. */
+  onLost: () => void;
 }
 
-/** A party member's ultimate that can't be shown within this time (another cut-in, no enemy) is dropped. */
-const PENDING_ULT_SEC = 8;
+/** Without news for this long the HUD says so. */
+const SILENT_SEC = 3;
+/** Without news for this long the own character waits, so nothing is spent on a fight that stands still. */
+const HOLD_SEC = 1;
+/** The server has given the place away by now (20 s). */
+const LOST_SEC = 25;
+/** Another player's cut-in that has to wait longer for its turn is dropped. */
+const CUT_IN_WAIT_SEC = 3;
+const CUT_IN_SEC = 1.65;
 
-interface PartyCompanionEntity {
-  slot: 1 | 2 | 3;
-  id: string;
-  nickname: string;
-  classId: StarterClassId;
-  portraitUrl: string;
-  cutInUrl: string;
-  x: number;
-  y: number;
-  homeOffsetX: number;
-  homeOffsetY: number;
-  facing: 1 | -1;
-  hp: number;
-  maxHp: number;
-  mp: number;
-  maxMp: number;
-  atkCd: number;
-  skillCd: number;
-  ultCd: number;
-  /** Healer companions only: own heal cooldown (COMPANION_HEAL). */
-  healCd: number;
-  /** Matched players only: the ultimate they just used, waiting to be played. */
-  pendingUlt: { skill: ClassSkillDef; ttl: number } | null;
-  isPlayer: boolean;
-  animTimer: number;
-  frame: number;
-  attackAnimTimer: number;
+/** Where each place stands in the formation, relative to 1P's home. */
+const HOME = { x: 440, y: 430 };
+const FORMATION: ReadonlyArray<{ x: number; y: number }> = [
+  { x: 0, y: 0 },
+  { x: -72, y: 28 },
+  { x: -36, y: -34 },
+  { x: -98, y: -22 },
+];
+
+/** A character other than the player's own. */
+interface Avatar {
   container: PIXI.Container;
   sprite: PIXI.Sprite;
   hpBar: PIXI.Graphics;
   textures: Record<string, PIXI.Texture>;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  animTimer: number;
+  attackAnimTimer: number;
+}
+
+/** An AI ally of someone hunting alone. */
+interface CompanionEntity extends Avatar {
+  slot: 1 | 2 | 3;
+  id: string;
+  nickname: string;
+  classId: StarterClassId;
+  hp: number;
+  maxHp: number;
+  atkCd: number;
+  skillCd: number;
+  ultCd: number;
+  /** Healers only: own heal cooldown (COMPANION_HEAL). */
+  healCd: number;
   lines: string[];
 }
 
-const DEFAULT_PARTY_SIZE = 2;
-const PARTY_EXP_BONUS: Record<1 | 2 | 3 | 4, number> = {
-  1: 0,
-  2: 15,
-  3: 30,
-  4: 50,
-};
+/** A matched player as the server describes them. Their skills are replayed here without any effect on the fight. */
+interface MateEntity extends Avatar {
+  member: PartyMember;
+  state: SeatState;
+  hp: number;
+  /** "자리 비움" or "쓰러짐" over their head. */
+  stateTag: PIXI.Text;
+  effects: SkillRuntime;
+  effectsHost: SkillHost;
+  zoneG: PIXI.Graphics;
+}
 
+/** Replayed skills stun nobody. */
+const NO_CROWD: CrowdControlSink = { apply: () => {}, isStaggered: () => false, tick: () => {} };
+
+const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer';
+
+const DEFAULT_PARTY_SIZE = 2;
 const COMPANION_PRESETS: Array<{
   slot: 1 | 2 | 3;
   id: string;
   nickname: string;
   classId: StarterClassId;
-  homeOffsetX: number;
-  homeOffsetY: number;
   appearance: AvatarAppearance;
   lines: string[];
 }> = [
@@ -228,8 +260,6 @@ const COMPANION_PRESETS: Array<{
     id: 'ally_ria',
     nickname: '성녀 리아',
     classId: 'healer',
-    homeOffsetX: -72,
-    homeOffsetY: 28,
     appearance: {
       hairStyle: 'long_straight',
       outfit: 'healer_robe',
@@ -249,8 +279,6 @@ const COMPANION_PRESETS: Array<{
     id: 'ally_kai',
     nickname: '창공 카이',
     classId: 'swordsman',
-    homeOffsetX: -36,
-    homeOffsetY: -34,
     appearance: {
       hairStyle: 'short_tousled',
       outfit: 'dawn_paladin',
@@ -270,8 +298,6 @@ const COMPANION_PRESETS: Array<{
     id: 'ally_noah',
     nickname: '별빛 노아',
     classId: 'mage',
-    homeOffsetX: -98,
-    homeOffsetY: -22,
     appearance: {
       hairStyle: 'high_ponytail',
       outfit: 'starlight_dress',
@@ -288,32 +314,15 @@ const COMPANION_PRESETS: Array<{
   },
 ];
 
+/** Simple shapes shown until the picture has loaded. */
 type MobKind = 'slime_green' | 'slime_gold' | 'goblin' | 'collector' | 'boss';
+const MOB_KINDS: readonly MobKind[] = ['slime_green', 'goblin', 'collector', 'slime_gold'];
 
-interface EnemyEntity {
-  id: string;
+/** How an enemy of the world looks here. */
+interface EnemyView {
   kind: MobKind;
-  name: string;
-  isBoss: boolean;
-  x: number;
-  y: number;
-  vx: number; // knockback velocity!
-  hp: number;
-  maxHp: number;
-  atk: number;
-  speed: number;
-  facing: 1 | -1;
-  attackTimer: number;
-  telegraphTimer: number;
-  telegraphX: number;
-  telegraphY: number;
-  telegraphRadius: number;
   hurtFlash: number;
   squashTimer: number;
-  phase: number;
-  expMult: number;
-  /** stageScale() at spawn — multiplies every reward of this kill (docs/11 §15). */
-  rewardScale: number;
   container: PIXI.Container;
   bodyG: PIXI.Graphics;
   sprite?: PIXI.Sprite;
@@ -367,13 +376,8 @@ interface VfxEntity {
   hitIds?: Set<string>;
 }
 
-const ARENA_W = 1120;
 /** World units visible across an upright phone screen. */
 const PORTRAIT_VIEW_W = 520;
-const ROAD_TOP_Y = 350;
-const ROAD_BOTTOM_Y = 505;
-const KILLS_PER_BOSS = 10;
-
 
 export class DungeonScene {
   private app: PIXI.Application;
@@ -408,8 +412,8 @@ export class DungeonScene {
   private playerBarsG = new PIXI.Graphics();
   private playerTextures: Record<string, PIXI.Texture> = {};
 
-  private px = 440;
-  private py = 430;
+  private px = HOME.x;
+  private py = HOME.y;
   private pFacing: 1 | -1 = 1;
   private hp = 200;
   private maxHp = 200;
@@ -422,15 +426,14 @@ export class DungeonScene {
 
   // Endless side-scrolling & auto-hunt state
   private runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  private scrollX = 0;
   private midLoopW = ARENA_W;
-  private scrollSpeed = 0;
-  private encounterState: 'advancing' | 'engaged' = 'advancing';
+  /** How far the road had moved when it was last drawn. */
+  private shownScrollX = 0;
+  private roadMoves = false;
   private autoHunt = true;
-  private speedMult: 1 | 2 = 1;
   private paused = false;
-  private get stage(): number { return this.bossDefeatedCount + 1; }
-  private bossCountdown = KILLS_PER_BOSS;
+  /** Enemies, road and cycle: computed here when hunting alone, by the server for a matched party. */
+  private world: DungeonWorld | SharedWorld;
   private elapsedSec = 0;
   private blessingRemainingSec = 0;
   private blessingUsedSec = 0;
@@ -463,7 +466,11 @@ export class DungeonScene {
   /** Abandons a ranged step-in that doesn't produce its cast (docs/13 §12). */
   private engageGate = new AutoEngageGate();
   /** CC / ground zones / channel / counter state for P2 skills (docs/13 §4). */
-  private skillRt = new SkillRuntime();
+  private skillRt = new SkillRuntime({
+    apply: (id, _isBoss, cc) => this.world.applyCc(id, cc),
+    isStaggered: (id) => this.world.enemies.some((e) => e.id === id && e.staggered),
+    tick: () => {},
+  });
   private skillHost: SkillHost = this.createSkillHost();
   private zoneLayer = new PIXI.Graphics();
   private dashCd = 0;
@@ -472,25 +479,28 @@ export class DungeonScene {
   private screenShake = 0;
   private shakeCooldown = 0;
   private hitStopTimer = 0;
-  private spawnCooldown = 0.6;
   private animTimer = 0;
   private frame = 0;
   private status: 'fighting' | 'defeat' = 'fighting';
 
   // 1~4P Party Co-op, Chat Bubbles & Ultimate Skill Cut-in state
-  private partySize: 1 | 2 | 3 | 4 = DEFAULT_PARTY_SIZE;
-  /** Matched players still in the party. Without any, AI companions fill the party. */
-  private members: PartyMember[] = [];
-  private companions: PartyCompanionEntity[] = [];
+  private seat: Seat = 0;
+  private ownTag: PIXI.Text | null = null;
+  /** Matched players still in the party. Without any, AI companions fill it up. */
+  private mates: MateEntity[] = [];
+  private companions: CompanionEntity[] = [];
+  /** Until the server hears from this player again. */
+  private tellTimer = 0;
   private partyBubbles: Record<number, { text: string; timer: number }> = {};
-  private lastSpeakerSlot: 0 | 1 | 2 | 3 | null = null;
+  private lastSpeakerSlot: Seat | null = null;
   private lastSpeakerTimer = 0;
   private banterTimer = 4.5;
-  private activeCutIn: SkillCutInSnapshot | null = null;
+  private activeCutIn: SkillCutInData | null = null;
+  private waitingCutIns: Array<{ cutIn: SkillCutInData; ttl: number }> = [];
   private cutInTimer = 0;
   private cutInSeq = 0;
 
-  private enemies: EnemyEntity[] = [];
+  private enemyViews = new Map<string, EnemyView>();
   private lootDrops: LootDropEntity[] = [];
   private particles: ParticleEntity[] = [];
   private vfxList: VfxEntity[] = [];
@@ -503,6 +513,9 @@ export class DungeonScene {
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onVisibilityBound = () => {
+    if (document.hidden && this.world instanceof SharedWorld) this.party?.send({ type: 'party_away' });
+  };
 
   constructor(
     app: PIXI.Application,
@@ -513,13 +526,12 @@ export class DungeonScene {
     private readonly party: PartyLink | null = null,
   ) {
     this.app = app;
-    this.members = party?.members ?? [];
-    this.partySize = this.matchedPartySize();
     this.profile = profile;
     this.mealExpiry = profile.activeBuff?.expiresAt ?? 0;
     this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
     this.killRewards = getZoneKillRewards(this.zone, profile.level);
     this.onHudUpdate = onHudUpdate;
+    this.world = party?.members.length ? new SharedWorld(party.seat, party.send) : new DungeonWorld(this.zone, DEFAULT_PARTY_SIZE);
 
     // Single stat source shared with the combat power score (packages/shared/src/combatPower.ts)
     const stats = computeCharacterStats(profile, { includeBuff: true });
@@ -587,13 +599,14 @@ export class DungeonScene {
 
     this.buildScrollingForestAndRoad();
     this.buildPlayer();
-    this.rebuildPartyCompanions();
-    this.sendPartyChat('좋은 하루 보내!', 0);
-    this.spawnEncounterPack();
+    if (this.party?.members.length) this.joinParty(this.party.seat, this.party.members);
+    else this.rebuildCompanions();
+    this.sendPartyChat('좋은 하루 보내!');
     this.emitHud();
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
+    document.addEventListener('visibilitychange', this.onVisibilityBound);
     this.app.ticker.add(this.update, this);
   }
 
@@ -868,56 +881,98 @@ export class DungeonScene {
     this.entityLayer.addChild(this.playerContainer);
   }
 
-  private matchedPartySize(): 1 | 2 | 3 | 4 {
-    return this.members.length ? (Math.min(4, this.members.length + 1) as 2 | 3 | 4) : DEFAULT_PARTY_SIZE;
+  // ---------- party ----------
+
+  private get isHeld(): boolean {
+    return this.world instanceof SharedWorld && this.world.silentSec > HOLD_SEC;
   }
 
-  /** The matched players changed: someone left, or their pictures arrived. */
-  public setMembers(members: PartyMember[]) {
-    const before = this.members;
-    this.members = members;
-    for (const gone of before.filter((b) => !members.some((m) => m.id === b.id))) {
-      this.spawnFloatingText(this.px, this.py - 170, `${gone.nickname} 님이 던전을 나갔어요`, '#FFFDF8');
+  private get partySize(): PartySize {
+    return (1 + (this.mates.length || this.companions.length)) as PartySize;
+  }
+
+  /** News from the server about the party's dungeon. */
+  public receiveWorld(state: PartyWorldState) {
+    if (this.world instanceof SharedWorld) this.world.receive(state);
+  }
+
+  /** The matched players changed: someone left or came back, or their pictures arrived. */
+  public setMembers(seat: Seat, members: PartyMember[]) {
+    const ended = !members.length && this.world instanceof SharedWorld ? this.world : null;
+    const last = ended?.finish();
+    // While the others are still known: their last heal may be among it.
+    if (last) this.handleWorldEvents(last.events);
+    for (const gone of this.mates.filter((m) => !members.some((o) => o.id === m.member.id))) {
+      this.spawnFloatingText(this.px, this.py - 170, `${gone.member.nickname} 님이 던전을 나갔어요`, '#FFFDF8');
+      this.mates.splice(this.mates.indexOf(gone), 1);
+      this.removeMate(gone);
     }
-    if (before.length === members.length && before.every((m, i) => m.id === members[i].id)) {
-      for (const c of this.companions) {
-        const member = members.find((m) => m.id === c.id);
-        if (member) Object.assign(c, this.artOf(member.art, c.slot));
-      }
-    } else {
-      this.partyBubbles = this.partyBubbles[0] ? { 0: this.partyBubbles[0] } : {};
-      this.lastSpeakerSlot = null;
-      // A cut-in of slot n must not end up next to someone else's name.
-      if (this.activeCutIn?.slot) this.activeCutIn = null;
-      this.partySize = this.matchedPartySize();
-      this.rebuildPartyCompanions();
-    }
+    if (members.length) {
+      if (!(this.world instanceof SharedWorld)) this.world = new SharedWorld(seat, this.party!.send);
+      this.joinParty(seat, members);
+    } else if (ended) this.continueAlone(ended, last?.start);
     this.emitHud();
   }
 
-  private artOf(art: CustomArt, slot: 1 | 2 | 3) {
-    return { portraitUrl: art.portrait ?? ALLY_ART[slot - 1].portrait, cutInUrl: art.cutIn ?? ALLY_ART[slot - 1].cutIn };
+  private joinParty(seat: Seat, members: PartyMember[]) {
+    if (!this.mates.length) {
+      this.clearCompanions();
+      this.clearEnemyViews();
+      this.takeSeat(seat);
+      this.px = HOME.x + FORMATION[seat].x;
+      this.py = HOME.y + FORMATION[seat].y;
+    }
+    for (const member of members) {
+      const mate = this.mates.find((m) => m.member.id === member.id);
+      if (mate) mate.member = member;
+      else this.mates.push(this.createMate(member));
+    }
+  }
+
+  /** The last of the party: the enemies and the cycle stay, the AI companion comes back. */
+  private continueAlone(shared: SharedWorld, start?: WorldStart) {
+    const world = new DungeonWorld(this.zone, DEFAULT_PARTY_SIZE, start);
+    world.scrollX = shared.scrollX;
+    world.speed = shared.speed;
+    this.world = world;
+    this.clearEnemyViews();
+    this.takeSeat(0);
+    this.rebuildCompanions();
+  }
+
+  private takeSeat(seat: Seat) {
+    const own = this.partyBubbles[this.seat];
+    this.partyBubbles = own ? { [seat]: own } : {};
+    this.lastSpeakerSlot = null;
+    this.activeCutIn = null;
+    this.waitingCutIns = [];
+    this.seat = seat;
+    this.ownTag?.destroy();
+    this.ownTag = null;
+    if (!(this.world instanceof SharedWorld)) return;
+    this.ownTag = this.createTag(`${seat + 1}P ${this.profile.nickname}`);
+    this.playerContainer.addChild(this.ownTag);
+  }
+
+  /** Someone without own pictures gets the ones of their place, the same on every screen. */
+  private artOf(art: CustomArt, slot: Seat) {
+    return { portraitUrl: art.portrait ?? SEAT_ART[slot].portrait, cutInUrl: art.cutIn ?? SEAT_ART[slot].cutIn };
   }
 
   public memberChat(id: string, text: string) {
-    const ally = this.companions.find((c) => c.id === id);
-    if (ally) this.sendPartyChat(text, ally.slot);
+    const mate = this.mates.find((m) => m.member.id === id);
+    if (mate) this.sendPartyChat(text, mate.member.seat);
   }
 
-  public memberUltimate(id: string, skillId: string) {
-    const ally = this.companions.find((c) => c.id === id);
-    const skill = ally && partyUltimate(ally.classId, skillId);
-    if (skill) ally.pendingUlt = { skill, ttl: PENDING_ULT_SEC };
-  }
-
-  public setPartySize(size: 1 | 2 | 3 | 4) {
-    if (this.partySize === size || this.members.length) return;
-    this.partySize = size;
-    this.rebuildPartyCompanions();
+  /** Testing with AI companions. */
+  public setPartySize(size: PartySize) {
+    if (this.partySize === size || !(this.world instanceof DungeonWorld)) return;
+    this.world.size = size;
+    this.rebuildCompanions(size);
     this.emitHud();
   }
 
-  public sendPartyChat(text: string, slot: 0 | 1 | 2 | 3 = 0) {
+  public sendPartyChat(text: string, slot: Seat = this.seat) {
     const trimmed = text.trim().slice(0, 65);
     if (!trimmed) return;
     this.partyBubbles[slot] = { text: trimmed, timer: 5.2 };
@@ -942,192 +997,185 @@ export class DungeonScene {
     }
   }
 
-  private triggerCutIn(
-    slot: 0 | 1 | 2 | 3,
-    speakerName: string,
-    skillName: string,
-    accentColor: string,
-    cutInUrl = CUSTOM_ART_SPECS.cutIn.fallbackUrl,
-  ) {
-    this.cutInSeq += 1;
-    this.activeCutIn = {
-      id: this.cutInSeq,
-      slot,
-      speakerName,
-      skillName,
-      cutInUrl,
-      accentColor,
-    };
-    this.cutInTimer = 1.65;
-    this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);
+  private showCutIn(cutIn: Omit<SkillCutInData, 'id' | 'accentColor'>, skill: ClassSkillDef) {
+    if (!isCutInOn()) return;
+    const next = { ...cutIn, id: ++this.cutInSeq, accentColor: skill.color };
+    if (!cutIn.isSelf && this.activeCutIn) {
+      this.waitingCutIns.push({ cutIn: next, ttl: CUT_IN_WAIT_SEC });
+      return;
+    }
+    this.activeCutIn = next;
+    this.cutInTimer = CUT_IN_SEC;
+    // A party goes on fighting, so only the own ultimate holds the screen for a moment.
+    if (cutIn.isSelf || !this.mates.length) this.hitStopTimer = Math.max(this.hitStopTimer, 0.24);
     this.emitHud();
   }
 
-  /** Companions who stay (same id) keep their place and cooldowns; only their slot may change. */
-  private rebuildPartyCompanions() {
-    const before = new Map(this.companions.map((c) => [c.id, c]));
-    for (const c of this.companions) {
-      this.entityLayer.removeChild(c.container);
-      Object.values(c.textures).forEach((t) => t.destroy(true));
-      c.container.destroy({ children: true });
-    }
-    this.companions = [];
-
-    const needed = this.partySize - 1;
-    for (let i = 0; i < needed; i++) {
-      const member = this.members[i];
-      // Matched players take over the place in the formation, not the character.
-      const preset = member
-        ? { ...COMPANION_PRESETS[i], id: member.id, nickname: member.nickname, classId: member.classId, appearance: member.appearance, lines: [] }
-        : COMPANION_PRESETS[i];
-      const textures: Record<string, PIXI.Texture> = {};
-      const make = (key: string, state: 'idle' | 'walk' | 'attack', frame: number) => {
-        const canvas = bakeAvatarCanvas(preset.appearance, state, frame);
-        const tex = PIXI.Texture.from(canvas);
-        tex.source.scaleMode = 'nearest';
-        textures[key] = tex;
-      };
-      make('idle_0', 'idle', 0);
-      make('idle_1', 'idle', 1);
-      for (let f = 0; f < 4; f++) make(`walk_${f}`, 'walk', f);
-      make('attack_0', 'attack', 0);
-      make('attack_1', 'attack', 1);
-
-      const container = new PIXI.Container();
-      const sprite = new PIXI.Sprite(textures['idle_0']);
-      sprite.anchor.set(0.5, 0.94);
-      sprite.scale.set(1.55);
-
-      const tag = new PIXI.Text({
-        text: `${preset.slot + 1}P ${preset.nickname}`,
-        style: {
-          fontFamily: 'Pretendard, sans-serif',
-          fontSize: 11,
-          fontWeight: '800',
-          fill: '#F3D17A',
-          stroke: { color: '#181622', width: 3 },
-        },
-      });
-      tag.anchor.set(0.5, 0);
-      tag.position.set(0, 4);
-
-      const hpBar = new PIXI.Graphics();
-      hpBar.label = tag.label = COMBAT_UI;
-      const allyShadow = createGroundShadow(26, 9);
-      container.addChild(allyShadow, sprite, hpBar, tag);
-      const startX = Math.max(90, this.px + preset.homeOffsetX);
-      const startY = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + preset.homeOffsetY));
-      container.position.set(startX, startY);
-      this.entityLayer.addChild(container);
-
-      this.companions.push({
-        slot: preset.slot,
-        id: preset.id,
-        nickname: preset.nickname,
-        classId: preset.classId,
-        ...this.artOf(member?.art ?? {}, preset.slot),
-        x: startX,
-        y: startY,
-        homeOffsetX: preset.homeOffsetX,
-        homeOffsetY: preset.homeOffsetY,
-        facing: 1,
-        hp: Math.round(this.maxHp * 0.9),
-        maxHp: Math.round(this.maxHp * 0.9),
-        mp: 100,
-        maxMp: 100,
-        atkCd: 0.4 + i * 0.25,
-        skillCd: 2.2 + i * 1.5,
-        ultCd: 5.5 + i * 4.2,
-        healCd: 0,
-        pendingUlt: null,
-        isPlayer: !!member,
-        animTimer: i * 1.3,
-        frame: 0,
-        attackAnimTimer: 0,
-        container,
-        sprite,
-        hpBar,
-        textures,
-        lines: preset.lines,
-      });
-      const same = before.get(preset.id);
-      if (same) {
-        const { x, y, facing, hp, mp, atkCd, skillCd, ultCd, healCd, pendingUlt } = same;
-        Object.assign(this.companions[i], { x, y, facing, hp, mp, atkCd, skillCd, ultCd, healCd, pendingUlt });
-        container.position.set(x, y);
-      }
-    }
+  private updateCutIns(rawDt: number) {
+    if (this.cutInTimer > 0 && (this.cutInTimer -= rawDt) <= 0) this.activeCutIn = null;
+    for (const w of this.waitingCutIns) w.ttl -= rawDt;
+    this.waitingCutIns = this.waitingCutIns.filter((w) => w.ttl > 0);
+    if (this.activeCutIn || !this.waitingCutIns.length) return;
+    this.activeCutIn = this.waitingCutIns.shift()!.cutIn;
+    this.cutInTimer = CUT_IN_SEC;
   }
 
-  private spawnEncounterPack() {
-    // Zone difficulty is fixed across cycles. Party size still affects HP and ATK.
-    const scaleMult = stageScale(this.stage);
-    const partyHpMult = 1 + (this.partySize - 1) * 0.55;
-    const partyAtkMult = 1 + (this.partySize - 1) * 0.14;
-    if (this.bossCountdown <= 0) {
-      const bossDef = this.zone.boss;
-      this.spawnEnemy(
-        'boss',
-        `${bossDef.name}`,
-        true,
-        ARENA_W + 40,
-        425,
-        Math.round(this.zone.bossBaseHp * scaleMult * partyHpMult),
-        Math.round(this.zone.bossBaseAtk * scaleMult * partyAtkMult),
-        88,
-        bossDef,
-      );
-      audioManager.playSunsetBell();
-      this.spawnFloatingText(ARENA_W * 0.55, 290, `⚠️ 보스 출현! ${bossDef.name}`, '#FFE07A');
-      this.screenShake = 0.28;
-      return;
-    }
-
-    const desiredPack = 2 + this.partySize; // 1P: 3, 2P: 4, 3P: 5, 4P: 6
-    const packSize = Math.min(desiredPack, Math.max(1, this.bossCountdown));
-    const zoneMobs = this.zone.mobs;
-    const fallbackKinds: MobKind[] = ['slime_green', 'goblin', 'collector', 'slime_gold'];
-    for (let i = 0; i < packSize; i++) {
-      const mobDef = zoneMobs[i % zoneMobs.length];
-      const kind = fallbackKinds[i % fallbackKinds.length];
-      const spawnX = ARENA_W + 20 + i * 48;
-      const spawnY = ROAD_TOP_Y + 30 + ((i * 42 + Math.random() * 28) % (ROAD_BOTTOM_Y - ROAD_TOP_Y - 44));
-      const hpW = mobDef.hpWeight ?? 1;
-      const atkW = mobDef.atkWeight ?? 1;
-      this.spawnEnemy(
-        kind,
-        mobDef.name,
-        false,
-        spawnX,
-        spawnY,
-        Math.round(this.zone.mobBaseHp * hpW * scaleMult * partyHpMult),
-        Math.round(this.zone.mobBaseAtk * atkW * scaleMult * partyAtkMult),
-        96 + Math.random() * 18,
-        mobDef,
-      );
-    }
+  private createTag(text: string): PIXI.Text {
+    const tag = new PIXI.Text({
+      text,
+      style: {
+        fontFamily: 'Pretendard, sans-serif',
+        fontSize: 11,
+        fontWeight: '800',
+        fill: '#F3D17A',
+        stroke: { color: '#181622', width: 3 },
+      },
+    });
+    tag.anchor.set(0.5, 0);
+    tag.position.set(0, 4);
+    tag.label = COMBAT_UI;
+    return tag;
   }
 
-  private spawnEnemy(
-    kind: MobKind,
-    name: string,
-    isBoss: boolean,
-    x: number,
-    y: number,
-    maxHp: number,
-    atk: number,
-    speed: number,
-    mobDef?: DungeonZoneMobDef,
-  ) {
+  private createAvatar(appearance: AvatarAppearance, name: string, slot: Seat): Avatar {
+    const textures: Record<string, PIXI.Texture> = {};
+    const make = (key: string, state: 'idle' | 'walk' | 'attack', frame: number) => {
+      const tex = PIXI.Texture.from(bakeAvatarCanvas(appearance, state, frame));
+      tex.source.scaleMode = 'nearest';
+      textures[key] = tex;
+    };
+    for (let f = 0; f < 2; f++) make(`idle_${f}`, 'idle', f);
+    for (let f = 0; f < 4; f++) make(`walk_${f}`, 'walk', f);
+    for (let f = 0; f < 2; f++) make(`attack_${f}`, 'attack', f);
+
     const container = new PIXI.Container();
-    const shadow = createGroundShadow(isBoss ? 44 : 24, isBoss ? 13 : 8);
+    const sprite = new PIXI.Sprite(textures['idle_0']);
+    sprite.anchor.set(0.5, 0.94);
+    sprite.scale.set(1.55);
+    const hpBar = new PIXI.Graphics();
+    hpBar.label = COMBAT_UI;
+    container.addChild(createGroundShadow(26, 9), sprite, hpBar, this.createTag(name));
+    const x = HOME.x + FORMATION[slot].x;
+    const y = HOME.y + FORMATION[slot].y;
+    container.position.set(x, y);
+    this.entityLayer.addChild(container);
+    return { container, sprite, hpBar, textures, x, y, facing: 1, animTimer: slot * 1.3, attackAnimTimer: 0 };
+  }
+
+  private destroyAvatar(a: Avatar) {
+    a.container.destroy({ children: true });
+    Object.values(a.textures).forEach((t) => t.destroy(true));
+  }
+
+  private drawAvatar(a: Avatar, dt: number, moving: boolean, hpRatio: number) {
+    a.attackAnimTimer = Math.max(0, a.attackAnimTimer - dt);
+    a.animTimer += dt * (moving ? 9.5 : 3);
+    const frame = Math.floor(a.animTimer);
+    if (a.attackAnimTimer > 0) a.sprite.texture = a.textures[`attack_${frame % 2}`];
+    else if (moving) a.sprite.texture = a.textures[`walk_${frame % 4}`];
+    else a.sprite.texture = a.textures[`idle_${frame % 2}`];
+    a.sprite.scale.x = 1.55 * a.facing;
+    // Overhead Red HP bar ONLY (the MP bar is the player's own)
+    drawOverheadBars(a.hpBar, -142, hpRatio, null, 50);
+    a.container.position.set(a.x, a.y);
+    a.container.zIndex = Math.round(a.y);
+  }
+
+  private createMate(member: PartyMember): MateEntity {
+    const zoneG = new PIXI.Graphics();
+    this.worldLayer.addChildAt(zoneG, this.worldLayer.getChildIndex(this.zoneLayer));
+    const avatar = this.createAvatar(member.appearance, `${member.seat + 1}P ${member.nickname}`, member.seat);
+    const stateTag = this.createTag('');
+    stateTag.position.set(0, -172);
+    avatar.container.addChild(stateTag);
+    const mate = { ...avatar, member, state: 'fighting', hp: 1, stateTag, effects: new SkillRuntime(NO_CROWD), zoneG } as MateEntity;
+    mate.effectsHost = this.createEffectsHost(mate);
+    return mate;
+  }
+
+  private removeMate(mate: MateEntity) {
+    const { seat } = mate.member;
+    this.destroyAvatar(mate);
+    mate.zoneG.destroy();
+    delete this.partyBubbles[seat];
+    if (this.lastSpeakerSlot === seat) this.lastSpeakerSlot = null;
+    if (this.activeCutIn?.slot === seat) this.activeCutIn = null;
+    this.waitingCutIns = this.waitingCutIns.filter((w) => w.cutIn.slot !== seat);
+  }
+
+  /** Shows another player's skill. What it did to the enemies comes from the server. */
+  private createEffectsHost(mate: MateEntity): SkillHost {
+    const { arenaW, tuning, fx } = this.skillHost;
+    return {
+      atk: 0,
+      maxHp: 0,
+      arenaW,
+      tuning,
+      player: () => ({ x: mate.x, y: mate.y, facing: mate.facing }),
+      // A dash arrives with the next position; until then effects start from where it leads.
+      setPlayerX: (x) => {
+        mate.x = x;
+      },
+      addInvuln: () => {},
+      setShield: () => {},
+      healPlayer: () => {},
+      targets: () => this.skillHost.targets(),
+      hitInRadius: () => [],
+      damageTarget: () => {},
+      moveTarget: () => {},
+      spawnProjectile: (x, y, vx, vy, _dmg, color) => this.spawnProjectile(x, y, vx, vy, 0, color),
+      fx: {
+        ...fx,
+        crescent: (x, y, r, i, o) => this.spawnCrescentSmear(x, y, r, i, o, mate.facing),
+        afterimage: () => this.spawnDashAfterimage(mate.x, mate.y),
+        // Someone else's hits must not shake this screen.
+        shake: () => {},
+      },
+    };
+  }
+
+  private clearCompanions() {
+    for (const c of this.companions) this.destroyAvatar(c);
+    this.companions = [];
+  }
+
+  private rebuildCompanions(size: PartySize = DEFAULT_PARTY_SIZE) {
+    this.clearCompanions();
+    this.companions = COMPANION_PRESETS.slice(0, size - 1).map(({ slot, id, nickname, classId, appearance, lines }, i) => ({
+      ...this.createAvatar(appearance, `${slot + 1}P ${nickname}`, slot),
+      slot,
+      id,
+      nickname,
+      classId,
+      x: Math.max(90, this.px + FORMATION[slot].x),
+      y: Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + FORMATION[slot].y)),
+      hp: Math.round(this.maxHp * 0.9),
+      maxHp: Math.round(this.maxHp * 0.9),
+      atkCd: 0.4 + i * 0.25,
+      skillCd: 2.2 + i * 1.5,
+      ultCd: 5.5 + i * 4.2,
+      healCd: 0,
+      lines,
+    }));
+  }
+
+  // ---------- enemies ----------
+
+  private clearEnemyViews() {
+    for (const view of this.enemyViews.values()) view.container.destroy({ children: true });
+    this.enemyViews.clear();
+  }
+
+  private createEnemyView({ isBoss, mob }: WorldEnemy): EnemyView {
+    const mobDef = isBoss ? this.zone.boss : this.zone.mobs[mob];
+    const kind: MobKind = isBoss ? 'boss' : MOB_KINDS[mob % MOB_KINDS.length];
+    const container = new PIXI.Container();
     const bodyG = new PIXI.Graphics();
     this.drawEnemySprite(bodyG, kind, false);
 
     const hpBar = new PIXI.Graphics();
-    const labelOffsetY = mobDef ? -(mobDef.heightPx + 14) : isBoss ? -148 : kind.startsWith('slime') ? -48 : -84;
     const label = new PIXI.Text({
-      text: name,
+      text: mobDef.name,
       style: {
         fontFamily: 'Pretendard, sans-serif',
         fontSize: isBoss ? 13 : 11,
@@ -1137,52 +1185,24 @@ export class DungeonScene {
       },
     });
     label.anchor.set(0.5, 1);
-    label.position.set(0, labelOffsetY);
+    label.position.set(0, -(mobDef.heightPx + 14));
 
     hpBar.label = label.label = COMBAT_UI;
-    container.addChild(shadow, bodyG, hpBar, label);
-    container.position.set(x, y);
+    container.addChild(createGroundShadow(isBoss ? 44 : 24, isBoss ? 13 : 8), bodyG, hpBar, label);
     this.entityLayer.addChild(container);
-
-    const entity: EnemyEntity = {
-      id: `en_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      kind,
-      name,
-      isBoss,
-      x,
-      y,
-      vx: 0,
-      hp: maxHp,
-      maxHp,
-      atk,
-      speed,
-      facing: -1,
-      attackTimer: isBoss ? 1.5 : 1.2 + Math.random() * 0.8,
-      telegraphTimer: 0,
-      telegraphX: x,
-      telegraphY: y,
-      telegraphRadius: isBoss ? 105 : 62,
-      hurtFlash: 0,
-      squashTimer: 0,
-      phase: 1,
-      expMult: 1 + PARTY_EXP_BONUS[this.partySize] / 100,
-      rewardScale: stageScale(this.stage),
-      container,
-      bodyG,
-      hpBar,
-    };
+    const view: EnemyView = { kind, hurtFlash: 0, squashTimer: 0, container, bodyG, hpBar };
 
     // Load high-craft pixel PNG sprite asynchronously (falls back cleanly to vector bodyG)
-    if (mobDef?.spriteUrl) {
+    if (mobDef.spriteUrl) {
       const attachSprite = (tex: PIXI.Texture) => {
-        if (this.destroyed || entity.hp <= 0 || container.destroyed) return;
+        if (this.destroyed || container.destroyed) return;
         const sp = new PIXI.Sprite(tex);
         sp.anchor.set(0.5, 0.96);
         const scale = mobDef.heightPx / Math.max(1, tex.height);
         sp.scale.set(scale);
         bodyG.visible = false;
         container.addChildAt(sp, 1);
-        entity.sprite = sp;
+        view.sprite = sp;
       };
       const cached = this.enemyTexCache.get(mobDef.spriteUrl);
       if (cached) {
@@ -1196,7 +1216,7 @@ export class DungeonScene {
       }
     }
 
-    this.enemies.push(entity);
+    return view;
   }
 
   private drawEnemySprite(g: PIXI.Graphics, kind: MobKind, flash: boolean) {
@@ -1268,9 +1288,10 @@ export class DungeonScene {
   }
 
   public toggleSpeed(): 1 | 2 {
-    this.speedMult = this.speedMult === 1 ? 2 : 1;
+    const next = this.world.speed === 1 ? 2 : 1;
+    this.world.setSpeed(next);
     this.emitHud();
-    return this.speedMult;
+    return next;
   }
 
   public togglePause(): boolean {
@@ -1284,7 +1305,10 @@ export class DungeonScene {
     this.virtualDir.y = dy;
   }
 
+  /** What the run earned. Loot still lying around counts too. */
   public getSessionSummary() {
+    this.handleWorldEvents(this.world instanceof SharedWorld ? this.world.takeKills() : this.world.takeEvents().filter((e) => e.type === 'kill'));
+    for (const l of this.lootDrops.splice(0)) this.collectLoot(l);
     return {
       runId: this.runId,
       zoneId: this.zone.id,
@@ -1312,25 +1336,31 @@ export class DungeonScene {
   }
 
   public triggerBasicAttack(fromUser = true) {
-    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused || this.basicAtkCd > 0) return;
+    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused || this.isHeld || this.basicAtkCd > 0) return;
     if (this.skillRt.isChanneling()) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
-    const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
-    if (isRanged) {
+    if (this.world instanceof SharedWorld) this.world.attack();
+    this.showBasicAttack(this.px, this.py, this.pFacing, this.profile.classId, Math.round(this.atk * 1.05));
+    if (!isRangedClass(this.profile.classId)) {
+      this.hitEnemiesInRadius(this.px + this.pFacing * 62, this.py, 108, Math.round(this.atk * 1.15), false);
+    }
+  }
+
+  private showBasicAttack(x: number, y: number, facing: 1 | -1, classId: StarterClassId, projectileDamage: number) {
+    if (isRangedClass(classId)) {
       audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 620, 0, Math.round(this.atk * 1.05), 0x7cc6fe);
+      this.spawnProjectile(x + facing * 28, y - 50, facing * 620, 0, projectileDamage, 0x7cc6fe);
     } else {
       audioManager.playSlash();
       // Big sweeping white-gold crescent smear (Final Destiny punch!)
-      this.spawnCrescentSmear(this.px + this.pFacing * 52, this.py - 46, 86, 0xfff8dc, 0xfacc15);
-      this.hitEnemiesInRadius(this.px + this.pFacing * 62, this.py, 108, Math.round(this.atk * 1.15), false);
+      this.spawnCrescentSmear(x + facing * 52, y - 46, 86, 0xfff8dc, 0xfacc15, facing);
     }
   }
 
   /** Casts the skill equipped in loadout `slot` (0..4). Empty / cooling / low-MP slots are ignored. */
   public triggerSkill(slot: number, fromUser = true) {
-    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused) return;
+    if ((fromUser && this.inputLocked) || this.status !== 'fighting' || this.paused || this.isHeld) return;
     const skill = this.skillSlots[slot];
     // Rooted while channeling (연환 검무): only dash can break it.
     if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
@@ -1341,10 +1371,10 @@ export class DungeonScene {
 
     // Trigger dramatic horizontal skill cut-in banner on Ultimates
     if (skill.slotType === 'ultimate') {
-      this.triggerCutIn(0, this.profile.nickname, skill.name, skill.color);
-      this.party?.onUltimate(skill.id);
+      this.showCutIn({ slot: this.seat, isSelf: true, speakerName: this.profile.nickname, skillName: skill.name, cutInUrl: SEAT_ART[this.seat].cutIn }, skill);
     }
 
+    if (this.world instanceof SharedWorld) this.world.cast(skill.id, this.px, this.py, this.pFacing);
     castSkill(skill, this.skillHost, this.skillRt);
     this.emitHud();
   }
@@ -1352,21 +1382,21 @@ export class DungeonScene {
   /** Seconds until the soonest enemy wind-up that covers the player lands (null when none). Feeds `incomingHit`. */
   private incomingHitSec(): number | null {
     let best: number | null = null;
-    for (const en of this.enemies) {
-      if (en.hp <= 0 || en.telegraphTimer <= 0) continue;
-      const rx = en.telegraphRadius;
-      const ry = rx * 0.52;
-      if (Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry) > 1) continue;
-      if (best === null || en.telegraphTimer < best) best = en.telegraphTimer;
+    for (const { telegraph } of this.world.enemies) {
+      if (telegraph && this.isInStrike(telegraph) && (best === null || telegraph.left < best)) best = telegraph.left;
     }
     return best;
+  }
+
+  private isInStrike({ x, y, radius }: { x: number; y: number; radius: number }): boolean {
+    return Math.hypot((this.px - x) / radius, (this.py - y) / (radius * 0.52)) <= 1;
   }
 
   /** Scene adapter for the shared skill runtime (docs/13 §4). Legacy tuning keeps pre-P2 numbers. */
   private createSkillHost(): SkillHost {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const scene = this;
-    const toTarget = (en: EnemyEntity): SkillTarget => ({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss });
+    const toTarget = (en: WorldEnemy): SkillTarget => ({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss });
     return {
       get atk() {
         return scene.atk;
@@ -1390,28 +1420,25 @@ export class DungeonScene {
         if (amount <= 0) return;
         scene.hp = Math.min(scene.maxHp, scene.hp + amount);
         scene.spawnFloatingText(scene.px, scene.py - 112, `+${amount}`, '#4ADE80');
+        if (scene.profile.classId === 'healer' && scene.world instanceof SharedWorld) scene.world.heal(amount / scene.maxHp);
       },
-      targets: () => scene.enemies.filter((e) => e.hp > 0).map(toTarget),
+      targets: () => scene.world.enemies.map(toTarget),
       // only survivors are returned: CC is never applied to a target the hit just killed
       hitInRadius: (cx, cy, r, dmg, heavy) =>
         scene.hitEnemiesInRadius(cx, cy, r, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
       damageTarget: (id, dmg, heavy) => {
-        const en = scene.enemies.find((e) => e.id === id && e.hp > 0);
+        const en = scene.world.enemies.find((e) => e.id === id);
         if (en) scene.damageEnemy(en, dmg, heavy);
       },
       moveTarget: (id, x, y) => {
-        const en = scene.enemies.find((e) => e.id === id && e.hp > 0);
-        if (!en || en.isBoss) return;
-        en.x = Math.max(55, Math.min(940, x));
-        en.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
-        en.vx = 0;
+        scene.world.moveEnemy(id, x, y);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color) => scene.spawnProjectile(x, y, vx, vy, dmg, color),
       fx: {
         ring: (x, y, r, c) => scene.spawnRingVfx(x, y, r, c),
         spark: (x, y, c, n) => scene.spawnSparkBurst(x, y, c, n),
         crescent: (x, y, r, i, o) => scene.spawnCrescentSmear(x, y, r, i, o),
-        afterimage: () => scene.spawnDashAfterimage(),
+        afterimage: () => scene.spawnDashAfterimage(scene.px, scene.py),
         text: (x, y, s, c) => scene.spawnFloatingText(x, y, s, c),
         shake: (sec) => {
           scene.screenShake = sec;
@@ -1421,17 +1448,17 @@ export class DungeonScene {
   }
 
   public triggerDash() {
-    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.dashCd > 0) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.isHeld || this.dashCd > 0) return;
     this.skillRt.cancelChannel();
     this.dashCd = 1.5;
     this.invulnTimer = 0.45;
-    this.spawnDashAfterimage();
+    this.spawnDashAfterimage(this.px, this.py);
     this.px = Math.max(60, Math.min(ARENA_W - 60, this.px + this.pFacing * 135));
     audioManager.playSlash();
   }
 
   public triggerPotion(kind: 'hp' | 'mp' = 'hp') {
-    if (this.inputLocked || this.status !== 'fighting' || this.paused) return;
+    if (this.inputLocked || this.status !== 'fighting' || this.paused || this.isHeld) return;
     this.applyPotionResult(this.potionCtl.tryUse(kind, kind === 'hp' ? this.hp : this.mp, kind === 'hp' ? this.maxHp : this.maxMp));
   }
 
@@ -1456,10 +1483,9 @@ export class DungeonScene {
   }
 
   /** Damages every living enemy in range; returns the enemies that were hit (CC is applied by the caller). */
-  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean): EnemyEntity[] {
-    const hit: EnemyEntity[] = [];
-    for (const en of this.enemies) {
-      if (en.hp <= 0) continue;
+  private hitEnemiesInRadius(cx: number, cy: number, radius: number, baseDmg: number, heavy: boolean): WorldEnemy[] {
+    const hit: WorldEnemy[] = [];
+    for (const en of this.world.enemies) {
       const dist = Math.hypot(en.x - cx, (en.y - cy) * 1.35);
       if (dist <= radius) {
         hit.push(en);
@@ -1472,79 +1498,145 @@ export class DungeonScene {
     return hit;
   }
 
-  private damageEnemy(en: EnemyEntity, baseDmg: number, heavy: boolean) {
+  private damageEnemy(en: WorldEnemy, baseDmg: number, heavy: boolean) {
     const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
     this.comboCount += 1;
     this.comboTimer = 2.6;
     // Sanctuary ATK buff (player standing in zone) × stagger vulnerability (boss hit by 올려베기)
     const mods = this.skillRt.playerAtkMult(this.px, this.py) * this.skillRt.damageTakenMultOf(en.id);
     const dmg = Math.round(baseDmg * mods * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
-    en.hp = Math.max(0, en.hp - dmg);
-    en.hurtFlash = 0.14;
-    en.squashTimer = 0.16;
-    // Physical knockback!
-    const dir = en.x >= this.px ? 1 : -1;
-    en.vx = dir * (en.isBoss ? 110 : heavy ? 320 : 210);
-    if (en.sprite) {
-      en.sprite.tint = 0xffc8c8;
-    } else {
-      this.drawEnemySprite(en.bodyG, en.kind, true);
-    }
     audioManager.playHit();
-    this.spawnSparkBurst(en.x, en.y - (en.isBoss ? 75 : 35), isCrit ? 0xfacc15 : 0xffffff, isCrit ? 12 : 7);
+    this.showHit(en, dmg, isCrit, true);
     // Normal crits use squash + flash + sparks + yellow CRIT text (NO camera shake, preventing 4P/endgame earthquake!)
     if (heavy && this.shakeCooldown <= 0) {
       this.screenShake = 0.14;
       this.shakeCooldown = 0.85;
     }
+    this.world.hit(en.id, dmg, heavy, isCrit, this.px);
+  }
+
+  private showHit(en: WorldEnemy, dmg: number, isCrit: boolean, isOwn: boolean) {
+    const view = this.enemyViews.get(en.id);
+    if (view) {
+      view.hurtFlash = 0.14;
+      view.squashTimer = 0.16;
+      if (view.sprite) view.sprite.tint = 0xffc8c8;
+      else this.drawEnemySprite(view.bodyG, view.kind, true);
+    }
+    this.spawnSparkBurst(en.x, en.y - (en.isBoss ? 75 : 35), isCrit ? 0xfacc15 : 0xffffff, isOwn ? (isCrit ? 12 : 7) : 4);
     this.spawnFloatingText(
       en.x + (Math.random() - 0.5) * 20,
       en.y - (en.isBoss ? 128 : 66),
       isCrit ? `CRIT ${dmg}!` : `${dmg}`,
-      isCrit ? '#FDE047' : '#FFFFFF',
+      // Others' numbers are paler than the player's own.
+      isOwn ? (isCrit ? '#FDE047' : '#FFFFFF') : isCrit ? '#E9CF86' : '#B9C6DA',
     );
+  }
 
-    if (en.isBoss && en.phase === 1 && en.hp <= en.maxHp * 0.5 && en.hp > 0) {
-      en.phase = 2;
-      const phaseText = this.zone.isCultistZone ? '2페이즈 · 나태의 안개 전개!' : '2페이즈 · 광폭화!';
-      this.spawnFloatingText(en.x, en.y - 165, phaseText, '#FB7185');
-      this.screenShake = 0.32;
-    }
-
-    if (en.hp <= 0) {
-      this.onEnemyKilled(en);
+  private handleWorldEvents(events: ReadonlyArray<WorldEvent | PartyEvent>) {
+    for (const e of events) {
+      switch (e.type) {
+        case 'boss':
+          audioManager.playSunsetBell();
+          this.spawnFloatingText(ARENA_W * 0.55, 290, `⚠️ 보스 출현! ${this.zone.boss.name}`, '#FFE07A');
+          this.screenShake = 0.28;
+          break;
+        case 'enraged':
+          this.spawnFloatingText(e.x, e.y - 165, this.zone.isCultistZone ? '2페이즈 · 나태의 안개 전개!' : '2페이즈 · 광폭화!', '#FB7185');
+          this.screenShake = 0.32;
+          break;
+        case 'strike':
+          this.spawnRingVfx(e.x, e.y, e.radius, 0xf97316);
+          if (this.status === 'fighting' && this.isInStrike(e)) this.takeStrike(e.atk, e.fromX);
+          break;
+        case 'kill':
+          this.spawnSparkBurst(e.x, e.y - 40, 0xfde047, e.isBoss ? 24 : 12);
+          if (!('seats' in e) || e.seats.includes(this.seat)) this.rewardKill(e);
+          break;
+        default:
+          this.showMateDeed(e);
+      }
     }
   }
 
-  private onEnemyKilled(en: EnemyEntity) {
-    this.spawnSparkBurst(en.x, en.y - 40, 0xfde047, en.isBoss ? 24 : 12);
-    const baseExp = en.isBoss ? this.killRewards.bossExp : this.killRewards.mobExp;
-    const baseGold = en.isBoss ? this.killRewards.bossGold : this.killRewards.mobGold;
+  /** Something another player did. The own deeds were already shown when they happened. */
+  private showMateDeed(e: Extract<PartyEvent, { seat: Seat }>) {
+    const mate = this.mates.find((m) => m.member.seat === e.seat);
+    if (!mate) return;
+    if (e.type === 'hit') {
+      const en = this.world.enemies.find((o) => o.id === e.id);
+      if (en) this.showHit(en, e.damage, e.crit, false);
+    } else if (e.type === 'attack') {
+      mate.attackAnimTimer = 0.22;
+      this.showBasicAttack(mate.x, mate.y, mate.facing, mate.member.classId, 0);
+    } else if (e.type === 'cast') this.showMateSkill(mate, e);
+    else if (this.status === 'fighting') {
+      const amount = Math.round(Math.min(this.maxHp - this.hp, this.maxHp * e.share));
+      if (amount <= 0) return;
+      this.hp += amount;
+      this.spawnFloatingText(this.px, this.py - 115, `+${amount} HP (${mate.member.nickname})`, '#4ADE80');
+      this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
+    }
+  }
+
+  private showMateSkill(mate: MateEntity, cast: PartyCast) {
+    const { member } = mate;
+    const skill = getSkillDef(member.classId, cast.skillId);
+    if (!skill) return;
+    Object.assign(mate, { x: cast.x, y: cast.y, facing: cast.facing, attackAnimTimer: 0.34 });
+    castSkill(skill, mate.effectsHost, mate.effects);
+    if (skill.slotType !== 'ultimate') return;
+    const { cutInUrl } = this.artOf(member.art, member.seat);
+    this.showCutIn({ slot: member.seat, isSelf: false, speakerName: member.nickname, skillName: skill.name, cutInUrl }, skill);
+  }
+
+  /** An enemy's strike landed where the player stands. */
+  private takeStrike(atk: number, fromX: number) {
+    if (this.invulnTimer > 0) return;
+    const counter = this.skillRt.tryConsumeCounter();
+    if (counter) {
+      // 성광 반격: the first hit inside the stance window is negated and answered.
+      castCounterStrike(counter, this.skillHost, this.skillRt, fromX);
+      return;
+    }
+    const raw = computeEnemyHitDamage(atk, this.def);
+    const shielded = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
+    const dmg = Math.max(1, Math.round(shielded * this.skillRt.playerDamageTakenMult(this.px, this.py)));
+    this.hp = Math.max(0, this.hp - dmg);
+    this.invulnTimer = 0.55;
+    this.screenShake = 0.2;
+    audioManager.playHit();
+    this.spawnFloatingText(this.px, this.py - 105, `-${dmg}`, '#FB7185');
+    if (this.hp <= 0) {
+      this.status = 'defeat';
+      // Told at once, so a quick retry is recognised as one.
+      this.tellTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private rewardKill({ x, y, isBoss, size, rewardScale: scale }: Extract<WorldEvent, { type: 'kill' }>) {
+    const baseExp = isBoss ? this.killRewards.bossExp : this.killRewards.mobExp;
+    const baseGold = isBoss ? this.killRewards.bossGold : this.killRewards.mobGold;
     const blessingMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
-    const scale = en.rewardScale;
-    this.sessionExp += Math.round(baseExp * en.expMult * blessingMult * scale);
+    this.sessionExp += Math.round(baseExp * (1 + PARTY_EXP_BONUS[size] / 100) * blessingMult * scale);
     // Gold is accumulated exactly (zone 1 pays < 1G per kill) and floored only when shown/settled.
     this.sessionKills++;
     this.sessionGold += baseGold * blessingMult * scale;
-    if (en.isBoss) {
+    if (isBoss) {
       this.bossDefeatedCount += 1;
-      this.bossCountdown = KILLS_PER_BOSS;
-      this.spawnFloatingText(en.x, en.y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
+      this.spawnFloatingText(x, y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
       // Boss loot shower! Track 5-boss epic pity once per boss kill (not per loot orb)
       const pityTriggered = !this.zone.isStarter && this.bossEpicPityCount >= BOSS_EPIC_PITY_THRESHOLD - 1;
       let gotEpicThisBoss = false;
       for (let i = 0; i < BOSS_LOOT_ORBS; i++) {
         // Only the 1st orb rolls for boss gear (gearOrbChance or 100% on 5-pity); the rest are currency/stones
-        const allowGear = i === 0;
-        const droppedRarity = this.spawnLootDrop(en.x, en.y, true, i === 0 && pityTriggered, allowGear, scale);
+        const droppedRarity = this.spawnLootDrop(x, y, true, i === 0 && pityTriggered, i === 0, scale);
         if (droppedRarity === 'epic') gotEpicThisBoss = true;
       }
       if (!this.zone.isStarter && !gotEpicThisBoss) this.bossEpicPityCount += 1;
       audioManager.playCoin();
-    } else {
-      this.bossCountdown = Math.max(0, this.bossCountdown - 1);
-      if (Math.random() < MOB_LOOT_ORB_CHANCE) this.spawnLootDrop(en.x, en.y, false, false, true, scale);
-    }
+    } else if (Math.random() < MOB_LOOT_ORB_CHANCE) this.spawnLootDrop(x, y, false, false, true, scale);
   }
 
   /** Whole gold earned so far; the epsilon absorbs float drift (10 × 3.4 = 33.999…) before flooring. */
@@ -1666,20 +1758,39 @@ export class DungeonScene {
     return droppedGearRarity;
   }
 
-  private spawnCrescentSmear(x: number, y: number, radius: number, innerColor: number, outerColor: number) {
+  private collectLoot(l: LootDropEntity) {
+    l.container.destroy({ children: true });
+    this.sessionGold += l.goldValue * (this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1);
+    this.sessionShards += l.shardValue;
+    this.sessionLight += l.lightValue;
+    this.sessionStones += l.stoneValue;
+    if (!l.gearItem) return;
+    if (l.gearItem.rarity === 'epic') this.bossEpicPityCount = 0;
+    if (this.bagCount < this.bagMax) {
+      this.sessionDroppedItems.push(l.gearItem);
+      this.bagCount += 1;
+      return;
+    }
+    // Bag full -> auto-dismantle into gold + enhance stone!
+    const conv = dismantleItems([l.gearItem]);
+    this.sessionGold += conv.gold;
+    this.sessionStones += conv.stones;
+  }
+
+  private spawnCrescentSmear(x: number, y: number, radius: number, innerColor: number, outerColor: number, facing = this.pFacing) {
     const g = new PIXI.Graphics();
     g.arc(0, 0, radius, -1.15, 0.95).stroke({ color: outerColor, width: 16, alpha: 0.55 });
     g.arc(0, 0, radius * 0.92, -1.0, 0.85).stroke({ color: innerColor, width: 9, alpha: 0.95 });
     g.position.set(x, y);
-    g.scale.x = this.pFacing;
+    g.scale.x = facing;
     this.vfxLayer.addChild(g);
-    this.vfxList.push({ g, vx: this.pFacing * 65, vy: 0, rotSpeed: this.pFacing * 2.2, life: 0.18, maxLife: 0.18 });
+    this.vfxList.push({ g, vx: facing * 65, vy: 0, rotSpeed: facing * 2.2, life: 0.18, maxLife: 0.18 });
   }
 
-  private spawnDashAfterimage() {
+  private spawnDashAfterimage(x: number, y: number) {
     const g = new PIXI.Graphics();
     g.roundRect(-18, -95, 36, 90, 10).fill({ color: 0x7cc6fe, alpha: 0.45 });
-    g.position.set(this.px, this.py);
+    g.position.set(x, y);
     this.vfxLayer.addChild(g);
     this.vfxList.push({ g, vx: 0, vy: 0, rotSpeed: 0, life: 0.25, maxLife: 0.25 });
   }
@@ -1770,7 +1881,9 @@ export class DungeonScene {
       this.potionCtl.setMaxHp(this.maxHp);
       this.hp = Math.min(this.hp, this.maxHp);
     }
-    if (this.paused || this.inputLocked) return;
+    // A party's dungeon goes on, whatever window is open here.
+    const shared = this.world instanceof SharedWorld ? this.world : null;
+    if ((this.paused || this.inputLocked) && !shared) return;
     const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
     this.applyCombatUiVisibility();
     this.shaderTime += rawDt;
@@ -1782,12 +1895,11 @@ export class DungeonScene {
       return;
     }
 
-    const dt = rawDt * this.speedMult;
+    const dt = rawDt * this.world.speed;
     this.elapsedSec += dt;
     if (this.blessingRemainingSec > 0) {
       // Consume Daylight Blessing in real-world seconds (independent of 2x combat speed)
-      const realDt = dt / this.speedMult;
-      const consume = Math.min(this.blessingRemainingSec, realDt);
+      const consume = Math.min(this.blessingRemainingSec, rawDt);
       this.blessingRemainingSec -= consume;
       this.blessingUsedSec += consume;
     }
@@ -1807,10 +1919,7 @@ export class DungeonScene {
       this.recentLootTimer -= rawDt;
       if (this.recentLootTimer <= 0) this.recentLoot = null;
     }
-    if (this.cutInTimer > 0) {
-      this.cutInTimer -= rawDt;
-      if (this.cutInTimer <= 0) this.activeCutIn = null;
-    }
+    this.updateCutIns(rawDt);
     if (this.lastSpeakerTimer > 0) {
       this.lastSpeakerTimer -= rawDt;
       if (this.lastSpeakerTimer <= 0) this.lastSpeakerSlot = null;
@@ -1832,452 +1941,15 @@ export class DungeonScene {
     }
     this.skillTimers.tick(dt, this.elapsedSec);
 
-    if (this.status === 'fighting') {
-      this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
-      this.potionCtl.tick(dt);
-
-      // Manual input check
-      let dx = this.virtualDir.x;
-      let dy = this.virtualDir.y;
-      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) dx -= 1;
-      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) dx += 1;
-      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) dy -= 1;
-      if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) dy += 1;
-
-      const aliveEnemies = this.enemies.filter((e) => e.hp > 0);
-      const HOME_X = 440;
-      const ENGAGE_STOP_X = 640;
-
-      // 2-Phase Conveyor State Machine with strict hysteresis:
-      // - 'advancing' -> 'engaged' when lead enemy enters center zone (x <= 640)
-      // - 'engaged' -> 'advancing' ONLY when all enemies in pack are defeated!
-      let leadEnemyX = Infinity;
-      for (const e of aliveEnemies) {
-        if (e.x < leadEnemyX) leadEnemyX = e.x;
-      }
-      if (aliveEnemies.length === 0) {
-        this.encounterState = 'advancing';
-      } else if (this.encounterState === 'advancing' && leadEnemyX <= ENGAGE_STOP_X) {
-        this.encounterState = 'engaged';
-      }
-
-      const isAdvancing = this.encounterState === 'advancing';
-      const hasManualInput = dx !== 0 || dy !== 0;
-
-      const channeling = this.skillRt.isChanneling();
-      // Clean, decisive AUTO-HUNT AI (no kiting/evasion jitter, always attacks cleanly in center!)
-      if (this.autoHunt && !hasManualInput && !channeling) {
-        // 1. Auto-potion (HP / MP) at the player's configured thresholds
-        for (const r of this.potionCtl.autoUse(this.hp, this.mp)) this.applyPotionResult(r);
-        const autoCtx: AutoSkillContext = {
-          mp: this.mp,
-          maxMp: this.maxMp,
-          hpRatio: this.hp / Math.max(1, this.maxHp),
-          cooldowns: this.skillTimers.cooldowns,
-          readyAt: this.skillTimers.readyAt,
-          enemiesInRange: (range: number) => {
-            let n = 0;
-            for (const e of aliveEnemies) if (Math.hypot(e.x - this.px, e.y - this.py) <= range) n++;
-            return n;
-          },
-          incomingHitSec: this.incomingHitSec(),
-        };
-        if (!isAdvancing && aliveEnemies.length > 0) {
-          // 2. Engaged combat: approach nearest enemy directly and attack without hesitation
-          let nearest = aliveEnemies[0];
-          let minD = Math.hypot(nearest.x - this.px, nearest.y - this.py);
-          for (const e of aliveEnemies) {
-            const d = Math.hypot(e.x - this.px, e.y - this.py);
-            if (d < minD) {
-              minD = d;
-              nearest = e;
-            }
-          }
-          const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
-          // Ranged stand-off, but step in while a short-reach `enemiesNear` skill is ready (docs/13 §12).
-          const standoff = isRanged ? AUTO_STANDOFF_RANGED : AUTO_STANDOFF_MELEE;
-          const engage = autoEngageDistance(this.skillSlots, autoCtx, {
-            standoff,
-            aliveEnemies: aliveEnemies.length,
-            clusterSpan: (count) => {
-              if (count <= 1) return 0;
-              const d = aliveEnemies.map((e) => Math.hypot(e.x - nearest.x, e.y - nearest.y)).sort((a, b) => a - b);
-              return d[Math.min(count, d.length) - 1] ?? 0;
-            },
-          });
-          const desiredDist = this.engageGate.filter(this.elapsedSec, engage) ?? standoff;
-          const ddx = nearest.x - this.px;
-          const ddy = nearest.y - this.py;
-          this.pFacing = ddx >= 0 ? 1 : -1;
-
-          if (Math.abs(ddx) > desiredDist || Math.abs(ddy) > 36) {
-            // Still approaching: only survival skills (evade / counter / emergency heal) may fire.
-            autoCtx.survivalOnly = true;
-            const slot = pickAutoSkill(this.skillSlots, autoCtx);
-            if (slot !== null) {
-              // dodge / heal this frame; don't walk back into the wind-up on the same frame
-              this.triggerSkill(slot, false);
-            } else {
-              if (Math.abs(ddx) > desiredDist) dx = Math.sign(ddx);
-              if (Math.abs(ddy) > 26) dy = Math.sign(ddy);
-            }
-          } else {
-            // Auto skill cycle (docs/13 §5): ultimate → survival → rotation by priority / longest idle.
-            const slot = pickAutoSkill(this.skillSlots, autoCtx);
-            if (slot !== null) this.triggerSkill(slot, false);
-            else this.triggerBasicAttack(false);
-          }
-        } else {
-          // 3. Advancing phase: jog smoothly back to center while conveyor brings next wave in
-          this.pFacing = 1;
-          if (this.px < HOME_X - 20) dx = 0.75;
-          else if (this.px > HOME_X + 20) dx = -0.85;
-          if (Math.abs(this.py - 430) > 14) dy = Math.sign(430 - this.py) * 0.5;
-        }
-      }
-
-      // Compute unified conveyor scroll speed (fast scroll-in, exact stop at ENGAGE_STOP_X, 0 when engaged!)
-      let conveyorShift = 0;
-      if (isAdvancing) {
-        if (aliveEnemies.length === 0) {
-          this.scrollSpeed += (480 - this.scrollSpeed) * Math.min(1, dt * 12);
-          conveyorShift = this.scrollSpeed * dt;
-        } else {
-          const remaining = Math.max(0, leadEnemyX - ENGAGE_STOP_X);
-          const targetScrollSpeed = Math.max(190, Math.min(520, remaining * 2.6 + 140));
-          this.scrollSpeed += (targetScrollSpeed - this.scrollSpeed) * Math.min(1, dt * 12);
-          conveyorShift = Math.min(this.scrollSpeed * dt, remaining);
-          if (remaining - conveyorShift <= 0.5) {
-            this.encounterState = 'engaged';
-            this.scrollSpeed = 0;
-          }
-        }
-      } else {
-        // Monsters alive in center -> map scrolling stays strictly 0!
-        this.scrollSpeed = 0;
-      }
-
-      // Rooted while channeling (연환 검무)
-      if (channeling) {
-        dx = 0;
-        dy = 0;
-      }
-
-      // Manual right-walk scroll support when AUTO is OFF and no engaged pack
-      let manualWorldShift = 0;
-      const moving = dx !== 0 || dy !== 0 || conveyorShift > 0.2;
-      if (dx !== 0 || dy !== 0) {
-        const len = Math.hypot(dx, dy);
-        const speed = 250;
-        const nextX = this.px + (dx / len) * speed * dt;
-        if (!this.autoHunt && isAdvancing && nextX > 680) {
-          manualWorldShift = nextX - 680;
-          this.px = 680;
-        } else {
-          this.px = Math.max(70, Math.min(ARENA_W - 80, nextX));
-        }
-        this.py = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + (dy / len) * (speed * 0.78) * dt));
-        if (dx !== 0 && (hasManualInput || !isAdvancing)) this.pFacing = dx > 0 ? 1 : -1;
-      }
-
-      // Apply unified world conveyor shift to background, enemies, loot, VFX, and particles!
-      const worldShift = conveyorShift + manualWorldShift;
-      if (worldShift > 0.01) {
-        // Accumulate scrollX continuously so each layer wraps smoothly on its exact cycle
-        this.scrollX += worldShift;
-        const mirrorLoopW = ARENA_W * 2;
-        this.bgFarLayer.x = -((this.scrollX * 0.2) % mirrorLoopW);
-        this.bgMidLayer.x = -(this.scrollX % this.midLoopW);
-        this.roadLayer.x = -(this.scrollX % mirrorLoopW);
-        this.fgLayer.x = -(this.scrollX % ARENA_W);
-        for (const en of aliveEnemies) {
-          en.x -= worldShift;
-          en.telegraphX -= worldShift;
-        }
-        for (const l of this.lootDrops) l.x -= worldShift;
-        for (const v of this.vfxList) v.g.x -= worldShift;
-        for (const p of this.particles) p.g.x -= worldShift;
-        this.skillRt.shiftX(-worldShift);
-      }
-
-      // Skill runtime: CC timers, ground zones (heal / fire / sanctuary), channel hits, counter window
-      this.skillRt.tick(dt, this.skillHost);
-      this.skillRt.drawZones(this.zoneLayer);
-
-      // Spawn next encounter pack quickly when road is clear
-      if (aliveEnemies.length === 0) {
-        this.spawnCooldown -= dt;
-        if (this.spawnCooldown <= 0) {
-          this.spawnCooldown = 0.38;
-          this.spawnEncounterPack();
-        }
-      }
-
-      // Player sprite animation
-      this.animTimer += dt * (moving ? 10 : 3);
-      this.frame = Math.floor(this.animTimer);
-      if (this.attackAnimTimer > 0) this.playerSprite.texture = this.playerTextures[`attack_${this.frame % 2}`];
-      else if (moving) this.playerSprite.texture = this.playerTextures[`walk_${this.frame % 4}`];
-      else this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
-      this.playerSprite.scale.x = 1.65 * this.pFacing;
-      this.playerSprite.alpha = this.invulnTimer > 0 ? 0.55 : 1;
-      // Overhead Red HP bar + Blue MP bar (MP bar ONLY on self character!)
-      drawOverheadBars(
-        this.playerBarsG,
-        -152,
-        this.hp / Math.max(1, this.maxHp),
-        this.mp / Math.max(1, this.maxMp),
-        56,
-      );
-
-      this.playerContainer.position.set(this.px, this.py);
-      this.playerContainer.zIndex = Math.round(this.py);
-
-      // Update AI Party Companions (P2..P4) — jog in formation & fight alongside P1!
-      for (const ally of this.companions) {
-        ally.atkCd = Math.max(0, ally.atkCd - dt);
-        ally.skillCd = Math.max(0, ally.skillCd - dt);
-        ally.ultCd = Math.max(0, ally.ultCd - dt);
-        if (ally.pendingUlt && (ally.pendingUlt.ttl -= rawDt) <= 0) ally.pendingUlt = null;
-        ally.attackAnimTimer = Math.max(0, ally.attackAnimTimer - dt);
-        ally.mp = Math.min(ally.maxMp, ally.mp + dt * 8);
-
-        let allyMoving = isAdvancing;
-        if (!isAdvancing && aliveEnemies.length > 0) {
-          let target = aliveEnemies[0];
-          let minD = Math.hypot(target.x - ally.x, target.y - ally.y);
-          for (const e of aliveEnemies) {
-            const d = Math.hypot(e.x - ally.x, e.y - ally.y);
-            if (d < minD) {
-              minD = d;
-              target = e;
-            }
-          }
-          const isRanged = ally.classId === 'mage' || ally.classId === 'healer';
-          const range = isRanged ? 245 : 98;
-          const adx = target.x - ally.x;
-          const ady = target.y - ally.y;
-          ally.facing = adx >= 0 ? 1 : -1;
-
-          if (Math.abs(adx) > range || Math.abs(ady) > 38) {
-            const len = Math.hypot(adx, ady) || 1;
-            ally.x = Math.max(70, Math.min(ARENA_W - 80, ally.x + (adx / len) * 215 * dt));
-            ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
-            allyMoving = true;
-          } else if ((ally.isPlayer ? ally.pendingUlt !== null : ally.ultCd <= 0) && !this.activeCutIn) {
-            const ult = ally.pendingUlt?.skill ?? getUltimateSkill(ally.classId);
-            ally.pendingUlt = null;
-            // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
-            ally.ultCd = Math.max(12, ult.cooldownSec + ally.slot * 2.2);
-            ally.atkCd = 0.65;
-            ally.attackAnimTimer = 0.36;
-            const colorNum = parseInt(ult.color.replace('#', ''), 16);
-            this.triggerCutIn(ally.slot, ally.nickname, ult.name, ult.color, ally.cutInUrl);
-            const ultDmg = Math.round(this.atk * ult.powerMultiplier * 0.85);
-            if (ult.kind === 'heal' || ult.kind === 'shield') {
-              const heal = Math.round(this.maxHp * 0.28);
-              this.hp = Math.min(this.maxHp, this.hp + heal);
-              this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
-              this.spawnRingVfx(this.px, this.py - 28, 105, colorNum);
-              this.hitEnemiesInRadius(target.x, target.y, ult.range, Math.round(this.atk * 1.6), true);
-            } else {
-              const cx = ally.x + ally.facing * 95;
-              this.spawnRingVfx(cx, ally.y - 24, ult.range * 0.78, colorNum);
-              this.spawnSparkBurst(cx, ally.y - 36, colorNum, 14);
-              this.hitEnemiesInRadius(cx, ally.y, ult.range, ultDmg, true);
-            }
-          } else if (ally.skillCd <= 0) {
-            const sk = getPrimarySkill(ally.classId);
-            ally.skillCd = Math.max(4.5, sk.cooldownSec + ally.slot * 0.9);
-            ally.atkCd = 0.52;
-            ally.attackAnimTimer = 0.3;
-            const colorNum = parseInt(sk.color.replace('#', ''), 16);
-            const skDmg = Math.round(this.atk * sk.powerMultiplier * 0.8);
-            if (isRanged) {
-              this.spawnProjectile(ally.x + ally.facing * 26, ally.y - 50, ally.facing * 650, 0, skDmg, colorNum);
-              this.spawnRingVfx(ally.x + ally.facing * 24, ally.y - 44, 46, colorNum);
-            } else {
-              const cx = ally.x + ally.facing * 64;
-              this.spawnCrescentSmear(cx, ally.y - 46, 104, 0xffffff, colorNum);
-              this.hitEnemiesInRadius(cx, ally.y, sk.range, skDmg, false);
-            }
-          } else if (ally.classId === 'healer' && ally.healCd <= 0 && ally.atkCd <= 0 && this.hp < this.maxHp * COMPANION_HEAL.hpBelow) {
-            // Dedicated heal on its own cooldown (docs/11 §16) — no longer replaces every basic attack
-            ally.healCd = COMPANION_HEAL.cooldownSec;
-            ally.atkCd = isRanged ? 0.72 : 0.56;
-            ally.attackAnimTimer = 0.24;
-            const heal = Math.round(this.maxHp * COMPANION_HEAL.pct);
-            this.hp = Math.min(this.maxHp, this.hp + heal);
-            this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
-            this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
-          } else if (ally.atkCd <= 0) {
-            ally.atkCd = isRanged ? 0.72 : 0.56;
-            ally.attackAnimTimer = 0.24;
-            const dmg = Math.round(this.atk * 0.78);
-            if (isRanged) {
-              const col = ally.classId === 'mage' ? 0xc084fc : 0x38bdf8;
-              this.spawnProjectile(ally.x + ally.facing * 24, ally.y - 46, ally.facing * 600, 0, dmg, col);
-            } else {
-              this.spawnCrescentSmear(ally.x + ally.facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8);
-              this.hitEnemiesInRadius(ally.x + ally.facing * 52, ally.y, 95, dmg, false);
-            }
-          }
-        } else {
-          // Jog in clean formation around P1 during advancing scroll
-          const tx = Math.max(85, Math.min(ARENA_W - 100, this.px + ally.homeOffsetX));
-          const ty = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + ally.homeOffsetY));
-          ally.x += (tx - ally.x) * Math.min(1, dt * 6);
-          ally.y += (ty - ally.y) * Math.min(1, dt * 6);
-          ally.facing = 1;
-        }
-
-        ally.animTimer += dt * (allyMoving ? 9.5 : 3);
-        ally.frame = Math.floor(ally.animTimer);
-        if (ally.attackAnimTimer > 0) ally.sprite.texture = ally.textures[`attack_${ally.frame % 2}`];
-        else if (allyMoving) ally.sprite.texture = ally.textures[`walk_${ally.frame % 4}`];
-        else ally.sprite.texture = ally.textures[`idle_${ally.frame % 2}`];
-        ally.sprite.scale.x = 1.55 * ally.facing;
-        // Overhead Red HP bar ONLY (no MP bar on companions)
-        drawOverheadBars(ally.hpBar, -142, ally.hp / Math.max(1, ally.maxHp), null, 50);
-
-        ally.container.position.set(ally.x, ally.y);
-        ally.container.zIndex = Math.round(ally.y);
-      }
-
-      // Update Enemies
-      this.telegraphLayer.clear();
-      for (const en of this.enemies) {
-        if (en.hp <= 0) {
-          en.container.visible = false;
-          continue;
-        }
-
-        // Knockback friction & squash recovery (clamp max X to 940 so mobs never leave arena)
-        if (Math.abs(en.vx) > 2) {
-          en.x = Math.max(55, Math.min(940, en.x + en.vx * dt));
-          en.vx *= Math.pow(0.06, dt);
-        }
-        if (en.squashTimer > 0) {
-          en.squashTimer -= dt;
-          en.bodyG.scale.set(en.facing * 1.18, 0.84);
-        } else {
-          en.bodyG.scale.set(en.facing, 1);
-        }
-
-        if (en.hurtFlash > 0) {
-          en.hurtFlash -= dt;
-          if (en.hurtFlash <= 0) {
-            if (en.sprite) en.sprite.tint = 0xffffff;
-            else this.drawEnemySprite(en.bodyG, en.kind, false);
-          }
-        }
-
-        // Chunky pixel HP bar above enemy
-        en.hpBar.clear();
-        const bw = en.isBoss ? 86 : 44;
-        const by = en.isBoss ? -136 : en.kind.startsWith('slime') ? -40 : -76;
-        en.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
-        en.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
-
-        // Crowd control (P2 skills): stunned / frozen / airborne mobs drop their wind-up; bosses resist and keep it.
-        const canAct = this.skillRt.canAct(en.id);
-        if (!canAct && !en.isBoss && en.telegraphTimer > 0) {
-          en.telegraphTimer = 0;
-          en.attackTimer = Math.max(en.attackTimer, 0.6);
-        }
-        if (en.sprite && en.hurtFlash <= 0) en.sprite.tint = this.skillRt.isFrozen(en.id) ? 0xa5f3fc : 0xffffff;
-
-        if (en.telegraphTimer > 0) {
-          en.telegraphTimer -= dt;
-          const progress = 1 - en.telegraphTimer / (en.isBoss ? 1.1 : 0.85);
-          this.telegraphLayer
-            .ellipse(en.telegraphX, en.telegraphY, en.telegraphRadius, en.telegraphRadius * 0.52)
-            .fill({ color: 0xf97316, alpha: 0.18 + progress * 0.25 })
-            .stroke({ color: 0xfb923c, width: 2.5, alpha: 0.95 });
-
-          if (en.telegraphTimer <= 0) {
-            this.spawnRingVfx(en.telegraphX, en.telegraphY, en.telegraphRadius, 0xf97316);
-            const rx = en.telegraphRadius;
-            const ry = en.telegraphRadius * 0.52;
-            const normDist = Math.hypot((this.px - en.telegraphX) / rx, (this.py - en.telegraphY) / ry);
-            const counter = normDist <= 1 && this.invulnTimer <= 0 ? this.skillRt.tryConsumeCounter() : null;
-            if (counter) {
-              // 성광 반격: the first hit inside the stance window is negated and answered.
-              castCounterStrike(counter, this.skillHost, this.skillRt, en.x);
-            } else if (normDist <= 1 && this.invulnTimer <= 0) {
-              const raw = computeEnemyHitDamage(en.atk, this.def);
-              const shielded = this.shieldTimer > 0 ? Math.round(raw * 0.5) : raw;
-              const dmg = Math.max(1, Math.round(shielded * this.skillRt.playerDamageTakenMult(this.px, this.py)));
-              this.hp = Math.max(0, this.hp - dmg);
-              this.invulnTimer = 0.55;
-              this.screenShake = 0.2;
-              audioManager.playHit();
-              this.spawnFloatingText(this.px, this.py - 105, `-${dmg}`, '#FB7185');
-              if (this.hp <= 0) {
-                this.status = 'defeat';
-                this.emitHud();
-              }
-            }
-          }
-        } else if (!isAdvancing && canAct) {
-          const dxE = this.px - en.x;
-          const dyE = this.py - en.y;
-          const dist = Math.hypot(dxE, dyE);
-          en.facing = dxE >= 0 ? 1 : -1;
-
-          if (dist > (en.isBoss ? 92 : 68)) {
-            const spd = (en.phase === 2 ? en.speed * 1.25 : en.speed) * this.skillRt.moveMult(en.id);
-            en.x += (dxE / dist) * spd * dt;
-            en.y += (dyE / dist) * (spd * 0.72) * dt;
-          }
-
-          en.attackTimer -= dt;
-          if (en.attackTimer <= 0 && dist < (en.isBoss ? 210 : 112)) {
-            en.telegraphTimer = en.isBoss ? 1.1 : 0.85;
-            en.telegraphX = this.px;
-            en.telegraphY = this.py;
-            en.telegraphRadius = en.isBoss ? (en.phase === 2 ? 125 : 105) : 60;
-            en.attackTimer = en.isBoss ? (en.phase === 2 ? 2.0 : 2.7) : 2.2;
-          }
-        }
-
-        en.container.position.set(en.x, en.y - this.skillRt.liftOf(en.id));
-        en.container.zIndex = Math.round(en.y);
-      }
-
-      // Soft separation so mobs stay distinct
-      for (let i = 0; i < this.enemies.length; i++) {
-        const a = this.enemies[i];
-        if (a.hp <= 0) continue;
-        for (let j = i + 1; j < this.enemies.length; j++) {
-          const b = this.enemies[j];
-          if (b.hp <= 0) continue;
-          const dxS = b.x - a.x;
-          const dyS = b.y - a.y;
-          const distS = Math.hypot(dxS, dyS) || 0.01;
-          const minSep = a.isBoss || b.isBoss ? 72 : 48;
-          if (distS < minSep) {
-            const push = (minSep - distS) * 0.5;
-            a.x -= (dxS / distS) * push;
-            a.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, a.y - (dyS / distS) * push));
-            b.x += (dxS / distS) * push;
-            b.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, b.y + (dyS / distS) * push));
-          }
-        }
-      }
-
-      // Clean up dead enemies array occasionally
-      if (this.enemies.length > 16) {
-        this.enemies = this.enemies.filter((e) => {
-          if (e.hp <= 0) {
-            this.entityLayer.removeChild(e.container);
-            e.container.destroy({ children: true });
-            return false;
-          }
-          return true;
-        });
-      }
+    const step = this.status === 'fighting' && !this.isHeld ? this.updatePlayer(dt) : { moving: false, walk: 0 };
+    if (this.status === 'fighting' || shared) {
+      this.updateWorld(dt, rawDt, step.walk);
+      this.drawPlayer(dt, step.moving);
+      for (const ally of this.companions) this.updateCompanion(ally, dt);
+      if (shared) this.updateMates(shared, dt);
+      this.drawEnemies(dt);
     }
+    if (shared) this.keepInTouch(shared, rawDt, step.moving);
 
     // Update Physical Bouncing Loot Drops + Magnetic Pickup!
     for (let i = this.lootDrops.length - 1; i >= 0; i--) {
@@ -2301,23 +1973,7 @@ export class DungeonScene {
         l.x += (mdx / Math.max(1, dist)) * 520 * dt;
         l.y += (mdy / Math.max(1, dist)) * 520 * dt;
         if (dist < 34) {
-          const lootGoldMult = this.blessingRemainingSec > 0 ? DAYLIGHT_BLESSING_MULT : 1;
-          this.sessionGold += l.goldValue * lootGoldMult;
-          this.sessionShards += l.shardValue;
-          this.sessionLight += l.lightValue;
-          this.sessionStones += l.stoneValue;
-          if (l.gearItem) {
-            if (l.gearItem.rarity === 'epic') this.bossEpicPityCount = 0;
-            if (this.bagCount < this.bagMax) {
-              this.sessionDroppedItems.push(l.gearItem);
-              this.bagCount += 1;
-            } else {
-              // Bag full -> auto-dismantle into gold + enhance stone!
-              const conv = dismantleItems([l.gearItem]);
-              this.sessionGold += conv.gold;
-              this.sessionStones += conv.stones;
-            }
-          }
+          this.collectLoot(l);
           this.recentLoot = {
             id: l.id,
             name: l.name,
@@ -2326,8 +1982,6 @@ export class DungeonScene {
           };
           this.recentLootTimer = 2.4;
           audioManager.playCoin();
-          this.lootLayer.removeChild(l.container);
-          l.container.destroy({ children: true });
           this.lootDrops.splice(i, 1);
           continue;
         }
@@ -2345,8 +1999,8 @@ export class DungeonScene {
       v.g.alpha = Math.max(0, v.life / v.maxLife);
 
       if (v.damage && v.radius && v.hitIds) {
-        for (const en of this.enemies) {
-          if (en.hp <= 0 || v.hitIds.has(en.id)) continue;
+        for (const en of this.world.enemies) {
+          if (v.hitIds.has(en.id)) continue;
           if (Math.hypot(en.x - v.g.x, en.y - 42 - v.g.y) <= v.radius + (en.isBoss ? 24 : 12)) {
             v.hitIds.add(en.id);
             this.damageEnemy(en, v.damage, false);
@@ -2416,8 +2070,314 @@ export class DungeonScene {
     }
   }
 
+  /** The player's own character: potions, AUTO, skills, walking. `walk`: how far it pushes the road on. */
+  private updatePlayer(dt: number): { moving: boolean; walk: number } {
+    this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
+    this.potionCtl.tick(dt);
+
+    // Manual input check
+    let dx = this.virtualDir.x;
+    let dy = this.virtualDir.y;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) dx -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) dx += 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) dy -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) dy += 1;
+    const hasManualInput = dx !== 0 || dy !== 0;
+    const { advancing } = this.world;
+
+    const channeling = this.skillRt.isChanneling();
+    if (this.autoHunt && !hasManualInput && !channeling) ({ dx, dy } = this.autoHuntMove());
+    // Rooted while channeling (연환 검무)
+    if (channeling || (dx === 0 && dy === 0)) return { moving: false, walk: 0 };
+
+    const len = Math.hypot(dx, dy);
+    const speed = 250;
+    const nextX = this.px + (dx / len) * speed * dt;
+    let walk = 0;
+    if (!this.autoHunt && advancing && nextX > 680 && this.world instanceof DungeonWorld) {
+      // Walking right by hand pushes the road on when nobody else is on it.
+      walk = nextX - 680;
+      this.px = 680;
+    } else {
+      this.px = Math.max(70, Math.min(ARENA_W - 80, nextX));
+    }
+    this.py = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + (dy / len) * (speed * 0.78) * dt));
+    if (dx !== 0 && (hasManualInput || !advancing)) this.pFacing = dx > 0 ? 1 : -1;
+    return { moving: true, walk };
+  }
+
+  /** Clean, decisive AUTO-HUNT AI (no kiting/evasion jitter): acts now and returns where to walk. */
+  private autoHuntMove(): { dx: number; dy: number } {
+    const { enemies, advancing } = this.world;
+    // 1. Auto-potion (HP / MP) at the player's configured thresholds
+    for (const r of this.potionCtl.autoUse(this.hp, this.mp)) this.applyPotionResult(r);
+
+    if (advancing) {
+      // 2. Advancing phase: jog smoothly back to the own place while the road brings the next wave in
+      this.pFacing = 1;
+      const homeX = HOME.x + FORMATION[this.seat].x;
+      const homeY = HOME.y + FORMATION[this.seat].y;
+      return {
+        dx: this.px < homeX - 20 ? 0.75 : this.px > homeX + 20 ? -0.85 : 0,
+        dy: Math.abs(this.py - homeY) > 14 ? Math.sign(homeY - this.py) * 0.5 : 0,
+      };
+    }
+
+    // 3. Engaged combat: approach nearest enemy directly and attack without hesitation
+    const distanceTo = (e: WorldEnemy) => Math.hypot(e.x - this.px, e.y - this.py);
+    const nearest = enemies.reduce((best, e) => (distanceTo(e) < distanceTo(best) ? e : best));
+    const ctx: AutoSkillContext = {
+      mp: this.mp,
+      maxMp: this.maxMp,
+      hpRatio: this.hp / Math.max(1, this.maxHp),
+      cooldowns: this.skillTimers.cooldowns,
+      readyAt: this.skillTimers.readyAt,
+      enemiesInRange: (range: number) => enemies.filter((e) => distanceTo(e) <= range).length,
+      incomingHitSec: this.incomingHitSec(),
+    };
+    // Ranged stand-off, but step in while a short-reach `enemiesNear` skill is ready (docs/13 §12).
+    const standoff = isRangedClass(this.profile.classId) ? AUTO_STANDOFF_RANGED : AUTO_STANDOFF_MELEE;
+    const engage = autoEngageDistance(this.skillSlots, ctx, {
+      standoff,
+      aliveEnemies: enemies.length,
+      clusterSpan: (count) => {
+        if (count <= 1) return 0;
+        const d = enemies.map((e) => Math.hypot(e.x - nearest.x, e.y - nearest.y)).sort((a, b) => a - b);
+        return d[Math.min(count, d.length) - 1] ?? 0;
+      },
+    });
+    const desiredDist = this.engageGate.filter(this.elapsedSec, engage) ?? standoff;
+    const ddx = nearest.x - this.px;
+    const ddy = nearest.y - this.py;
+    this.pFacing = ddx >= 0 ? 1 : -1;
+
+    const approaching = Math.abs(ddx) > desiredDist || Math.abs(ddy) > 36;
+    // Still approaching: only survival skills (evade / counter / emergency heal) may fire.
+    if (approaching) ctx.survivalOnly = true;
+    // Auto skill cycle (docs/13 §5): ultimate → survival → rotation by priority / longest idle.
+    const slot = pickAutoSkill(this.skillSlots, ctx);
+    if (slot !== null) this.triggerSkill(slot, false);
+    else if (!approaching) this.triggerBasicAttack(false);
+    // After a dodge or heal, don't walk back into the wind-up on the same frame.
+    if (!approaching || slot !== null) return { dx: 0, dy: 0 };
+    return { dx: Math.abs(ddx) > desiredDist ? Math.sign(ddx) : 0, dy: Math.abs(ddy) > 26 ? Math.sign(ddy) : 0 };
+  }
+
+  /** Enemies, road and cycle move on; everything lying on the road moves with it. */
+  private updateWorld(dt: number, rawDt: number, walk: number) {
+    const { world } = this;
+    const events = world instanceof SharedWorld ? world.step(rawDt) : world.step(dt, [{ x: this.px, y: this.py }], walk);
+    const shift = world.scrollX - this.shownScrollX;
+    this.shownScrollX = world.scrollX;
+    this.roadMoves = shift > 0.2;
+    if (shift !== 0) {
+      const mirrorLoopW = ARENA_W * 2;
+      this.bgFarLayer.x = -((world.scrollX * 0.2) % mirrorLoopW);
+      this.bgMidLayer.x = -(world.scrollX % this.midLoopW);
+      this.roadLayer.x = -(world.scrollX % mirrorLoopW);
+      this.fgLayer.x = -(world.scrollX % ARENA_W);
+      for (const l of this.lootDrops) l.x -= shift;
+      for (const v of this.vfxList) v.g.x -= shift;
+      for (const p of this.particles) p.g.x -= shift;
+      this.skillRt.shiftX(-shift);
+      for (const m of this.mates) m.effects.shiftX(-shift);
+    }
+    this.handleWorldEvents(events);
+    if (this.status !== 'fighting' || this.isHeld) return;
+    // Skill runtime: ground zones (heal / fire / sanctuary), channel hits, counter window
+    this.skillRt.tick(dt, this.skillHost);
+    this.skillRt.drawZones(this.zoneLayer);
+  }
+
+  private drawPlayer(dt: number, walking: boolean) {
+    const moving = this.status === 'fighting' && (walking || this.roadMoves);
+    this.animTimer += dt * (moving ? 10 : 3);
+    this.frame = Math.floor(this.animTimer);
+    if (this.attackAnimTimer > 0) this.playerSprite.texture = this.playerTextures[`attack_${this.frame % 2}`];
+    else if (moving) this.playerSprite.texture = this.playerTextures[`walk_${this.frame % 4}`];
+    else this.playerSprite.texture = this.playerTextures[`idle_${this.frame % 2}`];
+    this.playerSprite.scale.x = 1.65 * this.pFacing;
+    this.playerSprite.alpha = this.invulnTimer > 0 || this.status !== 'fighting' ? 0.55 : 1;
+    // Overhead Red HP bar + Blue MP bar (MP bar ONLY on self character!)
+    drawOverheadBars(this.playerBarsG, -152, this.hp / Math.max(1, this.maxHp), this.mp / Math.max(1, this.maxMp), 56);
+    this.playerContainer.position.set(this.px, this.py);
+    this.playerContainer.zIndex = Math.round(this.py);
+  }
+
+  /** AI companion (P2..P4): jogs in formation and fights alongside the player. */
+  private updateCompanion(ally: CompanionEntity, dt: number) {
+    const { enemies, advancing } = this.world;
+    ally.atkCd = Math.max(0, ally.atkCd - dt);
+    ally.skillCd = Math.max(0, ally.skillCd - dt);
+    ally.ultCd = Math.max(0, ally.ultCd - dt);
+    ally.healCd = Math.max(0, ally.healCd - dt);
+
+    let allyMoving = advancing;
+    if (advancing) {
+      // Jog in clean formation around P1 during advancing scroll
+      const tx = Math.max(85, Math.min(ARENA_W - 100, this.px + FORMATION[ally.slot].x));
+      const ty = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.py + FORMATION[ally.slot].y));
+      ally.x += (tx - ally.x) * Math.min(1, dt * 6);
+      ally.y += (ty - ally.y) * Math.min(1, dt * 6);
+      ally.facing = 1;
+    } else {
+      const distanceTo = (e: WorldEnemy) => Math.hypot(e.x - ally.x, e.y - ally.y);
+      const target = enemies.reduce((best, e) => (distanceTo(e) < distanceTo(best) ? e : best));
+      const isRanged = isRangedClass(ally.classId);
+      const range = isRanged ? 245 : 98;
+      const adx = target.x - ally.x;
+      const ady = target.y - ally.y;
+      ally.facing = adx >= 0 ? 1 : -1;
+
+      if (Math.abs(adx) > range || Math.abs(ady) > 38) {
+        const len = Math.hypot(adx, ady) || 1;
+        ally.x = Math.max(70, Math.min(ARENA_W - 80, ally.x + (adx / len) * 215 * dt));
+        ally.y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, ally.y + (ady / len) * 165 * dt));
+        allyMoving = true;
+      } else if (ally.ultCd <= 0 && !this.activeCutIn) {
+        const ult = getUltimateSkill(ally.classId);
+        // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
+        ally.ultCd = Math.max(12, ult.cooldownSec + ally.slot * 2.2);
+        ally.atkCd = 0.65;
+        ally.attackAnimTimer = 0.36;
+        const colorNum = parseInt(ult.color.replace('#', ''), 16);
+        this.showCutIn({ slot: ally.slot, isSelf: false, speakerName: ally.nickname, skillName: ult.name, cutInUrl: SEAT_ART[ally.slot].cutIn }, ult);
+        const ultDmg = Math.round(this.atk * ult.powerMultiplier * 0.85);
+        if (ult.kind === 'heal' || ult.kind === 'shield') {
+          const heal = Math.round(this.maxHp * 0.28);
+          this.hp = Math.min(this.maxHp, this.hp + heal);
+          this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
+          this.spawnRingVfx(this.px, this.py - 28, 105, colorNum);
+          this.hitEnemiesInRadius(target.x, target.y, ult.range, Math.round(this.atk * 1.6), true);
+        } else {
+          const cx = ally.x + ally.facing * 95;
+          this.spawnRingVfx(cx, ally.y - 24, ult.range * 0.78, colorNum);
+          this.spawnSparkBurst(cx, ally.y - 36, colorNum, 14);
+          this.hitEnemiesInRadius(cx, ally.y, ult.range, ultDmg, true);
+        }
+      } else if (ally.skillCd <= 0) {
+        const sk = getPrimarySkill(ally.classId);
+        ally.skillCd = Math.max(4.5, sk.cooldownSec + ally.slot * 0.9);
+        ally.atkCd = 0.52;
+        ally.attackAnimTimer = 0.3;
+        const colorNum = parseInt(sk.color.replace('#', ''), 16);
+        const skDmg = Math.round(this.atk * sk.powerMultiplier * 0.8);
+        if (isRanged) {
+          this.spawnProjectile(ally.x + ally.facing * 26, ally.y - 50, ally.facing * 650, 0, skDmg, colorNum);
+          this.spawnRingVfx(ally.x + ally.facing * 24, ally.y - 44, 46, colorNum);
+        } else {
+          const cx = ally.x + ally.facing * 64;
+          this.spawnCrescentSmear(cx, ally.y - 46, 104, 0xffffff, colorNum, ally.facing);
+          this.hitEnemiesInRadius(cx, ally.y, sk.range, skDmg, false);
+        }
+      } else if (ally.classId === 'healer' && ally.healCd <= 0 && ally.atkCd <= 0 && this.hp < this.maxHp * COMPANION_HEAL.hpBelow) {
+        // Dedicated heal on its own cooldown (docs/11 §16) — no longer replaces every basic attack
+        ally.healCd = COMPANION_HEAL.cooldownSec;
+        ally.atkCd = isRanged ? 0.72 : 0.56;
+        ally.attackAnimTimer = 0.24;
+        const heal = Math.round(this.maxHp * COMPANION_HEAL.pct);
+        this.hp = Math.min(this.maxHp, this.hp + heal);
+        this.spawnFloatingText(this.px, this.py - 115, `+${heal} HP (${ally.nickname})`, '#4ADE80');
+        this.spawnRingVfx(this.px, this.py - 28, 72, 0x4ade80);
+      } else if (ally.atkCd <= 0) {
+        ally.atkCd = isRanged ? 0.72 : 0.56;
+        ally.attackAnimTimer = 0.24;
+        const dmg = Math.round(this.atk * 0.78);
+        if (isRanged) {
+          const col = ally.classId === 'mage' ? 0xc084fc : 0x38bdf8;
+          this.spawnProjectile(ally.x + ally.facing * 24, ally.y - 46, ally.facing * 600, 0, dmg, col);
+        } else {
+          this.spawnCrescentSmear(ally.x + ally.facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8, ally.facing);
+          this.hitEnemiesInRadius(ally.x + ally.facing * 52, ally.y, 95, dmg, false);
+        }
+      }
+    }
+    this.drawAvatar(ally, dt, allyMoving, ally.hp / Math.max(1, ally.maxHp));
+  }
+
+  /** The other players, where the server last saw them. */
+  private updateMates(shared: SharedWorld, dt: number) {
+    for (const mate of this.mates) {
+      const seen = shared.seats.find((s) => s.seat === mate.member.seat);
+      if (seen) {
+        mate.x = seen.x;
+        mate.y = seen.y;
+        mate.facing = seen.facing;
+        mate.hp = seen.hp;
+        mate.state = seen.state;
+      }
+      const isFighting = mate.state === 'fighting';
+      mate.container.alpha = isFighting ? 1 : 0.5;
+      mate.stateTag.text = mate.state === 'down' ? '쓰러짐' : mate.state === 'away' ? '자리 비움' : '';
+      mate.effects.tick(dt, mate.effectsHost);
+      mate.effects.drawZones(mate.zoneG);
+      this.drawAvatar(mate, dt, isFighting && (!!seen?.moving || this.roadMoves), mate.hp);
+    }
+  }
+
+  private keepInTouch(shared: SharedWorld, rawDt: number, moving: boolean) {
+    this.tellTimer -= rawDt;
+    if (this.tellTimer <= 0) {
+      this.tellTimer = PARTY_SEND_MS / 1000;
+      shared.tell({
+        x: this.px,
+        y: this.py,
+        facing: this.pFacing,
+        moving,
+        hp: this.hp / Math.max(1, this.maxHp),
+        down: this.status !== 'fighting',
+      });
+    }
+    if (shared.silentSec > LOST_SEC) this.party?.onLost();
+  }
+
+  private drawEnemies(dt: number) {
+    const { enemies } = this.world;
+    for (const [id, view] of this.enemyViews) {
+      if (enemies.some((e) => e.id === id)) continue;
+      view.container.destroy({ children: true });
+      this.enemyViews.delete(id);
+    }
+    this.telegraphLayer.clear();
+    for (const en of enemies) {
+      let view = this.enemyViews.get(en.id);
+      if (!view) this.enemyViews.set(en.id, (view = this.createEnemyView(en)));
+
+      if (view.squashTimer > 0) {
+        view.squashTimer -= dt;
+        view.bodyG.scale.set(en.facing * 1.18, 0.84);
+      } else {
+        view.bodyG.scale.set(en.facing, 1);
+      }
+      if (view.hurtFlash > 0) {
+        view.hurtFlash -= dt;
+        if (view.hurtFlash <= 0 && !view.sprite) this.drawEnemySprite(view.bodyG, view.kind, false);
+      }
+      if (view.sprite && view.hurtFlash <= 0) view.sprite.tint = en.frozen ? 0xa5f3fc : 0xffffff;
+
+      // Chunky pixel HP bar above enemy
+      const bw = en.isBoss ? 86 : 44;
+      const by = en.isBoss ? -136 : view.kind.startsWith('slime') ? -40 : -76;
+      view.hpBar.clear();
+      view.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
+      view.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
+
+      if (en.telegraph) {
+        const { x, y, radius, left } = en.telegraph;
+        const progress = 1 - left / telegraphSec(en);
+        this.telegraphLayer
+          .ellipse(x, y, radius, radius * 0.52)
+          .fill({ color: 0xf97316, alpha: 0.18 + progress * 0.25 })
+          .stroke({ color: 0xfb923c, width: 2.5, alpha: 0.95 });
+      }
+      view.container.position.set(en.x, en.y - en.lift);
+      view.container.zIndex = Math.round(en.y);
+    }
+  }
+
   private emitHud() {
-    const boss = this.enemies.find((e) => e.isBoss && e.hp > 0);
+    const { world, partySize } = this;
+    const boss = world.enemies.find((e) => e.isBoss);
     this.onHudUpdate({
       zoneId: this.zone.id,
       zoneIndex: this.zone.index,
@@ -2428,8 +2388,8 @@ export class DungeonScene {
       maxHp: this.maxHp,
       mp: Math.round(this.mp),
       maxMp: this.maxMp,
-      stage: this.stage,
-      bossCountdown: this.bossCountdown,
+      stage: world.stage,
+      bossCountdown: world.bossCountdown,
       elapsedSec: Math.floor(this.elapsedSec),
       bagCount: this.bagCount,
       bagMax: this.bagMax,
@@ -2442,13 +2402,13 @@ export class DungeonScene {
       comboCount: this.comboCount,
       bossDefeatedCount: this.bossDefeatedCount,
       autoHunt: this.autoHunt,
-      speedMult: this.speedMult,
+      speedMult: world.speed,
       paused: this.paused,
       recentLoot: this.recentLoot,
-      bossName: boss ? boss.name : null,
+      bossName: boss ? this.zone.boss.name : null,
       bossHp: boss ? Math.round(boss.hp) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
-      bossPhase: boss ? boss.phase : 1,
+      bossPhase: boss?.enraged ? 2 : 1,
       cooldowns: [...this.skillTimers.cooldowns],
       skillIds: this.skillSlots.map((s) => s?.id ?? null),
       dashCooldown: this.dashCd,
@@ -2461,45 +2421,47 @@ export class DungeonScene {
       autoBuyOn: this.autoBuyOn,
       potionGoldSpent: this.potionGoldSpent,
       status: this.status,
-      partySize: this.partySize,
-      matched: this.members.length > 0,
-      expBonusPct: PARTY_EXP_BONUS[this.partySize],
+      partySize,
+      matched: this.mates.length > 0,
+      expBonusPct: PARTY_EXP_BONUS[world.size],
+      reconnecting: world instanceof SharedWorld && world.silentSec > SILENT_SEC,
       blessingActive: this.blessingRemainingSec > 0,
       blessingRemainingSec: Math.ceil(this.blessingRemainingSec),
       partyMembers: [
         {
-          slot: 0,
+          slot: this.seat,
           id: this.profile.id,
           nickname: this.profile.nickname,
           classId: this.profile.classId,
-          className: STARTER_CLASSES[this.profile.classId].name,
           hp: Math.round(this.hp),
           maxHp: this.maxHp,
-          mp: Math.round(this.mp),
-          maxMp: this.maxMp,
-          portraitUrl: CUSTOM_ART_SPECS.portrait.fallbackUrl,
-          cutInUrl: CUSTOM_ART_SPECS.cutIn.fallbackUrl,
+          ...this.artOf({}, this.seat),
           isSelf: true,
-          bubbleText: this.partyBubbles[0]?.text ?? null,
-          bubbleAge: this.partyBubbles[0]?.timer ?? 0,
+          bubbleText: this.partyBubbles[this.seat]?.text ?? null,
         },
         ...this.companions.map((c) => ({
           slot: c.slot,
           id: c.id,
           nickname: c.nickname,
           classId: c.classId,
-          className: STARTER_CLASSES[c.classId].name,
-          hp: Math.round(c.hp),
+          hp: c.hp,
           maxHp: c.maxHp,
-          mp: Math.round(c.mp),
-          maxMp: c.maxMp,
-          portraitUrl: c.portraitUrl,
-          cutInUrl: c.cutInUrl,
+          ...this.artOf({}, c.slot),
           isSelf: false,
           bubbleText: this.partyBubbles[c.slot]?.text ?? null,
-          bubbleAge: this.partyBubbles[c.slot]?.timer ?? 0,
         })),
-      ],
+        ...this.mates.map(({ member, hp }) => ({
+          slot: member.seat,
+          id: member.id,
+          nickname: member.nickname,
+          classId: member.classId,
+          hp: Math.round(hp * 100),
+          maxHp: 100,
+          ...this.artOf(member.art, member.seat),
+          isSelf: false,
+          bubbleText: this.partyBubbles[member.seat]?.text ?? null,
+        })),
+      ].sort((a, b) => a.slot - b.slot),
       activeCutIn: this.activeCutIn,
       lastSpeakerSlot: this.lastSpeakerSlot,
     });
@@ -2509,12 +2471,11 @@ export class DungeonScene {
     this.destroyed = true;
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityBound);
     this.app.ticker.remove(this.update, this);
     Object.values(this.playerTextures).forEach((t) => t.destroy(true));
-    for (const c of this.companions) {
-      Object.values(c.textures).forEach((t) => t.destroy(true));
-    }
-    this.companions = [];
+    this.clearCompanions();
+    for (const mate of this.mates.splice(0)) this.removeMate(mate);
     this.enemyTexCache.clear();
     this.root.destroy({ children: true });
     // Unload zone-specific background/prop PNGs from global PIXI.Assets cache to keep mobile memory low

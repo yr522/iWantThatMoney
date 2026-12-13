@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { postLetter, collectLetter } from '@moratorium/shared';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -41,14 +43,10 @@ function loadProfilesFromDisk() {
   }
 }
 
-function flushProfilesToDisk() {
-  try {
-    const obj: Record<string, CharacterProfile> = {};
-    for (const [code, prof] of savedProfiles.entries()) obj[code] = prof;
-    fs.writeFileSync(PROFILES_FILE, JSON.stringify(obj, null, 2), 'utf-8');
-  } catch {
-    // ignore write error
-  }
+function persist(profiles:Map<string,CharacterProfile>) {
+  const tmp=PROFILES_FILE+'.tmp';
+  fs.writeFileSync(tmp,JSON.stringify(Object.fromEntries(profiles)),'utf8');
+  fs.renameSync(tmp,PROFILES_FILE);
 }
 
 function generateRecoveryCode(): string {
@@ -90,13 +88,48 @@ app.post('/api/profile/save', (req, res) => {
     ? incoming.recoveryCode
     : generateRecoveryCode();
   // Same loadout validation as the client (class / unlock level / slot type / duplicates), docs/13 §4.
-  const stored: CharacterProfile = normalizeSkillLoadout({ ...incoming, recoveryCode: code });
+  const old=savedProfiles.get(code);
+  if(old && (old.id!==incoming.id || (old.mailRevision ?? 0)!==(incoming.mailRevision ?? 0))) {
+    res.status(409).json({error:'최신 저장 데이터를 불러와 주세요.'});
+    return;
+  }
+  const stored: CharacterProfile = normalizeSkillLoadout({ ...incoming, recoveryCode: code,
+    letters:old?.letters ?? [],mailRevision:old?.mailRevision ?? 0 });
+  persist(new Map(savedProfiles).set(code,stored));
   savedProfiles.set(code, stored);
-  flushProfilesToDisk();
   res.json({ ok: true, recoveryCode: code, profile: stored });
 });
 
 // Restore character profile by Recovery Code (protects X in-app WKWebView users from data loss!)
+// Single-process prototype. Inbox ownership stays on the server across ordinary profile saves.
+app.post('/api/mail', (req,res) => {
+  const { code, action, revision, draft, letterId }=req.body ?? {};
+  const current=savedProfiles.get(code);
+  if (!current || !code) return void res.status(403).json({error:'캐릭터를 먼저 저장해 주세요.'});
+  if(action==='list') return void res.json({letters:current.letters ?? [],revision:current.mailRevision ?? 0});
+  if(revision!==(current.mailRevision ?? 0)) return void res.status(409).json({error:'다른 세션의 변경이 있습니다. 복구 코드로 다시 불러와 주세요.'});
+  try {
+    const changes=new Map(savedProfiles);
+    let next:CharacterProfile;
+    if(action==='send') {
+      const matches=[...savedProfiles.entries()].filter(([,r])=>r.nickname===draft?.to?.trim());
+      if(matches.length!==1) throw Error('받는 분을 한 명으로 확인할 수 없습니다. 닉네임을 확인해 주세요.');
+      const [target,receiver]=matches[0];
+      const sent=postLetter(current,receiver,draft,randomUUID(),Date.now());
+      changes.set(target,sent.receiver);
+      next=sent.sender;
+    } else if(action==='claim' || action==='remove') next=collectLetter(current,letterId,action==='remove');
+    else throw Error('지원하지 않는 요청입니다.');
+    next={...next,mailRevision:revision+1};
+    changes.set(code,next);
+    persist(changes);
+    for(const [k,v] of changes) savedProfiles.set(k,v);
+    res.json({profile:next});
+  } catch(e) {
+    res.status(400).json({error:e instanceof Error && e.constructor===Error && !('code' in e) ? e.message : '편지를 처리하지 못했습니다.'});
+  }
+});
+
 app.get('/api/profile/:code', (req, res) => {
   const code = String(req.params.code || '').trim().toUpperCase();
   const prof = savedProfiles.get(code);
@@ -259,5 +292,5 @@ setInterval(() => {
 }, 100);
 
 server.listen(PORT, () => {
-  console.log(`[Moratorium Plaza Server] Listening on http://localhost:${PORT} (WS: /plaza, Profiles: ${savedProfiles.size})`);
+  console.log(`[Moratorium Plaza Server] Listening on http://localhost:${(server.address() as import('node:net').AddressInfo).port} (WS: /plaza, Profiles: ${savedProfiles.size})`);
 });

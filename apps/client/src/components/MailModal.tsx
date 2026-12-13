@@ -10,6 +10,7 @@ interface Props {
   onClaimOfflineReward: () => void;
   onClaimWelcome: () => void;
   onClose: () => void;
+  onLetters: () => void;
 }
 
 interface MailEntry {
@@ -27,7 +28,7 @@ export const MailModal: React.FC<Props> = ({
   welcomeClaimed,
   onClaimOfflineReward,
   onClaimWelcome,
-  onClose,
+  onClose, onLetters,
 }) => {
   const [selectedMailIdx, setSelectedMailIdx] = useState(0);
 
@@ -63,7 +64,8 @@ export const MailModal: React.FC<Props> = ({
   };
 
   return (
-    <DraggableModalShell eyebrow="Mail" title="우편" variant="reward" onClose={onClose}>
+    <DraggableModalShell eyebrow="Mail" title="보상 우편" variant="reward" onClose={onClose}>
+      <button className="mb-3 text-sm font-bold" onClick={onLetters}>← 받은 편지</button>
       <div className="flex gap-3 items-stretch h-[230px]">
         <div className="flex-1 min-w-0 space-y-2 overflow-y-auto no-scrollbar">
           {mails.map((m, idx) => {

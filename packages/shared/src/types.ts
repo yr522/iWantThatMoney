@@ -217,6 +217,9 @@ export interface CharacterProfile {
   herbs?: number;
   wheat?: number;
   starBerries?: number;
+  papers?: Record<string, number>;
+  letters?: import('./post.js').Letter[];
+  mailRevision?: number;
   foodStock?: Record<string, number>;
   activeBuff?: ActiveFoodBuff | null;
   attendanceDays?: number;

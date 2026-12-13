@@ -38,6 +38,7 @@ export type TownAction =
   | 'shop'
   | 'wardrobe'
   | 'market'
+  | 'postbox'
   | 'mail'
   | 'bossRaid'
   | 'dungeon';
@@ -80,7 +81,7 @@ export const TOWN_PROPS: TownPropDef[] = [
   { tex: 'fountain', x: 1005, y: 452, h: 190, layer: 'depth', why: '월드 가로 중앙 근처의 태양 분수. 광장의 시선 중심이자 만남의 장소.' },
   { tex: 'noticeBoard', x: 1405, y: 404, h: 120, layer: 'depth', action: 'quest', why: '공방과 차원문 사이 게시판. 던전 가기 직전 마지막으로 의뢰를 확인하는 자리.' },
   { tex: 'marketStall', x: 1440, y: 548, h: 150, layer: 'depth', action: 'market', why: '차원문 앞 행상 노점. 던전에서 돌아온 직후 전리품을 파는 귀환 동선.' },
-  { tex: 'mailbox', x: 100, y: 410, h: 88, layer: 'depth', action: 'mail', why: '마을 입구 우편함. 접속(입장) 직후 보상 우편을 확인하는 위치.' },
+  { tex: 'mailbox', x: 100, y: 410, h: 88, layer: 'depth', action: 'postbox', why: '마을 입구 우편함. 접속(입장) 직후 보상 우편을 확인하는 위치.' },
 
   // ── 반복 오브젝트: 가로등 (보행로 위 가장자리, 일정 간격 = 거리의 리듬) ──
   ...[370, 660, 1110, 1340].map<TownPropDef>((x) => ({ tex: 'lamp', x, y: 392, h: 150, layer: 'depth', why: '건물 사이 경계마다 가로등 — 상점 구획을 나누는 리듬.' })),

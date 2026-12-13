@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
+import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
 import {
-  applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
+  PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
@@ -45,7 +45,11 @@ function contents(profile: CharacterProfile, section: Section): Entry[] {
         icon: src ? <img alt="" src={src} width={30} /> : <FlaskConical color={def.kind === 'hp' ? '#b54a56' : '#4177ae'} />,
       };
     });
-    return [...meals, ...potions].filter(e => e.count > 0);
+    const papers = PAPERS.filter(x => x.price > 0).map(x => ({
+      key: x.id, name: x.name, icon: <Mail color="#8c6d58" fill={x.color} />, kind: '편지지',
+      desc: '마을 왼쪽 포코 옆 우체통에서 편지를 보낼 때 1장씩 사용합니다.', count: profile.papers?.[x.id] ?? 0,
+    }));
+    return [...meals, ...potions, ...papers].filter(e => e.count > 0);
   }
   if (section === '재료') return [
     { key: 'herbs', name: '여명 허브', icon: <Leaf color="#42775e" />, count: profile.herbs ?? 0, kind: '채집', desc: '요리와 물약 제작에 쓰는 약초입니다.' },
@@ -126,7 +130,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
   const wearing = c && layers.slots[c.slot] === c.id && !layers.hidden[c.slot];
   const look = c ? { ...applyCosmetic(profile.appearance, c.slot, c.id),
     hiddenCosmetics: { ...profile.appearance.hiddenCosmetics, [c.slot]: false } } : profile.appearance;
-  const groups = section === '소비' ? ['물약', '요리'] : [...new Set(all.map(e => e.kind))];
+  const groups = section === '소비' ? ['물약', '요리', '편지지'] : [...new Set(all.map(e => e.kind))];
   return <div className="text-ui-text">
     <Filters values={['전체', ...groups]} current={filter} select={v => { setFilter(v); setKey(''); }} />
     {section === '소비' && active && <div className="flex justify-between gap-2 rounded-xl bg-[#222d47] text-[#ffdfa3] text-xs font-bold p-3 mb-3">

@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, FlaskConical, Leaf, ShoppingBag, Uten
 import type { AccessoryId, CharacterProfile, CraftedPotionId, OutfitId, PotionId, ShopItemDef, WeaponId, ShopPotionId } from '@moratorium/shared';
 import {
   COOKING_RECIPES,
-  FOOD_STACK,
+  FOOD_STACK, PAPERS,
   POTION_DEFS,
   POTION_MAX_STACK,
   POTION_RECIPES,
@@ -40,15 +40,16 @@ interface Props {
   onBuyPotion: (id: PotionId, qty: number) => void;
   onCraftPotion: (id: CraftedPotionId, qty: number) => { ok: boolean; msg: string };
   onGather: () => { msg: string };
+  onBuyPaper: (id: string) => void;
   onBuyFood: (id: string, qty: number) => boolean;
   onCookFood: (recipeId: string) => { ok: boolean; msg: string };
 }
 
 const PAGE_SIZE = 8;
 
-export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onGather, onCookFood, onBuyFood }) => {
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onGather, onCookFood, onBuyFood, onBuyPaper }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
-  const [shopCat, setShopCat] = useState<'consumable' | 'food' | 'weapon' | 'costume'>('consumable');
+  const [shopCat, setShopCat] = useState<'consumable' | 'food' | 'paper' | 'weapon' | 'costume'>('consumable');
   const [page, setPage] = useState(1);
   const [openPotionId, setOpenPotionId] = useState<PotionId | null>(null);
   const [selectedCraftIdx, setSelectedCraftIdx] = useState(0);
@@ -64,7 +65,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
   };
 
   const shopFiltered = useMemo(() => {
-    if (shopCat === 'consumable' || shopCat === 'food') return [];
+    if (shopCat === 'consumable' || shopCat === 'food' || shopCat === 'paper') return [];
     if (shopCat === 'weapon') return SHOP_ITEMS.filter((i) => i.category === 'weapon');
     return SHOP_ITEMS.filter((i) => i.category === 'outfit' || i.category === 'accessory');
   }, [shopCat]);
@@ -297,11 +298,12 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
     >
       {/* Tabs + Interactive Pager on same line */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+        <div className="inline-flex flex-wrap bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
           {(
             [
               { id: 'consumable', label: '물약' },
               { id: 'food', label: '요리' },
+              { id: 'paper', label: '편지지' },
               { id: 'weapon', label: '장비' },
               { id: 'costume', label: '코스튬' },
             ] as const
@@ -313,7 +315,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 setShopCat(c.id);
                 setPage(1);
               }}
-              className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
+              className={`px-2 sm:px-3 py-2 rounded-lg text-[12px] cursor-pointer ${
                 shopCat === c.id
                   ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
                   : 'text-[#4A5170] font-semibold'
@@ -347,6 +349,13 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         </div>}
       </div>
 
+      {shopCat === 'paper' && <div className="space-y-3 text-[#29243b]">
+        <p className="text-xs">마을 왼쪽 우체통에서 사용합니다. 기본 편지지는 무료입니다.</p>
+        {PAPERS.filter(x=>x.price).map(x=><div key={x.id} style={{background:x.color}} className="flex gap-2 items-center p-4 rounded-xl border border-black/10">
+          <div className="flex-1 text-sm font-bold">✉ {x.name}<div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
+          <button className="bg-[#28233a] disabled:opacity-40 text-white rounded-lg p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
+        </div>)}
+      </div>}
       {shopCat === 'food' && (
         <>
           <p className="mb-3 text-xs text-[#4A5170]">구매한 요리는 가방의 소비 탭에서 먹을 수 있어요. 한 번에 한 가지 효과만 적용됩니다.</p>
@@ -463,7 +472,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       )}
 
       {/* Compact 2-column x 4-row grid with price directly on buy button */}
-      <div className={shopCat === 'consumable' || shopCat === 'food' ? 'hidden' : SHOP_GRID}>
+      <div className={shopCat === 'consumable' || shopCat === 'food' || shopCat === 'paper' ? 'hidden' : SHOP_GRID}>
         {pageItems.map((item) => {
           const owned = isOwned(item);
           const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;

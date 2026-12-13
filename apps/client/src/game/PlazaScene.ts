@@ -373,6 +373,19 @@ export class PlazaScene {
         this.actorLayer.addChild(spr);
       }
       if (p.action) this.bindPropAction(spr, p.action);
+      if (p.action === 'postbox') {
+        const label = new PIXI.Text({ text: '✉ 우체통', style: {
+          fontFamily: 'Pretendard, sans-serif', fontSize: 17, fontWeight: 'bold',
+          fill: 0xffebbb, stroke: { color: 0x251c34, width: 4 },
+        } });
+        label.anchor.set(0.5, 1);
+        label.position.set(p.x, p.y - p.h);
+        label.zIndex = p.y + 1;
+        // Keep the mailbox clickable above the courier's overlapping sprite bounds.
+        label.hitArea = new PIXI.Rectangle(-31, -24, 62, p.h + 24);
+        this.frontLayer.addChild(label);
+        this.bindPropAction(label, p.action);
+      }
     }
 
     // 차원문 맥동 글로우 (차원문 아치 안쪽)

@@ -109,7 +109,8 @@ import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
-import { MailModal } from './components/MailModal';
+import { PostOffice, postServer, readLetters } from './components/PostOffice';
+import { buyPaper } from '@moratorium/shared';
 import { ServerModal } from './components/ServerModal';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
@@ -250,6 +251,21 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
+  const [atPostbox, setAtPostbox] = useState(false);
+  useEffect(() => {
+    if (!profile?.recoveryCode || !postServer || screen !== 'plaza') return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const letters = await readLetters(profile);
+        if (!cancelled) setProfile(prev => prev && prev.mailRevision === profile.mailRevision &&
+          JSON.stringify(prev.letters ?? []) !== JSON.stringify(letters) ? { ...prev, letters } : prev);
+      } catch { /* Existing local inbox remains available. */ }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [screen, profile?.id, profile?.recoveryCode, profile?.mailRevision, mailOpen]);
   const [serverOpen, setServerOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
@@ -672,7 +688,12 @@ export function App() {
               case 'market':
                 setMarketOpen(true);
                 break;
+              case 'postbox':
+                setAtPostbox(true);
+                setMailOpen(true);
+                break;
               case 'mail':
+                setAtPostbox(false);
                 setMailOpen(true);
                 break;
               case 'bossRaid':
@@ -1569,7 +1590,7 @@ export function App() {
             claimableQuests={claimableQuests}
             skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
             eventNotification={eventNotification}
-            mailNotification={offlineRewardAvailable}
+            mailNotification={offlineRewardAvailable || !!profile.letters?.some(l => !l.claimed && l.items.length)}
             onSendChat={handleSendChat}
             onEmote={handleEmote}
             onOpenWardrobe={() => setWardrobeOpen(true)}
@@ -1594,7 +1615,7 @@ export function App() {
             onOpenSkills={handleOpenSkills}
             onOpenEvents={(id) => setEventOpen(id ?? PLAZA_EVENTS[0].id)}
             onOpenProfile={() => setProfileOpen(true)}
-            onOpenMail={() => setMailOpen(true)}
+            onOpenMail={() => { setAtPostbox(false); setMailOpen(true); }}
             onOpenServer={() => setServerOpen(true)}
             onCheat={() => {
               setPreview(masterPreview(profile));
@@ -1812,6 +1833,7 @@ export function App() {
           onBuyPotion={handleBuyPotion}
           onCraftPotion={handleCraftPotion}
           onGather={handleGatherMaterials}
+          onBuyPaper={id => setProfile(prev => prev && buyPaper(prev, id))}
           onCookFood={handleCookFood}
           onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
         />
@@ -1861,7 +1883,7 @@ export function App() {
       )}
 
       {mailOpen && (
-        <MailModal
+        <PostOffice profile={profile} compose={atPostbox} save={setProfile}
           offlineReward={offlineRewardAvailable ? calculateOfflineReward(profile.level, offlinePendingSec) : null}
           welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}

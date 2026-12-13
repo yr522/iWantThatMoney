@@ -287,10 +287,15 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   eq(S.getZoneKillRewards(z5, NaN).mobExp, z1.mobExp, 'reward: garbage level treated as Lv.1');
 }
 
-// --- zone pacing (docs/11 §15): stage-scaled rewards, zone gold units, loot orbs, dismantle by ilvl ---
+// --- zone pacing (docs/11 §15): fixed cycle rewards, zone gold units, loot orbs, dismantle by ilvl ---
 {
   eq(S.stageScale(1), 1, 'stage: stage 1 = ×1');
-  ok(Math.abs(S.stageScale(11) - 1.6) < 1e-9, 'stage: +6 % per cleared boss');
+  for (const cycle of [2, 14, 100, 10000]) {
+    const scale = S.stageScale(cycle);
+    eq(scale, 1, 'fixed zone stats and kill rewards at cycle ' + cycle);
+    eq(S.gearOrbChance(false, scale), 0.05, 'fixed mob gear odds');
+    eq(S.gearOrbChance(true, scale), 0.2, 'fixed boss gear odds before pity');
+  }
   eq(S.stageScale(NaN), 1, 'stage: garbage → ×1');
   eq(S.gearOrbChance(false, 1), 0.05, 'gear: mob orb 5 % at stage 1');
   eq(S.gearOrbChance(false, 100), 0.5, 'gear: mob orb capped at 50 %');

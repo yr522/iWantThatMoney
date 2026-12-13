@@ -209,7 +209,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
   const party = o.party;
   const mobAvg = zone.mobs.reduce((s, m) => s + (m.hpWeight ?? 1), 0) / zone.mobs.length;
   const atkAvg = zone.mobs.reduce((s, m) => s + (m.atkWeight ?? 1), 0) / zone.mobs.length;
-  // DungeonScene.spawnEncounterPack: stage +6 %/boss on HP & ATK, party HP ×(1+0.55(p-1)), ATK ×(1+0.14(p-1))
+  // DungeonScene.spawnEncounterPack: constant zone stats, party HP ×(1+0.55(p-1)), ATK ×(1+0.14(p-1))
   const partyHp = 1 + (party - 1) * 0.55;
   const partyAtk = 1 + (party - 1) * 0.14;
   let stage = o.fixedStage ?? 1;
@@ -623,9 +623,9 @@ function main() {
   if (o.json) { console.log(JSON.stringify({ params: o, rows }, null, 2)); return; }
   console.log(`\n=== Skill loadout sim | rarity=${o.rarity} ${o.party}P(동료 ${o.companions.join(',')}), DPS = 플레이어 본인 | ${o.hours}h × ${o.seeds} seeds ===`);
   console.log(`가정: 피격률 몹 ${o.hit} / 보스 ${o.bossHit}, 교전 ${o.engage}, 이동 ${o.travel}s, 원위치 장판 체류 ${o.zoneStay}, 레벨 = 구역 요구 +${o.levelOffset}`);
-  console.log(`교전 위치 유지율(uptime) ${o.uptime} — 실기 계측 보정값(docs/13 §12). 단계(stage)는 보스마다 +1, 적 HP·공격 +6 %/단계\n`);
+  console.log(`교전 위치 유지율(uptime) ${o.uptime} — 실기 계측 보정값(docs/13 §12). 보스 처치마다 회차 +1, 구역 내 난이도·기본 보상 고정\n`);
   console.table(rows.map((r) => ({
-    존: r.zone.replace(/_.*/, ''), 직업: r.cls, Lv: r.lv, 로드아웃: r.loadout, '팩TTK': r.packTTK, '보스TTK': r.bossTTK, '킬/h': r.killsH, '종료단계': r.stageEnd, DPS: r.dps, '동료%': r.compShare,
+    존: r.zone.replace(/_.*/, ''), 직업: r.cls, Lv: r.lv, 로드아웃: r.loadout, '팩TTK': r.packTTK, '보스TTK': r.bossTTK, '킬/h': r.killsH, '종료회차': r.stageEnd, DPS: r.dps, '동료%': r.compShare,
     'HP물약/h': r.hpPotH, 'MP물약/h': r.mpPotH, '물약%': r.potPct, '순골드/h': r.netH, '사망/h': r.deathsH, '회피/반격/취소': `${r.dodgedH}/${r.counteredH}/${r.cancelledH}`, '시전/h': r.castsH, '접근/h': r.stepInsH,
   })));
   // deltas vs 3-slot

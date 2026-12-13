@@ -403,7 +403,7 @@ export class DungeonScene {
   private autoHunt = true;
   private speedMult: 1 | 2 = 1;
   private paused = false;
-  private stage = 1;
+  private get stage(): number { return this.bossDefeatedCount + 1; }
   private bossCountdown = KILLS_PER_BOSS;
   private elapsedSec = 0;
   private blessingRemainingSec = 0;
@@ -984,7 +984,7 @@ export class DungeonScene {
   }
 
   private spawnEncounterPack() {
-    // Stage scaling (docs/11 §15): enemy HP/ATK here, the same factor on rewards via EnemyEntity.rewardScale
+    // Zone difficulty is fixed across cycles. Party size still affects HP and ATK.
     const scaleMult = stageScale(this.stage);
     const partyHpMult = 1 + (this.partySize - 1) * 0.55;
     const partyAtkMult = 1 + (this.partySize - 1) * 0.14;
@@ -1451,7 +1451,6 @@ export class DungeonScene {
     this.sessionGold += baseGold * blessingMult * scale;
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
-      this.stage += 1;
       this.bossCountdown = KILLS_PER_BOSS;
       this.spawnFloatingText(en.x, en.y - 120, `${this.zone.name} 사이클 완료!`, '#FFE07A');
       // Boss loot shower! Track 5-boss epic pity once per boss kill (not per loot orb)
@@ -1488,7 +1487,7 @@ export class DungeonScene {
     allowGear = true,
     scale = 1,
   ): 'common' | 'uncommon' | 'rare' | 'epic' | null {
-    // Gear chance (shared gearOrbChance): mob 5% × stage (cap 50%) of an orb; boss first orb 20% × stage (cap 100%, or pity)
+    // Base gear chance per orb: 5% for mobs, 20% for the first boss orb before pity.
     const dropRealGear = !allowGear ? false : forceBossPityEpic ? true : Math.random() < gearOrbChance(guaranteedRare, scale);
     const goldUnit = this.zone.lootGoldUnit * scale;
     let name: string;

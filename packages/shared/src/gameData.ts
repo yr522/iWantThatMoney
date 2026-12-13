@@ -1497,19 +1497,14 @@ export function getRecommendedZoneForLevel(level: number): DungeonZoneDef {
  */
 export const ENEMY_HIT_DEF_K = 100;
 
-/**
- * Stage scaling (docs/11 §15): every cleared boss raises the stage by 1. Enemy HP/ATK **and** every
- * per-kill reward (EXP, gold, loot-orb gold, gear-orb chance) are multiplied by the same factor, so
- * EXP/gold per minute stays flat over a run — re-entering to farm stage 1 is no better than staying.
- */
-export const STAGE_SCALE_PER_BOSS = 0.06;
+/** A cycle counts boss clears only. Combat and reward multipliers stay at zone base values. */
+export const STAGE_SCALE_PER_BOSS = 0;
 
-export function stageScale(stage: number): number {
-  const s = Math.max(1, Math.floor(Number.isFinite(stage) ? stage : 1));
-  return 1 + (s - 1) * STAGE_SCALE_PER_BOSS;
+export function stageScale(_cycle: number): number {
+  return 1;
 }
 
-/** Dungeon loot orbs. `goldWeight` × zone.lootGoldUnit × stage scale = orb gold (docs/11 §15). */
+/** Dungeon loot orbs. goldWeight × zone.lootGoldUnit = base orb gold. */
 export interface LootOrbDef {
   name: string;
   tier: 'common' | 'rare' | 'epic';
@@ -1537,7 +1532,7 @@ export const BOSS_LOOT_ORBS = 4;
 /** Gold weight of a kept (not dismantled) gear orb. */
 export const GEAR_ORB_GOLD_WEIGHT = 0.34;
 
-/** Chance an orb is real gear, scaled by stage like every other reward (boss: first orb only, pity aside). */
+/** Chance an orb is real gear, with an explicit multiplier (boss: first orb only, pity aside). */
 export function gearOrbChance(isBoss: boolean, scale: number): number {
   const s = Math.max(1, Number.isFinite(scale) ? scale : 1);
   return isBoss ? Math.min(1, 0.2 * s) : Math.min(0.5, 0.05 * s);

@@ -98,7 +98,7 @@ export const DungeonHUD: React.FC<Props> = ({
   const skillSlots = useMemo(() => hud.skillIds.map((id) => getSkillDef(profile.classId, id)), [profile.classId, skillKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
   const ss = String(hud.elapsedSec % 60).padStart(2, '0');
-  const stageLabel = hud.bossName ? 'BOSS' : `STAGE ${String(hud.stage).padStart(2, '0')}`;
+  const stageLabel = hud.bossName ? 'BOSS' : `${hud.stage}회차`;
   const members = hud.partyMembers.filter((m) => m.slot < hud.partySize);
   const leftMembers = members.filter((m) => m.slot === 0 || m.slot === 1);
   const rightMembers = members.filter((m) => m.slot === 2 || m.slot === 3);

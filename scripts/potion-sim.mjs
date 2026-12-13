@@ -279,7 +279,7 @@ Potion Sink Simulation CLI
   --hp-thr / --mp-thr auto-use thresholds (default ${o.hpThr} / ${o.mpThr})
   --mp-regen <n/sec>  MP natural regen (current ${CURRENT_MP_REGEN})
   --hp-share <0..1>   HP share of potion budget (default ${o.hpShare})
-  --stage <n>         dungeon stage scaling (default 1)  --json
+  --stage <n>         cycle number (fixed difficulty)  --json
 `);
     return;
   }
@@ -326,7 +326,7 @@ Potion Sink Simulation CLI
   const rows = zones.map((z) => analyseZone(z, o));
   if (o.json) { console.log(JSON.stringify({ params: o, rows }, null, 2)); return; }
 
-  console.log(`\n=== 고정 스테이지 · 3슬롯 · 가호 제외 · 오브 및 추후 분해 포함 | Potion Sink Sim | class=${o.classId} rarity=${o.rarity} party=${o.party}P stage=${o.stage} ===`);
+  console.log(`\n=== 구역 난이도 고정 · 3슬롯 · 가호 제외 · 오브 및 추후 분해 포함 | Potion Sink Sim | class=${o.classId} rarity=${o.rarity} party=${o.party}P stage=${o.stage} ===`);
   console.log(`가정: hit=${o.hit} bossHit=${o.bossHit} engage=${o.engage} heal=${o.heal} cd=${o.cd}s thr(HP/MP)=${o.hpThr}/${o.mpThr} mpRegen=${o.mpRegen}/s selfHealEff=${o.selfHealEff}\n`);
 
   console.log('--- 1. 소득 검증 & 피해 모델 ---');

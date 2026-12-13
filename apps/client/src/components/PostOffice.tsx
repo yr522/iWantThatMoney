@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft, type Letter } from '@moratorium/shared';
+import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft, type Letter } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { MailModal } from './MailModal';
 
@@ -40,6 +40,8 @@ export function PostOffice({profile:p,compose,save,onClose,...rewards}:Props) {
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
   const available=parcels(p);
+  const quote=mailQuote(available,draft.items);
+  const affordable=quote !== null && p.gold >= quote.fee;
   const paper=PAPERS.find(x=>x.id===(view==='write'?draft.paper:letter?.paper)) ?? PAPERS[0];
   const update=(patch:Partial<Draft>)=>{setDraft({...draft,...patch});setNotice('');setConfirm(false);};
   const setCount=(key:string,qty:number)=>{
@@ -103,10 +105,17 @@ export function PostOffice({profile:p,compose,save,onClose,...rewards}:Props) {
               onChange={e=>update({items:draft.items.map(a=>a===i?{...a,qty:Number(e.target.value)}:a)})}/>
             <button onClick={()=>setCount(i.key,0)}>빼기</button></div>;
         })}
-        {confirm ? <div className="space-y-2"><p>{draft.to} 님께 발송하면 첨부와 유료 편지지가 차감되며 취소할 수 없습니다.</p>
+        <div aria-live="polite" className="rounded-lg bg-[#efe8da] p-3 text-xs space-y-1 tabular-nums">
+          <div className="flex justify-between"><span>첨부 평가액 {quote?.value.toLocaleString() ?? '—'}G</span>
+            <strong>발송 수수료 {MAIL_FEE_PERCENT}% · {quote?.fee.toLocaleString() ?? '—'}G</strong></div>
+          <div className="flex justify-between"><span>{paper.price ? paper.name+' 1장 별도 사용' : '기본 편지지 무료'}</span>
+            <span>보유 {p.gold.toLocaleString()}G</span></div>
+          {!affordable && <p className="text-red-800">{quote ? '발송 수수료가 부족합니다.' : '첨부 수량을 확인해 주세요.'}</p>}
+        </div>
+        {confirm ? <div className="space-y-2"><p>{draft.to} 님께 발송하면 수수료 {quote?.fee ?? 0}G가 차감됩니다. 발송 후에는 취소할 수 없습니다.</p>
           <div className="flex gap-2"><button className="px-3" onClick={()=>setConfirm(false)}>취소</button>
-          <button className={button+' flex-1'} onClick={()=>transact('send')}>발송 확정</button></div></div>
-          : <button className={button+' w-full'} disabled={!draft.to.trim() || !draft.title.trim() || !draft.body.trim() || draft.items.some(i=>i.qty<1 || !Number.isInteger(i.qty) || i.qty>(available.find(x=>x.key===i.key)?.qty??0))}
+          <button disabled={!affordable} className={button+' flex-1'} onClick={()=>transact('send')}>발송 확정</button></div></div>
+          : <button className={button+' w-full'} disabled={!affordable || !draft.to.trim() || !draft.title.trim() || !draft.body.trim()}
             onClick={()=>setConfirm(true)}>편지 보내기</button>}
       </fieldset> : <>
         {!compose && <p>편지는 마을 왼쪽 집배원 포코 옆 우체통에서 보낼 수 있어요.</p>}

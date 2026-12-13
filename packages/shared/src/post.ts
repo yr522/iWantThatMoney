@@ -1,5 +1,5 @@
 import type { CharacterProfile as Profile, EquipmentItem } from './types.js';
-import { BAG_MAX_SLOTS, COOKING_RECIPES } from './gameData.js';
+import { appraiseMarketPrice, BAG_MAX_SLOTS, COOKING_RECIPES } from './gameData.js';
 import { POTION_DEFS, POTION_IDS, POTION_MAX_STACK } from './potions.js';
 import { FOOD_STACK } from './food.js';
 
@@ -23,6 +23,33 @@ export function parcels(p:Profile):Parcel[] {
     ...POTION_IDS.map(key => ({key,name:POTION_DEFS[key].name,qty:p.potionStock?.[key] ?? 0})),
     ...(p.inventory ?? []).map(gear => ({key:'gear/'+gear.id,name:gear.name+' +'+gear.enhanceLevel,qty:1,gear})),
   ].filter(i=>i.qty>0);
+}
+
+export const MAIL_FEE_PERCENT = 5;
+
+// Only resolve prices against the sender's actual stock. Never accept client-supplied values.
+function mailUnitValue(item: Parcel): number {
+  if (item.gear) return appraiseMarketPrice(item.gear);
+  const recipe = COOKING_RECIPES.find(r => r.id === item.key);
+  if (recipe) return recipe.price;
+  const potion = POTION_IDS.find(id => id === item.key);
+  if (!potion) return 1; // Temporary valuation for unpriced resources.
+  const def = POTION_DEFS[potion];
+  if (def.price) return def.price;
+  const comparable = Object.values(POTION_DEFS).find(d =>
+    d.source === 'shop' && d.kind === def.kind && d.grade === (def.grade === 'supreme' ? 'greater' : def.grade));
+  return comparable?.price ?? 1;
+}
+
+export function mailQuote(stock: Parcel[], requested: Draft['items']) {
+  let value = 0;
+  for (const line of requested) {
+    const item = stock.find(x => x.key === line.key);
+    if (!item || !Number.isSafeInteger(line.qty) || line.qty < 1 || line.qty > item.qty) return null;
+    value += mailUnitValue(item) * line.qty;
+  }
+  if (!Number.isSafeInteger(value) || value < 0) return null;
+  return {value, fee: Math.ceil(value * MAIL_FEE_PERCENT / 100)};
 }
 
 export function buyPaper(p:Profile,id:string) {
@@ -71,7 +98,10 @@ export function postLetter(p:Profile,recipient:Profile,d:Draft,id:string,at:numb
   const paper=PAPERS.find(x=>x.id===d.paper);
   if(!paper || (paper.price && (p.papers?.[paper.id] ?? 0)<1)) throw Error('편지지가 부족합니다.');
   const letter:Letter={id,from:p.nickname,to:recipient.nickname,title:d.title.trim(),body:d.body.trim(),paper:paper.id,items,at};
+  const quote = mailQuote(available, items);
+  if (!quote || !Number.isFinite(p.gold) || p.gold < quote.fee) throw Error('발송 수수료가 부족합니다.');
   const sender=transfer(p,items,true);
+  sender.gold -= quote.fee;
   if(paper.price) sender.papers={...p.papers,[paper.id]:(p.papers?.[paper.id] ?? 0)-1};
   const inbox=recipient.letters ?? [];
   if(inbox.length>=100) throw Error('받는 분의 편지함이 가득 찼습니다.');

@@ -10,6 +10,8 @@ const proxy = { target: SERVER, headers: { origin: 'http://localhost:5173' } };
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [react(), tailwindcss()],
+  // The public demo and the private game never overwrite each other's build.
+  build: { outDir: mode === 'private' ? 'dist-private' : 'dist' },
   server: {
     port: 5173,
     host: true,

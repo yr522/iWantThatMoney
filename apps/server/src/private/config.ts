@@ -10,6 +10,8 @@ const schema = z
     /** Shared with the Cloudflare Worker so the hosting address can't be used directly. */
     PROXY_SECRET: z.string().min(32).optional(),
     MAX_PLAYERS: z.coerce.number().int().min(1).max(40).default(5),
+    /** Set by the host. Lets the deploy script see which version is running. */
+    RENDER_GIT_COMMIT: z.string().default('unknown'),
     MAIL_ATTACHMENTS: z.enum(['on', 'off']).default('on'),
   })
   .superRefine((env, ctx) => {
@@ -26,6 +28,7 @@ export interface Config {
   proxySecret?: string;
   maxPlayers: number;
   mailAttachments: boolean;
+  version: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -43,5 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     proxySecret: e.PROXY_SECRET,
     maxPlayers: e.MAX_PLAYERS,
     mailAttachments: e.MAIL_ATTACHMENTS === 'on',
+    version: e.RENDER_GIT_COMMIT,
   };
 }

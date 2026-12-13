@@ -28,7 +28,7 @@ async function call(path: string, opts: { body?: unknown; cookie?: string; heade
     method: opts.body === undefined ? 'GET' : 'POST',
     headers: {
       'x-moratorium-proxy': SECRET, origin: ORIGIN, 'content-type': 'application/json',
-      'cf-connecting-ip': opts.ip ?? `10.0.0.${++ipCounter}`, ...(opts.cookie ? { cookie: opts.cookie } : {}), ...opts.headers,
+      'x-moratorium-client-ip': opts.ip ?? `10.0.0.${++ipCounter}`, ...(opts.cookie ? { cookie: opts.cookie } : {}), ...opts.headers,
     },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
@@ -39,7 +39,7 @@ async function call(path: string, opts: { body?: unknown; cookie?: string; heade
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function connect(cookie: string, playId: string, headers: Record<string, string> = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}`, {
-    headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'cf-connecting-ip': `10.1.0.${++ipCounter}`, ...headers },
+    headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
   const messages: any[] = [];
   const state = { ws, messages, status: 101, closeCode: 0, of: (type: string) => messages.filter((m) => m.type === type) };
@@ -236,7 +236,7 @@ describe('request protection', () => {
     assert.equal((await call('/api/auth/signup', { body, headers: { 'content-type': 'text/plain' } })).body.error, 'forbidden');
     assert.equal((await call('/api/auth/signup', { body: { code: 'x'.repeat(20_000) } })).status, 413);
     assert.equal((await call('/api/character', { body: {} })).status, 401);
-    assert.deepEqual((await call('/health', { headers: { 'x-moratorium-proxy': '' } })).body, { ok: true });
+    assert.deepEqual((await call('/health', { headers: { 'x-moratorium-proxy': '' } })).body, { ok: true, version: 'unknown' });
     assert.equal((await call('/api/profile/save', { body: {} })).status, 404);
   });
 

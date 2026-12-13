@@ -1,0 +1,14 @@
+# Read by Cloudflare only. Pictures keep their names when they change, so only hashed files are cached for long.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: same-origin
+  X-Robots-Tag: noindex
+/assets/*.js
+  Cache-Control: public, max-age=31536000, immutable
+/assets/*.css
+  Cache-Control: public, max-age=31536000, immutable
+/assets/*.woff2
+  Cache-Control: public, max-age=31536000, immutable
+/assets/*.ttf
+  Cache-Control: public, max-age=31536000, immutable

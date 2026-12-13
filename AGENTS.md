@@ -71,6 +71,7 @@
 - **비공개 서버 변경 절차 (필수)**
   - DB 구조는 `apps/server/src/private/db/schema.ts`를 고치고 `db:generate`로 마이그레이션을 만든다. 배포된 마이그레이션 파일은 수정하지 않는다.
   - 서버를 바꾸면 `npm run test:private`를 통과시킨 뒤 커밋한다.
+  - 비공개 서버 배포는 `npm run deploy:private`로만 한다. 순서와 운영 명령은 `docs/16-private-server-hosting.md`를 따른다.
   - 초대 코드, 복구 코드, DB 주소, 백업 파일은 커밋하지 않는다(저장소가 공개임).
 - **커밋 & 푸시 필수**
   - 모든 업무(문서·코딩·아트 등) 완료 시 반드시 `main` 브랜치에 커밋 및 푸시한다.

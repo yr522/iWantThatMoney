@@ -2,7 +2,9 @@ import type { IncomingMessage } from 'node:http';
 import type { Config } from './config.js';
 import { secretsEqual } from './secrets.js';
 
+// Set by deploy/cloudflare/worker.js.
 const PROXY_HEADER = 'x-moratorium-proxy';
+const CLIENT_IP_HEADER = 'x-moratorium-client-ip';
 
 /** Checks shared by HTTP requests and WebSocket upgrades. */
 export function cameThroughProxy(config: Config, req: IncomingMessage): boolean {
@@ -13,9 +15,9 @@ export function cameThroughProxy(config: Config, req: IncomingMessage): boolean 
 
 export const hasAllowedOrigin = (config: Config, req: IncomingMessage): boolean => req.headers.origin === config.publicOrigin;
 
-/** cf-connecting-ip is only meaningful when the proxy secret proved who set it. */
+/** Only meaningful when the proxy secret proved who set it. cf-connecting-ip would be the same for everyone behind the Worker. */
 export function clientIp(config: Config, req: IncomingMessage): string {
-  const forwarded = req.headers['cf-connecting-ip'];
+  const forwarded = req.headers[CLIENT_IP_HEADER];
   if (config.proxySecret && typeof forwarded === 'string') return forwarded;
   return req.socket.remoteAddress ?? 'unknown';
 }

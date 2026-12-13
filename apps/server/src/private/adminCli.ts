@@ -1,14 +1,14 @@
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from './admin.js';
-import { openDatabase, runMigrations } from './db/client.js';
+import { openDatabase } from './db/client.js';
 import { accounts, invites } from './db/schema.js';
 
 async function main([command, arg]: string[]) {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
   const { db, close } = openDatabase(url);
+  // Only the server migrates: a lookup from a developer's computer must not change the live database.
   try {
-    await runMigrations(db);
     if (command === 'invite') {
       const amount = Number(arg ?? 1);
       if (!Number.isInteger(amount) || amount < 1 || amount > 40) throw new Error('amount must be 1-40');

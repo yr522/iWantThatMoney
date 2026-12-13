@@ -1,0 +1,50 @@
+/**
+ * Deploys the private server, then the game page: npm run deploy:private
+ * The server goes first because an open page may be older than the server, but never newer.
+ */
+import { execFileSync, execSync } from 'node:child_process';
+import { requireSettings } from './private-settings.mjs';
+
+requireSettings('PUBLIC_ORIGIN', 'BACKEND_ORIGIN', 'RENDER_DEPLOY_HOOK');
+const { PUBLIC_ORIGIN, BACKEND_ORIGIN, RENDER_DEPLOY_HOOK } = process.env;
+const run = (command, env = {}) => execSync(command, { stdio: 'inherit', env: { ...process.env, ...env } });
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const stop = (message) => {
+  console.error(message);
+  process.exit(1);
+};
+
+git('fetch', '-q', 'origin', 'main');
+const commit = git('rev-parse', 'HEAD');
+// The page is built from this folder, and everything in public/ becomes visible to visitors.
+const loose = [git('status', '--porcelain', '--untracked-files=no'), git('ls-files', '-o', '--exclude-standard', 'apps', 'packages', 'deploy'), git('ls-files', '-o', 'apps/client/public')];
+if (loose.some(Boolean)) stop(`커밋하지 않은 파일이 있어요:\n${loose.filter(Boolean).join('\n')}`);
+if (commit !== git('rev-parse', 'origin/main')) stop('main에 푸시한 커밋만 배포할 수 있어요.');
+
+run('npm run test:private');
+run('npm --workspace=apps/client run build:private');
+
+const runningVersion = async () => {
+  try {
+    const r = await fetch(new URL('/health', BACKEND_ORIGIN), { signal: AbortSignal.timeout(70_000) });
+    return (await r.json()).version;
+  } catch {
+    return undefined; // starting up
+  }
+};
+if ((await runningVersion()) !== commit) {
+  const hook = new URL(RENDER_DEPLOY_HOOK);
+  hook.searchParams.set('ref', commit);
+  const asked = await fetch(hook, { method: 'POST' });
+  if (!asked.ok) stop(`Render가 배포 요청을 거절했어요 (${asked.status}).`);
+  console.log('서버 배포 중… 몇 분 걸려요.');
+  const giveUpAt = Date.now() + 20 * 60_000;
+  while ((await runningVersion()) !== commit) {
+    if (Date.now() > giveUpAt) stop('새 서버가 20분 안에 켜지지 않았어요. 이전 서버와 화면은 그대로예요. Render 로그를 확인하세요.');
+    await new Promise((r) => setTimeout(r, 10_000));
+  }
+}
+
+run(`npm run worker -- deploy --var BACKEND_ORIGIN:${new URL(BACKEND_ORIGIN).origin}`);
+run('node scripts/private-smoke.mjs', { SMOKE_INVITE: '' });
+console.log(`배포 완료: ${PUBLIC_ORIGIN}`);

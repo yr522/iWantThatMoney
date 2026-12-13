@@ -1,0 +1,15 @@
+{
+  // Game files and the way to the private server, on one address.
+  // BACKEND_ORIGIN is passed at deploy time; PROXY_SECRET is a Worker secret.
+  "name": "moratorium",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  "assets": {
+    "directory": "../../apps/client/dist-private",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/plaza"]
+  }
+}

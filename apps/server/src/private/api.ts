@@ -60,7 +60,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   app.disable('etag');
 
   // Liveness only. It must not query the database, or the platform's checks would keep it awake.
-  app.get('/health', (_req, res) => void res.json({ ok: true }));
+  app.get('/health', (_req, res) => void res.json({ ok: true, version: config.version }));
 
   const perIp = new KeyedLimiter(5, 60);
   const codeAttempts = new KeyedLimiter(1 / 60, 10);

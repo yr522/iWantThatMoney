@@ -22,6 +22,9 @@
     "test:dungeon": "npm --workspace=packages/shared run build && node scripts/dungeon-test.mjs",
     "test:skills": "npm --workspace=packages/shared run build && node scripts/skill-test.mjs",
     "dev:private": "npm --workspace=apps/client run dev:private",
-    "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test"
+    "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test",
+    "admin:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/private-admin.mjs",
+    "deploy:private": "node scripts/private-deploy.mjs",
+    "worker": "npx --yes wrangler@4.173.1 --config deploy/cloudflare/wrangler.jsonc"
   }
 }

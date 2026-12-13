@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!packages/shared
+!apps/server
+!apps/client/package.json
+**/node_modules
+**/dist
+apps/server/data
+apps/server/test

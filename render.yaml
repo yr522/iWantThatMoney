@@ -1,0 +1,25 @@
+# Render Blueprint for the private server. See docs/16-private-server-hosting.md.
+services:
+  - type: web
+    name: moratorium-private
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    # Deployed by `npm run deploy:private`, so an ordinary push never interrupts players.
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    envVars:
+      # Neon's direct address (not the pooled one).
+      - key: DATABASE_URL
+        sync: false
+      # Address players open, e.g. https://moratorium.<name>.workers.dev
+      - key: PUBLIC_ORIGIN
+        sync: false
+      # The Cloudflare Worker needs the same value.
+      - key: PROXY_SECRET
+        generateValue: true
+      - key: MAX_PLAYERS
+        value: "5"
+      - key: MAIL_ATTACHMENTS
+        value: "on"

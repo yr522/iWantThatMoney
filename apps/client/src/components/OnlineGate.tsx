@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import type { CharacterProfile } from '@moratorium/shared';
 import App from '../App';
 import { upgradeProfile } from '../game/profileUpgrade';
-import { messageOf, RequestError } from '../network/api';
+import { isTransient, messageOf, RequestError } from '../network/api';
 import {
   OnlineSession, createOnlineCharacter, signInWithRecovery, signOut, signUp, whoAmI, type OnlineStart,
 } from '../network/online';
@@ -20,6 +20,9 @@ type Step =
   | { name: 'ready'; profile: CharacterProfile }
   | { name: 'playing'; online: OnlineStart };
 
+const WAKE_LIMIT_MS = 120_000;
+const mayBeWaking = (err: unknown) => isTransient(err) && navigator.onLine;
+
 /** Sign-in and character creation for the private server. The game itself starts with a session in hand. */
 export function OnlineGate() {
   const [step, setStep] = useState<Step>({ name: 'checking' });
@@ -30,8 +33,14 @@ export function OnlineGate() {
   const check = async () => {
     const id = ++checkId.current;
     setStep({ name: 'checking' });
+    const giveUpAt = Date.now() + WAKE_LIMIT_MS;
     try {
-      const me = await whoAmI();
+      const me = await whoAmI().catch(async function retry(err: unknown): ReturnType<typeof whoAmI> {
+        // The free server sleeps when nobody plays; opening the page wakes it.
+        if (id !== checkId.current || !mayBeWaking(err) || Date.now() > giveUpAt) throw err;
+        await new Promise((r) => setTimeout(r, 4000));
+        return whoAmI().catch(retry);
+      });
       if (id !== checkId.current) return;
       if (!me) setStep({ name: 'signedOut' });
       else if (!me.character) setStep({ name: 'create' });

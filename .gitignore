@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-private/
+.wrangler/
 .env
 .env.local
 *.log

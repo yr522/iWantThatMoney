@@ -1,0 +1,30 @@
+# Belongs in the private backup repository as .github/workflows/backup.yml.
+name: Back up database
+on:
+  schedule:
+    - cron: "17 19 * * *" # 04:17 in Korea
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: check }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash backup.sh dump database.cms
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CHECK_DATABASE_URL: postgres://postgres:check@127.0.0.1:5432/postgres
+      - uses: actions/upload-artifact@v4
+        with:
+          name: database-${{ github.run_id }}
+          path: database.cms
+          retention-days: 7
+          if-no-files-found: error

@@ -36,6 +36,7 @@ interface Props {
   onInputLock?: (locked: boolean) => void;
   /** Hides the whole HUD, skill cut-ins included (Tab during auto hunt). */
   hidden?: boolean;
+  preview?: boolean;
 }
 
 const PARTY_SIZES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
@@ -66,6 +67,7 @@ export const DungeonHUD: React.FC<Props> = ({
   onSendPartyChat,
   onInputLock,
   hidden,
+  preview,
 }) => {
   const [chat, setChat] = useState('');
   const [partyPopupOpen, setPartyPopupOpen] = useState(false);
@@ -202,7 +204,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="glass glass-pill relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
               <span className="text-xs md:text-sm font-bold text-[#DCE3F5] whitespace-nowrap">
                 <span className="text-[#F2D694] mr-1">Z{hud.zoneIndex}</span>
-                {hud.zoneName}
+                {preview ? '치트 Lv.30 · 미저장' : hud.zoneName}
               </span>
               <span className="w-px h-4 bg-[#F2D694]/40" />
               <span
@@ -321,6 +323,7 @@ export const DungeonHUD: React.FC<Props> = ({
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 short:bottom-2! flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)] short:max-w-[calc(100vw-12rem)]!">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
           <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#F2D694] tabular-nums mr-1">
+            {preview && <span>처치 {hud.sessionKills} · 보스 {hud.bossDefeatedCount} · 물약 구매 {hud.potionGoldSpent}G</span>}
             <Backpack className="w-3.5 h-3.5" />
             <span>{hud.bagCount}/{hud.bagMax}</span>
           </div>
@@ -462,7 +465,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="eyebrow">Exit Dungeon</div>
             <h3 className="font-editorial text-2xl md:text-3xl text-[#1A2238]">중도 퇴장하시겠습니까?</h3>
             <p className="text-xs text-[#4A5170] leading-relaxed">
-              지금까지 <strong className="text-[#1A2238]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.
+              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <>지금까지 <strong className="text-[#1A2238]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.</>}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>
@@ -499,7 +502,7 @@ export const DungeonHUD: React.FC<Props> = ({
                 }}
                 className="flex-1 fantasy-btn-gold h-11 text-sm cursor-pointer"
               >
-                정산 후 퇴장
+                {preview ? '치트 종료' : '정산 후 퇴장'}
               </button>
             </div>
           </div>
@@ -513,7 +516,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="eyebrow">Defeated</div>
             <h3 className="font-editorial text-3xl text-[#1A2238]">전투 불능</h3>
             <p className="text-xs text-[#4A5170] leading-relaxed">
-              지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 같은 던전에 다시 도전합니다.
+              {preview ? '치트 전리품은 저장되지 않습니다. 재도전하면 테스트 소지품이 초기화됩니다.' : '지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 같은 던전에 다시 도전합니다.'}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>
@@ -538,13 +541,13 @@ export const DungeonHUD: React.FC<Props> = ({
             )}
             <div className="flex gap-2">
               <button onClick={() => onExitPlaza(true)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
-                보상 정산 후 광장
+                {preview ? '치트 종료' : '보상 정산 후 광장'}
               </button>
               <button
                 onClick={onRetry}
                 className="flex-1 fantasy-btn-gold h-12 text-sm flex items-center justify-center gap-1 cursor-pointer"
               >
-                <RotateCcw className="w-4 h-4" /> 정산 후 재도전
+                <RotateCcw className="w-4 h-4" /> {preview ? '치트 재도전' : '정산 후 재도전'}
               </button>
             </div>
           </div>

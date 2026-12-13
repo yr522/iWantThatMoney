@@ -109,6 +109,7 @@ export interface DungeonHudSnapshot {
   elapsedSec: number;
   bagCount: number;
   bagMax: number;
+  sessionKills: number;
   sessionGold: number;
   sessionExp: number;
   sessionLight: number;
@@ -411,6 +412,7 @@ export class DungeonScene {
   private bagCount = 0;
   private readonly bagMax = BAG_MAX_SLOTS;
   private autoDismantleBelowRare = false;
+  private sessionKills = 0;
   private sessionGold = 0;
   private sessionExp = 0;
   private sessionLight = 0;
@@ -1445,6 +1447,7 @@ export class DungeonScene {
     const scale = en.rewardScale;
     this.sessionExp += Math.round(baseExp * en.expMult * blessingMult * scale);
     // Gold is accumulated exactly (zone 1 pays < 1G per kill) and floored only when shown/settled.
+    this.sessionKills++;
     this.sessionGold += baseGold * blessingMult * scale;
     if (en.isBoss) {
       this.bossDefeatedCount += 1;
@@ -2342,6 +2345,7 @@ export class DungeonScene {
       elapsedSec: Math.floor(this.elapsedSec),
       bagCount: this.bagCount,
       bagMax: this.bagMax,
+      sessionKills: this.sessionKills,
       sessionGold: this.settledSessionGold(),
       sessionExp: this.sessionExp,
       sessionLight: this.sessionLight,

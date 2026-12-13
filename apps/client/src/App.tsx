@@ -198,7 +198,27 @@ function loadQuests(): QuestState {
   }
 }
 
+// Temporary sandbox. Never assign this profile to the saved character state.
+function masterPreview(base: CharacterProfile): CharacterProfile {
+  const equippedGear = createEmptyGear();
+  for (const slot of EQUIP_SLOTS) {
+    const { item } = rollEquipmentDropForZone('zone5_iris', false, { slot, forceRarity: 'rare' });
+    equippedGear[slot] = { ...item, enhanceLevel: 5 };
+  }
+  return normalizeSkillLoadout({
+    ...base, level: SEASON_0_MAX_LEVEL, exp: 0, maxExp: maxExpForLevel(SEASON_0_MAX_LEVEL),
+    advancedClass: ADVANCEMENT_META[base.classId].name,
+    skillLoadout: undefined, skillUnlocksSeen: undefined, autoSkillIds: undefined,
+    equippedGear, inventory: [], activeBuff: null, gold: 100000,
+    potionStock: { hp_greater: 100, mp_greater: 100 },
+    potionSettings: { ...normalizePotionSettings(base.potionSettings), autoBuy: true },
+    bossEpicPityCount: 0, daylightBlessingSecUsed: DAYLIGHT_BLESSING_DURATION_SEC,
+    daylightBlessingDate: getKstDateKey(),
+  });
+}
+
 export function App() {
+  const [preview, setPreview] = useState<CharacterProfile | null>(null);
   const [savedProfile] = useState<CharacterProfile | null>(() => loadProfile());
   const [profile, setProfile] = useState<CharacterProfile | null>(() => loadProfile());
   // Skill loadout follows level / class: auto-equips newly unlocked skills (new character, level-up, restore).
@@ -699,12 +719,12 @@ export function App() {
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
           app,
-          profile,
+          preview ?? profile,
           (snap) => setDungeonHud(snap),
           {
-            onConsume: (id) => setProfile((prev) => (prev ? adjustPotionStock(prev, id, -1) : prev)),
+            onConsume: (id) => !preview && setProfile((prev) => (prev ? adjustPotionStock(prev, id, -1) : prev)),
             onBuy: (id, qty, cost) =>
-              setProfile((prev) =>
+              !preview && setProfile((prev) =>
                 prev ? { ...adjustPotionStock(prev, id, qty), gold: Math.max(0, prev.gold - cost) } : prev,
               ),
           },
@@ -1112,7 +1132,7 @@ export function App() {
     scene.setInputLocked(true);
     try {
       if (
-        claimReward &&
+        !preview && claimReward &&
         (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 ||
           summary.starShards > 0 || summary.enhanceStones > 0 || summary.droppedItems.length > 0 ||
           summary.bossDefeatedCount > 0 || summary.blessingUsedSec > 0)
@@ -1204,7 +1224,10 @@ export function App() {
       }
       setDungeonHud(null);
       if (destination === 'retry') setDungeonRunId((n) => n + 1);
-      else setScreen('plaza');
+      else {
+        setPreview(null);
+        setScreen('plaza');
+      }
     } catch (error) {
       settlingDungeonRef.current = null;
       scene.setInputLocked(false);
@@ -1578,6 +1601,12 @@ export function App() {
             onOpenProfile={() => setProfileOpen(true)}
             onOpenMail={() => setMailOpen(true)}
             onOpenServer={() => setServerOpen(true)}
+            onCheat={() => {
+              setPreview(masterPreview(profile));
+              setSelectedZoneId('zone5_iris');
+              setPhotoMode(false);
+              setScreen('dungeon');
+            }}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenPhotoMode={() => {
               setPhotoMode(true);
@@ -1605,7 +1634,8 @@ export function App() {
         {/* Dungeon HUD */}
         {screen === 'dungeon' && dungeonHud && (
           <DungeonHUD
-            profile={profile}
+            preview={Boolean(preview)}
+            profile={preview ?? profile}
             hud={dungeonHud}
             hidden={combatUiHidden}
             onBasicAttack={() => dungeonSceneRef.current?.triggerBasicAttack()}

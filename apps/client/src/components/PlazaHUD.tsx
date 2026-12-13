@@ -3,6 +3,7 @@ import { EventBanner } from './EventBanner';
 import type { PlazaEventId } from './plazaEvents';
 import {
   Sun,
+  Zap,
   Shirt,
   ShoppingBag,
   ScrollText,
@@ -67,6 +68,7 @@ interface Props {
   onOpenProfile: () => void;
   onOpenMail: () => void;
   onOpenServer: () => void;
+  onCheat: () => void;
   onOpenSettings: () => void;
   onOpenPhotoMode: () => void;
   onEnterDungeon: () => void;
@@ -147,6 +149,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenProfile,
   onOpenMail,
   onOpenServer,
+  onCheat,
   onOpenSettings,
   onOpenPhotoMode,
   onEnterDungeon,
@@ -302,6 +305,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const utilItems = [
     { key: 'photo', label: '사진', icon: <Camera />, onClick: onOpenPhotoMode },
     { key: 'server', label: '서버 전환', icon: <ArrowLeftRight />, onClick: onOpenServer },
+    { key: 'cheat', label: '치트', icon: <Zap />, onClick: onCheat },
     { key: 'settings', label: '설정', icon: <Settings />, onClick: onOpenSettings },
   ];
 

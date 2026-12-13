@@ -694,6 +694,7 @@ export function App({ online }: AppProps) {
               setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
               plazaSceneRef.current?.showChatBubble(msg.senderId, msg.text);
             },
+            onEmote: (id, emote) => plazaSceneRef.current?.playRemoteEmote(id, emote),
             onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
             onWorldLightChange: (amount) => setWorldLight(amount),
             onMail: () => {
@@ -828,8 +829,8 @@ export function App({ online }: AppProps) {
   };
 
   const handleEmote = (emote: EmoteId) => {
-    plazaSceneRef.current?.playSelfEmote(emote);
-    netRef.current?.sendEmote(emote);
+    const shown = plazaSceneRef.current?.playSelfEmote(emote) ?? null;
+    netRef.current?.sendEmote(shown);
   };
 
   const handleSaveWardrobe = (

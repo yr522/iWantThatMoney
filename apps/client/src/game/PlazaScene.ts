@@ -34,6 +34,8 @@ interface AvatarActor {
   moving: boolean;
   emote: EmoteId | null;
   emoteTimer: number;
+  /** Seconds since the current emote started. */
+  emoteElapsed: number;
   appearanceKey: string;
   appearance: AvatarAppearance;
   animTimer: number;
@@ -56,6 +58,37 @@ const WALK_MAX_Y = 560;
 /** 하트 파동의 중심(발 기준 y): 커스텀 스탠딩 / 기본 픽셀 아바타 */
 const CUSTOM_CHEST_Y = -118;
 const PIXEL_CHEST_Y = -52;
+
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+
+/** 유저 원화 (assets/sprites/user-temp). 모두 같은 캔버스 크기와 발 위치로 그려져 있다. */
+const CUSTOM_SPRITES = {
+  idle: 'new_idle_woman',
+  walk1: 'walk1_woman',
+  walk2: 'walk2_woman',
+  walk3: 'walk3_woman',
+  heart: 'heart_woman',
+  hello1: 'new_hello1_woman',
+  hello2: 'new_hello2_woman',
+  hello3: 'new_hello3_woman',
+  sit: 'new_sit_woman',
+} as const;
+type CustomSpriteId = keyof typeof CUSTOM_SPRITES;
+
+/** 감정표현별 원화 프레임. 여기 없는 감정표현은 기본 자세를 유지한다. 인사는 1-2-3-2-1로 왕복한다. */
+const CUSTOM_EMOTES: Partial<Record<EmoteId, { frames: CustomSpriteId[]; fps: number }>> = {
+  wave: { frames: ['hello1', 'hello2', 'hello3', 'hello2'], fps: 8 },
+  heart: { frames: ['heart'], fps: 1 },
+  sit: { frames: ['sit'], fps: 1 },
+};
+
+/** 앉기는 움직이거나 다른 감정표현을 할 때까지 유지하고, 나머지는 잠깐 보여 준다. */
+const EMOTE_SEC = 4.2;
+const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SEC);
+
+/** 발에서 말풍선까지의 높이 */
+const BUBBLE_HEIGHT = 168;
+const CUSTOM_SIT_BUBBLE_HEIGHT = 96;
 
 type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
 
@@ -185,13 +218,7 @@ export class PlazaScene {
   private manualLighting: LightingMode = 'day';
   private zoomLevel = 1;
 
-  private userTempTextures: {
-    idle: PIXI.Texture;
-    walk1: PIXI.Texture;
-    walk2: PIXI.Texture;
-    walk3: PIXI.Texture;
-    heart: PIXI.Texture;
-  } | null = null;
+  private userTempTextures: Record<CustomSpriteId, PIXI.Texture> | null = null;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -428,18 +455,15 @@ export class PlazaScene {
 
   private async loadUserTempSprites() {
     try {
-      const [idle, heart, walk1, walk2, walk3] = await Promise.all([
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/new_idle_woman.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/heart_woman.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk1_woman.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk2_woman.png'),
-        PIXI.Assets.load<PIXI.Texture>('./assets/sprites/user-temp/walk3_woman.png'),
-      ]);
-      [idle, heart, walk1, walk2, walk3].forEach((tex) => {
+      const ids = Object.keys(CUSTOM_SPRITES) as CustomSpriteId[];
+      const loaded = await Promise.all(
+        ids.map((id) => PIXI.Assets.load<PIXI.Texture>(`./assets/sprites/user-temp/${CUSTOM_SPRITES[id]}.png`)),
+      );
+      for (const tex of loaded) {
         tex.source.scaleMode = 'linear';
         tex.source.autoGenerateMipmaps = true;
-      });
-      this.userTempTextures = { idle, heart, walk1, walk2, walk3 };
+      }
+      this.userTempTextures = Object.fromEntries(ids.map((id, i) => [id, loaded[i]])) as Record<CustomSpriteId, PIXI.Texture>;
     } catch {
       this.userTempTextures = null;
     }
@@ -473,8 +497,6 @@ export class PlazaScene {
       ? {
           idle_0: this.userTempTextures!.idle,
           idle_1: this.userTempTextures!.idle,
-          emote_heart_0: this.userTempTextures!.heart,
-          emote_heart_1: this.userTempTextures!.heart,
           // Ping-pong walk cycle: 1 -> 2 -> 3 -> 2 -> 1 ...
           walk_0: this.userTempTextures!.walk1,
           walk_1: this.userTempTextures!.walk2,
@@ -573,8 +595,10 @@ export class PlazaScene {
       targetY: snapshot.y,
       facing: snapshot.facing,
       moving: snapshot.moving,
-      emote: snapshot.emote ?? null,
-      emoteTimer: 0,
+      // Only sitting lasts; a wave from before this player came into view is over.
+      emote: snapshot.emote === 'sit' ? 'sit' : null,
+      emoteTimer: snapshot.emote === 'sit' ? Infinity : 0,
+      emoteElapsed: 0,
       appearanceKey: JSON.stringify(snapshot.appearance),
       appearance: snapshot.appearance,
       animTimer: Math.random() * 10,
@@ -644,10 +668,6 @@ export class PlazaScene {
     existing.targetY = snapshot.y;
     existing.facing = snapshot.facing;
     existing.moving = snapshot.moving;
-    if (snapshot.emote !== undefined) {
-      existing.emote = snapshot.emote;
-      if (snapshot.emote) existing.emoteTimer = 3.5;
-    }
     const nextKey = JSON.stringify(snapshot.appearance);
     if (nextKey !== existing.appearanceKey) {
       // Build first: if baking throws, the actor keeps its previous look instead of losing textures.
@@ -694,11 +714,33 @@ export class PlazaScene {
     actor.bubbleTimer = 5.0;
   }
 
-  public playSelfEmote(emote: EmoteId) {
-    if (!this.selfActor) return;
-    this.selfActor.emote = emote;
-    this.selfActor.emoteTimer = 4.2;
-    this.selfActor.heartFx?.restart();
+  /** Returns what is now shown: choosing to sit while sitting stands up again. */
+  public playSelfEmote(emote: EmoteId): EmoteId | null {
+    const self = this.selfActor;
+    if (!self || MOVE_KEYS.some((k) => this.keys.has(k))) return null;
+    this.clickTarget = null;
+    self.moving = false;
+    // Others must hear about the stop before the pose.
+    this.opts.onMoveSync(self.x, self.y, self.facing, false);
+    const next = emote === 'sit' && self.emote === 'sit' ? null : emote;
+    this.setEmote(self, next);
+    return next;
+  }
+
+  /** Snapshots repeat on every movement, so another player's emote starts only from its own message. */
+  public playRemoteEmote(id: string, emote: EmoteId | null) {
+    const actor = this.actors.get(id);
+    if (!actor || actor === this.selfActor) return;
+    // The stop itself arrives with the next position update.
+    if (emote) actor.moving = false;
+    this.setEmote(actor, emote);
+  }
+
+  private setEmote(actor: AvatarActor, emote: EmoteId | null) {
+    actor.emote = emote;
+    actor.emoteTimer = emote ? emoteDuration(emote) : 0;
+    actor.emoteElapsed = 0;
+    if (emote === 'heart') actor.heartFx?.restart();
   }
 
   public triggerGiantHandSunset() {
@@ -892,7 +934,9 @@ export class PlazaScene {
         }
       }
 
+      if (actor.moving) actor.emote = null;
       if (actor.emoteTimer > 0) {
+        actor.emoteElapsed += dt;
         actor.emoteTimer -= dt;
         if (actor.emoteTimer <= 0) actor.emote = null;
       }
@@ -909,8 +953,10 @@ export class PlazaScene {
       let texKey = `idle_${actor.frame % 2}`;
       if (actor.moving) texKey = `walk_${actor.frame % 4}`;
       else if (actor.emote) texKey = `emote_${actor.emote}_${actor.frame % 2}`;
-      // 커스텀 스프라이트는 그려 둔 감정표현만 바꾸고, 없으면 idle을 유지한다.
-      const tex = actor.textures[texKey] ?? actor.textures.idle_0;
+      const drawn = actor.isCustomSprite && actor.emote && !actor.moving ? CUSTOM_EMOTES[actor.emote] : undefined;
+      const tex = drawn
+        ? this.userTempTextures![drawn.frames[Math.floor(actor.emoteElapsed * drawn.fps) % drawn.frames.length]]
+        : (actor.textures[texKey] ?? actor.textures.idle_0);
       if (actor.sprite.texture !== tex) actor.sprite.texture = tex;
 
       const hearting = actor.emote === 'heart' && !actor.moving;
@@ -984,7 +1030,8 @@ export class PlazaScene {
       if (actor.bubbleTimer > 0) {
         if (visible) {
           actor.bubbleEl.style.visibility = 'visible';
-          actor.bubbleEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 168 * effectiveScale).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          const height = actor.isCustomSprite && actor.emote === 'sit' ? CUSTOM_SIT_BUBBLE_HEIGHT : BUBBLE_HEIGHT;
+          actor.bubbleEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - height * effectiveScale).toFixed(1)}px, 0) translate(-50%, -100%)`;
           actor.bubbleEl.style.zIndex = String(z + 1000);
         } else {
           actor.bubbleEl.style.visibility = 'hidden';

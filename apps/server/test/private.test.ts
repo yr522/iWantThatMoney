@@ -315,6 +315,28 @@ describe('plaza', () => {
     await wait(50);
   });
 
+  it('shows a pose to latecomers until the player walks', async () => {
+    const sitter = await newPlayer('앉은이');
+    const viewer = await newPlayer('구경꾼');
+    const S = await connect(sitter.cookie, await play(sitter.cookie));
+    const emoteSeen = async () => {
+      const V = await connect(viewer.cookie, await play(viewer.cookie));
+      V.ws.close();
+      await wait(50);
+      return V.of('welcome')[0].players.find((p: any) => p.nickname === '앉은이').emote;
+    };
+    S.ws.send(JSON.stringify({ type: 'emote', emote: 'sit' }));
+    S.ws.send(JSON.stringify({ type: 'move', x: 300, y: 450, facing: 1, moving: false }));
+    await wait(50);
+    assert.equal(await emoteSeen(), 'sit');
+    S.ws.send(JSON.stringify({ type: 'move', x: 310, y: 450, facing: 1, moving: true }));
+    await wait(50);
+    assert.equal(await emoteSeen(), null);
+    S.ws.close();
+    await wait(50);
+    await reset();
+  });
+
   it('moves play to the newest tab and survives the old socket closing late', async () => {
     const p = await newPlayer('두탭');
     const first = await play(p.cookie);

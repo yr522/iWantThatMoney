@@ -109,6 +109,8 @@ export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEA
       s.y = sanitizePlazaCoord(msg.y) ?? s.y;
       s.facing = msg.facing === -1 ? -1 : 1;
       s.moving = msg.moving === true;
+      // Walking ends any pose, so someone who arrives later doesn't see this player still sitting.
+      if (s.moving) s.emote = null;
       p.moved = true;
     } else if (msg.type === 'chat' && typeof msg.text === 'string') {
       const text = msg.text.trim().slice(0, 140);

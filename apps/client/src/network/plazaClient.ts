@@ -5,6 +5,7 @@ export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
   onRemotePlayersChange: (players: PlazaPlayerSnapshot[]) => void;
   onChatMessage: (msg: ChatMessage) => void;
+  onEmote: (playerId: string, emote: EmoteId | null) => void;
   onChatRefused: () => void;
   onWorldLightChange: (amount: number) => void;
   /** A letter arrived, or may have arrived while disconnected. */
@@ -31,6 +32,8 @@ export class PlazaNetworkClient {
   /** Where this player stands now, and what the server was last told. */
   private position = '';
   private sentPosition = '';
+  /** Sitting lasts, so it is told again after a reconnect. */
+  private sitting = false;
 
   constructor(
     private readonly url: string,
@@ -80,6 +83,7 @@ export class PlazaNetworkClient {
       // After a reconnect the server may have put this player back at the entrance.
       this.sentPosition = '';
       this.sendPosition();
+      if (this.sitting) this.send({ type: 'emote', emote: 'sit' });
       this.cb.onMail();
     } else if (data.type === 'player_join' || data.type === 'player_update') {
       const p = sanitizePlazaSnapshot(data.player);
@@ -98,6 +102,7 @@ export class PlazaNetworkClient {
         existing.y = sanitizePlazaCoord(pos.y) ?? existing.y;
         existing.facing = pos.facing === -1 ? -1 : 1;
         existing.moving = pos.moving === true;
+        if (existing.moving) existing.emote = null;
         changed = true;
       }
       if (changed) this.emitRemote();
@@ -105,7 +110,7 @@ export class PlazaNetworkClient {
       const existing = this.remoteMap.get(String(data.id ?? ''));
       if (existing) {
         existing.emote = sanitizeEmote(data.emote);
-        this.emitRemote();
+        this.cb.onEmote(existing.id, existing.emote);
       }
     } else if (data.type === 'chat' && data.message) {
       this.cb.onChatMessage(data.message as ChatMessage);
@@ -133,6 +138,7 @@ export class PlazaNetworkClient {
   /** Called ten times a second; only actual changes are sent. */
   public sendMove(x: number, y: number, facing: 1 | -1, moving: boolean) {
     this.position = JSON.stringify({ type: 'move', x: Math.round(x), y: Math.round(y), facing, moving });
+    if (moving) this.sitting = false;
     this.sendPosition();
   }
 
@@ -141,7 +147,10 @@ export class PlazaNetworkClient {
   }
 
   public sendChat = (text: string): boolean => this.send({ type: 'chat', text });
-  public sendEmote = (emote: EmoteId | null): boolean => this.send({ type: 'emote', emote });
+  public sendEmote(emote: EmoteId | null): boolean {
+    this.sitting = emote === 'sit';
+    return this.send({ type: 'emote', emote });
+  }
 
   /** Returns how much could not be sent yet. */
   public sendLight(amount: number): number {

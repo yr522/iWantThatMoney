@@ -1,0 +1,55 @@
+# Tests the private server the way it is deployed: container, Worker in front, backup and restore.
+name: Private server check
+on:
+  push:
+    branches: [main]
+    paths: [apps/server/**, apps/client/**, packages/shared/**, deploy/**, scripts/private-*, Dockerfile, .dockerignore, package-lock.json, .github/workflows/private-server.yml]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: check }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:check@127.0.0.1:5432/postgres
+      PUBLIC_ORIGIN: https://game.test
+      BACKEND_ORIGIN: http://127.0.0.1:10000
+      PROXY_SECRET: ci-only-not-a-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run test:private
+      - run: npm --workspace=apps/client run build:private
+      - run: docker build -t moratorium-server .
+      - name: Start the container and the Worker
+        run: |
+          docker run -d --name server --network host -e PORT=10000 -e DATABASE_URL -e PUBLIC_ORIGIN -e PROXY_SECRET moratorium-server
+          npm run worker -- dev --port 8787 --var "BACKEND_ORIGIN:$BACKEND_ORIGIN" --var "PROXY_SECRET:$PROXY_SECRET" > worker.log 2>&1 &
+          timeout 90 bash -c 'until curl -fsS localhost:10000/health && curl -fsS -o /dev/null localhost:8787; do sleep 1; done'
+      - name: Play through the Worker
+        run: SMOKE_INVITE="$(docker exec server node apps/server/dist/private/adminCli.js invite 1)" ENTRY=http://localhost:8787 node scripts/private-smoke.mjs
+      - name: Back up, then restore into an empty database
+        run: |
+          openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj /CN=ci -keyout key.pem -out deploy/backup/backup-cert.pem
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c 'create database checked' -c 'create database restored'
+          base=postgres://postgres:check@127.0.0.1:5432
+          CHECK_DATABASE_URL=$base/checked bash deploy/backup/backup.sh dump database.cms
+          DATABASE_URL=$base/restored BACKUP_KEY=key.pem bash deploy/backup/backup.sh restore database.cms | tee restored.txt
+          grep -q 'accounts 1, characters 1' restored.txt
+          ! DATABASE_URL=$base/restored BACKUP_KEY=key.pem bash deploy/backup/backup.sh restore database.cms
+      - name: Stops cleanly
+        run: |
+          docker stop -t 15 server
+          test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
+      - if: failure()
+        run: docker logs server; cat worker.log

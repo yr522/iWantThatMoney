@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './food.js';
 export * from './gameData.js';
 export * from './cosmetics.js';
 export * from './potions.js';

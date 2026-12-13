@@ -18,7 +18,10 @@ import {
 import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
 
-interface Props {
+import { BagContents, Filters, type BagActions } from './BagContents';
+
+const sections = ['장비', '소비', '재료', '아바타'] as const;
+interface Props extends BagActions {
   initialTab?: 'bag' | 'enhance';
   profile: CharacterProfile;
   onClose: () => void;
@@ -71,13 +74,19 @@ export const InventoryModal: React.FC<Props> = ({
   onEnhance,
   onDismantleItem,
   onBulkDismantle,
-  onToggleAutoDismantle,
+  onToggleAutoDismantle, onEat, onWear, onLook,
 }) => {
   const tab = initialTab;
+  const [section, setSection] = useState<typeof sections[number]>('장비');
+  const [filter, setFilter] = useState('전체');
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
+  const gearItems = useMemo(() => inventory.filter(item => {
+    const group = item.slot === 'weapon' ? '무기' : SLOT_DEFS[item.slot].isSetSlot ? '방어구' : '장신구';
+    return tab === 'enhance' || filter === '전체' || group === filter;
+  }), [inventory, filter, tab]);
   const equipped = useMemo(() => ({ ...createEmptyGear(), ...profile.equippedGear }), [profile.equippedGear]);
   const stones = profile.enhanceStones ?? 0;
   const equippedSummary = useMemo(() => computeEquippedBonus(equipped, profile.level), [equipped, profile.level]);
@@ -105,9 +114,9 @@ export const InventoryModal: React.FC<Props> = ({
     SLOT_LIST.forEach((s) => {
       if (equipped[s]) list.push({ item: equipped[s]!, equipped: true });
     });
-    inventory.forEach((item) => list.push({ item, equipped: false }));
+    gearItems.forEach((item) => list.push({ item, equipped: false }));
     return list;
-  }, [equipped, inventory]);
+  }, [equipped, gearItems]);
 
   // Keep selected item synced with latest state; default to first available item
   const activeSelected = useMemo(() => {
@@ -116,12 +125,12 @@ export const InventoryModal: React.FC<Props> = ({
         const cur = equipped[selected.item.slot];
         if (cur && cur.id === selected.item.id) return { item: cur, equipped: true };
       } else {
-        const cur = inventory.find((i) => i.id === selected.item.id);
+        const cur = gearItems.find((i) => i.id === selected.item.id);
         if (cur) return { item: cur, equipped: false };
       }
     }
     return enhanceCandidates[0] ?? null;
-  }, [selected, equipped, inventory, enhanceCandidates]);
+  }, [selected, equipped, gearItems, enhanceCandidates]);
 
   const nextEnhanceRow = activeSelected ? (ENHANCE_TABLE.find((r) => r.level === activeSelected.item.enhanceLevel + 1) ?? null) : null;
 
@@ -138,7 +147,7 @@ export const InventoryModal: React.FC<Props> = ({
   };
 
   // Render all BAG_MAX_SLOTS (60) inside scrollable 6-column grid
-  const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => inventory[idx] ?? null);
+  const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => gearItems[idx] ?? null);
 
   const sel = activeSelected;
   const levelLocked = sel ? profile.level < (sel.item.levelReq ?? 1) : false;
@@ -175,6 +184,18 @@ export const InventoryModal: React.FC<Props> = ({
     >
       {/* ================= BAG ================= */}
       {tab === 'bag' && (
+        <nav className="grid grid-cols-4 gap-1 bg-ui-sunken p-1 rounded-xl mb-3" aria-label="가방 분류">
+          {sections.map(s => (
+            <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
+              className={'h-10 rounded-lg font-bold text-sm cursor-pointer ' + (section === s
+                ? 'bg-ui-raised shadow-sm text-ui-point border border-ui-line' : 'text-ui-text-2')}>{s}</button>
+          ))}
+        </nav>
+      )}
+      {tab === 'bag' && section !== '장비' && (
+        <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />
+      )}
+      {tab === 'bag' && section === '장비' && (
         <div className="flex flex-col gap-3 text-ui-text">
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
@@ -189,7 +210,7 @@ export const InventoryModal: React.FC<Props> = ({
             </label>
             {inventory.length > 0 && (
               <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-8 px-3 text-[12px] ml-auto">
-                고급 이하 일괄 분해
+                전체 고급 이하 일괄 분해
               </button>
             )}
           </div>
@@ -258,8 +279,10 @@ export const InventoryModal: React.FC<Props> = ({
             {/* Bag grid */}
             <section className="flex-1 min-w-0" aria-label="보유 아이템">
               <div className="text-[12px] font-bold text-ui-text-2 mb-2 tabular-nums">
-                보유 아이템 ({inventory.length}/{BAG_MAX_SLOTS})
+                장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})
               </div>
+              <Filters values={['전체', '무기', '방어구', '장신구']} current={filter}
+                select={value => { setFilter(value); setSelected(null); }} />
               <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 max-h-[248px] overflow-y-auto pr-1 ui-scroll">
                 {bagGridSlots.map((item, idx) => {
                   if (!item) {

@@ -119,6 +119,7 @@ const ARENA_MAX_Y = 535;
 export class BossRaidScene {
   private app: PIXI.Application;
   private profile: CharacterProfile;
+  private mealExpiry = 0;
   private bossId: BossId;
   private withAiCompanion: boolean;
   private onHudUpdate: (snap: BossRaidHudSnapshot) => void;
@@ -224,6 +225,7 @@ export class BossRaidScene {
   ) {
     this.app = app;
     this.profile = profile;
+    this.mealExpiry = profile.activeBuff?.expiresAt ?? 0;
     this.bossId = bossId;
     this.withAiCompanion = withAiCompanion;
     this.onHudUpdate = onHudUpdate;
@@ -896,6 +898,15 @@ export class BossRaidScene {
   }
 
   private update(ticker: PIXI.Ticker) {
+    if (this.mealExpiry && Date.now() >= this.mealExpiry) {
+      this.mealExpiry = 0;
+      const base = computeCharacterStats(this.profile, { includeBuff: false });
+      this.atk = base.atk;
+      this.critBonus = base.critBonus;
+      this.maxHp = base.maxHp;
+      this.potionCtl.setMaxHp(this.maxHp);
+      this.hp = Math.min(this.hp, this.maxHp);
+    }
     const dt = Math.min(0.05, ticker.deltaMS / 1000);
     if (this.hitStopTimer > 0) {
       this.hitStopTimer -= dt;

@@ -47,6 +47,10 @@ export class PotionController {
     this.stock = { ...opts.stock };
   }
 
+  setMaxHp(maxHp: number) {
+    this.opts.maxHp = maxHp;
+  }
+
   tick(dt: number) {
     this.cooldown.hp = Math.max(0, this.cooldown.hp - dt);
     this.cooldown.mp = Math.max(0, this.cooldown.mp - dt);

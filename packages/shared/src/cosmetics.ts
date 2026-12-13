@@ -183,3 +183,11 @@ export function migrateMarketListings<T extends { equipment?: EquipmentItem }>(l
     return eq ? [{ ...l, equipment: eq }] : [];
   });
 }
+
+/** Whether a cosmetic id is owned. Outfits/weapons/legacy accessories use the profile unlock lists; newer cosmetics are open. */
+export function isCosmeticUnlocked(profile: CharacterProfile, slot: EquipSlot, id: string): boolean {
+  if (slot === 'top') return profile.unlockedOutfits.includes(id as never);
+  if (slot === 'weapon') return profile.unlockedWeapons.includes(id as never);
+  if (profile.unlockedAccessories.includes(id as never)) return true;
+  return !['sun_halo', 'blue_ribbon', 'royal_cape', 'dawn_scarf'].includes(id);
+}

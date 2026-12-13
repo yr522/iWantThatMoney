@@ -13,6 +13,7 @@ import {
   STARTER_CLASSES,
   WEAPON_META,
   applyCosmetic,
+  isCosmeticUnlocked,
   getCosmeticName,
   getCosmeticsForSlot,
   resolveAvatarLayers,
@@ -23,6 +24,7 @@ import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
   profile: CharacterProfile;
+  initialLook?: { slot: EquipSlot; appearance: AvatarAppearance };
   onClose: () => void;
   onSave: (nextAppearance: AvatarAppearance, didDye: boolean) => void;
 }
@@ -40,17 +42,9 @@ const SLOT_ACCENT: Record<EquipSlot, string> = {
   shoes: '#8A6B3C',
 };
 
-/** Whether a cosmetic id is owned. Outfits/weapons/legacy accessories use the profile unlock lists; newer cosmetics are open. */
-function isCosmeticUnlocked(profile: CharacterProfile, slot: EquipSlot, id: string): boolean {
-  if (slot === 'top') return profile.unlockedOutfits.includes(id as never);
-  if (slot === 'weapon') return profile.unlockedWeapons.includes(id as never);
-  if (profile.unlockedAccessories.includes(id as never)) return true;
-  return !['sun_halo', 'blue_ribbon', 'royal_cape', 'dawn_scarf'].includes(id);
-}
-
-export const WardrobeModal: React.FC<Props> = ({ profile, onClose, onSave }) => {
-  const [draft, setDraft] = useState<AvatarAppearance>({ ...profile.appearance });
-  const [tab, setTab] = useState<WardrobeTab>('hair');
+export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, onSave }) => {
+  const [draft, setDraft] = useState<AvatarAppearance>(initialLook?.appearance ?? { ...profile.appearance });
+  const [tab, setTab] = useState<WardrobeTab>(initialLook?.slot ?? 'hair');
   const [savedToast, setSavedToast] = useState(false);
 
   const cls = STARTER_CLASSES[profile.classId];

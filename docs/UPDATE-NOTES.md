@@ -5,6 +5,14 @@
 
 ---
 
+### 2026-12-13 · 가방 4탭과 요리 보관
+
+기존 가방을 장비·소비·재료·아바타로 나눴다. 장비 60칸과 강화, 자동 장착, 분해는 유지한다. 소비 탭에서 물약과 요리를 구분하고 재료 탭에서 채집물·강화석·별조각의 수량과 용도를 확인한다. 아바타는 옷장과 같은 목록을 사용한다. 외형 미리보기, 착용, 지원 부위 숨기기, 선택한 부위를 옷장에서 열 수 있다.
+
+상점 → 요리에서 사거나 제작 → 채집 · 요리에서 만들면 가방 → 소비 → 요리에 쌓인다. 먹을 때 효과가 시작된다. 같은 요리는 시간을 연장하고, 다른 요리는 교체 확인 후 기존 효과를 끝낸다. 물약은 전투에서 사용한다.
+
+[PC 장비](./assets/bag-food/equipment.jpg) · [PC 소비](./assets/bag-food/bag-pc.jpg) · [PC 상점](./assets/bag-food/food-shop.jpg) · [모바일 상점](./assets/bag-food/shop-mobile.jpg) · [모바일 소비](./assets/bag-food/bag-mobile.jpg) · [교체 확인](./assets/bag-food/replace.jpg) · [재료](./assets/bag-food/materials.jpg) · [아바타](./assets/bag-food/avatars.jpg)
+
 ### 2026-12-13 · 일반 던전 구역별 난이도 고정
 
 [§15-2 구역별 수치와 검증 기록](./11-season0-balance-and-economy-spec.md#zone-cycle)에 변경 전 실측과 변경 후 장비별 순수익 비교를 기록했다.

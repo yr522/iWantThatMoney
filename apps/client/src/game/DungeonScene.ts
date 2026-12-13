@@ -353,6 +353,7 @@ const KILLS_PER_BOSS = 10;
 export class DungeonScene {
   private app: PIXI.Application;
   private profile: CharacterProfile;
+  private mealExpiry = 0;
   private zone: DungeonZoneDef;
   /** Per-kill EXP/gold fixed at entry (capped when under the zone level range, docs/11 §14). */
   private killRewards: ZoneKillRewards;
@@ -485,6 +486,7 @@ export class DungeonScene {
   ) {
     this.app = app;
     this.profile = profile;
+    this.mealExpiry = profile.activeBuff?.expiresAt ?? 0;
     this.zone = DUNGEON_ZONES[zoneId] ?? DUNGEON_ZONES.zone1_forest;
     this.killRewards = getZoneKillRewards(this.zone, profile.level);
     this.onHudUpdate = onHudUpdate;
@@ -1684,6 +1686,15 @@ export class DungeonScene {
   }
 
   private update(ticker: PIXI.Ticker) {
+    if (this.mealExpiry && Date.now() >= this.mealExpiry) {
+      this.mealExpiry = 0;
+      const base = computeCharacterStats(this.profile, { includeBuff: false });
+      this.atk = base.atk;
+      this.critBonus = base.critBonus;
+      this.maxHp = base.maxHp;
+      this.potionCtl.setMaxHp(this.maxHp);
+      this.hp = Math.min(this.hp, this.maxHp);
+    }
     if (this.paused || this.inputLocked) return;
     const rawDt = Math.min(0.05, ticker.deltaMS / 1000);
     this.applyCombatUiVisibility();

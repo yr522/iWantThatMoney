@@ -50,6 +50,9 @@ import {
   findBestGearLoadout,
   migrateGearAndAppearance,
   COOKING_RECIPES,
+  foodChange,
+  FOOD_STACK,
+  type MealAction,
   WELCOME_MAIL,
   appraiseMarketPrice,
   canClaimWeeklyReward,
@@ -234,6 +237,7 @@ export function App() {
   const [questProgress, setQuestProgress] = useState<QuestState>(() => loadQuests());
 
   // Modals & UI state
+  const [initialLook, setInitialLook] = useState<{ slot: EquipSlot; appearance: AvatarAppearance }>();
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<'bag' | 'enhance'>('bag');
@@ -795,6 +799,7 @@ export function App() {
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setInitialLook(undefined);
         setWardrobeOpen(false);
         setInventoryOpen(false);
         setShopOpen(false);
@@ -1473,33 +1478,23 @@ export function App() {
     return { msg: `🌿 여명 허브 +${gHerb}, 🌾 황금 밀 +${gWheat}${gBerry ? `, 🫐 별빛 열매 +${gBerry}` : ''} 채집!` };
   };
 
-  const handleCookFood = (recipeId: string): { ok: boolean; msg: string } => {
-    const rec = COOKING_RECIPES.find((r) => r.id === recipeId);
+  const handleMeal = (action: MealAction, id: string, qty: number, replace = false) => {
+    const now = Date.now();
+    if (!profile || !foodChange(profile, action, id, qty, now, replace)) return false;
+    setProfile(prev => prev ? foodChange(prev, action, id, qty, now, replace) ?? prev : prev);
+    if (action === 'cook') reportQuest('cook');
+    if (action === 'buy') audioManager.playCoin();
+    else audioManager.playHeal();
+    return true;
+  };
+
+  const handleCookFood = (id: string) => {
+    const rec = COOKING_RECIPES.find(r => r.id === id);
     if (!rec || !profile) return { ok: false, msg: '레시피를 찾을 수 없습니다.' };
-    if ((profile.wheat ?? 0) < rec.wheatCost || (profile.herbs ?? 0) < rec.herbCost || (profile.starBerries ?? 0) < rec.berryCost) {
-      return { ok: false, msg: '채집 재료가 부족합니다.' };
-    }
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            wheat: (prev.wheat ?? 0) - rec.wheatCost,
-            herbs: (prev.herbs ?? 0) - rec.herbCost,
-            starBerries: (prev.starBerries ?? 0) - rec.berryCost,
-            activeBuff: {
-              id: rec.id,
-              name: rec.name,
-              atkBonusPct: rec.atkBonusPct,
-              hpBonusPct: rec.hpBonusPct,
-              critBonusPct: rec.critBonusPct,
-              expiresAt: Date.now() + 10 * 60 * 1000,
-            },
-          }
-        : prev,
-    );
-    audioManager.playHeal();
-    reportQuest('cook');
-    return { ok: true, msg: `🍽️ 「${rec.name}」 섭취 완료! 10분간 전투 버프가 적용됩니다.` };
+    if ((profile.foodStock?.[id] ?? 0) >= FOOD_STACK) return { ok: false, msg: '요리 보관 한도에 도달했습니다.' };
+    return handleMeal('cook', id, 1)
+      ? { ok: true, msg: rec.name + ' 1개를 가방에 담았습니다. 소비 탭에서 먹을 수 있어요.' }
+      : { ok: false, msg: '채집 재료가 부족합니다.' };
   };
 
   const eventNotification = profile ? PLAZA_EVENTS.some((ev) => ev.hasAlert(profile)) : false;
@@ -1780,7 +1775,8 @@ export function App() {
       {wardrobeOpen && (
         <WardrobeModal
           profile={profile}
-          onClose={() => setWardrobeOpen(false)}
+          initialLook={initialLook}
+          onClose={() => { setInitialLook(undefined); setWardrobeOpen(false); }}
           onSave={handleSaveWardrobe}
         />
       )}
@@ -1788,6 +1784,13 @@ export function App() {
       {inventoryOpen && (
         <InventoryModal
           initialTab={inventoryInitialTab}
+          onEat={(id, qty, replace) => handleMeal('eat', id, qty, replace)}
+          onWear={appearance => handleSaveWardrobe(appearance, false)}
+          onLook={(slot, appearance) => {
+            setInventoryOpen(false);
+            setInitialLook({ slot, appearance });
+            setWardrobeOpen(true);
+          }}
           profile={profile}
           onClose={() => setInventoryOpen(false)}
           onEquip={handleEquipItem}
@@ -1810,6 +1813,7 @@ export function App() {
           onCraftPotion={handleCraftPotion}
           onGather={handleGatherMaterials}
           onCookFood={handleCookFood}
+          onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
         />
       )}
 

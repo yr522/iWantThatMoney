@@ -217,6 +217,7 @@ export interface CharacterProfile {
   herbs?: number;
   wheat?: number;
   starBerries?: number;
+  foodStock?: Record<string, number>;
   activeBuff?: ActiveFoodBuff | null;
   attendanceDays?: number;
   lastAttendanceDate?: string;

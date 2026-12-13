@@ -663,6 +663,7 @@ export function computeMarketNetGold(price: number): { fee: number; netGold: num
 export const COOKING_RECIPES = [
   {
     id: 'food_croissant',
+    price: 100,
     name: '황금 크루아상',
     description: '10분간 공격력 +15% 상승 (던전·보스 레이드 적용)',
     wheatCost: 2,
@@ -674,6 +675,7 @@ export const COOKING_RECIPES = [
   },
   {
     id: 'food_herbtea',
+    price: 100,
     name: '별빛 허브티',
     description: '10분간 최대 체력 +20% 상승 (보스 생존력 대폭 강화)',
     wheatCost: 0,
@@ -685,6 +687,7 @@ export const COOKING_RECIPES = [
   },
   {
     id: 'food_stew',
+    price: 200,
     name: '기사단 특제 스튜',
     description: '10분간 공격력 +10% & 치명타 +10% 동시 상승!',
     wheatCost: 2,

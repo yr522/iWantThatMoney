@@ -1,0 +1,271 @@
+import type { Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { eq, sql } from 'drizzle-orm';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  computeCombatPower, normalizeAppearance, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  type ChatMessage, type PlazaPlayerSnapshot,
+} from '@moratorium/shared';
+import { findActivePlay, type Character } from './accounts.js';
+import type { Config } from './config.js';
+import type { Database } from './db/client.js';
+import { worldState } from './db/schema.js';
+import { KeyedLimiter, TokenBucket } from './rateLimit.js';
+import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from './request.js';
+import { hashSecret } from './secrets.js';
+
+const TICK_MS = 100;
+export const HEARTBEAT_MS = 30_000;
+const MAX_BUFFERED_BYTES = 512 * 1024;
+const CHAT_HISTORY = 20;
+const WORLD_LIGHT_KEY = 'residual_light';
+const WORLD_LIGHT_START = 6240;
+
+/** Application close codes. The client must not auto-reconnect after these. */
+export const CLOSE_CODES = { replaced: 4001, signed_out: 4002 } as const;
+
+interface Limits {
+  total: TokenBucket;
+  move: TokenBucket;
+  chat: TokenBucket;
+  other: TokenBucket;
+}
+
+/** A connection whose session and tab are being confirmed. It receives and sends nothing yet. */
+interface Entrant {
+  ws: WebSocket;
+  accountId: string;
+  tokenHash: string;
+  playId: string;
+}
+
+interface Player extends Entrant {
+  snapshot: PlazaPlayerSnapshot;
+  moved: boolean;
+  alive: boolean;
+  limits: Limits;
+}
+
+export type Plaza = ReturnType<typeof createPlaza>;
+
+function snapshotOf(c: Character): PlazaPlayerSnapshot {
+  const profile = { ...c.profile, id: c.id, nickname: c.nickname };
+  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined })!;
+}
+
+function reject(socket: Duplex, status: string) {
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEAT_MS) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
+  /** Keyed by character id. Entries are only touched by the socket that owns them. */
+  const players = new Map<string, Player>();
+  const entering = new Set<Entrant>();
+  /** Per account, so reconnecting doesn't refill them. Bounded by the number of accounts. */
+  const limitsByAccount = new Map<string, Limits>();
+  const recentChats: ChatMessage[] = [];
+  const upgradeLimit = new KeyedLimiter(0.5, 20);
+  let worldLight = WORLD_LIGHT_START;
+
+  const send = (p: Player, data: string) => {
+    if (p.ws.readyState !== WebSocket.OPEN) return;
+    if (p.ws.bufferedAmount > MAX_BUFFERED_BYTES) return void p.ws.terminate();
+    p.ws.send(data);
+  };
+  const broadcast = (payload: unknown, exceptId?: string) => {
+    const data = JSON.stringify(payload);
+    for (const [id, p] of players) if (id !== exceptId) send(p, data);
+  };
+
+  async function contributeLight(amount: number) {
+    const [row] = await db
+      .insert(worldState)
+      .values({ key: WORLD_LIGHT_KEY, value: WORLD_LIGHT_START + amount })
+      .onConflictDoUpdate({ target: worldState.key, set: { value: sql`${worldState.value} + ${amount}` } })
+      .returning({ value: worldState.value });
+    // Concurrent contributions may return out of order; the total only grows.
+    worldLight = Math.max(worldLight, row.value);
+    broadcast({ type: 'world_light', worldResidualLight: worldLight });
+  }
+
+  function onMessage(p: Player, raw: string) {
+    if (!p.limits.total.take()) return void p.ws.close(1008, 'too many messages');
+    let msg: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null) return;
+      msg = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const s = p.snapshot;
+    if (msg.type === 'move') {
+      // A stop must never be dropped, or the character would keep walking on other screens.
+      if (!p.limits.move.take() && msg.moving === true) return;
+      s.x = sanitizePlazaCoord(msg.x) ?? s.x;
+      s.y = sanitizePlazaCoord(msg.y) ?? s.y;
+      s.facing = msg.facing === -1 ? -1 : 1;
+      s.moving = msg.moving === true;
+      p.moved = true;
+    } else if (msg.type === 'chat' && typeof msg.text === 'string') {
+      const text = msg.text.trim().slice(0, 140);
+      if (!text || !p.limits.chat.take()) return;
+      const message: ChatMessage = {
+        id: randomUUID(), senderId: s.id, senderName: s.nickname, senderClass: s.classId, text, timestamp: Date.now(),
+      };
+      recentChats.push(message);
+      if (recentChats.length > CHAT_HISTORY) recentChats.shift();
+      broadcast({ type: 'chat', message });
+    } else if (msg.type === 'emote' && p.limits.other.take()) {
+      s.emote = sanitizeEmote(msg.emote);
+      broadcast({ type: 'player_emote', id: s.id, emote: s.emote });
+    } else if (msg.type === 'appearance' && p.limits.other.take()) {
+      // Look only. Nickname, level and combat power always come from the saved character.
+      s.appearance = normalizeAppearance(msg.appearance, s.classId);
+      broadcast({ type: 'player_update', player: s }, s.id);
+    } else if (msg.type === 'contribute_light' && p.limits.other.take()) {
+      const amount = typeof msg.amount === 'number' && Number.isFinite(msg.amount) ? Math.min(500, Math.floor(msg.amount)) : 0;
+      if (amount > 0) contributeLight(amount).catch(() => console.error('[plaza] world light was not saved'));
+    }
+  }
+
+  function limitsFor(accountId: string): Limits {
+    let limits = limitsByAccount.get(accountId);
+    if (!limits) {
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10) };
+      limitsByAccount.set(accountId, limits);
+    }
+    return limits;
+  }
+
+  function admit(entrant: Entrant, character: Character) {
+    const { ws } = entrant;
+    const id = character.id;
+    const previous = players.get(id);
+    const snapshot = snapshotOf(character);
+    if (previous) {
+      // Same tab reconnecting: keep its place and close the stale socket.
+      Object.assign(snapshot, { x: previous.snapshot.x, y: previous.snapshot.y, facing: previous.snapshot.facing });
+      previous.ws.close(CLOSE_CODES.replaced, 'replaced');
+    }
+    const player: Player = { ...entrant, snapshot, moved: false, alive: true, limits: limitsFor(entrant.accountId) };
+    players.set(id, player);
+    const isCurrent = () => players.get(id) === player;
+
+    ws.on('pong', () => (player.alive = true));
+    ws.on('message', (raw, isBinary) => {
+      if (isCurrent() && !isBinary) onMessage(player, raw.toString());
+    });
+    ws.on('close', () => {
+      // A replaced socket closing late must not remove the new connection.
+      if (!isCurrent()) return;
+      players.delete(id);
+      broadcast({ type: 'player_leave', id });
+    });
+
+    send(player, JSON.stringify({
+      type: 'welcome', worldResidualLight: worldLight, players: [...players.values()].map((p) => p.snapshot), recentChats,
+    }));
+    broadcast({ type: 'player_join', player: snapshot }, id);
+  }
+
+  function disconnect(accountId: string, reason: keyof typeof CLOSE_CODES, keepPlayId?: string) {
+    for (const e of entering) {
+      if (e.accountId !== accountId || e.playId === keepPlayId) continue;
+      entering.delete(e);
+      e.ws.close(CLOSE_CODES[reason], reason);
+    }
+    for (const [id, p] of players) {
+      if (p.accountId !== accountId || p.playId === keepPlayId) continue;
+      players.delete(id);
+      p.ws.close(CLOSE_CODES[reason], reason);
+      broadcast({ type: 'player_leave', id });
+    }
+  }
+
+  /**
+   * The first lookup may be outdated by the time the socket opens. While this second one runs, disconnect()
+   * already knows the socket, so a sign-out or another tab is caught either by the query or by disconnect().
+   */
+  async function enter(entrant: Entrant) {
+    const { ws } = entrant;
+    entering.add(entrant);
+    ws.on('error', () => ws.terminate());
+    ws.on('close', () => entering.delete(entrant));
+    try {
+      const found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
+      if (!entering.delete(entrant) || ws.readyState !== WebSocket.OPEN) return;
+      if (!found) return void ws.close(CLOSE_CODES.signed_out, 'signed_out');
+      if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
+      admit(entrant, found.character);
+    } catch {
+      entering.delete(entrant);
+      ws.close(1011);
+    }
+  }
+
+  function attach(server: Server) {
+    server.on('upgrade', (req, socket, head) => {
+      socket.on('error', () => socket.destroy());
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname !== '/plaza') return reject(socket, '404 Not Found');
+      if (!cameThroughProxy(config, req) || !hasAllowedOrigin(config, req)) return reject(socket, '403 Forbidden');
+      if (!upgradeLimit.take(clientIp(config, req))) return reject(socket, '429 Too Many Requests');
+      const tokenHash = hashSecret(readSessionCookie(config, req) ?? '');
+      const playId = url.searchParams.get('play') ?? '';
+
+      void (async () => {
+        const found = await findActivePlay(db, tokenHash, playId);
+        if (!found) return reject(socket, '401 Unauthorized');
+        if (!players.has(found.character.id) && players.size >= config.maxPlayers) return reject(socket, '503 Service Unavailable');
+        if (socket.destroyed) return;
+        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.character.accountId, tokenHash, playId }));
+      })().catch(() => reject(socket, '503 Service Unavailable'));
+    });
+  }
+
+  const tick = setInterval(() => {
+    const moved = [...players.values()].filter((p) => p.moved);
+    if (!moved.length) return;
+    for (const p of moved) p.moved = false;
+    broadcast({
+      type: 'tick',
+      positions: moved.map(({ snapshot: s }) => ({ id: s.id, x: Math.round(s.x), y: Math.round(s.y), facing: s.facing, moving: s.moving })),
+    });
+  }, TICK_MS);
+
+  const heartbeat = setInterval(() => {
+    for (const p of [...players.values()]) {
+      if (!p.alive) {
+        p.ws.terminate();
+        continue;
+      }
+      p.alive = false;
+      p.ws.ping();
+      // Catches expiry and operator actions made outside this process. A failed check is retried next time.
+      findActivePlay(db, p.tokenHash, p.playId)
+        .then((still) => {
+          if (!still && players.get(p.snapshot.id) === p) disconnect(p.accountId, 'signed_out');
+        })
+        .catch(() => console.warn('[plaza] session check failed'));
+    }
+  }, heartbeatMs);
+
+  return {
+    attach,
+    disconnect,
+    online: () => players.size,
+    async load() {
+      const [row] = await db.select().from(worldState).where(eq(worldState.key, WORLD_LIGHT_KEY));
+      if (row) worldLight = row.value;
+    },
+    close() {
+      clearInterval(tick);
+      clearInterval(heartbeat);
+      for (const p of [...players.values(), ...entering]) p.ws.close(1012, 'restarting');
+      wss.close();
+    },
+  };
+}

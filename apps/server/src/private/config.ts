@@ -1,0 +1,44 @@
+import { z } from 'zod';
+
+const schema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(0).max(65535).default(2568),
+    DATABASE_URL: z.string().min(1),
+    /** Address players open in the browser. Drives the Origin check and the cookie policy. */
+    PUBLIC_ORIGIN: z.url({ protocol: /^https?$/ }).transform((v) => new URL(v).origin),
+    /** Shared with the Cloudflare Worker so the hosting address can't be used directly. */
+    PROXY_SECRET: z.string().min(32).optional(),
+    MAX_PLAYERS: z.coerce.number().int().min(1).max(40).default(5),
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV !== 'production') return;
+    if (!env.PROXY_SECRET) ctx.addIssue({ code: 'custom', path: ['PROXY_SECRET'], message: 'required in production' });
+    if (!env.PUBLIC_ORIGIN.startsWith('https://')) ctx.addIssue({ code: 'custom', path: ['PUBLIC_ORIGIN'], message: 'must be https in production' });
+  });
+
+export interface Config {
+  port: number;
+  databaseUrl: string;
+  publicOrigin: string;
+  secureCookie: boolean;
+  proxySecret?: string;
+  maxPlayers: number;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = schema.safeParse(env);
+  // Report names only: values may contain the database password.
+  if (!parsed.success) {
+    throw new Error(`Invalid server settings: ${parsed.error.issues.map((i) => `${i.path.join('.')} (${i.message})`).join(', ')}`);
+  }
+  const e = parsed.data;
+  return {
+    port: e.PORT,
+    databaseUrl: e.DATABASE_URL,
+    publicOrigin: e.PUBLIC_ORIGIN,
+    secureCookie: e.PUBLIC_ORIGIN.startsWith('https://'),
+    proxySecret: e.PROXY_SECRET,
+    maxPlayers: e.MAX_PLAYERS,
+  };
+}

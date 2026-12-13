@@ -3,17 +3,13 @@ import { Sparkles, Shield, Heart, Wand2, Swords, ArrowRight, RotateCcw } from 'l
 import type { AvatarAppearance, CharacterProfile, HairStyleId, StarterClassId } from '@moratorium/shared';
 import {
   EYE_PRESETS,
-  DEFAULT_POTION_SETTINGS,
-  GEAR_SCHEMA_VERSION,
-  POTION_SCHEMA_VERSION,
-  createEmptyGear,
-  migrateAppearanceCosmetics,
   HAIR_PRESETS,
   HAIR_STYLES,
   OUTFIT_PRESETS,
   SKIN_PRESETS,
   STARTER_CLASSES,
-  maxExpForLevel,
+  createStarterProfile,
+  starterAccessory,
   resolveLoadoutDefs,
 } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -58,7 +54,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
     hairStyle,
     outfit: selectedClass.defaultOutfit,
     weapon: selectedClass.defaultWeapon,
-    accessory: classId === 'healer' ? 'sun_halo' : classId === 'knight' ? 'royal_cape' : 'blue_ribbon',
+    accessory: starterAccessory(classId),
     skinColor,
     hairColor,
     eyeColor,
@@ -69,29 +65,13 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
 
   const handleStart = () => {
     const cleanName = nickname.trim() || '모험가';
-    const profile: CharacterProfile = {
+    const profile = createStarterProfile({
       id: `plr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      nickname: cleanName.slice(0, 12),
-      title: '빌린 낮의 여행자',
-      bio: bio.trim().slice(0, 64),
+      nickname: cleanName,
+      bio,
       classId,
-      level: 1,
-      exp: 0,
-      maxExp: maxExpForLevel(1),
-      gold: 180,
-      residualLight: 50,
-      starShards: 2,
-      potionStock: { hp_minor: 5, mp_minor: 5 },
-      potionSettings: { ...DEFAULT_POTION_SETTINGS },
-      potionSchemaVersion: POTION_SCHEMA_VERSION,
-      appearance: migrateAppearanceCosmetics(previewAppearance),
-      gearSchemaVersion: GEAR_SCHEMA_VERSION,
-      equippedGear: createEmptyGear(),
-      inventory: [],
-      unlockedOutfits: [selectedClass.defaultOutfit],
-      unlockedWeapons: [selectedClass.defaultWeapon],
-      unlockedAccessories: ['none', previewAppearance.accessory],
-    };
+      appearance: previewAppearance,
+    });
     onCreate(profile);
   };
 

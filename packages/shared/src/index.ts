@@ -9,3 +9,4 @@ export * from './combatPower.js';
 export * from './plazaSnapshot.js';
 
 export * from './post.js';
+export * from './starterProfile.js';

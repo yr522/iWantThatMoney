@@ -1,0 +1,86 @@
+import { sql } from 'drizzle-orm';
+import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import type { CharacterProfile, Parcel } from '@moratorium/shared';
+
+/** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
+export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision'>;
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    recoveryHash: text('recovery_hash').notNull().unique(),
+    status: text('status', { enum: ['active', 'blocked'] }).notNull().default('active'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [check('accounts_status_check', sql`${t.status} in ('active', 'blocked')`)],
+);
+
+export const invites = pgTable('invites', {
+  codeHash: text('code_hash').primaryKey(),
+  usedBy: uuid('used_by').unique().references(() => accounts.id),
+  expiresAt: at('expires_at').notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+});
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    expiresAt: at('expires_at').notNull(),
+    revokedAt: at('revoked_at'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('sessions_account_idx').on(t.accountId)],
+);
+
+export const characters = pgTable(
+  'characters',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull().unique().references(() => accounts.id),
+    nickname: text('nickname').notNull(),
+    nicknameKey: text('nickname_key').notNull().unique(),
+    version: integer('version').notNull().default(1),
+    lastSaveId: uuid('last_save_id'),
+    /** Tabs share the cookie, so the tab currently allowed to change the character is tracked here. */
+    activePlayId: uuid('active_play_id'),
+    schemaVersion: integer('schema_version').notNull().default(1),
+    profile: jsonb('profile').$type<StoredProfile>().notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [check('characters_version_check', sql`${t.version} > 0`)],
+);
+
+export const letters = pgTable(
+  'letters',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    senderId: uuid('sender_id').notNull().references(() => characters.id),
+    recipientId: uuid('recipient_id').notNull().references(() => characters.id),
+    /** Client-generated per confirmed send, so a retry never charges or sends twice. */
+    sendKey: uuid('send_key').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    paper: text('paper').notNull(),
+    items: jsonb('items').$type<Parcel[]>().notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    claimedAt: at('claimed_at'),
+    deletedAt: at('deleted_at'),
+  },
+  (t) => [
+    unique('letters_send_key_unique').on(t.senderId, t.sendKey),
+    index('letters_inbox_idx').on(t.recipientId, t.createdAt.desc()).where(sql`${t.deletedAt} is null`),
+    check('letters_delete_check', sql`${t.deletedAt} is null or ${t.claimedAt} is not null or jsonb_array_length(${t.items}) = 0`),
+  ],
+);
+
+export const worldState = pgTable(
+  'world_state',
+  { key: text('key').primaryKey(), value: bigint('value', { mode: 'number' }).notNull() },
+  (t) => [check('world_state_value_check', sql`${t.value} between 0 and 9007199254740991`)],
+);

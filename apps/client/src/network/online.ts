@@ -1,0 +1,266 @@
+/**
+ * One signed-in tab of the private server: what the game may ask for, and the rules for keeping progress
+ * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
+ */
+import type { CharacterProfile, Draft, Letter, QuestState } from '@moratorium/shared';
+import { api, isTransient, RequestError } from './api';
+import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
+
+export const ONLINE = import.meta.env.MODE === 'private';
+
+interface ServerCharacter {
+  version: number;
+  profile: CharacterProfile;
+  quests?: QuestState;
+}
+
+/** What is stored per character. Letters and identity belong to the server. */
+type SaveData = Omit<CharacterProfile, 'letters' | 'lastActiveAt'> & { quests: QuestState };
+
+/** Everything after the server moved items: replaces the local character. */
+export interface MailOutcome {
+  profile: CharacterProfile;
+}
+
+export interface OnlineStart {
+  session: OnlineSession;
+  profile: CharacterProfile;
+  quests?: QuestState;
+  offlineSec: number;
+  /** Things the player should know about what happened to unfinished business. */
+  notices: string[];
+}
+
+const UNSAVED_KEY = 'moratorium_online_unsaved:';
+const CONFLICT_KEY = 'moratorium_online_conflict:';
+const LETTER_KEY = 'moratorium_online_letter:';
+const TAB_KEY = 'moratorium_online_tab:';
+
+interface PendingLetter {
+  sendKey: string;
+  version: number;
+  draft: Draft;
+}
+
+function read<T>(key: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null;
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, value: unknown) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage full or disabled: saving to the server still works, only the refresh safety net is missing.
+  }
+}
+
+const toSave = (p: CharacterProfile, quests: QuestState): SaveData => {
+  const { letters: _letters, lastActiveAt: _lastActiveAt, ...rest } = p;
+  return { ...rest, quests };
+};
+
+export type Me = { character: ServerCharacter | null; playing: boolean };
+
+/** null when nobody is signed in on this browser. */
+export async function whoAmI(): Promise<Me | null> {
+  try {
+    return await api<Me>('/api/me');
+  } catch (err) {
+    if (err instanceof RequestError && err.code === 'signed_out') return null;
+    throw err;
+  }
+}
+
+export const signUp = (code: string) => api<{ recoveryCode: string }>('/api/auth/signup', { code });
+export const signInWithRecovery = (code: string) => api<{ recoveryCode: string }>('/api/auth/recover', { code });
+export const signOut = () => api('/api/auth/logout', {});
+export const createOnlineCharacter = ({ nickname, bio, classId, appearance }: CharacterProfile) =>
+  api('/api/character', { nickname, bio, classId, appearance });
+
+/** The server looked at the request and will never accept it. Being signed out or replaced says nothing about it. */
+const isFinalRefusal = (err: unknown) =>
+  err instanceof RequestError && ([400, 404, 413].includes(err.status) || err.code === 'conflict');
+
+/** Tabs of this browser take over one after another, so a slow answer cannot touch a newer tab's notes. */
+async function oneTabAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  return navigator.locks ? await navigator.locks.request('moratorium_online_start', fn) : fn();
+}
+
+export class OnlineSession {
+  private statusListener: (status: SaveStatus, err?: unknown) => void = () => {};
+  private status: [SaveStatus, unknown?] = ['saved'];
+  private readonly queue: SaveQueue<SaveData>;
+  private mailChanges = 0;
+  private lettersRequest = 0;
+
+  private constructor(
+    private readonly characterId: string,
+    private readonly playId: string,
+    version: number,
+    restored?: Unsaved<SaveData>,
+  ) {
+    this.queue = new SaveQueue<SaveData>({
+      version,
+      restored,
+      isTransient,
+      isRejected: (err) => err instanceof RequestError && (err.status === 400 || err.status === 413),
+      persist: (unsaved) => this.note(UNSAVED_KEY, unsaved),
+      onStatus: (status, err) => {
+        this.status = [status, err];
+        this.statusListener(status, err);
+      },
+      send: async ({ saveId, version: v, data }) =>
+        (await api<{ version: number }>('/api/character/save', { playId, version: v, saveId, profile: data }, 20_000)).version,
+    });
+  }
+
+  /** Takes over play in this tab, then finishes what an earlier visit on this device could not confirm. */
+  static start(upgrade: (p: CharacterProfile) => CharacterProfile): Promise<OnlineStart> {
+    return oneTabAtATime(() => OnlineSession.takeOver(upgrade));
+  }
+
+  private static async takeOver(upgrade: (p: CharacterProfile) => CharacterProfile): Promise<OnlineStart> {
+    const started = await api<{ playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[] }>('/api/play/start', {});
+    const { playId } = started;
+    let { character, letters } = started;
+    const { id } = character.profile;
+    const notices: string[] = [];
+    const unsaved = read<Unsaved<SaveData>>(UNSAVED_KEY + id);
+    const pending = read<PendingLetter>(LETTER_KEY + id);
+    write(TAB_KEY + id, playId);
+
+    if (pending) {
+      try {
+        const sent = await api<{ character: ServerCharacter; letters: Letter[] }>('/api/mail/send', { playId, ...pending });
+        ({ character, letters } = sent);
+        notices.push(`${pending.draft.to} 님께 보내던 편지를 전송했어요.`);
+      } catch (err) {
+        if (!isFinalRefusal(err)) throw err;
+        notices.push(`${pending.draft.to} 님께 보내던 편지는 전송되지 않았어요. 아이템은 그대로예요.`);
+      }
+      write(LETTER_KEY + id, null);
+    }
+
+    let session = new OnlineSession(id, playId, character.version);
+    if (unsaved) {
+      const resumed = new OnlineSession(id, playId, unsaved.version, unsaved);
+      const newest = unsaved.latest ?? unsaved.sending?.data;
+      try {
+        await resumed.queue.flush();
+        session = resumed;
+        if (newest) character = { version: 0, profile: { ...newest, id, nickname: character.profile.nickname }, quests: newest.quests };
+      } catch (err) {
+        if (!isFinalRefusal(err)) throw err;
+        // Never merged or overwritten automatically; kept on the device so an operator can look at it.
+        write(CONFLICT_KEY + id, { at: new Date().toISOString(), ...unsaved });
+        write(UNSAVED_KEY + id, null);
+        notices.push('이 기기에 저장하지 못한 기록은 서버 기록과 맞지 않아서, 서버 기록으로 이어가요.');
+      }
+    }
+    // quests may still hang on the profile of a resumed save
+    const { quests: _quests, ...profile } = character.profile as CharacterProfile & { quests?: QuestState };
+    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec: started.offlineSec, notices };
+  }
+
+  /** A tab that was taken over must not write over the notes of the tab that replaced it. */
+  private note(key: string, value: unknown) {
+    if (read(TAB_KEY + this.characterId) === this.playId) write(key + this.characterId, value);
+  }
+
+  /** Attaches the running game. Returns the cleanup. */
+  watch(listener: (status: SaveStatus, err?: unknown) => void): () => void {
+    this.statusListener = listener;
+    listener(...this.status);
+    const now = () => this.queue.saveSoon();
+    window.addEventListener('online', now);
+    window.addEventListener('pagehide', now);
+    document.addEventListener('visibilitychange', now);
+    return () => {
+      this.statusListener = () => {};
+      window.removeEventListener('online', now);
+      window.removeEventListener('pagehide', now);
+      document.removeEventListener('visibilitychange', now);
+    };
+  }
+
+  save(profile: CharacterProfile, quests: QuestState) {
+    this.queue.schedule(toSave(profile, quests));
+  }
+
+  flush = () => this.queue.flush();
+
+  get plazaUrl(): string {
+    return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/plaza?play=${this.playId}`;
+  }
+
+  stop(code: 'replaced' | 'signed_out') {
+    this.queue.stop(new RequestError(409, code, ''));
+  }
+
+  /** A refused plaza connection does not say why, so ask. */
+  async checkStillPlaying() {
+    try {
+      const me = await api<Me>(`/api/me?play=${this.playId}`, undefined, 20_000);
+      if (!me.playing) this.stop('replaced');
+    } catch (err) {
+      if (err instanceof RequestError && err.code === 'signed_out') this.stop('signed_out');
+    }
+  }
+
+  /** null when a newer request took over. */
+  async letters(): Promise<Letter[] | null> {
+    const request = ++this.lettersRequest;
+    const changes = this.mailChanges;
+    const { letters } = await api<{ letters: Letter[] }>('/api/mail', undefined, 20_000);
+    if (request !== this.lettersRequest) return null;
+    // A claim or removal finished meanwhile, so it is unclear which of the two lists is newer.
+    return changes === this.mailChanges ? letters : this.letters();
+  }
+
+  private mail(path: string, body: (version: number) => object): Promise<MailOutcome> {
+    return this.queue.exclusive(async (version) => {
+      const r = await api<{ character: ServerCharacter; letters: Letter[] }>(`/api/mail/${path}`, { playId: this.playId, ...body(version) }, 20_000);
+      this.mailChanges++;
+      return { version: r.character.version, result: { profile: { ...r.character.profile, letters: r.letters } } };
+    }).catch((err: unknown) => {
+      // Another tab or a newer save: this tab's character is outdated.
+      if (err instanceof RequestError && (err.status === 409 || err.code === 'signed_out')) this.queue.stop(err);
+      throw err;
+    });
+  }
+
+  async sendLetter(draft: Draft): Promise<MailOutcome> {
+    const sendKey = crypto.randomUUID();
+    let noted = false;
+    try {
+      const outcome = await this.mail('send', (version) => {
+        // Noted before the first request: after a refresh the same key finds out whether the letter went out.
+        if (!noted) this.note(LETTER_KEY, { sendKey, version, draft } satisfies PendingLetter);
+        noted = true;
+        return { version, sendKey, draft };
+      });
+      this.note(LETTER_KEY, null);
+      return outcome;
+    } catch (err) {
+      // Any other failure leaves the outcome open, so the note stays for the next start.
+      if (err instanceof RequestError && err.status === 400) this.note(LETTER_KEY, null);
+      throw err;
+    }
+  }
+
+  claimLetter = (letterId: string) => this.mail('claim', (version) => ({ version, letterId }));
+  removeLetter = (letterId: string) => this.mail('remove', () => ({ letterId }));
+
+  async rename(nickname: string): Promise<string> {
+    return (await api<{ nickname: string }>('/api/character/rename', { playId: this.playId, nickname }, 20_000)).nickname;
+  }
+
+  async renewRecoveryCode(): Promise<string> {
+    return (await api<{ recoveryCode: string }>('/api/auth/recovery-code', {}, 20_000)).recoveryCode;
+  }
+}

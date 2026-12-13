@@ -25,7 +25,6 @@ import {
   ADVANCEMENT_META,
   ATTENDANCE_REWARDS,
   BAG_MAX_SLOTS,
-  BALANCE_SCHEMA_VERSION,
   BOSS_ROSTER,
   EQUIP_SLOTS,
   LEGACY_ACCESSORY_SLOT,
@@ -36,7 +35,6 @@ import {
   POTION_SCHEMA_VERSION,
   adjustPotionStock,
   craftPotion,
-  migratePotionsV1,
   normalizeSkillLoadout,
   equipSkill,
   equipAutoSkill,
@@ -48,7 +46,6 @@ import {
   computeCombatPower,
   createEmptyGear,
   findBestGearLoadout,
-  migrateGearAndAppearance,
   COOKING_RECIPES,
   foodChange,
   FOOD_STACK,
@@ -88,7 +85,11 @@ import {
   VIEWPORT_POLICIES,
   type StageViewportMetrics,
 } from './game/viewport';
+import { messageOf, RequestError } from './network/api';
+import type { OnlineStart } from './network/online';
 import { PlazaNetworkClient } from './network/plazaClient';
+import type { SaveStatus } from './network/saveQueue';
+import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
 import { COMBAT_KEYS } from './game/combatKeys';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
@@ -109,9 +110,10 @@ import { MarketLifeModal } from './components/MarketLifeModal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
-import { PostOffice, postServer, readLetters } from './components/PostOffice';
+import { PostOffice } from './components/PostOffice';
 import { buyPaper } from '@moratorium/shared';
 import { ServerModal } from './components/ServerModal';
+import { OnlineStatus } from './components/OnlineStatus';
 
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v2';
@@ -143,51 +145,18 @@ function loadProfile(): CharacterProfile | null {
   try {
     const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
     if (!raw) return null;
-    let parsed = JSON.parse(raw) as CharacterProfile;
-    if ((parsed.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION) {
-      // One-time raw backup before the destructive 4-slot -> 8-slot migration (never overwrite an existing backup)
+    const saved = JSON.parse(raw) as CharacterProfile;
+    // One-time raw backups before destructive migrations (never overwrite an existing backup)
+    const backup = (key: string) => {
       try {
-        if (!localStorage.getItem(GEAR_BACKUP_STORAGE_KEY)) {
-          localStorage.setItem(GEAR_BACKUP_STORAGE_KEY, raw);
-        }
+        if (!localStorage.getItem(key)) localStorage.setItem(key, raw);
       } catch {
-        // storage full / unavailable: continue; migration is pure and in-memory
+        // storage full / unavailable: the upgrade itself is pure and in-memory
       }
-      parsed = migrateGearAndAppearance(parsed);
-    }
-    if ((parsed.potionSchemaVersion ?? 0) < POTION_SCHEMA_VERSION) {
-      // One-time raw backup before the single-potion -> HP/MP potion migration (never overwrite an existing backup)
-      try {
-        if (!localStorage.getItem(POTION_BACKUP_STORAGE_KEY)) localStorage.setItem(POTION_BACKUP_STORAGE_KEY, raw);
-      } catch {
-        // storage full / unavailable: migration is pure and in-memory
-      }
-    }
-    parsed = migratePotionsV1(parsed);
-    const normalizedLevel = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(parsed.level || 1)));
-    const normalizedMaxExp = maxExpForLevel(normalizedLevel);
-    let normalizedExp: number;
-    if (parsed.balanceSchemaVersion !== BALANCE_SCHEMA_VERSION) {
-      // Migrate legacy save proportionally so players keep their exact level & EXP bar ratio
-      const oldMax = Math.max(1, Number(parsed.maxExp || 1));
-      const ratio = Math.max(0, Math.min(0.99, Number(parsed.exp || 0) / oldMax));
-      normalizedExp = normalizedLevel >= SEASON_0_MAX_LEVEL ? 0 : Math.round(ratio * normalizedMaxExp);
-    } else {
-      normalizedExp =
-        normalizedLevel >= SEASON_0_MAX_LEVEL
-          ? 0
-          : Math.max(0, Math.min(Math.floor(parsed.exp || 0), normalizedMaxExp - 1));
-    }
-    return normalizeSkillLoadout({
-      ...parsed,
-      level: normalizedLevel,
-      maxExp: normalizedMaxExp,
-      exp: normalizedExp,
-      balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
-      honorPoints: Math.max(0, Math.floor(parsed.honorPoints ?? 0)),
-      bossEpicPityCount: Math.max(0, Math.floor(parsed.bossEpicPityCount ?? 0)),
-      lastActiveAt: parsed.lastActiveAt ?? Date.now(),
-    });
+    };
+    if ((saved.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION) backup(GEAR_BACKUP_STORAGE_KEY);
+    if ((saved.potionSchemaVersion ?? 0) < POTION_SCHEMA_VERSION) backup(POTION_BACKUP_STORAGE_KEY);
+    return upgradeProfile(saved);
   } catch {
     return null;
   }
@@ -221,21 +190,27 @@ function masterPreview(base: CharacterProfile): CharacterProfile {
   });
 }
 
-export function App() {
+interface AppProps {
+  /** Set when playing on the private server; without it the game is the solo demo kept in this browser. */
+  online?: OnlineStart;
+}
+
+export function App({ online }: AppProps) {
+  const session = online?.session;
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
-  const [savedProfile] = useState<CharacterProfile | null>(() => loadProfile());
-  const [profile, setProfile] = useState<CharacterProfile | null>(() => loadProfile());
+  const [savedProfile] = useState<CharacterProfile | null>(() => (online ? null : loadProfile()));
+  const [profile, setProfile] = useState<CharacterProfile | null>(() => online?.profile ?? loadProfile());
   // Skill loadout follows level / class: auto-equips newly unlocked skills (new character, level-up, restore).
   // normalizeSkillLoadout returns the same object when nothing changes, so this never loops.
   useEffect(() => {
     setProfile((prev) => (prev ? normalizeSkillLoadout(prev) : prev));
   }, [profile?.level, profile?.classId]);
-  const [screen, setScreen] = useState<ScreenMode>('title');
+  const [screen, setScreen] = useState<ScreenMode>(online ? 'plaza' : 'title');
   const [worldLight, setWorldLight] = useState<number>(() => {
-    const raw = localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
+    const raw = online ? null : localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
     return raw ? Number(raw) || 6240 : 6240;
   });
-  const [questProgress, setQuestProgress] = useState<QuestState>(() => loadQuests());
+  const [questProgress, setQuestProgress] = useState<QuestState>(() => (online ? parseQuestState(online.quests) : loadQuests()));
 
   // Modals & UI state
   const [initialLook, setInitialLook] = useState<{ slot: EquipSlot; appearance: AvatarAppearance }>();
@@ -252,28 +227,22 @@ export function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [atPostbox, setAtPostbox] = useState(false);
-  useEffect(() => {
-    if (!profile?.recoveryCode || !postServer || screen !== 'plaza') return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const letters = await readLetters(profile);
-        if (!cancelled) setProfile(prev => prev && prev.mailRevision === profile.mailRevision &&
-          JSON.stringify(prev.letters ?? []) !== JSON.stringify(letters) ? { ...prev, letters } : prev);
-      } catch { /* Existing local inbox remains available. */ }
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, 15000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [screen, profile?.id, profile?.recoveryCode, profile?.mailRevision, mailOpen]);
+  const refreshLetters = useCallback(() => {
+    session?.letters().then(
+      (letters) => letters && setProfile((prev) => (prev ? { ...prev, letters } : prev)),
+      () => { /* The inbox already on screen stays; the next notice or reconnect tries again. */ },
+    );
+  }, [session]);
+  const [saveStatus, setSaveStatus] = useState<[SaveStatus, unknown?]>(['saved']);
+  useEffect(() => session?.watch((...status) => setSaveStatus(status)), [session]);
   const [serverOpen, setServerOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
   const [currentChannel, setCurrentChannel] = useState(1);
   // Snapshot actual offline elapsed seconds ONCE on session start (never counts active online time!)
   const [offlinePendingSec, setOfflinePendingSec] = useState<number>(() => {
-    const p = loadProfile();
-    if (!p?.lastActiveAt) return 0;
-    const elapsed = Math.floor((Date.now() - p.lastActiveAt) / 1000);
+    const lastActiveAt = online ? Date.now() - online.offlineSec * 1000 : loadProfile()?.lastActiveAt;
+    if (!lastActiveAt) return 0;
+    const elapsed = Math.floor((Date.now() - lastActiveAt) / 1000);
     return elapsed >= OFFLINE_REWARD_MIN_SEC ? elapsed : 0;
   });
   const offlineRewardAvailable = offlinePendingSec >= OFFLINE_REWARD_MIN_SEC;
@@ -331,7 +300,16 @@ export function App() {
       timestamp: Date.now(),
       system: true,
     },
+    ...(online?.notices ?? []).map((text, i): ChatMessage => ({
+      id: `sys_notice_${i}`, senderId: 'system', senderName: '안내', senderClass: 'knight', text, timestamp: Date.now(), system: true,
+    })),
   ]);
+  const addNotice = useCallback((text: string) => {
+    setChats((prev) => [
+      ...prev.slice(-39),
+      { id: `sys_${crypto.randomUUID()}`, senderId: 'system', senderName: '안내', senderClass: 'knight', text, timestamp: Date.now(), system: true },
+    ]);
+  }, []);
 
   // Imperative PixiJS v8 refs (zero @pixi/react overhead)
   const outerShellRef = useRef<HTMLDivElement | null>(null);
@@ -367,6 +345,17 @@ export function App() {
   }, [combatUiHidden]);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const netRef = useRef<PlazaNetworkClient | null>(null);
+  // The plaza connection is closed during dungeons and reconnects, so contributions wait here until it is open.
+  const pendingLightRef = useRef(0);
+  const lightTimerRef = useRef(0);
+  const contributeLight = (amount: number) => {
+    if (!session) return;
+    const total = pendingLightRef.current + amount;
+    pendingLightRef.current = netRef.current?.sendLight(total) ?? total;
+    // A long hunt gives more than the server takes at once.
+    window.clearTimeout(lightTimerRef.current);
+    if (pendingLightRef.current > 0) lightTimerRef.current = window.setTimeout(() => contributeLight(0), 3000);
+  };
   const settlingDungeonRef = useRef<string | null>(null);
 
   const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
@@ -494,39 +483,19 @@ export function App() {
     };
   }, [screen]);
 
-  // Persist state locally + auto-sync to server (protects X in-app WKWebView users!)
+  // Keep progress: on the private server through the save queue, in the solo demo in this browser only
   useEffect(() => {
-    if (!profile) return;
-    localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...profile, lastActiveAt: Date.now() }));
-    const timer = window.setTimeout(async () => {
-      try {
-        const host = window.location.hostname || 'localhost';
-        if (host !== 'localhost' && host !== '127.0.0.1') return;
-        const res = await fetch(`http://${host}:2567/api/profile/save`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profile }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { ok: boolean; recoveryCode?: string };
-          if (data.ok && data.recoveryCode && data.recoveryCode !== profile.recoveryCode) {
-            setProfile((prev) => (prev ? { ...prev, recoveryCode: data.recoveryCode } : prev));
-          }
-        }
-      } catch {
-        // Offline / server not running — local persistence still works
-      }
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [profile]);
-
-  useEffect(() => {
+    if (session) {
+      if (profile) session.save(profile, questProgress);
+      return;
+    }
+    if (profile) localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...profile, lastActiveAt: Date.now() }));
     localStorage.setItem(STORAGE_QUESTS_KEY, JSON.stringify(questProgress));
-  }, [questProgress]);
+  }, [session, profile, questProgress]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_WORLD_LIGHT_KEY, String(worldLight));
-  }, [worldLight]);
+    if (!session) localStorage.setItem(STORAGE_WORLD_LIGHT_KEY, String(worldLight));
+  }, [session, worldLight]);
 
   const questRef = useRef(questProgress);
   questRef.current = questProgress;
@@ -710,37 +679,33 @@ export function App() {
         plazaSceneRef.current = scene;
         await scene.init();
 
-        // Connect optional real-time Plaza WebSocket server
-        const net = new PlazaNetworkClient({
-          onStatusChange: (connected, count) => {
-            setWsConnected(connected);
-            setOnlineCount(count);
-          },
-          onRemotePlayersChange: (players) => {
-            plazaSceneRef.current?.syncRemotePlayers(players);
-            // Keep an open profile in sync (power / level / look can change while it is open)
-            setSelectedPlayer((prev) => (prev && !prev.isNpc ? (players.find((p) => p.id === prev.id) ?? prev) : prev));
-          },
-          onChatMessage: (msg) => {
-            setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
-            plazaSceneRef.current?.showChatBubble(msg.senderId, msg.text);
-          },
-          onWorldLightChange: (amount) => setWorldLight(amount),
-        });
-        netRef.current = net;
-        net.connect({
-          id: profile.id,
-          nickname: profile.nickname,
-          title: profile.title,
-          classId: profile.classId,
-          level: profile.level,
-          combatPower: computeCombatPower(profile),
-          x: 610,
-          y: 470,
-          facing: 1,
-          moving: false,
-          appearance: profile.appearance,
-        });
+        if (session && !destroyed) {
+          const net = new PlazaNetworkClient(session.plazaUrl, profile.id, {
+            onStatusChange: (connected, count) => {
+              setWsConnected(connected);
+              setOnlineCount(count);
+            },
+            onRemotePlayersChange: (players) => {
+              plazaSceneRef.current?.syncRemotePlayers(players);
+              // Keep an open profile in sync (power / level / look can change while it is open)
+              setSelectedPlayer((prev) => (prev && !prev.isNpc ? (players.find((p) => p.id === prev.id) ?? prev) : prev));
+            },
+            onChatMessage: (msg) => {
+              setChats((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-39), msg]));
+              plazaSceneRef.current?.showChatBubble(msg.senderId, msg.text);
+            },
+            onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
+            onWorldLightChange: (amount) => setWorldLight(amount),
+            onMail: () => {
+              refreshLetters();
+              contributeLight(0);
+            },
+            onEnded: (code) => session.stop(code),
+            onRefused: () => void session.checkStillPlaying(),
+          });
+          netRef.current = net;
+          net.connect();
+        }
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
           app,
@@ -840,14 +805,13 @@ export function App() {
   useEffect(() => {
     if (screen === 'plaza' && profile && plazaSceneRef.current) {
       plazaSceneRef.current.updateSelfProfile(profile);
-      netRef.current?.sendAppearance(profile.appearance, profile.nickname, profile.level, computeCombatPower(profile));
     }
   }, [profile, screen]);
 
   const handleSendChat = (text: string) => {
     if (!profile) return;
-    if (wsConnected) {
-      netRef.current?.sendChat(text);
+    if (session) {
+      if (!netRef.current?.sendChat(text)) return addNotice('광장과 연결이 끊겨서 보내지 못했어요. 다시 연결하는 중이에요.');
     } else {
       const msg: ChatMessage = {
         id: `loc_${Date.now()}`,
@@ -884,9 +848,19 @@ export function App() {
     audioManager.playCoin();
   };
 
-  const handleSaveProfile = (nextNickname: string, nextBio: string) => {
-    setProfile((prev) => (prev ? { ...prev, nickname: nextNickname, bio: nextBio } : prev));
+  /** Returns a message when the change was refused. */
+  const handleSaveProfile = async (nextNickname: string, nextBio: string): Promise<string | null> => {
+    let nickname = nextNickname;
+    if (session && nickname !== profile?.nickname) {
+      try {
+        nickname = await session.rename(nickname);
+      } catch (err) {
+        return messageOf(err);
+      }
+    }
+    setProfile((prev) => (prev ? { ...prev, nickname, bio: nextBio } : prev));
     audioManager.playCoin();
+    return null;
   };
 
   const handleBuyItem = (item: ShopItemDef) => {
@@ -970,7 +944,7 @@ export function App() {
       return next;
     });
     setWorldLight((w) => w + rewards.light);
-    netRef.current?.sendContributeLight(rewards.light);
+    contributeLight(rewards.light);
     audioManager.playCoin();
   };
 
@@ -1130,30 +1104,12 @@ export function App() {
     setProfile((prev) => (prev ? { ...prev, autoDismantleBelowRare: enabled } : prev));
   };
 
-  const handleRestoreCode = async (code: string): Promise<{ ok: boolean; msg: string }> => {
-    try {
-      const host = window.location.hostname || 'localhost';
-      const res = await fetch(`http://${host}:2567/api/profile/${encodeURIComponent(code.toUpperCase())}`);
-      const data = (await res.json()) as { ok: boolean; profile?: CharacterProfile; error?: string };
-      if (!data.ok || !data.profile) return { ok: false, msg: data.error ?? '복구 코드를 찾을 수 없습니다.' };
-      setProfile(normalizeSkillLoadout(migratePotionsV1(data.profile)));
-      const restoredElapsed = data.profile.lastActiveAt
-        ? Math.floor((Date.now() - data.profile.lastActiveAt) / 1000)
-        : 0;
-      setOfflinePendingSec(restoredElapsed >= OFFLINE_REWARD_MIN_SEC ? restoredElapsed : 0);
-      audioManager.playHeal();
-      return { ok: true, msg: `✨ ${data.profile.nickname} (Lv.${data.profile.level}) 캐릭터를 복구했습니다!` };
-    } catch {
-      return { ok: false, msg: '서버에 연결할 수 없습니다.' };
-    }
-  };
-
-  const handleExitDungeon = async (claimReward: boolean, destination: 'plaza' | 'retry' = 'plaza') => {
+  const handleExitDungeon = (claimReward: boolean, destination: 'plaza' | 'retry' = 'plaza') => {
     const scene = dungeonSceneRef.current;
     if (!scene) return;
     const summary = scene.getSessionSummary();
     if (settlingDungeonRef.current === summary.runId) return;
-    // Keep the run locked through React's effect cleanup, including offline settlement.
+    // One reward per run, even if the button is pressed again before the scene is gone.
     settlingDungeonRef.current = summary.runId;
     scene.setInputLocked(true);
     try {
@@ -1163,90 +1119,35 @@ export function App() {
           summary.starShards > 0 || summary.enhanceStones > 0 || summary.droppedItems.length > 0 ||
           summary.bossDefeatedCount > 0 || summary.blessingUsedSec > 0)
       ) {
-        let grantedGold = summary.gold;
-        let grantedExp = summary.exp;
-        let grantedLight = summary.residualLight;
-        let grantedShards = summary.starShards;
-        let grantedStones = summary.enhanceStones;
-        let isDuplicate = false;
-
-        // Server-verified idempotent run settlement (with graceful offline fallback)
-        try {
-          const host = window.location.hostname || 'localhost';
-          if (host !== 'localhost' && host !== '127.0.0.1') throw new Error('static');
-          const res = await fetch(`http://${host}:2567/api/dungeon/settle`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              runId: summary.runId,
-              zoneId: summary.zoneId,
-              recoveryCode: profile?.recoveryCode,
-              gold: summary.gold,
-              exp: summary.exp,
-              residualLight: summary.residualLight,
-              starShards: summary.starShards,
-              enhanceStones: summary.enhanceStones,
-              elapsedSec: summary.elapsedSec,
-            }),
-          });
-          if (res.ok) {
-            const data = (await res.json()) as {
-              ok: boolean;
-              duplicate?: boolean;
-              grantedGold?: number;
-              grantedExp?: number;
-              grantedLight?: number;
-              grantedShards?: number;
-              grantedStones?: number;
-            };
-            if (data.duplicate) {
-              isDuplicate = true;
-            } else if (data.ok) {
-              grantedGold = data.grantedGold ?? grantedGold;
-              grantedExp = data.grantedExp ?? grantedExp;
-              grantedLight = data.grantedLight ?? grantedLight;
-              grantedShards = data.grantedShards ?? grantedShards;
-              grantedStones = data.grantedStones ?? grantedStones;
-            }
-          }
-        } catch {
-          // Offline fallback uses local summary
-        }
-
-        if (!isDuplicate) {
-          const todayKey = getKstDateKey();
-          setProfile((prev) => {
-            if (!prev) return prev;
-            const gained = applyExpGain(prev.level, prev.exp, grantedExp, prev.honorPoints);
-            const prevUsed = prev.daylightBlessingDate === todayKey ? (prev.daylightBlessingSecUsed ?? 0) : 0;
-            const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
-            const existingInv = prev.inventory ?? [];
-            const freeSlots = Math.max(0, BAG_MAX_SLOTS - existingInv.length);
-            const keptDrops = summary.droppedItems.slice(0, freeSlots);
-            const overflowDrops = summary.droppedItems.slice(freeSlots);
-            const overflowConv = dismantleItems(overflowDrops);
-            const mergedInv = [...existingInv, ...keptDrops];
-            return {
-              ...prev,
-              level: gained.level,
-              exp: gained.exp,
-              maxExp: gained.maxExp,
-              honorPoints: gained.honorPoints,
-              daylightBlessingDate: todayKey,
-              daylightBlessingSecUsed: nextUsed,
-              bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
-              lastActiveAt: Date.now(),
-              gold: Math.max(0, prev.gold + grantedGold + overflowConv.gold),
-              residualLight: prev.residualLight + grantedLight,
-              starShards: prev.starShards + grantedShards,
-              enhanceStones: (prev.enhanceStones ?? 0) + grantedStones + overflowConv.stones,
-              inventory: mergedInv,
-            };
-          });
-          setWorldLight((w) => w + grantedLight);
-          netRef.current?.sendContributeLight(grantedLight);
-          reportQuest('dungeon_clear', summary.bossDefeatedCount);
-        }
+        const todayKey = getKstDateKey();
+        setProfile((prev) => {
+          if (!prev) return prev;
+          const gained = applyExpGain(prev.level, prev.exp, summary.exp, prev.honorPoints);
+          const prevUsed = prev.daylightBlessingDate === todayKey ? (prev.daylightBlessingSecUsed ?? 0) : 0;
+          const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
+          const existingInv = prev.inventory ?? [];
+          const freeSlots = Math.max(0, BAG_MAX_SLOTS - existingInv.length);
+          const overflowConv = dismantleItems(summary.droppedItems.slice(freeSlots));
+          return {
+            ...prev,
+            level: gained.level,
+            exp: gained.exp,
+            maxExp: gained.maxExp,
+            honorPoints: gained.honorPoints,
+            daylightBlessingDate: todayKey,
+            daylightBlessingSecUsed: nextUsed,
+            bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
+            lastActiveAt: Date.now(),
+            gold: Math.max(0, prev.gold + summary.gold + overflowConv.gold),
+            residualLight: prev.residualLight + summary.residualLight,
+            starShards: prev.starShards + summary.starShards,
+            enhanceStones: (prev.enhanceStones ?? 0) + summary.enhanceStones + overflowConv.stones,
+            inventory: [...existingInv, ...summary.droppedItems.slice(0, freeSlots)],
+          };
+        });
+        setWorldLight((w) => w + summary.residualLight);
+        contributeLight(summary.residualLight);
+        reportQuest('dungeon_clear', summary.bossDefeatedCount);
       }
       setDungeonHud(null);
       if (destination === 'retry') setDungeonRunId((n) => n + 1);
@@ -1414,6 +1315,7 @@ export function App() {
 
   const handleWhisper = (target: PlazaPlayerSnapshot, msg: string) => {
     if (!profile) return;
+    if (session) return addNotice('귓속말은 아직 전달되지 않아요. 마을 우체통에서 편지를 보내 주세요.');
     setChats((prev) => [
       ...prev.slice(-39),
       {
@@ -1585,7 +1487,7 @@ export function App() {
             wsConnected={wsConnected}
             sunsetActive={sunsetActive}
             bgmOn={bgmOn}
-            chats={chats}
+            chats={profile.blockedIds?.length ? chats.filter((c) => !profile.blockedIds?.includes(c.senderId)) : chats}
             questState={questProgress}
             claimableQuests={claimableQuests}
             skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
@@ -1663,7 +1565,7 @@ export function App() {
             onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
             onTogglePause={() => dungeonSceneRef.current?.togglePause()}
             onExitPlaza={handleExitDungeon}
-            onRetry={() => void handleExitDungeon(true, 'retry')}
+            onRetry={() => handleExitDungeon(true, 'retry')}
             onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
             onSendPartyChat={(txt) => dungeonSceneRef.current?.sendPartyChat(txt, 0)}
             onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}
@@ -1883,7 +1785,7 @@ export function App() {
       )}
 
       {mailOpen && (
-        <PostOffice profile={profile} compose={atPostbox} save={setProfile}
+        <PostOffice profile={profile} compose={atPostbox} save={setProfile} session={session}
           offlineReward={offlineRewardAvailable ? calculateOfflineReward(profile.level, offlinePendingSec) : null}
           welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}
@@ -1920,10 +1822,9 @@ export function App() {
           sfxOn={sfxOn}
           potionSettings={normalizePotionSettings(profile.potionSettings)}
           onChangePotionSettings={handleChangePotionSettings}
-          recoveryCode={profile.recoveryCode}
+          session={session}
           onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}
-          onRestoreCode={handleRestoreCode}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -1940,6 +1841,11 @@ export function App() {
           onWhisper={handleWhisper}
           onBlock={handleBlockPlayer}
         />
+      )}
+
+      {session && (
+        <OnlineStatus save={saveStatus[0]} error={saveStatus[1] instanceof RequestError ? saveStatus[1] : undefined}
+          plazaLost={screen === 'plaza' && !wsConnected} />
       )}
     </div>
   );

@@ -3,18 +3,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx test/devServer.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
-    "dev:private": "tsx test/devServer.ts",
-    "start:private": "node dist/private/main.js",
+    "start": "node dist/private/main.js",
     "admin": "node dist/private/adminCli.js",
     "db:generate": "drizzle-kit generate",
     "test": "node --import tsx --test test/private.test.ts"
   },
   "dependencies": {
     "@moratorium/shared": "*",
-    "cors": "^2.8.5",
     "drizzle-orm": "^0.45.4",
     "express": "^4.21.2",
     "pg": "^8.23.1",
@@ -22,7 +19,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.4",
     "@types/pg": "^8.23.1",

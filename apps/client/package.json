@@ -4,8 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173 --host",
+    "dev:private": "vite --mode private --port 5173 --host",
     "build": "tsc && vite build",
-    "preview": "vite preview --port 4173"
+    "build:private": "tsc && vite build --mode private",
+    "preview": "vite preview --port 4173",
+    "test": "node --import tsx --test test/saveQueue.test.ts"
   },
   "dependencies": {
     "@moratorium/shared": "*",

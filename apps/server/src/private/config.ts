@@ -10,6 +10,7 @@ const schema = z
     /** Shared with the Cloudflare Worker so the hosting address can't be used directly. */
     PROXY_SECRET: z.string().min(32).optional(),
     MAX_PLAYERS: z.coerce.number().int().min(1).max(40).default(5),
+    MAIL_ATTACHMENTS: z.enum(['on', 'off']).default('on'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -24,6 +25,7 @@ export interface Config {
   secureCookie: boolean;
   proxySecret?: string;
   maxPlayers: number;
+  mailAttachments: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -40,5 +42,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookie: e.PUBLIC_ORIGIN.startsWith('https://'),
     proxySecret: e.PROXY_SECRET,
     maxPlayers: e.MAX_PLAYERS,
+    mailAttachments: e.MAIL_ATTACHMENTS === 'on',
   };
 }

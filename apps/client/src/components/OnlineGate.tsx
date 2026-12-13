@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { CharacterProfile } from '@moratorium/shared';
+import App from '../App';
+import { upgradeProfile } from '../game/profileUpgrade';
+import { messageOf, RequestError } from '../network/api';
+import {
+  OnlineSession, createOnlineCharacter, signInWithRecovery, signOut, signUp, whoAmI, type OnlineStart,
+} from '../network/online';
+import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { RecoveryCode } from './RecoveryCode';
+import { SignOut } from './SignOut';
+import { TitleCreateScreen } from './TitleCreateScreen';
+
+type Step =
+  | { name: 'checking' }
+  | { name: 'unreachable'; message: string }
+  | { name: 'signedOut' }
+  | { name: 'recoveryCode'; code: string }
+  | { name: 'create' }
+  | { name: 'ready'; profile: CharacterProfile }
+  | { name: 'playing'; online: OnlineStart };
+
+/** Sign-in and character creation for the private server. The game itself starts with a session in hand. */
+export function OnlineGate() {
+  const [step, setStep] = useState<Step>({ name: 'checking' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const checkId = useRef(0);
+  const check = async () => {
+    const id = ++checkId.current;
+    setStep({ name: 'checking' });
+    try {
+      const me = await whoAmI();
+      if (id !== checkId.current) return;
+      if (!me) setStep({ name: 'signedOut' });
+      else if (!me.character) setStep({ name: 'create' });
+      else setStep({ name: 'ready', profile: upgradeProfile(me.character.profile) });
+    } catch (err) {
+      if (id === checkId.current) setStep({ name: 'unreachable', message: messageOf(err) });
+    }
+  };
+  useEffect(() => {
+    void check();
+    return () => void checkId.current++;
+  }, []);
+
+  /** One request at a time; a failure is shown where the player is. */
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(messageOf(err));
+      if (err instanceof RequestError && err.code === 'signed_out') setStep({ name: 'signedOut' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const enter = () => run(async () => setStep({ name: 'playing', online: await OnlineSession.start(upgradeProfile) }));
+
+  switch (step.name) {
+    case 'playing':
+      return <App online={step.online} />;
+    case 'create':
+      return (
+        <TitleCreateScreen
+          existingProfile={null}
+          onContinue={() => {}}
+          online={{ busy, error }}
+          onCreate={(draft) =>
+            void run(async () => {
+              await createOnlineCharacter(draft).catch((err: unknown) => {
+                // The character was made, but its answer got lost.
+                if (!(err instanceof RequestError && err.code === 'character_exists')) throw err;
+              });
+              setStep({ name: 'playing', online: await OnlineSession.start(upgradeProfile) });
+            })
+          }
+        />
+      );
+    case 'checking':
+      return <Frame><Waiting text="서버에 연결하는 중이에요" /></Frame>;
+    case 'unreachable':
+      return (
+        <Frame>
+          <p role="alert" className="text-[14px] text-[#1A2238]">{step.message}</p>
+          <button className={primary} onClick={() => void check()}>다시 연결하기</button>
+        </Frame>
+      );
+    case 'signedOut':
+      return (
+        <Frame>
+          <CodeForm
+            busy={busy}
+            error={error}
+            onSubmit={(kind, code) =>
+              void run(async () => {
+                const { recoveryCode } = await (kind === 'invite' ? signUp(code) : signInWithRecovery(code));
+                setStep({ name: 'recoveryCode', code: recoveryCode });
+              })
+            }
+          />
+        </Frame>
+      );
+    case 'recoveryCode':
+      return (
+        <Frame>
+          <div className="space-y-1.5">
+            <h2 className={heading}>복구 코드를 보관해 주세요</h2>
+            <p className={body}>다른 기기에서 이어 하거나 로그인이 풀렸을 때 필요해요. 지금 한 번만 보여 드려요.</p>
+          </div>
+          <RecoveryCode code={step.code} />
+          <button className={primary} onClick={() => void check()}>보관했어요</button>
+        </Frame>
+      );
+    case 'ready': {
+      const { profile } = step;
+      return (
+        <Frame>
+          <div className="flex flex-col items-center rounded-xl border border-[#EADFC8] bg-[#F3ECDD] pb-4">
+            <AvatarPreviewCanvas appearance={profile.appearance} scale={2} state="idle" />
+            <div className="text-[17px] font-extrabold text-[#1A2238]">{profile.nickname}</div>
+            <div className="text-[13px] text-[#4A5170]">Lv.{profile.level} · {profile.title}</div>
+          </div>
+          {error && <p role="alert" className={alert}>{error}</p>}
+          {busy ? <Waiting text="캐릭터를 불러오는 중이에요" /> : <button autoFocus className={primary} onClick={() => void enter()}>광장으로 입장</button>}
+          <SignOut disabled={busy} onConfirm={() => void run(async () => { await signOut(); setStep({ name: 'signedOut' }); })} />
+        </Frame>
+      );
+    }
+  }
+}
+
+const primary = 'fantasy-btn-gold w-full py-3 text-[14px] cursor-pointer disabled:opacity-50 disabled:cursor-default';
+const heading = 'text-[18px] font-extrabold text-[#1A2238]';
+const body = 'text-[13px] leading-relaxed text-[#4A5170]';
+const alert = 'text-[13px] font-bold text-[#B5483F]';
+
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <div className="h-dvh w-full overflow-y-auto bg-[#2B3A63] flex justify-center p-4" style={{ fontFamily: 'var(--font-editorial)' }}>
+      <main className="my-auto w-full max-w-sm space-y-5">
+        <h1 className="text-center font-serif-kr text-3xl font-bold text-[#FFFDF8]">
+          모라토리엄 <span className="block text-xl mt-1 text-[#F7D782]">빌린 낮의 도시</span>
+        </h1>
+        <div className="fantasy-panel p-6 space-y-4">{children}</div>
+      </main>
+    </div>
+  );
+}
+
+function Waiting({ text }: { text: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <p role="status" className="py-3 text-center text-[14px] font-bold text-[#1A2238]">
+      {text}…
+      {slow && <span className="block mt-1 text-[12px] font-medium text-[#4A5170]">한동안 아무도 없었다면 서버가 켜지는 데 1분쯤 걸려요.</span>}
+    </p>
+  );
+}
+
+const CODE_KINDS = {
+  invite: { tab: '초대 코드', label: '받은 초대 코드', button: '새로 시작하기' },
+  recovery: { tab: '복구 코드', label: '보관해 둔 복구 코드', button: '이어서 하기' },
+};
+type CodeKind = keyof typeof CODE_KINDS;
+
+function CodeForm({ busy, error, onSubmit }: { busy: boolean; error: string; onSubmit: (kind: CodeKind, code: string) => void }) {
+  const [kind, setKind] = useState<CodeKind>('invite');
+  const [code, setCode] = useState('');
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (code.trim()) onSubmit(kind, code.trim());
+  };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="flex gap-1 rounded-xl bg-[#EFE8DA] p-1">
+        {(Object.keys(CODE_KINDS) as CodeKind[]).map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={kind === id}
+            onClick={() => { setKind(id); setCode(''); }}
+            className={`flex-1 rounded-lg py-2 text-[13px] font-bold cursor-pointer ${kind === id ? 'bg-white text-[#1A2238]' : 'text-[#4A5170]'}`}
+          >
+            {CODE_KINDS[id].tab}
+          </button>
+        ))}
+      </div>
+      <label className="block text-[13px] font-bold text-[#4A5170]">
+        {CODE_KINDS[kind].label}
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          maxLength={80}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          // 16px keeps iOS from zooming into the field
+          className="mt-1.5 block w-full rounded-[10px] border border-[#D9C5A0] bg-white px-3 py-2.5 text-[16px] font-semibold text-[#1A2238]"
+        />
+      </label>
+      {error && <p role="alert" className={alert}>{error}</p>}
+      <button className={primary} disabled={busy || !code.trim()}>{busy ? '확인하는 중…' : CODE_KINDS[kind].button}</button>
+    </form>
+  );
+}

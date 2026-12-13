@@ -1,18 +1,21 @@
 import React, { useState } from 'react';
-import { Copy, Check } from 'lucide-react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
+import { messageOf } from '../network/api';
+import { signOut, type OnlineSession } from '../network/online';
 import { DraggableModalShell } from './DraggableModalShell';
+import { RecoveryCode } from './RecoveryCode';
+import { SignOut } from './SignOut';
 
 interface Props {
   bgmOn: boolean;
   sfxOn: boolean;
   potionSettings: PotionSettings;
   onChangePotionSettings: (patch: Partial<PotionSettings>) => void;
-  recoveryCode?: string;
+  /** Set on the private server. */
+  session?: OnlineSession;
   onToggleBgm: () => void;
   onToggleSfx: () => void;
-  onRestoreCode: (code: string) => Promise<{ ok: boolean; msg: string }>;
   onClose: () => void;
 }
 
@@ -27,32 +30,18 @@ const Toggle: React.FC<{ on: boolean; onClick: () => void }> = ({ on, onClick })
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, recoveryCode, onToggleBgm, onToggleSfx, onRestoreCode, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, session, onToggleBgm, onToggleSfx, onClose }) => {
+  // A code being issued replaces the old one, so the window stays until it has been shown.
+  const [busy, setBusy] = useState(false);
+  const close = () => {
+    if (!busy) onClose();
+  };
   const [quality, setQuality] = useState<'low' | 'mid' | 'high'>('mid');
-  const [restoreInput, setRestoreInput] = useState('');
-  const [copied, setCopied] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
-
-  const handleCopyCode = () => {
-    if (!recoveryCode) return;
-    navigator.clipboard?.writeText(recoveryCode).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
-  const handleRestore = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!restoreInput.trim()) return;
-    const res = await onRestoreCode(restoreInput.trim());
-    setFeedback({ text: res.msg, good: res.ok });
-    if (res.ok) setRestoreInput('');
-  };
-
   return (
     <DraggableModalShell
       eyebrow="Settings"
       title="설정"
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
           <button
@@ -67,7 +56,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer"
           >
             확인
@@ -153,43 +142,57 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
           </div>
         </div>
 
-        {/* Account recovery code */}
-        <div className="bg-white border border-[#EADFC8] rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12px] font-bold text-[#4A5170]">내 계정 복구 코드</div>
-              <div className="text-[16px] font-extrabold tracking-wider mt-1">{recoveryCode ?? '생성 중'}</div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="px-3.5 py-2 rounded-[10px] border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4 text-[#2F7D5B]" /> : <Copy className="w-4 h-4" />}
-              {copied ? '복사됨' : '복사'}
-            </button>
-          </div>
-          <form onSubmit={handleRestore} className="flex gap-2">
-            <input
-              value={restoreInput}
-              onChange={(e) => setRestoreInput(e.target.value)}
-              placeholder="복구 코드 입력"
-              className="flex-1 min-w-0 px-3 py-2 rounded-[10px] border border-[#D9C5A0] bg-[#FAF6EE] text-[13px]"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold cursor-pointer"
-            >
-              불러오기
-            </button>
-          </form>
-          {feedback && (
-            <div className={`text-[12px] font-bold ${feedback.good ? 'text-[#2F7D5B]' : 'text-[#B5483F]'}`}>
-              {feedback.text}
-            </div>
-          )}
-        </div>
+        {session && <AccountSection session={session} busy={busy} setBusy={setBusy} />}
       </div>
     </DraggableModalShell>
+  );
+};
+
+const AccountSection: React.FC<{ session: OnlineSession; busy: boolean; setBusy: (busy: boolean) => void }> = ({ session, busy, setBusy }) => {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="bg-white border border-[#EADFC8] rounded-xl p-4 space-y-3">
+      <div>
+        <h3 className="text-[14px] font-bold">복구 코드</h3>
+        <p className="text-[12px] text-[#4A5170] mt-0.5">
+          {code ? '새 코드예요. 이전 코드는 이제 쓸 수 없어요.' : '다른 기기에서 이어 할 때 필요해요. 잃어버렸다면 새로 받아 주세요.'}
+        </p>
+      </div>
+      {code ? (
+        <RecoveryCode code={code} />
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(async () => setCode(await session.renewRecoveryCode()))}
+          className="px-3.5 py-2 rounded-[10px] border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-bold cursor-pointer disabled:opacity-50"
+        >
+          새 복구 코드 받기
+        </button>
+      )}
+      {error && <p role="alert" className="text-[12px] font-bold text-[#B5483F]">{error}</p>}
+      <div className="border-t border-[#EADFC8] pt-3">
+        <SignOut
+          disabled={busy}
+          onConfirm={() => void run(async () => {
+            await session.flush();
+            await signOut();
+            location.reload();
+          })}
+        />
+      </div>
+    </section>
   );
 };

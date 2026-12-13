@@ -4,10 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
-  computeCombatPower, normalizeAppearance, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  computeCombatPower, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
   type ChatMessage, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
+import { touchLastSeen } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { worldState } from './db/schema.js';
@@ -111,7 +112,8 @@ export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEA
       p.moved = true;
     } else if (msg.type === 'chat' && typeof msg.text === 'string') {
       const text = msg.text.trim().slice(0, 140);
-      if (!text || !p.limits.chat.take()) return;
+      if (!text) return;
+      if (!p.limits.chat.take()) return send(p, JSON.stringify({ type: 'chat_refused' }));
       const message: ChatMessage = {
         id: randomUUID(), senderId: s.id, senderName: s.nickname, senderClass: s.classId, text, timestamp: Date.now(),
       };
@@ -121,10 +123,6 @@ export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEA
     } else if (msg.type === 'emote' && p.limits.other.take()) {
       s.emote = sanitizeEmote(msg.emote);
       broadcast({ type: 'player_emote', id: s.id, emote: s.emote });
-    } else if (msg.type === 'appearance' && p.limits.other.take()) {
-      // Look only. Nickname, level and combat power always come from the saved character.
-      s.appearance = normalizeAppearance(msg.appearance, s.classId);
-      broadcast({ type: 'player_update', player: s }, s.id);
     } else if (msg.type === 'contribute_light' && p.limits.other.take()) {
       const amount = typeof msg.amount === 'number' && Number.isFinite(msg.amount) ? Math.min(500, Math.floor(msg.amount)) : 0;
       if (amount > 0) contributeLight(amount).catch(() => console.error('[plaza] world light was not saved'));
@@ -163,6 +161,7 @@ export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEA
       if (!isCurrent()) return;
       players.delete(id);
       broadcast({ type: 'player_leave', id });
+      touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved'));
     });
 
     send(player, JSON.stringify({
@@ -253,8 +252,24 @@ export function createPlaza(config: Config, db: Database, heartbeatMs = HEARTBEA
     }
   }, heartbeatMs);
 
+  /** The only way others see a new name, look, level or power: after it was saved. */
+  function refresh(character: Character) {
+    const p = players.get(character.id);
+    if (!p) return;
+    const before = JSON.stringify(p.snapshot);
+    const { x, y, facing, moving, emote } = p.snapshot;
+    p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote };
+    if (JSON.stringify(p.snapshot) !== before) broadcast({ type: 'player_update', player: p.snapshot }, character.id);
+  }
+
+  function notify(accountId: string, payload: unknown) {
+    for (const p of players.values()) if (p.accountId === accountId) send(p, JSON.stringify(payload));
+  }
+
   return {
     attach,
+    refresh,
+    notify,
     disconnect,
     online: () => players.size,
     async load() {

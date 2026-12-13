@@ -1,42 +1,28 @@
 import { useState } from 'react';
-import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft, type Letter } from '@moratorium/shared';
+import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { MailModal } from './MailModal';
-
-export const postServer = ['localhost','127.0.0.1'].includes(location.hostname)
-  ? 'http://' + location.hostname + ':2567/api' : '';
-
-async function request(path:string, body:unknown) {
-  const r=await fetch(postServer+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
-  const data=await r.json();
-  if(!r.ok) throw Error(data.error || '저장 상태를 확인해 주세요.');
-  return data;
-}
-
-export async function readLetters(p:CharacterProfile):Promise<Letter[]> {
-  const result=await request('/mail',{code:p.recoveryCode,action:'list'});
-  if(result.revision!==(p.mailRevision ?? 0)) throw Error('다른 세션에서 우편이 변경되었습니다. 캐릭터를 복구해 주세요.');
-  return result.letters;
-}
+import { messageOf, RequestError } from '../network/api';
+import type { OnlineSession } from '../network/online';
 
 type Props = Omit<React.ComponentProps<typeof MailModal>, 'onLetters'> & {
   profile: CharacterProfile;
   compose: boolean;
   save: (p:CharacterProfile)=>void;
+  session?: OnlineSession;
 };
 
 const field='block w-full rounded-lg border border-[#d7c7ab] bg-white/80 p-2 text-sm text-[#28233a]';
 const button='rounded-lg bg-[#28233a] text-white font-bold px-3 py-2 cursor-pointer disabled:opacity-40 disabled:cursor-default';
 const blank:Draft={to:'',title:'',body:'',items:[],paper:'plain'};
 
-export function PostOffice({profile:p,compose,save,onClose,...rewards}:Props) {
+export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:Props) {
   const [view,setView]=useState(compose?'write':'read');
   const [draft,setDraft]=useState<Draft>(blank);
   const [selected,setSelected]=useState('');
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   const [confirm,setConfirm]=useState(false);
-  const online=Boolean(postServer && p.recoveryCode);
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
   const available=parcels(p);
@@ -54,19 +40,18 @@ export function PostOffice({profile:p,compose,save,onClose,...rewards}:Props) {
     setBusy(true);setNotice('');
     try {
       let next:CharacterProfile;
-      if(online) {
-        await request('/profile/save',{profile:p});
-        const result=await request('/mail',{code:p.recoveryCode,action,revision:p.mailRevision ?? 0,draft,letterId:letter?.id});
+      if(session) {
+        const result=await (action==='send'?session.sendLetter(draft):action==='claim'?session.claimLetter(letter.id):session.removeLetter(letter.id));
         next=result.profile;
       } else if(action==='send') {
-        if(draft.to.trim()!==p.nickname) throw Error('서버 연결 전에는 내 캐릭터에게만 보낼 수 있어요.');
+        if(draft.to.trim()!==p.nickname) throw Error('체험판에서는 내 캐릭터에게만 보낼 수 있어요.');
         next=postLetter(p,p,draft,crypto.randomUUID(),Date.now()).sender;
       } else next=collectLetter(p,letter.id,action==='remove');
       save(next);
       setNotice(action==='send'?'편지를 보냈습니다.':action==='claim'?'첨부를 가방에 담았습니다.':'편지를 삭제했습니다.');
       if(action==='send') {setDraft(blank);setView('read');setSelected('');}
     } catch(e) {
-      setNotice(e instanceof Error && e.constructor===Error ? e.message : '우편 서버 연결을 확인해 주세요. 다시 열어 처리 결과를 확인하세요.');
+      setNotice(e instanceof RequestError ? messageOf(e) : e instanceof Error ? e.message : '편지를 처리하지 못했어요.');
     } finally {setBusy(false);setConfirm(false);}
   };
   if(view==='reward') return <MailModal {...rewards} onClose={onClose} onLetters={()=>setView('read')} />;
@@ -77,13 +62,14 @@ export function PostOffice({profile:p,compose,save,onClose,...rewards}:Props) {
           <button key={id} disabled={busy} onClick={()=>{setView(id);setNotice('');setConfirm(false);}}
             className={'flex-1 rounded-lg py-2 font-bold cursor-pointer '+(view===id?'bg-white shadow-sm':'')}>{name}</button>)}
       </nav>
+      {busy && <p role="status" className="font-bold text-[#4A5170]">우체국에서 확인하는 중이에요…</p>}
       {notice && <p role="status" className="font-bold text-[#85452f]">{notice}</p>}
       {view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0">
         <div className="flex gap-2">
           <input aria-label="받는 분" placeholder="받는 분 닉네임" maxLength={40} className={field} value={draft.to} onChange={e=>update({to:e.target.value})}/>
           <button className={button+' shrink-0'} onClick={()=>update({to:p.nickname})}>내게 쓰기</button>
         </div>
-        {!online && <p className="text-xs">서버 미연결 · 이 기기의 내 캐릭터에게만 보낼 수 있어요.</p>}
+        {!session && <p className="text-xs">체험판 · 이 기기의 내 캐릭터에게만 보낼 수 있어요.</p>}
         <div className="flex gap-1">
           {PAPERS.map(x=><button key={x.id} disabled={!!x.price && !p.papers?.[x.id]} aria-pressed={draft.paper===x.id}
             style={{background:x.color}} className={'flex-1 text-xs rounded-lg border py-2 disabled:opacity-50 '+(x.id===draft.paper?'border-[#976320] font-bold':'border-[#ddd]')}

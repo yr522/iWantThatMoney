@@ -1,0 +1,31 @@
+import {
+  BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, normalizeSkillLoadout,
+  GEAR_SCHEMA_VERSION, type CharacterProfile,
+} from '@moratorium/shared';
+
+/** Brings a saved character of any earlier version to the current one. Pure; callers keep their own backup. */
+export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
+  const p = migratePotionsV1((saved.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION ? migrateGearAndAppearance(saved) : saved);
+  const level = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(p.level || 1)));
+  const maxExp = maxExpForLevel(level);
+  let exp = 0;
+  if (level < SEASON_0_MAX_LEVEL) {
+    if (p.balanceSchemaVersion !== BALANCE_SCHEMA_VERSION) {
+      // Keep the EXP bar at the same ratio when the curve changed.
+      const ratio = Math.max(0, Math.min(0.99, Number(p.exp || 0) / Math.max(1, Number(p.maxExp || 1))));
+      exp = Math.round(ratio * maxExp);
+    } else {
+      exp = Math.max(0, Math.min(Math.floor(p.exp || 0), maxExp - 1));
+    }
+  }
+  return normalizeSkillLoadout({
+    ...p,
+    level,
+    maxExp,
+    exp,
+    balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
+    honorPoints: Math.max(0, Math.floor(p.honorPoints ?? 0)),
+    bossEpicPityCount: Math.max(0, Math.floor(p.bossEpicPityCount ?? 0)),
+    lastActiveAt: p.lastActiveAt ?? Date.now(),
+  });
+}

@@ -1,0 +1,188 @@
+/**
+ * Sends character saves one at a time, in order. An unanswered save is repeated unchanged with the same
+ * saveId, so the server applies it once; newer progress waits behind it. Nothing here touches the DOM.
+ */
+
+export interface PendingSave<T> {
+  saveId: string;
+  data: T;
+}
+
+/** Progress the server has not confirmed. Kept on the device so a refresh does not lose it. */
+export interface Unsaved<T> {
+  version: number;
+  sending?: PendingSave<T>;
+  latest?: T;
+}
+
+export type SaveStatus =
+  | 'saved'
+  /** The server cannot be reached; retrying. */
+  | 'waiting'
+  /** The server refused this state as invalid; the next change is tried again. */
+  | 'rejected'
+  /** Another tab, a sign-out or a newer save: this tab must not save any more. */
+  | 'stopped';
+
+interface Options<T> {
+  version: number;
+  restored?: Unsaved<T>;
+  /** Resolves with the new version. */
+  send: (save: PendingSave<T> & { version: number }) => Promise<number>;
+  isTransient: (err: unknown) => boolean;
+  isRejected: (err: unknown) => boolean;
+  persist: (unsaved: Unsaved<T> | null) => void;
+  onStatus: (status: SaveStatus, err?: unknown) => void;
+  delayMs?: number;
+  retryMs?: number[];
+}
+
+export class SaveQueue<T> {
+  private version: number;
+  private sending?: PendingSave<T>;
+  private latest?: T;
+  private lastJson = '';
+  private running: Promise<void> | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private failures = 0;
+  private held = false;
+  private stopped: { err: unknown } | null = null;
+  /** Progress the server found invalid. Not stored until a later save succeeds. */
+  private refused: PendingSave<T> & { err: unknown } | null = null;
+
+  constructor(private readonly opts: Options<T>) {
+    this.version = opts.version;
+    if (opts.restored) {
+      this.sending = opts.restored.sending;
+      this.latest = opts.restored.latest;
+    }
+  }
+
+  schedule(data: T) {
+    if (this.stopped) return;
+    const json = JSON.stringify(data);
+    if (json === this.lastJson) return;
+    this.lastJson = json;
+    this.latest = data;
+    this.persist();
+    // Throttled rather than debounced: constant changes must still be saved. A retry in progress keeps its own pace.
+    if (!this.timer && !this.running) this.arm(this.opts.delayMs ?? 1000);
+  }
+
+  /** Resolves once everything scheduled so far is stored; rejects on the first failure. */
+  async flush(): Promise<void> {
+    if (this.stopped) throw this.stopped.err;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.running ??= this.drain().finally(() => (this.running = null));
+    await this.running;
+    if (!this.held && (this.sending || this.latest !== undefined)) return this.flush();
+    if (this.refused) throw this.refused.err;
+  }
+
+  /** Tries now, e.g. when the connection is back or the page is being hidden. Failures show up in the status. */
+  saveSoon() {
+    if (!this.stopped && !this.held && (this.sending || this.latest !== undefined)) this.flush().catch(() => {});
+  }
+
+  /**
+   * Runs a server action that replaces the character. Saves are finished first and held meanwhile. The action must be
+   * repeatable: it is retried until its outcome is known, because saving on a wrong assumption would be refused.
+   */
+  async exclusive<R>(action: (version: number) => Promise<{ version: number; result: R }>): Promise<R> {
+    if (this.held) throw new Error('busy');
+    await this.flush();
+    this.held = true;
+    try {
+      for (let failures = 0; ; failures++) {
+        if (this.stopped) throw (this.stopped as { err: unknown }).err;
+        try {
+          const { version, result } = await action(this.version);
+          // Replaced meanwhile: the new tab already plays on with this outcome.
+          if (this.stopped) throw (this.stopped as { err: unknown }).err;
+          this.version = version;
+          // Built on the character from before the action; saving it would undo the action.
+          this.latest = undefined;
+          this.report('saved');
+          return result;
+        } catch (err) {
+          if (this.stopped || !this.opts.isTransient(err)) throw err;
+          this.report('waiting', err);
+          await new Promise((resolve) => setTimeout(resolve, this.backoff(failures)));
+        }
+      }
+    } finally {
+      this.held = false;
+      this.persist();
+      if (this.latest !== undefined && !this.stopped) this.arm(0);
+    }
+  }
+
+  stop(err: unknown) {
+    if (this.stopped) return;
+    this.stopped = { err };
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.opts.onStatus('stopped', err);
+  }
+
+  private async drain() {
+    while (!this.stopped && !this.held) {
+      if (!this.sending) {
+        if (this.latest === undefined) break;
+        this.sending = { saveId: crypto.randomUUID(), data: this.latest };
+        this.latest = undefined;
+        // Stored before it is sent: after a refresh the same saveId has to be repeated.
+        this.persist();
+      }
+      try {
+        this.version = await this.opts.send({ ...this.sending, version: this.version });
+      } catch (err) {
+        if (this.stopped) throw err;
+        if (this.opts.isTransient(err)) {
+          this.arm(this.backoff(this.failures++));
+          this.report('waiting', err);
+        } else if (this.opts.isRejected(err)) {
+          this.refused = { ...this.sending, err };
+          this.sending = undefined;
+          this.persist();
+          this.report('rejected', err);
+          if (this.latest !== undefined) this.arm(this.opts.delayMs ?? 1000);
+        } else {
+          this.stop(err);
+        }
+        throw err;
+      }
+      this.failures = 0;
+      this.sending = undefined;
+      this.refused = null;
+      this.persist();
+      this.report('saved');
+    }
+  }
+
+  private report(status: SaveStatus, err?: unknown) {
+    if (!this.stopped) this.opts.onStatus(status, err);
+  }
+
+  private arm(ms: number) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.saveSoon();
+    }, ms);
+  }
+
+  private backoff(failures: number) {
+    const steps = this.opts.retryMs ?? [1000, 2000, 5000, 10_000, 20_000];
+    return steps[Math.min(failures, steps.length - 1)];
+  }
+
+  private persist() {
+    if (this.held) return;
+    const { version, sending } = this;
+    // Refused progress is older than anything being sent, so it must never be replayed after it.
+    const latest = this.latest ?? (sending ? undefined : this.refused?.data);
+    this.opts.persist(sending || latest !== undefined ? { version, sending, latest } : null);
+  }
+}

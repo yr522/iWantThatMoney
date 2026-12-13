@@ -5,6 +5,7 @@ import {
   EYE_PRESETS,
   HAIR_PRESETS,
   HAIR_STYLES,
+  NICKNAME_LENGTH_MAX,
   OUTFIT_PRESETS,
   SKIN_PRESETS,
   STARTER_CLASSES,
@@ -19,6 +20,8 @@ interface Props {
   existingProfile: CharacterProfile | null;
   onContinue: () => void;
   onCreate: (profile: CharacterProfile) => void;
+  /** Set on the private server, where creating a character can fail. */
+  online?: { busy: boolean; error: string };
 }
 
 const CLASS_ICONS: Record<StarterClassId, React.ReactNode> = {
@@ -28,9 +31,9 @@ const CLASS_ICONS: Record<StarterClassId, React.ReactNode> = {
   swordsman: <Swords className="w-4 h-4" />,
 };
 
-export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue, onCreate }) => {
+export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue, onCreate, online }) => {
   const [classId, setClassId] = useState<StarterClassId>('knight');
-  const [nickname, setNickname] = useState('세라핀');
+  const [nickname, setNickname] = useState(online ? '' : '세라핀');
   const [bio, setBio] = useState('사라진 낮을 되찾기 위해 광장에 들른 모험가');
   const [hairStyle, setHairStyle] = useState<HairStyleId>('long_straight');
   const [skinColor, setSkinColor] = useState(SKIN_PRESETS[0]);
@@ -192,7 +195,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                 <input
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  maxLength={12}
+                  maxLength={NICKNAME_LENGTH_MAX}
                   placeholder="닉네임 입력 (최대 12자)"
                   className="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#D4BA8B] text-sm font-semibold focus:outline-none focus:border-[#C9963B]"
                 />
@@ -268,11 +271,13 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
             </div>
 
             {/* Start CTA */}
+            {online?.error && <p role="alert" className="text-sm font-bold text-[#B5483F]">{online.error}</p>}
             <button
               onClick={handleStart}
-              className="fantasy-btn-gold w-full py-3.5 rounded-xl text-base flex items-center justify-center gap-2 cursor-pointer"
+              disabled={online && (online.busy || !nickname.trim())}
+              className="fantasy-btn-gold w-full py-3.5 rounded-xl text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              광장으로 바로 입장하기 (게스트 즉시 시작)
+              {!online ? '광장으로 바로 입장하기 (게스트 즉시 시작)' : online.busy ? '캐릭터를 만드는 중…' : '이 캐릭터로 시작하기'}
               <ArrowRight className="w-5 h-5" />
             </button>
           </div>

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { SaveQueue, type SaveStatus, type Unsaved } from '../src/network/saveQueue.ts';
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Timers are coarse on some systems, so wait for the outcome instead of a fixed time. */
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 200 && !ok(); i++) await wait(5);
+  assert.ok(ok(), ok.toString());
+}
+const offline = new Error('offline');
+const invalid = new Error('invalid');
+
+/** A server with the real rules: same saveId is a repeat, otherwise the version must match. */
+function setup(restored?: Unsaved<number>, at = 1) {
+  const server = { version: at, lastSaveId: '', value: 0, applied: [] as number[], fail: 'no' as 'no' | 'before' | 'after', sends: 0 };
+  const log = { status: [] as SaveStatus[], stored: null as Unsaved<number> | null };
+  const queue = new SaveQueue<number>({
+    version: restored?.version ?? at,
+    restored,
+    delayMs: 5,
+    retryMs: [5],
+    isTransient: (e) => e === offline,
+    isRejected: (e) => e === invalid,
+    persist: (u) => (log.stored = u && structuredClone(u)),
+    onStatus: (s) => log.status.push(s),
+    async send({ saveId, version, data }) {
+      server.sends++;
+      await wait(1);
+      if (server.fail === 'before') throw offline;
+      if (data < 0) throw invalid;
+      if (saveId !== server.lastSaveId) {
+        if (version !== server.version) throw new Error('conflict');
+        Object.assign(server, { version: version + 1, lastSaveId: saveId, value: data });
+        server.applied.push(data);
+      }
+      if (server.fail === 'after') throw offline;
+      return server.version;
+    },
+  });
+  return { server, queue, log };
+}
+
+it('combines quick changes and ends with the newest', async () => {
+  const { server, queue, log } = setup();
+  for (let i = 1; i <= 50; i++) queue.schedule(i);
+  await until(() => server.applied.length > 0);
+  assert.deepEqual(server.applied, [50]);
+  for (let i = 51; i <= 60; i++) { queue.schedule(i); await wait(15); }
+  await queue.flush();
+  assert.equal(server.value, 60);
+  assert.ok(server.applied.length > 2, 'steady changes must not postpone saving forever');
+  assert.equal(log.stored, null);
+});
+
+it('repeats a save with a lost answer without applying it twice', async () => {
+  const { server, queue, log } = setup();
+  server.fail = 'after';
+  queue.schedule(1);
+  await until(() => log.status.includes('waiting'));
+  queue.schedule(2);
+  assert.ok(log.stored?.sending && log.stored.latest === 2);
+  server.fail = 'no';
+  await until(() => log.status.at(-1) === 'saved' && !log.stored);
+  assert.deepEqual(server.applied, [1, 2]);
+});
+
+it('continues after a refresh from what was stored on the device', async () => {
+  for (const fail of ['before', 'after'] as const) {
+    const first = setup();
+    first.server.fail = fail;
+    first.queue.schedule(1);
+    await until(() => first.log.status.includes('waiting'));
+    first.queue.schedule(2);
+    const stored = structuredClone(first.log.stored!);
+    first.queue.stop(new Error('closed'));
+    const second = setup(stored);
+    Object.assign(second.server, { version: first.server.version, lastSaveId: first.server.lastSaveId, value: first.server.value });
+    await second.queue.flush();
+    assert.equal(second.server.value, 2);
+    assert.equal(second.server.version, 3);
+  }
+});
+
+it('stops on a conflict and keeps the unsent progress', async () => {
+  const { server, queue, log } = setup();
+  server.version = 9;
+  queue.schedule(7);
+  await assert.rejects(queue.flush(), /conflict/);
+  assert.equal(log.status.at(-1), 'stopped');
+  assert.equal(log.stored?.sending?.data, 7);
+  const { sends } = server;
+  queue.schedule(8);
+  await wait(20);
+  assert.equal(server.sends, sends);
+});
+
+it('a refused state does not block the next one', async () => {
+  const { server, queue, log } = setup();
+  queue.schedule(-1);
+  await until(() => log.status.at(-1) === 'rejected');
+  assert.equal(log.stored?.latest, -1);
+  let ran = false;
+  await assert.rejects(queue.exclusive(async () => { ran = true; return { version: 1, result: 0 }; }), /invalid/);
+  assert.equal(ran, false, 'items must not move while progress is missing on the server');
+  queue.schedule(3);
+  const flushed = queue.flush();
+  assert.deepEqual([log.stored?.sending?.data, log.stored?.latest], [3, undefined], 'refused progress is never replayed after newer progress');
+  await flushed;
+  await until(() => log.status.at(-1) === 'saved');
+  assert.deepEqual(server.applied, [3]);
+});
+
+it('an exclusive action runs on saved progress, survives lost answers and drops outdated changes', async () => {
+  const { server, queue } = setup();
+  queue.schedule(5);
+  let tries = 0;
+  const result = await queue.exclusive(async (version) => {
+    tries++;
+    if (tries === 1) {
+      assert.equal(server.value, 5);
+      assert.equal(version, server.version);
+      server.version++;
+      server.value = 50;
+      queue.schedule(6);
+      throw offline;
+    }
+    await wait(15);
+    return { version: server.version, result: 'done' };
+  });
+  assert.deepEqual([result, tries], ['done', 2]);
+  await wait(20);
+  assert.equal(server.value, 50, 'a change made from the old character must not be saved');
+  queue.schedule(51);
+  await queue.flush();
+  assert.equal(server.value, 51);
+});
+
+it('an exclusive action needs a connection first, and a refusal keeps saving', async () => {
+  const { server, queue } = setup();
+  server.fail = 'before';
+  queue.schedule(1);
+  let ran = false;
+  await assert.rejects(queue.exclusive(async () => { ran = true; return { version: 1, result: 0 }; }), /offline/);
+  assert.equal(ran, false);
+  server.fail = 'no';
+  await assert.rejects(queue.exclusive(async () => { queue.schedule(2); throw new Error('no gold'); }), /no gold/);
+  await until(() => server.value === 2);
+});
+
+it('stays stopped when an exclusive action answers after another tab took over', async () => {
+  const { queue, log } = setup();
+  const action = queue.exclusive(async (version) => {
+    queue.stop(new Error('replaced'));
+    return { version: version + 1, result: 'late' };
+  });
+  await assert.rejects(action, /replaced/);
+  assert.deepEqual(log.status, ['stopped']);
+});

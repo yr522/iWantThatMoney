@@ -1369,12 +1369,12 @@ export class DungeonScene {
     if (res.kind === 'hp') {
       this.hp = Math.min(this.maxHp, this.hp + POTION_DEFS[res.id].amount);
       audioManager.playHeal();
-      this.spawnFloatingText(this.px, this.py - 110, `+${res.restored} 물약!`, '#4ADE80');
+      this.spawnFloatingText(this.px, this.py - 110, `+${Math.round(res.restored)} 물약!`, '#4ADE80');
       this.spawnRingVfx(this.px, this.py - 30, 72, 0x4ade80);
     } else {
       this.mp = Math.min(this.maxMp, this.mp + POTION_DEFS[res.id].amount);
       audioManager.playHeal();
-      this.spawnFloatingText(this.px, this.py - 96, `+${res.restored} MP`, '#60A5FA');
+      this.spawnFloatingText(this.px, this.py - 96, `+${Math.round(res.restored)} MP`, '#60A5FA');
       this.spawnRingVfx(this.px, this.py - 30, 64, 0x60a5fa);
     }
     this.emitHud();

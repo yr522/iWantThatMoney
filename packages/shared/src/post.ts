@@ -84,7 +84,10 @@ function transfer(p:Profile,items:Parcel[],send:boolean):Profile {
   return next;
 }
 
-export function postLetter(p:Profile,recipient:Profile,d:Draft,id:string,at:number) {
+export const INBOX_MAX = 100;
+
+/** Validates a draft and charges the sender. Storing the letter is up to the caller (browser demo or server). */
+export function composeLetter(p:Profile,recipient:Pick<Profile,'nickname'|'blockedIds'>,d:Draft,id:string,at:number):{sender:Profile;letter:Letter} {
   if(!d || ![d.title,d.body,d.to].every(t=>typeof t==='string' && t.trim()) ||
       d.title.length>40 || d.body.length>1000 || recipient.nickname!==d.to.trim()) throw Error('받는 분, 제목과 내용을 확인해 주세요.');
   if(recipient.blockedIds?.includes(p.id)) throw Error('편지를 전달할 수 없습니다.');
@@ -103,8 +106,16 @@ export function postLetter(p:Profile,recipient:Profile,d:Draft,id:string,at:numb
   const sender=transfer(p,items,true);
   sender.gold -= quote.fee;
   if(paper.price) sender.papers={...p.papers,[paper.id]:(p.papers?.[paper.id] ?? 0)-1};
+  return {sender,letter};
+}
+
+/** Adds every attachment or throws without changing anything. */
+export const receiveItems=(p:Profile,items:Parcel[]):Profile=>transfer(p,items,false);
+
+export function postLetter(p:Profile,recipient:Profile,d:Draft,id:string,at:number) {
+  const {sender,letter}=composeLetter(p,recipient,d,id,at);
   const inbox=recipient.letters ?? [];
-  if(inbox.length>=100) throw Error('받는 분의 편지함이 가득 찼습니다.');
+  if(inbox.length>=INBOX_MAX) throw Error('받는 분의 편지함이 가득 찼습니다.');
   const receiver={...(recipient===p?sender:recipient),letters:[letter,...inbox]};
   return {sender:recipient===p?receiver:sender,receiver};
 }

@@ -10,18 +10,18 @@
   ],
   "scripts": {
     "dev:client": "npm --workspace=apps/client run dev",
-    "dev:server": "npm --workspace=apps/server run dev",
+    "dev:server": "npm --workspace=packages/shared run build && npm --workspace=apps/server run dev",
     "build": "npm --workspace=packages/shared run build && npm --workspace=apps/client run build && npm --workspace=apps/server run build",
     "sim:balance": "node scripts/balance-sim.mjs",
     "sim:economy": "npm --workspace=packages/shared run build && node scripts/economy-sim.mjs",
-    "test:post": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/post-test.mjs",
+    "test:post": "npm --workspace=packages/shared run build && node scripts/post-test.mjs",
     "test:food": "npm --workspace=packages/shared run build && node scripts/food-test.mjs",
     "test:economy": "npm --workspace=packages/shared run build && node scripts/economy-test.mjs",
     "sim:potion": "npm --workspace=packages/shared run build && node scripts/potion-sim.mjs",
     "sim:skills": "npm --workspace=packages/shared run build && node scripts/skill-sim.mjs",
     "test:dungeon": "npm --workspace=packages/shared run build && node scripts/dungeon-test.mjs",
     "test:skills": "npm --workspace=packages/shared run build && node scripts/skill-test.mjs",
-    "dev:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run dev:private",
-    "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test"
+    "dev:private": "npm --workspace=apps/client run dev:private",
+    "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test"
   }
 }

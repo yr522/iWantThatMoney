@@ -26,7 +26,7 @@ export interface Session {
  * Lock rule: anything that changes an account, its sessions or its character first locks the account row.
  * A request that was already running when a sign-out or recovery finished is then refused, not applied late.
  */
-async function withLockedSession<T>(db: Database, token: string | undefined, fn: (tx: Tx, accountId: string) => Promise<T>): Promise<T> {
+export async function withLockedSession<T>(db: Database, token: string | undefined, fn: (tx: Tx, accountId: string) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     const found = await findSession(tx, token);
     if (found) {
@@ -110,6 +110,15 @@ export async function findSession(db: Database | Tx, token: string | undefined):
   return row ?? null;
 }
 
+/** Codes are shown once, so a signed-in player can replace a lost one. */
+export async function renewRecoveryCode(db: Database, token: string | undefined): Promise<string> {
+  const recoveryCode = newCode('SOL');
+  return withLockedSession(db, token, async (tx, accountId) => {
+    await tx.update(accounts).set({ recoveryHash: hashSecret(recoveryCode) }).where(eq(accounts.id, accountId));
+    return recoveryCode;
+  });
+}
+
 /** Returns the account that was signed out, if the session was still valid. */
 export async function logout(db: Database, token: string | undefined): Promise<string | null> {
   return withLockedSession(db, token, async (tx, accountId) => {
@@ -147,7 +156,7 @@ export interface NewCharacter {
 export async function createCharacter(db: Database, token: string | undefined, input: NewCharacter): Promise<Character> {
   const name = normalizeNickname(input.nickname);
   if (!name) throw new ApiError(400, 'invalid_nickname', '닉네임은 한글·영문·숫자 2~12자로 정해 주세요.');
-  const { id: _id, nickname: _nickname, ...profile } = createStarterProfile({
+  const { id: _id, nickname: _nickname, lastActiveAt: _lastActiveAt, letters: _letters, recoveryCode: _code, mailRevision: _revision, ...profile } = createStarterProfile({
     id: '',
     nickname: name.nickname,
     bio: input.bio,
@@ -167,12 +176,22 @@ export async function createCharacter(db: Database, token: string | undefined, i
 }
 
 /** Makes the calling tab the only one allowed to change the character. */
-export async function startPlay(db: Database, token: string | undefined): Promise<{ playId: string; character: Character }> {
+export async function startPlay(db: Database, token: string | undefined): Promise<{ playId: string; character: Character; offlineSec: number }> {
   return withLockedSession(db, token, async (tx, accountId) => {
+    const [before] = await tx
+      .select({ offlineSec: sql<number>`greatest(0, extract(epoch from now() - ${characters.lastSeenAt}))::int` })
+      .from(characters)
+      .where(eq(characters.accountId, accountId))
+      .for('update');
+    if (!before) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
     const playId = randomUUID();
-    const [character] = await tx.update(characters).set({ activePlayId: playId }).where(eq(characters.accountId, accountId)).returning();
-    if (!character) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
-    return { playId, character };
+    const [character] = await tx
+      .update(characters)
+      // lastSeenAt moves with the first save, so a lost answer does not cost the offline reward.
+      .set({ activePlayId: playId })
+      .where(eq(characters.accountId, accountId))
+      .returning();
+    return { playId, character, offlineSec: before.offlineSec };
   });
 }
 

@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import type { CharacterProfile, Parcel } from '@moratorium/shared';
+import type { CharacterProfile, Parcel, QuestState } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
-export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision'>;
+export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt'> & {
+  quests?: QuestState;
+};
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -52,6 +54,8 @@ export const characters = pgTable(
     profile: jsonb('profile').$type<StoredProfile>().notNull(),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),
+    /** Last save, play start or plaza exit. Offline rewards count from here. */
+    lastSeenAt: at('last_seen_at').notNull().defaultNow(),
   },
   (t) => [check('characters_version_check', sql`${t.version} > 0`)],
 );

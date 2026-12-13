@@ -145,6 +145,9 @@ export interface PlazaSceneOptions {
   onSunsetStateChange: (active: boolean) => void;
 }
 
+const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>
+  `${level <= 4 ? '🌱 ' : level >= 10 ? '👑 ' : ''}Lv.${level} ${nickname}`;
+
 export class PlazaScene {
   private app: PIXI.Application;
   private opts: PlazaSceneOptions;
@@ -485,18 +488,10 @@ export class PlazaScene {
 
     sprite.scale.set(baseScale);
 
-    const badge = snapshot.isNpc
-      ? ''
-      : snapshot.level <= 4
-        ? '🌱 '
-        : snapshot.level >= 10
-          ? '👑 '
-          : '';
-
     const nameEl = document.createElement('div');
     nameEl.textContent = snapshot.isNpc
       ? `${snapshot.nickname}${snapshot.title ? `\n${snapshot.title}` : ''}`
-      : `${badge}Lv.${snapshot.level} ${snapshot.nickname}`;
+      : playerLabel(snapshot);
     nameEl.style.cssText = [
       'position:absolute',
       'left:0',
@@ -617,8 +612,7 @@ export class PlazaScene {
 
   public updateSelfProfile(profile: CharacterProfile) {
     if (!this.selfActor) return;
-    const badge = profile.level <= 4 ? '🌱 ' : profile.level >= 10 ? '👑 ' : '';
-    this.selfActor.nameEl.textContent = `${badge}Lv.${profile.level} ${profile.nickname}`;
+    this.selfActor.nameEl.textContent = playerLabel(profile);
     this.blockedIds = new Set(profile.blockedIds ?? []);
     for (const [id, actor] of this.actors.entries()) {
       if (id !== this.selfActor.id) {
@@ -645,6 +639,7 @@ export class PlazaScene {
       this.actors.set(snapshot.id, created);
       return;
     }
+    if (!snapshot.isNpc) existing.nameEl.textContent = playerLabel(snapshot);
     existing.targetX = snapshot.x;
     existing.targetY = snapshot.y;
     existing.facing = snapshot.facing;
@@ -693,7 +688,7 @@ export class PlazaScene {
 
   public showChatBubble(senderId: string, text: string) {
     const actor = this.actors.get(senderId);
-    if (!actor) return;
+    if (!actor || this.blockedIds.has(senderId)) return;
     actor.bubbleEl.textContent = text.slice(0, 48);
     actor.bubbleEl.style.display = 'block';
     actor.bubbleTimer = 5.0;

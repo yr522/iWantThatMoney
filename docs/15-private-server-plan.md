@@ -80,7 +80,7 @@ DB가 없다. `apps/server/src/index.ts`가 모든 캐릭터를 `data/profiles.j
 
 1. ✅ DB·마이그레이션·로컬 테스트용 Postgres
 2. ✅ 초대·세션·복구, 광장 인증
-3. 저장 대기열, 우편 이전, 공통 네트워크 모듈
+3. ✅ 저장 대기열, 우편 이전, 공통 네트워크 모듈
 4. Docker·Render·Neon·Cloudflare 배포, 백업
 5. 5인 리허설 후 초대
 
@@ -98,16 +98,21 @@ DB가 없다. `apps/server/src/index.ts`가 모든 캐릭터를 `data/profiles.j
 
 ### 새 서버 사용법
 
-새 서버는 `apps/server/src/private`에 있고 포트 2568을 쓴다. 게임 화면을 옮길 때(3번)까지 기존 로컬 서버(2567)도 남겨 둔다.
+새 서버는 `apps/server/src/private`에 있고 포트 2568을 쓴다. 옛 로컬 서버(2567)는 제거했다.
 
 | 명령 | 용도 |
 |---|---|
-| `npm run dev:private` | 로컬 서버와 Postgres 실행. 계정이 없으면 초대 코드 2개 출력 |
+| `npm run dev:server` | 로컬 서버와 Postgres 실행. 계정이 없으면 초대 코드 2개 출력 |
+| `npm run dev:private` | 온라인 게임 화면 실행(5173). `localhost`와 `127.0.0.1`로 열면 두 명을 시험할 수 있다 |
+| `npm run dev:client` | 공개 데모와 같은 혼자 하기 화면 |
+| `npm --workspace=apps/client run build:private` | 온라인 게임 화면 빌드 |
 | `npm run test:private` | 임시 Postgres에서 전체 검사 |
 | `npm --workspace=apps/server run db:generate` | `db/schema.ts` 수정 후 마이그레이션 생성 |
 | `npm --workspace=apps/server run admin -- <명령>` | 빌드 후 `DATABASE_URL`을 지정해 실행. `invite 5`, `accounts`, `status`, `recovery <이름>`, `block <이름>`, `unblock <이름>` |
 
 로컬 DB는 저장소 밖 `~/.moratorium`에 둔다. Windows용 Postgres가 한글 경로에서 실행되지 않기 때문이다.
+
+환경 변수 `MAIL_ATTACHMENTS=off`로 첨부 발송을 끌 수 있다. 이미 받은 첨부의 수령은 계속된다.
 
 운영 값: 초대 코드 14일, 로그인 30일, 초대·복구 코드 시도는 주소당 10회 후 분당 1회, 채팅은 5회 후 초당 1회, 차단 반영 최대 약 30초. 닉네임은 한글·영문·숫자 2~12자이며 대소문자와 띄어쓰기만 다른 이름은 같은 이름으로 본다.
 

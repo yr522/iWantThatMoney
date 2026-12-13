@@ -1,13 +1,16 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { BIO_LENGTH_MAX, isStarterClassId, type CharacterProfile, type StarterClassId } from '@moratorium/shared';
+import { BIO_LENGTH_MAX, isStarterClassId, type CharacterProfile, type QuestState, type StarterClassId } from '@moratorium/shared';
 import {
-  ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, signedOut, signup, startPlay,
+  ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, renewRecoveryCode, signedOut, signup, startPlay,
   type Character, type Credentials,
 } from './accounts.js';
+import { renameCharacter, saveCharacter } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
+import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
 import type { Plaza } from './plaza.js';
+import { parseProfile } from './profileSchema.js';
 import { KeyedLimiter } from './rateLimit.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie, sessionCookie } from './request.js';
 
@@ -19,16 +22,34 @@ const characterBody = z.object({
   appearance: z.record(z.string(), z.unknown()),
 });
 
+const playing = { playId: z.uuid() };
+const versioned = { ...playing, version: z.number().int().min(1) };
+const saveBody = z.object({ ...versioned, saveId: z.uuid(), profile: z.unknown() });
+const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
+const removeBody = z.object({ ...playing, letterId: z.uuid() });
+const claimBody = z.object({ ...versioned, letterId: z.uuid() });
+const sendBody = z.object({
+  ...versioned,
+  sendKey: z.uuid(),
+  draft: z.object({
+    to: z.string().max(40),
+    title: z.string().max(40),
+    body: z.string().max(1000),
+    paper: z.string().max(40),
+    items: z.array(z.object({ key: z.string().max(160), qty: z.number().int().min(1) })).max(5),
+  }),
+});
+
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
   if (!result.success) throw new ApiError(400, 'invalid_request', '입력 내용을 확인해 주세요.');
   return result.data;
 }
 
-const toClient = (c: Character): { version: number; profile: CharacterProfile } => ({
-  version: c.version,
-  profile: { ...c.profile, id: c.id, nickname: c.nickname },
-});
+function toClient(c: Character): { version: number; profile: CharacterProfile; quests?: QuestState } {
+  const { quests, ...profile } = c.profile;
+  return { version: c.version, profile: { ...profile, id: c.id, nickname: c.nickname }, quests };
+}
 
 /** Express 4 ignores rejected handlers; forward them to the error handler. */
 const route = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler => (req, res, next) => void fn(req, res).catch(next);
@@ -53,6 +74,8 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     }
     next();
   });
+  // A full bag with bookmarks is about 40 KB; everything else is tiny.
+  app.use('/api/character/save', express.json({ limit: '256kb' }));
   app.use('/api', express.json({ limit: '16kb' }));
 
   const limitCodes = (req: Request) => {
@@ -89,10 +112,16 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     res.json({ ok: true });
   }));
 
+  app.post('/api/auth/recovery-code', route(async (req, res) => {
+    limitCodes(req);
+    res.json({ recoveryCode: await renewRecoveryCode(db, readSessionCookie(config, req)) });
+  }));
+
   app.get('/api/me', route(async (req, res) => {
     const { accountId } = await requireSession(req);
     const character = await getCharacter(db, accountId);
-    res.json({ character: character && toClient(character) });
+    // `playing` tells a tab that lost its connection whether another tab took over.
+    res.json({ character: character && toClient(character), playing: !!character?.activePlayId && character.activePlayId === req.query.play });
   }));
 
   app.post('/api/character', route(async (req, res) => {
@@ -101,9 +130,48 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   }));
 
   app.post('/api/play/start', route(async (req, res) => {
-    const { playId, character } = await startPlay(db, readSessionCookie(config, req));
+    const { playId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     plaza.disconnect(character.accountId, 'replaced', playId);
-    res.json({ playId, character: toClient(character) });
+    res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id) });
+  }));
+
+  app.post('/api/character/save', route(async (req, res) => {
+    const body = parse(saveBody, req.body);
+    const checked = parseProfile(body.profile);
+    if (!checked.ok) {
+      console.warn('[api] save refused, invalid fields:', checked.fields.join(', '));
+      throw new ApiError(400, 'invalid_profile', '저장할 수 없는 값이 있습니다.');
+    }
+    const saved = await saveCharacter(db, readSessionCookie(config, req), { ...body, profile: checked.profile });
+    plaza.refresh(saved);
+    res.json({ version: saved.version });
+  }));
+
+  app.post('/api/character/rename', route(async (req, res) => {
+    const { playId, nickname } = parse(renameBody, req.body);
+    const saved = await renameCharacter(db, readSessionCookie(config, req), playId, nickname);
+    plaza.refresh(saved);
+    res.json({ nickname: saved.nickname });
+  }));
+
+  const sendMail = (res: Response, result: MailResult) => {
+    if (result.recipientAccountId) plaza.notify(result.recipientAccountId, { type: 'mail' });
+    res.json({ character: toClient(result.character), letters: result.letters });
+  };
+
+  app.get('/api/mail', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    const character = await getCharacter(db, accountId);
+    res.json({ letters: character ? await listLetters(db, character.id) : [] });
+  }));
+  app.post('/api/mail/send', route(async (req, res) => {
+    sendMail(res, await sendLetter(db, readSessionCookie(config, req), parse(sendBody, req.body), config.mailAttachments));
+  }));
+  app.post('/api/mail/claim', route(async (req, res) => {
+    sendMail(res, await claimLetter(db, readSessionCookie(config, req), parse(claimBody, req.body)));
+  }));
+  app.post('/api/mail/remove', route(async (req, res) => {
+    sendMail(res, await removeLetter(db, readSessionCookie(config, req), parse(removeBody, req.body)));
   }));
 
   app.use((_req, _res) => {

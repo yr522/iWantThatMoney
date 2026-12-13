@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
+import {
+  EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile,
+} from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
 import { accounts, characters, invites, letters, sessions } from '../src/private/db/schema.js';
+import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
 import { startPostgres } from './postgres.js';
 
@@ -57,8 +61,10 @@ async function newPlayer(nickname: string, classId = 'knight') {
   const cookie = signup.cookie!;
   const made = await call('/api/character', { cookie, body: { nickname, classId, bio: 'hi', appearance: look } });
   assert.equal(made.status, 201);
+  sampleProfile = made.body.character.profile;
   return { cookie, recoveryCode: signup.body.recoveryCode as string, character: made.body.character, signup };
 }
+let sampleProfile: CharacterProfile;
 const play = async (cookie: string) => (await call('/api/play/start', { cookie, body: {} })).body.playId as string;
 
 async function reset() {
@@ -150,6 +156,14 @@ describe('characters and recovery', () => {
     const reissued = await resetRecovery(server.db, '복구');
     assert.equal((await call('/api/me', { cookie: back.cookie })).status, 401);
     assert.equal((await call('/api/auth/recover', { body: { code: reissued } })).status, 200);
+  });
+
+  it('a signed-in player can replace a lost recovery code', async () => {
+    const p = await newPlayer('새코드');
+    const { recoveryCode } = (await call('/api/auth/recovery-code', { cookie: p.cookie, body: {} })).body;
+    assert.equal((await call('/api/me', { cookie: p.cookie })).status, 200);
+    assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 403);
+    assert.equal((await call('/api/auth/recover', { body: { code: recoveryCode } })).status, 200);
   });
 
   it('logout, expiry and blocking end access', async () => {
@@ -251,16 +265,26 @@ describe('plaza', () => {
   it('uses saved identity, relays only movement and limits chat', async () => {
     const a = await newPlayer('앨리스', 'mage');
     const b = await newPlayer('바비');
-    const A = await connect(a.cookie, await play(a.cookie));
+    const playId = await play(a.cookie);
+    const A = await connect(a.cookie, playId);
     const B = await connect(b.cookie, await play(b.cookie));
-    const aid = a.character.profile.id;
+    const { profile } = a.character;
+    const aid = profile.id;
     assert.equal(A.of('player_join')[0].player.nickname, '바비');
 
-    A.ws.send(JSON.stringify({ type: 'appearance', nickname: '운영자', level: 30, combatPower: 999999, appearance: { hairColor: '#ff0000' } }));
+    A.ws.send(JSON.stringify({ type: 'appearance', nickname: '운영자', level: 30, appearance: { hairColor: '#00ff00' } }));
+    const look = { ...profile, nickname: '운영자', level: 3, appearance: { ...profile.appearance, hairColor: '#ff0000' } };
+    const saved = await call('/api/character/save', { cookie: a.cookie, body: { playId, version: 1, saveId: crypto.randomUUID(), profile: look } });
+    assert.equal(saved.status, 200);
     await wait(80);
-    const seen = B.of('player_update')[0].player;
-    assert.deepEqual([seen.nickname, seen.level, seen.appearance.hairColor], ['앨리스', 1, '#ff0000']);
-    assert.ok(seen.combatPower > 0 && seen.combatPower < 999999);
+    const updates = B.of('player_update');
+    assert.equal(updates.length, 1, 'only saved changes are shown to others');
+    const seen = updates[0].player;
+    assert.deepEqual([seen.nickname, seen.level, seen.appearance.hairColor], ['앨리스', 3, '#ff0000']);
+
+    const me = (query: string) => call(`/api/me${query}`, { cookie: a.cookie });
+    assert.equal((await me(`?play=${playId}`)).body.playing, true);
+    assert.equal((await me('')).body.playing, false);
 
     await wait(300);
     assert.equal(B.of('tick').length, 0, 'no traffic while everyone stands still');
@@ -315,14 +339,210 @@ describe('plaza', () => {
   });
 });
 
+const uuid = () => crypto.randomUUID();
+
+/** A signed-in tab that saves the way the game client does. */
+async function newTab(nickname: string) {
+  const p = await newPlayer(nickname);
+  const start = async () => (await call('/api/play/start', { cookie: p.cookie, body: {} })).body;
+  let { playId, character } = await start();
+  const tab = {
+    cookie: p.cookie, id: character.profile.id as string, profile: character.profile as CharacterProfile, version: character.version as number,
+    get playId() { return playId as string; },
+    restart: async () => { const s = await start(); playId = s.playId; return s; },
+    post: (path: string, body: object) => call(path, { cookie: p.cookie, body: { playId, ...body } }),
+    async save(patch: Partial<CharacterProfile> & { quests?: unknown }, saveId = uuid(), version?: number): Promise<Reply> {
+      const r = await tab.post('/api/character/save', { version: version ?? tab.version, saveId, profile: { ...tab.profile, ...patch } });
+      if (r.status === 200) { tab.version = r.body.version; Object.assign(tab.profile, patch); }
+      return r;
+    },
+  };
+  return tab;
+}
+const stored = async (id: string) => (await server.db.select().from(characters).where(eq(characters.id, id)))[0];
+const gear = (id: string) => ({ ...rollEquipmentDropForZone('zone1_forest', false).item, id });
+
+describe('saving', () => {
+  before(reset);
+
+  it('stores progress once per saveId and refuses outdated or inactive tabs', async () => {
+    const t = await newTab('저장');
+    const saveId = uuid();
+    assert.deepEqual((await t.save({ gold: 500, quests: createQuestState() }, saveId, 1)).body, { version: 2 });
+    assert.deepEqual((await t.save({ gold: 500 }, saveId, 1)).body, { version: 2 }, 'a lost reply is retried safely');
+    assert.equal((await t.save({ gold: 1 }, uuid(), 1)).body.error, 'conflict');
+    assert.equal((await stored(t.id)).profile.gold, 500);
+
+    const oldPlay = t.playId;
+    const again = await t.restart();
+    assert.equal(again.character.profile.gold, 500);
+    assert.equal(again.character.quests.version, 2);
+    assert.ok(!('quests' in again.character.profile));
+    const late = await call('/api/character/save', { cookie: t.cookie, body: { playId: oldPlay, version: 2, saveId: uuid(), profile: t.profile } });
+    assert.equal(late.body.error, 'replaced');
+  });
+
+  it('applies only one of two simultaneous saves of the same version', async () => {
+    const t = await newTab('동시저장');
+    const v = t.version;
+    const results = await Promise.all([1, 2, 3, 4].map((n) => t.post('/api/character/save', { version: v, saveId: uuid(), profile: { ...t.profile, gold: n } })));
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409]);
+    assert.equal((await stored(t.id)).version, v + 1);
+  });
+
+  it('rejects values that would break the game and ignores server-owned fields', async () => {
+    const t = await newTab('검사');
+    const item = gear('dup');
+    for (const bad of [
+      { gold: -1 }, { gold: 'many' }, { level: 99 }, { inventory: [item, item] }, { inventory: [{ ...item, setId: 'toString' }] }, { inventory: Array.from({ length: 61 }, (_, i) => gear(`g${i}`)) },
+      { potionStock: { hp_minor: 5000 } }, { appearance: null }, { classId: 'mage' },
+    ]) assert.equal((await t.save(bad as never)).status, 400, JSON.stringify(bad).slice(0, 60));
+    assert.equal((await t.save({ nickname: '운영자', id: 'x', letters: [{}] } as never)).status, 200);
+    const row = await stored(t.id);
+    assert.equal(row.nickname, '검사');
+    for (const key of ['id', 'nickname', 'letters']) assert.ok(!(key in row.profile), key);
+  });
+
+  it('accepts every kind of gear the game drops, unchanged', () => {
+    const zones = ['zone0_meadow', 'zone1_forest', 'zone2_river', 'zone3_wheat', 'zone4_gate', 'zone5_iris'] as const;
+    const base = { ...JSON.parse(JSON.stringify(sampleProfile)) };
+    for (const zone of zones) for (let i = 0; i < 40; i++) {
+      const inventory = Array.from({ length: 60 }, (_, n) => ({ ...rollEquipmentDropForZone(zone, n % 2 === 0).item, id: `g${n}` }));
+      const equippedGear = { ...createEmptyGear(), [EQUIP_SLOTS[i % 8]]: { ...inventory[0], id: 'worn', slot: EQUIP_SLOTS[i % 8] } };
+      const result = parseProfile({ ...base, inventory, equippedGear });
+      assert.ok(result.ok, JSON.stringify(result));
+      assert.deepEqual(JSON.parse(JSON.stringify(result.profile.inventory)), JSON.parse(JSON.stringify(inventory)));
+    }
+  });
+
+  it('renames with the same uniqueness rule, also under a race', async () => {
+    const a = await newTab('이름하나');
+    const b = await newTab('이름둘');
+    assert.equal((await a.post('/api/character/rename', { nickname: '이름둘' })).body.error, 'nickname_taken');
+    const race = await Promise.all([a, b].map((t) => t.post('/api/character/rename', { nickname: '새 이름' })));
+    assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  });
+
+  it('reports time away since the last activity', async () => {
+    await reset();
+    const t = await newTab('휴식');
+    await server.db.update(characters).set({ lastSeenAt: new Date(Date.now() - 3_600_000) });
+    assert.ok(Math.abs((await t.restart()).offlineSec - 3600) < 5);
+    assert.ok((await t.restart()).offlineSec > 3590, 'a lost answer must not use up the time away');
+    assert.equal((await t.save({ gold: 1 })).status, 200);
+    assert.ok((await t.restart()).offlineSec < 5);
+  });
+});
+
+describe('mail', () => {
+  let a: Awaited<ReturnType<typeof newTab>>;
+  let b: typeof a;
+  const draft = (to: string, items: { key: string; qty: number }[] = [], paper = 'plain') => ({ to, title: '제목', body: '본문', paper, items });
+  const send = (t: typeof a, d: object, sendKey = uuid(), version = t.version) => t.post('/api/mail/send', { version, sendKey, draft: d });
+  const accept = (t: typeof a, r: Reply) => { assert.equal(r.status, 200, JSON.stringify(r.body)); t.version = r.body.character.version; t.profile = r.body.character.profile; };
+
+  before(async () => {
+    await reset();
+    a = await newTab('보내는이');
+    b = await newTab('받는이');
+    const rich = buyPaper({ ...a.profile, gold: 5000, herbs: 10, inventory: [gear('sword')] }, 'rose');
+    assert.equal((await a.save(rich)).status, 200);
+  });
+
+  it('moves items, fee and paper exactly once even when replies are lost', async () => {
+    const socket = await connect(b.cookie, b.playId);
+    const d = draft('받는이', [{ key: 'gear/sword', qty: 1 }, { key: 'herbs', qty: 4 }], 'rose');
+    const fee = mailQuote(parcels(a.profile), d.items)!.fee;
+    const goldBefore = a.profile.gold;
+    const sendKey = uuid();
+    const before = a.version;
+    const first = await send(a, d, sendKey);
+    const retry = await send(a, d, sendKey, before);
+    assert.deepEqual(retry.body.character, first.body.character);
+    const staleProfile = a.profile;
+    accept(a, retry);
+    assert.deepEqual([a.profile.gold, a.profile.herbs, a.profile.inventory!.length, a.profile.papers!.rose], [goldBefore - fee, 6, 0, 0]);
+    assert.equal((await server.db.select().from(letters)).length, 1);
+    await wait(50);
+    assert.equal(socket.of('mail').length, 1);
+    socket.ws.close();
+
+    const revive = await a.post('/api/character/save', { version: before, saveId: uuid(), profile: staleProfile });
+    assert.equal(revive.body.error, 'conflict', 'an old save must not bring sent items back');
+
+    const bVersion = b.version;
+    assert.equal((await b.save({ gold: 7 })).status, 200, 'a new letter does not block the recipient from saving');
+    assert.equal(b.version, bVersion + 1);
+    const [letter] = (await call('/api/mail', { cookie: b.cookie })).body.letters;
+    assert.equal(letter.from, '보내는이');
+    assert.equal((await b.post('/api/mail/remove', { letterId: letter.id })).status, 400);
+    const claim = { letterId: letter.id, version: b.version };
+    const claims = await Promise.all([b.post('/api/mail/claim', claim), b.post('/api/mail/claim', claim)]);
+    assert.deepEqual(claims.map((r) => r.status), [200, 200]);
+    accept(b, claims[1]);
+    assert.deepEqual([b.profile.herbs, b.profile.inventory!.map((g) => g.id)], [4, ['sword']]);
+    assert.equal((await a.post('/api/mail/claim', { letterId: letter.id, version: a.version })).status, 404);
+    for (let i = 0; i < 2; i++) assert.equal((await b.post('/api/mail/remove', { letterId: letter.id })).body.letters?.length ?? 0, 0);
+  });
+
+  it('keeps everything in place when a letter is refused', async () => {
+    const before = await stored(a.id);
+    for (const d of [draft('없는사람'), draft('받는이', [{ key: 'herbs', qty: 999 }]), draft('받는이', [], 'sky'), { ...draft('받는이'), title: ' ' }])
+      assert.equal((await send(a, d)).status, 400);
+    assert.equal((await send(a, draft('받는이'), uuid(), a.version - 1)).body.error, 'conflict');
+    assert.equal((await b.save({ blockedIds: [a.id] })).status, 200);
+    assert.equal((await send(a, draft('받는이'))).status, 400);
+    assert.equal((await b.save({ blockedIds: [] })).status, 200);
+    assert.deepEqual((await stored(a.id)).profile, before.profile);
+  });
+
+  it('handles letters to oneself and two players writing to each other', async () => {
+    accept(a, await send(a, draft('보내는이', [{ key: 'herbs', qty: 2 }])));
+    assert.equal(a.profile.herbs, 4);
+    const own = (await call('/api/mail', { cookie: a.cookie })).body.letters[0];
+    accept(a, await a.post('/api/mail/claim', { letterId: own.id, version: a.version }));
+    assert.equal(a.profile.herbs, 6);
+    for (let i = 0; i < 10; i++) {
+      const [ra, rb] = await Promise.all([send(a, draft('받는이')), send(b, draft('보내는이'))]);
+      accept(a, ra);
+      accept(b, rb);
+    }
+  });
+
+  it('never fills an inbox past its limit and can switch attachments off', async () => {
+    await server.db.delete(letters);
+    const row = { senderId: a.id, recipientId: b.id, title: 't', body: 'b', paper: 'plain', items: [] };
+    await server.db.insert(letters).values(Array.from({ length: 99 }, () => ({ ...row, sendKey: uuid() })));
+    const c = await newTab('셋째');
+    const results = await Promise.all([send(a, draft('받는이')), send(c, draft('받는이'))]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+    results.forEach((r, i) => r.status === 200 && accept([a, c][i], r));
+
+    await server.stop();
+    server = await startServer(loadConfig({ ...env(), MAIL_ATTACHMENTS: 'off' }));
+    await server.db.delete(letters);
+    assert.equal((await send(a, draft('받는이', [{ key: 'herbs', qty: 1 }]))).body.error, 'attachments_off');
+    accept(a, await send(a, draft('받는이')));
+    await server.stop();
+    server = await startServer(loadConfig(env()));
+  });
+});
+
 describe('storage', () => {
+  before(reset);
+
   it('keeps accounts and world light across a server restart', async () => {
+    const first = await newPlayer('앨리스');
+    const socket = await connect(first.cookie, await play(first.cookie));
+    socket.ws.send(JSON.stringify({ type: 'contribute_light', amount: 500 }));
+    await wait(100);
+    socket.ws.close();
+    await wait(100);
     const [before] = await server.db.select().from(characters).where(eq(characters.nickname, '앨리스'));
     await server.stop();
     server = await startServer(loadConfig(env()));
     const [afterRestart] = await server.db.select().from(characters).where(eq(characters.nickname, '앨리스'));
     assert.deepEqual(afterRestart, before);
-    await reset();
     const p = await newPlayer('재시작');
     const s = await connect(p.cookie, await play(p.cookie));
     assert.equal(s.of('welcome')[0].worldResidualLight, 6740);

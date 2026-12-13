@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Check } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { STARTER_CLASSES } from '@moratorium/shared';
+import { NICKNAME_LENGTH_MAX, STARTER_CLASSES } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { renderShareCardPng } from '../game/avatarRenderer';
 import { DraggableModalShell } from './DraggableModalShell';
@@ -12,13 +12,16 @@ import { CUSTOM_ART_SPECS, setCustomArt, type CustomArtKind } from '../game/cust
 interface Props {
   profile: CharacterProfile;
   onClose: () => void;
-  onSave: (nextNickname: string, nextBio: string) => void;
+  /** Resolves with a message when the change was refused. */
+  onSave: (nextNickname: string, nextBio: string) => Promise<string | null>;
 }
 
 export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) => {
   const [nickname, setNickname] = useState(profile.nickname);
   const [bio, setBio] = useState(profile.bio);
   const [savedToast, setSavedToast] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [cropping, setCropping] = useState<{ kind: CustomArtKind; image: HTMLImageElement } | null>(null);
   const [artError, setArtError] = useState<string | null>(null);
   // Only the latest pick may open the cropper; closing the window bumps it too.
@@ -31,8 +34,12 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
   const cls = STARTER_CLASSES[profile.classId];
   const hasChanges = nickname.trim() !== profile.nickname || bio.trim() !== profile.bio;
 
-  const handleSave = () => {
-    onSave(nickname.trim() || profile.nickname, bio.trim());
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError(null);
+    const refused = await onSave(nickname.trim() || profile.nickname, bio.trim());
+    setSaving(false);
+    if (refused) return setSaveError(refused);
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1800);
   };
@@ -73,12 +80,14 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
       eyebrow="Profile"
       title="프로필"
       // While cropping, Esc / ✕ / backdrop only leave the cropper.
-      onClose={cropping ? closeCropper : onClose}
+      onClose={cropping ? closeCropper : saving ? () => {} : onClose}
       footer={
         cropping ? undefined : (
         <>
           <span className="mr-auto text-[12px] text-[#4A5170]">
-            {savedToast ? (
+            {saveError ? (
+              <span role="alert" className="text-[#B5483F] font-bold">{saveError}</span>
+            ) : savedToast ? (
               <span className="text-[#2F7D5B] font-bold flex items-center gap-1">
                 <Check className="w-3.5 h-3.5" /> 저장되었습니다
               </span>
@@ -98,7 +107,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
           <button
             type="button"
             onClick={handleSave}
-            disabled={!hasChanges}
+            disabled={!hasChanges || saving}
             className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
           >
             적용
@@ -130,7 +139,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             <input
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
-              maxLength={14}
+              maxLength={NICKNAME_LENGTH_MAX}
               className="w-full px-3 py-2 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-semibold focus:outline-none focus:border-[#E5A032]"
             />
           </div>

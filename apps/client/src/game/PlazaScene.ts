@@ -489,10 +489,10 @@ export class PlazaScene {
 
   private createActor(
     snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string },
-    useCustomSprite = false,
   ): AvatarActor {
     const container = new PIXI.Container();
-    const isCustom = useCustomSprite && this.userTempTextures !== null;
+    // 플레이어는 모두 유저 원화, NPC는 도트로 그린다. 원화를 못 불러오면 도트로 대신한다.
+    const isCustom = !snapshot.isNpc && this.userTempTextures !== null;
     const textures: Record<string, PIXI.Texture> = isCustom
       ? {
           idle_0: this.userTempTextures!.idle,
@@ -623,13 +623,13 @@ export class PlazaScene {
         title: profile.title,
         classId: profile.classId,
         level: profile.level,
-        x: 610,
-        y: 470,
+        // Everyone arrives at the same gate, so spread out a little instead of standing inside each other.
+        x: 610 + Math.round((Math.random() - 0.5) * 240),
+        y: 455 + Math.round(Math.random() * 50),
         facing: 1,
         moving: false,
         appearance: profile.appearance,
       },
-      true,
     );
     this.actors.set(profile.id, this.selfActor);
   }
@@ -669,7 +669,7 @@ export class PlazaScene {
     existing.facing = snapshot.facing;
     existing.moving = snapshot.moving;
     const nextKey = JSON.stringify(snapshot.appearance);
-    if (nextKey !== existing.appearanceKey) {
+    if (nextKey !== existing.appearanceKey && !existing.isCustomSprite) {
       // Build first: if baking throws, the actor keeps its previous look instead of losing textures.
       const nextTextures = this.buildTexturesForAppearance(snapshot.appearance);
       this.destroyActorTextures(existing);

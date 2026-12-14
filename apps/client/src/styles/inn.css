@@ -1,0 +1,22 @@
+/* Inn window (docs/19-inn-and-rooms.md). Colors come from styles/theme.css. */
+.inn-hours { display: grid; grid-template-columns: 1fr repeat(3, 76px); align-items: center; gap: 6px; font-size: 14px; color: var(--ui-text-2); }
+.inn-hours button { height: 36px; border: 1px solid var(--ui-line); border-radius: 9px; color: var(--ui-text); font-weight: 700; cursor: pointer; }
+.inn-hours button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); }
+.inn-hours button:disabled { opacity: 0.5; cursor: default; }
+.inn-hours button:focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
+
+.inn-rooms { display: grid; gap: 6px; margin-top: 12px; }
+.inn-rooms li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 108px; align-items: center; gap: 10px; height: 58px; padding: 0 10px 0 14px; border-radius: 10px; background: var(--ui-sunken); }
+.inn-rooms li.is-rented { background: var(--ui-raised); }
+.inn-rooms b { font: 16px/1 var(--font-editorial); }
+.inn-rooms strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.inn-rooms li:not(.is-rented) strong { color: var(--ui-text-3); font-weight: 500; }
+.inn-rooms span { font-size: 12px; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.inn-rooms button { height: 38px; font-size: 13.5px; }
+.inn-note { min-height: 34px; margin-top: 12px; font-size: 12.5px; line-height: 17px; color: var(--ui-text-2); }
+.inn-note.is-danger { color: var(--ui-danger); }
+
+/* Where the town shows the time of day, a room shows how long it stays rented. */
+.ph-room-left { display: flex; align-items: center; gap: 0.5em; cursor: default; }
+.ph-room-left button { margin-right: calc(-8 * var(--hu)); padding: 0.25em 0.8em; border-radius: 9999px; background: var(--ui-point); color: var(--ui-point-ink); font-weight: 800; cursor: pointer; }
+.ph-room-left button:hover { background: var(--ui-point-hover); }

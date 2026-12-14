@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import type { CharacterProfile, CustomArtKind, Parcel, QuestState } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
@@ -103,4 +103,24 @@ export const worldState = pgTable(
   'world_state',
   { key: text('key').primaryKey(), value: bigint('value', { mode: 'number' }).notNull() },
   (t) => [check('world_state_value_check', sql`${t.value} between 0 and 9007199254740991`)],
+);
+
+/** Every time someone rented a room of the inn. A room is taken while `endsAt` lies ahead. */
+export const innRentals = pgTable(
+  'inn_rentals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    room: integer('room').notNull(),
+    characterId: uuid('character_id').notNull().references(() => characters.id),
+    /** KST calendar day, because a character may rent once a day. */
+    day: date('day').notNull(),
+    startsAt: at('starts_at').notNull(),
+    endsAt: at('ends_at').notNull(),
+  },
+  (t) => [
+    unique('inn_rentals_daily_unique').on(t.characterId, t.day),
+    index('inn_rentals_ends_idx').on(t.endsAt),
+    check('inn_rentals_room_check', sql`${t.room} > 0`),
+    check('inn_rentals_time_check', sql`${t.endsAt} > ${t.startsAt}`),
+  ],
 );

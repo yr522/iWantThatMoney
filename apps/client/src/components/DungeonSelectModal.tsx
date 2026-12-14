@@ -5,7 +5,10 @@ import {
   SEASON_0_MAX_LEVEL,
   getRecommendedDungeonForLevel,
   type DungeonZoneDef,
+  DUNGEON_ZONES,
   PARTY_MAX,
+  STARTER_CLASSES,
+  type DungeonRoom,
   type DungeonZoneId,
   type EquipSlot,
   type PlazaPlayerSnapshot,
@@ -13,6 +16,7 @@ import {
 import { GEAR_ICONS_BY_SLOT } from '../config/iconRegistry';
 import { setCustomArt, useArtState } from '../game/customArt';
 import { DraggableModalShell } from './DraggableModalShell';
+import { useNow } from './time';
 
 /** Below this share of the recommended power the zone is flagged as a strong warning. */
 const POWER_DANGER_RATIO = 0.7;
@@ -53,20 +57,81 @@ const ZoneCard: React.FC<ZoneCardProps> = ({ zone, selected, pinned, onSelect })
   </button>
 );
 
+const hostName = (room: DungeonRoom) => room.members.find((m) => m.id === room.hostId)?.nickname ?? '누군가';
+
+const RoomCard: React.FC<{ room: DungeonRoom; selected: boolean; onSelect: () => void }> = ({ room, selected, onSelect }) => {
+  const zone = DUNGEON_ZONES[room.zoneId];
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      style={urlVar('--art', zone.assets.preview)}
+      className={`ds-card is-room${selected ? ' is-on' : ''}`}
+    >
+      <small>Lv. {zone.minLevel}–{zone.maxLevel} {zone.name}</small>
+      <strong>{hostName(room)}의 방</strong>
+      <span className="ds-badge">{room.members.length}/{PARTY_MAX}</span>
+    </button>
+  );
+};
+
+/** Everyone in a room someone made, with the free places. */
+const Seats: React.FC<{ members: DungeonRoom['members']; hostId?: string }> = ({ members, hostId }) => (
+  <ul className="ds-seats">
+    {Array.from({ length: PARTY_MAX }, (_, i) => {
+      const m = members[i];
+      return m ? (
+        <li key={m.id}>
+          <strong>{m.nickname}</strong>
+          <span>Lv.{m.level} {STARTER_CLASSES[m.classId].name}</span>
+          {m.id === hostId && <em>방장</em>}
+        </li>
+      ) : (
+        <li key={i} className="is-free">빈자리</li>
+      );
+    })}
+  </ul>
+);
+
 export interface MatchWait {
-  /** Local clock time at which the room starts. */
-  endsAt: number;
-  /** Everyone in the room, this player included. Empty until the server answers. */
+  zoneId: DungeonZoneId;
+  /** Local clock time at which it starts; undefined while a room waits for its host. */
+  endsAt?: number;
+  /** Everyone gathered, this player included. Empty until the server answers. */
   members: PlazaPlayerSnapshot[];
+  /** A room someone made, not automatic matching. */
+  made: boolean;
+  hostId?: string;
 }
 
+/** Waiting in a room someone made. */
+const RoomPanel: React.FC<{ match: MatchWait; selfId: string; onStart: () => void; onLeave: () => void }> = ({ match, selfId, onStart, onLeave }) => {
+  const now = useNow(200);
+  const hosting = match.hostId === selfId;
+  const starting = match.endsAt !== undefined;
+  return (
+    <div className="ds-wait">
+      <p role="status">
+        {!match.hostId
+          ? '서버의 답을 기다리는 중이에요.'
+          : starting
+            ? `${Math.max(1, Math.ceil((match.endsAt! - now) / 1000))}초 뒤 시작해요.`
+            : hosting
+              ? '원하는 때에 시작하세요. 혼자면 AI 동료와 함께해요.'
+              : '방장이 시작하면 같이 출발해요.'}
+      </p>
+      <div className="ds-pair is-tall">
+        <button type="button" className="ds-room is-active" onClick={onLeave}>방 나가기</button>
+        {hosting && <button type="button" className="ds-match" disabled={starting} onClick={onStart}>시작하기</button>}
+      </div>
+    </div>
+  );
+};
+
 const MatchPanel: React.FC<{ match: MatchWait; onCancel: () => void }> = ({ match, onCancel }) => {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 200);
-    return () => window.clearInterval(timer);
-  }, []);
-  const left = Math.max(0, Math.ceil((match.endsAt - now) / 1000));
+  const now = useNow(200);
+  const left = Math.max(0, Math.ceil(((match.endsAt ?? now) - now) / 1000));
   const names = match.members.map((m) => m.nickname);
 
   return (
@@ -113,9 +178,19 @@ interface DungeonSelectModalProps {
   combatPower: number;
   gold: number;
   starShards: number;
+  selfId: string;
+  /** The demo has no server, so there are no rooms to make or join. */
+  online: boolean;
   /** Set while waiting for others. The zone can't be changed meanwhile. */
   match: MatchWait | null;
+  /** Rooms players made; null until the server answers. */
+  rooms: DungeonRoom[] | null;
+  /** Why joining a room failed. */
+  roomNotice: string | null;
   onMatch: (zoneId: DungeonZoneId) => void;
+  onCreateRoom: (zoneId: DungeonZoneId) => void;
+  onJoinRoom: (room: DungeonRoom) => void;
+  onStartRoom: () => void;
   onCancelMatch: () => void;
   onClose: () => void;
 }
@@ -125,18 +200,29 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   combatPower,
   gold,
   starShards,
+  selfId,
+  online,
   match,
+  rooms,
+  roomNotice,
   onMatch,
+  onCreateRoom,
+  onJoinRoom,
+  onStartRoom,
   onCancelMatch,
   onClose,
 }) => {
   const recommended = getRecommendedDungeonForLevel(Math.min(playerLevel, SEASON_0_MAX_LEVEL));
   const [activeId, setActiveId] = useState<DungeonZoneId>(recommended.id);
+  const [listing, setListing] = useState(false);
+  const [roomId, setRoomId] = useState<string | null>(null);
   const [dropsOpen, setDropsOpen] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const zone = DUNGEON_SELECT_LIST.find((z) => z.id === activeId) ?? recommended;
+  const room = listing ? (rooms?.find((r) => r.id === roomId) ?? rooms?.[0]) : undefined;
+  const zone = DUNGEON_ZONES[match?.zoneId ?? room?.zoneId ?? activeId];
+  const full = !!room && room.members.length >= PARTY_MAX;
   const tier = powerTier(combatPower, zone);
   const isUnderLevel = playerLevel < zone.minLevel;
 
@@ -148,7 +234,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
     syncScroll();
     window.addEventListener('resize', syncScroll);
     return () => window.removeEventListener('resize', syncScroll);
-  }, []);
+  }, [listing, rooms?.length]);
 
   const select = (id: DungeonZoneId) => {
     setActiveId(id);
@@ -165,23 +251,34 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
     >
       <div className="ds">
         <div className="ds-col" inert={!!match}>
-          <div className="ds-season">
-            <button type="button" disabled aria-label="이전 시즌">‹</button>
-            <span>SEASON 0</span>
-            <button type="button" disabled aria-label="다음 시즌">›</button>
-          </div>
-          <ZoneCard pinned zone={recommended} selected={zone.id === recommended.id} onSelect={() => select(recommended.id)} />
-          <div className="ds-label">전체 던전</div>
+          {listing ? (
+            <div className="ds-season is-rooms">방 목록</div>
+          ) : (
+            <>
+              <div className="ds-season">
+                <button type="button" disabled aria-label="이전 시즌">‹</button>
+                <span>SEASON 0</span>
+                <button type="button" disabled aria-label="다음 시즌">›</button>
+              </div>
+              <ZoneCard pinned zone={recommended} selected={zone.id === recommended.id} onSelect={() => select(recommended.id)} />
+              <div className="ds-label">전체 던전</div>
+            </>
+          )}
           <div className={`ds-scroll${hasMore ? ' has-more' : ''}`}>
             <div ref={listRef} className="ds-list" onScroll={syncScroll}>
-              {DUNGEON_SELECT_LIST.map((z) => (
-                <ZoneCard
-                  key={z.id}
-                  zone={z}
-                  selected={z.id === zone.id}
-                  onSelect={() => select(z.id)}
-                />
-              ))}
+              {listing
+                ? rooms?.map((r) => <RoomCard key={r.id} room={r} selected={r === room} onSelect={() => setRoomId(r.id)} />)
+                : DUNGEON_SELECT_LIST.map((z) => (
+                    <ZoneCard
+                      key={z.id}
+                      zone={z}
+                      selected={z.id === zone.id}
+                      onSelect={() => select(z.id)}
+                    />
+                  ))}
+              {listing && !rooms?.length && (
+                <p className="ds-empty">{rooms ? '지금 열린 방이 없어요. 던전 목록에서 방을 만들 수 있어요.' : '방 목록을 불러오는 중이에요.'}</p>
+              )}
             </div>
           </div>
         </div>
@@ -191,6 +288,11 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
             <h3>{zone.name}</h3>
           </div>
 
+          {match?.made ? (
+            <Seats members={match.members} hostId={match.hostId} />
+          ) : room ? (
+            <Seats members={room.members} hostId={room.hostId} />
+          ) : (
           <dl className="ds-info">
             <div className="ds-row">
               <dt>적정 레벨</dt>
@@ -240,10 +342,11 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
               </dd>
             </div>
           </dl>
+          )}
 
           {/* always rendered: the reserved line keeps the layout still when switching zones */}
           <p className="ds-note" aria-live="polite">
-            {isUnderLevel
+            {roomNotice ? roomNotice : isUnderLevel
               ? `권장 레벨 미달 — 처치 보상(EXP·골드)이 ${recommended.name} 수준으로 제한됩니다.`
               : tier === 'danger'
                 ? '전투력이 크게 낮아 빠르게 쓰러질 수 있습니다.'
@@ -252,13 +355,23 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
 
           <ShareArtNotice />
           <div className="ds-actions">
-            {match ? (
+            {match?.made ? (
+              <RoomPanel match={match} selfId={selfId} onStart={onStartRoom} onLeave={onCancelMatch} />
+            ) : match ? (
               <MatchPanel match={match} onCancel={onCancelMatch} />
+            ) : listing ? (
+              <>
+                <button type="button" className="ds-room is-active" onClick={() => setListing(false)}>던전 목록으로</button>
+                <button type="button" className="ds-match" disabled={!room || full} onClick={() => room && onJoinRoom(room)}>
+                  {full ? '자리가 없어요' : '참가하기'}
+                </button>
+              </>
             ) : (
               <>
-                <button type="button" className="ds-room" disabled>
-                  방 만들기<span>준비 중</span>
-                </button>
+                <div className="ds-pair">
+                  <button type="button" className="ds-room is-active" disabled={!online} onClick={() => onCreateRoom(zone.id)}>방 만들기</button>
+                  <button type="button" className="ds-room is-active" disabled={!online} onClick={() => setListing(true)}>방 목록</button>
+                </div>
                 <button type="button" className="ds-match" onClick={() => onMatch(zone.id)}>
                   자동 매칭
                 </button>

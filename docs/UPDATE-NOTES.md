@@ -5,6 +5,16 @@
 
 ---
 
+### 2026-12-14 · 여관 방 빌리기, 던전 방 만들기와 목록
+
+- **낮잠 여관:** 마을에 여관과 여관주인 모나를 추가했다. 방 5개를 하루 한 번(밤 12시 초기화) 1·2·3시간 빌린다. 빌린 방에는 누구나 들어가고, 이동·채팅·감정표현은 방 안에서만 보인다. 설계와 전송량은 [19-inn-and-rooms.md](./19-inn-and-rooms.md).
+- 마을이 오른쪽으로 300 넓어졌고, 여관 오른쪽에 있던 것들이 그만큼 옮겨졌다.
+- **던전 방(임시 UI):** 던전 선택창에서 방을 만들거나 방 목록에서 골라 들어간다. 방장이 시작한다.
+- 휴대폰에서 던전 선택창의 버튼이 가로 화면에서도 바로 보이고, 대기 중에는 파티원 칸이 먼저 보인다.
+- 밸런스 수치는 바뀌지 않았다.
+
+[여관 창](./assets/inn-rooms/inn-window.jpg) · [방 안](./assets/inn-rooms/room-two-players.jpg) · [던전 선택창](./assets/inn-rooms/dungeon-buttons.jpg) · [방 목록](./assets/inn-rooms/room-list.jpg) · [참가한 방](./assets/inn-rooms/room-joined.jpg) · 모바일 [마을](./assets/inn-rooms/mobile-town.jpg) · [방](./assets/inn-rooms/mobile-room.jpg) · [방 목록](./assets/inn-rooms/mobile-list.jpg)
+
 ### 2026-12-13 · 파티 전투 동기화, 스킬 컷인 켜고 끄기
 
 - **파티가 같은 전투를 본다:** 매칭된 파티의 몬스터·체력·길·회차·보스·배속을 서버가 하나로 계산한다. 설계는 [18-party-combat.md](./18-party-combat.md).

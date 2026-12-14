@@ -8,10 +8,13 @@ import type {
   QuestMetric,
   QuestState,
   ChatMessage,
+  DungeonRoom,
   DungeonZoneId,
   EmoteId,
   EquipSlot,
   EquipmentItem,
+  InnRefusal,
+  InnRental,
   MarketListing,
   OutfitId,
   PlazaPlayerSnapshot,
@@ -91,13 +94,14 @@ import {
 } from './game/viewport';
 import { messageOf, RequestError } from './network/api';
 import type { OnlineStart } from './network/online';
-import { PlazaNetworkClient, type PartyView } from './network/plazaClient';
+import { PlazaNetworkClient, type MatchInfo, type PartyView } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
 import { COMBAT_KEYS } from './game/combatKeys';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
-import { PlazaHUD } from './components/PlazaHUD';
+import { PlazaHUD, type InnStay } from './components/PlazaHUD';
+import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal, type MatchWait } from './components/DungeonSelectModal';
 import { BossRaidHUD, type RaidRankEntry } from './components/BossRaidHUD';
@@ -353,6 +357,7 @@ export function App({ online }: AppProps) {
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   /** The plaza shows other players only once its own pictures are loaded. */
   const plazaReadyRef = useRef(false);
+  const plazaModalOpenRef = useRef(false);
   const netRef = useRef<PlazaNetworkClient | null>(null);
   // The connection is closed during boss raids and reconnects, so contributions wait here until it is open.
   const pendingLightRef = useRef(0);
@@ -392,6 +397,8 @@ export function App({ online }: AppProps) {
   };
 
   const [match, setMatch] = useState<MatchWait | null>(null);
+  const [rooms, setRooms] = useState<DungeonRoom[] | null>(null);
+  const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const matchTimerRef = useRef(0);
   const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }) => {
     window.clearTimeout(matchTimerRef.current);
@@ -404,10 +411,11 @@ export function App({ online }: AppProps) {
     setPhotoMode(false);
     setScreen('dungeon');
   };
-  const waitForMatch = (zoneId: DungeonZoneId, ms: number, members: PlazaPlayerSnapshot[]) => {
-    setMatch({ endsAt: Date.now() + ms, members });
-    // No answer from the server: hunt alone instead of waiting forever.
+  const waitForMatch = ({ zoneId, ms, members, hostId }: MatchInfo) => {
+    setMatch({ zoneId, endsAt: ms === undefined ? undefined : Date.now() + ms, members, made: hostId !== undefined, hostId });
     window.clearTimeout(matchTimerRef.current);
+    if (ms === undefined) return;
+    // No answer from the server: hunt alone instead of waiting forever.
     matchTimerRef.current = window.setTimeout(() => {
       netRef.current?.enterDungeon(zoneId);
       startDungeon(zoneId);
@@ -417,8 +425,17 @@ export function App({ online }: AppProps) {
     // The demo has nobody to wait for.
     if (!session) return startDungeon(zoneId);
     warmZone(DUNGEON_ZONES[zoneId]);
-    waitForMatch(zoneId, MATCH_WAIT_MS, []);
+    setRoomNotice(null);
+    waitForMatch({ zoneId, ms: MATCH_WAIT_MS, members: [] });
     netRef.current?.joinMatch(zoneId);
+  };
+  const enterRoom = (zoneId: DungeonZoneId, ask: (net: PlazaNetworkClient) => void) => {
+    const net = netRef.current;
+    if (!net) return;
+    warmZone(DUNGEON_ZONES[zoneId]);
+    setRoomNotice(null);
+    setMatch({ zoneId, members: [], made: true });
+    ask(net);
   };
   const cancelMatch = useCallback(() => {
     window.clearTimeout(matchTimerRef.current);
@@ -426,8 +443,33 @@ export function App({ online }: AppProps) {
     setMatch(null);
   }, []);
   useEffect(() => {
-    if (!dungeonSelectOpen) cancelMatch();
+    if (dungeonSelectOpen) return;
+    cancelMatch();
+    setRoomNotice(null);
   }, [dungeonSelectOpen, cancelMatch]);
+
+  // The inn (docs/19-inn-and-rooms.md)
+  const [innOpen, setInnOpen] = useState(false);
+  const [inn, setInn] = useState<InnState | null>(null);
+  const [innRefusal, setInnRefusal] = useState<InnRefusal | null>(null);
+  const [innRoom, setInnRoom] = useState<InnStay | null>(null);
+  const innRoomRef = useRef(0);
+  const fromInnRef = useRef(false);
+  const handlePlace = (rental: InnRental | null, asked: boolean) => {
+    const before = innRoomRef.current;
+    const room = rental?.room ?? 0;
+    setInnRoom(rental && { room, owner: rental.owner, endsAt: Date.now() + rental.msLeft });
+    if (room === before) return;
+    innRoomRef.current = room;
+    fromInnRef.current = before > 0;
+    // Other players belong to the new place; the scene shows them once it is built.
+    plazaReadyRef.current = false;
+    setInnOpen(false);
+    setSelectedPlayer(null);
+    setPhotoMode(false);
+    if (rental) addNotice(`${room}호실에 들어왔어요. 여기서 하는 말은 방 안에서만 보여요.`);
+    else addNotice(asked ? '광장으로 나왔어요.' : '방을 쓸 수 있는 시간이 끝나서 광장으로 나왔어요.');
+  };
 
   const settlingDungeonRef = useRef<string | null>(null);
 
@@ -689,6 +731,18 @@ export function App({ online }: AppProps) {
       onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
       onWorldLightChange: (amount) => setWorldLight(amount),
       onMatchWait: waitForMatch,
+      onRoomRefused: (reason) => {
+        window.clearTimeout(matchTimerRef.current);
+        setMatch(null);
+        setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.' }[reason]);
+      },
+      onRooms: setRooms,
+      onInn: (list, waitMs) => {
+        const now = Date.now();
+        setInn({ rooms: list.map((r) => ({ ...r, endsAt: now + r.msLeft })), rentAt: now + waitMs });
+      },
+      onInnRefused: setInnRefusal,
+      onPlace: handlePlace,
       onPartyStart: startDungeon,
       onPartySync: joinParty,
       onPartyLeft: (id) => updateParty(partyRef.current.members.filter((m) => m.id !== id)),
@@ -710,9 +764,26 @@ export function App({ online }: AppProps) {
     return () => {
       net.disconnect();
       netRef.current = null;
+      // A new connection starts in the plaza.
+      innRoomRef.current = 0;
+      setInnRoom(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsConnection, session, profile?.id]);
+
+  // Lists are only sent while they are on screen.
+  useEffect(() => {
+    const net = netRef.current;
+    const list = innOpen ? 'inn' : dungeonSelectOpen ? 'rooms' : null;
+    if (!net || !list) return;
+    net.watch(list);
+    return () => {
+      net.watch(null);
+      setInn(null);
+      setInnRefusal(null);
+      setRooms(null);
+    };
+  }, [innOpen, dungeonSelectOpen, wantsConnection]);
 
   useEffect(() => {
     if (screen === 'dungeon') netRef.current?.enterDungeon(selectedZoneId);
@@ -762,6 +833,9 @@ export function App({ online }: AppProps) {
       if (screen === 'plaza') {
         const scene = new PlazaScene(app, {
           profile,
+          inRoom: innRoom !== null,
+          fromInn: fromInnRef.current,
+          onLeaveRoom: () => netRef.current?.leaveInn(),
           onEnterDungeon: () => {
             setPhotoMode(false);
             setDungeonSelectOpen(true);
@@ -797,6 +871,9 @@ export function App({ online }: AppProps) {
               case 'bossRaid':
                 setBossLobbyOpen(true);
                 break;
+              case 'inn':
+                setInnOpen(true);
+                break;
             }
           },
           onSelectPlayer: (target) => setSelectedPlayer(target),
@@ -805,11 +882,14 @@ export function App({ online }: AppProps) {
           },
           onSunsetStateChange: (active) => setSunsetActive(active),
         });
+        fromInnRef.current = false;
         plazaSceneRef.current = scene;
         await scene.init();
 
         if (destroyed) return;
         plazaReadyRef.current = true;
+        // A window may be open while the place changes around it.
+        scene.setInputPaused(plazaModalOpenRef.current);
         scene.syncRemotePlayers(netRef.current?.players ?? []);
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
@@ -874,7 +954,8 @@ export function App({ online }: AppProps) {
         pixiAppRef.current = null;
       }
     };
-  }, [screen, dungeonRunId, selectedZoneId]);
+    // Moving between the plaza and a room rebuilds the scene; a running dungeon is left alone.
+  }, [screen, dungeonRunId, selectedZoneId, screen === 'plaza' ? (innRoom?.room ?? 0) : 0]);
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
   const plazaModalOpen =
@@ -890,8 +971,10 @@ export function App({ online }: AppProps) {
     skillOpen ||
     bossLobbyOpen ||
     dungeonSelectOpen ||
+    innOpen ||
     eventOpen !== null ||
     Boolean(selectedPlayer);
+  plazaModalOpenRef.current = plazaModalOpen;
 
   // Pause Plaza input while any modal is open, and allow Escape to close modals
   useEffect(() => {
@@ -908,6 +991,7 @@ export function App({ online }: AppProps) {
         setQuestOpen(false);
         setBossLobbyOpen(false);
         setDungeonSelectOpen(false);
+        setInnOpen(false);
         setEventOpen(null);
         setSelectedPlayer(null);
       }
@@ -1601,6 +1685,8 @@ export function App({ online }: AppProps) {
             currentChannel={currentChannel}
             wsConnected={wsConnected}
             sunsetActive={sunsetActive}
+            innRoom={innRoom}
+            onLeaveInn={() => netRef.current?.leaveInn()}
             bgmOn={bgmOn}
             chats={profile.blockedIds?.length ? chats.filter((c) => !profile.blockedIds?.includes(c.senderId)) : chats}
             questState={questProgress}
@@ -1717,10 +1803,36 @@ export function App({ online }: AppProps) {
           combatPower={computeCombatPower(profile)}
           gold={profile.gold}
           starShards={profile.starShards}
+          selfId={profile.id}
+          online={Boolean(session)}
           match={match}
+          rooms={rooms}
+          roomNotice={roomNotice}
           onMatch={startMatch}
+          onCreateRoom={(zoneId) => enterRoom(zoneId, (net) => net.createRoom(zoneId))}
+          onJoinRoom={(room) => enterRoom(room.zoneId, (net) => net.joinRoom(room.id))}
+          onStartRoom={() => netRef.current?.startRoom()}
           onCancelMatch={cancelMatch}
           onClose={() => setDungeonSelectOpen(false)}
+        />
+      )}
+
+      {innOpen && (
+        <InnModal
+          selfId={profile.id}
+          online={Boolean(session)}
+          connected={wsConnected}
+          inn={inn}
+          refusal={innRefusal}
+          onRent={(room, hours) => {
+            setInnRefusal(null);
+            netRef.current?.rentInn(room, hours);
+          }}
+          onEnter={(room) => {
+            setInnRefusal(null);
+            netRef.current?.enterInn(room);
+          }}
+          onClose={() => setInnOpen(false)}
         />
       )}
 

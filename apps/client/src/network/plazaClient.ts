@@ -1,4 +1,6 @@
-import type { ChatMessage, DungeonZoneId, EmoteId, PartyWorldState, PlazaPlayerSnapshot, Seat } from '@moratorium/shared';
+import type {
+  ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, InnHours, InnListing, InnRefusal, InnRental, PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
+} from '@moratorium/shared';
 import { decodeWorld, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
 
 /** A matched party as the server describes it to one of its members. */
@@ -7,6 +9,18 @@ export interface PartyView {
   seats: Record<string, Seat>;
 }
 
+/** Where others are gathering for a dungeon, this player included. */
+export interface MatchInfo {
+  zoneId: DungeonZoneId;
+  /** Time left until it starts; undefined while the room waits for its host. */
+  ms?: number;
+  members: PlazaPlayerSnapshot[];
+  /** Set in a room a player made. */
+  hostId?: string;
+}
+
+type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId } | { type: 'room_join'; roomId: string };
+
 export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
   onRemotePlayersChange: (players: PlazaPlayerSnapshot[]) => void;
@@ -14,8 +28,15 @@ export interface PlazaClientCallbacks {
   onEmote: (playerId: string, emote: EmoteId | null) => void;
   onChatRefused: () => void;
   onWorldLightChange: (amount: number) => void;
-  /** Who is waiting in this player's room, and how long until it starts. */
-  onMatchWait: (zoneId: DungeonZoneId, ms: number, members: PlazaPlayerSnapshot[]) => void;
+  onMatchWait: (match: MatchInfo) => void;
+  onRoomRefused: (reason: RoomRefusal) => void;
+  /** The rooms players made, while this player watches the list. */
+  onRooms: (rooms: DungeonRoom[]) => void;
+  /** Rented rooms of the inn and how long until this player may rent, while watching. */
+  onInn: (rooms: InnListing[], waitMs: number) => void;
+  onInnRefused: (reason: InnRefusal) => void;
+  /** Now in this room of the inn, or in the plaza. `asked`: this player wanted to move. Called before the new players. */
+  onPlace: (room: InnRental | null, asked: boolean) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
   onPartyStart: (zoneId: DungeonZoneId, party: PartyView) => void;
   /** The party as the server knows it after a reconnect; empty when it no longer exists. */
@@ -52,10 +73,14 @@ export class PlazaNetworkClient {
   /** Sitting lasts, so it is told again after a reconnect. */
   private sitting = false;
   /** The match being waited for. Answers to an older request are ignored. */
-  private match: { zoneId: DungeonZoneId; request: number } | null = null;
+  private match: { ask: MatchAsk; request: number; zoneId?: DungeonZoneId; hosting?: boolean } | null = null;
   private requests = 0;
   /** Where this player is hunting; the server takes them off the plaza meanwhile. */
   private dungeon: DungeonZoneId | null = null;
+  /** Room of the inn this player is in; 0 is the plaza. Told to the server when reconnecting. */
+  private room = 0;
+  private moving = false;
+  private watching: 'inn' | 'rooms' | null = null;
   /** Gave up waiting for the party; a late reconnect must not put this player back into it. */
   private alone = false;
 
@@ -67,7 +92,7 @@ export class PlazaNetworkClient {
 
   public connect() {
     window.clearTimeout(this.reconnectTimer);
-    const ws = new WebSocket(this.url);
+    const ws = new WebSocket(`${this.url}&room=${this.room}`);
     this.ws = ws;
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -96,14 +121,9 @@ export class PlazaNetworkClient {
     if (data.type === 'welcome') {
       this.welcomed = true;
       this.failures = 0;
-      this.remoteMap.clear();
-      for (const raw of Array.isArray(data.players) ? data.players : []) {
-        const p = sanitizePlazaSnapshot(raw);
-        if (p && p.id !== this.selfId) this.remoteMap.set(p.id, p);
-      }
       if (typeof data.worldResidualLight === 'number') this.cb.onWorldLightChange(data.worldResidualLight);
       for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
-      this.emitRemote();
+      this.arrive(data);
       // After a reconnect the server may have put this player back at the entrance.
       this.sentPosition = '';
       this.sendPosition();
@@ -115,8 +135,20 @@ export class PlazaNetworkClient {
       } else if (party) {
         this.send({ type: 'party_leave' });
       }
-      if (this.match) this.send({ type: 'match_join', ...this.match });
+      this.askMatch();
+      if (this.watching) this.watch(this.watching);
       this.cb.onMail();
+    } else if (data.type === 'place') {
+      this.position = '';
+      this.sitting = false;
+      this.arrive(data);
+    } else if (data.type === 'inn') {
+      this.cb.onInn((data.rooms as InnListing[] | undefined) ?? [], Number(data.waitMs) || 0);
+    } else if (data.type === 'inn_refused') {
+      this.moving = false;
+      this.cb.onInnRefused(data.reason as InnRefusal);
+    } else if (data.type === 'rooms') {
+      this.cb.onRooms((data.rooms as DungeonRoom[] | undefined) ?? []);
     } else if (data.type === 'player_join' || data.type === 'player_update') {
       const p = sanitizePlazaSnapshot(data.player);
       if (p && p.id !== this.selfId) {
@@ -152,15 +184,30 @@ export class PlazaNetworkClient {
       this.cb.onWorldLightChange(data.worldResidualLight);
     } else if (data.type === 'match_wait') {
       if (!this.match || data.request !== this.match.request) return;
-      const members = (Array.isArray(data.members) ? data.members : []).map(sanitizePlazaSnapshot);
-      this.cb.onMatchWait(this.match.zoneId, Number(data.ms) || 0, members.filter((m) => m !== null));
+      const members = (Array.isArray(data.members) ? data.members : []).map(sanitizePlazaSnapshot).filter((m) => m !== null);
+      const zoneId = data.zoneId as DungeonZoneId;
+      const hostId = typeof data.host === 'string' ? data.host : undefined;
+      this.match.zoneId = zoneId;
+      this.match.hosting = hostId === this.selfId;
+      // From now on a reconnect goes back to this very room.
+      if (typeof data.roomId === 'string') this.match.ask = { type: 'room_join', roomId: data.roomId };
+      this.cb.onMatchWait({ zoneId, ms: typeof data.ms === 'number' ? data.ms : undefined, members, hostId });
+    } else if (data.type === 'room_refused') {
+      if (!this.match || data.request !== this.match.request) return;
+      if (data.reason === 'gone' && this.match.hosting && this.match.zoneId) {
+        // The host was alone and lost the connection for a moment: open the room again.
+        this.match = { ...this.match, hosting: false, ask: { type: 'room_create', zoneId: this.match.zoneId } };
+        return this.askMatch();
+      }
+      this.match = null;
+      this.cb.onRoomRefused(data.reason as RoomRefusal);
     } else if (data.type === 'party_start') {
       if (!this.match || data.request !== this.match.request) {
         // Started at the very moment it was cancelled here. Asking for a new match already leaves the old party.
         if (!this.match && !this.dungeon) this.send({ type: 'party_leave' });
         return;
       }
-      this.dungeon = this.match.zoneId;
+      this.dungeon = data.zoneId as DungeonZoneId;
       this.match = null;
       this.alone = false;
       this.cb.onPartyStart(this.dungeon, this.partyView(data));
@@ -177,6 +224,20 @@ export class PlazaNetworkClient {
     }
   }
 
+  private arrive(data: Record<string, unknown>) {
+    const room = (data.room as InnRental | undefined) ?? null;
+    this.room = room?.room ?? 0;
+    this.remoteMap.clear();
+    for (const raw of Array.isArray(data.players) ? data.players : []) {
+      const p = sanitizePlazaSnapshot(raw);
+      if (p && p.id !== this.selfId) this.remoteMap.set(p.id, p);
+    }
+    const asked = this.moving;
+    this.moving = false;
+    this.cb.onPlace(room, asked);
+    this.emitRemote();
+  }
+
   private partyView(raw: Record<string, unknown> | undefined): PartyView {
     const members = (Array.isArray(raw?.members) ? raw.members : []).map(sanitizePlazaSnapshot);
     return { others: members.filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[], seats: (raw?.seats as Record<string, Seat> | undefined) ?? {} };
@@ -186,10 +247,30 @@ export class PlazaNetworkClient {
     return Array.from(this.remoteMap.values());
   }
 
-  public joinMatch(zoneId: DungeonZoneId) {
-    this.match = { zoneId, request: ++this.requests };
-    this.send({ type: 'match_join', ...this.match });
+  public joinMatch = (zoneId: DungeonZoneId) => this.gather({ type: 'match_join', zoneId });
+  public createRoom = (zoneId: DungeonZoneId) => this.gather({ type: 'room_create', zoneId });
+  public joinRoom = (roomId: string) => this.gather({ type: 'room_join', roomId });
+  /** Only the host of a room may. */
+  public startRoom = (): boolean => this.send({ type: 'room_start' });
+
+  private gather(ask: MatchAsk) {
+    this.match = { ask, request: ++this.requests };
+    this.askMatch();
   }
+
+  private askMatch() {
+    if (this.match) this.send({ ...this.match.ask, request: this.match.request });
+  }
+
+  /** Get updates of one list while it is on screen. */
+  public watch(list: 'inn' | 'rooms' | null) {
+    this.watching = list;
+    this.send({ type: 'watch', list });
+  }
+
+  public rentInn = (room: number, hours: InnHours) => (this.moving = this.send({ type: 'inn_rent', room, hours }));
+  public enterInn = (room: number) => (this.moving = this.send({ type: 'inn_enter', room }));
+  public leaveInn = () => (this.moving = this.send({ type: 'inn_leave' }));
 
   public cancelMatch() {
     if (!this.match) return;
@@ -248,7 +329,7 @@ export class PlazaNetworkClient {
     if (this.position && this.position !== this.sentPosition && this.sendRaw(this.position)) this.sentPosition = this.position;
   }
 
-  public sendChat = (text: string): boolean => this.send({ type: 'chat', text });
+  public sendChat = (text: string): boolean => this.send({ type: 'chat', text, room: this.room });
   public sendEmote(emote: EmoteId | null): boolean {
     this.sitting = emote === 'sit';
     return this.send({ type: 'emote', emote });

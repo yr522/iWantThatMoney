@@ -7,12 +7,18 @@ import { computeClampedCameraX } from './viewport';
 import { HeartWaveFx } from './heartWaveFx';
 import { createTownAtmosphereFilter, type TownAtmosphereHandle } from './townAtmosphereFilter';
 import {
+  INN_FRONT,
+  INN_ROOM_DOOR,
+  INN_ROOM_MAP,
+  INN_ROOM_PICTURE,
   NPC_POSTS,
   PLAZA_BACK_LINE_Y,
   PLAZA_PORTAL,
   PLAZA_WORLD_WIDTH,
+  TOWN_MAP,
   TOWN_PROPS,
   TOWN_TEXTURES,
+  type PlaceMap,
   type TownAction,
   type TownTextureKey,
 } from './plazaTownLayout';
@@ -53,8 +59,6 @@ interface AvatarActor {
 }
 
 const WORLD_WIDTH = PLAZA_WORLD_WIDTH;
-const WALK_MIN_Y = 390;
-const WALK_MAX_Y = 560;
 /** 하트 파동의 중심(발 기준 y): 커스텀 스탠딩 / 기본 픽셀 아바타 */
 const CUSTOM_CHEST_Y = -118;
 const PIXEL_CHEST_Y = -52;
@@ -145,6 +149,13 @@ const AMBIENT_NPCS: NpcDef[] = [
     lines: ['헤어·눈·의상 색은 언제든 바꿀 수 있어요!', '태양의 광륜 헤일로가 요즘 제일 인기예요 💛'],
   },
   {
+    id: 'npc_mona', nickname: '여관주인 모나', title: '낮잠 여관 · 방 빌리기', classId: 'healer', level: 14,
+    ...NPC_POSTS.innkeeper, facing: -1, moving: false, isNpc: true, action: 'inn',
+    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'blue_ribbon', ['#FFE5D4', '#7A5138', '#3B5998', '#F2E6CC', '#7C5BBF', '#F3C65F']),
+    greet: '어서 와요. 빈방 있는지 볼까요?',
+    lines: ['친구들이랑 조용히 쉬다 가요.', '방은 하루에 한 번, 세 시간까지 빌려드려요.'],
+  },
+  {
     id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'swordsman', level: 16,
     ...NPC_POSTS.peddler, facing: -1, moving: false, isNpc: true, action: 'market',
     appearance: npcLook('short_tousled', 'crimson_duelist', 'azure_blade', 'dawn_scarf', ['#F5CDB0', '#E2A54A', '#0EA5E9', '#7A2E2E', '#F2E6CC', '#F3C65F']),
@@ -176,6 +187,11 @@ export interface PlazaSceneOptions {
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
   onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean) => void;
   onSunsetStateChange: (active: boolean) => void;
+  /** In a rented room of the inn instead of the town. */
+  inRoom: boolean;
+  /** Came out of the inn just now, so this player appears in front of it. */
+  fromInn: boolean;
+  onLeaveRoom: () => void;
 }
 
 const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>
@@ -184,6 +200,7 @@ const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =
 export class PlazaScene {
   private app: PIXI.Application;
   private opts: PlazaSceneOptions;
+  private map: PlaceMap;
   private root = new PIXI.Container();
   private skyLayer = new PIXI.Container();
   private skyBg = new PIXI.Graphics();
@@ -208,7 +225,8 @@ export class PlazaScene {
   private keys = new Set<string>();
   private clickTarget: { x: number; y: number } | null = null;
   private inputPaused = false;
-  private cameraX = 0;
+  /** Unset until the first frame, so the view starts at the player. */
+  private cameraX: number | null = null;
   private syncTimer = 0;
   private portalPulse = 0;
 
@@ -226,6 +244,7 @@ export class PlazaScene {
   constructor(app: PIXI.Application, opts: PlazaSceneOptions) {
     this.app = app;
     this.opts = opts;
+    this.map = opts.inRoom ? INN_ROOM_MAP : TOWN_MAP;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -237,13 +256,15 @@ export class PlazaScene {
     this.root.addChild(this.worldLayer);
     this.worldLayer.addChild(this.actorLayer);
     this.root.addChild(this.tintOverlay);
-    try {
-      this.townFx = createTownAtmosphereFilter();
-      this.root.filters = [this.townFx.filter];
-    } catch (err) {
-      // 셰이더 컴파일 실패 시에도 마을은 정상 표시
-      console.warn('[plaza] town atmosphere filter disabled', err);
-      this.townFx = null;
+    if (!this.opts.inRoom) {
+      try {
+        this.townFx = createTownAtmosphereFilter();
+        this.root.filters = [this.townFx.filter];
+      } catch (err) {
+        // 셰이더 컴파일 실패 시에도 마을은 정상 표시
+        console.warn('[plaza] town atmosphere filter disabled', err);
+        this.townFx = null;
+      }
     }
 
     // Native HTML/DOM overlay for crisp, zero-VRAM-overhead name tags & speech bubbles
@@ -257,11 +278,15 @@ export class PlazaScene {
       this.overlayEl = overlay;
     }
 
-    this.buildSkyAndSun();
-    await this.buildParallaxAndPlaza();
+    if (this.opts.inRoom) {
+      await this.buildRoom();
+    } else {
+      this.buildSkyAndSun();
+      await this.buildParallaxAndPlaza();
+    }
     await this.loadUserTempSprites();
     this.buildSelfActor(this.opts.profile);
-    AMBIENT_NPCS.forEach((npc) => this.upsertActor(npc));
+    if (!this.opts.inRoom) AMBIENT_NPCS.forEach((npc) => this.upsertActor(npc));
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -272,17 +297,45 @@ export class PlazaScene {
       if (this.inputPaused) return;
       const local = this.worldLayer.toLocal(ev.global);
       // 차원문 텍스처가 없을 때도 입장 가능하도록 좌표 판정 유지
-      if (Math.hypot(local.x - PLAZA_PORTAL.x, local.y - (PLAZA_PORTAL.y - 110)) < PLAZA_PORTAL.radius) {
+      if (!this.opts.inRoom && Math.hypot(local.x - PLAZA_PORTAL.x, local.y - (PLAZA_PORTAL.y - 110)) < PLAZA_PORTAL.radius) {
         this.opts.onEnterDungeon();
         return;
       }
-      this.clickTarget = {
-        x: Math.max(70, Math.min(WORLD_WIDTH - 90, local.x)),
-        y: Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, local.y)),
-      };
+      this.clickTarget = this.walkable(local.x, local.y);
     });
 
     this.app.ticker.add(this.update, this);
+  }
+
+  private walkable(x: number, y: number) {
+    const { left, right, top, bottom } = this.map.walk;
+    return { x: Math.max(left, Math.min(right, x)), y: Math.max(top, Math.min(bottom, y)) };
+  }
+
+  private async buildRoom() {
+    try {
+      const picture = new PIXI.Sprite(await PIXI.Assets.load<PIXI.Texture>(INN_ROOM_PICTURE.src));
+      picture.y = INN_ROOM_PICTURE.y;
+      picture.setSize(this.map.width, INN_ROOM_PICTURE.height);
+      this.worldLayer.addChildAt(picture, 0);
+    } catch {
+      console.warn('[plaza] missing inn room picture');
+      const wall = new PIXI.Graphics()
+        .rect(0, -60, this.map.width, PLAZA_BACK_LINE_Y + 60).fill(0xe7dcc6)
+        .rect(0, PLAZA_BACK_LINE_Y, this.map.width, 320).fill(0x8b6a4c);
+      this.worldLayer.addChildAt(wall, 0);
+    }
+    const door = new PIXI.Container();
+    door.position.set(INN_ROOM_DOOR.x, INN_ROOM_DOOR.y);
+    door.hitArea = new PIXI.Rectangle(-INN_ROOM_DOOR.width / 2, -INN_ROOM_DOOR.height, INN_ROOM_DOOR.width, INN_ROOM_DOOR.height);
+    door.eventMode = 'static';
+    door.cursor = 'pointer';
+    door.on('pointerdown', (e) => {
+      if (this.inputPaused) return;
+      e.stopPropagation();
+      this.opts.onLeaveRoom();
+    });
+    this.worldLayer.addChildAt(door, 1);
   }
 
   private buildSkyAndSun() {
@@ -616,6 +669,7 @@ export class PlazaScene {
   }
 
   private buildSelfActor(profile: CharacterProfile) {
+    const { x, y, spreadX, spreadY } = !this.opts.inRoom && this.opts.fromInn ? INN_FRONT : this.map.arrival;
     this.selfActor = this.createActor(
       {
         id: profile.id,
@@ -623,9 +677,8 @@ export class PlazaScene {
         title: profile.title,
         classId: profile.classId,
         level: profile.level,
-        // Everyone arrives at the same gate, so spread out a little instead of standing inside each other.
-        x: 610 + Math.round((Math.random() - 0.5) * 240),
-        y: 455 + Math.round(Math.random() * 50),
+        x: x + Math.round((Math.random() - 0.5) * spreadX),
+        y: y + Math.round((Math.random() - 0.5) * spreadY),
         facing: 1,
         moving: false,
         appearance: profile.appearance,
@@ -744,7 +797,7 @@ export class PlazaScene {
   }
 
   public triggerGiantHandSunset() {
-    if (this.sunsetActive) return;
+    if (this.sunsetActive || this.opts.inRoom) return;
     this.sunsetActive = true;
     this.sunsetElapsed = 0;
     this.opts.onSunsetStateChange(true);
@@ -807,7 +860,13 @@ export class PlazaScene {
     this.skyBg.rect(0, h * 0.35, w, h * 0.28).fill(midColor);
     this.skyBg.rect(0, h * 0.63, w, h * 0.37).fill(horizonColor);
 
-    // Lighting overlay tint for world
+    this.drawTint(t);
+  }
+
+  /** Lighting overlay tint for world */
+  private drawTint(t: number) {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
     this.tintOverlay.clear();
     if (t > 0.25 && t <= 0.72) {
       this.tintOverlay.rect(0, 0, w, h).fill({ color: 0xff8c42, alpha: 0.14 });
@@ -821,61 +880,9 @@ export class PlazaScene {
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
 
-    // 1. Update Giant Hand Sunset Animation or Manual Lighting
-    let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.5 : 0.92;
-    if (this.sunsetActive) {
-      this.sunsetElapsed += dt;
-      const sunCenterX = sw * 0.52;
-      if (this.sunsetElapsed < 3.0) {
-        // Hand descends ominously toward the sun
-        const p = this.sunsetElapsed / 3.0;
-        const ease = 1 - Math.pow(1 - p, 3);
-        this.giantHand.alpha = Math.min(1, p * 1.6);
-        this.giantHand.position.set(sunCenterX, -240 + ease * 350);
-        this.sunContainer.position.set(sunCenterX, 118);
-        skyProgress = p * 0.45;
-      } else if (this.sunsetElapsed < 6.2) {
-        // Hand grasps the sun and pulls it down!
-        const p = (this.sunsetElapsed - 3.0) / 3.2;
-        const dragY = p * 230;
-        this.giantHand.alpha = 1;
-        this.giantHand.position.set(sunCenterX, 110 + dragY);
-        this.sunContainer.position.set(sunCenterX, 118 + dragY);
-        this.sunContainer.alpha = Math.max(0.15, 1 - p * 0.85);
-        skyProgress = 0.45 + p * 0.55;
-      } else if (this.sunsetElapsed < 9.5) {
-        // Twilight lingers, then hand fades
-        const p = (this.sunsetElapsed - 6.2) / 3.3;
-        this.giantHand.alpha = Math.max(0, 1 - p * 1.4);
-        skyProgress = 0.95;
-      } else if (this.sunsetElapsed < 11.5) {
-        // Residual light restores the borrowed noon!
-        const p = (this.sunsetElapsed - 9.5) / 2.0;
-        this.sunContainer.position.set(sunCenterX, 340 - p * 222);
-        this.sunContainer.alpha = 0.2 + p * 0.8;
-        this.giantHand.alpha = 0;
-        skyProgress = 0.95 * (1 - p);
-      } else {
-        this.sunsetActive = false;
-        this.giantHand.alpha = 0;
-        this.sunContainer.alpha = 1;
-        this.opts.onSunsetStateChange(false);
-      }
-    } else {
-      this.sunContainer.position.set(sw * 0.52, this.manualLighting === 'twilight' ? 320 : this.manualLighting === 'sunset' ? 190 : 115);
-      this.sunContainer.alpha = this.manualLighting === 'twilight' ? 0.2 : 1;
-      this.giantHand.alpha = 0;
-    }
-    this.drawSky(skyProgress);
+    const skyProgress = this.updateSky(dt);
 
-    // 2. Portal Pulse
-    this.portalPulse += dt * 3;
-    this.portalGlow.clear();
-    const r = 34 + Math.sin(this.portalPulse) * 6;
-    this.portalGlow.circle(0, 0, r).fill({ color: 0x7cc6fe, alpha: 0.35 });
-    this.portalGlow.circle(0, 0, r * 0.55).fill({ color: 0xfff3c4, alpha: 0.55 });
-
-    // 3. Self Player Movement (WASD / Arrows / Click-to-Move)
+    // Self Player Movement (WASD / Arrows / Click-to-Move)
     let dx = 0;
     let dy = 0;
     if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
@@ -888,8 +895,10 @@ export class PlazaScene {
       this.selfActor.emote = null;
       const len = Math.hypot(dx, dy);
       const speed = 235;
-      this.selfActor.x = Math.max(70, Math.min(WORLD_WIDTH - 90, this.selfActor.x + (dx / len) * speed * dt));
-      this.selfActor.y = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, this.selfActor.y + (dy / len) * (speed * 0.72) * dt));
+      Object.assign(this.selfActor, this.walkable(
+        this.selfActor.x + (dx / len) * speed * dt,
+        this.selfActor.y + (dy / len) * (speed * 0.72) * dt,
+      ));
       if (dx !== 0) this.selfActor.facing = dx > 0 ? 1 : -1;
       this.selfActor.moving = true;
     } else if (this.clickTarget) {
@@ -911,14 +920,14 @@ export class PlazaScene {
       this.selfActor.moving = false;
     }
 
-    // 4. Sync self position to server at 10Hz
+    // Sync self position to server at 10Hz
     this.syncTimer += dt;
     if (this.syncTimer >= 0.1) {
       this.syncTimer = 0;
       this.opts.onMoveSync(this.selfActor.x, this.selfActor.y, this.selfActor.facing, this.selfActor.moving);
     }
 
-    // 5. Update All Actors (interpolation, NPC speech, animation, depth-sort)
+    // Update All Actors (interpolation, NPC speech, animation, depth-sort)
     for (const actor of this.actors.values()) {
       if (actor.id !== this.selfActor.id && !actor.isNpc) {
         actor.x += (actor.targetX - actor.x) * Math.min(1, dt * 10);
@@ -980,17 +989,19 @@ export class PlazaScene {
 
     this.actorLayer.sortableChildren = true;
 
-    // 6. Responsive Height-Locked Camera Follow + Zoom (no stretching, centered if view >= world)
+    // Responsive Height-Locked Camera Follow + Zoom (no stretching, centered if view >= world)
     const baseScale = Math.max(0.5, sh / 640);
     const effectiveScale = baseScale * this.zoomLevel;
     const viewWorldW = sw / effectiveScale;
-    const targetCamX = computeClampedCameraX(this.selfActor.x, WORLD_WIDTH, viewWorldW);
-    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 6);
+    const targetCamX = computeClampedCameraX(this.selfActor.x, this.map.width, viewWorldW);
+    const from = this.cameraX ?? targetCamX;
+    const cameraX = from + (targetCamX - from) * Math.min(1, dt * 6);
+    this.cameraX = cameraX;
     this.worldLayer.scale.set(effectiveScale);
     const verticalOffset = (sh - 640 * effectiveScale) * 0.5;
-    this.worldLayer.position.set(-this.cameraX * effectiveScale, verticalOffset);
-    const maxCam = Math.max(1, WORLD_WIDTH - viewWorldW);
-    const camFrac = Math.max(0, Math.min(1, this.cameraX / maxCam));
+    this.worldLayer.position.set(-cameraX * effectiveScale, verticalOffset);
+    const maxCam = Math.max(1, this.map.width - viewWorldW);
+    const camFrac = Math.max(0, Math.min(1, cameraX / maxCam));
     if (this.mountainSprite) {
       // 원경: 화면 폭+여유 240px, 비율 유지, 하단을 광장 뒷벽선에 맞춤, 카메라의 일부만 따라 움직이는 패럴랙스
       const tex = this.mountainSprite.texture;
@@ -1005,16 +1016,16 @@ export class PlazaScene {
       this.fxTime += dt;
       this.townFx.update({
         time: this.fxTime,
-        camFrac: (this.cameraX / WORLD_WIDTH) * 1.0,
+        camFrac: cameraX / WORLD_WIDTH,
         sunFrac: this.sunContainer.x / Math.max(1, sw),
         daylight: 1 - Math.min(1, skyProgress * 1.6),
       });
     }
     this.app.stage.hitArea = this.app.screen;
 
-    // 7. Sync HTML/DOM name tags & speech bubbles (native DPI crispness, zero GPU text texture overhead)
+    // Sync HTML/DOM name tags & speech bubbles (native DPI crispness, zero GPU text texture overhead)
     for (const actor of this.actors.values()) {
-      const sx = (actor.x - this.cameraX) * effectiveScale;
+      const sx = (actor.x - cameraX) * effectiveScale;
       const sy = actor.y * effectiveScale + verticalOffset;
       const visible = actor.container.visible && sx > -260 && sx < sw + 260;
       const z = Math.round(actor.y);
@@ -1040,12 +1051,75 @@ export class PlazaScene {
     }
   }
 
+  /** Sky, sun and portal. Returns how far the day has gone (0 noon, 1 twilight). */
+  private updateSky(dt: number): number {
+    const sw = this.app.screen.width;
+    let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.5 : 0.92;
+    if (this.opts.inRoom) {
+      this.drawTint(skyProgress);
+      return skyProgress;
+    }
+    if (this.sunsetActive) {
+      this.sunsetElapsed += dt;
+      const sunCenterX = sw * 0.52;
+      if (this.sunsetElapsed < 3.0) {
+        // Hand descends ominously toward the sun
+        const p = this.sunsetElapsed / 3.0;
+        const ease = 1 - Math.pow(1 - p, 3);
+        this.giantHand.alpha = Math.min(1, p * 1.6);
+        this.giantHand.position.set(sunCenterX, -240 + ease * 350);
+        this.sunContainer.position.set(sunCenterX, 118);
+        skyProgress = p * 0.45;
+      } else if (this.sunsetElapsed < 6.2) {
+        // Hand grasps the sun and pulls it down!
+        const p = (this.sunsetElapsed - 3.0) / 3.2;
+        const dragY = p * 230;
+        this.giantHand.alpha = 1;
+        this.giantHand.position.set(sunCenterX, 110 + dragY);
+        this.sunContainer.position.set(sunCenterX, 118 + dragY);
+        this.sunContainer.alpha = Math.max(0.15, 1 - p * 0.85);
+        skyProgress = 0.45 + p * 0.55;
+      } else if (this.sunsetElapsed < 9.5) {
+        // Twilight lingers, then hand fades
+        const p = (this.sunsetElapsed - 6.2) / 3.3;
+        this.giantHand.alpha = Math.max(0, 1 - p * 1.4);
+        skyProgress = 0.95;
+      } else if (this.sunsetElapsed < 11.5) {
+        // Residual light restores the borrowed noon!
+        const p = (this.sunsetElapsed - 9.5) / 2.0;
+        this.sunContainer.position.set(sunCenterX, 340 - p * 222);
+        this.sunContainer.alpha = 0.2 + p * 0.8;
+        this.giantHand.alpha = 0;
+        skyProgress = 0.95 * (1 - p);
+      } else {
+        this.sunsetActive = false;
+        this.giantHand.alpha = 0;
+        this.sunContainer.alpha = 1;
+        this.opts.onSunsetStateChange(false);
+      }
+    } else {
+      this.sunContainer.position.set(sw * 0.52, this.manualLighting === 'twilight' ? 320 : this.manualLighting === 'sunset' ? 190 : 115);
+      this.sunContainer.alpha = this.manualLighting === 'twilight' ? 0.2 : 1;
+      this.giantHand.alpha = 0;
+    }
+    this.drawSky(skyProgress);
+
+    // Portal Pulse
+    this.portalPulse += dt * 3;
+    this.portalGlow.clear();
+    const r = 34 + Math.sin(this.portalPulse) * 6;
+    this.portalGlow.circle(0, 0, r).fill({ color: 0x7cc6fe, alpha: 0.35 });
+    this.portalGlow.circle(0, 0, r * 0.55).fill({ color: 0xfff3c4, alpha: 0.55 });
+    return skyProgress;
+  }
+
   private destroyActorTextures(actor: AvatarActor) {
     if (actor.isCustomSprite) return;
     Object.values(actor.textures).forEach((tex) => tex.destroy(true));
   }
 
   public destroy() {
+    if (this.sunsetActive) this.opts.onSunsetStateChange(false);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     this.app.ticker.remove(this.update, this);

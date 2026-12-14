@@ -11,5 +11,6 @@ export * from './crowdControl.js';
 export * from './dungeonWorld.js';
 export * from './party.js';
 export * from './partyWire.js';
+export * from './inn.js';
 export * from './post.js';
 export * from './starterProfile.js';

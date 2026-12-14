@@ -39,6 +39,15 @@ import type { CharacterProfile, ChatMessage, EmoteId, QuestState } from '@morato
 import { STARTER_CLASSES, computeCombatPower, questsOfPeriod } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
+import { formatLeft, useNow } from './time';
+
+export interface InnStay {
+  room: number;
+  owner: string;
+  endsAt: number;
+}
+
+const RoomLeft: React.FC<{ stay: InnStay }> = ({ stay }) => <>{formatLeft(Math.max(0, stay.endsAt - useNow(1000)))} 남음</>;
 
 interface Props {
   profile: CharacterProfile;
@@ -47,6 +56,9 @@ interface Props {
   currentChannel: number;
   wsConnected: boolean;
   sunsetActive: boolean;
+  /** The room of the inn this player is in. */
+  innRoom: InnStay | null;
+  onLeaveInn: () => void;
   bgmOn: boolean;
   chats: ChatMessage[];
   questState: QuestState;
@@ -130,6 +142,8 @@ export const PlazaHUD: React.FC<Props> = ({
   worldLight,
   currentChannel,
   sunsetActive,
+  innRoom,
+  onLeaveInn,
   chats,
   questState,
   claimableQuests,
@@ -379,16 +393,23 @@ export const PlazaHUD: React.FC<Props> = ({
           </section>
 
           {/* Top-center: borrowed-day pill */}
-          <button
-            type="button"
-            onClick={onTriggerSunset}
-            disabled={sunsetActive}
-            title="클릭하여 일몰 연출 보기"
-            className={`ph-time ui-panel pointer-events-auto ${sunsetActive ? 'is-sunset' : ''}`}
-          >
-            <Sun className="w-[15px] h-[15px]" />
-            <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
-          </button>
+          {innRoom ? (
+            <div className="ph-time ph-room-left ui-panel pointer-events-auto">
+              <span>{innRoom.room}호실 · <RoomLeft stay={innRoom} /></span>
+              <button type="button" onClick={onLeaveInn}>나가기</button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onTriggerSunset}
+              disabled={sunsetActive}
+              title="클릭하여 일몰 연출 보기"
+              className={`ph-time ui-panel pointer-events-auto ${sunsetActive ? 'is-sunset' : ''}`}
+            >
+              <Sun className="w-[15px] h-[15px]" />
+              <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
+            </button>
+          )}
 
           {/* Top-right: currency + system */}
           <div className="ph-sysbar ui-panel pointer-events-auto" role="toolbar" aria-label="재화와 시스템">
@@ -606,17 +627,28 @@ export const PlazaHUD: React.FC<Props> = ({
                 </div>
               </div>
             </section>
-            <button
-              type="button"
-              onClick={onTriggerSunset}
-              disabled={sunsetActive}
-              className={`ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${
-                sunsetActive ? 'border-ui-point! text-ui-point' : ''
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5 shrink-0" />
-              <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
-            </button>
+            {innRoom ? (
+              <button
+                type="button"
+                onClick={onLeaveInn}
+                className="pointer-events-auto h-[38px] rounded-full bg-ui-point text-ui-point-ink text-[12px] font-extrabold leading-tight whitespace-nowrap tabular-nums cursor-pointer"
+              >
+                나가기
+                <span className="block text-[10.5px] font-semibold"><RoomLeft stay={innRoom} /></span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onTriggerSunset}
+                disabled={sunsetActive}
+                className={`ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${
+                  sunsetActive ? 'border-ui-point! text-ui-point' : ''
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenServer}

@@ -1,5 +1,17 @@
+import type { DungeonZoneId, StarterClassId } from './types.js';
+
 export const PARTY_MAX = 4;
 export const PARTY_CHAT_MAX = 65;
+
+/** A dungeon room someone made, as shown in the list (docs/19-inn-and-rooms.md). */
+export interface DungeonRoom {
+  id: string;
+  zoneId: DungeonZoneId;
+  hostId: string;
+  members: Array<{ id: string; nickname: string; level: number; classId: StarterClassId }>;
+}
+/** Why a room could not be made or joined. `busy`: too many requests at once. */
+export type RoomRefusal = 'gone' | 'full' | 'busy';
 
 /** Pictures a player chooses for their party card and ultimate. Pixel size of the stored JPEG. */
 export const CUSTOM_ART_SIZES = {

@@ -7,7 +7,7 @@ import {
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { accounts, characters, invites, letters, sessions } from '../src/private/db/schema.js';
+import { accounts, characters, innRentals, invites, letters, sessions } from '../src/private/db/schema.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
 import { startPostgres } from './postgres.js';
@@ -37,8 +37,8 @@ async function call(path: string, opts: { body?: unknown; cookie?: string; heade
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function connect(cookie: string, playId: string, headers: Record<string, string> = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}`, {
+async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0) {
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}`, {
     headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
   const messages: any[] = [];
@@ -68,7 +68,7 @@ let sampleProfile: CharacterProfile;
 const play = async (cookie: string) => (await call('/api/play/start', { cookie, body: {} })).body.playId as string;
 
 async function reset() {
-  await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state cascade`);
+  await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state, inn_rentals cascade`);
 }
 
 before(async () => {
@@ -247,23 +247,24 @@ describe('request protection', () => {
   });
 });
 
+const restart = async (options: Parameters<typeof startServer>[1]) => {
+  await server.stop();
+  server = await startServer(loadConfig(env()), options);
+};
+async function online(nickname: string, classId?: string) {
+  const p = await newPlayer(nickname, classId);
+  const playId = await play(p.cookie);
+  const id = p.character.profile.id as string;
+  const conn = await connect(p.cookie, playId);
+  return { ...conn, ...p, id, playId, tell: (msg: object) => conn.ws.send(JSON.stringify(msg)) };
+}
+
 describe('matching and parties', () => {
-  const restart = async (options: Parameters<typeof startServer>[1]) => {
-    await server.stop();
-    server = await startServer(loadConfig(env()), options);
-  };
   before(() => restart({ matchMs: 400, rejoinMs: 400 }));
   beforeEach(reset);
   after(() => restart({}));
 
   const zoneId = 'zone1_forest';
-  async function online(nickname: string, classId?: string) {
-    const p = await newPlayer(nickname, classId);
-    const playId = await play(p.cookie);
-    const id = p.character.profile.id as string;
-    const conn = await connect(p.cookie, playId);
-    return { ...conn, ...p, id, playId, tell: (msg: object) => conn.ws.send(JSON.stringify(msg)) };
-  }
   const names = (m: any) => m.members.map((p: any) => p.nickname).sort();
   type Online = Awaited<ReturnType<typeof online>>;
   async function pair(a: Online, b: Online) {
@@ -477,6 +478,70 @@ describe('matching and parties', () => {
     tab.ws.close();
   });
 
+  it('lists rooms players made and starts them when the host says so', async () => {
+    const [a, b, c, d, e] = [await online('가가'), await online('나나'), await online('다다'), await online('라라'), await online('마마')];
+    const listed = (p: Online) => p.of('rooms').at(-1).rooms;
+    b.tell({ type: 'watch', list: 'rooms' });
+    await wait(50);
+    assert.deepEqual(listed(b), []);
+    a.tell({ type: 'room_create', zoneId: 'nowhere', request: 1 });
+    a.tell({ type: 'room_create', zoneId, request: 1 });
+    await wait(60);
+    const [room] = listed(b);
+    assert.deepEqual([listed(b).length, room.zoneId, room.hostId, room.members.map((m: any) => m.nickname)], [1, zoneId, a.id, ['가가']]);
+    assert.deepEqual([a.of('match_wait')[0].roomId, a.of('match_wait')[0].host, a.of('match_wait')[0].ms], [room.id, a.id, undefined]);
+
+    // Automatic matching never ends up in a made room.
+    e.tell({ type: 'match_join', zoneId, request: 1 });
+    b.tell({ type: 'room_join', roomId: room.id, request: 4 });
+    b.tell({ type: 'room_start' });
+    await wait(500);
+    assert.deepEqual(names(e.of('party_start')[0]), []);
+    assert.equal(a.of('party_start').length + b.of('party_start').length, 0, 'only the host starts');
+    assert.deepEqual(names(a.of('match_wait').at(-1)), ['가가', '나나']);
+
+    c.tell({ type: 'room_join', roomId: 'gone', request: 2 });
+    c.tell({ type: 'room_join', roomId: room.id, request: 3 });
+    d.tell({ type: 'room_join', roomId: room.id, request: 1 });
+    e.tell({ type: 'party_leave' });
+    await wait(60);
+    e.tell({ type: 'room_join', roomId: room.id, request: 2 });
+    await wait(60);
+    assert.deepEqual(c.of('room_refused'), [{ type: 'room_refused', request: 2, reason: 'gone' }]);
+    assert.deepEqual(e.of('room_refused'), [{ type: 'room_refused', request: 2, reason: 'full' }]);
+
+    // The host leaves: the next one takes over. A lost connection gives up the place.
+    a.tell({ type: 'match_cancel' });
+    d.ws.terminate();
+    await wait(80);
+    assert.equal(b.of('match_wait').at(-1).host, b.id);
+    assert.deepEqual(listed(b)[0].members.map((m: any) => m.nickname), ['나나', '다다']);
+    b.tell({ type: 'room_start' });
+    await wait(60);
+    assert.ok(c.of('match_wait').at(-1).ms <= 400);
+    await wait(450);
+    assert.deepEqual([names(b.of('party_start')[0]), names(c.of('party_start')[0]), c.of('party_start')[0].request], [['다다'], ['나나'], 3]);
+    assert.equal(a.of('party_start').length, 0);
+    assert.deepEqual(listed(b), []);
+
+    // The last one leaving closes the room.
+    a.tell({ type: 'room_create', zoneId, request: 9 });
+    await wait(50);
+    assert.equal(listed(b).length, 1);
+    a.tell({ type: 'match_cancel' });
+    b.tell({ type: 'watch' });
+    await wait(50);
+    const seen = b.of('rooms').length;
+    assert.deepEqual(listed(b), []);
+    for (let i = 0; i < 12; i++) c.tell({ type: 'room_join', roomId: 'gone', request: 50 + i });
+    await wait(50);
+    assert.equal(c.of('room_refused').at(-1).reason, 'busy', 'never left without an answer');
+    a.tell({ type: 'room_create', zoneId, request: 10 });
+    await wait(50);
+    assert.equal(b.of('rooms').length, seen, 'no updates after closing the list');
+    for (const p of [a, b, c, e]) p.ws.close();
+  });
+
   it('stores pictures and shows them only within the party', async () => {
     const [a, b] = [await online('가가'), await online('나나')];
     const jpeg = (width: number, height: number) => {
@@ -504,6 +569,127 @@ describe('matching and parties', () => {
     await wait(50);
     assert.deepEqual(b.of('party_art'), [{ type: 'party_art', id: a.id }]);
     assert.deepEqual((await call('/api/art', { cookie: a.cookie })).body, { cutIn: jpeg(1560, 390) });
+    a.ws.close();
+    b.ws.close();
+  });
+});
+
+describe('inn', () => {
+  // An hour lasts 1.5 seconds.
+  before(() => restart({ innHourMs: 1500, matchMs: 100 }));
+  beforeEach(async () => {
+    await reset();
+    await restart({ innHourMs: 1500, matchMs: 100 });
+  });
+  after(() => restart({}));
+
+  it('rents a room once a day, lets others in and empties it when the time is up', async () => {
+    const [a, b, c] = [await online('가가'), await online('나나'), await online('다다')];
+    c.tell({ type: 'watch', list: 'inn' });
+    for (const bad of [{ room: 6, hours: 1 }, { room: 0, hours: 1 }, { room: 1, hours: 4 }, { room: '1', hours: 1 }]) a.tell({ type: 'inn_rent', ...bad });
+    b.tell({ type: 'inn_enter', room: 2 });
+    await wait(60);
+    assert.deepEqual(b.of('inn_refused'), [{ type: 'inn_refused', reason: 'ended' }], 'only rented rooms can be entered');
+    assert.deepEqual(c.of('inn').at(-1), { type: 'inn', waitMs: 0, rooms: [] });
+
+    a.tell({ type: 'inn_rent', room: 2, hours: 1 });
+    await wait(100);
+    const { room, players } = a.of('place')[0];
+    assert.deepEqual([room.room, room.ownerId, room.owner, players.map((p: any) => p.id)], [2, a.id, '가가', [a.id]]);
+    assert.ok(room.msLeft > 1000 && room.msLeft <= 1500);
+    assert.ok(c.of('player_leave').some((m) => m.id === a.id));
+    assert.deepEqual(c.of('inn').at(-1).rooms.map((r: any) => [r.room, r.owner, r.guests]), [[2, '가가', 1]]);
+    b.tell({ type: 'inn_rent', room: 2, hours: 1 });
+    a.tell({ type: 'inn_rent', room: 3, hours: 1 });
+    await wait(100);
+    assert.equal(b.of('inn_refused').at(-1).reason, 'taken');
+    assert.equal(a.of('inn_refused').at(-1).reason, 'used');
+
+    b.tell({ type: 'inn_enter', room: 2 });
+    await wait(60);
+    assert.ok(a.of('player_join').some((m) => m.player.id === b.id));
+    assert.deepEqual(b.of('place')[0].players.map((p: any) => p.nickname).sort(), ['가가', '나나']);
+
+    // Movement, poses and talk stay inside.
+    for (const p of [b, c]) p.messages.length = 0;
+    a.tell({ type: 'move', x: 300, y: 450, facing: 1, moving: false });
+    a.tell({ type: 'emote', emote: 'sit' });
+    a.tell({ type: 'chat', text: '우리끼리', room: 2 });
+    c.tell({ type: 'chat', text: '늦게 도착한 방 이야기', room: 2 });
+    await wait(200);
+    assert.deepEqual([b.of('tick').length, b.of('player_emote').length, b.of('chat').length], [1, 1, 1]);
+    assert.equal(c.of('tick').length + c.of('player_emote').length + c.of('chat').length, 0);
+    c.tell({ type: 'move', x: 300, y: 450, facing: 1, moving: false });
+    await wait(200);
+    assert.equal(b.of('tick').length, 1, 'nothing from the plaza either');
+
+    // Time is up.
+    await wait(900);
+    for (const p of [a, b]) {
+      assert.equal(p.of('place').at(-1).room, undefined);
+      assert.equal(p.of('place').at(-1).players.length >= 2, true);
+    }
+    assert.deepEqual(c.of('inn').at(-1).rooms, []);
+    a.tell({ type: 'inn_rent', room: 4, hours: 1 });
+    await wait(100);
+    assert.equal(a.of('inn_refused').at(-1).reason, 'used', 'not twice on one day');
+    assert.equal(c.of('chat').length, 0);
+    for (const p of [a, b, c]) p.ws.close();
+  });
+
+  it('gives a room to one of two simultaneous renters and a renter only one room', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    a.tell({ type: 'inn_rent', room: 1, hours: 1 });
+    b.tell({ type: 'inn_rent', room: 1, hours: 1 });
+    await wait(120);
+    assert.equal(a.of('place').length + b.of('place').length, 1);
+    const [winner, loser] = a.of('place').length ? [a, b] : [b, a];
+    assert.equal(loser.of('inn_refused')[0].reason, 'taken');
+    loser.tell({ type: 'inn_rent', room: 4, hours: 1 });
+    loser.tell({ type: 'inn_rent', room: 5, hours: 1 });
+    await wait(120);
+    assert.equal((await server.db.select().from(innRentals)).length, 2);
+    winner.ws.close();
+    loser.ws.close();
+  });
+
+  it('keeps rentals across a restart and brings a reconnecting player back in', async () => {
+    const a = await online('가가');
+    a.tell({ type: 'inn_rent', room: 5, hours: 3 });
+    await wait(100);
+    await restart({ innHourMs: 1500, matchMs: 100 });
+    const back = await connect(a.cookie, a.playId, {}, 5);
+    assert.equal(back.of('welcome')[0].room.room, 5);
+    assert.deepEqual(back.of('welcome')[0].recentChats, []);
+    const elsewhere = await connect(a.cookie, a.playId, {}, 3);
+    assert.equal(elsewhere.of('welcome')[0].room, undefined, 'not into a room nobody rented');
+    elsewhere.ws.send(JSON.stringify({ type: 'watch', list: 'inn' }));
+    await wait(60);
+    const shown = elsewhere.of('inn')[0];
+    assert.ok(shown.waitMs > 2000);
+    assert.deepEqual(shown.rooms.map((r: any) => [r.room, r.owner, r.guests]), [[5, '가가', 0]]);
+    elsewhere.ws.close();
+  });
+
+  it('returns hunters to their room, or to the plaza when its time ran out', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    a.tell({ type: 'inn_rent', room: 1, hours: 1 });
+    await wait(80);
+    b.tell({ type: 'inn_enter', room: 1 });
+    await wait(50);
+    b.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest' });
+    await wait(50);
+    assert.ok(a.of('player_leave').some((m) => m.id === b.id));
+    b.tell({ type: 'party_leave' });
+    await wait(50);
+    assert.equal(a.of('player_join').filter((m) => m.player.id === b.id).length, 3, 'arrived in the plaza, in the room and back from the hunt');
+    b.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest' });
+    await wait(1400);
+    assert.equal(b.of('place').at(-1).room, undefined);
+    a.messages.length = 0;
+    b.tell({ type: 'party_leave' });
+    await wait(50);
+    assert.ok(a.of('player_join').some((m) => m.player.id === b.id), 'both are in the plaza again');
     a.ws.close();
     b.ws.close();
   });

@@ -1,4 +1,5 @@
-import { DUNGEON_ZONES, PARTY_MAX, type DungeonZoneId, type PlazaPlayerSnapshot, type Seat } from '@moratorium/shared';
+import { randomUUID } from 'node:crypto';
+import { DUNGEON_ZONES, PARTY_MAX, type DungeonRoom, type DungeonZoneId, type PlazaPlayerSnapshot, type RoomRefusal, type Seat } from '@moratorium/shared';
 import { createHunt, type Hunt } from './hunt.js';
 
 /** How long the first player of a room waits for others (docs/17-auto-match.md). */
@@ -9,8 +10,11 @@ const PROBE_MS = 2_000;
 export const REJOIN_MS = 20_000;
 
 interface Room {
+  id: string;
   zoneId: DungeonZoneId;
-  startsAt: number;
+  /** Set when a player made the room: it is listed and starts when they say so. Other rooms start by themselves. */
+  host?: string;
+  startsAt?: number;
   /** Character id → the request it waits with, echoed so an answer to a cancelled request is recognised. */
   waiting: Map<string, number>;
   timers: NodeJS.Timeout[];
@@ -46,6 +50,8 @@ interface Deps {
   sendRaw: (characterId: string, data: string) => void;
   /** The character left the plaza for a dungeon. */
   onEnter: (characterId: string) => void;
+  /** The list of rooms made by players changed. */
+  onRooms: () => void;
 }
 
 export const isZoneId = (v: unknown): v is DungeonZoneId => typeof v === 'string' && Object.hasOwn(DUNGEON_ZONES, v);
@@ -54,8 +60,8 @@ export const isZoneId = (v: unknown): v is DungeonZoneId => typeof v === 'string
  * Waiting rooms and running parties, in memory only. A character is in at most one of them. A party of two or more
  * shares one dungeon (hunt.ts); whoever hunts alone computes everything in their own client.
  */
-export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connected, probe, answered, send, sendRaw, onEnter }: Deps) {
-  const rooms = new Set<Room>();
+export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connected, probe, answered, send, sendRaw, onEnter, onRooms }: Deps) {
+  const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
   const partyOf = new Map<string, Party>();
 
@@ -68,8 +74,31 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
 
   function announce(room: Room) {
     const members = [...room.waiting.keys()].map((id) => connected(id)?.info).filter(Boolean);
-    const ms = Math.max(0, room.startsAt - Date.now());
-    for (const [id, request] of room.waiting) send(id, { type: 'match_wait', request, ms, members });
+    const ms = room.startsAt === undefined ? undefined : Math.max(0, room.startsAt - Date.now());
+    const made = room.host && { roomId: room.id, host: room.host };
+    for (const [id, request] of room.waiting) send(id, { type: 'match_wait', request, zoneId: room.zoneId, ms, ...made, members });
+    if (room.host) onRooms();
+  }
+
+  function open(zoneId: DungeonZoneId, host?: string): Room {
+    const room: Room = { id: randomUUID(), zoneId, host, waiting: new Map(), timers: [] };
+    rooms.set(room.id, room);
+    return room;
+  }
+
+  function startIn(room: Room, ms: number) {
+    room.startsAt = Date.now() + ms;
+    room.timers = [
+      setTimeout(() => [...room.waiting.keys()].forEach(probe), Math.max(0, ms - PROBE_MS)),
+      setTimeout(() => startRoom(room), ms),
+    ];
+  }
+
+  function put(id: string, room: Room, request: number) {
+    if (roomOf.get(id) !== room) cancel(id);
+    room.waiting.set(id, request);
+    roomOf.set(id, room);
+    announce(room);
   }
 
   function cancel(id: string) {
@@ -77,9 +106,14 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     if (!room) return;
     roomOf.delete(id);
     room.waiting.delete(id);
-    if (room.waiting.size) return announce(room);
+    if (room.waiting.size) {
+      // Whoever waited longest takes over.
+      if (room.host === id) [room.host] = room.waiting.keys();
+      return announce(room);
+    }
     room.timers.forEach(clearTimeout);
-    rooms.delete(room);
+    rooms.delete(room.id);
+    if (room.host) onRooms();
   }
 
   function start(zoneId: DungeonZoneId, ids: string[]) {
@@ -99,7 +133,8 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
   }
 
   function startRoom(room: Room) {
-    rooms.delete(room);
+    rooms.delete(room.id);
+    if (room.host) onRooms();
     const ready = [...room.waiting.keys()].filter(answered);
     for (const id of room.waiting.keys()) roomOf.delete(id);
     const party = start(room.zoneId, ready);
@@ -108,32 +143,50 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     }
   }
 
+  /** Automatic matching. Asking again after a reconnect keeps the place. */
   function join(id: string, zoneId: DungeonZoneId, request: number) {
     const current = roomOf.get(id);
-    if (current?.zoneId === zoneId) {
-      // Asked again after a reconnect.
-      current.waiting.set(id, request);
-      return announce(current);
-    }
-    cancel(id);
-    let room = [...rooms].find((r) => r.zoneId === zoneId && r.waiting.size < PARTY_MAX);
+    if (current && !current.host && current.zoneId === zoneId) return put(id, current, request);
+    let room = [...rooms.values()].find((r) => !r.host && r.zoneId === zoneId && r.waiting.size < PARTY_MAX);
     if (!room) {
-      const opened: Room = {
-        zoneId,
-        startsAt: Date.now() + matchMs,
-        waiting: new Map(),
-        timers: [
-          setTimeout(() => [...opened.waiting.keys()].forEach(probe), Math.max(0, matchMs - PROBE_MS)),
-          setTimeout(() => startRoom(opened), matchMs),
-        ],
-      };
-      rooms.add(opened);
-      room = opened;
+      room = open(zoneId);
+      startIn(room, matchMs);
     }
-    room.waiting.set(id, request);
-    roomOf.set(id, room);
+    put(id, room, request);
+  }
+
+  function createRoom(id: string, zoneId: DungeonZoneId, request: number) {
+    const current = roomOf.get(id);
+    // The same request again: its answer was lost with the connection.
+    const again = current?.host === id && current.waiting.get(id) === request;
+    put(id, again ? current : open(zoneId, id), request);
+  }
+
+  function joinRoom(id: string, roomId: string, request: number) {
+    const room = rooms.get(roomId);
+    const refuse = (reason: RoomRefusal) => send(id, { type: 'room_refused', request, reason });
+    if (!room?.host) return refuse('gone');
+    if (!room.waiting.has(id) && room.waiting.size >= PARTY_MAX) return refuse('full');
+    put(id, room, request);
+  }
+
+  /** The host starts; a moment is left to find out whose connection still answers. */
+  function startMade(id: string) {
+    const room = roomOf.get(id);
+    if (room?.host !== id || room.startsAt !== undefined) return;
+    startIn(room, Math.min(PROBE_MS, matchMs));
     announce(room);
   }
+
+  const listRooms = (): DungeonRoom[] =>
+    [...rooms.values()].flatMap(({ id, zoneId, host, waiting }) => {
+      if (!host) return [];
+      const members = [...waiting.keys()].flatMap((memberId) => {
+        const info = connected(memberId)?.info;
+        return info ? [{ id: memberId, nickname: info.nickname, level: info.level, classId: info.classId }] : [];
+      });
+      return members.length ? [{ id, zoneId, hostId: host, members }] : [];
+    });
 
   function toOthers(id: string, payload: unknown) {
     const party = partyOf.get(id);
@@ -159,6 +212,10 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
 
   return {
     join,
+    createRoom,
+    joinRoom,
+    startMade,
+    listRooms,
     cancel,
     leave,
     toOthers,
@@ -196,7 +253,7 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
       }
     },
     close() {
-      for (const room of rooms) room.timers.forEach(clearTimeout);
+      for (const room of rooms.values()) room.timers.forEach(clearTimeout);
       for (const party of partyOf.values()) party.hunt?.close();
       for (const party of partyOf.values()) for (const m of party.members.values()) clearTimeout(m.away);
     },

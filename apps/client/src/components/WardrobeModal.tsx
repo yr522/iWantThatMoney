@@ -36,7 +36,7 @@ const SLOT_ACCENT: Record<EquipSlot, string> = {
   head: '#7A4FB0',
   face: '#B04F8A',
   neck: '#B0714F',
-  top: '#E5A032',
+  top: '#B3262E',
   bottom: '#4F9E78',
   gloves: '#4F86B0',
   shoes: '#8A6B3C',
@@ -92,7 +92,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
       onClose={onClose}
       footer={
         <>
-          <span className="mr-auto text-[12px] text-[#4A5170] flex items-center gap-2">
+          <span className="mr-auto text-[12px] text-[#4A453D] flex items-center gap-2">
             {savedToast ? (
               <span className="text-[#2F7D5B] font-bold flex items-center gap-1">
                 <Check className="w-3.5 h-3.5" /> 저장되었습니다
@@ -104,21 +104,21 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
           <button
             type="button"
             onClick={handleDownloadCard}
-            className="px-3 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> 카드 저장
           </button>
           <button
             type="button"
             onClick={handleReset}
-            className="px-4 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] cursor-pointer"
+            className="px-4 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] cursor-pointer"
           >
             초기화
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer"
+            className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer"
           >
             적용
           </button>
@@ -126,11 +126,11 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
       }
     >
       <div className="flex flex-col sm:flex-row gap-4 items-start">
-        {/* Left Avatar Preview (flat #F3ECDD, zero gradient) */}
+        {/* Left Avatar Preview (flat #EFE9DD, zero gradient) */}
         <div className="w-full sm:w-[196px] shrink-0">
-          <div className="h-[296px] bg-[#F3ECDD] border border-[#D9C5A0] rounded-xl relative flex flex-col items-center justify-center overflow-hidden">
+          <div className="h-[296px] bg-[#EFE9DD] border border-[#C9BFAC] rounded-xl relative flex flex-col items-center justify-center overflow-hidden">
             <AvatarPreviewCanvas appearance={draft} scale={1.9} state="idle" />
-            <div className="absolute inset-x-0 bottom-3 text-center text-[12px] font-bold text-[#4A5170]">
+            <div className="absolute inset-x-0 bottom-3 text-center text-[12px] font-bold text-[#4A453D]">
               {profile.nickname}
             </div>
           </div>
@@ -138,7 +138,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
 
         {/* Right Tabs + Tall Horizontal Cards / Dye */}
         <div className="flex-1 min-w-0 w-full">
-          <div className="inline-flex flex-wrap bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5 mb-3">
+          <div className="inline-flex flex-wrap bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5 mb-3">
             {(
               [
                 { id: 'hair', label: '헤어' },
@@ -152,8 +152,8 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                 onClick={() => setTab(t.id)}
                 className={`px-3 py-1.5 rounded-lg text-[13px] cursor-pointer ${
                   tab === t.id
-                    ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
-                    : 'text-[#4A5170] font-semibold'
+                    ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
+                    : 'text-[#4A453D] font-semibold'
                 }`}
               >
                 {t.label}
@@ -171,17 +171,17 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                     key={hs.id}
                     type="button"
                     onClick={() => setDraft((d) => ({ ...d, hairStyle: hs.id as HairStyleId }))}
-                    className={`relative flex-none w-[112px] h-[244px] rounded-xl bg-[#F3ECDD] overflow-hidden flex flex-col justify-between p-0 text-left cursor-pointer ${
-                      active ? 'border-2 border-[#E5A032]' : 'border border-[#EADFC8]'
+                    className={`relative flex-none w-[112px] h-[244px] rounded-xl bg-[#EFE9DD] overflow-hidden flex flex-col justify-between p-0 text-left cursor-pointer ${
+                      active ? 'border-2 border-[#B3262E]' : 'border border-[#E3DCCD]'
                     }`}
                   >
-                    <div className="h-[3px] w-full bg-[#8A8DA0]" />
+                    <div className="h-[3px] w-full bg-[#6E685E]" />
                     <div className="flex-1 flex items-center justify-center pointer-events-none">
                       <AvatarPreviewCanvas appearance={{ ...draft, hairStyle: hs.id as HairStyleId }} scale={1.15} state="idle" />
                     </div>
-                    <div className="bg-[#1A2238]/85 text-white px-2 py-2">
+                    <div className="bg-[#1E1E1E]/85 text-white px-2 py-2">
                       <div className="text-[12px] font-bold truncate">{hs.name}</div>
-                      <div className="text-[11px] text-[#F2D694] mt-0.5">{active ? '착용 중' : '보유'}</div>
+                      <div className="text-[11px] text-[#EADFC6] mt-0.5">{active ? '착용 중' : '보유'}</div>
                     </div>
                   </button>
                 );
@@ -209,7 +209,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
             return (
               <div>
                 {SLOT_DEFS[slot].hideable && (
-                  <label className="flex items-center gap-2 mb-2 text-[12px] font-semibold text-[#4A5170] cursor-pointer select-none">
+                  <label className="flex items-center gap-2 mb-2 text-[12px] font-semibold text-[#4A453D] cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={isHidden}
@@ -219,11 +219,11 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                           hiddenCosmetics: { ...(d.hiddenCosmetics ?? {}), [slot]: e.target.checked },
                         }))
                       }
-                      className="w-4 h-4 accent-[#E5A032]"
+                      className="w-4 h-4 accent-[#B3262E]"
                     />
                     {SLOT_DEFS[slot].label} 외형 숨기기
                     {(slot === 'top' || slot === 'bottom') && (
-                      <span className="text-[11px] text-[#8A8DA0]">(기본 의상으로 표시)</span>
+                      <span className="text-[11px] text-[#6E685E]">(기본 의상으로 표시)</span>
                     )}
                   </label>
                 )}
@@ -246,8 +246,8 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                             return next;
                           })
                         }
-                        className={`relative flex-none w-[112px] h-[220px] rounded-xl bg-[#F3ECDD] overflow-hidden flex flex-col justify-between p-0 text-left cursor-pointer ${
-                          active ? 'border-2 border-[#E5A032]' : 'border border-[#EADFC8]'
+                        className={`relative flex-none w-[112px] h-[220px] rounded-xl bg-[#EFE9DD] overflow-hidden flex flex-col justify-between p-0 text-left cursor-pointer ${
+                          active ? 'border-2 border-[#B3262E]' : 'border border-[#E3DCCD]'
                         }`}
                       >
                         <div className="h-[3px] w-full" style={{ backgroundColor: SLOT_ACCENT[slot] }} />
@@ -261,9 +261,9 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                             state="idle"
                           />
                         </div>
-                        <div className="bg-[#1A2238]/85 text-white px-2 py-2">
+                        <div className="bg-[#1E1E1E]/85 text-white px-2 py-2">
                           <div className="text-[12px] font-bold truncate">{card.name}</div>
-                          <div className="text-[11px] text-[#F2D694] mt-0.5">
+                          <div className="text-[11px] text-[#EADFC6] mt-0.5">
                             {active ? (isHidden ? '숨김 중' : '착용 중') : card.id ? subLabel(card.id) : getCosmeticName(slot, null)}
                           </div>
                         </div>
@@ -285,8 +285,8 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                 { label: '의상 보조', key: 'outfitSecondary' as const, presets: OUTFIT_PRESETS },
                 { label: '피부색', key: 'skinColor' as const, presets: SKIN_PRESETS },
               ].map((row) => (
-                <div key={row.key} className="bg-white border border-[#EADFC8] rounded-xl p-2.5 flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-bold text-[#4A5170] w-16 shrink-0">{row.label}</span>
+                <div key={row.key} className="bg-white border border-[#E3DCCD] rounded-xl p-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-bold text-[#4A453D] w-16 shrink-0">{row.label}</span>
                   <div className="flex items-center gap-1.5 flex-wrap flex-1">
                     {row.presets.map((hex) => (
                       <button
@@ -296,8 +296,8 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                         style={{ backgroundColor: hex }}
                         className={`w-6 h-6 rounded-full cursor-pointer ${
                           draft[row.key].toLowerCase() === hex.toLowerCase()
-                            ? 'ring-2 ring-[#E5A032] ring-offset-1'
-                            : 'border border-[#D9C5A0]'
+                            ? 'ring-2 ring-[#B3262E] ring-offset-1'
+                            : 'border border-[#C9BFAC]'
                         }`}
                         title={hex}
                       />
@@ -307,7 +307,7 @@ export const WardrobeModal: React.FC<Props> = ({ profile, initialLook, onClose, 
                     type="color"
                     value={draft[row.key]}
                     onChange={(e) => setDraft((d) => ({ ...d, [row.key]: e.target.value }))}
-                    className="w-7 h-7 rounded border border-[#D9C5A0] bg-white cursor-pointer shrink-0"
+                    className="w-7 h-7 rounded border border-[#C9BFAC] bg-white cursor-pointer shrink-0"
                     title="커스텀 HEX 선택"
                   />
                 </div>

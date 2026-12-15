@@ -12,8 +12,8 @@ type Props = Omit<React.ComponentProps<typeof MailModal>, 'onLetters'> & {
   session?: OnlineSession;
 };
 
-const field='block w-full rounded-lg border border-[#d7c7ab] bg-white/80 p-2 text-sm text-[#28233a]';
-const button='rounded-lg bg-[#28233a] text-white font-bold px-3 py-2 cursor-pointer disabled:opacity-40 disabled:cursor-default';
+const field='block w-full rounded-lg border border-[#d7c7ab] bg-white/80 p-2 text-sm text-[#2A2622]';
+const button='rounded-lg bg-[#2A2622] text-white font-bold px-3 py-2 cursor-pointer disabled:opacity-40 disabled:cursor-default';
 const blank:Draft={to:'',title:'',body:'',items:[],paper:'plain'};
 
 export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:Props) {
@@ -57,12 +57,12 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
   if(view==='reward') return <MailModal {...rewards} onClose={onClose} onLetters={()=>setView('read')} />;
   return <DraggableModalShell title={compose?'마을 우체통':'우편'} eyebrow="Post Office" onClose={()=>{if(!busy)onClose();}}>
     <div className="space-y-3 text-[13px] text-[#29243b]">
-      <nav className="flex gap-1 bg-[#efe8da] p-1 rounded-xl">
+      <nav className="flex gap-1 bg-[#ECE6DA] p-1 rounded-xl">
         {[[ 'read','받은 편지 '+inbox.length],['reward','보상 우편'],...(compose?[['write','편지 쓰기']]:[])].map(([id,name])=>
           <button key={id} disabled={busy} onClick={()=>{setView(id);setNotice('');setConfirm(false);}}
             className={'flex-1 rounded-lg py-2 font-bold cursor-pointer '+(view===id?'bg-white shadow-sm':'')}>{name}</button>)}
       </nav>
-      {busy && <p role="status" className="font-bold text-[#4A5170]">우체국에서 확인하는 중이에요…</p>}
+      {busy && <p role="status" className="font-bold text-[#4A453D]">우체국에서 확인하는 중이에요…</p>}
       {notice && <p role="status" className="font-bold text-[#85452f]">{notice}</p>}
       {view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0">
         <div className="flex gap-2">
@@ -91,7 +91,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
               onChange={e=>update({items:draft.items.map(a=>a===i?{...a,qty:Number(e.target.value)}:a)})}/>
             <button onClick={()=>setCount(i.key,0)}>빼기</button></div>;
         })}
-        <div aria-live="polite" className="rounded-lg bg-[#efe8da] p-3 text-xs space-y-1 tabular-nums">
+        <div aria-live="polite" className="rounded-lg bg-[#ECE6DA] p-3 text-xs space-y-1 tabular-nums">
           <div className="flex justify-between"><span>첨부 평가액 {quote?.value.toLocaleString() ?? '—'}G</span>
             <strong>발송 수수료 {MAIL_FEE_PERCENT}% · {quote?.fee.toLocaleString() ?? '—'}G</strong></div>
           <div className="flex justify-between"><span>{paper.price ? paper.name+' 1장 별도 사용' : '기본 편지지 무료'}</span>

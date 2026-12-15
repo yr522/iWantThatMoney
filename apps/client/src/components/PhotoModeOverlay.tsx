@@ -53,7 +53,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between p-4">
       <div className="flex justify-between items-center">
-        <div className="pointer-events-auto fantasy-navy-glass px-4 py-2 rounded-xl text-xs font-bold text-[#F3D17A] flex items-center gap-2">
+        <div className="pointer-events-auto fantasy-navy-glass px-4 py-2 rounded-xl text-xs font-bold text-[#EBD7D2] flex items-center gap-2">
           <Camera className="w-4 h-4" /> 포토 스튜디오 모드 (HUD 숨김)
         </div>
         <button
@@ -80,7 +80,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
               key={l.id}
               onClick={() => handleLight(l.id)}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
-                lighting === l.id ? 'bg-[#1E2944] text-[#F3D17A]' : 'bg-[#F3EAD8] text-[#5C4E3E]'
+                lighting === l.id ? 'bg-[#1E1E1E] text-[#EBD7D2]' : 'bg-[#F3EAD8] text-[#5C4E3E]'
               }`}
             >
               {l.icon} {l.label}
@@ -98,7 +98,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
             step={0.05}
             value={zoom}
             onChange={(e) => handleZoom(Number(e.target.value))}
-            className="w-24 accent-[#C9963B]"
+            className="w-24 accent-[#B3262E]"
           />
         </div>
 
@@ -108,7 +108,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
             <button
               key={em}
               onClick={() => onEmote(em)}
-              className="px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#DFC79A] text-xs font-bold cursor-pointer"
+              className="px-2 py-1.5 rounded-lg bg-[#FBF9F4] border border-[#D2C6AF] text-xs font-bold cursor-pointer"
             >
               {em === 'wave' ? '👋' : em === 'heart' ? '💛' : em === 'cheer' ? '✨' : '🪑'}
             </button>
@@ -121,7 +121,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
             <Camera className="w-3.5 h-3.5" /> 광장 스냅샷 저장
           </button>
           <button onClick={handleCard} className="fantasy-btn-navy px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer">
-            <Download className="w-3.5 h-3.5 text-[#F3D17A]" /> X 프로필 카드
+            <Download className="w-3.5 h-3.5 text-[#EBD7D2]" /> X 프로필 카드
           </button>
         </div>
       </div>

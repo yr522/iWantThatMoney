@@ -1,5 +1,5 @@
 /* ==========================================================================
-   UI COLOR THEME — "Dusk Plum" (UI remake 2026-12, docs/assets/ui-remake)
+   UI COLOR THEME — "Ledger" (theme 2026-12-15, docs/22-theme-2027.md)
    --------------------------------------------------------------------------
    ★ To swap the whole palette, edit ONLY the HEX values in the "EDIT THESE" block:
      a preset sets the 4 palette colors (main / sub / point / point-ink); the 2 status
@@ -10,45 +10,116 @@
      --theme-main   60%  panel surfaces
      --theme-sub    30%  text · icons · secondary surfaces
      --theme-point  10%  primary CTA · selection · progress · alert dots
+   Works for light (paper) and dark mains: derived colors mix main with sub, never with #000.
    Presets that were evaluated (copy a line set to switch):
+     Ledger         main #F4F1EA  sub #1E1E1E  point #B3262E  point-ink #FBF5EE   ← current
      Dusk Plum      main #2A2238  sub #F1E9DD  point #F0A35E  point-ink #2A1A0C
      Midnight Ink   main #1E2433  sub #E9ECF2  point #F2B84B  point-ink #2A1E08
      Carbon Lime    main #242622  sub #F7F8F2  point #C9F46B  point-ink #1C2410
      Petrol Ice     main #17393A  sub #F2FFFE  point #9DF1ED  point-ink #0E2626
      Mauve Electric main #514654  sub #FFF8FC  point #FF91C8  point-ink #3A1028
-   Scope: currently applied to the Plaza HUD and the Inventory/Enhance window
-   (DraggableModalShell tone="theme"). Other windows still use the legacy
-   cream tokens in index.css until they are remade.
+   Scope: the Plaza HUD and the Inventory/Enhance window (DraggableModalShell tone="theme").
+   Other windows use the legacy tokens in index.css, retuned to the same paper/ink/wax.
    ========================================================================== */
 :root {
   /* ---- EDIT THESE ---- */
-  --theme-main: #2A2238;
-  --theme-sub: #F1E9DD;
-  --theme-point: #F0A35E;
-  --theme-point-ink: #2A1A0C; /* text/icon color placed ON the point color */
-  --theme-danger: #E8797F;     /* desaturated status color (errors, HP) */
-  --theme-success: #8FD1A8;    /* desaturated status color (success, set bonus) */
+  --theme-main: #F4F1EA;       /* ledger paper */
+  --theme-sub: #1E1E1E;        /* ink */
+  --theme-point: #B3262E;      /* red wax seal — the one red dot */
+  --theme-point-ink: #FBF5EE; /* text/icon color placed ON the point color */
+  --theme-danger: #A8323A;     /* status color (errors, HP) */
+  --theme-success: #3E7A55;    /* status color (success, set bonus) */
 
   /* ---- DERIVED (do not edit) ---- */
-  --ui-panel: color-mix(in srgb, var(--theme-main) 90%, transparent);
+  --ui-panel: color-mix(in srgb, var(--theme-main) 96%, transparent);
   --ui-panel-solid: var(--theme-main);
-  --ui-raised: color-mix(in srgb, var(--theme-main) 86%, var(--theme-sub));
-  --ui-raised-2: color-mix(in srgb, var(--theme-main) 78%, var(--theme-sub));
-  --ui-sunken: color-mix(in srgb, var(--theme-main) 72%, #000);
-  --ui-line: color-mix(in srgb, var(--theme-sub) 16%, transparent);
-  --ui-line-strong: color-mix(in srgb, var(--theme-sub) 28%, transparent);
-  --ui-hover: color-mix(in srgb, var(--theme-sub) 9%, transparent);
+  --ui-raised: color-mix(in srgb, var(--theme-main) 95%, var(--theme-sub));
+  --ui-raised-2: color-mix(in srgb, var(--theme-main) 89%, var(--theme-sub));
+  --ui-sunken: color-mix(in srgb, var(--theme-main) 92%, var(--theme-sub));
+  --ui-line: color-mix(in srgb, var(--theme-sub) 22%, transparent);
+  --ui-line-strong: color-mix(in srgb, var(--theme-sub) 55%, transparent);
+  --ui-hover: color-mix(in srgb, var(--theme-sub) 7%, transparent);
   --ui-text: var(--theme-sub);
-  --ui-text-2: color-mix(in srgb, var(--theme-sub) 74%, transparent);
-  --ui-text-3: color-mix(in srgb, var(--theme-sub) 52%, transparent);
+  --ui-text-2: color-mix(in srgb, var(--theme-sub) 76%, transparent);
+  --ui-text-3: color-mix(in srgb, var(--theme-sub) 66%, transparent);
   --ui-point: var(--theme-point);
-  --ui-point-hover: color-mix(in srgb, var(--theme-point) 82%, #fff);
-  --ui-point-soft: color-mix(in srgb, var(--theme-point) 20%, transparent);
+  --ui-point-hover: color-mix(in srgb, var(--theme-point) 82%, #000); /* darker, so light text stays readable */
+  --ui-point-soft: color-mix(in srgb, var(--theme-point) 14%, transparent);
   --ui-point-ink: var(--theme-point-ink);
   --ui-danger: var(--theme-danger);
   --ui-success: var(--theme-success);
-  --ui-scrim: color-mix(in srgb, var(--theme-main) 55%, #000 20%);
-  --ui-shadow: 0 10px 28px -14px color-mix(in srgb, var(--theme-main) 70%, #000);
+  --ui-scrim: color-mix(in srgb, var(--theme-sub) 45%, transparent);
+  --ui-shadow: 0 10px 26px -14px color-mix(in srgb, var(--theme-sub) 60%, transparent);
+  /* Ledger rule: a hairline drawn inside the border, like a printed form. */
+  --ui-inner-rule: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px var(--ui-line);
+  --ui-radius: 4px;
+}
+
+/* ---------- Ledger frame: every window is a printed form ----------
+   Square corners, an ink border with a hairline inside it, and a double rule under the title. */
+.ledger-sheet {
+  border-radius: var(--ui-radius);
+  box-shadow:
+    inset 0 0 0 4px var(--theme-main),
+    inset 0 0 0 5px color-mix(in srgb, var(--theme-sub) 22%, transparent),
+    0 22px 48px -20px rgba(0, 0, 0, 0.6);
+}
+/* Faint ledger rules on the paper, and square corners for everything inside a window
+   (pills stay pills: rounded-full is not touched). Unlayered so it beats Tailwind's radius utilities. */
+.ledger-sheet {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 27px,
+    color-mix(in srgb, var(--theme-sub) 5%, transparent) 27px 28px
+  );
+}
+.ledger-sheet :is(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl) {
+  border-radius: var(--ui-radius);
+}
+.ledger-head {
+  border-bottom-width: 3px;
+  border-bottom-style: double;
+  border-bottom-color: color-mix(in srgb, var(--theme-sub) 45%, transparent);
+}
+
+/* ---------- Cursors (set by src/cursors.ts) ----------
+   Unlayered on purpose: it must beat Tailwind's cursor-* utilities, which are mapped here to the
+   theme's pictures. Each var() keeps the system cursor as fallback. Later rules win ties. */
+html,
+body,
+button,
+select,
+label,
+.cursor-default {
+  cursor: var(--cursor-default, default);
+}
+/* Anything that can be pressed — unless it asks for another cursor or is switched off. */
+:is(button, a[href], summary, select, [role='button'], [role='tab'], .cursor-pointer):not(
+    [aria-disabled='true'], :disabled, .cursor-grab, .cursor-grabbing, .cursor-move, .cursor-not-allowed, .cursor-default, .cursor-wait
+  ) {
+  cursor: var(--cursor-pointer, pointer);
+}
+:is(input:not([type='button'], [type='submit'], [type='reset'], [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='image']), textarea, [contenteditable='true'], .cursor-text):not(:disabled, [readonly]) {
+  cursor: var(--cursor-text, text);
+}
+.cursor-grab {
+  cursor: var(--cursor-grab, grab);
+}
+.cursor-grabbing,
+.cursor-grab:active {
+  cursor: var(--cursor-grabbing, grabbing);
+}
+.cursor-move {
+  cursor: var(--cursor-move, move);
+}
+:is(:disabled, [aria-disabled='true']):not(.cursor-default),
+.cursor-not-allowed {
+  cursor: var(--cursor-not-allowed, not-allowed);
+}
+.cursor-wait,
+.cursor-progress,
+[aria-busy='true'] {
+  cursor: var(--cursor-wait, wait);
 }
 
 /* Tailwind color utilities → bg-ui-panel, text-ui-text-2, border-ui-line, ... */
@@ -75,9 +146,9 @@
 /* ---------- Shared themed primitives ---------- */
 .ui-panel {
   background: var(--ui-panel);
-  border: 1px solid var(--ui-line);
-  border-radius: 12px;
-  box-shadow: var(--ui-shadow);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-inner-rule), var(--ui-shadow);
   color: var(--ui-text);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
@@ -90,24 +161,27 @@
   align-items: center;
   justify-content: center;
   gap: 0.5em;
-  border-radius: 10px;
+  border-radius: var(--ui-radius);
   font-weight: 700;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition:
     background-color 140ms var(--ui-ease-soft),
     border-color 140ms var(--ui-ease-soft),
     transform var(--ui-press) var(--ui-ease-soft);
 }
+/* The red wax seal: the only red on screen, slightly raised. */
 .ui-btn-point {
   background: var(--ui-point);
   color: var(--ui-point-ink);
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--ui-point) 70%, #000);
+  border-radius: 9999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.18);
 }
 .ui-btn-point:hover:not(:disabled) { background: var(--ui-point-hover); }
 .ui-btn-sub {
   background: var(--ui-raised);
   color: var(--ui-text);
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-line-strong);
 }
 .ui-btn-sub:hover:not(:disabled) { background: var(--ui-raised-2); border-color: var(--ui-line-strong); }
 .ui-btn-ghost {
@@ -124,7 +198,7 @@
   background: var(--ui-raised);
   color: var(--ui-text-3);
   border-color: var(--ui-line);
-  cursor: not-allowed;
+  cursor: var(--cursor-not-allowed, not-allowed);
 }
 .ui-btn-point:focus-visible,
 .ui-btn-sub:focus-visible,

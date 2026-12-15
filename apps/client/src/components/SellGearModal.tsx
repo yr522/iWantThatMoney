@@ -30,25 +30,25 @@ export const SellGearModal: React.FC<Props> = ({ profile, onClose, onSellEquipme
       )}
 
       <div className="space-y-3">
-        <div className="bg-white border border-[#EADFC8] rounded-xl p-3 text-[12px] text-[#4A5170]">
+        <div className="bg-white border border-[#E3DCCD] rounded-xl p-3 text-[12px] text-[#4A453D]">
           장비는 감정가에 바로 팔립니다. 수수료 {Math.round(MARKET_FEE_RATE * 100)}%를 뺀 골드를 받으며, 강화 단계는 가격에 반영되지 않습니다.
         </div>
         <div className="max-h-[240px] overflow-y-auto no-scrollbar space-y-2">
           {inventory.length === 0 ? (
-            <div className="bg-white border border-[#EADFC8] rounded-xl p-8 text-center text-[13px] text-[#8A8DA0]">
+            <div className="bg-white border border-[#E3DCCD] rounded-xl p-8 text-center text-[13px] text-[#6E685E]">
               판매할 장비가 가방에 없습니다.
             </div>
           ) : (
             inventory.map((item) => (
               <div
                 key={item.id}
-                className="bg-white border border-[#EADFC8] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                className="bg-white border border-[#E3DCCD] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
               >
                 <div>
                   <div className="text-[13px] font-bold">
                     {item.name} +{item.enhanceLevel}
                   </div>
-                  <div className="text-[11px] text-[#8A8DA0]">{RARITY_META[item.rarity].label}</div>
+                  <div className="text-[11px] text-[#6E685E]">{RARITY_META[item.rarity].label}</div>
                 </div>
                 <button
                   type="button"
@@ -62,7 +62,7 @@ export const SellGearModal: React.FC<Props> = ({ profile, onClose, onSellEquipme
                     const res = onSellEquipment(item);
                     setToast({ text: res.msg, ok: res.ok });
                   }}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#B3262E] text-[#FBF5EE] text-[12px] font-bold hover:bg-[#9A2129] cursor-pointer"
                 >
                   {confirmSellId === item.id
                     ? '한 번 더 눌러 판매'

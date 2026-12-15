@@ -120,21 +120,21 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         footer={
           craftTab === 'gear' && selectedCraft ? (
             <>
-              <span className="mr-auto text-[12px] text-[#4A5170]">
+              <span className="mr-auto text-[12px] text-[#4A453D]">
                 {owned ? '이미 보유 중인 아이템입니다.' : canAfford ? '제작 가능합니다.' : '재화가 부족합니다.'}
               </span>
               <button
                 type="button"
                 disabled={owned || !canAfford}
                 onClick={() => onBuyItem(selectedCraft)}
-                className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+                className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer disabled:cursor-not-allowed"
               >
                 {owned ? '보유 중' : '제작하기'}
               </button>
             </>
           ) : craftTab === 'potion' ? (
             <>
-              <span className="mr-auto text-[12px] text-[#4A5170]">{potionStatus}</span>
+              <span className="mr-auto text-[12px] text-[#4A453D]">{potionStatus}</span>
               {POTION_CRAFT_QUANTITIES.map((qty) => (
                 <button
                   key={qty}
@@ -144,7 +144,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                     const res = onCraftPotion(potionRecipe.potionId, qty);
                     setToast({ text: res.msg, ok: res.ok });
                   }}
-                  className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+                  className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer disabled:cursor-not-allowed"
                 >
                   {qty}개 제작
                 </button>
@@ -154,7 +154,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         }
       >
         <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="inline-flex bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+          <div className="inline-flex bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5">
             {(
               [
                 { id: 'gear', label: '장비 제작' },
@@ -171,8 +171,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 }}
                 className={`px-3.5 py-1.5 rounded-lg text-[13px] cursor-pointer ${
                   craftTab === t.id
-                    ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
-                    : 'text-[#4A5170] font-semibold'
+                    ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
+                    : 'text-[#4A453D] font-semibold'
                 }`}
               >
                 {t.label}
@@ -188,16 +188,16 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
 
         {craftTab === 'life' && (
           <div className="space-y-3">
-            <div className="bg-[#1E2944] text-white rounded-xl p-4 flex items-center justify-between gap-3">
+            <div className="bg-[#1E1E1E] text-white rounded-xl p-4 flex items-center justify-between gap-3">
               <div>
-                <div className="text-[12px] font-bold text-[#F2D694] flex items-center gap-1.5">
+                <div className="text-[12px] font-bold text-[#EADFC6] flex items-center gap-1.5">
                   <Leaf className="w-4 h-4" /> 보유 채집 재료
                 </div>
                 <div className="text-[13px] font-bold mt-1 tabular-nums">
                   허브 {profile.herbs ?? 0} · 밀 {profile.wheat ?? 0} · 별열매 {profile.starBerries ?? 0}
                 </div>
                 {profile.activeBuff && profile.activeBuff.expiresAt > Date.now() && (
-                  <div className="text-[11px] text-[#F2D694] mt-1">적용 중인 버프: {profile.activeBuff.name}</div>
+                  <div className="text-[11px] text-[#EADFC6] mt-1">적용 중인 버프: {profile.activeBuff.name}</div>
                 )}
               </div>
               <button
@@ -206,20 +206,20 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   const res = onGather();
                   setToast({ text: res.msg, ok: true });
                 }}
-                className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[#191610] text-[13px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
+                className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] text-[13px] font-bold hover:bg-[#9A2129] cursor-pointer shrink-0"
               >
                 채집하기
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {COOKING_RECIPES.map((rec) => (
-                <div key={rec.id} className="bg-white border border-[#EADFC8] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div key={rec.id} className="bg-white border border-[#E3DCCD] rounded-xl p-3 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[13px] font-bold flex items-center gap-1.5 truncate">
-                      <UtensilsCrossed className="w-3.5 h-3.5 text-[#E5A032] shrink-0" />
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-[#B3262E] shrink-0" />
                       {rec.name}
                     </div>
-                    <div className="text-[11px] text-[#4A5170] mt-0.5 truncate">
+                    <div className="text-[11px] text-[#4A453D] mt-0.5 truncate">
                       허브 {rec.herbCost} · 밀 {rec.wheatCost} · 별열매 {rec.berryCost} · 보유 {profile.foodStock?.[rec.id] ?? 0}개
                     </div>
                   </div>
@@ -229,7 +229,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                       const res = onCookFood(rec.id);
                       setToast({ text: res.msg, ok: res.ok });
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-[#E5A032] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer shrink-0"
+                    className="px-3 py-1.5 rounded-lg bg-[#B3262E] text-[#FBF5EE] text-[12px] font-bold hover:bg-[#9A2129] cursor-pointer shrink-0"
                   >
                     요리
                   </button>
@@ -298,7 +298,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
     >
       {/* Tabs + Interactive Pager on same line */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="inline-flex flex-wrap bg-[#EFE8DA] rounded-[10px] p-[3px] gap-0.5">
+        <div className="inline-flex flex-wrap bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5">
           {(
             [
               { id: 'consumable', label: '물약' },
@@ -317,8 +317,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               }}
               className={`px-2 sm:px-3 py-2 rounded-lg text-[12px] cursor-pointer ${
                 shopCat === c.id
-                  ? 'bg-white text-[#1A2238] font-extrabold border border-[#EADFC8]'
-                  : 'text-[#4A5170] font-semibold'
+                  ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
+                  : 'text-[#4A453D] font-semibold'
               }`}
             >
               {c.label}
@@ -326,13 +326,13 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           ))}
         </div>
 
-        {maxPage > 1 && <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A5170] tabular-nums">
+        {maxPage > 1 && <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A453D] tabular-nums">
           <button
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             disabled={curPage <= 1}
             aria-label="이전 페이지"
-            className="w-7 h-7 rounded-lg border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
+            className="w-7 h-7 rounded-lg border border-[#C9BFAC] bg-white hover:bg-[#ECE6DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -342,7 +342,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
             disabled={curPage >= maxPage}
             aria-label="다음 페이지"
-            className="w-7 h-7 rounded-lg border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
+            className="w-7 h-7 rounded-lg border border-[#C9BFAC] bg-white hover:bg-[#ECE6DA] disabled:opacity-40 flex items-center justify-center cursor-pointer disabled:cursor-default"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -353,31 +353,31 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         <p className="text-xs">마을 왼쪽 우체통에서 사용합니다. 기본 편지지는 무료입니다.</p>
         {PAPERS.filter(x=>x.price).map(x=><div key={x.id} style={{background:x.color}} className="flex gap-2 items-center p-4 rounded-xl border border-black/10">
           <div className="flex-1 text-sm font-bold">✉ {x.name}<div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
-          <button className="bg-[#28233a] disabled:opacity-40 text-white rounded-lg p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
+          <button className="bg-[#2A2622] disabled:opacity-40 text-white rounded-lg p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
         </div>)}
       </div>}
       {shopCat === 'food' && (
         <>
-          <p className="mb-3 text-xs text-[#4A5170]">구매한 요리는 가방의 소비 탭에서 먹을 수 있어요. 한 번에 한 가지 효과만 적용됩니다.</p>
+          <p className="mb-3 text-xs text-[#4A453D]">구매한 요리는 가방의 소비 탭에서 먹을 수 있어요. 한 번에 한 가지 효과만 적용됩니다.</p>
           <div className="space-y-2">
             {COOKING_RECIPES.map(rec => {
               const owned = profile.foodStock?.[rec.id] ?? 0;
               return (
-                <article key={rec.id} className="rounded-xl border border-[#EADFC8] bg-white p-3">
+                <article key={rec.id} className="rounded-xl border border-[#E3DCCD] bg-white p-3">
                   <div className="flex gap-3 items-center mb-2">
-                    <div className="p-2 rounded-lg bg-[#F3ECDD]"><FoodIcon id={rec.id} /></div>
+                    <div className="p-2 rounded-lg bg-[#EFE9DD]"><FoodIcon id={rec.id} /></div>
                     <div className="flex-1">
-                      <div className="flex items-center justify-between text-[13px] font-bold text-[#1A2238]">
+                      <div className="flex items-center justify-between text-[13px] font-bold text-[#1E1E1E]">
                         {rec.name}<span className="text-xs text-[#716657]">보유 {owned}</span>
                       </div>
-                      <div className="text-[11px] text-[#4A5170] break-keep">{rec.description}</div>
+                      <div className="text-[11px] text-[#4A453D] break-keep">{rec.description}</div>
                     </div>
                   </div>
                   <div className="flex gap-1">
                     {[1, 5, 10].map(qty => (
                       <button type="button" key={qty} disabled={owned + qty > FOOD_STACK || profile.gold < rec.price * qty}
                         aria-label={rec.name + ' ' + qty + '개 구매'}
-                        className="flex-1 py-1.5 text-[12px] leading-4 font-bold bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] rounded-lg cursor-pointer disabled:cursor-default"
+                        className="flex-1 py-1.5 text-[12px] leading-4 font-bold bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] rounded-lg cursor-pointer disabled:cursor-default"
                         onClick={() => onBuyFood(rec.id, qty)}>
                         {qty}개<br />{rec.price * qty}G
                       </button>
@@ -436,8 +436,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                               aria-label={`${def.name} ${qty}개 구매 (${cost.toLocaleString()}G)`}
                               className={`flex-1 min-w-0 rounded-lg text-[12px] font-bold tabular-nums shadow-[0_2px_6px_rgba(26,34,56,0.18)] ${
                                 canBuy
-                                  ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
-                                  : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                                  ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer'
+                                  : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
                               }`}
                             >
                               ×{qty}
@@ -457,8 +457,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                     aria-label={`${def.name} 1개 구매 (${def.price}G)`}
                     className={`w-full h-full px-2.5 rounded-lg text-[12px] font-bold tabular-nums ${
                       canBuyOne
-                        ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
-                        : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                        ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer'
+                        : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
                     }`}
                   >
                     {def.price.toLocaleString()}G
@@ -481,7 +481,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               key={item.id}
               name={item.name}
               description={item.description}
-              thumbnail={<ShoppingBag className="w-7 h-7 text-[#4A5170]" />}
+              thumbnail={<ShoppingBag className="w-7 h-7 text-[#4A453D]" />}
               action={
               <button
                 type="button"
@@ -491,8 +491,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   owned
                     ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
                     : canAfford
-                      ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694]'
-                      : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+                      ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129]'
+                      : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
                 }`}
               >
                 {owned ? '보유 중' : formatPrice(item)}

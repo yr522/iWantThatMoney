@@ -43,9 +43,9 @@ export const CustomArtSettings: React.FC<Props> = ({ error, busy, onPick, onChan
   const kindRef = useRef<CustomArtKind>('portrait');
 
   return (
-    <section className="mt-4 bg-white border border-[#EADFC8] rounded-xl p-4">
-      <h3 className="text-[13px] font-extrabold text-[#1A2238]">내 일러스트</h3>
-      <p className="text-[12px] text-[#8A8DA0] mb-3">
+    <section className="mt-4 bg-white border border-[#E3DCCD] rounded-xl p-4">
+      <h3 className="text-[13px] font-extrabold text-[#1E1E1E]">내 일러스트</h3>
+      <p className="text-[12px] text-[#6E685E] mb-3">
         {ONLINE
           ? '서버에 저장되며, 던전에서 함께하는 파티원에게도 보입니다. 자르면 바로 적용됩니다.'
           : '이 브라우저에만 저장됩니다. 자르면 바로 적용됩니다.'}
@@ -69,31 +69,31 @@ export const CustomArtSettings: React.FC<Props> = ({ error, busy, onPick, onChan
           return (
             <div
               key={kind}
-              className={`flex flex-col gap-2 rounded-lg border border-[#EADFC8] bg-[#FAF6EE] p-3 ${
+              className={`flex flex-col gap-2 rounded-lg border border-[#E3DCCD] bg-[#F4F1EA] p-3 ${
                 kind === 'cutIn' ? 'sm:flex-1 min-w-0' : 'sm:w-[196px]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-bold text-[#4A5170]">{spec.label}</span>
-                <span className="text-[11px] text-[#8A8DA0]">{onlyHere[kind] ? '나만 보임' : custom ? '내 사진' : '기본 이미지'}</span>
+                <span className="text-[12px] font-bold text-[#4A453D]">{spec.label}</span>
+                <span className="text-[11px] text-[#6E685E]">{onlyHere[kind] ? '나만 보임' : custom ? '내 사진' : '기본 이미지'}</span>
               </div>
               <div className="flex-1 flex items-center justify-center">
                 <img
                   src={custom ?? spec.fallbackUrl}
                   alt={`현재 ${spec.label}`}
-                  className={`rounded-lg object-cover border border-[#D9C5A0] ${
+                  className={`rounded-lg object-cover border border-[#C9BFAC] ${
                     kind === 'cutIn' ? 'w-full object-center' : 'w-[88px] object-top'
                   }`}
                   style={{ aspectRatio: spec.ratio }}
                 />
               </div>
-              <p className="text-[11px] text-[#8A8DA0]">{spec.hint}</p>
+              <p className="text-[11px] text-[#6E685E]">{spec.hint}</p>
               {custom && onlyHere[kind] && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onChange(kind, custom)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#E5A032] text-[12px] font-bold text-[#191610] hover:bg-[#F2D694] disabled:opacity-60 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#B3262E] text-[12px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] disabled:opacity-60 cursor-pointer"
                 >
                   파티원에게도 보이기
                 </button>
@@ -106,7 +106,7 @@ export const CustomArtSettings: React.FC<Props> = ({ error, busy, onPick, onChan
                     kindRef.current = kind;
                     inputRef.current?.click();
                   }}
-                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-bold text-[#1A2238] hover:bg-[#EFE8DA] flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#C9BFAC] bg-white text-[12px] font-bold text-[#1E1E1E] hover:bg-[#ECE6DA] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ImagePlus className="w-3.5 h-3.5" /> 사진 선택
                 </button>
@@ -115,7 +115,7 @@ export const CustomArtSettings: React.FC<Props> = ({ error, busy, onPick, onChan
                     type="button"
                     disabled={busy}
                     onClick={() => onChange(kind, null)}
-                    className="px-2.5 py-1.5 rounded-lg border border-[#D9C5A0] bg-white text-[12px] font-semibold text-[#4A5170] hover:bg-[#EFE8DA] flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#C9BFAC] bg-white text-[12px] font-semibold text-[#4A453D] hover:bg-[#ECE6DA] flex items-center gap-1 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" /> 기본
                   </button>

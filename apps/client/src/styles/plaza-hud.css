@@ -33,15 +33,15 @@
   width: 100%;
   text-align: left;
   color: inherit;
-  cursor: pointer;
-  border-radius: 8px;
+  cursor: var(--cursor-pointer, pointer);
+  border-radius: var(--ui-radius);
 }
 .ph-profile-btn:focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
 .ph-portrait {
   width: calc(52 * var(--hu));
   height: calc(52 * var(--hu));
   flex: none;
-  border-radius: 9px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
   border: 1px solid var(--ui-line);
   overflow: hidden;
@@ -90,9 +90,9 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
-.ph-time:disabled { cursor: default; }
+.ph-time:disabled { cursor: var(--cursor-default, default); }
 .ph-time.is-sunset { border-color: var(--ui-point); color: var(--ui-point); }
 
 /* ---- Top-right: currency + system bar ---- */
@@ -125,7 +125,7 @@
   min-width: calc(34 * var(--hu));
   padding: 0 calc(9 * var(--hu));
   color: var(--ui-text);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft);
 }
 .ph-sys-btn:hover { background: var(--ui-hover); }
@@ -146,7 +146,7 @@
 .ph-quest-head {
   width: 100%;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   display: flex;
   align-items: center;
   gap: 0.45em;
@@ -208,18 +208,18 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
 }
 .ph-chat-tab {
   flex: 1;
   height: calc(26 * var(--hu));
   min-height: 24px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius);
   font-size: var(--ph-fs-sm);
   font-weight: 700;
   color: var(--ui-text-2);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-tab:hover { color: var(--ui-text); }
 .ph-chat-tab[aria-pressed='true'] { background: var(--ui-raised-2); color: var(--ui-text); }
@@ -239,8 +239,8 @@
   .ph-chat-log { scrollbar-width: auto; scrollbar-color: auto; }
 }
 .ph-chat-log::-webkit-scrollbar { width: 6px; }
-.ph-chat-log::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: 9px; }
-.ph-chat-log::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: 9px; }
+.ph-chat-log::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: var(--ui-radius); }
+.ph-chat-log::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: var(--ui-radius); }
 .ph-chat-log::-webkit-scrollbar-thumb:hover { background: var(--ui-point); }
 .ph-chat-newest {
   position: absolute;
@@ -255,17 +255,17 @@
   color: var(--ui-point-ink);
   font-size: 11px;
   font-weight: 800;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-newest svg { width: 12px; height: 12px; }
-.ph-chat-log li.is-system { color: var(--ui-point); font-weight: 600; }
+.ph-chat-log li.is-system { color: var(--ui-text-2); font-style: italic; font-weight: 600; }
 .ph-chat-log b { color: var(--ui-text-2); font-weight: 700; margin-right: 0.4em; }
 .ph-chat-form {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 2px 2px 2px calc(8 * var(--hu));
-  border-radius: 8px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
   border: 1px solid var(--ui-line);
 }
@@ -282,7 +282,7 @@
   color: var(--ui-text);
 }
 .ph-chat-form input::placeholder { color: var(--ui-text-3); }
-.ph-chat-form button { width: calc(28 * var(--hu)); min-width: 26px; height: calc(28 * var(--hu)); min-height: 26px; border-radius: 6px; }
+.ph-chat-form button { width: calc(28 * var(--hu)); min-width: 26px; height: calc(28 * var(--hu)); min-height: 26px; border-radius: var(--ui-radius); }
 .ph-chat-form button svg { width: 14px; height: 14px; }
 
 /* Collapsed one-line chat (short landscape) */
@@ -296,7 +296,7 @@
   gap: 0.5em;
   font-size: var(--ph-fs-sm);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-line span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ph-chat-line svg { width: 14px; height: 14px; flex: none; color: var(--ui-text-2); }
@@ -312,13 +312,13 @@
   height: calc(42 * var(--hu));
   min-width: 34px;
   min-height: 34px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft), border-color 140ms var(--ui-ease-soft);
 }
 .ph-slot:hover { background: var(--ui-raised); border-color: var(--ui-line-strong); }
@@ -335,7 +335,7 @@
   left: 50%;
   transform: translateX(-50%);
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius);
   background: var(--ui-panel-solid);
   border: 1px solid var(--ui-line);
   font-size: 12px;
@@ -361,7 +361,7 @@
   min-width: 40px;
   height: calc(50 * var(--hu));
   min-height: 42px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -370,7 +370,7 @@
   font-size: var(--ph-fs-sm);
   font-weight: 700;
   color: var(--ui-text);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft);
 }
 .ph-menu-btn:hover,
@@ -395,12 +395,12 @@
   gap: 0.6em;
   min-height: 36px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--ui-radius);
   font-size: var(--ph-fs-sm);
   font-weight: 700;
   color: var(--ui-text);
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-pop:not(.is-grid) button:hover { background: var(--ui-hover); }
 .ph-pop:not(.is-grid) button svg { width: 15px; height: 15px; color: var(--ui-text-2); }
@@ -425,7 +425,7 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 700;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-event-banner.is-compact svg { width: 14px; height: 14px; }
 .ph-event-banner.is-compact .ui-dot { top: 2px; right: 4px; width: 6px; height: 6px; }

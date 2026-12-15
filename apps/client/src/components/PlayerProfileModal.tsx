@@ -21,7 +21,7 @@ interface Props {
 
 /** "나보다 +N / −N / 비슷함" — the quick spec read the comparison line exists for. */
 const PowerDiff: React.FC<{ diff: number }> = ({ diff }) => {
-  if (diff === 0) return <span className="text-[11px] font-bold text-[#8A8DA0]">(나와 같음)</span>;
+  if (diff === 0) return <span className="text-[11px] font-bold text-[#6E685E]">(나와 같음)</span>;
   const up = diff > 0;
   return (
     <span className={`text-[11px] font-bold ${up ? 'text-[#B5483F]' : 'text-[#2F7D5B]'}`}>
@@ -76,25 +76,25 @@ export const PlayerProfileModal: React.FC<Props> = ({
       onClose={onClose}
     >
       <div className="space-y-3.5">
-        {/* Avatar + Info (Flat #F3ECDD box, zero gradient) */}
+        {/* Avatar + Info (Flat #EFE9DD box, zero gradient) */}
         <div className="flex gap-4 items-center">
-          <div className="w-28 h-36 rounded-xl bg-[#F3ECDD] border border-[#D9C5A0] flex items-center justify-center shrink-0">
+          <div className="w-28 h-36 rounded-xl bg-[#EFE9DD] border border-[#C9BFAC] flex items-center justify-center shrink-0">
             <AvatarPreviewCanvas appearance={target.appearance} scale={1.35} state="idle" />
           </div>
           <div className="flex-1 space-y-1.5 min-w-0">
-            <div className="text-[12px] font-extrabold text-[#4A5170]">칭호: {target.title}</div>
+            <div className="text-[12px] font-extrabold text-[#4A453D]">칭호: {target.title}</div>
             {typeof target.combatPower === 'number' && (
-              <div className="flex items-center gap-1.5 text-[12px] text-[#4A5170] tabular-nums">
+              <div className="flex items-center gap-1.5 text-[12px] text-[#4A453D] tabular-nums">
                 <Swords className="w-3.5 h-3.5 text-[#B5483F]" />
-                전투력 <b className="text-[14px] text-[#1A2238]">{target.combatPower.toLocaleString()}</b>
+                전투력 <b className="text-[14px] text-[#1E1E1E]">{target.combatPower.toLocaleString()}</b>
                 <PowerDiff diff={target.combatPower - myCombatPower} />
               </div>
             )}
-            <div className="text-[12px] text-[#4A5170]">
+            <div className="text-[12px] text-[#4A453D]">
               {target.isNpc ? '솔라리스 중앙 광장을 지키는 친절한 주민입니다.' : '솔라리스 광장에서 모험 중인 여행자입니다.'}
             </div>
             <div className="pt-1">
-              <div className="text-[11px] font-bold text-[#8A8DA0] mb-1">캐릭터 컬러 팔레트</div>
+              <div className="text-[11px] font-bold text-[#6E685E] mb-1">캐릭터 컬러 팔레트</div>
               <div className="flex gap-1.5">
                 {[
                   target.appearance.hairColor,
@@ -106,7 +106,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
                   <span
                     key={i}
                     style={{ backgroundColor: hex }}
-                    className="w-5 h-5 rounded-full border border-[#D9C5A0]"
+                    className="w-5 h-5 rounded-full border border-[#C9BFAC]"
                     title={hex}
                   />
                 ))}
@@ -125,11 +125,11 @@ export const PlayerProfileModal: React.FC<Props> = ({
             }}
             className={`py-2 px-3 rounded-[10px] text-[12px] font-bold flex items-center justify-center gap-1.5 border cursor-pointer ${
               isBookmarked
-                ? 'bg-[#FBEBCB] border-[#E5A032] text-[#7A4E08]'
-                : 'bg-white border-[#D9C5A0] text-[#1A2238]'
+                ? 'bg-[#FBEBCB] border-[#B3262E] text-[#7A4E08]'
+                : 'bg-white border-[#C9BFAC] text-[#1E1E1E]'
             }`}
           >
-            <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-[#E5A032] text-[#E5A032]' : ''}`} />
+            <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-[#B3262E] text-[#B3262E]' : ''}`} />
             {isBookmarked ? '관심 자캐 등록됨' : '관심 자캐 등록'}
           </button>
         </div>
@@ -142,11 +142,11 @@ export const PlayerProfileModal: React.FC<Props> = ({
             onChange={(e) => setWhisperText(e.target.value)}
             maxLength={80}
             placeholder={`${target.nickname}님에게 1:1 귓속말 보내기...`}
-            className="flex-1 px-3 py-2 rounded-[10px] bg-white border border-[#D9C5A0] text-[12px]"
+            className="flex-1 px-3 py-2 rounded-[10px] bg-white border border-[#C9BFAC] text-[12px]"
           />
           <button
             type="submit"
-            className="px-3.5 py-2 rounded-[10px] bg-[#1E2944] text-white text-[12px] font-bold flex items-center gap-1 cursor-pointer"
+            className="px-3.5 py-2 rounded-[10px] bg-[#1E1E1E] text-white text-[12px] font-bold flex items-center gap-1 cursor-pointer"
           >
             <MessageCircle className="w-3.5 h-3.5" /> 전송
           </button>
@@ -155,14 +155,14 @@ export const PlayerProfileModal: React.FC<Props> = ({
 
         {/* Safety Tools */}
         {!target.isNpc && (
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#EADFC8]">
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E3DCCD]">
             <button
               type="button"
               onClick={() => {
                 onBlock(target);
                 onClose();
               }}
-              className="text-[12px] font-bold text-[#4A5170] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
+              className="text-[12px] font-bold text-[#4A453D] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
             >
               <Ban className="w-3.5 h-3.5" /> 차단하기
             </button>
@@ -171,7 +171,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
                 type="button"
                 onClick={() => setReporting(reporting ? null : 'choosing')}
                 aria-expanded={!!reporting}
-                className="text-[12px] font-bold text-[#4A5170] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
+                className="text-[12px] font-bold text-[#4A453D] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
               >
                 <Flag className="w-3.5 h-3.5" /> 신고
               </button>
@@ -181,7 +181,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
 
         {reporting && (
           <div className="space-y-1.5">
-            <div className="text-[12px] text-[#4A5170]">무슨 일인지 골라 주세요. 최근에 한 말도 함께 전달돼요.</div>
+            <div className="text-[12px] text-[#4A453D]">무슨 일인지 골라 주세요. 최근에 한 말도 함께 전달돼요.</div>
             <div className="grid grid-cols-2 gap-1.5">
               {REPORT_REASON_IDS.map((reason) => (
                 <button
@@ -189,7 +189,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
                   type="button"
                   disabled={reporting === 'sending'}
                   onClick={() => report(reason)}
-                  className="py-2 rounded-[10px] text-[12px] font-bold border border-[#D9C5A0] bg-white text-[#1A2238] disabled:opacity-60 cursor-pointer"
+                  className="py-2 rounded-[10px] text-[12px] font-bold border border-[#C9BFAC] bg-white text-[#1E1E1E] disabled:opacity-60 cursor-pointer"
                 >
                   {REPORT_REASONS[reason]}
                 </button>

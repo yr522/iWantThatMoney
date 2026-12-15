@@ -138,7 +138,7 @@ export const DungeonHUD: React.FC<Props> = ({
           aria-label="스킬 컷인 연출"
           title={cutInOn ? '스킬 컷인 끄기' : '스킬 컷인 켜기'}
           className={`glass pointer-events-auto absolute left-2 top-[max(0.5rem,env(safe-area-inset-top))] md:left-4 md:top-4 z-30 h-9 md:h-10 w-9 sm:w-auto sm:px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition ${
-            cutInOn ? 'text-[#F2D694]' : 'text-white/55'
+            cutInOn ? 'text-[#EADFC6]' : 'text-white/55'
           }`}
         >
           {cutInOn ? <ImageIcon className="w-3.5 h-3.5 shrink-0" /> : <ImageOff className="w-3.5 h-3.5 shrink-0" />}
@@ -184,19 +184,19 @@ export const DungeonHUD: React.FC<Props> = ({
                   className="flex items-center gap-1 text-[#FFE07A]"
                   title="낮의 가호: 일일 첫 90분 EXP·골드 150%"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#F2D694]" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#EADFC6]" />
                   <span>150% · {Math.ceil(hud.blessingRemainingSec / 60)}m</span>
                 </div>
                 <span className="w-px h-4 bg-white/15" />
               </>
             )}
             <div className="flex items-center gap-1 text-white" title="소요 시간">
-              <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
+              <Clock className="w-3.5 h-3.5 text-[#EADFC6]" />
               <span>{mm}:{ss}</span>
             </div>
             <span className="w-px h-4 bg-white/15" />
-            <div className="flex items-center gap-1 text-[#F2D694]" title="획득 골드">
-              <span className="text-[10px] font-extrabold text-[#F2D694]/75">G</span>
+            <div className="flex items-center gap-1 text-[#EADFC6]" title="획득 골드">
+              <span className="text-[10px] font-extrabold text-[#EADFC6]/75">G</span>
               <span>{formatCompactNum(hud.sessionGold)}</span>
             </div>
             <span className="w-px h-4 bg-white/15" />
@@ -221,13 +221,13 @@ export const DungeonHUD: React.FC<Props> = ({
             {/* Dungeon title + stage or BOSS */}
             <div className="glass glass-pill relative flex items-center gap-2.5 px-4 md:px-5 h-9 md:h-11">
               <span className="text-xs md:text-sm font-bold text-[#DCE3F5] whitespace-nowrap">
-                <span className="text-[#F2D694] mr-1">Z{hud.zoneIndex}</span>
+                <span className="text-[#EADFC6] mr-1">Z{hud.zoneIndex}</span>
                 {preview ? '치트 Lv.30 · 미저장' : hud.zoneName}
               </span>
-              <span className="w-px h-4 bg-[#F2D694]/40" />
+              <span className="w-px h-4 bg-[#EADFC6]/40" />
               <span
                 className={`font-editorial text-sm md:text-lg whitespace-nowrap ${
-                  hud.bossName ? 'text-[#FF9B7A]' : 'text-[#F2D694]'
+                  hud.bossName ? 'text-[#FF9B7A]' : 'text-[#EADFC6]'
                 }`}
               >
                 {stageLabel}
@@ -252,30 +252,30 @@ export const DungeonHUD: React.FC<Props> = ({
                 aria-expanded={showPartyPopup}
                 className={`glass glass-pill h-9 md:h-11 px-3.5 flex items-center gap-1.5 text-xs md:text-sm font-extrabold tabular-nums cursor-pointer transition ${
                   isPartyBuffActive
-                    ? '!border-[#F2D694] text-[#FBF3DF] shadow-[0_0_16px_rgba(242,214,148,0.48),inset_0_0_10px_rgba(242,214,148,0.18)]'
+                    ? '!border-[#EADFC6] text-[#F5EEE4] shadow-[0_0_16px_rgba(242,214,148,0.48),inset_0_0_10px_rgba(242,214,148,0.18)]'
                     : 'text-white/80 hover:text-white'
                 }`}
                 title="파티 버프 보기"
               >
-                <Users className={`w-4 h-4 ${isPartyBuffActive ? 'text-[#F2D694]' : 'text-white/70'}`} />
+                <Users className={`w-4 h-4 ${isPartyBuffActive ? 'text-[#EADFC6]' : 'text-white/70'}`} />
                 <span>{hud.partySize}/4</span>
               </button>
 
               {showPartyPopup && (
-                <div className="glass glass-strong absolute left-1/2 -translate-x-1/2 md:left-[calc(100%+10px)] md:translate-x-0 top-[calc(100%+8px)] md:top-0 w-56 p-3 rounded-2xl border !border-[#F2D694]/50 shadow-[0_12px_36px_rgba(4,8,22,0.7)] text-left z-40">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#F2D694] mb-1.5">
+                <div className="glass glass-strong absolute left-1/2 -translate-x-1/2 md:left-[calc(100%+10px)] md:translate-x-0 top-[calc(100%+8px)] md:top-0 w-56 p-3 rounded-2xl border !border-[#EADFC6]/50 shadow-[0_12px_36px_rgba(4,8,22,0.7)] text-left z-40">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#EADFC6] mb-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>파티 협동 버프 ({hud.partySize}/4)</span>
                   </div>
                   {isPartyBuffActive ? (
                     <ul className="space-y-1 text-[11px] text-[#E6ECFA] leading-snug mb-2.5">
-                      <li>• 획득 경험치 <strong className="text-[#F2D694]">+{hud.expBonusPct}%</strong></li>
+                      <li>• 획득 경험치 <strong className="text-[#EADFC6]">+{hud.expBonusPct}%</strong></li>
                       <li>• 파티원 협동 화력 &amp; 자동 지원 활성화</li>
                       <li>• 몬스터 출현 증가 (전리품 파밍 유리)</li>
                     </ul>
                   ) : (
                     <p className="text-[11px] text-white/70 leading-snug mb-2.5">
-                      2인 이상 파티 입장 시 <strong className="text-[#F2D694]">경험치 최대 +50%</strong>와 협동 버프가 적용됩니다.
+                      2인 이상 파티 입장 시 <strong className="text-[#EADFC6]">경험치 최대 +50%</strong>와 협동 버프가 적용됩니다.
                     </p>
                   )}
                   {!hud.matched && <div className="pt-2 border-t border-white/10">
@@ -288,7 +288,7 @@ export const DungeonHUD: React.FC<Props> = ({
                           onClick={() => onSetPartySize(n)}
                           className={`h-6 rounded-lg text-[11px] font-bold cursor-pointer transition ${
                             hud.partySize === n
-                              ? 'bg-[#F2D694] text-[#1A2238]'
+                              ? 'bg-[#B3262E] text-[#FBF5EE]'
                               : 'bg-white/10 text-white/75 hover:bg-white/20'
                           }`}
                         >
@@ -312,7 +312,7 @@ export const DungeonHUD: React.FC<Props> = ({
           {hud.bossName && (
             <div className="glass px-4 py-2 w-[280px] md:w-[360px]">
               <div className="flex items-center justify-between text-[11px] font-bold mb-1.5">
-                <span className="text-[#F2D694] flex items-center gap-1">
+                <span className="text-[#EADFC6] flex items-center gap-1">
                   <Flame className="w-3.5 h-3.5 text-[#FF9B7A]" />
                   {hud.bossName}
                 </span>
@@ -346,7 +346,7 @@ export const DungeonHUD: React.FC<Props> = ({
         {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills(Z,X,C) -> Potion(V) -> AUTO/2x -> Chat ---- */}
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 short:bottom-2! flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)] short:max-w-[calc(100vw-12rem)]!">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
-          <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#F2D694] tabular-nums mr-1">
+          <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#EADFC6] tabular-nums mr-1">
             {preview && <span>처치 {hud.sessionKills} · 보스 {hud.bossDefeatedCount} · 물약 구매 {hud.potionGoldSpent}G</span>}
             <Backpack className="w-3.5 h-3.5" />
             <span>{hud.bagCount}/{hud.bagMax}</span>
@@ -367,7 +367,7 @@ export const DungeonHUD: React.FC<Props> = ({
               const keyLabel = SKILL_KEYS[idx];
               return (
                 <div key={sk.id} className="relative shrink-0">
-                  <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                  <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
                     {keyLabel}
                   </span>
                   <button
@@ -377,13 +377,13 @@ export const DungeonHUD: React.FC<Props> = ({
                       isUlt ? 'ult-ring' : ''
                     } ${
                       isReady
-                        ? '!bg-gradient-to-b !from-[#FBE7B0] !via-[#E5BA64] !to-[#B98A36] !border-[#FFF5D6] !text-[#1A2238] shadow-[0_0_16px_rgba(242,214,148,0.55)]'
+                        ? '!bg-gradient-to-b !from-[#9A2129] !to-[#8A1C23] !border-[#FBF5EE] !text-[#FBF5EE] shadow-[0_0_14px_rgba(179,38,46,0.55)]'
                         : 'text-white/55'
                     }`}
                     title={`${sk.name} [${keyLabel}] (MP ${sk.mpCost}) - ${sk.description}`}
                     aria-label={`${sk.name} (${keyLabel})${isUlt ? ' 필살기' : ''}`}
                   >
-                    <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#5C3D0C]' : 'text-[#F2D694]'}`}>
+                    <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#5C3D0C]' : 'text-[#EADFC6]'}`}>
                       {isUlt ? '✦' : 'SKILL'}
                     </span>
                     <span className="text-[9.5px] font-extrabold leading-tight text-center mt-0.5 px-0.5 line-clamp-2">
@@ -391,7 +391,7 @@ export const DungeonHUD: React.FC<Props> = ({
                     </span>
                     {cd > 0 && (
                       <span
-                        className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums"
+                        className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums"
                         style={{
                           background: `conic-gradient(rgba(6,10,24,0.84) ${ratio * 360}deg, rgba(6,10,24,0.4) 0deg)`,
                         }}
@@ -425,7 +425,7 @@ export const DungeonHUD: React.FC<Props> = ({
               sizeClass="w-12 h-12 md:w-[54px] md:h-[54px] short:w-11! short:h-11!"
             />
 
-            <span className="hidden sm:inline text-[#F2D694] text-[10px]">✦</span>
+            <span className="hidden sm:inline text-[#EADFC6] text-[10px]">✦</span>
 
             {/* 3. AUTO & Speed */}
             <button
@@ -435,7 +435,7 @@ export const DungeonHUD: React.FC<Props> = ({
                 hud.autoHunt ? 'auto-on bg-[#0E2A3A]/70' : 'border-white/15 bg-white/5 text-white/55'
               }`}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${hud.autoHunt ? 'bg-[#7CE0FF] animate-ping' : 'bg-white/35'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${hud.autoHunt ? 'bg-[#FBF5EE] animate-ping' : 'bg-white/35'}`} />
               AUTO
             </button>
 
@@ -444,7 +444,7 @@ export const DungeonHUD: React.FC<Props> = ({
               aria-pressed={hud.speedMult === 2}
               className={`h-10 md:h-11 short:h-9! px-3 rounded-full border text-xs font-bold flex items-center gap-1 shrink-0 tabular-nums cursor-pointer transition ${
                 hud.speedMult === 2
-                  ? 'border-[#F2D694]/70 bg-[#F2D694]/15 text-[#F2D694]'
+                  ? 'border-[#EADFC6]/70 bg-[#9A2129]/15 text-[#EADFC6]'
                   : 'border-white/15 bg-white/5 text-white/80'
               }`}
             >
@@ -454,13 +454,13 @@ export const DungeonHUD: React.FC<Props> = ({
 
             {/* 4. Party chat input on the right (up to 65 chars) */}
             <form
-              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#F2D694]/25 min-w-0 w-32 sm:w-44 md:w-56 short:w-40! short:h-9! shrink max-sm:flex-1 max-sm:w-auto short:grow"
+              className="flex items-center gap-1 h-10 md:h-11 pl-2.5 pr-1 rounded-full bg-[#060A18]/55 border border-[#EADFC6]/25 min-w-0 w-32 sm:w-44 md:w-56 short:w-40! short:h-9! shrink max-sm:flex-1 max-sm:w-auto short:grow"
               onSubmit={(e) => {
                 e.preventDefault();
                 submitChat();
               }}
             >
-              <MessageSquare className="w-3.5 h-3.5 text-[#F2D694]/80 shrink-0" />
+              <MessageSquare className="w-3.5 h-3.5 text-[#EADFC6]/80 shrink-0" />
               <input
                 value={chat}
                 onChange={(e) => setChat(e.target.value)}
@@ -472,7 +472,7 @@ export const DungeonHUD: React.FC<Props> = ({
               />
               <button
                 type="submit"
-                className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[#F2D694] hover:bg-white/10 cursor-pointer"
+                className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[#EADFC6] hover:bg-white/10 cursor-pointer"
                 aria-label="전송"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -484,12 +484,12 @@ export const DungeonHUD: React.FC<Props> = ({
 
       {/* Early Exit Confirmation Modal (shows accumulated rewards before returning to Plaza) */}
       {exitConfirmOpen && hud.status === 'fighting' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
             <div className="eyebrow">Exit Dungeon</div>
-            <h3 className="font-editorial text-2xl md:text-3xl text-[#1A2238]">중도 퇴장하시겠습니까?</h3>
-            <p className="text-xs text-[#4A5170] leading-relaxed">
-              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <>지금까지 <strong className="text-[#1A2238]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.</>}
+            <h3 className="font-editorial text-2xl md:text-3xl text-[#1E1E1E]">중도 퇴장하시겠습니까?</h3>
+            <p className="text-xs text-[#4A453D] leading-relaxed">
+              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <>지금까지 <strong className="text-[#1E1E1E]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.</>}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>
@@ -502,7 +502,7 @@ export const DungeonHUD: React.FC<Props> = ({
               </div>
               <div>
                 <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
-                <div className="font-extrabold text-[#1A2238] tabular-nums">
+                <div className="font-extrabold text-[#1E1E1E] tabular-nums">
                   +{hud.sessionLight} / +{hud.sessionStones}
                 </div>
               </div>
@@ -535,11 +535,11 @@ export const DungeonHUD: React.FC<Props> = ({
 
       {/* Defeat overlay (cream editorial, with full reward summary) */}
       {hud.status === 'defeat' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
             <div className="eyebrow">Defeated</div>
-            <h3 className="font-editorial text-3xl text-[#1A2238]">전투 불능</h3>
-            <p className="text-xs text-[#4A5170] leading-relaxed">
+            <h3 className="font-editorial text-3xl text-[#1E1E1E]">전투 불능</h3>
+            <p className="text-xs text-[#4A453D] leading-relaxed">
               {preview ? '치트 전리품은 저장되지 않습니다. 재도전하면 테스트 소지품이 초기화됩니다.' : '지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 같은 던전에 다시 도전합니다.'}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
@@ -553,7 +553,7 @@ export const DungeonHUD: React.FC<Props> = ({
               </div>
               <div>
                 <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
-                <div className="font-extrabold text-[#1A2238] tabular-nums">
+                <div className="font-extrabold text-[#1E1E1E] tabular-nums">
                   +{hud.sessionLight} / +{hud.sessionStones}
                 </div>
               </div>

@@ -20,16 +20,16 @@ export const AdvancementCard: React.FC<Props> = ({ profile, onAdvance }) => {
   const pct = Math.min(100, Math.round((profile.level / ADVANCEMENT_LEVEL) * 100));
 
   return (
-    <div className="bg-white border border-[#EADFC8] rounded-xl px-3.5 py-3 flex items-center justify-between gap-3">
+    <div className="bg-white border border-[#E3DCCD] rounded-xl px-3.5 py-3 flex items-center justify-between gap-3">
       <div className="min-w-0">
-        <div className="text-[13px] font-bold text-[#1A2238]">2차 전직 · {info.name}</div>
-        <div className="text-[11px] text-[#4A5170] mt-0.5">
+        <div className="text-[13px] font-bold text-[#1E1E1E]">2차 전직 · {info.name}</div>
+        <div className="text-[11px] text-[#4A453D] mt-0.5">
           {info.description} (ATK +{info.bonusAtk} · HP +{info.bonusHp} · DEF +{info.bonusDef})
         </div>
         {!profile.advancedClass && (
           <div className="flex items-center gap-2 mt-1.5">
-            <div className="w-[120px] h-1.5 rounded-full bg-[#EADFC8] overflow-hidden">
-              <div className="h-full bg-[#E5A032] rounded-full" style={{ width: `${pct}%` }} />
+            <div className="w-[120px] h-1.5 rounded-full bg-[#E3DCCD] overflow-hidden">
+              <div className="h-full bg-[#B3262E] rounded-full" style={{ width: `${pct}%` }} />
             </div>
             <span className="text-[11px] font-bold tabular-nums">
               Lv.{profile.level} / {ADVANCEMENT_LEVEL}
@@ -45,8 +45,8 @@ export const AdvancementCard: React.FC<Props> = ({ profile, onAdvance }) => {
           profile.advancedClass
             ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
             : canAdvance
-              ? 'bg-[#E5A032] text-[#191610] hover:bg-[#F2D694] cursor-pointer'
-              : 'bg-[#EFE8DA] text-[#8A8DA0] cursor-not-allowed'
+              ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer'
+              : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
         }`}
       >
         {profile.advancedClass ? '전직 완료' : '전직하기'}

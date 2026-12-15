@@ -20,14 +20,14 @@
   grid-template-columns: 40px 1fr 40px;
   align-items: center;
   margin-bottom: 8px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
   text-align: center;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.14em;
 }
-.ds-season button { height: 100%; color: var(--ui-text-3); opacity: 0.5; cursor: default; }
+.ds-season button { height: 100%; color: var(--ui-text-3); opacity: 0.5; cursor: var(--cursor-default, default); }
 
 /* ---- zone cards: the card face overlaps the zone art with a rounded end ---- */
 .ds-card {
@@ -45,9 +45,9 @@
   width: 100%;
   height: 54px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ds-card::before {
   content: '';
@@ -69,8 +69,8 @@
 .ds-card:focus-visible { outline: 2px solid var(--ui-point); outline-offset: -2px; }
 .ds-card small { font-size: 10.5px; line-height: 1; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
 .ds-card strong { font: 13px/1.15 var(--font-editorial); white-space: nowrap; }
-.ds-card.is-on { --face: var(--ui-point); color: var(--ui-point-ink); }
-.ds-card.is-on small { color: color-mix(in srgb, var(--ui-point-ink) 72%, transparent); }
+.ds-card.is-on { --face: var(--ui-text); color: var(--ui-panel-solid); }
+.ds-card.is-on small { color: color-mix(in srgb, var(--ui-panel-solid) 72%, transparent); }
 
 .ds-card.is-pinned { height: 84px; gap: 7px; padding: 0 14px; }
 .ds-card.is-pinned small { font-size: 12px; }
@@ -80,7 +80,7 @@
   top: 10px;
   right: 10px;
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius);
   background: var(--ui-point-ink);
   color: var(--ui-point);
   font-size: 11px;
@@ -106,8 +106,8 @@
   .ds-list { scrollbar-width: auto; scrollbar-color: auto; }
 }
 .ds-list::-webkit-scrollbar { width: 5px; }
-.ds-list::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: 9px; }
-.ds-list::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: 9px; }
+.ds-list::-webkit-scrollbar-track { background: var(--ui-sunken); border-radius: var(--ui-radius); }
+.ds-list::-webkit-scrollbar-thumb { background: var(--ui-line-strong); border-radius: var(--ui-radius); }
 /* fade only while more zones are hidden below */
 .ds-scroll.has-more::after {
   content: '';
@@ -126,7 +126,7 @@
   flex: 1;
   min-height: 96px;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--ui-radius);
   background: var(--art) center / cover, var(--ui-sunken);
 }
 .ds-art::after {
@@ -160,7 +160,7 @@
   display: grid;
   place-items: center;
   border: 1px solid var(--ui-line);
-  border-radius: 8px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
   color: var(--ui-text-2);
 }
@@ -171,7 +171,7 @@
   background: var(--ui-text);
   mask: var(--icon) center / contain no-repeat;
 }
-button.ds-slot { cursor: pointer; }
+button.ds-slot { cursor: var(--cursor-pointer, pointer); }
 .ds-drop-list {
   position: absolute;
   right: 0;
@@ -179,7 +179,7 @@ button.ds-slot { cursor: pointer; }
   z-index: 2;
   padding: 10px 14px;
   border: 1px solid var(--ui-line-strong);
-  border-radius: 10px;
+  border-radius: var(--ui-radius);
   background: var(--ui-sunken);
   box-shadow: var(--ui-shadow);
   font-size: 12px;
@@ -191,17 +191,17 @@ button.ds-slot { cursor: pointer; }
 .ds-note { flex: none; height: 16px; margin-top: 8px; overflow: hidden; font-size: 11.5px; line-height: 16px; color: var(--ui-danger); }
 
 .ds-share { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--ui-text-2); font-size: 12px; font-weight: 600; }
-.ds-share button { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--ui-line-strong); border-radius: 8px; color: var(--ui-text); font-weight: 700; cursor: pointer; }
-.ds-share button:disabled { opacity: 0.6; cursor: default; }
+.ds-share button { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); color: var(--ui-text); font-weight: 700; cursor: var(--cursor-pointer, pointer); }
+.ds-share button:disabled { opacity: 0.6; cursor: var(--cursor-default, default); }
 
 .ds-actions { flex: none; display: grid; gap: 8px; margin-top: 10px; }
-.ds-actions button { border-radius: 10px; }
-.ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: not-allowed; }
+.ds-actions button { border-radius: var(--ui-radius); }
+.ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: var(--cursor-not-allowed, not-allowed); }
 .ds-room span { margin-left: 6px; font-size: 11px; font-weight: 500; }
-.ds-room.is-active { width: 100%; color: var(--ui-text); cursor: pointer; }
+.ds-room.is-active { width: 100%; color: var(--ui-text); cursor: var(--cursor-pointer, pointer); }
 .ds-room.is-active:hover { border-color: var(--ui-line-strong); }
-.ds-room.is-active:disabled { opacity: 0.5; cursor: not-allowed; }
-.ds-match:disabled { background: var(--ui-raised); color: var(--ui-text-3); cursor: default; }
+.ds-room.is-active:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-allowed); }
+.ds-match:disabled { background: var(--ui-raised); color: var(--ui-text-3); cursor: var(--cursor-default, default); }
 .ds-pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .ds-pair.is-tall > button { height: 50px; }
 .ds-col[inert] { opacity: 0.55; }
@@ -214,18 +214,18 @@ button.ds-slot { cursor: pointer; }
 .ds-empty { padding: 18px 8px; text-align: center; font-size: 13px; line-height: 1.5; word-break: keep-all; color: var(--ui-text-2); }
 /* as tall as the three rows it replaces */
 .ds-seats { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-.ds-seats li { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 4px; height: 65px; padding: 0 12px; border-radius: 10px; background: var(--ui-raised); }
+.ds-seats li { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 4px; height: 65px; padding: 0 12px; border-radius: var(--ui-radius); background: var(--ui-raised); }
 .ds-seats li.is-free { align-items: center; border: 1px dashed var(--ui-line-strong); background: none; font-size: 13px; color: var(--ui-text-3); }
 .ds-seats strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.2; }
 .ds-seats span { font-size: 12px; line-height: 1.2; color: var(--ui-text-2); }
-.ds-seats em { position: absolute; right: 10px; bottom: 11px; padding: 2px 7px; border-radius: 6px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 11px; font-style: normal; font-weight: 800; }
+.ds-seats em { position: absolute; right: 10px; bottom: 11px; padding: 2px 7px; border-radius: var(--ui-radius); background: var(--ui-point); color: var(--ui-point-ink); font-size: 11px; font-style: normal; font-weight: 800; }
 /* as tall as the two buttons it replaces */
 .ds-wait { height: 96px; display: flex; flex-direction: column; justify-content: space-between; }
 .ds-wait-head { display: flex; align-items: baseline; justify-content: space-between; }
 .ds-wait-head strong { color: var(--ui-point); font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .ds-wait-head span { color: var(--ui-text-2); font-size: 13px; font-weight: 700; }
 .ds-wait p { color: var(--ui-text-2); font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: pointer; }
+.ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: var(--cursor-pointer, pointer); }
 .ds-match:hover { background: var(--ui-point-hover); }
 
 /* keep the entry buttons reachable without scrolling to the end (18px = shell body padding) */

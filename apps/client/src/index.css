@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@fontsource-variable/hahmlet";
 @import "./styles/fonts.css";
 @import "./styles/theme.css";
 @import "./styles/plaza-hud.css";
@@ -41,38 +42,40 @@
 }
 
 :root {
-  /* Astral glass (HUD) — flat translucent navy + 1px border, zero gradients */
-  --glass-bg: rgba(30, 41, 68, 0.72);
-  --glass-bg-strong: rgba(30, 41, 68, 0.88);
+  /* Ink glass (HUD over the world) — flat translucent ink + 1px border, zero gradients.
+     Ledger theme 2026-12-15 (docs/22-theme-2027.md). */
+  --glass-bg: rgba(30, 30, 30, 0.72);
+  --glass-bg-strong: rgba(30, 30, 30, 0.88);
   --glass-hi: rgba(255, 255, 255, 0.07);
   --glass-line: rgba(255, 255, 255, 0.16);
   --glass-line-soft: rgba(255, 255, 255, 0.12);
   --glass-blur: 10px;
-  --glass-shadow: 0 8px 24px -12px rgba(4, 8, 22, 0.5);
+  --glass-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.5);
 
-  /* Cream editorial (modals) */
-  --paper: #FAF6EE;
-  --card: #FFFFFF;
-  --ink: #1A2238;
-  --ink-2: #4A5170;
-  --ink-3: #8A8DA0;
-  --rule: #D9C5A0;
-  --rule-soft: #EADFC8;
+  /* Ledger paper (modals) */
+  --paper: #F4F1EA;
+  --card: #FBF9F4;
+  --ink: #1E1E1E;
+  --ink-2: #4A453D;
+  --ink-3: #6E685E;
+  --rule: #C9BFAC;
+  --rule-soft: #E3DCCD;
 
-  /* Champagne gold */
-  --gold-50: #FBF3DF;
-  --gold-200: #F2D694;
-  --gold-400: #E2B865;
-  --gold-600: #B98A36;
-  --gold-ink: #3A2A0E;
+  /* Accents. The names are kept from the gold era: 200 is the light paper used on ink,
+     400/600 are the red wax seal. */
+  --gold-50: #F5EEE4;
+  --gold-200: #EADFC6;
+  --gold-400: #B3262E;
+  --gold-600: #8A1C23;
+  --gold-ink: #FBF5EE;
 
   /* Status / rarity accents */
   --hp-a: #FF7A8A;
   --hp-b: #F2496B;
   --mp-a: #7CC4FF;
   --mp-b: #4F7BFF;
-  --exp-a: #F2D694;
-  --exp-b: #E2B865;
+  --exp-a: #D0464D;
+  --exp-b: #B3262E;
 
   /* Legacy tokens (still referenced by a few components) */
   --ui-ink: var(--ink);
@@ -98,7 +101,7 @@ body {
   font-family: var(--font-ui);
   margin: 0;
   padding: 0;
-  background-color: #111729;
+  background-color: #151413;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -108,8 +111,7 @@ body {
 }
 
 ::selection {
-  background: rgba(242, 214, 148, 0.55);
-  color: var(--ink);
+  background: rgba(179, 38, 46, 0.3);
 }
 
 .font-serif-kr {
@@ -178,8 +180,8 @@ button.glass:hover:not(:disabled),
 button.rpg-frame-dark:hover:not(:disabled),
 .rpg-frame-dark.cursor-pointer:hover,
 .glass.cursor-pointer:hover {
-  border-color: rgba(242, 214, 148, 0.55);
-  background-color: rgba(30, 41, 68, 0.84);
+  border-color: rgba(234, 223, 198, 0.55);
+  background-color: rgba(30, 30, 30, 0.84);
 }
 
 button.glass:active:not(:disabled),
@@ -195,7 +197,7 @@ button.rpg-frame-dark:active:not(:disabled) {
 /* Flat portrait frame (zero gradients, 1px border) */
 .gold-ring {
   border-radius: 10px;
-  background: #29364E;
+  background: #2B2926;
   border: 1px solid var(--glass-line);
   overflow: hidden;
 }
@@ -245,7 +247,7 @@ button.rpg-frame-dark:active:not(:disabled) {
   transition: background-color 160ms var(--ui-ease-soft), color 160ms var(--ui-ease-soft), transform var(--ui-press) var(--ui-ease-soft);
 }
 .dock-btn:hover {
-  background: rgba(242, 214, 148, 0.12);
+  background: rgba(234, 223, 198, 0.12);
   color: #FFFFFF;
 }
 .dock-btn:active {
@@ -253,7 +255,7 @@ button.rpg-frame-dark:active:not(:disabled) {
 }
 .dock-btn[aria-pressed='true'],
 .dock-btn.is-active {
-  background: rgba(242, 214, 148, 0.18);
+  background: rgba(234, 223, 198, 0.18);
   color: var(--gold-200);
   box-shadow: inset 0 0 0 1px var(--glass-line);
 }
@@ -262,7 +264,7 @@ button.rpg-frame-dark:active:not(:disabled) {
 .badge-dot {
   border-radius: 9999px;
   background: #F2496B;
-  box-shadow: 0 0 0 2px rgba(17, 23, 41, 0.9), 0 0 8px rgba(242, 73, 107, 0.6);
+  box-shadow: 0 0 0 2px rgba(20, 20, 20, 0.9), 0 0 8px rgba(242, 73, 107, 0.6);
 }
 
 /* Circular glass skill buttons (44px+). Tailwind may still add colour tints. */
@@ -285,11 +287,11 @@ button.rpg-frame-dark:active:not(:disabled) {
 }
 .rpg-circle-btn:hover:not(:disabled),
 .glass-circle:hover:not(:disabled) {
-  border-color: rgba(242, 214, 148, 0.85);
+  border-color: rgba(234, 223, 198, 0.85);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 0 0 3px rgba(242, 214, 148, 0.12),
-    0 0 18px rgba(242, 214, 148, 0.28),
+    0 0 0 3px rgba(234, 223, 198, 0.12),
+    0 0 18px rgba(234, 223, 198, 0.28),
     var(--glass-shadow);
 }
 .rpg-circle-btn:active:not(:disabled),
@@ -301,12 +303,12 @@ button.rpg-frame-dark:active:not(:disabled) {
 .glass-circle-primary {
   background:
     radial-gradient(circle at 50% 30%, rgba(255, 246, 220, 0.55) 0%, rgba(255, 246, 220, 0) 55%),
-    linear-gradient(180deg, #F2D694 0%, #D9A955 100%);
-  color: var(--ink);
+    linear-gradient(180deg, #D0464D 0%, #8A1C23 100%);
+  color: #FBF5EE;
   border-color: rgba(255, 246, 220, 0.9);
   box-shadow:
-    0 0 0 4px rgba(242, 214, 148, 0.22),
-    0 0 24px rgba(242, 214, 148, 0.45),
+    0 0 0 4px rgba(234, 223, 198, 0.22),
+    0 0 24px rgba(234, 223, 198, 0.45),
     var(--glass-shadow);
 }
 
@@ -350,10 +352,11 @@ button.fantasy-hud-pill:active,
 
 .fantasy-panel {
   background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--ink) 55%, transparent);
+  border-radius: 4px;
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.6) inset,
+    inset 0 0 0 4px var(--paper),
+    inset 0 0 0 5px color-mix(in srgb, var(--ink) 22%, transparent),
     0 30px 80px -24px rgba(6, 10, 26, 0.55),
     0 8px 24px -12px rgba(6, 10, 26, 0.35);
   animation: ui-panel-in 260ms var(--ui-ease) both;
@@ -380,12 +383,12 @@ button.fantasy-hud-pill:active,
   background: var(--card);
   border: 1px solid var(--rule-soft);
   border-radius: 14px;
-  box-shadow: 0 1px 0 rgba(26, 34, 56, 0.03), 0 6px 18px -12px rgba(26, 34, 56, 0.25);
+  box-shadow: 0 1px 0 rgba(30, 30, 30, 0.03), 0 6px 18px -12px rgba(30, 30, 30, 0.25);
 }
 
 /* Solid navy feature card (zero gradients) */
 .ink-card {
-  background: #1E2944;
+  background: #1E1E1E;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
   color: #F5F1E6;
@@ -397,7 +400,7 @@ button.fantasy-hud-pill:active,
   background: var(--card);
   border: 1px solid var(--rule-soft);
   border-radius: 14px;
-  box-shadow: 0 6px 16px -12px rgba(26, 34, 56, 0.35);
+  box-shadow: 0 6px 16px -12px rgba(30, 30, 30, 0.35);
   transition: transform 160ms var(--ui-ease), box-shadow 160ms var(--ui-ease-soft), border-color 160ms var(--ui-ease-soft);
 }
 .rarity-card::before {
@@ -411,11 +414,11 @@ button.fantasy-hud-pill:active,
 .rarity-card:hover {
   transform: translateY(-2px);
   border-color: var(--rule);
-  box-shadow: 0 12px 22px -14px rgba(26, 34, 56, 0.45);
+  box-shadow: 0 12px 22px -14px rgba(30, 30, 30, 0.45);
 }
 .rarity-card.is-selected {
   border-color: var(--ink);
-  box-shadow: 0 0 0 2px var(--ink), 0 12px 24px -14px rgba(26, 34, 56, 0.6);
+  box-shadow: 0 0 0 2px var(--ink), 0 12px 24px -14px rgba(30, 30, 30, 0.6);
 }
 
 /* Segmented tabs (Outfit / Weapon / …) */
@@ -424,7 +427,7 @@ button.fantasy-hud-pill:active,
   gap: 2px;
   padding: 3px;
   border-radius: 9999px;
-  background: #F1EADB;
+  background: #EEE8DC;
   border: 1px solid var(--rule-soft);
 }
 .seg-tab {
@@ -438,7 +441,7 @@ button.fantasy-hud-pill:active,
 .seg-tab.is-active {
   background: var(--ink);
   color: #FFFFFF;
-  box-shadow: 0 4px 10px -6px rgba(26, 34, 56, 0.8);
+  box-shadow: 0 4px 10px -6px rgba(30, 30, 30, 0.8);
 }
 
 /* Editorial form fields */
@@ -452,7 +455,7 @@ button.fantasy-hud-pill:active,
 .editorial-input:focus {
   outline: none;
   border-color: var(--ink);
-  box-shadow: 0 0 0 3px rgba(26, 34, 56, 0.12);
+  box-shadow: 0 0 0 3px rgba(30, 30, 30, 0.12);
 }
 
 /* Close (X) icon button */
@@ -463,7 +466,7 @@ button.fantasy-hud-pill:active,
   transition: background-color 140ms var(--ui-ease-soft);
 }
 .icon-btn:hover {
-  background: #F1EADB;
+  background: #EEE8DC;
 }
 
 /* Bottom-sheet drag handle */
@@ -471,7 +474,7 @@ button.fantasy-hud-pill:active,
   width: 40px;
   height: 5px;
   border-radius: 9999px;
-  background: rgba(26, 34, 56, 0.22);
+  background: rgba(30, 30, 30, 0.22);
 }
 
 .pb-safe {
@@ -506,18 +509,18 @@ button.fantasy-hud-pill:active,
     height: 5px;
     margin: 8px auto 2px;
     border-radius: 9999px;
-    background: rgba(26, 34, 56, 0.22);
+    background: rgba(30, 30, 30, 0.22);
   }
 }
 
 /* ==========================================================================
-   3. BUTTONS — solid navy / gold pill CTAs
+   3. BUTTONS — solid ink / red wax CTAs (class names kept from the navy/gold era)
    ========================================================================== */
 
 .fantasy-btn-gold {
-  background: #E5A032;
-  border: 1px solid #E5A032;
-  color: #191610;
+  background: #B3262E;
+  border: 1px solid #B3262E;
+  color: #FBF5EE;
   font-weight: 700;
   letter-spacing: -0.005em;
   border-radius: 10px;
@@ -526,8 +529,8 @@ button.fantasy-hud-pill:active,
     background-color 140ms var(--ui-ease-soft);
 }
 .fantasy-btn-gold:hover:not(:disabled) {
-  background: #F2D694;
-  border-color: #F2D694;
+  background: #9A2129;
+  border-color: #9A2129;
 }
 .fantasy-btn-gold:active:not(:disabled) {
   transform: scale(0.97);
@@ -535,20 +538,20 @@ button.fantasy-hud-pill:active,
 
 .fantasy-btn-navy {
   background: var(--ink);
-  border: 1px solid rgba(242, 214, 148, 0.4);
+  border: 1px solid rgba(234, 223, 198, 0.4);
   color: #FFFFFF;
   font-weight: 700;
   letter-spacing: -0.005em;
   border-radius: 10px; /* .fantasy-btn-gold와 동일 — 나란히 놓이는 버튼 쌍 */
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 16px -8px rgba(26, 34, 56, 0.75);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 16px -8px rgba(30, 30, 30, 0.75);
   transition:
     transform var(--ui-press) var(--ui-ease-soft),
     box-shadow 160ms var(--ui-ease-soft),
     background-color 160ms var(--ui-ease-soft);
 }
 .fantasy-btn-navy:hover:not(:disabled) {
-  background: #243055;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 3px rgba(26, 34, 56, 0.15), 0 10px 22px -10px rgba(26, 34, 56, 0.85);
+  background: #2E2C29;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 3px rgba(30, 30, 30, 0.15), 0 10px 22px -10px rgba(30, 30, 30, 0.85);
 }
 .fantasy-btn-navy:active:not(:disabled) {
   transform: scale(0.97);
@@ -564,7 +567,7 @@ button.fantasy-hud-pill:active,
   transition: background-color 140ms var(--ui-ease-soft), color 140ms var(--ui-ease-soft);
 }
 .btn-ghost:hover:not(:disabled) {
-  background: #F1EADB;
+  background: #EEE8DC;
   color: var(--ink);
 }
 
@@ -574,7 +577,7 @@ button.fantasy-hud-pill:active,
 .btn-ghost:disabled,
 .rpg-circle-btn:disabled,
 .glass-circle:disabled {
-  cursor: not-allowed;
+  cursor: var(--cursor-not-allowed, not-allowed);
   transform: none;
   filter: grayscale(0.6) brightness(0.9);
 }
@@ -627,14 +630,14 @@ button.fantasy-hud-pill:active,
   clip-path: polygon(14% 0, 86% 0, 100% 14%, 100% 86%, 86% 100%, 14% 100%, 0 86%, 0 14%);
 }
 .hex-frame {
-  background: linear-gradient(160deg, #FBF3DF 0%, #E2B865 45%, #B98A36 100%);
+  background: linear-gradient(160deg, #F5EEE4 0%, #B3262E 45%, #8A1C23 100%);
   padding: 2px;
-  filter: drop-shadow(0 6px 14px rgba(4, 8, 22, 0.55)) drop-shadow(0 0 8px rgba(242, 214, 148, 0.35));
+  filter: drop-shadow(0 6px 14px rgba(4, 8, 22, 0.55)) drop-shadow(0 0 8px rgba(234, 223, 198, 0.35));
 }
 .hex-frame > .hex-inner {
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 50% 35%, #3C4C7A 0%, #1E2846 70%);
+  background: radial-gradient(circle at 50% 35%, #3A3835 0%, #1E1E1E 70%);
   overflow: hidden;
 }
 
@@ -649,17 +652,17 @@ button.fantasy-hud-pill:active,
   font-size: 11px;
   line-height: 1;
   padding: 3px 8px;
-  box-shadow: 0 0 10px rgba(242, 214, 148, 0.35);
+  box-shadow: 0 0 10px rgba(234, 223, 198, 0.35);
 }
 
 /* Gold HP / Blue MP bars for party cards */
-.fill-hp-gold { background: linear-gradient(90deg, #B98A36 0%, #E2B865 50%, #FBE7B0 100%); }
+.fill-hp-gold { background: linear-gradient(90deg, #8A1C23 0%, #B3262E 50%, #E7B3B5 100%); }
 .fill-mp-blue { background: linear-gradient(90deg, #4F5BFF 0%, #6E8BFF 50%, #7CE0FF 100%); }
 
 /* Pure flat cream speech bubble (no border, no gradient, generous padding) */
 .cream-bubble {
-  background: #FAF6EE;
-  color: #241C15;
+  background: #F4F1EA;
+  color: #1E1E1E;
   border: none;
   border-radius: 16px;
   box-shadow: 0 10px 24px -10px rgba(4, 8, 22, 0.55);
@@ -679,13 +682,13 @@ button.fantasy-hud-pill:active,
 .cream-bubble.tail-left::after {
   left: -8px;
   border-width: 7px 9px 7px 0;
-  border-color: transparent #FAF6EE transparent transparent;
+  border-color: transparent #F4F1EA transparent transparent;
 }
 /* Tail pointing right (bubble sits to the left of a right-side card) */
 .cream-bubble.tail-right::after {
   right: -8px;
   border-width: 7px 0 7px 9px;
-  border-color: transparent transparent transparent #FAF6EE;
+  border-color: transparent transparent transparent #F4F1EA;
 }
 @keyframes bubble-pop-in {
   0%   { opacity: 0; transform: scale(0.6); }
@@ -739,8 +742,8 @@ button.fantasy-hud-pill:active,
   position: relative;
   height: 3px;
   overflow: hidden;
-  background: linear-gradient(90deg, rgba(201, 154, 69, 0.35) 0%, #D9B15F 25%, #F2D694 50%, #D9B15F 75%, rgba(201, 154, 69, 0.35) 100%);
-  box-shadow: 0 0 10px 1px rgba(242, 214, 148, 0.55);
+  background: linear-gradient(90deg, rgba(179, 38, 46, 0.35) 0%, #B3262E 25%, #EADFC6 50%, #B3262E 75%, rgba(179, 38, 46, 0.35) 100%);
+  box-shadow: 0 0 10px 1px rgba(234, 223, 198, 0.55);
 }
 .cutin-goldline::after {
   content: '';
@@ -748,7 +751,7 @@ button.fantasy-hud-pill:active,
   inset: -2px auto -2px 0;
   width: 34%;
   background: linear-gradient(90deg, transparent 0%, rgba(255, 250, 228, 0.95) 50%, transparent 100%);
-  filter: drop-shadow(0 0 8px #FFF7D6) drop-shadow(0 0 16px #F2D694);
+  filter: drop-shadow(0 0 8px #FFF7D6) drop-shadow(0 0 16px #EADFC6);
   will-change: transform;
 }
 .cutin-goldline-top::after {
@@ -771,17 +774,18 @@ button.fantasy-hud-pill:active,
   border-color: rgba(255, 246, 220, 0.95);
   box-shadow:
     0 0 0 2px var(--gold-400),
-    0 0 0 4px rgba(242, 214, 148, 0.22),
-    0 0 20px rgba(242, 214, 148, 0.55),
+    0 0 0 4px rgba(234, 223, 198, 0.22),
+    0 0 20px rgba(234, 223, 198, 0.55),
     var(--glass-shadow);
 }
 
-/* AUTO ON cyan glow */
+/* AUTO ON: stamped in red wax */
 .auto-on {
-  color: #BFF6FF;
-  border-color: rgba(124, 224, 255, 0.9);
-  box-shadow: 0 0 0 1px rgba(124, 224, 255, 0.6), 0 0 16px rgba(124, 224, 255, 0.55), inset 0 0 10px rgba(124, 224, 255, 0.25);
-  text-shadow: 0 0 8px rgba(124, 224, 255, 0.9);
+  color: #FBF5EE;
+  background: #B3262E;
+  border-color: #8A1C23;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -2px 0 rgba(0, 0, 0, 0.2), 0 0 14px rgba(179, 38, 46, 0.45);
+  text-shadow: none;
 }
 
 /* Bottom-right loot toast: short slide-up -> hold -> smooth fade-out (no bounce) */

@@ -105,14 +105,14 @@ export const InventoryModal: React.FC<Props> = ({
     for (const it of inventory) m.set(it.id, combatPowerDeltaForItem(profile, it));
     return m;
   }, [profile, inventory]);
-  const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean } | null>(null);
+  const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean; id: number } | null>(null);
 
   const handleAutoEquip = () => {
     const r = onAutoEquip();
     setBagNotice(
       r.changed > 0
-        ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true }
-        : { text: "이미 가장 강한 장비를 장착 중입니다.", good: false },
+        ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true, id: Date.now() }
+        : { text: "이미 가장 강한 장비를 장착 중입니다.", good: false, id: Date.now() },
     );
   };
 
@@ -259,12 +259,21 @@ export const InventoryModal: React.FC<Props> = ({
               <div className={`${card} flex-1 min-h-[72px] flex flex-col items-center justify-center gap-2 px-3 py-3`}>
                 <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
                 <span className="text-[32px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
-                <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-9 px-4 text-[13px] mt-1">
-                  최적 장비 자동 장착
-                </button>
-                {bagNotice && (
-                  <span className={`w-full text-center text-[12px] font-bold ${bagNotice.good ? 'text-ui-success' : 'text-ui-text-3'}`}>{bagNotice.text}</span>
-                )}
+                <div className="relative">
+                  <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-9 px-4 text-[13px] mt-1">
+                    최적 장비 자동 장착
+                  </button>
+                  {bagNotice && (
+                    <span
+                      key={bagNotice.id}
+                      role="status"
+                      onAnimationEnd={() => setBagNotice(null)}
+                      className={`ui-float-note pointer-events-none absolute left-1/2 top-1 z-20 whitespace-nowrap rounded-md border border-ui-line-strong bg-ui-panel-solid px-2.5 py-1 text-[12px] font-bold shadow ${bagNotice.good ? 'text-ui-success' : 'text-ui-text-2'}`}
+                    >
+                      {bagNotice.text}
+                    </span>
+                  )}
+                </div>
               </div>
             </section>
 

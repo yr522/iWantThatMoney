@@ -232,3 +232,20 @@ label,
   scrollbar-width: thin;
   scrollbar-color: var(--ui-line-strong) transparent;
 }
+
+/* 버튼 위에 잠깐 떴다가 위로 올라가며 사라지는 안내 문구 (레이아웃을 밀지 않는다) */
+.ui-float-note {
+  animation: ui-float-note 2200ms var(--ui-ease-soft, ease-out) both;
+}
+@keyframes ui-float-note {
+  0%   { opacity: 0; transform: translate(-50%, 0); }
+  12%  { opacity: 1; transform: translate(-50%, -6px); }
+  70%  { opacity: 1; transform: translate(-50%, -22px); }
+  100% { opacity: 0; transform: translate(-50%, -36px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes ui-float-note {
+    0%, 70% { opacity: 1; transform: translate(-50%, -14px); }
+    100%    { opacity: 0; transform: translate(-50%, -14px); }
+  }
+}

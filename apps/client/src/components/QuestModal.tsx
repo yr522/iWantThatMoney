@@ -16,7 +16,8 @@ interface Props {
   onClaim: (questId: string) => boolean;
 }
 
-const ASSET_DIR = './assets/ui/quest-ledger/';
+// CSS 변수 안의 url()은 CSS 파일 위치 기준으로 풀려서, 문서 기준 절대 주소로 만든다.
+const ASSET_DIR = new URL('./assets/ui/quest-ledger/', document.baseURI).href;
 const PERIODS: Array<{ id: QuestPeriod; label: string }> = [
   { id: 'daily', label: '일일' },
   { id: 'weekly', label: '주간' },

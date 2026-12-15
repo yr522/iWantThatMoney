@@ -17,6 +17,7 @@
 - 밸런스·확률·보상 수치는 바꾸지 않았다.
 - (후속) 책갈피(우상단 ×)가 안 보이던 것을 고쳤다. `.ql-root button { background:none; padding:0 }` 리셋이 `.ql-ribbon`/`.ql-claim`/`.ql-control` 의 배경·여백을 덮고 있었다. 리셋을 `:where()`로 낮춰서 각 클래스 값이 먹는다(수령 버튼 여백도 시안대로 돌아옴).
 - (후속) 오른쪽 장의 천칭 아이콘을 칸 가운데로 맞췄다(`display:block; margin:0 auto`).
+- (긴급 수정) 배포본에서 잠금쇠 말고 이미지가 안 뜨던 것을 고쳤다. CSS 변수 속 상대 url이 CSS 파일(/assets/) 기준으로 풀려 /assets/assets/…로 갔다. 소재 경로를 `document.baseURI` 기준 절대 주소로 만든다.
 - (후속) 강조 글씨(장부 제목·의뢰 제목·의뢰 목록·보상 칩·수령 버튼·일일/주간 책갈피·표지 제목)를 KoPub바탕 Bold로 바꿨다. `fonts.css`에 `--font-kopub` 추가, 파일은 `assets/fonts/KoPubBatang-Bold.ttf`.
 
 ### 2026-12-16 · 가방 창 네 탭을 한 틀로 (장비 · 소비 · 재료 · 아바타)

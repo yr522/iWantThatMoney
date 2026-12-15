@@ -190,15 +190,15 @@ export const InventoryModal: React.FC<Props> = ({
     >
       {/* ================= BAG ================= */}
       {tab === 'bag' && (
-        <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[440px]">
+        <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[420px]">
             {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
             <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
               <div className="flex items-stretch gap-2">
                 {[SLOT_LIST.slice(0, 4), SLOT_LIST.slice(4)].map((col, ci) => (
                   <React.Fragment key={ci}>
                     {ci === 1 && (
-                      <div className="flex-1 min-w-0 max-sm:h-[264px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
-                        <AvatarPreviewCanvas appearance={profile.appearance} scale={3} state="idle" />
+                      <div className="flex-1 min-w-0 max-sm:h-[242px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
+                        <div className="absolute inset-0 flex items-center justify-center"><AvatarPreviewCanvas appearance={profile.appearance} scale={3} state="idle" /></div>
                         <div className="absolute inset-x-0 bottom-1.5 text-center text-[11px] font-bold text-ui-text-2 truncate px-1">{profile.nickname}</div>
                       </div>
                     )}
@@ -206,7 +206,7 @@ export const InventoryModal: React.FC<Props> = ({
                       {col.map((slot) => {
                         const eq = equipped[slot];
                         const isSel = Boolean(section === '장비' && sel?.equipped && sel.item.slot === slot);
-                        const size = 'w-[52px] h-[52px] sm:w-[60px] sm:h-[60px]';
+                        const size = 'w-14 h-14 sm:w-[60px] sm:h-[60px]';
                         return eq ? (
                           <ItemCell
                             key={slot}
@@ -298,7 +298,7 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
 
               {/* 상세 띠 */}
-              <div className="mt-auto">
+              <div className="flex-1 flex flex-col [&>section]:flex-1">
               <DetailStrip
                 stacked
                 empty="선택한 아이템이 없습니다."

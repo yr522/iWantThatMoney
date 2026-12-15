@@ -93,12 +93,13 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
           body={cur.msg}
           paper={REWARD_PAPER}
           attachments={cur.rewards}
+          claimed={isClaimed(cur)}
           action={
             <button type="button" disabled={isClaimed(cur)} onClick={() => claim(cur)} className={pointButton}>
               {isClaimed(cur) ? '받기 완료' : '보상 받기'}
             </button>
           }
-          footer={<TrashButton disabled={!isClaimed(cur)} hint="보상을 받은 뒤에 지울 수 있어요" onDelete={() => hide(cur.id)} />}
+          corner={<TrashButton disabled={!isClaimed(cur)} hint="보상을 받은 뒤에 지울 수 있어요" onDelete={() => hide(cur.id)} />}
         />
       }
     />

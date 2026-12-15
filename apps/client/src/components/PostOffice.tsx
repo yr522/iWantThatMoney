@@ -122,10 +122,10 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
             state={mailState(read.has(l.id),l.items.length>0,!!l.claimed)} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
           pane={<ReadingPane title={letter.title} paper={paper.color}
             meta={[`보낸 사람 · ${letter.from}`, `받은 날 · ${new Date(letter.at).toLocaleDateString('ko-KR')}`]}
-            body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)}
+            body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)} claimed={!!letter.claimed}
             action={letter.items.length>0 && <button disabled={busy || letter.claimed} className={pointButton} onClick={()=>transact('claim')}>
               {letter.claimed ? '받기 완료' : '첨부 받기'}</button>}
-            footer={<TrashButton key={letter.id} disabled={busy || (letter.items.length>0 && !letter.claimed)} hint="첨부를 받은 뒤에 지울 수 있어요" onDelete={()=>transact('remove')}/>}/>}
+            corner={<TrashButton key={letter.id} disabled={busy || (letter.items.length>0 && !letter.claimed)} hint="첨부를 받은 뒤에 지울 수 있어요" onDelete={()=>transact('remove')}/>}/>}
         />}
       </div>
     </div>

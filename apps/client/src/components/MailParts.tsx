@@ -131,19 +131,24 @@ interface PaneProps {
   body: string;
   paper?: string;
   attachments: string[];
+  /** Whether the attachments were taken: written next to the 첨부 label and struck through. */
+  claimed?: boolean;
   action?: React.ReactNode;
-  /** Kept apart from the action so the delete button is not hit by mistake. */
-  footer?: React.ReactNode;
+  /** Top-right corner, away from the receive button so delete is not hit by mistake. */
+  corner?: React.ReactNode;
 }
 
-export function ReadingPane({ title, meta, body, paper, attachments, action, footer }: PaneProps) {
+export function ReadingPane({ title, meta, body, paper, attachments, claimed, action, corner }: PaneProps) {
   return (
     <article
       className="flex-1 min-h-0 flex flex-col rounded-[var(--ui-radius)] border border-ui-line-strong p-4 gap-3"
       style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
-        <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
+        <div className="relative">
+          <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center px-10">{title}</h3>
+          {corner && <div className="absolute right-0 -top-1">{corner}</div>}
+        </div>
         <div className="text-[11px] text-ui-text-3 mt-1.5 text-right space-y-0.5">
           {meta.map((m) => (
             <div key={m}>{m}</div>
@@ -155,10 +160,13 @@ export function ReadingPane({ title, meta, body, paper, attachments, action, foo
       </p>
       {attachments.length > 0 && (
         <div className="rounded-[var(--ui-radius)] border border-dashed border-ui-line-strong bg-ui-panel-solid/80 px-3 py-2">
-          <div className="text-[11px] font-bold text-ui-text-3 mb-1">첨부</div>
+          <div className="flex justify-between text-[11px] font-bold mb-1">
+            <span className="text-ui-text-3">첨부</span>
+            <span className={claimed ? 'text-ui-text-3' : 'text-ui-point'}>{claimed ? '수령' : '미수령'}</span>
+          </div>
           <ul className="flex flex-wrap gap-1.5">
             {attachments.map((a) => (
-              <li key={a} className="text-[13px] font-bold text-ui-text bg-ui-raised rounded-[var(--ui-radius)] px-2 py-0.5">
+              <li key={a} className={`text-[13px] font-bold bg-ui-raised rounded-[var(--ui-radius)] px-2 py-0.5 ${claimed ? 'text-ui-text-3 line-through' : 'text-ui-text'}`}>
                 {a}
               </li>
             ))}
@@ -166,7 +174,6 @@ export function ReadingPane({ title, meta, body, paper, attachments, action, foo
         </div>
       )}
       {action}
-      {footer && <div className="flex justify-end mt-2">{footer}</div>}
     </article>
   );
 }

@@ -82,7 +82,7 @@ export function MailRow({ title, from, when, active, state, onSelect }: RowProps
         type="button"
         onClick={onSelect}
         aria-current={active || undefined}
-        className={`post-mail-row w-full text-left rounded-[var(--ui-radius)] border px-2.5 py-2 cursor-pointer ${r.box} ${active ? '!border-ui-text ring-1 ring-ui-text' : ''}`}
+        className={`w-full text-left rounded-[var(--ui-radius)] border px-2.5 py-2 cursor-pointer ${r.box} ${active ? '!border-ui-text ring-1 ring-ui-text' : ''}`}
       >
         <div className={`text-[13px] truncate ${r.title}`}>{title}</div>
         <div className={`text-[11px] truncate mt-0.5 ${r.sub}`}>
@@ -141,15 +141,15 @@ interface PaneProps {
 export function ReadingPane({ title, meta, body, paper, stamp, attachments, claimed, action, corner }: PaneProps) {
   return (
     <article
-      className="post-letter-paper relative isolate overflow-hidden flex-1 min-h-0 flex flex-col rounded-[var(--ui-radius)] border border-ui-line-strong p-4 gap-3"
-      style={{ backgroundColor: paper ?? 'var(--ui-panel-solid)' }}
+      className="relative isolate overflow-hidden flex-1 min-h-0 flex flex-col rounded-[var(--ui-radius)] border border-ui-line-strong p-4 gap-3"
+      style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
       {stamp && (
         <img src={postmark} alt="" aria-hidden draggable={false} className="pointer-events-none select-none absolute -z-10 -right-20 bottom-16 w-[220px] -rotate-[22deg] opacity-[0.26]" />
       )}
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
         {corner && <div className="flex justify-end mb-1.5">{corner}</div>}
-        <h3 className="post-letter-title text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
+        <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
         <dl className="mt-1.5 grid grid-cols-[auto_auto_1fr] gap-x-1.5 gap-y-0.5 text-[11px] text-ui-text-2">
           {meta.map(([k, v]) => (
             <React.Fragment key={k}>

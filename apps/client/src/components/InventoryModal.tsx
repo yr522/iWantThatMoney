@@ -18,6 +18,7 @@ import {
 import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
 import { DetailStrip, ItemCell, bagCard } from './BagParts';
+import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 
 import { BagContents, Filters, type BagActions } from './BagContents';
 
@@ -201,49 +202,62 @@ export const InventoryModal: React.FC<Props> = ({
       )}
       {tab === 'bag' && section === '장비' && (
         <div className="flex flex-col gap-3 text-ui-text md:min-h-[460px]">
-          {/* 전투력 · 자동 장착: 눈이 한 군데서 끝나도록 한 덩어리 */}
-          <div className={`${card} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5`}>
-            <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
-            <span className="text-[20px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
-            <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-8 px-3.5 text-[12px]">
-              최적 장비 자동 장착
-            </button>
-            {bagNotice && (
-              <span className={`text-[12px] font-bold ${bagNotice.good ? 'text-ui-success' : 'text-ui-text-3'}`}>{bagNotice.text}</span>
-            )}
-          </div>
-
           <div className="flex flex-col sm:flex-row gap-4">
-            {/* 장착 중: 아이콘만 (이름·세트 표기는 hover와 아래 상세 띠에서) */}
-            <section className="sm:w-[212px] shrink-0" aria-label="장착 중">
-              <div className="text-[12px] font-bold text-ui-text-2 mb-2">장착 중</div>
-              <div className="grid grid-cols-8 sm:grid-cols-4 gap-1.5">
-                {SLOT_LIST.map((slot) => {
-                  const eq = equipped[slot];
-                  const isSel = Boolean(sel?.equipped && sel.item.slot === slot);
-                  return eq ? (
-                    <ItemCell
-                      key={slot}
-                      selected={isSel}
-                      title={slotTip(eq)}
-                      onClick={() => setSelected({ item: eq, equipped: true })}
-                      bar={RARITY_META[eq.rarity].color}
-                      topRight={`+${eq.enhanceLevel}`}
-                    >
-                      <GearIcon slot={slot} itemName={eq.name} className="w-7 h-7" alt={eq.name} />
-                    </ItemCell>
-                  ) : (
-                    <ItemCell key={slot} empty title={`${slotLabel(slot)} · 비어 있음`}>
-                      <GearIcon slot={slot} className="w-6 h-6 opacity-40" alt="" />
-                    </ItemCell>
-                  );
-                })}
+            {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
+            <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
+              <div className="flex items-stretch justify-center gap-2">
+                {[SLOT_LIST.slice(0, 4), SLOT_LIST.slice(4)].map((col, ci) => (
+                  <React.Fragment key={ci}>
+                    {ci === 1 && (
+                      <div className="w-[108px] sm:w-[120px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
+                        <AvatarPreviewCanvas appearance={profile.appearance} scale={1.5} state="idle" />
+                        <div className="absolute inset-x-0 bottom-1.5 text-center text-[11px] font-bold text-ui-text-2 truncate px-1">{profile.nickname}</div>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-1.5">
+                      {col.map((slot) => {
+                        const eq = equipped[slot];
+                        const isSel = Boolean(sel?.equipped && sel.item.slot === slot);
+                        const size = 'w-[52px] h-[52px] sm:w-14 sm:h-14';
+                        return eq ? (
+                          <ItemCell
+                            key={slot}
+                            className={size}
+                            selected={isSel}
+                            title={slotTip(eq)}
+                            onClick={() => setSelected({ item: eq, equipped: true })}
+                            bar={RARITY_META[eq.rarity].color}
+                            topRight={`+${eq.enhanceLevel}`}
+                          >
+                            <GearIcon slot={slot} itemName={eq.name} className="w-9 h-9" alt={eq.name} />
+                          </ItemCell>
+                        ) : (
+                          <ItemCell key={slot} className={size} empty title={`${slotLabel(slot)} · 비어 있음`}>
+                            <GearIcon slot={slot} className="w-7 h-7 opacity-40" alt="" />
+                          </ItemCell>
+                        );
+                      })}
+                    </div>
+                  </React.Fragment>
+                ))}
+              </div>
+
+              {/* 전투력 · 자동 장착: 캐릭터 바로 밑, 눈이 한 군데서 끝나도록 */}
+              <div className={`${card} flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-2.5`}>
+                <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
+                <span className="text-[20px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
+                <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-8 px-3 text-[12px]">
+                  최적 장비 자동 장착
+                </button>
+                {bagNotice && (
+                  <span className={`w-full text-center text-[12px] font-bold ${bagNotice.good ? 'text-ui-success' : 'text-ui-text-3'}`}>{bagNotice.text}</span>
+                )}
               </div>
             </section>
 
-            {/* 보관 */}
-            <section className="flex-1 min-w-0" aria-label="보유 아이템">
-              <div className="flex items-center gap-3 mb-2">
+            {/* 오른쪽: 보관 격자(작은 칸) 아래에 상세 정보 */}
+            <section className="flex-1 min-w-0 flex flex-col gap-3" aria-label="보유 아이템">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})</span>
                 <label className="flex items-center gap-1.5 text-[12px] font-semibold text-ui-text-2 cursor-pointer select-none">
                   <input
@@ -255,16 +269,14 @@ export const InventoryModal: React.FC<Props> = ({
                   고급 이하 자동 분해
                 </label>
                 {inventory.length > 0 && (
-                  <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-7 px-2.5 text-[11px]">
-                    일괄 분해
-                  </button>
+                  <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-7 px-2.5 text-[11px]">일괄 분해</button>
                 )}
               </div>
               <Filters values={['전체', '무기', '방어구', '장신구']} current={filter}
                 select={value => { setFilter(value); setSelected(null); }} />
-              <div className="grid grid-cols-6 sm:grid-cols-7 gap-1.5 max-h-[224px] overflow-y-auto pr-1 ui-scroll">
+              <div className="grid grid-cols-8 gap-1 max-h-[148px] overflow-y-auto pr-1 ui-scroll">
                 {bagGridSlots.map((item, idx) => {
-                  if (!item) return <div key={`empty_${idx}`} className="aspect-square rounded-[9px] bg-ui-sunken border border-ui-line/60" />;
+                  if (!item) return <div key={`empty_${idx}`} className="aspect-square rounded-[7px] bg-ui-sunken border border-ui-line/60" />;
                   const isSel = Boolean(!sel?.equipped && sel?.item.id === item.id);
                   const up = (bagDeltas.get(item.id) ?? 0) > 0 && profile.level >= (item.levelReq ?? 1);
                   return (
@@ -274,84 +286,84 @@ export const InventoryModal: React.FC<Props> = ({
                       title={slotTip(item)}
                       onClick={() => setSelected({ item, equipped: false })}
                       bar={RARITY_META[item.rarity].color}
-                      topRight={`+${item.enhanceLevel}`}
-                      topLeft={up ? <span className="text-ui-success" aria-label="전투력 상승">▲</span> : undefined}
+                      topLeft={up ? <span className="text-ui-success text-[9px]" aria-label="전투력 상승">▲</span> : undefined}
                     >
-                      <GearIcon slot={item.slot} itemName={item.name} className="w-7 h-7" alt={item.name} />
+                      <GearIcon slot={item.slot} itemName={item.name} className="w-5 h-5" alt={item.name} />
                     </ItemCell>
                   );
                 })}
               </div>
+
+              {/* 상세 띠 */}
+              <DetailStrip
+                stacked
+                empty="선택한 아이템이 없습니다."
+                icon={sel && <GearIcon slot={sel.item.slot} itemName={sel.item.name} className="w-8 h-8" alt={sel.item.name} />}
+                head={sel && (<>
+                  <RarityDot color={RARITY_META[sel.item.rarity].color} />
+                  {RARITY_META[sel.item.rarity].label} · {slotLabel(sel.item.slot)}
+                  <SlotKindBadge slot={sel.item.slot} />
+                </>)}
+                title={sel && `${sel.item.name} +${sel.item.enhanceLevel}`}
+                sub={sel && (<>
+                  <span className={levelLocked ? 'text-ui-danger font-bold' : 'text-ui-text-2'}>요구 Lv.{sel.item.levelReq ?? 1}</span>
+                  {sel.item.setName && <span className="text-ui-text-2 truncate">· {sel.item.setName}</span>}
+                  <span className="text-ui-text-3">· {sel.equipped ? '장착 중' : '가방 보관'}</span>
+                </>)}
+                body={sel && activeStats && (<>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                    {!sel.equipped && (() => {
+                      const d = bagDeltas.get(sel.item.id) ?? 0;
+                      return (
+                        <span className="text-ui-text-2">
+                          장착 시 전투력{' '}
+                          <b className={d > 0 ? 'text-ui-success' : d < 0 ? 'text-ui-danger' : 'text-ui-text'}>
+                            {d > 0 ? '+' : d < 0 ? '−' : '±'}{Math.abs(d).toLocaleString()}
+                          </b>
+                        </span>
+                      );
+                    })()}
+                    {statRows(activeStats).map((r) => (
+                      <span key={r.key} className="text-ui-text-2">{r.label} <b className="text-ui-text">{r.value}</b></span>
+                    ))}
+                  </div>
+                  {sel.item.affixes && sel.item.affixes.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {sel.item.affixes.map((af, idx) => (
+                        <span key={`${af.kind}_${idx}`} className="text-[11px] font-semibold bg-ui-sunken rounded-md px-2 py-0.5 tabular-nums">
+                          {af.kind === 'unique' ? '★' : '✦'} {af.label}{' '}
+                          <span className="text-ui-point">
+                            {[
+                              af.atk ? `공+${af.atk}` : '',
+                              af.def ? `방+${af.def}` : '',
+                              af.hp ? `HP+${af.hp}` : '',
+                              af.critRate ? `치확+${af.critRate}%` : '',
+                              af.critDamage ? `치피+${af.critDamage}%` : '',
+                            ].filter(Boolean).join(' ')}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {equippedSummary.activeSets.map((s) => (
+                    <div key={s.set.id} className="text-[11px] leading-snug">
+                      <b>{s.set.name} ({s.count}/{SET_PIECE_COUNT})</b>{' '}
+                      <span className={s.has2 ? 'text-ui-success' : 'text-ui-text-3'}>2세트: {s.set.bonus2.summary}</span>{' '}
+                      <span className={s.has4 ? 'text-ui-success' : 'text-ui-text-3'}>4세트: {s.set.bonus4.summary}</span>
+                    </div>
+                  ))}
+                </>)}
+                actions={sel && (sel.equipped ? (
+                  <button type="button" onClick={() => onUnequip(sel.item.slot)} className="ui-btn-sub flex-1 h-9 text-[13px]">해제</button>
+                ) : (<>
+                  <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point flex-1 h-9 text-[13px]">
+                    {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
+                  </button>
+                  <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-1 h-9 text-[13px]">판매</button>
+                </>))}
+              />
             </section>
           </div>
-
-          {/* 상세 띠 */}
-          <DetailStrip
-            empty="선택한 아이템이 없습니다."
-            icon={sel && <GearIcon slot={sel.item.slot} itemName={sel.item.name} className="w-8 h-8" alt={sel.item.name} />}
-            head={sel && (<>
-              <RarityDot color={RARITY_META[sel.item.rarity].color} />
-              {RARITY_META[sel.item.rarity].label} · {slotLabel(sel.item.slot)}
-              <SlotKindBadge slot={sel.item.slot} />
-            </>)}
-            title={sel && `${sel.item.name} +${sel.item.enhanceLevel}`}
-            sub={sel && (<>
-              <span className={levelLocked ? 'text-ui-danger font-bold' : 'text-ui-text-2'}>요구 Lv.{sel.item.levelReq ?? 1}</span>
-              {sel.item.setName && <span className="text-ui-text-2 truncate">· {sel.item.setName}</span>}
-              <span className="text-ui-text-3">· {sel.equipped ? '장착 중' : '가방 보관'}</span>
-            </>)}
-            body={sel && activeStats && (<>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-                {!sel.equipped && (() => {
-                  const d = bagDeltas.get(sel.item.id) ?? 0;
-                  return (
-                    <span className="text-ui-text-2">
-                      장착 시 전투력{' '}
-                      <b className={d > 0 ? 'text-ui-success' : d < 0 ? 'text-ui-danger' : 'text-ui-text'}>
-                        {d > 0 ? '+' : d < 0 ? '−' : '±'}{Math.abs(d).toLocaleString()}
-                      </b>
-                    </span>
-                  );
-                })()}
-                {statRows(activeStats).map((r) => (
-                  <span key={r.key} className="text-ui-text-2">{r.label} <b className="text-ui-text">{r.value}</b></span>
-                ))}
-              </div>
-              {sel.item.affixes && sel.item.affixes.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {sel.item.affixes.map((af, idx) => (
-                    <span key={`${af.kind}_${idx}`} className="text-[11px] font-semibold bg-ui-sunken rounded-md px-2 py-0.5 tabular-nums">
-                      {af.kind === 'unique' ? '★' : '✦'} {af.label}{' '}
-                      <span className="text-ui-point">
-                        {[
-                          af.atk ? `공+${af.atk}` : '',
-                          af.def ? `방+${af.def}` : '',
-                          af.hp ? `HP+${af.hp}` : '',
-                          af.critRate ? `치확+${af.critRate}%` : '',
-                          af.critDamage ? `치피+${af.critDamage}%` : '',
-                        ].filter(Boolean).join(' ')}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              )}
-              {equippedSummary.activeSets.map((s) => (
-                <div key={s.set.id} className="text-[11px] leading-snug">
-                  <b>{s.set.name} ({s.count}/{SET_PIECE_COUNT})</b>{' '}
-                  <span className={s.has2 ? 'text-ui-success' : 'text-ui-text-3'}>2세트: {s.set.bonus2.summary}</span>{' '}
-                  <span className={s.has4 ? 'text-ui-success' : 'text-ui-text-3'}>4세트: {s.set.bonus4.summary}</span>
-                </div>
-              ))}
-            </>)}
-            actions={sel && (sel.equipped ? (
-              <button type="button" onClick={() => onUnequip(sel.item.slot)} className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]">해제</button>
-            ) : (<>
-              <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point flex-1 md:flex-none h-9 text-[13px]">
-                {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
-              </button>
-              <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]">판매</button>
-            </>))}
-          />
         </div>
       )}
 

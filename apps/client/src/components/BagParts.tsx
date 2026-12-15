@@ -15,12 +15,13 @@ interface CellProps {
   topLeft?: React.ReactNode;
   topRight?: React.ReactNode;
   bottomRight?: React.ReactNode;
+  className?: string;
   children?: React.ReactNode;
 }
 
 /** 아이콘만 있는 정사각 칸. 이름은 hover/클릭 뒤 상세 띠에서 본다. */
 export function ItemCell({
-  selected, disabled, empty, title, onClick, bar, topLeft, topRight, bottomRight, children,
+  selected, disabled, empty, title, onClick, bar, topLeft, topRight, bottomRight, className = '', children,
 }: CellProps) {
   const tone = empty
     ? 'bg-ui-sunken border-dashed border-ui-line cursor-default'
@@ -35,7 +36,7 @@ export function ItemCell({
       aria-pressed={selected}
       disabled={disabled || empty}
       onClick={onClick}
-      className={`relative aspect-square rounded-[9px] border overflow-hidden flex items-center justify-center transition ${tone}`}
+      className={`relative aspect-square rounded-[9px] border overflow-hidden flex items-center justify-center transition ${tone} ${className}`}
     >
       {bar && <span className="absolute inset-x-1.5 bottom-1 h-[2px] rounded-full opacity-80" style={{ backgroundColor: bar }} />}
       {children}
@@ -48,7 +49,7 @@ export function ItemCell({
 
 /** 맨 아래 상세 띠: 왼쪽 정보, 가운데 설명, 오른쪽 조작. */
 export function DetailStrip({
-  icon, head, title, sub, body, actions, empty,
+  icon, head, title, sub, body, actions, empty, stacked,
 }: {
   icon?: React.ReactNode;
   head?: React.ReactNode;
@@ -57,12 +58,14 @@ export function DetailStrip({
   body?: React.ReactNode;
   actions?: React.ReactNode;
   empty?: string;
+  /** 좁은 칸에 쓸 때: 항상 세로로 쌓는다 */
+  stacked?: boolean;
 }) {
   return (
     <section aria-label="선택한 아이템" className={`${bagCard} min-h-[96px] p-3.5`}>
       {title ? (
-        <div className="flex flex-col md:flex-row gap-3 md:gap-5">
-          <div className="flex items-start gap-3 md:w-[240px] shrink-0 min-w-0">
+        <div className={stacked ? 'flex flex-col gap-3' : 'flex flex-col md:flex-row gap-3 md:gap-5'}>
+          <div className={`flex items-start gap-3 shrink-0 min-w-0 ${stacked ? '' : 'md:w-[240px]'}`}>
             <div className="w-12 h-12 rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center shrink-0">
               {icon}
             </div>
@@ -73,7 +76,7 @@ export function DetailStrip({
             </div>
           </div>
           <div className="flex-1 min-w-0 text-[12px] space-y-1.5">{body}</div>
-          {actions && <div className="flex md:flex-col gap-2 md:w-[150px] shrink-0 md:justify-center">{actions}</div>}
+          {actions && <div className={`flex gap-2 shrink-0 ${stacked ? '' : 'md:flex-col md:w-[150px] md:justify-center'}`}>{actions}</div>}
         </div>
       ) : (
         <div className="min-h-[68px] flex items-center justify-center text-[13px] text-ui-text-3 text-center">

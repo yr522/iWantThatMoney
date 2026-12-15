@@ -260,7 +260,7 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
               {section === '장비' ? (
                 <>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
                 <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})</span>
                 <label className="flex items-center gap-1.5 text-[12px] font-semibold text-ui-text-2 cursor-pointer select-none">
                   <input

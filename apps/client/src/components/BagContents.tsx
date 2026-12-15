@@ -135,6 +135,10 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
       <span>{active.name} 적용 중</span><span className="tabular-nums">{Math.floor(remaining / 60000)}분 {Math.floor(remaining / 1000) % 60}초 남음</span>
     </div>}
     <div className="flex flex-col gap-3 flex-1">
+      {/* 장비 탭의 "장비 보관 (n/56)" 줄과 같은 높이를 유지한다 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
+        <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">{section} 보관 ({entries.length}/{BAG_MAX_SLOTS})</span>
+      </div>
       <div className={gridBox}>
         <div className={gridCols}>
           {Array.from({ length: Math.max(BAG_MAX_SLOTS, entries.length) }, (_, i) => {
@@ -155,10 +159,12 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
         head={item && <>{item.kind}{item.count != null && ` · 보유 ${item.count}개`}{wearing && ' · 착용 중'}</>}
         title={item?.name}
         body={item && <>
-          <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
+          <div className="flex items-center gap-3">
+            {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-16 w-auto shrink-0" />}
+            <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
+          </div>
           {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
-          {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-[72px] w-auto" />}
         </>}
         actions={c ? <>
           <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-9 flex-1 text-[13px]"

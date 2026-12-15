@@ -147,7 +147,7 @@ export function ReadingPane({ title, meta, body, paper, attachments, claimed, ac
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
         {corner && <div className="flex justify-end mb-1.5">{corner}</div>}
         <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
-        <dl className="mt-1.5 ml-auto w-[190px] grid grid-cols-[auto_auto_1fr] gap-x-1.5 gap-y-0.5 text-[11px] text-ui-text-3">
+        <dl className="mt-1.5 ml-auto w-[170px] grid grid-cols-[auto_auto_1fr] gap-x-1.5 gap-y-0.5 text-[11px] text-ui-text-3">
           {meta.map(([k, v]) => (
             <React.Fragment key={k}>
               <dt>{k}</dt>

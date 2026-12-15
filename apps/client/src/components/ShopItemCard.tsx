@@ -59,8 +59,8 @@ export const ShopItemCard: React.FC<Props> = ({ name, description, thumbnail, le
   };
 
   return (
-    <div className="bg-white border border-[#E3DCCD] rounded-2xl p-2 flex flex-col gap-1">
-      <div className="text-[13px] leading-[18px] font-bold text-[#1E1E1E] text-center truncate">{name}</div>
+    <div className="bg-white border border-[#E3DCCD] rounded p-2 flex flex-col gap-1">
+      <div className="shop-item-name text-[13px] leading-[18px] font-bold text-[#1E1E1E] text-center whitespace-normal break-words">{name}</div>
       <div className="flex items-stretch gap-2.5">
         <button
           ref={thumbRef}
@@ -73,12 +73,12 @@ export const ShopItemCard: React.FC<Props> = ({ name, description, thumbnail, le
           onClick={showAtThumb}
           onFocus={(e) => e.currentTarget.matches(':focus-visible') && showAtThumb()}
           onBlur={() => setTip(null)}
-          className="relative w-[68px] h-[68px] rounded-lg bg-[#EFE9DD] border border-[#E3DCCD] flex items-center justify-center shrink-0 cursor-help"
+          className="relative w-[68px] h-[68px] shop-item-thumbnail rounded border border-[#E3DCCD] flex items-center justify-center shrink-0 cursor-help"
         >
-          <span className={level && !level.met ? 'opacity-45' : ''}>{thumbnail}</span>
+          <span className={level && !level.met ? 'grid size-[54px] place-items-center opacity-45' : 'grid size-[54px] place-items-center'}>{thumbnail}</span>
           {level && (
             <span
-              className={`absolute top-0 right-0 px-1 rounded-bl-md rounded-tr-[7px] bg-white/90 text-[10px] leading-[14px] font-extrabold tabular-nums ${
+              className={`shop-item-level px-1 rounded-bl rounded-tr bg-white/90 text-[10px] leading-[14px] font-extrabold tabular-nums ${
                 level.met ? 'text-[#1E1E1E]' : 'text-[#C0392B]'
               }`}
             >
@@ -86,9 +86,9 @@ export const ShopItemCard: React.FC<Props> = ({ name, description, thumbnail, le
             </span>
           )}
         </button>
-        <div className="flex-1 min-w-0 flex flex-col items-end justify-end gap-1">
+        <div className="flex-1 min-w-0 flex flex-col items-end justify-end gap-px">
           {ownedCount !== undefined && (
-            <span className="text-[11px] font-bold text-[#6E685E] tabular-nums pr-1">보유 {ownedCount}</span>
+            <span className="w-full max-w-[160px] text-right text-[10px] leading-[11px] font-medium text-[#6E685E] tabular-nums pr-0.5">보유 {ownedCount}</span>
           )}
           <div className="w-full max-w-[160px]">{action}</div>
         </div>

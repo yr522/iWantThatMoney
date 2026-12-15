@@ -17,13 +17,14 @@ import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { DraggableModalShell } from './DraggableModalShell';
 import { FoodIcon } from './BagContents';
 import { ShopItemCard } from './ShopItemCard';
+import { ShopParchment, type ShelfData } from './ShopParchment';
 
 /** Bundle sizes offered by the potion buy picker */
 const POTION_SHOP_BUNDLES = [5, 10] as const;
 /** Quantities offered by the potion crafting footer */
 const POTION_CRAFT_QUANTITIES = [1, 5] as const;
 /** Always 4 rows tall on two-column widths, so switching tabs or pages never resizes the shop */
-const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[108px] sm:h-[456px]';
+const SHOP_GRID = 'grid grid-cols-1 sm:grid-cols-2 gap-2 content-start auto-rows-[minmax(108px,auto)] sm:min-h-[456px]';
 
 /** 2-column grid fills row by row: interleave so HP stays in the left column and MP in the right */
 const POTION_SHOP_ORDER: PotionId[] = (() => {
@@ -46,6 +47,14 @@ interface Props {
 }
 
 const PAGE_SIZE = 8;
+
+const SHOP_TABS = [
+  { id: 'consumable', label: '물약' },
+  { id: 'food', label: '요리' },
+  { id: 'paper', label: '편지지' },
+  { id: 'weapon', label: '장비' },
+  { id: 'costume', label: '코스튬' },
+];
 
 export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onGather, onCookFood, onBuyFood, onBuyPaper }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
@@ -288,45 +297,48 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
     );
   }
 
-  return (
-    <DraggableModalShell
-      variant="shop"
-      eyebrow="Shop"
-      title="상점"
-      onClose={onClose}
-      currencies={{ gold: profile.gold, starShards: profile.starShards }}
-    >
-      {/* Tabs + Interactive Pager on same line */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="inline-flex flex-wrap bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5">
-          {(
-            [
-              { id: 'consumable', label: '물약' },
-              { id: 'food', label: '요리' },
-              { id: 'paper', label: '편지지' },
-              { id: 'weapon', label: '장비' },
-              { id: 'costume', label: '코스튬' },
-            ] as const
-          ).map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                setShopCat(c.id);
-                setPage(1);
-              }}
-              className={`px-2 sm:px-3 py-2 rounded-lg text-[12px] cursor-pointer ${
-                shopCat === c.id
-                  ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
-                  : 'text-[#4A453D] font-semibold'
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+  // Shelf mirrors the goods of the current tab/page, in the same order as the cards.
+  const shelf: ShelfData = (() => {
+    const key = `${shopCat}:${curPage}`;
+    if (shopCat === 'consumable') {
+      return {
+        key,
+        entries: POTION_SHOP_ORDER.map((id) => ({
+          key: id,
+          name: POTION_DEFS[id].name,
+          art: <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" />,
+        })),
+      };
+    }
+    if (shopCat === 'food') {
+      return { key, entries: COOKING_RECIPES.map((r) => ({ key: r.id, name: r.name, art: <FoodIcon id={r.id} /> })) };
+    }
+    if (shopCat === 'paper') {
+      return {
+        key,
+        entries: PAPERS.filter((x) => x.price).map((x) => ({
+          key: x.id,
+          name: x.name,
+          art: <span className="shop-good-glyph" style={{ color: x.color }}>✉</span>,
+        })),
+      };
+    }
+    return { key, entries: pageItems.map((i) => ({ key: i.id, name: i.name, art: <ShoppingBag /> })) };
+  })();
 
-        {maxPage > 1 && <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A453D] tabular-nums">
+  return (
+    <ShopParchment
+      currencies={{ gold: profile.gold, starShards: profile.starShards }}
+      tabs={SHOP_TABS}
+      activeTab={shopCat}
+      onTab={(id) => {
+        setShopCat(id as typeof shopCat);
+        setPage(1);
+      }}
+      shelf={shelf}
+      onClose={onClose}
+      pager={
+        maxPage > 1 ? <div className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#4A453D] tabular-nums">
           <button
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
@@ -346,29 +358,29 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           >
             <ChevronRight className="w-4 h-4" />
           </button>
-        </div>}
-      </div>
-
+        </div> : null
+      }
+    >
       {shopCat === 'paper' && <div className="space-y-3 text-[#29243b]">
         <p className="text-xs">마을 왼쪽 우체통에서 사용합니다. 기본 편지지는 무료입니다.</p>
-        {PAPERS.filter(x=>x.price).map(x=><div key={x.id} style={{background:x.color}} className="flex gap-2 items-center p-4 rounded-xl border border-black/10">
-          <div className="flex-1 text-sm font-bold">✉ {x.name}<div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
-          <button className="bg-[#2A2622] disabled:opacity-40 text-white rounded-lg p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
-        </div>)}
+        <div data-shop-list="" className="space-y-3">{PAPERS.filter(x=>x.price).map(x=><div key={x.id} style={{background:x.color}} className="flex gap-2 items-center p-4 rounded border border-black/10">
+          <div className="flex-1 text-sm font-bold"><span className="shop-item-name">✉ {x.name}</span><div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
+          <button className="bg-[#2A2622] disabled:opacity-40 text-white rounded p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
+        </div>)}</div>
       </div>}
       {shopCat === 'food' && (
         <>
           <p className="mb-3 text-xs text-[#4A453D]">구매한 요리는 가방의 소비 탭에서 먹을 수 있어요. 한 번에 한 가지 효과만 적용됩니다.</p>
-          <div className="space-y-2">
+          <div className="space-y-2" data-shop-list="">
             {COOKING_RECIPES.map(rec => {
               const owned = profile.foodStock?.[rec.id] ?? 0;
               return (
-                <article key={rec.id} className="rounded-xl border border-[#E3DCCD] bg-white p-3">
+                <article key={rec.id} className="rounded border border-[#E3DCCD] bg-white p-3">
                   <div className="flex gap-3 items-center mb-2">
-                    <div className="p-2 rounded-lg bg-[#EFE9DD]"><FoodIcon id={rec.id} /></div>
+                    <div className="p-2 rounded shop-item-thumbnail"><FoodIcon id={rec.id} /></div>
                     <div className="flex-1">
                       <div className="flex items-center justify-between text-[13px] font-bold text-[#1E1E1E]">
-                        {rec.name}<span className="text-xs text-[#716657]">보유 {owned}</span>
+                        <span className="shop-item-name">{rec.name}</span><span className="text-xs text-[#716657]">보유 {owned}</span>
                       </div>
                       <div className="text-[11px] text-[#4A453D] break-keep">{rec.description}</div>
                     </div>
@@ -377,7 +389,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                     {[1, 5, 10].map(qty => (
                       <button type="button" key={qty} disabled={owned + qty > FOOD_STACK || profile.gold < rec.price * qty}
                         aria-label={rec.name + ' ' + qty + '개 구매'}
-                        className="flex-1 py-1.5 text-[12px] leading-4 font-bold bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] rounded-lg cursor-pointer disabled:cursor-default"
+                        className="flex-1 py-1.5 text-[12px] leading-4 font-bold bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] rounded cursor-pointer disabled:cursor-default"
                         onClick={() => onBuyFood(rec.id, qty)}>
                         {qty}개<br />{rec.price * qty}G
                       </button>
@@ -390,7 +402,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         </>
       )}
       {shopCat === 'consumable' && (
-        <div className={SHOP_GRID} data-testid="potion-shop">
+        <div className={SHOP_GRID} data-testid="potion-shop" data-shop-list="">
           {POTION_SHOP_ORDER.map((id) => {
             const def = POTION_DEFS[id];
             const locked = profile.level < def.minLevel;
@@ -405,7 +417,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 level={{ min: def.minLevel, met: !locked }}
                 ownedCount={owned}
                 thumbnail={
-                  <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" className="w-16 h-16" style={{ imageRendering: 'pixelated' }} />
+                  <img src={SHOP_POTION_ICONS[id as ShopPotionId]} alt="" className="size-full object-contain" style={{ imageRendering: 'pixelated' }} />
                 }
                 action={
                 // ×1 buy button. Hover (or click/tap) pops the ×5 / ×10 buttons up directly above it.
@@ -434,7 +446,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                               onClick={() => onBuyPotion(id, qty)}
                               title={`×${qty} · ${cost.toLocaleString()}G`}
                               aria-label={`${def.name} ${qty}개 구매 (${cost.toLocaleString()}G)`}
-                              className={`flex-1 min-w-0 rounded-lg text-[12px] font-bold tabular-nums shadow-[0_2px_6px_rgba(26,34,56,0.18)] ${
+                              className={`flex-1 min-w-0 rounded text-[12px] font-bold tabular-nums shadow-[0_2px_6px_rgba(26,34,56,0.18)] ${
                                 canBuy
                                   ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer'
                                   : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
@@ -455,7 +467,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                       setOpenPotionId(id);
                     }}
                     aria-label={`${def.name} 1개 구매 (${def.price}G)`}
-                    className={`w-full h-full px-2.5 rounded-lg text-[12px] font-bold tabular-nums ${
+                    className={`w-full h-full px-2.5 rounded text-[12px] font-bold tabular-nums ${
                       canBuyOne
                         ? 'bg-[#B3262E] text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer'
                         : 'bg-[#ECE6DA] text-[#6E685E] cursor-not-allowed'
@@ -472,7 +484,10 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       )}
 
       {/* Compact 2-column x 4-row grid with price directly on buy button */}
-      <div className={shopCat === 'consumable' || shopCat === 'food' || shopCat === 'paper' ? 'hidden' : SHOP_GRID}>
+      <div
+        className={shopCat === 'consumable' || shopCat === 'food' || shopCat === 'paper' ? 'hidden' : SHOP_GRID}
+        {...(shopCat === 'weapon' || shopCat === 'costume' ? { 'data-shop-list': '' } : {})}
+      >
         {pageItems.map((item) => {
           const owned = isOwned(item);
           const canAfford = profile.gold >= item.goldCost && profile.starShards >= item.shardCost;
@@ -487,7 +502,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                 type="button"
                 disabled={owned || !canAfford}
                 onClick={() => onBuyItem(item)}
-                className={`w-full h-[30px] px-2.5 rounded-lg text-[12px] font-bold tabular-nums cursor-pointer ${
+                className={`w-full h-[30px] px-2.5 rounded text-[12px] font-bold tabular-nums cursor-pointer ${
                   owned
                     ? 'bg-[#E3F1E9] text-[#2F7D5B] cursor-default'
                     : canAfford
@@ -502,6 +517,6 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
           );
         })}
       </div>
-    </DraggableModalShell>
+    </ShopParchment>
   );
 };

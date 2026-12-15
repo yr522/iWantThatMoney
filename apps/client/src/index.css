@@ -5,6 +5,7 @@
 @import "./styles/dungeon-select.css";
 @import "./styles/inn.css";
 @import "./styles/quest-ledger.css";
+@import "./styles/shop-parchment.css";
 
 /* Short landscape screens (phones held sideways): compact combat dock. Usage: short:w-11! */
 @custom-variant short (@media (min-width: 640px) and (max-height: 480px));

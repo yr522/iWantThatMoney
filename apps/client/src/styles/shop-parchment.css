@@ -1,0 +1,237 @@
+/* ==========================================================================
+   Shop — shelf + parchment scroll (docs/UPDATE-NOTES.md, 2026-12-16)
+   Layout and motion ported from the approved mock (Shop-Ledger-Tone/index.html).
+   Product card styles are scoped to the parchment scroll.
+   Art URLs come in as --shop-img-* variables (the app uses a relative Vite base).
+   ========================================================================== */
+@property --fold {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 50%;
+}
+
+.shop-stage {
+  --bill-width: min(500px, calc(100vw - 24px));
+  --shelf: min(46vw, 78vh, 640px, calc(100vw - var(--bill-width) - 48px));
+  --overlap: calc(var(--shelf) * 0.06);
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 12px;
+  padding-inline-start: max(24px, calc(50vw - var(--bill-width) / 2 - var(--shelf) + var(--overlap)));
+  background: color-mix(in srgb, var(--theme-sub) 28%, transparent);
+  color: var(--ui-text);
+}
+.shop-stage button { cursor: pointer; }
+.shop-stage button:disabled { cursor: not-allowed; }
+
+/* ---------- shelf cabinet ---------- */
+.shop-cabinet {
+  width: var(--shelf);
+  aspect-ratio: 1;
+  flex: none;
+  position: relative;
+  container-type: inline-size;
+  background: var(--shop-img-shelf) center / 100% 100%;
+  filter: drop-shadow(0 1.4cqw 0.9cqw color-mix(in srgb, var(--theme-sub) 40%, transparent));
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(clamp(24px, 7vh, 64px));
+  transition: transform 0.28s 0.46s ease-in, opacity 0.24s 0.48s ease-in, visibility 0s 0.74s;
+}
+.shop-window {
+  position: absolute;
+  inset: 13.5% 8% 23.4%;
+  overflow: hidden;
+  border-radius: 6% 6% 0 0;
+}
+.shop-goods {
+  --cols: 2;
+  --icon: 14cqw;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  height: 100%;
+  padding: 0 5%;
+}
+.shop-goods[data-cols="3"] { --cols: 3; --icon: 10.5cqw; }
+.shop-goods--leaving { position: absolute; inset: 0; pointer-events: none; }
+.shop-goods--leaving { animation: shop-goods-out 0.2s ease-out both; }
+.shop-goods--in { animation: shop-goods-in 0.2s ease-out both; }
+@keyframes shop-goods-out { to { transform: translateX(-8%); opacity: 0; } }
+@keyframes shop-goods-in { from { transform: translateX(8%); opacity: 0; } }
+
+.shop-good {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+}
+.shop-good::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 46%;
+  height: 10%;
+  background: radial-gradient(#190900, transparent 70%);
+}
+.shop-good-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--icon);
+  height: var(--icon);
+  transition: transform 0.2s, filter 0.2s;
+  filter: drop-shadow(0 0.2cqw 0.1cqw #170609);
+}
+.shop-good-art img { width: 100%; height: 100%; image-rendering: pixelated; }
+.shop-good-art svg { width: 62%; height: 62%; }
+.shop-good-art .shop-good-glyph { font-size: calc(var(--icon) * 0.6); line-height: 1; }
+.shop-good.is-lit .shop-good-art {
+  transform: translateY(-0.7cqw);
+  filter: drop-shadow(0 0 0.15cqw #fff) drop-shadow(0 0 0.6cqw #ffab18);
+}
+.shop-good:focus-visible { outline: 2px solid var(--ui-point); outline-offset: -2px; }
+
+.shop-door {
+  position: absolute;
+  inset: 0;
+  background: #472310 var(--shop-img-door) center / 100% 100% no-repeat;
+  transition: transform 0.46s ease-in;
+}
+
+/* ---------- open / close choreography ---------- */
+.shop-stage.is-open .shop-cabinet {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+  transition: transform 0.32s cubic-bezier(0.18, 0.78, 0.28, 1), opacity 0.26s ease-out;
+}
+.shop-stage.is-open .shop-door { transform: translateY(-101%); }
+.shop-stage.is-open.is-unlatching .shop-door { animation: shop-unlatch 0.84s 0.32s both; }
+.shop-stage.is-open:not(.is-unlatching) .shop-door { transition-timing-function: ease-out; }
+@keyframes shop-unlatch {
+  0% { transform: translateY(0); }
+  9% { transform: translateY(-4%); }
+  15% { transform: translateY(-0.5%); }
+  22% { transform: translateY(-2%); }
+  29% { transform: translateY(-1.5%); animation-timing-function: ease-in; }
+  48% { transform: translateY(-24%); }
+  56% { transform: translateY(-40%); }
+  59% { transform: translateY(-43%); animation-timing-function: cubic-bezier(0.28, 0.5, 0.4, 1); }
+  100% { transform: translateY(-101%); }
+}
+
+/* ---------- parchment scroll ---------- */
+.shop-bill {
+  width: var(--bill-width);
+  flex: none;
+  position: relative;
+  margin-inline-start: calc(-1 * var(--overlap));
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: --fold 0.42s ease-in, opacity 0.14s 0.42s;
+}
+.shop-stage.is-open .shop-bill {
+  --fold: 0%;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.16s 0.38s, --fold 0.48s 0.64s cubic-bezier(0.25, 0.7, 0.3, 1);
+}
+.shop-scroll {
+  position: relative;
+  filter: drop-shadow(-3px 4px 5px color-mix(in srgb, var(--theme-sub) 45%, transparent));
+}
+.shop-scroll::before,
+.shop-scroll::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  left: -5%;
+  width: 110%;
+  height: 9%;
+  background: var(--shop-img-roll) center / 96% 330% no-repeat;
+  pointer-events: none;
+}
+.shop-scroll::before { top: calc(var(--fold) * 0.934 - 4.5%); }
+.shop-scroll::after { bottom: calc(var(--fold) * 0.934 - 4.5%); transform: rotate(180deg); }
+.shop-paper {
+  display: flex;
+  flex-direction: column;
+  background: var(--shop-img-paper) center / 110% 105%;
+  padding: 44px 30px 38px;
+  clip-path: inset(var(--fold) 0);
+}
+/* Once fully open nothing may clip: the ×5/×10 popover and card outlines sit at the edges. */
+.shop-stage.is-settled .shop-paper { clip-path: none; }
+
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-line-strong);
+}
+.shop-title { margin: 0 auto 0 0; font: 700 26px/1.1 var(--font-kopub); color: var(--ui-text); }
+.shop-money { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shop-money span { font-weight: 600; color: var(--ui-text-2); margin-right: 4px; }
+.shop-close {
+  width: 32px; height: 32px; display: grid; place-items: center;
+  background: none; border: 0; border-radius: 4px; color: var(--ui-text-2);
+}
+.shop-close:hover { background: var(--ui-hover); color: var(--ui-text); }
+
+.shop-body {
+  margin-top: 10px;
+  max-height: max(280px, calc(100dvh - 250px));
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.shop-body::-webkit-scrollbar { display: none; }
+.shop-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-bottom: 12px; }
+.shop-tabs button {
+  padding: 8px 2px; border: 0; border-radius: 4px; background: none;
+  font: 700 13px/1.2 var(--font-ui); white-space: nowrap; color: var(--ui-text);
+}
+.shop-tabs button:hover { background: var(--ui-hover); }
+.shop-tabs button[aria-pressed="true"] { background: var(--ui-point); color: var(--ui-point-ink); }
+.shop-foot {
+  min-height: 30px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--ui-line-strong);
+  display: flex; align-items: center; justify-content: flex-end;
+}
+
+/* Card ↔ shelf link: outline only, so the card box never moves. */
+.shop-scroll [data-shop-list] > [data-lit] { outline: 2px solid var(--ui-point); outline-offset: -1px; }
+
+/* Old cards recoloured for paper: colours only, no size/layout change. */
+.shop-scroll .bg-white { background-color: color-mix(in srgb, var(--theme-main) 62%, transparent); }
+.shop-scroll [class*="border-[#E3DCCD]"] { border-color: var(--ui-line-strong); }
+.shop-scroll .shop-item-name { font-family: var(--font-editorial); }
+.shop-scroll .shop-item-thumbnail {
+  background-color: #cdb891;
+  border-color: #af966e;
+}
+.shop-scroll .shop-item-level {
+  position: absolute;
+  inset: 1px 1px auto auto;
+  z-index: 1;
+}
+
+/* Narrow screens: the shelf steps aside and the scroll takes the screen. */
+@media (max-width: 860px) {
+  .shop-cabinet { display: none; }
+  .shop-stage { justify-content: center; padding-inline-start: 12px; }
+  .shop-bill { margin-inline-start: 0; }
+  .shop-paper { padding: 40px 20px 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-stage *, .shop-stage *::before, .shop-stage *::after { transition: none !important; animation: none !important; }
+}

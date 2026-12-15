@@ -67,8 +67,18 @@
   font-display: swap;
 }
 
+/* 4. 퀘스트 장부 등 강조 글씨용 (KoPub바탕 Bold) */
+@font-face {
+  font-family: 'KoPubBatang';
+  src: url('../assets/fonts/KoPubBatang-Bold.ttf') format('truetype');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --font-ui: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
   --font-editorial: 'Esamanru', var(--font-ui);
   --font-accent: 'BithumbGothic', var(--font-editorial);
+  --font-kopub: 'KoPubBatang', var(--font-editorial);
 }

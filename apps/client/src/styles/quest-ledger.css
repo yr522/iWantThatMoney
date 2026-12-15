@@ -1,0 +1,328 @@
+/* ==========================================================================
+   퀘스트 장부 (Quest Ledger V8) — components/QuestModal.tsx 전용
+   LedgerKit8/index.html 의 겹친 규칙을 최종 값으로 정리한 것.
+   이미지는 public/assets/ui/quest-ledger/ (CSS 변수는 컴포넌트가 주입).
+   장부 소재 색은 이 화면 전용이라 theme.css 토큰이 아니라 여기서 고정한다.
+   ========================================================================== */
+
+.ql-root {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #38251c;
+  font: 16px var(--font-ui);
+}
+.ql-root *,
+.ql-root *::before,
+.ql-root *::after { box-sizing: border-box; }
+.ql-root::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse, #32233244, #130d1ba8);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  transition: opacity 0.23s;
+  pointer-events: none;
+}
+.ql-root.ql-visible::before { opacity: 1; }
+.ql-root :where(button) { cursor: pointer; color: inherit; font: inherit; border: 0; background: none; padding: 0; }
+.ql-root button:hover { filter: brightness(1.14); }
+.ql-root button:focus-visible { outline: 3px solid #c88b43; }
+.ql-root button:disabled { cursor: default; }
+.ql-root [hidden] { display: none !important; }
+
+.ql-stage {
+  position: absolute;
+  width: 1000px;
+  height: 622px;
+  perspective: 2000px;
+  transform: scale(var(--zoom, 1));
+  transform-origin: center;
+  filter: drop-shadow(0 15px 18px #10090b77);
+  translate: 0 105vh; /* 열기 전: 화면 아래. 컴포넌트가 열 때 인라인으로 덮어쓴다 */
+}
+
+.ql-book {
+  position: absolute;
+  inset: 0;
+  transform-style: flat;
+  perspective: 2000px;
+  transform: translateX(-25%);
+}
+.ql-open .ql-book { transform: translateX(0); }
+
+.ql-right,
+.ql-hinge {
+  position: absolute;
+  left: 50%;
+  width: 50%;
+  height: 100%;
+  transform-origin: left;
+  transform-style: preserve-3d;
+}
+.ql-hinge { z-index: 5; transform: rotateY(0deg); }
+.ql-open .ql-hinge { transform: rotateY(-180deg); }
+.ql-right { z-index: 1; visibility: hidden; }
+.ql-show .ql-right { visibility: visible; }
+
+.ql-leaf { position: absolute; top: 0; bottom: 0; }
+.ql-hinge .ql-leaf { left: 0; right: 0; }
+.ql-left { transform: rotateY(180deg); backface-visibility: hidden; background: var(--ql-spread) left center / 200% 100%; }
+.ql-right { background: var(--ql-spread) right center / 200% 100%; }
+
+/* ── 표지 ── */
+.ql-cover {
+  backface-visibility: hidden;
+  transform: translateZ(3px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #ebcd90;
+  background: var(--ql-cover) center / 100% 100% no-repeat;
+  filter: drop-shadow(2px 10px 10px #15090680);
+}
+.ql-cover > * { margin-left: 34px; }
+.ql-cover span { letter-spacing: 6px; font-size: 13px; text-shadow: 0 2px #150905; }
+.ql-cover strong {
+  font: 42px/1.2 var(--font-kopub);
+  letter-spacing: 6px;
+  margin: 22px 0 22px 36px;
+  color: #f3daa4;
+  text-shadow: 0 2px 2px #150906;
+}
+.ql-stud {
+  position: absolute;
+  right: 114px;
+  top: calc(48% + 17px);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 34%, #fff2c1, #956534 40%, #43220d 55%, #a37744 63%, #3c1d11);
+  box-shadow: 0 2px 5px #130a04;
+}
+
+/* ── 잠금쇠 (앞면 clasp / 뒷면 inside) ── */
+.ql-strap {
+  position: absolute;
+  right: 10px;
+  top: 48%;
+  width: 143px;
+  height: 56px;
+  z-index: 8;
+  transform-origin: right;
+  transform-style: preserve-3d;
+  transform: rotateY(0deg);
+  pointer-events: none;
+}
+.ql-strap img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  filter: drop-shadow(0 4px 3px #17070499);
+}
+.ql-strap img + img { transform: rotateY(180deg) scaleX(-1); }
+
+/* ── 종이 ── */
+.ql-paper {
+  position: absolute;
+  inset: 23px 65px 65px 9px;
+  padding: 34px 30px;
+  background: linear-gradient(90deg, #572a1340, transparent 10%), var(--ql-paper) center / 100% 100% no-repeat;
+}
+.ql-paper::before {
+  content: '';
+  position: absolute;
+  inset: 16px;
+  border: 1px solid #95513866;
+  outline: 1px solid #95513844;
+  outline-offset: 3px;
+  pointer-events: none;
+}
+.ql-left .ql-paper {
+  inset: 23px 9px 65px 65px;
+  background: linear-gradient(270deg, #572a1340, transparent 10%), var(--ql-paper) center / 100% 100% no-repeat;
+}
+.ql-right .ql-paper { text-align: center; }
+
+/* 탭 전환 때 넘어가는 한 장 (JS가 만든다) */
+.ql-flutter {
+  position: absolute;
+  inset: 0 0 0 50%;
+  width: 50%;
+  height: 100%;
+  transform-origin: left;
+  transform-style: preserve-3d;
+  pointer-events: none;
+  z-index: 6;
+  transform: rotateY(-1deg);
+}
+.ql-flutter .ql-paper { text-align: initial; }
+
+.ql-root h1,
+.ql-root h2 { font-family: var(--font-kopub); margin: 12px 0; letter-spacing: -1px; font-weight: 700; }
+.ql-root h1 { font-size: 31px; margin-top: 20px; }
+.ql-title { font-size: 24px; }
+.ql-kicker { font: bold 12px Georgia, serif; letter-spacing: 3px; color: #885836; }
+.ql-right .ql-kicker { font-size: 11px; }
+.ql-left .ql-kicker { text-align: right; font-size: 10px; letter-spacing: 1.4px; }
+.ql-line { display: flex; align-items: center; justify-content: space-between; }
+
+/* ── 의뢰 목록 ── */
+.ql-list { margin: 19px 0 15px; border-top: 3px double #ae906d; }
+.ql-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 60px;
+  gap: 8px;
+  padding: 0 5px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: bold;
+  font-family: var(--font-kopub);
+  border-bottom: 1px solid #b697725e;
+}
+.ql-row:hover { background-color: #ab74351a; }
+.ql-row.ql-active { background: linear-gradient(90deg, #9b2c201a, #ae593609); box-shadow: inset 3px 0 #8b2820; color: #8b241c; }
+.ql-num { font: italic 17px Georgia, serif; color: #9e7653; }
+.ql-row small { margin-left: auto; font-size: 13px; color: #932a1c; white-space: nowrap; }
+.ql-row.ql-done { background: #526b6014; color: #5e574b; }
+.ql-row.ql-done.ql-active { background: #526b6026; box-shadow: inset 3px 0 #37584e; }
+.ql-row.ql-done .ql-quest-name { text-decoration: line-through; text-decoration-color: #63574eb8; text-decoration-thickness: 1.5px; }
+.ql-row.ql-done small { border: 1px solid #486857; color: #2e5346; transform: rotate(-5deg); padding: 3px 5px; border-radius: 2px; }
+
+.ql-progress { font-size: 14px; }
+.ql-track { height: 5px; background: #d5bd98; margin-top: 10px; }
+.ql-track div { height: 100%; background: #922f25; transition: width 0.4s; }
+.ql-light { margin-top: 8px; font-size: 12px; color: #885836; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── 상세 ── */
+.ql-detail { margin-top: 14px; }
+.ql-crest { display: block; width: 87px; height: 74px; margin: 0 auto; color: #613e2e; }
+.ql-desc { margin: 13px auto 6px; min-height: 54px; line-height: 1.7; font-size: 16px; word-break: keep-all; }
+.ql-rule { display: flex; align-items: center; gap: 10px; color: #916c48; font-size: 13px; }
+.ql-rule::before,
+.ql-rule::after { content: ''; height: 1px; background: #ab8759; flex: 1; }
+.ql-rewards { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin: 10px 0 16px; }
+.ql-reward { font-family: var(--font-kopub); padding: 6px 8px; border: 1px solid #b39167; border-radius: 4px; background: #fff9ed55; font-size: 13px; font-weight: bold; }
+
+.ql-claim {
+  position: absolute;
+  bottom: 75px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 195px;
+  padding: 15px 35px;
+  border-radius: 6px;
+  background: #892d24;
+  color: #fff8eb;
+  font-family: var(--font-kopub);
+  font-weight: bold;
+}
+.ql-claim:disabled { background: #7b6a5a; color: #efe4d0; filter: none; }
+
+.ql-sign {
+  position: absolute;
+  left: 48px;
+  bottom: 36px;
+  width: max-content;
+  white-space: nowrap;
+  font: 44px/1.2 QuestPen, cursive;
+  color: #39261b;
+  transform: rotate(-5deg);
+  transform-origin: left center;
+}
+.ql-seal {
+  position: absolute;
+  right: 48px;
+  bottom: 23px;
+  z-index: 2;
+  width: 100px;
+  height: 100px;
+  object-fit: contain;
+  filter: drop-shadow(2px 4px 2px #47180966);
+  transform: rotate(-12deg);
+  pointer-events: none;
+}
+
+/* 책갈피: 닫기 / 기간 탭 */
+.ql-ribbon {
+  position: absolute;
+  top: -35px;
+  right: 24px;
+  width: 36px;
+  height: 102px;
+  padding: 0 0 46px;
+  background: var(--ql-ribbon) center / 100% 100% no-repeat;
+  color: #fff;
+  font: 22px Georgia, serif;
+  filter: drop-shadow(2px 3px 2px #35180c55);
+  transition: translate 0.16s;
+}
+.ql-ribbon:hover { translate: 0 6px; }
+.ql-stage:not(.ql-ready) .ql-ribbon { visibility: hidden; }
+
+.ql-periods {
+  position: absolute;
+  left: 88px;
+  top: -16px;
+  z-index: 9;
+  display: flex;
+  gap: 7px;
+  visibility: hidden;
+  filter: drop-shadow(1px 3px 2px #31160566);
+}
+.ql-ready .ql-periods { visibility: visible; }
+.ql-periods button {
+  position: relative;
+  width: 60px;
+  height: 68px;
+  padding-bottom: 12px;
+  background: linear-gradient(90deg, #48301c, #785032 45%, #482920);
+  color: #ffeac1;
+  font-family: var(--font-kopub);
+  font-weight: bold;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
+  transition: height 0.16s;
+}
+.ql-periods button::before { content: ''; position: absolute; inset: 4px 5px 0; border: 1px dashed #eac78588; border-bottom: none; }
+.ql-periods button[aria-pressed='true'] { height: 87px; background: linear-gradient(90deg, #63161a, #a43428, #651417); color: #fff4d9; }
+.ql-periods button:hover { filter: brightness(1.25); }
+
+/* 아래 버튼 줄 */
+.ql-bar { position: absolute; top: calc(100% + 24px); width: 100%; display: flex; justify-content: center; gap: 10px; }
+.ql-stage:not(.ql-ready) .ql-bar { visibility: hidden; }
+.ql-stage.ql-ready .ql-bar { animation: ql-appear 0.16s ease-out; }
+@keyframes ql-appear { from { opacity: 0; } }
+.ql-control {
+  padding: 13px 23px;
+  border-radius: 7px;
+  background: #38231c;
+  color: #fff2d4;
+  font-size: 15px;
+  font-weight: bold;
+  box-shadow: 0 3px 4px #39180655, inset 0 0 0 1px #491c15;
+  outline: 1px dashed #d49b6c;
+  outline-offset: -5px;
+}
+
+.ql-spark {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  color: #fff4b3;
+  text-shadow: 0 0 6px #ffd774, 0 0 12px #ffe886;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ql-root *,
+  .ql-root::before { transition: none !important; animation: none !important; }
+}

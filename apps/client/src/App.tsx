@@ -1093,12 +1093,13 @@ export function App({ online }: AppProps) {
     );
   };
 
-  const handleClaimQuest = (questId: string) => {
+  /** Returns true only when the reward was actually paid (the ledger plays its signature/seal on true). */
+  const handleClaimQuest = (questId: string): boolean => {
     const def = getQuestDef(questId);
-    if (!def) return;
+    if (!def) return false;
     // Roll over first (expired quests cannot pay) and use the ref so double invocations cannot both pass
     const claimed = claimQuestEntry(rolloverQuestState(questRef.current), questId);
-    if (!claimed) return;
+    if (!claimed) return false;
     questRef.current = claimed;
     setQuestProgress(claimed);
     const { rewards } = def;
@@ -1117,6 +1118,7 @@ export function App({ online }: AppProps) {
     setWorldLight((w) => w + rewards.light);
     contributeLight(rewards.light);
     audioManager.playCoin();
+    return true;
   };
 
   const handleEquipItem = (item: EquipmentItem) => {
@@ -1922,6 +1924,7 @@ export function App({ online }: AppProps) {
       {questOpen && (        <QuestModal
           worldLight={worldLight}
           questState={questProgress}
+          nickname={profile?.nickname ?? ''}
           onClose={() => setQuestOpen(false)}
           onClaim={handleClaimQuest}
         />

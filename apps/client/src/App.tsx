@@ -110,6 +110,18 @@ import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
+import { NpcDialog, type NpcTalk } from './components/NpcDialog';
+
+const NPC_ACTION_LABEL: Record<string, string> = {
+  quest: '의뢰 보기',
+  enhance: '장비 강화',
+  shop: '상점 열기',
+  wardrobe: '옷장 열기',
+  market: '거래하기',
+  mail: '우편 확인',
+  bossRaid: '보스 레이드',
+  inn: '방 빌리기',
+};
 import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { EventModal } from './components/EventModal';
@@ -219,6 +231,7 @@ export function App({ online }: AppProps) {
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  const [npcTalk, setNpcTalk] = useState<(NpcTalk & { action: string }) | null>(null);
   const [skillOpen, setSkillOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -848,6 +861,10 @@ export function App({ online }: AppProps) {
                 break;
             }
           },
+          onNpcTalk: (npc) => {
+            setPhotoMode(false);
+            setNpcTalk({ ...npc, actionLabel: NPC_ACTION_LABEL[npc.action] ?? '열기' });
+          },
           onSelectPlayer: (target) => setSelectedPlayer(target),
           onMoveSync: (x, y, facing, moving) => {
             netRef.current?.sendMove(x, y, facing, moving);
@@ -940,6 +957,7 @@ export function App({ online }: AppProps) {
     shopOpen ||
     marketOpen ||
     questOpen ||
+    npcTalk !== null ||
     skillOpen ||
     bossLobbyOpen ||
     dungeonSelectOpen ||
@@ -955,6 +973,7 @@ export function App({ online }: AppProps) {
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setNpcTalk(null);
         setInitialLook(undefined);
         setWardrobeOpen(false);
         setInventoryOpen(false);
@@ -1916,6 +1935,19 @@ export function App({ online }: AppProps) {
           onEquip={handleEquipSkill}
           onEquipAuto={handleEquipAutoSkill}
           onAdvanceClass={handleAdvanceClass}
+        />
+      )}
+
+      {npcTalk && (
+        <NpcDialog
+          key={npcTalk.id}
+          talk={npcTalk}
+          onClose={() => setNpcTalk(null)}
+          onAction={() => {
+            const act = npcTalk.action;
+            setNpcTalk(null);
+            plazaSceneRef.current?.triggerTownAction(act as never);
+          }}
         />
       )}
 

@@ -85,6 +85,7 @@ npm run admin:private -- invite 5
 | `npm run admin:private -- accounts` | 계정 목록 |
 | `npm run admin:private -- recovery <이름>` | 복구 코드 재발급 |
 | `npm run admin:private -- block <이름>` | 차단. `unblock`으로 해제 |
+| `npm run admin:private -- reports [개수]` | 최근 신고와 신고당한 사람의 채팅 |
 
 급하게 닫으려면 Render에서 서비스를 Suspend한다. 데이터는 Neon에 남는다.
 

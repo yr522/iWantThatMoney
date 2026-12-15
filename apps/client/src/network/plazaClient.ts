@@ -21,6 +21,8 @@ export interface MatchInfo {
 
 type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId } | { type: 'room_join'; roomId: string };
 
+export type PlazaList = 'inn' | 'rooms' | 'channels';
+
 export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
   onRemotePlayersChange: (players: PlazaPlayerSnapshot[]) => void;
@@ -37,6 +39,10 @@ export interface PlazaClientCallbacks {
   onInnRefused: (reason: InnRefusal) => void;
   /** Now in this room of the inn, or in the plaza. `asked`: this player wanted to move. Called before the new players. */
   onPlace: (room: InnRental | null, asked: boolean) => void;
+  /** The town square channel this player is in. `asked`: they just changed it. */
+  onChannel: (channel: number, asked: boolean) => void;
+  /** How many people are in each channel, while watching. */
+  onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
   onPartyStart: (zoneId: DungeonZoneId, party: PartyView) => void;
   /** The party as the server knows it after a reconnect; empty when it no longer exists. */
@@ -80,7 +86,7 @@ export class PlazaNetworkClient {
   /** Room of the inn this player is in; 0 is the plaza. Told to the server when reconnecting. */
   private room = 0;
   private moving = false;
-  private watching: 'inn' | 'rooms' | null = null;
+  private watching: PlazaList | null = null;
   /** Gave up waiting for the party; a late reconnect must not put this player back into it. */
   private alone = false;
 
@@ -88,11 +94,13 @@ export class PlazaNetworkClient {
     private readonly url: string,
     private readonly selfId: string,
     private readonly cb: PlazaClientCallbacks,
+    /** Told to the server when connecting, so a reconnect stays in the same channel. */
+    private channel: number,
   ) {}
 
   public connect() {
     window.clearTimeout(this.reconnectTimer);
-    const ws = new WebSocket(`${this.url}&room=${this.room}`);
+    const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}`);
     this.ws = ws;
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -123,6 +131,7 @@ export class PlazaNetworkClient {
       this.failures = 0;
       if (typeof data.worldResidualLight === 'number') this.cb.onWorldLightChange(data.worldResidualLight);
       for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
+      this.enterChannel(data, false);
       this.arrive(data);
       // After a reconnect the server may have put this player back at the entrance.
       this.sentPosition = '';
@@ -142,6 +151,16 @@ export class PlazaNetworkClient {
       this.position = '';
       this.sitting = false;
       this.arrive(data);
+    } else if (data.type === 'channel') {
+      this.enterChannel(data, true);
+      // Only outside is the channel visible; inside a room the people stay the same.
+      if (Array.isArray(data.players)) {
+        this.fill(data.players);
+        this.emitRemote();
+      }
+      for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
+    } else if (data.type === 'channels') {
+      this.cb.onChannels((data.counts as number[] | undefined) ?? []);
     } else if (data.type === 'inn') {
       this.cb.onInn((data.rooms as InnListing[] | undefined) ?? [], Number(data.waitMs) || 0);
     } else if (data.type === 'inn_refused') {
@@ -227,15 +246,25 @@ export class PlazaNetworkClient {
   private arrive(data: Record<string, unknown>) {
     const room = (data.room as InnRental | undefined) ?? null;
     this.room = room?.room ?? 0;
-    this.remoteMap.clear();
-    for (const raw of Array.isArray(data.players) ? data.players : []) {
-      const p = sanitizePlazaSnapshot(raw);
-      if (p && p.id !== this.selfId) this.remoteMap.set(p.id, p);
-    }
+    this.fill(data.players);
     const asked = this.moving;
     this.moving = false;
     this.cb.onPlace(room, asked);
     this.emitRemote();
+  }
+
+  private fill(players: unknown) {
+    this.remoteMap.clear();
+    for (const raw of Array.isArray(players) ? players : []) {
+      const p = sanitizePlazaSnapshot(raw);
+      if (p && p.id !== this.selfId) this.remoteMap.set(p.id, p);
+    }
+  }
+
+  private enterChannel(data: Record<string, unknown>, asked: boolean) {
+    if (typeof data.channel !== 'number') return;
+    this.channel = data.channel;
+    this.cb.onChannel(data.channel, asked);
   }
 
   private partyView(raw: Record<string, unknown> | undefined): PartyView {
@@ -263,11 +292,12 @@ export class PlazaNetworkClient {
   }
 
   /** Get updates of one list while it is on screen. */
-  public watch(list: 'inn' | 'rooms' | null) {
+  public watch(list: PlazaList | null) {
     this.watching = list;
     this.send({ type: 'watch', list });
   }
 
+  public changeChannel = (channel: number) => this.send({ type: 'channel', channel });
   public rentInn = (room: number, hours: InnHours) => (this.moving = this.send({ type: 'inn_rent', room, hours }));
   public enterInn = (room: number) => (this.moving = this.send({ type: 'inn_enter', room }));
   public leaveInn = () => (this.moving = this.send({ type: 'inn_leave' }));

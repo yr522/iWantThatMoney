@@ -2,7 +2,7 @@
  * One signed-in tab of the private server: what the game may ask for, and the rules for keeping progress
  * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
  */
-import type { CharacterProfile, CustomArtKind, Draft, Letter, QuestState } from '@moratorium/shared';
+import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState, RaidRanking, ReportReason } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
@@ -264,6 +264,12 @@ export class OnlineSession implements ArtServer {
   async saveArt(kind: CustomArtKind, dataUrl: string | null) {
     await api('/api/art', { playId: this.playId, kind, image: dataUrl && dataUrl.slice(dataUrl.indexOf(',') + 1) }, 30_000);
   }
+
+  report = (targetId: string, reason: ReportReason) => api<{ ok: true }>('/api/report', { playId: this.playId, targetId, reason }, 20_000);
+
+  /** This week's fastest clears of a boss. */
+  raidRanking = (bossId: BossId) => api<RaidRanking>(`/api/raid/${bossId}`, undefined, 20_000);
+  recordRaidClear = (bossId: BossId, seconds: number) => api<RaidRanking>('/api/raid/clear', { playId: this.playId, bossId, seconds }, 20_000);
 
   claimLetter = (letterId: string) => this.mail('claim', (version) => ({ version, letterId }));
   removeLetter = (letterId: string) => this.mail('remove', () => ({ letterId }));

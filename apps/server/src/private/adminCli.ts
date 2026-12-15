@@ -1,7 +1,13 @@
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
+import { REPORT_REASONS } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from './admin.js';
 import { openDatabase } from './db/client.js';
 import { accounts, invites } from './db/schema.js';
+import { listReports } from './reports.js';
+
+/** Control and direction characters become visible escapes. */
+const printable = (text: string) =>
+  text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => `\\u{${ch.codePointAt(0)!.toString(16)}}`);
 
 async function main([command, arg]: string[]) {
   const url = process.env.DATABASE_URL;
@@ -19,11 +25,19 @@ async function main([command, arg]: string[]) {
       console.log('done (an open plaza connection ends within about 30 seconds)');
     } else if (command === 'accounts') {
       for (const a of await listAccounts(db)) console.log(`${a.id}  ${a.status}  ${a.nickname ?? '(no character)'}`);
+    } else if (command === 'reports') {
+      const found = await listReports(db, Number(arg) || 20);
+      if (!found.length) console.log('no reports');
+      for (const r of found) {
+        console.log(`${r.at.toISOString()}  ${r.reporter} -> ${r.target} (${r.targetId})  ${REPORT_REASONS[r.reason]}`);
+        // Quoted as JSON, so what a player typed can't move the cursor or rewrite lines of this list.
+        for (const c of r.chats) console.log(`    ${new Date(c.at).toISOString()}  ${printable(c.text)}`);
+      }
     } else if (command === 'status') {
       const [a] = await db.select({ n: count() }).from(accounts).where(eq(accounts.status, 'active'));
       const [i] = await db.select({ n: count() }).from(invites).where(and(isNull(invites.usedBy), sql`${invites.expiresAt} > now()`));
       console.log(`accounts ${a.n}, unused invites ${i.n}`);
-    } else throw new Error('usage: admin invite [n] | accounts | status | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id>');
+    } else throw new Error('usage: admin invite [n] | accounts | status | reports [n] | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id>');
   } finally {
     await close();
   }

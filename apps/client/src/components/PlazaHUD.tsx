@@ -53,7 +53,8 @@ interface Props {
   profile: CharacterProfile;
   worldLight: number;
   onlineCount: number;
-  currentChannel: number;
+  /** Missing in the public demo, which has no other players. */
+  currentChannel?: number;
   wsConnected: boolean;
   sunsetActive: boolean;
   /** The room of the inn this player is in. */
@@ -302,7 +303,7 @@ export const PlazaHUD: React.FC<Props> = ({
     { key: 'craft', label: '제작', icon: <UiIcon id="craft" className={ic} fallback={<Wrench />} />, onClick: onOpenCraft, alert: false },
     {
       key: 'market',
-      label: '거래소',
+      label: '장비 판매',
       icon: <UiIcon id="market" className={ic} fallback={<ArrowLeftRight />} />,
       onClick: onOpenMarket,
       alert: false,
@@ -318,7 +319,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
   const utilItems = [
     { key: 'photo', label: '사진', icon: <Camera />, onClick: onOpenPhotoMode },
-    { key: 'server', label: '서버 전환', icon: <ArrowLeftRight />, onClick: onOpenServer },
+    ...(currentChannel ? [{ key: 'server', label: '채널 이동', icon: <ArrowLeftRight />, onClick: onOpenServer }] : []),
     { key: 'cheat', label: '치트', icon: <Zap />, onClick: onCheat },
     { key: 'settings', label: '설정', icon: <Settings />, onClick: onOpenSettings },
   ];
@@ -421,9 +422,11 @@ export const PlazaHUD: React.FC<Props> = ({
               <Gem />
               별조각 {profile.starShards.toLocaleString()}
             </span>
-            <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 서버 전환`}>
-              CH.{currentChannel}
-            </button>
+            {currentChannel && (
+              <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 채널 이동`}>
+                CH.{currentChannel}
+              </button>
+            )}
             <button type="button" className="ph-sys-btn" onClick={onOpenMail} aria-label="우편" title="우편">
               <Mail />
               {mailNotification && <span className="ui-dot" />}
@@ -649,13 +652,15 @@ export const PlazaHUD: React.FC<Props> = ({
                 <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenServer}
-              className="ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center tabular-nums cursor-pointer"
-            >
-              CH.{currentChannel}
-            </button>
+            {currentChannel && (
+              <button
+                type="button"
+                onClick={onOpenServer}
+                className="ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center tabular-nums cursor-pointer"
+              >
+                CH.{currentChannel}
+              </button>
+            )}
             <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
           </div>
 

@@ -15,7 +15,6 @@ import type {
   EquipmentItem,
   InnRefusal,
   InnRental,
-  MarketListing,
   OutfitId,
   PlazaPlayerSnapshot,
   Seat,
@@ -114,7 +113,9 @@ import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { EventModal } from './components/EventModal';
 import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
 import { canAdvanceClass } from './components/AdvancementCard';
-import { MarketLifeModal } from './components/MarketLifeModal';
+import { SellGearModal } from './components/SellGearModal';
+import { useRaidRanking } from './raidRanking';
+import { isPlazaChannel } from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
@@ -126,31 +127,15 @@ import { OnlineStatus } from './components/OnlineStatus';
 const STORAGE_PROFILE_KEY = 'moratorium_beta_profile_v1';
 const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v2';
 const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
-const STORAGE_RAID_RANK_KEY = 'moratorium_beta_raid_rank_v1';
 
 /** Shown until the server says how long the room really waits. */
 const MATCH_WAIT_MS = 10_000;
 
+const STORAGE_CHANNEL_KEY = 'moratorium_channel';
+
 type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss';
 
-const DEFAULT_LEADERBOARD: RaidRankEntry[] = [
-  { nickname: '기사단장 발렌', className: '기사', clearTimeSec: 38.4 },
-  { nickname: '별빛 리나', className: '마법사', clearTimeSec: 44.7 },
-  { nickname: '청풍 카이', className: '검사', clearTimeSec: 51.2 },
-  { nickname: '안내원 세라', className: '치유사', clearTimeSec: 63.5 },
-];
-
 const POTION_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_potion_v1';
-
-function loadLeaderboard(): RaidRankEntry[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_RAID_RANK_KEY);
-    if (raw) return JSON.parse(raw) as RaidRankEntry[];
-  } catch {
-    // ignore
-  }
-  return DEFAULT_LEADERBOARD;
-}
 
 function loadProfile(): CharacterProfile | null {
   try {
@@ -248,7 +233,11 @@ export function App({ online }: AppProps) {
   useEffect(() => session?.watch((...status) => setSaveStatus(status)), [session]);
   const [serverOpen, setServerOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<PlazaPlayerSnapshot | null>(null);
-  const [currentChannel, setCurrentChannel] = useState(1);
+  const [currentChannel, setCurrentChannel] = useState(() => {
+    const saved = Number(sessionStorage.getItem(STORAGE_CHANNEL_KEY));
+    return isPlazaChannel(saved) ? saved : 1;
+  });
+  const [channelCounts, setChannelCounts] = useState<number[]>([]);
   // Snapshot actual offline elapsed seconds ONCE on session start (never counts active online time!)
   const [offlinePendingSec, setOfflinePendingSec] = useState<number>(() => {
     const lastActiveAt = online ? Date.now() - online.offlineSec * 1000 : loadProfile()?.lastActiveAt;
@@ -261,37 +250,7 @@ export function App({ online }: AppProps) {
   const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState<DungeonZoneId>('zone1_forest');
   const [selectedBossId, setSelectedBossId] = useState<BossId>('rubric');
-  const [marketListings, setMarketListings] = useState<MarketListing[]>(() => [
-    {
-      id: 'mkt_1',
-      sellerName: '재봉사 루미',
-      itemName: '강화석 묶음 (x5)',
-      kind: 'stones',
-      amount: 5,
-      price: 220,
-    },
-    {
-      id: 'mkt_2',
-      sellerName: '별빛 리나',
-      itemName: '별빛 조각 (x3)',
-      kind: 'shards',
-      amount: 3,
-      price: 260,
-    },
-    (() => {
-      const { item: eq } = rollEquipmentDropForZone('zone1_forest', true);
-      return {
-        id: 'mkt_3',
-        sellerName: '기사단장 발렌',
-        itemName: eq.name,
-        kind: 'equipment' as const,
-        price: 420,
-        equipment: eq,
-      };
-    })(),
-  ]);
   const [useAiCompanion, setUseAiCompanion] = useState(true);
-  const [raidLeaderboard, setRaidLeaderboard] = useState<RaidRankEntry[]>(() => loadLeaderboard());
   const [photoMode, setPhotoMode] = useState(false);
   const [sunsetActive, setSunsetActive] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
@@ -321,6 +280,7 @@ export function App({ online }: AppProps) {
       { id: `sys_${crypto.randomUUID()}`, senderId: 'system', senderName: '안내', senderClass: 'knight', text, timestamp: Date.now(), system: true },
     ]);
   }, []);
+  const [raidLeaderboard, recordClear] = useRaidRanking(session, selectedBossId, bossLobbyOpen || screen === 'boss', addNotice);
 
   // Imperative PixiJS v8 refs (zero @pixi/react overhead)
   const outerShellRef = useRef<HTMLDivElement | null>(null);
@@ -737,6 +697,14 @@ export function App({ online }: AppProps) {
         setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.' }[reason]);
       },
       onRooms: setRooms,
+      onChannel: (channel, asked) => {
+        setCurrentChannel(channel);
+        sessionStorage.setItem(STORAGE_CHANNEL_KEY, String(channel));
+        // What was said in the channel left behind doesn't belong to this one. A room's chat stays.
+        if (asked && !innRoomRef.current) setChats((prev) => prev.filter((c) => c.system));
+        if (asked) addNotice(`CH.${channel}(으)로 옮겼어요. 같은 채널 사람만 광장에서 보여요.`);
+      },
+      onChannels: setChannelCounts,
       onInn: (list, waitMs) => {
         const now = Date.now();
         setInn({ rooms: list.map((r) => ({ ...r, endsAt: now + r.msLeft })), rentAt: now + waitMs });
@@ -758,7 +726,7 @@ export function App({ online }: AppProps) {
       },
       onEnded: (code) => session.stop(code),
       onRefused: () => void session.checkStillPlaying(),
-    });
+    }, currentChannel);
     netRef.current = net;
     net.connect();
     return () => {
@@ -774,7 +742,7 @@ export function App({ online }: AppProps) {
   // Lists are only sent while they are on screen.
   useEffect(() => {
     const net = netRef.current;
-    const list = innOpen ? 'inn' : dungeonSelectOpen ? 'rooms' : null;
+    const list = innOpen ? 'inn' : dungeonSelectOpen ? 'rooms' : serverOpen ? 'channels' : null;
     if (!net || !list) return;
     net.watch(list);
     return () => {
@@ -783,7 +751,7 @@ export function App({ online }: AppProps) {
       setInnRefusal(null);
       setRooms(null);
     };
-  }, [innOpen, dungeonSelectOpen, wantsConnection]);
+  }, [innOpen, dungeonSelectOpen, serverOpen, wantsConnection]);
 
   useEffect(() => {
     if (screen === 'dungeon') netRef.current?.enterDungeon(selectedZoneId);
@@ -1361,26 +1329,18 @@ export function App({ online }: AppProps) {
     }
   };
 
+  // Ranked the moment the boss falls, so the result screen already shows the board and closing the tab loses nothing.
+  const clearedSec = screen === 'boss' && bossHud?.status === 'victory' ? (bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1))) : null;
+  useEffect(() => {
+    if (clearedSec !== null && profile) recordClear(profile, clearedSec);
+    // Once per victory: the profile changes while the result screen is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearedSec]);
+
   const handleExitBossRaid = (claimReward: boolean) => {
     if (claimReward && bossHud?.status === 'victory' && bossHud.reward && profile) {
       const r = bossHud.reward;
       const clearSec = bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1));
-      // Re-runs are for the record only, so a slower clear must not overwrite your best time.
-      const bestSec = Math.min(clearSec, ...raidLeaderboard.filter((x) => x.isSelf).map((x) => x.clearTimeSec));
-      const nextBoard = [
-        ...raidLeaderboard.filter((e) => !e.isSelf),
-        {
-          nickname: profile.nickname,
-          className: STARTER_CLASSES[profile.classId].name,
-          clearTimeSec: bestSec,
-          isSelf: true,
-        },
-      ]
-        .sort((a, b) => a.clearTimeSec - b.clearTimeSec)
-        .slice(0, 5);
-      setRaidLeaderboard(nextBoard);
-      localStorage.setItem(STORAGE_RAID_RANK_KEY, JSON.stringify(nextBoard));
-
       setProfile((prev) => {
         // Ranking and quest progress count on every clear; loot only once per boss per week.
         if (!prev || !canClaimWeeklyReward(prev.raidRewardWeeks?.[selectedBossId])) return prev;
@@ -1501,20 +1461,8 @@ export function App({ online }: AppProps) {
     });
   };
 
-  const handleProposeOath = (target: PlazaPlayerSnapshot) => {
-    setProfile((prev) => {
-      if (!prev) return prev;
-      audioManager.playHeal();
-      return {
-        ...prev,
-        oathPartner: { id: target.id, nickname: target.nickname, date: new Date().toISOString().slice(0, 10) },
-      };
-    });
-  };
-
   const handleWhisper = (target: PlazaPlayerSnapshot, msg: string) => {
     if (!profile) return;
-    if (session) return addNotice('귓속말은 아직 전달되지 않아요. 마을 우체통에서 편지를 보내 주세요.');
     setChats((prev) => [
       ...prev.slice(-39),
       {
@@ -1542,28 +1490,6 @@ export function App({ online }: AppProps) {
       if (!prev) return prev;
       return { ...prev, blockedIds: (prev.blockedIds ?? []).filter((b) => b !== id) };
     });
-  };
-
-  const handleBuyMarketListing = (listingId: string): { ok: boolean; msg: string } => {
-    const target = marketListings.find((l) => l.id === listingId);
-    if (!target || !profile) return { ok: false, msg: '매물을 찾을 수 없습니다.' };
-    if (profile.gold < target.price) return { ok: false, msg: '골드가 부족합니다.' };
-    if (target.kind === 'equipment' && (profile.inventory?.length ?? 0) >= BAG_MAX_SLOTS) {
-      return { ok: false, msg: '가방이 가득 차서 구매할 수 없습니다.' };
-    }
-    setMarketListings((prev) => prev.filter((l) => l.id !== listingId));
-    setProfile((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        gold: prev.gold - target.price,
-        enhanceStones: (prev.enhanceStones ?? 0) + (target.kind === 'stones' ? (target.amount ?? 1) : 0),
-        starShards: prev.starShards + (target.kind === 'shards' ? (target.amount ?? 1) : 0),
-        inventory: target.equipment ? [...(prev.inventory ?? []), target.equipment] : prev.inventory,
-      };
-    });
-    audioManager.playCoin();
-    return { ok: true, msg: `거래소에서 「${target.itemName}」을(를) 구매했습니다!` };
   };
 
   const handleSellEquipment = (item: EquipmentItem): { ok: boolean; msg: string } => {
@@ -1682,7 +1608,7 @@ export function App({ online }: AppProps) {
             profile={profile}
             worldLight={worldLight}
             onlineCount={onlineCount}
-            currentChannel={currentChannel}
+            currentChannel={session ? currentChannel : undefined}
             wsConnected={wsConnected}
             sunsetActive={sunsetActive}
             innRoom={innRoom}
@@ -1894,9 +1820,10 @@ export function App({ online }: AppProps) {
             </label>
 
             <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3">
-              <div className="text-xs font-black text-[#1E2944] mb-1.5">🏆 주간 타임어택 랭킹 TOP 5</div>
+              <div className="text-xs font-black text-[#1E2944] mb-1.5">{session ? '🏆 주간 타임어택 랭킹 TOP 5' : '🏆 이번 주 내 기록'}</div>
               <div className="space-y-1">
-                {raidLeaderboard.slice(0, 5).map((r, i) => (
+                {!raidLeaderboard.length && <div className="text-xs text-[#6E6254] px-2 py-1">이번 주 기록이 아직 없어요.</div>}
+                {raidLeaderboard.map((r, i) => (
                   <div key={`${r.nickname}_${i}`} className="flex justify-between text-xs px-2 py-1 rounded bg-[#FAF4E8]">
                     <span>
                       <strong>#{i + 1}</strong> {r.nickname} ({r.className})
@@ -1969,11 +1896,9 @@ export function App({ online }: AppProps) {
       )}
 
       {marketOpen && (
-        <MarketLifeModal
+        <SellGearModal
           profile={profile}
-          listings={marketListings}
           onClose={() => setMarketOpen(false)}
-          onBuyListing={handleBuyMarketListing}
           onSellEquipment={handleSellEquipment}
         />
       )}
@@ -2024,21 +1949,8 @@ export function App({ online }: AppProps) {
       {serverOpen && (
         <ServerModal
           currentChannel={currentChannel}
-          onChangeChannel={(ch) => {
-            setCurrentChannel(ch);
-            setChats((prev) => [
-              ...prev.slice(-39),
-              {
-                id: `ch_${Date.now()}`,
-                senderId: 'system',
-                senderName: '안내',
-                senderClass: 'knight',
-                text: `솔라리스 중앙 광장 CH.${ch}(으)로 이동했습니다.`,
-                timestamp: Date.now(),
-                system: true,
-              },
-            ]);
-          }}
+          counts={channelCounts}
+          onChangeChannel={(ch) => netRef.current?.changeChannel(ch)}
           onClose={() => setServerOpen(false)}
         />
       )}
@@ -2061,11 +1973,10 @@ export function App({ online }: AppProps) {
           target={selectedPlayer}
           myCombatPower={computeCombatPower(profile)}
           isBookmarked={(profile.bookmarkedOcs ?? []).some((b) => b.id === selectedPlayer.id)}
-          isOathPartner={profile.oathPartner?.id === selectedPlayer.id}
           onClose={() => setSelectedPlayer(null)}
           onToggleBookmark={handleToggleBookmark}
-          onProposeOath={handleProposeOath}
-          onWhisper={handleWhisper}
+          onWhisper={session ? undefined : handleWhisper}
+          onReport={session ? (target, reason) => session.report(target.id, reason) : undefined}
           onBlock={handleBlockPlayer}
         />
       )}

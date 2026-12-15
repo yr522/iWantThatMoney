@@ -379,6 +379,7 @@ export const BossRaidHUD: React.FC<Props> = ({
             <div className="editorial-card p-3.5">
               <div className="text-xs font-bold text-[#1A2238] mb-2">🏆 주간 보스 타임어택 랭킹 TOP 5</div>
               <div className="divide-y divide-[#EADFC8]">
+                {!leaderboard.length && <div className="text-xs text-[#4A5170] px-2.5 py-2">이번 주 기록이 아직 없어요.</div>}
                 {leaderboard.slice(0, 5).map((r, i) => (
                   <div
                     key={`${r.nickname}_${i}`}

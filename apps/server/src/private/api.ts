@@ -1,6 +1,9 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { BIO_LENGTH_MAX, CUSTOM_ART_KINDS, isStarterClassId, type CharacterProfile, type QuestState, type StarterClassId } from '@moratorium/shared';
+import {
+  BIO_LENGTH_MAX, BOSS_ROSTER, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  type BossId, type CharacterProfile, type QuestState, type ReportReason, type StarterClassId,
+} from '@moratorium/shared';
 import {
   ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, renewRecoveryCode, signedOut, signup, startPlay,
   type Character, type Credentials,
@@ -12,7 +15,9 @@ import type { Database } from './db/client.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
+import { raidRanking, recordClear } from './raid.js';
 import { KeyedLimiter } from './rateLimit.js';
+import { fileReport } from './reports.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie, sessionCookie } from './request.js';
 
 const codeBody = z.object({ code: z.string().min(1).max(80) });
@@ -28,6 +33,9 @@ const versioned = { ...playing, version: z.number().int().min(1) };
 const saveBody = z.object({ ...versioned, saveId: z.uuid(), profile: z.unknown() });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
+const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
+const clearBody = z.object({ ...playing, bossId, seconds: z.number().min(RAID_TIME_MIN_SEC).max(RAID_TIME_MAX_SEC) });
+const reportBody = z.object({ ...playing, targetId: z.uuid(), reason: z.enum(REPORT_REASON_IDS as [ReportReason, ...ReportReason[]]) });
 const removeBody = z.object({ ...playing, letterId: z.uuid() });
 const claimBody = z.object({ ...versioned, letterId: z.uuid() });
 const sendBody = z.object({
@@ -67,6 +75,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   const perIp = new KeyedLimiter(5, 60);
   const codeAttempts = new KeyedLimiter(1 / 60, 10);
   const artChanges = new KeyedLimiter(1 / 10, 10);
+  const reportsMade = new KeyedLimiter(1 / 60, 5);
 
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -172,6 +181,23 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const wanted = req.params.characterId ? String(req.params.characterId) : own?.id;
     if (!own || !wanted || !plaza.together(own.id, wanted)) throw new ApiError(404, 'not_found', '찾을 수 없습니다.');
     res.json(await readArt(db, wanted));
+  }));
+
+  app.post('/api/report', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    if (!reportsMade.take(accountId)) throw new ApiError(429, 'rate_limited', '신고를 너무 자주 보냈어요. 잠시 후 다시 시도해 주세요.');
+    await fileReport(db, readSessionCookie(config, req), parse(reportBody, req.body), plaza.recentChatsOf);
+    res.json({ ok: true });
+  }));
+
+  app.get('/api/raid/:bossId', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    const own = await getCharacter(db, accountId);
+    res.json(await raidRanking(db, parse(bossId, req.params.bossId), own?.id));
+  }));
+  app.post('/api/raid/clear', route(async (req, res) => {
+    await requireSession(req);
+    res.json(await recordClear(db, readSessionCookie(config, req), parse(clearBody, req.body)));
   }));
 
   const sendMail = (res: Response, result: MailResult) => {

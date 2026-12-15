@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Star, Heart, MessageCircle, Ban, Flag, Check, Swords } from 'lucide-react';
-import type { PlazaPlayerSnapshot } from '@moratorium/shared';
-import { STARTER_CLASSES } from '@moratorium/shared';
+import { Star, MessageCircle, Ban, Flag, Check, Swords } from 'lucide-react';
+import type { PlazaPlayerSnapshot, ReportReason } from '@moratorium/shared';
+import { REPORT_REASONS, REPORT_REASON_IDS, STARTER_CLASSES } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { DraggableModalShell } from './DraggableModalShell';
 
@@ -10,11 +10,12 @@ interface Props {
   /** Viewer's own combat power, for the spec comparison line. */
   myCombatPower: number;
   isBookmarked: boolean;
-  isOathPartner: boolean;
   onClose: () => void;
   onToggleBookmark: (target: PlazaPlayerSnapshot) => void;
-  onProposeOath: (target: PlazaPlayerSnapshot) => void;
-  onWhisper: (target: PlazaPlayerSnapshot, msg: string) => void;
+  /** Missing where whispers can't be delivered. */
+  onWhisper?: (target: PlazaPlayerSnapshot, msg: string) => void;
+  /** Missing without a server to receive it. */
+  onReport?: (target: PlazaPlayerSnapshot, reason: ReportReason) => Promise<unknown>;
   onBlock: (target: PlazaPlayerSnapshot) => void;
 }
 
@@ -34,21 +35,35 @@ export const PlayerProfileModal: React.FC<Props> = ({
   target,
   myCombatPower,
   isBookmarked,
-  isOathPartner,
   onClose,
   onToggleBookmark,
-  onProposeOath,
   onWhisper,
+  onReport,
   onBlock,
 }) => {
   const [whisperText, setWhisperText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [reporting, setReporting] = useState<'choosing' | 'sending' | null>(null);
+
+  const report = (reason: ReportReason) => {
+    setReporting('sending');
+    onReport!(target, reason).then(
+      () => {
+        setReporting(null);
+        setToast('신고를 접수했어요. 운영자가 확인할게요.');
+      },
+      (err: unknown) => {
+        setReporting('choosing');
+        setToast(err instanceof Error && err.message ? err.message : '신고를 보내지 못했어요. 다시 눌러 주세요.');
+      },
+    );
+  };
   const cls = STARTER_CLASSES[target.classId];
 
   const sendWhisper = (e: React.FormEvent) => {
     e.preventDefault();
     if (!whisperText.trim()) return;
-    onWhisper(target, whisperText.trim());
+    onWhisper!(target, whisperText.trim());
     setWhisperText('');
     setToast(`${target.nickname}님에게 귓속말을 보냈습니다.`);
   };
@@ -101,7 +116,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
         </div>
 
         {/* Social Actions */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid gap-2">
           <button
             type="button"
             onClick={() => {
@@ -117,25 +132,10 @@ export const PlayerProfileModal: React.FC<Props> = ({
             <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-[#E5A032] text-[#E5A032]' : ''}`} />
             {isBookmarked ? '관심 자캐 등록됨' : '관심 자캐 등록'}
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onProposeOath(target);
-              setToast(`${target.nickname}님과 인연 서약을 맺었습니다.`);
-            }}
-            className={`py-2 px-3 rounded-[10px] text-[12px] font-bold flex items-center justify-center gap-1.5 border cursor-pointer ${
-              isOathPartner
-                ? 'bg-[#FDECEF] border-[#E5738A] text-[#9E2A43]'
-                : 'bg-white border-[#D9C5A0] text-[#1A2238]'
-            }`}
-          >
-            <Heart className={`w-3.5 h-3.5 ${isOathPartner ? 'fill-[#E5738A] text-[#E5738A]' : 'text-[#E5738A]'}`} />
-            {isOathPartner ? '인연 서약 파트너' : '인연 서약 맺기'}
-          </button>
         </div>
 
         {/* 1:1 Whisper */}
+        {onWhisper && (
         <form onSubmit={sendWhisper} className="flex gap-2">
           <input
             value={whisperText}
@@ -151,6 +151,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
             <MessageCircle className="w-3.5 h-3.5" /> 전송
           </button>
         </form>
+        )}
 
         {/* Safety Tools */}
         {!target.isNpc && (
@@ -165,13 +166,35 @@ export const PlayerProfileModal: React.FC<Props> = ({
             >
               <Ban className="w-3.5 h-3.5" /> 차단하기
             </button>
-            <button
-              type="button"
-              onClick={() => setToast('안전 신고가 접수되었습니다.')}
-              className="text-[12px] font-bold text-[#4A5170] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
-            >
-              <Flag className="w-3.5 h-3.5" /> 신고
-            </button>
+            {onReport && (
+              <button
+                type="button"
+                onClick={() => setReporting(reporting ? null : 'choosing')}
+                aria-expanded={!!reporting}
+                className="text-[12px] font-bold text-[#4A5170] hover:text-[#B5483F] flex items-center gap-1 cursor-pointer"
+              >
+                <Flag className="w-3.5 h-3.5" /> 신고
+              </button>
+            )}
+          </div>
+        )}
+
+        {reporting && (
+          <div className="space-y-1.5">
+            <div className="text-[12px] text-[#4A5170]">무슨 일인지 골라 주세요. 최근에 한 말도 함께 전달돼요.</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {REPORT_REASON_IDS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  disabled={reporting === 'sending'}
+                  onClick={() => report(reason)}
+                  className="py-2 rounded-[10px] text-[12px] font-bold border border-[#D9C5A0] bg-white text-[#1A2238] disabled:opacity-60 cursor-pointer"
+                >
+                  {REPORT_REASONS[reason]}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

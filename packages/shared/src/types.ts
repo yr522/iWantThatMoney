@@ -174,17 +174,6 @@ export interface ActiveFoodBuff {
   expiresAt: number; // timestamp ms
 }
 
-export interface MarketListing {
-  id: string;
-  sellerName: string;
-  itemName: string;
-  kind: 'equipment' | 'stones' | 'shards';
-  price: number;
-  amount?: number;
-  equipment?: EquipmentItem;
-  isMine?: boolean;
-}
-
 export interface CharacterProfile {
   id: string;
   recoveryCode?: string;

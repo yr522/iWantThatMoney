@@ -188,9 +188,12 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
       return members.length ? [{ id, zoneId, hostId: host, members }] : [];
     });
 
-  function toOthers(id: string, payload: unknown) {
+  /** Returns whether there was anyone to tell. */
+  function toOthers(id: string, payload: unknown): boolean {
     const party = partyOf.get(id);
-    if (party) for (const memberId of party.members.keys()) if (memberId !== id) send(memberId, payload);
+    if (!party) return false;
+    for (const memberId of party.members.keys()) if (memberId !== id) send(memberId, payload);
+    return party.members.size > 1;
   }
 
   /** Returns whether the character was in a dungeon. */

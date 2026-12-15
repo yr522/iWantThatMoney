@@ -7,7 +7,8 @@ import {
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { accounts, characters, innRentals, invites, letters, sessions } from '../src/private/db/schema.js';
+import { accounts, characters, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
 import { startPostgres } from './postgres.js';
@@ -37,8 +38,12 @@ async function call(path: string, opts: { body?: unknown; cookie?: string; heade
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0) {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}`, {
+/** For answers that wait on the database, which takes longer on a busy machine. */
+async function until(done: () => boolean, ms = 3000) {
+  for (const end = Date.now() + ms; !done() && Date.now() < end; ) await wait(20);
+}
+async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0, channel = 1) {
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}`, {
     headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
   const messages: any[] = [];
@@ -593,7 +598,7 @@ describe('inn', () => {
     assert.deepEqual(c.of('inn').at(-1), { type: 'inn', waitMs: 0, rooms: [] });
 
     a.tell({ type: 'inn_rent', room: 2, hours: 1 });
-    await wait(100);
+    await until(() => a.of('place').length > 0 && c.of('inn').at(-1).rooms.length > 0);
     const { room, players } = a.of('place')[0];
     assert.deepEqual([room.room, room.ownerId, room.owner, players.map((p: any) => p.id)], [2, a.id, '가가', [a.id]]);
     assert.ok(room.msLeft > 1000 && room.msLeft <= 1500);
@@ -601,7 +606,7 @@ describe('inn', () => {
     assert.deepEqual(c.of('inn').at(-1).rooms.map((r: any) => [r.room, r.owner, r.guests]), [[2, '가가', 1]]);
     b.tell({ type: 'inn_rent', room: 2, hours: 1 });
     a.tell({ type: 'inn_rent', room: 3, hours: 1 });
-    await wait(100);
+    await until(() => b.of('inn_refused').length > 1 && a.of('inn_refused').length > 0);
     assert.equal(b.of('inn_refused').at(-1).reason, 'taken');
     assert.equal(a.of('inn_refused').at(-1).reason, 'used');
 
@@ -624,7 +629,7 @@ describe('inn', () => {
     assert.equal(b.of('tick').length, 1, 'nothing from the plaza either');
 
     // Time is up.
-    await wait(900);
+    await until(() => [a, b].every((p) => p.of('place').at(-1).room === undefined));
     for (const p of [a, b]) {
       assert.equal(p.of('place').at(-1).room, undefined);
       assert.equal(p.of('place').at(-1).players.length >= 2, true);
@@ -641,7 +646,8 @@ describe('inn', () => {
     const [a, b] = [await online('가가'), await online('나나')];
     a.tell({ type: 'inn_rent', room: 1, hours: 1 });
     b.tell({ type: 'inn_rent', room: 1, hours: 1 });
-    await wait(120);
+    const answers = () => [a, b].reduce((n, p) => n + p.of('place').length + p.of('inn_refused').length, 0);
+    await until(() => answers() >= 2);
     assert.equal(a.of('place').length + b.of('place').length, 1);
     const [winner, loser] = a.of('place').length ? [a, b] : [b, a];
     assert.equal(loser.of('inn_refused')[0].reason, 'taken');
@@ -995,6 +1001,76 @@ describe('mail', () => {
     accept(a, await send(a, draft('받는이')));
     await server.stop();
     server = await startServer(loadConfig(env()));
+  });
+});
+
+describe('channels, reports and ranking', () => {
+  before(reset);
+  type Tab = Awaited<ReturnType<typeof newPlayer>> & { playId: string };
+  const join = async (name: string): Promise<Tab> => {
+    const p = await newPlayer(name);
+    return { ...p, playId: await play(p.cookie) };
+  };
+  const say = async (socket: Awaited<ReturnType<typeof connect>>, payload: unknown) => {
+    socket.ws.send(JSON.stringify(payload));
+    await wait(150);
+  };
+  let a: Tab;
+  let b: Tab;
+
+  it('shows each other only the people of the same channel', async () => {
+    a = await join('채널하나');
+    b = await join('채널둘');
+    const one = await connect(a.cookie, a.playId);
+    const two = await connect(b.cookie, b.playId, {}, 0, 2);
+    assert.deepEqual(two.of('welcome')[0].players.map((p: any) => p.id), [b.character.profile.id]);
+    await say(one, { type: 'chat', text: '1번 채널', room: 0 });
+    await say(one, { type: 'move', x: 700, y: 500, facing: 1, moving: true });
+    assert.equal(two.of('chat').length + two.of('tick').length + two.of('player_join').length, 0);
+
+    await say(two, { type: 'watch', list: 'channels' });
+    assert.deepEqual(two.of('channels').at(-1).counts, [1, 1, 0, 0]);
+    await say(two, { type: 'channel', channel: 1 });
+    const moved = two.of('channel')[0];
+    assert.equal(moved.channel, 1);
+    assert.equal(moved.players.length, 2);
+    assert.deepEqual(moved.recentChats.map((c: any) => c.text), ['1번 채널']);
+    assert.equal(one.of('player_join').at(-1).player.id, b.character.profile.id);
+    assert.deepEqual(two.of('channels').at(-1).counts, [2, 0, 0, 0]);
+    await say(two, { type: 'channel', channel: 9 });
+    assert.equal(two.of('channel').length, 1);
+    await say(one, { type: 'channel', channel: 3 });
+    assert.equal(two.of('player_leave').at(-1).id, a.character.profile.id);
+    one.ws.close();
+    two.ws.close();
+  });
+
+  it('stores a report once a day with what the reported player said', async () => {
+    const report = (targetId: string, reason = 'abuse') => call('/api/report', { cookie: b.cookie, body: { playId: b.playId, targetId, reason } });
+    assert.equal((await report(a.character.profile.id)).status, 200);
+    assert.equal((await report(a.character.profile.id, 'spam')).status, 200);
+    assert.equal((await report(b.character.profile.id)).body.error, 'invalid_target');
+    assert.equal((await report(a.character.profile.id, 'nonsense')).status, 400);
+    const found = await listReports(server.db, 10);
+    assert.equal(found.length, 1);
+    assert.deepEqual([found[0].reporter, found[0].target, found[0].reason], ['채널둘', '채널하나', 'abuse']);
+    assert.deepEqual(found[0].chats.map((c) => c.text), ['1번 채널']);
+    assert.equal((await server.db.select().from(reports)).length, 1);
+  });
+
+  it('ranks each player by their fastest clear of the week', async () => {
+    const clear = (p: Tab, seconds: number, bossId = 'rubric') => call('/api/raid/clear', { cookie: p.cookie, body: { playId: p.playId, bossId, seconds } });
+    await clear(a, 50.2);
+    await clear(b, 40);
+    await clear(a, 60);
+    const ranked = (await clear(a, 39.5)).body;
+    assert.deepEqual(ranked.entries.map((e: any) => [e.nickname, e.clearTimeSec, e.isSelf]), [['채널하나', 39.5, true], ['채널둘', 40, false]]);
+    assert.equal(ranked.entries[0].classId, 'knight');
+    assert.deepEqual((await call('/api/raid/selene', { cookie: a.cookie })).body.entries, []);
+    assert.equal((await clear(a, 0.2)).status, 400);
+    assert.equal((await clear(a, 30, 'nobody')).status, 400);
+    assert.equal((await call('/api/raid/rubric')).status, 401);
+    assert.equal((await server.db.select().from(raidRecords)).length, 2);
   });
 });
 

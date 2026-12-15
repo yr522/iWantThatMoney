@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { bigint, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import type { CharacterProfile, CustomArtKind, Parcel, QuestState } from '@moratorium/shared';
+import type { BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, ReportReason } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
 export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt'> & {
@@ -96,6 +96,41 @@ export const characterArt = pgTable(
   (t) => [
     primaryKey({ columns: [t.characterId, t.kind] }),
     check('character_art_kind_check', sql`${t.kind} in ('portrait', 'cutIn')`),
+  ],
+);
+
+/** One player reporting another. Read by the operator with `admin reports`. */
+export const reports = pgTable(
+  'reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    reporterId: uuid('reporter_id').notNull().references(() => characters.id),
+    targetId: uuid('target_id').notNull().references(() => characters.id),
+    reason: text('reason').$type<ReportReason>().notNull(),
+    /** What the reported player had said lately, taken by the server: the reporter can't write it. */
+    chats: jsonb('chats').$type<Array<{ at: number; text: string }>>().notNull(),
+    /** KST calendar day, because one player reports another at most once a day. */
+    day: date('day').notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [unique('reports_daily_unique').on(t.reporterId, t.targetId, t.day), index('reports_created_idx').on(t.createdAt.desc())],
+);
+
+/** Each character's best clear of a weekly boss. */
+export const raidRecords = pgTable(
+  'raid_records',
+  {
+    characterId: uuid('character_id').notNull().references(() => characters.id),
+    bossId: text('boss_id').$type<BossId>().notNull(),
+    /** KST week key; the ranking starts over every Monday. */
+    week: text('week').notNull(),
+    clearMs: integer('clear_ms').notNull(),
+    achievedAt: at('achieved_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.characterId, t.bossId, t.week] }),
+    index('raid_records_rank_idx').on(t.bossId, t.week, t.clearMs),
+    check('raid_records_time_check', sql`${t.clearMs} > 0`),
   ],
 );
 

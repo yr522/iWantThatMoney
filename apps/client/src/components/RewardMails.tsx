@@ -89,7 +89,7 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
       pane={
         <ReadingPane
           title={cur.title}
-          meta={[`보낸 사람 · ${cur.from}`, `만료 ${cur.exp}`]}
+          meta={[['보낸 사람', cur.from], ['만료', cur.exp]]}
           body={cur.msg}
           paper={REWARD_PAPER}
           attachments={cur.rewards}

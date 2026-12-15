@@ -100,12 +100,12 @@ export function TrashButton({ disabled, hint, onDelete }: { disabled?: boolean; 
   const [ask, setAsk] = useState(false);
   if (ask)
     return (
-      <div className="flex items-center gap-2 text-[12px]">
+      <div className="flex items-center gap-1.5 text-[11px]">
         <span className="text-ui-text-2">지울까요?</span>
-        <button type="button" onClick={() => setAsk(false)} className="px-2.5 py-1.5 rounded-[var(--ui-radius)] text-ui-text-2 hover:bg-ui-hover cursor-pointer">
+        <button type="button" onClick={() => setAsk(false)} className="px-2 py-1 rounded-[var(--ui-radius)] text-ui-text-2 hover:bg-ui-hover cursor-pointer">
           취소
         </button>
-        <button type="button" onClick={onDelete} className="px-2.5 py-1.5 rounded-[var(--ui-radius)] bg-ui-danger text-ui-point-ink font-bold cursor-pointer">
+        <button type="button" onClick={onDelete} className="px-2 py-1 rounded-[var(--ui-radius)] bg-ui-danger text-ui-point-ink font-bold cursor-pointer">
           삭제
         </button>
       </div>
@@ -117,17 +117,17 @@ export function TrashButton({ disabled, hint, onDelete }: { disabled?: boolean; 
       title={disabled ? hint : '편지 삭제'}
       disabled={disabled}
       onClick={() => setAsk(true)}
-      className="p-2 rounded-[var(--ui-radius)] bg-ui-raised-2 border border-ui-line-strong text-ui-text-2 hover:bg-ui-line hover:text-ui-text cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+      className="p-1.5 rounded-[var(--ui-radius)] bg-ui-raised-2 border border-ui-line-strong text-ui-text-2 hover:bg-ui-line hover:text-ui-text cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
     >
-      <Trash2 className="w-4 h-4" />
+      <Trash2 className="w-3 h-3" />
     </button>
   );
 }
 
 interface PaneProps {
   title: string;
-  /** Right-aligned lines under the title, one per line. */
-  meta: string[];
+  /** Label/value pairs under the title, one per line. Values start at the same spot on every line. */
+  meta: [string, string][];
   body: string;
   paper?: string;
   attachments: string[];
@@ -145,15 +145,17 @@ export function ReadingPane({ title, meta, body, paper, attachments, claimed, ac
       style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
-        <div className="relative">
-          <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center px-10">{title}</h3>
-          {corner && <div className="absolute right-0 -top-1">{corner}</div>}
-        </div>
-        <div className="text-[11px] text-ui-text-3 mt-1.5 text-right space-y-0.5">
-          {meta.map((m) => (
-            <div key={m}>{m}</div>
+        {corner && <div className="flex justify-end mb-1.5">{corner}</div>}
+        <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
+        <dl className="mt-1.5 ml-auto w-[190px] grid grid-cols-[auto_auto_1fr] gap-x-1.5 gap-y-0.5 text-[11px] text-ui-text-3">
+          {meta.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <dt>{k}</dt>
+              <dd aria-hidden>:</dd>
+              <dd className="truncate">{v}</dd>
+            </React.Fragment>
           ))}
-        </div>
+        </dl>
       </header>
       <p className="flex-1 min-h-[60px] overflow-y-auto no-scrollbar whitespace-pre-wrap break-words text-[13px] leading-[1.75] text-ui-text pl-3 pr-1">
         {body}

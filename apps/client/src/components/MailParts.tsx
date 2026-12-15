@@ -148,7 +148,7 @@ export function ReadingPane({ title, meta, body, paper, stamp, attachments, clai
       style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
       {stamp && (
-        <img src={postmark} alt="" aria-hidden draggable={false} className="pointer-events-none select-none absolute -z-10 -right-16 bottom-16 w-[300px] -rotate-[22deg] opacity-[0.26]" />
+        <img src={postmark} alt="" aria-hidden draggable={false} className="pointer-events-none select-none absolute -z-10 -right-20 bottom-16 w-[220px] -rotate-[22deg] opacity-[0.26]" />
       )}
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
         {corner && <div className="flex justify-end mb-1.5">{corner}</div>}

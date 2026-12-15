@@ -193,20 +193,20 @@ export const InventoryModal: React.FC<Props> = ({
         <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[440px]">
             {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
             <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
-              <div className="flex items-stretch justify-center gap-2">
+              <div className="flex-1 flex items-stretch gap-2 min-h-0">
                 {[SLOT_LIST.slice(0, 4), SLOT_LIST.slice(4)].map((col, ci) => (
                   <React.Fragment key={ci}>
                     {ci === 1 && (
-                      <div className="w-[108px] sm:w-[120px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
-                        <AvatarPreviewCanvas appearance={profile.appearance} scale={1.5} state="idle" />
+                      <div className="flex-1 min-w-0 max-sm:h-[264px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
+                        <AvatarPreviewCanvas appearance={profile.appearance} scale={3.2} state="idle" />
                         <div className="absolute inset-x-0 bottom-1.5 text-center text-[11px] font-bold text-ui-text-2 truncate px-1">{profile.nickname}</div>
                       </div>
                     )}
-                    <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-col justify-between gap-1.5">
                       {col.map((slot) => {
                         const eq = equipped[slot];
                         const isSel = Boolean(section === '장비' && sel?.equipped && sel.item.slot === slot);
-                        const size = 'w-[52px] h-[52px] sm:w-14 sm:h-14';
+                        const size = 'w-[52px] h-[52px] sm:w-[60px] sm:h-[60px]';
                         return eq ? (
                           <ItemCell
                             key={slot}
@@ -217,11 +217,11 @@ export const InventoryModal: React.FC<Props> = ({
                             bar={RARITY_META[eq.rarity].color}
                             topRight={`+${eq.enhanceLevel}`}
                           >
-                            <GearIcon slot={slot} itemName={eq.name} className="w-9 h-9" alt={eq.name} />
+                            <GearIcon slot={slot} itemName={eq.name} className="w-10 h-10" alt={eq.name} />
                           </ItemCell>
                         ) : (
                           <ItemCell key={slot} className={size} empty title={`${slotLabel(slot)} · 비어 있음`}>
-                            <GearIcon slot={slot} className="w-7 h-7 opacity-40" alt="" />
+                            <GearIcon slot={slot} className="w-8 h-8 opacity-40" alt="" />
                           </ItemCell>
                         );
                       })}

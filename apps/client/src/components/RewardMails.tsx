@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { WELCOME_MAIL } from '@moratorium/shared';
-import { MailRow, MailSplit, ReadingPane, pointButton } from './MailParts';
+import { MailRow, MailSplit, ReadingPane, REWARD_PAPER, mailState, pointButton } from './MailParts';
 
 export interface RewardMailProps {
   /** Pending idle reward, or null when there is none. */
@@ -8,6 +8,11 @@ export interface RewardMailProps {
   welcomeClaimed: boolean;
   onClaimOfflineReward: () => void;
   onClaimWelcome: () => void;
+}
+
+interface ReadState {
+  read: Set<string>;
+  markRead: (id: string) => void;
 }
 
 interface MailEntry {
@@ -21,11 +26,13 @@ interface MailEntry {
 }
 
 /** System reward mail, shown as the "보상 우편" tab of the post office. */
-export const RewardMails: React.FC<RewardMailProps> = ({
+export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
   offlineReward,
   welcomeClaimed,
   onClaimOfflineReward,
   onClaimWelcome,
+  read,
+  markRead,
 }) => {
   const [selectedId, setSelectedId] = useState('');
 
@@ -54,6 +61,7 @@ export const RewardMails: React.FC<RewardMailProps> = ({
   ];
 
   const cur = mails.find((m) => m.id === selectedId) ?? mails[0];
+  React.useEffect(() => markRead(cur.id), [cur.id, markRead]);
   const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
   const claim = (m: MailEntry) => (m.isOffline ? onClaimOfflineReward() : onClaimWelcome());
 
@@ -66,7 +74,7 @@ export const RewardMails: React.FC<RewardMailProps> = ({
           from={m.from}
           when={'만료 ' + m.exp}
           active={m.id === cur.id}
-          pending={!isClaimed(m)}
+          state={mailState(read.has(m.id), true, isClaimed(m))}
           onSelect={() => setSelectedId(m.id)}
         />
       ))}
@@ -75,6 +83,7 @@ export const RewardMails: React.FC<RewardMailProps> = ({
           title={cur.title}
           meta={`${cur.from} · 만료 ${cur.exp}`}
           body={cur.msg}
+          paper={REWARD_PAPER}
           attachments={cur.rewards}
           action={
             <button type="button" disabled={isClaimed(cur)} onClick={() => claim(cur)} className={pointButton}>

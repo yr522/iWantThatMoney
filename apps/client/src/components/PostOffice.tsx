@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { RewardMails, type RewardMailProps } from './RewardMails';
-import { MailRow, MailSplit, ReadingPane, pointButton } from './MailParts';
+import { MailRow, MailSplit, ReadingPane, mailState, pointButton, useReadMail } from './MailParts';
 import { messageOf, RequestError } from '../network/api';
 import type { OnlineSession } from '../network/online';
 
@@ -21,14 +21,16 @@ const blank:Draft={to:'',title:'',body:'',items:[],paper:'plain'};
 const shortDate=(at:number)=>{const d=new Date(at);return `${d.getMonth()+1}.${d.getDate()}`;};
 
 export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:Props) {
-  const [view,setView]=useState<View>(compose?'write':'read');
+  const [view,setView]=useState<View>(compose?'write':'reward');
   const [draft,setDraft]=useState<Draft>(blank);
   const [selected,setSelected]=useState('');
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   const [confirm,setConfirm]=useState(false);
+  const {read,markRead}=useReadMail(p.nickname);
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
+  useEffect(()=>{if(view==='read' && letter) markRead(letter.id);},[view,letter?.id,markRead]);
   const available=parcels(p);
   const quote=mailQuote(available,draft.items);
   const affordable=quote !== null && p.gold >= quote.fee;
@@ -59,7 +61,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
       setNotice(e instanceof RequestError ? messageOf(e) : e instanceof Error ? e.message : '편지를 처리하지 못했어요.');
     } finally {setBusy(false);setConfirm(false);}
   };
-  const tabs:[View,string][]=[['read','받은 편지 '+inbox.length],['reward','보상 우편 '+rewardCount],...(compose?[['write','편지 쓰기'] as [View,string]]:[])];
+  const tabs:[View,string][]=[['reward','보상 우편 '+rewardCount],['read','받은 편지 '+inbox.length],...(compose?[['write','편지 쓰기'] as [View,string]]:[])];
 
   return <DraggableModalShell title={compose?'마을 우체통':'우편'} eyebrow="Post Office" variant="reward" tone="theme" onClose={()=>{if(!busy)onClose();}}>
     <div className="h-full flex flex-col gap-3 text-[13px] text-ui-text">
@@ -71,7 +73,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
       {busy && <p role="status" className="shrink-0 font-bold text-ui-text-2">우체국에서 확인하는 중이에요…</p>}
       {notice && <p role="status" className="shrink-0 font-bold text-ui-text">{notice}</p>}
       <div className="flex-1 min-h-0">
-      {view==='reward' ? <RewardMails {...rewards} /> : view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0 h-full overflow-y-auto no-scrollbar">
+      {view==='reward' ? <RewardMails {...rewards} read={read} markRead={markRead} /> : view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0 h-full overflow-y-auto no-scrollbar">
         <div className="flex gap-2">
           <input aria-label="받는 분" placeholder="받는 분 닉네임" maxLength={40} className={field} value={draft.to} onChange={e=>update({to:e.target.value})}/>
           <button className={quiet+' shrink-0'} onClick={()=>update({to:p.nickname})}>내게 쓰기</button>
@@ -116,7 +118,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
         </div> :
         <MailSplit
           list={inbox.map(l=><MailRow key={l.id} title={l.title} from={l.from} when={shortDate(l.at)} active={l.id===letter.id}
-            pending={l.items.length>0 && !l.claimed} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
+            state={mailState(read.has(l.id),l.items.length>0,!!l.claimed)} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
           pane={<ReadingPane title={letter.title} paper={paper.color}
             meta={`${letter.from} · ${new Date(letter.at).toLocaleDateString('ko-KR')}`}
             body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)}

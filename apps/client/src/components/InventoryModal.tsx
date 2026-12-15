@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Menu } from 'lucide-react';
-import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
+import type { CharacterProfile, EquipSlot, EquipmentItem, ItemRarity } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
   ENHANCE_FAIL_PITY_STEP,
@@ -20,6 +20,7 @@ import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
 import { DetailStrip, EmptyCell, ItemCell, bagCard, gridBox, gridCols } from './BagParts';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { DismantleBar } from './DismantleBar';
 
 import { BagContents, type BagActions } from './BagContents';
 
@@ -34,7 +35,7 @@ interface Props extends BagActions {
   onAutoEquip: () => { changed: number; before: number; after: number };
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
-  onBulkDismantle: () => void;
+  onBulkDismantle: (maxRarity: ItemRarity) => void;
   onToggleAutoDismantle: (enabled: boolean) => void;
 }
 
@@ -262,18 +263,12 @@ export const InventoryModal: React.FC<Props> = ({
                 <>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
                 <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})</span>
-                <label className="flex items-center gap-1.5 text-[12px] font-semibold text-ui-text-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(profile.autoDismantleBelowRare)}
-                    onChange={(e) => onToggleAutoDismantle(e.target.checked)}
-                    className="w-4 h-4 accent-[var(--ui-point)]"
-                  />
-                  고급 이하 자동 분해
-                </label>
-                {inventory.length > 0 && (
-                  <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-7 px-2.5 text-[11px]">일괄 분해</button>
-                )}
+                <DismantleBar
+                  items={inventory}
+                  autoOn={Boolean(profile.autoDismantleBelowRare)}
+                  onToggleAuto={onToggleAutoDismantle}
+                  onBulk={onBulkDismantle}
+                />
               </div>
               <div className={gridBox}>
               <div className={gridCols}>

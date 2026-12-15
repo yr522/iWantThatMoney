@@ -71,7 +71,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
     >
       <div className="relative w-full max-w-[640px]">
         {/* 스탠딩: 오른쪽, 창보다 앞(위)에 겹친다 */}
-        <div className="pointer-events-none absolute bottom-0 right-2 z-10 sm:right-4">
+        <div className="pointer-events-none absolute bottom-0 -right-2 z-10 sm:-right-5">
           {NPC_STANDING[talk.id] ? (
             <img
               src={NPC_STANDING[talk.id]}
@@ -86,11 +86,11 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
           )}
         </div>
         {/* 이름표: 대사창 위에 따로 */}
-        <div className="relative z-20 -mb-px ml-3 inline-block rounded-t-md border border-b-0 border-ui-line-strong bg-ui-panel-solid px-4 py-1 text-[14px] font-bold">
+        <div className="relative z-20 -mb-px ml-4 inline-block rounded-t-md border border-b-0 border-ui-line-strong bg-ui-panel-solid px-7 py-2.5 text-[20px] font-bold leading-tight">
           {talk.name}
         </div>
         <section
-          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[150px] sm:pr-[290px]"
+          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[170px] sm:pr-[266px]"
           onClick={advance}
         >
           <p className="min-h-[3.2em] text-[14px] leading-relaxed">

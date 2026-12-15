@@ -69,7 +69,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
       <nav role="tablist" className="flex shrink-0 border-b border-ui-line">
         {tabs.map(([id,name])=>
           <button key={id} role="tab" aria-selected={view===id} disabled={busy} onClick={()=>{setView(id);setNotice('');setConfirm(false);}}
-            className={'flex-1 -mb-px py-2 font-bold border-b-2 cursor-pointer '+(view===id?'border-ui-text text-ui-text':'border-transparent text-ui-text-3 hover:text-ui-text-2')}>{name}</button>)}
+            className={'post-tab flex-1 -mb-px py-2 font-bold border-b-2 cursor-pointer '+(view===id?'border-ui-text text-ui-text':'border-transparent text-ui-text-3 hover:text-ui-text-2')}>{name}</button>)}
       </nav>
       {busy && <p role="status" className="shrink-0 font-bold text-ui-text-2">우체국에서 확인하는 중이에요…</p>}
       {notice && <p role="status" className="shrink-0 font-bold text-ui-text">{notice}</p>}
@@ -85,8 +85,8 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
             style={{background:x.color}} className={'flex-1 text-xs rounded-[var(--ui-radius)] border py-2 cursor-pointer disabled:opacity-50 disabled:cursor-default '+(x.id===draft.paper?'border-ui-text font-bold':'border-ui-line')}
             onClick={()=>update({paper:x.id})}>{x.name}{x.price?' ×'+(p.papers?.[x.id]??0):''}</button>)}
         </div>
-        <div style={{background:paper.color}} className="rounded-[var(--ui-radius)] border border-ui-line p-3">
-          <input className="w-full bg-transparent text-base font-bold border-b border-ui-line pb-2" placeholder="제목" aria-label="제목" maxLength={40} value={draft.title} onChange={e=>update({title:e.target.value})}/>
+        <div style={{background:paper.color}} className="post-letter-paper rounded-[var(--ui-radius)] border border-ui-line p-3">
+          <input className="post-letter-title w-full bg-transparent text-base font-bold border-b border-ui-line pb-2" placeholder="제목" aria-label="제목" maxLength={40} value={draft.title} onChange={e=>update({title:e.target.value})}/>
           <textarea className="w-full bg-transparent text-sm mt-2 resize-y" rows={4} maxLength={1000} placeholder="마음을 담아 편지를 써 보세요." aria-label="내용" value={draft.body} onChange={e=>update({body:e.target.value})}/>
           <div className="text-right text-xs text-ui-text-3">{draft.body.length} / 1,000</div>
         </div>

@@ -1,0 +1,49 @@
+.ledger-sheet.post-office-theme {
+  --ui-panel-solid: #f8edda;
+  --ui-raised: #efe1c7;
+  --ui-raised-2: #e9dac0;
+  --ui-sunken: #e7d8be;
+  --ui-line: #c9af89;
+  --ui-line-strong: #9d7851;
+  --ui-text: #39271e;
+  --ui-text-2: #604633;
+  --ui-text-3: #725742;
+  --ui-point: #8a342e;
+  --ui-point-hover: #6f2723;
+  --ui-point-soft: #efdad0;
+  --ui-hover: #ead5b8;
+  background-color: #efdfc3;
+  background-image: radial-gradient(ellipse at 48% 28%, #fcf1db 0%, transparent 80%);
+  border-color: #674a35;
+  box-shadow: inset 0 0 0 3px #ead4b0, inset 0 0 0 4px #a98358, 0 12px 32px #2b180b55;
+}
+
+.post-office-theme .ledger-head {
+  background: linear-gradient(110deg, #39251e, #50372c);
+  box-shadow: inset 0 0 0 1px #c29a643b;
+  border-color: #a77f4e;
+  --ui-text: #fff0d9;
+  --ui-text-2: #f1ddc3;
+  --ui-text-3: #d2b592;
+  --ui-hover: #765340;
+}
+
+.post-office-theme .ledger-head h2,
+.post-office-theme .post-letter-title {
+  font-family: var(--font-kopub);
+}
+
+.post-office-theme .post-tab[aria-selected="true"] {
+  background-color: #f9ecd6;
+  border-bottom-color: var(--ui-point);
+  color: #743029;
+}
+
+.post-office-theme .post-mail-row[aria-current="true"] {
+  box-shadow: inset 3px 0 0 var(--ui-point);
+}
+
+.post-office-theme .post-letter-paper {
+  background-image: radial-gradient(ellipse at 48% 40%, #fff9ed4d 10%, #86553316 100%);
+  box-shadow: inset 0 0 0 2px #fff7e86b;
+}

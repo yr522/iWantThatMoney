@@ -129,7 +129,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
     >
       <div
         style={{ transform: pos.x || pos.y ? `translate(${pos.x}px, ${pos.y}px)` : undefined }}
-        className={`${sizeClass} ${c.sheet} ledger-sheet border flex flex-col overflow-hidden`}
+        className={`${sizeClass} ${c.sheet} ledger-sheet ${variant === 'post' ? 'post-office-theme' : ''} border flex flex-col overflow-hidden`}
       >
         {/* Draggable Header Bar */}
         <div

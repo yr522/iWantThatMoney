@@ -1,0 +1,88 @@
+import React, { useState } from 'react';
+import { WELCOME_MAIL } from '@moratorium/shared';
+import { MailRow, MailSplit, ReadingPane, pointButton } from './MailParts';
+
+export interface RewardMailProps {
+  /** Pending idle reward, or null when there is none. */
+  offlineReward: { gold: number; enhanceStones: number } | null;
+  welcomeClaimed: boolean;
+  onClaimOfflineReward: () => void;
+  onClaimWelcome: () => void;
+}
+
+interface MailEntry {
+  id: string;
+  from: string;
+  title: string;
+  rewards: string[];
+  exp: string;
+  msg: string;
+  isOffline?: boolean;
+}
+
+/** System reward mail, shown as the "보상 우편" tab of the post office. */
+export const RewardMails: React.FC<RewardMailProps> = ({
+  offlineReward,
+  welcomeClaimed,
+  onClaimOfflineReward,
+  onClaimWelcome,
+}) => {
+  const [selectedId, setSelectedId] = useState('');
+
+  const mails: MailEntry[] = [
+    ...(offlineReward
+      ? [
+          {
+            id: 'offline_reward',
+            from: '시스템',
+            title: '오프라인 방치 수확 보상',
+            rewards: [`${offlineReward.gold.toLocaleString()}G`, `강화석 × ${offlineReward.enhanceStones}`],
+            exp: 'D-7',
+            msg: '접속하지 않은 동안 모험가가 자동으로 모아둔 전리품입니다. 사냥 중 쓴 물약 비용(예상치)을 뺀 순수익이 지급됩니다.',
+            isOffline: true,
+          },
+        ]
+      : []),
+    {
+      id: WELCOME_MAIL.id,
+      from: '운영팀',
+      title: '솔라리스 광장 환영 선물',
+      rewards: [`별조각 × ${WELCOME_MAIL.starShards}`],
+      exp: 'D-13',
+      msg: '모라토리엄 : 빌린 낮의 도시에 오신 것을 환영합니다. 즐거운 모험 되세요!',
+    },
+  ];
+
+  const cur = mails.find((m) => m.id === selectedId) ?? mails[0];
+  const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
+  const claim = (m: MailEntry) => (m.isOffline ? onClaimOfflineReward() : onClaimWelcome());
+
+  return (
+    <MailSplit
+      list={mails.map((m) => (
+        <MailRow
+          key={m.id}
+          title={m.title}
+          from={m.from}
+          when={'만료 ' + m.exp}
+          active={m.id === cur.id}
+          pending={!isClaimed(m)}
+          onSelect={() => setSelectedId(m.id)}
+        />
+      ))}
+      pane={
+        <ReadingPane
+          title={cur.title}
+          meta={`${cur.from} · 만료 ${cur.exp}`}
+          body={cur.msg}
+          attachments={cur.rewards}
+          action={
+            <button type="button" disabled={isClaimed(cur)} onClick={() => claim(cur)} className={pointButton}>
+              {isClaimed(cur) ? '받기 완료' : '보상 받기'}
+            </button>
+          }
+        />
+      }
+    />
+  );
+};

@@ -577,7 +577,7 @@ button.fantasy-hud-pill:active,
 .btn-ghost:disabled,
 .rpg-circle-btn:disabled,
 .glass-circle:disabled {
-  cursor: not-allowed;
+  cursor: var(--cursor-not-allowed, not-allowed);
   transform: none;
   filter: grayscale(0.6) brightness(0.9);
 }

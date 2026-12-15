@@ -33,7 +33,7 @@
   width: 100%;
   text-align: left;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   border-radius: var(--ui-radius);
 }
 .ph-profile-btn:focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
@@ -90,9 +90,9 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
-.ph-time:disabled { cursor: default; }
+.ph-time:disabled { cursor: var(--cursor-default, default); }
 .ph-time.is-sunset { border-color: var(--ui-point); color: var(--ui-point); }
 
 /* ---- Top-right: currency + system bar ---- */
@@ -125,7 +125,7 @@
   min-width: calc(34 * var(--hu));
   padding: 0 calc(9 * var(--hu));
   color: var(--ui-text);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft);
 }
 .ph-sys-btn:hover { background: var(--ui-hover); }
@@ -146,7 +146,7 @@
 .ph-quest-head {
   width: 100%;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   display: flex;
   align-items: center;
   gap: 0.45em;
@@ -219,7 +219,7 @@
   font-size: var(--ph-fs-sm);
   font-weight: 700;
   color: var(--ui-text-2);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-tab:hover { color: var(--ui-text); }
 .ph-chat-tab[aria-pressed='true'] { background: var(--ui-raised-2); color: var(--ui-text); }
@@ -255,7 +255,7 @@
   color: var(--ui-point-ink);
   font-size: 11px;
   font-weight: 800;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-newest svg { width: 12px; height: 12px; }
 .ph-chat-log li.is-system { color: var(--ui-text-2); font-style: italic; font-weight: 600; }
@@ -296,7 +296,7 @@
   gap: 0.5em;
   font-size: var(--ph-fs-sm);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-chat-line span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ph-chat-line svg { width: 14px; height: 14px; flex: none; color: var(--ui-text-2); }
@@ -318,7 +318,7 @@
   align-items: center;
   justify-content: center;
   gap: 1px;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft), border-color 140ms var(--ui-ease-soft);
 }
 .ph-slot:hover { background: var(--ui-raised); border-color: var(--ui-line-strong); }
@@ -370,7 +370,7 @@
   font-size: var(--ph-fs-sm);
   font-weight: 700;
   color: var(--ui-text);
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition: background-color 140ms var(--ui-ease-soft);
 }
 .ph-menu-btn:hover,
@@ -400,7 +400,7 @@
   font-weight: 700;
   color: var(--ui-text);
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-pop:not(.is-grid) button:hover { background: var(--ui-hover); }
 .ph-pop:not(.is-grid) button svg { width: 15px; height: 15px; color: var(--ui-text-2); }
@@ -425,7 +425,7 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 700;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ph-event-banner.is-compact svg { width: 14px; height: 14px; }
 .ph-event-banner.is-compact .ui-dot { top: 2px; right: 4px; width: 6px; height: 6px; }

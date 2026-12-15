@@ -83,17 +83,43 @@
 }
 
 /* ---------- Cursors (set by src/cursors.ts) ----------
-   Unlayered on purpose: it must beat Tailwind's cursor-pointer utility. Disabled controls are
-   left out, so their own cursor-not-allowed / cursor-default still applies. */
+   Unlayered on purpose: it must beat Tailwind's cursor-* utilities, which are mapped here to the
+   theme's pictures. Each var() keeps the system cursor as fallback. Later rules win ties. */
 html,
-body {
-  cursor: var(--cursor-default, auto);
+body,
+button,
+select,
+label,
+.cursor-default {
+  cursor: var(--cursor-default, default);
 }
-/* Controls that ask for another cursor (grab handles, not-allowed) keep it. */
-:is(button:not(:disabled), a[href], summary, select:not(:disabled), [role='button'], [role='tab'], .cursor-pointer):not(
+/* Anything that can be pressed — unless it asks for another cursor or is switched off. */
+:is(button, a[href], summary, select, [role='button'], [role='tab'], .cursor-pointer):not(
     [aria-disabled='true'], :disabled, .cursor-grab, .cursor-grabbing, .cursor-move, .cursor-not-allowed, .cursor-default, .cursor-wait
   ) {
   cursor: var(--cursor-pointer, pointer);
+}
+:is(input:not([type='button'], [type='submit'], [type='reset'], [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='image']), textarea, [contenteditable='true'], .cursor-text):not(:disabled, [readonly]) {
+  cursor: var(--cursor-text, text);
+}
+.cursor-grab {
+  cursor: var(--cursor-grab, grab);
+}
+.cursor-grabbing,
+.cursor-grab:active {
+  cursor: var(--cursor-grabbing, grabbing);
+}
+.cursor-move {
+  cursor: var(--cursor-move, move);
+}
+:is(:disabled, [aria-disabled='true']):not(.cursor-default),
+.cursor-not-allowed {
+  cursor: var(--cursor-not-allowed, not-allowed);
+}
+.cursor-wait,
+.cursor-progress,
+[aria-busy='true'] {
+  cursor: var(--cursor-wait, wait);
 }
 
 /* Tailwind color utilities → bg-ui-panel, text-ui-text-2, border-ui-line, ... */
@@ -137,7 +163,7 @@ body {
   gap: 0.5em;
   border-radius: var(--ui-radius);
   font-weight: 700;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
   transition:
     background-color 140ms var(--ui-ease-soft),
     border-color 140ms var(--ui-ease-soft),
@@ -172,7 +198,7 @@ body {
   background: var(--ui-raised);
   color: var(--ui-text-3);
   border-color: var(--ui-line);
-  cursor: not-allowed;
+  cursor: var(--cursor-not-allowed, not-allowed);
 }
 .ui-btn-point:focus-visible,
 .ui-btn-sub:focus-visible,

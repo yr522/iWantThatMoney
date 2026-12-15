@@ -27,7 +27,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
 }
-.ds-season button { height: 100%; color: var(--ui-text-3); opacity: 0.5; cursor: default; }
+.ds-season button { height: 100%; color: var(--ui-text-3); opacity: 0.5; cursor: var(--cursor-default, default); }
 
 /* ---- zone cards: the card face overlaps the zone art with a rounded end ---- */
 .ds-card {
@@ -47,7 +47,7 @@
   padding: 0 12px;
   border-radius: var(--ui-radius);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cursor-pointer, pointer);
 }
 .ds-card::before {
   content: '';
@@ -171,7 +171,7 @@
   background: var(--ui-text);
   mask: var(--icon) center / contain no-repeat;
 }
-button.ds-slot { cursor: pointer; }
+button.ds-slot { cursor: var(--cursor-pointer, pointer); }
 .ds-drop-list {
   position: absolute;
   right: 0;
@@ -191,17 +191,17 @@ button.ds-slot { cursor: pointer; }
 .ds-note { flex: none; height: 16px; margin-top: 8px; overflow: hidden; font-size: 11.5px; line-height: 16px; color: var(--ui-danger); }
 
 .ds-share { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--ui-text-2); font-size: 12px; font-weight: 600; }
-.ds-share button { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); color: var(--ui-text); font-weight: 700; cursor: pointer; }
-.ds-share button:disabled { opacity: 0.6; cursor: default; }
+.ds-share button { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); color: var(--ui-text); font-weight: 700; cursor: var(--cursor-pointer, pointer); }
+.ds-share button:disabled { opacity: 0.6; cursor: var(--cursor-default, default); }
 
 .ds-actions { flex: none; display: grid; gap: 8px; margin-top: 10px; }
 .ds-actions button { border-radius: var(--ui-radius); }
-.ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: not-allowed; }
+.ds-room { height: 38px; border: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: 14px; font-weight: 700; cursor: var(--cursor-not-allowed, not-allowed); }
 .ds-room span { margin-left: 6px; font-size: 11px; font-weight: 500; }
-.ds-room.is-active { width: 100%; color: var(--ui-text); cursor: pointer; }
+.ds-room.is-active { width: 100%; color: var(--ui-text); cursor: var(--cursor-pointer, pointer); }
 .ds-room.is-active:hover { border-color: var(--ui-line-strong); }
-.ds-room.is-active:disabled { opacity: 0.5; cursor: not-allowed; }
-.ds-match:disabled { background: var(--ui-raised); color: var(--ui-text-3); cursor: default; }
+.ds-room.is-active:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-allowed); }
+.ds-match:disabled { background: var(--ui-raised); color: var(--ui-text-3); cursor: var(--cursor-default, default); }
 .ds-pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .ds-pair.is-tall > button { height: 50px; }
 .ds-col[inert] { opacity: 0.55; }
@@ -225,7 +225,7 @@ button.ds-slot { cursor: pointer; }
 .ds-wait-head strong { color: var(--ui-point); font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .ds-wait-head span { color: var(--ui-text-2); font-size: 13px; font-weight: 700; }
 .ds-wait p { color: var(--ui-text-2); font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: pointer; }
+.ds-match { height: 50px; background: var(--ui-point); color: var(--ui-point-ink); font-size: 17px; font-weight: 800; cursor: var(--cursor-pointer, pointer); }
 .ds-match:hover { background: var(--ui-point-hover); }
 
 /* keep the entry buttons reachable without scrolling to the end (18px = shell body padding) */

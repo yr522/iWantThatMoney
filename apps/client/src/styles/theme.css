@@ -178,6 +178,8 @@ label,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.18);
 }
 .ui-btn-point:hover:not(:disabled) { background: var(--ui-point-hover); }
+/* 옆의 보조 버튼(네모)과 모양을 맞춰야 하는 자리에서만 쓰는 네모 붉은 버튼 */
+.ui-btn-point.ui-btn-square { border-radius: var(--ui-radius); }
 .ui-btn-sub {
   background: var(--ui-raised);
   color: var(--ui-text);
@@ -231,4 +233,21 @@ label,
 .ui-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--ui-line-strong) transparent;
+}
+
+/* 버튼 위에 잠깐 떴다가 위로 올라가며 사라지는 안내 문구 (레이아웃을 밀지 않는다) */
+.ui-float-note {
+  animation: ui-float-note 2200ms var(--ui-ease-soft, ease-out) both;
+}
+@keyframes ui-float-note {
+  0%   { opacity: 0; transform: translate(-50%, 0); }
+  12%  { opacity: 1; transform: translate(-50%, -6px); }
+  70%  { opacity: 1; transform: translate(-50%, -22px); }
+  100% { opacity: 0; transform: translate(-50%, -36px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes ui-float-note {
+    0%, 70% { opacity: 1; transform: translate(-50%, -14px); }
+    100%    { opacity: 0; transform: translate(-50%, -14px); }
+  }
 }

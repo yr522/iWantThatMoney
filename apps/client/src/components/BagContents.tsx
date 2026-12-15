@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
-  POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
+  BAG_MAX_SLOTS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { DetailStrip, EmptyCell, ItemCell, gridBox, gridCols } from './BagParts';
 
 export interface BagActions {
   onEat: (id: string, qty: number, replace: boolean) => boolean;
@@ -86,28 +87,28 @@ function MealControls({ entry, active, remaining, onEat }: {
     <p className="text-sm break-keep">{active.name}의 남은 시간이 사라집니다. {entry.name} {amount}개로 바꿀까요?</p>
     <div className="flex gap-2">
       <button className="ui-btn-sub h-10 flex-1" onClick={() => setConfirm(false)}>취소</button>
-      <button className="ui-btn-point h-10 flex-1" onClick={() => {
+      <button className="ui-btn-point ui-btn-square h-10 flex-1" onClick={() => {
         onEat(entry.key, amount, true); setConfirm(false); setQty(1);
       }}>교체하기</button>
     </div>
   </div>;
   return <div className="space-y-3">
-    <div className="flex gap-2 items-center text-sm">
+    <div className="flex gap-2 items-center justify-end text-sm">
       <button aria-label="수량 감소" disabled={amount <= 1} className="ui-btn-sub w-9 h-9" onClick={() => setQty(amount - 1)}>−</button>
       <strong className="w-6 text-center">{amount}</strong>
       <button aria-label="수량 증가" disabled={amount >= max} className="ui-btn-sub w-9 h-9" onClick={() => setQty(amount + 1)}>+</button>
       <button className="ui-btn-sub h-9 px-2" onClick={() => setQty(max)}>최대</button>
     </div>
-    <button className="ui-btn-point w-full h-10 text-sm" onClick={() => {
+    <button className="ui-btn-point ui-btn-square w-full h-10 text-sm" onClick={() => {
       if (active && !same) return setConfirm(true);
       if (onEat(entry.key, amount, false)) setQty(1);
     }}>{amount * MEAL_MS / 60000}분 {same ? '연장하기' : '먹기'}</button>
   </div>;
 }
 
-export function BagContents({ section, profile, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile }) {
-  const [filter, setFilter] = useState('전체');
+export function BagContents({ section, profile, clearTick = 0, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile; clearTick?: number }) {
   const [key, setKey] = useState('');
+  useEffect(() => setKey(''), [clearTick]); // 창의 빈 곳을 누르면 선택 취소
   const [now, setNow] = useState(Date.now);
   const end = profile.activeBuff?.expiresAt ?? 0;
   useEffect(() => {
@@ -123,50 +124,57 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
   const remaining = Math.max(0, end - now);
   const active = remaining > 0 ? profile.activeBuff : null;
   const all = contents(profile, section);
-  const entries = all.filter(e => filter === '전체' || e.kind === filter);
-  const item = entries.find(e => e.key === key) ?? entries[0];
+  const entries = all;
+  const item = entries.find(e => e.key === key); // 기본 선택 없음
   const c = item?.cosmetic;
   const layers = resolveAvatarLayers(profile.appearance);
   const wearing = c && layers.slots[c.slot] === c.id && !layers.hidden[c.slot];
   const look = c ? { ...applyCosmetic(profile.appearance, c.slot, c.id),
     hiddenCosmetics: { ...profile.appearance.hiddenCosmetics, [c.slot]: false } } : profile.appearance;
-  const groups = section === '소비' ? ['물약', '요리', '편지지'] : [...new Set(all.map(e => e.kind))];
-  return <div className="text-ui-text">
-    <Filters values={['전체', ...groups]} current={filter} select={v => { setFilter(v); setKey(''); }} />
-    {section === '소비' && active && <div className="flex justify-between gap-2 rounded-xl bg-[#222d47] text-[#ffdfa3] text-xs font-bold p-3 mb-3">
+  return <div className="text-ui-text flex flex-col flex-1 min-h-0">
+    {section === '소비' && active && <div className="flex justify-between gap-2 rounded-xl bg-ui-point-soft border border-ui-point text-ui-point text-xs font-bold p-3 mb-3">
       <span>{active.name} 적용 중</span><span className="tabular-nums">{Math.floor(remaining / 60000)}분 {Math.floor(remaining / 1000) % 60}초 남음</span>
     </div>}
-    {!item ? <div className="p-8 text-center text-sm text-ui-text-2 bg-ui-sunken rounded-xl">
-      {filter === '요리' ? '상점에서 요리를 사거나 제작에서 직접 만들어 보세요.' : '보유한 아이템이 없습니다.'}
-    </div> : <div className="grid gap-3 sm:grid-cols-[1fr_260px]">
-      <div className="grid grid-cols-3 md:grid-cols-4 gap-2 content-start max-h-[30dvh] sm:max-h-[330px] overflow-y-auto ui-scroll pr-1">
-        {entries.map(e => <button type="button" key={e.key} aria-pressed={item.key === e.key}
-          className={'flex flex-col items-center justify-center gap-1 min-h-24 px-1 py-2 border rounded-xl cursor-pointer ' +
-            (item.key === e.key ? 'border-ui-point bg-ui-point-soft' : 'border-ui-line bg-ui-raised hover:border-ui-line-strong')}
-          onClick={() => setKey(e.key)}>
-          {e.icon}<span className="text-[11px] font-bold break-keep">{e.name}</span>
-          {e.count != null && <span className="text-xs text-ui-text-2 tabular-nums">× {e.count.toLocaleString()}</span>}
-        </button>)}
+    <div className="flex flex-col gap-3 flex-1">
+      {/* 장비 탭의 "장비 보관 (n/56)" 줄과 같은 높이를 유지한다 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
+        <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">{section} 보관 ({entries.length}/{BAG_MAX_SLOTS})</span>
       </div>
-      <section className="p-4 rounded-xl border border-ui-line bg-ui-raised space-y-3 self-start">
-        <div className="flex items-center gap-3">{item.icon}<div>
-          <div className="text-xs font-bold text-ui-text-3">{item.kind} {item.count != null && ' · 보유 ' + item.count + '개'}{wearing && ' · 착용 중'}</div>
-          <h3 className="font-extrabold">{item.name}</h3>
-        </div></div>
-        <p className="text-sm break-keep text-ui-text-2">{item.desc}</p>
-        {item.kind === '물약' && <p className="text-xs text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
-        {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
-        {c && <>
-          <AvatarPreviewCanvas appearance={look} scale={2} className="mx-auto max-h-28 w-auto" />
-          <div className="flex gap-2">
-            <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-10 flex-1 text-sm"
-              onClick={() => onWear(wearing ? { ...look, hiddenCosmetics: { ...look.hiddenCosmetics, [c.slot]: true } } : look)}>
-              {wearing ? SLOT_DEFS[c.slot].hideable ? '숨기기' : '착용 중' : '착용'}
-            </button>
-            <button className="ui-btn-sub h-10 flex-1 text-sm" onClick={() => onLook(c.slot, look)}>옷장에서 보기</button>
+      <div className={gridBox(Boolean(item))}>
+        <div className={gridCols}>
+          {Array.from({ length: Math.max(BAG_MAX_SLOTS, entries.length) }, (_, i) => {
+            const e = entries[i];
+            if (!e) return <EmptyCell key={`empty_${i}`} />;
+            return <ItemCell key={e.key} selected={item?.key === e.key} onClick={() => setKey(k => k === e.key ? '' : e.key)}
+              title={e.count != null ? `${e.name} × ${e.count.toLocaleString()}` : e.name}
+              bottomRight={e.count != null ? `×${e.count.toLocaleString()}` : undefined}>
+              {e.icon}
+            </ItemCell>;
+          })}
+        </div>
+      </div>
+      {item && <div className="flex-1 flex flex-col [&>section]:flex-1"><DetailStrip
+        stacked
+        empty={section === '소비' ? '보유한 소비 아이템이 없습니다. 상점에서 사거나 제작에서 만들어 보세요.' : '보유한 아이템이 없습니다.'}
+        icon={item?.icon}
+        head={item && <>{item.kind}{item.count != null && ` · 보유 ${item.count}개`}{wearing && ' · 착용 중'}</>}
+        title={item?.name}
+        body={item && <>
+          <div className="flex items-center gap-3">
+            {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-16 w-auto shrink-0" />}
+            <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
           </div>
+          {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
+          {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
         </>}
-      </section>
-    </div>}
+        actions={c ? <>
+          <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point ui-btn-square h-9 flex-1 text-[13px]"
+            onClick={() => onWear(wearing ? { ...look, hiddenCosmetics: { ...look.hiddenCosmetics, [c.slot]: true } } : look)}>
+            {wearing ? SLOT_DEFS[c.slot].hideable ? '숨기기' : '착용 중' : '착용'}
+          </button>
+          <button className="ui-btn-sub h-9 flex-1 text-[13px]" onClick={() => onLook(c.slot, look)}>옷장에서 보기</button>
+        </> : undefined}
+      /></div>}
+    </div>
   </div>;
 }

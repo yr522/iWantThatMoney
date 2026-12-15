@@ -13,6 +13,7 @@ import type {
   EmoteId,
   EquipSlot,
   EquipmentItem,
+  ItemRarity,
   InnRefusal,
   InnRental,
   OutfitId,
@@ -1243,14 +1244,15 @@ export function App({ online }: AppProps) {
     if (dismantled) audioManager.playCoin();
   };
 
-  const handleBulkDismantle = () => {
+  const handleBulkDismantle = (maxRarity: ItemRarity) => {
+    const rank = ['common', 'uncommon', 'rare', 'epic'];
     let dismantled = false;
     setProfile((prev) => {
       if (!prev) return prev;
       const toDismantle: EquipmentItem[] = [];
       const keep: EquipmentItem[] = [];
       for (const item of prev.inventory ?? []) {
-        if (item.rarity === 'common' || item.rarity === 'uncommon') {
+        if (rank.indexOf(item.rarity) <= rank.indexOf(maxRarity)) {
           toDismantle.push(item);
         } else {
           keep.push(item);

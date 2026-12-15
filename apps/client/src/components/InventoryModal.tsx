@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
+import { Menu } from 'lucide-react';
+import type { CharacterProfile, EquipSlot, EquipmentItem, ItemRarity } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
   ENHANCE_FAIL_PITY_STEP,
@@ -17,8 +18,11 @@ import {
 } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
+import { DetailStrip, EmptyCell, ItemCell, bagCard, gridBox, gridCols } from './BagParts';
+import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { DismantleBar } from './DismantleBar';
 
-import { BagContents, Filters, type BagActions } from './BagContents';
+import { BagContents, type BagActions } from './BagContents';
 
 const sections = ['장비', '소비', '재료', '아바타'] as const;
 interface Props extends BagActions {
@@ -31,7 +35,7 @@ interface Props extends BagActions {
   onAutoEquip: () => { changed: number; before: number; after: number };
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
-  onBulkDismantle: () => void;
+  onBulkDismantle: (maxRarity: ItemRarity) => void;
   onToggleAutoDismantle: (enabled: boolean) => void;
 }
 
@@ -62,7 +66,10 @@ function statRows(s: ReturnType<typeof getEffectiveItemStats>): { label: string;
   return rows;
 }
 
-const card = 'bg-ui-raised border border-ui-line rounded-xl';
+const card = bagCard;
+
+const slotTip = (item: EquipmentItem) =>
+  `${item.name} +${item.enhanceLevel} · ${RARITY_META[item.rarity].label} · ${slotLabel(item.slot)}`;
 
 export const InventoryModal: React.FC<Props> = ({
   initialTab = 'bag',
@@ -80,6 +87,7 @@ export const InventoryModal: React.FC<Props> = ({
   const [section, setSection] = useState<typeof sections[number]>('장비');
   const [filter, setFilter] = useState('전체');
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
+  const [clearTick, setClearTick] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
@@ -97,14 +105,14 @@ export const InventoryModal: React.FC<Props> = ({
     for (const it of inventory) m.set(it.id, combatPowerDeltaForItem(profile, it));
     return m;
   }, [profile, inventory]);
-  const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean } | null>(null);
+  const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean; id: number } | null>(null);
 
   const handleAutoEquip = () => {
     const r = onAutoEquip();
     setBagNotice(
       r.changed > 0
-        ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true }
-        : { text: "이미 가장 강한 장비를 장착 중입니다.", good: false },
+        ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true, id: Date.now() }
+        : { text: "이미 가장 강한 장비를 장착 중입니다.", good: false, id: Date.now() },
     );
   };
 
@@ -132,6 +140,17 @@ export const InventoryModal: React.FC<Props> = ({
     return enhanceCandidates[0] ?? null;
   }, [selected, equipped, gearItems, enhanceCandidates]);
 
+  // 가방 탭은 기본 선택이 없다(선택 안 함 = 상세 칸 없음). 강화 탭만 첫 장비를 기본으로 쓴다.
+  const bagSel = useMemo(() => {
+    if (!selected) return null;
+    if (selected.equipped) {
+      const cur = equipped[selected.item.slot];
+      return cur && cur.id === selected.item.id ? { item: cur, equipped: true } : null;
+    }
+    const cur = gearItems.find((i) => i.id === selected.item.id);
+    return cur ? { item: cur, equipped: false } : null;
+  }, [selected, equipped, gearItems]);
+
   const nextEnhanceRow = activeSelected ? (ENHANCE_TABLE.find((r) => r.level === activeSelected.item.enhanceLevel + 1) ?? null) : null;
 
   const activeStats = activeSelected ? getEffectiveItemStats(activeSelected.item) : null;
@@ -146,16 +165,16 @@ export const InventoryModal: React.FC<Props> = ({
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
-  // Render all BAG_MAX_SLOTS (60) inside scrollable 6-column grid
-  const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => gearItems[idx] ?? null);
+  // 칸 56개(8열×7줄)를 모두 그린다. 예전 저장본이 더 들고 있으면 그만큼 늘려 보여준다.
+  const bagGridSlots = Array.from({ length: Math.max(BAG_MAX_SLOTS, gearItems.length) }, (_, idx) => gearItems[idx] ?? null);
 
-  const sel = activeSelected;
+  const sel = tab === 'enhance' ? activeSelected : bagSel;
   const levelLocked = sel ? profile.level < (sel.item.levelReq ?? 1) : false;
 
   return (
     <DraggableModalShell
       tone="theme"
-      variant={tab === 'bag' ? 'wide' : 'default'}
+      variant="default"
       eyebrow={tab === 'enhance' ? 'Enhance' : 'Inventory'}
       title={tab === 'enhance' ? '강화' : '가방'}
       onClose={onClose}
@@ -184,196 +203,167 @@ export const InventoryModal: React.FC<Props> = ({
     >
       {/* ================= BAG ================= */}
       {tab === 'bag' && (
-        <nav className="grid grid-cols-4 gap-1 bg-ui-sunken p-1 rounded-xl mb-3" aria-label="가방 분류">
-          {sections.map(s => (
-            <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
-              className={'h-10 rounded-lg font-bold text-sm cursor-pointer ' + (section === s
-                ? 'bg-ui-text text-ui-panel-solid shadow-sm' : 'text-ui-text-2')}>{s}</button>
-          ))}
-        </nav>
-      )}
-      {tab === 'bag' && section !== '장비' && (
-        <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />
-      )}
-      {tab === 'bag' && section === '장비' && (
-        <div className="flex flex-col gap-3 text-ui-text">
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-[13px] font-semibold text-ui-text-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={Boolean(profile.autoDismantleBelowRare)}
-                onChange={(e) => onToggleAutoDismantle(e.target.checked)}
-                className="w-4 h-4 accent-[var(--ui-point)]"
-              />
-              고급 이하 자동 분해
-            </label>
-            {inventory.length > 0 && (
-              <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-8 px-3 text-[12px] ml-auto">
-                전체 고급 이하 일괄 분해
-              </button>
-            )}
-          </div>
-
-          {/* Combat power + auto-equip */}
-          <div className={`${card} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5`}>
-            <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
-            <span className="text-[20px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
-            {bagNotice && (
-              <span className={`text-[12px] font-bold ${bagNotice.good ? "text-ui-success" : "text-ui-text-3"}`}>{bagNotice.text}</span>
-            )}
-            <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-8 px-3.5 text-[12px] ml-auto">
-              최적 장비 자동 장착
-            </button>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-4">
-            {/* Equipped slots (2 columns) */}
-            <section className="sm:w-[272px] shrink-0" aria-label="장착 중">
-              <div className="text-[12px] font-bold text-ui-text-2 mb-2">장착 중</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {SLOT_LIST.map((slot) => {
-                  const eq = equipped[slot];
-                  const isSel = sel?.equipped && sel.item.slot === slot;
-                  return (
-                    <button
-                      key={slot}
-                      type="button"
-                      disabled={!eq}
-                      onClick={() => eq && setSelected({ item: eq, equipped: true })}
-                      className={`relative h-[56px] rounded-[10px] px-2 flex items-center gap-2 text-left transition ${
-                        eq
-                          ? isSel
-                            ? 'bg-ui-point-soft border border-ui-point cursor-pointer'
-                            : 'bg-ui-raised border border-ui-line hover:border-ui-line-strong cursor-pointer'
-                          : 'bg-ui-sunken border border-dashed border-ui-line cursor-default'
-                      }`}
-                    >
-                      <span
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                          eq ? 'bg-ui-sunken text-ui-text' : 'text-ui-text-3'
-                        }`}
-                      >
-                        {eq ? (
-                          <GearIcon slot={slot} itemName={eq.name} className="w-6 h-6" alt={eq.name} />
+        <div
+          className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[420px]"
+          onClick={(e) => {
+            // 버튼·입력·팝업·상세 칸 안을 누른 게 아니면(빈 곳) 선택 취소
+            if ((e.target as HTMLElement).closest('button, input, label, [role=dialog], [role=listbox], section[aria-label="선택한 아이템"]')) return;
+            setSelected(null);
+            setClearTick((t) => t + 1);
+          }}
+        >
+            {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
+            <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
+              <div className="flex items-stretch gap-2">
+                {[SLOT_LIST.slice(0, 4), SLOT_LIST.slice(4)].map((col, ci) => (
+                  <React.Fragment key={ci}>
+                    {ci === 1 && (
+                      <div className="flex-1 min-w-0 max-sm:h-[242px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
+                        <div className="absolute inset-0 flex items-center justify-center"><AvatarPreviewCanvas appearance={profile.appearance} scale={3} state="idle" /></div>
+                        <div className="absolute inset-x-0 bottom-1.5 text-center text-[11px] font-bold text-ui-text-2 truncate px-1">{profile.nickname}</div>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-1.5">
+                      {col.map((slot) => {
+                        const eq = equipped[slot];
+                        const isSel = Boolean(section === '장비' && sel?.equipped && sel.item.slot === slot);
+                        const size = 'w-14 h-14 sm:w-[60px] sm:h-[60px]';
+                        return eq ? (
+                          <ItemCell
+                            key={slot}
+                            className={size}
+                            selected={isSel}
+                            title={slotTip(eq)}
+                            onClick={() => {
+                              if (isSel) return setSelected(null);
+                              setSection('장비');
+                              setSelected({ item: eq, equipped: true });
+                            }}
+                            bar={RARITY_META[eq.rarity].color}
+                            topRight={`+${eq.enhanceLevel}`}
+                          >
+                            <GearIcon slot={slot} itemName={eq.name} className="w-10 h-10" alt={eq.name} />
+                          </ItemCell>
                         ) : (
-                          <GearIcon slot={slot} className="w-5 h-5 opacity-40" alt="" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex flex-col leading-tight whitespace-nowrap">
-                        <span className="flex items-center gap-1 text-[12px] font-bold">
-                          {slotLabel(slot)}
-                          <SlotKindBadge slot={slot} />
-                        </span>
-                        <span className="flex items-center gap-1 text-[11px] font-semibold text-ui-text-3 mt-0.5 tabular-nums">
-                          {eq && <RarityDot color={RARITY_META[eq.rarity].color} />}
-                          {eq ? `+${eq.enhanceLevel}` : '비어 있음'}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
+                          <ItemCell key={slot} className={size} empty title={`${slotLabel(slot)} · 비어 있음`}>
+                            <GearIcon slot={slot} className="w-8 h-8 opacity-40" alt="" />
+                          </ItemCell>
+                        );
+                      })}
+                    </div>
+                  </React.Fragment>
+                ))}
               </div>
-            </section>
 
-            {/* Bag grid */}
-            <section className="flex-1 min-w-0" aria-label="보유 아이템">
-              <div className="text-[12px] font-bold text-ui-text-2 mb-2 tabular-nums">
-                장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})
-              </div>
-              <Filters values={['전체', '무기', '방어구', '장신구']} current={filter}
-                select={value => { setFilter(value); setSelected(null); }} />
-              <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 max-h-[248px] overflow-y-auto pr-1 ui-scroll">
-                {bagGridSlots.map((item, idx) => {
-                  if (!item) {
-                    return <div key={`empty_${idx}`} className="aspect-square rounded-[9px] bg-ui-sunken border border-ui-line/60" />;
-                  }
-                  const isSel = !sel?.equipped && sel?.item.id === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelected({ item, equipped: false })}
-                      title={item.name}
-                      className={`relative aspect-square rounded-[9px] bg-ui-raised overflow-hidden flex items-center justify-center cursor-pointer transition ${
-                        isSel ? 'border border-ui-point ring-1 ring-ui-point' : 'border border-ui-line hover:border-ui-line-strong'
-                      }`}
+              {/* 전투력 · 자동 장착: 캐릭터 바로 밑, 눈이 한 군데서 끝나도록 */}
+              <div className={`${card} flex-1 min-h-[72px] flex flex-col items-center justify-center gap-2 px-3 py-3`}>
+                <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
+                <span className="text-[32px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
+                <div className="relative">
+                  <button type="button" onClick={handleAutoEquip} className="ui-btn-point ui-btn-square h-9 px-4 text-[13px] mt-1">
+                    최적 장비 자동 장착
+                  </button>
+                  {bagNotice && (
+                    <span
+                      key={bagNotice.id}
+                      role="status"
+                      onAnimationEnd={() => setBagNotice(null)}
+                      className={`ui-float-note pointer-events-none absolute left-1/2 top-1 z-20 whitespace-nowrap rounded-md border border-ui-line-strong bg-ui-panel-solid px-2.5 py-1 text-[12px] font-bold shadow ${bagNotice.good ? 'text-ui-success' : 'text-ui-text-2'}`}
                     >
-                      <span
-                        className="absolute inset-x-1.5 bottom-1 h-[2px] rounded-full opacity-80"
-                        style={{ backgroundColor: RARITY_META[item.rarity].color }}
-                      />
-                      <GearIcon slot={item.slot} itemName={item.name} className="w-7 h-7" alt={item.name} />
-                      <span className="absolute top-0.5 right-1 text-[10px] font-bold text-ui-text-2 tabular-nums">
-                        +{item.enhanceLevel}
-                      </span>
-                      {(bagDeltas.get(item.id) ?? 0) > 0 && profile.level >= (item.levelReq ?? 1) && (
-                        <span
-                          className="absolute top-0 left-1 text-[11px] font-extrabold text-ui-success leading-tight"
-                          aria-label="전투력 상승"
-                        >
-                          ▲
-                        </span>
-                      )}
-                    </button>
+                      {bagNotice.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            <section className="flex-1 min-w-0 flex flex-col gap-3" aria-label="가방">
+              {/* 분류 탭: 예전 전체/무기/방어구/장신구 필터 자리. 오른쪽 ≡ 는 분류 옵션 자리(기능은 아직 없음) */}
+              <div className="flex items-center gap-1.5">
+                <nav className="flex-1 grid grid-cols-4 gap-1 bg-ui-sunken p-1 rounded-xl" aria-label="가방 분류">
+                  {sections.map(s => (
+                    <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
+                      className={'h-8 rounded-lg font-bold text-[13px] cursor-pointer ' + (section === s
+                        ? 'bg-ui-text text-ui-panel-solid shadow-sm' : 'text-ui-text-2')}>{s}</button>
+                  ))}
+                </nav>
+                <button type="button" disabled title="분류 옵션 (준비 중)" aria-label="분류 옵션"
+                  className="ui-btn-sub w-8 h-8 shrink-0 flex items-center justify-center">
+                  <Menu className="w-4 h-4" />
+                </button>
+              </div>
+              {section === '장비' ? (
+                <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
+                <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})</span>
+                <DismantleBar
+                  items={inventory}
+                  autoOn={Boolean(profile.autoDismantleBelowRare)}
+                  onToggleAuto={onToggleAutoDismantle}
+                  onBulk={onBulkDismantle}
+                />
+              </div>
+              <div className={gridBox(Boolean(sel))}>
+              <div className={gridCols}>
+                {bagGridSlots.map((item, idx) => {
+                  if (!item) return <EmptyCell key={`empty_${idx}`} />;
+                  const isSel = Boolean(!sel?.equipped && sel?.item.id === item.id);
+                  const up = (bagDeltas.get(item.id) ?? 0) > 0 && profile.level >= (item.levelReq ?? 1);
+                  return (
+                    <ItemCell
+                      key={item.id}
+                      selected={isSel}
+                      title={slotTip(item)}
+                      onClick={() => setSelected(isSel ? null : { item, equipped: false })}
+                      bar={RARITY_META[item.rarity].color}
+                      topLeft={up ? <span className="text-ui-success text-[9px]" aria-label="전투력 상승">▲</span> : undefined}
+                    >
+                      <GearIcon slot={item.slot} itemName={item.name} className="w-5 h-5" alt={item.name} />
+                    </ItemCell>
                   );
                 })}
               </div>
-            </section>
-          </div>
+              </div>
 
-          {/* Detail strip */}
-          <section aria-label="선택한 아이템" className={`${card} min-h-[96px] p-3.5`}>
-            {sel && activeStats ? (
-              <div className="flex flex-col md:flex-row gap-3 md:gap-5">
-                <div className="flex items-start gap-3 md:w-[240px] shrink-0 min-w-0">
-                  <div className="w-12 h-12 rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center shrink-0">
-                    <GearIcon slot={sel.item.slot} itemName={sel.item.name} className="w-8 h-8" alt={sel.item.name} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-ui-text-2">
-                      <RarityDot color={RARITY_META[sel.item.rarity].color} />
-                      {RARITY_META[sel.item.rarity].label} · {slotLabel(sel.item.slot)}
-                      <SlotKindBadge slot={sel.item.slot} />
-                    </div>
-                    <h3 className="text-[15px] font-extrabold leading-snug truncate">
-                      {sel.item.name} +{sel.item.enhanceLevel}
-                    </h3>
-                    <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-1.5">
-                      <span className={levelLocked ? 'text-ui-danger font-bold' : 'text-ui-text-2'}>요구 Lv.{sel.item.levelReq ?? 1}</span>
-                      {sel.item.setName && <span className="text-ui-text-2 truncate">· {sel.item.setName}</span>}
-                      <span className="text-ui-text-3">· {sel.equipped ? '장착 중' : '가방 보관'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-0 text-[12px] space-y-1.5">
+              {/* 상세 띠 */}
+              {sel && (
+<div className="flex-1 flex flex-col [&>section]:flex-1">
+              <DetailStrip
+                stacked
+                empty="선택한 아이템이 없습니다."
+                icon={sel && <GearIcon slot={sel.item.slot} itemName={sel.item.name} className="w-8 h-8" alt={sel.item.name} />}
+                head={sel && (<>
+                  <RarityDot color={RARITY_META[sel.item.rarity].color} />
+                  {RARITY_META[sel.item.rarity].label} · {slotLabel(sel.item.slot)}
+                  <SlotKindBadge slot={sel.item.slot} />
+                </>)}
+                title={sel && `${sel.item.name} +${sel.item.enhanceLevel}`}
+                sub={sel && (<>
+                  <span className={levelLocked ? 'text-ui-danger font-bold' : 'text-ui-text-2'}>요구 Lv.{sel.item.levelReq ?? 1}</span>
+                  {sel.item.setName && <span className="text-ui-text-2 truncate">· {sel.item.setName}</span>}
+                  <span className="text-ui-text-3">· {sel.equipped ? '장착 중' : '가방 보관'}</span>
+                </>)}
+                body={sel && activeStats && (<>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
                     {!sel.equipped && (() => {
                       const d = bagDeltas.get(sel.item.id) ?? 0;
                       return (
                         <span className="text-ui-text-2">
-                          장착 시 전투력{" "}
-                          <b className={d > 0 ? "text-ui-success" : d < 0 ? "text-ui-danger" : "text-ui-text"}>
-                            {d > 0 ? "+" : d < 0 ? "−" : "±"}
-                            {Math.abs(d).toLocaleString()}
+                          장착 시 전투력{' '}
+                          <b className={d > 0 ? 'text-ui-success' : d < 0 ? 'text-ui-danger' : 'text-ui-text'}>
+                            {d > 0 ? '+' : d < 0 ? '−' : '±'}{Math.abs(d).toLocaleString()}
                           </b>
                         </span>
                       );
                     })()}
                     {statRows(activeStats).map((r) => (
-                      <span key={r.key} className="text-ui-text-2">
-                        {r.label} <b className="text-ui-text">{r.value}</b>
-                      </span>
+                      <span key={r.key} className="text-ui-text-2">{r.label} <b className="text-ui-text">{r.value}</b></span>
                     ))}
                   </div>
                   {sel.item.affixes && sel.item.affixes.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {sel.item.affixes.map((af, idx) => (
-                        <span
-                          key={`${af.kind}_${idx}`}
-                          className="text-[11px] font-semibold bg-ui-sunken rounded-md px-2 py-0.5 tabular-nums"
-                        >
+                        <span key={`${af.kind}_${idx}`} className="text-[11px] font-semibold bg-ui-sunken rounded-md px-2 py-0.5 tabular-nums">
                           {af.kind === 'unique' ? '★' : '✦'} {af.label}{' '}
                           <span className="text-ui-point">
                             {[
@@ -382,9 +372,7 @@ export const InventoryModal: React.FC<Props> = ({
                               af.hp ? `HP+${af.hp}` : '',
                               af.critRate ? `치확+${af.critRate}%` : '',
                               af.critDamage ? `치피+${af.critDamage}%` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
+                            ].filter(Boolean).join(' ')}
                           </span>
                         </span>
                       ))}
@@ -392,51 +380,28 @@ export const InventoryModal: React.FC<Props> = ({
                   )}
                   {equippedSummary.activeSets.map((s) => (
                     <div key={s.set.id} className="text-[11px] leading-snug">
-                      <b>
-                        {s.set.name} ({s.count}/{SET_PIECE_COUNT})
-                      </b>{' '}
+                      <b>{s.set.name} ({s.count}/{SET_PIECE_COUNT})</b>{' '}
                       <span className={s.has2 ? 'text-ui-success' : 'text-ui-text-3'}>2세트: {s.set.bonus2.summary}</span>{' '}
                       <span className={s.has4 ? 'text-ui-success' : 'text-ui-text-3'}>4세트: {s.set.bonus4.summary}</span>
                     </div>
                   ))}
-                </div>
-
-                <div className="flex md:flex-col gap-2 md:w-[120px] shrink-0 md:justify-center">
-                  {sel.equipped ? (
-                    <button
-                      type="button"
-                      onClick={() => onUnequip(sel.item.slot)}
-                      className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]"
-                    >
-                      해제
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={levelLocked}
-                        onClick={() => onEquip(sel.item)}
-                        className="ui-btn-point flex-1 md:flex-none h-9 text-[13px]"
-                      >
-                        {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDismantleItem(sel.item.id)}
-                        className="ui-btn-sub flex-1 md:flex-none h-9 text-[13px]"
-                      >
-                        판매
-                      </button>
-                    </>
-                  )}
-                </div>
+                </>)}
+                actions={sel && (sel.equipped ? (
+                  <button type="button" onClick={() => onUnequip(sel.item.slot)} className="ui-btn-sub flex-1 h-9 text-[13px]">해제</button>
+                ) : (<>
+                  <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point ui-btn-square flex-[3] h-9 text-[13px]">
+                    {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
+                  </button>
+                  <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-[2] h-8 text-[12px]">판매</button>
+                </>))}
+              />
               </div>
-            ) : (
-              <div className="h-full min-h-[68px] flex items-center justify-center text-[13px] text-ui-text-3">
-                선택한 아이템이 없습니다.
-              </div>
-            )}
-          </section>
+)}
+                </>
+              ) : (
+                <BagContents key={section} section={section} profile={profile} clearTick={clearTick} onEat={onEat} onWear={onWear} onLook={onLook} />
+              )}
+            </section>
         </div>
       )}
 

@@ -81,6 +81,7 @@ import {
   rollEquipmentDropForZone,
 } from '@moratorium/shared';
 import { PlazaScene, type LightingMode } from './game/PlazaScene';
+import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
 import { connectArt } from './game/customArt';
 import { warmZone } from './game/preload';
@@ -774,7 +775,7 @@ export function App({ online }: AppProps) {
       await app.init({
         width: host.clientWidth || viewportMetrics.stageWidth,
         height: host.clientHeight || viewportMetrics.stageHeight,
-        backgroundColor: 0x0d1326,
+        backgroundColor: 0x151413,
         antialias: true,
         resolution: Math.min(window.devicePixelRatio || 1, 2),
         autoDensity: true,
@@ -786,6 +787,8 @@ export function App({ online }: AppProps) {
         app.destroy(true);
         return;
       }
+      // Pixi writes the canvas cursor itself; give it the theme's pens.
+      Object.assign(app.renderer.events.cursorStyles, PIXI_CURSORS);
 
       host.innerHTML = '';
       host.appendChild(app.canvas);
@@ -1577,7 +1580,7 @@ export function App({ online }: AppProps) {
       {/* Clamped Game Stage Frame (Canvas + HUD stay locked to this aspect-safe viewport) */}
       <div
         ref={stageFrameRef}
-        className={`relative overflow-hidden bg-[#1E2944] ${
+        className={`relative overflow-hidden bg-[#1E1E1E] ${
           isLetterboxed ? 'border border-[#E5C989]/20 shadow-[0_0_70px_rgba(0,0,0,0.75)]' : ''
         }`}
         style={
@@ -1765,7 +1768,7 @@ export function App({ online }: AppProps) {
       {bossLobbyOpen && (
         <div className="fixed inset-0 z-50 bg-[#121420]/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#D4BA8B] pb-2.5">
+            <div className="flex items-center justify-between border-b border-[#C2B59D] pb-2.5">
               <div>
                 <div className="text-[11px] font-black text-[#C2410C]">수동 액션 · 주간 보스 로테이션 (2종)</div>
                 <h2 className="font-serif-kr text-xl font-bold text-[#241C15]">{BOSS_ROSTER[selectedBossId].name}</h2>
@@ -1787,7 +1790,7 @@ export function App({ online }: AppProps) {
                     key={bid}
                     onClick={() => setSelectedBossId(bid)}
                     className={`p-2.5 rounded border-2 text-left cursor-pointer ${
-                      active ? 'bg-[#1E2944] text-white border-[#FACC15]' : 'bg-[#FFFDF7] border-[#D4BA8B] text-[#241C15]'
+                      active ? 'bg-[#1E1E1E] text-white border-[#FACC15]' : 'bg-[#FBF9F4] border-[#C2B59D] text-[#241C15]'
                     }`}
                   >
                     <div className="text-xs font-black">{b.name}</div>
@@ -1799,28 +1802,28 @@ export function App({ online }: AppProps) {
               })}
             </div>
 
-            <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
+            <div className="bg-[#FBF9F4] border border-[#C2B59D] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
               <div>• <strong>보스 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「{BOSS_ROSTER[selectedBossId].rewardTitle}」</strong></div>
               {!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId]) && (
                 <div className="font-black text-[#C2410C]">이번 주 보상은 받았습니다. 월요일 0시(KST)까지는 기록 도전만 가능합니다.</div>
               )}
             </div>
 
-            <label className="flex items-center justify-between bg-[#F6EEDC] border-2 border-[#C9963B] rounded p-3 cursor-pointer">
+            <label className="flex items-center justify-between bg-[#F1EBDF] border-2 border-[#B3262E] rounded p-3 cursor-pointer">
               <div>
-                <div className="text-xs font-black text-[#1E2944]">동료 치유사 세라와 함께 입장 (AI 지원)</div>
+                <div className="text-xs font-black text-[#1E1E1E]">동료 치유사 세라와 함께 입장 (AI 지원)</div>
                 <div className="text-[11px] text-[#6E6254]">7초마다 체력을 회복해 주며, 솔로 도전 시 해제할 수 있습니다.</div>
               </div>
               <input
                 type="checkbox"
                 checked={useAiCompanion}
                 onChange={(e) => setUseAiCompanion(e.target.checked)}
-                className="w-5 h-5 accent-[#C9963B]"
+                className="w-5 h-5 accent-[#B3262E]"
               />
             </label>
 
-            <div className="bg-[#FFFDF7] border border-[#D4BA8B] rounded p-3">
-              <div className="text-xs font-black text-[#1E2944] mb-1.5">{session ? '🏆 주간 타임어택 랭킹 TOP 5' : '🏆 이번 주 내 기록'}</div>
+            <div className="bg-[#FBF9F4] border border-[#C2B59D] rounded p-3">
+              <div className="text-xs font-black text-[#1E1E1E] mb-1.5">{session ? '🏆 주간 타임어택 랭킹 TOP 5' : '🏆 이번 주 내 기록'}</div>
               <div className="space-y-1">
                 {!raidLeaderboard.length && <div className="text-xs text-[#6E6254] px-2 py-1">이번 주 기록이 아직 없어요.</div>}
                 {raidLeaderboard.map((r, i) => (

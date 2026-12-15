@@ -76,15 +76,15 @@ export const MailModal: React.FC<Props> = ({
                 key={m.id}
                 onClick={() => setSelectedMailIdx(idx)}
                 className={`bg-white rounded-xl flex items-center gap-2.5 cursor-pointer ${
-                  active ? 'border-2 border-[#E5A032] px-3 py-2.5' : 'border border-[#EADFC8] px-[13px] py-[11px]'
+                  active ? 'border-2 border-[#B3262E] px-3 py-2.5' : 'border border-[#E3DCCD] px-[13px] py-[11px]'
                 }`}
               >
-                <div className="w-9 h-9 rounded-lg bg-[#F3ECDD] border border-[#EADFC8] flex items-center justify-center text-[#4A5170] shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-[#EFE9DD] border border-[#E3DCCD] flex items-center justify-center text-[#4A453D] shrink-0">
                   <Mail className="w-4 h-4" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-bold truncate">{m.title}</div>
-                  <div className="text-[11px] text-[#8A8DA0] truncate">
+                  <div className="text-[11px] text-[#6E685E] truncate">
                     {m.from} · 만료 {m.exp}
                   </div>
                 </div>
@@ -96,7 +96,7 @@ export const MailModal: React.FC<Props> = ({
                     handleClaimMail(m);
                   }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer ${
-                    claimed ? 'bg-[#EFE8DA] text-[#8A8DA0] cursor-default' : 'border border-[#D9C5A0] bg-white hover:bg-[#EFE8DA]'
+                    claimed ? 'bg-[#ECE6DA] text-[#6E685E] cursor-default' : 'border border-[#C9BFAC] bg-white hover:bg-[#ECE6DA]'
                   }`}
                 >
                   {claimed ? '완료' : '받기'}
@@ -108,23 +108,23 @@ export const MailModal: React.FC<Props> = ({
 
         <div className="w-[216px] shrink-0 flex flex-col">
           {curMail && (
-            <div className="flex-1 bg-[#1E2944] text-white rounded-xl p-3.5 flex flex-col">
-              <div className="text-[11px] font-bold text-[#F2D694]">
+            <div className="flex-1 bg-[#1E1E1E] text-white rounded-xl p-3.5 flex flex-col">
+              <div className="text-[11px] font-bold text-[#EADFC6]">
                 {curMail.from} · 만료 {curMail.exp}
               </div>
               <h3 className="text-[14px] font-extrabold mt-1 mb-1.5 leading-snug">{curMail.title}</h3>
               <p className="text-[12px] leading-relaxed text-[#DDE1EE] line-clamp-3">{curMail.msg}</p>
               <div className="my-2.5 text-[12px]">
-                <div className="flex justify-between py-1.5 border-t border-[#34406A]">
+                <div className="flex justify-between py-1.5 border-t border-[#3A3A3A]">
                   <span className="text-[#DDE1EE]">첨부 보상</span>
-                  <b className="text-[#F2D694]">{curMail.reward}</b>
+                  <b className="text-[#EADFC6]">{curMail.reward}</b>
                 </div>
               </div>
               <button
                 type="button"
                 disabled={isClaimed(curMail)}
                 onClick={() => handleClaimMail(curMail)}
-                className="mt-auto w-full py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#34406A] disabled:text-[#8A8DA0] text-[#191610] text-[12px] font-bold hover:bg-[#F2D694] cursor-pointer"
+                className="mt-auto w-full py-2 rounded-[10px] bg-[#B3262E] disabled:bg-[#3A3A3A] disabled:text-[#6E685E] text-[#FBF5EE] text-[12px] font-bold hover:bg-[#9A2129] cursor-pointer"
               >
                 {isClaimed(curMail) ? '수령 완료' : '보상 받기'}
               </button>

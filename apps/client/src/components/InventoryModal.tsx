@@ -188,7 +188,7 @@ export const InventoryModal: React.FC<Props> = ({
           {sections.map(s => (
             <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
               className={'h-10 rounded-lg font-bold text-sm cursor-pointer ' + (section === s
-                ? 'bg-ui-raised shadow-sm text-ui-point border border-ui-line' : 'text-ui-text-2')}>{s}</button>
+                ? 'bg-ui-text text-ui-panel-solid shadow-sm' : 'text-ui-text-2')}>{s}</button>
           ))}
         </nav>
       )}

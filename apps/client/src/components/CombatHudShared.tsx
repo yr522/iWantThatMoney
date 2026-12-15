@@ -25,7 +25,7 @@ export interface PartyMemberDisplay {
 export const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) => {
   switch (classId) {
     case 'knight':
-      return <Shield className="w-3.5 h-3.5 text-[#F2D694] shrink-0" />;
+      return <Shield className="w-3.5 h-3.5 text-[#EADFC6] shrink-0" />;
     case 'healer':
       return <Heart className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />;
     case 'mage':
@@ -126,7 +126,7 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
             <div className="absolute left-[22%] md:left-[24%] top-1/2 -translate-y-1/2 flex flex-col items-start gap-1">
               <span className="party-badge">{cutIn.slot + 1}P</span>
               <div className="relative">
-                <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl font-extrabold text-[#F2D694] whitespace-nowrap">
+                <span className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl font-extrabold text-[#EADFC6] whitespace-nowrap">
                   {cutIn.speakerName}
                 </span>
                 <span className="relative font-editorial text-3xl md:text-5xl font-extrabold text-white rpg-text-outline whitespace-nowrap">
@@ -135,7 +135,7 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
               </div>
             </div>
             <div className="absolute right-[22%] md:right-[24%] top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
-              <span className="eyebrow !text-[#F2D694] tracking-[0.3em]">✦ ULTIMATE</span>
+              <span className="eyebrow !text-[#EADFC6] tracking-[0.3em]">✦ ULTIMATE</span>
               <div className="relative">
                 <span
                   className="cutin-text-echo pointer-events-none absolute inset-0 font-editorial text-3xl md:text-5xl text-[#FFF7D6] whitespace-nowrap"
@@ -144,7 +144,7 @@ export const SkillCutInOverlay: React.FC<{ cutIn: SkillCutInData | null }> = ({ 
                   {cutIn.skillName}
                 </span>
                 <span
-                  className="relative font-editorial text-3xl md:text-5xl text-[#FBF3DF] whitespace-nowrap"
+                  className="relative font-editorial text-3xl md:text-5xl text-[#F5EEE4] whitespace-nowrap"
                   style={{ textShadow: `0 0 18px ${cutIn.accentColor}, 0 2px 4px rgba(0,0,0,0.85)` }}
                 >
                   {cutIn.skillName}
@@ -177,7 +177,7 @@ export const PotionButton: React.FC<{
   const veil = Math.round(Math.min(1, cooldown / Math.max(0.1, cooldownMax)) * 100);
   return (
     <div className="relative shrink-0">
-      <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+      <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
         {keyLabel}
       </span>
       <button

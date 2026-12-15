@@ -97,11 +97,11 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
         {/* Header Title */}
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-5 gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFFDF8]/90 border border-[#C9963B] text-xs font-bold text-[#8B6420] mb-2 shadow-sm">
-              <Sparkles className="w-3.5 h-3.5 text-[#C9963B]" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FBF9F4]/90 border border-[#B3262E] text-xs font-bold text-[#8A1C23] mb-2 shadow-sm">
+              <Sparkles className="w-3.5 h-3.5 text-[#B3262E]" />
               BETA PROTOTYPE · 무료 자유 염색 &amp; 실시간 광장 · 던전 액션
             </div>
-            <h1 className="font-serif-kr text-3xl md:text-4xl font-bold text-[#FFFDF8] drop-shadow-[0_3px_10px_rgba(20,26,46,0.55)]">
+            <h1 className="font-serif-kr text-3xl md:text-4xl font-bold text-[#FBF9F4] drop-shadow-[0_3px_10px_rgba(20,26,46,0.55)]">
               모라토리엄 <span className="text-[#F7D782]">: 빌린 낮의 도시</span>
             </h1>
             <p className="text-sm text-[#FFF4DC]/90 mt-1">
@@ -123,12 +123,12 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
         {/* Main Fantasy Parchment Card */}
         <div className="fantasy-panel p-5 md:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Live 3.5x Pixel Avatar Stage */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-between rounded-xl bg-gradient-to-b from-[#2A3A63] via-[#4A5E8F] to-[#E6C596] p-5 border-2 border-[#C9963B]/70 shadow-inner relative overflow-hidden">
+          <div className="lg:col-span-5 flex flex-col items-center justify-between rounded-xl bg-gradient-to-b from-[#2A3A63] via-[#4A5E8F] to-[#E6C596] p-5 border-2 border-[#B3262E]/70 shadow-inner relative overflow-hidden">
             <div className="w-full flex items-center justify-between text-xs text-[#FFF8E7]/90 font-semibold z-10">
-              <span className="px-2.5 py-1 rounded-md bg-[#1E2944]/70 border border-[#F3D17A]/40">
+              <span className="px-2.5 py-1 rounded-md bg-[#1E1E1E]/70 border border-[#EBD7D2]/40">
                 {selectedClass.name} · {selectedClass.role}
               </span>
-              <span className="px-2.5 py-1 rounded-md bg-[#1E2944]/70 border border-[#F3D17A]/40">
+              <span className="px-2.5 py-1 rounded-md bg-[#1E1E1E]/70 border border-[#EBD7D2]/40">
                 실시간 HEX 염색
               </span>
             </div>
@@ -138,13 +138,13 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
               <AvatarPreviewCanvas appearance={previewAppearance} scale={3.1} state="idle" className="relative z-10" />
             </div>
 
-            <div className="w-full bg-[#FFFDF8]/95 rounded-xl p-3.5 border border-[#C9963B]/60 z-10">
-              <div className="text-xs font-bold text-[#8B6420] mb-1">{selectedClass.name} 핵심 스킬</div>
+            <div className="w-full bg-[#FBF9F4]/95 rounded-xl p-3.5 border border-[#B3262E]/60 z-10">
+              <div className="text-xs font-bold text-[#8A1C23] mb-1">{selectedClass.name} 핵심 스킬</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {resolveLoadoutDefs({ classId: selectedClass.id, level: 1 }).map((sk, slot) =>
                   sk ? (
-                    <div key={sk.id} className="bg-[#F6EEDC] rounded-lg px-2 py-1.5 text-center border border-[#DFC79A]">
-                      <div className="text-[10px] font-extrabold text-[#8B6420]">{COMBAT_KEYS.SKILL_LABELS[slot]} 키</div>
+                    <div key={sk.id} className="bg-[#F1EBDF] rounded-lg px-2 py-1.5 text-center border border-[#D2C6AF]">
+                      <div className="text-[10px] font-extrabold text-[#8A1C23]">{COMBAT_KEYS.SKILL_LABELS[slot]} 키</div>
                       <div className="text-[11px] font-bold text-[#2A231D] truncate">{sk.name}</div>
                     </div>
                   ) : null,
@@ -157,7 +157,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
           <div className="lg:col-span-7 flex flex-col justify-between gap-4">
             {/* Step 1: Class */}
             <div>
-              <label className="block text-xs font-bold text-[#8B6420] uppercase tracking-wider mb-2">
+              <label className="block text-xs font-bold text-[#8A1C23] uppercase tracking-wider mb-2">
                 1. 시작 직업 선택 (직관적 RPG 클래스)
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -170,12 +170,12 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                       onClick={() => handleSelectClass(id)}
                       className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
                         active
-                          ? 'bg-[#1E2944] text-[#FFFDF8] border-[#C9963B] shadow-md'
-                          : 'bg-[#FFFDF8] text-[#2A231D] border-[#DFC79A] hover:border-[#C9963B]'
+                          ? 'bg-[#1E1E1E] text-[#FBF9F4] border-[#B3262E] shadow-md'
+                          : 'bg-[#FBF9F4] text-[#2A231D] border-[#D2C6AF] hover:border-[#B3262E]'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 font-bold text-sm">
-                        <span className={active ? 'text-[#F3D17A]' : 'text-[#8B6420]'}>{CLASS_ICONS[id]}</span>
+                        <span className={active ? 'text-[#EBD7D2]' : 'text-[#8A1C23]'}>{CLASS_ICONS[id]}</span>
                         {def.name}
                       </div>
                       <div className={`text-[11px] mt-0.5 ${active ? 'text-[#D6E0F5]' : 'text-[#6E6254]'}`}>
@@ -191,31 +191,31 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
             {/* Step 2: Nickname & Bio */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#8B6420] mb-1">2. 캐릭터 이름</label>
+                <label className="block text-xs font-bold text-[#8A1C23] mb-1">2. 캐릭터 이름</label>
                 <input
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
                   maxLength={NICKNAME_LENGTH_MAX}
                   placeholder="닉네임 입력 (최대 12자)"
-                  className="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#D4BA8B] text-sm font-semibold focus:outline-none focus:border-[#C9963B]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#FBF9F4] border border-[#C2B59D] text-sm font-semibold focus:outline-none focus:border-[#B3262E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#8B6420] mb-1">한 줄 소개 (자캐 프로필)</label>
+                <label className="block text-xs font-bold text-[#8A1C23] mb-1">한 줄 소개 (자캐 프로필)</label>
                 <input
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   maxLength={60}
                   placeholder="광장 프로필에 표시될 한 마디"
-                  className="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#D4BA8B] text-sm focus:outline-none focus:border-[#C9963B]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#FBF9F4] border border-[#C2B59D] text-sm focus:outline-none focus:border-[#B3262E]"
                 />
               </div>
             </div>
 
             {/* Step 3: Hair & Free HEX Dyeing */}
-            <div className="bg-[#F6EEDC]/75 rounded-xl p-3.5 border border-[#DFC79A] space-y-3">
+            <div className="bg-[#F1EBDF]/75 rounded-xl p-3.5 border border-[#D2C6AF] space-y-3">
               <div>
-                <label className="block text-xs font-bold text-[#8B6420] mb-1.5">3. 헤어스타일</label>
+                <label className="block text-xs font-bold text-[#8A1C23] mb-1.5">3. 헤어스타일</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {HAIR_STYLES.map((h) => (
                     <button
@@ -223,8 +223,8 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                       onClick={() => setHairStyle(h.id)}
                       className={`py-1.5 px-2 rounded-lg text-xs font-semibold border cursor-pointer ${
                         hairStyle === h.id
-                          ? 'bg-[#1E2944] text-[#F3D17A] border-[#C9963B]'
-                          : 'bg-[#FFFDF8] text-[#2A231D] border-[#DFC79A]'
+                          ? 'bg-[#1E1E1E] text-[#EBD7D2] border-[#B3262E]'
+                          : 'bg-[#FBF9F4] text-[#2A231D] border-[#D2C6AF]'
                       }`}
                     >
                       {h.name}
@@ -247,7 +247,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                         type="color"
                         value={item.val}
                         onChange={(e) => item.set(e.target.value)}
-                        className="w-5 h-5 rounded cursor-pointer border border-[#C9963B]"
+                        className="w-5 h-5 rounded cursor-pointer border border-[#B3262E]"
                         title="자유 HEX 색상 선택"
                       />
                     </div>
@@ -259,7 +259,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                           style={{ backgroundColor: hex }}
                           className={`w-5 h-5 rounded-full border cursor-pointer ${
                             item.val.toLowerCase() === hex.toLowerCase()
-                              ? 'border-[#1E2944] ring-2 ring-[#C9963B]'
+                              ? 'border-[#1E1E1E] ring-2 ring-[#B3262E]'
                               : 'border-black/20'
                           }`}
                         />

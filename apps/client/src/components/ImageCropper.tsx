@@ -104,7 +104,7 @@ export const ImageCropper: React.FC<Props> = ({ image, spec, onCancel, onConfirm
 
   return (
     <div className="flex flex-col items-center gap-3">
-      <p className="text-[12px] text-[#4A5170] text-center">
+      <p className="text-[12px] text-[#4A453D] text-center">
         {spec.label}: 사진을 끌어서 위치를 잡고, 휠·두 손가락·슬라이더로 확대하세요.
       </p>
       <div
@@ -120,7 +120,7 @@ export const ImageCropper: React.FC<Props> = ({ image, spec, onCancel, onConfirm
         onPointerUp={releasePointer}
         onPointerCancel={releasePointer}
         onKeyDown={handleKeyDown}
-        className="relative overflow-hidden rounded-lg ring-2 ring-[#E5A032] cursor-grab active:cursor-grabbing touch-none select-none"
+        className="relative overflow-hidden rounded-lg ring-2 ring-[#B3262E] cursor-grab active:cursor-grabbing touch-none select-none"
         style={{
           aspectRatio: spec.ratio,
           // Wide crops fill the sheet; tall ones are limited by height.
@@ -140,7 +140,7 @@ export const ImageCropper: React.FC<Props> = ({ image, spec, onCancel, onConfirm
           }}
         />
       </div>
-      <label className="flex items-center gap-2 w-full max-w-[320px] text-[12px] font-bold text-[#4A5170]">
+      <label className="flex items-center gap-2 w-full max-w-[320px] text-[12px] font-bold text-[#4A453D]">
         확대
         <input
           type="range"
@@ -152,21 +152,21 @@ export const ImageCropper: React.FC<Props> = ({ image, spec, onCancel, onConfirm
             const zoom = Number(e.target.value);
             update((v) => ({ ...v, zoom }));
           }}
-          className="flex-1 accent-[#E5A032]"
+          className="flex-1 accent-[#B3262E]"
         />
       </label>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={onCancel}
-          className="px-3 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] cursor-pointer"
+          className="px-3 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] cursor-pointer"
         >
           취소
         </button>
         <button
           type="button"
           onClick={() => onConfirm(renderCrop(image, spec, view))}
-          className="px-4 py-2 rounded-[10px] bg-[#E5A032] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer"
+          className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer"
         >
           이대로 사용
         </button>

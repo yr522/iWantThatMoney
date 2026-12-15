@@ -1,12 +1,12 @@
 /* Inn window (docs/19-inn-and-rooms.md). Colors come from styles/theme.css. */
 .inn-hours { display: grid; grid-template-columns: 1fr repeat(3, 76px); align-items: center; gap: 6px; font-size: 14px; color: var(--ui-text-2); }
-.inn-hours button { height: 36px; border: 1px solid var(--ui-line); border-radius: 9px; color: var(--ui-text); font-weight: 700; cursor: pointer; }
+.inn-hours button { height: 36px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); color: var(--ui-text); font-weight: 700; cursor: pointer; }
 .inn-hours button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); }
 .inn-hours button:disabled { opacity: 0.5; cursor: default; }
 .inn-hours button:focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
 
 .inn-rooms { display: grid; gap: 6px; margin-top: 12px; }
-.inn-rooms li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 108px; align-items: center; gap: 10px; height: 58px; padding: 0 10px 0 14px; border-radius: 10px; background: var(--ui-sunken); }
+.inn-rooms li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 108px; align-items: center; gap: 10px; height: 58px; padding: 0 10px 0 14px; border-radius: var(--ui-radius); background: var(--ui-sunken); }
 .inn-rooms li.is-rented { background: var(--ui-raised); }
 .inn-rooms b { font: 16px/1 var(--font-editorial); }
 .inn-rooms strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }

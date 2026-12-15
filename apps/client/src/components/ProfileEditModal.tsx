@@ -94,7 +94,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
       footer={
         cropping ? undefined : (
         <>
-          <span className="mr-auto text-[12px] text-[#4A5170]">
+          <span className="mr-auto text-[12px] text-[#4A453D]">
             {saveError ? (
               <span role="alert" className="text-[#B5483F] font-bold">{saveError}</span>
             ) : savedToast ? (
@@ -110,7 +110,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
           <button
             type="button"
             onClick={handleDownloadCard}
-            className="px-3 py-2 rounded-[10px] border border-[#D9C5A0] bg-white text-[13px] font-semibold text-[#1A2238] hover:bg-[#EFE8DA] flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> 카드 저장
           </button>
@@ -118,7 +118,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             type="button"
             onClick={handleSave}
             disabled={!hasChanges || saving}
-            className="px-4 py-2 rounded-[10px] bg-[#E5A032] disabled:bg-[#EFE8DA] disabled:text-[#8A8DA0] text-[13px] font-bold text-[#191610] hover:bg-[#F2D694] cursor-pointer disabled:cursor-not-allowed"
+            className="px-4 py-2 rounded-[10px] bg-[#B3262E] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer disabled:cursor-not-allowed"
           >
             적용
           </button>
@@ -137,30 +137,30 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
       {/* Hidden, not unmounted, so unsaved name / bio edits survive cropping. */}
       <div hidden={!!cropping}>
       <div className="flex flex-col sm:flex-row gap-4 items-start">
-        <div className="w-full sm:w-[196px] shrink-0 h-[240px] bg-[#F3ECDD] border border-[#D9C5A0] rounded-xl relative flex items-center justify-center overflow-hidden">
+        <div className="w-full sm:w-[196px] shrink-0 h-[240px] bg-[#EFE9DD] border border-[#C9BFAC] rounded-xl relative flex items-center justify-center overflow-hidden">
           <AvatarPreviewCanvas appearance={profile.appearance} scale={1.6} state="idle" />
-          <div className="absolute inset-x-0 bottom-3 text-center text-[12px] font-bold text-[#4A5170]">
+          <div className="absolute inset-x-0 bottom-3 text-center text-[12px] font-bold text-[#4A453D]">
             {nickname || profile.nickname}
           </div>
         </div>
-        <div className="flex-1 min-w-0 w-full bg-white border border-[#EADFC8] rounded-xl p-4 space-y-3">
+        <div className="flex-1 min-w-0 w-full bg-white border border-[#E3DCCD] rounded-xl p-4 space-y-3">
           <div>
-            <label className="block text-[12px] font-bold text-[#4A5170] mb-1">캐릭터 이름</label>
+            <label className="block text-[12px] font-bold text-[#4A453D] mb-1">캐릭터 이름</label>
             <input
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               maxLength={NICKNAME_LENGTH_MAX}
-              className="w-full px-3 py-2 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] font-semibold focus:outline-none focus:border-[#E5A032]"
+              className="w-full px-3 py-2 rounded-lg border border-[#C9BFAC] bg-[#F4F1EA] text-[13px] font-semibold focus:outline-none focus:border-[#B3262E]"
             />
           </div>
           <div>
-            <label className="block text-[12px] font-bold text-[#4A5170] mb-1">자캐 한 줄 소개</label>
+            <label className="block text-[12px] font-bold text-[#4A453D] mb-1">자캐 한 줄 소개</label>
             <textarea
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               maxLength={80}
               rows={3}
-              className="w-full px-3 py-2 rounded-lg border border-[#D9C5A0] bg-[#FAF6EE] text-[13px] resize-none focus:outline-none focus:border-[#E5A032]"
+              className="w-full px-3 py-2 rounded-lg border border-[#C9BFAC] bg-[#F4F1EA] text-[13px] resize-none focus:outline-none focus:border-[#B3262E]"
             />
           </div>
         </div>

@@ -87,7 +87,7 @@ function autoRuleText(def: ClassSkillDef): string {
 
 const Thumb: React.FC<{ def: ClassSkillDef; className?: string; textClass: string }> = ({ def, className = '', textClass }) => (
   <span
-    className={`w-full h-full flex items-center justify-center text-center font-extrabold leading-tight break-keep px-0.5 text-[#1A2238] bg-[#F3ECDD] ${textClass} ${className}`}
+    className={`w-full h-full flex items-center justify-center text-center font-extrabold leading-tight break-keep px-0.5 text-[#1E1E1E] bg-[#EFE9DD] ${textClass} ${className}`}
     
   >
     {def.name}
@@ -120,19 +120,19 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
       aria-label={`${aria}: ${label ?? def?.name ?? '비어 있음'}${fixed ? ' (고정)' : ''}`}
       title={label ?? def?.name}
       className={`w-full h-full rounded-lg overflow-hidden border flex items-center justify-center ${
-        target ? 'border-dashed border-[#C8860D]' : fixed ? 'border-[#EADFC8]' : 'border-[#EADFC8]'
-      } ${onClick ? 'cursor-pointer' : 'cursor-default'} ${over ? 'bg-[#FAF6EE] ring-2 ring-[#C8860D]' : 'bg-[#F3ECDD]'}`}
+        target ? 'border-dashed border-[#9A2129]' : fixed ? 'border-[#E3DCCD]' : 'border-[#E3DCCD]'
+      } ${onClick ? 'cursor-pointer' : 'cursor-default'} ${over ? 'bg-[#F4F1EA] ring-2 ring-[#9A2129]' : 'bg-[#EFE9DD]'}`}
     >
       {label ? (
-        <span className="text-[11px] font-extrabold text-[#1A2238]">{label}</span>
+        <span className="text-[11px] font-extrabold text-[#1E1E1E]">{label}</span>
       ) : def ? (
         <Thumb def={def} textClass="text-[10px] sm:text-[8.5px]" />
       ) : (
-        <span className="text-[14px] text-[#8A8DA0]">+</span>
+        <span className="text-[14px] text-[#6E685E]">+</span>
       )}
     </button>
     {keyLabel && (
-      <span className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded bg-[#1A2238] text-[#FAF6EE] text-[9px] leading-[13px] font-black">
+      <span className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded bg-[#1E1E1E] text-[#F4F1EA] text-[9px] leading-[13px] font-black">
         {keyLabel}
       </span>
     )}
@@ -141,7 +141,7 @@ const LoadoutSlot: React.FC<SlotProps> = ({ def, keyLabel, label, fixed, target,
         type="button"
         onClick={onClear}
         aria-label={`${aria} 비우기`}
-        className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#FAF6EE] text-[#1A2238] border border-[#EADFC8] flex items-center justify-center cursor-pointer"
+        className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#F4F1EA] text-[#1E1E1E] border border-[#E3DCCD] flex items-center justify-center cursor-pointer"
       >
         <XIcon className="w-2.5 h-2.5" />
       </button>
@@ -237,10 +237,10 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         {/* exactly as wide as the manual loadout row (6 slots + 5 gaps); the detail pane gets the rest */}
         <div className="contents sm:flex sm:w-[calc(6*2.5rem+5*0.375rem)] shrink-0 sm:flex-col sm:gap-3">
           <div className="order-1 sm:order-none flex items-center justify-between">
-            <span className="text-[14px] font-extrabold text-[#1A2238]">
+            <span className="text-[14px] font-extrabold text-[#1E1E1E]">
               {CLASS_EMOJI[profile.classId]} {STARTER_CLASSES[profile.classId].name}
             </span>
-            <span className="text-[11px] font-bold text-[#8A8DA0] tabular-nums">
+            <span className="text-[11px] font-bold text-[#6E685E] tabular-nums">
               해금 {skills.filter((d) => isSkillUnlocked(d, profile.level)).length}/{skills.length}
             </span>
           </div>
@@ -263,32 +263,32 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
                   className={`relative w-full h-[60px] sm:w-[68px] sm:h-[68px] rounded-xl overflow-hidden border-2 select-none ${
                     draggable ? 'cursor-grab touch-none' : 'cursor-pointer'
                   } ${
-                    selected.id === def.id ? 'border-[#C8860D] shadow-[inset_0_0_0_1px_#C8860D]' : 'border-[#EADFC8] hover:border-[#EADFC8]'
+                    selected.id === def.id ? 'border-[#9A2129] shadow-[inset_0_0_0_1px_#9A2129]' : 'border-[#E3DCCD] hover:border-[#E3DCCD]'
                   }`}
                 >
                   <Thumb def={def} textClass="text-[10.5px] pt-2.5" className={open ? '' : 'grayscale opacity-45'} />
                   <span
-                    className={`absolute top-0 right-0 px-1 rounded-bl-md bg-[#FAF6EE] text-[10px] leading-[14px] font-extrabold tabular-nums ${
-                      open ? 'text-[#1A2238]' : 'text-[#8A8DA0]'
+                    className={`absolute top-0 right-0 px-1 rounded-bl-md bg-[#F4F1EA] text-[10px] leading-[14px] font-extrabold tabular-nums ${
+                      open ? 'text-[#1E1E1E]' : 'text-[#6E685E]'
                     }`}
                   >
                     Lv.{def.unlockLevel}
                   </span>
                   {def.slotType === 'ultimate' && (
-                    <span className="absolute top-0 left-0.5 text-[11px] text-[#C8860D]">✦</span>
+                    <span className="absolute top-0 left-0.5 text-[11px] text-[#9A2129]">✦</span>
                   )}
                   {newSkillIds.has(def.id) && !skillLoadout.includes(def.id) && (
-                    <span className="absolute bottom-0 inset-x-0 bg-[#C8860D] text-[#FAF6EE] text-[9px] font-black">NEW</span>
+                    <span className="absolute bottom-0 inset-x-0 bg-[#9A2129] text-[#F4F1EA] text-[9px] font-black">NEW</span>
                   )}
                 </button>
               );
             })}
           </div>
 
-          <div className="order-4 sm:order-none border-t border-[#EADFC8] pt-2.5">
-            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5 flex justify-between">
+          <div className="order-4 sm:order-none border-t border-[#E3DCCD] pt-2.5">
+            <div className="text-[11px] font-extrabold text-[#6E685E] tracking-[0.02em] mb-1.5 flex justify-between">
               <span>자동 사냥</span>
-              <span className="text-[#C8860D]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
+              <span className="text-[#9A2129]">· 스킬 피해 +{Math.round((AUTO_SKILL_POWER_BONUS - 1) * 100)}%</span>
             </div>
             <div className="grid grid-cols-6 gap-1.5 sm:flex">
               <LoadoutSlot def={null} label="기본" fixed aria="자동 기본 공격" />
@@ -303,8 +303,8 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
               <LoadoutSlot {...ultimateSlot} aria="자동 필살기" />
             </div>
           </div>
-          <div className="order-4 sm:order-none border-t border-[#EADFC8] pt-2.5">
-            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5">수동 던전 · 보스</div>
+          <div className="order-4 sm:order-none border-t border-[#E3DCCD] pt-2.5">
+            <div className="text-[11px] font-extrabold text-[#6E685E] tracking-[0.02em] mb-1.5">수동 던전 · 보스</div>
             <div className="grid grid-cols-6 gap-1.5 pb-1.5 sm:flex">
               <LoadoutSlot def={null} label="기본" keyLabel={COMBAT_KEYS.BASIC_ATTACK_LABEL} fixed aria="수동 기본 공격" />
               {skillLoadout.map((id, i) => (
@@ -323,51 +323,51 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         </div>
 
         {/* Right: the selected skill */}
-        <div className="order-3 sm:order-none flex-1 min-w-0 sm:border-l sm:border-[#EADFC8] sm:pl-4 flex flex-col">
+        <div className="order-3 sm:order-none flex-1 min-w-0 sm:border-l sm:border-[#E3DCCD] sm:pl-4 flex flex-col">
           <div className="flex items-start gap-3">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 mb-1">
-                <span className="px-1.5 py-px rounded bg-[#F3ECDD] text-[10.5px] font-bold text-[#8A8DA0]">{kindTag(selected)}</span>
+                <span className="px-1.5 py-px rounded bg-[#EFE9DD] text-[10.5px] font-bold text-[#6E685E]">{kindTag(selected)}</span>
                 {selected.slotType === 'ultimate' && (
-                  <span className="px-1.5 py-px rounded bg-[#C8860D] text-[10.5px] font-bold text-[#FAF6EE]">필살기</span>
+                  <span className="px-1.5 py-px rounded bg-[#9A2129] text-[10.5px] font-bold text-[#F4F1EA]">필살기</span>
                 )}
-                <span className={`text-[10.5px] font-bold tabular-nums ${unlocked ? 'text-[#8A8DA0]' : 'text-[#8A8DA0]'}`}>
+                <span className={`text-[10.5px] font-bold tabular-nums ${unlocked ? 'text-[#6E685E]' : 'text-[#6E685E]'}`}>
                   Lv.{selected.unlockLevel}
                 </span>
               </div>
-              <div className="text-[22px] font-extrabold text-[#1A2238] leading-tight">{selected.name}</div>
+              <div className="text-[22px] font-extrabold text-[#1E1E1E] leading-tight">{selected.name}</div>
               <div className="flex gap-1.5 mt-2 tabular-nums">
-                <span className="px-2 py-0.5 rounded-md bg-[#F3ECDD] text-[12px] font-bold text-[#1A2238]">MP {selected.mpCost}</span>
-                <span className="px-2 py-0.5 rounded-md bg-[#F3ECDD] text-[12px] font-bold text-[#1A2238]">쿨다운 {selected.cooldownSec}초</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#EFE9DD] text-[12px] font-bold text-[#1E1E1E]">MP {selected.mpCost}</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#EFE9DD] text-[12px] font-bold text-[#1E1E1E]">쿨다운 {selected.cooldownSec}초</span>
               </div>
-              <p className="text-[13px] leading-relaxed text-[#1A2238] mt-2.5 break-keep">{selected.description}</p>
+              <p className="text-[13px] leading-relaxed text-[#1E1E1E] mt-2.5 break-keep">{selected.description}</p>
             </div>
             <div className="w-20 sm:w-32 shrink-0">
-              <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl overflow-hidden border border-[#EADFC8]">
+              <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl overflow-hidden border border-[#E3DCCD]">
                 <Thumb def={selected} textClass="text-[12px] sm:text-[16px]" className={unlocked ? '' : 'grayscale opacity-50'} />
               </div>
             </div>
           </div>
 
-          <div className="mt-3.5 rounded-xl bg-[#F3ECDD] px-3.5 py-3">
-            <div className="text-[11px] font-extrabold text-[#8A8DA0] tracking-[0.02em] mb-1.5">효과</div>
-            <div className="space-y-1 text-[13px] font-bold text-[#1A2238] tabular-nums">
+          <div className="mt-3.5 rounded-xl bg-[#EFE9DD] px-3.5 py-3">
+            <div className="text-[11px] font-extrabold text-[#6E685E] tracking-[0.02em] mb-1.5">효과</div>
+            <div className="space-y-1 text-[13px] font-bold text-[#1E1E1E] tabular-nums">
               {effectLines(selected).map((line) => (
                 <div key={line} className="flex items-center gap-1.5">
-                  <span className="w-1 h-1 rounded-full bg-[#C8860D] shrink-0" />
+                  <span className="w-1 h-1 rounded-full bg-[#9A2129] shrink-0" />
                   {line}
                 </div>
               ))}
             </div>
-            <div className="mt-2.5 pt-2 border-t border-[#EADFC8] flex justify-between gap-2 text-[12px]">
-              <span className="font-bold text-[#8A8DA0] shrink-0">자동 사용</span>
-              <span className="font-semibold text-[#1A2238] text-right">{autoRuleText(selected)}</span>
+            <div className="mt-2.5 pt-2 border-t border-[#E3DCCD] flex justify-between gap-2 text-[12px]">
+              <span className="font-bold text-[#6E685E] shrink-0">자동 사용</span>
+              <span className="font-semibold text-[#1E1E1E] text-right">{autoRuleText(selected)}</span>
             </div>
           </div>
 
-          <p className="mt-auto pt-3 text-[11px] text-[#8A8DA0] leading-snug">
+          <p className="mt-auto pt-3 text-[11px] text-[#6E685E] leading-snug">
             {!unlocked ? (
-              <span className="inline-flex items-center gap-1 font-bold text-[#8A8DA0]">
+              <span className="inline-flex items-center gap-1 font-bold text-[#6E685E]">
                 <Lock className="w-3 h-3" /> Lv.{selected.unlockLevel}에 해금됩니다.
               </span>
             ) : selected.slotType === 'ultimate' ? (
@@ -382,7 +382,7 @@ export const SkillModal: React.FC<Props> = ({ profile, newSkillIds, onClose, onE
         dragged &&
         createPortal(
           <div
-            className="fixed z-[70] w-14 h-14 rounded-xl overflow-hidden border border-[#C8860D] shadow-lg pointer-events-none opacity-90"
+            className="fixed z-[70] w-14 h-14 rounded-xl overflow-hidden border border-[#9A2129] shadow-lg pointer-events-none opacity-90"
             style={{ left: drag.x - 28, top: drag.y - 28 }}
           >
             <Thumb def={dragged} textClass="text-[10px]" />

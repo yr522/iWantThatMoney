@@ -43,20 +43,20 @@ export const AttendanceGrid: React.FC<Props> = ({ daysDone, claimedToday, onClai
             isFinal ? 'col-start-4 row-start-1 row-span-2' : ''
           } ${
             isNext
-              ? 'border-2 border-[#E5A032] bg-white'
+              ? 'border-2 border-[#B3262E] bg-white'
               : isFinal
                 ? 'border-[#C9AEF5] bg-white'
-                : 'border-[#EADFC8] bg-white'
+                : 'border-[#E3DCCD] bg-white'
           } ${isClaimable ? 'cursor-pointer hover:bg-[#FFF8E8]' : ''}`}
         >
           {isNext && (
-            <span className="absolute -top-2 left-1/2 -translate-x-1/2 z-10 whitespace-nowrap rounded-full bg-[#E5A032] px-2 text-[10px] leading-4 font-extrabold text-[#191610]">
+            <span className="absolute -top-2 left-1/2 -translate-x-1/2 z-10 whitespace-nowrap rounded-full bg-[#B3262E] px-2 text-[10px] leading-4 font-extrabold text-[#FBF5EE]">
               {isClaimable ? '받기' : 'NEXT'}
             </span>
           )}
           <span
             className={`block w-full rounded-t-[8px] py-1 text-[12px] font-extrabold ${
-              isFinal ? 'bg-[#6B3FB0] text-white' : 'bg-[#EFE8DA] text-[#4A5170]'
+              isFinal ? 'bg-[#6B3FB0] text-white' : 'bg-[#ECE6DA] text-[#4A453D]'
             }`}
           >
             {reward.day}일
@@ -79,7 +79,7 @@ export const AttendanceGrid: React.FC<Props> = ({ daysDone, claimedToday, onClai
                   key={kind}
                   className={`tabular-nums ${
                     kind === reward.main
-                      ? `font-extrabold text-[#1A2238] ${isFinal ? 'text-[13px]' : 'text-[11px]'}`
+                      ? `font-extrabold text-[#1E1E1E] ${isFinal ? 'text-[13px]' : 'text-[11px]'}`
                       : `font-semibold text-[#6B7280] ${isFinal ? 'text-[12px]' : 'text-[10px]'}`
                   }`}
                 >

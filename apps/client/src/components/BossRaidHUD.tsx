@@ -119,7 +119,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       onPointerUp={() => onMoveDir(0, 0)}
       onPointerLeave={() => onMoveDir(0, 0)}
       aria-label={label}
-      className="glass-circle w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center text-white active:bg-[#F2D694]/25 cursor-pointer touch-none"
+      className="glass-circle w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center text-white active:bg-[#9A2129]/25 cursor-pointer touch-none"
     >
       {icon}
     </button>
@@ -142,7 +142,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       <div className="pointer-events-auto absolute top-[max(0.5rem,env(safe-area-inset-top))] md:top-4 left-1/2 -translate-x-1/2 w-[min(46vw,460px)] max-sm:left-2 max-sm:translate-x-0 max-sm:w-[calc(100vw-11.5rem)] flex flex-col items-center gap-1.5 z-20">
         <div className="w-full glass glass-sparkle relative px-4 py-2">
           <div className="flex items-center justify-between text-xs font-bold mb-1">
-            <span className="text-[#F2D694] flex items-center gap-1.5 truncate">
+            <span className="text-[#EADFC6] flex items-center gap-1.5 truncate">
               <Flame className="w-4 h-4 text-[#FF9B7A] shrink-0" />
               <span className="truncate">{hud.bossName}</span>
             </span>
@@ -157,14 +157,14 @@ export const BossRaidHUD: React.FC<Props> = ({
             </div>
           </div>
           {hud.sealsAlive > 0 && (
-            <div className="text-[11px] font-semibold text-[#F2D694] mt-1 text-center">
+            <div className="text-[11px] font-semibold text-[#EADFC6] mt-1 text-center">
               🛡️ 황금 수호석 {hud.sealsAlive}개 생존 — 파괴 시 보스 피해 증가!
             </div>
           )}
         </div>
 
         {hud.patternAlert && (
-          <div className="px-4 py-1.5 rounded-full bg-[#5B1420]/85 border border-[#F2D694]/60 backdrop-blur-md text-xs font-bold text-[#FFE7B0] shadow-[0_0_24px_rgba(242,73,107,0.45)] animate-pulse text-center">
+          <div className="px-4 py-1.5 rounded-full bg-[#5B1420]/85 border border-[#EADFC6]/60 backdrop-blur-md text-xs font-bold text-[#FFE7B0] shadow-[0_0_24px_rgba(242,73,107,0.45)] animate-pulse text-center">
             {hud.patternAlert}
           </div>
         )}
@@ -173,12 +173,12 @@ export const BossRaidHUD: React.FC<Props> = ({
       {/* ================= TOP-RIGHT: TIME + EXIT TO PLAZA ================= */}
       <div className="pointer-events-auto absolute right-2 top-[max(0.5rem,env(safe-area-inset-top))] md:right-4 md:top-4 flex items-center gap-2 z-30">
         <div className="glass rounded-xl px-3 h-9 md:h-10 flex items-center gap-1.5 text-xs font-bold text-white tabular-nums">
-          <Clock className="w-3.5 h-3.5 text-[#9CC3FF]" />
+          <Clock className="w-3.5 h-3.5 text-[#EADFC6]" />
           <span>{formatTime(hud.elapsedSec)}</span>
         </div>
         <button
           onClick={handleRequestExit}
-          className="glass glass-pill h-9 md:h-10 px-3 md:px-3.5 text-xs font-bold text-[#F2D694] flex items-center gap-1 cursor-pointer hover:bg-[#1E2744]/85"
+          className="glass glass-pill h-9 md:h-10 px-3 md:px-3.5 text-xs font-bold text-[#EADFC6] flex items-center gap-1 cursor-pointer hover:bg-[#1E2744]/85"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> 광장 복귀
         </button>
@@ -188,7 +188,7 @@ export const BossRaidHUD: React.FC<Props> = ({
       <div className="pointer-events-none absolute inset-x-2 md:inset-x-4 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] md:bottom-6 flex items-end justify-between gap-1.5 sm:gap-2 z-20">
         {/* Compact Glass D-pad (touch & mouse) */}
         <div className="pointer-events-auto relative w-[94px] h-[94px] sm:w-[122px] sm:h-[122px] shrink-0 select-none">
-          <div className="absolute inset-2 rounded-full border border-[#F2D694]/25 bg-[rgba(17,23,41,0.38)] backdrop-blur-md" />
+          <div className="absolute inset-2 rounded-full border border-[#EADFC6]/25 bg-[rgba(17,23,41,0.38)] backdrop-blur-md" />
           <div className="relative grid grid-cols-3 place-items-center w-full h-full">
             <div />
             {dpadBtn(0, -1, <ChevronUp className="w-4 h-4" />, '위로 이동')}
@@ -216,7 +216,7 @@ export const BossRaidHUD: React.FC<Props> = ({
             const keyLabel = COMBAT_KEYS.SKILL_LABELS[idx];
             return (
               <div key={sk.id} className="relative shrink-0">
-                <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
                   {keyLabel}
                 </span>
                 <button
@@ -228,11 +228,11 @@ export const BossRaidHUD: React.FC<Props> = ({
                     isUlt ? 'ult-ring' : ''
                   } ${
                     isReady
-                      ? '!bg-gradient-to-b !from-[#FBE7B0] !via-[#E5BA64] !to-[#B98A36] !border-[#FFF5D6] !text-[#1A2238] shadow-[0_0_16px_rgba(242,214,148,0.55)]'
+                      ? '!bg-gradient-to-b !from-[#9A2129] !to-[#8A1C23] !border-[#FBF5EE] !text-[#FBF5EE] shadow-[0_0_14px_rgba(179,38,46,0.55)]'
                       : 'text-white/55'
                   }`}
                 >
-                  <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#5C3D0C]' : 'text-[#F2D694]'}`}>
+                  <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#5C3D0C]' : 'text-[#EADFC6]'}`}>
                     {isUlt ? '✦' : 'SKILL'}
                   </span>
                   <span className="text-[9.5px] font-extrabold leading-tight text-center mt-0.5 px-0.5 line-clamp-2">
@@ -240,7 +240,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                   </span>
                   {cd > 0 && (
                     <span
-                      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums"
+                      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums"
                       style={{
                         background: `conic-gradient(rgba(6,10,24,0.84) ${ratio * 360}deg, rgba(6,10,24,0.4) 0deg)`,
                       }}
@@ -275,19 +275,19 @@ export const BossRaidHUD: React.FC<Props> = ({
 
           {/* Dash (Space) */}
           <div className="relative shrink-0">
-            <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-1.5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[8.5px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+            <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-1.5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[8.5px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
               {COMBAT_KEYS.DASH_LABEL}
             </span>
             <button
               onClick={onDash}
               disabled={hud.dashCooldown > 0}
               aria-label="회피 대시 (Space)"
-              className="glass-circle relative w-11 h-11 md:w-[50px] md:h-[50px] text-[#9CC3FF] flex flex-col items-center justify-center cursor-pointer"
+              className="glass-circle relative w-11 h-11 md:w-[50px] md:h-[50px] text-[#EADFC6] flex flex-col items-center justify-center cursor-pointer"
             >
               <Wind className="w-4 h-4" />
               <span className="text-[9px] font-bold leading-none text-white mt-0.5">회피</span>
               {hud.dashCooldown > 0 && (
-                <span className="cooldown-veil absolute inset-0 flex items-center justify-center text-[11px] font-bold text-[#F2D694] tabular-nums">
+                <span className="cooldown-veil absolute inset-0 flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums">
                   {hud.dashCooldown.toFixed(1)}
                 </span>
               )}
@@ -298,7 +298,7 @@ export const BossRaidHUD: React.FC<Props> = ({
 
           {/* Basic Attack (J) — fixed key label so it never conflicts with Z skill */}
           <div className="relative shrink-0">
-            <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#FAF6EE] text-[#1A2238] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+            <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
               {COMBAT_KEYS.BASIC_ATTACK_LABEL}
             </span>
             <button
@@ -316,11 +316,11 @@ export const BossRaidHUD: React.FC<Props> = ({
 
       {/* ================= EARLY EXIT CONFIRMATION MODAL ================= */}
       {exitConfirmOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-sm p-6 text-center space-y-4">
             <div className="eyebrow">Boss Raid Exit</div>
-            <h3 className="font-editorial text-2xl text-[#1A2238]">중도 퇴장하시겠습니까?</h3>
-            <p className="text-xs text-[#4A5170] leading-relaxed">
+            <h3 className="font-editorial text-2xl text-[#1E1E1E]">중도 퇴장하시겠습니까?</h3>
+            <p className="text-xs text-[#4A453D] leading-relaxed">
               보스 레이드 토벌 중 퇴장하면 클리어 보상을 받을 수 없으며, 광장으로 돌아갑니다.
             </p>
             <div className="flex gap-2">
@@ -346,22 +346,22 @@ export const BossRaidHUD: React.FC<Props> = ({
 
       {/* ================= VICTORY & TIME-ATTACK RANKING ================= */}
       {hud.status === 'victory' && hud.reward && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-lg p-6 space-y-4 overflow-y-auto">
             <div className="text-center">
-              <div className="w-14 h-14 mx-auto rounded-full bg-[#1A2238] border border-[#F2D694] flex items-center justify-center mb-3 shadow-[0_0_0_4px_rgba(242,214,148,0.25)]">
-                <Trophy className="w-7 h-7 text-[#F2D694]" />
+              <div className="w-14 h-14 mx-auto rounded-full bg-[#1E1E1E] border border-[#EADFC6] flex items-center justify-center mb-3 shadow-[0_0_0_4px_rgba(242,214,148,0.25)]">
+                <Trophy className="w-7 h-7 text-[#EADFC6]" />
               </div>
               <div className="eyebrow">주간 보스 레이드 토벌 성공!</div>
-              <h3 className="font-editorial text-3xl text-[#1A2238] mt-1.5 tabular-nums">
+              <h3 className="font-editorial text-3xl text-[#1E1E1E] mt-1.5 tabular-nums">
                 클리어 타임 {formatTime(hud.clearTimeSec ?? hud.elapsedSec)}
               </h3>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div className="editorial-card p-3">
-                <div className="text-[10px] font-bold text-[#8A8DA0] uppercase tracking-wider">획득 재화</div>
-                <div className="font-bold text-[#1A2238] mt-1 tabular-nums">
+                <div className="text-[10px] font-bold text-[#6E685E] uppercase tracking-wider">획득 재화</div>
+                <div className="font-bold text-[#1E1E1E] mt-1 tabular-nums">
                   {rewardLocked ? '이번 주 보상 수령 완료' : <>+{hud.reward.gold}G · 강화석 +{hud.reward.enhanceStones} · 조각 +{hud.reward.starShards}</>}
                 </div>
               </div>
@@ -369,7 +369,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                 className="rarity-card relative overflow-hidden p-3"
                 style={{ ['--rarity' as string]: RARITY_META[hud.reward.epicDrop.rarity].color } as React.CSSProperties}
               >
-                <div className="text-[10px] font-bold text-[#B98A36] uppercase tracking-wider">확정 보스 장비 드랍!</div>
+                <div className="text-[10px] font-bold text-[#8A1C23] uppercase tracking-wider">확정 보스 장비 드랍!</div>
                 <div className="font-bold mt-1" style={{ color: RARITY_META[hud.reward.epicDrop.rarity].color }}>
                   {hud.reward.epicDrop.name}
                 </div>
@@ -377,18 +377,18 @@ export const BossRaidHUD: React.FC<Props> = ({
             </div>
 
             <div className="editorial-card p-3.5">
-              <div className="text-xs font-bold text-[#1A2238] mb-2">🏆 주간 보스 타임어택 랭킹 TOP 5</div>
-              <div className="divide-y divide-[#EADFC8]">
-                {!leaderboard.length && <div className="text-xs text-[#4A5170] px-2.5 py-2">이번 주 기록이 아직 없어요.</div>}
+              <div className="text-xs font-bold text-[#1E1E1E] mb-2">🏆 주간 보스 타임어택 랭킹 TOP 5</div>
+              <div className="divide-y divide-[#E3DCCD]">
+                {!leaderboard.length && <div className="text-xs text-[#4A453D] px-2.5 py-2">이번 주 기록이 아직 없어요.</div>}
                 {leaderboard.slice(0, 5).map((r, i) => (
                   <div
                     key={`${r.nickname}_${i}`}
                     className={`flex items-center justify-between text-xs px-2.5 py-2 ${
-                      r.isSelf ? 'bg-[#FBF3DF] rounded-lg font-bold text-[#7A5714]' : 'text-[#4A5170]'
+                      r.isSelf ? 'bg-[#F5EEE4] rounded-lg font-bold text-[#7A5714]' : 'text-[#4A453D]'
                     }`}
                   >
                     <span>
-                      <strong className="text-[#1A2238] tabular-nums">#{i + 1}</strong> {r.nickname}{' '}
+                      <strong className="text-[#1E1E1E] tabular-nums">#{i + 1}</strong> {r.nickname}{' '}
                       <span className="opacity-70">({r.className})</span>
                     </span>
                     <span className="font-semibold tabular-nums">{formatTime(r.clearTimeSec)}</span>
@@ -409,12 +409,12 @@ export const BossRaidHUD: React.FC<Props> = ({
 
       {/* ================= DEFEAT OVERLAY ================= */}
       {hud.status === 'defeat' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#0B1020]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
             <div className="eyebrow">Raid Failed</div>
-            <h3 className="font-editorial text-3xl text-[#1A2238]">보스 공략 실패</h3>
-            <p className="text-xs text-[#4A5170] leading-relaxed">
-              가방에서 장비를 장착·강화하거나, <strong className="text-[#1A2238]">동료 치유사 세라</strong>와 함께 다시 도전해 보세요!
+            <h3 className="font-editorial text-3xl text-[#1E1E1E]">보스 공략 실패</h3>
+            <p className="text-xs text-[#4A453D] leading-relaxed">
+              가방에서 장비를 장착·강화하거나, <strong className="text-[#1E1E1E]">동료 치유사 세라</strong>와 함께 다시 도전해 보세요!
             </p>
             <div className="flex gap-2">
               <button onClick={() => onExitPlaza(false)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">

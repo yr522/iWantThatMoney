@@ -44,8 +44,8 @@ export function OnlineStatus({ save, error, plazaLost }: Props) {
     return (
       <div role="alertdialog" aria-modal="true" aria-labelledby="online-stopped" className="fixed inset-0 z-[100] bg-[#121420]/75 flex items-center justify-center p-4">
         <div className="fantasy-panel w-full max-w-sm p-6 space-y-4 text-center">
-          <h2 id="online-stopped" className="text-[18px] font-extrabold text-[#1A2238]">{title}</h2>
-          <p className="text-[14px] leading-relaxed text-[#4A5170]">{text}</p>
+          <h2 id="online-stopped" className="text-[18px] font-extrabold text-[#1E1E1E]">{title}</h2>
+          <p className="text-[14px] leading-relaxed text-[#4A453D]">{text}</p>
           <button autoFocus onClick={() => location.reload()} className="fantasy-btn-gold w-full py-3 text-[14px] cursor-pointer">{button}</button>
         </div>
       </div>

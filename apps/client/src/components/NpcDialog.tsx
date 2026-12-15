@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import type { AvatarAppearance } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import seraStanding from '../assets/npc/sera_standing_temp.webp';
+
+/** 원화 스탠딩이 있는 NPC. 없으면 도트 아바타를 키워 쓴다. */
+const NPC_STANDING: Record<string, string> = {
+  npc_sera: seraStanding,
+};
 
 export interface NpcTalk {
   id: string;
@@ -66,16 +72,25 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
       <div className="relative w-full max-w-[640px]">
         {/* 스탠딩: 오른쪽, 창보다 앞(위)에 겹친다 */}
         <div className="pointer-events-none absolute bottom-0 right-2 z-10 sm:right-4">
-          <div className="origin-bottom scale-[0.8] sm:scale-100">
-            <AvatarPreviewCanvas appearance={talk.appearance} scale={4} state="idle" />
-          </div>
+          {NPC_STANDING[talk.id] ? (
+            <img
+              src={NPC_STANDING[talk.id]}
+              alt=""
+              draggable={false}
+              className="block h-[270px] w-auto max-w-none select-none sm:h-[400px]"
+            />
+          ) : (
+            <div className="origin-bottom scale-[0.8] sm:scale-100">
+              <AvatarPreviewCanvas appearance={talk.appearance} scale={4} state="idle" />
+            </div>
+          )}
         </div>
         {/* 이름표: 대사창 위에 따로 */}
         <div className="relative z-20 -mb-px ml-3 inline-block rounded-t-md border border-b-0 border-ui-line-strong bg-ui-panel-solid px-4 py-1 text-[14px] font-bold">
           {talk.name}
         </div>
         <section
-          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[130px] sm:pr-[200px]"
+          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[150px] sm:pr-[290px]"
           onClick={advance}
         >
           <p className="min-h-[3.2em] text-[14px] leading-relaxed">

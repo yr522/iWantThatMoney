@@ -7,9 +7,6 @@ import postmark from '../assets/mail/postmark.webp';
 export const pointButton =
   'w-full rounded-[var(--ui-radius)] bg-ui-point text-ui-point-ink font-bold py-2.5 text-[13px] hover:bg-ui-point-hover cursor-pointer disabled:bg-ui-raised-2 disabled:text-ui-text-3 disabled:cursor-default';
 
-/** Background of system reward mail: a cool ledger blue-grey, so it never looks like a letter on plain paper. */
-export const REWARD_PAPER = 'color-mix(in srgb, var(--theme-main) 82%, #5B6B86)';
-
 /**
  * A set of ids remembered on this device (which mail was opened, which reward mail was cleared).
  * Losing it only makes old mail look new again; the server is not involved.

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { WELCOME_MAIL } from '@moratorium/shared';
-import { MailRow, MailSplit, ReadingPane, REWARD_PAPER, TrashButton, mailState, pointButton } from './MailParts';
+import { PAPERS, WELCOME_MAIL } from '@moratorium/shared';
+import { MailRow, MailSplit, ReadingPane, TrashButton, mailState, pointButton } from './MailParts';
 
 export interface RewardMailProps {
   /** Pending idle reward, or null when there is none. */
@@ -91,7 +91,8 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
           title={cur.title}
           meta={[['보낸 사람', cur.from], ['만료', cur.exp]]}
           body={cur.msg}
-          paper={REWARD_PAPER}
+          paper={PAPERS[0].color}
+          stamp
           attachments={cur.rewards}
           claimed={isClaimed(cur)}
           action={

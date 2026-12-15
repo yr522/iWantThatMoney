@@ -47,7 +47,7 @@ export function mailState(read: boolean, hasItems: boolean, claimed: boolean): M
 export function MailSplit({ list, pane }: { list: React.ReactNode; pane: React.ReactNode }) {
   return (
     <div className="flex gap-3 h-full min-h-0 max-sm:flex-col">
-      <ul className="w-[36%] max-sm:w-full max-sm:max-h-[150px] shrink-0 space-y-1.5 overflow-y-auto no-scrollbar">{list}</ul>
+      <ul className="w-[36%] max-sm:w-full max-sm:max-h-[108px] shrink-0 space-y-1.5 overflow-y-auto no-scrollbar">{list}</ul>
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">{pane}</div>
     </div>
   );

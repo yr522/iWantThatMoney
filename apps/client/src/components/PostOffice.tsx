@@ -64,7 +64,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
   };
   const tabs:[View,string][]=[['reward','보상 우편 '+rewardCount],['read','받은 편지 '+inbox.length],...(compose?[['write','편지 쓰기'] as [View,string]]:[])];
 
-  return <DraggableModalShell title={compose?'마을 우체통':'우편'} eyebrow="Post Office" variant="reward" tone="theme" onClose={()=>{if(!busy)onClose();}}>
+  return <DraggableModalShell title={compose?'마을 우체통':'우편'} eyebrow="Post Office" variant="post" tone="theme" onClose={()=>{if(!busy)onClose();}}>
     <div className="h-full flex flex-col gap-3 text-[13px] text-ui-text">
       <nav role="tablist" className="flex shrink-0 border-b border-ui-line">
         {tabs.map(([id,name])=>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { WELCOME_MAIL } from '@moratorium/shared';
-import { MailRow, MailSplit, ReadingPane, REWARD_PAPER, mailState, pointButton } from './MailParts';
+import { MailRow, MailSplit, ReadingPane, REWARD_PAPER, TrashButton, mailState, pointButton } from './MailParts';
 
 export interface RewardMailProps {
   /** Pending idle reward, or null when there is none. */
@@ -13,6 +13,8 @@ export interface RewardMailProps {
 interface ReadState {
   read: Set<string>;
   markRead: (id: string) => void;
+  hidden: Set<string>;
+  hide: (id: string) => void;
 }
 
 interface MailEntry {
@@ -33,6 +35,8 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
   onClaimWelcome,
   read,
   markRead,
+  hidden,
+  hide,
 }) => {
   const [selectedId, setSelectedId] = useState('');
 
@@ -58,10 +62,14 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
       exp: 'D-13',
       msg: '모라토리엄 : 빌린 낮의 도시에 오신 것을 환영합니다. 즐거운 모험 되세요!',
     },
-  ];
+  ].filter((m) => !hidden.has(m.id));
 
   const cur = mails.find((m) => m.id === selectedId) ?? mails[0];
-  React.useEffect(() => markRead(cur.id), [cur.id, markRead]);
+  const curId = cur?.id;
+  React.useEffect(() => {
+    if (curId) markRead(curId);
+  }, [curId, markRead]);
+  if (!cur) return <p className="h-full flex items-center justify-center font-bold text-ui-text-2">받은 보상 우편이 없습니다.</p>;
   const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
   const claim = (m: MailEntry) => (m.isOffline ? onClaimOfflineReward() : onClaimWelcome());
 
@@ -81,7 +89,7 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
       pane={
         <ReadingPane
           title={cur.title}
-          meta={`${cur.from} · 만료 ${cur.exp}`}
+          meta={[`보낸 사람 · ${cur.from}`, `만료 ${cur.exp}`]}
           body={cur.msg}
           paper={REWARD_PAPER}
           attachments={cur.rewards}
@@ -90,6 +98,7 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
               {isClaimed(cur) ? '받기 완료' : '보상 받기'}
             </button>
           }
+          footer={<TrashButton disabled={!isClaimed(cur)} hint="보상을 받은 뒤에 지울 수 있어요" onDelete={() => hide(cur.id)} />}
         />
       }
     />

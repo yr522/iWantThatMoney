@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 
 /** Shared pieces for the post office: one list on the left, one reading pane on the right. */
 
@@ -9,21 +10,20 @@ export const pointButton =
 export const REWARD_PAPER = 'color-mix(in srgb, var(--theme-main) 82%, #5B6B86)';
 
 /**
- * Which mail this device has opened. Kept on the device (not the server) per character;
- * losing it only makes old mail look unread again.
+ * A set of ids remembered on this device (which mail was opened, which reward mail was cleared).
+ * Losing it only makes old mail look new again; the server is not involved.
  */
-export function useReadMail(owner: string) {
-  const key = 'moratorium_mail_read_v1:' + owner;
-  const [read, setRead] = useState<Set<string>>(() => {
+export function useDeviceSet(key: string) {
+  const [set, setSet] = useState<Set<string>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]);
     } catch {
       return new Set();
     }
   });
-  const markRead = useCallback(
+  const add = useCallback(
     (id: string) =>
-      setRead((prev) => {
+      setSet((prev) => {
         if (prev.has(id)) return prev;
         const next = new Set(prev).add(id);
         try {
@@ -35,7 +35,7 @@ export function useReadMail(owner: string) {
       }),
     [key],
   );
-  return { read, markRead };
+  return { set, add };
 }
 
 export type MailState = 'unread' | 'waiting' | 'claimed' | 'read';
@@ -55,11 +55,16 @@ export function MailSplit({ list, pane }: { list: React.ReactNode; pane: React.R
   );
 }
 
-const TAG: Record<MailState, { text: string; cls: string } | null> = {
-  unread: { text: '새 우편', cls: 'bg-ui-point text-ui-point-ink' },
-  waiting: { text: '받기 전', cls: 'border border-ui-text text-ui-text' },
-  claimed: { text: '받음', cls: 'bg-ui-raised-2 text-ui-text-3' },
-  read: null,
+/**
+ * The row's colour alone says where the mail stands (no tag text):
+ * unread = bright paper, bold title · waiting = red tint (something left to take)
+ * · read = plain · taken = dimmed.
+ */
+const ROW: Record<MailState, { box: string; title: string; sub: string }> = {
+  unread: { box: 'bg-ui-panel-solid border-ui-line-strong hover:bg-ui-raised', title: 'font-extrabold text-ui-text', sub: 'text-ui-text-2' },
+  waiting: { box: 'bg-ui-point-soft border-ui-point/40 hover:bg-ui-point-soft', title: 'font-bold text-ui-text', sub: 'text-ui-text-2' },
+  read: { box: 'bg-ui-raised border-ui-line hover:bg-ui-raised-2', title: 'font-medium text-ui-text-2', sub: 'text-ui-text-3' },
+  claimed: { box: 'bg-ui-sunken border-ui-line hover:bg-ui-raised-2', title: 'font-medium text-ui-text-3', sub: 'text-ui-text-3' },
 };
 
 interface RowProps {
@@ -72,29 +77,17 @@ interface RowProps {
 }
 
 export function MailRow({ title, from, when, active, state, onSelect }: RowProps) {
-  const tag = TAG[state];
-  const done = state === 'claimed' || state === 'read';
+  const r = ROW[state];
   return (
     <li>
       <button
         type="button"
         onClick={onSelect}
         aria-current={active || undefined}
-        className={`w-full text-left rounded-[var(--ui-radius)] border px-2.5 py-2 cursor-pointer ${
-          active ? 'border-ui-text bg-ui-panel-solid' : done ? 'border-ui-line bg-ui-sunken hover:bg-ui-hover' : 'border-ui-line-strong bg-ui-panel-solid hover:bg-ui-hover'
-        }`}
+        className={`w-full text-left rounded-[var(--ui-radius)] border px-2.5 py-2 cursor-pointer ${r.box} ${active ? '!border-ui-text ring-1 ring-ui-text' : ''}`}
       >
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`flex-1 min-w-0 text-[13px] truncate ${
-              state === 'unread' ? 'font-extrabold text-ui-text' : done ? 'font-medium text-ui-text-3' : 'font-bold text-ui-text-2'
-            }`}
-          >
-            {title}
-          </span>
-          {tag && <span className={`shrink-0 text-[10px] font-bold leading-none rounded-full px-1.5 py-1 ${tag.cls}`}>{tag.text}</span>}
-        </div>
-        <div className="text-[11px] text-ui-text-3 truncate mt-0.5">
+        <div className={`text-[13px] truncate ${r.title}`}>{title}</div>
+        <div className={`text-[11px] truncate mt-0.5 ${r.sub}`}>
           {from} · {when}
         </div>
       </button>
@@ -102,13 +95,44 @@ export function MailRow({ title, from, when, active, state, onSelect }: RowProps
   );
 }
 
+/** Trash icon in a darker box. Asks once more before deleting; disabled while something is still untaken. */
+export function TrashButton({ disabled, hint, onDelete }: { disabled?: boolean; hint?: string; onDelete: () => void }) {
+  const [ask, setAsk] = useState(false);
+  if (ask)
+    return (
+      <div className="flex items-center gap-2 text-[12px]">
+        <span className="text-ui-text-2">지울까요?</span>
+        <button type="button" onClick={() => setAsk(false)} className="px-2.5 py-1.5 rounded-[var(--ui-radius)] text-ui-text-2 hover:bg-ui-hover cursor-pointer">
+          취소
+        </button>
+        <button type="button" onClick={onDelete} className="px-2.5 py-1.5 rounded-[var(--ui-radius)] bg-ui-danger text-ui-point-ink font-bold cursor-pointer">
+          삭제
+        </button>
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      aria-label="편지 삭제"
+      title={disabled ? hint : '편지 삭제'}
+      disabled={disabled}
+      onClick={() => setAsk(true)}
+      className="p-2 rounded-[var(--ui-radius)] bg-ui-raised-2 border border-ui-line-strong text-ui-text-2 hover:bg-ui-line hover:text-ui-text cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+    >
+      <Trash2 className="w-4 h-4" />
+    </button>
+  );
+}
+
 interface PaneProps {
   title: string;
-  meta: string;
+  /** Right-aligned lines under the title, one per line. */
+  meta: string[];
   body: string;
   paper?: string;
   attachments: string[];
   action?: React.ReactNode;
+  /** Kept apart from the action so the delete button is not hit by mistake. */
   footer?: React.ReactNode;
 }
 
@@ -119,8 +143,12 @@ export function ReadingPane({ title, meta, body, paper, attachments, action, foo
       style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
-        <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words">{title}</h3>
-        <div className="text-[11px] text-ui-text-3 mt-1">{meta}</div>
+        <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>
+        <div className="text-[11px] text-ui-text-3 mt-1.5 text-right space-y-0.5">
+          {meta.map((m) => (
+            <div key={m}>{m}</div>
+          ))}
+        </div>
       </header>
       <p className="flex-1 min-h-[60px] overflow-y-auto no-scrollbar whitespace-pre-wrap break-words text-[13px] leading-[1.75] text-ui-text pl-3 pr-1">
         {body}
@@ -138,7 +166,7 @@ export function ReadingPane({ title, meta, body, paper, attachments, action, foo
         </div>
       )}
       {action}
-      {footer}
+      {footer && <div className="flex justify-end mt-2">{footer}</div>}
     </article>
   );
 }

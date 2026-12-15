@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { RewardMails, type RewardMailProps } from './RewardMails';
-import { MailRow, MailSplit, ReadingPane, mailState, pointButton, useReadMail } from './MailParts';
+import { MailRow, MailSplit, ReadingPane, TrashButton, mailState, pointButton, useDeviceSet } from './MailParts';
 import { messageOf, RequestError } from '../network/api';
 import type { OnlineSession } from '../network/online';
 
@@ -27,7 +27,8 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   const [confirm,setConfirm]=useState(false);
-  const {read,markRead}=useReadMail(p.nickname);
+  const {set:read,add:markRead}=useDeviceSet('moratorium_mail_read_v1:'+p.nickname);
+  const {set:hidden,add:hide}=useDeviceSet('moratorium_mail_hidden_v1:'+p.nickname);
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
   useEffect(()=>{if(view==='read' && letter) markRead(letter.id);},[view,letter?.id,markRead]);
@@ -73,7 +74,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
       {busy && <p role="status" className="shrink-0 font-bold text-ui-text-2">우체국에서 확인하는 중이에요…</p>}
       {notice && <p role="status" className="shrink-0 font-bold text-ui-text">{notice}</p>}
       <div className="flex-1 min-h-0">
-      {view==='reward' ? <RewardMails {...rewards} read={read} markRead={markRead} /> : view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0 h-full overflow-y-auto no-scrollbar">
+      {view==='reward' ? <RewardMails {...rewards} read={read} markRead={markRead} hidden={hidden} hide={hide} /> : view==='write' ? <fieldset disabled={busy} className="space-y-2 min-w-0 h-full overflow-y-auto no-scrollbar">
         <div className="flex gap-2">
           <input aria-label="받는 분" placeholder="받는 분 닉네임" maxLength={40} className={field} value={draft.to} onChange={e=>update({to:e.target.value})}/>
           <button className={quiet+' shrink-0'} onClick={()=>update({to:p.nickname})}>내게 쓰기</button>
@@ -120,14 +121,11 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
           list={inbox.map(l=><MailRow key={l.id} title={l.title} from={l.from} when={shortDate(l.at)} active={l.id===letter.id}
             state={mailState(read.has(l.id),l.items.length>0,!!l.claimed)} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
           pane={<ReadingPane title={letter.title} paper={paper.color}
-            meta={`${letter.from} · ${new Date(letter.at).toLocaleDateString('ko-KR')}`}
+            meta={[`보낸 사람 · ${letter.from}`, `받은 날 · ${new Date(letter.at).toLocaleDateString('ko-KR')}`]}
             body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)}
             action={letter.items.length>0 && <button disabled={busy || letter.claimed} className={pointButton} onClick={()=>transact('claim')}>
               {letter.claimed ? '받기 완료' : '첨부 받기'}</button>}
-            footer={(letter.claimed || !letter.items.length) && <div className="flex gap-3 justify-end text-[12px]">
-              {confirm && <button className="text-ui-text-2 cursor-pointer" onClick={()=>setConfirm(false)}>취소</button>}
-              <button disabled={busy} className={'font-bold cursor-pointer '+(confirm?'text-ui-danger':'text-ui-text-3 hover:text-ui-text-2')}
-                onClick={()=>confirm?transact('remove'):setConfirm(true)}>{confirm?'삭제 확정':'편지 삭제'}</button></div>}/>}
+            footer={<TrashButton key={letter.id} disabled={busy || (letter.items.length>0 && !letter.claimed)} hint="첨부를 받은 뒤에 지울 수 있어요" onDelete={()=>transact('remove')}/>}/>}
         />}
       </div>
     </div>

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Menu } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, EquipmentItem } from '@moratorium/shared';
 import {
   BAG_MAX_SLOTS,
@@ -20,7 +21,7 @@ import { GearIcon } from './GameIcon';
 import { DetailStrip, ItemCell, bagCard } from './BagParts';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 
-import { BagContents, Filters, type BagActions } from './BagContents';
+import { BagContents, type BagActions } from './BagContents';
 
 const sections = ['장비', '소비', '재료', '아바타'] as const;
 interface Props extends BagActions {
@@ -189,20 +190,7 @@ export const InventoryModal: React.FC<Props> = ({
     >
       {/* ================= BAG ================= */}
       {tab === 'bag' && (
-        <nav className="grid grid-cols-4 gap-1 bg-ui-sunken p-1 rounded-xl mb-3" aria-label="가방 분류">
-          {sections.map(s => (
-            <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
-              className={'h-10 rounded-lg font-bold text-sm cursor-pointer ' + (section === s
-                ? 'bg-ui-text text-ui-panel-solid shadow-sm' : 'text-ui-text-2')}>{s}</button>
-          ))}
-        </nav>
-      )}
-      {tab === 'bag' && section !== '장비' && (
-        <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />
-      )}
-      {tab === 'bag' && section === '장비' && (
-        <div className="flex flex-col gap-3 text-ui-text md:min-h-[460px]">
-          <div className="flex flex-col sm:flex-row gap-4">
+        <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[440px]">
             {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
             <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
               <div className="flex items-stretch justify-center gap-2">
@@ -217,7 +205,7 @@ export const InventoryModal: React.FC<Props> = ({
                     <div className="flex flex-col gap-1.5">
                       {col.map((slot) => {
                         const eq = equipped[slot];
-                        const isSel = Boolean(sel?.equipped && sel.item.slot === slot);
+                        const isSel = Boolean(section === '장비' && sel?.equipped && sel.item.slot === slot);
                         const size = 'w-[52px] h-[52px] sm:w-14 sm:h-14';
                         return eq ? (
                           <ItemCell
@@ -225,7 +213,7 @@ export const InventoryModal: React.FC<Props> = ({
                             className={size}
                             selected={isSel}
                             title={slotTip(eq)}
-                            onClick={() => setSelected({ item: eq, equipped: true })}
+                            onClick={() => { setSection('장비'); setSelected({ item: eq, equipped: true }); }}
                             bar={RARITY_META[eq.rarity].color}
                             topRight={`+${eq.enhanceLevel}`}
                           >
@@ -255,8 +243,23 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
             </section>
 
-            {/* 오른쪽: 보관 격자(작은 칸) 아래에 상세 정보 */}
-            <section className="flex-1 min-w-0 flex flex-col gap-3" aria-label="보유 아이템">
+            <section className="flex-1 min-w-0 flex flex-col gap-3" aria-label="가방">
+              {/* 분류 탭: 예전 전체/무기/방어구/장신구 필터 자리. 오른쪽 ≡ 는 분류 옵션 자리(기능은 아직 없음) */}
+              <div className="flex items-center gap-1.5">
+                <nav className="flex-1 grid grid-cols-4 gap-1 bg-ui-sunken p-1 rounded-xl" aria-label="가방 분류">
+                  {sections.map(s => (
+                    <button key={s} type="button" aria-pressed={section === s} onClick={() => setSection(s)}
+                      className={'h-8 rounded-lg font-bold text-[13px] cursor-pointer ' + (section === s
+                        ? 'bg-ui-text text-ui-panel-solid shadow-sm' : 'text-ui-text-2')}>{s}</button>
+                  ))}
+                </nav>
+                <button type="button" disabled title="분류 옵션 (준비 중)" aria-label="분류 옵션"
+                  className="ui-btn-sub w-8 h-8 shrink-0 flex items-center justify-center">
+                  <Menu className="w-4 h-4" />
+                </button>
+              </div>
+              {section === '장비' ? (
+                <>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">장비 보관 ({inventory.length}/{BAG_MAX_SLOTS})</span>
                 <label className="flex items-center gap-1.5 text-[12px] font-semibold text-ui-text-2 cursor-pointer select-none">
@@ -272,8 +275,6 @@ export const InventoryModal: React.FC<Props> = ({
                   <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-7 px-2.5 text-[11px]">일괄 분해</button>
                 )}
               </div>
-              <Filters values={['전체', '무기', '방어구', '장신구']} current={filter}
-                select={value => { setFilter(value); setSelected(null); }} />
               <div className="max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll">
               <div className="grid grid-cols-8 gap-1">
                 {bagGridSlots.map((item, idx) => {
@@ -364,8 +365,11 @@ export const InventoryModal: React.FC<Props> = ({
                   <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-1 h-9 text-[13px]">판매</button>
                 </>))}
               />
+                </>
+              ) : (
+                <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />
+              )}
             </section>
-          </div>
         </div>
       )}
 

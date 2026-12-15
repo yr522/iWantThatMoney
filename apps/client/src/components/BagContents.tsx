@@ -132,7 +132,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
   const look = c ? { ...applyCosmetic(profile.appearance, c.slot, c.id),
     hiddenCosmetics: { ...profile.appearance.hiddenCosmetics, [c.slot]: false } } : profile.appearance;
   const groups = section === '소비' ? ['물약', '요리', '편지지'] : [...new Set(all.map(e => e.kind))];
-  return <div className="text-ui-text flex flex-col md:min-h-[460px]">
+  return <div className="text-ui-text flex flex-col flex-1 min-h-0">
     <Filters values={['전체', ...groups]} current={filter} select={v => { setFilter(v); setKey(''); }} />
     {section === '소비' && active && <div className="flex justify-between gap-2 rounded-xl bg-ui-point-soft border border-ui-point text-ui-point text-xs font-bold p-3 mb-3">
       <span>{active.name} 적용 중</span><span className="tabular-nums">{Math.floor(remaining / 60000)}분 {Math.floor(remaining / 1000) % 60}초 남음</span>
@@ -150,6 +150,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
       </div>
       </div>
       <div className="mt-auto"><DetailStrip
+        stacked
         icon={item.icon}
         head={<>{item.kind}{item.count != null && ` · 보유 ${item.count}개`}{wearing && ' · 착용 중'}</>}
         title={item.name}

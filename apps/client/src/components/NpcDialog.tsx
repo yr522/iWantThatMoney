@@ -69,7 +69,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
       aria-label={`${talk.name}와의 대화`}
       className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--ui-scrim)] px-3 pb-[104px]"
     >
-      <div className="relative w-full max-w-[640px]">
+      <div className="relative w-full max-w-[720px]">
         {/* 스탠딩: 오른쪽, 창보다 앞(위)에 겹친다 */}
         <div className="pointer-events-none absolute bottom-0 -right-2 z-10 sm:-right-5">
           {NPC_STANDING[talk.id] ? (
@@ -77,7 +77,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
               src={NPC_STANDING[talk.id]}
               alt=""
               draggable={false}
-              className="block h-[270px] w-auto max-w-none select-none sm:h-[400px]"
+              className="block h-[320px] w-auto max-w-none select-none sm:h-[500px]"
             />
           ) : (
             <div className="origin-bottom scale-[0.8] sm:scale-100">
@@ -90,18 +90,18 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
           {talk.name}
         </div>
         <section
-          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[170px] sm:pr-[266px]"
+          className="ui-panel relative min-h-[130px] sm:min-h-[180px] cursor-pointer px-7 pb-3 pt-4 pr-[170px] sm:pr-[310px]"
           onClick={advance}
         >
-          <p className="min-h-[3.2em] text-[14px] leading-relaxed">
+          <p className="min-h-[3.4em] text-[14px] sm:text-[17px] leading-relaxed">
             {text.slice(0, shown)}
             {!typing && !lastPage && <span aria-hidden className="ml-1 text-ui-text-3">▼</span>}
           </p>
-          <div className="mt-2 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px]" onClick={onAction}>
+          <div className="mt-3 flex justify-end gap-2 sm:-mr-[96px]" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px] sm:h-10 sm:px-6 sm:text-[15px]" onClick={onAction}>
               {talk.actionLabel}
             </button>
-            <button type="button" className="ui-btn-sub h-8 px-3 text-[13px]" onClick={onClose}>
+            <button type="button" className="ui-btn-sub h-8 px-3 text-[13px] sm:h-10 sm:px-5 sm:text-[15px]" onClick={onClose}>
               닫기
             </button>
           </div>

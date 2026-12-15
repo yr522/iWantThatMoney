@@ -193,16 +193,16 @@ export const InventoryModal: React.FC<Props> = ({
         <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[440px]">
             {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
             <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
-              <div className="flex-1 flex items-stretch gap-2 min-h-0">
+              <div className="flex items-stretch gap-2">
                 {[SLOT_LIST.slice(0, 4), SLOT_LIST.slice(4)].map((col, ci) => (
                   <React.Fragment key={ci}>
                     {ci === 1 && (
                       <div className="flex-1 min-w-0 max-sm:h-[264px] rounded-[10px] bg-ui-sunken border border-ui-line flex items-center justify-center overflow-hidden relative">
-                        <AvatarPreviewCanvas appearance={profile.appearance} scale={3.2} state="idle" />
+                        <AvatarPreviewCanvas appearance={profile.appearance} scale={3} state="idle" />
                         <div className="absolute inset-x-0 bottom-1.5 text-center text-[11px] font-bold text-ui-text-2 truncate px-1">{profile.nickname}</div>
                       </div>
                     )}
-                    <div className="flex flex-col justify-between gap-1.5">
+                    <div className="flex flex-col gap-1.5">
                       {col.map((slot) => {
                         const eq = equipped[slot];
                         const isSel = Boolean(section === '장비' && sel?.equipped && sel.item.slot === slot);
@@ -231,10 +231,10 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
 
               {/* 전투력 · 자동 장착: 캐릭터 바로 밑, 눈이 한 군데서 끝나도록 */}
-              <div className={`${card} flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-2.5`}>
+              <div className={`${card} flex-1 min-h-[72px] flex flex-col items-center justify-center gap-2 px-3 py-3`}>
                 <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
-                <span className="text-[20px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
-                <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-8 px-3 text-[12px]">
+                <span className="text-[32px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
+                <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-9 px-4 text-[13px] mt-1">
                   최적 장비 자동 장착
                 </button>
                 {bagNotice && (
@@ -298,6 +298,7 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
 
               {/* 상세 띠 */}
+              <div className="mt-auto">
               <DetailStrip
                 stacked
                 empty="선택한 아이템이 없습니다."
@@ -365,6 +366,7 @@ export const InventoryModal: React.FC<Props> = ({
                   <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-1 h-9 text-[13px]">판매</button>
                 </>))}
               />
+              </div>
                 </>
               ) : (
                 <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />

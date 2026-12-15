@@ -158,7 +158,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
           <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
           {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
-          {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-28 w-auto" />}
+          {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-24 w-auto" />}
         </>}
         actions={c ? <>
           <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-9 flex-1 text-[13px]"

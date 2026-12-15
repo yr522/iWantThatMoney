@@ -106,8 +106,9 @@ function MealControls({ entry, active, remaining, onEat }: {
   </div>;
 }
 
-export function BagContents({ section, profile, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile }) {
+export function BagContents({ section, profile, clearTick = 0, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile; clearTick?: number }) {
   const [key, setKey] = useState('');
+  useEffect(() => setKey(''), [clearTick]); // 창의 빈 곳을 누르면 선택 취소
   const [now, setNow] = useState(Date.now);
   const end = profile.activeBuff?.expiresAt ?? 0;
   useEffect(() => {
@@ -124,7 +125,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
   const active = remaining > 0 ? profile.activeBuff : null;
   const all = contents(profile, section);
   const entries = all;
-  const item = entries.find(e => e.key === key) ?? entries[0];
+  const item = entries.find(e => e.key === key); // 기본 선택 없음
   const c = item?.cosmetic;
   const layers = resolveAvatarLayers(profile.appearance);
   const wearing = c && layers.slots[c.slot] === c.id && !layers.hidden[c.slot];
@@ -139,12 +140,12 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
         <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">{section} 보관 ({entries.length}/{BAG_MAX_SLOTS})</span>
       </div>
-      <div className={gridBox}>
+      <div className={gridBox(Boolean(item))}>
         <div className={gridCols}>
           {Array.from({ length: Math.max(BAG_MAX_SLOTS, entries.length) }, (_, i) => {
             const e = entries[i];
             if (!e) return <EmptyCell key={`empty_${i}`} />;
-            return <ItemCell key={e.key} selected={item?.key === e.key} onClick={() => setKey(e.key)}
+            return <ItemCell key={e.key} selected={item?.key === e.key} onClick={() => setKey(k => k === e.key ? '' : e.key)}
               title={e.count != null ? `${e.name} × ${e.count.toLocaleString()}` : e.name}
               bottomRight={e.count != null ? `×${e.count.toLocaleString()}` : undefined}>
               {e.icon}
@@ -152,7 +153,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
           })}
         </div>
       </div>
-      <div className="flex-1 flex flex-col [&>section]:flex-1"><DetailStrip
+      {item && <div className="flex-1 flex flex-col [&>section]:flex-1"><DetailStrip
         stacked
         empty={section === '소비' ? '보유한 소비 아이템이 없습니다. 상점에서 사거나 제작에서 만들어 보세요.' : '보유한 아이템이 없습니다.'}
         icon={item?.icon}
@@ -173,7 +174,7 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
           </button>
           <button className="ui-btn-sub h-9 flex-1 text-[13px]" onClick={() => onLook(c.slot, look)}>옷장에서 보기</button>
         </> : undefined}
-      /></div>
+      /></div>}
     </div>
   </div>;
 }

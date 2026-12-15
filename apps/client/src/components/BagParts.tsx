@@ -88,8 +88,10 @@ export function DetailStrip({
 }
 
 /** 보관 격자: 가방 네 탭이 같은 상자·같은 열 수를 쓴다 (8열, 칸 56개). */
-export const gridBox = 'max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll';
-export const gridCols = 'grid grid-cols-8 gap-1';
+/** 선택한 게 있으면 격자는 148px 상자(아래에 상세 정보), 없으면 상세 칸이 사라진 자리까지 격자가 차지한다. */
+export const gridBox = (hasSelection: boolean) =>
+  hasSelection ? 'max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll' : 'flex-1 min-h-0 overflow-y-auto pr-1 ui-scroll';
+export const gridCols = 'grid grid-cols-8 gap-1 content-start';
 
 /** 비어 있는 보관 칸 */
 export function EmptyCell() {

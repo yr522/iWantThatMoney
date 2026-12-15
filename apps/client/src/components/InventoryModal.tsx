@@ -87,6 +87,7 @@ export const InventoryModal: React.FC<Props> = ({
   const [section, setSection] = useState<typeof sections[number]>('장비');
   const [filter, setFilter] = useState('전체');
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
+  const [clearTick, setClearTick] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
@@ -139,6 +140,17 @@ export const InventoryModal: React.FC<Props> = ({
     return enhanceCandidates[0] ?? null;
   }, [selected, equipped, gearItems, enhanceCandidates]);
 
+  // 가방 탭은 기본 선택이 없다(선택 안 함 = 상세 칸 없음). 강화 탭만 첫 장비를 기본으로 쓴다.
+  const bagSel = useMemo(() => {
+    if (!selected) return null;
+    if (selected.equipped) {
+      const cur = equipped[selected.item.slot];
+      return cur && cur.id === selected.item.id ? { item: cur, equipped: true } : null;
+    }
+    const cur = gearItems.find((i) => i.id === selected.item.id);
+    return cur ? { item: cur, equipped: false } : null;
+  }, [selected, equipped, gearItems]);
+
   const nextEnhanceRow = activeSelected ? (ENHANCE_TABLE.find((r) => r.level === activeSelected.item.enhanceLevel + 1) ?? null) : null;
 
   const activeStats = activeSelected ? getEffectiveItemStats(activeSelected.item) : null;
@@ -156,7 +168,7 @@ export const InventoryModal: React.FC<Props> = ({
   // 칸 56개(8열×7줄)를 모두 그린다. 예전 저장본이 더 들고 있으면 그만큼 늘려 보여준다.
   const bagGridSlots = Array.from({ length: Math.max(BAG_MAX_SLOTS, gearItems.length) }, (_, idx) => gearItems[idx] ?? null);
 
-  const sel = activeSelected;
+  const sel = tab === 'enhance' ? activeSelected : bagSel;
   const levelLocked = sel ? profile.level < (sel.item.levelReq ?? 1) : false;
 
   return (
@@ -191,7 +203,15 @@ export const InventoryModal: React.FC<Props> = ({
     >
       {/* ================= BAG ================= */}
       {tab === 'bag' && (
-        <div className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[420px]">
+        <div
+          className="flex flex-col sm:flex-row gap-4 text-ui-text md:min-h-[420px]"
+          onClick={(e) => {
+            // 버튼·입력·팝업·상세 칸 안을 누른 게 아니면(빈 곳) 선택 취소
+            if ((e.target as HTMLElement).closest('button, input, label, [role=dialog], [role=listbox], section[aria-label="선택한 아이템"]')) return;
+            setSelected(null);
+            setClearTick((t) => t + 1);
+          }}
+        >
             {/* 왼쪽: 캐릭터와 좌우 4칸씩. 장착 중은 보관 칸보다 크게 */}
             <section className="sm:w-[300px] shrink-0 flex flex-col gap-3" aria-label="장착 중">
               <div className="flex items-stretch gap-2">
@@ -214,7 +234,11 @@ export const InventoryModal: React.FC<Props> = ({
                             className={size}
                             selected={isSel}
                             title={slotTip(eq)}
-                            onClick={() => { setSection('장비'); setSelected({ item: eq, equipped: true }); }}
+                            onClick={() => {
+                              if (isSel) return setSelected(null);
+                              setSection('장비');
+                              setSelected({ item: eq, equipped: true });
+                            }}
                             bar={RARITY_META[eq.rarity].color}
                             topRight={`+${eq.enhanceLevel}`}
                           >
@@ -270,7 +294,7 @@ export const InventoryModal: React.FC<Props> = ({
                   onBulk={onBulkDismantle}
                 />
               </div>
-              <div className={gridBox}>
+              <div className={gridBox(Boolean(sel))}>
               <div className={gridCols}>
                 {bagGridSlots.map((item, idx) => {
                   if (!item) return <EmptyCell key={`empty_${idx}`} />;
@@ -281,7 +305,7 @@ export const InventoryModal: React.FC<Props> = ({
                       key={item.id}
                       selected={isSel}
                       title={slotTip(item)}
-                      onClick={() => setSelected({ item, equipped: false })}
+                      onClick={() => setSelected(isSel ? null : { item, equipped: false })}
                       bar={RARITY_META[item.rarity].color}
                       topLeft={up ? <span className="text-ui-success text-[9px]" aria-label="전투력 상승">▲</span> : undefined}
                     >
@@ -293,7 +317,8 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
 
               {/* 상세 띠 */}
-              <div className="flex-1 flex flex-col [&>section]:flex-1">
+              {sel && (
+<div className="flex-1 flex flex-col [&>section]:flex-1">
               <DetailStrip
                 stacked
                 empty="선택한 아이템이 없습니다."
@@ -362,9 +387,10 @@ export const InventoryModal: React.FC<Props> = ({
                 </>))}
               />
               </div>
+)}
                 </>
               ) : (
-                <BagContents key={section} section={section} profile={profile} onEat={onEat} onWear={onWear} onLook={onLook} />
+                <BagContents key={section} section={section} profile={profile} clearTick={clearTick} onEat={onEat} onWear={onWear} onLook={onLook} />
               )}
             </section>
         </div>

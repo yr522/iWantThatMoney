@@ -76,7 +76,7 @@ export function DetailStrip({
             </div>
           </div>
           <div className="flex-1 min-w-0 text-[12px] space-y-1.5">{body}</div>
-          {actions && <div className={`flex gap-2 shrink-0 ${stacked ? '' : 'md:flex-col md:w-[150px] md:justify-center'}`}>{actions}</div>}
+          {actions && <div className={`flex gap-2 shrink-0 ${stacked ? 'items-center' : 'md:flex-col md:w-[150px] md:justify-center'}`}>{actions}</div>}
         </div>
       ) : (
         <div className="min-h-[68px] flex items-center justify-center text-[13px] text-ui-text-3 text-center">

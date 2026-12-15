@@ -260,7 +260,7 @@ export const InventoryModal: React.FC<Props> = ({
                 <span className="text-[12px] font-bold text-ui-text-2">전투력</span>
                 <span className="text-[32px] font-extrabold tabular-nums leading-none">{combatPower.toLocaleString()}</span>
                 <div className="relative">
-                  <button type="button" onClick={handleAutoEquip} className="ui-btn-point h-9 px-4 text-[13px] mt-1">
+                  <button type="button" onClick={handleAutoEquip} className="ui-btn-point ui-btn-square h-9 px-4 text-[13px] mt-1">
                     최적 장비 자동 장착
                   </button>
                   {bagNotice && (
@@ -389,10 +389,10 @@ export const InventoryModal: React.FC<Props> = ({
                 actions={sel && (sel.equipped ? (
                   <button type="button" onClick={() => onUnequip(sel.item.slot)} className="ui-btn-sub flex-1 h-9 text-[13px]">해제</button>
                 ) : (<>
-                  <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point flex-1 h-9 text-[13px]">
+                  <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point ui-btn-square flex-[3] h-9 text-[13px]">
                     {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
                   </button>
-                  <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-1 h-9 text-[13px]">판매</button>
+                  <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-[2] h-8 text-[12px]">판매</button>
                 </>))}
               />
               </div>

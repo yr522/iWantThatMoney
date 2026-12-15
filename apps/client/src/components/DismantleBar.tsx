@@ -100,7 +100,7 @@ export function DismantleBar({ items, autoOn, onToggleAuto, onBulk }: {
           setConfirm(false);
           onBulk(grade);
         }}
-        className={`${confirm ? 'ui-btn-point' : 'ui-btn-sub'} h-7 min-w-[68px] px-2.5 text-[11px]`}
+        className={`${confirm ? 'ui-btn-point ui-btn-square' : 'ui-btn-sub'} h-7 min-w-[68px] px-2.5 text-[11px]`}
       >
         {confirm ? `${count}개 분해?` : '일괄 분해'}
       </button>

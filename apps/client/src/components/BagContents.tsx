@@ -87,19 +87,19 @@ function MealControls({ entry, active, remaining, onEat }: {
     <p className="text-sm break-keep">{active.name}의 남은 시간이 사라집니다. {entry.name} {amount}개로 바꿀까요?</p>
     <div className="flex gap-2">
       <button className="ui-btn-sub h-10 flex-1" onClick={() => setConfirm(false)}>취소</button>
-      <button className="ui-btn-point h-10 flex-1" onClick={() => {
+      <button className="ui-btn-point ui-btn-square h-10 flex-1" onClick={() => {
         onEat(entry.key, amount, true); setConfirm(false); setQty(1);
       }}>교체하기</button>
     </div>
   </div>;
   return <div className="space-y-3">
-    <div className="flex gap-2 items-center text-sm">
+    <div className="flex gap-2 items-center justify-end text-sm">
       <button aria-label="수량 감소" disabled={amount <= 1} className="ui-btn-sub w-9 h-9" onClick={() => setQty(amount - 1)}>−</button>
       <strong className="w-6 text-center">{amount}</strong>
       <button aria-label="수량 증가" disabled={amount >= max} className="ui-btn-sub w-9 h-9" onClick={() => setQty(amount + 1)}>+</button>
       <button className="ui-btn-sub h-9 px-2" onClick={() => setQty(max)}>최대</button>
     </div>
-    <button className="ui-btn-point w-full h-10 text-sm" onClick={() => {
+    <button className="ui-btn-point ui-btn-square w-full h-10 text-sm" onClick={() => {
       if (active && !same) return setConfirm(true);
       if (onEat(entry.key, amount, false)) setQty(1);
     }}>{amount * MEAL_MS / 60000}분 {same ? '연장하기' : '먹기'}</button>
@@ -168,7 +168,7 @@ export function BagContents({ section, profile, clearTick = 0, onEat, onWear, on
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
         </>}
         actions={c ? <>
-          <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-9 flex-1 text-[13px]"
+          <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point ui-btn-square h-9 flex-1 text-[13px]"
             onClick={() => onWear(wearing ? { ...look, hiddenCosmetics: { ...look.hiddenCosmetics, [c.slot]: true } } : look)}>
             {wearing ? SLOT_DEFS[c.slot].hideable ? '숨기기' : '착용 중' : '착용'}
           </button>

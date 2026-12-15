@@ -274,7 +274,8 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
               <Filters values={['전체', '무기', '방어구', '장신구']} current={filter}
                 select={value => { setFilter(value); setSelected(null); }} />
-              <div className="grid grid-cols-8 gap-1 max-h-[148px] overflow-y-auto pr-1 ui-scroll">
+              <div className="max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll">
+              <div className="grid grid-cols-8 gap-1">
                 {bagGridSlots.map((item, idx) => {
                   if (!item) return <div key={`empty_${idx}`} className="aspect-square rounded-[7px] bg-ui-sunken border border-ui-line/60" />;
                   const isSel = Boolean(!sel?.equipped && sel?.item.id === item.id);
@@ -292,6 +293,7 @@ export const InventoryModal: React.FC<Props> = ({
                     </ItemCell>
                   );
                 })}
+              </div>
               </div>
 
               {/* 상세 띠 */}

@@ -140,12 +140,14 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
     {!item ? <div className="p-8 text-center text-sm text-ui-text-2 bg-ui-sunken rounded-xl">
       {filter === '요리' ? '상점에서 요리를 사거나 제작에서 직접 만들어 보세요.' : '보유한 아이템이 없습니다.'}
     </div> : <div className="flex flex-col gap-3 flex-1">
-      <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 content-start max-h-[224px] overflow-y-auto ui-scroll pr-1">
+      <div className="max-h-[224px] shrink-0 overflow-y-auto ui-scroll pr-1">
+      <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 content-start">
         {entries.map(e => <ItemCell key={e.key} selected={item.key === e.key} onClick={() => setKey(e.key)}
           title={e.count != null ? `${e.name} × ${e.count.toLocaleString()}` : e.name}
           bottomRight={e.count != null ? `×${e.count.toLocaleString()}` : undefined}>
           {e.icon}
         </ItemCell>)}
+      </div>
       </div>
       <div className="mt-auto"><DetailStrip
         icon={item.icon}

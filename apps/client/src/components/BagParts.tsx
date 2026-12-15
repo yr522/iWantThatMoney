@@ -86,3 +86,12 @@ export function DetailStrip({
     </section>
   );
 }
+
+/** 보관 격자: 가방 네 탭이 같은 상자·같은 열 수를 쓴다 (8열, 칸 56개). */
+export const gridBox = 'max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll';
+export const gridCols = 'grid grid-cols-8 gap-1';
+
+/** 비어 있는 보관 칸 */
+export function EmptyCell() {
+  return <div className="aspect-square rounded-[7px] bg-ui-sunken border border-ui-line/60" />;
+}

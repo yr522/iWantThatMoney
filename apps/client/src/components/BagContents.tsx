@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
-  POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
+  BAG_MAX_SLOTS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
-import { DetailStrip, ItemCell } from './BagParts';
+import { DetailStrip, EmptyCell, ItemCell, gridBox, gridCols } from './BagParts';
 
 export interface BagActions {
   onEat: (id: string, qty: number, replace: boolean) => boolean;
@@ -107,7 +107,6 @@ function MealControls({ entry, active, remaining, onEat }: {
 }
 
 export function BagContents({ section, profile, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile }) {
-  const [filter, setFilter] = useState('전체');
   const [key, setKey] = useState('');
   const [now, setNow] = useState(Date.now);
   const end = profile.activeBuff?.expiresAt ?? 0;
@@ -124,50 +123,51 @@ export function BagContents({ section, profile, onEat, onWear, onLook }: BagActi
   const remaining = Math.max(0, end - now);
   const active = remaining > 0 ? profile.activeBuff : null;
   const all = contents(profile, section);
-  const entries = all.filter(e => filter === '전체' || e.kind === filter);
+  const entries = all;
   const item = entries.find(e => e.key === key) ?? entries[0];
   const c = item?.cosmetic;
   const layers = resolveAvatarLayers(profile.appearance);
   const wearing = c && layers.slots[c.slot] === c.id && !layers.hidden[c.slot];
   const look = c ? { ...applyCosmetic(profile.appearance, c.slot, c.id),
     hiddenCosmetics: { ...profile.appearance.hiddenCosmetics, [c.slot]: false } } : profile.appearance;
-  const groups = section === '소비' ? ['물약', '요리', '편지지'] : [...new Set(all.map(e => e.kind))];
   return <div className="text-ui-text flex flex-col flex-1 min-h-0">
-    <Filters values={['전체', ...groups]} current={filter} select={v => { setFilter(v); setKey(''); }} />
     {section === '소비' && active && <div className="flex justify-between gap-2 rounded-xl bg-ui-point-soft border border-ui-point text-ui-point text-xs font-bold p-3 mb-3">
       <span>{active.name} 적용 중</span><span className="tabular-nums">{Math.floor(remaining / 60000)}분 {Math.floor(remaining / 1000) % 60}초 남음</span>
     </div>}
-    {!item ? <div className="p-8 text-center text-sm text-ui-text-2 bg-ui-sunken rounded-xl">
-      {filter === '요리' ? '상점에서 요리를 사거나 제작에서 직접 만들어 보세요.' : '보유한 아이템이 없습니다.'}
-    </div> : <div className="flex flex-col gap-3 flex-1">
-      <div className="max-h-[224px] shrink-0 overflow-y-auto ui-scroll pr-1">
-      <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 content-start">
-        {entries.map(e => <ItemCell key={e.key} selected={item.key === e.key} onClick={() => setKey(e.key)}
-          title={e.count != null ? `${e.name} × ${e.count.toLocaleString()}` : e.name}
-          bottomRight={e.count != null ? `×${e.count.toLocaleString()}` : undefined}>
-          {e.icon}
-        </ItemCell>)}
-      </div>
+    <div className="flex flex-col gap-3 flex-1">
+      <div className={gridBox}>
+        <div className={gridCols}>
+          {Array.from({ length: Math.max(BAG_MAX_SLOTS, entries.length) }, (_, i) => {
+            const e = entries[i];
+            if (!e) return <EmptyCell key={`empty_${i}`} />;
+            return <ItemCell key={e.key} selected={item?.key === e.key} onClick={() => setKey(e.key)}
+              title={e.count != null ? `${e.name} × ${e.count.toLocaleString()}` : e.name}
+              bottomRight={e.count != null ? `×${e.count.toLocaleString()}` : undefined}>
+              {e.icon}
+            </ItemCell>;
+          })}
+        </div>
       </div>
       <div className="mt-auto"><DetailStrip
         stacked
-        icon={item.icon}
-        head={<>{item.kind}{item.count != null && ` · 보유 ${item.count}개`}{wearing && ' · 착용 중'}</>}
-        title={item.name}
-        body={<>
+        empty={section === '소비' ? '보유한 소비 아이템이 없습니다. 상점에서 사거나 제작에서 만들어 보세요.' : '보유한 아이템이 없습니다.'}
+        icon={item?.icon}
+        head={item && <>{item.kind}{item.count != null && ` · 보유 ${item.count}개`}{wearing && ' · 착용 중'}</>}
+        title={item?.name}
+        body={item && <>
           <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
           {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
           {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-28 w-auto" />}
         </>}
         actions={c ? <>
-          <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-9 flex-1 md:flex-none text-[13px]"
+          <button disabled={wearing && !SLOT_DEFS[c.slot].hideable} className="ui-btn-point h-9 flex-1 text-[13px]"
             onClick={() => onWear(wearing ? { ...look, hiddenCosmetics: { ...look.hiddenCosmetics, [c.slot]: true } } : look)}>
             {wearing ? SLOT_DEFS[c.slot].hideable ? '숨기기' : '착용 중' : '착용'}
           </button>
-          <button className="ui-btn-sub h-9 flex-1 md:flex-none text-[13px]" onClick={() => onLook(c.slot, look)}>옷장에서 보기</button>
+          <button className="ui-btn-sub h-9 flex-1 text-[13px]" onClick={() => onLook(c.slot, look)}>옷장에서 보기</button>
         </> : undefined}
       /></div>
-    </div>}
+    </div>
   </div>;
 }

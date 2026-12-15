@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import {
-  BAG_MAX_SLOTS, EQUIP_SLOTS, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
+  BAG_SAVE_MAX_SLOTS, EQUIP_SLOTS, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
   normalizeAppearance, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
   type CharacterProfile, type EquipSlot, type EquipmentItem, type PotionId, type StarterClassId,
 } from '@moratorium/shared';
@@ -89,7 +89,7 @@ const fields = {
   raidRewardWeeks: z.object({ rubric: text(32).optional(), selene: text(32).optional() }).optional(),
   appearance: look,
   equippedGear: z.object(Object.fromEntries(EQUIP_SLOTS.map((s) => [s, gear.nullable()])) as Record<EquipSlot, z.ZodNullable<typeof gear>>).optional(),
-  inventory: z.array(gear).max(BAG_MAX_SLOTS).optional(),
+  inventory: z.array(gear).max(BAG_SAVE_MAX_SLOTS).optional(),
   unlockedOutfits: idList(200),
   unlockedWeapons: idList(200),
   unlockedAccessories: idList(200),

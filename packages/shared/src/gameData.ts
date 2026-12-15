@@ -590,7 +590,10 @@ export const OFFLINE_REWARD_RATE = 0.7; // 70% of online base rate
 export const OFFLINE_REWARD_MAX_SEC = 12 * 60 * 60; // max 12h accumulation (8.4 effective hours)
 export const OFFLINE_REWARD_MIN_SEC = 60; // minimum 1 minute to claim
 export const ENHANCE_FAIL_PITY_STEP = 5; // +5% success rate per fail on the same item
-export const BAG_MAX_SLOTS = 60;
+/** 가방 칸 수: 8열 × 7줄. (60칸에서 줄임 — 8열 격자에 딱 맞게) */
+export const BAG_MAX_SLOTS = 56;
+/** 저장 파일 검증 상한. 예전에 57~60개를 들고 있던 저장본도 깨지지 않게 옛 값을 유지한다. */
+export const BAG_SAVE_MAX_SLOTS = 60;
 
 export const ADVANCEMENT_META: Record<
   StarterClassId,

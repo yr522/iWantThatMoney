@@ -18,7 +18,7 @@ import {
 } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
-import { DetailStrip, ItemCell, bagCard } from './BagParts';
+import { DetailStrip, EmptyCell, ItemCell, bagCard, gridBox, gridCols } from './BagParts';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 
 import { BagContents, type BagActions } from './BagContents';
@@ -152,8 +152,8 @@ export const InventoryModal: React.FC<Props> = ({
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
-  // Render all BAG_MAX_SLOTS (60) inside scrollable 6-column grid
-  const bagGridSlots = Array.from({ length: BAG_MAX_SLOTS }, (_, idx) => gearItems[idx] ?? null);
+  // 칸 56개(8열×7줄)를 모두 그린다. 예전 저장본이 더 들고 있으면 그만큼 늘려 보여준다.
+  const bagGridSlots = Array.from({ length: Math.max(BAG_MAX_SLOTS, gearItems.length) }, (_, idx) => gearItems[idx] ?? null);
 
   const sel = activeSelected;
   const levelLocked = sel ? profile.level < (sel.item.levelReq ?? 1) : false;
@@ -275,10 +275,10 @@ export const InventoryModal: React.FC<Props> = ({
                   <button type="button" onClick={onBulkDismantle} className="ui-btn-sub h-7 px-2.5 text-[11px]">일괄 분해</button>
                 )}
               </div>
-              <div className="max-h-[148px] shrink-0 overflow-y-auto pr-1 ui-scroll">
-              <div className="grid grid-cols-8 gap-1">
+              <div className={gridBox}>
+              <div className={gridCols}>
                 {bagGridSlots.map((item, idx) => {
-                  if (!item) return <div key={`empty_${idx}`} className="aspect-square rounded-[7px] bg-ui-sunken border border-ui-line/60" />;
+                  if (!item) return <EmptyCell key={`empty_${idx}`} />;
                   const isSel = Boolean(!sel?.equipped && sel?.item.id === item.id);
                   const up = (bagDeltas.get(item.id) ?? 0) > 0 && profile.level >= (item.levelReq ?? 1);
                   return (

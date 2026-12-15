@@ -31,7 +31,7 @@ const CLOSE_MS = 760;
 /** Door unlatch (.32s + .84s) and scroll unfold (.64s + .48s) both end by here */
 const SETTLE_MS = 1200;
 const SLIDE_MS = 200;
-const BASE = import.meta.env.BASE_URL;
+const ASSET_DIR = new URL('./assets/ui/shop/', document.baseURI).href;
 
 const useReducedMotion = () => {
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -188,10 +188,10 @@ export const ShopParchment: React.FC<Props> = ({ currencies, tabs, activeTab, on
       className={cls}
       style={
         {
-          '--shop-img-shelf': `url(${BASE}assets/ui/shop/shelf.png)`,
-          '--shop-img-door': `url(${BASE}assets/ui/shop/door.png)`,
-          '--shop-img-paper': `url(${BASE}assets/ui/shop/paper.png)`,
-          '--shop-img-roll': `url(${BASE}assets/ui/shop/roll.png)`,
+          '--shop-img-shelf': `url(${ASSET_DIR}shelf.png)`,
+          '--shop-img-door': `url(${ASSET_DIR}door.png)`,
+          '--shop-img-paper': `url(${ASSET_DIR}paper.png)`,
+          '--shop-img-roll': `url(${ASSET_DIR}roll.png)`,
         } as React.CSSProperties
       }
       onClick={(e) => {

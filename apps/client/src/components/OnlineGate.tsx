@@ -150,7 +150,7 @@ const alert = 'text-[13px] font-bold text-[#B5483F]';
 
 function Frame({ children }: { children: ReactNode }) {
   return (
-    <div className="h-dvh w-full overflow-y-auto bg-[#1E1E1E] flex justify-center p-4">
+    <div className="h-dvh w-full overflow-y-auto bg-[#1E1E1E] flex justify-center p-4" style={{ fontFamily: 'var(--font-editorial)' }}>
       <main className="my-auto w-full max-w-sm space-y-5">
         <h1 className="text-center font-serif-kr text-3xl font-bold text-[#FBF9F4]">
           모라토리엄 <span className="block text-xl mt-1 text-[#F7D782]">빌린 낮의 도시</span>

@@ -6,11 +6,8 @@
    1) `apps/client/src/assets/fonts/` 폴더에 새 폰트 파일(.woff2, .ttf, .otf)을 넣기
    2) 아래 @font-face의 `src: url(...)` 경로와 `:root`의 `--font-*` 변수만 변경하기
       - `--font-ui`       : 기본 본문, HUD, 버튼, 채팅, 수치 (Pretendard)
-      - `--font-editorial`: 모달 타이틀, 로어, 구역/보스명 헤드라인 (함렡 Hahmlet — 장부 테마, OFL)
-      - `--font-accent`   : 배지, 강조 수치 (함렡)
-   ※ 함렡은 npm 패키지 @fontsource-variable/hahmlet(OFL 1.1)으로 넣었다. 한글을 92조각으로
-     나눠서 화면에 나온 글자가 든 조각만 받는다. index.css 맨 위에서 import.
-   ※ 이사만루체·빗썸고딕 @font-face는 되돌릴 때를 위해 남겨 둔다. 안 쓰는 폰트는 받지 않는다.
+      - `--font-editorial`: 모달 타이틀, 로어, 구역/보스명 헤드라인 (이사만루체)
+      - `--font-accent`   : 기울어진 볼드 포인트 (빗썸고딕 — 배지, 강조 수치 등)
 
    ※ 파일명에 맞춰 format('woff2') / format('truetype') / format('opentype') 지정
    ========================================================================== */
@@ -72,6 +69,6 @@
 
 :root {
   --font-ui: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
-  --font-editorial: 'Hahmlet Variable', 'Esamanru', var(--font-ui);
-  --font-accent: 'Hahmlet Variable', var(--font-ui);
+  --font-editorial: 'Esamanru', var(--font-ui);
+  --font-accent: 'BithumbGothic', var(--font-editorial);
 }

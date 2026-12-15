@@ -186,7 +186,6 @@
   text-align: left;
   font-size: 14px;
   font-weight: bold;
-  font-family: var(--font-kopub);
   border-bottom: 1px solid #b697725e;
 }
 .ql-row:hover { background-color: #ab74351a; }

@@ -5,7 +5,6 @@ import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 export interface NpcTalk {
   id: string;
   name: string;
-  title: string;
   lines: string[];
   appearance: AvatarAppearance;
   /** 이 NPC가 여는 기능 이름 (버튼 글자). */
@@ -62,7 +61,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
     <div
       role="dialog"
       aria-label={`${talk.name}와의 대화`}
-      className="pointer-events-none fixed inset-x-0 bottom-[104px] z-40 flex justify-center px-3"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--ui-scrim)] px-3 pb-[104px]"
     >
       <div className="relative w-full max-w-[640px]">
         {/* 스탠딩: 오른쪽, 창보다 앞(위)에 겹친다 */}
@@ -71,24 +70,22 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
             <AvatarPreviewCanvas appearance={talk.appearance} scale={4} state="idle" />
           </div>
         </div>
+        {/* 이름표: 대사창 위에 따로 */}
+        <div className="relative z-20 -mb-px ml-3 inline-block rounded-t-md border border-b-0 border-ui-line-strong bg-ui-panel-solid px-4 py-1 text-[14px] font-bold">
+          {talk.name}
+        </div>
         <section
-          className="ui-panel pointer-events-auto relative min-h-[132px] cursor-pointer px-4 pb-3 pt-3 pr-[130px] sm:pr-[190px]"
+          className="ui-panel relative min-h-[120px] cursor-pointer px-7 pb-3 pt-4 pr-[130px] sm:pr-[200px]"
           onClick={advance}
         >
-          <div className="mb-1 flex items-baseline gap-2">
-            <span className="rounded-sm border border-ui-line-strong bg-ui-raised px-2 py-0.5 text-[13px] font-bold">{talk.name}</span>
-            <span className="text-[11px] text-ui-text-3">{talk.title}</span>
-          </div>
           <p className="min-h-[3.2em] text-[14px] leading-relaxed">
             {text.slice(0, shown)}
             {!typing && !lastPage && <span aria-hidden className="ml-1 text-ui-text-3">▼</span>}
           </p>
           <div className="mt-2 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-            {(
-              <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px]" onClick={onAction}>
-                {talk.actionLabel}
-              </button>
-            )}
+            <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px]" onClick={onAction}>
+              {talk.actionLabel}
+            </button>
             <button type="button" className="ui-btn-sub h-8 px-3 text-[13px]" onClick={onClose}>
               닫기
             </button>

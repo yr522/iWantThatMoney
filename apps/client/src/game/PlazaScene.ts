@@ -183,7 +183,7 @@ export interface PlazaSceneOptions {
   /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
   onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
   /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */
-  onNpcTalk: (npc: { id: string; name: string; title: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
+  onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
   profile: CharacterProfile;
   onEnterDungeon: () => void;
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
@@ -612,7 +612,6 @@ export class PlazaScene {
           this.opts.onNpcTalk({
             id: npc.id,
             name: snap.nickname,
-            title: snap.title ?? '',
             lines: [npc.npcGreet, ...(npc.npcLines ?? []).slice(0, 2)].filter((l): l is string => Boolean(l)),
             appearance: npc.appearance,
             action: npc.npcAction,

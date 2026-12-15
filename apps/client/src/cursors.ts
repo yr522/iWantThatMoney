@@ -9,7 +9,7 @@ import penUrl from './assets/cursors/pen.svg';
 import penRedUrl from './assets/cursors/pen-red.svg';
 
 /** The pen's tip, in the 32x32 picture. */
-const HOTSPOT = '3 3';
+const HOTSPOT = '2 2';
 
 export const CURSOR_DEFAULT = `url("${penUrl}") ${HOTSPOT}, auto`;
 export const CURSOR_POINTER = `url("${penRedUrl}") ${HOTSPOT}, pointer`;

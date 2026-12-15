@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import postmark from '../assets/mail/postmark.webp';
 
 /** Shared pieces for the post office: one list on the left, one reading pane on the right. */
 
@@ -130,6 +131,8 @@ interface PaneProps {
   meta: [string, string][];
   body: string;
   paper?: string;
+  /** Faint post-office postmark behind the text (plain letter paper only). */
+  stamp?: boolean;
   attachments: string[];
   /** Whether the attachments were taken: written next to the 첨부 label and struck through. */
   claimed?: boolean;
@@ -138,12 +141,15 @@ interface PaneProps {
   corner?: React.ReactNode;
 }
 
-export function ReadingPane({ title, meta, body, paper, attachments, claimed, action, corner }: PaneProps) {
+export function ReadingPane({ title, meta, body, paper, stamp, attachments, claimed, action, corner }: PaneProps) {
   return (
     <article
-      className="flex-1 min-h-0 flex flex-col rounded-[var(--ui-radius)] border border-ui-line-strong p-4 gap-3"
+      className="relative isolate overflow-hidden flex-1 min-h-0 flex flex-col rounded-[var(--ui-radius)] border border-ui-line-strong p-4 gap-3"
       style={{ background: paper ?? 'var(--ui-panel-solid)' }}
     >
+      {stamp && (
+        <img src={postmark} alt="" aria-hidden draggable={false} className="pointer-events-none select-none absolute -z-10 -right-10 bottom-16 w-[300px] opacity-[0.26]" />
+      )}
       <header className="pb-2.5 border-b-2 border-double border-ui-line-strong">
         {corner && <div className="flex justify-end mb-1.5">{corner}</div>}
         <h3 className="text-[18px] font-extrabold leading-snug text-ui-text break-words text-center">{title}</h3>

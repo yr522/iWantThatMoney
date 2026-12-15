@@ -120,7 +120,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
         <MailSplit
           list={inbox.map(l=><MailRow key={l.id} title={l.title} from={l.from} when={shortDate(l.at)} active={l.id===letter.id}
             state={mailState(read.has(l.id),l.items.length>0,!!l.claimed)} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
-          pane={<ReadingPane title={letter.title} paper={paper.color}
+          pane={<ReadingPane title={letter.title} paper={paper.color} stamp={paper.id==='plain'}
             meta={[['보낸 사람', letter.from], ['받은 날', new Date(letter.at).toLocaleDateString('ko-KR')]]}
             body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)} claimed={!!letter.claimed}
             action={letter.items.length>0 && <button disabled={busy || letter.claimed} className={pointButton} onClick={()=>transact('claim')}>

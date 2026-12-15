@@ -188,10 +188,10 @@ export const ShopParchment: React.FC<Props> = ({ currencies, tabs, activeTab, on
       className={cls}
       style={
         {
-          '--shop-img-shelf': `url(${ASSET_DIR}shelf.png)`,
-          '--shop-img-door': `url(${ASSET_DIR}door.png)`,
-          '--shop-img-paper': `url(${ASSET_DIR}paper.png)`,
-          '--shop-img-roll': `url(${ASSET_DIR}roll.png)`,
+          '--shop-img-shelf': `url(${ASSET_DIR}shelf.webp)`,
+          '--shop-img-door': `url(${ASSET_DIR}door.webp)`,
+          '--shop-img-paper': `url(${ASSET_DIR}paper.webp)`,
+          '--shop-img-roll': `url(${ASSET_DIR}roll.webp)`,
         } as React.CSSProperties
       }
       onClick={(e) => {

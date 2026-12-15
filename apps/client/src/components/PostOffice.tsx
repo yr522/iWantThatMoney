@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
+import { MailEnvelope } from './MailEnvelope';
 import { RewardMails, type RewardMailProps } from './RewardMails';
 import { MailRow, MailSplit, ReadingPane, TrashButton, mailState, pointButton, useDeviceSet } from './MailParts';
 import { messageOf, RequestError } from '../network/api';
@@ -31,7 +32,6 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
   const {set:hidden,add:hide}=useDeviceSet('moratorium_mail_hidden_v1:'+p.nickname);
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
-  useEffect(()=>{if(view==='read' && letter) markRead(letter.id);},[view,letter?.id,markRead]);
   const available=parcels(p);
   const quote=mailQuote(available,draft.items);
   const affordable=quote !== null && p.gold >= quote.fee;
@@ -120,7 +120,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
         <MailSplit
           list={inbox.map(l=><MailRow key={l.id} title={l.title} from={l.from} when={shortDate(l.at)} active={l.id===letter.id}
             state={mailState(read.has(l.id),l.items.length>0,!!l.claimed)} onSelect={()=>{setSelected(l.id);setConfirm(false);setNotice('');}}/>)}
-          pane={<ReadingPane title={letter.title} paper={paper.color} stamp={paper.id==='plain'}
+          pane={!read.has(letter.id) ? <MailEnvelope key={letter.id} paper={paper.color} onOpen={()=>markRead(letter.id)}/> : <ReadingPane title={letter.title} paper={paper.color} stamp={paper.id==='plain'}
             meta={[['보낸 사람', letter.from], ['받은 날', new Date(letter.at).toLocaleDateString('ko-KR')]]}
             body={letter.body} attachments={letter.items.map(x=>`${x.name} × ${x.qty}`)} claimed={!!letter.claimed}
             action={letter.items.length>0 && <button disabled={busy || letter.claimed} className={pointButton} onClick={()=>transact('claim')}>

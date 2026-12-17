@@ -667,3 +667,38 @@ At upper right a large landscape of layered forests like reference 1, with large
 
 ---
 
+- 생성일:2026-12-16
+- 작업:상점 UI 리메이크
+- 목표:배포용 3단 선반 이미지 생성
+- 프롬포트:Game UI asset for old guild ledger visual family. Restrained historical fantasy bookbinding palette: blackened walnut, muted chestnut, oxidized matte bronze and golden ivory. Hand-painted, crisp mature illustration, strong readable silhouette, controlled subtle natural texture, broad calm surfaces, small quiet details, soft diffuse light. No bright gilt filigree, artificial high gloss, extraneous shapes, typography, clipping, scenery or background. Transparent outside object. Square sprite of a frontal dark walnut apothecary cabinet. Exactly three completely empty vertically stacked recessed display bays with flat shelf ledges. Narrow side posts, simple subtly arched top, three shallow drawers below, very small antique brass pulls. Strict head-on symmetrical elevation, no exterior side visible. Worn leather-brown timber, soft chestnut highlights. Full silhouette nearly fills canvas.
+
+---
+
+- 생성일:2026-12-16
+- 작업:상점 UI 리메이크
+- 목표:배포용 미닫이문 이미지 생성
+- 프롬포트:Game UI asset for old guild ledger visual family. Restrained historical fantasy bookbinding palette: blackened walnut, muted chestnut, oxidized matte bronze and golden ivory. Hand-painted, crisp mature illustration, strong readable silhouette, controlled subtle natural texture, broad calm surfaces, small quiet details, soft diffuse light. No bright gilt filigree, artificial high gloss, extraneous shapes, typography, clipping, scenery or background. Transparent outside object. Single continuous rectangular dark walnut vertical sliding shutter for an apothecary cabinet, landscape 5:4. Perfectly straight upright rectangular silhouette, simple flat edge rails, subtle dark vertical joined boards, one tiny aged brass pull near bottom center. Full front elevation, full object tight to frame for UI sizing.
+
+---
+
+- 생성일:2026-12-16
+- 작업:상점 UI 리메이크
+- 목표:배포용 양피지 말이 이미지 생성
+- 프롬포트:Game UI asset for old guild ledger visual family. Restrained historical fantasy bookbinding palette: blackened walnut, muted chestnut, oxidized matte bronze and golden ivory. Hand-painted, crisp mature illustration, strong readable silhouette, controlled subtle natural texture, broad calm surfaces, small quiet details, soft diffuse light. No bright gilt filigree, artificial high gloss, extraneous shapes, typography, clipping, scenery or background. Transparent outside object. One isolated long thin horizontal roll of warm ivory vellum, very compact tightly rolled parchment cylinder, slight spiral visible at both ends. Thin even shape, lit softly from top left, frontal elevation. Span almost entire width on landscape canvas.
+
+---
+
+- 생성일:2026-12-16
+- 작업:상점 UI 리메이크
+- 목표:배포용 양피지 본문 이미지 생성
+- 프롬포트:Game UI asset for old guild ledger visual family. Restrained historical fantasy bookbinding palette: blackened walnut, muted chestnut, oxidized matte bronze and golden ivory. Hand-painted, crisp mature illustration, strong readable silhouette, controlled subtle natural texture, broad calm surfaces, small quiet details, soft diffuse light. No bright gilt filigree, artificial high gloss, extraneous shapes, typography, clipping, scenery or background. Transparent outside object. One isolated blank portrait rectangular sheet of warm ivory vellum. Smooth clean edges, flat corners, very faint paper fibers, fine warm umber tint near edges. No text, no tears, no scroll rods, no heavy distress. Flat front view. Keep center light and even for small dark ink text.
+
+---
+
+- 생성일:2026-12-16
+- 작업:받은 편지 개봉
+- 목표:배포용 닫힌 봉투와 열린 봉투 이미지 생성
+- 프롬포트:Create a clean 2D fantasy RPG UI sprite sheet with exactly TWO paper mail envelope sprites side by side, centered in each equal half of the canvas, aligned lower envelope rectangles at exactly the same bottom and top height, identical frontal orthographic exterior dimensions. Left sprite: closed landscape envelope back with triangular flap folded flat over pocket, no wax seal, amber ivory fine textured paper, straight crisp edges. Right sprite: identical envelope opened with flap flipped UP, visible triangular raised flap and dark interior slit behind front pocket. Front pocket is an unbroken opaque pale paper polygon with straight horizontal lower edge, no inserts. The bottom rectangular body must be identical size to the closed envelope. No letters inside either. No words, icons, stamps, wax, props or other artwork. Transparent background and clear separation between the two halves, no cast shadows outside silhouettes. Restrained warm ivory aged stationery and umber fold lines, clean not distressed. Landscape canvas.
+
+---
+

@@ -5,6 +5,17 @@
 
 ---
 
+### 2026-12-20 · 다중 2.5D 필드 엔진 & 솔라리스 광장 2.5D 통합 (`work/field-25d`)
+
+> 작업 브랜치 `work/field-25d` (`main` 미병합 · 비공개 서버 미배포). 기능 플래그 기본값은 `false`(기존 2D Pixi 광장 유지)이며 로컬에서 `?plaza=25d` 또는 `VITE_PLAZA_25D=1`로 켤 수 있다. 상세 설계와 검증 표는 [24-plaza-25d.md](./24-plaza-25d.md).
+
+- **공용 다중 필드 엔진 (`packages/shared/src/field25d.ts`)**: `FIELD_MAPS` 레지스트리로 1호 필드 `solaris_plaza`(v1, `units: 100`, `±2199`, `walkSpeed: 4.5`)를 정의하고, 추후 신규 걸어다니는 필드를 데이터·에셋 추가만으로 확장할 수 있게 했다. 고정 정수 AABB·열린 내부(open-interior) 슬라이딩·정확한 2D 슬랩 교차·L자 맨해튼 비용 검증·리키 버킷 이동 허용량(`validateFieldMoveStep`, 음수 차감으로 미세 패킷 우회 차단)을 구현했다.
+- **서버 권위 동기화 (`apps/server/src/private/plaza.ts`)**: `?fieldMode=25d&field=...&mapVer=...` 협상(미지원 시 `legacy2d` 폴백), `spotOf` 문자열 격리(여관은 모드 공용, 야외는 모드·필드·버전·채널 분리), `placeSeq`/`lastMoveSeq`/`pos_correct`, 단조 시계 재접속 좌표 캐시(TTL 5분·상한 1,000건), 동일 필드 채널 전환·재접속 시 이동 버짓 승계, 던전 입퇴장 2.5D 안전 스폰 및 여관 전환 차단, `rentRoom` 소켓 동일성 가드를 추가했다.
+- **클라이언트 Three.js 지연 로딩 (`Field25DScene.ts`)**: `three@^0.171.0`(`@types/three@~0.171.0`) 추가, 2.5D 야외에서는 `PIXI.Application`을 생성하지 않고 별도 청크(`494.64 kB / gzip 126.04 kB`)로 동적 로딩하며 초기화 실패·컨텍스트 손실 시 2D 광장으로 폴백한다. 가림 오브젝트는 `opacity: 0.34` 시 `alphaTest: 0.02`로 동반 조정해 소실 버그를 예방했고, HTML 이름표·말풍선 CSS 투영·포토모드·거대 손 일몰·Raycaster 클릭/커서를 이식했다.
+- **검증**: `npm run test:field25d`(21/21), `npm run test:private`(서버 52/52 · 클라이언트 8/8), 클라이언트 `build`/`build:private` 통과. 코덱스 사전 리뷰·중간 리뷰·최종 QA 지적 사항 반영 완료.
+- **대기**: Chrome 원격 디버깅 비활성으로 `localhost:5173/?plaza=25d` 실기 스크린샷 및 2계정 멀티 실기 검증은 후속 대기.
+- **밸런스·확률·경제 수치 변경 없음.**
+
 ### 2026-12-19 · 솔라리스 2.5D 광장 설계
 
 - [광장 지도와 멀티플레이 적용 계획](./24-plaza-25d.md)에 로컬 산책 데모의 평면 스프라이트 방식, 본편의 현재 통신 구조, 좌표·충돌·재접속 처리 제안과 검증 절차를 정리했다. 본편 통합은 계획 단계다.

@@ -1,0 +1,1420 @@
+import * as THREE from 'three';
+import type {
+  AvatarAppearance,
+  CharacterProfile,
+  EmoteId,
+  FieldMapDef,
+  FieldMapId,
+  FieldPropDef,
+  PlazaPlayerSnapshot,
+} from '@moratorium/shared';
+import {
+  FIELD_MAPS,
+  decodeFieldCoord,
+  findSafeSpawn,
+  snapClearWireCoord,
+  stepFieldMove,
+} from '@moratorium/shared';
+import { CURSORS } from '../cursors';
+import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
+import { audioManager } from './audioManager';
+import {
+  AMBIENT_NPCS,
+  playerLabel,
+  type LightingMode,
+  type PlazaSceneController,
+  type PlazaSceneOptions,
+  type ServerPositionCorrection,
+} from './plazaSceneTypes';
+import type { TownAction } from './plazaTownLayout';
+
+const CUSTOM_SPRITES = {
+  idle: 'new_idle_woman',
+  walk1: 'walk1_woman',
+  walk2: 'walk2_woman',
+  walk3: 'walk3_woman',
+  heart: 'heart_woman',
+  hello1: 'new_hello1_woman',
+  hello2: 'new_hello2_woman',
+  hello3: 'new_hello3_woman',
+  sit: 'new_sit_woman',
+} as const;
+type CustomSpriteId = keyof typeof CUSTOM_SPRITES;
+
+const CUSTOM_EMOTES: Partial<Record<EmoteId, { frames: CustomSpriteId[]; fps: number }>> = {
+  wave: { frames: ['hello1', 'hello2', 'hello3', 'hello2'], fps: 8 },
+  heart: { frames: ['heart'], fps: 1 },
+  sit: { frames: ['sit'], fps: 1 },
+};
+
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+const EMOTE_SEC = 4.2;
+const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SEC);
+const FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const CUSTOM_CHAR_HEIGHT = 2.65;
+const CUSTOM_CHAR_ASPECT = 512 / 768;
+const PIXEL_CHAR_HEIGHT = 2.25;
+const PIXEL_CHAR_ASPECT = 64 / 96;
+const MAX_PENDING_MOVES = 16;
+const SNAP_ERROR_WIRE = 150;
+
+interface PropRuntime {
+  def: FieldPropDef;
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  width: number;
+  occluded: boolean;
+  labelEl?: HTMLDivElement;
+}
+
+interface ActorRuntime {
+  id: string;
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  shadow: THREE.Mesh;
+  nameEl: HTMLDivElement;
+  bubbleEl: HTMLDivElement;
+  heartEl: HTMLDivElement;
+  bubbleTimer: number;
+  x: number;
+  z: number;
+  targetX: number;
+  targetZ: number;
+  facing: 1 | -1;
+  moving: boolean;
+  emote: EmoteId | null;
+  emoteTimer: number;
+  emoteElapsed: number;
+  appearanceKey: string;
+  appearance: AvatarAppearance;
+  animTimer: number;
+  frame: number;
+  isNpc?: boolean;
+  npcLineTimer?: number;
+  npcLines?: string[];
+  npcAction?: TownAction;
+  npcGreet?: string;
+  isCustomSprite: boolean;
+  charHeight: number;
+  charWidth: number;
+  /** Per-actor canvas + texture ONLY when rendering procedural pixel avatars. */
+  canvas?: HTMLCanvasElement;
+  ctx?: CanvasRenderingContext2D | null;
+  ownTexture?: THREE.CanvasTexture;
+  lastRenderKey: string;
+  visible: boolean;
+}
+
+interface PendingMoveDelta {
+  seq: number;
+  dx: number;
+  dz: number;
+}
+
+interface HitTarget {
+  kind: 'prop' | 'npc' | 'player';
+  id: string;
+  action?: TownAction;
+}
+
+/**
+ * Three.js 2.5D walkable field scene driven entirely by `FIELD_MAPS[fieldId]`.
+ * Floor is a perspective XZ plane; buildings, props, NPCs, and players are
+ * bottom-center-anchored upright flat billboards with no camera rotation.
+ */
+export class Field25DScene implements PlazaSceneController {
+  private readonly host: HTMLElement;
+  private readonly opts: PlazaSceneOptions;
+  private readonly map: FieldMapDef;
+  private placeSeq: number;
+
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private unitPlane!: THREE.PlaneGeometry;
+  private shadowGeo!: THREE.CircleGeometry;
+  private shadowMat!: THREE.MeshBasicMaterial;
+  private ownedGeometries: THREE.BufferGeometry[] = [];
+  private ownedMaterials: THREE.Material[] = [];
+  private ownedTextures: THREE.Texture[] = [];
+  private customTextures: Record<CustomSpriteId, THREE.Texture> | null = null;
+  private raycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2();
+  private projVec = new THREE.Vector3();
+
+  private props: PropRuntime[] = [];
+  private interactiveMeshes: THREE.Mesh[] = [];
+  private hitTargets = new Map<THREE.Object3D, HitTarget>();
+  private actors = new Map<string, ActorRuntime>();
+  private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
+  private renderFailedIds = new Set<string>();
+  private blockedIds = new Set<string>();
+  private selfActor!: ActorRuntime;
+
+  private portalGlowMesh: THREE.Mesh | null = null;
+  private portalPulse = 0;
+  private sunMesh: THREE.Mesh | null = null;
+  private handGroup: THREE.Group | null = null;
+  private sunsetActive = false;
+  private sunsetElapsed = 0;
+  private manualLighting: LightingMode = 'day';
+  private activeTint = new THREE.Color(0xffffff);
+  private skyColor = new THREE.Color(0x74b3ee);
+  private fog!: THREE.Fog;
+
+  private overlayEl: HTMLDivElement | null = null;
+  private keys = new Set<string>();
+  private clickTarget: { x: number; z: number } | null = null;
+  private inputPaused = false;
+  private camTargetX = 0;
+  private camTargetZ = 0;
+  private camDist: number;
+  private syncTimer = 0;
+  private lastSyncedWire = { x: 0, z: 0 };
+  private pendingMoves: PendingMoveDelta[] = [];
+  private lastTimeMs = 0;
+  private rafId = 0;
+  private destroyed = false;
+  private disposed = false;
+  private contextLost = false;
+  private contextLostTimer = 0;
+  private pointerDownPos: { x: number; y: number } | null = null;
+
+  private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onBlurBound: () => void;
+  private onVisibilityBound: () => void;
+  private onPointerDownBound: (e: PointerEvent) => void;
+  private onPointerUpBound: (e: PointerEvent) => void;
+  private onPointerMoveBound: (e: PointerEvent) => void;
+  private onWheelBound: (e: WheelEvent) => void;
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
+
+  constructor(host: HTMLElement, opts: PlazaSceneOptions, fieldId: FieldMapId = 'solaris_plaza') {
+    this.host = host;
+    this.opts = opts;
+    this.map = FIELD_MAPS[fieldId];
+    this.placeSeq = opts.placeSeq ?? 0;
+    this.camDist = this.map.camera.defaultDist;
+    this.blockedIds = new Set(opts.profile.blockedIds ?? []);
+
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onBlurBound = () => this.clearHeldInput();
+    this.onVisibilityBound = () => {
+      if (document.hidden) this.clearHeldInput();
+    };
+    this.onPointerDownBound = this.handlePointerDown.bind(this);
+    this.onPointerUpBound = this.handlePointerUp.bind(this);
+    this.onPointerMoveBound = this.handlePointerMove.bind(this);
+    this.onWheelBound = this.handleWheel.bind(this);
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      window.clearTimeout(this.contextLostTimer);
+      this.contextLostTimer = window.setTimeout(() => {
+        if (!this.destroyed && this.contextLost) this.opts.onContextLost?.();
+      }, 3000);
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      window.clearTimeout(this.contextLostTimer);
+      this.contextLostTimer = 0;
+    };
+  }
+
+  public async init(): Promise<void> {
+    const width = Math.max(1, this.host.clientWidth || 1280);
+    const height = Math.max(1, this.host.clientHeight || 720);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
+    renderer.domElement.style.cursor = CURSORS.default;
+    this.renderer = renderer;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = this.skyColor.clone();
+    this.fog = new THREE.Fog(0xd8ebff, 34, 92);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(this.map.camera.fov, width / height, 0.2, 220);
+
+    // Bottom-center anchored unit plane (y = 0 at ground contact)
+    this.unitPlane = new THREE.PlaneGeometry(1, 1);
+    this.unitPlane.translate(0, 0.5, 0);
+    this.ownedGeometries.push(this.unitPlane);
+
+    this.shadowGeo = new THREE.CircleGeometry(1, 20);
+    this.shadowGeo.rotateX(-Math.PI / 2);
+    this.ownedGeometries.push(this.shadowGeo);
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x263252,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    this.ownedMaterials.push(this.shadowMat);
+
+    // Mount canvas + DOM overlay ONLY if not cancelled
+    if (this.destroyed) {
+      this.disposeResources();
+      return;
+    }
+    this.host.innerHTML = '';
+    this.host.appendChild(renderer.domElement);
+
+    const overlay = document.createElement('div');
+    overlay.setAttribute('data-plaza-text-overlay', 'true');
+    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:10;user-select:none;';
+    this.host.appendChild(overlay);
+    this.overlayEl = overlay;
+
+    // Build sky elements, floor, backdrop, props, and character sprites in parallel
+    this.buildSkyAndHand();
+    await Promise.all([
+      this.buildFloorAndBackdrop(),
+      this.buildProps(),
+      this.loadCustomSprites(),
+    ]);
+    if (this.destroyed) {
+      this.disposeResources();
+      return;
+    }
+
+    this.buildSelfActor(this.opts.profile);
+    this.camTargetX = this.selfActor.x;
+    this.camTargetZ = this.selfActor.z;
+    this.updateCamera(1);
+
+    for (const anchor of this.map.npcs) {
+      const def = AMBIENT_NPCS.find((n) => n.id === anchor.id);
+      if (!def) continue;
+      this.upsertActor({
+        ...def,
+        x: anchor.x,
+        y: anchor.z,
+        facing: anchor.facing,
+      });
+    }
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('blur', this.onBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityBound);
+    const canvas = renderer.domElement;
+    canvas.addEventListener('pointerdown', this.onPointerDownBound);
+    canvas.addEventListener('pointerup', this.onPointerUpBound);
+    canvas.addEventListener('pointermove', this.onPointerMoveBound);
+    canvas.addEventListener('wheel', this.onWheelBound, { passive: false });
+    canvas.addEventListener('webglcontextlost', this.onContextLostBound);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound);
+
+    this.lastTimeMs = performance.now();
+    this.rafId = window.requestAnimationFrame(this.loop);
+  }
+
+  private async loadTexture(url: string, linear = false): Promise<THREE.Texture | null> {
+    return new Promise((resolve) => {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        url,
+        (tex) => {
+          if (this.destroyed) {
+            tex.dispose();
+            resolve(null);
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+          tex.minFilter = linear ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+          this.ownedTextures.push(tex);
+          resolve(tex);
+        },
+        undefined,
+        () => {
+          console.warn(`[field25d] failed to load texture: ${url}`);
+          resolve(null);
+        },
+      );
+    });
+  }
+
+  private async loadCustomSprites() {
+    const ids = Object.keys(CUSTOM_SPRITES) as CustomSpriteId[];
+    const loaded = await Promise.all(
+      ids.map((id) => this.loadTexture(`./assets/sprites/user-temp/${CUSTOM_SPRITES[id]}.png`, true)),
+    );
+    if (this.destroyed) return;
+    if (loaded.every((t) => t !== null)) {
+      this.customTextures = Object.fromEntries(ids.map((id, i) => [id, loaded[i]!])) as Record<CustomSpriteId, THREE.Texture>;
+    }
+  }
+
+  private buildSkyAndHand() {
+    // Sun disc far behind backdrop
+    const sunGeo = new THREE.CircleGeometry(4.2, 32);
+    const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, fog: false, depthWrite: false });
+    this.ownedGeometries.push(sunGeo);
+    this.ownedMaterials.push(sunMat);
+    const sun = new THREE.Mesh(sunGeo, sunMat);
+    sun.position.set(1.5, 22, -46);
+    this.scene.add(sun);
+    this.sunMesh = sun;
+
+    // Stylized shadow-gold giant hand (hidden until sunset event)
+    const hand = new THREE.Group();
+    const darkMat = new THREE.MeshBasicMaterial({ color: 0x16192c, transparent: true, opacity: 0.94, fog: false });
+    const goldMat = new THREE.MeshBasicMaterial({ color: 0xf0c050, transparent: true, opacity: 0.72, fog: false });
+    this.ownedMaterials.push(darkMat, goldMat);
+    const addPart = (w: number, h: number, x: number, y: number, z: number, mat: THREE.Material, rotZ = 0) => {
+      const geo = new THREE.PlaneGeometry(w, h);
+      this.ownedGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.z = rotZ;
+      hand.add(mesh);
+    };
+    addPart(5.6, 12, 0, 10, 0, darkMat);
+    addPart(5.9, 12, 0, 10, -0.05, goldMat);
+    addPart(7.8, 5.4, 0, 2.2, 0.05, darkMat);
+    addPart(8.1, 5.7, 0, 2.2, -0.05, goldMat);
+    const fingers: Array<[number, number, number]> = [
+      [-3.1, -2.5, 0.2],
+      [-1.55, -3.2, 0.08],
+      [0, -3.5, 0],
+      [1.55, -3.1, -0.08],
+      [3.1, -2.2, -0.2],
+    ];
+    for (const [fx, fy, rot] of fingers) {
+      addPart(1.15, 5.0, fx, fy, 0.05, darkMat, rot);
+      addPart(1.3, 5.15, fx, fy, -0.05, goldMat, rot);
+    }
+    hand.position.set(1.5, 42, -45);
+    hand.visible = false;
+    this.scene.add(hand);
+    this.handGroup = hand;
+  }
+
+  private async buildFloorAndBackdrop() {
+    const { floor, backdrop } = this.map;
+    const floorGeo = new THREE.PlaneGeometry(floor.width, floor.depth);
+    floorGeo.rotateX(-Math.PI / 2);
+    this.ownedGeometries.push(floorGeo);
+
+    const floorTex = await this.loadTexture(floor.texture, false);
+    if (this.destroyed) return;
+    if (floorTex) {
+      floorTex.wrapS = floor.mirrored ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
+      floorTex.wrapT = floor.mirrored ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
+      floorTex.repeat.set(floor.repeatX, floor.repeatZ);
+      floorTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    }
+    const floorMat = new THREE.MeshBasicMaterial({
+      map: floorTex ?? undefined,
+      color: floorTex ? 0xffffff : 0xe7dcc6,
+    });
+    this.ownedMaterials.push(floorMat);
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    this.scene.add(floorMesh);
+
+    const bgTex = await this.loadTexture(backdrop.texture, true);
+    if (this.destroyed) return;
+    if (bgTex) {
+      const bgMat = new THREE.MeshBasicMaterial({
+        map: bgTex,
+        transparent: true,
+        alphaTest: 0.05,
+        depthWrite: false,
+        fog: true,
+      });
+      this.ownedMaterials.push(bgMat);
+      const bgMesh = new THREE.Mesh(this.unitPlane, bgMat);
+      bgMesh.scale.set(backdrop.width, backdrop.height, 1);
+      bgMesh.position.set(0, -0.05, backdrop.z);
+      this.scene.add(bgMesh);
+    }
+  }
+
+  private async buildProps() {
+    const uniqueUrls = Array.from(new Set(this.map.props.map((p) => p.tex)));
+    const urlTex = new Map<string, THREE.Texture>();
+    await Promise.all(
+      uniqueUrls.map(async (url) => {
+        const tex = await this.loadTexture(url, false);
+        if (tex) urlTex.set(url, tex);
+      }),
+    );
+    if (this.destroyed) return;
+
+    for (const def of this.map.props) {
+      const tex = urlTex.get(def.tex);
+      if (!tex) continue;
+      const width = def.height * def.aspect;
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        alphaTest: 0.35,
+        transparent: false,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+      });
+      this.ownedMaterials.push(mat);
+      const mesh = new THREE.Mesh(this.unitPlane, mat);
+      mesh.scale.set(def.flip ? -width : width, def.height, 1);
+      mesh.position.set(def.x, 0, def.z);
+      this.scene.add(mesh);
+
+      if (def.shadowRx && def.shadowRz) {
+        const sh = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+        sh.position.set(def.x, 0.015, def.z);
+        sh.scale.set(def.shadowRx, 1, def.shadowRz);
+        this.scene.add(sh);
+      }
+
+      if (def.action) {
+        this.interactiveMeshes.push(mesh);
+        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, action: def.action as TownAction });
+      }
+
+      if (def.portalGlow) {
+        const glowGeo = new THREE.CircleGeometry(1.15, 24);
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: 0x7cc6fe,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        this.ownedGeometries.push(glowGeo);
+        this.ownedMaterials.push(glowMat);
+        const glow = new THREE.Mesh(glowGeo, glowMat);
+        glow.position.set(def.x, def.height * 0.42, def.z + 0.08);
+        this.scene.add(glow);
+        this.portalGlowMesh = glow;
+      }
+
+      let labelEl: HTMLDivElement | undefined;
+      if (def.label && this.overlayEl) {
+        labelEl = document.createElement('div');
+        labelEl.textContent = def.label;
+        labelEl.style.cssText = [
+          'position:absolute',
+          'left:0',
+          'top:0',
+          'font-family:Pretendard,sans-serif',
+          'font-size:13px',
+          'font-weight:700',
+          'color:#FFF8E7',
+          'text-shadow:0 1px 3px #1E2944,1px 0 0 #1E2944,-1px 0 0 #1E2944,0 1px 0 #1E2944,0 -1px 0 #1E2944',
+          'white-space:nowrap',
+          'will-change:transform',
+          'visibility:hidden',
+        ].join(';');
+        if (def.action) {
+          labelEl.style.pointerEvents = 'auto';
+          labelEl.style.cursor = CURSORS.pointer;
+          labelEl.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation();
+            if (!this.inputPaused) this.runTownAction(def.action as TownAction);
+          });
+        }
+        this.overlayEl.appendChild(labelEl);
+      }
+
+      this.props.push({ def, mesh, material: mat, width, occluded: false, labelEl });
+    }
+  }
+
+  private createActor(
+    snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string },
+    worldPos?: { x: number; z: number },
+  ): ActorRuntime {
+    const isCustom = !snapshot.isNpc && this.customTextures !== null;
+    const charHeight = isCustom ? CUSTOM_CHAR_HEIGHT : PIXEL_CHAR_HEIGHT;
+    const charWidth = charHeight * (isCustom ? CUSTOM_CHAR_ASPECT : PIXEL_CHAR_ASPECT);
+
+    let canvas: HTMLCanvasElement | undefined;
+    let ctx: CanvasRenderingContext2D | null | undefined;
+    let ownTexture: THREE.CanvasTexture | undefined;
+    let initialMap: THREE.Texture;
+
+    if (isCustom && this.customTextures) {
+      initialMap = this.customTextures.idle;
+    } else {
+      canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 96;
+      ctx = canvas.getContext('2d');
+      if (ctx) drawPixelAvatar(ctx, snapshot.appearance, 'idle', 0, null);
+      ownTexture = new THREE.CanvasTexture(canvas);
+      ownTexture.colorSpace = THREE.SRGBColorSpace;
+      ownTexture.magFilter = THREE.NearestFilter;
+      ownTexture.minFilter = THREE.NearestFilter;
+      initialMap = ownTexture;
+    }
+
+    const material = new THREE.MeshBasicMaterial({
+      map: initialMap,
+      alphaTest: 0.35,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.unitPlane, material);
+    const x = worldPos?.x ?? snapshot.x;
+    const z = worldPos?.z ?? snapshot.y;
+    mesh.position.set(x, 0, z);
+    mesh.scale.set(snapshot.facing * charWidth, charHeight, 1);
+    this.scene.add(mesh);
+
+    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    shadow.position.set(x, 0.02, z);
+    shadow.scale.set(0.42, 1, 0.24);
+    this.scene.add(shadow);
+
+    if (snapshot.id !== this.opts.profile.id) {
+      this.interactiveMeshes.push(mesh);
+      this.hitTargets.set(mesh, {
+        kind: snapshot.isNpc ? 'npc' : 'player',
+        id: snapshot.id,
+        action: snapshot.action,
+      });
+    }
+    this.actorSnapshots.set(snapshot.id, snapshot);
+
+    const nameEl = document.createElement('div');
+    nameEl.textContent = snapshot.isNpc
+      ? `${snapshot.nickname}${snapshot.title ? `\n${snapshot.title}` : ''}`
+      : playerLabel(snapshot);
+    nameEl.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:0',
+      'font-family:var(--font-editorial)',
+      'font-size:13px',
+      'font-weight:700',
+      'line-height:1.2',
+      `white-space:${snapshot.isNpc ? 'pre' : 'nowrap'}`,
+      `text-align:${snapshot.isNpc ? 'center' : 'left'}`,
+      `color:${snapshot.isNpc ? '#FFF3C4' : '#FFFFFF'}`,
+      'text-shadow:0 1px 3px rgba(30,41,68,0.95),1px 0 0 #1E2944,-1px 0 0 #1E2944,0 1px 0 #1E2944,0 -1px 0 #1E2944',
+      'will-change:transform',
+      'visibility:hidden',
+    ].join(';');
+
+    const bubbleEl = document.createElement('div');
+    bubbleEl.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:0',
+      'display:none',
+      'font-family:var(--font-editorial)',
+      'font-size:13px',
+      'line-height:1.4',
+      'color:#1A2238',
+      'background:rgba(255,253,248,0.96)',
+      'border:1.5px solid #C9963B',
+      'border-radius:10px',
+      'padding:6px 12px',
+      'max-width:220px',
+      'text-align:center',
+      'word-break:keep-all',
+      'overflow-wrap:break-word',
+      'box-shadow:0 4px 12px rgba(26,34,56,0.18)',
+      'will-change:transform',
+    ].join(';');
+
+    const heartEl = document.createElement('div');
+    heartEl.textContent = '💗';
+    heartEl.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:0',
+      'display:none',
+      'font-size:18px',
+      'filter:drop-shadow(0 2px 4px rgba(179,38,46,0.45))',
+      'will-change:transform',
+    ].join(';');
+
+    this.overlayEl?.append(nameEl, bubbleEl, heartEl);
+
+    return {
+      id: snapshot.id,
+      mesh,
+      material,
+      shadow,
+      nameEl,
+      bubbleEl,
+      heartEl,
+      bubbleTimer: 0,
+      x,
+      z,
+      targetX: x,
+      targetZ: z,
+      facing: snapshot.facing,
+      moving: snapshot.moving,
+      emote: snapshot.emote === 'sit' ? 'sit' : null,
+      emoteTimer: snapshot.emote === 'sit' ? Infinity : 0,
+      emoteElapsed: 0,
+      appearanceKey: JSON.stringify(snapshot.appearance),
+      appearance: snapshot.appearance,
+      animTimer: Math.random() * 10,
+      frame: 0,
+      isNpc: snapshot.isNpc,
+      npcLineTimer: 2 + Math.random() * 5,
+      npcLines: snapshot.lines,
+      npcAction: snapshot.action,
+      npcGreet: snapshot.greet,
+      isCustomSprite: isCustom,
+      charHeight,
+      charWidth,
+      canvas,
+      ctx,
+      ownTexture,
+      lastRenderKey: 'idle:0::',
+      visible: true,
+    };
+  }
+
+  private buildSelfActor(profile: CharacterProfile) {
+    const startWire = this.opts.initialSelf
+      ? findSafeSpawn(this.map, { x: this.opts.initialSelf.x, z: this.opts.initialSelf.z })
+      : this.opts.fromInn
+        ? findSafeSpawn(this.map, this.map.spawns.fromInn)
+        : findSafeSpawn(this.map, this.map.spawns.default);
+    const startWorld = decodeFieldCoord(startWire.x, startWire.z, this.map.units);
+    this.lastSyncedWire = { x: startWire.x, z: startWire.z };
+    this.selfActor = this.createActor(
+      {
+        id: profile.id,
+        nickname: profile.nickname,
+        title: profile.title,
+        classId: profile.classId,
+        level: profile.level,
+        x: startWire.x,
+        y: startWire.z,
+        facing: this.opts.initialSelf?.facing ?? 1,
+        moving: false,
+        appearance: profile.appearance,
+      },
+      startWorld,
+    );
+    this.actors.set(profile.id, this.selfActor);
+  }
+
+  private upsertActor(snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string }) {
+    if (snapshot.id === this.selfActor?.id) return;
+    this.actorSnapshots.set(snapshot.id, snapshot);
+    const worldPos = snapshot.isNpc
+      ? { x: snapshot.x, z: snapshot.y }
+      : decodeFieldCoord(snapshot.x, snapshot.y, this.map.units);
+    const existing = this.actors.get(snapshot.id);
+    if (!existing) {
+      const created = this.createActor(snapshot, worldPos);
+      created.visible = !this.blockedIds.has(snapshot.id);
+      created.mesh.visible = created.visible;
+      created.shadow.visible = created.visible;
+      this.actors.set(snapshot.id, created);
+      return;
+    }
+    if (!snapshot.isNpc) existing.nameEl.textContent = playerLabel(snapshot);
+    existing.targetX = worldPos.x;
+    existing.targetZ = worldPos.z;
+    existing.facing = snapshot.facing;
+    existing.moving = snapshot.moving;
+    const nextKey = JSON.stringify(snapshot.appearance);
+    if (nextKey !== existing.appearanceKey && !existing.isCustomSprite) {
+      existing.appearance = snapshot.appearance;
+      existing.appearanceKey = nextKey;
+      existing.lastRenderKey = '';
+    }
+  }
+
+  public syncRemotePlayers(list: PlazaPlayerSnapshot[]) {
+    if (!this.selfActor || this.destroyed) return;
+    const npcIds = new Set(this.map.npcs.map((n) => n.id));
+    const keepIds = new Set<string>([this.selfActor.id, ...npcIds]);
+    for (const p of list) {
+      keepIds.add(p.id);
+      try {
+        this.upsertActor(p);
+      } catch (err) {
+        if (!this.renderFailedIds.has(p.id)) {
+          this.renderFailedIds.add(p.id);
+          console.warn(`[field25d] failed to render player ${p.id}`, err);
+        }
+      }
+    }
+    for (const [id, actor] of this.actors.entries()) {
+      if (!keepIds.has(id)) {
+        this.removeActor(actor);
+        this.actors.delete(id);
+      }
+    }
+  }
+
+  private removeActor(actor: ActorRuntime) {
+    const idx = this.interactiveMeshes.indexOf(actor.mesh);
+    if (idx >= 0) this.interactiveMeshes.splice(idx, 1);
+    this.hitTargets.delete(actor.mesh);
+    this.actorSnapshots.delete(actor.id);
+    this.renderFailedIds.delete(actor.id);
+    this.scene.remove(actor.mesh);
+    this.scene.remove(actor.shadow);
+    actor.material.dispose();
+    // Only dispose per-actor CanvasTexture; shared customTextures belong to the scene!
+    actor.ownTexture?.dispose();
+    actor.nameEl.remove();
+    actor.bubbleEl.remove();
+    actor.heartEl.remove();
+  }
+
+  public updateSelfProfile(profile: CharacterProfile) {
+    if (!this.selfActor) return;
+    this.selfActor.nameEl.textContent = playerLabel(profile);
+    this.blockedIds = new Set(profile.blockedIds ?? []);
+    for (const [id, actor] of this.actors.entries()) {
+      if (id !== this.selfActor.id) {
+        actor.visible = !this.blockedIds.has(id);
+        actor.mesh.visible = actor.visible;
+        actor.shadow.visible = actor.visible;
+      }
+    }
+    const nextKey = JSON.stringify(profile.appearance);
+    if (nextKey !== this.selfActor.appearanceKey && !this.selfActor.isCustomSprite) {
+      this.selfActor.appearance = profile.appearance;
+      this.selfActor.appearanceKey = nextKey;
+      this.selfActor.lastRenderKey = '';
+    }
+  }
+
+  public showChatBubble(senderId: string, text: string) {
+    const actor = this.actors.get(senderId);
+    if (!actor || this.blockedIds.has(senderId)) return;
+    actor.bubbleEl.textContent = text.slice(0, 48);
+    actor.bubbleEl.style.display = 'block';
+    actor.bubbleTimer = 5.0;
+  }
+
+  private emitMoveSync(moving: boolean) {
+    const self = this.selfActor;
+    if (!self) return;
+    const wire = snapClearWireCoord(this.map, self.x, self.z);
+    const seq = this.opts.onMoveSync(wire.x, wire.z, self.facing, moving, this.placeSeq);
+    if (typeof seq === 'number') {
+      const dxW = (wire.x - this.lastSyncedWire.x) / this.map.units;
+      const dzW = (wire.z - this.lastSyncedWire.z) / this.map.units;
+      this.pendingMoves.push({ seq, dx: dxW, dz: dzW });
+      if (this.pendingMoves.length > MAX_PENDING_MOVES) this.pendingMoves.shift();
+      this.lastSyncedWire = wire;
+    }
+  }
+
+  public playSelfEmote(emote: EmoteId): EmoteId | null {
+    const self = this.selfActor;
+    if (!self || MOVE_KEYS.some((k) => this.keys.has(k))) return null;
+    this.clickTarget = null;
+    self.moving = false;
+    this.emitMoveSync(false);
+    const next = emote === 'sit' && self.emote === 'sit' ? null : emote;
+    this.setEmote(self, next);
+    return next;
+  }
+
+  public playRemoteEmote(id: string, emote: EmoteId | null) {
+    const actor = this.actors.get(id);
+    if (!actor || actor === this.selfActor) return;
+    if (emote) actor.moving = false;
+    this.setEmote(actor, emote);
+  }
+
+  private setEmote(actor: ActorRuntime, emote: EmoteId | null) {
+    actor.emote = emote;
+    actor.emoteTimer = emote ? emoteDuration(emote) : 0;
+    actor.emoteElapsed = 0;
+  }
+
+  public triggerGiantHandSunset() {
+    if (this.sunsetActive) return;
+    this.sunsetActive = true;
+    this.sunsetElapsed = 0;
+    this.opts.onSunsetStateChange(true);
+    audioManager.playSunsetBell();
+  }
+
+  public setLightingMode(mode: LightingMode) {
+    this.manualLighting = mode;
+  }
+
+  public setZoom(zoom: number) {
+    const clamped = Math.max(1.0, Math.min(1.6, zoom));
+    const t = (clamped - 1.0) / 0.6;
+    const { minDist, maxDist, defaultDist } = this.map.camera;
+    this.camDist = Math.max(minDist, Math.min(maxDist, defaultDist - t * (defaultDist - minDist)));
+  }
+
+  public resize(width: number, height: number) {
+    if (this.destroyed || !this.renderer || !this.camera) return;
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public captureCanvasDataUrl(): string {
+    if (this.destroyed || !this.renderer) return '';
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  public setPlaceSeq(placeSeq: number) {
+    this.placeSeq = placeSeq;
+    this.pendingMoves = [];
+  }
+
+  public applyServerPosition(correction: ServerPositionCorrection) {
+    if (!this.selfActor || correction.placeSeq !== this.placeSeq) return;
+    const self = this.selfActor;
+    const serverWorld = decodeFieldCoord(correction.x, correction.y, this.map.units);
+    const curWire = snapClearWireCoord(this.map, self.x, self.z);
+    const err = Math.hypot(curWire.x - correction.x, curWire.z - correction.y);
+    this.pendingMoves = this.pendingMoves.filter((m) => m.seq > correction.ackSeq);
+
+    const hardPlaceReset = correction.reason === 'welcome' || correction.reason === 'place';
+    const clearClick = hardPlaceReset || correction.reason === 'collision' || correction.reason === 'bounds';
+    if (hardPlaceReset) {
+      self.x = serverWorld.x;
+      self.z = serverWorld.z;
+      this.pendingMoves = [];
+      this.clickTarget = null;
+      this.camTargetX = self.x;
+      this.camTargetZ = self.z;
+    } else if (err > SNAP_ERROR_WIRE && this.pendingMoves.length === 0) {
+      self.x = serverWorld.x;
+      self.z = serverWorld.z;
+      this.clickTarget = null;
+    } else {
+      let rx = serverWorld.x;
+      let rz = serverWorld.z;
+      for (const m of this.pendingMoves) {
+        const res = stepFieldMove(this.map, rx, rz, m.dx, m.dz);
+        rx = res.x;
+        rz = res.z;
+      }
+      self.x = rx;
+      self.z = rz;
+      if (clearClick) this.clickTarget = null;
+    }
+    self.facing = correction.facing;
+    if (!correction.moving) self.moving = false;
+    this.lastSyncedWire = snapClearWireCoord(this.map, self.x, self.z);
+  }
+
+  public setInputPaused(paused: boolean) {
+    this.inputPaused = paused;
+    if (paused) this.clearHeldInput();
+  }
+
+  private clearHeldInput() {
+    this.keys.clear();
+    this.clickTarget = null;
+    if (this.selfActor && this.selfActor.moving) {
+      this.selfActor.moving = false;
+      this.emitMoveSync(false);
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    if (this.inputPaused) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    this.keys.add(e.key.toLowerCase());
+  }
+
+  private handleKeyUp(e: KeyboardEvent) {
+    this.keys.delete(e.key.toLowerCase());
+  }
+
+  private setPointerFromEvent(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    this.pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+  }
+
+  private handlePointerDown(e: PointerEvent) {
+    if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  }
+
+  private pickVisibleHit(): HitTarget | null {
+    const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
+    for (const hit of hits) {
+      if (!hit.object.visible) continue;
+      const target = this.hitTargets.get(hit.object);
+      if (!target) continue;
+      if ((target.kind === 'player' || target.kind === 'npc') && this.blockedIds.has(target.id)) continue;
+      return target;
+    }
+    return null;
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (this.inputPaused || e.target !== this.renderer.domElement || this.destroyed) {
+      if (this.renderer?.domElement) this.renderer.domElement.style.cursor = CURSORS.default;
+      return;
+    }
+    this.setPointerFromEvent(e);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    this.renderer.domElement.style.cursor = this.pickVisibleHit() ? CURSORS.pointer : CURSORS.default;
+  }
+
+  private handlePointerUp(e: PointerEvent) {
+    const down = this.pointerDownPos;
+    this.pointerDownPos = null;
+    if (!down || this.inputPaused || e.target !== this.renderer.domElement) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+
+    this.setPointerFromEvent(e);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const target = this.pickVisibleHit();
+    if (target) {
+      if (target.kind === 'prop' && target.action) {
+        this.runTownAction(target.action);
+        return;
+      }
+      if (target.kind === 'npc') {
+        const npc = this.actors.get(target.id);
+        if (npc?.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
+        if (npc) npc.npcLineTimer = 10;
+        if (target.action) this.runTownAction(target.action);
+        return;
+      }
+      if (target.kind === 'player') {
+        const snap = this.actorSnapshots.get(target.id);
+        if (snap) this.opts.onSelectPlayer(snap);
+        return;
+      }
+    }
+
+    const pt = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt)) {
+      const { bounds, units } = this.map;
+      this.clickTarget = {
+        x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, pt.x)),
+        z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, pt.z)),
+      };
+    }
+  }
+
+  private handleWheel(e: WheelEvent) {
+    if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    e.preventDefault();
+    const { minDist, maxDist } = this.map.camera;
+    this.camDist = Math.max(minDist, Math.min(maxDist, this.camDist + Math.sign(e.deltaY) * 1.15));
+  }
+
+  private runTownAction(action: TownAction) {
+    if (action === 'dungeon') this.opts.onEnterDungeon();
+    else this.opts.onTownAction(action);
+  }
+
+  private loop = (nowMs: number) => {
+    if (this.destroyed) return;
+    this.rafId = window.requestAnimationFrame(this.loop);
+    if (this.contextLost) return;
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
+    this.lastTimeMs = nowMs;
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.projectOverlay();
+  };
+
+  private update(dt: number) {
+    this.updateLightingAndSunset(dt);
+    this.updateSelfMovement(dt);
+    this.updateActors(dt);
+    this.updateCamera(dt);
+    this.updateOcclusion();
+
+    if (this.portalGlowMesh) {
+      this.portalPulse += dt * 3;
+      const s = 0.92 + Math.sin(this.portalPulse) * 0.14;
+      this.portalGlowMesh.scale.set(s, s, 1);
+      (this.portalGlowMesh.material as THREE.MeshBasicMaterial).opacity = 0.36 + Math.sin(this.portalPulse) * 0.14;
+    }
+  }
+
+  private updateLightingAndSunset(dt: number) {
+    let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.52 : 0.94;
+    if (this.sunsetActive) {
+      this.sunsetElapsed += dt;
+      if (this.sunsetElapsed < 3.0) {
+        const p = this.sunsetElapsed / 3.0;
+        const ease = 1 - Math.pow(1 - p, 3);
+        if (this.handGroup) {
+          this.handGroup.visible = true;
+          this.handGroup.position.set(1.5, 42 - ease * 19, -45);
+        }
+        if (this.sunMesh) this.sunMesh.position.set(1.5, 22, -46);
+        skyProgress = p * 0.45;
+      } else if (this.sunsetElapsed < 6.2) {
+        const p = (this.sunsetElapsed - 3.0) / 3.2;
+        if (this.handGroup) this.handGroup.position.set(1.5, 23 - p * 16, -45);
+        if (this.sunMesh) this.sunMesh.position.set(1.5, 22 - p * 16, -46);
+        skyProgress = 0.45 + p * 0.55;
+      } else if (this.sunsetElapsed < 9.5) {
+        if (this.handGroup) this.handGroup.visible = false;
+        skyProgress = 0.95;
+      } else if (this.sunsetElapsed < 11.5) {
+        const p = (this.sunsetElapsed - 9.5) / 2.0;
+        if (this.sunMesh) this.sunMesh.position.set(1.5, 6 + p * 16, -46);
+        skyProgress = 0.95 * (1 - p);
+      } else {
+        this.sunsetActive = false;
+        if (this.handGroup) this.handGroup.visible = false;
+        if (this.sunMesh) this.sunMesh.position.set(1.5, 22, -46);
+        this.opts.onSunsetStateChange(false);
+      }
+    } else {
+      if (this.handGroup) this.handGroup.visible = false;
+      if (this.sunMesh) this.sunMesh.position.set(1.5, skyProgress > 0.72 ? 6 : skyProgress > 0.25 ? 14 : 22, -46);
+    }
+
+    if (skyProgress > 0.72) {
+      this.skyColor.setHex(0x1b2244);
+      this.fog.color.setHex(0x28305a);
+      this.activeTint.setHex(0x9ea8cc);
+    } else if (skyProgress > 0.25) {
+      this.skyColor.setHex(0xc96b5c);
+      this.fog.color.setHex(0xffb982);
+      this.activeTint.setHex(0xffdcb8);
+    } else {
+      this.skyColor.setHex(0x74b3ee);
+      this.fog.color.setHex(0xd8ebff);
+      this.activeTint.setHex(0xffffff);
+    }
+    this.scene.background = this.skyColor;
+    for (const p of this.props) p.material.color.copy(this.activeTint);
+  }
+
+  private updateSelfMovement(dt: number) {
+    const self = this.selfActor;
+    if (!self) return;
+
+    let dx = 0;
+    let dz = 0;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    if (this.keys.has('w') || this.keys.has('arrowup')) dz -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) dz += 1;
+
+    const speed = this.map.walkSpeed;
+    if (dx !== 0 || dz !== 0) {
+      this.clickTarget = null;
+      self.emote = null;
+      const len = Math.hypot(dx, dz);
+      const step = stepFieldMove(this.map, self.x, self.z, (dx / len) * speed * dt, (dz / len) * speed * dt);
+      self.x = step.x;
+      self.z = step.z;
+      if (dx !== 0) self.facing = dx > 0 ? 1 : -1;
+      self.moving = true;
+    } else if (this.clickTarget) {
+      const tx = this.clickTarget.x - self.x;
+      const tz = this.clickTarget.z - self.z;
+      const dist = Math.hypot(tx, tz);
+      if (dist < 0.12) {
+        this.clickTarget = null;
+        self.moving = false;
+      } else {
+        const moveDist = Math.min(dist, speed * dt);
+        const step = stepFieldMove(this.map, self.x, self.z, (tx / dist) * moveDist, (tz / dist) * moveDist);
+        const moved = Math.hypot(step.x - self.x, step.z - self.z);
+        self.x = step.x;
+        self.z = step.z;
+        if (Math.abs(tx) > 0.02) self.facing = tx >= 0 ? 1 : -1;
+        self.moving = true;
+        self.emote = null;
+        if (moved < 0.005) {
+          this.clickTarget = null;
+          self.moving = false;
+        }
+      }
+    } else {
+      self.moving = false;
+    }
+
+    this.syncTimer += dt;
+    if (this.syncTimer >= 0.1) {
+      this.syncTimer = 0;
+      this.emitMoveSync(self.moving);
+    }
+  }
+
+  private updateActors(dt: number) {
+    for (const actor of this.actors.values()) {
+      if (actor !== this.selfActor && !actor.isNpc) {
+        const lerp = Math.min(1, dt * 10);
+        actor.x += (actor.targetX - actor.x) * lerp;
+        actor.z += (actor.targetZ - actor.z) * lerp;
+      }
+
+      if (actor.isNpc && actor.npcLines?.length) {
+        actor.npcLineTimer = (actor.npcLineTimer ?? 4) - dt;
+        if (actor.npcLineTimer <= 0) {
+          actor.npcLineTimer = 8 + Math.random() * 7;
+          this.showChatBubble(actor.id, actor.npcLines[Math.floor(Math.random() * actor.npcLines.length)]);
+        }
+      }
+
+      if (actor.moving) actor.emote = null;
+      if (actor.emoteTimer > 0) {
+        actor.emoteElapsed += dt;
+        actor.emoteTimer -= dt;
+        if (actor.emoteTimer <= 0) actor.emote = null;
+      }
+      if (actor.bubbleTimer > 0) {
+        actor.bubbleTimer -= dt;
+        if (actor.bubbleTimer <= 0) actor.bubbleEl.style.display = 'none';
+      }
+
+      actor.animTimer += dt * (actor.moving ? (actor.isCustomSprite ? 7.5 : 8) : 2.6);
+      actor.frame = Math.floor(actor.animTimer);
+
+      if (actor.isCustomSprite && this.customTextures) {
+        const drawn = actor.emote && !actor.moving ? CUSTOM_EMOTES[actor.emote] : undefined;
+        let tex: THREE.Texture;
+        if (drawn) {
+          tex = this.customTextures[drawn.frames[Math.floor(actor.emoteElapsed * drawn.fps) % drawn.frames.length]];
+        } else if (actor.moving) {
+          const walkFrames: CustomSpriteId[] = ['walk1', 'walk2', 'walk3', 'walk2'];
+          tex = this.customTextures[walkFrames[actor.frame % 4]];
+        } else {
+          tex = this.customTextures.idle;
+        }
+        if (actor.material.map !== tex) {
+          actor.material.map = tex;
+          actor.material.needsUpdate = true;
+        }
+      } else if (actor.ctx && actor.ownTexture) {
+        const state: AvatarAnimState = actor.moving ? 'walk' : actor.emote ? 'emote' : 'idle';
+        const frame = actor.moving ? actor.frame % 4 : actor.frame % 2;
+        const em = actor.moving ? null : actor.emote;
+        const key = `${state}:${frame}:${em ?? ''}:${actor.appearanceKey}`;
+        if (key !== actor.lastRenderKey) {
+          drawPixelAvatar(actor.ctx, actor.appearance, state, frame, em);
+          actor.ownTexture.needsUpdate = true;
+          actor.lastRenderKey = key;
+        }
+      }
+
+      actor.material.color.copy(this.activeTint);
+      const breath = actor.isCustomSprite && !actor.moving ? Math.sin(actor.animTimer * 1.4) * 0.018 : 0;
+      actor.mesh.scale.set(
+        actor.facing * actor.charWidth * (1 - breath * 0.45),
+        actor.charHeight * (1 + breath),
+        1,
+      );
+      actor.mesh.position.set(actor.x, 0, actor.z);
+      actor.shadow.position.set(actor.x, 0.02, actor.z);
+    }
+  }
+
+  private updateCamera(dt: number) {
+    if (!this.selfActor) return;
+    const t = dt >= 1 ? 1 : 1 - Math.exp(-this.map.camera.followRate * dt);
+    this.camTargetX += (this.selfActor.x - this.camTargetX) * t;
+    this.camTargetZ += (this.selfActor.z - this.camTargetZ) * t;
+
+    const pitch = (this.map.camera.pitchDeg * Math.PI) / 180;
+    const camY = Math.sin(pitch) * this.camDist;
+    const camZ = Math.cos(pitch) * this.camDist;
+    this.camera.position.set(this.camTargetX, camY, this.camTargetZ + camZ);
+    this.camera.lookAt(this.camTargetX, 1.15, this.camTargetZ);
+  }
+
+  private updateOcclusion() {
+    if (!this.selfActor) return;
+    const px = this.selfActor.x;
+    const pz = this.selfActor.z;
+    for (const p of this.props) {
+      if (!p.def.occludePlayer) continue;
+      const shouldFade =
+        pz < p.def.z - 0.15 &&
+        pz > p.def.z - p.def.height * 1.25 &&
+        Math.abs(px - p.def.x) < p.width * 0.52;
+      if (shouldFade !== p.occluded) {
+        p.occluded = shouldFade;
+        if (shouldFade) {
+          // Lower alphaTest below opacity (0.34) so opaque pixels fade instead of being discarded!
+          p.material.alphaTest = 0.02;
+          p.material.transparent = true;
+          p.material.depthWrite = false;
+          p.material.opacity = 0.34;
+        } else {
+          p.material.alphaTest = 0.35;
+          p.material.transparent = false;
+          p.material.depthWrite = true;
+          p.material.opacity = 1;
+        }
+        p.material.needsUpdate = true;
+      }
+    }
+  }
+
+  private projectPoint(x: number, y: number, z: number, cssW: number, cssH: number) {
+    this.projVec.set(x, y, z).project(this.camera);
+    if (this.projVec.z < -1 || this.projVec.z > 1) return null;
+    const sx = (this.projVec.x * 0.5 + 0.5) * cssW;
+    const sy = (-this.projVec.y * 0.5 + 0.5) * cssH;
+    if (sx < -260 || sx > cssW + 260 || sy < -200 || sy > cssH + 200) return null;
+    return { sx, sy, depth: this.projVec.z };
+  }
+
+  private projectOverlay() {
+    if (!this.overlayEl) return;
+    const cssW = this.renderer.domElement.clientWidth || 1;
+    const cssH = this.renderer.domElement.clientHeight || 1;
+
+    for (const actor of this.actors.values()) {
+      if (!actor.visible) {
+        actor.nameEl.style.visibility = 'hidden';
+        actor.bubbleEl.style.visibility = 'hidden';
+        actor.heartEl.style.display = 'none';
+        continue;
+      }
+      const foot = this.projectPoint(actor.x, -0.05, actor.z, cssW, cssH);
+      if (foot) {
+        actor.nameEl.style.visibility = 'visible';
+        actor.nameEl.style.transform = `translate3d(${foot.sx.toFixed(1)}px, ${(foot.sy + 4).toFixed(1)}px, 0) translate(-50%, 0)`;
+        actor.nameEl.style.zIndex = String(Math.round((1 - foot.depth) * 1000));
+      } else {
+        actor.nameEl.style.visibility = 'hidden';
+      }
+
+      if (actor.bubbleTimer > 0) {
+        const headY = actor.emote === 'sit' && actor.isCustomSprite ? actor.charHeight * 0.68 : actor.charHeight + 0.28;
+        const head = this.projectPoint(actor.x, headY, actor.z, cssW, cssH);
+        if (head) {
+          actor.bubbleEl.style.visibility = 'visible';
+          actor.bubbleEl.style.transform = `translate3d(${head.sx.toFixed(1)}px, ${head.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          actor.bubbleEl.style.zIndex = String(Math.round((1 - head.depth) * 1000) + 1200);
+        } else {
+          actor.bubbleEl.style.visibility = 'hidden';
+        }
+      }
+
+      if (actor.emote === 'heart' && !actor.moving) {
+        const chest = this.projectPoint(actor.x, actor.charHeight * 0.72, actor.z, cssW, cssH);
+        if (chest) {
+          const bob = Math.sin(actor.emoteElapsed * 5) * 6;
+          actor.heartEl.style.display = 'block';
+          actor.heartEl.style.transform = `translate3d(${chest.sx.toFixed(1)}px, ${(chest.sy - 16 + bob).toFixed(1)}px, 0) translate(-50%, -50%)`;
+          actor.heartEl.style.zIndex = String(Math.round((1 - chest.depth) * 1000) + 1100);
+        } else {
+          actor.heartEl.style.display = 'none';
+        }
+      } else {
+        actor.heartEl.style.display = 'none';
+      }
+    }
+
+    for (const p of this.props) {
+      if (!p.labelEl) continue;
+      const top = this.projectPoint(p.def.x, p.def.height + 0.35, p.def.z, cssW, cssH);
+      if (top) {
+        p.labelEl.style.visibility = 'visible';
+        p.labelEl.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        p.labelEl.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 500);
+      } else {
+        p.labelEl.style.visibility = 'hidden';
+      }
+    }
+  }
+
+  /** Lightweight debug snapshot used by dev QA inspection. */
+  public getDebugState() {
+    return {
+      fieldId: this.map.id,
+      placeSeq: this.placeSeq,
+      self: this.selfActor ? { x: Number(this.selfActor.x.toFixed(2)), z: Number(this.selfActor.z.toFixed(2)) } : null,
+      occludedProps: this.props.filter((p) => p.occluded).map((p) => p.def.id),
+      camDist: Number(this.camDist.toFixed(2)),
+    };
+  }
+
+  private disposeResources() {
+    if (this.disposed) return;
+    this.disposed = true;
+    window.clearTimeout(this.contextLostTimer);
+    this.contextLostTimer = 0;
+    for (const actor of this.actors.values()) {
+      actor.material.dispose();
+      actor.ownTexture?.dispose();
+      actor.nameEl.remove();
+      actor.bubbleEl.remove();
+      actor.heartEl.remove();
+    }
+    this.actors.clear();
+    this.actorSnapshots.clear();
+    this.renderFailedIds.clear();
+    for (const p of this.props) {
+      p.labelEl?.remove();
+    }
+    this.props = [];
+    this.interactiveMeshes = [];
+    this.hitTargets.clear();
+    for (const g of this.ownedGeometries) g.dispose();
+    this.ownedGeometries = [];
+    for (const m of this.ownedMaterials) m.dispose();
+    this.ownedMaterials = [];
+    for (const t of this.ownedTextures) t.dispose();
+    this.ownedTextures = [];
+    this.customTextures = null;
+    this.overlayEl?.remove();
+    this.overlayEl = null;
+    if (this.renderer) {
+      this.renderer.domElement.remove();
+      try {
+        this.renderer.forceContextLoss();
+      } catch {
+        // Ignore if browser already released the context.
+      }
+      this.renderer.dispose();
+    }
+  }
+
+  public destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.sunsetActive) this.opts.onSunsetStateChange(false);
+    if (this.rafId) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityBound);
+    if (this.renderer) {
+      const canvas = this.renderer.domElement;
+      canvas.removeEventListener('pointerdown', this.onPointerDownBound);
+      canvas.removeEventListener('pointerup', this.onPointerUpBound);
+      canvas.removeEventListener('pointermove', this.onPointerMoveBound);
+      canvas.removeEventListener('wheel', this.onWheelBound);
+      canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
+      canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    }
+    this.disposeResources();
+  }
+}

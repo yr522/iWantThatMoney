@@ -80,8 +80,12 @@ import {
   getKstDateKey,
   maxExpForLevel,
   rollEquipmentDropForZone,
+  type FieldMapId,
+  type FieldMode,
 } from '@moratorium/shared';
-import { PlazaScene, type LightingMode } from './game/PlazaScene';
+import { PlazaScene } from './game/PlazaScene';
+import { isPlaza25DRequested } from './game/plazaFeatureFlag';
+import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
 import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
 import { connectArt } from './game/customArt';
@@ -95,7 +99,7 @@ import {
 } from './game/viewport';
 import { messageOf, RequestError } from './network/api';
 import type { OnlineStart } from './network/online';
-import { PlazaNetworkClient, type MatchInfo, type PartyView } from './network/plazaClient';
+import { PlazaNetworkClient, type MatchInfo, type PartyView, type PlaceTransitionMeta } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
@@ -289,7 +293,7 @@ export function App({ online }: AppProps) {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
-  const plazaSceneRef = useRef<PlazaScene | null>(null);
+  const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const [tabHideCombatUi, setTabHideCombatUi] = useState(false);
   // Only while auto hunting: manual play, the result screen and menus always show the UI.
@@ -417,11 +421,43 @@ export function App({ online }: AppProps) {
   const [innRoom, setInnRoom] = useState<InnStay | null>(null);
   const innRoomRef = useRef(0);
   const fromInnRef = useRef(false);
-  const handlePlace = (rental: InnRental | null, asked: boolean) => {
+  const [plazaFieldMode, setPlazaFieldMode] = useState<FieldMode>(() => (isPlaza25DRequested() ? 'field25d' : 'legacy2d'));
+  const plazaFieldModeRef = useRef<FieldMode>(plazaFieldMode);
+  plazaFieldModeRef.current = plazaFieldMode;
+  const plazaFieldIdRef = useRef<FieldMapId>('solaris_plaza');
+  const plazaPlaceSeqRef = useRef<number>(0);
+  const serverSelfRef = useRef<{ x: number; z: number; facing?: 1 | -1 } | null>(null);
+  const [plazaFallback2D, setPlazaFallback2D] = useState(false);
+
+  const handlePlace = (rental: InnRental | null, asked: boolean, meta?: PlaceTransitionMeta) => {
     const before = innRoomRef.current;
     const room = rental?.room ?? 0;
+    if (meta) {
+      plazaPlaceSeqRef.current = meta.placeSeq;
+      if (meta.fieldId) plazaFieldIdRef.current = meta.fieldId;
+      if (meta.self) serverSelfRef.current = { x: meta.self.x, z: meta.self.y, facing: meta.self.facing };
+      if (room === 0) setPlazaFieldMode(meta.fieldMode);
+    }
     setInnRoom(rental && { room, owner: rental.owner, endsAt: Date.now() + rental.msLeft });
-    if (room === before) return;
+    if (room === before) {
+      if (meta && plazaSceneRef.current) {
+        plazaSceneRef.current.setPlaceSeq(meta.placeSeq);
+        if (room === 0 && meta.fieldMode === plazaFieldModeRef.current && meta.self) {
+          plazaSceneRef.current.applyServerPosition({
+            placeSeq: meta.placeSeq,
+            ackSeq: 0,
+            x: meta.self.x,
+            y: meta.self.y,
+            facing: meta.self.facing,
+            moving: false,
+            reason: 'place',
+          });
+          serverSelfRef.current = null;
+        }
+        netRef.current?.activateScene(meta.placeSeq);
+      }
+      return;
+    }
     innRoomRef.current = room;
     fromInnRef.current = before > 0;
     // Other players belong to the new place; the scene shows them once it is built.
@@ -490,6 +526,7 @@ export function App({ online }: AppProps) {
           ? prev
           : next,
       );
+      plazaSceneRef.current?.resize(next.stageWidth, next.stageHeight);
       const app = pixiAppRef.current;
       if (app && app.renderer) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -699,9 +736,26 @@ export function App({ online }: AppProps) {
         setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.' }[reason]);
       },
       onRooms: setRooms,
-      onChannel: (channel, asked) => {
+      onChannel: (channel, asked, meta) => {
         setCurrentChannel(channel);
         sessionStorage.setItem(STORAGE_CHANNEL_KEY, String(channel));
+        if (!innRoomRef.current && meta) {
+          plazaPlaceSeqRef.current = meta.placeSeq;
+          plazaSceneRef.current?.setPlaceSeq(meta.placeSeq);
+          if (meta.self) {
+            serverSelfRef.current = { x: meta.self.x, z: meta.self.y, facing: meta.self.facing };
+            plazaSceneRef.current?.applyServerPosition({
+              placeSeq: meta.placeSeq,
+              ackSeq: 0,
+              x: meta.self.x,
+              y: meta.self.y,
+              facing: meta.self.facing,
+              moving: false,
+              reason: 'place',
+            });
+          }
+          netRef.current?.activateScene(meta.placeSeq);
+        }
         // What was said in the channel left behind doesn't belong to this one. A room's chat stays.
         if (asked && !innRoomRef.current) setChats((prev) => prev.filter((c) => c.system));
         if (asked) addNotice(`CH.${channel}(으)로 옮겼어요. 같은 채널 사람만 광장에서 보여요.`);
@@ -713,6 +767,7 @@ export function App({ online }: AppProps) {
       },
       onInnRefused: setInnRefusal,
       onPlace: handlePlace,
+      onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
       onPartyStart: startDungeon,
       onPartySync: joinParty,
       onPartyLeft: (id) => updateParty(partyRef.current.members.filter((m) => m.id !== id)),
@@ -728,7 +783,7 @@ export function App({ online }: AppProps) {
       },
       onEnded: (code) => session.stop(code),
       onRefused: () => void session.checkStillPlaying(),
-    }, currentChannel);
+    }, currentChannel, { enabled: isPlaza25DRequested() && !plazaFallback2D, fieldId: 'solaris_plaza' });
     netRef.current = net;
     net.connect();
     return () => {
@@ -764,12 +819,140 @@ export function App({ online }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
 
-  // Mount & manage PixiJS v8 scenes cleanly
+  // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
     if (screen === 'title' || !profile || !canvasHostRef.current) return;
 
     let destroyed = false;
     const host = canvasHostRef.current;
+    const want25DOutdoor =
+      screen === 'plaza' &&
+      innRoom === null &&
+      !plazaFallback2D &&
+      (session ? plazaFieldMode === 'field25d' : isPlaza25DRequested());
+
+    const buildPlazaOptions = () => ({
+      profile,
+      inRoom: innRoom !== null,
+      fromInn: fromInnRef.current,
+      placeSeq: plazaPlaceSeqRef.current,
+      initialSelf: serverSelfRef.current ?? undefined,
+      onLeaveRoom: () => netRef.current?.leaveInn(),
+      onEnterDungeon: () => {
+        setPhotoMode(false);
+        setDungeonSelectOpen(true);
+      },
+      onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn') => {
+        setPhotoMode(false);
+        switch (action) {
+          case 'quest':
+            setQuestOpen(true);
+            break;
+          case 'enhance':
+            setInventoryInitialTab('enhance');
+            setInventoryOpen(true);
+            break;
+          case 'shop':
+            setShopInitialTab('shop');
+            setShopOpen(true);
+            break;
+          case 'wardrobe':
+            setWardrobeOpen(true);
+            break;
+          case 'market':
+            setMarketOpen(true);
+            break;
+          case 'postbox':
+            setAtPostbox(true);
+            setMailOpen(true);
+            break;
+          case 'mail':
+            setAtPostbox(false);
+            setMailOpen(true);
+            break;
+          case 'bossRaid':
+            setBossLobbyOpen(true);
+            break;
+          case 'inn':
+            setInnOpen(true);
+            break;
+        }
+      },
+      onSelectPlayer: (target: PlazaPlayerSnapshot) => setSelectedPlayer(target),
+      onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean, seq?: number) =>
+        netRef.current?.sendMove(x, y, facing, moving, seq) ?? null,
+      onSunsetStateChange: (active: boolean) => setSunsetActive(active),
+      onContextLost: () => {
+        if (!destroyed) {
+          addNotice('3D 그래픽 연결이 끊겨 기존 광장으로 전환했어요.');
+          setPlazaFallback2D(true);
+          setPlazaFieldMode('legacy2d');
+          netRef.current?.forceLegacy2D();
+        }
+      },
+    });
+
+    if (want25DOutdoor) {
+      let scene: PlazaSceneController | null = null;
+      (async () => {
+        try {
+          const { Field25DScene } = await import('./game/Field25DScene');
+          if (destroyed) return;
+          scene = new Field25DScene(host, buildPlazaOptions(), plazaFieldIdRef.current);
+          plazaSceneRef.current = scene;
+          await scene.init();
+          if (destroyed) {
+            scene.destroy();
+            if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+            return;
+          }
+          fromInnRef.current = false;
+          scene.setPlaceSeq(plazaPlaceSeqRef.current);
+          if (serverSelfRef.current) {
+            scene.applyServerPosition({
+              placeSeq: plazaPlaceSeqRef.current,
+              ackSeq: 0,
+              x: serverSelfRef.current.x,
+              y: serverSelfRef.current.z,
+              facing: serverSelfRef.current.facing ?? 1,
+              moving: false,
+              reason: 'welcome',
+            });
+            serverSelfRef.current = null;
+          }
+          plazaReadyRef.current = true;
+          scene.setInputPaused(plazaModalOpenRef.current);
+          scene.syncRemotePlayers(netRef.current?.players ?? []);
+          netRef.current?.activateScene(plazaPlaceSeqRef.current);
+          if (import.meta.env.DEV) {
+            (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
+              plaza: scene,
+              dungeon: dungeonSceneRef.current,
+              boss: bossSceneRef.current,
+            };
+          }
+        } catch (err) {
+          console.warn('[plaza] 2.5D scene failed to initialize, falling back to legacy 2D', err);
+          scene?.destroy();
+          if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+          if (!destroyed) {
+            addNotice('2.5D 화면 초기화에 실패해 기존 광장으로 전환했어요.');
+            setPlazaFallback2D(true);
+            setPlazaFieldMode('legacy2d');
+            netRef.current?.forceLegacy2D();
+          }
+        }
+      })();
+
+      return () => {
+        destroyed = true;
+        if (import.meta.env.DEV) delete (window as unknown as { __moraScenes?: unknown }).__moraScenes;
+        plazaReadyRef.current = false;
+        plazaSceneRef.current?.destroy();
+        plazaSceneRef.current = null;
+      };
+    }
+
     const app = new PIXI.Application();
 
     (async () => {
@@ -803,66 +986,18 @@ export function App({ online }: AppProps) {
       app.stage.hitArea = app.screen;
 
       if (screen === 'plaza') {
-        const scene = new PlazaScene(app, {
-          profile,
-          inRoom: innRoom !== null,
-          fromInn: fromInnRef.current,
-          onLeaveRoom: () => netRef.current?.leaveInn(),
-          onEnterDungeon: () => {
-            setPhotoMode(false);
-            setDungeonSelectOpen(true);
-          },
-          onTownAction: (action) => {
-            setPhotoMode(false);
-            switch (action) {
-              case 'quest':
-                setQuestOpen(true);
-                break;
-              case 'enhance':
-                setInventoryInitialTab('enhance');
-                setInventoryOpen(true);
-                break;
-              case 'shop':
-                setShopInitialTab('shop');
-                setShopOpen(true);
-                break;
-              case 'wardrobe':
-                setWardrobeOpen(true);
-                break;
-              case 'market':
-                setMarketOpen(true);
-                break;
-              case 'postbox':
-                setAtPostbox(true);
-                setMailOpen(true);
-                break;
-              case 'mail':
-                setAtPostbox(false);
-                setMailOpen(true);
-                break;
-              case 'bossRaid':
-                setBossLobbyOpen(true);
-                break;
-              case 'inn':
-                setInnOpen(true);
-                break;
-            }
-          },
-          onSelectPlayer: (target) => setSelectedPlayer(target),
-          onMoveSync: (x, y, facing, moving) => {
-            netRef.current?.sendMove(x, y, facing, moving);
-          },
-          onSunsetStateChange: (active) => setSunsetActive(active),
-        });
+        const scene = new PlazaScene(app, buildPlazaOptions());
         fromInnRef.current = false;
         plazaSceneRef.current = scene;
         await scene.init();
 
         if (destroyed) return;
+        scene.setPlaceSeq(plazaPlaceSeqRef.current);
         plazaReadyRef.current = true;
         // A window may be open while the place changes around it.
         scene.setInputPaused(plazaModalOpenRef.current);
         scene.syncRemotePlayers(netRef.current?.players ?? []);
+        netRef.current?.activateScene(plazaPlaceSeqRef.current);
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
           app,
@@ -905,6 +1040,7 @@ export function App({ online }: AppProps) {
       // Dev-only inspection handle for in-browser QA (stripped from production builds).
       if (import.meta.env.DEV) {
         (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
+          plaza: plazaSceneRef.current,
           dungeon: dungeonSceneRef.current,
           boss: bossSceneRef.current,
         };
@@ -926,8 +1062,15 @@ export function App({ online }: AppProps) {
         pixiAppRef.current = null;
       }
     };
-    // Moving between the plaza and a room rebuilds the scene; a running dungeon is left alone.
-  }, [screen, dungeonRunId, selectedZoneId, screen === 'plaza' ? (innRoom?.room ?? 0) : 0]);
+    // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
+  }, [
+    screen,
+    dungeonRunId,
+    selectedZoneId,
+    screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
+    screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
+    plazaFallback2D,
+  ]);
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
   const plazaModalOpen =

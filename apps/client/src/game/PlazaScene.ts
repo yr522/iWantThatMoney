@@ -1,9 +1,8 @@
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { computeCombatPower } from '@moratorium/shared';
+import { computeClampedCameraX } from './viewport';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { computeClampedCameraX } from './viewport';
 import { HeartWaveFx } from './heartWaveFx';
 import { createTownAtmosphereFilter, type TownAtmosphereHandle } from './townAtmosphereFilter';
 import {
@@ -11,7 +10,6 @@ import {
   INN_ROOM_DOOR,
   INN_ROOM_MAP,
   INN_ROOM_PICTURE,
-  NPC_POSTS,
   PLAZA_BACK_LINE_Y,
   PLAZA_PORTAL,
   PLAZA_WORLD_WIDTH,
@@ -23,7 +21,15 @@ import {
   type TownTextureKey,
 } from './plazaTownLayout';
 
-export type LightingMode = 'day' | 'sunset' | 'twilight';
+import {
+  AMBIENT_NPCS,
+  playerLabel,
+  type LightingMode,
+  type PlazaSceneController,
+  type PlazaSceneOptions,
+  type ServerPositionCorrection,
+} from './plazaSceneTypes';
+export type { LightingMode, PlazaSceneOptions } from './plazaSceneTypes';
 
 interface AvatarActor {
   id: string;
@@ -94,110 +100,7 @@ const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SE
 const BUBBLE_HEIGHT = 168;
 const CUSTOM_SIT_BUBBLE_HEIGHT = 96;
 
-type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
-
-const npcLook = (
-  hairStyle: AvatarAppearance['hairStyle'],
-  outfit: AvatarAppearance['outfit'],
-  weapon: AvatarAppearance['weapon'],
-  accessory: AvatarAppearance['accessory'],
-  c: [skin: string, hair: string, eye: string, primary: string, secondary: string, accent: string],
-): AvatarAppearance => ({
-  hairStyle,
-  outfit,
-  weapon,
-  accessory,
-  skinColor: c[0],
-  hairColor: c[1],
-  eyeColor: c[2],
-  outfitPrimary: c[3],
-  outfitSecondary: c[4],
-  accentColor: c[5],
-});
-
-/**
- * 기능 NPC. 각자 자기 건물/소품 앞(NPC_POSTS)에 서 있고, 클릭하면 인사말과 함께 해당 기능 창을 연다.
- * title = 이름표 아래 기능 라벨.
- */
-const AMBIENT_NPCS: NpcDef[] = [
-  {
-    id: 'npc_sera', nickname: '안내원 세라', title: '모험가 길드 · 의뢰', classId: 'healer', level: 12,
-    ...NPC_POSTS.guide, facing: 1, moving: false, isNpc: true, action: 'quest',
-    appearance: npcLook('long_straight', 'healer_robe', 'dawn_staff', 'sun_halo', ['#FFE5D4', '#F3DC9B', '#3B82F6', '#FFFDF7', '#2A4B9B', '#F3C65F']),
-    greet: '오늘의 의뢰를 확인해 볼까요?',
-    lines: ['빌린 낮의 광장에 오신 걸 환영해요!', '길드 의뢰를 완료하면 보상을 드려요.', '오른쪽 끝 차원문이 잔광 던전 입구예요 ✨'],
-  },
-  {
-    id: 'npc_bron', nickname: '대장장이 브론', title: '대장간 · 장비 강화', classId: 'knight', level: 24,
-    ...NPC_POSTS.smith, facing: 1, moving: false, isNpc: true, action: 'enhance',
-    appearance: npcLook('short_tousled', 'swordsman_coat', 'iron_longsword', 'none', ['#E8B898', '#5A3A2A', '#B45309', '#8B5E3C', '#3F2A1E', '#F59E0B']),
-    greet: '강화석 가져왔나? 모루가 달궈져 있다네.',
-    lines: ['쇠는 뜨거울 때 두드려야지!', '강화석만 있으면 장비를 한 단계 올려주지.'],
-  },
-  {
-    id: 'npc_marta', nickname: '잡화상 마르타', title: '잡화점 · 물약/보급', classId: 'healer', level: 15,
-    ...NPC_POSTS.grocer, facing: 1, moving: false, isNpc: true, action: 'shop',
-    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'dawn_scarf', ['#FFE2CC', '#B5653A', '#16A34A', '#FFF7E8', '#4F7A4A', '#F3C65F']),
-    greet: '물약 챙겼어요? 던전 가기 전엔 꼭!',
-    lines: ['물약은 넉넉히! 던전은 기다려주지 않아요.', '오늘 들어온 물약, 신선해요~'],
-  },
-  {
-    id: 'npc_rumi', nickname: '재봉사 루미', title: '의상 공방 · 옷장', classId: 'mage', level: 18,
-    ...NPC_POSTS.tailor, facing: -1, moving: false, isNpc: true, action: 'wardrobe',
-    appearance: npcLook('high_ponytail', 'starlight_dress', 'star_grimoire', 'blue_ribbon', ['#FFF0E6', '#D96B8A', '#10B981', '#F8FAFC', '#7C5BBF', '#F3C65F']),
-    greet: '어떤 모습으로 꾸며볼까요?',
-    lines: ['헤어·눈·의상 색은 언제든 바꿀 수 있어요!', '태양의 광륜 헤일로가 요즘 제일 인기예요 💛'],
-  },
-  {
-    id: 'npc_mona', nickname: '여관주인 모나', title: '낮잠 여관 · 방 빌리기', classId: 'healer', level: 14,
-    ...NPC_POSTS.innkeeper, facing: -1, moving: false, isNpc: true, action: 'inn',
-    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'blue_ribbon', ['#FFE5D4', '#7A5138', '#3B5998', '#F2E6CC', '#7C5BBF', '#F3C65F']),
-    greet: '어서 와요. 빈방 있는지 볼까요?',
-    lines: ['친구들이랑 조용히 쉬다 가요.', '방은 하루에 한 번, 세 시간까지 빌려드려요.'],
-  },
-  {
-    id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'swordsman', level: 16,
-    ...NPC_POSTS.peddler, facing: -1, moving: false, isNpc: true, action: 'market',
-    appearance: npcLook('short_tousled', 'crimson_duelist', 'azure_blade', 'dawn_scarf', ['#F5CDB0', '#E2A54A', '#0EA5E9', '#7A2E2E', '#F2E6CC', '#F3C65F']),
-    greet: '전리품 정리하러 왔지? 값 쳐줄게!',
-    lines: ['던전에서 막 돌아왔어? 쓸 만한 거 있으면 보여줘!', '골라 골라~ 오늘만 이 가격!'],
-  },
-  {
-    id: 'npc_poko', nickname: '집배원 포코', title: '우편함 · 우편/보상', classId: 'mage', level: 8,
-    ...NPC_POSTS.courier, facing: 1, moving: false, isNpc: true, action: 'mail',
-    appearance: npcLook('layered_bob', 'mage_cloak', 'star_grimoire', 'blue_ribbon', ['#FFE9D6', '#3B5998', '#F59E0B', '#3B5998', '#F2E6CC', '#F3C65F']),
-    greet: '우편 왔어요! 자리를 비운 동안 모인 보상도요.',
-    lines: ['편지 배달 왔습니다~!', '자리를 비운 동안 쌓인 보상은 우편으로 받아요.'],
-  },
-  {
-    id: 'npc_valen', nickname: '기사단장 발렌', title: '잔광 수호자 · 보스 레이드', classId: 'knight', level: 30,
-    ...NPC_POSTS.commander, facing: -1, moving: false, isNpc: true, action: 'bossRaid',
-    appearance: npcLook('short_tousled', 'dawn_paladin', 'sunburst_greatsword', 'royal_cape', ['#F8D2BA', '#2C334D', '#F59E0B', '#F5F7FB', '#27293D', '#E8A838']),
-    greet: '동료를 모아 독촉관을 토벌하러 가겠나?',
-    lines: ['저 거대한 손이 또 해를 앗아가려 하고 있군...', '독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾아주게!'],
-  },
-];
-for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);
-
-export interface PlazaSceneOptions {
-  /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
-  onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
-  profile: CharacterProfile;
-  onEnterDungeon: () => void;
-  onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
-  onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean) => void;
-  onSunsetStateChange: (active: boolean) => void;
-  /** In a rented room of the inn instead of the town. */
-  inRoom: boolean;
-  /** Came out of the inn just now, so this player appears in front of it. */
-  fromInn: boolean;
-  onLeaveRoom: () => void;
-}
-
-const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>
-  `${level <= 4 ? '🌱 ' : level >= 10 ? '👑 ' : ''}Lv.${level} ${nickname}`;
-
-export class PlazaScene {
+export class PlazaScene implements PlazaSceneController {
   private app: PIXI.Application;
   private opts: PlazaSceneOptions;
   private map: PlaceMap;
@@ -229,6 +132,7 @@ export class PlazaScene {
   private cameraX: number | null = null;
   private syncTimer = 0;
   private portalPulse = 0;
+  private destroyed = false;
 
   // Giant Hand Sunset Event state
   private sunsetActive = false;
@@ -284,7 +188,9 @@ export class PlazaScene {
       this.buildSkyAndSun();
       await this.buildParallaxAndPlaza();
     }
+    if (this.destroyed) return;
     await this.loadUserTempSprites();
+    if (this.destroyed) return;
     this.buildSelfActor(this.opts.profile);
     if (!this.opts.inRoom) AMBIENT_NPCS.forEach((npc) => this.upsertActor(npc));
 
@@ -774,7 +680,7 @@ export class PlazaScene {
     this.clickTarget = null;
     self.moving = false;
     // Others must hear about the stop before the pose.
-    this.opts.onMoveSync(self.x, self.y, self.facing, false);
+    this.opts.onMoveSync(self.x, self.y, self.facing, false, this.opts.placeSeq);
     const next = emote === 'sit' && self.emote === 'sit' ? null : emote;
     this.setEmote(self, next);
     return next;
@@ -810,6 +716,18 @@ export class PlazaScene {
 
   public setZoom(zoom: number) {
     this.zoomLevel = Math.max(1.0, Math.min(1.6, zoom));
+  }
+
+  public resize(_width: number, _height: number) {
+    // Pixi renderer sizing is managed by App.tsx refit(); kept for PlazaSceneController parity.
+  }
+
+  public applyServerPosition(_correction: ServerPositionCorrection) {
+    // Legacy 2D plaza does not run server position reconciliation.
+  }
+
+  public setPlaceSeq(placeSeq: number) {
+    this.opts.placeSeq = placeSeq;
   }
 
   public captureCanvasDataUrl(): string {
@@ -924,7 +842,7 @@ export class PlazaScene {
     this.syncTimer += dt;
     if (this.syncTimer >= 0.1) {
       this.syncTimer = 0;
-      this.opts.onMoveSync(this.selfActor.x, this.selfActor.y, this.selfActor.facing, this.selfActor.moving);
+      this.opts.onMoveSync(this.selfActor.x, this.selfActor.y, this.selfActor.facing, this.selfActor.moving, this.opts.placeSeq);
     }
 
     // Update All Actors (interpolation, NPC speech, animation, depth-sort)
@@ -1119,6 +1037,8 @@ export class PlazaScene {
   }
 
   public destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
     if (this.sunsetActive) this.opts.onSunsetStateChange(false);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);

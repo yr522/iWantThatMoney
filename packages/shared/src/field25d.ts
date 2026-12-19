@@ -1,0 +1,647 @@
+/**
+ * Data-driven 2.5D walkable field engine (docs/24-plaza-25d.md).
+ *
+ * Coordinate convention:
+ * - World space: right is +X, toward camera is +Z, up is +Y (render-only).
+ * - Wire / authoritative space: integer units scaled by `map.units` (default 100).
+ *   Network field `x` carries world X; network field `y` carries world Z.
+ * - `0` and negative coordinates are valid. Always test with `parseFieldWireCoord`
+ *   or `typeof === 'number'`, never truthy checks.
+ * - Colliders use a strict open-interior policy: points ON a collider's expanded
+ *   boundary face are CLEAR, so characters slide flush against walls without sticking.
+ * - Adding a new walkable 2.5D region only requires adding an entry to `FIELD_MAPS`
+ *   plus its static image assets.
+ */
+
+export type FieldMode = 'legacy2d' | 'field25d';
+
+export type FieldMapId = 'solaris_plaza';
+
+export interface FieldPoint {
+  x: number;
+  z: number;
+}
+
+export interface FieldBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** Fixed integer collider in wire units (independent of client image loading). */
+export interface FieldCollider {
+  id: string;
+  x: number;
+  z: number;
+  halfX: number;
+  halfZ: number;
+}
+
+/** Static billboard/building/prop rendered standing on its bottom-center pivot. */
+export interface FieldPropDef {
+  id: string;
+  tex: string;
+  /** World-space anchor X/Z. */
+  x: number;
+  z: number;
+  /** World-space display height. */
+  height: number;
+  /** Precomputed natural width / height ratio of the PNG asset. */
+  aspect: number;
+  /** Optional foot contact ellipse shadow radii (world units). */
+  shadowRx?: number;
+  shadowRz?: number;
+  flip?: boolean;
+  /** Interactive town action id (matches TownAction in client). */
+  action?: string;
+  /** Fade when positioned between the local player and camera. */
+  occludePlayer?: boolean;
+  /** Optional linked collider id in `map.colliders`. */
+  colliderId?: string;
+  /** Optional floating label above the prop. */
+  label?: string;
+  /** Optional pulsing portal glow effect inside arch. */
+  portalGlow?: boolean;
+}
+
+export interface FieldNpcAnchor {
+  id: string;
+  /** World-space anchor X/Z. */
+  x: number;
+  z: number;
+  facing: 1 | -1;
+}
+
+export interface FieldFloorDef {
+  width: number;
+  depth: number;
+  texture: string;
+  repeatX: number;
+  repeatZ: number;
+  mirrored: boolean;
+}
+
+export interface FieldBackdropDef {
+  texture: string;
+  z: number;
+  width: number;
+  height: number;
+}
+
+export interface FieldCameraDef {
+  fov: number;
+  minDist: number;
+  maxDist: number;
+  defaultDist: number;
+  pitchDeg: number;
+  followRate: number;
+}
+
+export interface FieldMapDef {
+  id: FieldMapId;
+  name: string;
+  version: number;
+  units: number;
+  bounds: FieldBounds;
+  /** Maximum normal walk speed in world units per second. */
+  walkSpeed: number;
+  /** Character collision half-extents in wire units (applied once during expansion). */
+  actorRadius: { halfX: number; halfZ: number };
+  spawns: {
+    default: FieldPoint;
+    fromInn: FieldPoint;
+    spreadX: number;
+    spreadZ: number;
+  };
+  floor: FieldFloorDef;
+  backdrop: FieldBackdropDef;
+  camera: FieldCameraDef;
+  colliders: readonly FieldCollider[];
+  props: readonly FieldPropDef[];
+  npcs: readonly FieldNpcAnchor[];
+}
+
+export type FieldMoveRejectReason = 'bounds' | 'collision' | 'speed' | 'coord' | 'seq' | 'rate';
+
+export interface FieldMoveBudgetState {
+  x: number;
+  z: number;
+  /** Remaining allowed movement distance in wire units. */
+  budget: number;
+  /** Monotonic timestamp (ms) of the last accepted refill/commit. */
+  lastAtMs: number;
+}
+
+export const FIELD_SPEED_SLACK = 1.2;
+export const FIELD_MAX_BUDGET_SEC = 0.65;
+export const FIELD_INITIAL_BUDGET_SEC = 0.25;
+export const FIELD_QUANTIZE_GRACE = 8;
+
+const TOWN_ART = './assets/maps/town/';
+
+const SOLARIS_PLAZA_COLLIDERS: readonly FieldCollider[] = [
+  // Core landmarks (demo anchors preserved from docs/24-plaza-25d.md)
+  { id: 'fountain', x: 0, z: 0, halfX: 160, halfZ: 115 },
+  { id: 'gate', x: 0, z: -2000, halfX: 150, halfZ: 80 },
+  { id: 'guild', x: -800, z: -900, halfX: 284, halfZ: 110 },
+  // Town buildings (halfX derived from height * aspect * 100 * ~0.42)
+  { id: 'forge', x: -1500, z: -300, halfX: 220, halfZ: 105 },
+  { id: 'general_store', x: -1300, z: 650, halfX: 206, halfZ: 100 },
+  { id: 'tailor', x: 800, z: -900, halfX: 250, halfZ: 105 },
+  { id: 'inn', x: 1500, z: -300, halfX: 264, halfZ: 110 },
+  // Interactive props
+  { id: 'notice_board', x: 420, z: -1350, halfX: 95, halfZ: 45 },
+  { id: 'market_stall', x: 1250, z: 650, halfX: 145, halfZ: 85 },
+  { id: 'mailbox', x: -550, z: 550, halfX: 45, halfZ: 40 },
+  // Small decorative foot colliders inside walkable plaza
+  { id: 'lamp_nw', x: -420, z: -550, halfX: 22, halfZ: 22 },
+  { id: 'lamp_ne', x: 420, z: -550, halfX: 22, halfZ: 22 },
+  { id: 'lamp_sw', x: -920, z: 220, halfX: 22, halfZ: 22 },
+  { id: 'lamp_se', x: 920, z: 220, halfX: 22, halfZ: 22 },
+  { id: 'planter_w', x: -360, z: 20, halfX: 70, halfZ: 34 },
+  { id: 'planter_e', x: 360, z: 20, halfX: 70, halfZ: 34 },
+  { id: 'tree_nw', x: -1850, z: -1550, halfX: 55, halfZ: 45 },
+  { id: 'tree_ne', x: 1850, z: -1550, halfX: 55, halfZ: 45 },
+  { id: 'tree_sw', x: -1880, z: 1350, halfX: 55, halfZ: 45 },
+  { id: 'tree_se', x: 1880, z: 1350, halfX: 55, halfZ: 45 },
+];
+
+const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
+  // Landmarks & buildings
+  {
+    id: 'obj-sun-fountain',
+    tex: `${TOWN_ART}obj-sun-fountain.png`,
+    x: 0, z: 0, height: 3.9, aspect: 1.0232,
+    shadowRx: 2.0, shadowRz: 1.25,
+    occludePlayer: true, colliderId: 'fountain',
+  },
+  {
+    id: 'obj-afterglow-gate',
+    tex: `${TOWN_ART}obj-afterglow-gate.png`,
+    x: 0, z: -20, height: 6.0, aspect: 0.6714,
+    shadowRx: 2.2, shadowRz: 1.0,
+    action: 'dungeon', occludePlayer: true, colliderId: 'gate',
+    label: '⚔️ 잔광 던전 입장', portalGlow: true,
+  },
+  {
+    id: 'bld-guild-hall',
+    tex: `${TOWN_ART}bld-guild-hall.png`,
+    x: -8, z: -9, height: 8.2, aspect: 0.825,
+    shadowRx: 3.6, shadowRz: 1.35,
+    action: 'quest', occludePlayer: true, colliderId: 'guild',
+  },
+  {
+    id: 'bld-forge',
+    tex: `${TOWN_ART}bld-forge.png`,
+    x: -15, z: -3, height: 6.8, aspect: 0.7679,
+    shadowRx: 2.8, shadowRz: 1.25,
+    action: 'enhance', occludePlayer: true, colliderId: 'forge',
+  },
+  {
+    id: 'bld-general-store',
+    tex: `${TOWN_ART}bld-general-store.png`,
+    x: -13, z: 6.5, height: 6.6, aspect: 0.7446,
+    shadowRx: 2.6, shadowRz: 1.2,
+    action: 'shop', occludePlayer: true, colliderId: 'general_store',
+  },
+  {
+    id: 'bld-tailor',
+    tex: `${TOWN_ART}bld-tailor.png`,
+    x: 8, z: -9, height: 7.0, aspect: 0.8536,
+    shadowRx: 3.1, shadowRz: 1.25,
+    action: 'wardrobe', occludePlayer: true, colliderId: 'tailor',
+  },
+  {
+    id: 'bld-inn',
+    tex: `${TOWN_ART}bld-inn.png`,
+    x: 15, z: -3, height: 7.8, aspect: 0.8071,
+    shadowRx: 3.3, shadowRz: 1.3,
+    action: 'inn', occludePlayer: true, colliderId: 'inn',
+  },
+  {
+    id: 'obj-notice-board',
+    tex: `${TOWN_ART}obj-notice-board.png`,
+    x: 4.2, z: -13.5, height: 3.0, aspect: 0.7964,
+    shadowRx: 1.2, shadowRz: 0.55,
+    action: 'quest', occludePlayer: true, colliderId: 'notice_board',
+  },
+  {
+    id: 'obj-market-stall',
+    tex: `${TOWN_ART}obj-market-stall.png`,
+    x: 12.5, z: 6.5, height: 3.8, aspect: 0.9107,
+    shadowRx: 1.9, shadowRz: 1.0,
+    action: 'market', occludePlayer: true, colliderId: 'market_stall',
+  },
+  {
+    id: 'obj-mailbox',
+    tex: `${TOWN_ART}obj-mailbox.png`,
+    x: -5.5, z: 5.5, height: 2.3, aspect: 0.4482,
+    shadowRx: 0.65, shadowRz: 0.48,
+    action: 'postbox', occludePlayer: true, colliderId: 'mailbox',
+    label: '✉ 우체통',
+  },
+  // Street lamps
+  { id: 'lamp-nw', tex: `${TOWN_ART}rep-lamp.png`, x: -4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_nw' },
+  { id: 'lamp-ne', tex: `${TOWN_ART}rep-lamp.png`, x: 4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_ne' },
+  { id: 'lamp-sw', tex: `${TOWN_ART}rep-lamp.png`, x: -9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_sw' },
+  { id: 'lamp-se', tex: `${TOWN_ART}rep-lamp.png`, x: 9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_se' },
+  // Planters flanking the fountain
+  { id: 'planter-w', tex: `${TOWN_ART}rep-planter.png`, x: -3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, colliderId: 'planter_w' },
+  { id: 'planter-e', tex: `${TOWN_ART}rep-planter.png`, x: 3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, flip: true, colliderId: 'planter_e' },
+  // Trees (corner framing inside walkable zone + outer forest rim)
+  { id: 'tree-nw', tex: `${TOWN_ART}rep-tree.png`, x: -18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_nw' },
+  { id: 'tree-ne', tex: `${TOWN_ART}rep-tree.png`, x: 18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_ne' },
+  { id: 'tree-sw', tex: `${TOWN_ART}rep-tree.png`, x: -18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_sw' },
+  { id: 'tree-se', tex: `${TOWN_ART}rep-tree.png`, x: 18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_se' },
+  { id: 'tree-back-l', tex: `${TOWN_ART}rep-tree.png`, x: -13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95 },
+  { id: 'tree-back-r', tex: `${TOWN_ART}rep-tree.png`, x: 13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95, flip: true },
+  { id: 'tree-back-c1', tex: `${TOWN_ART}rep-tree.png`, x: -6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9 },
+  { id: 'tree-back-c2', tex: `${TOWN_ART}rep-tree.png`, x: 6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true },
+  // Perimeter bushes & fences (outside ±21.99 bounds, visual framing only)
+  { id: 'bush-back-1', tex: `${TOWN_ART}rep-bush.png`, x: -10.0, z: -22.5, height: 1.4, aspect: 3.73 },
+  { id: 'bush-back-2', tex: `${TOWN_ART}rep-bush.png`, x: 10.0, z: -22.5, height: 1.4, aspect: 3.73, flip: true },
+  { id: 'bush-front-l', tex: `${TOWN_ART}rep-bush.png`, x: -12.5, z: 22.8, height: 1.5, aspect: 3.73 },
+  { id: 'bush-front-r', tex: `${TOWN_ART}rep-bush.png`, x: 12.5, z: 22.8, height: 1.5, aspect: 3.73, flip: true },
+  { id: 'fence-bl', tex: `${TOWN_ART}rep-fence.png`, x: -17.5, z: -22.4, height: 1.3, aspect: 3.395 },
+  { id: 'fence-br', tex: `${TOWN_ART}rep-fence.png`, x: 17.5, z: -22.4, height: 1.3, aspect: 3.395, flip: true },
+  { id: 'fence-fl', tex: `${TOWN_ART}rep-fence.png`, x: -17.5, z: 22.6, height: 1.3, aspect: 3.395 },
+  { id: 'fence-fr', tex: `${TOWN_ART}rep-fence.png`, x: 17.5, z: 22.6, height: 1.3, aspect: 3.395, flip: true },
+];
+
+const SOLARIS_PLAZA_NPCS: readonly FieldNpcAnchor[] = [
+  { id: 'npc_sera', x: -8.0, z: -6.4, facing: 1 },
+  { id: 'npc_bron', x: -15.0, z: -0.5, facing: 1 },
+  { id: 'npc_marta', x: -13.0, z: 8.8, facing: 1 },
+  { id: 'npc_rumi', x: 8.0, z: -6.4, facing: -1 },
+  { id: 'npc_mona', x: 15.0, z: -0.4, facing: -1 },
+  { id: 'npc_timo', x: 12.5, z: 8.7, facing: -1 },
+  { id: 'npc_poko', x: -4.2, z: 5.9, facing: 1 },
+  { id: 'npc_valen', x: 2.8, z: -17.4, facing: -1 },
+];
+
+export const FIELD_MAPS: Record<FieldMapId, FieldMapDef> = {
+  solaris_plaza: {
+    id: 'solaris_plaza',
+    name: '빌린 낮의 광장',
+    version: 1,
+    units: 100,
+    bounds: { minX: -2199, maxX: 2199, minZ: -2199, maxZ: 2199 },
+    walkSpeed: 4.5,
+    actorRadius: { halfX: 29, halfZ: 25 },
+    spawns: {
+      default: { x: 0, z: 400 },
+      fromInn: { x: 1180, z: 120 },
+      spreadX: 120,
+      spreadZ: 60,
+    },
+    floor: {
+      width: 112,
+      depth: 104,
+      texture: `${TOWN_ART}floor-plaza.png`,
+      repeatX: 5,
+      repeatZ: 12,
+      mirrored: true,
+    },
+    backdrop: {
+      texture: `${TOWN_ART}bg-town.png`,
+      z: -34,
+      width: 108,
+      height: 45,
+    },
+    camera: {
+      fov: 37,
+      minDist: 9,
+      maxDist: 24,
+      defaultDist: 15,
+      pitchDeg: 34,
+      followRate: 9,
+    },
+    colliders: SOLARIS_PLAZA_COLLIDERS,
+    props: SOLARIS_PLAZA_PROPS,
+    npcs: SOLARIS_PLAZA_NPCS,
+  },
+};
+
+export function isFieldMapId(v: unknown): v is FieldMapId {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(FIELD_MAPS, v);
+}
+
+/** Strict wire integer parser: accepts 0 and negative safe integers only. */
+export function parseFieldWireCoord(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isSafeInteger(v) ? v : undefined;
+}
+
+export function encodeFieldCoord(x: number, z: number, units = 100): FieldPoint {
+  return { x: Math.round(x * units), z: Math.round(z * units) };
+}
+
+export function decodeFieldCoord(ix: number, iz: number, units = 100): FieldPoint {
+  return { x: ix / units, z: iz / units };
+}
+
+function isInBounds(map: FieldMapDef, ix: number, iz: number): boolean {
+  const { minX, maxX, minZ, maxZ } = map.bounds;
+  return ix >= minX && ix <= maxX && iz >= minZ && iz <= maxZ;
+}
+
+function expandedBox(map: FieldMapDef, c: FieldCollider) {
+  const rx = c.halfX + map.actorRadius.halfX;
+  const rz = c.halfZ + map.actorRadius.halfZ;
+  return {
+    minX: c.x - rx,
+    maxX: c.x + rx,
+    minZ: c.z - rz,
+    maxZ: c.z + rz,
+  };
+}
+
+/** Strict open-interior check: points ON a collider boundary face are clear. */
+export function isFieldPointClear(map: FieldMapDef, ix: number, iz: number): boolean {
+  if (!Number.isFinite(ix) || !Number.isFinite(iz)) return false;
+  if (!isInBounds(map, ix, iz)) return false;
+  for (const c of map.colliders) {
+    const b = expandedBox(map, c);
+    if (ix > b.minX && ix < b.maxX && iz > b.minZ && iz < b.maxZ) return false;
+  }
+  return true;
+}
+
+/**
+ * Exact 2D analytical slab test against an OPEN rectangle (minX, maxX) x (minZ, maxZ).
+ * Handles zero-delta axes, zero-length segments, negative direction, boundary-parallel
+ * sliding, corner grazing, and moving away from a wall without sticking.
+ */
+function segmentHitsOpenAABB(
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  let tEnter = 0;
+  let tExit = 1;
+
+  if (dx === 0) {
+    if (x0 <= minX || x0 >= maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    const t1 = (minX - x0) * inv;
+    const t2 = (maxX - x0) * inv;
+    tEnter = Math.max(tEnter, Math.min(t1, t2));
+    tExit = Math.min(tExit, Math.max(t1, t2));
+  }
+
+  if (dz === 0) {
+    if (z0 <= minZ || z0 >= maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    const t1 = (minZ - z0) * inv;
+    const t2 = (maxZ - z0) * inv;
+    tEnter = Math.max(tEnter, Math.min(t1, t2));
+    tExit = Math.min(tExit, Math.max(t1, t2));
+  }
+
+  if (!(tEnter < tExit)) return false;
+  const tm = (tEnter + tExit) * 0.5;
+  const mx = x0 + dx * tm;
+  const mz = z0 + dz * tm;
+  return mx > minX && mx < maxX && mz > minZ && mz < maxZ;
+}
+
+export function isFieldSegmentClear(map: FieldMapDef, x0: number, z0: number, x1: number, z1: number): boolean {
+  if (!Number.isFinite(x0) || !Number.isFinite(z0) || !Number.isFinite(x1) || !Number.isFinite(z1)) return false;
+  if (!isInBounds(map, x0, z0) || !isInBounds(map, x1, z1)) return false;
+  for (const c of map.colliders) {
+    const b = expandedBox(map, c);
+    if (segmentHitsOpenAABB(x0, z0, x1, z1, b.minX, b.maxX, b.minZ, b.maxZ)) return false;
+  }
+  return true;
+}
+
+/**
+ * Validates a movement delta between 10Hz ticks.
+ * - Direct segment clear -> Euclidean distance.
+ * - X-then-Z or Z-then-X L-path clear (matching swept wall-sliding) -> Manhattan distance.
+ */
+export function validateFieldPath(
+  map: FieldMapDef,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+): { ok: true; distance: number; kind: 'direct' | 'xz' | 'zx' } | { ok: false } {
+  if (!isInBounds(map, x0, z0) || !isFieldPointClear(map, x1, z1)) return { ok: false };
+  if (isFieldSegmentClear(map, x0, z0, x1, z1)) {
+    return { ok: true, distance: Math.hypot(x1 - x0, z1 - z0), kind: 'direct' };
+  }
+  if (x0 !== x1 && z0 !== z1) {
+    const manhattan = Math.abs(x1 - x0) + Math.abs(z1 - z0);
+    if (
+      isFieldPointClear(map, x1, z0) &&
+      isFieldSegmentClear(map, x0, z0, x1, z0) &&
+      isFieldSegmentClear(map, x1, z0, x1, z1)
+    ) {
+      return { ok: true, distance: manhattan, kind: 'xz' };
+    }
+    if (
+      isFieldPointClear(map, x0, z1) &&
+      isFieldSegmentClear(map, x0, z0, x0, z1) &&
+      isFieldSegmentClear(map, x0, z1, x1, z1)
+    ) {
+      return { ok: true, distance: manhattan, kind: 'zx' };
+    }
+  }
+  return { ok: false };
+}
+
+/**
+ * Swept axis-separated X-then-Z movement in world units with exact boundary clamping.
+ * Prevents tunneling even during low-FPS frames and slides smoothly along walls.
+ */
+export function stepFieldMove(
+  map: FieldMapDef,
+  xWorld: number,
+  zWorld: number,
+  dxWorld: number,
+  dzWorld: number,
+): { x: number; z: number; blockedX: boolean; blockedZ: boolean } {
+  const u = map.units;
+  const eps = 1e-7;
+  const snapInt = (v: number) => (Math.abs(v - Math.round(v)) <= eps ? Math.round(v) : v);
+  const x0 = snapInt(xWorld * u);
+  const z0 = snapInt(zWorld * u);
+  const dx = dxWorld * u;
+  const dz = dzWorld * u;
+  const { bounds } = map;
+
+  // Sweep X at z0 (use eps so float round-trips like -1749/100*100 stay flush on the face)
+  let nextX = snapInt(x0 + dx);
+  let blockedX = false;
+  if (nextX < bounds.minX) {
+    nextX = bounds.minX;
+    blockedX = true;
+  } else if (nextX > bounds.maxX) {
+    nextX = bounds.maxX;
+    blockedX = true;
+  }
+  if (dx !== 0) {
+    for (const c of map.colliders) {
+      const b = expandedBox(map, c);
+      if (z0 > b.minZ + eps && z0 < b.maxZ - eps) {
+        if (dx > 0 && x0 <= b.minX + eps && nextX > b.minX) {
+          nextX = b.minX;
+          blockedX = true;
+        } else if (dx < 0 && x0 >= b.maxX - eps && nextX < b.maxX) {
+          nextX = b.maxX;
+          blockedX = true;
+        }
+      }
+    }
+  }
+
+  // Sweep Z at updated nextX
+  let nextZ = snapInt(z0 + dz);
+  let blockedZ = false;
+  if (nextZ < bounds.minZ) {
+    nextZ = bounds.minZ;
+    blockedZ = true;
+  } else if (nextZ > bounds.maxZ) {
+    nextZ = bounds.maxZ;
+    blockedZ = true;
+  }
+  if (dz !== 0) {
+    for (const c of map.colliders) {
+      const b = expandedBox(map, c);
+      if (nextX > b.minX + eps && nextX < b.maxX - eps) {
+        if (dz > 0 && z0 <= b.minZ + eps && nextZ > b.minZ) {
+          nextZ = b.minZ;
+          blockedZ = true;
+        } else if (dz < 0 && z0 >= b.maxZ - eps && nextZ < b.maxZ) {
+          nextZ = b.maxZ;
+          blockedZ = true;
+        }
+      }
+    }
+  }
+
+  return { x: snapInt(nextX) / u, z: snapInt(nextZ) / u, blockedX, blockedZ };
+}
+
+/**
+ * Encodes world coordinates to integer wire units, adjusting by ±1 if rounding
+ * would place the point inside an open collider face.
+ */
+export function snapClearWireCoord(map: FieldMapDef, xWorld: number, zWorld: number): FieldPoint {
+  const sx = xWorld * map.units;
+  const sz = zWorld * map.units;
+  const clampX = (v: number) => Math.max(map.bounds.minX, Math.min(map.bounds.maxX, v));
+  const clampZ = (v: number) => Math.max(map.bounds.minZ, Math.min(map.bounds.maxZ, v));
+  const rx = clampX(Math.round(sx));
+  const rz = clampZ(Math.round(sz));
+  if (isFieldPointClear(map, rx, rz)) return { x: rx, z: rz };
+
+  const xCands = Array.from(new Set([clampX(Math.floor(sx)), clampX(Math.ceil(sx))]));
+  const zCands = Array.from(new Set([clampZ(Math.floor(sz)), clampZ(Math.ceil(sz))]));
+  let best: FieldPoint | null = null;
+  let bestDist = Infinity;
+  for (const cx of xCands) {
+    for (const cz of zCands) {
+      if (!isFieldPointClear(map, cx, cz)) continue;
+      const d = (cx - sx) ** 2 + (cz - sz) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = { x: cx, z: cz };
+      }
+    }
+  }
+  if (best) return best;
+  return findSafeSpawn(map, { x: rx, z: rz });
+}
+
+const SPAWN_RING_DIRS: readonly [number, number][] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [1, 1], [-1, 1], [1, -1], [-1, -1],
+];
+
+/** Bounded deterministic search for a valid wire-unit spawn point. */
+export function findSafeSpawn(map: FieldMapDef, preferred?: FieldPoint): FieldPoint {
+  const candidates: FieldPoint[] = [];
+  if (preferred) candidates.push({ x: Math.round(preferred.x), z: Math.round(preferred.z) });
+  candidates.push({ x: map.spawns.default.x, z: map.spawns.default.z });
+
+  for (const base of candidates) {
+    if (isFieldPointClear(map, base.x, base.z)) return base;
+  }
+
+  const origin = candidates[0];
+  for (let ring = 1; ring <= 4; ring++) {
+    const step = ring * 120;
+    for (const [dx, dz] of SPAWN_RING_DIRS) {
+      const p = { x: origin.x + dx * step, z: origin.z + dz * step };
+      if (isFieldPointClear(map, p.x, p.z)) return p;
+    }
+  }
+  throw new Error(`No safe spawn found in field map "${map.id}"`);
+}
+
+export function createFieldMoveState(map: FieldMapDef, x: number, z: number, nowMs: number): FieldMoveBudgetState {
+  const maxRate = map.walkSpeed * map.units * FIELD_SPEED_SLACK;
+  return { x, z, budget: Math.round(maxRate * FIELD_INITIAL_BUDGET_SEC), lastAtMs: nowMs };
+}
+
+/**
+ * Authoritative leaky-bucket move validator (pure: never mutates `state`).
+ * Rejected packets leave position and budget untouched so spamming invalid
+ * moves or stop packets can never accumulate extra speed allowance.
+ */
+export function validateFieldMoveStep(
+  map: FieldMapDef,
+  state: FieldMoveBudgetState,
+  targetX: number,
+  targetZ: number,
+  nowMs: number,
+):
+  | { ok: true; distance: number; kind: 'still' | 'direct' | 'xz' | 'zx'; next: FieldMoveBudgetState }
+  | { ok: false; reason: 'bounds' | 'collision' | 'speed' } {
+  if (!isInBounds(map, targetX, targetZ)) {
+    return { ok: false, reason: 'bounds' };
+  }
+  const dtSec = Math.max(0, Math.min(1.0, (nowMs - state.lastAtMs) / 1000));
+  const maxRate = map.walkSpeed * map.units * FIELD_SPEED_SLACK;
+  const maxBudget = maxRate * FIELD_MAX_BUDGET_SEC;
+  const candidateBudget = Math.min(maxBudget, state.budget + dtSec * maxRate);
+
+  if (targetX === state.x && targetZ === state.z) {
+    return {
+      ok: true,
+      distance: 0,
+      kind: 'still',
+      next: { x: state.x, z: state.z, budget: candidateBudget, lastAtMs: nowMs },
+    };
+  }
+
+  const path = validateFieldPath(map, state.x, state.z, targetX, targetZ);
+  if (!path.ok) return { ok: false, reason: 'collision' };
+  const afterBudget = candidateBudget - path.distance;
+  if (afterBudget < -FIELD_QUANTIZE_GRACE) {
+    return { ok: false, reason: 'speed' };
+  }
+
+  return {
+    ok: true,
+    distance: path.distance,
+    kind: path.kind,
+    next: {
+      x: targetX,
+      z: targetZ,
+      budget: afterBudget,
+      lastAtMs: nowMs,
+    },
+  };
+}

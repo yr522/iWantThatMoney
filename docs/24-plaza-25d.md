@@ -1,5 +1,43 @@
 # 24. 솔라리스 광장 2.5D 지도와 멀티플레이 적용 계획
 
+2026-12-20 · 브랜치 `work/field-25d` (기준 `d2483ef`) · 다중 필드 2.5D 엔진 및 솔라리스 광장 통합 구현 완료 (`main` 미병합, 브라우저 실기 스크린샷 대기)
+
+## 구현 요약 (2026-12-20)
+
+- **공용 다중 필드 엔진** ([field25d.ts](../packages/shared/src/field25d.ts))
+  - `FIELD_MAPS` 레지스트리에 `FieldMapDef` 데이터를 추가하면 엔진 코드 수정 없이 신규 2.5D 걸어다니는 필드(예: 시즌 1 나태 영역)를 확장할 수 있다.
+  - 1호 맵: `solaris_plaza` (`version: 1`, `units: 100`, `bounds: ±2199`, `walkSpeed: 4.5`, `actorRadius: { halfX: 29, halfZ: 25 }`, `default: (0, 400)`, `fromInn: (1180, 120)`).
+  - 충돌은 실제 PNG 종횡비 기준 고정 정수 AABB + **엄격한 열린 내부(open-interior)** 정책(경계선 접촉은 통과 허용해 벽면 끼임 방지) + 부동소수점 경계 오차 보정(`eps = 1e-7`)을 사용한다.
+  - `validateFieldPath`는 직선 통과 시 유클리드 거리, X→Z / Z→X L자 통과 시 맨해튼 거리를 반환한다.
+  - 서버 권위 `validateFieldMoveStep`은 `performance.now()` 단조 시계 기반 **누적 상한 리키 버킷**(`FIELD_SPEED_SLACK = 1.2`, `FIELD_MAX_BUDGET_SEC = 0.65`, `FIELD_INITIAL_BUDGET_SEC = 0.25`, `FIELD_QUANTIZE_GRACE = 8` — 허용량 음수 차감으로 미세 패킷 반복 우회 차단)을 사용한다.
+- **서버 권위 격리 및 상태 전이** ([plaza.ts](../apps/server/src/private/plaza.ts))
+  - WS 협상: `?fieldMode=25d&field=solaris_plaza&mapVer=1` (미전달·미지원 필드·버전 불일치 시 `legacy2d` 폴백).
+  - `spotOf` 문자열 키 격리: 여관 `inn:<room>`(구/신 모드 공용), 구 광장 `legacy:ch:<ch>`, 2.5D 야외 `field:<fieldId>:v<mapVersion>:ch:<ch>`.
+  - `recentPositions` 단조 시계 캐시(TTL 5분, 최대 1,000건, `accountId`/`playId`/장소/채널/필드/버전/충돌 통과 시 복구, 로그아웃·타 탭 교체 시 제거). 동일 필드 채널 전환·재접속 시 이동 버짓과 시간을 승계한다.
+  - `placeSeq` 세대 번호·`lastMoveSeq`·`pos_correct` 보정(이동 제한 소진 시에도 정지 의사 반영 및 `reason: 'rate'` 응답), 던전 입퇴장 2.5D 안전 스폰(`ENTRANCE(610,470)` 오적용 차단), 던전 중 사용자 여관 전환 차단, `rentRoom` 소켓 객체 동일성 검증.
+  - 여관 내부에 있는 2.5D 클라이언트에도 `placeSeq`를 일관되게 검증한다.
+- **클라이언트 Three.js 지연 로딩 & 폴백** ([Field25DScene.ts](../apps/client/src/game/Field25DScene.ts), [plazaFeatureFlag.ts](../apps/client/src/game/plazaFeatureFlag.ts), [plazaSceneTypes.ts](../apps/client/src/game/plazaSceneTypes.ts), [plazaClient.ts](../apps/client/src/network/plazaClient.ts), [App.tsx](../apps/client/src/App.tsx))
+  - 기능 플래그 우선순위: URL `?plaza=25d` / `?plaza=2d` → `VITE_PLAZA_25D=1` → 기본 `false`(기존 2D Pixi 광장 유지).
+  - 2.5D 야외 진입 시 `PIXI.Application`을 생성하지 않고 `Field25DScene`을 동적 `import()` 청크(`494.64 kB / gzip 126.04 kB`)로 분리 로딩한다. 초기화 실패 또는 3초 이상 WebGL 컨텍스트 손실 시 `forceLegacy2D()`로 안전하게 2D 광장으로 복귀한다.
+  - 가림 오브젝트는 `opacity: 0.34` 전환 시 `alphaTest: 0.02`로 함께 낮추고 해제 시 `alphaTest: 0.35`로 복원한다.
+  - `three@^0.171.0` 및 `@types/three@~0.171.0` 정렬.
+- **검증 현황 (2026-12-20)**
+  - `npm run test:field25d`: 21/21 통과 (F01~F13, S01~S13, 60Hz→10Hz 코너 슬라이딩 시뮬레이션, `-1749/100*100` 부동소수점 경계 포함).
+  - `npm run test:private`: 서버 52/52, 클라이언트 8/8 통과.
+  - `npm --workspace=apps/client run build` / `build:private`: 통과.
+  - 코덱스 사전 리뷰(P0 6·P1 8·P2 4), 중간 리뷰, 최종 QA(P0 0·P1 8·P2 4) 반영 완료.
+  - 미완료: Chrome 원격 디버깅(`chrome://inspect/#remote-debugging`) 비활성으로 실기 브라우저 스크린샷 및 2계정 멀티 실기 테스트는 후속 대기.
+
+### 신규 2.5D 필드 추가 방법
+
+1. `packages/shared/src/field25d.ts`의 `FieldMapId` 유니온과 `FIELD_MAPS`에 새 맵 정의(버전, 경계, `walkSpeed`, `spawns`, `floor`, `backdrop`, `camera`, 사전 계산 정수 `colliders`, `props`, `npcs`)를 추가한다.
+2. `apps/client/public/assets/maps/<field>/` 아래에 바닥 타일·배경·건물/소품 PNG를 배치하고, `props`의 `aspect`(자연 가로/세로 비)와 `colliders`의 정수 반폭/반깊이를 맞춘다.
+3. `npm run test:field25d`로 모든 스폰·NPC 앵커의 무충돌 여부와 60Hz→10Hz 이동 검증을 확인한다.
+
+---
+
+## 기존 설계 기록 (2026-12-19)
+
 2026-12-19 · 기준 코드 `cc8b8d1` · 로컬 산책 데모 구현, 본편 통합 및 다중 접속 검증 전
 
 ## 채택한 표현 방식

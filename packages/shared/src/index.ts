@@ -7,6 +7,7 @@ export * from './quests.js';
 export * from './skills.js';
 export * from './combatPower.js';
 export * from './plazaSnapshot.js';
+export * from './field25d.js';
 export * from './crowdControl.js';
 export * from './dungeonWorld.js';
 export * from './party.js';

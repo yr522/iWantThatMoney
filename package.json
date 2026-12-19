@@ -21,6 +21,7 @@
     "sim:skills": "npm --workspace=packages/shared run build && node scripts/skill-sim.mjs",
     "test:dungeon": "npm --workspace=packages/shared run build && node scripts/dungeon-test.mjs",
     "test:skills": "npm --workspace=packages/shared run build && node scripts/skill-test.mjs",
+    "test:field25d": "npm --workspace=packages/shared run build && node scripts/field25d-test.mjs",
     "dev:private": "npm --workspace=apps/client run dev:private",
     "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test",
     "admin:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/private-admin.mjs",

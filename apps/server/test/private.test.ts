@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  DUNGEON_ZONES, EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -1102,5 +1102,236 @@ describe('storage', () => {
     await assert.rejects(server.db.insert(letters).values(letter));
     await assert.rejects(server.db.update(letters).set({ deletedAt: new Date() }));
     await server.db.update(letters).set({ claimedAt: new Date(), deletedAt: new Date() });
+  });
+});
+
+async function connect25D(
+  cookie: string,
+  playId: string,
+  { room = 0, channel = 1, field = 'solaris_plaza', mapVer = FIELD_MAPS.solaris_plaza.version }: { room?: number; channel?: number; field?: string; mapVer?: number } = {},
+) {
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}&fieldMode=25d&field=${encodeURIComponent(field)}&mapVer=${mapVer}`,
+    { headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.2.0.${++ipCounter}` } },
+  );
+  const messages: any[] = [];
+  const state = { ws, messages, status: 101, closeCode: 0, of: (type: string) => messages.filter((m) => m.type === type) };
+  ws.on('message', (d) => messages.push(JSON.parse(String(d))));
+  ws.on('close', (code) => (state.closeCode = code));
+  ws.on('error', () => {});
+  await new Promise<void>((resolve) => {
+    ws.once('unexpected-response', (_q, res) => { state.status = res.statusCode ?? 0; res.resume(); resolve(); });
+    ws.once('open', () => resolve());
+  });
+  await wait(80);
+  return state;
+}
+
+describe('plaza 2.5d', () => {
+  before(reset);
+
+  it('T01 & T02 isolates 2D vs 2.5D on the same channel but shares inn rooms', async () => {
+    const legacy = await newPlayer('구광장');
+    const modern = await newPlayer('신광장');
+    const L = await connect(legacy.cookie, await play(legacy.cookie));
+    const M = await connect25D(modern.cookie, await play(modern.cookie));
+
+    assert.equal(L.of('welcome')[0].fieldMode, 'legacy2d');
+    const mw = M.of('welcome')[0];
+    assert.equal(mw.fieldMode, 'field25d');
+    assert.equal(mw.fieldId, 'solaris_plaza');
+    assert.equal(mw.mapVersion, FIELD_MAPS.solaris_plaza.version);
+    assert.deepEqual(mw.self, { x: 0, y: 400, facing: 1 });
+    assert.equal(mw.players.length, 1, 'must not see legacy2d player on same channel');
+    assert.equal(L.of('player_join').length, 0);
+
+    L.ws.send(JSON.stringify({ type: 'chat', text: '구버전 말', room: 0 }));
+    await wait(80);
+    assert.equal(M.of('chat').length, 0);
+
+    // Both enter inn room 1 and share the same room
+    M.ws.send(JSON.stringify({ type: 'inn_rent', room: 1, hours: 1 }));
+    await wait(120);
+    assert.equal(M.of('place').at(-1).room.room, 1);
+    assert.equal(M.of('place').at(-1).fieldMode, 'legacy2d');
+    L.ws.send(JSON.stringify({ type: 'inn_enter', room: 1 }));
+    await wait(120);
+    assert.equal(L.of('place').at(-1).players.length, 2, 'inn rooms must be shared across modes');
+
+    // T03: Exit inn back to 2.5D plaza -> spawns at fromInn
+    M.ws.send(JSON.stringify({ type: 'inn_leave' }));
+    await wait(120);
+    const out = M.of('place').at(-1);
+    assert.equal(out.fieldMode, 'field25d');
+    assert.deepEqual({ x: out.self.x, y: out.self.y }, { x: FIELD_MAPS.solaris_plaza.spawns.fromInn.x, y: FIELD_MAPS.solaris_plaza.spawns.fromInn.z });
+    assert.equal(out.players.length, 1);
+
+    L.ws.close();
+    M.ws.close();
+    await wait(50);
+  });
+
+  it('validates 2.5D moves, rejects stale placeSeq/collision/speed, and applies stop pose', async () => {
+    const p = await newPlayer('검증자');
+    const c = await connect25D(p.cookie, await play(p.cookie));
+    const w = c.of('welcome')[0];
+    const placeSeq = w.placeSeq;
+
+    // Valid move south from (0, 400) -> (0, 445)
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 1, x: 0, y: 445, facing: 1, moving: true }));
+    await wait(120);
+    assert.equal(c.of('pos_correct').length, 0);
+
+    // Stale placeSeq stop packet must be ignored completely
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq: placeSeq - 1, seq: 2, x: 0, y: 445, facing: -1, moving: false }));
+    await wait(80);
+    assert.equal(c.of('pos_correct').length, 0);
+
+    // Collision move into fountain (0, 0) with moving:false -> rejected with pos_correct & moving=false applied
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 2, x: 0, y: 0, facing: -1, moving: false }));
+    await wait(80);
+    const col = c.of('pos_correct').at(-1);
+    assert.equal(col.reason, 'collision');
+    assert.equal(col.ackSeq, 2);
+    assert.equal(col.x, 0);
+    assert.equal(col.y, 445);
+    assert.equal(col.moving, false);
+    assert.equal(col.facing, -1);
+
+    // Speed cheat teleport (1800, 445) -> rejected with pos_correct
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 3, x: 1800, y: 445, facing: 1, moving: true }));
+    await wait(80);
+    const spd = c.of('pos_correct').at(-1);
+    assert.equal(spd.reason, 'speed');
+    assert.equal(spd.x, 0);
+    assert.equal(spd.y, 445);
+
+    // Invalid float wire coord -> rejected with coord
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 4, x: 10.5, y: 445, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(c.of('pos_correct').at(-1).reason, 'coord');
+
+    c.ws.close();
+    await wait(50);
+  });
+
+  it('T04, T08, T09 & T14 handle dungeon return, reconnect restore, mapVer mismatch, and bad field fallback', async () => {
+    const p = await newPlayer('복구자');
+    const pPlay = await play(p.cookie);
+    const s1 = await connect25D(p.cookie, pPlay);
+    const seq1 = s1.of('welcome')[0].placeSeq;
+
+    // Move to (45, 400) and close cleanly
+    s1.ws.send(JSON.stringify({ type: 'move', placeSeq: seq1, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    s1.ws.close();
+    await wait(100);
+
+    // T08: Same playId + same mapVer restores (45, 400)
+    const s2 = await connect25D(p.cookie, pPlay);
+    assert.deepEqual(s2.of('welcome')[0].self, { x: 45, y: 400, facing: 1 });
+
+    // T04: Enter solo dungeon and return -> receives place with fresh placeSeq and 2.5D safe spawn
+    const seqBefore = s2.of('welcome')[0].placeSeq;
+    s2.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(80);
+    s2.ws.send(JSON.stringify({ type: 'party_leave' }));
+    await wait(100);
+    const ret = s2.of('place').at(-1);
+    assert.equal(ret.fieldMode, 'field25d');
+    assert.ok(ret.placeSeq > seqBefore);
+    assert.deepEqual({ x: ret.self.x, y: ret.self.y }, { x: 0, y: 400 });
+    s2.ws.close();
+    await wait(80);
+
+    // T09: Mismatched mapVersion falls back to legacy2d safely
+    const badVer = await connect25D(p.cookie, pPlay, { mapVer: 999 });
+    assert.equal(badVer.of('welcome')[0].fieldMode, 'legacy2d');
+    badVer.ws.close();
+
+    // T14: Unknown field id falls back to legacy2d safely
+    const badField = await connect25D(p.cookie, pPlay, { field: 'nonexistent_field' });
+    assert.equal(badField.of('welcome')[0].fieldMode, 'legacy2d');
+    badField.ws.close();
+    await wait(50);
+  });
+
+  it('T11 & T12 protect outdoor channel switch and async inn rental race during dungeon entry', async () => {
+    const p = await newPlayer('전환자');
+    const s = await connect25D(p.cookie, await play(p.cookie));
+    const seq1 = s.of('welcome')[0].placeSeq;
+
+    // T12: Channel switch increments placeSeq so stale channel move is dropped
+    s.ws.send(JSON.stringify({ type: 'channel', channel: 2 }));
+    await wait(80);
+    const ch = s.of('channel').at(-1);
+    assert.equal(ch.channel, 2);
+    assert.ok(ch.placeSeq > seq1);
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq1, seq: 1, x: 45, y: 400, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(s.of('pos_correct').length, 0);
+
+    // T11: Rent inn room and immediately enter dungeon -> dungeon state must not be overwritten by moveTo(room)
+    s.ws.send(JSON.stringify({ type: 'inn_rent', room: 2, hours: 1 }));
+    s.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(150);
+    assert.equal(s.of('place').length, 0, 'stale async inn_rent must not yank player out of dungeon');
+
+    // User-initiated inn_enter/inn_leave while in dungeon must be blocked
+    s.ws.send(JSON.stringify({ type: 'inn_enter', room: 2 }));
+    s.ws.send(JSON.stringify({ type: 'inn_leave' }));
+    await wait(80);
+    assert.equal(s.of('place').length, 0, 'dungeon players must not switch inn rooms directly');
+
+    // Invalid seq values (duplicate, negative, float, > MAX_SAFE_INTEGER) must be ignored
+    s.ws.send(JSON.stringify({ type: 'party_leave' }));
+    await wait(100);
+    const seq2 = s.of('place').at(-1).placeSeq;
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 5, x: 0, y: 400, facing: 1, moving: false }));
+    for (const badSeq of [5, 4, -1, 6.5, Number.MAX_SAFE_INTEGER + 10]) {
+      s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: badSeq, x: 45, y: 400, facing: 1, moving: true }));
+    }
+    await wait(80);
+    assert.equal(s.of('pos_correct').length, 0);
+
+    // Exhaust move rate limit then send stop with invalid delta -> stop still emits pos_correct (reason: rate)
+    for (let i = 0; i < 35; i++) {
+      s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 10 + i, x: 45, y: 400, facing: 1, moving: true }));
+    }
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 50, x: 100, y: 400, facing: -1, moving: false }));
+    await wait(100);
+    const rateStop = s.of('pos_correct').find((m: any) => m.reason === 'rate');
+    assert.ok(rateStop, 'rate-limited stop must still send pos_correct');
+    assert.equal(rateStop.moving, false);
+    assert.equal(rateStop.facing, -1);
+
+    s.ws.close();
+    await wait(50);
+  });
+
+  it('T08b clears reconnect position cache on different playId replacement and channel mismatch', async () => {
+    await reset();
+    const p = await newPlayer('교체자');
+    const play1 = await play(p.cookie);
+    const s1 = await connect25D(p.cookie, play1, { channel: 1 });
+    s1.ws.send(JSON.stringify({ type: 'move', placeSeq: s1.of('welcome')[0].placeSeq, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    s1.ws.close();
+    await wait(80);
+
+    // Different channel spawns at default instead of channel 1 position
+    const otherCh = await connect25D(p.cookie, play1, { channel: 2 });
+    assert.deepEqual(otherCh.of('welcome')[0].self, { x: 0, y: 400, facing: 1 });
+    otherCh.ws.send(JSON.stringify({ type: 'move', placeSeq: otherCh.of('welcome')[0].placeSeq, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    otherCh.ws.close();
+    await wait(80);
+
+    // New playId starts fresh at default spawn
+    const play2 = await play(p.cookie);
+    const s2 = await connect25D(p.cookie, play2, { channel: 2 });
+    assert.deepEqual(s2.of('welcome')[0].self, { x: 0, y: 400, facing: 1 });
+    s2.ws.close();
+    await wait(50);
   });
 });

@@ -12,7 +12,8 @@
 - **공용 다중 필드 엔진 (`packages/shared/src/field25d.ts`)**: `FIELD_MAPS` 레지스트리로 1호 필드 `solaris_plaza`(v1, `units: 100`, `±2199`, `walkSpeed: 4.5`)를 정의하고, 추후 신규 걸어다니는 필드를 데이터·에셋 추가만으로 확장할 수 있게 했다. 고정 정수 AABB·열린 내부(open-interior) 슬라이딩·정확한 2D 슬랩 교차·L자 맨해튼 비용 검증·리키 버킷 이동 허용량(`validateFieldMoveStep`, 음수 차감으로 미세 패킷 우회 차단)을 구현했다.
 - **서버 권위 동기화 (`apps/server/src/private/plaza.ts`)**: `?fieldMode=25d&field=...&mapVer=...` 협상(미지원 시 `legacy2d` 폴백), `spotOf` 문자열 격리(여관은 모드 공용, 야외는 모드·필드·버전·채널 분리), `placeSeq`/`lastMoveSeq`/`pos_correct`, 단조 시계 재접속 좌표 캐시(TTL 5분·상한 1,000건), 동일 필드 채널 전환·재접속 시 이동 버짓 승계, 던전 입퇴장 2.5D 안전 스폰 및 여관 전환 차단, `rentRoom` 소켓 동일성 가드를 추가했다.
 - **클라이언트 Three.js 지연 로딩 (`Field25DScene.ts`)**: `three@^0.171.0`(`@types/three@~0.171.0`) 추가, 2.5D 야외에서는 `PIXI.Application`을 생성하지 않고 별도 청크(`494.64 kB / gzip 126.04 kB`)로 동적 로딩하며 초기화 실패·컨텍스트 손실 시 2D 광장으로 폴백한다. 가림 오브젝트는 `opacity: 0.34` 시 `alphaTest: 0.02`로 동반 조정해 소실 버그를 예방했고, HTML 이름표·말풍선 CSS 투영·포토모드·거대 손 일몰·Raycaster 클릭/커서를 이식했다.
-- **검증**: `npm run test:field25d`(21/21), `npm run test:private`(서버 52/52 · 클라이언트 8/8), 클라이언트 `build`/`build:private` 통과. 코덱스 사전 리뷰·중간 리뷰·최종 QA 지적 사항 반영 완료.
+- **검증**: `npm run test:field25d`(22/22), `npm run test:private`(서버 52/52 · 클라이언트 8/8), 클라이언트 `build`/`build:private` 통과. 코덱스 사전 리뷰·중간 리뷰·최종 QA 지적 사항 반영 완료.
+- **클로드 코드 리뷰 반영 (`794ad95` 후속)**: `FieldMapId` 자동 파생 및 `lighting` 팔레트/거인 손 옵션 데이터화, 런타임 `validateFieldMap` 기동 검사·`ws.on('message')` 예외 격리, 한글 IME 대응 `e.code` 이동 입력, `init()` 중 도착 보정 `pendingCorrection` 큐 보관 및 `serverSelfRef` 유지, 청크 로딩 전 `probeWebGLSupport()` 검사, `preserveDrawingBuffer` 제거 및 모바일 DPR 1.5 제한, 가시성 인지 10초 `webglcontextlost` 대기, `pointercancel`·동일 크기 `resize()` 스킵·프레임 오류 연속 3회 폴백·원격 대거리 스냅·변경 시에만 이름표/외형 갱신 적용.
 - **대기**: Chrome 원격 디버깅 비활성으로 `localhost:5173/?plaza=25d` 실기 스크린샷 및 2계정 멀티 실기 검증은 후속 대기.
 - **밸런스·확률·경제 수치 변경 없음.**
 

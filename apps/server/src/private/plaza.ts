@@ -7,7 +7,7 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCombatPower, createFieldMoveState, findSafeSpawn,
   isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
-  sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMoveStep,
+  sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ChatMessage, type FieldMapId, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -63,7 +63,7 @@ interface RecentPosition extends PlaceTarget {
   y: number;
   facing: 1 | -1;
   savedAt: number;
-  /** Carry move budget across same-field reconnects so dropping sockets cannot refill speed allowance. */
+  /** Carry move budget/timestamp across same-field reconnects to prevent rapid-reconnect burst refills within the same second. */
   moveBudget: number | null;
   moveLastAtMs: number | null;
 }
@@ -117,6 +117,7 @@ function reject(socket: Duplex, status: string) {
 }
 
 export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, now = () => performance.now() }: PlazaOptions = {}) {
+  for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
   const players = new Map<string, Player>();
@@ -575,7 +576,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       player.answered = true;
     });
     ws.on('message', (raw, isBinary) => {
-      if (isCurrent() && !isBinary) onMessage(player, raw.toString());
+      if (!isCurrent() || isBinary) return;
+      try {
+        onMessage(player, raw.toString());
+      } catch (err) {
+        console.error('[plaza] unhandled message error', err);
+        player.ws.close(1011, 'internal_error');
+      }
     });
     ws.on('close', () => {
       // A replaced socket closing late must not remove the new connection.

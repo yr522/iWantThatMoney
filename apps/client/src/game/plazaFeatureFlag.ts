@@ -14,3 +14,20 @@ export function isPlaza25DRequested(): boolean {
   }
   return import.meta.env.VITE_PLAZA_25D === '1';
 }
+
+/** Lightweight hardware-accelerated WebGL probe called before lazy-loading Three.js. */
+export function probeWebGLSupport(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const opts: WebGLContextAttributes = { failIfMajorPerformanceCaveat: true };
+    const ctx =
+      (canvas.getContext('webgl2', opts) as WebGL2RenderingContext | null) ??
+      (canvas.getContext('webgl', opts) as WebGLRenderingContext | null);
+    if (!ctx) return false;
+    ctx.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}

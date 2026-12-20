@@ -15,8 +15,6 @@
 
 export type FieldMode = 'legacy2d' | 'field25d';
 
-export type FieldMapId = 'solaris_plaza';
-
 export interface FieldPoint {
   x: number;
   z: number;
@@ -98,8 +96,24 @@ export interface FieldCameraDef {
   followRate: number;
 }
 
+export interface FieldLightingPalette {
+  sky: number;
+  fog: number;
+  tint: number;
+}
+
+export interface FieldLightingDef {
+  day: FieldLightingPalette;
+  sunset: FieldLightingPalette;
+  twilight: FieldLightingPalette;
+  fogNear: number;
+  fogFar: number;
+  hasSunsetHand: boolean;
+  sunPos?: { x: number; y: number; z: number };
+}
+
 export interface FieldMapDef {
-  id: FieldMapId;
+  id: string;
   name: string;
   version: number;
   units: number;
@@ -117,6 +131,7 @@ export interface FieldMapDef {
   floor: FieldFloorDef;
   backdrop: FieldBackdropDef;
   camera: FieldCameraDef;
+  lighting: FieldLightingDef;
   colliders: readonly FieldCollider[];
   props: readonly FieldPropDef[];
   npcs: readonly FieldNpcAnchor[];
@@ -280,7 +295,7 @@ const SOLARIS_PLAZA_NPCS: readonly FieldNpcAnchor[] = [
   { id: 'npc_valen', x: 2.8, z: -17.4, facing: -1 },
 ];
 
-export const FIELD_MAPS: Record<FieldMapId, FieldMapDef> = {
+export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
     name: '빌린 낮의 광장',
@@ -317,11 +332,63 @@ export const FIELD_MAPS: Record<FieldMapId, FieldMapDef> = {
       pitchDeg: 34,
       followRate: 9,
     },
+    lighting: {
+      day: { sky: 0x74b3ee, fog: 0xd8ebff, tint: 0xffffff },
+      sunset: { sky: 0xc96b5c, fog: 0xffb982, tint: 0xffdcb8 },
+      twilight: { sky: 0x1b2244, fog: 0x28305a, tint: 0x9ea8cc },
+      fogNear: 34,
+      fogFar: 92,
+      hasSunsetHand: true,
+      sunPos: { x: 1.5, y: 22, z: -46 },
+    },
     colliders: SOLARIS_PLAZA_COLLIDERS,
     props: SOLARIS_PLAZA_PROPS,
     npcs: SOLARIS_PLAZA_NPCS,
   },
-};
+} as const satisfies Record<string, FieldMapDef>;
+
+export type FieldMapId = keyof typeof FIELD_MAPS;
+
+/** Runtime structural & clearance validation for field definitions (called at server boot and tests). */
+export function validateFieldMap(map: FieldMapDef): void {
+  if (!(map.units > 0) || !Number.isFinite(map.units)) {
+    throw new Error(`[field25d] invalid units in map "${map.id}"`);
+  }
+  if (!(map.walkSpeed > 0) || !Number.isFinite(map.walkSpeed)) {
+    throw new Error(`[field25d] invalid walkSpeed in map "${map.id}"`);
+  }
+  if (map.bounds.minX >= map.bounds.maxX || map.bounds.minZ >= map.bounds.maxZ) {
+    throw new Error(`[field25d] invalid bounds in map "${map.id}"`);
+  }
+  const colliderIds = new Set<string>();
+  for (const c of map.colliders) {
+    if (colliderIds.has(c.id)) throw new Error(`[field25d] duplicate collider id "${c.id}" in map "${map.id}"`);
+    colliderIds.add(c.id);
+  }
+  const propIds = new Set<string>();
+  for (const p of map.props) {
+    if (propIds.has(p.id)) throw new Error(`[field25d] duplicate prop id "${p.id}" in map "${map.id}"`);
+    propIds.add(p.id);
+    if (!(p.aspect > 0) || !Number.isFinite(p.aspect)) {
+      throw new Error(`[field25d] invalid aspect on prop "${p.id}" in map "${map.id}"`);
+    }
+    if (p.colliderId && !colliderIds.has(p.colliderId)) {
+      throw new Error(`[field25d] prop "${p.id}" references missing collider "${p.colliderId}" in map "${map.id}"`);
+    }
+  }
+  if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
+    throw new Error(`[field25d] default spawn is blocked in map "${map.id}"`);
+  }
+  if (!isFieldPointClear(map, map.spawns.fromInn.x, map.spawns.fromInn.z)) {
+    throw new Error(`[field25d] fromInn spawn is blocked in map "${map.id}"`);
+  }
+  for (const npc of map.npcs) {
+    const pt = encodeFieldCoord(npc.x, npc.z, map.units);
+    if (!isFieldPointClear(map, pt.x, pt.z)) {
+      throw new Error(`[field25d] NPC "${npc.id}" anchor (${pt.x},${pt.z}) is blocked in map "${map.id}"`);
+    }
+  }
+}
 
 export function isFieldMapId(v: unknown): v is FieldMapId {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(FIELD_MAPS, v);

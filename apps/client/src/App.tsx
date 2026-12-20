@@ -84,7 +84,7 @@ import {
   type FieldMode,
 } from '@moratorium/shared';
 import { PlazaScene } from './game/PlazaScene';
-import { isPlaza25DRequested } from './game/plazaFeatureFlag';
+import { isPlaza25DRequested, probeWebGLSupport } from './game/plazaFeatureFlag';
 import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
 import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
@@ -452,7 +452,7 @@ export function App({ online }: AppProps) {
             moving: false,
             reason: 'place',
           });
-          serverSelfRef.current = null;
+          if (plazaReadyRef.current) serverSelfRef.current = null;
         }
         netRef.current?.activateScene(meta.placeSeq);
       }
@@ -893,6 +893,14 @@ export function App({ online }: AppProps) {
     });
 
     if (want25DOutdoor) {
+      if (!probeWebGLSupport()) {
+        console.warn('[plaza] hardware WebGL unavailable, falling back to legacy 2D');
+        addNotice('이 기기에서는 3D 가속이 꺼져 있어 기존 광장으로 열었어요.');
+        setPlazaFallback2D(true);
+        setPlazaFieldMode('legacy2d');
+        netRef.current?.forceLegacy2D();
+        return;
+      }
       let scene: PlazaSceneController | null = null;
       (async () => {
         try {

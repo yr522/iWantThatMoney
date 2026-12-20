@@ -16,6 +16,7 @@ import {
   stepFieldMove,
   validateFieldMoveStep,
   validateFieldPath,
+  validateFieldMap,
 } from '../packages/shared/dist/index.js';
 
 const map = FIELD_MAPS.solaris_plaza;
@@ -51,6 +52,22 @@ check('all solaris_plaza spawns and NPC anchors are strictly clear', () => {
   for (const p of map.props) {
     if (p.colliderId) assert.equal(colliderIds.has(p.colliderId), true, `missing collider ${p.colliderId}`);
   }
+});
+
+check('validateFieldMap accepts solaris_plaza and rejects invalid definitions', () => {
+  validateFieldMap(map);
+  assert.throws(
+    () => validateFieldMap({ ...map, colliders: [map.colliders[0], map.colliders[0]] }),
+    /duplicate collider id/,
+  );
+  assert.throws(
+    () => validateFieldMap({ ...map, props: [{ ...map.props[0], colliderId: 'no_such_collider' }] }),
+    /missing collider/,
+  );
+  assert.throws(
+    () => validateFieldMap({ ...map, spawns: { ...map.spawns, default: { x: 0, z: 0 } } }),
+    /default spawn is blocked/,
+  );
 });
 
 // ── F01–F12: Coordinates & Collisions ──

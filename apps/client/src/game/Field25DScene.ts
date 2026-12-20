@@ -47,7 +47,7 @@ const CUSTOM_EMOTES: Partial<Record<EmoteId, { frames: CustomSpriteId[]; fps: nu
   sit: { frames: ['sit'], fps: 1 },
 };
 
-const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const EMOTE_SEC = 4.2;
 const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SEC);
 const FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -172,12 +172,15 @@ export class Field25DScene implements PlazaSceneController {
   private syncTimer = 0;
   private lastSyncedWire = { x: 0, z: 0 };
   private pendingMoves: PendingMoveDelta[] = [];
+  private pendingCorrection: ServerPositionCorrection | null = null;
   private lastTimeMs = 0;
   private rafId = 0;
   private destroyed = false;
   private disposed = false;
   private contextLost = false;
   private contextLostTimer = 0;
+  private consecutiveFrameErrors = 0;
+  private lastResize = { w: 0, h: 0, dpr: 0 };
   private pointerDownPos: { x: number; y: number } | null = null;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -187,6 +190,7 @@ export class Field25DScene implements PlazaSceneController {
   private onPointerDownBound: (e: PointerEvent) => void;
   private onPointerUpBound: (e: PointerEvent) => void;
   private onPointerMoveBound: (e: PointerEvent) => void;
+  private onPointerCancelBound: () => void;
   private onWheelBound: (e: WheelEvent) => void;
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
@@ -198,52 +202,78 @@ export class Field25DScene implements PlazaSceneController {
     this.placeSeq = opts.placeSeq ?? 0;
     this.camDist = this.map.camera.defaultDist;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
+    this.skyColor.setHex(this.map.lighting.day.sky);
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
     this.onBlurBound = () => this.clearHeldInput();
     this.onVisibilityBound = () => {
-      if (document.hidden) this.clearHeldInput();
+      if (document.hidden) {
+        this.clearHeldInput();
+        window.clearTimeout(this.contextLostTimer);
+        this.contextLostTimer = 0;
+      } else if (this.contextLost) {
+        this.scheduleContextLostFallback();
+      }
     };
     this.onPointerDownBound = this.handlePointerDown.bind(this);
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
+    this.onPointerCancelBound = () => {
+      this.pointerDownPos = null;
+    };
     this.onWheelBound = this.handleWheel.bind(this);
     this.onContextLostBound = (e: Event) => {
       e.preventDefault();
       this.contextLost = true;
-      window.clearTimeout(this.contextLostTimer);
-      this.contextLostTimer = window.setTimeout(() => {
-        if (!this.destroyed && this.contextLost) this.opts.onContextLost?.();
-      }, 3000);
+      this.scheduleContextLostFallback();
     };
     this.onContextRestoredBound = () => {
       this.contextLost = false;
       window.clearTimeout(this.contextLostTimer);
       this.contextLostTimer = 0;
+      this.lastTimeMs = performance.now();
     };
+  }
+
+  private getEffectiveDpr(): number {
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 820);
+    return Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+  }
+
+  private scheduleContextLostFallback() {
+    window.clearTimeout(this.contextLostTimer);
+    this.contextLostTimer = 0;
+    if (this.destroyed || !this.contextLost || document.hidden) return;
+    this.contextLostTimer = window.setTimeout(() => {
+      if (!this.destroyed && this.contextLost && !document.hidden) this.opts.onContextLost?.();
+    }, 10_000);
   }
 
   public async init(): Promise<void> {
     const width = Math.max(1, this.host.clientWidth || 1280);
     const height = Math.max(1, this.host.clientHeight || 720);
+    const dpr = this.getEffectiveDpr();
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
+    this.lastResize = { w: width, h: height, dpr };
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
     renderer.domElement.style.cursor = CURSORS.default;
     this.renderer = renderer;
 
+    const { lighting } = this.map;
     this.scene = new THREE.Scene();
     this.scene.background = this.skyColor.clone();
-    this.fog = new THREE.Fog(0xd8ebff, 34, 92);
+    this.fog = new THREE.Fog(lighting.day.fog, lighting.fogNear, lighting.fogFar);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(this.map.camera.fov, width / height, 0.2, 220);
@@ -291,6 +321,11 @@ export class Field25DScene implements PlazaSceneController {
     }
 
     this.buildSelfActor(this.opts.profile);
+    if (this.pendingCorrection) {
+      const queued = this.pendingCorrection;
+      this.pendingCorrection = null;
+      this.applyServerPosition(queued);
+    }
     this.camTargetX = this.selfActor.x;
     this.camTargetZ = this.selfActor.z;
     this.updateCamera(1);
@@ -314,6 +349,7 @@ export class Field25DScene implements PlazaSceneController {
     canvas.addEventListener('pointerdown', this.onPointerDownBound);
     canvas.addEventListener('pointerup', this.onPointerUpBound);
     canvas.addEventListener('pointermove', this.onPointerMoveBound);
+    canvas.addEventListener('pointercancel', this.onPointerCancelBound);
     canvas.addEventListener('wheel', this.onWheelBound, { passive: false });
     canvas.addEventListener('webglcontextlost', this.onContextLostBound);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound);
@@ -360,13 +396,15 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private buildSkyAndHand() {
+    if (!this.map.lighting.hasSunsetHand) return;
+    const sunPos = this.map.lighting.sunPos ?? { x: 1.5, y: 22, z: -46 };
     // Sun disc far behind backdrop
     const sunGeo = new THREE.CircleGeometry(4.2, 32);
     const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, fog: false, depthWrite: false });
     this.ownedGeometries.push(sunGeo);
     this.ownedMaterials.push(sunMat);
     const sun = new THREE.Mesh(sunGeo, sunMat);
-    sun.position.set(1.5, 22, -46);
+    sun.position.set(sunPos.x, sunPos.y, sunPos.z);
     this.scene.add(sun);
     this.sunMesh = sun;
 
@@ -398,7 +436,7 @@ export class Field25DScene implements PlazaSceneController {
       addPart(1.15, 5.0, fx, fy, 0.05, darkMat, rot);
       addPart(1.3, 5.15, fx, fy, -0.05, goldMat, rot);
     }
-    hand.position.set(1.5, 42, -45);
+    hand.position.set(sunPos.x, sunPos.y + 20, sunPos.z + 1);
     hand.visible = false;
     this.scene.add(hand);
     this.handGroup = hand;
@@ -725,16 +763,21 @@ export class Field25DScene implements PlazaSceneController {
       this.actors.set(snapshot.id, created);
       return;
     }
-    if (!snapshot.isNpc) existing.nameEl.textContent = playerLabel(snapshot);
+    if (!snapshot.isNpc) {
+      const label = playerLabel(snapshot);
+      if (existing.nameEl.textContent !== label) existing.nameEl.textContent = label;
+    }
     existing.targetX = worldPos.x;
     existing.targetZ = worldPos.z;
     existing.facing = snapshot.facing;
     existing.moving = snapshot.moving;
-    const nextKey = JSON.stringify(snapshot.appearance);
-    if (nextKey !== existing.appearanceKey && !existing.isCustomSprite) {
-      existing.appearance = snapshot.appearance;
-      existing.appearanceKey = nextKey;
-      existing.lastRenderKey = '';
+    if (!existing.isCustomSprite) {
+      const nextKey = JSON.stringify(snapshot.appearance);
+      if (nextKey !== existing.appearanceKey) {
+        existing.appearance = snapshot.appearance;
+        existing.appearanceKey = nextKey;
+        existing.lastRenderKey = '';
+      }
     }
   }
 
@@ -843,7 +886,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   public triggerGiantHandSunset() {
-    if (this.sunsetActive) return;
+    if (this.sunsetActive || !this.map.lighting.hasSunsetHand) return;
     this.sunsetActive = true;
     this.sunsetElapsed = 0;
     this.opts.onSunsetStateChange(true);
@@ -865,7 +908,10 @@ export class Field25DScene implements PlazaSceneController {
     if (this.destroyed || !this.renderer || !this.camera) return;
     const w = Math.max(1, width);
     const h = Math.max(1, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = this.getEffectiveDpr();
+    if (this.lastResize.w === w && this.lastResize.h === h && this.lastResize.dpr === dpr) return;
+    this.lastResize = { w, h, dpr };
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -883,7 +929,13 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   public applyServerPosition(correction: ServerPositionCorrection) {
-    if (!this.selfActor || correction.placeSeq !== this.placeSeq) return;
+    if (!this.selfActor) {
+      if (correction.placeSeq === this.placeSeq || correction.reason === 'welcome' || correction.reason === 'place') {
+        this.pendingCorrection = correction;
+      }
+      return;
+    }
+    if (correction.placeSeq !== this.placeSeq) return;
     const self = this.selfActor;
     const serverWorld = decodeFieldCoord(correction.x, correction.y, this.map.units);
     const curWire = snapClearWireCoord(this.map, self.x, self.z);
@@ -938,11 +990,11 @@ export class Field25DScene implements PlazaSceneController {
     if (this.inputPaused) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    this.keys.add(e.key.toLowerCase());
+    this.keys.add(e.code);
   }
 
   private handleKeyUp(e: KeyboardEvent) {
-    this.keys.delete(e.key.toLowerCase());
+    this.keys.delete(e.code);
   }
 
   private setPointerFromEvent(e: PointerEvent) {
@@ -1035,9 +1087,22 @@ export class Field25DScene implements PlazaSceneController {
     if (this.contextLost) return;
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
-    this.update(dt);
-    this.renderer.render(this.scene, this.camera);
-    this.projectOverlay();
+    try {
+      this.update(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.projectOverlay();
+      this.consecutiveFrameErrors = 0;
+    } catch (err) {
+      this.consecutiveFrameErrors++;
+      console.error('[field25d] frame error', err);
+      if (this.consecutiveFrameErrors >= 3) {
+        if (this.rafId) {
+          window.cancelAnimationFrame(this.rafId);
+          this.rafId = 0;
+        }
+        this.opts.onContextLost?.();
+      }
+    }
   };
 
   private update(dt: number) {
@@ -1056,54 +1121,50 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private updateLightingAndSunset(dt: number) {
+    const { lighting } = this.map;
+    const sunPos = lighting.sunPos ?? { x: 1.5, y: 22, z: -46 };
     let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.52 : 0.94;
-    if (this.sunsetActive) {
+    if (this.sunsetActive && lighting.hasSunsetHand) {
       this.sunsetElapsed += dt;
       if (this.sunsetElapsed < 3.0) {
         const p = this.sunsetElapsed / 3.0;
         const ease = 1 - Math.pow(1 - p, 3);
         if (this.handGroup) {
           this.handGroup.visible = true;
-          this.handGroup.position.set(1.5, 42 - ease * 19, -45);
+          this.handGroup.position.set(sunPos.x, sunPos.y + 20 - ease * 19, sunPos.z + 1);
         }
-        if (this.sunMesh) this.sunMesh.position.set(1.5, 22, -46);
+        if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y, sunPos.z);
         skyProgress = p * 0.45;
       } else if (this.sunsetElapsed < 6.2) {
         const p = (this.sunsetElapsed - 3.0) / 3.2;
-        if (this.handGroup) this.handGroup.position.set(1.5, 23 - p * 16, -45);
-        if (this.sunMesh) this.sunMesh.position.set(1.5, 22 - p * 16, -46);
+        if (this.handGroup) this.handGroup.position.set(sunPos.x, sunPos.y + 1 - p * 16, sunPos.z + 1);
+        if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y - p * 16, sunPos.z);
         skyProgress = 0.45 + p * 0.55;
       } else if (this.sunsetElapsed < 9.5) {
         if (this.handGroup) this.handGroup.visible = false;
         skyProgress = 0.95;
       } else if (this.sunsetElapsed < 11.5) {
         const p = (this.sunsetElapsed - 9.5) / 2.0;
-        if (this.sunMesh) this.sunMesh.position.set(1.5, 6 + p * 16, -46);
+        if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y - 16 + p * 16, sunPos.z);
         skyProgress = 0.95 * (1 - p);
       } else {
         this.sunsetActive = false;
         if (this.handGroup) this.handGroup.visible = false;
-        if (this.sunMesh) this.sunMesh.position.set(1.5, 22, -46);
+        if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y, sunPos.z);
         this.opts.onSunsetStateChange(false);
       }
     } else {
       if (this.handGroup) this.handGroup.visible = false;
-      if (this.sunMesh) this.sunMesh.position.set(1.5, skyProgress > 0.72 ? 6 : skyProgress > 0.25 ? 14 : 22, -46);
+      if (this.sunMesh) {
+        const yOff = skyProgress > 0.72 ? -16 : skyProgress > 0.25 ? -8 : 0;
+        this.sunMesh.position.set(sunPos.x, sunPos.y + yOff, sunPos.z);
+      }
     }
 
-    if (skyProgress > 0.72) {
-      this.skyColor.setHex(0x1b2244);
-      this.fog.color.setHex(0x28305a);
-      this.activeTint.setHex(0x9ea8cc);
-    } else if (skyProgress > 0.25) {
-      this.skyColor.setHex(0xc96b5c);
-      this.fog.color.setHex(0xffb982);
-      this.activeTint.setHex(0xffdcb8);
-    } else {
-      this.skyColor.setHex(0x74b3ee);
-      this.fog.color.setHex(0xd8ebff);
-      this.activeTint.setHex(0xffffff);
-    }
+    const palette = skyProgress > 0.72 ? lighting.twilight : skyProgress > 0.25 ? lighting.sunset : lighting.day;
+    this.skyColor.setHex(palette.sky);
+    this.fog.color.setHex(palette.fog);
+    this.activeTint.setHex(palette.tint);
     this.scene.background = this.skyColor;
     for (const p of this.props) p.material.color.copy(this.activeTint);
   }
@@ -1114,10 +1175,10 @@ export class Field25DScene implements PlazaSceneController {
 
     let dx = 0;
     let dz = 0;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
-    if (this.keys.has('w') || this.keys.has('arrowup')) dz -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) dz += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dz += 1;
 
     const speed = this.map.walkSpeed;
     if (dx !== 0 || dz !== 0) {
@@ -1164,9 +1225,15 @@ export class Field25DScene implements PlazaSceneController {
   private updateActors(dt: number) {
     for (const actor of this.actors.values()) {
       if (actor !== this.selfActor && !actor.isNpc) {
-        const lerp = Math.min(1, dt * 10);
-        actor.x += (actor.targetX - actor.x) * lerp;
-        actor.z += (actor.targetZ - actor.z) * lerp;
+        const dist = Math.hypot(actor.targetX - actor.x, actor.targetZ - actor.z);
+        if (dist > 6) {
+          actor.x = actor.targetX;
+          actor.z = actor.targetZ;
+        } else {
+          const lerp = Math.min(1, dt * 10);
+          actor.x += (actor.targetX - actor.x) * lerp;
+          actor.z += (actor.targetZ - actor.z) * lerp;
+        }
       }
 
       if (actor.isNpc && actor.npcLines?.length) {
@@ -1411,6 +1478,7 @@ export class Field25DScene implements PlazaSceneController {
       canvas.removeEventListener('pointerdown', this.onPointerDownBound);
       canvas.removeEventListener('pointerup', this.onPointerUpBound);
       canvas.removeEventListener('pointermove', this.onPointerMoveBound);
+      canvas.removeEventListener('pointercancel', this.onPointerCancelBound);
       canvas.removeEventListener('wheel', this.onWheelBound);
       canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
       canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);

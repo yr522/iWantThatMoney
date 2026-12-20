@@ -366,8 +366,24 @@ check('validateFieldMap rejects invalid mining configs', () => {
   validateFieldMap({ ...mine, mining: undefined });
 });
 
+check('solaris_lumber passes validateFieldMap and is registered', () => {
+  const lumber = FIELD_MAPS.solaris_lumber;
+  validateFieldMap(lumber);
+  assert.equal(isFieldMapId('solaris_lumber'), true);
+  assert.equal(lumber.mining.activity, 'logging');
+  assert.equal(isFieldPointClear(lumber, lumber.spawns.default.x, lumber.spawns.default.z), true);
+});
+
+check('validateFieldMap rejects invalid mining.activity', () => {
+  for (const activity of ['fishing', '', 1, null]) {
+    assert.throws(() => validateFieldMap({ ...mine, mining: { ...mine.mining, activity } }), /mining\.activity/, String(activity));
+  }
+  validateFieldMap({ ...mine, mining: { ...mine.mining, activity: 'mining' } });
+  validateFieldMap({ ...mine, mining: { ...mine.mining, activity: 'logging' } });
+});
+
 check('evaluateFieldCameraPose shifts rapidly across pivot band and clamps extremes', () => {
-  for (const def of [map, mine]) {
+  for (const def of [map, mine, FIELD_MAPS.solaris_lumber]) {
     const cam = def.camera;
     const lo = cam.pitchPivotDist - cam.pitchBandHalfWidth;
     const hi = cam.pitchPivotDist + cam.pitchBandHalfWidth;

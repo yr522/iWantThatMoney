@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
+import { Droplets, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
-  type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
+  type AvatarAppearance, type CharacterProfile, type LifeMaterialId, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -20,6 +20,17 @@ export function FoodIcon({ id }: { id: string }) {
   if (id === 'food_herbtea') return <Coffee size={29} color="#42775e" fill="#cde9dc" />;
   return <Soup size={29} color="#a74b39" fill="#ffd3ae" />;
 }
+
+const LIFE_MATERIAL_ICONS: Record<LifeMaterialId, (p: { color: string }) => React.ReactNode> = {
+  copper_ore: (p) => <Pickaxe color={p.color} />,
+  iron_ore: (p) => <Pickaxe color={p.color} />,
+  amber_quartz: (p) => <Gem color={p.color} />,
+  sun_crystal: (p) => <Sparkles color={p.color} />,
+  pine_log: (p) => <Trees color={p.color} />,
+  oak_log: (p) => <Trees color={p.color} />,
+  amber_sap: (p) => <Droplets color={p.color} />,
+  sun_heartwood: (p) => <Sparkles color={p.color} />,
+};
 
 type Section = '소비' | '재료' | '아바타';
 interface Entry {
@@ -60,7 +71,7 @@ function contents(profile: CharacterProfile, section: Section): Entry[] {
     { key: 'shards', name: '별조각', icon: <Star color="#997124" />, count: profile.starShards, kind: '제작', desc: '상점과 제작에서 사용할 수 있습니다.' },
     ...LIFE_MATERIAL_IDS.map(id => {
       const m = LIFE_MATERIALS[id];
-      const icon = id === 'amber_quartz' ? <Gem color={m.color} /> : id === 'sun_crystal' ? <Sparkles color={m.color} /> : <Pickaxe color={m.color} />;
+      const icon = LIFE_MATERIAL_ICONS[id]({ color: m.color });
       return { key: id, name: m.name, icon, count: profile.lifeMaterials?.[id] ?? 0, kind: m.kind, desc: m.desc };
     }),
   ];

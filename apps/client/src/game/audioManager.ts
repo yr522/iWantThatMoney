@@ -208,6 +208,62 @@ class AudioManager {
     });
   }
 
+  /** Warm woody axe chop: low thud + crisp bark snap (~0.09s). */
+  public playChopHit() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(260, t);
+    osc.frequency.exponentialRampToValueAtTime(95, t + 0.08);
+    gain.gain.setValueAtTime(0.13, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.1);
+    const snap = ctx.createOscillator();
+    const sg = ctx.createGain();
+    snap.type = 'square';
+    snap.frequency.setValueAtTime(900, t);
+    snap.frequency.exponentialRampToValueAtTime(240, t + 0.025);
+    sg.gain.setValueAtTime(0.04, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+    snap.connect(sg).connect(ctx.destination);
+    snap.start(t);
+    snap.stop(t + 0.04);
+  }
+
+  /** Timber crack + leafy chime 440 -> 659 -> 880 Hz (~0.24s). */
+  public playChopBreak() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(150, t0);
+    thump.frequency.exponentialRampToValueAtTime(55, t0 + 0.14);
+    tg.gain.setValueAtTime(0.16, t0);
+    tg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+    thump.connect(tg).connect(ctx.destination);
+    thump.start(t0);
+    thump.stop(t0 + 0.17);
+    [440, 659.25, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = t0 + 0.04 + i * 0.05;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.07, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.11);
+    });
+  }
+
   public playSunsetBell() {
     const ctx = this.ensureCtx();
     if (!ctx) return;

@@ -200,6 +200,12 @@ interface AppProps {
   online?: OnlineStart;
 }
 
+const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
+  solaris_plaza: '빌린 낮의 광장으로 돌아왔어요.',
+  solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
+  solaris_lumber: '잔광 벌목장에 입장했어요! 나무 앞에서 Z 키를 눌러 벌목해 보세요.',
+};
+
 export function App({ online }: AppProps) {
   const session = online?.session;
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
@@ -466,7 +472,7 @@ export function App({ online }: AppProps) {
       setChats((prev) => prev.filter((c) => c.system));
       setSelectedPlayer(null);
       setPhotoMode(false);
-      addNotice(incomingFieldId === 'solaris_mine' ? '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.' : '빌린 낮의 광장으로 돌아왔어요.');
+      addNotice(FIELD_ENTRY_NOTICE[incomingFieldId]);
       return;
     }
     if (room === before) {
@@ -499,23 +505,23 @@ export function App({ online }: AppProps) {
     else addNotice(asked ? '광장으로 나왔어요.' : '방을 쓸 수 있는 시간이 끝나서 광장으로 나왔어요.');
   };
 
-  const handleEnterMine = () => {
+  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber') => {
     if (plazaFallback2D || !probeWebGLSupport()) {
-      addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 광산에 입장할 수 없어요.');
+      addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 생활 필드에 입장할 수 없어요.');
       return;
     }
     if (session && netRef.current) {
-      if (!netRef.current.enterField('solaris_mine', false)) addNotice('서버 연결이 불안정해 지금은 이동할 수 없어요.');
+      if (!netRef.current.enterField(fieldId, false)) addNotice('서버 연결이 불안정해 지금은 이동할 수 없어요.');
       return;
     }
-    plazaFieldIdRef.current = 'solaris_mine';
-    setActiveFieldId('solaris_mine');
+    plazaFieldIdRef.current = fieldId;
+    setActiveFieldId(fieldId);
     setMiningHud(null);
     setChats((prev) => prev.filter((c) => c.system));
-    addNotice('잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.');
+    addNotice(FIELD_ENTRY_NOTICE[fieldId]);
   };
 
-  const handleLeaveMine = () => {
+  const handleLeaveLifeField = () => {
     if (session && netRef.current) {
       if (!netRef.current.enterField('solaris_plaza', !isPlaza25DRequested())) addNotice('서버 연결이 불안정해 지금은 이동할 수 없어요.');
       return;
@@ -524,7 +530,7 @@ export function App({ online }: AppProps) {
     setActiveFieldId('solaris_plaza');
     setMiningHud(null);
     setChats((prev) => prev.filter((c) => c.system));
-    addNotice('빌린 낮의 광장으로 돌아왔어요.');
+    addNotice(FIELD_ENTRY_NOTICE.solaris_plaza);
   };
 
   /** Called when a vein breaks. Returns what was really credited so the pickup toast can be honest. */
@@ -555,7 +561,7 @@ export function App({ online }: AppProps) {
     lifeRef.current = { level: res.lifeLevel, exp: res.lifeExp };
     if (res.leveledUp) {
       audioManager.playHeal();
-      addNotice(`생활 레벨이 올랐어요! 생활 Lv.${res.lifeLevel}`);
+      addNotice(`생활 레벨이 올랐어요! 생활 Lv.${res.lifeLevel} (채집력이 올라갔어요)`);
     }
     setProfile((prev) => (prev ? { ...prev, lifeLevel: res.lifeLevel, lifeExp: res.lifeExp } : prev));
   };
@@ -564,7 +570,7 @@ export function App({ online }: AppProps) {
     addNotice(
       {
         dungeon: '던전에 있는 동안에는 이동할 수 없어요.',
-        inn: '여관 방 안에서는 광산으로 이동할 수 없어요. 먼저 광장으로 나와 주세요.',
+        inn: '여관 방 안에서는 생활 필드로 이동할 수 없어요. 먼저 광장으로 나와 주세요.',
         invalid: '지금은 그곳으로 이동할 수 없어요.',
         busy: '너무 빨리 눌렀어요. 잠시 후 다시 시도해 주세요.',
       }[reason],
@@ -986,7 +992,7 @@ export function App({ online }: AppProps) {
             setInnOpen(true);
             break;
           case 'leave_mine':
-            handleLeaveMine();
+            handleLeaveLifeField();
             break;
         }
       },
@@ -1943,8 +1949,8 @@ export function App({ online }: AppProps) {
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
             activeFieldId={activeFieldId}
             miningHud={miningHud}
-            onEnterMine={handleEnterMine}
-            onLeaveMine={handleLeaveMine}
+            onEnterLifeField={handleEnterLifeField}
+            onLeaveMine={handleLeaveLifeField}
             onTriggerMine={() => plazaSceneRef.current?.triggerMineAction?.()}
             onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
           />

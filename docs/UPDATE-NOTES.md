@@ -5,6 +5,15 @@
 
 ---
 
+### 2026-12-20 · 벌목 & 2.5D 잔광 벌목장 (`work/life-logging`)
+
+> 작업 브랜치 `work/life-logging` (`work/life-mining` `3752671` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#벌목장-실험-수치-worklife-logging-2026-12-20-추가).
+
+- **공용 채집 일반화 (`packages/shared/src/life.ts`)**: `GatherActivity` (`'mining' | 'logging'`), `GATHER_NODES`, `LOGGING_TREES`, `GatherNodeState`를 도입하고 기존 `ORE_VEINS`·`OreNodeState`·`spawnRandomOreNodesWorld`는 하위 호환 래퍼로 유지했다. 벌목 재료 4종(`소나무 원목`·`참나무 원목`·`잔광 수액`·`태양 심재`)과 나무 3종(`소나무`·`참나무`·`잔광 고목`)을 추가했다(기존 생활 레벨·경험치·채집력 공유, 클라이언트 로컬 스폰 한계 동일).
+- **2.5D 잔광 벌목장 (`FIELD_MAPS.solaris_lumber`)**: 낮 시간대 숲 테마의 콤팩트 2.5D 필드(`±9.5 × ±7.5`, 출구 게이트·모서리 그루터기, 핀치 줌·기준점 카메라 곡선 포함)와 절차적 픽셀 텍스처(`mineVisuals.ts`, 나무 96×128 비율 `0.75` 적용)·도끼 효과음(`playChopHit`/`playChopBreak`)을 추가했다.
+- **장부 테마 UI**: PC 광장 우측 `[채굴 광산][벌목장]` 2열 버튼(`≥44px`), 모바일 하단 바 `생활` 팝오버(`[채굴 광산] [벌목장]`, 외부 클릭·`Escape`·데스크톱 전환 시 자동 닫힘), 벌목장 내 `벌목력`/`[Z] 벌목 시작` HUD, 가방 `재료` 탭 벌목 재료 4종 표시를 추가했다.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P1 1·P2 6 반영) → 코덱스 최종 QA 및 전체 빌드·테스트 검증 진행.
+
 ### 2026-12-20 · 2.5D 카메라 핀치 줌 & 기준점 각도 급전환 (`work/life-mining`)
 
 > 작업 브랜치 `work/life-mining` (`8e59b48` 후속, `main` 미병합 · 비공개 서버 미배포). 상세 구조는 [24-plaza-25d.md](./24-plaza-25d.md).

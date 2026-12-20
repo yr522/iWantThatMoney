@@ -3,7 +3,7 @@
  * Pure factory: every call returns fresh CanvasTextures that the CALLER owns and must dispose().
  */
 import * as THREE from 'three';
-import type { LifeMaterialId, OreVeinTier } from '@moratorium/shared';
+import { LIFE_MATERIAL_IDS, type LifeMaterialId, type LoggingTreeTier, type OreVeinTier } from '@moratorium/shared';
 
 type Ctx = CanvasRenderingContext2D;
 type Pt = readonly [number, number];
@@ -258,8 +258,173 @@ export function createProceduralFieldTexture(key: string): THREE.CanvasTexture |
     case 'mine_wall': return drawMineWall();
     case 'mine_exit_arch': return drawExitArch();
     case 'mine_pillar': return drawPillar();
+    case 'lumber_floor': return drawLumberFloor();
+    case 'lumber_wall': return drawLumberWall();
+    case 'lumber_exit_gate': return drawLumberGate();
+    case 'lumber_stump': return drawLumberStump();
     default: return null;
   }
+}
+
+// ───────────────────────── Lumber field textures ─────────────────────────
+
+function drawLumberFloor(): THREE.CanvasTexture | null {
+  const c = makeCanvas(128, 128);
+  if (!c) return null;
+  const { ctx } = c;
+  const rnd = mulberry32(0x1b3a);
+  ctx.fillStyle = '#6f9f4c';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let ty = 0; ty < 16; ty++) {
+    for (let tx = 0; tx < 16; tx++) {
+      const g = Math.floor(rnd() * 22);
+      ctx.fillStyle = `rgb(${96 + g},${150 + g},${70 + (g >> 1)})`;
+      ctx.fillRect(tx * 8, ty * 8, 8, 8);
+    }
+  }
+  // dirt path band (full-width rows, so the tile stays seamless)
+  for (let y = 54; y < 78; y++) {
+    for (let x = 0; x < 128; x += 4) {
+      const edge = y < 57 || y > 74;
+      const d = Math.floor(rnd() * 14);
+      ctx.fillStyle = edge ? `rgb(${150 + d},${128 + d},78)` : `rgb(${176 + d},${142 + d},${92 + (d >> 1)})`;
+      ctx.fillRect(x, y, 4, 1);
+    }
+  }
+  // flecks: clover, grass tufts, pebbles, tiny flowers
+  for (let i = 0; i < 90; i++) {
+    const x = Math.floor(rnd() * 126);
+    const y = Math.floor(rnd() * 126);
+    const r = rnd();
+    ctx.fillStyle = r < 0.45 ? '#4f8038' : r < 0.7 ? '#a9d27a' : r < 0.88 ? '#cfc7b0' : '#fff2a8';
+    ctx.fillRect(x, y, r < 0.45 ? 2 : 1, r < 0.45 ? 2 : 1);
+  }
+  return toTexture(c.canvas, true);
+}
+
+function drawLumberWall(): THREE.CanvasTexture | null {
+  const c = makeCanvas(512, 256);
+  if (!c) return null;
+  const { ctx } = c;
+  const rnd = mulberry32(0x6c0d);
+  const sky = ctx.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, '#bfe6f2');
+  sky.addColorStop(0.5, '#f7ecc0');
+  sky.addColorStop(1, '#f6d493');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 512, 256);
+  const ridges = [
+    { base: 120, amp: 38, color: '#8fb3a0' },
+    { base: 150, amp: 30, color: '#6f9a7a' },
+  ];
+  for (const r of ridges) {
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.moveTo(0, 256);
+    for (let x = 0; x <= 512; x += 24) ctx.lineTo(x, r.base - rnd() * r.amp);
+    ctx.lineTo(512, 256);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // tree lines: triangular pines + round canopies, far -> near
+  const rows = [
+    { y: 176, size: 26, dark: '#4d7d49', light: '#6a9c58' },
+    { y: 212, size: 36, dark: '#376a3c', light: '#528a4a' },
+    { y: 252, size: 48, dark: '#265a32', light: '#3f7c43' },
+  ];
+  for (const row of rows) {
+    for (let x = -10; x < 530; x += row.size * 0.7) {
+      const sz = row.size * (0.8 + rnd() * 0.5);
+      const cx = x + rnd() * 10;
+      ctx.fillStyle = '#4a3624';
+      ctx.fillRect(cx - 2, row.y - sz * 0.25, 4, sz * 0.3);
+      ctx.fillStyle = rnd() < 0.5 ? row.dark : row.light;
+      ctx.beginPath();
+      if (rnd() < 0.55) {
+        ctx.moveTo(cx - sz * 0.45, row.y - sz * 0.15);
+        ctx.lineTo(cx, row.y - sz * 1.5);
+        ctx.lineTo(cx + sz * 0.45, row.y - sz * 0.15);
+      } else {
+        ctx.arc(cx, row.y - sz * 0.6, sz * 0.55, 0, Math.PI * 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const glow = ctx.createRadialGradient(380, 40, 6, 380, 40, 180);
+  glow.addColorStop(0, 'rgba(255,240,170,0.5)');
+  glow.addColorStop(1, 'rgba(255,240,170,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 30; i++) {
+    ctx.fillStyle = 'rgba(255,248,200,0.55)';
+    ctx.fillRect(Math.floor(rnd() * 510), 90 + Math.floor(rnd() * 140), 2, 2);
+  }
+  return toTexture(c.canvas);
+}
+
+function drawLumberGate(): THREE.CanvasTexture | null {
+  const canvas = pixelArt(128, 160, 2, (ctx, w, h) => {
+    for (const px of [8, w - 18]) {
+      poly(ctx, [[px, h], [px, 14], [px + 10, 14], [px + 10, h]], '#8a5a30', OUTLINE);
+      ctx.fillStyle = '#b5834c';
+      ctx.fillRect(px + 2, 16, 2, h - 20);
+      ctx.fillStyle = '#5e3b1e';
+      ctx.fillRect(px + 7, 16, 2, h - 20);
+    }
+    poly(ctx, [[4, 20], [w - 4, 20], [w - 6, 8], [6, 8]], '#9a6a38', OUTLINE);
+    ctx.fillStyle = '#c99a5e';
+    ctx.fillRect(8, 10, w - 16, 2);
+    // hanging signboard
+    ctx.fillStyle = OUTLINE;
+    ctx.fillRect(w / 2 - 12, 20, 1, 8);
+    ctx.fillRect(w / 2 + 11, 20, 1, 8);
+    poly(ctx, [[w / 2 - 20, 28], [w / 2 + 20, 28], [w / 2 + 20, 48], [w / 2 - 20, 48]], '#d9b87a', OUTLINE);
+    ctx.fillStyle = '#7a4e26';
+    ctx.fillRect(w / 2 - 14, 34, 28, 3);
+    ctx.fillRect(w / 2 - 10, 40, 20, 3);
+    // leafy vine along the beam
+    ctx.fillStyle = '#4f8f46';
+    for (let x = 10; x < w - 10; x += 8) ctx.fillRect(x, 20 + ((x >> 3) % 2) * 2, 4, 3);
+    ctx.fillStyle = '#7fbf5c';
+    for (let x = 14; x < w - 10; x += 16) ctx.fillRect(x, 21, 2, 2);
+  });
+  return canvas ? toTexture(canvas) : null;
+}
+
+function drawLumberStump(): THREE.CanvasTexture | null {
+  const canvas = pixelArt(64, 160, 2, (ctx) => {
+    // lantern post (right)
+    ctx.fillStyle = OUTLINE;
+    ctx.fillRect(21, 15, 4, 63);
+    ctx.fillRect(16, 12, 14, 3);
+    ctx.fillRect(17, 15, 12, 12);
+    ctx.fillStyle = '#7b4e2b';
+    ctx.fillRect(22, 28, 2, 50);
+    ctx.fillStyle = '#ffcf6a';
+    ctx.fillRect(19, 16, 8, 9);
+    ctx.fillStyle = '#fff3b8';
+    ctx.fillRect(21, 18, 4, 4);
+    // stacked log pile (left)
+    const logs: [number, number][] = [[1, 66], [10, 66], [5, 56]];
+    for (const [lx, ly] of logs) {
+      ctx.fillStyle = OUTLINE;
+      ctx.fillRect(lx, ly, 11, 12);
+      ctx.fillStyle = '#9a6a3c';
+      ctx.fillRect(lx + 1, ly + 1, 9, 10);
+      ctx.fillStyle = '#e0b97a';
+      ctx.fillRect(lx + 2, ly + 2, 6, 7);
+      ctx.fillStyle = '#b98b52';
+      ctx.fillRect(lx + 4, ly + 4, 3, 4);
+    }
+    // moss
+    ctx.fillStyle = '#5f9a47';
+    ctx.fillRect(1, 65, 6, 2);
+    ctx.fillRect(5, 55, 5, 2);
+    ctx.fillStyle = '#8fc86a';
+    ctx.fillRect(2, 65, 2, 1);
+  });
+  return canvas ? toTexture(canvas) : null;
 }
 
 // ───────────────────────── Ore veins ─────────────────────────
@@ -322,6 +487,74 @@ export function createOreVeinTextures(): Record<OreVeinTier, THREE.CanvasTexture
   return out;
 }
 
+// ───────────────────────── Logging trees ─────────────────────────
+
+function drawTree(tier: LoggingTreeTier, seed: number): THREE.CanvasTexture | null {
+  const canvas = pixelArt(96, 128, 2, (ctx, w, h) => {
+    const rnd = mulberry32(seed);
+    const cx = w / 2;
+    const trunkTop = tier === 'pine_tree' ? 36 : 28;
+    const trunkColor = tier === 'sunwood_tree' ? '#a8662c' : tier === 'oak_tree' ? '#6d4a2b' : '#7c5632';
+    poly(ctx, [[cx - 5, h], [cx - 4, trunkTop], [cx + 4, trunkTop], [cx + 5, h]], trunkColor, OUTLINE);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(cx - 3, trunkTop + 2, 2, h - trunkTop - 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(cx + 2, trunkTop + 2, 2, h - trunkTop - 4);
+    if (tier === 'pine_tree') {
+      // three stacked boughs, widest first so upper ones overlap
+      const boughs: [number, number, number][] = [[44, 28, 44], [34, 16, 32], [24, 4, 20]];
+      for (const [bw, top, bottom] of boughs) {
+        const hw = bw / 2;
+        poly(ctx, [[cx - hw, bottom], [cx, top], [cx + hw, bottom]], '#2f6b3b', OUTLINE);
+        poly(ctx, [[cx - hw + 3, bottom - 2], [cx, top + 3], [cx - 1, bottom - 2]], '#4d9a52');
+      }
+      ctx.fillStyle = '#8ccf7a';
+      for (let i = 0; i < 6; i++) ctx.fillRect(Math.floor(cx - 10 + rnd() * 12), Math.floor(12 + rnd() * 28), 2, 1);
+    } else {
+      const base = tier === 'oak_tree' ? ['#3f7d3f', '#5ea254', '#8ccf6c'] : ['#c7912f', '#e3b54b', '#ffe49a'];
+      const blobs: [number, number, number][] = [
+        [cx, 20, 16], [cx - 14, 26, 11], [cx + 14, 26, 11], [cx - 8, 11, 10], [cx + 9, 12, 10],
+      ];
+      for (const [bx, by, br] of blobs) {
+        ctx.fillStyle = OUTLINE;
+        ctx.beginPath();
+        ctx.arc(bx, by, br + 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const [bx, by, br] of blobs) {
+        ctx.fillStyle = base[0];
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = base[1];
+      for (const [bx, by, br] of blobs) {
+        ctx.beginPath();
+        ctx.arc(bx - 2, by - 3, br * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = base[2];
+      for (let i = 0; i < 10; i++) ctx.fillRect(Math.floor(cx - 18 + rnd() * 36), Math.floor(4 + rnd() * 28), 2, 2);
+      if (tier === 'sunwood_tree') {
+        ctx.fillStyle = '#fff6c0';
+        for (let i = 0; i < 6; i++) ctx.fillRect(Math.floor(cx - 20 + rnd() * 40), Math.floor(2 + rnd() * 32), 1, 1);
+      }
+    }
+    ctx.fillStyle = OUTLINE;
+    ctx.fillRect(cx - 8, h - 2, 4, 2);
+    ctx.fillRect(cx + 4, h - 2, 4, 2);
+  });
+  return canvas ? toTexture(canvas) : null;
+}
+
+export function createLoggingTreeTextures(): Record<LoggingTreeTier, THREE.CanvasTexture> {
+  const out = {} as Record<LoggingTreeTier, THREE.CanvasTexture>;
+  (['pine_tree', 'oak_tree', 'sunwood_tree'] as LoggingTreeTier[]).forEach((tier, i) => {
+    out[tier] = drawTree(tier, 0x7a1e + i * 131) ?? toTexture(document.createElement('canvas'));
+  });
+  return out;
+}
+
 // ───────────────────────── Drops & VFX ─────────────────────────
 
 type DropKey = LifeMaterialId | 'enhance_stone';
@@ -353,6 +586,31 @@ function drawDrop(key: DropKey): THREE.CanvasTexture | null {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(9, 5, 2, 2);
         break;
+      case 'pine_log':
+      case 'oak_log': {
+        const bark = key === 'pine_log' ? '#b6834d' : '#8a5b36';
+        poly(ctx, [[2, 7], [15, 7], [17, 10], [15, 14], [2, 14], [1, 10]], bark, OUTLINE);
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.fillRect(3, 12, 12, 1);
+        poly(ctx, [[14, 6], [18, 8], [18, 13], [14, 15], [12, 10]], '#e6c38a', OUTLINE);
+        ctx.fillStyle = '#b98b52';
+        ctx.fillRect(15, 10, 2, 2);
+        break;
+      }
+      case 'amber_sap':
+        poly(ctx, [[10, 2], [15, 9], [14, 15], [10, 18], [6, 15], [5, 9]], '#e3a43b', OUTLINE);
+        poly(ctx, [[10, 3], [13, 8], [9, 9]], '#ffe39a');
+        ctx.fillStyle = '#a8701a';
+        ctx.fillRect(9, 13, 3, 3);
+        break;
+      case 'sun_heartwood':
+        poly(ctx, [[3, 8], [10, 3], [17, 8], [16, 15], [10, 18], [4, 15]], '#d96b52', OUTLINE);
+        poly(ctx, [[10, 3], [17, 8], [10, 10], [3, 8]], '#f6a58e');
+        ctx.fillStyle = '#8f3a2a';
+        ctx.fillRect(8, 12, 4, 3);
+        ctx.fillStyle = '#ffe9b0';
+        ctx.fillRect(9, 6, 2, 2);
+        break;
       default:
         poly(ctx, [[4, 10], [8, 4], [14, 4], [17, 10], [13, 16], [7, 16]], '#7fd6c2', OUTLINE);
         poly(ctx, [[8, 4], [14, 4], [11, 9]], '#d6fff3');
@@ -364,7 +622,7 @@ function drawDrop(key: DropKey): THREE.CanvasTexture | null {
 }
 
 export function createMineDropTextures(): Record<DropKey, THREE.CanvasTexture> {
-  const keys: DropKey[] = ['copper_ore', 'iron_ore', 'amber_quartz', 'sun_crystal', 'enhance_stone'];
+  const keys: DropKey[] = [...LIFE_MATERIAL_IDS, 'enhance_stone'];
   const out = {} as Record<DropKey, THREE.CanvasTexture>;
   for (const k of keys) out[k] = drawDrop(k) ?? toTexture(document.createElement('canvas'));
   return out;
@@ -387,6 +645,28 @@ export function createPickaxeArcTexture(): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(w * 0.62, h * 0.62, w * 0.5, Math.PI * 1.1, Math.PI * 1.55);
     ctx.stroke();
+  });
+  return toTexture(canvas ?? document.createElement('canvas'));
+}
+
+export function createAxeArcTexture(): THREE.CanvasTexture {
+  const canvas = pixelArt(64, 64, 2, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(2, 2, w - 2, h - 2);
+    g.addColorStop(0, 'rgba(240,248,255,0.95)');
+    g.addColorStop(0.5, 'rgba(196,154,108,0.95)');
+    g.addColorStop(1, 'rgba(127,168,91,0.6)');
+    ctx.strokeStyle = g;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(w * 0.62, h * 0.62, w * 0.46, Math.PI * 1.02, Math.PI * 1.62);
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,1)';
+    ctx.beginPath();
+    ctx.arc(w * 0.62, h * 0.62, w * 0.5, Math.PI * 1.1, Math.PI * 1.55);
+    ctx.stroke();
+    void h;
   });
   return toTexture(canvas ?? document.createElement('canvas'));
 }

@@ -63,12 +63,14 @@ export function miningPowerForLifeLevel(lifeLevel: number): number {
   return 10 + Math.floor((Math.max(1, Math.min(LIFE_MAX_LEVEL, Math.floor(lifeLevel || 1))) - 1) * 0.5);
 }
 
+export type GatherActivity = 'mining' | 'logging';
+
 export interface LifeMaterialDef {
   id: string;
   name: string;
   rarity: ItemRarity;
   color: string;
-  kind: '채광';
+  kind: '채광' | '벌목';
   desc: string;
 }
 
@@ -77,6 +79,10 @@ export const LIFE_MATERIALS = {
   iron_ore: { id: 'iron_ore', name: '철 원석', rarity: 'uncommon', color: '#8FA3B8', kind: '채광', desc: '단단한 철 광맥에서 캐낸 제련용 광석입니다.' },
   amber_quartz: { id: 'amber_quartz', name: '잔광 석영', rarity: 'rare', color: '#E8B84B', kind: '채광', desc: '낮의 빛이 스며든 희귀 석영 원석입니다.' },
   sun_crystal: { id: 'sun_crystal', name: '태양 결정석', rarity: 'epic', color: '#C97CF2', kind: '채광', desc: '깊은 광맥에서 드물게 발견되는 고순도 결정입니다.' },
+  pine_log: { id: 'pine_log', name: '소나무 원목', rarity: 'common', color: '#B6834D', kind: '벌목', desc: '벌목장의 소나무에서 베어낸 기본 목재입니다.' },
+  oak_log: { id: 'oak_log', name: '참나무 원목', rarity: 'uncommon', color: '#8A5B36', kind: '벌목', desc: '단단한 참나무에서 얻은 튼튼한 목재입니다.' },
+  amber_sap: { id: 'amber_sap', name: '잔광 수액', rarity: 'rare', color: '#E3A43B', kind: '벌목', desc: '고목의 수피에서 채취한 황금빛 수액입니다.' },
+  sun_heartwood: { id: 'sun_heartwood', name: '태양 심재', rarity: 'epic', color: '#D96B52', kind: '벌목', desc: '오래된 잔광 고목 깊은 곳에서 드물게 나오는 심재입니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;
@@ -122,6 +128,19 @@ export interface OreVeinDef {
   baseWeight: number;
 }
 
+export type LoggingTreeTier = 'pine_tree' | 'oak_tree' | 'sunwood_tree';
+export type GatherNodeTier = OreVeinTier | LoggingTreeTier;
+
+/** Canonical gather node definition shared by mining veins and logging trees. */
+export interface GatherNodeDef extends Omit<OreVeinDef, 'id'> {
+  id: GatherNodeTier;
+  activity: GatherActivity;
+  /** Weight shift applied linearly from life level 1 to the cap (see rollGatherNodeTier). */
+  levelShift: number;
+  /** Rendered node height in world units. */
+  heightWorld: number;
+}
+
 export const ORE_VEINS: Record<OreVeinTier, OreVeinDef> = {
   copper_vein: {
     id: 'copper_vein', name: '구리 광맥', maxHp: 30, swingIntervalSec: 0.65, lifeExp: 18, color: '#D98A54',
@@ -138,6 +157,46 @@ export const ORE_VEINS: Record<OreVeinTier, OreVeinDef> = {
 };
 
 const ORE_TIERS: readonly OreVeinTier[] = ['copper_vein', 'iron_vein', 'quartz_vein'];
+const LOGGING_TIERS: readonly LoggingTreeTier[] = ['pine_tree', 'oak_tree', 'sunwood_tree'];
+
+export const LOGGING_TREES: Record<LoggingTreeTier, GatherNodeDef> = {
+  pine_tree: {
+    id: 'pine_tree', name: '소나무', activity: 'logging', maxHp: 30, swingIntervalSec: 0.65, lifeExp: 18, color: '#6E9A54',
+    primaryMat: 'pine_log', bonusMat: 'oak_log', bonusChance: 0.15, enhanceStoneChance: 0, minDrops: 2, maxDrops: 3,
+    baseWeight: 60, levelShift: -20, heightWorld: 2.45,
+  },
+  oak_tree: {
+    id: 'oak_tree', name: '참나무', activity: 'logging', maxHp: 50, swingIntervalSec: 0.7, lifeExp: 32, color: '#4E7D4A',
+    primaryMat: 'oak_log', bonusMat: 'amber_sap', bonusChance: 0.2, enhanceStoneChance: 0.04, minDrops: 2, maxDrops: 3,
+    baseWeight: 30, levelShift: 8, heightWorld: 2.65,
+  },
+  sunwood_tree: {
+    id: 'sunwood_tree', name: '잔광 고목', activity: 'logging', maxHp: 75, swingIntervalSec: 0.75, lifeExp: 55, color: '#D9A641',
+    primaryMat: 'amber_sap', bonusMat: 'sun_heartwood', bonusChance: 0.25, enhanceStoneChance: 0.12, minDrops: 2, maxDrops: 3,
+    baseWeight: 10, levelShift: 12, heightWorld: 2.95,
+  },
+};
+
+const miningNode = (id: OreVeinTier, levelShift: number, heightWorld: number): GatherNodeDef =>
+  ({ ...ORE_VEINS[id], activity: 'mining', levelShift, heightWorld });
+
+export const GATHER_NODES: Record<GatherNodeTier, GatherNodeDef> = {
+  copper_vein: miningNode('copper_vein', -20, 1.65),
+  iron_vein: miningNode('iron_vein', 8, 1.8),
+  quartz_vein: miningNode('quartz_vein', 12, 1.95),
+  ...LOGGING_TREES,
+};
+
+const TIERS_BY_ACTIVITY: Record<GatherActivity, readonly GatherNodeTier[]> = { mining: ORE_TIERS, logging: LOGGING_TIERS };
+
+export interface GatherNodeState {
+  id: string;
+  tier: GatherNodeTier;
+  xWorld: number;
+  zWorld: number;
+  hp: number;
+  maxHp: number;
+}
 
 export interface OreNodeState {
   id: string;
@@ -149,6 +208,8 @@ export interface OreNodeState {
 }
 
 export interface FieldMiningConfig {
+  /** Which gather activity this field hosts. Defaults to 'mining'. */
+  activity?: GatherActivity;
   maxNodes: number;
   minNodeDistanceWorld: number;
   paddingWorld: number;
@@ -160,6 +221,8 @@ export interface FieldMiningConfig {
   respawnRetrySec: number;
 }
 
+export const gatherPowerForLifeLevel = miningPowerForLifeLevel;
+
 export interface MineDropItem {
   kind: 'life_material' | 'enhance_stone';
   materialId?: LifeMaterialId;
@@ -169,22 +232,24 @@ export interface MineDropItem {
   amount: number;
 }
 
-/** Weighted tier pick. Higher life levels shift weight gently from copper toward iron/quartz; every weight stays > 0. */
-export function rollOreVeinTier(lifeLevel: number, rng: () => number = Math.random): OreVeinTier {
+/** Weighted tier pick. Higher life levels shift weight gently toward rarer tiers; every weight stays > 0. */
+export function rollGatherNodeTier(activity: GatherActivity, lifeLevel: number, rng: () => number = Math.random): GatherNodeTier {
+  const tiers = TIERS_BY_ACTIVITY[activity] ?? ORE_TIERS;
   const lv = clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1);
   const t = (lv - 1) / (LIFE_MAX_LEVEL - 1);
-  const weights: Record<OreVeinTier, number> = {
-    copper_vein: ORE_VEINS.copper_vein.baseWeight - 20 * t,
-    iron_vein: ORE_VEINS.iron_vein.baseWeight + 8 * t,
-    quartz_vein: ORE_VEINS.quartz_vein.baseWeight + 12 * t,
-  };
-  const total = ORE_TIERS.reduce((sum, tier) => sum + weights[tier], 0);
+  const weights = tiers.map((tier) => GATHER_NODES[tier].baseWeight + GATHER_NODES[tier].levelShift * t);
+  const total = weights.reduce((sum, w) => sum + w, 0);
   let roll = rng() * total;
-  for (const tier of ORE_TIERS) {
-    roll -= weights[tier];
-    if (roll < 0) return tier;
+  for (let i = 0; i < tiers.length; i++) {
+    roll -= weights[i];
+    if (roll < 0) return tiers[i];
   }
-  return ORE_TIERS[ORE_TIERS.length - 1];
+  return tiers[tiers.length - 1];
+}
+
+/** Backward-compatible mining wrapper. */
+export function rollOreVeinTier(lifeLevel: number, rng: () => number = Math.random): OreVeinTier {
+  return rollGatherNodeTier('mining', lifeLevel, rng) as OreVeinTier;
 }
 
 /** Standing offsets (world units) tried around a node; at least one must be walkable so it can be mined. */
@@ -214,13 +279,13 @@ export interface SpawnOreOptions {
  * Picks up to `countToAdd` new node positions. Bounded (never loops forever): when the field is too crowded
  * fewer nodes than requested are returned. Positions are snapped to wire resolution so server and client agree.
  */
-export function spawnRandomOreNodesWorld(
+export function spawnRandomGatherNodesWorld(
   map: FieldMapDef,
   cfg: FieldMiningConfig,
-  existingNodes: readonly OreNodeState[],
+  existingNodes: readonly GatherNodeState[],
   countToAdd: number,
   opts: SpawnOreOptions = {},
-): OreNodeState[] {
+): GatherNodeState[] {
   const rng = opts.rng ?? Math.random;
   const lifeLevel = opts.lifeLevel ?? 1;
   const attempts = Math.max(1, Math.floor(opts.maxAttemptsPerNode ?? 80));
@@ -233,17 +298,19 @@ export function spawnRandomOreNodesWorld(
 
   const spawn = decodeFieldCoord(map.spawns.default.x, map.spawns.default.z, u);
   const usedIds = new Set(existingNodes.map((n) => n.id));
+  const activity = cfg.activity ?? 'mining';
+  const idPrefix = activity === 'logging' ? 'tree_' : 'ore_';
   let idSeq = 0;
   const nextId =
     opts.nextId ??
     (() => {
       let id: string;
-      do id = `ore_${++idSeq}`;
+      do id = `${idPrefix}${++idSeq}`;
       while (usedIds.has(id));
       return id;
     });
 
-  const placed: OreNodeState[] = [];
+  const placed: GatherNodeState[] = [];
   const total = Math.max(0, Math.floor(countToAdd));
   for (let n = 0; n < total; n++) {
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -258,8 +325,8 @@ export function spawnRandomOreNodesWorld(
       const crowded = existingNodes.some((o) => Math.hypot(x - o.xWorld, z - o.zWorld) < cfg.minNodeDistanceWorld)
         || placed.some((o) => Math.hypot(x - o.xWorld, z - o.zWorld) < cfg.minNodeDistanceWorld);
       if (crowded) continue;
-      const tier = rollOreVeinTier(lifeLevel, rng);
-      const maxHp = ORE_VEINS[tier].maxHp;
+      const tier = rollGatherNodeTier(activity, lifeLevel, rng);
+      const maxHp = GATHER_NODES[tier].maxHp;
       placed.push({ id: nextId(), tier, xWorld: x, zWorld: z, hp: maxHp, maxHp });
       break;
     }
@@ -267,8 +334,19 @@ export function spawnRandomOreNodesWorld(
   return placed;
 }
 
+/** Backward-compatible mining wrapper (guarantees mining-only tiers). */
+export function spawnRandomOreNodesWorld(
+  map: FieldMapDef,
+  cfg: FieldMiningConfig,
+  existingNodes: readonly OreNodeState[],
+  countToAdd: number,
+  opts: SpawnOreOptions = {},
+): OreNodeState[] {
+  return spawnRandomGatherNodesWorld(map, { ...cfg, activity: 'mining' }, existingNodes, countToAdd, opts) as OreNodeState[];
+}
+
 /** Applies one swing. HP never drops below 0 and `dealt` is the HP actually removed. */
-export function applyOreNodeHit(node: OreNodeState, damage: number): { next: OreNodeState; dealt: number; broken: boolean } {
+export function applyOreNodeHit<T extends GatherNodeState>(node: T, damage: number): { next: T; dealt: number; broken: boolean } {
   const dmg = Number.isFinite(damage) ? Math.max(0, damage) : 0;
   const hp = Math.max(0, node.hp - dmg);
   return { next: { ...node, hp }, dealt: node.hp - hp, broken: hp <= 0 };
@@ -279,9 +357,9 @@ const ENHANCE_STONE_DROP = { name: '강화석', rarity: 'rare', color: '#7FD6C2'
 const BONUS_CHANCE_PER_LEVEL = 0.002;
 const BONUS_CHANCE_CAP = 0.06;
 
-/** Rolls the loot and life EXP of a fully mined vein. */
-export function rollOreNodeDrops(tier: OreVeinTier, lifeLevel: number, rng: () => number = Math.random): { drops: MineDropItem[]; lifeExp: number } {
-  const def = ORE_VEINS[tier];
+/** Rolls the loot and life EXP of a fully harvested node. */
+export function rollGatherNodeDrops(tier: GatherNodeTier, lifeLevel: number, rng: () => number = Math.random): { drops: MineDropItem[]; lifeExp: number } {
+  const def = GATHER_NODES[tier];
   const lv = clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1);
   const material = (id: LifeMaterialId, amount: number): MineDropItem => {
     const m = LIFE_MATERIALS[id];
@@ -294,4 +372,9 @@ export function rollOreNodeDrops(tier: OreVeinTier, lifeLevel: number, rng: () =
   if (def.bonusMat && rng() < bonusChance) drops.push(material(def.bonusMat, 1));
   if (def.enhanceStoneChance > 0 && rng() < def.enhanceStoneChance) drops.push({ kind: 'enhance_stone', ...ENHANCE_STONE_DROP, amount: 1 });
   return { drops, lifeExp: def.lifeExp };
+}
+
+/** Backward-compatible mining wrapper. */
+export function rollOreNodeDrops(tier: OreVeinTier, lifeLevel: number, rng: () => number = Math.random): { drops: MineDropItem[]; lifeExp: number } {
+  return rollGatherNodeDrops(tier, lifeLevel, rng);
 }

@@ -1353,6 +1353,16 @@ describe('life profile fields', () => {
     assert.deepEqual(again.character.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
   });
 
+  it('saves and loads logging materials', async () => {
+    await reset();
+    const t = await newTab('벌목저장');
+    const ok = await t.save({ lifeMaterials: { pine_log: 7, sun_heartwood: 2, amber_sap: 0 } });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await stored(t.id)).profile.lifeMaterials, { pine_log: 7, sun_heartwood: 2 });
+    const again = await t.restart();
+    assert.deepEqual(again.character.profile.lifeMaterials, { pine_log: 7, sun_heartwood: 2 });
+  });
+
   it('clamps out-of-range exp and rejects impossible levels or stacks', async () => {
     const t = await newTab('생활검사');
     assert.equal((await t.save({ lifeLevel: 31 })).status, 400);
@@ -1453,6 +1463,38 @@ describe('field switching', () => {
 
     A.ws.close();
     B2.ws.close();
+    await wait(50);
+  });
+
+  it('moves plaza -> lumber -> reconnect in lumber -> mine -> plaza', async () => {
+    await reset();
+    const lumber = FIELD_MAPS.solaris_lumber;
+    const p = await newPlayer('벌목꾼');
+    const pPlay = await play(p.cookie);
+    const P = await connect25D(p.cookie, pPlay);
+    enter(P, 'solaris_lumber');
+    await wait(120);
+    const inLumber = P.of('place').at(-1);
+    assert.equal(inLumber.fieldMode, 'field25d');
+    assert.equal(inLumber.fieldId, 'solaris_lumber');
+    assert.equal(inLumber.mapVersion, lumber.version);
+    assert.deepEqual(inLumber.self, { x: lumber.spawns.default.x, y: lumber.spawns.default.z, facing: 1 });
+
+    P.ws.close();
+    await wait(100);
+    const P2 = await connect25D(p.cookie, pPlay, { field: 'solaris_lumber', mapVer: lumber.version });
+    assert.equal(P2.of('welcome')[0].fieldId, 'solaris_lumber');
+
+    enter(P2, 'solaris_mine');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_mine');
+    enter(P2, 'solaris_lumber');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_lumber');
+    enter(P2, 'solaris_plaza');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_plaza');
+    P2.ws.close();
     await wait(50);
   });
 

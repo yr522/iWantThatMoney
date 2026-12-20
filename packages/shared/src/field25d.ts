@@ -380,6 +380,38 @@ const SOLARIS_MINE_PROPS: readonly FieldPropDef[] = [
   minePillar('se', 8.2, 5.8),
 ];
 
+const SOLARIS_LUMBER_COLLIDERS: readonly FieldCollider[] = [
+  { id: 'lumber_exit', x: 0, z: -700, halfX: 140, halfZ: 40 },
+  { id: 'stump_nw', x: -820, z: -580, halfX: 55, halfZ: 45 },
+  { id: 'stump_ne', x: 820, z: -580, halfX: 55, halfZ: 45 },
+  { id: 'stump_sw', x: -820, z: 580, halfX: 55, halfZ: 45 },
+  { id: 'stump_se', x: 820, z: 580, halfX: 55, halfZ: 45 },
+];
+
+const lumberStump = (corner: 'nw' | 'ne' | 'sw' | 'se', x: number, z: number): FieldPropDef => ({
+  id: `lumber-stump-${corner}`,
+  tex: 'procedural:lumber_stump',
+  x, z, height: 3.4, aspect: 0.65,
+  shadowRx: 0.7, shadowRz: 0.45,
+  occludePlayer: true, colliderId: `stump_${corner}`,
+});
+
+const SOLARIS_LUMBER_PROPS: readonly FieldPropDef[] = [
+  {
+    id: 'lumber-exit-gate',
+    tex: 'procedural:lumber_exit_gate',
+    x: 0, z: -6.9, height: 4.6, aspect: 0.85,
+    shadowRx: 2.0, shadowRz: 0.9,
+    action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
+    occludePlayer: true, colliderId: 'lumber_exit',
+    label: '☀ 광장으로 돌아가기', portalGlow: true,
+  },
+  lumberStump('nw', -8.2, -5.8),
+  lumberStump('ne', 8.2, -5.8),
+  lumberStump('sw', -8.2, 5.8),
+  lumberStump('se', 8.2, 5.8),
+];
+
 export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
@@ -487,6 +519,59 @@ export const FIELD_MAPS = {
       respawnRetrySec: 1.0,
     },
   },
+  solaris_lumber: {
+    id: 'solaris_lumber',
+    name: '잔광 벌목장',
+    version: 1,
+    units: 100,
+    bounds: { minX: -950, maxX: 950, minZ: -750, maxZ: 750 },
+    walkSpeed: 4.5,
+    actorRadius: { halfX: 29, halfZ: 25 },
+    spawns: {
+      default: { x: 0, z: -460 },
+      fromInn: { x: 0, z: -460 },
+      spreadX: 80,
+      spreadZ: 40,
+    },
+    floor: { width: 64, depth: 52, texture: 'procedural:lumber_floor', repeatX: 12, repeatZ: 10, mirrored: true },
+    backdrop: { texture: 'procedural:lumber_wall', z: -16.5, width: 76, height: 22 },
+    camera: {
+      fov: 37,
+      minDist: 7.0,
+      maxDist: 19,
+      defaultDist: 13.5,
+      pitchDeg: 33,
+      closePitchDeg: 4,
+      pitchPivotDist: 10.8,
+      pitchBandHalfWidth: 1.8,
+      lookYFar: 1.15,
+      lookYClose: 1.35,
+      followRate: 9,
+    },
+    lighting: {
+      day: { sky: 0x7cb8e8, fog: 0xd9ecd4, tint: 0xffffff },
+      sunset: { sky: 0xd17b58, fog: 0xf4c493, tint: 0xffe4c4 },
+      twilight: { sky: 0x1e2a3d, fog: 0x2a3952, tint: 0xb6c6dc },
+      fogNear: 24,
+      fogFar: 64,
+      hasSunsetHand: false,
+    },
+    colliders: SOLARIS_LUMBER_COLLIDERS,
+    props: SOLARIS_LUMBER_PROPS,
+    npcs: [],
+    mining: {
+      activity: 'logging',
+      maxNodes: 6,
+      minNodeDistanceWorld: 3.0,
+      paddingWorld: 1.35,
+      spawnExclusionRadiusWorld: 2.2,
+      playerAvoidRadiusWorld: 1.7,
+      interactRangeWorld: 2.35,
+      firstSwingDelaySec: 0.25,
+      respawnSec: 4.5,
+      respawnRetrySec: 1.0,
+    },
+  },
 } as const satisfies Record<string, FieldMapDef>;
 
 export type FieldMapId = keyof typeof FIELD_MAPS;
@@ -547,6 +632,7 @@ function validateMiningConfig(map: FieldMapDef): void {
   const fail = (what: string): never => {
     throw new Error(`[field25d] invalid mining.${what} in map "${map.id}"`);
   };
+  if (m.activity !== undefined && m.activity !== 'mining' && m.activity !== 'logging') fail('activity');
   if (!Number.isSafeInteger(m.maxNodes) || m.maxNodes < 1) fail('maxNodes');
   const positive = [
     'minNodeDistanceWorld', 'spawnExclusionRadiusWorld', 'playerAvoidRadiusWorld', 'interactRangeWorld',

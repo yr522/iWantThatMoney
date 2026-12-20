@@ -6,6 +6,8 @@ import {
   LIFE_MATERIAL_IDS,
   LIFE_MATERIAL_MAX_STACK,
   LIFE_MAX_LEVEL,
+  GATHER_NODES,
+  LOGGING_TREES,
   ORE_VEINS,
   applyLifeExpGain,
   applyOreNodeHit,
@@ -18,8 +20,11 @@ import {
   maxLifeExpForLevel,
   miningPowerForLifeLevel,
   normalizeLifeProfile,
+  rollGatherNodeDrops,
+  rollGatherNodeTier,
   rollOreNodeDrops,
   rollOreVeinTier,
+  spawnRandomGatherNodesWorld,
   spawnRandomOreNodesWorld,
 } from '../packages/shared/dist/index.js';
 
@@ -140,7 +145,7 @@ check('normalizeLifeProfile clamps level/exp and strips bogus materials', () => 
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_quartz', 'copper_ore', 'iron_ore', 'sun_crystal']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_quartz', 'amber_sap', 'copper_ore', 'iron_ore', 'oak_log', 'pine_log', 'sun_crystal', 'sun_heartwood']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -312,6 +317,99 @@ check('rollOreVeinTier keeps every tier reachable and shifts gently with level',
   assert.ok(Math.abs(low.copper_vein / 20000 - 0.6) < 0.03);
   assert.equal(rollOreVeinTier(Number.NaN, () => 0), 'copper_vein');
   assert.equal(rollOreVeinTier(1, () => 0.999999), 'quartz_vein');
+});
+
+// ── Logging (벌목) ──
+const lumber = FIELD_MAPS.solaris_lumber;
+const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
+const ORE_TIER_IDS = ['copper_vein', 'iron_vein', 'quartz_vein'];
+
+check('LIFE_MATERIALS holds 4 mining + 4 logging materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 8);
+  const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
+  assert.equal(byKind('채광').length, 4);
+  assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'sun_heartwood']);
+  for (const id of LIFE_MATERIAL_IDS) {
+    assert.equal(LIFE_MATERIALS[id].id, id);
+    assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
+    assert.ok(isLifeMaterialId(id));
+  }
+});
+
+check('LOGGING_TREES and GATHER_NODES are consistent', () => {
+  assert.deepEqual(Object.keys(LOGGING_TREES), TREE_TIERS);
+  assert.equal(Object.keys(GATHER_NODES).length, 6);
+  for (const t of TREE_TIERS) {
+    const d = GATHER_NODES[t];
+    assert.equal(d.id, t);
+    assert.equal(d.activity, 'logging');
+    assert.equal(LIFE_MATERIALS[d.primaryMat].kind, '벌목');
+    assert.equal(LIFE_MATERIALS[d.bonusMat].kind, '벌목');
+    assert.ok(d.maxHp > 0 && d.heightWorld > 0 && d.baseWeight + d.levelShift > 0);
+  }
+  for (const t of ORE_TIER_IDS) {
+    assert.equal(GATHER_NODES[t].activity, 'mining');
+    assert.equal(GATHER_NODES[t].maxHp, ORE_VEINS[t].maxHp);
+    assert.equal(GATHER_NODES[t].primaryMat, ORE_VEINS[t].primaryMat);
+  }
+  assert.deepEqual([30, 50, 75], TREE_TIERS.map((t) => LOGGING_TREES[t].maxHp));
+});
+
+check('logging rolls only tree tiers and mining rolls only ore tiers', () => {
+  const rng = seeded(7);
+  for (let i = 0; i < 3000; i++) {
+    assert.ok(TREE_TIERS.includes(rollGatherNodeTier('logging', 1 + (i % 30), rng)));
+    assert.ok(ORE_TIER_IDS.includes(rollGatherNodeTier('mining', 1 + (i % 30), rng)));
+  }
+});
+
+check('solaris_lumber fills all 6 nodes with standing offsets across 500 seeded runs', () => {
+  assert.equal(lumber.mining.activity, 'logging');
+  for (let seed = 1; seed <= 500; seed++) {
+    const nodes = spawnRandomGatherNodesWorld(lumber, lumber.mining, [], lumber.mining.maxNodes, { rng: seeded(seed), lifeLevel: 1 + (seed % 30) });
+    assert.equal(nodes.length, 6, `seed ${seed}`);
+    for (const n of nodes) {
+      assert.ok(TREE_TIERS.includes(n.tier), `seed ${seed}: ${n.tier}`);
+      assert.ok(n.id.startsWith('tree_'));
+      assert.equal(n.maxHp, GATHER_NODES[n.tier].maxHp);
+      assert.ok(findStandingPointForNodeWorld(lumber, n.xWorld, n.zWorld), `seed ${seed}: no standing point`);
+      const w = encodeFieldCoord(n.xWorld, n.zWorld, lumber.units);
+      assert.equal(isFieldPointClear(lumber, w.x, w.z), true);
+    }
+    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
+      assert.ok(Math.hypot(nodes[i].xWorld - nodes[j].xWorld, nodes[i].zWorld - nodes[j].zWorld) >= lumber.mining.minNodeDistanceWorld);
+    }
+  }
+});
+
+check('rollGatherNodeDrops works for all tree tiers', () => {
+  for (const t of TREE_TIERS) {
+    const def = LOGGING_TREES[t];
+    const rng = seeded(31);
+    for (let i = 0; i < 300; i++) {
+      const { drops, lifeExp } = rollGatherNodeDrops(t, 1 + (i % 30), rng);
+      assert.equal(lifeExp, def.lifeExp);
+      assert.equal(drops[0].materialId, def.primaryMat);
+      assert.ok(drops[0].amount >= def.minDrops && drops[0].amount <= def.maxDrops);
+      for (const d of drops.slice(1)) {
+        if (d.kind === 'life_material') assert.equal(d.materialId, def.bonusMat);
+        else assert.equal(def.enhanceStoneChance > 0, true);
+      }
+    }
+  }
+  assert.deepEqual(rollGatherNodeDrops('pine_tree', 1, () => 0.999).drops.map((d) => d.materialId), ['pine_log']);
+  assert.equal(rollGatherNodeDrops('sunwood_tree', 1, () => 0).drops.at(-1).kind, 'enhance_stone');
+});
+
+check('solaris_mine stays backward compatible and deterministic', () => {
+  assert.equal(cfg.activity, undefined);
+  const run = () => spawnRandomOreNodesWorld(map, cfg, [], 6, { rng: seeded(555), lifeLevel: 9 });
+  const a = run();
+  assert.deepEqual(a, run());
+  assert.deepEqual(a, spawnRandomGatherNodesWorld(map, cfg, [], 6, { rng: seeded(555), lifeLevel: 9 }));
+  for (const n of a) { assert.ok(ORE_TIER_IDS.includes(n.tier)); assert.ok(n.id.startsWith('ore_')); }
+  assert.deepEqual(rollOreNodeDrops('iron_vein', 5, seeded(3)), rollGatherNodeDrops('iron_vein', 5, seeded(3)));
+  assert.equal(rollOreVeinTier(10, seeded(8)), rollGatherNodeTier('mining', 10, seeded(8)));
 });
 
 console.log(`\nALL ${passed} life/mining tests PASSED.`);

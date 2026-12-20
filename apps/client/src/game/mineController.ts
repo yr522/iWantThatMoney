@@ -6,20 +6,23 @@
  */
 import * as THREE from 'three';
 import {
-  ORE_VEINS,
+  GATHER_NODES,
   applyOreNodeHit,
-  miningPowerForLifeLevel,
-  rollOreNodeDrops,
-  spawnRandomOreNodesWorld,
+  gatherPowerForLifeLevel,
+  rollGatherNodeDrops,
+  spawnRandomGatherNodesWorld,
   type FieldMapDef,
   type FieldMiningConfig,
+  type GatherActivity,
+  type GatherNodeState,
+  type GatherNodeTier,
   type LifeMaterialId,
   type MineDropItem,
-  type OreNodeState,
-  type OreVeinTier,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
 import {
+  createAxeArcTexture,
+  createLoggingTreeTextures,
   createMineDropTextures,
   createOreVeinTextures,
   createPickaxeArcTexture,
@@ -28,12 +31,13 @@ import {
 export interface MiningHudNode {
   id: string;
   name: string;
-  tier: OreVeinTier;
+  tier: GatherNodeTier;
   hp: number;
   maxHp: number;
 }
 
 export interface MiningHudSnapshot {
+  activity: GatherActivity;
   nearbyNode: MiningHudNode | null;
   activeNode: (MiningHudNode & { progressPct: number }) | null;
   activeCount: number;
@@ -67,7 +71,6 @@ export interface MineControllerOptions {
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
-const VEIN_HEIGHT: Record<OreVeinTier, number> = { copper_vein: 1.65, iron_vein: 1.8, quartz_vein: 1.95 };
 const MAX_PARTICLES = 48;
 const MAX_ACTIVE_DROPS = 32;
 const MAX_FLOATERS = 12;
@@ -85,7 +88,7 @@ const FLASH_SEC = 0.1;
 const ARC_SEC = 0.18;
 
 interface NodeVis {
-  state: OreNodeState;
+  state: GatherNodeState;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   shadow: THREE.Mesh;
@@ -146,9 +149,10 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export class MineFieldController {
   private readonly o: MineControllerOptions;
   private readonly cfg: FieldMiningConfig;
-  private readonly veinTex = createOreVeinTextures();
+  private readonly activity: GatherActivity;
+  private readonly veinTex: Record<string, THREE.CanvasTexture>;
   private readonly dropTex = createMineDropTextures();
-  private readonly arcTex = createPickaxeArcTexture();
+  private readonly arcTex: THREE.CanvasTexture;
   private readonly dropMats = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
@@ -178,6 +182,10 @@ export class MineFieldController {
   constructor(opts: MineControllerOptions) {
     this.o = opts;
     this.cfg = opts.cfg;
+    this.activity = opts.cfg.activity ?? 'mining';
+    const isLogging = this.activity === 'logging';
+    this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
+    this.arcTex = isLogging ? createAxeArcTexture() : createPickaxeArcTexture();
     this.lifeLevel = opts.initialLifeLevel;
 
     const ringGeo = new THREE.RingGeometry(0.78, 1, 40);
@@ -190,7 +198,7 @@ export class MineFieldController {
     this.ring.position.y = 0.03;
     opts.scene.add(this.ring);
 
-    const initial = spawnRandomOreNodesWorld(opts.map, this.cfg, [], this.cfg.maxNodes, {
+    const initial = spawnRandomGatherNodesWorld(opts.map, this.cfg, [], this.cfg.maxNodes, {
       lifeLevel: opts.initialLifeLevel,
       nextId: () => `ore_c${++this.idSeq}`,
     });
@@ -202,8 +210,9 @@ export class MineFieldController {
 
   // ───────────── Node lifecycle ─────────────
 
-  private addNode(state: OreNodeState) {
-    const height = VEIN_HEIGHT[state.tier];
+  private addNode(state: GatherNodeState) {
+    const height = GATHER_NODES[state.tier].heightWorld;
+    const width = height * (this.activity === 'logging' ? 0.75 : 1);
     const mat = new THREE.MeshBasicMaterial({
       map: this.veinTex[state.tier],
       alphaTest: 0.35,
@@ -212,7 +221,7 @@ export class MineFieldController {
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(this.o.unitPlane, mat);
-    mesh.scale.set(height, height, 1);
+    mesh.scale.set(width, height, 1);
     mesh.position.set(state.xWorld, 0, state.zWorld);
     this.o.scene.add(mesh);
     const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
@@ -226,7 +235,7 @@ export class MineFieldController {
     badgeEl.style.cssText = 'display:none;padding:2px 8px;border-radius:3px;font:700 12px Pretendard,sans-serif;background:var(--ui-text,#1E1E1E);color:var(--ui-panel-solid,#F4F1EA);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;';
     const nameEl = document.createElement('div');
     nameEl.style.cssText = 'padding:1px 7px;border-radius:3px;font:700 12px Pretendard,sans-serif;background:var(--ui-panel-solid,#F4F1EA);color:var(--ui-text,#1E1E1E);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;';
-    nameEl.textContent = ORE_VEINS[state.tier].name;
+    nameEl.textContent = GATHER_NODES[state.tier].name;
     const track = document.createElement('div');
     track.className = 'ui-track';
     track.style.cssText = 'width:64px;height:6px;';
@@ -261,7 +270,7 @@ export class MineFieldController {
     return this.meshToId.get(obj) ?? null;
   }
 
-  /** Ore vein textures, so the scene can register them for alpha-aware picking. */
+  /** Active node textures (ore veins or trees), so the scene can register them for alpha-aware picking. */
   getVeinTextures(): THREE.Texture[] {
     return Object.values(this.veinTex);
   }
@@ -314,14 +323,14 @@ export class MineFieldController {
       node = this.nearestInRange(selfX, selfZ);
     }
     if (!node) {
-      this.o.onNotice?.('광맥 가까이에서 Z 키를 눌러 채굴하세요.');
+      this.o.onNotice?.(this.activity === 'logging' ? '나무 가까이에서 Z 키를 눌러 벌목하세요.' : '광맥 가까이에서 Z 키를 눌러 채굴하세요.');
       return { started: false };
     }
     const now = performance.now();
     this.session = {
       nodeId: node.state.id,
       nextSwingAtMs: now + this.cfg.firstSwingDelaySec * 1000,
-      swingIntervalMs: ORE_VEINS[node.state.tier].swingIntervalSec * 1000,
+      swingIntervalMs: GATHER_NODES[node.state.tier].swingIntervalSec * 1000,
       startedAtMs: now,
     };
     this.emitHud();
@@ -366,21 +375,24 @@ export class MineFieldController {
   private swing(node: NodeVis, now: number, selfX: number, selfZ: number) {
     const session = this.session;
     if (!session) return;
-    const { next, dealt, broken } = applyOreNodeHit(node.state, miningPowerForLifeLevel(this.lifeLevel));
+    const { next, dealt, broken } = applyOreNodeHit(node.state, gatherPowerForLifeLevel(this.lifeLevel));
     node.state = next;
-    audioManager.playMineHit();
+    const logging = this.activity === 'logging';
+    if (logging) audioManager.playChopHit();
+    else audioManager.playMineHit();
     node.shakeT = SHAKE_SEC;
     node.flashT = FLASH_SEC;
     this.spawnArc(selfX, selfZ, node);
-    this.burst(node.state.xWorld, 0.9, node.state.zWorld, 7, 0xd8d4c8);
-    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, VEIN_HEIGHT[node.state.tier] + 0.2, node.state.zWorld, '#E9C46A');
+    this.burst(node.state.xWorld, 0.9, node.state.zWorld, 7, logging ? 0xc49a6c : 0xd8d4c8);
+    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, '#E9C46A');
 
     if (broken) {
-      audioManager.playMineBreak();
-      this.burst(node.state.xWorld, 0.9, node.state.zWorld, 14, 0xffe08a);
-      const { drops, lifeExp } = rollOreNodeDrops(node.state.tier, this.lifeLevel);
-      this.o.onExpGain?.(lifeExp, ORE_VEINS[node.state.tier].name);
-      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, VEIN_HEIGHT[node.state.tier] + 0.7, node.state.zWorld, '#9BE3B0');
+      if (logging) audioManager.playChopBreak();
+      else audioManager.playMineBreak();
+      this.burst(node.state.xWorld, 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
+      const { drops, lifeExp } = rollGatherNodeDrops(node.state.tier, this.lifeLevel);
+      this.o.onExpGain?.(lifeExp, GATHER_NODES[node.state.tier].name);
+      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
       for (const drop of drops) {
         // Commit at break so closing the tab before pickup never loses earned loot.
         const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
@@ -627,7 +639,7 @@ export class MineFieldController {
     this.ringTargetId = targetId;
     const t = targetId ? this.nodes.get(targetId) : null;
     if (t) {
-      const r = VEIN_HEIGHT[t.state.tier] * 0.8 * (1 + Math.sin(this.pulse * 4) * 0.04);
+      const r = GATHER_NODES[t.state.tier].heightWorld * 0.8 * (1 + Math.sin(this.pulse * 4) * 0.04);
       this.ring.visible = true;
       this.ring.position.set(t.state.xWorld, 0.03, t.state.zWorld);
       this.ring.scale.set(r, 1, r * 0.55);
@@ -642,7 +654,7 @@ export class MineFieldController {
     for (const entry of this.respawns.slice()) {
       if (now < entry.readyAtMs) continue;
       const existing = Array.from(this.nodes.values(), (n) => n.state);
-      const [spawned] = spawnRandomOreNodesWorld(this.o.map, this.cfg, existing, 1, {
+      const [spawned] = spawnRandomGatherNodesWorld(this.o.map, this.cfg, existing, 1, {
         lifeLevel: this.lifeLevel,
         avoidPointWorld: { x: selfX, z: selfZ },
         nextId: () => `ore_c${++this.idSeq}`,
@@ -667,7 +679,7 @@ export class MineFieldController {
       const isActive = s.id === activeId;
       const isNearest = !activeId && nearest?.state.id === s.id;
       const show = s.hp < s.maxHp || isActive || isNearest;
-      const top = show || isNearest ? project(s.xWorld, VEIN_HEIGHT[s.tier] + 0.2, s.zWorld, cssW, cssH) : null;
+      const top = show || isNearest ? project(s.xWorld, GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
       if (!top || !show) {
         n.rootEl.style.visibility = 'hidden';
         continue;
@@ -676,7 +688,8 @@ export class MineFieldController {
       n.rootEl.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
       n.rootEl.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 400);
       n.barFill.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100).toFixed(1)}%`;
-      const badge = isActive ? '채굴 중…' : isNearest ? '[Z] 채굴' : '';
+      const lg = this.activity === 'logging';
+      const badge = isActive ? (lg ? '벌목 중…' : '채굴 중…') : isNearest ? (lg ? '[Z] 벌목' : '[Z] 채굴') : '';
       if (badge !== n.badgeText) {
         n.badgeText = badge;
         n.badgeEl.textContent = badge;
@@ -711,7 +724,7 @@ export class MineFieldController {
   private buildHud(): MiningHudSnapshot {
     const toNode = (n: NodeVis): MiningHudNode => ({
       id: n.state.id,
-      name: ORE_VEINS[n.state.tier].name,
+      name: GATHER_NODES[n.state.tier].name,
       tier: n.state.tier,
       hp: n.state.hp,
       maxHp: n.state.maxHp,
@@ -719,6 +732,7 @@ export class MineFieldController {
     const active = this.session ? this.nodes.get(this.session.nodeId) : null;
     const nearby = this.nearestInRange(this.lastSelf.x, this.lastSelf.z);
     return {
+      activity: this.activity,
       nearbyNode: nearby ? toNode(nearby) : null,
       activeNode: active
         ? { ...toNode(active), progressPct: Math.round((1 - active.state.hp / active.state.maxHp) * 100) }

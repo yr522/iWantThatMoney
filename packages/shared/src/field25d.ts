@@ -104,8 +104,38 @@ export interface FieldCameraDef {
   minDist: number;
   maxDist: number;
   defaultDist: number;
+  /** Overhead pitch (degrees) when zoomed out past the transition band. */
   pitchDeg: number;
+  /** Flat eye-level pitch (degrees) when zoomed in past the transition band. */
+  closePitchDeg: number;
+  /** Pivot distance where camera pitch rapidly shifts between flat and overhead. */
+  pitchPivotDist: number;
+  /** Half-width of the transition band around `pitchPivotDist` (smaller = steeper). */
+  pitchBandHalfWidth: number;
+  /** Look-at Y height when zoomed out (overhead). */
+  lookYFar: number;
+  /** Look-at Y height when zoomed in (character eye/chest level). */
+  lookYClose: number;
   followRate: number;
+}
+
+/**
+ * Computes the desired camera distance, pitch angle, and look-at Y height.
+ * Uses a quintic smootherstep centered at `pitchPivotDist` so the camera stays
+ * flat near the player, overhead when zoomed out, and shifts rapidly across the pivot band.
+ */
+export function evaluateFieldCameraPose(
+  cam: FieldCameraDef,
+  rawDist: number,
+): { dist: number; pitchDeg: number; lookY: number; blend: number } {
+  const dist = Math.max(cam.minDist, Math.min(cam.maxDist, rawDist));
+  const lo = cam.pitchPivotDist - cam.pitchBandHalfWidth;
+  const hi = cam.pitchPivotDist + cam.pitchBandHalfWidth;
+  const u = Math.max(0, Math.min(1, (dist - lo) / Math.max(1e-6, hi - lo)));
+  const blend = u * u * u * (u * (u * 6 - 15) + 10);
+  const pitchDeg = cam.closePitchDeg + (cam.pitchDeg - cam.closePitchDeg) * blend;
+  const lookY = cam.lookYClose + (cam.lookYFar - cam.lookYClose) * blend;
+  return { dist, pitchDeg, lookY, blend };
 }
 
 export interface FieldLightingPalette {
@@ -381,10 +411,15 @@ export const FIELD_MAPS = {
     },
     camera: {
       fov: 37,
-      minDist: 9,
+      minDist: 7.5,
       maxDist: 24,
       defaultDist: 15,
-      pitchDeg: 34,
+      pitchDeg: 32,
+      closePitchDeg: 4,
+      pitchPivotDist: 12.0,
+      pitchBandHalfWidth: 2.0,
+      lookYFar: 1.15,
+      lookYClose: 1.35,
       followRate: 9,
     },
     lighting: {
@@ -414,9 +449,21 @@ export const FIELD_MAPS = {
       spreadX: 80,
       spreadZ: 40,
     },
-    floor: { width: 30, depth: 26, texture: 'procedural:mine_floor', repeatX: 6, repeatZ: 5, mirrored: true },
-    backdrop: { texture: 'procedural:mine_wall', z: -11.5, width: 34, height: 14 },
-    camera: { fov: 37, minDist: 8, maxDist: 19, defaultDist: 13.5, pitchDeg: 35, followRate: 9 },
+    floor: { width: 64, depth: 52, texture: 'procedural:mine_floor', repeatX: 12, repeatZ: 10, mirrored: true },
+    backdrop: { texture: 'procedural:mine_wall', z: -16.5, width: 76, height: 22 },
+    camera: {
+      fov: 37,
+      minDist: 7.0,
+      maxDist: 19,
+      defaultDist: 13.5,
+      pitchDeg: 33,
+      closePitchDeg: 4,
+      pitchPivotDist: 10.8,
+      pitchBandHalfWidth: 1.8,
+      lookYFar: 1.15,
+      lookYClose: 1.35,
+      followRate: 9,
+    },
     lighting: {
       day: { sky: 0x1b1f2e, fog: 0x222738, tint: 0xf4ead8 },
       sunset: { sky: 0x241d2c, fog: 0x2e2336, tint: 0xf0d6be },
@@ -479,6 +526,7 @@ export function validateFieldMap(map: FieldMapDef): void {
     }
   }
   if (map.mining) validateMiningConfig(map);
+  validateCameraConfig(map);
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
     throw new Error(`[field25d] default spawn is blocked in map "${map.id}"`);
   }
@@ -511,6 +559,31 @@ function validateMiningConfig(map: FieldMapDef): void {
   const paddedW = (map.bounds.maxX - map.bounds.minX) / map.units - 2 * m.paddingWorld;
   const paddedD = (map.bounds.maxZ - map.bounds.minZ) / map.units - 2 * m.paddingWorld;
   if (!(paddedW > m.minNodeDistanceWorld) || !(paddedD > m.minNodeDistanceWorld)) fail('paddingWorld (padded area too small)');
+}
+
+function validateCameraConfig(map: FieldMapDef): void {
+  const c = map.camera;
+  const fail = (what: string): never => {
+    throw new Error(`[field25d] invalid camera.${what} in map "${map.id}"`);
+  };
+  const keys = [
+    'fov', 'minDist', 'maxDist', 'defaultDist', 'pitchDeg', 'closePitchDeg',
+    'pitchPivotDist', 'pitchBandHalfWidth', 'lookYFar', 'lookYClose', 'followRate',
+  ] as const;
+  for (const key of keys) {
+    if (typeof c[key] !== 'number' || !Number.isFinite(c[key])) fail(key);
+  }
+  if (!(c.fov > 0 && c.fov < 180)) fail('fov');
+  if (!(c.minDist > 0 && c.minDist < c.maxDist)) fail('minDist/maxDist');
+  if (c.defaultDist < c.minDist || c.defaultDist > c.maxDist) fail('defaultDist');
+  if (c.closePitchDeg < 0 || c.closePitchDeg > c.pitchDeg || c.pitchDeg >= 89) fail('pitchDeg/closePitchDeg');
+  if (c.pitchPivotDist < c.minDist || c.pitchPivotDist > c.maxDist) fail('pitchPivotDist');
+  if (!(c.pitchBandHalfWidth > 0)) fail('pitchBandHalfWidth');
+  if (c.pitchPivotDist - c.pitchBandHalfWidth < c.minDist || c.pitchPivotDist + c.pitchBandHalfWidth > c.maxDist) {
+    fail('pitchBandHalfWidth (band outside zoom range)');
+  }
+  if (c.lookYClose < 0 || c.lookYFar < 0) fail('lookYClose/lookYFar');
+  if (!(c.followRate > 0)) fail('followRate');
 }
 
 export function isFieldMapId(v: unknown): v is FieldMapId {

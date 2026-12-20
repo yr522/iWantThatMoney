@@ -7,6 +7,7 @@ import {
   createFieldMoveState,
   decodeFieldCoord,
   encodeFieldCoord,
+  evaluateFieldCameraPose,
   findSafeSpawn,
   isFieldMapId,
   isFieldPointClear,
@@ -363,6 +364,62 @@ check('validateFieldMap rejects invalid mining configs', () => {
     assert.throws(() => validateFieldMap(bad(patch)), /mining/, JSON.stringify(patch));
   }
   validateFieldMap({ ...mine, mining: undefined });
+});
+
+check('evaluateFieldCameraPose shifts rapidly across pivot band and clamps extremes', () => {
+  for (const def of [map, mine]) {
+    const cam = def.camera;
+    const lo = cam.pitchPivotDist - cam.pitchBandHalfWidth;
+    const hi = cam.pitchPivotDist + cam.pitchBandHalfWidth;
+
+    const close = evaluateFieldCameraPose(cam, 0);
+    assert.equal(close.dist, cam.minDist);
+    assert.equal(close.pitchDeg, cam.closePitchDeg);
+    assert.equal(close.lookY, cam.lookYClose);
+    assert.equal(close.blend, 0);
+
+    const atLo = evaluateFieldCameraPose(cam, lo);
+    assert.equal(atLo.blend, 0);
+    assert.equal(atLo.pitchDeg, cam.closePitchDeg);
+
+    const mid = evaluateFieldCameraPose(cam, cam.pitchPivotDist);
+    assert.ok(Math.abs(mid.blend - 0.5) < 1e-6);
+    assert.ok(Math.abs(mid.pitchDeg - (cam.closePitchDeg + cam.pitchDeg) / 2) < 1e-6);
+
+    // Quintic smootherstep: u=0.25 -> 0.1035 (< 0.25 linear), u=0.75 -> 0.8965 (> 0.75 linear).
+    const q1 = evaluateFieldCameraPose(cam, lo + cam.pitchBandHalfWidth * 0.5);
+    const q3 = evaluateFieldCameraPose(cam, hi - cam.pitchBandHalfWidth * 0.5);
+    assert.ok(q1.blend < 0.15, `${def.id} q1 blend=${q1.blend}`);
+    assert.ok(q3.blend > 0.85, `${def.id} q3 blend=${q3.blend}`);
+
+    const atHi = evaluateFieldCameraPose(cam, hi);
+    assert.equal(atHi.blend, 1);
+    assert.equal(atHi.pitchDeg, cam.pitchDeg);
+
+    const far = evaluateFieldCameraPose(cam, 999);
+    assert.equal(far.dist, cam.maxDist);
+    assert.equal(far.pitchDeg, cam.pitchDeg);
+    assert.equal(far.lookY, cam.lookYFar);
+    assert.equal(far.blend, 1);
+  }
+});
+
+check('validateFieldMap rejects invalid camera configs', () => {
+  const bad = (patch) => ({ ...map, camera: { ...map.camera, ...patch } });
+  for (const patch of [
+    { closePitchDeg: map.camera.pitchDeg + 1 },
+    { closePitchDeg: -1 },
+    { pitchDeg: 89 },
+    { pitchBandHalfWidth: 0 },
+    { pitchBandHalfWidth: -0.5 },
+    { pitchBandHalfWidth: 99 },
+    { pitchPivotDist: map.camera.minDist - 0.1 },
+    { pitchPivotDist: map.camera.maxDist + 0.1 },
+    { minDist: 0 },
+    { defaultDist: map.camera.maxDist + 1 },
+  ]) {
+    assert.throws(() => validateFieldMap(bad(patch)), /camera/, JSON.stringify(patch));
+  }
 });
 
 console.log(`\nALL ${passed} field25d tests PASSED.`);

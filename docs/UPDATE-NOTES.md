@@ -5,6 +5,14 @@
 
 ---
 
+### 2026-12-20 · 2.5D 카메라 핀치 줌 & 기준점 각도 급전환 (`work/life-mining`)
+
+> 작업 브랜치 `work/life-mining` (`8e59b48` 후속, `main` 미병합 · 비공개 서버 미배포). 상세 구조는 [24-plaza-25d.md](./24-plaza-25d.md).
+
+- **기준점 각도 전환 곡선 (`packages/shared/src/field25d.ts`)**: `FieldCameraDef`에 `closePitchDeg`·`pitchPivotDist`·`pitchBandHalfWidth`·`lookYFar`·`lookYClose`를 추가하고, 5차 smootherstep 기반 `evaluateFieldCameraPose`와 `validateCameraConfig` 검사를 도입했다. 광장은 `minDist 7.5 / pivot 12.0 ± 2.0 / 4°↔32°`, 광산은 `minDist 7.0 / pivot 10.8 ± 1.8 / 4°↔33°`로 설정하고, 저각·와이드 시야에서 배경이 비지 않도록 광산 바닥(`64×52`)과 배경(`76×22`, `z=-16.5`)을 확장했다.
+- **모바일 두 손가락 핀치 줌 & 오빗 카메라 (`apps/client/src/game/Field25DScene.ts`)**: 터치 전용 PointerEvents 핀치 줌(3손가락 전환 및 한계점 재기준점, `lostpointercapture`, Safari `gesturestart`/`gesturechange` 억제, 핀치 후 오탭 방지)을 구현했다. 거리(`camDist`)만 보간하고 `pitchDeg`/`lookY`를 매 프레임 파생해 빠른 줌에서도 기준점 각도 전환이 지연·평탄화되지 않게 했으며, 배경/하늘 클릭 시 무한 바닥 클램프로 이동하던 문제를 차단했다.
+- **코덱스 리뷰 반영**: 거리·각도 분리 보간 제거(P1), 광산 배경/바닥 확장(P1), 배경/하늘 클릭 가드(P1), 전환 밴드 범위 검증·터치 전용 핀치·`lostpointercapture`·`gesturechange`·줌 한계 재기준점(P2) 반영.
+
 ### 2026-12-20 · 생활 레벨·경험치 & 2.5D 채굴 광산 (`work/life-mining`)
 
 > 작업 브랜치 `work/life-mining` (`work/field-25d` `027f5f3` 기준, `main` 미병합 · 비공개 서버 미배포). 실험용 수치 및 설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#21-생활-레벨경험치--채굴-광산-실험-수치-2026-12-20).

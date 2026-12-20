@@ -11,6 +11,7 @@ import type {
 import {
   FIELD_MAPS,
   decodeFieldCoord,
+  evaluateFieldCameraPose,
   findSafeSpawn,
   findStandingPointForNodeWorld,
   snapClearWireCoord,
@@ -185,6 +186,9 @@ export class Field25DScene implements PlazaSceneController {
   private camTargetX = 0;
   private camTargetZ = 0;
   private camDist: number;
+  private camTargetDist: number;
+  private camPitchDeg: number;
+  private camLookY: number;
   private syncTimer = 0;
   private lastSyncedWire = { x: 0, z: 0 };
   private pendingMoves: PendingMoveDelta[] = [];
@@ -198,6 +202,13 @@ export class Field25DScene implements PlazaSceneController {
   private consecutiveFrameErrors = 0;
   private lastResize = { w: 0, h: 0, dpr: 0 };
   private pointerDownPos: { x: number; y: number } | null = null;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private primaryPointerId: number | null = null;
+  private pinchActive = false;
+  private pinchIds: [number, number] | null = null;
+  private pinchStartSpan = 0;
+  private pinchStartCamDist = 0;
+  private suppressNextTap = false;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -206,7 +217,8 @@ export class Field25DScene implements PlazaSceneController {
   private onPointerDownBound: (e: PointerEvent) => void;
   private onPointerUpBound: (e: PointerEvent) => void;
   private onPointerMoveBound: (e: PointerEvent) => void;
-  private onPointerCancelBound: () => void;
+  private onPointerCancelBound: (e: PointerEvent) => void;
+  private onGestureStartBound: (e: Event) => void;
   private onWheelBound: (e: WheelEvent) => void;
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
@@ -216,7 +228,11 @@ export class Field25DScene implements PlazaSceneController {
     this.opts = opts;
     this.map = FIELD_MAPS[fieldId];
     this.placeSeq = opts.placeSeq ?? 0;
-    this.camDist = this.map.camera.defaultDist;
+    const initPose = evaluateFieldCameraPose(this.map.camera, this.map.camera.defaultDist);
+    this.camDist = initPose.dist;
+    this.camTargetDist = initPose.dist;
+    this.camPitchDeg = initPose.pitchDeg;
+    this.camLookY = initPose.lookY;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.skyColor.setHex(this.map.lighting.day.sky);
     this.selfLifeLevel = opts.profile.lifeLevel ?? 1;
@@ -236,9 +252,8 @@ export class Field25DScene implements PlazaSceneController {
     this.onPointerDownBound = this.handlePointerDown.bind(this);
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
-    this.onPointerCancelBound = () => {
-      this.pointerDownPos = null;
-    };
+    this.onPointerCancelBound = this.handlePointerCancel.bind(this);
+    this.onGestureStartBound = (e: Event) => e.preventDefault();
     this.onWheelBound = this.handleWheel.bind(this);
     this.onContextLostBound = (e: Event) => {
       e.preventDefault();
@@ -389,9 +404,12 @@ export class Field25DScene implements PlazaSceneController {
     document.addEventListener('visibilitychange', this.onVisibilityBound);
     const canvas = renderer.domElement;
     canvas.addEventListener('pointerdown', this.onPointerDownBound);
-    canvas.addEventListener('pointerup', this.onPointerUpBound);
-    canvas.addEventListener('pointermove', this.onPointerMoveBound);
-    canvas.addEventListener('pointercancel', this.onPointerCancelBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('pointercancel', this.onPointerCancelBound);
+    canvas.addEventListener('lostpointercapture', this.onPointerCancelBound);
+    canvas.addEventListener('gesturestart', this.onGestureStartBound, { passive: false });
+    canvas.addEventListener('gesturechange', this.onGestureStartBound, { passive: false });
     canvas.addEventListener('wheel', this.onWheelBound, { passive: false });
     canvas.addEventListener('webglcontextlost', this.onContextLostBound);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound);
@@ -988,7 +1006,7 @@ export class Field25DScene implements PlazaSceneController {
     const clamped = Math.max(1.0, Math.min(1.6, zoom));
     const t = (clamped - 1.0) / 0.6;
     const { minDist, maxDist, defaultDist } = this.map.camera;
-    this.camDist = Math.max(minDist, Math.min(maxDist, defaultDist - t * (defaultDist - minDist)));
+    this.camTargetDist = Math.max(minDist, Math.min(maxDist, defaultDist - t * (defaultDist - minDist)));
   }
 
   public resize(width: number, height: number) {
@@ -1071,6 +1089,13 @@ export class Field25DScene implements PlazaSceneController {
 
   private clearHeldInput() {
     this.keys.clear();
+    this.activePointers.clear();
+    this.primaryPointerId = null;
+    this.pointerDownPos = null;
+    this.pinchActive = false;
+    this.pinchIds = null;
+    this.pinchStartSpan = 0;
+    this.suppressNextTap = false;
     this.mineCtrl?.cancelMining();
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
@@ -1146,9 +1171,58 @@ export class Field25DScene implements PlazaSceneController {
     this.pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
   }
 
+  private syncPinchAnchor() {
+    const entries = Array.from(this.activePointers.entries());
+    if (entries.length < 2) return;
+    const [idA, pA] = entries[0];
+    const [idB, pB] = entries[1];
+    const samePair = this.pinchIds !== null && this.pinchIds[0] === idA && this.pinchIds[1] === idB;
+    if (!samePair) {
+      this.pinchIds = [idA, idB];
+      this.pinchStartSpan = Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y));
+      this.pinchStartCamDist = this.camTargetDist;
+    }
+  }
+
   private handlePointerDown(e: PointerEvent) {
     if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'touch') {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activePointers.size === 1) {
+        this.primaryPointerId = e.pointerId;
+        this.pointerDownPos = this.suppressNextTap ? null : { x: e.clientX, y: e.clientY };
+      } else if (this.activePointers.size >= 2) {
+        this.pinchActive = true;
+        this.suppressNextTap = true;
+        this.pointerDownPos = null;
+        this.primaryPointerId = null;
+        this.pinchIds = null;
+        this.syncPinchAnchor();
+      }
+      return;
+    }
+    if (this.pinchActive || this.activePointers.size > 0) return;
+    this.primaryPointerId = e.pointerId;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  }
+
+  private handlePointerCancel(e: PointerEvent) {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.pinchActive = false;
+      this.pinchIds = null;
+      this.pinchStartSpan = 0;
+    } else if (this.pinchActive) {
+      this.syncPinchAnchor();
+    }
+    if (this.activePointers.size === 0) {
+      this.suppressNextTap = false;
+    }
+    if (e.pointerId === this.primaryPointerId) {
+      this.primaryPointerId = null;
+      this.pointerDownPos = null;
+    }
   }
 
   private pickVisibleHit(): HitTarget | null {
@@ -1196,6 +1270,31 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerMove(e: PointerEvent) {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (this.pinchActive && this.activePointers.size >= 2) {
+      if (this.inputPaused || this.destroyed) return;
+      this.syncPinchAnchor();
+      if (this.pinchStartSpan > 0 && this.pinchIds) {
+        const pA = this.activePointers.get(this.pinchIds[0]);
+        const pB = this.activePointers.get(this.pinchIds[1]);
+        if (pA && pB) {
+          const curSpan = Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y));
+          const rawDist = this.pinchStartCamDist * (this.pinchStartSpan / curSpan);
+          const { minDist, maxDist } = this.map.camera;
+          const clamped = Math.max(minDist, Math.min(maxDist, rawDist));
+          this.camTargetDist = clamped;
+          // Re-anchor at limits so reversing pinch direction responds immediately (zero dead zone).
+          if (clamped !== rawDist) {
+            this.pinchStartSpan = curSpan;
+            this.pinchStartCamDist = clamped;
+          }
+        }
+      }
+      return;
+    }
+    if (e.pointerType !== 'mouse') return;
     if (this.inputPaused || e.target !== this.renderer.domElement || this.destroyed) {
       if (this.renderer?.domElement) this.renderer.domElement.style.cursor = CURSORS.default;
       return;
@@ -1230,8 +1329,34 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerUp(e: PointerEvent) {
+    if (e.pointerType === 'touch') {
+      const wasTracked = this.activePointers.delete(e.pointerId);
+      if (this.pinchActive) {
+        if (this.activePointers.size < 2) {
+          this.pinchActive = false;
+          this.pinchIds = null;
+          this.pinchStartSpan = 0;
+        } else {
+          this.syncPinchAnchor();
+        }
+        if (this.activePointers.size === 0) this.suppressNextTap = false;
+        this.pointerDownPos = null;
+        this.primaryPointerId = null;
+        return;
+      }
+      if (this.suppressNextTap) {
+        if (this.activePointers.size === 0) this.suppressNextTap = false;
+        this.pointerDownPos = null;
+        this.primaryPointerId = null;
+        return;
+      }
+      if (!wasTracked || e.pointerId !== this.primaryPointerId) return;
+    } else if (e.pointerId !== this.primaryPointerId) {
+      return;
+    }
     const down = this.pointerDownPos;
     this.pointerDownPos = null;
+    this.primaryPointerId = null;
     if (!down || this.inputPaused || e.target !== this.renderer.domElement) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
 
@@ -1282,10 +1407,25 @@ export class Field25DScene implements PlazaSceneController {
 
     const pt = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt)) {
-      const { bounds, units } = this.map;
+      const { bounds, units, backdrop } = this.map;
+      const minX = bounds.minX / units;
+      const maxX = bounds.maxX / units;
+      const minZ = bounds.minZ / units;
+      const maxZ = bounds.maxZ / units;
+      // Ignore sky/horizon/backdrop clicks that intersect the infinite floor far beyond the playable ground.
+      const margin = 2.5;
+      if (
+        pt.z < backdrop.z ||
+        pt.x < minX - margin ||
+        pt.x > maxX + margin ||
+        pt.z < minZ - margin ||
+        pt.z > maxZ + margin
+      ) {
+        return;
+      }
       this.clickTarget = {
-        x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, pt.x)),
-        z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, pt.z)),
+        x: Math.max(minX, Math.min(maxX, pt.x)),
+        z: Math.max(minZ, Math.min(maxZ, pt.z)),
       };
     }
   }
@@ -1294,7 +1434,7 @@ export class Field25DScene implements PlazaSceneController {
     if (this.inputPaused || e.target !== this.renderer.domElement) return;
     e.preventDefault();
     const { minDist, maxDist } = this.map.camera;
-    this.camDist = Math.max(minDist, Math.min(maxDist, this.camDist + Math.sign(e.deltaY) * 1.15));
+    this.camTargetDist = Math.max(minDist, Math.min(maxDist, this.camTargetDist + Math.sign(e.deltaY) * 1.15));
   }
 
   private runTownAction(action: TownAction) {
@@ -1525,11 +1665,18 @@ export class Field25DScene implements PlazaSceneController {
     this.camTargetX += (this.selfActor.x - this.camTargetX) * t;
     this.camTargetZ += (this.selfActor.z - this.camTargetZ) * t;
 
-    const pitch = (this.map.camera.pitchDeg * Math.PI) / 180;
-    const camY = Math.sin(pitch) * this.camDist;
+    // Smooth only distance and derive pitch/lookY strictly from it so the pivot transition never lags or flattens.
+    const zt = dt >= 1 ? 1 : 1 - Math.exp(-12 * dt);
+    this.camDist += (this.camTargetDist - this.camDist) * zt;
+    const pose = evaluateFieldCameraPose(this.map.camera, this.camDist);
+    this.camPitchDeg = pose.pitchDeg;
+    this.camLookY = pose.lookY;
+
+    const pitch = (this.camPitchDeg * Math.PI) / 180;
+    const camY = this.camLookY + Math.sin(pitch) * this.camDist;
     const camZ = Math.cos(pitch) * this.camDist;
     this.camera.position.set(this.camTargetX, camY, this.camTargetZ + camZ);
-    this.camera.lookAt(this.camTargetX, 1.15, this.camTargetZ);
+    this.camera.lookAt(this.camTargetX, this.camLookY, this.camTargetZ);
   }
 
   private updateOcclusion() {
@@ -1640,6 +1787,9 @@ export class Field25DScene implements PlazaSceneController {
       self: this.selfActor ? { x: Number(this.selfActor.x.toFixed(2)), z: Number(this.selfActor.z.toFixed(2)) } : null,
       occludedProps: this.props.filter((p) => p.occluded).map((p) => p.def.id),
       camDist: Number(this.camDist.toFixed(2)),
+      camTargetDist: Number(this.camTargetDist.toFixed(2)),
+      camPitchDeg: Number(this.camPitchDeg.toFixed(2)),
+      camLookY: Number(this.camLookY.toFixed(2)),
     };
   }
 
@@ -1698,13 +1848,16 @@ export class Field25DScene implements PlazaSceneController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('pointercancel', this.onPointerCancelBound);
     document.removeEventListener('visibilitychange', this.onVisibilityBound);
     if (this.renderer) {
       const canvas = this.renderer.domElement;
       canvas.removeEventListener('pointerdown', this.onPointerDownBound);
-      canvas.removeEventListener('pointerup', this.onPointerUpBound);
-      canvas.removeEventListener('pointermove', this.onPointerMoveBound);
-      canvas.removeEventListener('pointercancel', this.onPointerCancelBound);
+      canvas.removeEventListener('lostpointercapture', this.onPointerCancelBound);
+      canvas.removeEventListener('gesturestart', this.onGestureStartBound);
+      canvas.removeEventListener('gesturechange', this.onGestureStartBound);
       canvas.removeEventListener('wheel', this.onWheelBound);
       canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
       canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);

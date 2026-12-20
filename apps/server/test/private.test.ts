@@ -1335,3 +1335,200 @@ describe('plaza 2.5d', () => {
     await wait(50);
   });
 });
+
+describe('life profile fields', () => {
+  before(reset);
+
+  it('saves and loads life level, exp and materials, stripping unknown material keys', async () => {
+    const t = await newTab('생활저장');
+    assert.equal(t.profile.lifeLevel, 1);
+    const ok = await t.save({ lifeLevel: 5, lifeExp: 120, lifeMaterials: { copper_ore: 12, iron_ore: 3, mystery_ore: 99, sun_crystal: 0 } });
+    assert.equal(ok.status, 200);
+    const row = await stored(t.id);
+    assert.equal(row.profile.lifeLevel, 5);
+    assert.equal(row.profile.lifeExp, 120);
+    assert.deepEqual(row.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
+    const again = await t.restart();
+    assert.equal(again.character.profile.lifeLevel, 5);
+    assert.deepEqual(again.character.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
+  });
+
+  it('clamps out-of-range exp and rejects impossible levels or stacks', async () => {
+    const t = await newTab('생활검사');
+    assert.equal((await t.save({ lifeLevel: 31 })).status, 400);
+    assert.equal((await t.save({ lifeLevel: 0 })).status, 400);
+    assert.equal((await t.save({ lifeMaterials: { copper_ore: 10_000 } })).status, 400);
+    assert.equal((await t.save({ lifeMaterials: { copper_ore: -1 } })).status, 400);
+    assert.equal((await t.save({ lifeLevel: 2, lifeExp: 99_999 })).status, 200);
+    assert.equal((await stored(t.id)).profile.lifeExp, 109, 'exp stays below the Lv.2 bar (110)');
+    assert.equal((await t.save({ lifeLevel: 30, lifeExp: 500 })).status, 200);
+    assert.equal((await stored(t.id)).profile.lifeExp, 0, 'max level pins exp to 0');
+  });
+
+  it('loads an old profile without life fields cleanly', () => {
+    const old = JSON.parse(JSON.stringify(sampleProfile));
+    for (const key of ['lifeLevel', 'lifeExp', 'lifeMaterials']) delete old[key];
+    const result = parseProfile(old);
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.equal(result.profile.lifeLevel, 1);
+    assert.equal(result.profile.lifeExp, 0);
+    assert.deepEqual(result.profile.lifeMaterials, {});
+  });
+});
+
+describe('field switching', () => {
+  before(reset);
+  const enter = (c: { ws: WebSocket }, fieldId: unknown, extra: object = {}) => c.ws.send(JSON.stringify({ type: 'field_enter', fieldId, ...extra }));
+  const mine = FIELD_MAPS.solaris_mine;
+
+  it('moves between solaris_plaza and solaris_mine with isolated spots and a fresh placeSeq', async () => {
+    const a = await newPlayer('광장주민');
+    const b = await newPlayer('광부');
+    const A = await connect25D(a.cookie, await play(a.cookie));
+    const bPlay = await play(b.cookie);
+    const B = await connect25D(b.cookie, bPlay);
+    const oldSeq = B.of('welcome')[0].placeSeq;
+    assert.equal(A.of('player_join').length, 1, 'A sees B arriving in the plaza');
+
+    enter(B, 'solaris_mine');
+    await wait(120);
+    const inMine = B.of('place').at(-1);
+    assert.equal(inMine.fieldMode, 'field25d');
+    assert.equal(inMine.fieldId, 'solaris_mine');
+    assert.equal(inMine.mapVersion, mine.version);
+    assert.ok(inMine.placeSeq > oldSeq);
+    assert.deepEqual(inMine.self, { x: mine.spawns.default.x, y: mine.spawns.default.z, facing: 1 });
+    assert.deepEqual(inMine.players.map((x: any) => x.id), [b.character.profile.id], 'only the miner stands in the mine');
+    assert.ok(A.of('player_leave').some((m) => m.id === b.character.profile.id), 'A saw B leave');
+
+    // A move stamped with the plaza placeSeq is stale and ignored.
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: oldSeq, seq: 1, x: 45, y: -460, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').length, 0);
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').length, 0, 'a mine move with the new placeSeq is accepted');
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 2, x: 45, y: -700, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').at(-1).reason, 'collision', 'the exit arch blocks walking through it');
+
+    // Chat does not cross fields.
+    B.ws.send(JSON.stringify({ type: 'chat', text: '광산 안', room: 0, placeSeq: inMine.placeSeq }));
+    await wait(80);
+    assert.equal(A.of('chat').length, 0);
+    assert.equal(B.of('chat').length, 1);
+
+    // Idempotent re-entry replies with the same place and does not bump placeSeq.
+    enter(B, 'solaris_mine');
+    await wait(80);
+    assert.equal(B.of('place').at(-1).placeSeq, inMine.placeSeq);
+    assert.equal(B.of('place').length, 2);
+
+    // Reconnecting keeps the player in the mine at their last confirmed position.
+    B.ws.close();
+    await wait(100);
+    const B2 = await connect25D(b.cookie, bPlay, { field: 'solaris_mine', mapVer: mine.version });
+    const w = B2.of('welcome')[0];
+    assert.equal(w.fieldId, 'solaris_mine');
+    assert.equal(w.self.x, 45);
+    assert.equal(w.self.y, -460);
+
+    // Back to the plaza: spawns at the plaza default and A sees B again.
+    enter(B2, 'solaris_plaza');
+    await wait(120);
+    const back = B2.of('place').at(-1);
+    assert.equal(back.fieldId, 'solaris_plaza');
+    assert.deepEqual({ x: back.self.x, y: back.self.y }, { x: 0, y: 400 });
+    assert.equal(back.players.length, 2, 'A and B share the plaza again');
+    assert.ok(A.of('player_join').length >= 2);
+
+    // The legacy plaza is allowed only for solaris_plaza.
+    enter(B2, 'solaris_mine', { legacy2d: true });
+    await wait(80);
+    assert.equal(B2.of('field_refused').at(-1).reason, 'invalid');
+    enter(B2, 'solaris_plaza', { legacy2d: true });
+    await wait(120);
+    assert.equal(B2.of('place').at(-1).fieldMode, 'legacy2d');
+    assert.equal(A.of('player_leave').length >= 2, true);
+
+    A.ws.close();
+    B2.ws.close();
+    await wait(50);
+  });
+
+  it('round-trips legacy plaza -> mine -> legacy plaza and keeps the mine across a reconnect', async () => {
+    await reset();
+    const l = await newPlayer('레거시광부');
+    const lPlay = await play(l.cookie);
+    const L = await connect(l.cookie, lPlay);
+    assert.equal(L.of('welcome')[0].fieldMode ?? 'legacy2d', 'legacy2d');
+
+    enter(L, 'solaris_mine');
+    await wait(120);
+    const inMine = L.of('place').at(-1);
+    assert.equal(inMine.fieldMode, 'field25d');
+    assert.equal(inMine.fieldId, 'solaris_mine');
+
+    // A reconnect from a legacy-origin session that stands in the mine stays in the mine.
+    L.ws.close();
+    await wait(100);
+    const L2 = await connect25D(l.cookie, lPlay, { field: 'solaris_mine', mapVer: mine.version });
+    assert.equal(L2.of('welcome')[0].fieldId, 'solaris_mine');
+
+    // A duplicate field_enter replies with the same place, and the next move (seq continues) is accepted.
+    const mineSeq = L2.of('welcome')[0].placeSeq;
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    enter(L2, 'solaris_mine');
+    await wait(80);
+    assert.equal(L2.of('place').at(-1)?.placeSeq ?? mineSeq, mineSeq, 'same place, same placeSeq');
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 2, x: 50, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(L2.of('pos_correct').length, 0, 'the next move after a duplicate field_enter is accepted');
+
+    // Back to the legacy plaza: the reply carries no fieldId (the client treats that as the plaza).
+    enter(L2, 'solaris_plaza', { legacy2d: true });
+    await wait(120);
+    const back = L2.of('place').at(-1);
+    assert.equal(back.fieldMode, 'legacy2d');
+    assert.equal(back.fieldId, undefined, 'a legacy plaza reply omits fieldId');
+    L2.ws.close();
+    await wait(50);
+  });
+
+  it('refuses field changes from the inn, dungeons, invalid ids and floods', async () => {
+    await reset();
+    const inn = await newPlayer('여관손님');
+    const dun = await newPlayer('던전손님');
+    const flood = await newPlayer('연타손님');
+
+    const I = await connect25D(inn.cookie, await play(inn.cookie));
+    I.ws.send(JSON.stringify({ type: 'inn_rent', room: 1, hours: 1 }));
+    await wait(150);
+    assert.equal(I.of('place').at(-1).room.room, 1);
+    enter(I, 'solaris_mine');
+    await wait(80);
+    assert.equal(I.of('field_refused').at(-1).reason, 'inn');
+    I.ws.close();
+
+    const D = await connect25D(dun.cookie, await play(dun.cookie));
+    D.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(150);
+    enter(D, 'solaris_mine');
+    await wait(80);
+    assert.equal(D.of('field_refused').at(-1).reason, 'dungeon');
+    D.ws.close();
+
+    const F = await connect25D(flood.cookie, await play(flood.cookie));
+    for (const bad of ['nope', 42, null, '__proto__', 'toString']) enter(F, bad);
+    await wait(120);
+    assert.deepEqual(F.of('field_refused').map((m) => m.reason), ['invalid', 'invalid', 'invalid', 'invalid', 'invalid']);
+    assert.equal(F.of('place').length, 0, 'an invalid request changes nothing');
+    await wait(1200);
+    for (let i = 0; i < 25; i++) enter(F, 'solaris_mine');
+    await wait(200);
+    assert.ok(F.of('field_refused').some((m) => m.reason === 'busy'), 'a flood of field_enter is rate limited');
+    F.ws.close();
+    await wait(50);
+  });
+});

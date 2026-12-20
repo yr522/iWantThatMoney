@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
+import { Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
-  BAG_MAX_SLOTS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
+  BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
@@ -58,6 +58,11 @@ function contents(profile: CharacterProfile, section: Section): Entry[] {
     { key: 'berries', name: '별빛 열매', icon: <Cherry color="#9c4673" />, count: profile.starBerries ?? 0, kind: '채집', desc: '허브티와 스튜에 사용합니다.' },
     { key: 'stones', name: '강화석', icon: <Gem color="#5069a0" />, count: profile.enhanceStones ?? 0, kind: '강화', desc: '대장간에서 장비를 강화할 때 사용합니다.' },
     { key: 'shards', name: '별조각', icon: <Star color="#997124" />, count: profile.starShards, kind: '제작', desc: '상점과 제작에서 사용할 수 있습니다.' },
+    ...LIFE_MATERIAL_IDS.map(id => {
+      const m = LIFE_MATERIALS[id];
+      const icon = id === 'amber_quartz' ? <Gem color={m.color} /> : id === 'sun_crystal' ? <Sparkles color={m.color} /> : <Pickaxe color={m.color} />;
+      return { key: id, name: m.name, icon, count: profile.lifeMaterials?.[id] ?? 0, kind: m.kind, desc: m.desc };
+    }),
   ];
   return COSMETIC_DEFS.filter(c => isCosmeticUnlocked(profile, c.slot, c.id)).map(c => ({
     key: c.slot + '/' + c.id, name: c.name, desc: SLOT_DEFS[c.slot].label + ' 외형', cosmetic: c,

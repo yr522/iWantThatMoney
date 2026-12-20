@@ -338,6 +338,31 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     broadcast({ type: 'world_light', worldResidualLight: worldLight });
   }
 
+  /** Switches an outdoor player between 2.5D fields (or back to the legacy plaza). Never partially applies. */
+  function enterField(p: Player, msg: Record<string, unknown>) {
+    const { id } = p.snapshot;
+    const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => tell(p, { type: 'field_refused', reason });
+    if (parties.inDungeon(id)) return refuse('dungeon');
+    if (p.place > 0) return refuse('inn');
+    const legacy = msg.legacy2d === true;
+    if (!isFieldMapId(msg.fieldId) || (legacy && msg.fieldId !== DEFAULT_FIELD_ID)) return refuse('invalid');
+    if (!p.limits.other.take()) return refuse('busy');
+    parties.cancel(id);
+    const target: Pick<PlaceTarget, 'fieldMode' | 'fieldId' | 'mapVersion'> = {
+      fieldId: msg.fieldId,
+      fieldMode: legacy ? 'legacy2d' : 'field25d',
+      mapVersion: legacy ? 0 : FIELD_MAPS[msg.fieldId].version,
+    };
+    if (p.fieldMode === target.fieldMode && p.fieldId === target.fieldId && p.mapVersion === target.mapVersion) {
+      return tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
+    }
+    toSpot(spotOf(p), { type: 'player_leave', id }, id);
+    Object.assign(p, target);
+    resetMotionForPlace(p, 'default');
+    tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
+    toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
+  }
+
   function onMessage(p: Player, raw: string) {
     if (!p.limits.total.take()) return void p.ws.close(1008, 'too many messages');
     let msg: Record<string, unknown>;
@@ -382,6 +407,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (!p.limits.other.take()) return tell(p, { type: 'inn_refused', reason: 'failed' });
       if (inn.get(msg.room)) moveTo(p, msg.room);
       else tell(p, { type: 'inn_refused', reason: 'ended' });
+    } else if (msg.type === 'field_enter') {
+      enterField(p, msg);
     } else if (msg.type === 'inn_leave') {
       if (parties.inDungeon(s.id)) return;
       moveTo(p, 0);

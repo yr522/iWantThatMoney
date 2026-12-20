@@ -23,6 +23,7 @@
     "test:skills": "npm --workspace=packages/shared run build && node scripts/skill-test.mjs",
     "test:field25d": "npm --workspace=packages/shared run build && node scripts/field25d-test.mjs",
     "dev:private": "npm --workspace=apps/client run dev:private",
+    "test:life": "npm --workspace=packages/shared run build && node scripts/life-mining-test.mjs",
     "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test",
     "admin:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/private-admin.mjs",
     "deploy:private": "node scripts/private-deploy.mjs",

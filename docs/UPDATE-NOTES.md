@@ -5,6 +5,17 @@
 
 ---
 
+### 2026-12-20 · 생활 레벨·경험치 & 2.5D 채굴 광산 (`work/life-mining`)
+
+> 작업 브랜치 `work/life-mining` (`work/field-25d` `027f5f3` 기준, `main` 미병합 · 비공개 서버 미배포). 실험용 수치 및 설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#21-생활-레벨경험치--채굴-광산-실험-수치-2026-12-20).
+
+- **생활 성장 시스템 (`packages/shared/src/life.ts`)**: 전투 레벨과 분리된 `lifeLevel`(1~30), `lifeExp`(`LIFE_EXP_TABLE`, Lv.1→2 `60`), `lifeMaterials`(상한 `9,999`, 구리 원석·철 원석·잔광 석영·태양 결정석) 및 `normalizeLifeProfile` 추가. DB `jsonb` 컬럼 재사용(SQL 마이그레이션 없음), 알 수 없는 재료 키는 저장 거부 대신 안전 제거.
+- **2.5D 채굴 광산 (`FIELD_MAPS.solaris_mine`)**: 좁은 동굴형 2.5D 필드(`±9.5 × ±7.5`), 최소 거리(`3.0`)·벽 패딩·스폰/플레이어 회피·도달 가능 인접 지점을 보장하는 랜덤 광맥 생성(`spawnRandomOreNodesWorld`) 및 리스폰 큐, 절차적 픽셀 텍스처(`mineVisuals.ts`), 단일 `Z` 자동 채굴(타격 지연, 광맥 HP, 이동/클릭/이모트/창 열기 시 중단, 원거리 클릭 시 인접 지점 이동), 파괴 즉시 보상 확정 + 물리 바운스·0.65s 자석 획득 연출과 실제 반영량(`credited`/`capped`) 토스트(`mineController.ts`), 채광 효과음(`playMineHit`/`playMineBreak`).
+- **서버/클라이언트 멀티 필드 전환**: `plaza.ts` `field_enter` 핸들러(`dungeon`/`inn`/`invalid`/`busy` 거절, `spotOf` 격리, `placeSeq` 갱신), `plazaClient.ts` `enterField()`·재접속 필드 유지(레거시 출발 광산 재접속 포함)·중첩 거절 복구 카운터·중복 입장 시 `moveSeq` 보존·`welcome` 순서(`onPlace` → `onChannel` → `recentChats`).
+- **장부 테마 UI**: 광장 `채굴 광산` 진입 버튼(PC 우측·모바일 4열 하단 바), 광산 상단 `광장으로` 복귀 버튼, 프로필 카드 내 생활 Lv/채굴력/EXP 바, 하단 채굴 버튼(`≥44px`)·진행 바·획득 토스트, 가방 재료 탭 광석 4종, 프로필 창 `생활 Lv.` 표시.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P0 1·P1 7·P2 반영) → 코덱스 최종 QA(잔여 P0 0·P1 2·P2 3 추가 수정 완료). `test:field25d`(25/25)·`test:life`(17/17)·`test:private`(서버 58/58·클라이언트 8/8)·클라이언트 `build`/`build:private` 전부 통과.
+- **후속**: 공유 광맥(서버 권위) 여부 결정, PNG 아트 교체, 제작/거래소 연동, Chrome 원격 디버깅 활성 후 실기 스크린샷.
+
 ### 2026-12-20 · 다중 2.5D 필드 엔진 & 솔라리스 광장 2.5D 통합 (`work/field-25d`)
 
 > 작업 브랜치 `work/field-25d` (`main` 미병합 · 비공개 서버 미배포). 기능 플래그 기본값은 `false`(기존 2D Pixi 광장 유지)이며 로컬에서 `?plaza=25d` 또는 `VITE_PLAZA_25D=1`로 켤 수 있다. 상세 설계와 검증 표는 [24-plaza-25d.md](./24-plaza-25d.md).

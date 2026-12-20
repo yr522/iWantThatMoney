@@ -50,6 +50,8 @@ export interface PlazaClientCallbacks {
   onPlace: (room: InnRental | null, asked: boolean, meta?: PlaceTransitionMeta) => void;
   /** The town square channel this player is in. `asked`: they just changed it. */
   onChannel: (channel: number, asked: boolean, meta?: PlaceTransitionMeta) => void;
+  /** The server refused a `enterField` request; the previous field stays active. */
+  onFieldRefused?: (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => void;
   /** Server rejected a 2.5D outdoor move and sent back the authoritative position. */
   onPosCorrect?: (correction: ServerPositionCorrection) => void;
   /** How many people are in each channel, while watching. */
@@ -109,6 +111,12 @@ export class PlazaNetworkClient {
   private moveSeq = 0;
   private lastSentMoveKey = '';
   private forcedLegacy = false;
+  /** Field the next (re)connect asks for, kept in sync with the server so a reconnect stays where the player is. */
+  private desiredFieldId: FieldMapId;
+  private desiredLegacy2D: boolean;
+  /** State to restore if the server refuses (or we fail to send) the in-flight `field_enter`. */
+  private pendingFieldEnter: { prevFieldId: FieldMapId; prevLegacy2D: boolean; prevActiveScenePlaceSeq: number | null } | null = null;
+  private pendingFieldEnterCount = 0;
 
   constructor(
     private readonly url: string,
@@ -117,13 +125,16 @@ export class PlazaNetworkClient {
     /** Told to the server when connecting, so a reconnect stays in the same channel. */
     private channel: number,
     private readonly field25D?: { enabled: boolean; fieldId: FieldMapId },
-  ) {}
+  ) {
+    this.desiredFieldId = field25D?.fieldId ?? 'solaris_plaza';
+    this.desiredLegacy2D = !(field25D?.enabled ?? false);
+  }
 
   public connect() {
     window.clearTimeout(this.reconnectTimer);
     let extra = '';
-    if (this.field25D?.enabled && !this.forcedLegacy) {
-      const def = FIELD_MAPS[this.field25D.fieldId];
+    if (!this.forcedLegacy && !this.desiredLegacy2D) {
+      const def = FIELD_MAPS[this.desiredFieldId];
       extra = `&fieldMode=25d&field=${encodeURIComponent(def.id)}&mapVer=${def.version}`;
     }
     const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}${extra}`);
@@ -156,12 +167,12 @@ export class PlazaNetworkClient {
       this.welcomed = true;
       this.failures = 0;
       if (typeof data.worldResidualLight === 'number') this.cb.onWorldLightChange(data.worldResidualLight);
-      for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
       const meta = this.readPlaceMeta(data);
       const roomNow = (data.room as InnRental | undefined)?.room ?? 0;
       this.applyPlaceMeta(meta, roomNow > 0);
-      this.enterChannel(data, false, meta);
       this.arrive(data, meta);
+      this.enterChannel(data, false, meta);
+      for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
       if (meta.fieldMode === 'field25d') {
         // In 2.5D mode never resend cached coords after welcome; adopt server `self`.
         this.position = '';
@@ -190,6 +201,18 @@ export class PlazaNetworkClient {
       const roomNow = (data.room as InnRental | undefined)?.room ?? 0;
       this.applyPlaceMeta(meta, roomNow > 0);
       this.arrive(data, meta);
+      for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
+    } else if (data.type === 'field_refused') {
+      this.pendingFieldEnterCount = Math.max(0, this.pendingFieldEnterCount - 1);
+      if (this.pendingFieldEnterCount === 0) {
+        const pending = this.pendingFieldEnter;
+        this.pendingFieldEnter = null;
+        this.desiredFieldId = pending?.prevFieldId ?? this.activeFieldId ?? 'solaris_plaza';
+        this.desiredLegacy2D = pending?.prevLegacy2D ?? this.activeFieldMode === 'legacy2d';
+        if (pending && this.activeScenePlaceSeq === null) this.activeScenePlaceSeq = pending.prevActiveScenePlaceSeq;
+      }
+      const reason = data.reason;
+      this.cb.onFieldRefused?.(reason === 'dungeon' || reason === 'inn' || reason === 'busy' ? reason : 'invalid');
     } else if (data.type === 'channel') {
       const meta = this.readPlaceMeta(data);
       if (Array.isArray(data.players)) {
@@ -317,8 +340,21 @@ export class PlazaNetworkClient {
   }
 
   private applyPlaceMeta(meta: PlaceTransitionMeta, inRoom: boolean) {
+    this.pendingFieldEnter = null;
+    this.pendingFieldEnterCount = 0;
+    const fieldChanged = !inRoom && meta.fieldId !== this.activeFieldId;
+    const placeChanged = meta.placeSeq !== this.placeSeq || fieldChanged || meta.fieldMode !== this.activeFieldMode;
     this.activeFieldMode = meta.fieldMode;
     this.activeFieldId = meta.fieldId;
+    if (!inRoom) {
+      // Outdoors: what the server says is the field a reconnect must return to.
+      this.desiredLegacy2D = meta.fieldMode === 'legacy2d';
+      this.desiredFieldId = meta.fieldMode === 'field25d' && meta.fieldId ? meta.fieldId : 'solaris_plaza';
+    }
+    if (fieldChanged) {
+      this.position = '';
+      this.sentPosition = '';
+    }
     if (meta.fieldMode === 'field25d' || (inRoom && this.field25D?.enabled && !this.forcedLegacy && meta.placeSeq > 0)) {
       this.protocolHasPlaceSeq = true;
     } else if (!inRoom && meta.fieldMode === 'legacy2d') {
@@ -328,8 +364,11 @@ export class PlazaNetworkClient {
       this.sentPosition = '';
     }
     this.placeSeq = meta.placeSeq;
-    this.moveSeq = 0;
-    this.lastSentMoveKey = '';
+    // An idempotent same-place reply keeps the move sequence continuous so later moves are not rejected as stale.
+    if (placeChanged) {
+      this.moveSeq = 0;
+      this.lastSentMoveKey = '';
+    }
     this.activeScenePlaceSeq = null;
   }
 
@@ -368,6 +407,8 @@ export class PlazaNetworkClient {
     this.forcedLegacy = true;
     this.activeFieldMode = 'legacy2d';
     this.activeFieldId = null;
+    this.desiredFieldId = 'solaris_plaza';
+    this.desiredLegacy2D = true;
     this.protocolHasPlaceSeq = false;
     this.activeScenePlaceSeq = null;
     this.position = '';
@@ -409,6 +450,38 @@ export class PlazaNetworkClient {
   public watch(list: PlazaList | null) {
     this.watching = list;
     this.send({ type: 'watch', list });
+  }
+
+  /**
+   * Asks the server to move this player to another outdoor field. The answer arrives as a `place` message
+   * (or `onFieldRefused`). Returns false when the request could not be sent.
+   */
+  public enterField(fieldId: FieldMapId, preferLegacy2D = false): boolean {
+    const hadPending = this.pendingFieldEnter !== null;
+    const prevDesired = { fieldId: this.desiredFieldId, legacy: this.desiredLegacy2D };
+    const snapshot = this.pendingFieldEnter ?? {
+      prevFieldId: this.desiredFieldId,
+      prevLegacy2D: this.desiredLegacy2D,
+      prevActiveScenePlaceSeq: this.activeScenePlaceSeq,
+    };
+    this.desiredFieldId = fieldId;
+    this.desiredLegacy2D = preferLegacy2D;
+    if (!hadPending) this.pendingFieldEnter = snapshot;
+    if (!this.send({ type: 'field_enter', fieldId, ...(preferLegacy2D && { legacy2d: true }) })) {
+      this.desiredFieldId = prevDesired.fieldId;
+      this.desiredLegacy2D = prevDesired.legacy;
+      if (!hadPending) {
+        this.pendingFieldEnter = null;
+        this.activeScenePlaceSeq = snapshot.prevActiveScenePlaceSeq;
+      }
+      return false;
+    }
+    this.pendingFieldEnterCount++;
+    this.activeScenePlaceSeq = null;
+    this.position = '';
+    this.sentPosition = '';
+    this.lastSentMoveKey = '';
+    return true;
   }
 
   public changeChannel = (channel: number) => this.send({ type: 'channel', channel });

@@ -34,9 +34,11 @@ import {
   Heart,
   PartyPopper,
   Armchair,
+  Pickaxe,
 } from 'lucide-react';
-import type { CharacterProfile, ChatMessage, EmoteId, QuestState } from '@moratorium/shared';
-import { STARTER_CLASSES, computeCombatPower, questsOfPeriod } from '@moratorium/shared';
+import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
+import { STARTER_CLASSES, computeCombatPower, maxLifeExpForLevel, miningPowerForLifeLevel, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
+import type { MiningHudSnapshot } from '../game/mineController';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 import { formatLeft, useNow } from './time';
@@ -89,7 +91,69 @@ interface Props {
   onOpenBossRaid: () => void;
   onTriggerSunset: () => void;
   onToggleBgm: () => void;
+  activeFieldId: FieldMapId;
+  miningHud: MiningHudSnapshot | null;
+  onEnterMine: () => void;
+  onLeaveMine: () => void;
+  onTriggerMine: () => void;
+  onCancelMine: () => void;
 }
+
+/** Compact life-level strip (Ledger tokens only). */
+const LifeBar: React.FC<{ profile: CharacterProfile; className?: string }> = ({ profile, className }) => {
+  const lv = profile.lifeLevel ?? 1;
+  const exp = profile.lifeExp ?? 0;
+  const max = maxLifeExpForLevel(lv);
+  const pct = lv >= LIFE_MAX_LEVEL ? 100 : Math.min(100, Math.round((exp / Math.max(1, max)) * 100));
+  return (
+    <div className={`ph-life ${className ?? ''}`} aria-label="생활 레벨">
+      <div className="ph-life-row">
+        <b>생활 Lv.{lv}</b>
+        <span>채굴력 {miningPowerForLifeLevel(lv)}</span>
+        <span className="ph-life-exp">{lv >= LIFE_MAX_LEVEL ? 'MAX' : `${exp}/${max}`}</span>
+      </div>
+      <div className="ui-track" role="progressbar" aria-label="생활 경험치" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+};
+
+/** Bottom mining action widget + pickup toast. Pointer-events only on the interactive card. */
+const MineDock: React.FC<{
+  hud: MiningHudSnapshot | null;
+  onTrigger: () => void;
+  onCancel: () => void;
+  className: string;
+}> = ({ hud, onTrigger, onCancel, className }) => (
+  <div className={`ph-mine-dock ${className}`}>
+    {hud?.recentDrop && (
+      <div key={hud.recentDrop.id} className="ph-mine-toast ui-panel pointer-events-none" role="status">
+        <i className="ph-mine-dot" style={{ background: hud.recentDrop.color }} />
+        {hud.recentDrop.text}
+      </div>
+    )}
+    {hud?.activeNode ? (
+      <div className="ph-mine-card ui-panel pointer-events-auto">
+        <div className="ph-mine-info">
+          <b>{hud.activeNode.name}</b>
+          <span>{hud.activeNode.hp}/{hud.activeNode.maxHp}</span>
+          <div className="ui-track" role="progressbar" aria-label="광맥 체력" aria-valuenow={hud.activeNode.hp} aria-valuemin={0} aria-valuemax={hud.activeNode.maxHp}>
+            <span style={{ width: `${Math.max(0, (hud.activeNode.hp / hud.activeNode.maxHp) * 100)}%` }} />
+          </div>
+        </div>
+        <button type="button" className="ui-btn-sub ph-mine-btn" onClick={onCancel}>중단</button>
+      </div>
+    ) : hud?.nearbyNode ? (
+      <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={onTrigger}>
+        <Pickaxe className="w-4 h-4" />
+        [Z] 채굴 시작
+      </button>
+    ) : (
+      <div className="ph-mine-hint ui-panel pointer-events-none">광맥 가까이에서 Z 키로 채굴 · 이동하면 중단</div>
+    )}
+  </div>
+);
 
 const EMOTES: { id: EmoteId; label: string; icon: React.ReactNode }[] = [
   { id: 'wave', label: '인사', icon: <Hand /> },
@@ -171,7 +235,15 @@ export const PlazaHUD: React.FC<Props> = ({
   onEnterDungeon,
   onOpenBossRaid,
   onTriggerSunset,
+  activeFieldId,
+  miningHud,
+  onEnterMine,
+  onLeaveMine,
+  onTriggerMine,
+  onCancelMine,
 }) => {
+  const inMine = activeFieldId === 'solaris_mine' && !innRoom;
+  const inPlaza = activeFieldId === 'solaris_plaza' && !innRoom;
   const [chatInput, setChatInput] = useState('');
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [emoteOpen, setEmoteOpen] = useState(false);
@@ -391,10 +463,16 @@ export const PlazaHUD: React.FC<Props> = ({
             >
               <span style={{ width: `${expPct}%` }} />
             </div>
+            {inMine && <LifeBar profile={profile} className="ph-life-pc" />}
           </section>
 
           {/* Top-center: borrowed-day pill */}
-          {innRoom ? (
+          {inMine ? (
+            <div className="ph-time ph-room-left ui-panel pointer-events-auto">
+              <span>잔광 채굴 광산</span>
+              <button type="button" onClick={onLeaveMine} style={{ minHeight: 40, minWidth: 44 }}>광장으로</button>
+            </div>
+          ) : innRoom ? (
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
               <span>{innRoom.room}호실 · <RoomLeft stay={innRoom} /></span>
               <button type="button" onClick={onLeaveInn}>나가기</button>
@@ -437,6 +515,8 @@ export const PlazaHUD: React.FC<Props> = ({
           </div>
 
           {/* Right: quest tracker + content entry */}
+          {inMine && <MineDock hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
+          {!inMine && (
           <div className="ph-right pointer-events-auto">
             {!compactHud && (
               <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
@@ -468,8 +548,15 @@ export const PlazaHUD: React.FC<Props> = ({
               <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
               보스 레이드
             </button>
+            {inPlaza && (
+              <button type="button" onClick={onEnterMine} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 40 }}>
+                <Pickaxe />
+                채굴 광산
+              </button>
+            )}
             <EventBanner profile={profile} onOpen={onOpenEvents} className="ph-event-banner" />
           </div>
+          )}
 
           <div className="ph-bottom">
             {/* Bottom-left: chat (full panel, or one-line preview on short landscape) */}
@@ -627,10 +714,21 @@ export const PlazaHUD: React.FC<Props> = ({
                       {profile.starShards}
                     </span>
                   </div>
+                  {inMine && <LifeBar profile={profile} className="ph-life-mobile" />}
                 </div>
               </div>
             </section>
-            {innRoom ? (
+            {inMine ? (
+              <button
+                type="button"
+                onClick={onLeaveMine}
+                className="ui-panel pointer-events-auto min-h-[44px] px-2 rounded-full! text-[12px] font-extrabold leading-tight flex flex-col items-center justify-center cursor-pointer"
+                aria-label="광장으로 돌아가기"
+              >
+                <span className="text-[10.5px] font-semibold text-ui-text-2">잔광 광산</span>
+                광장으로
+              </button>
+            ) : innRoom ? (
               <button
                 type="button"
                 onClick={onLeaveInn}
@@ -661,8 +759,10 @@ export const PlazaHUD: React.FC<Props> = ({
                 CH.{currentChannel}
               </button>
             )}
-            <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
+            {!inMine && <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />}
           </div>
+
+          {inMine && !mobileChatOpen && <MineDock hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
 
           {/* Chat preview or expanded chat */}
           <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">
@@ -748,15 +848,29 @@ export const PlazaHUD: React.FC<Props> = ({
                 ))}
               </div>
             ) : (
-              <nav aria-label="주 행동" className="ui-panel grid grid-cols-3 gap-1 p-1">
-                <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inMine ? 'grid-cols-2' : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {inMine && (
+                  <button type="button" onClick={onLeaveMine} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+                    <Sun className="w-[18px] h-[18px]" />
+                    <span>광장으로</span>
+                  </button>
+                )}
+                {!inMine && <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
                   <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px]" />} />
                   <span>보스</span>
-                </button>
-                <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
-                  <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
-                  <span>일던</span>
-                </button>
+                </button>}
+                {!inMine && (
+                  <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
+                    <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
+                    <span>일던</span>
+                  </button>
+                )}
+                {inPlaza && (
+                  <button type="button" onClick={onEnterMine} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+                    <Pickaxe className="w-[18px] h-[18px]" />
+                    <span>광산</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-mobile-menu-toggle

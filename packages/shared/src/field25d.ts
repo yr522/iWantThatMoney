@@ -13,6 +13,8 @@
  *   plus its static image assets.
  */
 
+import type { FieldMiningConfig } from './life.js';
+
 export type FieldMode = 'legacy2d' | 'field25d';
 
 export interface FieldPoint {
@@ -145,6 +147,8 @@ export interface FieldMapDef {
   colliders: readonly FieldCollider[];
   props: readonly FieldPropDef[];
   npcs: readonly FieldNpcAnchor[];
+  /** Present only on fields where ore veins can spawn (see life.ts). */
+  mining?: FieldMiningConfig;
 }
 
 export type FieldMoveRejectReason = 'bounds' | 'collision' | 'speed' | 'coord' | 'seq' | 'rate';
@@ -314,6 +318,38 @@ const SOLARIS_PLAZA_NPCS: readonly FieldNpcAnchor[] = [
   { id: 'npc_valen', x: 2.8, z: -17.4, facing: -1 },
 ];
 
+const SOLARIS_MINE_COLLIDERS: readonly FieldCollider[] = [
+  { id: 'mine_exit', x: 0, z: -700, halfX: 140, halfZ: 40 },
+  { id: 'pillar_nw', x: -820, z: -580, halfX: 55, halfZ: 45 },
+  { id: 'pillar_ne', x: 820, z: -580, halfX: 55, halfZ: 45 },
+  { id: 'pillar_sw', x: -820, z: 580, halfX: 55, halfZ: 45 },
+  { id: 'pillar_se', x: 820, z: 580, halfX: 55, halfZ: 45 },
+];
+
+const minePillar = (corner: 'nw' | 'ne' | 'sw' | 'se', x: number, z: number): FieldPropDef => ({
+  id: `mine-pillar-${corner}`,
+  tex: 'procedural:mine_pillar',
+  x, z, height: 4.8, aspect: 0.48,
+  shadowRx: 0.7, shadowRz: 0.45,
+  occludePlayer: true, colliderId: `pillar_${corner}`,
+});
+
+const SOLARIS_MINE_PROPS: readonly FieldPropDef[] = [
+  {
+    id: 'mine-exit-arch',
+    tex: 'procedural:mine_exit_arch',
+    x: 0, z: -6.9, height: 4.6, aspect: 0.85,
+    shadowRx: 2.0, shadowRz: 0.9,
+    action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
+    occludePlayer: true, colliderId: 'mine_exit',
+    label: '☀ 광장으로 돌아가기', portalGlow: true,
+  },
+  minePillar('nw', -8.2, -5.8),
+  minePillar('ne', 8.2, -5.8),
+  minePillar('sw', -8.2, 5.8),
+  minePillar('se', 8.2, 5.8),
+];
+
 export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
@@ -364,6 +400,46 @@ export const FIELD_MAPS = {
     props: SOLARIS_PLAZA_PROPS,
     npcs: SOLARIS_PLAZA_NPCS,
   },
+  solaris_mine: {
+    id: 'solaris_mine',
+    name: '잔광 채굴 광산',
+    version: 1,
+    units: 100,
+    bounds: { minX: -950, maxX: 950, minZ: -750, maxZ: 750 },
+    walkSpeed: 4.5,
+    actorRadius: { halfX: 29, halfZ: 25 },
+    spawns: {
+      default: { x: 0, z: -460 },
+      fromInn: { x: 0, z: -460 },
+      spreadX: 80,
+      spreadZ: 40,
+    },
+    floor: { width: 30, depth: 26, texture: 'procedural:mine_floor', repeatX: 6, repeatZ: 5, mirrored: true },
+    backdrop: { texture: 'procedural:mine_wall', z: -11.5, width: 34, height: 14 },
+    camera: { fov: 37, minDist: 8, maxDist: 19, defaultDist: 13.5, pitchDeg: 35, followRate: 9 },
+    lighting: {
+      day: { sky: 0x1b1f2e, fog: 0x222738, tint: 0xf4ead8 },
+      sunset: { sky: 0x241d2c, fog: 0x2e2336, tint: 0xf0d6be },
+      twilight: { sky: 0x141724, fog: 0x1b1f30, tint: 0xd8dff0 },
+      fogNear: 18,
+      fogFar: 52,
+      hasSunsetHand: false,
+    },
+    colliders: SOLARIS_MINE_COLLIDERS,
+    props: SOLARIS_MINE_PROPS,
+    npcs: [],
+    mining: {
+      maxNodes: 6,
+      minNodeDistanceWorld: 3.0,
+      paddingWorld: 1.35,
+      spawnExclusionRadiusWorld: 2.2,
+      playerAvoidRadiusWorld: 1.7,
+      interactRangeWorld: 2.35,
+      firstSwingDelaySec: 0.25,
+      respawnSec: 4.5,
+      respawnRetrySec: 1.0,
+    },
+  },
 } as const satisfies Record<string, FieldMapDef>;
 
 export type FieldMapId = keyof typeof FIELD_MAPS;
@@ -402,6 +478,7 @@ export function validateFieldMap(map: FieldMapDef): void {
       }
     }
   }
+  if (map.mining) validateMiningConfig(map);
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
     throw new Error(`[field25d] default spawn is blocked in map "${map.id}"`);
   }
@@ -414,6 +491,26 @@ export function validateFieldMap(map: FieldMapDef): void {
       throw new Error(`[field25d] NPC "${npc.id}" anchor (${pt.x},${pt.z}) is blocked in map "${map.id}"`);
     }
   }
+}
+
+function validateMiningConfig(map: FieldMapDef): void {
+  const m = map.mining;
+  if (!m) return;
+  const fail = (what: string): never => {
+    throw new Error(`[field25d] invalid mining.${what} in map "${map.id}"`);
+  };
+  if (!Number.isSafeInteger(m.maxNodes) || m.maxNodes < 1) fail('maxNodes');
+  const positive = [
+    'minNodeDistanceWorld', 'spawnExclusionRadiusWorld', 'playerAvoidRadiusWorld', 'interactRangeWorld',
+    'firstSwingDelaySec', 'respawnSec', 'respawnRetrySec',
+  ] as const;
+  for (const key of positive) {
+    if (typeof m[key] !== 'number' || !Number.isFinite(m[key]) || !(m[key] > 0)) fail(key);
+  }
+  if (typeof m.paddingWorld !== 'number' || !Number.isFinite(m.paddingWorld) || m.paddingWorld < 0) fail('paddingWorld');
+  const paddedW = (map.bounds.maxX - map.bounds.minX) / map.units - 2 * m.paddingWorld;
+  const paddedD = (map.bounds.maxZ - map.bounds.minZ) / map.units - 2 * m.paddingWorld;
+  if (!(paddedW > m.minNodeDistanceWorld) || !(paddedD > m.minNodeDistanceWorld)) fail('paddingWorld (padded area too small)');
 }
 
 export function isFieldMapId(v: unknown): v is FieldMapId {

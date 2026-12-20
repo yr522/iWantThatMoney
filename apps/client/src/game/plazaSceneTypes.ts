@@ -1,6 +1,7 @@
 import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, PlazaPlayerSnapshot } from '@moratorium/shared';
 import { computeCombatPower } from '@moratorium/shared';
 import { NPC_POSTS, type TownAction } from './plazaTownLayout';
+import type { MineLootReward, MiningHudSnapshot } from './mineController';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
@@ -36,6 +37,14 @@ export interface PlazaSceneOptions {
   initialSelf?: FieldPoint & { facing?: 1 | -1 };
   /** Called if a 2.5D WebGL context is lost and fails to restore. */
   onContextLost?: () => void;
+  /** Mining HUD state (null when the scene closes). */
+  onMiningHudChange?: (snapshot: MiningHudSnapshot | null) => void;
+  /** A mined drop reached the player (granted exactly once; also fired when the scene closes with drops on the ground). */
+  onMiningLoot?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
+  onMiningExp?: (exp: number, sourceName: string) => void;
+  onFieldNotice?: (text: string) => void;
+  /** Clears a persistent emote (e.g. sitting) on the server when mining stands the player up. */
+  onEmoteClear?: () => void;
 }
 
 export interface PlazaSceneController {
@@ -54,6 +63,8 @@ export interface PlazaSceneController {
   captureCanvasDataUrl(): string;
   applyServerPosition(correction: ServerPositionCorrection): void;
   setPlaceSeq(placeSeq: number): void;
+  triggerMineAction?(): void;
+  cancelMining?(): void;
 }
 
 export const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>

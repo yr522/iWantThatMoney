@@ -104,7 +104,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             ) : hasChanges ? (
               '변경 사항 있음'
             ) : (
-              `${profile.advancedClass ?? cls.name} · Lv.${profile.level}`
+              `${profile.advancedClass ?? cls.name} · Lv.${profile.level} · 생활 Lv.${profile.lifeLevel ?? 1}`
             )}
           </span>
           <button

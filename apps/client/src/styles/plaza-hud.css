@@ -429,3 +429,38 @@
 }
 .ph-event-banner.is-compact svg { width: 14px; height: 14px; }
 .ph-event-banner.is-compact .ui-dot { top: 2px; right: 4px; width: 6px; height: 6px; }
+
+/* ---- Mining field (solaris_mine): life strip + action dock. Ledger tokens only. ---- */
+.ph-life { display: flex; flex-direction: column; gap: 3px; font-size: max(12px, calc(12 * var(--hu))); color: var(--ui-text); }
+.ph-life-row { display: flex; align-items: baseline; gap: 0.6em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ph-life-row b { font-weight: 800; }
+.ph-life-row span { color: var(--ui-text-2); }
+.ph-life-exp { margin-left: auto; }
+.ph-life .ui-track { height: max(4px, calc(5 * var(--hu))); }
+.ph-life-pc { margin-top: calc(6 * var(--hu)); padding-top: calc(6 * var(--hu)); border-top: 1px solid var(--ui-line); }
+.ph-life-mobile { margin-top: 6px; }
+
+.ph-mine-dock {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100% - 24px);
+}
+.ph-mine-dock.is-pc { bottom: calc(var(--ph-gap) + 54 * var(--hu)); }
+.ph-mine-dock.is-mobile { bottom: 136px; }
+.ph-mine-card { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; min-width: 220px; }
+.ph-mine-info { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: max(12px, calc(12 * var(--hu))); }
+.ph-mine-info b { font-weight: 800; white-space: nowrap; }
+.ph-mine-info span { font-variant-numeric: tabular-nums; color: var(--ui-text-2); }
+.ph-mine-info .ui-track { grid-column: 1 / -1; height: 6px; }
+.ph-mine-btn { min-height: 44px; min-width: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 800; }
+.ph-mine-hint { padding: 6px 12px; font-size: max(12px, calc(12 * var(--hu))); color: var(--ui-text-2); white-space: nowrap; }
+.ph-mine-toast { display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px; border-radius: 9999px; font-size: max(12px, calc(12 * var(--hu))); font-weight: 700; animation: ph-mine-pop 0.2s ease-out; }
+.ph-mine-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--ui-line-strong); display: inline-block; }
+@keyframes ph-mine-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ph-mine-toast { animation: none; } }

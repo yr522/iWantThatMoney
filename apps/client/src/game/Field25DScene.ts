@@ -12,12 +12,15 @@ import {
   FIELD_MAPS,
   decodeFieldCoord,
   findSafeSpawn,
+  findStandingPointForNodeWorld,
   snapClearWireCoord,
   stepFieldMove,
 } from '@moratorium/shared';
 import { CURSORS } from '../cursors';
 import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { MineFieldController } from './mineController';
+import { createProceduralFieldTexture } from './mineVisuals';
 import {
   AMBIENT_NPCS,
   playerLabel,
@@ -160,6 +163,9 @@ export class Field25DScene implements PlazaSceneController {
   private renderFailedIds = new Set<string>();
   private blockedIds = new Set<string>();
   private selfActor!: ActorRuntime;
+  private mineCtrl: MineFieldController | null = null;
+  private mineAlphaTextures: THREE.Texture[] = [];
+  private selfLifeLevel = 1;
 
   private portalGlowMesh: THREE.Mesh | null = null;
   private portalPulse = 0;
@@ -213,6 +219,7 @@ export class Field25DScene implements PlazaSceneController {
     this.camDist = this.map.camera.defaultDist;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.skyColor.setHex(this.map.lighting.day.sky);
+    this.selfLifeLevel = opts.profile.lifeLevel ?? 1;
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -340,6 +347,31 @@ export class Field25DScene implements PlazaSceneController {
     this.camTargetZ = this.selfActor.z;
     this.updateCamera(1);
 
+    if (this.map.mining && this.overlayEl) {
+      this.mineCtrl = new MineFieldController({
+        scene: this.scene,
+        unitPlane: this.unitPlane,
+        shadowGeo: this.shadowGeo,
+        shadowMat: this.shadowMat,
+        overlayEl: this.overlayEl,
+        map: this.map,
+        cfg: this.map.mining,
+        initialLifeLevel: this.selfLifeLevel,
+        onHudChange: (h) => this.opts.onMiningHudChange?.(h),
+        onLootCollected: (r) => this.opts.onMiningLoot?.(r),
+        onExpGain: (exp, name) => this.opts.onMiningExp?.(exp, name),
+        onNotice: (t) => this.opts.onFieldNotice?.(t),
+      });
+      // Ore vein textures are procedural: register their alpha so transparent corners fall through to walking.
+      for (const tex of this.mineCtrl.getVeinTextures()) {
+        const mask = this.buildAlphaMask(tex);
+        if (mask) {
+          this.alphaMasks.set(tex, mask);
+          this.mineAlphaTextures.push(tex);
+        }
+      }
+    }
+
     for (const anchor of this.map.npcs) {
       const def = AMBIENT_NPCS.find((n) => n.id === anchor.id);
       if (!def) continue;
@@ -369,6 +401,20 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private async loadTexture(url: string, linear = false): Promise<THREE.Texture | null> {
+    if (url.startsWith('procedural:')) {
+      const tex = createProceduralFieldTexture(url.slice('procedural:'.length));
+      if (!tex) {
+        console.warn(`[field25d] unknown procedural texture: ${url}`);
+        return null;
+      }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+      tex.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+      this.ownedTextures.push(tex);
+      const mask = this.buildAlphaMask(tex);
+      if (mask) this.alphaMasks.set(tex, mask);
+      return tex;
+    }
     return new Promise((resolve) => {
       const loader = new THREE.TextureLoader();
       loader.load(
@@ -860,6 +906,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   public updateSelfProfile(profile: CharacterProfile) {
+    this.selfLifeLevel = profile.lifeLevel ?? 1;
     if (!this.selfActor) return;
     this.selfActor.nameEl.textContent = playerLabel(profile);
     this.blockedIds = new Set(profile.blockedIds ?? []);
@@ -903,6 +950,7 @@ export class Field25DScene implements PlazaSceneController {
   public playSelfEmote(emote: EmoteId): EmoteId | null {
     const self = this.selfActor;
     if (!self || MOVE_KEYS.some((k) => this.keys.has(k))) return null;
+    this.mineCtrl?.cancelMining();
     this.clickTarget = null;
     self.moving = false;
     this.emitMoveSync(false);
@@ -1006,6 +1054,11 @@ export class Field25DScene implements PlazaSceneController {
       self.z = rz;
       if (clearClick) this.clickTarget = null;
     }
+    if (this.mineCtrl?.isMining()) {
+      const pos = this.mineCtrl.getActiveNodePos();
+      const range = this.map.mining?.interactRangeWorld ?? 0;
+      if (hardPlaceReset || !pos || Math.hypot(pos.x - self.x, pos.z - self.z) > range) this.mineCtrl.cancelMining();
+    }
     self.facing = correction.facing;
     if (!correction.moving) self.moving = false;
     this.lastSyncedWire = snapClearWireCoord(this.map, self.x, self.z);
@@ -1018,6 +1071,7 @@ export class Field25DScene implements PlazaSceneController {
 
   private clearHeldInput() {
     this.keys.clear();
+    this.mineCtrl?.cancelMining();
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
       this.selfActor.moving = false;
@@ -1027,9 +1081,59 @@ export class Field25DScene implements PlazaSceneController {
 
   private handleKeyDown(e: KeyboardEvent) {
     if (this.inputPaused) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.isComposing) return;
+    if (this.mineCtrl) {
+      if (this.canUseMineKey(e, target)) {
+        this.triggerMineAction();
+        return;
+      }
+      if (e.code === 'KeyZ') return;
+      if (MOVE_KEYS.includes(e.code)) this.mineCtrl.cancelMining();
+    }
     this.keys.add(e.code);
+  }
+
+  /** Z only mines for a plain, non-repeated press outside text fields and IME composition. */
+  private canUseMineKey(e: KeyboardEvent, target: HTMLElement | null): boolean {
+    if (e.code !== 'KeyZ' || this.inputPaused) return false;
+    if (e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    const tag = target?.tagName;
+    return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable);
+  }
+
+  /** Starts mining the nearest in-range vein; ignored while already mining (no accidental cancel). */
+  public triggerMineAction() {
+    const ctrl = this.mineCtrl;
+    const self = this.selfActor;
+    if (!ctrl || !self || this.inputPaused || ctrl.isMining()) return;
+    this.beginMining(self.x, self.z);
+  }
+
+  private beginMining(x: number, z: number, nodeId?: string): boolean {
+    const ctrl = this.mineCtrl;
+    const self = this.selfActor;
+    if (!ctrl || !self) return false;
+    const res = ctrl.tryStartMining(x, z, this.selfLifeLevel, nodeId);
+    if (!res.started) return false;
+    if (self.emote === 'sit') {
+      this.setEmote(self, null);
+      this.opts.onEmoteClear?.();
+    }
+    this.clickTarget = null;
+    this.keys.clear();
+    if (typeof res.faceX === 'number' && Math.abs(res.faceX - self.x) > 0.05) self.facing = res.faceX >= self.x ? 1 : -1;
+    if (self.moving) {
+      self.moving = false;
+      this.emitMoveSync(false);
+    }
+    return true;
+  }
+
+  public cancelMining() {
+    this.mineCtrl?.cancelMining();
   }
 
   private handleKeyUp(e: KeyboardEvent) {
@@ -1048,6 +1152,10 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private pickVisibleHit(): HitTarget | null {
+    return this.pickVisibleHitEntry()?.target ?? null;
+  }
+
+  private pickVisibleHitEntry(): { target: HitTarget; distance: number } | null {
     const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
     for (const hit of hits) {
       if (!hit.object.visible || !hit.uv) continue;
@@ -1082,7 +1190,7 @@ export class Field25DScene implements PlazaSceneController {
           }
         }
       }
-      return target;
+      return { target, distance: hit.distance };
     }
     return null;
   }
@@ -1094,7 +1202,31 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.setPointerFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    this.renderer.domElement.style.cursor = this.pickVisibleHit() ? CURSORS.pointer : CURSORS.default;
+    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() ? CURSORS.pointer : CURSORS.default;
+  }
+
+  /** Nearest ore vein under the pointer (alpha-masked), unless a closer scene object blocks it. */
+  private pickMineNode(): string | null {
+    const ctrl = this.mineCtrl;
+    if (!ctrl) return null;
+    const hits = this.raycaster.intersectObjects(ctrl.getInteractiveMeshes(), false);
+    for (const hit of hits) {
+      if (!hit.object.visible || !hit.uv) continue;
+      const mat = (hit.object as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      const mask = mat.map ? this.alphaMasks.get(mat.map) : undefined;
+      if (mask) {
+        const px = Math.max(0, Math.min(mask.w - 1, Math.floor(hit.uv.x * mask.w)));
+        const py = Math.max(0, Math.min(mask.h - 1, Math.floor((1 - hit.uv.y) * mask.h)));
+        if (mask.alpha[py * mask.w + px] < ALPHA_PICK_THRESHOLD) continue;
+      }
+      const id = ctrl.getNodeIdForMesh(hit.object);
+      if (!id) continue;
+      // A visible (alpha-passing) foreground prop/NPC/player in front of the vein wins.
+      const front = this.pickVisibleHitEntry();
+      if (front && front.distance < hit.distance) return null;
+      return id;
+    }
+    return null;
   }
 
   private handlePointerUp(e: PointerEvent) {
@@ -1107,6 +1239,28 @@ export class Field25DScene implements PlazaSceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
     const target = this.pickVisibleHit();
+    if (this.mineCtrl) {
+      const nodeId = this.pickMineNode();
+      if (nodeId) {
+        if (this.mineCtrl.getActiveNodeId() === nodeId) return;
+        this.mineCtrl.cancelMining();
+        const self = this.selfActor;
+        if (self && this.beginMining(self.x, self.z, nodeId)) return;
+        const pos = this.mineCtrl.getNodePos(nodeId);
+        if (pos && self) {
+          // Out of range: walk to the front (camera side) of the vein.
+          const { bounds, units } = this.map;
+          const stand = findStandingPointForNodeWorld(this.map, pos.x, pos.z);
+          const goal = stand ?? { x: pos.x + Math.sign(self.x - pos.x || 1) * 0.9, z: pos.z };
+          this.clickTarget = {
+            x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, goal.x)),
+            z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, goal.z)),
+          };
+        }
+        return;
+      }
+      this.mineCtrl.cancelMining();
+    }
     if (target) {
       if (target.kind === 'prop' && target.action) {
         this.runTownAction(target.action);
@@ -1178,6 +1332,7 @@ export class Field25DScene implements PlazaSceneController {
     this.updateActors(dt);
     this.updateCamera(dt);
     this.updateOcclusion();
+    this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
 
     if (this.portalGlowMesh) {
       this.portalPulse += dt * 3;
@@ -1419,6 +1574,7 @@ export class Field25DScene implements PlazaSceneController {
     if (!this.overlayEl) return;
     const cssW = this.renderer.domElement.clientWidth || 1;
     const cssH = this.renderer.domElement.clientHeight || 1;
+    this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
 
     for (const actor of this.actors.values()) {
       if (!actor.visible) {
@@ -1514,6 +1670,8 @@ export class Field25DScene implements PlazaSceneController {
     this.ownedMaterials = [];
     for (const t of this.ownedTextures) t.dispose();
     this.ownedTextures = [];
+    for (const t of this.mineAlphaTextures) this.alphaMasks.delete(t);
+    this.mineAlphaTextures = [];
     this.alphaMasks.clear();
     this.customTextures = null;
     this.overlayEl?.remove();
@@ -1550,6 +1708,12 @@ export class Field25DScene implements PlazaSceneController {
       canvas.removeEventListener('wheel', this.onWheelBound);
       canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
       canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    }
+    if (this.mineCtrl) {
+      this.mineCtrl.flushLootOnDestroy();
+      this.mineCtrl.dispose();
+      this.mineCtrl = null;
+      this.opts.onMiningHudChange?.(null);
     }
     this.disposeResources();
   }

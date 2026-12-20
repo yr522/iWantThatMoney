@@ -311,4 +311,58 @@ check('F13 float boundary round-trip (-1749/100*100) stays flush and blocked', (
   }
 });
 
+// ── solaris_mine ──
+const mine = FIELD_MAPS.solaris_mine;
+
+check('solaris_mine passes validateFieldMap with clear spawns and linked colliders', () => {
+  validateFieldMap(mine);
+  assert.equal(isFieldMapId('solaris_mine'), true);
+  assert.equal(isFieldPointClear(mine, mine.spawns.default.x, mine.spawns.default.z), true);
+  assert.equal(isFieldPointClear(mine, mine.spawns.fromInn.x, mine.spawns.fromInn.z), true);
+  assert.equal(findSafeSpawn(mine).x, mine.spawns.default.x);
+  const colliderIds = new Set(mine.colliders.map((c) => c.id));
+  for (const prop of mine.props) if (prop.colliderId) assert.equal(colliderIds.has(prop.colliderId), true, prop.id);
+  assert.equal(mine.props.find((p) => p.id === 'mine-exit-arch').action, 'leave_mine');
+});
+
+check('solaris_mine wall sliding stays inside bounds and flush on the exit arch', () => {
+  // Walk north into the arch collider: blocked on Z, X free to slide along its face.
+  const arch = mine.colliders.find((c) => c.id === 'mine_exit');
+  const faceZ = (arch.z + arch.halfZ + mine.actorRadius.halfZ) / mine.units;
+  const hit = stepFieldMove(mine, 0, faceZ + 0.2, 0, -1);
+  assert.equal(hit.blockedZ, true);
+  assert.equal(hit.z, faceZ);
+  const slide = stepFieldMove(mine, 0, faceZ, 0.5, -0.5);
+  assert.equal(slide.blockedZ, true);
+  assert.equal(slide.x, 0.5);
+  // World edges clamp exactly to the bounds.
+  const east = stepFieldMove(mine, 9.4, 0, 5, 0);
+  assert.equal(east.x, mine.bounds.maxX / mine.units);
+  assert.equal(east.blockedX, true);
+  const south = stepFieldMove(mine, 0, 7.4, 0, 5);
+  assert.equal(south.z, mine.bounds.maxZ / mine.units);
+  // Corner pillar blocks horizontal walking at its row.
+  const pillar = mine.colliders.find((c) => c.id === 'pillar_nw');
+  const faceX = (pillar.x - pillar.halfX - mine.actorRadius.halfX) / mine.units;
+  const side = stepFieldMove(mine, faceX - 0.3, pillar.z / mine.units, 1, 0);
+  assert.equal(side.blockedX, true);
+  assert.equal(side.x, faceX);
+});
+
+check('validateFieldMap rejects invalid mining configs', () => {
+  const bad = (patch) => ({ ...mine, mining: { ...mine.mining, ...patch } });
+  validateFieldMap(bad({ paddingWorld: 0 }));
+  for (const patch of [
+    { maxNodes: 0 }, { maxNodes: 2.5 }, { maxNodes: Number.NaN }, { maxNodes: Number.MAX_SAFE_INTEGER + 2 },
+    { minNodeDistanceWorld: 0 }, { minNodeDistanceWorld: -1 }, { minNodeDistanceWorld: Number.POSITIVE_INFINITY },
+    { paddingWorld: -0.1 }, { paddingWorld: Number.NaN },
+    { spawnExclusionRadiusWorld: 0 }, { playerAvoidRadiusWorld: Number.NaN }, { interactRangeWorld: -2 },
+    { firstSwingDelaySec: 0 }, { respawnSec: Number.NaN }, { respawnRetrySec: -1 },
+    { paddingWorld: 8 }, { minNodeDistanceWorld: 40 },
+  ]) {
+    assert.throws(() => validateFieldMap(bad(patch)), /mining/, JSON.stringify(patch));
+  }
+  validateFieldMap({ ...mine, mining: undefined });
+});
+
 console.log(`\nALL ${passed} field25d tests PASSED.`);

@@ -36,6 +36,14 @@ export interface FieldCollider {
   halfZ: number;
 }
 
+/** Normalized texture UV hit region (`v=0` bottom/ground, `v=1` top). */
+export interface FieldUvRect {
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+}
+
 /** Static billboard/building/prop rendered standing on its bottom-center pivot. */
 export interface FieldPropDef {
   id: string;
@@ -53,6 +61,8 @@ export interface FieldPropDef {
   flip?: boolean;
   /** Interactive town action id (matches TownAction in client). */
   action?: string;
+  /** Tight normalized UV hit region for interactive props (combined with pixel alpha mask). */
+  hitRect?: FieldUvRect;
   /** Fade when positioned between the local player and camera. */
   occludePlayer?: boolean;
   /** Optional linked collider id in `map.colliders`. */
@@ -196,7 +206,8 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
     tex: `${TOWN_ART}obj-afterglow-gate.png`,
     x: 0, z: -20, height: 6.0, aspect: 0.6714,
     shadowRx: 2.2, shadowRz: 1.0,
-    action: 'dungeon', occludePlayer: true, colliderId: 'gate',
+    action: 'dungeon', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
+    occludePlayer: true, colliderId: 'gate',
     label: '⚔️ 잔광 던전 입장', portalGlow: true,
   },
   {
@@ -204,56 +215,64 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
     tex: `${TOWN_ART}bld-guild-hall.png`,
     x: -8, z: -9, height: 8.2, aspect: 0.825,
     shadowRx: 3.6, shadowRz: 1.35,
-    action: 'quest', occludePlayer: true, colliderId: 'guild',
+    action: 'quest', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
+    occludePlayer: true, colliderId: 'guild',
   },
   {
     id: 'bld-forge',
     tex: `${TOWN_ART}bld-forge.png`,
     x: -15, z: -3, height: 6.8, aspect: 0.7679,
     shadowRx: 2.8, shadowRz: 1.25,
-    action: 'enhance', occludePlayer: true, colliderId: 'forge',
+    action: 'enhance', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
+    occludePlayer: true, colliderId: 'forge',
   },
   {
     id: 'bld-general-store',
     tex: `${TOWN_ART}bld-general-store.png`,
     x: -13, z: 6.5, height: 6.6, aspect: 0.7446,
     shadowRx: 2.6, shadowRz: 1.2,
-    action: 'shop', occludePlayer: true, colliderId: 'general_store',
+    action: 'shop', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
+    occludePlayer: true, colliderId: 'general_store',
   },
   {
     id: 'bld-tailor',
     tex: `${TOWN_ART}bld-tailor.png`,
     x: 8, z: -9, height: 7.0, aspect: 0.8536,
     shadowRx: 3.1, shadowRz: 1.25,
-    action: 'wardrobe', occludePlayer: true, colliderId: 'tailor',
+    action: 'wardrobe', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
+    occludePlayer: true, colliderId: 'tailor',
   },
   {
     id: 'bld-inn',
     tex: `${TOWN_ART}bld-inn.png`,
     x: 15, z: -3, height: 7.8, aspect: 0.8071,
     shadowRx: 3.3, shadowRz: 1.3,
-    action: 'inn', occludePlayer: true, colliderId: 'inn',
+    action: 'inn', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
+    occludePlayer: true, colliderId: 'inn',
   },
   {
     id: 'obj-notice-board',
     tex: `${TOWN_ART}obj-notice-board.png`,
     x: 4.2, z: -13.5, height: 3.0, aspect: 0.7964,
     shadowRx: 1.2, shadowRz: 0.55,
-    action: 'quest', occludePlayer: true, colliderId: 'notice_board',
+    action: 'quest', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.08, maxV: 0.82 },
+    occludePlayer: true, colliderId: 'notice_board',
   },
   {
     id: 'obj-market-stall',
     tex: `${TOWN_ART}obj-market-stall.png`,
     x: 12.5, z: 6.5, height: 3.8, aspect: 0.9107,
     shadowRx: 1.9, shadowRz: 1.0,
-    action: 'market', occludePlayer: true, colliderId: 'market_stall',
+    action: 'market', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.0, maxV: 0.62 },
+    occludePlayer: true, colliderId: 'market_stall',
   },
   {
     id: 'obj-mailbox',
     tex: `${TOWN_ART}obj-mailbox.png`,
     x: -5.5, z: 5.5, height: 2.3, aspect: 0.4482,
     shadowRx: 0.65, shadowRz: 0.48,
-    action: 'postbox', occludePlayer: true, colliderId: 'mailbox',
+    action: 'postbox', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.0, maxV: 0.88 },
+    occludePlayer: true, colliderId: 'mailbox',
     label: '✉ 우체통',
   },
   // Street lamps
@@ -374,6 +393,13 @@ export function validateFieldMap(map: FieldMapDef): void {
     }
     if (p.colliderId && !colliderIds.has(p.colliderId)) {
       throw new Error(`[field25d] prop "${p.id}" references missing collider "${p.colliderId}" in map "${map.id}"`);
+    }
+    if (p.hitRect) {
+      const { minU, maxU, minV, maxV } = p.hitRect;
+      const validNums = [minU, maxU, minV, maxV].every((v) => typeof v === 'number' && Number.isFinite(v));
+      if (!validNums || minU < 0 || maxU > 1 || minU >= maxU || minV < 0 || maxV > 1 || minV >= maxV) {
+        throw new Error(`[field25d] invalid hitRect on prop "${p.id}" in map "${map.id}"`);
+      }
     }
   }
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {

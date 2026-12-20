@@ -68,6 +68,22 @@ check('validateFieldMap accepts solaris_plaza and rejects invalid definitions', 
     () => validateFieldMap({ ...map, spawns: { ...map.spawns, default: { x: 0, z: 0 } } }),
     /default spawn is blocked/,
   );
+  assert.throws(
+    () =>
+      validateFieldMap({
+        ...map,
+        props: [{ ...map.props[0], hitRect: { minU: 0.6, maxU: 0.4, minV: 0, maxV: 0.5 } }],
+      }),
+    /invalid hitRect/,
+  );
+  assert.throws(
+    () =>
+      validateFieldMap({
+        ...map,
+        props: [{ ...map.props[0], hitRect: { minU: 0.2, maxU: 0.8, minV: 0, maxV: 1.1 } }],
+      }),
+    /invalid hitRect/,
+  );
 });
 
 // ── F01–F12: Coordinates & Collisions ──

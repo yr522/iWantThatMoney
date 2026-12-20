@@ -20,9 +20,10 @@
 - **클라이언트 Three.js 지연 로딩 & 폴백** ([Field25DScene.ts](../apps/client/src/game/Field25DScene.ts), [plazaFeatureFlag.ts](../apps/client/src/game/plazaFeatureFlag.ts), [plazaSceneTypes.ts](../apps/client/src/game/plazaSceneTypes.ts), [plazaClient.ts](../apps/client/src/network/plazaClient.ts), [App.tsx](../apps/client/src/App.tsx))
   - 기능 플래그 우선순위: URL `?plaza=25d` / `?plaza=2d` → `VITE_PLAZA_25D=1` → 기본 `false`(기존 2D Pixi 광장 유지).
   - 청크 다운로드 전 `probeWebGLSupport()`(`failIfMajorPerformanceCaveat: true`)로 하드웨어 WebGL을 사전 확인하고, 미지원 시 Three.js 청크 없이 기존 2D 광장으로 즉시 폴백한다.
-  - 2.5D 야외 진입 시 `PIXI.Application`을 생성하지 않고 `Field25DScene`을 동적 `import()` 청크(`494.64 kB / gzip 126.04 kB`)로 분리 로딩한다. `preserveDrawingBuffer`를 제거하고 모바일 DPR 상한을 `1.5`로 낮췄으며, `webglcontextlost`는 탭이 보일 때만 `10초` 대기 후 폴백한다.
+  - 2.5D 야외 진입 시 `PIXI.Application`을 생성하지 않고 `Field25DScene`을 동적 `import()` 청크(`497.82 kB / gzip 127.07 kB`)로 분리 로딩한다. `preserveDrawingBuffer`를 제거하고 모바일 DPR 상한을 `1.5`로 낮췄으며, `webglcontextlost`는 탭이 보일 때만 `10초` 대기 후 폴백한다.
   - 한글 IME에서도 WASD 이동이 동작하도록 `e.code`(`KeyW` 등)를 사용하고, 비동기 `init()` 중 도착한 서버 위치 보정은 `pendingCorrection` 큐에 보관했다가 스폰 직후 적용한다.
   - 가림 오브젝트는 `opacity: 0.34` 전환 시 `alphaTest: 0.02`로 함께 낮추고 해제 시 `alphaTest: 0.35`로 복원한다. `pointercancel` 정리, 동일 크기 `resize()` 스킵, 프레임 오류 연속 3회 시 폴백, 원격 대거리 스냅, 변경 시에만 이름표/`appearanceKey` 갱신을 포함한다.
+  - 건물·소품·캐릭터 클릭/터치 판정(`pickVisibleHit`): 사각형 빌보드 전체 대신 ① 가림 반투명(`occluded`) 건물 클릭 통과, ② `FieldPropDef.hitRect`(정규화 UV 영역, `validateFieldMap` 검증) 제한(건물은 하단 중앙 출입구·정면부 `u: 0.22~0.78, v: 0~0.42`, 포털·가판대·게시판·우체통은 본체 비율), ③ 축소 알파 마스크(`maxDim=96`, 임계값 `90`/255, 절차적 픽셀 아바타는 64×96 캔버스 알파 직접 검사)를 적용해 투명 여백·지붕·가려진 건물 클릭이 뒤쪽 캐릭터나 바닥 이동으로 자연스럽게 통과하도록 개선했다.
   - `three@^0.171.0` 및 `@types/three@~0.171.0` 정렬.
 - **검증 현황 (2026-12-20)**
   - `npm run test:field25d`: 통과 (F01~F13, S01~S13, `validateFieldMap`, 60Hz→10Hz 코너 슬라이딩 시뮬레이션, `-1749/100*100` 부동소수점 경계 포함).

@@ -57,6 +57,14 @@ const PIXEL_CHAR_HEIGHT = 2.25;
 const PIXEL_CHAR_ASPECT = 64 / 96;
 const MAX_PENDING_MOVES = 16;
 const SNAP_ERROR_WIRE = 150;
+const ALPHA_PICK_THRESHOLD = 90;
+const ALPHA_MASK_MAX_DIM = 96;
+
+interface AlphaMask {
+  w: number;
+  h: number;
+  alpha: Uint8Array;
+}
 
 interface PropRuntime {
   def: FieldPropDef;
@@ -115,6 +123,7 @@ interface HitTarget {
   kind: 'prop' | 'npc' | 'player';
   id: string;
   action?: TownAction;
+  prop?: PropRuntime;
 }
 
 /**
@@ -137,6 +146,7 @@ export class Field25DScene implements PlazaSceneController {
   private ownedGeometries: THREE.BufferGeometry[] = [];
   private ownedMaterials: THREE.Material[] = [];
   private ownedTextures: THREE.Texture[] = [];
+  private alphaMasks = new Map<THREE.Texture, AlphaMask>();
   private customTextures: Record<CustomSpriteId, THREE.Texture> | null = null;
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -373,6 +383,8 @@ export class Field25DScene implements PlazaSceneController {
           tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
           tex.minFilter = linear ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
           this.ownedTextures.push(tex);
+          const mask = this.buildAlphaMask(tex);
+          if (mask) this.alphaMasks.set(tex, mask);
           resolve(tex);
         },
         undefined,
@@ -382,6 +394,30 @@ export class Field25DScene implements PlazaSceneController {
         },
       );
     });
+  }
+
+  private buildAlphaMask(tex: THREE.Texture): AlphaMask | null {
+    try {
+      const img = tex.image as { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number } | undefined;
+      const natW = img?.naturalWidth || img?.width || 0;
+      const natH = img?.naturalHeight || img?.height || 0;
+      if (!(natW > 0 && natH > 0)) return null;
+      const scale = Math.min(1, ALPHA_MASK_MAX_DIM / Math.max(natW, natH));
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const alpha = new Uint8Array(w * h);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3];
+      return { w, h, alpha };
+    } catch {
+      return null;
+    }
   }
 
   private async loadCustomSprites() {
@@ -517,9 +553,11 @@ export class Field25DScene implements PlazaSceneController {
         this.scene.add(sh);
       }
 
+      const runtimeProp: PropRuntime = { def, mesh, material: mat, width, occluded: false };
+
       if (def.action) {
         this.interactiveMeshes.push(mesh);
-        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, action: def.action as TownAction });
+        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, action: def.action as TownAction, prop: runtimeProp });
       }
 
       if (def.portalGlow) {
@@ -567,7 +605,8 @@ export class Field25DScene implements PlazaSceneController {
         this.overlayEl.appendChild(labelEl);
       }
 
-      this.props.push({ def, mesh, material: mat, width, occluded: false, labelEl });
+      runtimeProp.labelEl = labelEl;
+      this.props.push(runtimeProp);
     }
   }
 
@@ -590,7 +629,7 @@ export class Field25DScene implements PlazaSceneController {
       canvas = document.createElement('canvas');
       canvas.width = 64;
       canvas.height = 96;
-      ctx = canvas.getContext('2d');
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (ctx) drawPixelAvatar(ctx, snapshot.appearance, 'idle', 0, null);
       ownTexture = new THREE.CanvasTexture(canvas);
       ownTexture.colorSpace = THREE.SRGBColorSpace;
@@ -1011,10 +1050,38 @@ export class Field25DScene implements PlazaSceneController {
   private pickVisibleHit(): HitTarget | null {
     const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
     for (const hit of hits) {
-      if (!hit.object.visible) continue;
+      if (!hit.object.visible || !hit.uv) continue;
       const target = this.hitTargets.get(hit.object);
       if (!target) continue;
-      if ((target.kind === 'player' || target.kind === 'npc') && this.blockedIds.has(target.id)) continue;
+      const { x: u, y: v } = hit.uv;
+      if (target.kind === 'prop') {
+        if (target.prop?.occluded) continue;
+        const rect = target.prop?.def.hitRect;
+        if (rect && (u < rect.minU || u > rect.maxU || v < rect.minV || v > rect.maxV)) continue;
+      } else if (this.blockedIds.has(target.id)) {
+        continue;
+      }
+
+      const mesh = hit.object as THREE.Mesh;
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const map = mat && 'map' in mat ? (mat as THREE.MeshBasicMaterial).map : null;
+      const mask = map ? this.alphaMasks.get(map) : undefined;
+      if (mask) {
+        const px = Math.max(0, Math.min(mask.w - 1, Math.floor(u * mask.w)));
+        const py = Math.max(0, Math.min(mask.h - 1, Math.floor((1 - v) * mask.h)));
+        if (mask.alpha[py * mask.w + px] < ALPHA_PICK_THRESHOLD) continue;
+      } else if (target.kind === 'player' || target.kind === 'npc') {
+        const actor = this.actors.get(target.id);
+        if (actor?.ctx) {
+          const px = Math.max(0, Math.min(63, Math.floor(u * 64)));
+          const py = Math.max(0, Math.min(95, Math.floor((1 - v) * 96)));
+          try {
+            if (actor.ctx.getImageData(px, py, 1, 1).data[3] < ALPHA_PICK_THRESHOLD) continue;
+          } catch {
+            // Fall through and allow hit if canvas read fails.
+          }
+        }
+      }
       return target;
     }
     return null;
@@ -1447,6 +1514,7 @@ export class Field25DScene implements PlazaSceneController {
     this.ownedMaterials = [];
     for (const t of this.ownedTextures) t.dispose();
     this.ownedTextures = [];
+    this.alphaMasks.clear();
     this.customTextures = null;
     this.overlayEl?.remove();
     this.overlayEl = null;

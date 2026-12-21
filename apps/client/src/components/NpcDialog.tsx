@@ -76,7 +76,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
     <div
       role="dialog"
       aria-label={`${talk.name}와의 대화`}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--ui-scrim)] px-3 pb-[104px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--ui-scrim)] px-3 pb-[104px] sm:pb-[48px]"
     >
       <div className="relative w-full max-w-[720px]">
         {/* 스탠딩: 오른쪽, 대사창 뒤에 놓는다. 창이 살짝 비쳐서 그림이 창 위로 솟아 보인다 */}

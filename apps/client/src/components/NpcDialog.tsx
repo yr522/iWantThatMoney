@@ -13,7 +13,7 @@ interface StandingArt {
 /** 원화 스탠딩이 있는 NPC. 없으면 도트 아바타를 키워 쓴다. */
 const NPC_STANDING: Record<string, StandingArt> = {
   npc_sera: { src: seraStanding },
-  npc_poko: { src: pokoStanding, flip: true },
+  npc_poko: { src: pokoStanding },
 };
 
 export interface NpcTalk {
@@ -86,7 +86,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
               src={art.src}
               alt=""
               draggable={false}
-              className={`block h-[160px] w-auto max-w-none select-none sm:h-[250px] ${art.flip ? '-scale-x-100' : ''}`}
+              className={`block h-[256px] w-auto max-w-none select-none sm:h-[400px] ${art.flip ? '-scale-x-100' : ''}`}
             />
           ) : (
             <div className="origin-bottom scale-[0.8] sm:scale-100">
@@ -94,12 +94,8 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
             </div>
           )}
         </div>
-        {/* 이름표: 대사창 위에 따로 */}
-        <div className="relative z-20 -mb-px ml-4 inline-block rounded-t-md border border-b-0 border-ui-line-strong bg-ui-panel-solid px-7 py-2.5 text-[20px] font-bold leading-tight">
-          {talk.name}
-        </div>
         <section
-          className="ui-panel relative z-10 min-h-[130px] sm:min-h-[180px] cursor-pointer px-7 pb-3 pt-4"
+          className="ui-panel relative z-10 flex cursor-pointer flex-col px-7 pb-3 pt-[60px] sm:pt-[68px]"
           style={{
             // 살짝 비치는 창. 뒤의 스탠딩이 번지지 않게 흐림 효과는 끈다.
             background: 'color-mix(in srgb, var(--ui-panel-solid) 84%, transparent)',
@@ -108,9 +104,17 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
           }}
           onClick={advance}
         >
-          <p className="min-h-[3.4em] text-[14px] sm:text-[17px] leading-relaxed">
-            {text.slice(0, shown)}
-            {!typing && !lastPage && <span aria-hidden className="ml-1 text-ui-text-3">▼</span>}
+          {/* 이름표: 대사창 안 왼쪽 위. 모양(탭 상자)은 그대로 둔다 */}
+          <div className="absolute left-4 top-3 inline-block rounded-md border border-ui-line-strong bg-ui-panel-solid px-5 py-1.5 text-[16px] font-bold leading-tight sm:px-7 sm:py-2.5 sm:text-[20px]">
+            {talk.name}
+          </div>
+          {/* 전체 대사로 높이를 미리 잡아 두고 글자만 한 자씩 보이게 한다(타이핑 중 창이 커졌다 줄지 않게) */}
+          <p className="relative text-[14px] leading-relaxed sm:text-[17px]">
+            <span aria-hidden className="invisible">{text}</span>
+            <span className="absolute inset-0">
+              {text.slice(0, shown)}
+              {!typing && !lastPage && <span aria-hidden className="ml-1 text-ui-text-3">▼</span>}
+            </span>
           </p>
           <div className="mt-3 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px] sm:h-10 sm:px-6 sm:text-[15px]" onClick={onAction}>

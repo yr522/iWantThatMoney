@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { accounts, characters, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { ensureFarmPlotsInitialized, sweepFarm } from '../src/private/farm.js';
+import { accounts, characters, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
 import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
@@ -1572,5 +1573,306 @@ describe('field switching', () => {
     assert.ok(F.of('field_refused').some((m) => m.reason === 'busy'), 'a flood of field_enter is rate limited');
     F.ws.close();
     await wait(50);
+  });
+});
+
+describe('social farm', () => {
+  type P = { cookie: string; playId: string; nick: string };
+  let A: P;
+  let B: P;
+  let seq = 0;
+
+  const setGold = (nick: string, gold: number) =>
+    server.db.execute(sql`update characters set profile = jsonb_set(profile, '{gold}', to_jsonb(${gold}::int)) where nickname = ${nick}`);
+  const act = (action: string, p: P, plotIndex: number, extra: Record<string, unknown> = {}) =>
+    call(`/api/farm/${action}`, {
+      cookie: p.cookie,
+      body: {
+        playId: p.playId,
+        plotIndex,
+        actionId: crypto.randomUUID(),
+        ...(action === 'buy' && !('expectedPrice' in extra) ? { expectedPrice: 3000 } : {}),
+        ...extra,
+      },
+    });
+  const state = async (p: P) => (await call('/api/farm/state', { cookie: p.cookie })).body;
+  const tileRow = async (plotIndex: number, tileIndex: number) =>
+    (await server.db.select().from(farmTiles).where(and(eq(farmTiles.plotIndex, plotIndex), eq(farmTiles.tileIndex, tileIndex))))[0];
+  const plotRow = async (plotIndex: number) => (await server.db.select().from(farmPlots).where(eq(farmPlots.plotIndex, plotIndex)))[0];
+  const patchTile = (plotIndex: number, tileIndex: number, set: Partial<typeof farmTiles.$inferInsert>) =>
+    server.db.update(farmTiles).set(set).where(and(eq(farmTiles.plotIndex, plotIndex), eq(farmTiles.tileIndex, tileIndex)));
+  const goldOf = async (nick: string) => (await server.db.select().from(characters).where(eq(characters.nickname, nick)))[0].profile.gold;
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+  async function player(prefix: string): Promise<P> {
+    const nick = `${prefix}${++seq}`;
+    const { cookie } = await newPlayer(nick);
+    return { cookie, playId: await play(cookie), nick };
+  }
+  /** Buys a plot, tills tile 0 and plants wheat on it. */
+  async function plantedPlot(owner: P, plotIndex = 0) {
+    await setGold(owner.nick, 100_000);
+    assert.equal((await act('buy', owner, plotIndex)).status, 200);
+    assert.equal((await act('till', owner, plotIndex, { tileIndex: 0 })).status, 200);
+    assert.equal((await act('plant', owner, plotIndex, { tileIndex: 0, cropId: 'sun_wheat' })).status, 200);
+  }
+
+  beforeEach(async () => {
+    await reset();
+    await ensureFarmPlotsInitialized(server.db);
+    A = await player('농부');
+    B = await player('이웃');
+  });
+
+  it('serves 24 plots with 96 tiles, nicknames and isMine, never a raw owner id', async () => {
+    await setGold(A.nick, 5000);
+    assert.equal((await act('buy', A, 3)).status, 200);
+    const mine = await state(A);
+    assert.equal(mine.plots.length, 24);
+    assert.equal(mine.plots.reduce((n: number, p: any) => n + p.tiles.length, 0), 96);
+    const plot = mine.plots[3];
+    assert.deepEqual([plot.ownerNickname, plot.isMine], [A.nick, true]);
+    assert.equal(mine.myPlotCount, 1);
+    assert.equal(mine.nextPlotPrice, 6000);
+    const theirs = await state(B);
+    assert.deepEqual([theirs.plots[3].ownerNickname, theirs.plots[3].isMine], [A.nick, false]);
+    assert.equal(theirs.plots[3].tiles[0].failCount, undefined, 'others never see the pity counter');
+    const [me] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.ok(!JSON.stringify(theirs).includes(me.id) && !JSON.stringify(mine).includes(me.id));
+    assert.equal((await call('/api/farm/state')).status, 401);
+  });
+
+  it('buys a plot for the listed price, resets its tiles and refuses a poor player or a taken plot', async () => {
+    assert.equal((await act('buy', A, 0)).body.error, 'farm_bad_state', 'starter gold cannot afford it');
+    await setGold(A.nick, 3000);
+    const bought = await act('buy', A, 0);
+    assert.equal(bought.status, 200);
+    assert.equal(bought.body.profile.gold, 0);
+    assert.deepEqual(bought.body.plot.tiles.map((t: any) => t.status), ['untilled', 'untilled', 'untilled', 'untilled']);
+    await setGold(B.nick, 99_999);
+    assert.equal((await act('buy', B, 0)).body.error, 'plot_taken');
+    assert.equal(await goldOf(B.nick), 99_999, 'the failed buyer pays nothing');
+  });
+
+  it('caps a player at 4 plots with rising prices, also under simultaneous buys', async () => {
+    await setGold(A.nick, 100_000);
+    assert.equal((await act('buy', A, 0, { expectedPrice: undefined })).status, 400);
+    for (const [i, expectedPrice] of [3000, 6000, 10_000, 15_000].entries()) {
+      assert.equal((await act('buy', A, i, { expectedPrice })).status, 200);
+    }
+    const extra = await Promise.all([4, 5].map((i) => act('buy', A, i, { expectedPrice: 15_000 })));
+    assert.equal(extra.filter((r) => r.body.error === 'farm_bad_state').length, 2);
+    assert.equal(await goldOf(A.nick), 100_000 - (3000 + 6000 + 10_000 + 15_000), 'one price per plot, in order');
+    assert.equal((await state(A)).nextPlotPrice, null);
+  });
+
+  it('lets only one of two simultaneous buyers take the same plot and charges only the winner', async () => {
+    await setGold(A.nick, 10_000);
+    await setGold(B.nick, 10_000);
+    const [a, b] = await Promise.all([act('buy', A, 7), act('buy', B, 7)]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    assert.equal((await goldOf(A.nick)) + (await goldOf(B.nick)), 17_000);
+    assert.notEqual((await plotRow(7)).ownerId, null);
+  });
+
+  it('tills with pity (a 7th roll always upgrades grade 0), refuses tilled tiles, and tills withered ones', async () => {
+    await setGold(A.nick, 5000);
+    await act('buy', A, 0);
+    let grade = 0;
+    let rolls = 0;
+    while (grade === 0 && rolls < 7) {
+      const r = await act('till', A, 0, { tileIndex: 0 });
+      assert.equal(r.status, 200);
+      rolls++;
+      grade = r.body.plot.tiles[0].grade;
+      if (grade === 0) assert.equal(r.body.plot.tiles[0].failCount, rolls, 'misses are counted');
+      await patchTile(0, 0, { tilled: false });
+    }
+    assert.equal(grade, 1, `pity guarantees grade 1 within 7 rolls (took ${rolls})`);
+    assert.equal((await tileRow(0, 0)).failCount, 0);
+    assert.equal((await act('till', A, 0, { tileIndex: 1 })).status, 200);
+    assert.equal((await act('till', A, 0, { tileIndex: 1 })).body.error, 'farm_bad_state', 'already tilled');
+    assert.equal((await act('plant', A, 0, { tileIndex: 1, cropId: 'sun_wheat' })).status, 200);
+    await patchTile(0, 1, { plantedAt: minutesAgo(3 * 24 * 60) });
+    assert.equal((await state(A)).plots[0].tiles[1].status, 'withered');
+    const again = await act('till', A, 0, { tileIndex: 1 });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.plot.tiles[1].status, 'tilled');
+    assert.equal((await tileRow(0, 1)).cropId, null);
+  });
+
+  it('plants only on tilled tiles, charges the seed price and starts the crop clean', async () => {
+    await setGold(A.nick, 3000 + 40);
+    await act('buy', A, 0);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).body.error, 'farm_bad_state', 'not tilled yet');
+    await act('till', A, 0, { tileIndex: 0 });
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'moon_berry' })).body.error, 'farm_bad_state', 'seed costs more than the gold left');
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'nope' })).status, 400);
+    const planted = await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' });
+    assert.equal(planted.status, 200);
+    assert.equal(planted.body.profile.gold, 10);
+    const tile = await tileRow(0, 0);
+    assert.deepEqual([tile.cropId, tile.waterCount, tile.lastWateredAt], ['sun_wheat', 0, null]);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).body.error, 'farm_bad_state', 'already planted');
+    assert.equal((await act('plant', B, 0, { tileIndex: 1, cropId: 'sun_wheat' })).body.error, 'not_owner');
+  });
+
+  it('lets the owner and a neighbour water only thirsty crops; the neighbour earns EXP and never refreshes the plot', async () => {
+    await plantedPlot(A);
+    assert.equal((await act('water', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'still growing');
+    assert.equal((await act('water', B, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a neighbour cannot water a growing crop either');
+    await patchTile(0, 0, { plantedAt: minutesAgo(11) });
+    await server.db.update(farmPlots).set({ lastOwnerActionAt: minutesAgo(60 * 24 * 5) }).where(eq(farmPlots.plotIndex, 0));
+    const before = (await plotRow(0)).lastOwnerActionAt!.getTime();
+
+    const helped = await act('water', B, 0, { tileIndex: 0 });
+    assert.equal(helped.status, 200);
+    assert.equal(helped.body.helperExp, 5);
+    assert.equal(helped.body.profile.lifeExp, 5);
+    assert.equal(helped.body.plot.isMine, false);
+    assert.equal(helped.body.plot.tiles[0].stage, 1);
+    assert.equal((await plotRow(0)).lastOwnerActionAt!.getTime(), before, 'a neighbour is not owner activity');
+
+    await patchTile(0, 0, { lastWateredAt: minutesAgo(11) });
+    const own = await act('water', A, 0, { tileIndex: 0 });
+    assert.equal(own.status, 200);
+    assert.equal(own.body.helperExp, undefined);
+    assert.ok((await plotRow(0)).lastOwnerActionAt!.getTime() > before, 'the owner watering counts');
+    assert.equal((await tileRow(0, 0)).waterCount, 2);
+  });
+
+  it('waters a thirsty crop only once under simultaneous requests', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { plantedAt: minutesAgo(11) });
+    const results = await Promise.all([act('water', A, 0, { tileIndex: 0 }), act('water', B, 0, { tileIndex: 0 }), act('water', A, 0, { tileIndex: 0 })]);
+    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    assert.equal((await tileRow(0, 0)).waterCount, 1);
+  });
+
+  it('harvests only for the owner, pays material and Life EXP, and resets the tile but keeps its grade', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 1, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    assert.equal((await act('harvest', B, 0, { tileIndex: 0 })).body.error, 'not_owner', 'a neighbour cannot take the crop');
+    assert.equal((await tileRow(0, 0)).cropId, 'sun_wheat', 'and nothing changed');
+    const done = await act('harvest', A, 0, { tileIndex: 0 });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.profile.lifeMaterials.wheat_grain, 15, '6 slots x 2 x 1.25');
+    assert.equal(done.body.profile.lifeExp, 20);
+    const tile = await tileRow(0, 0);
+    assert.deepEqual([tile.tilled, tile.cropId, tile.plantedAt, tile.waterCount, tile.grade], [false, null, null, 0, 1]);
+    assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state');
+  });
+
+  it('answers a retried buy and harvest with the first result and never charges or pays twice', async () => {
+    await setGold(A.nick, 10_000);
+    const buyId = crypto.randomUUID();
+    const first = await act('buy', A, 0, { actionId: buyId });
+    const again = await act('buy', A, 0, { actionId: buyId });
+    assert.equal(first.status, 200);
+    assert.equal(again.status, 200);
+    assert.equal(again.body.version, first.body.version);
+    assert.equal(again.body.profile.gold, first.body.profile.gold);
+    assert.equal(await goldOf(A.nick), 7000, 'charged once');
+    assert.equal(first.body.myPlotCount, 1);
+    assert.equal(first.body.nextPlotPrice, 6000);
+
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).status, 200);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).status, 200);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    const harvestId = crypto.randomUUID();
+    const h1 = await act('harvest', A, 0, { tileIndex: 0, actionId: harvestId });
+    const h2 = await act('harvest', A, 0, { tileIndex: 0, actionId: harvestId });
+    assert.equal(h1.status, 200);
+    assert.equal(h2.status, 200);
+    assert.equal(h2.body.version, h1.body.version);
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12, 'granted once');
+    assert.equal(row.profile.lifeExp, 20);
+    assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a fresh action id is a new action');
+  });
+
+  it('refuses a buy when the price the player saw is stale', async () => {
+    await setGold(A.nick, 100_000);
+    assert.equal((await act('buy', A, 0)).status, 200);
+    const stale = await act('buy', A, 1, { expectedPrice: 3000 });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error, 'price_changed');
+    assert.equal(await goldOf(A.nick), 97_000, 'nothing was charged');
+    assert.equal((await act('buy', A, 1, { expectedPrice: 6000 })).status, 200);
+  });
+
+  it('rejects a harvest that would pass the material stack cap and keeps the crop', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeMaterials}', '{"wheat_grain": 9998}'::jsonb) where nickname = ${A.nick}`);
+    const full = await act('harvest', A, 0, { tileIndex: 0 });
+    assert.equal(full.status, 409);
+    assert.equal(full.body.error, 'inventory_full');
+    assert.equal((await tileRow(0, 0)).cropId, 'sun_wheat', 'the crop stays');
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 9998);
+  });
+
+  it('still delivers the abandonment warning when the inbox is full', async () => {
+    await plantedPlot(A);
+    const owner = (await plotRow(0)).ownerId!;
+    const t0 = (await plotRow(0)).lastOwnerActionAt!.getTime();
+    const filler = Array.from({ length: INBOX_MAX }, (_, i) => ({
+      senderId: owner, recipientId: owner, sendKey: crypto.randomUUID(), title: `f${i}`, body: 'b', paper: 'plain' as const, items: [],
+    }));
+    await server.db.insert(letters).values(filler);
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * 86_400_000, 14), { reclaimed: 0, warned: 1 });
+    const warned = await server.db.select().from(letters).where(and(eq(letters.recipientId, owner), sql`title like '[농장]%'`));
+    assert.equal(warned.length, 1);
+    assert.equal((await plotRow(0)).warn3SentAt !== null, true);
+  });
+
+  it('pays a double-tapped harvest once', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    const results = await Promise.all([1, 2, 3, 4].map(() => act('harvest', A, 0, { tileIndex: 0 })));
+    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12);
+    assert.equal(row.profile.lifeExp, 20);
+  });
+
+  it('takes back an abandoned plot without refund and mails each warning exactly once', async () => {
+    await plantedPlot(A);
+    await setGold(A.nick, 777);
+    await patchTile(0, 0, { grade: 2 });
+    const owner = (await plotRow(0)).ownerId!;
+    const t0 = (await plotRow(0)).lastOwnerActionAt!.getTime();
+    const day = 86_400_000;
+    const mails = async () => (await server.db.select().from(letters).where(eq(letters.recipientId, owner))).length;
+
+    assert.deepEqual(await sweepFarm(server.db, t0 + 10 * day, 14), { reclaimed: 0, warned: 0 });
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * day, 14), { reclaimed: 0, warned: 1 });
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * day, 14), { reclaimed: 0, warned: 0 }, 'no duplicate mail');
+    assert.equal(await mails(), 1);
+    const sweeps = await Promise.all([1, 2, 3].map(() => sweepFarm(server.db, t0 + 13 * day, 14)));
+    assert.equal(sweeps.reduce((n, r) => n + r.warned, 0), 1, 'sweeps at the same moment still send one 1-day warning');
+    assert.equal(await mails(), 2);
+
+    // The owner comes back: the clock restarts and the warnings are forgotten.
+    await patchTile(0, 0, { tilled: false });
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).status, 200);
+    const back = await plotRow(0);
+    assert.deepEqual([back.warn3SentAt, back.warn1SentAt], [null, null]);
+    assert.deepEqual(await sweepFarm(server.db, back.lastOwnerActionAt!.getTime() + 13 * day, 14), { reclaimed: 0, warned: 1 }, 'only the nearest warning is due');
+
+    const late = back.lastOwnerActionAt!.getTime() + 14 * day;
+    const reclaimed = await Promise.all([sweepFarm(server.db, late, 14), sweepFarm(server.db, late, 14)]);
+    assert.equal(reclaimed.reduce((n, r) => n + r.reclaimed, 0), 1);
+    const plot = await plotRow(0);
+    assert.deepEqual([plot.ownerId, plot.lastOwnerActionAt, plot.warn1SentAt], [null, null, null]);
+    for (const i of [0, 1, 2, 3]) {
+      const t = await tileRow(0, i);
+      assert.deepEqual([t.tilled, t.grade, t.failCount, t.cropId], [false, 0, 0, null]);
+    }
+    assert.equal(await goldOf(A.nick), 777, 'no refund');
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).body.error, 'not_owner');
+    await setGold(B.nick, 5000);
+    assert.equal((await act('buy', B, 0)).status, 200, 'the plot is for sale again');
   });
 });

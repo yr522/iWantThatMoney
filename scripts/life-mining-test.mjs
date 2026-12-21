@@ -145,7 +145,7 @@ check('normalizeLifeProfile clamps level/exp and strips bogus materials', () => 
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_quartz', 'amber_sap', 'copper_ore', 'iron_ore', 'oak_log', 'pine_log', 'sun_crystal', 'sun_heartwood']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'copper_ore', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'sun_crystal', 'sun_heartwood', 'wheat_grain']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -324,8 +324,9 @@ const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 const ORE_TIER_IDS = ['copper_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 4 mining + 4 logging materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 8);
+check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 11);
+  assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
   assert.equal(byKind('채광').length, 4);
   assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'sun_heartwood']);

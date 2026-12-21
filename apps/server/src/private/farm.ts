@@ -1,0 +1,380 @@
+import { randomUUID } from 'node:crypto';
+import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import {
+  FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
+  LIFE_MATERIAL_MAX_STACK, applyLifeExpGain, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
+  isFarmCropId, normalizeLifeProfile, rollTileGradeUpgrade,
+  type FarmCropId, type FarmTileState, type FarmWarning,
+} from '@moratorium/shared';
+import { ApiError, type Character, type Tx } from './accounts.js';
+import { withActivePlay } from './characters.js';
+import type { Database } from './db/client.js';
+import { characters, farmActions, farmPlots, farmTiles, letters, type StoredProfile } from './db/schema.js';
+import { KeyedLimiter } from './rateLimit.js';
+
+type TileRow = typeof farmTiles.$inferSelect;
+type PlotRow = typeof farmPlots.$inferSelect;
+
+export interface FarmTileView extends FarmTileState {
+  tileIndex: number;
+  grade: number;
+  cropId: string | null;
+  /** Only sent for the viewer's own plots. */
+  failCount?: number;
+}
+
+export interface FarmPlotView {
+  plotIndex: number;
+  /** Never the raw character id. */
+  ownerNickname: string | null;
+  isMine: boolean;
+  tiles: FarmTileView[];
+}
+
+export interface FarmStateView {
+  serverNow: number;
+  myPlotCount: number;
+  /** Price of the next plot this player may buy; null at the cap. */
+  nextPlotPrice: number | null;
+  plots: FarmPlotView[];
+}
+
+export interface FarmActionResult {
+  character: Character;
+  plot: FarmPlotView;
+  /** Neighbour watering: Life EXP granted (0 when the rate limit ate it). */
+  helperExp?: number;
+  /** Set by `buy` so the client can fix its price display at once. */
+  myPlotCount?: number;
+  nextPlotPrice?: number | null;
+}
+
+export interface FarmRequest {
+  playId: string;
+  plotIndex: number;
+  tileIndex?: number;
+  cropId?: string;
+  /** Client-chosen UUID; a repeat answers with the first result and changes nothing. */
+  actionId: string;
+  /** `buy` only: the price the player saw. */
+  expectedPrice?: number;
+}
+
+/** Runs a write once per (character, actionId); a repeat returns the stored answer untouched. */
+function playOnce(
+  db: Database, token: string | undefined, req: FarmRequest, run: (tx: Tx, me: Character) => Promise<FarmActionResult>,
+): Promise<FarmActionResult> {
+  return withActivePlay(db, token, req.playId, async (tx, me) => {
+    const [seen] = await tx
+      .select({ response: farmActions.response })
+      .from(farmActions)
+      .where(and(eq(farmActions.characterId, me.id), eq(farmActions.actionId, req.actionId)));
+    if (seen) return seen.response as FarmActionResult;
+    const out = await run(tx, me);
+    await tx.insert(farmActions).values({ characterId: me.id, actionId: req.actionId, response: JSON.parse(JSON.stringify(out)) });
+    return out;
+  });
+}
+
+const tileInput = (t: TileRow) => ({
+  tilled: t.tilled, cropId: t.cropId, plantedAt: t.plantedAt?.getTime() ?? null, lastWateredAt: t.lastWateredAt?.getTime() ?? null, waterCount: t.waterCount,
+});
+
+function tileView(t: TileRow, now: number, withFails: boolean): FarmTileView {
+  const view: FarmTileView = { tileIndex: t.tileIndex, grade: t.grade, cropId: t.cropId, ...evaluateFarmTileState(tileInput(t), now) };
+  if (withFails) view.failCount = t.failCount;
+  return view;
+}
+
+/** Creates the 24 plots with 4 tiles each, once. Safe to call on every start and from several servers. */
+export async function ensureFarmPlotsInitialized(db: Database): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(720_502)`);
+    const plots = Array.from({ length: FARM_TOTAL_WORLD_PLOTS }, (_, plotIndex) => ({ plotIndex }));
+    await tx.insert(farmPlots).values(plots).onConflictDoNothing();
+    const tiles = plots.flatMap(({ plotIndex }) => Array.from({ length: FARM_TILES_PER_PLOT }, (_, tileIndex) => ({ plotIndex, tileIndex })));
+    await tx.insert(farmTiles).values(tiles).onConflictDoNothing();
+  });
+}
+
+async function loadPlotView(db: Database | Tx, plotIndex: number, viewerId: string, now: number): Promise<FarmPlotView> {
+  const [row] = await db
+    .select({ plot: farmPlots, nickname: characters.nickname })
+    .from(farmPlots)
+    .leftJoin(characters, eq(characters.id, farmPlots.ownerId))
+    .where(eq(farmPlots.plotIndex, plotIndex));
+  if (!row) throw new ApiError(404, 'no_plot', '그런 농장 부지는 없습니다.');
+  const tiles = await db.select().from(farmTiles).where(eq(farmTiles.plotIndex, plotIndex)).orderBy(farmTiles.tileIndex);
+  const isMine = row.plot.ownerId === viewerId;
+  return { plotIndex, ownerNickname: row.nickname, isMine, tiles: tiles.map((t) => tileView(t, now, isMine)) };
+}
+
+export async function getFarmState(db: Database, viewerId: string, now = Date.now()): Promise<FarmStateView> {
+  // One snapshot, so plots and tiles can never disagree with each other.
+  const { plotRows, tileRows } = await db.transaction(
+    async (tx) => {
+      const plotRows = await tx
+        .select({ plot: farmPlots, nickname: characters.nickname })
+        .from(farmPlots)
+        .leftJoin(characters, eq(characters.id, farmPlots.ownerId))
+        .orderBy(farmPlots.plotIndex);
+      const tileRows = await tx.select().from(farmTiles).orderBy(farmTiles.plotIndex, farmTiles.tileIndex);
+      return { plotRows, tileRows };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+  const byPlot = new Map<number, TileRow[]>();
+  for (const t of tileRows) byPlot.set(t.plotIndex, [...(byPlot.get(t.plotIndex) ?? []), t]);
+  const plots = plotRows.map(({ plot, nickname }): FarmPlotView => {
+    const isMine = plot.ownerId === viewerId;
+    return { plotIndex: plot.plotIndex, ownerNickname: nickname, isMine, tiles: (byPlot.get(plot.plotIndex) ?? []).map((t) => tileView(t, now, isMine)) };
+  });
+  const myPlotCount = plots.filter((p) => p.isMine).length;
+  return { serverNow: now, myPlotCount, nextPlotPrice: myPlotCount < FARM_MAX_PLOTS_PER_PLAYER ? FARM_PLOT_PRICES[myPlotCount] : null, plots };
+}
+
+/** Replaces the stored profile. Clearing `lastSaveId` makes an older client save a conflict, as mail does. */
+async function storeProfile(tx: Tx, current: Character, profile: StoredProfile): Promise<Character> {
+  const [saved] = await tx
+    .update(characters)
+    .set({ profile, version: current.version + 1, lastSaveId: null, updatedAt: sql`now()`, lastSeenAt: sql`now()` })
+    .where(eq(characters.id, current.id))
+    .returning();
+  return saved;
+}
+
+const gone = () => new ApiError(409, 'farm_changed', '그 사이 밭 상태가 바뀌었어요. 다시 확인해 주세요.');
+const badState = (msg: string) => new ApiError(400, 'farm_bad_state', msg);
+
+async function loadTile(tx: Tx, plotIndex: number, tileIndex: number | undefined): Promise<TileRow> {
+  if (tileIndex === undefined) throw new ApiError(400, 'invalid_request', '입력 내용을 확인해 주세요.');
+  const [tile] = await tx.select().from(farmTiles).where(and(eq(farmTiles.plotIndex, plotIndex), eq(farmTiles.tileIndex, tileIndex)));
+  if (!tile) throw new ApiError(404, 'no_plot', '그런 밭은 없습니다.');
+  return tile;
+}
+
+/** The tile row must still look like the one that was read, else another request changed it first. */
+const sameTile = (t: TileRow) =>
+  and(
+    eq(farmTiles.plotIndex, t.plotIndex), eq(farmTiles.tileIndex, t.tileIndex),
+    eq(farmTiles.tilled, t.tilled), eq(farmTiles.waterCount, t.waterCount),
+    t.cropId === null ? isNull(farmTiles.cropId) : eq(farmTiles.cropId, t.cropId),
+    t.plantedAt === null ? isNull(farmTiles.plantedAt) : eq(farmTiles.plantedAt, t.plantedAt),
+  );
+
+/**
+ * Owner actions first touch the plot row: it proves ownership, refreshes `lastOwnerActionAt`, clears the abandonment
+ * warnings and takes the row lock, so a sweep running at the same moment either sees the fresh time or runs first.
+ */
+async function touchOwnPlot(tx: Tx, plotIndex: number, ownerId: string, now: number): Promise<void> {
+  const touched = await tx
+    .update(farmPlots)
+    .set({ lastOwnerActionAt: new Date(now), warn3SentAt: null, warn1SentAt: null })
+    .where(and(eq(farmPlots.plotIndex, plotIndex), eq(farmPlots.ownerId, ownerId)))
+    .returning({ plotIndex: farmPlots.plotIndex });
+  if (!touched.length) throw new ApiError(403, 'not_owner', '내 농장 부지가 아닙니다.');
+}
+
+const resetTiles = (tx: Tx, plotIndex: number) =>
+  tx.update(farmTiles)
+    .set({ tilled: false, grade: 0, failCount: 0, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 })
+    .where(eq(farmTiles.plotIndex, plotIndex));
+
+export function createFarm(options: { rng?: () => number } = {}) {
+  const rng = options.rng ?? Math.random;
+  /** Helper EXP: a burst of 20 waterings, then one per 30 s. Waterings beyond that still work but give no EXP. */
+  const helperExpLimiter = new KeyedLimiter(1 / 30, 20);
+
+  return {
+    async buy(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
+      return playOnce(db, token, req, async (tx, me) => {
+        // The character row is locked: a second buy by the same player waits here and then sees the new count.
+        const [{ owned }] = await tx.select({ owned: count() }).from(farmPlots).where(eq(farmPlots.ownerId, me.id));
+        if (owned >= FARM_MAX_PLOTS_PER_PLAYER) throw badState(`농장 부지는 최대 ${FARM_MAX_PLOTS_PER_PLAYER}곳까지 살 수 있어요.`);
+        const price = FARM_PLOT_PRICES[owned];
+        if (typeof req.expectedPrice !== 'number' || !Number.isInteger(req.expectedPrice) || req.expectedPrice < 0) {
+          throw new ApiError(400, 'invalid_request', '부지 가격을 확인해 주세요.');
+        }
+        if (req.expectedPrice !== price) throw new ApiError(409, 'price_changed', '부지 가격이 바뀌었어요. 다시 확인해 주세요.');
+        if ((me.profile.gold ?? 0) < price) throw badState('골드가 부족합니다.');
+        const claimed = await tx
+          .update(farmPlots)
+          .set({ ownerId: me.id, purchasedAt: new Date(now), lastOwnerActionAt: new Date(now), warn3SentAt: null, warn1SentAt: null })
+          .where(and(eq(farmPlots.plotIndex, req.plotIndex), isNull(farmPlots.ownerId)))
+          .returning({ plotIndex: farmPlots.plotIndex });
+        if (!claimed.length) throw new ApiError(409, 'plot_taken', '이미 다른 분이 산 부지입니다.');
+        await resetTiles(tx, req.plotIndex);
+        const character = await storeProfile(tx, me, { ...me.profile, gold: me.profile.gold - price });
+        const myPlotCount = owned + 1;
+        return {
+          character,
+          plot: await loadPlotView(tx, req.plotIndex, me.id, now),
+          myPlotCount,
+          nextPlotPrice: myPlotCount < FARM_MAX_PLOTS_PER_PLAYER ? FARM_PLOT_PRICES[myPlotCount] : null,
+        };
+      });
+    },
+
+    async till(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
+      return playOnce(db, token, req, async (tx, me) => {
+        await touchOwnPlot(tx, req.plotIndex, me.id, now);
+        const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
+        const status = evaluateFarmTileState(tileInput(tile), now).status;
+        if (status !== 'untilled' && status !== 'withered') throw badState('이미 갈아 둔 밭이에요.');
+        const roll = rollTileGradeUpgrade(tile.grade, tile.failCount, rng);
+        const done = await tx
+          .update(farmTiles)
+          .set({ tilled: true, grade: roll.grade, failCount: roll.failCount, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 })
+          .where(sameTile(tile))
+          .returning({ tileIndex: farmTiles.tileIndex });
+        if (!done.length) throw gone();
+        return { character: me, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };
+      });
+    },
+
+    async plant(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
+      return playOnce(db, token, req, async (tx, me) => {
+        if (!isFarmCropId(req.cropId)) throw new ApiError(400, 'invalid_request', '심을 수 없는 작물입니다.');
+        const crop = FARM_CROPS[req.cropId as FarmCropId];
+        await touchOwnPlot(tx, req.plotIndex, me.id, now);
+        const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
+        if (evaluateFarmTileState(tileInput(tile), now).status !== 'tilled') throw badState('먼저 밭을 갈아야 해요.');
+        if ((me.profile.gold ?? 0) < crop.seedPrice) throw badState('골드가 부족합니다.');
+        const done = await tx
+          .update(farmTiles)
+          .set({ cropId: crop.id, plantedAt: new Date(now), lastWateredAt: null, waterCount: 0 })
+          .where(sameTile(tile))
+          .returning({ tileIndex: farmTiles.tileIndex });
+        if (!done.length) throw gone();
+        const character = await storeProfile(tx, me, { ...me.profile, gold: me.profile.gold - crop.seedPrice });
+        return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };
+      });
+    },
+
+    /** The owner or any neighbour may water a crop, but only while it is thirsty. A neighbour never counts as owner activity. */
+    async water(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
+      return playOnce(db, token, req, async (tx, me) => {
+        const [plot] = await tx.select().from(farmPlots).where(eq(farmPlots.plotIndex, req.plotIndex));
+        if (!plot) throw new ApiError(404, 'no_plot', '그런 농장 부지는 없습니다.');
+        if (!plot.ownerId) throw badState('주인이 없는 부지예요.');
+        const mine = plot.ownerId === me.id;
+        if (mine) await touchOwnPlot(tx, req.plotIndex, me.id, now);
+        const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
+        if (evaluateFarmTileState(tileInput(tile), now).status !== 'needs_water') throw badState('지금은 물이 필요하지 않아요.');
+        const done = await tx
+          .update(farmTiles)
+          .set({ lastWateredAt: new Date(now), waterCount: tile.waterCount + 1 })
+          .where(sameTile(tile))
+          .returning({ tileIndex: farmTiles.tileIndex });
+        if (!done.length) throw gone();
+        let character = me;
+        let helperExp = 0;
+        if (!mine && helperExpLimiter.take(me.id, now)) {
+          helperExp = FARM_HELPER_WATER_EXP;
+          const base = normalizeLifeProfile(me.profile);
+          const gained = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, helperExp);
+          character = await storeProfile(tx, me, { ...base, lifeLevel: gained.lifeLevel, lifeExp: gained.lifeExp });
+        }
+        return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now), helperExp: mine ? undefined : helperExp };
+      });
+    },
+
+    /** Owner only: a neighbour can never take somebody else's crop. */
+    async harvest(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
+      return playOnce(db, token, req, async (tx, me) => {
+        await touchOwnPlot(tx, req.plotIndex, me.id, now);
+        const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
+        if (evaluateFarmTileState(tileInput(tile), now).status !== 'ready' || !isFarmCropId(tile.cropId)) throw badState('아직 수확할 수 없어요.');
+        const crop = FARM_CROPS[tile.cropId];
+        const yieldAmount = computeFarmHarvestYield(crop.id, tile.grade);
+        const stock = normalizeLifeProfile(me.profile).lifeMaterials?.[crop.materialId] ?? 0;
+        if (stock + yieldAmount > LIFE_MATERIAL_MAX_STACK) {
+          throw new ApiError(409, 'inventory_full', `재료 보유 상한(${LIFE_MATERIAL_MAX_STACK.toLocaleString('en-US')})을 초과해 수확할 수 없습니다.`);
+        }
+        const done = await tx
+          .update(farmTiles)
+          .set({ tilled: false, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 })
+          .where(sameTile(tile))
+          .returning({ tileIndex: farmTiles.tileIndex });
+        if (!done.length) throw gone();
+        const base = normalizeLifeProfile(me.profile);
+        const gained = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, crop.lifeExp);
+        const have = base.lifeMaterials?.[crop.materialId] ?? 0;
+        const character = await storeProfile(tx, me, {
+          ...base,
+          lifeLevel: gained.lifeLevel,
+          lifeExp: gained.lifeExp,
+          lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: have + yieldAmount },
+        });
+        return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };
+      });
+    },
+  };
+}
+
+export type Farm = ReturnType<typeof createFarm>;
+
+const WARNING_TEXT: Record<FarmWarning, { title: string; days: number }> = {
+  warn3: { title: '[농장] 부지 회수까지 3일 남았어요', days: 3 },
+  warn1: { title: '[농장] 부지 회수까지 하루 남았어요', days: 1 },
+};
+
+export interface FarmSweepResult {
+  reclaimed: number;
+  warned: number;
+}
+
+/**
+ * Takes back plots whose owner has been away too long (no refund) and mails the 3-day / 1-day warnings.
+ * Every change is a conditional UPDATE inside one transaction per plot, so a sweep that overlaps an owner action
+ * or another server's sweep neither reclaims an active plot nor mails twice.
+ */
+export async function sweepFarm(db: Database, nowMs: number, abandonDays: number): Promise<FarmSweepResult> {
+  const owned = await db.select().from(farmPlots).where(and(isNotNull(farmPlots.ownerId), isNotNull(farmPlots.lastOwnerActionAt)));
+  const result: FarmSweepResult = { reclaimed: 0, warned: 0 };
+  for (const plot of owned) {
+    const verdict = evaluatePlotAbandonment(
+      { ownerId: plot.ownerId, lastOwnerActionAt: plot.lastOwnerActionAt?.getTime() ?? null, warn3SentAt: plot.warn3SentAt?.getTime() ?? null, warn1SentAt: plot.warn1SentAt?.getTime() ?? null },
+      [],
+      nowMs,
+      abandonDays,
+    );
+    if (!verdict.abandoned && !verdict.warning) continue;
+    await db.transaction(async (tx) => {
+      const ownerId = plot.ownerId!;
+      if (verdict.abandoned) {
+        const taken = await tx
+          .update(farmPlots)
+          .set({ ownerId: null, purchasedAt: null, lastOwnerActionAt: null, warn3SentAt: null, warn1SentAt: null })
+          .where(and(eq(farmPlots.plotIndex, plot.plotIndex), eq(farmPlots.ownerId, ownerId), eq(farmPlots.lastOwnerActionAt, plot.lastOwnerActionAt!)))
+          .returning({ plotIndex: farmPlots.plotIndex });
+        if (!taken.length) return;
+        await resetTiles(tx, plot.plotIndex);
+        result.reclaimed++;
+        return;
+      }
+      const warning = verdict.warning!;
+      // Same lock as sending mail. System warnings deliberately ignore INBOX_MAX: a full inbox must never hide the warning.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inbox:${ownerId}`}, 0))`);
+      const column = warning === 'warn3' ? farmPlots.warn3SentAt : farmPlots.warn1SentAt;
+      const marked = await tx
+        .update(farmPlots)
+        .set(warning === 'warn3' ? { warn3SentAt: new Date(nowMs) } : { warn1SentAt: new Date(nowMs) })
+        .where(and(eq(farmPlots.plotIndex, plot.plotIndex), eq(farmPlots.ownerId, ownerId), eq(farmPlots.lastOwnerActionAt, plot.lastOwnerActionAt!), isNull(column)))
+        .returning({ plotIndex: farmPlots.plotIndex });
+      if (!marked.length) return;
+      const { title, days } = WARNING_TEXT[warning];
+      await tx.insert(letters).values({
+        senderId: ownerId,
+        recipientId: ownerId,
+        sendKey: randomUUID(),
+        title,
+        body: `${plot.plotIndex + 1}번 농장 부지를 ${days}일 안에 돌보지 않으면 부지가 회수되고, 심어 둔 작물도 사라집니다. 밭을 갈거나 물을 주면 기간이 새로 시작돼요.`,
+        paper: 'plain',
+        items: [],
+      });
+      result.warned++;
+    });
+  }
+  return result;
+}

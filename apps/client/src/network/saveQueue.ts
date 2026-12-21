@@ -46,6 +46,7 @@ export class SaveQueue<T> {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
   private held = false;
+  private exclusivePending = false;
   private stopped: { err: unknown } | null = null;
   /** Progress the server found invalid. Not stored until a later save succeeds. */
   private refused: PendingSave<T> & { err: unknown } | null = null;
@@ -90,10 +91,11 @@ export class SaveQueue<T> {
    * repeatable: it is retried until its outcome is known, because saving on a wrong assumption would be refused.
    */
   async exclusive<R>(action: (version: number) => Promise<{ version: number; result: R }>): Promise<R> {
-    if (this.held) throw new Error('busy');
-    await this.flush();
-    this.held = true;
+    if (this.held || this.exclusivePending) throw new Error('busy');
+    this.exclusivePending = true;
     try {
+      await this.flush();
+      this.held = true;
       for (let failures = 0; ; failures++) {
         if (this.stopped) throw (this.stopped as { err: unknown }).err;
         try {
@@ -113,6 +115,7 @@ export class SaveQueue<T> {
       }
     } finally {
       this.held = false;
+      this.exclusivePending = false;
       this.persist();
       if (this.latest !== undefined && !this.stopped) this.arm(0);
     }

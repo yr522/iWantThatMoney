@@ -70,7 +70,7 @@ export interface LifeMaterialDef {
   name: string;
   rarity: ItemRarity;
   color: string;
-  kind: '채광' | '벌목';
+  kind: '채광' | '벌목' | '농사';
   desc: string;
 }
 
@@ -83,6 +83,9 @@ export const LIFE_MATERIALS = {
   oak_log: { id: 'oak_log', name: '참나무 원목', rarity: 'uncommon', color: '#8A5B36', kind: '벌목', desc: '단단한 참나무에서 얻은 튼튼한 목재입니다.' },
   amber_sap: { id: 'amber_sap', name: '잔광 수액', rarity: 'rare', color: '#E3A43B', kind: '벌목', desc: '고목의 수피에서 채취한 황금빛 수액입니다.' },
   sun_heartwood: { id: 'sun_heartwood', name: '태양 심재', rarity: 'epic', color: '#D96B52', kind: '벌목', desc: '오래된 잔광 고목 깊은 곳에서 드물게 나오는 심재입니다.' },
+  wheat_grain: { id: 'wheat_grain', name: '황금 밀알', rarity: 'common', color: '#E3B94E', kind: '농사', desc: '농장에서 키운 햇밀에서 털어 낸 황금빛 낟알입니다.' },
+  amber_carrot: { id: 'amber_carrot', name: '호박빛 당근', rarity: 'uncommon', color: '#E57C3C', kind: '농사', desc: '농장 흙에서 뽑아낸 호박빛으로 익은 당근입니다.' },
+  moon_berry: { id: 'moon_berry', name: '달빛 열매', rarity: 'rare', color: '#7C93E8', kind: '농사', desc: '농장에서 정성껏 키워야 맺히는 푸르스름한 열매입니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;

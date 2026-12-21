@@ -157,3 +157,21 @@ it('stays stopped when an exclusive action answers after another tab took over',
   await assert.rejects(action, /replaced/);
   assert.deepEqual(log.status, ['stopped']);
 });
+
+it('rejects a second concurrent exclusive action even while flush is still running', async () => {
+  const { server, queue } = setup();
+  queue.schedule(1);
+  let secondRan = false;
+  const first = queue.exclusive(async (version) => {
+    await wait(15);
+    server.version = version + 1;
+    return { version: version + 1, result: 'first' };
+  });
+  const second = queue.exclusive(async (version) => {
+    secondRan = true;
+    return { version: version + 1, result: 'second' };
+  });
+  await assert.rejects(second, /busy/);
+  assert.equal(await first, 'first');
+  assert.equal(secondRan, false);
+});

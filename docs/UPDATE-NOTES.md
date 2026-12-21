@@ -5,6 +5,15 @@
 
 ---
 
+### 2026-12-22 · 소셜 농장 & 2.5D 잔광 소셜 농장 (`work/farm-impl`)
+
+> 작업 브랜치 `work/farm-impl` (`work/farm-design` `ec45d69` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·규칙은 [26-farm-design.md](./26-farm-design.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#22-농장-임시-수치-2026-12-22-workfarm-impl-구현-반영).
+
+- **공유 농사 규칙 & 2.5D 농장 필드 (`packages/shared/src/farm.ts`, `life.ts`, `field25d.ts`)**: 작물 3종(`햇밀`·`호박당근`·`달빛 열매나무`)과 수확 재료 3종(`황금 밀알`·`호박빛 당근`·`달빛 열매`), 칸 등급 5단계(0~4등급, 확률 + 천장 보정, 정수 퍼밀 수확량 계산), 타임스탬프 기반 순수 상태 평가(`evaluateFarmTileState`), 월드 24부지(96칸)·1인 4부지(`3,000 / 6,000 / 10,000 / 15,000 G`)·`solaris_farm` 2.5D 필드를 추가했다.
+- **비공개 서버 농장 API & DB (`apps/server/src/private/farm.ts`, `db/schema.ts`, 마이그레이션 `0005`·`0006`)**: `farm_plots`, `farm_tiles`, `farm_actions` 테이블과 `/api/farm/*` 라우트(`state`, `buy`, `till`, `plant`, `water`, `harvest`)를 구현했다. `actionId` 멱등성 재시도, `expectedPrice` 가격 일치 검증, 조건부 UPDATE 이중 처리 방지, 재료 상한(`9,999`) 초과 거절, 방치 회수 및 `INBOX_MAX` 우회 시스템 경고 우편(`sweepFarm`)을 적용했다.
+- **클라이언트 2.5D 농장 씬 & 계약 장부 UI (`farmController.ts`, `farmVisuals.ts`, `farmDemo.ts`, `saveQueue.ts`, `PlazaHUD.tsx`)**: 24부지/96타일·작물 입체 스프라이트, 타일 클릭 장부 패널(모바일 스크롤 + ≥44px 버튼), HUD `[농장]` 진입 버튼 및 `inLifeField` 복귀 버튼, `SaveQueue.exclusive` 동시 실행 차단, 단독 데모(`localStorage`) 폴백을 추가했다.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P0 3건·P1/P2 다수 반영) → 코덱스 최종 QA 잔여 2건(`SaveQueue.exclusive` 잠금 순서, `expectedPrice` 필수 검증) 수정 및 **PASS WITH NOTES**(잔여 P0/P1 없음) 확인. `test:farm`(7), `test:field25d`(29), `test:life`(23), `test:private`(서버 75 + 클라이언트 9) 모두 통과.
+
 ### 2026-12-22 · 농장 콘텐츠 기획 문서 (`work/farm-design`)
 
 > 작업 브랜치 `work/farm-design` (`work/life-logging` `734243f` 기준). **문서만 추가, 코드 변경 없음.** 상세는 [26-farm-design.md](./26-farm-design.md).

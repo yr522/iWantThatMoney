@@ -3,6 +3,7 @@
  * Pure factory: every call returns fresh CanvasTextures that the CALLER owns and must dispose().
  */
 import * as THREE from 'three';
+import { createFarmFieldTexture } from './farmVisuals';
 import { LIFE_MATERIAL_IDS, type LifeMaterialId, type LoggingTreeTier, type OreVeinTier } from '@moratorium/shared';
 
 type Ctx = CanvasRenderingContext2D;
@@ -253,6 +254,7 @@ function drawPillar(): THREE.CanvasTexture | null {
 
 /** Textures addressed by `procedural:<key>` ids in field maps. Returns null for unknown keys. */
 export function createProceduralFieldTexture(key: string): THREE.CanvasTexture | null {
+  if (key.startsWith('farm_') || key.startsWith('soil_') || key.startsWith('crop_')) return createFarmFieldTexture(key);
   switch (key) {
     case 'mine_floor': return drawMineFloor();
     case 'mine_wall': return drawMineWall();

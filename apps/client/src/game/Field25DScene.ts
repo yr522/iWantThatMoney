@@ -21,6 +21,8 @@ import { CURSORS } from '../cursors';
 import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { MineFieldController } from './mineController';
+import { FarmController } from './farmController';
+import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
   AMBIENT_NPCS,
@@ -166,6 +168,8 @@ export class Field25DScene implements PlazaSceneController {
   private selfActor!: ActorRuntime;
   private mineCtrl: MineFieldController | null = null;
   private mineAlphaTextures: THREE.Texture[] = [];
+  private farmCtrl: FarmController | null = null;
+  private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
 
   private portalGlowMesh: THREE.Mesh | null = null;
@@ -226,6 +230,7 @@ export class Field25DScene implements PlazaSceneController {
   constructor(host: HTMLElement, opts: PlazaSceneOptions, fieldId: FieldMapId = 'solaris_plaza') {
     this.host = host;
     this.opts = opts;
+    this.latestProfile = opts.profile;
     this.map = FIELD_MAPS[fieldId];
     this.placeSeq = opts.placeSeq ?? 0;
     const initPose = evaluateFieldCameraPose(this.map.camera, this.map.camera.defaultDist);
@@ -385,6 +390,21 @@ export class Field25DScene implements PlazaSceneController {
           this.mineAlphaTextures.push(tex);
         }
       }
+    }
+
+    if (this.map.id === 'solaris_farm' && this.overlayEl) {
+      const farmHost = this.opts.farm ?? {
+        getProfile: () => this.latestProfile,
+        patchProfile: () => {},
+      };
+      this.farmCtrl = new FarmController({
+        scene: this.scene,
+        unitPlane: this.unitPlane,
+        overlayEl: this.overlayEl,
+        backend: farmHost.remote ?? createDemoFarm({ getProfile: () => this.latestProfile, patchProfile: (fn) => farmHost.patchProfile(fn) }),
+        host: { getProfile: () => this.latestProfile },
+        onNotice: (t) => this.opts.onFieldNotice?.(t),
+      });
     }
 
     for (const anchor of this.map.npcs) {
@@ -924,6 +944,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   public updateSelfProfile(profile: CharacterProfile) {
+    this.latestProfile = profile;
     this.selfLifeLevel = profile.lifeLevel ?? 1;
     if (!this.selfActor) return;
     this.selfActor.nameEl.textContent = playerLabel(profile);
@@ -1301,7 +1322,17 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.setPointerFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() ? CURSORS.pointer : CURSORS.default;
+    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() ? CURSORS.pointer : CURSORS.default;
+  }
+
+  /** Farm tile under the pointer, unless a closer prop/NPC/player blocks it. */
+  private pickFarmTile() {
+    const ctrl = this.farmCtrl;
+    if (!ctrl) return null;
+    const hit = ctrl.pick(this.raycaster);
+    if (!hit) return null;
+    const front = this.pickVisibleHitEntry();
+    return front && front.distance < hit.distance ? null : hit;
   }
 
   /** Nearest ore vein under the pointer (alpha-masked), unless a closer scene object blocks it. */
@@ -1364,6 +1395,19 @@ export class Field25DScene implements PlazaSceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
     const target = this.pickVisibleHit();
+    if (this.farmCtrl) {
+      const tile = this.pickFarmTile();
+      if (tile) {
+        const stand = this.farmCtrl.select(tile.plotIndex, tile.tileIndex);
+        const { bounds, units } = this.map;
+        this.clickTarget = {
+          x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, stand.x)),
+          z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, stand.z)),
+        };
+        return;
+      }
+      if (!target) this.farmCtrl.closePanel();
+    }
     if (this.mineCtrl) {
       const nodeId = this.pickMineNode();
       if (nodeId) {
@@ -1473,6 +1517,7 @@ export class Field25DScene implements PlazaSceneController {
     this.updateCamera(dt);
     this.updateOcclusion();
     this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
+    this.farmCtrl?.update(dt);
 
     if (this.portalGlowMesh) {
       this.portalPulse += dt * 3;
@@ -1722,6 +1767,7 @@ export class Field25DScene implements PlazaSceneController {
     const cssW = this.renderer.domElement.clientWidth || 1;
     const cssH = this.renderer.domElement.clientHeight || 1;
     this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
 
     for (const actor of this.actors.values()) {
       if (!actor.visible) {
@@ -1867,6 +1913,10 @@ export class Field25DScene implements PlazaSceneController {
       this.mineCtrl.dispose();
       this.mineCtrl = null;
       this.opts.onMiningHudChange?.(null);
+    }
+    if (this.farmCtrl) {
+      this.farmCtrl.dispose();
+      this.farmCtrl = null;
     }
     this.disposeResources();
   }

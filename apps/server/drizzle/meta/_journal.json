@@ -36,6 +36,20 @@
       "when": 1797310681947,
       "tag": "0004_tricky_mauler",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797887460420,
+      "tag": "0005_previous_komodo",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797888602000,
+      "tag": "0006_special_alice",
+      "breakpoints": true
     }
   ]
 }

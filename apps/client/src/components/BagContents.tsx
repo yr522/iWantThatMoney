@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Droplets, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Star, Sword, Wheat } from 'lucide-react';
+import { Droplets, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Sprout, Star, Sword, Wheat } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
@@ -30,6 +30,9 @@ const LIFE_MATERIAL_ICONS: Record<LifeMaterialId, (p: { color: string }) => Reac
   oak_log: (p) => <Trees color={p.color} />,
   amber_sap: (p) => <Droplets color={p.color} />,
   sun_heartwood: (p) => <Sparkles color={p.color} />,
+  wheat_grain: (p) => <Wheat color={p.color} />,
+  amber_carrot: (p) => <Sprout color={p.color} />,
+  moon_berry: (p) => <Cherry color={p.color} />,
 };
 
 type Section = '소비' | '재료' | '아바타';

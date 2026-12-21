@@ -101,7 +101,8 @@ import {
   type StageViewportMetrics,
 } from './game/viewport';
 import { messageOf, RequestError } from './network/api';
-import type { OnlineStart } from './network/online';
+import type { FarmOutcome, OnlineStart } from './network/online';
+import type { FarmActionBody, FarmActionName } from './game/farmTypes';
 import { PlazaNetworkClient, type MatchInfo, type PartyView, type PlaceTransitionMeta } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
@@ -204,6 +205,7 @@ const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
   solaris_plaza: '빌린 낮의 광장으로 돌아왔어요.',
   solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
   solaris_lumber: '잔광 벌목장에 입장했어요! 나무 앞에서 Z 키를 눌러 벌목해 보세요.',
+  solaris_farm: '잔광 소셜 농장에 입장했어요!',
 };
 
 export function App({ online }: AppProps) {
@@ -505,7 +507,13 @@ export function App({ online }: AppProps) {
     else addNotice(asked ? '광장으로 나왔어요.' : '방을 쓸 수 있는 시간이 끝나서 광장으로 나왔어요.');
   };
 
-  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber') => {
+  /** After a farm write on the private server: the server's character replaces the local one (letters stay local). */
+  const applyFarmOutcome = (r: FarmOutcome) => {
+    setProfile((prev) => (prev ? { ...prev, ...r.profile, letters: prev.letters } : prev));
+    if (r.quests) setQuestProgress(parseQuestState(r.quests));
+  };
+
+  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm') => {
     if (plazaFallback2D || !probeWebGLSupport()) {
       addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 생활 필드에 입장할 수 없어요.');
       return;
@@ -956,6 +964,20 @@ export function App({ online }: AppProps) {
       onMiningLoot: handleMiningLoot,
       onMiningExp: handleMiningExp,
       onFieldNotice: addNotice,
+      farm: {
+        remote: session
+          ? {
+              fetchState: () => session.farmState(),
+              act: async (action: FarmActionName, body: FarmActionBody) => {
+                const r = await session.farmAction(action, body);
+                applyFarmOutcome(r);
+                return { plot: r.plot, helperExp: r.helperExp, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice };
+              },
+            }
+          : undefined,
+        getProfile: () => profile,
+        patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
+      },
       onEmoteClear: () => netRef.current?.sendEmote(null),
       onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn' | 'leave_mine') => {
         setPhotoMode(false);

@@ -412,6 +412,22 @@ const SOLARIS_LUMBER_PROPS: readonly FieldPropDef[] = [
   lumberStump('se', 8.2, 5.8),
 ];
 
+const SOLARIS_FARM_COLLIDERS: readonly FieldCollider[] = [
+  { id: 'farm_exit', x: 0, z: -980, halfX: 140, halfZ: 40 },
+];
+
+const SOLARIS_FARM_PROPS: readonly FieldPropDef[] = [
+  {
+    id: 'farm-exit-gate',
+    tex: 'procedural:farm_exit_gate',
+    x: 0, z: -9.8, height: 4.6, aspect: 0.85,
+    shadowRx: 2.0, shadowRz: 0.9,
+    action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
+    occludePlayer: true, colliderId: 'farm_exit',
+    label: '☀ 광장으로 돌아가기', portalGlow: true,
+  },
+];
+
 export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
@@ -571,6 +587,47 @@ export const FIELD_MAPS = {
       respawnSec: 4.5,
       respawnRetrySec: 1.0,
     },
+  },
+  solaris_farm: {
+    id: 'solaris_farm',
+    name: '잔광 소셜 농장',
+    version: 1,
+    units: 100,
+    bounds: { minX: -1400, maxX: 1400, minZ: -1100, maxZ: 1100 },
+    walkSpeed: 4.5,
+    actorRadius: { halfX: 29, halfZ: 25 },
+    spawns: {
+      default: { x: 0, z: -720 },
+      fromInn: { x: 0, z: -720 },
+      spreadX: 120,
+      spreadZ: 40,
+    },
+    floor: { width: 90, depth: 66, texture: 'procedural:farm_floor', repeatX: 14, repeatZ: 10, mirrored: true },
+    backdrop: { texture: 'procedural:farm_wall', z: -20, width: 100, height: 26 },
+    camera: {
+      fov: 37,
+      minDist: 7.5,
+      maxDist: 24,
+      defaultDist: 15,
+      pitchDeg: 36,
+      closePitchDeg: 4,
+      pitchPivotDist: 12.0,
+      pitchBandHalfWidth: 2.0,
+      lookYFar: 1.15,
+      lookYClose: 1.35,
+      followRate: 9,
+    },
+    lighting: {
+      day: { sky: 0x86c4f0, fog: 0xe2f1d8, tint: 0xffffff },
+      sunset: { sky: 0xd9855c, fog: 0xf6c898, tint: 0xffe6c8 },
+      twilight: { sky: 0x20304a, fog: 0x2d3d58, tint: 0xb8c8de },
+      fogNear: 30,
+      fogFar: 80,
+      hasSunsetHand: false,
+    },
+    colliders: SOLARIS_FARM_COLLIDERS,
+    props: SOLARIS_FARM_PROPS,
+    npcs: [],
   },
 } as const satisfies Record<string, FieldMapDef>;
 

@@ -96,7 +96,7 @@ interface Props {
   onToggleBgm: () => void;
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
-  onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber') => void;
+  onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm') => void;
   onLeaveMine: () => void;
   onTriggerMine: () => void;
   onCancelMine: () => void;
@@ -253,7 +253,7 @@ export const PlazaHUD: React.FC<Props> = ({
 }) => {
   const lifeMining = !innRoom ? (FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.mining : undefined;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
-  const inLifeField = lifeActivity !== null;
+  const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
   const inPlaza = activeFieldId === 'solaris_plaza' && !innRoom;
   const [chatInput, setChatInput] = useState('');
@@ -595,6 +595,10 @@ export const PlazaHUD: React.FC<Props> = ({
                   <Trees />
                   벌목장
                 </button>
+                <button type="button" onClick={() => onEnterLifeField('solaris_farm')} className="ph-cta-sub ui-btn-sub col-span-2" style={{ minHeight: 44, minWidth: 44 }}>
+                  <Sprout />
+                  농장
+                </button>
               </div>
             )}
             <EventBanner profile={profile} onOpen={onOpenEvents} className="ph-event-banner" />
@@ -881,6 +885,10 @@ export const PlazaHUD: React.FC<Props> = ({
                 <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_lumber'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
                   <Trees className="w-[18px] h-[18px]" />
                   <span>벌목장</span>
+                </button>
+                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_farm'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px] col-span-2">
+                  <Sprout className="w-[18px] h-[18px]" />
+                  <span>농장</span>
                 </button>
               </div>
             )}

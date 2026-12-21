@@ -2,6 +2,7 @@ import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, PlazaPlay
 import { computeCombatPower } from '@moratorium/shared';
 import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
+import type { FarmHost } from './farmTypes';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
@@ -45,6 +46,8 @@ export interface PlazaSceneOptions {
   onFieldNotice?: (text: string) => void;
   /** Clears a persistent emote (e.g. sitting) on the server when mining stands the player up. */
   onEmoteClear?: () => void;
+  /** Farm wiring for `solaris_farm`: the private-server backend, or (absent) the local demo. */
+  farm?: FarmHost;
 }
 
 export interface PlazaSceneController {

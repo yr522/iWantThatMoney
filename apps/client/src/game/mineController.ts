@@ -9,6 +9,7 @@ import {
   GATHER_NODES,
   applyOreNodeHit,
   gatherPowerForLifeLevel,
+  getFieldGroundY,
   rollGatherNodeDrops,
   spawnRandomGatherNodesWorld,
   type FieldMapDef,
@@ -220,12 +221,13 @@ export class MineFieldController {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
+    const gy = getFieldGroundY(this.o.map, state.xWorld, state.zWorld);
     const mesh = new THREE.Mesh(this.o.unitPlane, mat);
     mesh.scale.set(width, height, 1);
-    mesh.position.set(state.xWorld, 0, state.zWorld);
+    mesh.position.set(state.xWorld, gy, state.zWorld);
     this.o.scene.add(mesh);
     const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
-    shadow.position.set(state.xWorld, 0.02, state.zWorld);
+    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
     shadow.scale.set(height * 0.5, 1, height * 0.26);
     this.o.scene.add(shadow);
 
@@ -383,16 +385,17 @@ export class MineFieldController {
     node.shakeT = SHAKE_SEC;
     node.flashT = FLASH_SEC;
     this.spawnArc(selfX, selfZ, node);
-    this.burst(node.state.xWorld, 0.9, node.state.zWorld, 7, logging ? 0xc49a6c : 0xd8d4c8);
-    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, '#E9C46A');
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 7, logging ? 0xc49a6c : 0xd8d4c8);
+    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, '#E9C46A');
 
     if (broken) {
       if (logging) audioManager.playChopBreak();
       else audioManager.playMineBreak();
-      this.burst(node.state.xWorld, 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
+      this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
       const { drops, lifeExp } = rollGatherNodeDrops(node.state.tier, this.lifeLevel);
       this.o.onExpGain?.(lifeExp, GATHER_NODES[node.state.tier].name);
-      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
+      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
       for (const drop of drops) {
         // Commit at break so closing the tab before pickup never loses earned loot.
         const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
@@ -451,11 +454,12 @@ export class MineFieldController {
     const speed = rand(1.6, 3.0);
     const clampX = (v: number) => Math.max(b.minX / u + 0.3, Math.min(b.maxX / u - 0.3, v));
     const clampZ = (v: number) => Math.max(b.minZ / u + 0.3, Math.min(b.maxZ / u - 0.3, v));
+    const gy = getFieldGroundY(this.o.map, x, z);
     this.drops.push({
       reward: { kind: item.kind, materialId: item.materialId, name: item.name, color: item.color, amount: item.amount },
       textureKey,
       mesh, shadow, tagEl,
-      x: clampX(x), y: 0.9, z: clampZ(z),
+      x: clampX(x), y: gy + 0.9, z: clampZ(z),
       vx: Math.cos(ang) * speed, vy: rand(4.2, 5.5), vz: Math.sin(ang) * speed,
       age: 0,
       magnetSpeed: rand(10.5, 14.0),
@@ -492,8 +496,9 @@ export class MineFieldController {
       if (d.collected) continue;
       d.age += dt;
       if (d.age > MAGNET_DELAY_SEC) {
+        const selfGy = getFieldGroundY(this.o.map, selfX, selfZ);
         const dx = selfX - d.x;
-        const dy = 1.0 - d.y;
+        const dy = selfGy + 1.0 - d.y;
         const dz = selfZ - d.z;
         const dist = Math.hypot(dx, dy, dz);
         if (dist < COLLECT_DIST) {
@@ -513,17 +518,19 @@ export class MineFieldController {
         d.z += d.vz * dt;
         d.x = Math.max(b.minX / u + 0.3, Math.min(b.maxX / u - 0.3, d.x));
         d.z = Math.max(b.minZ / u + 0.3, Math.min(b.maxZ / u - 0.3, d.z));
-        if (d.y <= DROP_GROUND_Y && d.vy < 0) {
-          d.y = DROP_GROUND_Y;
+        const gy = getFieldGroundY(this.o.map, d.x, d.z);
+        if (d.y <= gy + DROP_GROUND_Y && d.vy < 0) {
+          d.y = gy + DROP_GROUND_Y;
           d.vy = -d.vy * RESTITUTION;
           d.vx *= FRICTION;
           d.vz *= FRICTION;
           if (Math.abs(d.vy) < 0.6) d.vy = 0;
         }
       }
+      const groundY = getFieldGroundY(this.o.map, d.x, d.z);
       d.mesh.position.set(d.x, d.y - DROP_SIZE / 2, d.z);
-      const lift = Math.max(0, d.y - DROP_GROUND_Y);
-      d.shadow.position.set(d.x, 0.025, d.z);
+      const lift = Math.max(0, d.y - (groundY + DROP_GROUND_Y));
+      d.shadow.position.set(d.x, groundY + 0.025, d.z);
       const s = Math.max(0.5, 1 - lift * 0.12);
       d.shadow.scale.set(0.26 * s, 1, 0.16 * s);
     }
@@ -584,7 +591,8 @@ export class MineFieldController {
     }
     const mx = (selfX + node.state.xWorld) / 2;
     const mz = (selfZ + node.state.zWorld) / 2;
-    this.arc.mesh.position.set(mx, 0.55, Math.max(mz, selfZ) + 0.05);
+    const gy = getFieldGroundY(this.o.map, mx, mz);
+    this.arc.mesh.position.set(mx, gy + 0.55, Math.max(mz, selfZ) + 0.05);
     const flip = node.state.xWorld < selfX ? -1 : 1;
     this.arc.mesh.scale.set(1.5 * flip, 1.5, 1);
     this.arc.age = 0.0001;
@@ -640,8 +648,9 @@ export class MineFieldController {
     const t = targetId ? this.nodes.get(targetId) : null;
     if (t) {
       const r = GATHER_NODES[t.state.tier].heightWorld * 0.8 * (1 + Math.sin(this.pulse * 4) * 0.04);
+      const gy = getFieldGroundY(this.o.map, t.state.xWorld, t.state.zWorld);
       this.ring.visible = true;
-      this.ring.position.set(t.state.xWorld, 0.03, t.state.zWorld);
+      this.ring.position.set(t.state.xWorld, gy + 0.03, t.state.zWorld);
       this.ring.scale.set(r, 1, r * 0.55);
       this.ringMat.opacity = this.session ? 0.8 : 0.5;
     } else {

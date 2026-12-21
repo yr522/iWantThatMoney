@@ -28,6 +28,7 @@ import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
   AMBIENT_NPCS,
+  DIALOG_NPC_IDS,
   playerLabel,
   type LightingMode,
   type PlazaSceneController,
@@ -1750,8 +1751,19 @@ export class Field25DScene implements PlazaSceneController {
       }
       if (target.kind === 'npc') {
         const npc = this.actors.get(target.id);
-        if (npc?.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
         if (npc) npc.npcLineTimer = 10;
+        if (npc && target.action && target.action !== 'dungeon' && DIALOG_NPC_IDS.has(target.id)) {
+          const snap = this.actorSnapshots.get(npc.id);
+          this.opts.onNpcTalk({
+            id: npc.id,
+            name: snap?.nickname ?? '집배원 포코',
+            lines: [npc.npcGreet, ...(npc.npcLines ?? []).slice(0, 2)].filter((l): l is string => Boolean(l)),
+            appearance: npc.appearance,
+            action: target.action,
+          });
+          return;
+        }
+        if (npc?.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
         if (target.action) this.runTownAction(target.action);
         return;
       }

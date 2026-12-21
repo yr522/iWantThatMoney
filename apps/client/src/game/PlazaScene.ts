@@ -23,6 +23,7 @@ import {
 
 import {
   AMBIENT_NPCS,
+  DIALOG_NPC_IDS,
   playerLabel,
   type LightingMode,
   type PlazaSceneController,
@@ -407,6 +408,11 @@ export class PlazaScene implements PlazaSceneController {
     });
   }
 
+  /** 대화창 버튼에서 NPC의 기능 창을 연다. */
+  public triggerTownAction(action: TownAction) {
+    this.runTownAction(action);
+  }
+
   private runTownAction(action: TownAction) {
     if (action === 'dungeon') this.opts.onEnterDungeon();
     else this.opts.onTownAction(action);
@@ -502,9 +508,21 @@ export class PlazaScene implements PlazaSceneController {
         if (this.inputPaused) return;
         const npc = this.actors.get(snapshot.id);
         if (npc?.isNpc && npc.npcAction) {
-          if (npc.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
           npc.npcLineTimer = 10;
-          this.runTownAction(npc.npcAction);
+          // 대화창은 아직 임시라서 우체부에게만 적용한다. 나머지 NPC는 기존처럼 말풍선 + 기능 창.
+          if (npc.npcAction === 'dungeon' || !DIALOG_NPC_IDS.has(npc.id)) {
+            if (npc.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
+            this.runTownAction(npc.npcAction);
+            return;
+          }
+          const snap = this.actorSnapshots.get(npc.id) ?? snapshot;
+          this.opts.onNpcTalk({
+            id: npc.id,
+            name: snap.nickname,
+            lines: [npc.npcGreet, ...(npc.npcLines ?? []).slice(0, 2)].filter((l): l is string => Boolean(l)),
+            appearance: npc.appearance,
+            action: npc.npcAction,
+          });
           return;
         }
         const latest = this.actorSnapshots.get(snapshot.id) ?? snapshot;

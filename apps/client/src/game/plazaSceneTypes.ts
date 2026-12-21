@@ -18,9 +18,13 @@ export interface ServerPositionCorrection {
   reason: string;
 }
 
+export const DIALOG_NPC_IDS = new Set<string>(['npc_poko']);
+
 export interface PlazaSceneOptions {
   /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
   onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
+  /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */
+  onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
   profile: CharacterProfile;
   onEnterDungeon: () => void;
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;

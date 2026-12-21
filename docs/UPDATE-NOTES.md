@@ -99,6 +99,13 @@
 - (긴급 수정) 배포본에서 잠금쇠 말고 이미지가 안 뜨던 것을 고쳤다. CSS 변수 속 상대 url이 CSS 파일(/assets/) 기준으로 풀려 /assets/assets/…로 갔다. 소재 경로를 `document.baseURI` 기준 절대 주소로 만든다.
 - (후속) 강조 글씨(장부 제목·의뢰 제목·보상 칩·수령 버튼·일일/주간 책갈피·표지 제목)를 KoPub바탕 Bold로 바꿨다. `fonts.css`에 `--font-kopub` 추가, 파일은 `assets/fonts/KoPubBatang-Bold.ttf`. 왼쪽 의뢰 목록 제목은 Pretendard를 사용한다.
 
+### 2026-12-16 · NPC 대화창 (스탠딩은 오른쪽, 포코 한정 테스트)
+
+> 작업 브랜치 `work/npc-dialog` 병합.
+
+- 광장 기능 NPC 중 임시로 우체부(`집배원 포코`) 클릭 시 먼저 **대화창**(`NpcDialog.tsx`, `src/assets/npc/poko_standing_temp.webp`)이 뜨고 기능 열기 버튼으로 우편함을 열도록 적용했다(나머지 NPC는 기존 말풍선 + 기능 창 바로 열기 유지).
+- 서버·DB·수치는 건드리지 않았다.
+
 ### 2026-12-16 · 가방 창 네 탭을 한 틀로 (장비 · 소비 · 재료 · 아바타)
 
 > `work/bag-ui` 변경은 `main`에 병합됐으며, 공개 데모와 비공개 서버에 반영됐다.

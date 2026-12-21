@@ -179,6 +179,9 @@ const AMBIENT_NPCS: NpcDef[] = [
 ];
 for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);
 
+/** 대화창을 쓰는 NPC. 임시로 우체부(집배원 포코)만 켠다. */
+const DIALOG_NPC_IDS = new Set<string>(['npc_poko']);
+
 export interface PlazaSceneOptions {
   /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
   onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
@@ -604,7 +607,9 @@ export class PlazaScene {
         const npc = this.actors.get(snapshot.id);
         if (npc?.isNpc && npc.npcAction) {
           npc.npcLineTimer = 10;
-          if (npc.npcAction === 'dungeon') {
+          // 대화창은 아직 임시라서 우체부에게만 적용한다. 나머지 NPC는 기존처럼 말풍선 + 기능 창.
+          if (npc.npcAction === 'dungeon' || !DIALOG_NPC_IDS.has(npc.id)) {
+            if (npc.npcGreet) this.showChatBubble(npc.id, npc.npcGreet);
             this.runTownAction(npc.npcAction);
             return;
           }

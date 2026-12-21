@@ -5,7 +5,7 @@
  * All mining distances are in WORLD units (wire units / `map.units`) unless a name says otherwise.
  */
 import {
-  decodeFieldCoord, encodeFieldCoord, isFieldPointClear,
+  decodeFieldCoord, encodeFieldCoord, getFieldGroundSample, isFieldPointClear,
   type FieldMapDef,
 } from './field25d.js';
 import type { ItemRarity } from './types.js';
@@ -319,6 +319,7 @@ export function spawnRandomGatherNodesWorld(
       const z = wire.z / u;
       if (x < loX || x > hiX || z < loZ || z > hiZ) continue;
       if (!isFieldPointClear(map, wire.x, wire.z)) continue;
+      if (getFieldGroundSample(map, x, z).onRamp) continue;
       if (!findStandingPointForNodeWorld(map, x, z)) continue;
       if (Math.hypot(x - spawn.x, z - spawn.z) < cfg.spawnExclusionRadiusWorld) continue;
       if (opts.avoidPointWorld && Math.hypot(x - opts.avoidPointWorld.x, z - opts.avoidPointWorld.z) < cfg.playerAvoidRadiusWorld) continue;

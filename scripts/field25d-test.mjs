@@ -9,6 +9,8 @@ import {
   encodeFieldCoord,
   evaluateFieldCameraPose,
   findSafeSpawn,
+  getFieldGroundSample,
+  getFieldGroundY,
   isFieldMapId,
   isFieldPointClear,
   isFieldSegmentClear,
@@ -436,6 +438,19 @@ check('validateFieldMap rejects invalid camera configs', () => {
   ]) {
     assert.throws(() => validateFieldMap(bad(patch)), /camera/, JSON.stringify(patch));
   }
+});
+
+check('solaris_mine 2F platform, 3D ramp ground query, and cliff wall collision work', () => {
+  assert.equal(getFieldGroundY(mine, 0, 0), 0);
+  assert.equal(getFieldGroundY(mine, 5.0, -3.0), 2.0);
+  const mid = getFieldGroundSample(mine, 3.4, 3.3);
+  assert.equal(mid.onRamp, true);
+  assert.ok(Math.abs(mid.y - 1.0) < 1e-6);
+  assert.ok(mid.slopeZ < 0);
+  // Direct 1F -> 2F cliff crossing on west side is blocked.
+  const cliffHit = stepFieldMove(mine, 1.0, -2.0, 2.0, 0);
+  assert.equal(cliffHit.blockedX, true);
+  assert.ok(cliffHit.x < 1.85);
 });
 
 console.log(`\nALL ${passed} field25d tests PASSED.`);

@@ -92,6 +92,47 @@ export interface FieldFloorDef {
   mirrored: boolean;
 }
 
+export interface FieldPlatformDef {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+export interface FieldRampDef {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  fromY: number;
+  toY: number;
+  axis: 'x' | 'z';
+}
+
+export type FieldWallSide = 'north' | 'south' | 'west' | 'east';
+
+export interface FieldWallsDef {
+  height: number;
+  thickness?: number;
+  marginX?: number;
+  marginZ?: number;
+  cornerBevel?: number;
+  sides: readonly FieldWallSide[];
+  color?: number;
+  sideColor?: number;
+  trimColor?: number;
+  beams?: boolean;
+}
+
+export interface FieldTerrainDef {
+  platforms: readonly FieldPlatformDef[];
+  ramps: readonly FieldRampDef[];
+  walls?: FieldWallsDef;
+}
+
 export interface FieldBackdropDef {
   texture: string;
   z: number;
@@ -179,6 +220,49 @@ export interface FieldMapDef {
   npcs: readonly FieldNpcAnchor[];
   /** Present only on fields where ore veins can spawn (see life.ts). */
   mining?: FieldMiningConfig;
+  /** Optional multi-level platforms and 3D ramps (experimental 2F support). */
+  terrain?: FieldTerrainDef;
+}
+
+export function getFieldGroundSample(
+  map: FieldMapDef,
+  x: number,
+  z: number,
+): { y: number; slopeX: number; slopeZ: number; onRamp: boolean } {
+  const terrain = map.terrain;
+  if (!terrain) return { y: 0, slopeX: 0, slopeZ: 0, onRamp: false };
+  for (const r of terrain.ramps) {
+    if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+      if (r.axis === 'z') {
+        const span = Math.max(1e-6, r.maxZ - r.minZ);
+        const t = Math.max(0, Math.min(1, (z - r.minZ) / span));
+        return {
+          y: r.fromY + (r.toY - r.fromY) * t,
+          slopeX: 0,
+          slopeZ: (r.toY - r.fromY) / span,
+          onRamp: true,
+        };
+      }
+      const span = Math.max(1e-6, r.maxX - r.minX);
+      const t = Math.max(0, Math.min(1, (x - r.minX) / span));
+      return {
+        y: r.fromY + (r.toY - r.fromY) * t,
+        slopeX: (r.toY - r.fromY) / span,
+        slopeZ: 0,
+        onRamp: true,
+      };
+    }
+  }
+  for (const p of terrain.platforms) {
+    if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) {
+      return { y: p.y, slopeX: 0, slopeZ: 0, onRamp: false };
+    }
+  }
+  return { y: 0, slopeX: 0, slopeZ: 0, onRamp: false };
+}
+
+export function getFieldGroundY(map: FieldMapDef, x: number, z: number): number {
+  return getFieldGroundSample(map, x, z).y;
 }
 
 export type FieldMoveRejectReason = 'bounds' | 'collision' | 'speed' | 'coord' | 'seq' | 'rate';
@@ -354,6 +438,11 @@ const SOLARIS_MINE_COLLIDERS: readonly FieldCollider[] = [
   { id: 'pillar_ne', x: 820, z: -580, halfX: 55, halfZ: 45 },
   { id: 'pillar_sw', x: -820, z: 580, halfX: 55, halfZ: 45 },
   { id: 'pillar_se', x: 820, z: 580, halfX: 55, halfZ: 45 },
+  // 2F cliff walls & ramp side guards (force 1F <-> 2F travel through the south ramp)
+  { id: 'cliff_2f_west', x: 185, z: -300, halfX: 25, halfZ: 450 },
+  { id: 'cliff_2f_south', x: 710, z: 165, halfX: 240, halfZ: 25 },
+  { id: 'ramp_guard_west', x: 205, z: 330, halfX: 15, halfZ: 170 },
+  { id: 'ramp_guard_east', x: 475, z: 330, halfX: 15, halfZ: 170 },
 ];
 
 const minePillar = (corner: 'nw' | 'ne' | 'sw' | 'se', x: number, z: number): FieldPropDef => ({
@@ -378,6 +467,17 @@ const SOLARIS_MINE_PROPS: readonly FieldPropDef[] = [
   minePillar('ne', 8.2, -5.8),
   minePillar('sw', -8.2, 5.8),
   minePillar('se', 8.2, 5.8),
+  // Corner-rounding cave rocks (visual framing along 45-degree beveled corners)
+  { id: 'mine-rock-nw-1', tex: 'procedural:mine_rock_tall', x: -8.9, z: -6.5, height: 2.7, aspect: 1.0, shadowRx: 1.2, shadowRz: 0.65 },
+  { id: 'mine-rock-nw-2', tex: 'procedural:mine_rock_cluster', x: -7.8, z: -7.1, height: 1.45, aspect: 1.5, shadowRx: 1.05, shadowRz: 0.5 },
+  { id: 'mine-rock-nw-3', tex: 'procedural:mine_rock_cluster', x: -9.3, z: -5.3, height: 1.4, aspect: 1.5, flip: true, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'mine-rock-ne-1', tex: 'procedural:mine_rock_tall', x: 8.9, z: -6.5, height: 2.6, aspect: 1.0, flip: true, shadowRx: 1.2, shadowRz: 0.65 },
+  { id: 'mine-rock-ne-2', tex: 'procedural:mine_rock_cluster', x: 7.8, z: -7.1, height: 1.4, aspect: 1.5, flip: true, shadowRx: 1.05, shadowRz: 0.5 },
+  { id: 'mine-rock-ne-3', tex: 'procedural:mine_rock_cluster', x: 9.3, z: -5.3, height: 1.35, aspect: 1.5, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'mine-rock-sw-1', tex: 'procedural:mine_rock_tall', x: -8.9, z: 6.4, height: 2.45, aspect: 1.0, occludePlayer: true, shadowRx: 1.15, shadowRz: 0.6 },
+  { id: 'mine-rock-sw-2', tex: 'procedural:mine_rock_cluster', x: -7.75, z: 6.95, height: 1.3, aspect: 1.5, occludePlayer: true, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'mine-rock-se-1', tex: 'procedural:mine_rock_tall', x: 8.9, z: 6.4, height: 2.45, aspect: 1.0, flip: true, occludePlayer: true, shadowRx: 1.15, shadowRz: 0.6 },
+  { id: 'mine-rock-se-2', tex: 'procedural:mine_rock_cluster', x: 7.75, z: 6.95, height: 1.3, aspect: 1.5, flip: true, occludePlayer: true, shadowRx: 0.95, shadowRz: 0.45 },
 ];
 
 const SOLARIS_LUMBER_COLLIDERS: readonly FieldCollider[] = [
@@ -481,14 +581,14 @@ export const FIELD_MAPS = {
       spreadX: 80,
       spreadZ: 40,
     },
-    floor: { width: 64, depth: 52, texture: 'procedural:mine_floor', repeatX: 12, repeatZ: 10, mirrored: true },
+    floor: { width: 20.7, depth: 15.7, texture: 'procedural:mine_floor', repeatX: 4, repeatZ: 3, mirrored: true },
     backdrop: { texture: 'procedural:mine_wall', z: -16.5, width: 76, height: 22 },
     camera: {
       fov: 37,
       minDist: 7.0,
-      maxDist: 19,
-      defaultDist: 13.5,
-      pitchDeg: 33,
+      maxDist: 16.5,
+      defaultDist: 12.5,
+      pitchDeg: 26,
       closePitchDeg: 4,
       pitchPivotDist: 10.8,
       pitchBandHalfWidth: 1.8,
@@ -497,9 +597,9 @@ export const FIELD_MAPS = {
       followRate: 9,
     },
     lighting: {
-      day: { sky: 0x1b1f2e, fog: 0x222738, tint: 0xf4ead8 },
-      sunset: { sky: 0x241d2c, fog: 0x2e2336, tint: 0xf0d6be },
-      twilight: { sky: 0x141724, fog: 0x1b1f30, tint: 0xd8dff0 },
+      day: { sky: 0x11131c, fog: 0x161926, tint: 0xf4ead8 },
+      sunset: { sky: 0x11131c, fog: 0x181724, tint: 0xf0d6be },
+      twilight: { sky: 0x11131c, fog: 0x141622, tint: 0xd8dff0 },
       fogNear: 18,
       fogFar: 52,
       hasSunsetHand: false,
@@ -517,6 +617,25 @@ export const FIELD_MAPS = {
       firstSwingDelaySec: 0.25,
       respawnSec: 4.5,
       respawnRetrySec: 1.0,
+    },
+    terrain: {
+      platforms: [
+        { id: 'mine_2f_east', minX: 2.0, maxX: 9.5, minZ: -7.5, maxZ: 1.5, y: 2.0 },
+      ],
+      ramps: [
+        { id: 'mine_ramp_south', minX: 2.2, maxX: 4.6, minZ: 1.5, maxZ: 5.1, fromY: 2.0, toY: 0.0, axis: 'z' },
+      ],
+      walls: {
+        height: 5.8,
+        marginX: 0.85,
+        marginZ: 0.35,
+        cornerBevel: 2.2,
+        sides: ['north', 'west', 'east'],
+        color: 0x31374d,
+        sideColor: 0x3a4159,
+        trimColor: 0x11131c,
+        beams: true,
+      },
     },
   },
   solaris_lumber: {
@@ -611,6 +730,7 @@ export function validateFieldMap(map: FieldMapDef): void {
     }
   }
   if (map.mining) validateMiningConfig(map);
+  if (map.terrain) validateTerrainConfig(map);
   validateCameraConfig(map);
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
     throw new Error(`[field25d] default spawn is blocked in map "${map.id}"`);
@@ -645,6 +765,35 @@ function validateMiningConfig(map: FieldMapDef): void {
   const paddedW = (map.bounds.maxX - map.bounds.minX) / map.units - 2 * m.paddingWorld;
   const paddedD = (map.bounds.maxZ - map.bounds.minZ) / map.units - 2 * m.paddingWorld;
   if (!(paddedW > m.minNodeDistanceWorld) || !(paddedD > m.minNodeDistanceWorld)) fail('paddingWorld (padded area too small)');
+}
+
+function validateTerrainConfig(map: FieldMapDef): void {
+  const t = map.terrain;
+  if (!t) return;
+  for (const p of t.platforms) {
+    if (
+      !Number.isFinite(p.minX) || !Number.isFinite(p.maxX) ||
+      !Number.isFinite(p.minZ) || !Number.isFinite(p.maxZ) ||
+      !Number.isFinite(p.y) || p.minX >= p.maxX || p.minZ >= p.maxZ
+    ) {
+      throw new Error(`[field25d] invalid terrain platform "${p.id}" in map "${map.id}"`);
+    }
+  }
+  for (const r of t.ramps) {
+    if (
+      !Number.isFinite(r.minX) || !Number.isFinite(r.maxX) ||
+      !Number.isFinite(r.minZ) || !Number.isFinite(r.maxZ) ||
+      !Number.isFinite(r.fromY) || !Number.isFinite(r.toY) ||
+      r.minX >= r.maxX || r.minZ >= r.maxZ
+    ) {
+      throw new Error(`[field25d] invalid terrain ramp "${r.id}" in map "${map.id}"`);
+    }
+  }
+  if (t.walls) {
+    if (!Number.isFinite(t.walls.height) || t.walls.height <= 0 || t.walls.sides.length === 0) {
+      throw new Error(`[field25d] invalid terrain walls in map "${map.id}"`);
+    }
+  }
 }
 
 function validateCameraConfig(map: FieldMapDef): void {

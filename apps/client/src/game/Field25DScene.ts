@@ -14,6 +14,8 @@ import {
   evaluateFieldCameraPose,
   findSafeSpawn,
   findStandingPointForNodeWorld,
+  getFieldGroundSample,
+  getFieldGroundY,
   snapClearWireCoord,
   stepFieldMove,
 } from '@moratorium/shared';
@@ -158,6 +160,8 @@ export class Field25DScene implements PlazaSceneController {
 
   private props: PropRuntime[] = [];
   private interactiveMeshes: THREE.Mesh[] = [];
+  private walkableMeshes: THREE.Mesh[] = [];
+  private wallClipPlanes: THREE.Plane[] = [];
   private hitTargets = new Map<THREE.Object3D, HitTarget>();
   private actors = new Map<string, ActorRuntime>();
   private actorSnapshots = new Map<string, PlazaPlayerSnapshot>();
@@ -184,6 +188,7 @@ export class Field25DScene implements PlazaSceneController {
   private clickTarget: { x: number; z: number } | null = null;
   private inputPaused = false;
   private camTargetX = 0;
+  private camTargetY = 0;
   private camTargetZ = 0;
   private camDist: number;
   private camTargetDist: number;
@@ -298,6 +303,7 @@ export class Field25DScene implements PlazaSceneController {
     renderer.setSize(width, height, false);
     this.lastResize = { w: width, h: height, dpr };
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.localClippingEnabled = true;
     renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
     renderer.domElement.style.cursor = CURSORS.default;
     this.renderer = renderer;
@@ -359,6 +365,7 @@ export class Field25DScene implements PlazaSceneController {
       this.applyServerPosition(queued);
     }
     this.camTargetX = this.selfActor.x;
+    this.camTargetY = getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z);
     this.camTargetZ = this.selfActor.z;
     this.updateCamera(1);
 
@@ -563,7 +570,10 @@ export class Field25DScene implements PlazaSceneController {
     this.ownedMaterials.push(floorMat);
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     this.scene.add(floorMesh);
+    this.walkableMeshes.push(floorMesh);
+    this.buildTerrain(floorTex);
 
+    if (this.map.terrain?.walls?.sides.includes('north')) return;
     const bgTex = await this.loadTexture(backdrop.texture, true);
     if (this.destroyed) return;
     if (bgTex) {
@@ -582,6 +592,229 @@ export class Field25DScene implements PlazaSceneController {
     }
   }
 
+  private buildTerrain(floorTex: THREE.Texture | null) {
+    const terrain = this.map.terrain;
+    if (!terrain) return;
+    const topMat = new THREE.MeshBasicMaterial({
+      map: floorTex ?? undefined,
+      color: floorTex ? 0xf2ede4 : 0x5c6070,
+    });
+    const sideMatDark = new THREE.MeshBasicMaterial({ color: 0x353a4d, side: THREE.DoubleSide });
+    const sideMatFront = new THREE.MeshBasicMaterial({ color: 0x454b63, side: THREE.DoubleSide });
+    const rampTopMat = new THREE.MeshBasicMaterial({
+      map: floorTex ?? undefined,
+      color: floorTex ? 0xdad3c6 : 0x4f5466,
+      side: THREE.DoubleSide,
+    });
+    this.ownedMaterials.push(topMat, sideMatDark, sideMatFront, rampTopMat);
+
+    for (const p of terrain.platforms) {
+      const w = p.maxX - p.minX;
+      const d = p.maxZ - p.minZ;
+      const geo = new THREE.BoxGeometry(w, p.y, d);
+      this.ownedGeometries.push(geo);
+      const mats = [sideMatDark, sideMatDark, topMat, sideMatDark, sideMatFront, sideMatDark];
+      const mesh = new THREE.Mesh(geo, mats);
+      mesh.position.set((p.minX + p.maxX) / 2, p.y / 2, (p.minZ + p.maxZ) / 2);
+      this.scene.add(mesh);
+      this.walkableMeshes.push(mesh);
+    }
+
+    for (const r of terrain.ramps) {
+      const x0 = r.minX;
+      const x1 = r.maxX;
+      const z0 = r.minZ;
+      const z1 = r.maxZ;
+      // Corner heights: (x0,z0), (x1,z0), (x0,z1), (x1,z1)
+      const y00 = r.fromY;
+      const y10 = r.axis === 'x' ? r.toY : r.fromY;
+      const y01 = r.axis === 'z' ? r.toY : r.fromY;
+      const y11 = r.toY;
+
+      const topVerts = new Float32Array([
+        x0, y00, z0, x0, y01, z1, x1, y11, z1,
+        x0, y00, z0, x1, y11, z1, x1, y10, z0,
+      ]);
+      const topUvs = new Float32Array([
+        0, 0, 0, 1, 1, 1,
+        0, 0, 1, 1, 1, 0,
+      ]);
+      const topGeo = new THREE.BufferGeometry();
+      topGeo.setAttribute('position', new THREE.BufferAttribute(topVerts, 3));
+      topGeo.setAttribute('uv', new THREE.BufferAttribute(topUvs, 2));
+      topGeo.computeVertexNormals();
+      this.ownedGeometries.push(topGeo);
+      const rampMesh = new THREE.Mesh(topGeo, rampTopMat);
+      this.scene.add(rampMesh);
+      this.walkableMeshes.push(rampMesh);
+
+      const sideVerts = new Float32Array([
+        // West side wall
+        x0, 0, z0, x0, y00, z0, x0, y01, z1,
+        x0, 0, z0, x0, y01, z1, x0, 0, z1,
+        // East side wall
+        x1, 0, z0, x1, y11, z1, x1, y10, z0,
+        x1, 0, z0, x1, 0, z1, x1, y11, z1,
+        // North end wall
+        x0, 0, z0, x1, y10, z0, x0, y00, z0,
+        x0, 0, z0, x1, 0, z0, x1, y10, z0,
+        // South end wall
+        x0, 0, z1, x0, y01, z1, x1, y11, z1,
+        x0, 0, z1, x1, y11, z1, x1, 0, z1,
+      ]);
+      const sideGeo = new THREE.BufferGeometry();
+      sideGeo.setAttribute('position', new THREE.BufferAttribute(sideVerts, 3));
+      sideGeo.computeVertexNormals();
+      this.ownedGeometries.push(sideGeo);
+      this.scene.add(new THREE.Mesh(sideGeo, sideMatDark));
+    }
+
+    if (terrain.walls) {
+      const { bounds, units } = this.map;
+      const mx = terrain.walls.marginX ?? 0;
+      const mz = terrain.walls.marginZ ?? 0;
+      const wMinX = bounds.minX / units - mx;
+      const wMaxX = bounds.maxX / units + mx;
+      const wMinZ = bounds.minZ / units - mz;
+      const wMaxZ = bounds.maxZ / units + mz;
+      const vw = wMaxX - wMinX;
+      const vd = wMaxZ - wMinZ;
+      const h = terrain.walls.height;
+
+      const baseNorth = new THREE.Color(terrain.walls.color ?? 0x31374d);
+      const baseSide = new THREE.Color(terrain.walls.sideColor ?? 0x3a4159);
+      const voidCol = new THREE.Color(terrain.walls.trimColor ?? 0x11131c);
+      const aoCol = new THREE.Color(0x191c28);
+      const wallMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+      const capMat = new THREE.MeshBasicMaterial({ color: voidCol });
+      this.ownedMaterials.push(wallMat, capMat);
+
+      const makeWallPlane = (span: number, baseCol: THREE.Color, fadeFrontDir: -1 | 0 | 1 = 0, fadeDist = 2.8) => {
+        const geo = new THREE.PlaneGeometry(span, h, fadeFrontDir !== 0 ? 12 : 1, 6);
+        const pos = geo.attributes.position;
+        const colors = new Float32Array(pos.count * 3);
+        const tmp = new THREE.Color();
+        const halfSpan = span / 2;
+        for (let i = 0; i < pos.count; i++) {
+          const t = (pos.getY(i) + h / 2) / h; // 0 = floor, 1 = top
+          if (t < 0.16) {
+            tmp.copy(aoCol).lerp(baseCol, t / 0.16);
+          } else if (t <= 0.62) {
+            tmp.copy(baseCol);
+          } else {
+            const u = (t - 0.62) / 0.38;
+            tmp.copy(baseCol).lerp(voidCol, u * u * (3 - 2 * u));
+          }
+          if (fadeFrontDir !== 0) {
+            const distFromFront = fadeFrontDir > 0 ? halfSpan - pos.getX(i) : halfSpan + pos.getX(i);
+            if (distFromFront < fadeDist) {
+              const f = Math.max(0, Math.min(1, 1 - distFromFront / fadeDist));
+              tmp.lerp(voidCol, f * f * (3 - 2 * f));
+            }
+          }
+          colors[i * 3] = tmp.r;
+          colors[i * 3 + 1] = tmp.g;
+          colors[i * 3 + 2] = tmp.b;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        this.ownedGeometries.push(geo);
+        return geo;
+      };
+
+      this.wallClipPlanes = [];
+      for (const side of terrain.walls.sides) {
+        const isNS = side === 'north' || side === 'south';
+        const fadeDir: -1 | 0 | 1 = side === 'west' ? -1 : side === 'east' ? 1 : 0;
+        const geo = makeWallPlane(isNS ? vw : vd, isNS ? baseNorth : baseSide, fadeDir);
+        const wallMesh = new THREE.Mesh(geo, wallMat);
+        if (side === 'north') {
+          wallMesh.position.set((wMinX + wMaxX) / 2, h / 2, wMinZ);
+          this.wallClipPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -wMinZ));
+        } else if (side === 'south') {
+          wallMesh.position.set((wMinX + wMaxX) / 2, h / 2, wMaxZ);
+          wallMesh.rotation.y = Math.PI;
+          this.wallClipPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), wMaxZ));
+        } else if (side === 'west') {
+          wallMesh.position.set(wMinX, h / 2, (wMinZ + wMaxZ) / 2);
+          wallMesh.rotation.y = Math.PI / 2;
+          this.wallClipPlanes.push(new THREE.Plane(new THREE.Vector3(1, 0, 0), -wMinX));
+        } else {
+          wallMesh.position.set(wMaxX, h / 2, (wMinZ + wMaxZ) / 2);
+          wallMesh.rotation.y = -Math.PI / 2;
+          this.wallClipPlanes.push(new THREE.Plane(new THREE.Vector3(-1, 0, 0), wMaxX));
+        }
+        this.scene.add(wallMesh);
+      }
+
+      const bevel = terrain.walls.cornerBevel ?? 0;
+      if (bevel > 0) {
+        const bevelSpan = bevel * Math.SQRT2;
+        const s = Math.SQRT1_2;
+        const corners = [
+          { x: wMinX + bevel / 2, z: wMinZ + bevel / 2, ry: Math.PI / 4, fade: 0 as const, nx: s, nz: s, c: -s * (wMinX + wMinZ + bevel) },
+          { x: wMaxX - bevel / 2, z: wMinZ + bevel / 2, ry: -Math.PI / 4, fade: 0 as const, nx: -s, nz: s, c: s * (wMaxX - wMinZ - bevel) },
+          { x: wMinX + bevel / 2, z: wMaxZ - bevel / 2, ry: (3 * Math.PI) / 4, fade: -1 as const, nx: s, nz: -s, c: s * (-wMinX + wMaxZ - bevel) },
+          { x: wMaxX - bevel / 2, z: wMaxZ - bevel / 2, ry: (-3 * Math.PI) / 4, fade: 1 as const, nx: -s, nz: -s, c: s * (wMaxX + wMaxZ - bevel) },
+        ];
+        for (const cn of corners) {
+          const bGeo = makeWallPlane(bevelSpan, baseSide, cn.fade, bevelSpan * 0.85);
+          const bMesh = new THREE.Mesh(bGeo, wallMat);
+          bMesh.position.set(cn.x, h / 2, cn.z);
+          bMesh.rotation.y = cn.ry;
+          this.scene.add(bMesh);
+          this.wallClipPlanes.push(new THREE.Plane(new THREE.Vector3(cn.nx, 0, cn.nz), cn.c));
+        }
+      }
+
+      if (terrain.walls.beams) {
+        const beamMat = new THREE.MeshBasicMaterial({ color: 0x2a211b, fog: false });
+        this.ownedMaterials.push(beamMat);
+        for (const bz of [-4.5, -0.5, 3.5]) {
+          if (bz <= wMinZ || bz >= wMaxZ) continue;
+          const beamGeo = new THREE.BoxGeometry(vw, 0.24, 0.26);
+          this.ownedGeometries.push(beamGeo);
+          const beam = new THREE.Mesh(beamGeo, beamMat);
+          beam.position.set((wMinX + wMaxX) / 2, h - 0.45, bz);
+          this.scene.add(beam);
+        }
+      }
+
+      if (!terrain.walls.sides.includes('south')) {
+        const fadeCanvas = document.createElement('canvas');
+        fadeCanvas.width = 4;
+        fadeCanvas.height = 128;
+        const fctx = fadeCanvas.getContext('2d');
+        if (fctx) {
+          const grad = fctx.createLinearGradient(0, 0, 0, 128);
+          grad.addColorStop(0.0, 'rgba(17, 19, 28, 0)');
+          grad.addColorStop(0.55, 'rgba(17, 19, 28, 0.55)');
+          grad.addColorStop(0.88, 'rgba(17, 19, 28, 0.96)');
+          grad.addColorStop(1.0, 'rgba(17, 19, 28, 1)');
+          fctx.fillStyle = grad;
+          fctx.fillRect(0, 0, 4, 128);
+        }
+        const fadeTex = new THREE.CanvasTexture(fadeCanvas);
+        fadeTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTextures.push(fadeTex);
+        const fadeMat = new THREE.MeshBasicMaterial({
+          map: fadeTex,
+          transparent: true,
+          depthWrite: false,
+          fog: false,
+        });
+        this.ownedMaterials.push(fadeMat);
+        const fadeDepth = 2.8;
+        const fadeGeo = new THREE.PlaneGeometry(vw + 0.4, fadeDepth);
+        fadeGeo.rotateX(-Math.PI / 2);
+        this.ownedGeometries.push(fadeGeo);
+        const fadeMesh = new THREE.Mesh(fadeGeo, fadeMat);
+        fadeMesh.position.set((wMinX + wMaxX) / 2, 0.018, wMaxZ - fadeDepth / 2 + 0.25);
+        fadeMesh.renderOrder = 2;
+        this.scene.add(fadeMesh);
+      }
+    }
+  }
+
   private async buildProps() {
     const uniqueUrls = Array.from(new Set(this.map.props.map((p) => p.tex)));
     const urlTex = new Map<string, THREE.Texture>();
@@ -597,22 +830,38 @@ export class Field25DScene implements PlazaSceneController {
       const tex = urlTex.get(def.tex);
       if (!tex) continue;
       const width = def.height * def.aspect;
+      let px = def.x;
+      let pz = def.z;
+      const walls = this.map.terrain?.walls;
+      if (walls && !def.colliderId) {
+        const { bounds, units } = this.map;
+        const mx = walls.marginX ?? 0;
+        const mz = walls.marginZ ?? 0;
+        const wMinX = bounds.minX / units - mx;
+        const wMaxX = bounds.maxX / units + mx;
+        const wMinZ = bounds.minZ / units - mz;
+        const halfW = width * 0.5;
+        px = THREE.MathUtils.clamp(px, wMinX + halfW + 0.05, wMaxX - halfW - 0.05);
+        pz = Math.max(wMinZ + 0.15, pz);
+      }
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         alphaTest: 0.35,
         transparent: false,
         depthWrite: true,
         side: THREE.DoubleSide,
+        clippingPlanes: this.wallClipPlanes.length ? this.wallClipPlanes : undefined,
       });
       this.ownedMaterials.push(mat);
+      const gy = getFieldGroundY(this.map, px, pz);
       const mesh = new THREE.Mesh(this.unitPlane, mat);
       mesh.scale.set(def.flip ? -width : width, def.height, 1);
-      mesh.position.set(def.x, 0, def.z);
+      mesh.position.set(px, gy, pz);
       this.scene.add(mesh);
 
       if (def.shadowRx && def.shadowRz) {
         const sh = new THREE.Mesh(this.shadowGeo, this.shadowMat);
-        sh.position.set(def.x, 0.015, def.z);
+        sh.position.set(px, gy + 0.015, pz);
         sh.scale.set(def.shadowRx, 1, def.shadowRz);
         this.scene.add(sh);
       }
@@ -636,7 +885,7 @@ export class Field25DScene implements PlazaSceneController {
         this.ownedGeometries.push(glowGeo);
         this.ownedMaterials.push(glowMat);
         const glow = new THREE.Mesh(glowGeo, glowMat);
-        glow.position.set(def.x, def.height * 0.42, def.z + 0.08);
+        glow.position.set(def.x, gy + def.height * 0.42, def.z + 0.08);
         this.scene.add(glow);
         this.portalGlowMesh = glow;
       }
@@ -712,12 +961,14 @@ export class Field25DScene implements PlazaSceneController {
     const mesh = new THREE.Mesh(this.unitPlane, material);
     const x = worldPos?.x ?? snapshot.x;
     const z = worldPos?.z ?? snapshot.y;
-    mesh.position.set(x, 0, z);
+    const g = getFieldGroundSample(this.map, x, z);
+    mesh.position.set(x, g.y - (g.onRamp ? 0.05 : 0), z);
     mesh.scale.set(snapshot.facing * charWidth, charHeight, 1);
     this.scene.add(mesh);
 
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
-    shadow.position.set(x, 0.02, z);
+    shadow.position.set(x, g.y + 0.025, z);
+    shadow.rotation.set(Math.atan(-g.slopeZ), 0, Math.atan(g.slopeX));
     shadow.scale.set(0.42, 1, 0.24);
     this.scene.add(shadow);
 
@@ -1048,7 +1299,6 @@ export class Field25DScene implements PlazaSceneController {
     this.pendingMoves = this.pendingMoves.filter((m) => m.seq > correction.ackSeq);
 
     const hardPlaceReset = correction.reason === 'welcome' || correction.reason === 'place';
-    const clearClick = hardPlaceReset || correction.reason === 'collision' || correction.reason === 'bounds';
     if (hardPlaceReset) {
       self.x = serverWorld.x;
       self.z = serverWorld.z;
@@ -1070,7 +1320,6 @@ export class Field25DScene implements PlazaSceneController {
       }
       self.x = rx;
       self.z = rz;
-      if (clearClick) this.clickTarget = null;
     }
     if (this.mineCtrl?.isMining()) {
       const pos = this.mineCtrl.getActiveNodePos();
@@ -1203,8 +1452,9 @@ export class Field25DScene implements PlazaSceneController {
       return;
     }
     if (this.pinchActive || this.activePointers.size > 0) return;
-    this.primaryPointerId = e.pointerId;
-    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.primaryPointerId = null;
+    this.pointerDownPos = null;
+    this.handleGroundOrTargetClick(e);
   }
 
   private handlePointerCancel(e: PointerEvent) {
@@ -1351,15 +1601,18 @@ export class Field25DScene implements PlazaSceneController {
         return;
       }
       if (!wasTracked || e.pointerId !== this.primaryPointerId) return;
-    } else if (e.pointerId !== this.primaryPointerId) {
+    } else {
       return;
     }
     const down = this.pointerDownPos;
     this.pointerDownPos = null;
     this.primaryPointerId = null;
     if (!down || this.inputPaused || e.target !== this.renderer.domElement) return;
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 14) return;
+    this.handleGroundOrTargetClick(e);
+  }
 
+  private handleGroundOrTargetClick(e: PointerEvent) {
     this.setPointerFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
@@ -1406,7 +1659,9 @@ export class Field25DScene implements PlazaSceneController {
     }
 
     const pt = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt)) {
+    const walkHits = this.walkableMeshes.length ? this.raycaster.intersectObjects(this.walkableMeshes, false) : [];
+    const hitGround = walkHits.length > 0 ? (pt.copy(walkHits[0].point), true) : Boolean(this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt));
+    if (hitGround) {
       const { bounds, units, backdrop } = this.map;
       const minX = bounds.minX / units;
       const maxX = bounds.maxX / units;
@@ -1654,8 +1909,10 @@ export class Field25DScene implements PlazaSceneController {
         actor.charHeight * (1 + breath),
         1,
       );
-      actor.mesh.position.set(actor.x, 0, actor.z);
-      actor.shadow.position.set(actor.x, 0.02, actor.z);
+      const g = getFieldGroundSample(this.map, actor.x, actor.z);
+      actor.mesh.position.set(actor.x, g.y - (g.onRamp ? 0.05 : 0), actor.z);
+      actor.shadow.position.set(actor.x, g.y + 0.025, actor.z);
+      actor.shadow.rotation.set(Math.atan(-g.slopeZ), 0, Math.atan(g.slopeX));
     }
   }
 
@@ -1663,6 +1920,7 @@ export class Field25DScene implements PlazaSceneController {
     if (!this.selfActor) return;
     const t = dt >= 1 ? 1 : 1 - Math.exp(-this.map.camera.followRate * dt);
     this.camTargetX += (this.selfActor.x - this.camTargetX) * t;
+    this.camTargetY += (getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z) - this.camTargetY) * t;
     this.camTargetZ += (this.selfActor.z - this.camTargetZ) * t;
 
     // Smooth only distance and derive pitch/lookY strictly from it so the pivot transition never lags or flattens.
@@ -1673,10 +1931,10 @@ export class Field25DScene implements PlazaSceneController {
     this.camLookY = pose.lookY;
 
     const pitch = (this.camPitchDeg * Math.PI) / 180;
-    const camY = this.camLookY + Math.sin(pitch) * this.camDist;
+    const camY = this.camTargetY + this.camLookY + Math.sin(pitch) * this.camDist;
     const camZ = Math.cos(pitch) * this.camDist;
     this.camera.position.set(this.camTargetX, camY, this.camTargetZ + camZ);
-    this.camera.lookAt(this.camTargetX, this.camLookY, this.camTargetZ);
+    this.camera.lookAt(this.camTargetX, this.camTargetY + this.camLookY, this.camTargetZ);
   }
 
   private updateOcclusion() {

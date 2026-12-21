@@ -251,6 +251,53 @@ function drawPillar(): THREE.CanvasTexture | null {
   return toTexture(c.canvas);
 }
 
+function drawMineRockTall(): THREE.CanvasTexture | null {
+  const c = makeCanvas(96, 96);
+  if (!c) return null;
+  const { ctx } = c;
+  // Dark outline silhouette
+  const drawPoly = (pts: [number, number][], fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawPoly([[6, 96], [10, 56], [26, 22], [48, 8], [72, 24], [86, 58], [92, 96]], '#181a24');
+  drawPoly([[10, 96], [14, 58], [28, 26], [48, 12], [68, 28], [82, 60], [88, 96]], '#2b3042');
+  drawPoly([[16, 96], [20, 62], [32, 32], [48, 18], [58, 36], [56, 96]], '#3a4159');
+  drawPoly([[32, 32], [48, 18], [56, 30], [42, 42]], '#525b78');
+  drawPoly([[58, 96], [62, 52], [74, 44], [82, 66], [85, 96]], '#222636');
+  return toTexture(c.canvas);
+}
+
+function drawMineRockCluster(): THREE.CanvasTexture | null {
+  const c = makeCanvas(96, 64);
+  if (!c) return null;
+  const { ctx } = c;
+  const drawPoly = (pts: [number, number][], fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
+  };
+  // Back-left mound
+  drawPoly([[4, 64], [10, 34], [28, 14], [48, 22], [58, 64]], '#181a24');
+  drawPoly([[8, 64], [14, 36], [28, 18], [44, 26], [54, 64]], '#2e3447');
+  drawPoly([[16, 38], [28, 18], [38, 26], [26, 42]], '#47506b');
+  // Front-right boulder
+  drawPoly([[38, 64], [46, 32], [68, 18], [86, 36], [92, 64]], '#181a24');
+  drawPoly([[42, 64], [50, 34], [68, 22], [82, 38], [88, 64]], '#383f56');
+  drawPoly([[50, 34], [68, 22], [76, 32], [60, 40]], '#555e7d');
+  // Small foreground pebble
+  drawPoly([[22, 64], [28, 46], [46, 44], [52, 64]], '#181a24');
+  drawPoly([[26, 64], [30, 48], [44, 48], [48, 64]], '#414963');
+  return toTexture(c.canvas);
+}
+
 /** Textures addressed by `procedural:<key>` ids in field maps. Returns null for unknown keys. */
 export function createProceduralFieldTexture(key: string): THREE.CanvasTexture | null {
   switch (key) {
@@ -258,6 +305,8 @@ export function createProceduralFieldTexture(key: string): THREE.CanvasTexture |
     case 'mine_wall': return drawMineWall();
     case 'mine_exit_arch': return drawExitArch();
     case 'mine_pillar': return drawPillar();
+    case 'mine_rock_tall': return drawMineRockTall();
+    case 'mine_rock_cluster': return drawMineRockCluster();
     case 'lumber_floor': return drawLumberFloor();
     case 'lumber_wall': return drawLumberWall();
     case 'lumber_exit_gate': return drawLumberGate();

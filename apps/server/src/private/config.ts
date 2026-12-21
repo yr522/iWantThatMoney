@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FARM_DEFAULT_ABANDON_DAYS } from '@moratorium/shared';
 
 const schema = z
   .object({
@@ -13,6 +14,8 @@ const schema = z
     /** Set by the host. Lets the deploy script see which version is running. */
     RENDER_GIT_COMMIT: z.string().default('unknown'),
     MAIL_ATTACHMENTS: z.enum(['on', 'off']).default('on'),
+    /** Days without the owner acting before a farm plot is taken back (docs/26-farm-design.md). */
+    FARM_ABANDON_DAYS: z.coerce.number().int().min(1).max(365).default(FARM_DEFAULT_ABANDON_DAYS),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -28,6 +31,7 @@ export interface Config {
   proxySecret?: string;
   maxPlayers: number;
   mailAttachments: boolean;
+  farmAbandonDays: number;
   version: string;
 }
 
@@ -46,6 +50,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     proxySecret: e.PROXY_SECRET,
     maxPlayers: e.MAX_PLAYERS,
     mailAttachments: e.MAIL_ATTACHMENTS === 'on',
+    farmAbandonDays: e.FARM_ABANDON_DAYS,
     version: e.RENDER_GIT_COMMIT,
   };
 }

@@ -1,5 +1,49 @@
 # 24. 솔라리스 광장 2.5D 지도와 멀티플레이 적용 계획
 
+2026-12-20 · 브랜치 `work/field-25d` (기준 `d2483ef`) · 다중 필드 2.5D 엔진 및 솔라리스 광장 통합 구현 완료 (`main` 미병합, 브라우저 실기 스크린샷 대기)
+
+## 구현 요약 (2026-12-20)
+
+- **공용 다중 필드 엔진** ([field25d.ts](../packages/shared/src/field25d.ts))
+  - `FIELD_MAPS` 레지스트리(`FieldMapId = keyof typeof FIELD_MAPS`)로 물리(경계·`walkSpeed`·고정 정수 충돌체·스폰)·바닥·배경·카메라·조명 팔레트(`lighting`, 선택적 `hasSunsetHand`)·정적 소품·NPC 앵커를 데이터로 관리한다.
+  - 1호 맵: `solaris_plaza` (`version: 1`, `units: 100`, `bounds: ±2199`, `walkSpeed: 4.5`, `actorRadius: { halfX: 29, halfZ: 25 }`, `default: (0, 400)`, `fromInn: (1180, 120)`).
+  - 런타임 `validateFieldMap(def)`로 중복 ID, 누락 `colliderId`, 잘못된 `aspect`, 막힌 스폰/NPC 앵커를 서버 기동 시와 단위 테스트에서 즉시 검출한다.
+  - 충돌은 실제 PNG 종횡비 기준 고정 정수 AABB + **엄격한 열린 내부(open-interior)** 정책(경계선 접촉은 통과 허용해 벽면 끼임 방지) + 부동소수점 경계 오차 보정(`eps = 1e-7`)을 사용한다.
+  - `validateFieldPath`는 직선 통과 시 유클리드 거리, X→Z / Z→X L자 통과 시 맨해튼 거리를 반환한다.
+  - 서버 권위 `validateFieldMoveStep`은 `performance.now()` 단조 시계 기반 **누적 상한 리키 버킷**(`FIELD_SPEED_SLACK = 1.2`, `FIELD_MAX_BUDGET_SEC = 0.65`, `FIELD_INITIAL_BUDGET_SEC = 0.25`, `FIELD_QUANTIZE_GRACE = 8` — 허용량 음수 차감으로 미세 패킷 반복 우회 차단)을 사용한다.
+- **서버 권위 격리 및 상태 전이** ([plaza.ts](../apps/server/src/private/plaza.ts))
+  - WS 협상: `?fieldMode=25d&field=solaris_plaza&mapVer=1` (미전달·미지원 필드·버전 불일치 시 `legacy2d` 폴백).
+  - `spotOf` 문자열 키 격리: 여관 `inn:<room>`(구/신 모드 공용), 구 광장 `legacy:ch:<ch>`, 2.5D 야외 `field:<fieldId>:v<mapVersion>:ch:<ch>`.
+  - `recentPositions` 단조 시계 캐시(TTL 5분, 최대 1,000건, `accountId`/`playId`/장소/채널/필드/버전/충돌 통과 시 복구, 로그아웃·타 탭 교체 시 제거). 동일 필드 채널 전환·재접속 시 이동 버짓과 시간을 승계한다.
+  - `placeSeq` 세대 번호·`lastMoveSeq`·`pos_correct` 보정(이동 제한 소진 시에도 정지 의사 반영 및 `reason: 'rate'` 응답), 던전 입퇴장 2.5D 안전 스폰(`ENTRANCE(610,470)` 오적용 차단), 던전 중 사용자 여관 전환 차단, `rentRoom` 소켓 객체 동일성 검증, `ws.on('message')` 예외 격리(`try/catch`).
+  - 여관 내부에 있는 2.5D 클라이언트에도 `placeSeq`를 일관되게 검증한다.
+- **클라이언트 Three.js 지연 로딩 & 폴백** ([Field25DScene.ts](../apps/client/src/game/Field25DScene.ts), [plazaFeatureFlag.ts](../apps/client/src/game/plazaFeatureFlag.ts), [plazaSceneTypes.ts](../apps/client/src/game/plazaSceneTypes.ts), [plazaClient.ts](../apps/client/src/network/plazaClient.ts), [App.tsx](../apps/client/src/App.tsx))
+  - 기능 플래그 우선순위: URL `?plaza=25d` / `?plaza=2d` → `VITE_PLAZA_25D=1` → 기본 `false`(기존 2D Pixi 광장 유지).
+  - 청크 다운로드 전 `probeWebGLSupport()`(`failIfMajorPerformanceCaveat: true`)로 하드웨어 WebGL을 사전 확인하고, 미지원 시 Three.js 청크 없이 기존 2D 광장으로 즉시 폴백한다.
+  - 2.5D 야외 진입 시 `PIXI.Application`을 생성하지 않고 `Field25DScene`을 동적 `import()` 청크(`497.82 kB / gzip 127.07 kB`)로 분리 로딩한다. `preserveDrawingBuffer`를 제거하고 모바일 DPR 상한을 `1.5`로 낮췄으며, `webglcontextlost`는 탭이 보일 때만 `10초` 대기 후 폴백한다.
+  - 한글 IME에서도 WASD 이동이 동작하도록 `e.code`(`KeyW` 등)를 사용하고, 비동기 `init()` 중 도착한 서버 위치 보정은 `pendingCorrection` 큐에 보관했다가 스폰 직후 적용한다.
+  - 가림 오브젝트는 `opacity: 0.34` 전환 시 `alphaTest: 0.02`로 함께 낮추고 해제 시 `alphaTest: 0.35`로 복원한다. `pointercancel` 정리, 동일 크기 `resize()` 스킵, 프레임 오류 연속 3회 시 폴백, 원격 대거리 스냅, 변경 시에만 이름표/`appearanceKey` 갱신을 포함한다.
+  - 건물·소품·캐릭터 클릭/터치 판정(`pickVisibleHit`): 사각형 빌보드 전체 대신 ① 가림 반투명(`occluded`) 건물 클릭 통과, ② `FieldPropDef.hitRect`(정규화 UV 영역, `validateFieldMap` 검증) 제한(건물은 하단 중앙 출입구·정면부 `u: 0.22~0.78, v: 0~0.42`, 포털·가판대·게시판·우체통은 본체 비율), ③ 축소 알파 마스크(`maxDim=96`, 임계값 `90`/255, 절차적 픽셀 아바타는 64×96 캔버스 알파 직접 검사)를 적용해 투명 여백·지붕·가려진 건물 클릭이 뒤쪽 캐릭터나 바닥 이동으로 자연스럽게 통과하도록 개선했다.
+  - 카메라 핀치 줌 & 기준점 각도 급전환 (`evaluateFieldCameraPose`): 모바일 두 손가락 핀치 줌(터치 전용 PointerEvents, 3손가락 재기준점, 한계점 즉시 재기준점, `lostpointercapture`·`gesturestart`/`gesturechange`·핀치 직후 탭 억제)과 PC 휠 줌을 지원한다. 거리(`camDist`)만 보간하고 각도(`pitchDeg`)·주시 높이(`lookY`)를 `evaluateFieldCameraPose(cam, camDist)`에서 매 프레임 직접 파생(5차 smootherstep)해, 기준점 안쪽으로 줌인하면 빠르게 평면 눈높이(`4°`, `lookYClose: 1.35`)로, 바깥쪽으로 줌아웃하면 빠르게 내려다보는 각도(`32°~33°`, `lookYFar: 1.15`)로 전환된다. 광산 바닥(`64×52`)과 배경(`76×22`, `z=-16.5`)도 저각·와이드 시야에 맞춰 확장했고, 배경/하늘 클릭 시 무한 바닥 클램프 오이동을 차단했다.
+  - `three@^0.171.0` 및 `@types/three@~0.171.0` 정렬.
+- **검증 현황 (2026-12-20)**
+  - `npm run test:field25d`: 통과 (F01~F13, S01~S13, `validateFieldMap`, 60Hz→10Hz 코너 슬라이딩 시뮬레이션, `-1749/100*100` 부동소수점 경계 포함).
+  - `npm run test:private`: 서버 52/52, 클라이언트 8/8 통과.
+  - `npm --workspace=apps/client run build` / `build:private`: 통과.
+  - 코덱스(사전·중간·최종 QA) 및 클로드 코드(`794ad95` P0 0·P1 6·주요 P2) 피드백 반영 완료.
+  - 미완료: Chrome 원격 디버깅(`chrome://inspect/#remote-debugging`) 비활성으로 실기 브라우저 스크린샷 및 2계정 멀티 실기 테스트는 후속 대기.
+
+### 신규 2.5D 필드 추가 방법 (현재 범위와 2호 필드 확장 과제)
+
+1. `packages/shared/src/field25d.ts`의 `FIELD_MAPS`에 새 맵 정의(버전, 경계, `walkSpeed`, `spawns`, `floor`, `backdrop`, `camera`, `lighting`, 사전 계산 정수 `colliders`, `props`, `npcs`)를 추가한다. (`FieldMapId`는 `FIELD_MAPS` 키에서 자동 파생된다.)
+2. `apps/client/public/assets/maps/<field>/` 아래에 바닥 타일·배경·건물/소품 PNG를 배치하고, `props`의 `aspect`(자연 가로/세로 비)와 `colliders`의 정수 반폭/반깊이를 맞춘다.
+3. `npm run test:field25d`로 `validateFieldMap` 및 60Hz→10Hz 이동 검증을 통과시킨다.
+4. **2호 필드(예: 시즌 1 나태) 추가 시 별도 구현이 필요한 연결 작업**: 필드 간 이동 프로토콜(`field_enter`), 필드별 NPC 로스터 데이터화(현재 `AMBIENT_NPCS`는 공용 8종), 던전 포털 액션의 구역 인자 전달, 필드별 캐릭터 스프라이트 세트 분기, `channelCounts`의 spot 기준 집계.
+
+---
+
+## 기존 설계 기록 (2026-12-19)
+
 2026-12-19 · 기준 코드 `cc8b8d1` · 로컬 산책 데모 구현, 본편 통합 및 다중 접속 검증 전
 
 ## 채택한 표현 방식

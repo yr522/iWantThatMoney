@@ -80,8 +80,16 @@ import {
   getKstDateKey,
   maxExpForLevel,
   rollEquipmentDropForZone,
+  type FieldMapId,
+  type FieldMode,
+  LIFE_MATERIAL_MAX_STACK,
+  applyLifeExpGain,
 } from '@moratorium/shared';
-import { PlazaScene, type LightingMode } from './game/PlazaScene';
+import type { MineLootReward, MiningHudSnapshot } from './game/mineController';
+import { PlazaScene } from './game/PlazaScene';
+import { isPlaza25DRequested, probeWebGLSupport } from './game/plazaFeatureFlag';
+import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
+import type { TownAction } from './game/plazaTownLayout';
 import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
 import { connectArt } from './game/customArt';
@@ -94,8 +102,9 @@ import {
   type StageViewportMetrics,
 } from './game/viewport';
 import { messageOf, RequestError } from './network/api';
-import type { OnlineStart } from './network/online';
-import { PlazaNetworkClient, type MatchInfo, type PartyView } from './network/plazaClient';
+import type { FarmOutcome, OnlineStart } from './network/online';
+import type { FarmActionBody, FarmActionName } from './game/farmTypes';
+import { PlazaNetworkClient, type MatchInfo, type PartyView, type PlaceTransitionMeta } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
@@ -110,6 +119,18 @@ import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
+import { NpcDialog, type NpcTalk } from './components/NpcDialog';
+
+const NPC_ACTION_LABEL: Record<string, string> = {
+  quest: '의뢰 보기',
+  enhance: '장비 강화',
+  shop: '상점 열기',
+  wardrobe: '옷장 열기',
+  market: '거래하기',
+  mail: '우편 확인',
+  bossRaid: '보스 레이드',
+  inn: '방 빌리기',
+};
 import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { EventModal } from './components/EventModal';
@@ -193,6 +214,13 @@ interface AppProps {
   online?: OnlineStart;
 }
 
+const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
+  solaris_plaza: '빌린 낮의 광장으로 돌아왔어요.',
+  solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
+  solaris_lumber: '잔광 벌목장에 입장했어요! 나무 앞에서 Z 키를 눌러 벌목해 보세요.',
+  solaris_farm: '잔광 소셜 농장에 입장했어요!',
+};
+
 export function App({ online }: AppProps) {
   const session = online?.session;
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
@@ -219,6 +247,7 @@ export function App({ online }: AppProps) {
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  const [npcTalk, setNpcTalk] = useState<(NpcTalk & { action: string }) | null>(null);
   const [skillOpen, setSkillOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -289,7 +318,7 @@ export function App({ online }: AppProps) {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
-  const plazaSceneRef = useRef<PlazaScene | null>(null);
+  const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const [tabHideCombatUi, setTabHideCombatUi] = useState(false);
   // Only while auto hunting: manual play, the result screen and menus always show the UI.
@@ -417,11 +446,70 @@ export function App({ online }: AppProps) {
   const [innRoom, setInnRoom] = useState<InnStay | null>(null);
   const innRoomRef = useRef(0);
   const fromInnRef = useRef(false);
-  const handlePlace = (rental: InnRental | null, asked: boolean) => {
+  const [plazaFieldMode, setPlazaFieldMode] = useState<FieldMode>(() => (isPlaza25DRequested() ? 'field25d' : 'legacy2d'));
+  const plazaFieldModeRef = useRef<FieldMode>(plazaFieldMode);
+  plazaFieldModeRef.current = plazaFieldMode;
+  const plazaFieldIdRef = useRef<FieldMapId>('solaris_plaza');
+  const [activeFieldId, setActiveFieldId] = useState<FieldMapId>('solaris_plaza');
+  const [miningHud, setMiningHud] = useState<MiningHudSnapshot | null>(null);
+  // Latest life progress, mutated synchronously so rapid EXP gains never read a stale render.
+  const lifeRef = useRef({ level: 1, exp: 0 });
+  const lifeMatsRef = useRef<Record<string, number>>({});
+  lifeMatsRef.current = profile?.lifeMaterials ?? {};
+  const lifeSyncKey = profile ? `${profile.id}:${profile.lifeLevel ?? 1}:${profile.lifeExp ?? 0}` : '';
+  const lifeSyncedRef = useRef('');
+  if (profile && lifeSyncedRef.current !== lifeSyncKey) {
+    lifeSyncedRef.current = lifeSyncKey;
+    lifeRef.current = { level: profile.lifeLevel ?? 1, exp: profile.lifeExp ?? 0 };
+  }
+  const plazaPlaceSeqRef = useRef<number>(0);
+  const serverSelfRef = useRef<{ x: number; z: number; facing?: 1 | -1 } | null>(null);
+  const [plazaFallback2D, setPlazaFallback2D] = useState(false);
+
+  const handlePlace = (rental: InnRental | null, asked: boolean, meta?: PlaceTransitionMeta) => {
     const before = innRoomRef.current;
     const room = rental?.room ?? 0;
+    const prevFieldId = plazaFieldIdRef.current;
+    // A legacy 2D plaza reply omits fieldId on the wire: that means the plaza.
+    const incomingFieldId: FieldMapId | null = meta && room === 0 ? (meta.fieldId ?? (meta.fieldMode === 'legacy2d' ? 'solaris_plaza' : null)) : null;
+    const fieldSwitched = Boolean(meta && incomingFieldId && incomingFieldId !== prevFieldId);
+    if (meta) {
+      plazaPlaceSeqRef.current = meta.placeSeq;
+      if (incomingFieldId) plazaFieldIdRef.current = incomingFieldId;
+      if (meta.self) serverSelfRef.current = { x: meta.self.x, z: meta.self.y, facing: meta.self.facing };
+      if (room === 0) setPlazaFieldMode(meta.fieldMode);
+    }
     setInnRoom(rental && { room, owner: rental.owner, endsAt: Date.now() + rental.msLeft });
-    if (room === before) return;
+    if (fieldSwitched && incomingFieldId && room === before) {
+      // Plaza <-> mine: the old scene is unmounted by the activeFieldId change (it flushes uncollected loot).
+      plazaReadyRef.current = false;
+      setActiveFieldId(incomingFieldId);
+      setMiningHud(null);
+      setChats((prev) => prev.filter((c) => c.system));
+      setSelectedPlayer(null);
+      setPhotoMode(false);
+      addNotice(FIELD_ENTRY_NOTICE[incomingFieldId]);
+      return;
+    }
+    if (room === before) {
+      if (meta && plazaSceneRef.current) {
+        plazaSceneRef.current.setPlaceSeq(meta.placeSeq);
+        if (room === 0 && meta.fieldMode === plazaFieldModeRef.current && meta.self) {
+          plazaSceneRef.current.applyServerPosition({
+            placeSeq: meta.placeSeq,
+            ackSeq: 0,
+            x: meta.self.x,
+            y: meta.self.y,
+            facing: meta.self.facing,
+            moving: false,
+            reason: 'place',
+          });
+          if (plazaReadyRef.current) serverSelfRef.current = null;
+        }
+        netRef.current?.activateScene(meta.placeSeq);
+      }
+      return;
+    }
     innRoomRef.current = room;
     fromInnRef.current = before > 0;
     // Other players belong to the new place; the scene shows them once it is built.
@@ -431,6 +519,84 @@ export function App({ online }: AppProps) {
     setPhotoMode(false);
     if (rental) addNotice(`${room}호실에 들어왔어요. 여기서 하는 말은 방 안에서만 보여요.`);
     else addNotice(asked ? '광장으로 나왔어요.' : '방을 쓸 수 있는 시간이 끝나서 광장으로 나왔어요.');
+  };
+
+  /** After a farm write on the private server: the server's character replaces the local one (letters stay local). */
+  const applyFarmOutcome = (r: FarmOutcome) => {
+    setProfile((prev) => (prev ? { ...prev, ...r.profile, letters: prev.letters } : prev));
+    if (r.quests) setQuestProgress(parseQuestState(r.quests));
+  };
+
+  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm') => {
+    if (plazaFallback2D || !probeWebGLSupport()) {
+      addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 생활 필드에 입장할 수 없어요.');
+      return;
+    }
+    if (session && netRef.current) {
+      if (!netRef.current.enterField(fieldId, false)) addNotice('서버 연결이 불안정해 지금은 이동할 수 없어요.');
+      return;
+    }
+    plazaFieldIdRef.current = fieldId;
+    setActiveFieldId(fieldId);
+    setMiningHud(null);
+    setChats((prev) => prev.filter((c) => c.system));
+    addNotice(FIELD_ENTRY_NOTICE[fieldId]);
+  };
+
+  const handleLeaveLifeField = () => {
+    if (session && netRef.current) {
+      if (!netRef.current.enterField('solaris_plaza', !isPlaza25DRequested())) addNotice('서버 연결이 불안정해 지금은 이동할 수 없어요.');
+      return;
+    }
+    plazaFieldIdRef.current = 'solaris_plaza';
+    setActiveFieldId('solaris_plaza');
+    setMiningHud(null);
+    setChats((prev) => prev.filter((c) => c.system));
+    addNotice(FIELD_ENTRY_NOTICE.solaris_plaza);
+  };
+
+  /** Called when a vein breaks. Returns what was really credited so the pickup toast can be honest. */
+  const handleMiningLoot = (reward: MineLootReward): { credited: number; capped: boolean } => {
+    if (reward.kind === 'enhance_stone') {
+      setProfile((prev) => (prev ? { ...prev, enhanceStones: (prev.enhanceStones ?? 0) + reward.amount } : prev));
+      return { credited: reward.amount, capped: false };
+    }
+    const id = reward.materialId;
+    if (!id) return { credited: 0, capped: false };
+    const have = lifeMatsRef.current[id] ?? 0;
+    const credited = Math.max(0, Math.min(reward.amount, LIFE_MATERIAL_MAX_STACK - have));
+    const capped = credited < reward.amount;
+    if (credited > 0) {
+      lifeMatsRef.current = { ...lifeMatsRef.current, [id]: have + credited };
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const cur = prev.lifeMaterials?.[id] ?? 0;
+        return { ...prev, lifeMaterials: { ...prev.lifeMaterials, [id]: Math.min(LIFE_MATERIAL_MAX_STACK, cur + credited) } };
+      });
+    }
+    if (capped) addNotice('재료 보관함이 가득 찼어요.');
+    return { credited, capped };
+  };
+
+  const handleMiningExp = (gainExp: number) => {
+    const res = applyLifeExpGain(lifeRef.current.level, lifeRef.current.exp, gainExp);
+    lifeRef.current = { level: res.lifeLevel, exp: res.lifeExp };
+    if (res.leveledUp) {
+      audioManager.playHeal();
+      addNotice(`생활 레벨이 올랐어요! 생활 Lv.${res.lifeLevel} (채집력이 올라갔어요)`);
+    }
+    setProfile((prev) => (prev ? { ...prev, lifeLevel: res.lifeLevel, lifeExp: res.lifeExp } : prev));
+  };
+
+  const handleFieldRefused = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => {
+    addNotice(
+      {
+        dungeon: '던전에 있는 동안에는 이동할 수 없어요.',
+        inn: '여관 방 안에서는 생활 필드로 이동할 수 없어요. 먼저 광장으로 나와 주세요.',
+        invalid: '지금은 그곳으로 이동할 수 없어요.',
+        busy: '너무 빨리 눌렀어요. 잠시 후 다시 시도해 주세요.',
+      }[reason],
+    );
   };
 
   const settlingDungeonRef = useRef<string | null>(null);
@@ -490,6 +656,7 @@ export function App({ online }: AppProps) {
           ? prev
           : next,
       );
+      plazaSceneRef.current?.resize(next.stageWidth, next.stageHeight);
       const app = pixiAppRef.current;
       if (app && app.renderer) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -699,9 +866,27 @@ export function App({ online }: AppProps) {
         setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.' }[reason]);
       },
       onRooms: setRooms,
-      onChannel: (channel, asked) => {
+      onChannel: (channel, asked, meta) => {
         setCurrentChannel(channel);
         sessionStorage.setItem(STORAGE_CHANNEL_KEY, String(channel));
+        // On welcome (asked = false) onPlace already ran and the scene activates itself after init.
+        if (asked && !innRoomRef.current && meta) {
+          plazaPlaceSeqRef.current = meta.placeSeq;
+          plazaSceneRef.current?.setPlaceSeq(meta.placeSeq);
+          if (meta.self) {
+            serverSelfRef.current = { x: meta.self.x, z: meta.self.y, facing: meta.self.facing };
+            plazaSceneRef.current?.applyServerPosition({
+              placeSeq: meta.placeSeq,
+              ackSeq: 0,
+              x: meta.self.x,
+              y: meta.self.y,
+              facing: meta.self.facing,
+              moving: false,
+              reason: 'place',
+            });
+          }
+          netRef.current?.activateScene(meta.placeSeq);
+        }
         // What was said in the channel left behind doesn't belong to this one. A room's chat stays.
         if (asked && !innRoomRef.current) setChats((prev) => prev.filter((c) => c.system));
         if (asked) addNotice(`CH.${channel}(으)로 옮겼어요. 같은 채널 사람만 광장에서 보여요.`);
@@ -712,7 +897,9 @@ export function App({ online }: AppProps) {
         setInn({ rooms: list.map((r) => ({ ...r, endsAt: now + r.msLeft })), rentAt: now + waitMs });
       },
       onInnRefused: setInnRefusal,
+      onFieldRefused: (reason) => handleFieldRefused(reason),
       onPlace: handlePlace,
+      onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
       onPartyStart: startDungeon,
       onPartySync: joinParty,
       onPartyLeft: (id) => updateParty(partyRef.current.members.filter((m) => m.id !== id)),
@@ -728,7 +915,7 @@ export function App({ online }: AppProps) {
       },
       onEnded: (code) => session.stop(code),
       onRefused: () => void session.checkStillPlaying(),
-    }, currentChannel);
+    }, currentChannel, { enabled: isPlaza25DRequested() && !plazaFallback2D, fieldId: 'solaris_plaza' });
     netRef.current = net;
     net.connect();
     return () => {
@@ -764,12 +951,183 @@ export function App({ online }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
 
-  // Mount & manage PixiJS v8 scenes cleanly
+  // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
     if (screen === 'title' || !profile || !canvasHostRef.current) return;
 
     let destroyed = false;
     const host = canvasHostRef.current;
+    const want25DOutdoor =
+      screen === 'plaza' &&
+      innRoom === null &&
+      !plazaFallback2D &&
+      (activeFieldId !== 'solaris_plaza' || (session ? plazaFieldMode === 'field25d' : isPlaza25DRequested()));
+
+    const buildPlazaOptions = () => ({
+      profile,
+      inRoom: innRoom !== null,
+      fromInn: fromInnRef.current,
+      placeSeq: plazaPlaceSeqRef.current,
+      initialSelf: serverSelfRef.current ?? undefined,
+      onLeaveRoom: () => netRef.current?.leaveInn(),
+      onEnterDungeon: () => {
+        setPhotoMode(false);
+        setDungeonSelectOpen(true);
+      },
+      onMiningHudChange: (snap: MiningHudSnapshot | null) => setMiningHud(snap),
+      onMiningLoot: handleMiningLoot,
+      onMiningExp: handleMiningExp,
+      onFieldNotice: addNotice,
+      farm: {
+        remote: session
+          ? {
+              fetchState: () => session.farmState(),
+              act: async (action: FarmActionName, body: FarmActionBody) => {
+                const r = await session.farmAction(action, body);
+                applyFarmOutcome(r);
+                return { plot: r.plot, helperExp: r.helperExp, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice };
+              },
+            }
+          : undefined,
+        getProfile: () => profile,
+        patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
+      },
+      onEmoteClear: () => netRef.current?.sendEmote(null),
+      onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {
+        setPhotoMode(false);
+        setNpcTalk({ ...npc, actionLabel: NPC_ACTION_LABEL[npc.action] ?? '열기' });
+      },
+      onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn' | 'leave_mine') => {
+        setPhotoMode(false);
+        switch (action) {
+          case 'quest':
+            setQuestOpen(true);
+            break;
+          case 'enhance':
+            setInventoryInitialTab('enhance');
+            setInventoryOpen(true);
+            break;
+          case 'shop':
+            setShopInitialTab('shop');
+            setShopOpen(true);
+            break;
+          case 'wardrobe':
+            setWardrobeOpen(true);
+            break;
+          case 'market':
+            setMarketOpen(true);
+            break;
+          case 'postbox':
+            setAtPostbox(true);
+            setMailOpen(true);
+            break;
+          case 'mail':
+            setAtPostbox(false);
+            setMailOpen(true);
+            break;
+          case 'bossRaid':
+            setBossLobbyOpen(true);
+            break;
+          case 'inn':
+            setInnOpen(true);
+            break;
+          case 'leave_mine':
+            handleLeaveLifeField();
+            break;
+        }
+      },
+      onSelectPlayer: (target: PlazaPlayerSnapshot) => setSelectedPlayer(target),
+      onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean, seq?: number) =>
+        netRef.current?.sendMove(x, y, facing, moving, seq) ?? null,
+      onSunsetStateChange: (active: boolean) => setSunsetActive(active),
+      onContextLost: () => {
+        if (!destroyed) {
+          addNotice('3D 그래픽 연결이 끊겨 기존 광장으로 전환했어요.');
+          setPlazaFallback2D(true);
+          setPlazaFieldMode('legacy2d');
+          plazaFieldIdRef.current = 'solaris_plaza';
+          setActiveFieldId('solaris_plaza');
+          setMiningHud(null);
+          netRef.current?.forceLegacy2D();
+        }
+      },
+    });
+
+    if (want25DOutdoor) {
+      if (!probeWebGLSupport()) {
+        console.warn('[plaza] hardware WebGL unavailable, falling back to legacy 2D');
+        addNotice('이 기기에서는 3D 가속이 꺼져 있어 기존 광장으로 열었어요.');
+        setPlazaFallback2D(true);
+        setPlazaFieldMode('legacy2d');
+        plazaFieldIdRef.current = 'solaris_plaza';
+        setActiveFieldId('solaris_plaza');
+        setMiningHud(null);
+        netRef.current?.forceLegacy2D();
+        return;
+      }
+      let scene: PlazaSceneController | null = null;
+      (async () => {
+        try {
+          const { Field25DScene } = await import('./game/Field25DScene');
+          if (destroyed) return;
+          scene = new Field25DScene(host, buildPlazaOptions(), plazaFieldIdRef.current);
+          plazaSceneRef.current = scene;
+          await scene.init();
+          if (destroyed) {
+            scene.destroy();
+            if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+            return;
+          }
+          fromInnRef.current = false;
+          scene.setPlaceSeq(plazaPlaceSeqRef.current);
+          if (serverSelfRef.current) {
+            scene.applyServerPosition({
+              placeSeq: plazaPlaceSeqRef.current,
+              ackSeq: 0,
+              x: serverSelfRef.current.x,
+              y: serverSelfRef.current.z,
+              facing: serverSelfRef.current.facing ?? 1,
+              moving: false,
+              reason: 'welcome',
+            });
+            serverSelfRef.current = null;
+          }
+          plazaReadyRef.current = true;
+          scene.setInputPaused(plazaModalOpenRef.current);
+          scene.syncRemotePlayers(netRef.current?.players ?? []);
+          netRef.current?.activateScene(plazaPlaceSeqRef.current);
+          if (import.meta.env.DEV) {
+            (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
+              plaza: scene,
+              dungeon: dungeonSceneRef.current,
+              boss: bossSceneRef.current,
+            };
+          }
+        } catch (err) {
+          console.warn('[plaza] 2.5D scene failed to initialize, falling back to legacy 2D', err);
+          scene?.destroy();
+          if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+          if (!destroyed) {
+            addNotice('2.5D 화면 초기화에 실패해 기존 광장으로 전환했어요.');
+            setPlazaFallback2D(true);
+            setPlazaFieldMode('legacy2d');
+            plazaFieldIdRef.current = 'solaris_plaza';
+            setActiveFieldId('solaris_plaza');
+            setMiningHud(null);
+            netRef.current?.forceLegacy2D();
+          }
+        }
+      })();
+
+      return () => {
+        destroyed = true;
+        if (import.meta.env.DEV) delete (window as unknown as { __moraScenes?: unknown }).__moraScenes;
+        plazaReadyRef.current = false;
+        plazaSceneRef.current?.destroy();
+        plazaSceneRef.current = null;
+      };
+    }
+
     const app = new PIXI.Application();
 
     (async () => {
@@ -803,66 +1161,18 @@ export function App({ online }: AppProps) {
       app.stage.hitArea = app.screen;
 
       if (screen === 'plaza') {
-        const scene = new PlazaScene(app, {
-          profile,
-          inRoom: innRoom !== null,
-          fromInn: fromInnRef.current,
-          onLeaveRoom: () => netRef.current?.leaveInn(),
-          onEnterDungeon: () => {
-            setPhotoMode(false);
-            setDungeonSelectOpen(true);
-          },
-          onTownAction: (action) => {
-            setPhotoMode(false);
-            switch (action) {
-              case 'quest':
-                setQuestOpen(true);
-                break;
-              case 'enhance':
-                setInventoryInitialTab('enhance');
-                setInventoryOpen(true);
-                break;
-              case 'shop':
-                setShopInitialTab('shop');
-                setShopOpen(true);
-                break;
-              case 'wardrobe':
-                setWardrobeOpen(true);
-                break;
-              case 'market':
-                setMarketOpen(true);
-                break;
-              case 'postbox':
-                setAtPostbox(true);
-                setMailOpen(true);
-                break;
-              case 'mail':
-                setAtPostbox(false);
-                setMailOpen(true);
-                break;
-              case 'bossRaid':
-                setBossLobbyOpen(true);
-                break;
-              case 'inn':
-                setInnOpen(true);
-                break;
-            }
-          },
-          onSelectPlayer: (target) => setSelectedPlayer(target),
-          onMoveSync: (x, y, facing, moving) => {
-            netRef.current?.sendMove(x, y, facing, moving);
-          },
-          onSunsetStateChange: (active) => setSunsetActive(active),
-        });
+        const scene = new PlazaScene(app, buildPlazaOptions());
         fromInnRef.current = false;
         plazaSceneRef.current = scene;
         await scene.init();
 
         if (destroyed) return;
+        scene.setPlaceSeq(plazaPlaceSeqRef.current);
         plazaReadyRef.current = true;
         // A window may be open while the place changes around it.
         scene.setInputPaused(plazaModalOpenRef.current);
         scene.syncRemotePlayers(netRef.current?.players ?? []);
+        netRef.current?.activateScene(plazaPlaceSeqRef.current);
       } else if (screen === 'dungeon') {
         const scene = new DungeonScene(
           app,
@@ -905,6 +1215,7 @@ export function App({ online }: AppProps) {
       // Dev-only inspection handle for in-browser QA (stripped from production builds).
       if (import.meta.env.DEV) {
         (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
+          plaza: plazaSceneRef.current,
           dungeon: dungeonSceneRef.current,
           boss: bossSceneRef.current,
         };
@@ -926,8 +1237,16 @@ export function App({ online }: AppProps) {
         pixiAppRef.current = null;
       }
     };
-    // Moving between the plaza and a room rebuilds the scene; a running dungeon is left alone.
-  }, [screen, dungeonRunId, selectedZoneId, screen === 'plaza' ? (innRoom?.room ?? 0) : 0]);
+    // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
+  }, [
+    screen,
+    dungeonRunId,
+    selectedZoneId,
+    screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
+    screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
+    plazaFallback2D,
+    activeFieldId,
+  ]);
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
   const plazaModalOpen =
@@ -940,6 +1259,7 @@ export function App({ online }: AppProps) {
     shopOpen ||
     marketOpen ||
     questOpen ||
+    npcTalk !== null ||
     skillOpen ||
     bossLobbyOpen ||
     dungeonSelectOpen ||
@@ -955,6 +1275,7 @@ export function App({ online }: AppProps) {
     if (!anyModal) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setNpcTalk(null);
         setInitialLook(undefined);
         setWardrobeOpen(false);
         setInventoryOpen(false);
@@ -1668,6 +1989,12 @@ export function App({ online }: AppProps) {
             onOpenBossRaid={() => setBossLobbyOpen(true)}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
+            activeFieldId={activeFieldId}
+            miningHud={miningHud}
+            onEnterLifeField={handleEnterLifeField}
+            onLeaveMine={handleLeaveLifeField}
+            onTriggerMine={() => plazaSceneRef.current?.triggerMineAction?.()}
+            onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
           />
           </div>
         )}
@@ -1918,6 +2245,19 @@ export function App({ online }: AppProps) {
           onEquip={handleEquipSkill}
           onEquipAuto={handleEquipAutoSkill}
           onAdvanceClass={handleAdvanceClass}
+        />
+      )}
+
+      {npcTalk && (
+        <NpcDialog
+          key={npcTalk.id}
+          talk={npcTalk}
+          onClose={() => setNpcTalk(null)}
+          onAction={() => {
+            const act = npcTalk.action;
+            setNpcTalk(null);
+            plazaSceneRef.current?.triggerTownAction?.(act as never);
+          }}
         />
       )}
 

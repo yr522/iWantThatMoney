@@ -42,7 +42,8 @@ export type TownAction =
   | 'mail'
   | 'bossRaid'
   | 'inn'
-  | 'dungeon';
+  | 'dungeon'
+  | 'leave_mine';
 
 const BASE = './assets/maps/town/';
 export const TOWN_TEXTURES = {

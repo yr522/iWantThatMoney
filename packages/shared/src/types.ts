@@ -196,6 +196,10 @@ export interface CharacterProfile {
   dailyGoldEarned?: number;
   dailyResetDate?: string;
   enhanceStones?: number;
+  /** Life (생활) level 1..LIFE_MAX_LEVEL, its EXP bar, and mined material stock (see life.ts). */
+  lifeLevel?: number;
+  lifeExp?: number;
+  lifeMaterials?: Record<string, number>;
   residualLight: number;
   starShards: number;
   /** @deprecated pre-potion-v1 single potion count; migrated into `potionStock` by migratePotionsV1 */

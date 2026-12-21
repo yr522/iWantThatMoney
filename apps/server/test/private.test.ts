@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  DUNGEON_ZONES, EQUIP_SLOTS, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { accounts, characters, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { ensureFarmPlotsInitialized, sweepFarm } from '../src/private/farm.js';
+import { accounts, characters, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
 import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
@@ -1102,5 +1103,776 @@ describe('storage', () => {
     await assert.rejects(server.db.insert(letters).values(letter));
     await assert.rejects(server.db.update(letters).set({ deletedAt: new Date() }));
     await server.db.update(letters).set({ claimedAt: new Date(), deletedAt: new Date() });
+  });
+});
+
+async function connect25D(
+  cookie: string,
+  playId: string,
+  { room = 0, channel = 1, field = 'solaris_plaza', mapVer = FIELD_MAPS.solaris_plaza.version }: { room?: number; channel?: number; field?: string; mapVer?: number } = {},
+) {
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}&fieldMode=25d&field=${encodeURIComponent(field)}&mapVer=${mapVer}`,
+    { headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.2.0.${++ipCounter}` } },
+  );
+  const messages: any[] = [];
+  const state = { ws, messages, status: 101, closeCode: 0, of: (type: string) => messages.filter((m) => m.type === type) };
+  ws.on('message', (d) => messages.push(JSON.parse(String(d))));
+  ws.on('close', (code) => (state.closeCode = code));
+  ws.on('error', () => {});
+  await new Promise<void>((resolve) => {
+    ws.once('unexpected-response', (_q, res) => { state.status = res.statusCode ?? 0; res.resume(); resolve(); });
+    ws.once('open', () => resolve());
+  });
+  await wait(80);
+  return state;
+}
+
+describe('plaza 2.5d', () => {
+  before(reset);
+
+  it('T01 & T02 isolates 2D vs 2.5D on the same channel but shares inn rooms', async () => {
+    const legacy = await newPlayer('구광장');
+    const modern = await newPlayer('신광장');
+    const L = await connect(legacy.cookie, await play(legacy.cookie));
+    const M = await connect25D(modern.cookie, await play(modern.cookie));
+
+    assert.equal(L.of('welcome')[0].fieldMode, 'legacy2d');
+    const mw = M.of('welcome')[0];
+    assert.equal(mw.fieldMode, 'field25d');
+    assert.equal(mw.fieldId, 'solaris_plaza');
+    assert.equal(mw.mapVersion, FIELD_MAPS.solaris_plaza.version);
+    assert.deepEqual(mw.self, { x: 0, y: 400, facing: 1 });
+    assert.equal(mw.players.length, 1, 'must not see legacy2d player on same channel');
+    assert.equal(L.of('player_join').length, 0);
+
+    L.ws.send(JSON.stringify({ type: 'chat', text: '구버전 말', room: 0 }));
+    await wait(80);
+    assert.equal(M.of('chat').length, 0);
+
+    // Both enter inn room 1 and share the same room
+    M.ws.send(JSON.stringify({ type: 'inn_rent', room: 1, hours: 1 }));
+    await wait(120);
+    assert.equal(M.of('place').at(-1).room.room, 1);
+    assert.equal(M.of('place').at(-1).fieldMode, 'legacy2d');
+    L.ws.send(JSON.stringify({ type: 'inn_enter', room: 1 }));
+    await wait(120);
+    assert.equal(L.of('place').at(-1).players.length, 2, 'inn rooms must be shared across modes');
+
+    // T03: Exit inn back to 2.5D plaza -> spawns at fromInn
+    M.ws.send(JSON.stringify({ type: 'inn_leave' }));
+    await wait(120);
+    const out = M.of('place').at(-1);
+    assert.equal(out.fieldMode, 'field25d');
+    assert.deepEqual({ x: out.self.x, y: out.self.y }, { x: FIELD_MAPS.solaris_plaza.spawns.fromInn.x, y: FIELD_MAPS.solaris_plaza.spawns.fromInn.z });
+    assert.equal(out.players.length, 1);
+
+    L.ws.close();
+    M.ws.close();
+    await wait(50);
+  });
+
+  it('validates 2.5D moves, rejects stale placeSeq/collision/speed, and applies stop pose', async () => {
+    const p = await newPlayer('검증자');
+    const c = await connect25D(p.cookie, await play(p.cookie));
+    const w = c.of('welcome')[0];
+    const placeSeq = w.placeSeq;
+
+    // Valid move south from (0, 400) -> (0, 445)
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 1, x: 0, y: 445, facing: 1, moving: true }));
+    await wait(120);
+    assert.equal(c.of('pos_correct').length, 0);
+
+    // Stale placeSeq stop packet must be ignored completely
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq: placeSeq - 1, seq: 2, x: 0, y: 445, facing: -1, moving: false }));
+    await wait(80);
+    assert.equal(c.of('pos_correct').length, 0);
+
+    // Collision move into fountain (0, 0) with moving:false -> rejected with pos_correct & moving=false applied
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 2, x: 0, y: 0, facing: -1, moving: false }));
+    await wait(80);
+    const col = c.of('pos_correct').at(-1);
+    assert.equal(col.reason, 'collision');
+    assert.equal(col.ackSeq, 2);
+    assert.equal(col.x, 0);
+    assert.equal(col.y, 445);
+    assert.equal(col.moving, false);
+    assert.equal(col.facing, -1);
+
+    // Speed cheat teleport (1800, 445) -> rejected with pos_correct
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 3, x: 1800, y: 445, facing: 1, moving: true }));
+    await wait(80);
+    const spd = c.of('pos_correct').at(-1);
+    assert.equal(spd.reason, 'speed');
+    assert.equal(spd.x, 0);
+    assert.equal(spd.y, 445);
+
+    // Invalid float wire coord -> rejected with coord
+    c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 4, x: 10.5, y: 445, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(c.of('pos_correct').at(-1).reason, 'coord');
+
+    c.ws.close();
+    await wait(50);
+  });
+
+  it('T04, T08, T09 & T14 handle dungeon return, reconnect restore, mapVer mismatch, and bad field fallback', async () => {
+    const p = await newPlayer('복구자');
+    const pPlay = await play(p.cookie);
+    const s1 = await connect25D(p.cookie, pPlay);
+    const seq1 = s1.of('welcome')[0].placeSeq;
+
+    // Move to (45, 400) and close cleanly
+    s1.ws.send(JSON.stringify({ type: 'move', placeSeq: seq1, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    s1.ws.close();
+    await wait(100);
+
+    // T08: Same playId + same mapVer restores (45, 400)
+    const s2 = await connect25D(p.cookie, pPlay);
+    assert.deepEqual(s2.of('welcome')[0].self, { x: 45, y: 400, facing: 1 });
+
+    // T04: Enter solo dungeon and return -> receives place with fresh placeSeq and 2.5D safe spawn
+    const seqBefore = s2.of('welcome')[0].placeSeq;
+    s2.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(80);
+    s2.ws.send(JSON.stringify({ type: 'party_leave' }));
+    await wait(100);
+    const ret = s2.of('place').at(-1);
+    assert.equal(ret.fieldMode, 'field25d');
+    assert.ok(ret.placeSeq > seqBefore);
+    assert.deepEqual({ x: ret.self.x, y: ret.self.y }, { x: 0, y: 400 });
+    s2.ws.close();
+    await wait(80);
+
+    // T09: Mismatched mapVersion falls back to legacy2d safely
+    const badVer = await connect25D(p.cookie, pPlay, { mapVer: 999 });
+    assert.equal(badVer.of('welcome')[0].fieldMode, 'legacy2d');
+    badVer.ws.close();
+
+    // T14: Unknown field id falls back to legacy2d safely
+    const badField = await connect25D(p.cookie, pPlay, { field: 'nonexistent_field' });
+    assert.equal(badField.of('welcome')[0].fieldMode, 'legacy2d');
+    badField.ws.close();
+    await wait(50);
+  });
+
+  it('T11 & T12 protect outdoor channel switch and async inn rental race during dungeon entry', async () => {
+    const p = await newPlayer('전환자');
+    const s = await connect25D(p.cookie, await play(p.cookie));
+    const seq1 = s.of('welcome')[0].placeSeq;
+
+    // T12: Channel switch increments placeSeq so stale channel move is dropped
+    s.ws.send(JSON.stringify({ type: 'channel', channel: 2 }));
+    await wait(80);
+    const ch = s.of('channel').at(-1);
+    assert.equal(ch.channel, 2);
+    assert.ok(ch.placeSeq > seq1);
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq1, seq: 1, x: 45, y: 400, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(s.of('pos_correct').length, 0);
+
+    // T11: Rent inn room and immediately enter dungeon -> dungeon state must not be overwritten by moveTo(room)
+    s.ws.send(JSON.stringify({ type: 'inn_rent', room: 2, hours: 1 }));
+    s.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(150);
+    assert.equal(s.of('place').length, 0, 'stale async inn_rent must not yank player out of dungeon');
+
+    // User-initiated inn_enter/inn_leave while in dungeon must be blocked
+    s.ws.send(JSON.stringify({ type: 'inn_enter', room: 2 }));
+    s.ws.send(JSON.stringify({ type: 'inn_leave' }));
+    await wait(80);
+    assert.equal(s.of('place').length, 0, 'dungeon players must not switch inn rooms directly');
+
+    // Invalid seq values (duplicate, negative, float, > MAX_SAFE_INTEGER) must be ignored
+    s.ws.send(JSON.stringify({ type: 'party_leave' }));
+    await wait(100);
+    const seq2 = s.of('place').at(-1).placeSeq;
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 5, x: 0, y: 400, facing: 1, moving: false }));
+    for (const badSeq of [5, 4, -1, 6.5, Number.MAX_SAFE_INTEGER + 10]) {
+      s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: badSeq, x: 45, y: 400, facing: 1, moving: true }));
+    }
+    await wait(80);
+    assert.equal(s.of('pos_correct').length, 0);
+
+    // Exhaust move rate limit then send stop with invalid delta -> stop still emits pos_correct (reason: rate)
+    for (let i = 0; i < 35; i++) {
+      s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 10 + i, x: 45, y: 400, facing: 1, moving: true }));
+    }
+    s.ws.send(JSON.stringify({ type: 'move', placeSeq: seq2, seq: 50, x: 100, y: 400, facing: -1, moving: false }));
+    await wait(100);
+    const rateStop = s.of('pos_correct').find((m: any) => m.reason === 'rate');
+    assert.ok(rateStop, 'rate-limited stop must still send pos_correct');
+    assert.equal(rateStop.moving, false);
+    assert.equal(rateStop.facing, -1);
+
+    s.ws.close();
+    await wait(50);
+  });
+
+  it('T08b clears reconnect position cache on different playId replacement and channel mismatch', async () => {
+    await reset();
+    const p = await newPlayer('교체자');
+    const play1 = await play(p.cookie);
+    const s1 = await connect25D(p.cookie, play1, { channel: 1 });
+    s1.ws.send(JSON.stringify({ type: 'move', placeSeq: s1.of('welcome')[0].placeSeq, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    s1.ws.close();
+    await wait(80);
+
+    // Different channel spawns at default instead of channel 1 position
+    const otherCh = await connect25D(p.cookie, play1, { channel: 2 });
+    assert.deepEqual(otherCh.of('welcome')[0].self, { x: 0, y: 400, facing: 1 });
+    otherCh.ws.send(JSON.stringify({ type: 'move', placeSeq: otherCh.of('welcome')[0].placeSeq, seq: 1, x: 45, y: 400, facing: 1, moving: false }));
+    await wait(80);
+    otherCh.ws.close();
+    await wait(80);
+
+    // New playId starts fresh at default spawn
+    const play2 = await play(p.cookie);
+    const s2 = await connect25D(p.cookie, play2, { channel: 2 });
+    assert.deepEqual(s2.of('welcome')[0].self, { x: 0, y: 400, facing: 1 });
+    s2.ws.close();
+    await wait(50);
+  });
+});
+
+describe('life profile fields', () => {
+  before(reset);
+
+  it('saves and loads life level, exp and materials, stripping unknown material keys', async () => {
+    const t = await newTab('생활저장');
+    assert.equal(t.profile.lifeLevel, 1);
+    const ok = await t.save({ lifeLevel: 5, lifeExp: 120, lifeMaterials: { copper_ore: 12, iron_ore: 3, mystery_ore: 99, sun_crystal: 0 } });
+    assert.equal(ok.status, 200);
+    const row = await stored(t.id);
+    assert.equal(row.profile.lifeLevel, 5);
+    assert.equal(row.profile.lifeExp, 120);
+    assert.deepEqual(row.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
+    const again = await t.restart();
+    assert.equal(again.character.profile.lifeLevel, 5);
+    assert.deepEqual(again.character.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
+  });
+
+  it('saves and loads logging materials', async () => {
+    await reset();
+    const t = await newTab('벌목저장');
+    const ok = await t.save({ lifeMaterials: { pine_log: 7, sun_heartwood: 2, amber_sap: 0 } });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await stored(t.id)).profile.lifeMaterials, { pine_log: 7, sun_heartwood: 2 });
+    const again = await t.restart();
+    assert.deepEqual(again.character.profile.lifeMaterials, { pine_log: 7, sun_heartwood: 2 });
+  });
+
+  it('clamps out-of-range exp and rejects impossible levels or stacks', async () => {
+    const t = await newTab('생활검사');
+    assert.equal((await t.save({ lifeLevel: 31 })).status, 400);
+    assert.equal((await t.save({ lifeLevel: 0 })).status, 400);
+    assert.equal((await t.save({ lifeMaterials: { copper_ore: 10_000 } })).status, 400);
+    assert.equal((await t.save({ lifeMaterials: { copper_ore: -1 } })).status, 400);
+    assert.equal((await t.save({ lifeLevel: 2, lifeExp: 99_999 })).status, 200);
+    assert.equal((await stored(t.id)).profile.lifeExp, 109, 'exp stays below the Lv.2 bar (110)');
+    assert.equal((await t.save({ lifeLevel: 30, lifeExp: 500 })).status, 200);
+    assert.equal((await stored(t.id)).profile.lifeExp, 0, 'max level pins exp to 0');
+  });
+
+  it('loads an old profile without life fields cleanly', () => {
+    const old = JSON.parse(JSON.stringify(sampleProfile));
+    for (const key of ['lifeLevel', 'lifeExp', 'lifeMaterials']) delete old[key];
+    const result = parseProfile(old);
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.equal(result.profile.lifeLevel, 1);
+    assert.equal(result.profile.lifeExp, 0);
+    assert.deepEqual(result.profile.lifeMaterials, {});
+  });
+});
+
+describe('field switching', () => {
+  before(reset);
+  const enter = (c: { ws: WebSocket }, fieldId: unknown, extra: object = {}) => c.ws.send(JSON.stringify({ type: 'field_enter', fieldId, ...extra }));
+  const mine = FIELD_MAPS.solaris_mine;
+
+  it('moves between solaris_plaza and solaris_mine with isolated spots and a fresh placeSeq', async () => {
+    const a = await newPlayer('광장주민');
+    const b = await newPlayer('광부');
+    const A = await connect25D(a.cookie, await play(a.cookie));
+    const bPlay = await play(b.cookie);
+    const B = await connect25D(b.cookie, bPlay);
+    const oldSeq = B.of('welcome')[0].placeSeq;
+    assert.equal(A.of('player_join').length, 1, 'A sees B arriving in the plaza');
+
+    enter(B, 'solaris_mine');
+    await wait(120);
+    const inMine = B.of('place').at(-1);
+    assert.equal(inMine.fieldMode, 'field25d');
+    assert.equal(inMine.fieldId, 'solaris_mine');
+    assert.equal(inMine.mapVersion, mine.version);
+    assert.ok(inMine.placeSeq > oldSeq);
+    assert.deepEqual(inMine.self, { x: mine.spawns.default.x, y: mine.spawns.default.z, facing: 1 });
+    assert.deepEqual(inMine.players.map((x: any) => x.id), [b.character.profile.id], 'only the miner stands in the mine');
+    assert.ok(A.of('player_leave').some((m) => m.id === b.character.profile.id), 'A saw B leave');
+
+    // A move stamped with the plaza placeSeq is stale and ignored.
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: oldSeq, seq: 1, x: 45, y: -460, facing: 1, moving: true }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').length, 0);
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').length, 0, 'a mine move with the new placeSeq is accepted');
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 2, x: 45, y: -700, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(B.of('pos_correct').at(-1).reason, 'collision', 'the exit arch blocks walking through it');
+
+    // Chat does not cross fields.
+    B.ws.send(JSON.stringify({ type: 'chat', text: '광산 안', room: 0, placeSeq: inMine.placeSeq }));
+    await wait(80);
+    assert.equal(A.of('chat').length, 0);
+    assert.equal(B.of('chat').length, 1);
+
+    // Idempotent re-entry replies with the same place and does not bump placeSeq.
+    enter(B, 'solaris_mine');
+    await wait(80);
+    assert.equal(B.of('place').at(-1).placeSeq, inMine.placeSeq);
+    assert.equal(B.of('place').length, 2);
+
+    // Reconnecting keeps the player in the mine at their last confirmed position.
+    B.ws.close();
+    await wait(100);
+    const B2 = await connect25D(b.cookie, bPlay, { field: 'solaris_mine', mapVer: mine.version });
+    const w = B2.of('welcome')[0];
+    assert.equal(w.fieldId, 'solaris_mine');
+    assert.equal(w.self.x, 45);
+    assert.equal(w.self.y, -460);
+
+    // Back to the plaza: spawns at the plaza default and A sees B again.
+    enter(B2, 'solaris_plaza');
+    await wait(120);
+    const back = B2.of('place').at(-1);
+    assert.equal(back.fieldId, 'solaris_plaza');
+    assert.deepEqual({ x: back.self.x, y: back.self.y }, { x: 0, y: 400 });
+    assert.equal(back.players.length, 2, 'A and B share the plaza again');
+    assert.ok(A.of('player_join').length >= 2);
+
+    // The legacy plaza is allowed only for solaris_plaza.
+    enter(B2, 'solaris_mine', { legacy2d: true });
+    await wait(80);
+    assert.equal(B2.of('field_refused').at(-1).reason, 'invalid');
+    enter(B2, 'solaris_plaza', { legacy2d: true });
+    await wait(120);
+    assert.equal(B2.of('place').at(-1).fieldMode, 'legacy2d');
+    assert.equal(A.of('player_leave').length >= 2, true);
+
+    A.ws.close();
+    B2.ws.close();
+    await wait(50);
+  });
+
+  it('moves plaza -> lumber -> reconnect in lumber -> mine -> plaza', async () => {
+    await reset();
+    const lumber = FIELD_MAPS.solaris_lumber;
+    const p = await newPlayer('벌목꾼');
+    const pPlay = await play(p.cookie);
+    const P = await connect25D(p.cookie, pPlay);
+    enter(P, 'solaris_lumber');
+    await wait(120);
+    const inLumber = P.of('place').at(-1);
+    assert.equal(inLumber.fieldMode, 'field25d');
+    assert.equal(inLumber.fieldId, 'solaris_lumber');
+    assert.equal(inLumber.mapVersion, lumber.version);
+    assert.deepEqual(inLumber.self, { x: lumber.spawns.default.x, y: lumber.spawns.default.z, facing: 1 });
+
+    P.ws.close();
+    await wait(100);
+    const P2 = await connect25D(p.cookie, pPlay, { field: 'solaris_lumber', mapVer: lumber.version });
+    assert.equal(P2.of('welcome')[0].fieldId, 'solaris_lumber');
+
+    enter(P2, 'solaris_mine');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_mine');
+    enter(P2, 'solaris_lumber');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_lumber');
+    enter(P2, 'solaris_plaza');
+    await wait(120);
+    assert.equal(P2.of('place').at(-1).fieldId, 'solaris_plaza');
+    P2.ws.close();
+    await wait(50);
+  });
+
+  it('round-trips legacy plaza -> mine -> legacy plaza and keeps the mine across a reconnect', async () => {
+    await reset();
+    const l = await newPlayer('레거시광부');
+    const lPlay = await play(l.cookie);
+    const L = await connect(l.cookie, lPlay);
+    assert.equal(L.of('welcome')[0].fieldMode ?? 'legacy2d', 'legacy2d');
+
+    enter(L, 'solaris_mine');
+    await wait(120);
+    const inMine = L.of('place').at(-1);
+    assert.equal(inMine.fieldMode, 'field25d');
+    assert.equal(inMine.fieldId, 'solaris_mine');
+
+    // A reconnect from a legacy-origin session that stands in the mine stays in the mine.
+    L.ws.close();
+    await wait(100);
+    const L2 = await connect25D(l.cookie, lPlay, { field: 'solaris_mine', mapVer: mine.version });
+    assert.equal(L2.of('welcome')[0].fieldId, 'solaris_mine');
+
+    // A duplicate field_enter replies with the same place, and the next move (seq continues) is accepted.
+    const mineSeq = L2.of('welcome')[0].placeSeq;
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    enter(L2, 'solaris_mine');
+    await wait(80);
+    assert.equal(L2.of('place').at(-1)?.placeSeq ?? mineSeq, mineSeq, 'same place, same placeSeq');
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 2, x: 50, y: -460, facing: 1, moving: false }));
+    await wait(80);
+    assert.equal(L2.of('pos_correct').length, 0, 'the next move after a duplicate field_enter is accepted');
+
+    // Back to the legacy plaza: the reply carries no fieldId (the client treats that as the plaza).
+    enter(L2, 'solaris_plaza', { legacy2d: true });
+    await wait(120);
+    const back = L2.of('place').at(-1);
+    assert.equal(back.fieldMode, 'legacy2d');
+    assert.equal(back.fieldId, undefined, 'a legacy plaza reply omits fieldId');
+    L2.ws.close();
+    await wait(50);
+  });
+
+  it('refuses field changes from the inn, dungeons, invalid ids and floods', async () => {
+    await reset();
+    const inn = await newPlayer('여관손님');
+    const dun = await newPlayer('던전손님');
+    const flood = await newPlayer('연타손님');
+
+    const I = await connect25D(inn.cookie, await play(inn.cookie));
+    I.ws.send(JSON.stringify({ type: 'inn_rent', room: 1, hours: 1 }));
+    await wait(150);
+    assert.equal(I.of('place').at(-1).room.room, 1);
+    enter(I, 'solaris_mine');
+    await wait(80);
+    assert.equal(I.of('field_refused').at(-1).reason, 'inn');
+    I.ws.close();
+
+    const D = await connect25D(dun.cookie, await play(dun.cookie));
+    D.ws.send(JSON.stringify({ type: 'solo_dungeon', zoneId: 'zone1_forest' }));
+    await wait(150);
+    enter(D, 'solaris_mine');
+    await wait(80);
+    assert.equal(D.of('field_refused').at(-1).reason, 'dungeon');
+    D.ws.close();
+
+    const F = await connect25D(flood.cookie, await play(flood.cookie));
+    for (const bad of ['nope', 42, null, '__proto__', 'toString']) enter(F, bad);
+    await wait(120);
+    assert.deepEqual(F.of('field_refused').map((m) => m.reason), ['invalid', 'invalid', 'invalid', 'invalid', 'invalid']);
+    assert.equal(F.of('place').length, 0, 'an invalid request changes nothing');
+    await wait(1200);
+    for (let i = 0; i < 25; i++) enter(F, 'solaris_mine');
+    await wait(200);
+    assert.ok(F.of('field_refused').some((m) => m.reason === 'busy'), 'a flood of field_enter is rate limited');
+    F.ws.close();
+    await wait(50);
+  });
+});
+
+describe('social farm', () => {
+  type P = { cookie: string; playId: string; nick: string };
+  let A: P;
+  let B: P;
+  let seq = 0;
+
+  const setGold = (nick: string, gold: number) =>
+    server.db.execute(sql`update characters set profile = jsonb_set(profile, '{gold}', to_jsonb(${gold}::int)) where nickname = ${nick}`);
+  const act = (action: string, p: P, plotIndex: number, extra: Record<string, unknown> = {}) =>
+    call(`/api/farm/${action}`, {
+      cookie: p.cookie,
+      body: {
+        playId: p.playId,
+        plotIndex,
+        actionId: crypto.randomUUID(),
+        ...(action === 'buy' && !('expectedPrice' in extra) ? { expectedPrice: 3000 } : {}),
+        ...extra,
+      },
+    });
+  const state = async (p: P) => (await call('/api/farm/state', { cookie: p.cookie })).body;
+  const tileRow = async (plotIndex: number, tileIndex: number) =>
+    (await server.db.select().from(farmTiles).where(and(eq(farmTiles.plotIndex, plotIndex), eq(farmTiles.tileIndex, tileIndex))))[0];
+  const plotRow = async (plotIndex: number) => (await server.db.select().from(farmPlots).where(eq(farmPlots.plotIndex, plotIndex)))[0];
+  const patchTile = (plotIndex: number, tileIndex: number, set: Partial<typeof farmTiles.$inferInsert>) =>
+    server.db.update(farmTiles).set(set).where(and(eq(farmTiles.plotIndex, plotIndex), eq(farmTiles.tileIndex, tileIndex)));
+  const goldOf = async (nick: string) => (await server.db.select().from(characters).where(eq(characters.nickname, nick)))[0].profile.gold;
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+  async function player(prefix: string): Promise<P> {
+    const nick = `${prefix}${++seq}`;
+    const { cookie } = await newPlayer(nick);
+    return { cookie, playId: await play(cookie), nick };
+  }
+  /** Buys a plot, tills tile 0 and plants wheat on it. */
+  async function plantedPlot(owner: P, plotIndex = 0) {
+    await setGold(owner.nick, 100_000);
+    assert.equal((await act('buy', owner, plotIndex)).status, 200);
+    assert.equal((await act('till', owner, plotIndex, { tileIndex: 0 })).status, 200);
+    assert.equal((await act('plant', owner, plotIndex, { tileIndex: 0, cropId: 'sun_wheat' })).status, 200);
+  }
+
+  beforeEach(async () => {
+    await reset();
+    await ensureFarmPlotsInitialized(server.db);
+    A = await player('농부');
+    B = await player('이웃');
+  });
+
+  it('serves 24 plots with 96 tiles, nicknames and isMine, never a raw owner id', async () => {
+    await setGold(A.nick, 5000);
+    assert.equal((await act('buy', A, 3)).status, 200);
+    const mine = await state(A);
+    assert.equal(mine.plots.length, 24);
+    assert.equal(mine.plots.reduce((n: number, p: any) => n + p.tiles.length, 0), 96);
+    const plot = mine.plots[3];
+    assert.deepEqual([plot.ownerNickname, plot.isMine], [A.nick, true]);
+    assert.equal(mine.myPlotCount, 1);
+    assert.equal(mine.nextPlotPrice, 6000);
+    const theirs = await state(B);
+    assert.deepEqual([theirs.plots[3].ownerNickname, theirs.plots[3].isMine], [A.nick, false]);
+    assert.equal(theirs.plots[3].tiles[0].failCount, undefined, 'others never see the pity counter');
+    const [me] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.ok(!JSON.stringify(theirs).includes(me.id) && !JSON.stringify(mine).includes(me.id));
+    assert.equal((await call('/api/farm/state')).status, 401);
+  });
+
+  it('buys a plot for the listed price, resets its tiles and refuses a poor player or a taken plot', async () => {
+    assert.equal((await act('buy', A, 0)).body.error, 'farm_bad_state', 'starter gold cannot afford it');
+    await setGold(A.nick, 3000);
+    const bought = await act('buy', A, 0);
+    assert.equal(bought.status, 200);
+    assert.equal(bought.body.profile.gold, 0);
+    assert.deepEqual(bought.body.plot.tiles.map((t: any) => t.status), ['untilled', 'untilled', 'untilled', 'untilled']);
+    await setGold(B.nick, 99_999);
+    assert.equal((await act('buy', B, 0)).body.error, 'plot_taken');
+    assert.equal(await goldOf(B.nick), 99_999, 'the failed buyer pays nothing');
+  });
+
+  it('caps a player at 4 plots with rising prices, also under simultaneous buys', async () => {
+    await setGold(A.nick, 100_000);
+    assert.equal((await act('buy', A, 0, { expectedPrice: undefined })).status, 400);
+    for (const [i, expectedPrice] of [3000, 6000, 10_000, 15_000].entries()) {
+      assert.equal((await act('buy', A, i, { expectedPrice })).status, 200);
+    }
+    const extra = await Promise.all([4, 5].map((i) => act('buy', A, i, { expectedPrice: 15_000 })));
+    assert.equal(extra.filter((r) => r.body.error === 'farm_bad_state').length, 2);
+    assert.equal(await goldOf(A.nick), 100_000 - (3000 + 6000 + 10_000 + 15_000), 'one price per plot, in order');
+    assert.equal((await state(A)).nextPlotPrice, null);
+  });
+
+  it('lets only one of two simultaneous buyers take the same plot and charges only the winner', async () => {
+    await setGold(A.nick, 10_000);
+    await setGold(B.nick, 10_000);
+    const [a, b] = await Promise.all([act('buy', A, 7), act('buy', B, 7)]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    assert.equal((await goldOf(A.nick)) + (await goldOf(B.nick)), 17_000);
+    assert.notEqual((await plotRow(7)).ownerId, null);
+  });
+
+  it('tills with pity (a 7th roll always upgrades grade 0), refuses tilled tiles, and tills withered ones', async () => {
+    await setGold(A.nick, 5000);
+    await act('buy', A, 0);
+    let grade = 0;
+    let rolls = 0;
+    while (grade === 0 && rolls < 7) {
+      const r = await act('till', A, 0, { tileIndex: 0 });
+      assert.equal(r.status, 200);
+      rolls++;
+      grade = r.body.plot.tiles[0].grade;
+      if (grade === 0) assert.equal(r.body.plot.tiles[0].failCount, rolls, 'misses are counted');
+      await patchTile(0, 0, { tilled: false });
+    }
+    assert.equal(grade, 1, `pity guarantees grade 1 within 7 rolls (took ${rolls})`);
+    assert.equal((await tileRow(0, 0)).failCount, 0);
+    assert.equal((await act('till', A, 0, { tileIndex: 1 })).status, 200);
+    assert.equal((await act('till', A, 0, { tileIndex: 1 })).body.error, 'farm_bad_state', 'already tilled');
+    assert.equal((await act('plant', A, 0, { tileIndex: 1, cropId: 'sun_wheat' })).status, 200);
+    await patchTile(0, 1, { plantedAt: minutesAgo(3 * 24 * 60) });
+    assert.equal((await state(A)).plots[0].tiles[1].status, 'withered');
+    const again = await act('till', A, 0, { tileIndex: 1 });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.plot.tiles[1].status, 'tilled');
+    assert.equal((await tileRow(0, 1)).cropId, null);
+  });
+
+  it('plants only on tilled tiles, charges the seed price and starts the crop clean', async () => {
+    await setGold(A.nick, 3000 + 40);
+    await act('buy', A, 0);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).body.error, 'farm_bad_state', 'not tilled yet');
+    await act('till', A, 0, { tileIndex: 0 });
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'moon_berry' })).body.error, 'farm_bad_state', 'seed costs more than the gold left');
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'nope' })).status, 400);
+    const planted = await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' });
+    assert.equal(planted.status, 200);
+    assert.equal(planted.body.profile.gold, 10);
+    const tile = await tileRow(0, 0);
+    assert.deepEqual([tile.cropId, tile.waterCount, tile.lastWateredAt], ['sun_wheat', 0, null]);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).body.error, 'farm_bad_state', 'already planted');
+    assert.equal((await act('plant', B, 0, { tileIndex: 1, cropId: 'sun_wheat' })).body.error, 'not_owner');
+  });
+
+  it('lets the owner and a neighbour water only thirsty crops; the neighbour earns EXP and never refreshes the plot', async () => {
+    await plantedPlot(A);
+    assert.equal((await act('water', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'still growing');
+    assert.equal((await act('water', B, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a neighbour cannot water a growing crop either');
+    await patchTile(0, 0, { plantedAt: minutesAgo(11) });
+    await server.db.update(farmPlots).set({ lastOwnerActionAt: minutesAgo(60 * 24 * 5) }).where(eq(farmPlots.plotIndex, 0));
+    const before = (await plotRow(0)).lastOwnerActionAt!.getTime();
+
+    const helped = await act('water', B, 0, { tileIndex: 0 });
+    assert.equal(helped.status, 200);
+    assert.equal(helped.body.helperExp, 5);
+    assert.equal(helped.body.profile.lifeExp, 5);
+    assert.equal(helped.body.plot.isMine, false);
+    assert.equal(helped.body.plot.tiles[0].stage, 1);
+    assert.equal((await plotRow(0)).lastOwnerActionAt!.getTime(), before, 'a neighbour is not owner activity');
+
+    await patchTile(0, 0, { lastWateredAt: minutesAgo(11) });
+    const own = await act('water', A, 0, { tileIndex: 0 });
+    assert.equal(own.status, 200);
+    assert.equal(own.body.helperExp, undefined);
+    assert.ok((await plotRow(0)).lastOwnerActionAt!.getTime() > before, 'the owner watering counts');
+    assert.equal((await tileRow(0, 0)).waterCount, 2);
+  });
+
+  it('waters a thirsty crop only once under simultaneous requests', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { plantedAt: minutesAgo(11) });
+    const results = await Promise.all([act('water', A, 0, { tileIndex: 0 }), act('water', B, 0, { tileIndex: 0 }), act('water', A, 0, { tileIndex: 0 })]);
+    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    assert.equal((await tileRow(0, 0)).waterCount, 1);
+  });
+
+  it('harvests only for the owner, pays material and Life EXP, and resets the tile but keeps its grade', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 1, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    assert.equal((await act('harvest', B, 0, { tileIndex: 0 })).body.error, 'not_owner', 'a neighbour cannot take the crop');
+    assert.equal((await tileRow(0, 0)).cropId, 'sun_wheat', 'and nothing changed');
+    const done = await act('harvest', A, 0, { tileIndex: 0 });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.profile.lifeMaterials.wheat_grain, 15, '6 slots x 2 x 1.25');
+    assert.equal(done.body.profile.lifeExp, 20);
+    const tile = await tileRow(0, 0);
+    assert.deepEqual([tile.tilled, tile.cropId, tile.plantedAt, tile.waterCount, tile.grade], [false, null, null, 0, 1]);
+    assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state');
+  });
+
+  it('answers a retried buy and harvest with the first result and never charges or pays twice', async () => {
+    await setGold(A.nick, 10_000);
+    const buyId = crypto.randomUUID();
+    const first = await act('buy', A, 0, { actionId: buyId });
+    const again = await act('buy', A, 0, { actionId: buyId });
+    assert.equal(first.status, 200);
+    assert.equal(again.status, 200);
+    assert.equal(again.body.version, first.body.version);
+    assert.equal(again.body.profile.gold, first.body.profile.gold);
+    assert.equal(await goldOf(A.nick), 7000, 'charged once');
+    assert.equal(first.body.myPlotCount, 1);
+    assert.equal(first.body.nextPlotPrice, 6000);
+
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).status, 200);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'sun_wheat' })).status, 200);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    const harvestId = crypto.randomUUID();
+    const h1 = await act('harvest', A, 0, { tileIndex: 0, actionId: harvestId });
+    const h2 = await act('harvest', A, 0, { tileIndex: 0, actionId: harvestId });
+    assert.equal(h1.status, 200);
+    assert.equal(h2.status, 200);
+    assert.equal(h2.body.version, h1.body.version);
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12, 'granted once');
+    assert.equal(row.profile.lifeExp, 20);
+    assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a fresh action id is a new action');
+  });
+
+  it('refuses a buy when the price the player saw is stale', async () => {
+    await setGold(A.nick, 100_000);
+    assert.equal((await act('buy', A, 0)).status, 200);
+    const stale = await act('buy', A, 1, { expectedPrice: 3000 });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error, 'price_changed');
+    assert.equal(await goldOf(A.nick), 97_000, 'nothing was charged');
+    assert.equal((await act('buy', A, 1, { expectedPrice: 6000 })).status, 200);
+  });
+
+  it('rejects a harvest that would pass the material stack cap and keeps the crop', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeMaterials}', '{"wheat_grain": 9998}'::jsonb) where nickname = ${A.nick}`);
+    const full = await act('harvest', A, 0, { tileIndex: 0 });
+    assert.equal(full.status, 409);
+    assert.equal(full.body.error, 'inventory_full');
+    assert.equal((await tileRow(0, 0)).cropId, 'sun_wheat', 'the crop stays');
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 9998);
+  });
+
+  it('still delivers the abandonment warning when the inbox is full', async () => {
+    await plantedPlot(A);
+    const owner = (await plotRow(0)).ownerId!;
+    const t0 = (await plotRow(0)).lastOwnerActionAt!.getTime();
+    const filler = Array.from({ length: INBOX_MAX }, (_, i) => ({
+      senderId: owner, recipientId: owner, sendKey: crypto.randomUUID(), title: `f${i}`, body: 'b', paper: 'plain' as const, items: [],
+    }));
+    await server.db.insert(letters).values(filler);
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * 86_400_000, 14), { reclaimed: 0, warned: 1 });
+    const warned = await server.db.select().from(letters).where(and(eq(letters.recipientId, owner), sql`title like '[농장]%'`));
+    assert.equal(warned.length, 1);
+    assert.equal((await plotRow(0)).warn3SentAt !== null, true);
+  });
+
+  it('pays a double-tapped harvest once', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    const results = await Promise.all([1, 2, 3, 4].map(() => act('harvest', A, 0, { tileIndex: 0 })));
+    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12);
+    assert.equal(row.profile.lifeExp, 20);
+  });
+
+  it('takes back an abandoned plot without refund and mails each warning exactly once', async () => {
+    await plantedPlot(A);
+    await setGold(A.nick, 777);
+    await patchTile(0, 0, { grade: 2 });
+    const owner = (await plotRow(0)).ownerId!;
+    const t0 = (await plotRow(0)).lastOwnerActionAt!.getTime();
+    const day = 86_400_000;
+    const mails = async () => (await server.db.select().from(letters).where(eq(letters.recipientId, owner))).length;
+
+    assert.deepEqual(await sweepFarm(server.db, t0 + 10 * day, 14), { reclaimed: 0, warned: 0 });
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * day, 14), { reclaimed: 0, warned: 1 });
+    assert.deepEqual(await sweepFarm(server.db, t0 + 11 * day, 14), { reclaimed: 0, warned: 0 }, 'no duplicate mail');
+    assert.equal(await mails(), 1);
+    const sweeps = await Promise.all([1, 2, 3].map(() => sweepFarm(server.db, t0 + 13 * day, 14)));
+    assert.equal(sweeps.reduce((n, r) => n + r.warned, 0), 1, 'sweeps at the same moment still send one 1-day warning');
+    assert.equal(await mails(), 2);
+
+    // The owner comes back: the clock restarts and the warnings are forgotten.
+    await patchTile(0, 0, { tilled: false });
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).status, 200);
+    const back = await plotRow(0);
+    assert.deepEqual([back.warn3SentAt, back.warn1SentAt], [null, null]);
+    assert.deepEqual(await sweepFarm(server.db, back.lastOwnerActionAt!.getTime() + 13 * day, 14), { reclaimed: 0, warned: 1 }, 'only the nearest warning is due');
+
+    const late = back.lastOwnerActionAt!.getTime() + 14 * day;
+    const reclaimed = await Promise.all([sweepFarm(server.db, late, 14), sweepFarm(server.db, late, 14)]);
+    assert.equal(reclaimed.reduce((n, r) => n + r.reclaimed, 0), 1);
+    const plot = await plotRow(0);
+    assert.deepEqual([plot.ownerId, plot.lastOwnerActionAt, plot.warn1SentAt], [null, null, null]);
+    for (const i of [0, 1, 2, 3]) {
+      const t = await tileRow(0, i);
+      assert.deepEqual([t.tilled, t.grade, t.failCount, t.cropId], [false, 0, 0, null]);
+    }
+    assert.equal(await goldOf(A.nick), 777, 'no refund');
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).body.error, 'not_owner');
+    await setGold(B.nick, 5000);
+    assert.equal((await act('buy', B, 0)).status, 200, 'the plot is for sale again');
   });
 });

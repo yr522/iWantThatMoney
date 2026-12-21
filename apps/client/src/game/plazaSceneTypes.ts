@@ -1,0 +1,159 @@
+import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { computeCombatPower } from '@moratorium/shared';
+import { NPC_POSTS, type TownAction } from './plazaTownLayout';
+import type { MineLootReward, MiningHudSnapshot } from './mineController';
+import type { FarmHost } from './farmTypes';
+
+export type LightingMode = 'day' | 'sunset' | 'twilight';
+
+export type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
+
+export interface ServerPositionCorrection {
+  placeSeq: number;
+  ackSeq: number;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  moving: boolean;
+  reason: string;
+}
+
+export const DIALOG_NPC_IDS = new Set<string>(['npc_poko']);
+
+export interface PlazaSceneOptions {
+  /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
+  onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
+  /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */
+  onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
+  profile: CharacterProfile;
+  onEnterDungeon: () => void;
+  onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
+  /** Returns the assigned wire move sequence id when transmitted (2.5D mode), else null. */
+  onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean, placeSeq?: number) => number | null | void;
+  onSunsetStateChange: (active: boolean) => void;
+  /** In a rented room of the inn instead of the town. */
+  inRoom: boolean;
+  /** Came out of the inn just now, so this player appears in front of it. */
+  fromInn: boolean;
+  onLeaveRoom: () => void;
+  /** Scene-bound server transition generation (prevents stale RAF packets after place changes). */
+  placeSeq?: number;
+  /** Authoritative spawn coordinate in wire units for 2.5D fields. */
+  initialSelf?: FieldPoint & { facing?: 1 | -1 };
+  /** Called if a 2.5D WebGL context is lost and fails to restore. */
+  onContextLost?: () => void;
+  /** Mining HUD state (null when the scene closes). */
+  onMiningHudChange?: (snapshot: MiningHudSnapshot | null) => void;
+  /** A mined drop reached the player (granted exactly once; also fired when the scene closes with drops on the ground). */
+  onMiningLoot?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
+  onMiningExp?: (exp: number, sourceName: string) => void;
+  onFieldNotice?: (text: string) => void;
+  /** Clears a persistent emote (e.g. sitting) on the server when mining stands the player up. */
+  onEmoteClear?: () => void;
+  /** Farm wiring for `solaris_farm`: the private-server backend, or (absent) the local demo. */
+  farm?: FarmHost;
+}
+
+export interface PlazaSceneController {
+  init(): Promise<void>;
+  destroy(): void;
+  resize(width: number, height: number): void;
+  setInputPaused(paused: boolean): void;
+  syncRemotePlayers(list: PlazaPlayerSnapshot[]): void;
+  updateSelfProfile(profile: CharacterProfile): void;
+  showChatBubble(senderId: string, text: string): void;
+  playSelfEmote(emote: EmoteId): EmoteId | null;
+  playRemoteEmote(id: string, emote: EmoteId | null): void;
+  triggerGiantHandSunset(): void;
+  setLightingMode(mode: LightingMode): void;
+  setZoom(zoom: number): void;
+  captureCanvasDataUrl(): string;
+  applyServerPosition(correction: ServerPositionCorrection): void;
+  setPlaceSeq(placeSeq: number): void;
+  triggerMineAction?(): void;
+  cancelMining?(): void;
+  triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
+}
+
+export const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>
+  `${level <= 4 ? '🌱 ' : level >= 10 ? '👑 ' : ''}Lv.${level} ${nickname}`;
+
+const npcLook = (
+  hairStyle: AvatarAppearance['hairStyle'],
+  outfit: AvatarAppearance['outfit'],
+  weapon: AvatarAppearance['weapon'],
+  accessory: AvatarAppearance['accessory'],
+  c: [skin: string, hair: string, eye: string, primary: string, secondary: string, accent: string],
+): AvatarAppearance => ({
+  hairStyle,
+  outfit,
+  weapon,
+  accessory,
+  skinColor: c[0],
+  hairColor: c[1],
+  eyeColor: c[2],
+  outfitPrimary: c[3],
+  outfitSecondary: c[4],
+  accentColor: c[5],
+});
+
+/** Shared functional NPC roster used by both 2D Pixi and 2.5D Three.js plazas. */
+export const AMBIENT_NPCS: NpcDef[] = [
+  {
+    id: 'npc_sera', nickname: '안내원 세라', title: '모험가 길드 · 의뢰', classId: 'healer', level: 12,
+    ...NPC_POSTS.guide, facing: 1, moving: false, isNpc: true, action: 'quest',
+    appearance: npcLook('long_straight', 'healer_robe', 'dawn_staff', 'sun_halo', ['#FFE5D4', '#F3DC9B', '#3B82F6', '#FFFDF7', '#2A4B9B', '#F3C65F']),
+    greet: '오늘의 의뢰를 확인해 볼까요?',
+    lines: ['빌린 낮의 광장에 오신 걸 환영해요!', '길드 의뢰를 완료하면 보상을 드려요.', '오른쪽 끝 차원문이 잔광 던전 입구예요 ✨'],
+  },
+  {
+    id: 'npc_bron', nickname: '대장장이 브론', title: '대장간 · 장비 강화', classId: 'knight', level: 24,
+    ...NPC_POSTS.smith, facing: 1, moving: false, isNpc: true, action: 'enhance',
+    appearance: npcLook('short_tousled', 'swordsman_coat', 'iron_longsword', 'none', ['#E8B898', '#5A3A2A', '#B45309', '#8B5E3C', '#3F2A1E', '#F59E0B']),
+    greet: '강화석 가져왔나? 모루가 달궈져 있다네.',
+    lines: ['쇠는 뜨거울 때 두드려야지!', '강화석만 있으면 장비를 한 단계 올려주지.'],
+  },
+  {
+    id: 'npc_marta', nickname: '잡화상 마르타', title: '잡화점 · 물약/보급', classId: 'healer', level: 15,
+    ...NPC_POSTS.grocer, facing: 1, moving: false, isNpc: true, action: 'shop',
+    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'dawn_scarf', ['#FFE2CC', '#B5653A', '#16A34A', '#FFF7E8', '#4F7A4A', '#F3C65F']),
+    greet: '물약 챙겼어요? 던전 가기 전엔 꼭!',
+    lines: ['물약은 넉넉히! 던전은 기다려주지 않아요.', '오늘 들어온 물약, 신선해요~'],
+  },
+  {
+    id: 'npc_rumi', nickname: '재봉사 루미', title: '의상 공방 · 옷장', classId: 'mage', level: 18,
+    ...NPC_POSTS.tailor, facing: -1, moving: false, isNpc: true, action: 'wardrobe',
+    appearance: npcLook('high_ponytail', 'starlight_dress', 'star_grimoire', 'blue_ribbon', ['#FFF0E6', '#D96B8A', '#10B981', '#F8FAFC', '#7C5BBF', '#F3C65F']),
+    greet: '어떤 모습으로 꾸며볼까요?',
+    lines: ['헤어·눈·의상 색은 언제든 바꿀 수 있어요!', '태양의 광륜 헤일로가 요즘 제일 인기예요 💛'],
+  },
+  {
+    id: 'npc_mona', nickname: '여관주인 모나', title: '낮잠 여관 · 방 빌리기', classId: 'healer', level: 14,
+    ...NPC_POSTS.innkeeper, facing: -1, moving: false, isNpc: true, action: 'inn',
+    appearance: npcLook('layered_bob', 'healer_robe', 'dawn_staff', 'blue_ribbon', ['#FFE5D4', '#7A5138', '#3B5998', '#F2E6CC', '#7C5BBF', '#F3C65F']),
+    greet: '어서 와요. 빈방 있는지 볼까요?',
+    lines: ['친구들이랑 조용히 쉬다 가요.', '방은 하루에 한 번, 세 시간까지 빌려드려요.'],
+  },
+  {
+    id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'swordsman', level: 16,
+    ...NPC_POSTS.peddler, facing: -1, moving: false, isNpc: true, action: 'market',
+    appearance: npcLook('short_tousled', 'crimson_duelist', 'azure_blade', 'dawn_scarf', ['#F5CDB0', '#E2A54A', '#0EA5E9', '#7A2E2E', '#F2E6CC', '#F3C65F']),
+    greet: '전리품 정리하러 왔지? 값 쳐줄게!',
+    lines: ['던전에서 막 돌아왔어? 쓸 만한 거 있으면 보여줘!', '골라 골라~ 오늘만 이 가격!'],
+  },
+  {
+    id: 'npc_poko', nickname: '집배원 포코', title: '우편함 · 우편/보상', classId: 'mage', level: 8,
+    ...NPC_POSTS.courier, facing: 1, moving: false, isNpc: true, action: 'mail',
+    appearance: npcLook('layered_bob', 'mage_cloak', 'star_grimoire', 'blue_ribbon', ['#FFE9D6', '#3B5998', '#F59E0B', '#3B5998', '#F2E6CC', '#F3C65F']),
+    greet: '우편 왔어요! 자리를 비운 동안 모인 보상도요.',
+    lines: ['편지 배달 왔습니다~!', '자리를 비운 동안 쌓인 보상은 우편으로 받아요.'],
+  },
+  {
+    id: 'npc_valen', nickname: '기사단장 발렌', title: '잔광 수호자 · 보스 레이드', classId: 'knight', level: 30,
+    ...NPC_POSTS.commander, facing: -1, moving: false, isNpc: true, action: 'bossRaid',
+    appearance: npcLook('short_tousled', 'dawn_paladin', 'sunburst_greatsword', 'royal_cape', ['#F8D2BA', '#2C334D', '#F59E0B', '#F5F7FB', '#27293D', '#E8A838']),
+    greet: '동료를 모아 독촉관을 토벌하러 가겠나?',
+    lines: ['저 거대한 손이 또 해를 앗아가려 하고 있군...', '독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾아주게!'],
+  },
+];
+for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);

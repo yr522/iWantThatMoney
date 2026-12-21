@@ -5,6 +5,65 @@
 
 ---
 
+### 2026-12-22 · 소셜 농장 & 2.5D 잔광 소셜 농장 (`work/farm-impl`)
+
+> 작업 브랜치 `work/farm-impl` (`work/farm-design` `ec45d69` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·규칙은 [26-farm-design.md](./26-farm-design.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#22-농장-임시-수치-2026-12-22-workfarm-impl-구현-반영).
+
+- **공유 농사 규칙 & 2.5D 농장 필드 (`packages/shared/src/farm.ts`, `life.ts`, `field25d.ts`)**: 작물 3종(`햇밀`·`호박당근`·`달빛 열매나무`)과 수확 재료 3종(`황금 밀알`·`호박빛 당근`·`달빛 열매`), 칸 등급 5단계(0~4등급, 확률 + 천장 보정, 정수 퍼밀 수확량 계산), 타임스탬프 기반 순수 상태 평가(`evaluateFarmTileState`), 월드 24부지(96칸)·1인 4부지(`3,000 / 6,000 / 10,000 / 15,000 G`)·`solaris_farm` 2.5D 필드를 추가했다.
+- **비공개 서버 농장 API & DB (`apps/server/src/private/farm.ts`, `db/schema.ts`, 마이그레이션 `0005`·`0006`)**: `farm_plots`, `farm_tiles`, `farm_actions` 테이블과 `/api/farm/*` 라우트(`state`, `buy`, `till`, `plant`, `water`, `harvest`)를 구현했다. `actionId` 멱등성 재시도, `expectedPrice` 가격 일치 검증, 조건부 UPDATE 이중 처리 방지, 재료 상한(`9,999`) 초과 거절, 방치 회수 및 `INBOX_MAX` 우회 시스템 경고 우편(`sweepFarm`)을 적용했다.
+- **클라이언트 2.5D 농장 씬 & 계약 장부 UI (`farmController.ts`, `farmVisuals.ts`, `farmDemo.ts`, `saveQueue.ts`, `PlazaHUD.tsx`)**: 24부지/96타일·작물 입체 스프라이트, 타일 클릭 장부 패널(모바일 스크롤 + ≥44px 버튼), HUD `[농장]` 진입 버튼 및 `inLifeField` 복귀 버튼, `SaveQueue.exclusive` 동시 실행 차단, 단독 데모(`localStorage`) 폴백을 추가했다.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P0 3건·P1/P2 다수 반영) → 코덱스 최종 QA 잔여 2건(`SaveQueue.exclusive` 잠금 순서, `expectedPrice` 필수 검증) 수정 및 **PASS WITH NOTES**(잔여 P0/P1 없음) 확인. `test:farm`(7), `test:field25d`(29), `test:life`(23), `test:private`(서버 75 + 클라이언트 9) 모두 통과.
+
+### 2026-12-22 · 농장 콘텐츠 기획 문서 (`work/farm-design`)
+
+> 작업 브랜치 `work/farm-design` (`work/life-logging` `734243f` 기준). **문서만 추가, 코드 변경 없음.** 상세는 [26-farm-design.md](./26-farm-design.md).
+
+- **확정된 규칙**: 토지 구매(시간제 임대 폐기), 오래 방치하면 소유권 회수 및 초기화, 땅 1개 4칸(수확은 6칸처럼 계산), 개간·심기·물주기(여러 번)·수확 반복, 물 없이 몇 시간 지나면 작물이 죽음, 다른 사람 밭에는 물주기만 가능, 수확은 주인만, 자동 수확 없음, 회수 전 우편 경고, 방치 판정 기간은 서버 설정값(기본 14일, 혼잡 시 10일 또는 7일).
+- **칸 등급업**: 개간 시 칸 단위 확률 + 천장(보정) 방식으로 결정. 확률·천장 수치는 미정.
+- **보류**: 비료(나중에 만들면 수확량 `+N%` 올림), 도구.
+- **임의 결정(임시값)**: 땅 최대 4개, 가격 `3,000 / 6,000 / 10,000 / 15,000 G`, 회수 환불 없음, 경고 우편 `3일 전·1일 전`. [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §22에 기록했다.
+
+### 2026-12-20 · 벌목 & 2.5D 잔광 벌목장 (`work/life-logging`)
+
+> 작업 브랜치 `work/life-logging` (`work/life-mining` `3752671` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#벌목장-실험-수치-worklife-logging-2026-12-20-추가).
+
+- **공용 채집 일반화 (`packages/shared/src/life.ts`)**: `GatherActivity` (`'mining' | 'logging'`), `GATHER_NODES`, `LOGGING_TREES`, `GatherNodeState`를 도입하고 기존 `ORE_VEINS`·`OreNodeState`·`spawnRandomOreNodesWorld`는 하위 호환 래퍼로 유지했다. 벌목 재료 4종(`소나무 원목`·`참나무 원목`·`잔광 수액`·`태양 심재`)과 나무 3종(`소나무`·`참나무`·`잔광 고목`)을 추가했다(기존 생활 레벨·경험치·채집력 공유, 클라이언트 로컬 스폰 한계 동일).
+- **2.5D 잔광 벌목장 (`FIELD_MAPS.solaris_lumber`)**: 낮 시간대 숲 테마의 콤팩트 2.5D 필드(`±9.5 × ±7.5`, 출구 게이트·모서리 그루터기, 핀치 줌·기준점 카메라 곡선 포함)와 절차적 픽셀 텍스처(`mineVisuals.ts`, 나무 96×128 비율 `0.75` 적용)·도끼 효과음(`playChopHit`/`playChopBreak`)을 추가했다.
+- **장부 테마 UI**: PC 광장 우측 `[채굴 광산][벌목장]` 2열 버튼(`≥44px`), 모바일 하단 바 `생활` 팝오버(`[채굴 광산] [벌목장]`, 외부 클릭·`Escape`·데스크톱 전환 시 자동 닫힘), 벌목장 내 `벌목력`/`[Z] 벌목 시작` HUD, 가방 `재료` 탭 벌목 재료 4종 표시를 추가했다.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P1 1·P2 6 반영) → 코덱스 최종 QA 및 전체 빌드·테스트 검증 진행.
+
+### 2026-12-20 · 2.5D 카메라 핀치 줌 & 기준점 각도 급전환 (`work/life-mining`)
+
+> 작업 브랜치 `work/life-mining` (`8e59b48` 후속, `main` 미병합 · 비공개 서버 미배포). 상세 구조는 [24-plaza-25d.md](./24-plaza-25d.md).
+
+- **기준점 각도 전환 곡선 (`packages/shared/src/field25d.ts`)**: `FieldCameraDef`에 `closePitchDeg`·`pitchPivotDist`·`pitchBandHalfWidth`·`lookYFar`·`lookYClose`를 추가하고, 5차 smootherstep 기반 `evaluateFieldCameraPose`와 `validateCameraConfig` 검사를 도입했다. 광장은 `minDist 7.5 / pivot 12.0 ± 2.0 / 4°↔32°`, 광산은 `minDist 7.0 / pivot 10.8 ± 1.8 / 4°↔33°`로 설정하고, 저각·와이드 시야에서 배경이 비지 않도록 광산 바닥(`64×52`)과 배경(`76×22`, `z=-16.5`)을 확장했다.
+- **모바일 두 손가락 핀치 줌 & 오빗 카메라 (`apps/client/src/game/Field25DScene.ts`)**: 터치 전용 PointerEvents 핀치 줌(3손가락 전환 및 한계점 재기준점, `lostpointercapture`, Safari `gesturestart`/`gesturechange` 억제, 핀치 후 오탭 방지)을 구현했다. 거리(`camDist`)만 보간하고 `pitchDeg`/`lookY`를 매 프레임 파생해 빠른 줌에서도 기준점 각도 전환이 지연·평탄화되지 않게 했으며, 배경/하늘 클릭 시 무한 바닥 클램프로 이동하던 문제를 차단했다.
+- **코덱스 리뷰 반영**: 거리·각도 분리 보간 제거(P1), 광산 배경/바닥 확장(P1), 배경/하늘 클릭 가드(P1), 전환 밴드 범위 검증·터치 전용 핀치·`lostpointercapture`·`gesturechange`·줌 한계 재기준점(P2) 반영.
+
+### 2026-12-20 · 생활 레벨·경험치 & 2.5D 채굴 광산 (`work/life-mining`)
+
+> 작업 브랜치 `work/life-mining` (`work/field-25d` `027f5f3` 기준, `main` 미병합 · 비공개 서버 미배포). 실험용 수치 및 설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#21-생활-레벨경험치--채굴-광산-실험-수치-2026-12-20).
+
+- **생활 성장 시스템 (`packages/shared/src/life.ts`)**: 전투 레벨과 분리된 `lifeLevel`(1~30), `lifeExp`(`LIFE_EXP_TABLE`, Lv.1→2 `60`), `lifeMaterials`(상한 `9,999`, 구리 원석·철 원석·잔광 석영·태양 결정석) 및 `normalizeLifeProfile` 추가. DB `jsonb` 컬럼 재사용(SQL 마이그레이션 없음), 알 수 없는 재료 키는 저장 거부 대신 안전 제거.
+- **2.5D 채굴 광산 (`FIELD_MAPS.solaris_mine`)**: 좁은 동굴형 2.5D 필드(`±9.5 × ±7.5`), 최소 거리(`3.0`)·벽 패딩·스폰/플레이어 회피·도달 가능 인접 지점을 보장하는 랜덤 광맥 생성(`spawnRandomOreNodesWorld`) 및 리스폰 큐, 절차적 픽셀 텍스처(`mineVisuals.ts`), 단일 `Z` 자동 채굴(타격 지연, 광맥 HP, 이동/클릭/이모트/창 열기 시 중단, 원거리 클릭 시 인접 지점 이동), 파괴 즉시 보상 확정 + 물리 바운스·0.65s 자석 획득 연출과 실제 반영량(`credited`/`capped`) 토스트(`mineController.ts`), 채광 효과음(`playMineHit`/`playMineBreak`).
+- **서버/클라이언트 멀티 필드 전환**: `plaza.ts` `field_enter` 핸들러(`dungeon`/`inn`/`invalid`/`busy` 거절, `spotOf` 격리, `placeSeq` 갱신), `plazaClient.ts` `enterField()`·재접속 필드 유지(레거시 출발 광산 재접속 포함)·중첩 거절 복구 카운터·중복 입장 시 `moveSeq` 보존·`welcome` 순서(`onPlace` → `onChannel` → `recentChats`).
+- **장부 테마 UI**: 광장 `채굴 광산` 진입 버튼(PC 우측·모바일 4열 하단 바), 광산 상단 `광장으로` 복귀 버튼, 프로필 카드 내 생활 Lv/채굴력/EXP 바, 하단 채굴 버튼(`≥44px`)·진행 바·획득 토스트, 가방 재료 탭 광석 4종, 프로필 창 `생활 Lv.` 표시.
+- **검토 및 검증**: 클로드 코드 계획 검토 + Pass A/B 구현 → 코덱스 중간 리뷰(P0 1·P1 7·P2 반영) → 코덱스 최종 QA(잔여 P0 0·P1 2·P2 3 추가 수정 완료). `test:field25d`(25/25)·`test:life`(17/17)·`test:private`(서버 58/58·클라이언트 8/8)·클라이언트 `build`/`build:private` 전부 통과.
+- **후속**: 공유 광맥(서버 권위) 여부 결정, PNG 아트 교체, 제작/거래소 연동, Chrome 원격 디버깅 활성 후 실기 스크린샷.
+
+### 2026-12-20 · 다중 2.5D 필드 엔진 & 솔라리스 광장 2.5D 통합 (`work/field-25d`)
+
+> 작업 브랜치 `work/field-25d` (`main` 미병합 · 비공개 서버 미배포). 기능 플래그 기본값은 `false`(기존 2D Pixi 광장 유지)이며 로컬에서 `?plaza=25d` 또는 `VITE_PLAZA_25D=1`로 켤 수 있다. 상세 설계와 검증 표는 [24-plaza-25d.md](./24-plaza-25d.md).
+
+- **공용 다중 필드 엔진 (`packages/shared/src/field25d.ts`)**: `FIELD_MAPS` 레지스트리로 1호 필드 `solaris_plaza`(v1, `units: 100`, `±2199`, `walkSpeed: 4.5`)를 정의하고, 추후 신규 걸어다니는 필드를 데이터·에셋 추가만으로 확장할 수 있게 했다. 고정 정수 AABB·열린 내부(open-interior) 슬라이딩·정확한 2D 슬랩 교차·L자 맨해튼 비용 검증·리키 버킷 이동 허용량(`validateFieldMoveStep`, 음수 차감으로 미세 패킷 우회 차단)을 구현했다.
+- **서버 권위 동기화 (`apps/server/src/private/plaza.ts`)**: `?fieldMode=25d&field=...&mapVer=...` 협상(미지원 시 `legacy2d` 폴백), `spotOf` 문자열 격리(여관은 모드 공용, 야외는 모드·필드·버전·채널 분리), `placeSeq`/`lastMoveSeq`/`pos_correct`, 단조 시계 재접속 좌표 캐시(TTL 5분·상한 1,000건), 동일 필드 채널 전환·재접속 시 이동 버짓 승계, 던전 입퇴장 2.5D 안전 스폰 및 여관 전환 차단, `rentRoom` 소켓 동일성 가드를 추가했다.
+- **클라이언트 Three.js 지연 로딩 (`Field25DScene.ts`)**: `three@^0.171.0`(`@types/three@~0.171.0`) 추가, 2.5D 야외에서는 `PIXI.Application`을 생성하지 않고 별도 청크(`497.82 kB / gzip 127.07 kB`)로 동적 로딩하며 초기화 실패·컨텍스트 손실 시 2D 광장으로 폴백한다. 가림 오브젝트는 `opacity: 0.34` 시 `alphaTest: 0.02`로 동반 조정해 소실 버그를 예방했고, HTML 이름표·말풍선 CSS 투영·포토모드·거대 손 일몰·Raycaster 클릭/커서를 이식했다.
+- **검증**: `npm run test:field25d`(22/22), `npm run test:private`(서버 52/52 · 클라이언트 8/8), 클라이언트 `build`/`build:private` 통과. 코덱스 사전 리뷰·중간 리뷰·최종 QA 지적 사항 반영 완료.
+- **클로드 코드 리뷰 반영 (`794ad95` 후속)**: `FieldMapId` 자동 파생 및 `lighting` 팔레트/거인 손 옵션 데이터화, 런타임 `validateFieldMap` 기동 검사·`ws.on('message')` 예외 격리, 한글 IME 대응 `e.code` 이동 입력, `init()` 중 도착 보정 `pendingCorrection` 큐 보관 및 `serverSelfRef` 유지, 청크 로딩 전 `probeWebGLSupport()` 검사, `preserveDrawingBuffer` 제거 및 모바일 DPR 1.5 제한, 가시성 인지 10초 `webglcontextlost` 대기, `pointercancel`·동일 크기 `resize()` 스킵·프레임 오류 연속 3회 폴백·원격 대거리 스냅·변경 시에만 이름표/외형 갱신 적용.
+- **2.5D 건물·오브젝트 클릭/터치 범위 축소**: 모바일/PC 실기 피드백을 반영해 빌보드 사각형 전체가 메뉴를 열던 판정을 개선했다. `FieldPropDef.hitRect`(정규화 UV 영역, `validateFieldMap` 검사)로 건물 출입구·정면 하단 및 소품 본체만 반응하게 제한하고, `maxDim=96` 축소 알파 마스크(임계값 `90`/255, 절차적 픽셀 아바타는 64×96 캔버스 직접 조회)와 `occluded` 반투명 건물 통과 필터를 추가해 지붕·투명 여백·가려진 건물을 누르면 뒤쪽 대상이나 바닥 이동으로 자연스럽게 통과한다.
+- **대기**: Chrome 원격 디버깅 비활성으로 `localhost:5173/?plaza=25d` 실기 스크린샷 및 2계정 멀티 실기 검증은 후속 대기.
+- **밸런스·확률·경제 수치 변경 없음.**
+
 ### 2026-12-19 · 솔라리스 2.5D 광장 설계
 
 - [광장 지도와 멀티플레이 적용 계획](./24-plaza-25d.md)에 로컬 산책 데모의 평면 스프라이트 방식, 본편의 현재 통신 구조, 좌표·충돌·재접속 처리 제안과 검증 절차를 정리했다. 본편 통합은 계획 단계다.
@@ -39,6 +98,13 @@
 - (후속) 오른쪽 장의 천칭 아이콘을 칸 가운데로 맞췄다(`display:block; margin:0 auto`).
 - (긴급 수정) 배포본에서 잠금쇠 말고 이미지가 안 뜨던 것을 고쳤다. CSS 변수 속 상대 url이 CSS 파일(/assets/) 기준으로 풀려 /assets/assets/…로 갔다. 소재 경로를 `document.baseURI` 기준 절대 주소로 만든다.
 - (후속) 강조 글씨(장부 제목·의뢰 제목·보상 칩·수령 버튼·일일/주간 책갈피·표지 제목)를 KoPub바탕 Bold로 바꿨다. `fonts.css`에 `--font-kopub` 추가, 파일은 `assets/fonts/KoPubBatang-Bold.ttf`. 왼쪽 의뢰 목록 제목은 Pretendard를 사용한다.
+
+### 2026-12-16 · NPC 대화창 (스탠딩은 오른쪽, 포코 한정 테스트)
+
+> 작업 브랜치 `work/npc-dialog` 병합.
+
+- 광장 기능 NPC 중 임시로 우체부(`집배원 포코`) 클릭 시 먼저 **대화창**(`NpcDialog.tsx`, `src/assets/npc/poko_standing_temp.webp`)이 뜨고 기능 열기 버튼으로 우편함을 열도록 적용했다(나머지 NPC는 기존 말풍선 + 기능 창 바로 열기 유지).
+- 서버·DB·수치는 건드리지 않았다.
 
 ### 2026-12-16 · 가방 창 네 탭을 한 틀로 (장비 · 소비 · 재료 · 아바타)
 

@@ -3,13 +3,18 @@ import type { AddressInfo } from 'node:net';
 import { createApi } from './api.js';
 import type { Config } from './config.js';
 import { openDatabase, runMigrations } from './db/client.js';
+import { ensureFarmPlotsInitialized, sweepFarm } from './farm.js';
 import { createPlaza, type PlazaOptions } from './plaza.js';
+
+/** How often abandoned farm plots are taken back and warning mails are sent. */
+const FARM_SWEEP_MS = 10 * 60_000;
 
 export async function startServer(config: Config, options: PlazaOptions = {}) {
   const { db, close: closeDb } = openDatabase(config.databaseUrl);
   let plaza: ReturnType<typeof createPlaza> | undefined;
   try {
     await runMigrations(db);
+    await ensureFarmPlotsInitialized(db);
     plaza = createPlaza(config, db, options);
     const opened = plaza;
     await plaza.load();
@@ -17,11 +22,17 @@ export async function startServer(config: Config, options: PlazaOptions = {}) {
     server.requestTimeout = 30_000;
     plaza.attach(server);
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(config.port, resolve));
+    const sweep = () =>
+      void sweepFarm(db, Date.now(), config.farmAbandonDays).catch((err: unknown) => console.error('[farm] sweep failed:', (err as Error)?.name));
+    sweep();
+    const sweepTimer = setInterval(sweep, FARM_SWEEP_MS);
+    sweepTimer.unref();
     return {
       db,
       plaza: opened,
       port: (server.address() as AddressInfo).port,
       async stop() {
+        clearInterval(sweepTimer);
         opened.close();
         const closed = new Promise<void>((resolve) => server.close(() => resolve()));
         const force = setTimeout(() => server.closeAllConnections(), 5_000);

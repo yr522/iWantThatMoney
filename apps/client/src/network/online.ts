@@ -4,6 +4,7 @@
  */
 import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState, RaidRanking, ReportReason } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
+import type { FarmActionBody, FarmActionName, FarmPlotView, FarmStateView } from '../game/farmTypes';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
 
@@ -21,6 +22,16 @@ type SaveData = Omit<CharacterProfile, 'letters' | 'lastActiveAt'> & { quests: Q
 /** Everything after the server moved items: replaces the local character. */
 export interface MailOutcome {
   profile: CharacterProfile;
+}
+
+/** After a farm action: the character as the server now has it, plus the plot that changed. */
+export interface FarmOutcome {
+  profile: CharacterProfile;
+  quests?: QuestState;
+  plot: FarmPlotView;
+  helperExp?: number;
+  myPlotCount?: number;
+  nextPlotPrice?: number | null;
 }
 
 export interface OnlineStart {
@@ -270,6 +281,31 @@ export class OnlineSession implements ArtServer {
   /** This week's fastest clears of a boss. */
   raidRanking = (bossId: BossId) => api<RaidRanking>(`/api/raid/${bossId}`, undefined, 20_000);
   recordRaidClear = (bossId: BossId, seconds: number) => api<RaidRanking>('/api/raid/clear', { playId: this.playId, bossId, seconds }, 20_000);
+
+  farmState = () => api<FarmStateView>('/api/farm/state', undefined, 20_000);
+
+  /** Runs through the save queue like mail: saves finish first, and the answer replaces the local character. */
+  farmAction(action: FarmActionName, body: FarmActionBody): Promise<FarmOutcome> {
+    // One id per call, made before the queue: a queue retry resends the same id and the server answers it only once.
+    const actionId = crypto.randomUUID();
+    return this.queue
+      .exclusive(async () => {
+        const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; myPlotCount?: number; nextPlotPrice?: number | null }>(
+          `/api/farm/${action}`,
+          { playId: this.playId, ...body, actionId },
+          20_000,
+        );
+        return {
+          version: r.version,
+          result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
+        };
+      })
+      .catch((err: unknown) => {
+        // Only "this tab is outdated" ends the session; farm rule refusals (409 farm_changed, plot_taken) do not.
+        if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'conflict' || err.code === 'signed_out')) this.queue.stop(err);
+        throw err;
+      });
+  }
 
   claimLetter = (letterId: string) => this.mail('claim', (version) => ({ version, letterId }));
   removeLetter = (letterId: string) => this.mail('remove', () => ({ letterId }));

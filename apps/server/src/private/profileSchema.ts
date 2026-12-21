@@ -4,8 +4,8 @@
  */
 import { z } from 'zod';
 import {
-  BAG_SAVE_MAX_SLOTS, EQUIP_SLOTS, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
-  normalizeAppearance, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
+  BAG_SAVE_MAX_SLOTS, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
+  normalizeAppearance, normalizeLifeProfile, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
   type CharacterProfile, type EquipSlot, type EquipmentItem, type PotionId, type StarterClassId,
 } from '@moratorium/shared';
 import type { StoredProfile } from './db/schema.js';
@@ -63,6 +63,9 @@ const fields = {
   dailyGoldEarned: amount.optional(),
   dailyResetDate: text(32).optional(),
   enhanceStones: amount.optional(),
+  lifeLevel: z.number().int().min(1).max(LIFE_MAX_LEVEL).optional(),
+  lifeExp: amount.optional(),
+  lifeMaterials: stock(LIFE_MATERIAL_MAX_STACK).optional(),
   residualLight: amount,
   starShards: amount,
   potions: amount.optional(),
@@ -111,14 +114,14 @@ export function parseProfile(raw: unknown): { ok: true; profile: StoredProfile }
   const result = schema.safeParse(raw);
   if (!result.success) return { ok: false, fields: [...new Set(result.error.issues.map((i) => i.path.slice(0, 1).join('') || i.message))] };
   const p = result.data;
-  const full = normalizeSkillLoadout({
+  const full = normalizeLifeProfile(normalizeSkillLoadout({
     ...p,
     id: '',
     nickname: '',
     appearance: normalizeAppearance(p.appearance, p.classId),
     potionSettings: p.potionSettings && normalizePotionSettings(p.potionSettings),
     bookmarkedOcs: p.bookmarkedOcs?.map((b) => ({ ...b, appearance: normalizeAppearance(b.appearance, b.classId) })),
-  } as CharacterProfile);
+  } as CharacterProfile));
   const { id: _id, nickname: _nickname, ...profile } = full;
   return { ok: true, profile: { ...profile, quests: p.quests === undefined ? undefined : parseQuestState(p.quests) } as StoredProfile };
 }

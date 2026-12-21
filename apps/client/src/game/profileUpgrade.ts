@@ -1,6 +1,6 @@
 import {
   BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, normalizeSkillLoadout,
-  GEAR_SCHEMA_VERSION, type CharacterProfile,
+  GEAR_SCHEMA_VERSION, normalizeLifeProfile, type CharacterProfile,
 } from '@moratorium/shared';
 
 /** Brings a saved character of any earlier version to the current one. Pure; callers keep their own backup. */
@@ -18,7 +18,7 @@ export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
       exp = Math.max(0, Math.min(Math.floor(p.exp || 0), maxExp - 1));
     }
   }
-  return normalizeSkillLoadout({
+  return normalizeLifeProfile(normalizeSkillLoadout({
     ...p,
     level,
     maxExp,
@@ -27,5 +27,5 @@ export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
     honorPoints: Math.max(0, Math.floor(p.honorPoints ?? 0)),
     bossEpicPityCount: Math.max(0, Math.floor(p.bossEpicPityCount ?? 0)),
     lastActiveAt: p.lastActiveAt ?? Date.now(),
-  });
+  }));
 }

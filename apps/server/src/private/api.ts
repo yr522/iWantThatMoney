@@ -1,7 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BOSS_ROSTER, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type QuestState, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -12,6 +12,7 @@ import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
 import { renameCharacter, saveCharacter } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
+import { createFarm, getFarmState } from './farm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
@@ -48,6 +49,15 @@ const sendBody = z.object({
     paper: z.string().max(40),
     items: z.array(z.object({ key: z.string().max(160), qty: z.number().int().min(1) })).max(5),
   }),
+});
+
+const farmBody = z.object({
+  ...playing,
+  plotIndex: z.number().int().min(0).max(FARM_TOTAL_WORLD_PLOTS - 1),
+  tileIndex: z.number().int().min(0).max(FARM_TILES_PER_PLOT - 1).optional(),
+  cropId: z.string().max(40).optional(),
+  actionId: z.string().uuid(),
+  expectedPrice: z.number().int().min(0).optional(),
 });
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -219,6 +229,21 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   app.post('/api/mail/remove', route(async (req, res) => {
     sendMail(res, await removeLetter(db, readSessionCookie(config, req), parse(removeBody, req.body)));
   }));
+
+  // Farm (docs/26-farm-design.md). Like every other route here it lives under /api.
+  const farm = createFarm();
+  app.get('/api/farm/state', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    const own = await getCharacter(db, accountId);
+    if (!own) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+    res.json(await getFarmState(db, own.id));
+  }));
+  for (const action of ['buy', 'till', 'plant', 'water', 'harvest'] as const) {
+    app.post(`/api/farm/${action}`, route(async (req, res) => {
+      const out = await farm[action](db, readSessionCookie(config, req), parse(farmBody, req.body));
+      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
+    }));
+  }
 
   app.use((_req, _res) => {
     throw new ApiError(404, 'not_found', '찾을 수 없습니다.');

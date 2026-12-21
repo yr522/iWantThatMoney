@@ -1,0 +1,990 @@
+/**
+ * Self-contained mining subsystem for 2.5D fields that define `map.mining`.
+ * Owned by Field25DScene: it only borrows the shared unit plane / shadow geometry and the overlay element,
+ * and disposes everything it creates itself. All timers use the wall clock (performance.now) so
+ * background-tab throttling or long frames never desync swings/respawns.
+ */
+import * as THREE from 'three';
+import {
+  GATHER_NODES,
+  applyOreNodeHit,
+  gatherPowerForLifeLevel,
+  getFieldGroundY,
+  rollGatherNodeDrops,
+  spawnRandomGatherNodesWorld,
+  type FieldMapDef,
+  type FieldMiningConfig,
+  type GatherActivity,
+  type GatherNodeState,
+  type GatherNodeTier,
+  type LifeMaterialId,
+  type MineDropItem,
+} from '@moratorium/shared';
+import { audioManager } from './audioManager';
+import {
+  createAxeArcTexture,
+  createLoggingTreeTextures,
+  createMineDropTextures,
+  createOreVeinTextures,
+  createPickaxeArcTexture,
+} from './mineVisuals';
+
+export interface MiningHudNode {
+  id: string;
+  name: string;
+  tier: GatherNodeTier;
+  hp: number;
+  maxHp: number;
+}
+
+export interface MiningHudSnapshot {
+  activity: GatherActivity;
+  nearbyNode: MiningHudNode | null;
+  activeNode: (MiningHudNode & { progressPct: number }) | null;
+  activeCount: number;
+  maxCount: number;
+  recentDrop: { id: string; text: string; color: string } | null;
+}
+
+export interface MineLootReward {
+  kind: 'life_material' | 'enhance_stone';
+  materialId?: LifeMaterialId;
+  name: string;
+  color: string;
+  amount: number;
+}
+
+export interface MineControllerOptions {
+  scene: THREE.Scene;
+  unitPlane: THREE.PlaneGeometry;
+  shadowGeo: THREE.CircleGeometry;
+  shadowMat: THREE.MeshBasicMaterial;
+  overlayEl: HTMLElement;
+  map: FieldMapDef;
+  cfg: FieldMiningConfig;
+  initialLifeLevel: number;
+  onHudChange?: (snapshot: MiningHudSnapshot) => void;
+  /** Called once, the moment a vein breaks (loot is committed then, not on pickup). */
+  onLootCollected?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
+  onExpGain?: (exp: number, sourceName: string) => void;
+  onNotice?: (text: string) => void;
+}
+
+type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
+
+const MAX_PARTICLES = 48;
+const MAX_ACTIVE_DROPS = 32;
+const MAX_FLOATERS = 12;
+const DROP_SIZE = 0.62;
+const DROP_GROUND_Y = DROP_SIZE / 2;
+const GRAVITY = -14.5;
+const RESTITUTION = 0.42;
+const FRICTION = 0.48;
+const MAGNET_DELAY_SEC = 0.65;
+const COLLECT_DIST = 0.55;
+const TOAST_TTL_MS = 2400;
+const FLOATER_TTL_SEC = 0.65;
+const SHAKE_SEC = 0.16;
+const FLASH_SEC = 0.1;
+const ARC_SEC = 0.18;
+
+interface NodeVis {
+  state: GatherNodeState;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  shadow: THREE.Mesh;
+  rootEl: HTMLDivElement;
+  nameEl: HTMLDivElement;
+  barFill: HTMLSpanElement;
+  badgeEl: HTMLDivElement;
+  shakeT: number;
+  flashT: number;
+  badgeText: string;
+}
+
+interface DropVis {
+  reward: MineLootReward;
+  textureKey: LifeMaterialId | 'enhance_stone';
+  mesh: THREE.Mesh;
+  shadow: THREE.Mesh;
+  tagEl: HTMLDivElement;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  age: number;
+  magnetSpeed: number;
+  collected: boolean;
+  /** What the owner actually credited at vein break; only used for the pickup toast. */
+  result: { credited: number; capped: boolean };
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  vx: number; vy: number; vz: number;
+  size: number;
+}
+
+interface Floater {
+  el: HTMLDivElement;
+  x: number; y: number; z: number;
+  age: number;
+}
+
+interface MiningSession {
+  nodeId: string;
+  nextSwingAtMs: number;
+  swingIntervalMs: number;
+  startedAtMs: number;
+}
+
+interface ArcFx {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+}
+
+interface FallingTreeVis {
+  stumpMesh: THREE.Mesh;
+  stumpMat: THREE.MeshBasicMaterial;
+  topMesh: THREE.Mesh | null;
+  topMat: THREE.MeshBasicMaterial | null;
+  shadow: THREE.Mesh;
+  baseX: number;
+  dir: number;
+  impacted: boolean;
+  age: number;
+  x: number;
+  gy: number;
+  z: number;
+}
+
+const TREE_SPRITE_INFO: Record<string, { file: string; aspect: number; stumpRatio: number }> = {
+  pine_tree: { file: 'pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
+  oak_tree: { file: 'oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
+  sunwood_tree: { file: 'sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
+};
+
+const CREAK_SEC = 0.28;
+const FALL_SEC = 0.55;
+const TOP_LINGER_SEC = 1.4;
+const TOP_FADE_SEC = 0.45;
+const STUMP_LINGER_SEC = 3.8;
+const STUMP_FADE_SEC = 0.5;
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+export class MineFieldController {
+  private readonly o: MineControllerOptions;
+  private readonly cfg: FieldMiningConfig;
+  private readonly activity: GatherActivity;
+  private readonly veinTex: Record<string, THREE.CanvasTexture>;
+  private readonly dropTex = createMineDropTextures();
+  private readonly arcTex: THREE.CanvasTexture;
+  private readonly dropMats = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly ownedGeos: THREE.BufferGeometry[] = [];
+  private readonly ownedMats: THREE.Material[] = [];
+
+  private nodes = new Map<string, NodeVis>();
+  private meshToId = new Map<THREE.Object3D, string>();
+  private treeTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
+  private fallingTrees: FallingTreeVis[] = [];
+  private drops: DropVis[] = [];
+  private particles: Particle[] = [];
+  private floaters: Floater[] = [];
+  private respawns: { readyAtMs: number }[] = [];
+  private session: MiningSession | null = null;
+  private arc: ArcFx | null = null;
+  private ring: THREE.Mesh;
+  private ringMat: THREE.MeshBasicMaterial;
+  private ringTargetId: string | null = null;
+
+  private idSeq = 0;
+  private lifeLevel: number;
+  private lastSelf = { x: 0, z: 0 };
+  private recentDrop: { id: string; text: string; color: string; untilMs: number } | null = null;
+  private dropSeq = 0;
+  private lastHudKey = '';
+  private flushed = false;
+  private disposed = false;
+  private pulse = 0;
+
+  constructor(opts: MineControllerOptions) {
+    this.o = opts;
+    this.cfg = opts.cfg;
+    this.activity = opts.cfg.activity ?? 'mining';
+    const isLogging = this.activity === 'logging';
+    this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
+    this.arcTex = isLogging ? createAxeArcTexture() : createPickaxeArcTexture();
+    this.lifeLevel = opts.initialLifeLevel;
+    if (isLogging) this.loadTreeSprites();
+
+    const ringGeo = new THREE.RingGeometry(0.78, 1, 40);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.ownedGeos.push(ringGeo);
+    this.ringMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    this.ownedMats.push(this.ringMat);
+    this.ring = new THREE.Mesh(ringGeo, this.ringMat);
+    this.ring.visible = false;
+    this.ring.position.y = 0.03;
+    opts.scene.add(this.ring);
+
+    const initial = spawnRandomGatherNodesWorld(opts.map, this.cfg, [], this.cfg.maxNodes, {
+      lifeLevel: opts.initialLifeLevel,
+      nextId: () => `ore_c${++this.idSeq}`,
+    });
+    for (const state of initial) this.addNode(state);
+    const shortfall = Math.max(0, this.cfg.maxNodes - initial.length);
+    for (let i = 0; i < shortfall; i++) this.respawns.push({ readyAtMs: performance.now() + this.cfg.respawnRetrySec * 1000 });
+    this.emitHud(true);
+  }
+
+  // ───────────── Node lifecycle ─────────────
+
+  private loadTreeSprites() {
+    const loader = new THREE.TextureLoader();
+    const prep = (t: THREE.Texture) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.magFilter = THREE.NearestFilter;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+      return t;
+    };
+    for (const [tier, info] of Object.entries(TREE_SPRITE_INFO)) {
+      const entry: { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture } = {};
+      this.treeTex.set(tier, entry);
+      const base = `./assets/maps/lumber/tree-${info.file}`;
+      loader.load(`${base}.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.full = prep(tex);
+        for (const n of this.nodes.values()) {
+          if (n.state.tier === tier) {
+            n.mat.map = entry.full;
+            n.mat.needsUpdate = true;
+          }
+        }
+      });
+      loader.load(`${base}-top.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.top = prep(tex);
+      });
+      loader.load(`${base}-stump.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.stump = prep(tex);
+      });
+    }
+  }
+
+  private addNode(state: GatherNodeState) {
+    const height = GATHER_NODES[state.tier].heightWorld;
+    const info = this.activity === 'logging' ? TREE_SPRITE_INFO[state.tier] : undefined;
+    const width = height * (info?.aspect ?? (this.activity === 'logging' ? 0.75 : 1));
+    const loadedFull = this.activity === 'logging' ? this.treeTex.get(state.tier)?.full : undefined;
+    const mat = new THREE.MeshBasicMaterial({
+      map: loadedFull ?? this.veinTex[state.tier],
+      alphaTest: 0.35,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const gy = getFieldGroundY(this.o.map, state.xWorld, state.zWorld);
+    const mesh = new THREE.Mesh(this.o.unitPlane, mat);
+    mesh.scale.set(width, height, 1);
+    mesh.position.set(state.xWorld, gy, state.zWorld);
+    this.o.scene.add(mesh);
+    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
+    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
+    shadow.scale.set(height * 0.5, 1, height * 0.26);
+    this.o.scene.add(shadow);
+
+    const rootEl = document.createElement('div');
+    rootEl.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;display:flex;flex-direction:column;align-items:center;gap:3px;';
+    const badgeEl = document.createElement('div');
+    badgeEl.style.cssText = 'display:none;padding:2px 8px;border-radius:3px;font:700 12px Pretendard,sans-serif;background:var(--ui-text,#1E1E1E);color:var(--ui-panel-solid,#F4F1EA);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;';
+    const nameEl = document.createElement('div');
+    nameEl.style.cssText = 'padding:1px 7px;border-radius:3px;font:700 12px Pretendard,sans-serif;background:var(--ui-panel-solid,#F4F1EA);color:var(--ui-text,#1E1E1E);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;';
+    nameEl.textContent = GATHER_NODES[state.tier].name;
+    const track = document.createElement('div');
+    track.className = 'ui-track';
+    track.style.cssText = 'width:64px;height:6px;';
+    const barFill = document.createElement('span');
+    barFill.style.width = '100%';
+    track.appendChild(barFill);
+    rootEl.append(badgeEl, nameEl, track);
+    this.o.overlayEl.appendChild(rootEl);
+
+    const vis: NodeVis = { state, mesh, mat, shadow, rootEl, nameEl, barFill, badgeEl, shakeT: 0, flashT: 0, badgeText: '' };
+    this.nodes.set(state.id, vis);
+    this.meshToId.set(mesh, state.id);
+  }
+
+  private removeNode(vis: NodeVis) {
+    this.o.scene.remove(vis.mesh);
+    this.o.scene.remove(vis.shadow);
+    vis.mat.dispose();
+    vis.rootEl.remove();
+    this.meshToId.delete(vis.mesh);
+    this.nodes.delete(vis.state.id);
+    if (this.ringTargetId === vis.state.id) this.ringTargetId = null;
+  }
+
+  // ───────────── Public API ─────────────
+
+  getInteractiveMeshes(): THREE.Mesh[] {
+    return Array.from(this.nodes.values(), (n) => n.mesh);
+  }
+
+  getNodeIdForMesh(obj: THREE.Object3D): string | null {
+    return this.meshToId.get(obj) ?? null;
+  }
+
+  /** Active node textures (ore veins or trees), so the scene can register them for alpha-aware picking. */
+  getVeinTextures(): THREE.Texture[] {
+    return Object.values(this.veinTex);
+  }
+
+  isMining(): boolean {
+    return this.session !== null;
+  }
+
+  getActiveNodePos(): { x: number; z: number } | null {
+    const node = this.session ? this.nodes.get(this.session.nodeId) : null;
+    return node ? { x: node.state.xWorld, z: node.state.zWorld } : null;
+  }
+
+  getNodePos(id: string): { x: number; z: number } | null {
+    const node = this.nodes.get(id);
+    return node ? { x: node.state.xWorld, z: node.state.zWorld } : null;
+  }
+
+  getActiveNodeId(): string | null {
+    return this.session?.nodeId ?? null;
+  }
+
+  getInteractRange(): number {
+    return this.cfg.interactRangeWorld;
+  }
+
+  private nearestInRange(selfX: number, selfZ: number): NodeVis | null {
+    let best: NodeVis | null = null;
+    let bestD = this.cfg.interactRangeWorld;
+    for (const n of this.nodes.values()) {
+      const d = Math.hypot(n.state.xWorld - selfX, n.state.zWorld - selfZ);
+      if (d <= bestD) {
+        bestD = d;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  tryStartMining(selfX: number, selfZ: number, lifeLevel: number, targetNodeId?: string): { started: boolean; faceX?: number } {
+    this.lifeLevel = lifeLevel;
+    this.lastSelf = { x: selfX, z: selfZ };
+    let node: NodeVis | null = null;
+    if (targetNodeId !== undefined) {
+      // A clicked vein: only that vein counts (no fallback to a different one, no hint).
+      const t = this.nodes.get(targetNodeId);
+      if (!t || Math.hypot(t.state.xWorld - selfX, t.state.zWorld - selfZ) > this.cfg.interactRangeWorld) return { started: false };
+      node = t;
+    } else {
+      node = this.nearestInRange(selfX, selfZ);
+    }
+    if (!node) {
+      this.o.onNotice?.(this.activity === 'logging' ? '나무 가까이에서 Z 키를 눌러 벌목하세요.' : '광맥 가까이에서 Z 키를 눌러 채굴하세요.');
+      return { started: false };
+    }
+    const now = performance.now();
+    this.session = {
+      nodeId: node.state.id,
+      nextSwingAtMs: now + this.cfg.firstSwingDelaySec * 1000,
+      swingIntervalMs: GATHER_NODES[node.state.tier].swingIntervalSec * 1000,
+      startedAtMs: now,
+    };
+    this.emitHud();
+    return { started: true, faceX: node.state.xWorld };
+  }
+
+  cancelMining() {
+    if (!this.session) return;
+    this.session = null;
+    this.emitHud();
+  }
+
+  update(dt: number, selfX: number, selfZ: number, lifeLevel: number) {
+    if (this.disposed) return;
+    this.lifeLevel = lifeLevel;
+    this.lastSelf = { x: selfX, z: selfZ };
+    const now = performance.now();
+    this.pulse += dt;
+
+    // Mining session: range check every frame, then wall-clock swings.
+    if (this.session) {
+      const node = this.nodes.get(this.session.nodeId);
+      if (!node || Math.hypot(node.state.xWorld - selfX, node.state.zWorld - selfZ) > this.cfg.interactRangeWorld) {
+        this.cancelMining();
+      } else if (now >= this.session.nextSwingAtMs) {
+        this.swing(node, now, selfX, selfZ);
+      }
+    }
+
+    this.updateNodeVisuals(dt, selfX, selfZ);
+    this.updateFallingTrees(dt);
+    this.updateParticles(dt);
+    this.updateArc(dt);
+    this.updateDrops(dt, selfX, selfZ);
+    this.updateFloaters(dt);
+    this.updateRespawns(now, selfX, selfZ);
+    if (this.recentDrop && now >= this.recentDrop.untilMs) this.recentDrop = null;
+    this.emitHud();
+  }
+
+  // ───────────── Swing / break ─────────────
+
+  private swing(node: NodeVis, now: number, selfX: number, selfZ: number) {
+    const session = this.session;
+    if (!session) return;
+    const { next, dealt, broken } = applyOreNodeHit(node.state, gatherPowerForLifeLevel(this.lifeLevel));
+    node.state = next;
+    const logging = this.activity === 'logging';
+    if (logging) audioManager.playChopHit();
+    else audioManager.playMineHit();
+    node.shakeT = SHAKE_SEC;
+    node.flashT = FLASH_SEC;
+    this.spawnArc(selfX, selfZ, node);
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 7, logging ? 0xc49a6c : 0xd8d4c8);
+    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, '#E9C46A');
+
+    if (broken) {
+      if (logging) audioManager.playChopBreak();
+      else audioManager.playMineBreak();
+      this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
+      const { drops, lifeExp } = rollGatherNodeDrops(node.state.tier, this.lifeLevel);
+      this.o.onExpGain?.(lifeExp, GATHER_NODES[node.state.tier].name);
+      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
+      for (const drop of drops) {
+        // Commit at break so closing the tab before pickup never loses earned loot.
+        const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
+        this.spawnDrop(drop, node.state.xWorld, node.state.zWorld, result);
+      }
+      if (logging) this.spawnFallingTree(node.state, selfX, gy);
+      this.removeNode(node);
+      this.session = null;
+      this.respawns.push({ readyAtMs: now + this.cfg.respawnSec * 1000 });
+    } else {
+      session.nextSwingAtMs = now + session.swingIntervalMs;
+    }
+    this.emitHud();
+  }
+
+  private spawnFallingTree(state: GatherNodeState, selfX: number, gy: number) {
+    const info = TREE_SPRITE_INFO[state.tier];
+    const texEntry = this.treeTex.get(state.tier);
+    if (!info || !texEntry?.top || !texEntry?.stump) return;
+    const totalH = GATHER_NODES[state.tier].heightWorld;
+    const totalW = totalH * info.aspect;
+    const stumpH = totalH * info.stumpRatio;
+    const topH = totalH * (1 - info.stumpRatio);
+
+    const stumpMat = new THREE.MeshBasicMaterial({
+      map: texEntry.stump,
+      alphaTest: 0.1,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const stumpMesh = new THREE.Mesh(this.o.unitPlane, stumpMat);
+    stumpMesh.scale.set(totalW, stumpH, 1);
+    stumpMesh.position.set(state.xWorld, gy, state.zWorld);
+    this.o.scene.add(stumpMesh);
+
+    const topMat = new THREE.MeshBasicMaterial({
+      map: texEntry.top,
+      alphaTest: 0.1,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const topMesh = new THREE.Mesh(this.o.unitPlane, topMat);
+    topMesh.scale.set(totalW, topH, 1);
+    topMesh.position.set(state.xWorld, gy + stumpH, state.zWorld + 0.02);
+    this.o.scene.add(topMesh);
+
+    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
+    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
+    shadow.scale.set(totalH * 0.45, 1, totalH * 0.24);
+    this.o.scene.add(shadow);
+
+    this.fallingTrees.push({
+      stumpMesh,
+      stumpMat,
+      topMesh,
+      topMat,
+      shadow,
+      baseX: state.xWorld,
+      dir: state.xWorld >= selfX ? -1 : 1,
+      impacted: false,
+      age: 0,
+      x: state.xWorld,
+      gy,
+      z: state.zWorld,
+    });
+  }
+
+  private disposeFallingTree(ft: FallingTreeVis) {
+    this.o.scene.remove(ft.stumpMesh);
+    ft.stumpMat.dispose();
+    this.o.scene.remove(ft.shadow);
+    if (ft.topMesh && ft.topMat) {
+      this.o.scene.remove(ft.topMesh);
+      ft.topMat.dispose();
+    }
+  }
+
+  private updateFallingTrees(dt: number) {
+    if (!this.fallingTrees.length) return;
+    const topEnd = CREAK_SEC + FALL_SEC + TOP_LINGER_SEC + TOP_FADE_SEC;
+    const stumpEnd = STUMP_LINGER_SEC + STUMP_FADE_SEC;
+    let anyDone = false;
+    for (const ft of this.fallingTrees) {
+      ft.age += dt;
+      if (ft.topMesh && ft.topMat) {
+        if (ft.age < CREAK_SEC) {
+          const p = ft.age / CREAK_SEC;
+          ft.topMesh.position.x = ft.baseX + Math.sin(ft.age * 55) * 0.04;
+          ft.topMesh.rotation.z = ft.dir * p * 0.08;
+        } else if (ft.age < CREAK_SEC + FALL_SEC) {
+          const u = (ft.age - CREAK_SEC) / FALL_SEC;
+          ft.topMesh.position.x = ft.baseX;
+          ft.topMesh.rotation.z = ft.dir * (0.08 + u * u * 1.42);
+        } else {
+          if (!ft.impacted) {
+            ft.impacted = true;
+            this.burst(ft.x - ft.dir * 1.2, ft.gy + 0.35, ft.z, 10, 0x5d8c46);
+          }
+          ft.topMesh.position.x = ft.baseX;
+          ft.topMesh.rotation.z = ft.dir * 1.5;
+          const fadeStart = CREAK_SEC + FALL_SEC + TOP_LINGER_SEC;
+          if (ft.age >= topEnd) {
+            this.o.scene.remove(ft.topMesh);
+            ft.topMat.dispose();
+            ft.topMesh = null;
+            ft.topMat = null;
+          } else if (ft.age > fadeStart) {
+            ft.topMat.opacity = Math.max(0, 1 - (ft.age - fadeStart) / TOP_FADE_SEC);
+          }
+        }
+      }
+      if (ft.age >= stumpEnd) {
+        this.disposeFallingTree(ft);
+        anyDone = true;
+      } else if (ft.age > STUMP_LINGER_SEC) {
+        ft.stumpMat.opacity = Math.max(0, 1 - (ft.age - STUMP_LINGER_SEC) / STUMP_FADE_SEC);
+      }
+    }
+    if (anyDone) this.fallingTrees = this.fallingTrees.filter((ft) => ft.age < stumpEnd);
+  }
+
+  // ───────────── Drops ─────────────
+
+  private dropMaterial(key: string): THREE.MeshBasicMaterial {
+    let m = this.dropMats.get(key);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({
+        map: this.dropTex[key as keyof typeof this.dropTex],
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+      });
+      this.dropMats.set(key, m);
+    }
+    return m;
+  }
+
+  private spawnDrop(item: MineDropItem, x: number, z: number, result: { credited: number; capped: boolean }) {
+    if (this.drops.length >= MAX_ACTIVE_DROPS) {
+      const oldest = this.drops.find((d) => !d.collected);
+      if (oldest) this.collectDrop(oldest);
+      this.drops = this.drops.filter((d) => !d.collected);
+    }
+    const textureKey: LifeMaterialId | 'enhance_stone' = item.kind === 'enhance_stone' ? 'enhance_stone' : (item.materialId as LifeMaterialId);
+    const mesh = new THREE.Mesh(this.o.unitPlane, this.dropMaterial(textureKey));
+    mesh.scale.set(DROP_SIZE, DROP_SIZE, 1);
+    this.o.scene.add(mesh);
+    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
+    shadow.scale.set(0.26, 1, 0.16);
+    this.o.scene.add(shadow);
+
+    const tagEl = document.createElement('div');
+    tagEl.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;padding:1px 7px;border-radius:999px;font:700 11px Pretendard,sans-serif;background:var(--ui-panel-solid,#F4F1EA);color:var(--ui-text,#1E1E1E);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;display:flex;align-items:center;gap:4px;';
+    const dot = document.createElement('i');
+    dot.style.cssText = `width:7px;height:7px;border-radius:50%;background:${item.color};display:inline-block;`;
+    const label = document.createElement('span');
+    label.textContent = `${item.name} ×${item.amount}`;
+    tagEl.append(dot, label);
+    this.o.overlayEl.appendChild(tagEl);
+
+    const b = this.o.map.bounds;
+    const u = this.o.map.units;
+    const ang = Math.random() * Math.PI * 2;
+    const speed = rand(1.6, 3.0);
+    const clampX = (v: number) => Math.max(b.minX / u + 0.3, Math.min(b.maxX / u - 0.3, v));
+    const clampZ = (v: number) => Math.max(b.minZ / u + 0.3, Math.min(b.maxZ / u - 0.3, v));
+    const gy = getFieldGroundY(this.o.map, x, z);
+    this.drops.push({
+      reward: { kind: item.kind, materialId: item.materialId, name: item.name, color: item.color, amount: item.amount },
+      textureKey,
+      mesh, shadow, tagEl,
+      x: clampX(x), y: gy + 0.9, z: clampZ(z),
+      vx: Math.cos(ang) * speed, vy: rand(4.2, 5.5), vz: Math.sin(ang) * speed,
+      age: 0,
+      magnetSpeed: rand(10.5, 14.0),
+      collected: false,
+      result,
+    });
+  }
+
+  private disposeDrop(d: DropVis) {
+    this.o.scene.remove(d.mesh);
+    this.o.scene.remove(d.shadow);
+    d.tagEl.remove();
+  }
+
+  /** Frees the visuals and shows the pickup toast (the loot itself was already committed at vein break). */
+  private collectDrop(d: DropVis) {
+    if (d.collected) return;
+    d.collected = true;
+    this.disposeDrop(d);
+    const { credited, capped } = d.result;
+    this.recentDrop = {
+      id: `drop_${++this.dropSeq}`,
+      text: credited <= 0 ? `${d.reward.name} (가득 참)` : capped ? `${d.reward.name} +${credited} (상한)` : `${d.reward.name} +${credited}`,
+      color: d.reward.color,
+      untilMs: performance.now() + TOAST_TTL_MS,
+    };
+  }
+
+  private updateDrops(dt: number, selfX: number, selfZ: number) {
+    const b = this.o.map.bounds;
+    const u = this.o.map.units;
+    let anyCollected = false;
+    for (const d of this.drops) {
+      if (d.collected) continue;
+      d.age += dt;
+      if (d.age > MAGNET_DELAY_SEC) {
+        const selfGy = getFieldGroundY(this.o.map, selfX, selfZ);
+        const dx = selfX - d.x;
+        const dy = selfGy + 1.0 - d.y;
+        const dz = selfZ - d.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < COLLECT_DIST) {
+          this.collectDrop(d);
+          audioManager.playCoin();
+          anyCollected = true;
+          continue;
+        }
+        const step = Math.min(dist, d.magnetSpeed * dt);
+        d.x += (dx / dist) * step;
+        d.y += (dy / dist) * step;
+        d.z += (dz / dist) * step;
+      } else {
+        d.vy += GRAVITY * dt;
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.z += d.vz * dt;
+        d.x = Math.max(b.minX / u + 0.3, Math.min(b.maxX / u - 0.3, d.x));
+        d.z = Math.max(b.minZ / u + 0.3, Math.min(b.maxZ / u - 0.3, d.z));
+        const gy = getFieldGroundY(this.o.map, d.x, d.z);
+        if (d.y <= gy + DROP_GROUND_Y && d.vy < 0) {
+          d.y = gy + DROP_GROUND_Y;
+          d.vy = -d.vy * RESTITUTION;
+          d.vx *= FRICTION;
+          d.vz *= FRICTION;
+          if (Math.abs(d.vy) < 0.6) d.vy = 0;
+        }
+      }
+      const groundY = getFieldGroundY(this.o.map, d.x, d.z);
+      d.mesh.position.set(d.x, d.y - DROP_SIZE / 2, d.z);
+      const lift = Math.max(0, d.y - (groundY + DROP_GROUND_Y));
+      d.shadow.position.set(d.x, groundY + 0.025, d.z);
+      const s = Math.max(0.5, 1 - lift * 0.12);
+      d.shadow.scale.set(0.26 * s, 1, 0.16 * s);
+    }
+    if (anyCollected) this.drops = this.drops.filter((d) => !d.collected);
+  }
+
+  // ───────────── VFX ─────────────
+
+  private burst(x: number, y: number, z: number, count: number, color: number) {
+    for (let i = 0; i < count; i++) {
+      let p: Particle | undefined = this.particles.find((q) => q.life <= 0);
+      if (!p) {
+        if (this.particles.length >= MAX_PARTICLES) return;
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(this.o.unitPlane, mat);
+        mesh.visible = false;
+        this.o.scene.add(mesh);
+        p = { mesh, mat, life: 0, maxLife: 0, vx: 0, vy: 0, vz: 0, size: 0.1 };
+        this.particles.push(p);
+      }
+      p.mat.color.setHex(color);
+      p.maxLife = p.life = rand(0.28, 0.55);
+      const ang = Math.random() * Math.PI * 2;
+      const sp = rand(1.2, 3.4);
+      p.vx = Math.cos(ang) * sp;
+      p.vz = Math.sin(ang) * sp;
+      p.vy = rand(2.2, 4.6);
+      p.size = rand(0.07, 0.14);
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.set(p.size, p.size, 1);
+      p.mesh.visible = true;
+    }
+  }
+
+  private updateParticles(dt: number) {
+    for (const p of this.particles) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vy -= 11 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y = Math.max(0.02, p.mesh.position.y + p.vy * dt);
+      p.mesh.position.z += p.vz * dt;
+      p.mat.opacity = Math.min(1, (p.life / p.maxLife) * 1.4);
+    }
+  }
+
+  private spawnArc(selfX: number, selfZ: number, node: NodeVis) {
+    if (!this.arc) {
+      const mat = new THREE.MeshBasicMaterial({ map: this.arcTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(this.o.unitPlane, mat);
+      mesh.renderOrder = 5;
+      this.o.scene.add(mesh);
+      this.arc = { mesh, mat, age: 0 };
+    }
+    const mx = (selfX + node.state.xWorld) / 2;
+    const mz = (selfZ + node.state.zWorld) / 2;
+    const gy = getFieldGroundY(this.o.map, mx, mz);
+    this.arc.mesh.position.set(mx, gy + 0.55, Math.max(mz, selfZ) + 0.05);
+    const flip = node.state.xWorld < selfX ? -1 : 1;
+    this.arc.mesh.scale.set(1.5 * flip, 1.5, 1);
+    this.arc.age = 0.0001;
+    this.arc.mesh.visible = true;
+  }
+
+  private updateArc(dt: number) {
+    const a = this.arc;
+    if (!a || a.age <= 0) return;
+    a.age += dt;
+    if (a.age >= ARC_SEC) {
+      a.age = 0;
+      a.mesh.visible = false;
+      return;
+    }
+    a.mat.opacity = 1 - a.age / ARC_SEC;
+  }
+
+  private spawnFloater(text: string, x: number, y: number, z: number, color: string) {
+    if (this.floaters.length >= MAX_FLOATERS) {
+      this.floaters.shift()?.el.remove();
+    }
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = `position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform,opacity;font:800 15px Pretendard,sans-serif;color:${color};text-shadow:0 1px 3px #1E1E1E,1px 0 0 #1E1E1E,-1px 0 0 #1E1E1E,0 -1px 0 #1E1E1E;white-space:nowrap;`;
+    this.o.overlayEl.appendChild(el);
+    this.floaters.push({ el, x: x + rand(-0.2, 0.2), y, z, age: 0 });
+  }
+
+  private updateFloaters(dt: number) {
+    for (const f of this.floaters) f.age += dt;
+    if (this.floaters.some((f) => f.age >= FLOATER_TTL_SEC)) {
+      this.floaters = this.floaters.filter((f) => {
+        if (f.age < FLOATER_TTL_SEC) return true;
+        f.el.remove();
+        return false;
+      });
+    }
+  }
+
+  private updateNodeVisuals(dt: number, selfX: number, selfZ: number) {
+    const nearest = this.nearestInRange(selfX, selfZ);
+    const targetId = this.session?.nodeId ?? nearest?.state.id ?? null;
+    for (const n of this.nodes.values()) {
+      if (n.shakeT > 0) n.shakeT = Math.max(0, n.shakeT - dt);
+      if (n.flashT > 0) n.flashT = Math.max(0, n.flashT - dt);
+      const shake = n.shakeT > 0 ? Math.sin(n.shakeT * 90) * 0.06 * (n.shakeT / SHAKE_SEC) : 0;
+      n.mesh.position.x = n.state.xWorld + shake;
+      const f = n.flashT > 0 ? 1 + (n.flashT / FLASH_SEC) * 1.6 : 1;
+      n.mat.color.setRGB(f, f, f);
+    }
+    this.ringTargetId = targetId;
+    const t = targetId ? this.nodes.get(targetId) : null;
+    if (t) {
+      const r = GATHER_NODES[t.state.tier].heightWorld * 0.8 * (1 + Math.sin(this.pulse * 4) * 0.04);
+      const gy = getFieldGroundY(this.o.map, t.state.xWorld, t.state.zWorld);
+      this.ring.visible = true;
+      this.ring.position.set(t.state.xWorld, gy + 0.03, t.state.zWorld);
+      this.ring.scale.set(r, 1, r * 0.55);
+      this.ringMat.opacity = this.session ? 0.8 : 0.5;
+    } else {
+      this.ring.visible = false;
+    }
+  }
+
+  private updateRespawns(now: number, selfX: number, selfZ: number) {
+    if (!this.respawns.length) return;
+    for (const entry of this.respawns.slice()) {
+      if (now < entry.readyAtMs) continue;
+      const existing = Array.from(this.nodes.values(), (n) => n.state);
+      const [spawned] = spawnRandomGatherNodesWorld(this.o.map, this.cfg, existing, 1, {
+        lifeLevel: this.lifeLevel,
+        avoidPointWorld: { x: selfX, z: selfZ },
+        nextId: () => `ore_c${++this.idSeq}`,
+      });
+      if (spawned) {
+        this.addNode(spawned);
+        this.respawns.splice(this.respawns.indexOf(entry), 1);
+      } else {
+        entry.readyAtMs = now + this.cfg.respawnRetrySec * 1000;
+      }
+    }
+  }
+
+  // ───────────── Overlay / HUD ─────────────
+
+  projectOverlay(project: ProjectFn, cssW: number, cssH: number) {
+    if (this.disposed) return;
+    const nearest = this.nearestInRange(this.lastSelf.x, this.lastSelf.z);
+    const activeId = this.session?.nodeId ?? null;
+    for (const n of this.nodes.values()) {
+      const s = n.state;
+      const isActive = s.id === activeId;
+      const isNearest = !activeId && nearest?.state.id === s.id;
+      const show = s.hp < s.maxHp || isActive || isNearest;
+      const top = show || isNearest ? project(s.xWorld, GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
+      if (!top || !show) {
+        n.rootEl.style.visibility = 'hidden';
+        continue;
+      }
+      n.rootEl.style.visibility = 'visible';
+      n.rootEl.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      n.rootEl.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 400);
+      n.barFill.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100).toFixed(1)}%`;
+      const lg = this.activity === 'logging';
+      const badge = isActive ? (lg ? '벌목 중…' : '채굴 중…') : isNearest ? (lg ? '[Z] 벌목' : '[Z] 채굴') : '';
+      if (badge !== n.badgeText) {
+        n.badgeText = badge;
+        n.badgeEl.textContent = badge;
+        n.badgeEl.style.display = badge ? 'block' : 'none';
+      }
+    }
+    for (const d of this.drops) {
+      if (d.collected) continue;
+      const p = project(d.x, d.y + 0.45, d.z, cssW, cssH);
+      if (!p) {
+        d.tagEl.style.visibility = 'hidden';
+        continue;
+      }
+      d.tagEl.style.visibility = 'visible';
+      d.tagEl.style.transform = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      d.tagEl.style.zIndex = String(Math.round((1 - p.depth) * 1000) + 450);
+    }
+    for (const f of this.floaters) {
+      const k = f.age / FLOATER_TTL_SEC;
+      const p = project(f.x, f.y + k * 0.9, f.z, cssW, cssH);
+      if (!p) {
+        f.el.style.visibility = 'hidden';
+        continue;
+      }
+      f.el.style.visibility = 'visible';
+      f.el.style.opacity = String(Math.max(0, 1 - k * k).toFixed(2));
+      f.el.style.transform = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      f.el.style.zIndex = String(Math.round((1 - p.depth) * 1000) + 600);
+    }
+  }
+
+  private buildHud(): MiningHudSnapshot {
+    const toNode = (n: NodeVis): MiningHudNode => ({
+      id: n.state.id,
+      name: GATHER_NODES[n.state.tier].name,
+      tier: n.state.tier,
+      hp: n.state.hp,
+      maxHp: n.state.maxHp,
+    });
+    const active = this.session ? this.nodes.get(this.session.nodeId) : null;
+    const nearby = this.nearestInRange(this.lastSelf.x, this.lastSelf.z);
+    return {
+      activity: this.activity,
+      nearbyNode: nearby ? toNode(nearby) : null,
+      activeNode: active
+        ? { ...toNode(active), progressPct: Math.round((1 - active.state.hp / active.state.maxHp) * 100) }
+        : null,
+      activeCount: this.nodes.size,
+      maxCount: this.cfg.maxNodes,
+      recentDrop: this.recentDrop ? { id: this.recentDrop.id, text: this.recentDrop.text, color: this.recentDrop.color } : null,
+    };
+  }
+
+  /** Emits only when something a HUD cares about changed (progress is bucketed in 5% steps). */
+  private emitHud(force = false) {
+    const h = this.buildHud();
+    const key = [
+      h.nearbyNode ? `${h.nearbyNode.id}:${h.nearbyNode.hp}` : '-',
+      h.activeNode ? `${h.activeNode.id}:${h.activeNode.hp}:${Math.floor(h.activeNode.progressPct / 5)}` : '-',
+      h.activeCount,
+      h.recentDrop?.id ?? '-',
+    ].join('|');
+    if (!force && key === this.lastHudKey) return;
+    this.lastHudKey = key;
+    this.o.onHudChange?.(h);
+  }
+
+  // ───────────── Teardown ─────────────
+
+  /** Loot is committed at vein break, so there is nothing left to grant; kept for the owner's teardown order. */
+  flushLootOnDestroy() {
+    this.flushed = true;
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.session = null;
+    for (const n of Array.from(this.nodes.values())) this.removeNode(n);
+    for (const ft of this.fallingTrees) this.disposeFallingTree(ft);
+    this.fallingTrees = [];
+    for (const d of this.drops) this.disposeDrop(d);
+    this.drops = [];
+    for (const p of this.particles) {
+      this.o.scene.remove(p.mesh);
+      p.mat.dispose();
+    }
+    this.particles = [];
+    for (const f of this.floaters) f.el.remove();
+    this.floaters = [];
+    if (this.arc) {
+      this.o.scene.remove(this.arc.mesh);
+      this.arc.mat.dispose();
+      this.arc = null;
+    }
+    this.o.scene.remove(this.ring);
+    for (const g of this.ownedGeos) g.dispose();
+    for (const m of this.ownedMats) m.dispose();
+    for (const m of this.dropMats.values()) m.dispose();
+    this.dropMats.clear();
+    for (const t of Object.values(this.veinTex)) t.dispose();
+    for (const entry of this.treeTex.values()) {
+      entry.full?.dispose();
+      entry.top?.dispose();
+      entry.stump?.dispose();
+    }
+    this.treeTex.clear();
+    for (const t of Object.values(this.dropTex)) t.dispose();
+    this.arcTex.dispose();
+  }
+}
+

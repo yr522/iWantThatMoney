@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import type { BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, ReportReason } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
@@ -138,6 +138,60 @@ export const worldState = pgTable(
   'world_state',
   { key: text('key').primaryKey(), value: bigint('value', { mode: 'number' }).notNull() },
   (t) => [check('world_state_value_check', sql`${t.value} between 0 and 9007199254740991`)],
+);
+
+/** Answers to farm writes by client-chosen `actionId`, so a retried request never runs twice. */
+export const farmActions = pgTable(
+  'farm_actions',
+  {
+    characterId: uuid('character_id').notNull().references(() => characters.id, { onDelete: 'cascade' }),
+    actionId: uuid('action_id').notNull(),
+    response: jsonb('response').notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.actionId] }), index('farm_actions_created_idx').on(t.createdAt)],
+);
+
+/** The world's 24 farm plots, created once. `ownerId` is null while a plot is for sale. */
+export const farmPlots = pgTable(
+  'farm_plots',
+  {
+    plotIndex: integer('plot_index').primaryKey(),
+    ownerId: uuid('owner_id').references(() => characters.id, { onDelete: 'set null' }),
+    purchasedAt: at('purchased_at'),
+    /** Last time the owner tilled, planted, watered or harvested. Neighbours' help never changes it. */
+    lastOwnerActionAt: at('last_owner_action_at'),
+    warn3SentAt: at('warn3_sent_at'),
+    warn1SentAt: at('warn1_sent_at'),
+  },
+  (t) => [
+    index('farm_plots_owner_idx').on(t.ownerId),
+    index('farm_plots_last_action_idx').on(t.lastOwnerActionAt),
+    check('farm_plots_index_check', sql`${t.plotIndex} between 0 and 23`),
+  ],
+);
+
+/** Four tiles per plot. Crop state is only timestamps; the stage is computed (see shared `evaluateFarmTileState`). */
+export const farmTiles = pgTable(
+  'farm_tiles',
+  {
+    plotIndex: integer('plot_index').notNull().references(() => farmPlots.plotIndex, { onDelete: 'cascade' }),
+    tileIndex: integer('tile_index').notNull(),
+    tilled: boolean('tilled').notNull().default(false),
+    grade: integer('grade').notNull().default(0),
+    /** Failed grade-up rolls in a row, for the pity guarantee. */
+    failCount: integer('fail_count').notNull().default(0),
+    cropId: text('crop_id'),
+    plantedAt: at('planted_at'),
+    lastWateredAt: at('last_watered_at'),
+    waterCount: integer('water_count').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.plotIndex, t.tileIndex] }),
+    check('farm_tiles_index_check', sql`${t.tileIndex} between 0 and 3`),
+    check('farm_tiles_grade_check', sql`${t.grade} between 0 and 4`),
+    check('farm_tiles_counts_check', sql`${t.failCount} >= 0 and ${t.waterCount} >= 0`),
+  ],
 );
 
 /** Every time someone rented a room of the inn. A room is taken while `endsAt` lies ahead. */

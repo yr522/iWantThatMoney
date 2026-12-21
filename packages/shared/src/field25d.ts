@@ -131,6 +131,8 @@ export interface FieldTerrainDef {
   platforms: readonly FieldPlatformDef[];
   ramps: readonly FieldRampDef[];
   walls?: FieldWallsDef;
+  road?: { width: number; texture?: string };
+  frontFadeColor?: number;
 }
 
 export interface FieldBackdropDef {
@@ -481,11 +483,11 @@ const SOLARIS_MINE_PROPS: readonly FieldPropDef[] = [
 ];
 
 const SOLARIS_LUMBER_COLLIDERS: readonly FieldCollider[] = [
-  { id: 'lumber_exit', x: 0, z: -700, halfX: 140, halfZ: 40 },
-  { id: 'stump_nw', x: -820, z: -580, halfX: 55, halfZ: 45 },
-  { id: 'stump_ne', x: 820, z: -580, halfX: 55, halfZ: 45 },
-  { id: 'stump_sw', x: -820, z: 580, halfX: 55, halfZ: 45 },
-  { id: 'stump_se', x: 820, z: 580, halfX: 55, halfZ: 45 },
+  { id: 'lumber_exit', x: 0, z: -1450, halfX: 140, halfZ: 40 },
+  { id: 'stump_nw', x: -820, z: -1330, halfX: 55, halfZ: 45 },
+  { id: 'stump_ne', x: 820, z: -1330, halfX: 55, halfZ: 45 },
+  { id: 'stump_sw', x: -820, z: 1330, halfX: 55, halfZ: 45 },
+  { id: 'stump_se', x: 820, z: 1330, halfX: 55, halfZ: 45 },
 ];
 
 const lumberStump = (corner: 'nw' | 'ne' | 'sw' | 'se', x: number, z: number): FieldPropDef => ({
@@ -496,20 +498,58 @@ const lumberStump = (corner: 'nw' | 'ne' | 'sw' | 'se', x: number, z: number): F
   occludePlayer: true, colliderId: `stump_${corner}`,
 });
 
+const borderTree = (id: string, x: number, z: number, height: number, flip = false, occludePlayer = false): FieldPropDef => ({
+  id,
+  tex: 'procedural:lumber_border_tree',
+  x, z, height, aspect: 96 / 144,
+  shadowRx: 1.35, shadowRz: 0.7,
+  flip, occludePlayer,
+});
+
+const lumberSideTrees = (side: 'w' | 'e'): FieldPropDef[] => {
+  const s = side === 'w' ? -1 : 1;
+  // Loose 3-layer woodland framing across the fake outer ground (-10.5 .. -17.5)
+  const layer1 = Array.from({ length: 7 }, (_, i) =>
+    borderTree(`lbt-${side}1-${i + 1}`, s * (10.5 + (i % 2) * 0.7), -13.2 + i * 4.4, 5.4 + (i % 3) * 0.35, (i % 2 === 1) !== (side === 'e'), i >= 6),
+  );
+  const layer2 = Array.from({ length: 7 }, (_, i) =>
+    borderTree(`lbt-${side}2-${i + 1}`, s * (13.6 + (i % 2) * 0.9), -11.4 + i * 4.3, 6.0 + (i % 3) * 0.25, (i % 2 === 0) !== (side === 'e')),
+  );
+  const layer3 = Array.from({ length: 6 }, (_, i) =>
+    borderTree(`lbt-${side}3-${i + 1}`, s * (17.2 + (i % 2) * 1.1), -12.8 + i * 5.1, 6.5 + (i % 2) * 0.3, (i % 2 === 1) !== (side === 'e')),
+  );
+  return [...layer1, ...layer2, ...layer3];
+};
+
 const SOLARIS_LUMBER_PROPS: readonly FieldPropDef[] = [
   {
     id: 'lumber-exit-gate',
     tex: 'procedural:lumber_exit_gate',
-    x: 0, z: -6.9, height: 4.6, aspect: 0.85,
+    x: 0, z: -14.4, height: 4.6, aspect: 0.85,
     shadowRx: 2.0, shadowRz: 0.9,
     action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
     occludePlayer: true, colliderId: 'lumber_exit',
     label: '☀ 광장으로 돌아가기', portalGlow: true,
   },
-  lumberStump('nw', -8.2, -5.8),
-  lumberStump('ne', 8.2, -5.8),
-  lumberStump('sw', -8.2, 5.8),
-  lumberStump('se', 8.2, 5.8),
+  lumberStump('nw', -8.2, -13.3),
+  lumberStump('ne', 8.2, -13.3),
+  lumberStump('sw', -8.2, 13.3),
+  lumberStump('se', 8.2, 13.3),
+  // Loose natural woodland border behind north edge (leaving center exit gate clear)
+  borderTree('lbt-n-1', -10.8, -16.1, 5.9, false),
+  borderTree('lbt-n-2', -7.2, -16.4, 6.2, true),
+  borderTree('lbt-n-3', -3.6, -15.9, 5.6, false),
+  borderTree('lbt-n-4', 3.6, -15.9, 5.8, true),
+  borderTree('lbt-n-5', 7.2, -16.4, 6.2, false),
+  borderTree('lbt-n-6', 10.8, -16.1, 5.9, true),
+  borderTree('lbt-nb-1', -14.2, -17.6, 6.4, true),
+  borderTree('lbt-nb-2', -9.2, -18.2, 6.6, false),
+  borderTree('lbt-nb-3', -5.4, -17.8, 6.3, true),
+  borderTree('lbt-nb-4', 5.4, -17.8, 6.3, false),
+  borderTree('lbt-nb-5', 9.2, -18.2, 6.6, true),
+  borderTree('lbt-nb-6', 14.2, -17.6, 6.4, false),
+  ...lumberSideTrees('w'),
+  ...lumberSideTrees('e'),
 ];
 
 const SOLARIS_FARM_COLLIDERS: readonly FieldCollider[] = [
@@ -659,23 +699,23 @@ export const FIELD_MAPS = {
     name: '잔광 벌목장',
     version: 1,
     units: 100,
-    bounds: { minX: -950, maxX: 950, minZ: -750, maxZ: 750 },
+    bounds: { minX: -950, maxX: 950, minZ: -1500, maxZ: 1500 },
     walkSpeed: 4.5,
     actorRadius: { halfX: 29, halfZ: 25 },
     spawns: {
-      default: { x: 0, z: -460 },
-      fromInn: { x: 0, z: -460 },
+      default: { x: 0, z: -1210 },
+      fromInn: { x: 0, z: -1210 },
       spreadX: 80,
       spreadZ: 40,
     },
-    floor: { width: 64, depth: 52, texture: 'procedural:lumber_floor', repeatX: 12, repeatZ: 10, mirrored: true },
-    backdrop: { texture: 'procedural:lumber_wall', z: -16.5, width: 76, height: 22 },
+    floor: { width: 48, depth: 48, texture: 'procedural:lumber_floor', repeatX: 11, repeatZ: 11, mirrored: true },
+    backdrop: { texture: 'procedural:lumber_wall', z: -18.0, width: 64, height: 26 },
     camera: {
       fov: 37,
       minDist: 7.0,
-      maxDist: 19,
-      defaultDist: 13.5,
-      pitchDeg: 33,
+      maxDist: 16.5,
+      defaultDist: 12.5,
+      pitchDeg: 27,
       closePitchDeg: 4,
       pitchPivotDist: 10.8,
       pitchBandHalfWidth: 1.8,
@@ -684,11 +724,11 @@ export const FIELD_MAPS = {
       followRate: 9,
     },
     lighting: {
-      day: { sky: 0x7cb8e8, fog: 0xd9ecd4, tint: 0xffffff },
-      sunset: { sky: 0xd17b58, fog: 0xf4c493, tint: 0xffe4c4 },
-      twilight: { sky: 0x1e2a3d, fog: 0x2a3952, tint: 0xb6c6dc },
-      fogNear: 24,
-      fogFar: 64,
+      day: { sky: 0x080c0a, fog: 0x0c1310, tint: 0xffffff },
+      sunset: { sky: 0x080c0a, fog: 0x101310, tint: 0xffe4c4 },
+      twilight: { sky: 0x080c0a, fog: 0x0a0f12, tint: 0xb6c6dc },
+      fogNear: 18,
+      fogFar: 46,
       hasSunsetHand: false,
     },
     colliders: SOLARIS_LUMBER_COLLIDERS,
@@ -705,6 +745,13 @@ export const FIELD_MAPS = {
       firstSwingDelaySec: 0.25,
       respawnSec: 4.5,
       respawnRetrySec: 1.0,
+      roadHalfWidthWorld: 2.2,
+    },
+    terrain: {
+      platforms: [],
+      ramps: [],
+      road: { width: 3.2, texture: 'procedural:lumber_road' },
+      frontFadeColor: 0x080c0a,
     },
   },
   solaris_farm: {

@@ -602,7 +602,7 @@ export class Field25DScene implements PlazaSceneController {
         transparent: true,
         alphaTest: 0.05,
         depthWrite: false,
-        fog: true,
+        fog: backdrop.texture !== 'procedural:lumber_wall',
       });
       this.ownedMaterials.push(bgMat);
       const bgMesh = new THREE.Mesh(this.unitPlane, bgMat);
@@ -800,39 +800,99 @@ export class Field25DScene implements PlazaSceneController {
       }
 
       if (!terrain.walls.sides.includes('south')) {
-        const fadeCanvas = document.createElement('canvas');
-        fadeCanvas.width = 4;
-        fadeCanvas.height = 128;
-        const fctx = fadeCanvas.getContext('2d');
-        if (fctx) {
-          const grad = fctx.createLinearGradient(0, 0, 0, 128);
-          grad.addColorStop(0.0, 'rgba(17, 19, 28, 0)');
-          grad.addColorStop(0.55, 'rgba(17, 19, 28, 0.55)');
-          grad.addColorStop(0.88, 'rgba(17, 19, 28, 0.96)');
-          grad.addColorStop(1.0, 'rgba(17, 19, 28, 1)');
-          fctx.fillStyle = grad;
-          fctx.fillRect(0, 0, 4, 128);
-        }
-        const fadeTex = new THREE.CanvasTexture(fadeCanvas);
-        fadeTex.colorSpace = THREE.SRGBColorSpace;
-        this.ownedTextures.push(fadeTex);
-        const fadeMat = new THREE.MeshBasicMaterial({
-          map: fadeTex,
-          transparent: true,
-          depthWrite: false,
-          fog: false,
-        });
-        this.ownedMaterials.push(fadeMat);
-        const fadeDepth = 2.8;
-        const fadeGeo = new THREE.PlaneGeometry(vw + 0.4, fadeDepth);
-        fadeGeo.rotateX(-Math.PI / 2);
-        this.ownedGeometries.push(fadeGeo);
-        const fadeMesh = new THREE.Mesh(fadeGeo, fadeMat);
-        fadeMesh.position.set((wMinX + wMaxX) / 2, 0.018, wMaxZ - fadeDepth / 2 + 0.25);
-        fadeMesh.renderOrder = 2;
-        this.scene.add(fadeMesh);
+        this.addFrontFadeStrip(terrain.walls.trimColor ?? 0x11131c, vw, (wMinX + wMaxX) / 2, wMaxZ);
       }
+    } else if (terrain.frontFadeColor !== undefined) {
+      const { bounds, units } = this.map;
+      const minX = bounds.minX / units;
+      const maxX = bounds.maxX / units;
+      const minZ = bounds.minZ / units;
+      const maxZ = bounds.maxZ / units;
+      // Left & right forest shadow fade across fake outer floor (no front/south shadow)
+      const sideSpan = 16;
+      const sideDepth = maxZ - minZ + 20;
+      this.addGroundFadeStrip(terrain.frontFadeColor, sideSpan, sideDepth, minX - 0.8 - sideSpan / 2, (minZ + maxZ) / 2, 'west');
+      this.addGroundFadeStrip(terrain.frontFadeColor, sideSpan, sideDepth, maxX + 0.8 + sideSpan / 2, (minZ + maxZ) / 2, 'east');
     }
+
+    if (terrain.road) {
+      const { bounds, units } = this.map;
+      const depth = (bounds.maxZ - bounds.minZ) / units + 2.0;
+      const roadKey = (terrain.road.texture ?? 'procedural:lumber_road').replace('procedural:', '');
+      const roadTex = createProceduralFieldTexture(roadKey);
+      if (roadTex) {
+        roadTex.wrapS = THREE.ClampToEdgeWrapping;
+        roadTex.wrapT = THREE.RepeatWrapping;
+        roadTex.repeat.set(1, Math.max(1, Math.round(depth / 3)));
+        this.ownedTextures.push(roadTex);
+      }
+      const roadMat = new THREE.MeshBasicMaterial({
+        map: roadTex ?? undefined,
+        color: roadTex ? 0xffffff : 0xb08e5c,
+      });
+      this.ownedMaterials.push(roadMat);
+      const roadGeo = new THREE.PlaneGeometry(terrain.road.width, depth);
+      roadGeo.rotateX(-Math.PI / 2);
+      this.ownedGeometries.push(roadGeo);
+      const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+      roadMesh.position.set(0, 0.012, (bounds.minZ + bounds.maxZ) / (2 * units));
+      this.scene.add(roadMesh);
+      this.walkableMeshes.push(roadMesh);
+    }
+  }
+
+  private addFrontFadeStrip(colorHex: number, width: number, centerX: number, frontZ: number) {
+    const fadeDepth = 2.8;
+    this.addGroundFadeStrip(colorHex, width + 0.4, fadeDepth, centerX, frontZ - fadeDepth / 2 + 0.25, 'south');
+  }
+
+  private addGroundFadeStrip(
+    colorHex: number,
+    width: number,
+    depth: number,
+    centerX: number,
+    centerZ: number,
+    dir: 'south' | 'west' | 'east',
+  ) {
+    const col = new THREE.Color(colorHex);
+    const r = Math.round(col.r * 255);
+    const g = Math.round(col.g * 255);
+    const b = Math.round(col.b * 255);
+    const fadeCanvas = document.createElement('canvas');
+    const horizontal = dir !== 'south';
+    fadeCanvas.width = horizontal ? 128 : 4;
+    fadeCanvas.height = horizontal ? 4 : 128;
+    const fctx = fadeCanvas.getContext('2d');
+    if (fctx) {
+      const grad = dir === 'south'
+        ? fctx.createLinearGradient(0, 0, 0, 128)
+        : dir === 'east'
+          ? fctx.createLinearGradient(0, 0, 128, 0)
+          : fctx.createLinearGradient(128, 0, 0, 0);
+      grad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, 0)`);
+      grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.58)`);
+      grad.addColorStop(0.82, `rgba(${r}, ${g}, ${b}, 0.94)`);
+      grad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 1)`);
+      fctx.fillStyle = grad;
+      fctx.fillRect(0, 0, fadeCanvas.width, fadeCanvas.height);
+    }
+    const fadeTex = new THREE.CanvasTexture(fadeCanvas);
+    fadeTex.colorSpace = THREE.SRGBColorSpace;
+    this.ownedTextures.push(fadeTex);
+    const fadeMat = new THREE.MeshBasicMaterial({
+      map: fadeTex,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    });
+    this.ownedMaterials.push(fadeMat);
+    const fadeGeo = new THREE.PlaneGeometry(width, depth);
+    fadeGeo.rotateX(-Math.PI / 2);
+    this.ownedGeometries.push(fadeGeo);
+    const fadeMesh = new THREE.Mesh(fadeGeo, fadeMat);
+    fadeMesh.position.set(centerX, 0.018, centerZ);
+    fadeMesh.renderOrder = 2;
+    this.scene.add(fadeMesh);
   }
 
   private async buildProps() {

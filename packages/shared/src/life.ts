@@ -166,17 +166,17 @@ export const LOGGING_TREES: Record<LoggingTreeTier, GatherNodeDef> = {
   pine_tree: {
     id: 'pine_tree', name: '소나무', activity: 'logging', maxHp: 30, swingIntervalSec: 0.65, lifeExp: 18, color: '#6E9A54',
     primaryMat: 'pine_log', bonusMat: 'oak_log', bonusChance: 0.15, enhanceStoneChance: 0, minDrops: 2, maxDrops: 3,
-    baseWeight: 60, levelShift: -20, heightWorld: 2.45,
+    baseWeight: 60, levelShift: -20, heightWorld: 4.9,
   },
   oak_tree: {
     id: 'oak_tree', name: '참나무', activity: 'logging', maxHp: 50, swingIntervalSec: 0.7, lifeExp: 32, color: '#4E7D4A',
     primaryMat: 'oak_log', bonusMat: 'amber_sap', bonusChance: 0.2, enhanceStoneChance: 0.04, minDrops: 2, maxDrops: 3,
-    baseWeight: 30, levelShift: 8, heightWorld: 2.65,
+    baseWeight: 30, levelShift: 8, heightWorld: 5.3,
   },
   sunwood_tree: {
     id: 'sunwood_tree', name: '잔광 고목', activity: 'logging', maxHp: 75, swingIntervalSec: 0.75, lifeExp: 55, color: '#D9A641',
     primaryMat: 'amber_sap', bonusMat: 'sun_heartwood', bonusChance: 0.25, enhanceStoneChance: 0.12, minDrops: 2, maxDrops: 3,
-    baseWeight: 10, levelShift: 12, heightWorld: 2.95,
+    baseWeight: 10, levelShift: 12, heightWorld: 5.9,
   },
 };
 
@@ -222,6 +222,8 @@ export interface FieldMiningConfig {
   firstSwingDelaySec: number;
   respawnSec: number;
   respawnRetrySec: number;
+  /** Optional central north-south road exclusion half-width (splits spawns into left/right zones). */
+  roadHalfWidthWorld?: number;
 }
 
 export const gatherPowerForLifeLevel = miningPowerForLifeLevel;
@@ -322,6 +324,7 @@ export function spawnRandomGatherNodesWorld(
       const z = wire.z / u;
       if (x < loX || x > hiX || z < loZ || z > hiZ) continue;
       if (!isFieldPointClear(map, wire.x, wire.z)) continue;
+      if (cfg.roadHalfWidthWorld && Math.abs(x) < cfg.roadHalfWidthWorld) continue;
       if (getFieldGroundSample(map, x, z).onRamp) continue;
       if (!findStandingPointForNodeWorld(map, x, z)) continue;
       if (Math.hypot(x - spawn.x, z - spawn.z) < cfg.spawnExclusionRadiusWorld) continue;

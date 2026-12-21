@@ -702,3 +702,24 @@ At upper right a large landscape of layered forests like reference 1, with large
 
 ---
 
+- 생성일:2026-12-22
+- 작업:벌목장 나무 3종 아트 및 벌목 쓰러짐 연출
+- 목표:소나무(tree-pine.png) 2D 고밀도 도트 스프라이트 생성
+- 프롬포트:2D game sprite asset, bright medieval fantasy, DNF-inspired high-density crisp pixel art with clean dark #181a24 outline, NO background, transparent outside object, no ground shadow. Single upright conifer pine tree centered horizontally with roots/trunk touching bottom edge cleanly. Layered deep forest green and emerald pine needle tiers, sturdy warm brown bark trunk with clear straight lower stump section (bottom 20% unobstructed). Front orthographic 2.5D view, bright clean sunlit shading from top-left, crisp pixel clusters, no blur, no text.
+
+---
+
+- 생성일:2026-12-22
+- 작업:벌목장 나무 3종 아트 및 벌목 쓰러짐 연출
+- 목표:참나무(tree-oak.png) 2D 고밀도 도트 스프라이트 생성
+- 프롬포트:2D game sprite asset, bright medieval fantasy, DNF-inspired high-density crisp pixel art with clean dark #181a24 outline, NO background, transparent outside object, no ground shadow. Single upright broad oak tree centered horizontally with trunk base touching bottom edge cleanly. Lush rounded warm-green and olive leaf canopy clusters, thick gnarled chestnut-brown trunk with clear straight lower stump section (bottom 20% unobstructed). Front orthographic 2.5D view, bright clean sunlit shading from top-left, crisp pixel clusters, no blur, no text.
+
+---
+
+- 생성일:2026-12-22
+- 작업:벌목장 나무 3종 아트 및 벌목 쓰러짐 연출
+- 목표:잔광 고목(tree-sunwood.png) 2D 고밀도 도트 스프라이트 생성
+- 프롬포트:2D game sprite asset, bright medieval fantasy, DNF-inspired high-density crisp pixel art with clean dark #181a24 outline, NO background, transparent outside object, no ground shadow. Single upright ancient sunwood tree centered horizontally with trunk base touching bottom edge cleanly. Radiant golden-amber and warm-emerald glowing foliage canopy with subtle sunlit sap veins on dark ancient bark, sturdy lower stump section (bottom 20% unobstructed). Front orthographic 2.5D view, bright clean sunlit shading, crisp pixel clusters, no blur, no text.
+
+---
+

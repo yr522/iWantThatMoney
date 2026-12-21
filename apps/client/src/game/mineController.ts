@@ -145,6 +145,34 @@ interface ArcFx {
   age: number;
 }
 
+interface FallingTreeVis {
+  stumpMesh: THREE.Mesh;
+  stumpMat: THREE.MeshBasicMaterial;
+  topMesh: THREE.Mesh | null;
+  topMat: THREE.MeshBasicMaterial | null;
+  shadow: THREE.Mesh;
+  baseX: number;
+  dir: number;
+  impacted: boolean;
+  age: number;
+  x: number;
+  gy: number;
+  z: number;
+}
+
+const TREE_SPRITE_INFO: Record<string, { file: string; aspect: number; stumpRatio: number }> = {
+  pine_tree: { file: 'pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
+  oak_tree: { file: 'oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
+  sunwood_tree: { file: 'sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
+};
+
+const CREAK_SEC = 0.28;
+const FALL_SEC = 0.55;
+const TOP_LINGER_SEC = 1.4;
+const TOP_FADE_SEC = 0.45;
+const STUMP_LINGER_SEC = 3.8;
+const STUMP_FADE_SEC = 0.5;
+
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class MineFieldController {
@@ -160,6 +188,8 @@ export class MineFieldController {
 
   private nodes = new Map<string, NodeVis>();
   private meshToId = new Map<THREE.Object3D, string>();
+  private treeTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
+  private fallingTrees: FallingTreeVis[] = [];
   private drops: DropVis[] = [];
   private particles: Particle[] = [];
   private floaters: Floater[] = [];
@@ -188,6 +218,7 @@ export class MineFieldController {
     this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
     this.arcTex = isLogging ? createAxeArcTexture() : createPickaxeArcTexture();
     this.lifeLevel = opts.initialLifeLevel;
+    if (isLogging) this.loadTreeSprites();
 
     const ringGeo = new THREE.RingGeometry(0.78, 1, 40);
     ringGeo.rotateX(-Math.PI / 2);
@@ -211,11 +242,47 @@ export class MineFieldController {
 
   // ───────────── Node lifecycle ─────────────
 
+  private loadTreeSprites() {
+    const loader = new THREE.TextureLoader();
+    const prep = (t: THREE.Texture) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.magFilter = THREE.NearestFilter;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+      return t;
+    };
+    for (const [tier, info] of Object.entries(TREE_SPRITE_INFO)) {
+      const entry: { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture } = {};
+      this.treeTex.set(tier, entry);
+      const base = `./assets/maps/lumber/tree-${info.file}`;
+      loader.load(`${base}.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.full = prep(tex);
+        for (const n of this.nodes.values()) {
+          if (n.state.tier === tier) {
+            n.mat.map = entry.full;
+            n.mat.needsUpdate = true;
+          }
+        }
+      });
+      loader.load(`${base}-top.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.top = prep(tex);
+      });
+      loader.load(`${base}-stump.png`, (tex) => {
+        if (this.disposed) { tex.dispose(); return; }
+        entry.stump = prep(tex);
+      });
+    }
+  }
+
   private addNode(state: GatherNodeState) {
     const height = GATHER_NODES[state.tier].heightWorld;
-    const width = height * (this.activity === 'logging' ? 0.75 : 1);
+    const info = this.activity === 'logging' ? TREE_SPRITE_INFO[state.tier] : undefined;
+    const width = height * (info?.aspect ?? (this.activity === 'logging' ? 0.75 : 1));
+    const loadedFull = this.activity === 'logging' ? this.treeTex.get(state.tier)?.full : undefined;
     const mat = new THREE.MeshBasicMaterial({
-      map: this.veinTex[state.tier],
+      map: loadedFull ?? this.veinTex[state.tier],
       alphaTest: 0.35,
       transparent: false,
       depthWrite: true,
@@ -363,6 +430,7 @@ export class MineFieldController {
     }
 
     this.updateNodeVisuals(dt, selfX, selfZ);
+    this.updateFallingTrees(dt);
     this.updateParticles(dt);
     this.updateArc(dt);
     this.updateDrops(dt, selfX, selfZ);
@@ -401,6 +469,7 @@ export class MineFieldController {
         const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
         this.spawnDrop(drop, node.state.xWorld, node.state.zWorld, result);
       }
+      if (logging) this.spawnFallingTree(node.state, selfX, gy);
       this.removeNode(node);
       this.session = null;
       this.respawns.push({ readyAtMs: now + this.cfg.respawnSec * 1000 });
@@ -408,6 +477,114 @@ export class MineFieldController {
       session.nextSwingAtMs = now + session.swingIntervalMs;
     }
     this.emitHud();
+  }
+
+  private spawnFallingTree(state: GatherNodeState, selfX: number, gy: number) {
+    const info = TREE_SPRITE_INFO[state.tier];
+    const texEntry = this.treeTex.get(state.tier);
+    if (!info || !texEntry?.top || !texEntry?.stump) return;
+    const totalH = GATHER_NODES[state.tier].heightWorld;
+    const totalW = totalH * info.aspect;
+    const stumpH = totalH * info.stumpRatio;
+    const topH = totalH * (1 - info.stumpRatio);
+
+    const stumpMat = new THREE.MeshBasicMaterial({
+      map: texEntry.stump,
+      alphaTest: 0.1,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const stumpMesh = new THREE.Mesh(this.o.unitPlane, stumpMat);
+    stumpMesh.scale.set(totalW, stumpH, 1);
+    stumpMesh.position.set(state.xWorld, gy, state.zWorld);
+    this.o.scene.add(stumpMesh);
+
+    const topMat = new THREE.MeshBasicMaterial({
+      map: texEntry.top,
+      alphaTest: 0.1,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    const topMesh = new THREE.Mesh(this.o.unitPlane, topMat);
+    topMesh.scale.set(totalW, topH, 1);
+    topMesh.position.set(state.xWorld, gy + stumpH, state.zWorld + 0.02);
+    this.o.scene.add(topMesh);
+
+    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
+    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
+    shadow.scale.set(totalH * 0.45, 1, totalH * 0.24);
+    this.o.scene.add(shadow);
+
+    this.fallingTrees.push({
+      stumpMesh,
+      stumpMat,
+      topMesh,
+      topMat,
+      shadow,
+      baseX: state.xWorld,
+      dir: state.xWorld >= selfX ? -1 : 1,
+      impacted: false,
+      age: 0,
+      x: state.xWorld,
+      gy,
+      z: state.zWorld,
+    });
+  }
+
+  private disposeFallingTree(ft: FallingTreeVis) {
+    this.o.scene.remove(ft.stumpMesh);
+    ft.stumpMat.dispose();
+    this.o.scene.remove(ft.shadow);
+    if (ft.topMesh && ft.topMat) {
+      this.o.scene.remove(ft.topMesh);
+      ft.topMat.dispose();
+    }
+  }
+
+  private updateFallingTrees(dt: number) {
+    if (!this.fallingTrees.length) return;
+    const topEnd = CREAK_SEC + FALL_SEC + TOP_LINGER_SEC + TOP_FADE_SEC;
+    const stumpEnd = STUMP_LINGER_SEC + STUMP_FADE_SEC;
+    let anyDone = false;
+    for (const ft of this.fallingTrees) {
+      ft.age += dt;
+      if (ft.topMesh && ft.topMat) {
+        if (ft.age < CREAK_SEC) {
+          const p = ft.age / CREAK_SEC;
+          ft.topMesh.position.x = ft.baseX + Math.sin(ft.age * 55) * 0.04;
+          ft.topMesh.rotation.z = ft.dir * p * 0.08;
+        } else if (ft.age < CREAK_SEC + FALL_SEC) {
+          const u = (ft.age - CREAK_SEC) / FALL_SEC;
+          ft.topMesh.position.x = ft.baseX;
+          ft.topMesh.rotation.z = ft.dir * (0.08 + u * u * 1.42);
+        } else {
+          if (!ft.impacted) {
+            ft.impacted = true;
+            this.burst(ft.x - ft.dir * 1.2, ft.gy + 0.35, ft.z, 10, 0x5d8c46);
+          }
+          ft.topMesh.position.x = ft.baseX;
+          ft.topMesh.rotation.z = ft.dir * 1.5;
+          const fadeStart = CREAK_SEC + FALL_SEC + TOP_LINGER_SEC;
+          if (ft.age >= topEnd) {
+            this.o.scene.remove(ft.topMesh);
+            ft.topMat.dispose();
+            ft.topMesh = null;
+            ft.topMat = null;
+          } else if (ft.age > fadeStart) {
+            ft.topMat.opacity = Math.max(0, 1 - (ft.age - fadeStart) / TOP_FADE_SEC);
+          }
+        }
+      }
+      if (ft.age >= stumpEnd) {
+        this.disposeFallingTree(ft);
+        anyDone = true;
+      } else if (ft.age > STUMP_LINGER_SEC) {
+        ft.stumpMat.opacity = Math.max(0, 1 - (ft.age - STUMP_LINGER_SEC) / STUMP_FADE_SEC);
+      }
+    }
+    if (anyDone) this.fallingTrees = this.fallingTrees.filter((ft) => ft.age < stumpEnd);
   }
 
   // ───────────── Drops ─────────────
@@ -778,6 +955,8 @@ export class MineFieldController {
     this.disposed = true;
     this.session = null;
     for (const n of Array.from(this.nodes.values())) this.removeNode(n);
+    for (const ft of this.fallingTrees) this.disposeFallingTree(ft);
+    this.fallingTrees = [];
     for (const d of this.drops) this.disposeDrop(d);
     this.drops = [];
     for (const p of this.particles) {
@@ -798,6 +977,12 @@ export class MineFieldController {
     for (const m of this.dropMats.values()) m.dispose();
     this.dropMats.clear();
     for (const t of Object.values(this.veinTex)) t.dispose();
+    for (const entry of this.treeTex.values()) {
+      entry.full?.dispose();
+      entry.top?.dispose();
+      entry.stump?.dispose();
+    }
+    this.treeTex.clear();
     for (const t of Object.values(this.dropTex)) t.dispose();
     this.arcTex.dispose();
   }

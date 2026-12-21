@@ -310,6 +310,8 @@ export function createProceduralFieldTexture(key: string): THREE.CanvasTexture |
     case 'mine_rock_tall': return drawMineRockTall();
     case 'mine_rock_cluster': return drawMineRockCluster();
     case 'lumber_floor': return drawLumberFloor();
+    case 'lumber_road': return drawLumberRoad();
+    case 'lumber_border_tree': return drawLumberBorderTree();
     case 'lumber_wall': return drawLumberWall();
     case 'lumber_exit_gate': return drawLumberGate();
     case 'lumber_stump': return drawLumberStump();
@@ -333,15 +335,6 @@ function drawLumberFloor(): THREE.CanvasTexture | null {
       ctx.fillRect(tx * 8, ty * 8, 8, 8);
     }
   }
-  // dirt path band (full-width rows, so the tile stays seamless)
-  for (let y = 54; y < 78; y++) {
-    for (let x = 0; x < 128; x += 4) {
-      const edge = y < 57 || y > 74;
-      const d = Math.floor(rnd() * 14);
-      ctx.fillStyle = edge ? `rgb(${150 + d},${128 + d},78)` : `rgb(${176 + d},${142 + d},${92 + (d >> 1)})`;
-      ctx.fillRect(x, y, 4, 1);
-    }
-  }
   // flecks: clover, grass tufts, pebbles, tiny flowers
   for (let i = 0; i < 90; i++) {
     const x = Math.floor(rnd() * 126);
@@ -353,64 +346,85 @@ function drawLumberFloor(): THREE.CanvasTexture | null {
   return toTexture(c.canvas, true);
 }
 
+function drawLumberRoad(): THREE.CanvasTexture | null {
+  const c = makeCanvas(128, 128);
+  if (!c) return null;
+  const { ctx } = c;
+  const rnd = mulberry32(0x4a2d);
+  // Soft grassy edge -> sandy-earth center path (vertical N-S tile)
+  for (let y = 0; y < 128; y += 2) {
+    for (let x = 0; x < 128; x += 4) {
+      const dist = Math.abs(x - 64) / 64;
+      const d = Math.floor(rnd() * 14);
+      if (dist > 0.86) {
+        ctx.fillStyle = `rgb(${98 + d},${148 + d},${72 + (d >> 1)})`;
+      } else if (dist > 0.74) {
+        ctx.fillStyle = `rgb(${144 + d},${132 + d},78)`;
+      } else {
+        ctx.fillStyle = `rgb(${176 + d},${142 + d},${92 + (d >> 1)})`;
+      }
+      ctx.fillRect(x, y, 4, 2);
+    }
+  }
+  for (let i = 0; i < 60; i++) {
+    const x = 18 + Math.floor(rnd() * 92);
+    const y = Math.floor(rnd() * 126);
+    ctx.fillStyle = rnd() < 0.5 ? '#8e6d42' : '#c9b489';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  return toTexture(c.canvas, true);
+}
+
+function drawLumberBorderTree(): THREE.CanvasTexture | null {
+  const c = makeCanvas(96, 144);
+  if (!c) return null;
+  const { ctx } = c;
+  // Dark trunk
+  ctx.fillStyle = '#080c0a';
+  ctx.fillRect(36, 98, 24, 46);
+  ctx.fillStyle = '#1b1410';
+  ctx.fillRect(39, 100, 18, 44);
+  // Layered dark-forest pine boughs (blend seamlessly into #080c0a void)
+  const tiers: [number, number, number, string, string][] = [
+    [48, 70, 44, '#080c0a', '#132018'],
+    [48, 46, 36, '#080c0a', '#192a20'],
+    [48, 24, 26, '#080c0a', '#213629'],
+  ];
+  for (const [cx, topY, halfW, outline, fill] of tiers) {
+    ctx.fillStyle = outline;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY - 12);
+    ctx.lineTo(cx + halfW, topY + 40);
+    ctx.lineTo(cx - halfW, topY + 40);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY - 8);
+    ctx.lineTo(cx + halfW - 5, topY + 36);
+    ctx.lineTo(cx - halfW + 5, topY + 36);
+    ctx.closePath();
+    ctx.fill();
+  }
+  return toTexture(c.canvas);
+}
+
 function drawLumberWall(): THREE.CanvasTexture | null {
   const c = makeCanvas(512, 256);
   if (!c) return null;
   const { ctx } = c;
-  const rnd = mulberry32(0x6c0d);
-  const sky = ctx.createLinearGradient(0, 0, 0, 256);
-  sky.addColorStop(0, '#bfe6f2');
-  sky.addColorStop(0.5, '#f7ecc0');
-  sky.addColorStop(1, '#f6d493');
-  ctx.fillStyle = sky;
+  // Keeps the exact same world-height transition (y = 2.4m..4.7m) on a 26m-tall backdrop so the top sky never cuts off
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#bfe4fc');
+  grad.addColorStop(0.67, '#bfe4fc');
+  grad.addColorStop(0.82, '#7ec3f5');
+  grad.addColorStop(0.86, '#4ea2e0');
+  grad.addColorStop(0.89, '#1c3e52');
+  grad.addColorStop(0.91, '#080c0a');
+  grad.addColorStop(1.0, '#080c0a');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
-  const ridges = [
-    { base: 120, amp: 38, color: '#8fb3a0' },
-    { base: 150, amp: 30, color: '#6f9a7a' },
-  ];
-  for (const r of ridges) {
-    ctx.fillStyle = r.color;
-    ctx.beginPath();
-    ctx.moveTo(0, 256);
-    for (let x = 0; x <= 512; x += 24) ctx.lineTo(x, r.base - rnd() * r.amp);
-    ctx.lineTo(512, 256);
-    ctx.closePath();
-    ctx.fill();
-  }
-  // tree lines: triangular pines + round canopies, far -> near
-  const rows = [
-    { y: 176, size: 26, dark: '#4d7d49', light: '#6a9c58' },
-    { y: 212, size: 36, dark: '#376a3c', light: '#528a4a' },
-    { y: 252, size: 48, dark: '#265a32', light: '#3f7c43' },
-  ];
-  for (const row of rows) {
-    for (let x = -10; x < 530; x += row.size * 0.7) {
-      const sz = row.size * (0.8 + rnd() * 0.5);
-      const cx = x + rnd() * 10;
-      ctx.fillStyle = '#4a3624';
-      ctx.fillRect(cx - 2, row.y - sz * 0.25, 4, sz * 0.3);
-      ctx.fillStyle = rnd() < 0.5 ? row.dark : row.light;
-      ctx.beginPath();
-      if (rnd() < 0.55) {
-        ctx.moveTo(cx - sz * 0.45, row.y - sz * 0.15);
-        ctx.lineTo(cx, row.y - sz * 1.5);
-        ctx.lineTo(cx + sz * 0.45, row.y - sz * 0.15);
-      } else {
-        ctx.arc(cx, row.y - sz * 0.6, sz * 0.55, 0, Math.PI * 2);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  const glow = ctx.createRadialGradient(380, 40, 6, 380, 40, 180);
-  glow.addColorStop(0, 'rgba(255,240,170,0.5)');
-  glow.addColorStop(1, 'rgba(255,240,170,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 30; i++) {
-    ctx.fillStyle = 'rgba(255,248,200,0.55)';
-    ctx.fillRect(Math.floor(rnd() * 510), 90 + Math.floor(rnd() * 140), 2, 2);
-  }
   return toTexture(c.canvas);
 }
 

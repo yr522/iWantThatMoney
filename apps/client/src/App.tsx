@@ -89,6 +89,7 @@ import type { MineLootReward, MiningHudSnapshot } from './game/mineController';
 import { PlazaScene } from './game/PlazaScene';
 import { isPlaza25DRequested, probeWebGLSupport } from './game/plazaFeatureFlag';
 import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
+import type { TownAction } from './game/plazaTownLayout';
 import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
 import { connectArt } from './game/customArt';

@@ -72,6 +72,7 @@ export interface PlazaSceneController {
   setPlaceSeq(placeSeq: number): void;
   triggerMineAction?(): void;
   cancelMining?(): void;
+  triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
 }
 
 export const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>

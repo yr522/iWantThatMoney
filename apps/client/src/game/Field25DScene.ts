@@ -1808,6 +1808,10 @@ export class Field25DScene implements PlazaSceneController {
     this.camTargetDist = Math.max(minDist, Math.min(maxDist, this.camTargetDist + Math.sign(e.deltaY) * 1.15));
   }
 
+  public triggerTownAction(action: Exclude<TownAction, 'dungeon'>) {
+    this.runTownAction(action);
+  }
+
   private runTownAction(action: TownAction) {
     if (action === 'dungeon') this.opts.onEnterDungeon();
     else this.opts.onTownAction(action);

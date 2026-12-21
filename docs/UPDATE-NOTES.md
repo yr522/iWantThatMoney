@@ -5,6 +5,14 @@
 
 ---
 
+### 2026-12-22 · 농장 콘텐츠 기획 문서 (`work/farm-design`)
+
+> 작업 브랜치 `work/farm-design` (`work/life-logging` `734243f` 기준). **문서만 추가, 코드 변경 없음.** 상세는 [26-farm-design.md](./26-farm-design.md).
+
+- **확정된 규칙**: 토지 구매(시간제 임대 폐기), 오래 방치하면 소유권 회수 및 초기화, 땅 1개 4칸(수확은 6칸처럼 계산), 개간·심기·물주기(여러 번)·수확 반복, 물 없이 몇 시간 지나면 작물이 죽음, 다른 사람 밭에 물주기·비료 대신 주기, 자동 수확 없음.
+- **칸 등급업**: 개간 시 칸 단위 확률 + 천장(보정) 방식으로 결정. 수치는 미정이라 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)에는 아직 적지 않았다.
+- **미정 항목**: 수확 권한, 방치 판정 일수, 회수 과정, 비료 효과, 토지 가격, 도구 등은 문서 표에 후보로만 정리했다.
+
 ### 2026-12-20 · 벌목 & 2.5D 잔광 벌목장 (`work/life-logging`)
 
 > 작업 브랜치 `work/life-logging` (`work/life-mining` `3752671` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·설계는 [25-life-mining-field.md](./25-life-mining-field.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#벌목장-실험-수치-worklife-logging-2026-12-20-추가).

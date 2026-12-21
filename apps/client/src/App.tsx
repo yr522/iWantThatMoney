@@ -2256,7 +2256,7 @@ export function App({ online }: AppProps) {
           onAction={() => {
             const act = npcTalk.action;
             setNpcTalk(null);
-            plazaSceneRef.current?.triggerTownAction(act as never);
+            plazaSceneRef.current?.triggerTownAction?.(act as never);
           }}
         />
       )}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   addAutoKill, addPaidMark, adjustPotionStock, applyHuntGain, createEmptyGear, decodeAutoKillSummary, DungeonWorld, DUNGEON_ZONES, encodeAutoKillSummary,
-  HUNT_PAID_MARKS_MAX, KILL_SUMMARIES_MAX, KILLS_PER_BOSS, killSummariesCount, MAX_HUNT_DURATION_SEC, paidUpTo, REVIVE_SEC, trimKillSummariesBy, trimKillSummary,
+  HUNT_PAID_MARKS_MAX, KILL_SUMMARIES_MAX, KILLS_PER_BOSS, killSummariesCount, MAX_HUNT_DURATION_MS, MAX_HUNT_DURATION_SEC, paidUpTo, REVIVE_SEC, trimKillSummariesBy, trimKillSummary,
   WIPE_KILLS_TO_BOSS,
   type AutoKillSummary, type CharacterProfile, type OwedKill, type StarterClassId,
 } from '@moratorium/shared';
@@ -249,6 +249,20 @@ describe('kills made while away', () => {
     assert.deepEqual(decodeAutoKillSummary(encodeAutoKillSummary(s)), s);
     assert.equal(decodeAutoKillSummary({ ...encodeAutoKillSummary(s), t: 9 }), null, 'counts must add up');
     assert.equal(decodeAutoKillSummary({ ...encodeAutoKillSummary(s), z: 'nowhere' }), null, 'a zone that exists');
+  });
+
+  it('syncs cumulative activeSec from server clock on resume and reconnect without ticking backwards', () => {
+    const { engine } = start(hero('knight', 10));
+    engine.setClock({ huntId: 'resumed', startedAt: 0, remainingMs: MAX_HUNT_DURATION_MS - 125_000 });
+    assert.equal(Math.floor(engine.activeSec), 125);
+    assert.equal(engine.snapshot().elapsedSec, 125);
+
+    engine.activeSec = 140;
+    engine.setClock({ huntId: 'resumed', startedAt: 0, remainingMs: MAX_HUNT_DURATION_MS - 130_000 });
+    assert.equal(engine.activeSec, 140, 'same hunt never ticks backwards');
+
+    engine.setClock({ huntId: 'resumed', startedAt: 0, remainingMs: MAX_HUNT_DURATION_MS - 200_000 });
+    assert.equal(Math.floor(engine.activeSec), 200, 'reconnect advances past offline gap');
   });
 
   it('keeps a gap apart and every hunt on its own until a mark pays it', () => {

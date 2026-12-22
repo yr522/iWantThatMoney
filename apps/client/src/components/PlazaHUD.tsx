@@ -37,11 +37,13 @@ import {
   Pickaxe,
   Trees,
   Sprout,
+  Fish,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
 import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
 import type { FieldMapDef, GatherActivity } from '@moratorium/shared';
 import type { MiningHudSnapshot } from '../game/mineController';
+import type { FishingHudSnapshot } from '../game/fishingController';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 import { formatLeft, useNow } from './time';
@@ -96,14 +98,17 @@ interface Props {
   onToggleBgm: () => void;
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
-  onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm') => void;
+  fishingHud: FishingHudSnapshot | null;
+  onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm' | 'solaris_fishing') => void;
   onLeaveMine: () => void;
   onTriggerMine: () => void;
   onCancelMine: () => void;
+  onTriggerFishing: () => void;
+  onCancelFishing: () => void;
 }
 
 /** Compact life-level strip (Ledger tokens only). */
-const LifeBar: React.FC<{ profile: CharacterProfile; activity: GatherActivity; className?: string }> = ({ profile, activity, className }) => {
+const LifeBar: React.FC<{ profile: CharacterProfile; activity: GatherActivity | 'fishing'; className?: string }> = ({ profile, activity, className }) => {
   const lv = profile.lifeLevel ?? 1;
   const exp = profile.lifeExp ?? 0;
   const max = maxLifeExpForLevel(lv);
@@ -112,7 +117,7 @@ const LifeBar: React.FC<{ profile: CharacterProfile; activity: GatherActivity; c
     <div className={`ph-life ${className ?? ''}`} aria-label="생활 레벨">
       <div className="ph-life-row">
         <b>생활 Lv.{lv}</b>
-        <span>{activity === 'logging' ? '벌목력' : '채굴력'} {gatherPowerForLifeLevel(lv)}</span>
+        <span>{activity === 'fishing' ? '낚시 중' : `${activity === 'logging' ? '벌목력' : '채굴력'} ${gatherPowerForLifeLevel(lv)}`}</span>
         <span className="ph-life-exp">{lv >= LIFE_MAX_LEVEL ? 'MAX' : `${exp}/${max}`}</span>
       </div>
       <div className="ui-track" role="progressbar" aria-label="생활 경험치" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
@@ -121,6 +126,55 @@ const LifeBar: React.FC<{ profile: CharacterProfile; activity: GatherActivity; c
     </div>
   );
 };
+
+/** Bottom fishing action widget + catch toast. */
+const FishingDock: React.FC<{
+  hud: FishingHudSnapshot | null;
+  onTrigger: () => void;
+  onCancel: () => void;
+  className: string;
+}> = ({ hud, onTrigger, onCancel, className }) => (
+  <div className={`ph-mine-dock ${className}`}>
+    {hud?.recentCatch && (
+      <div key={hud.recentCatch.id} className="ph-mine-toast ui-panel pointer-events-none" role="status">
+        <i className="ph-mine-dot" style={{ background: hud.recentCatch.color }} />
+        {hud.recentCatch.text}
+      </div>
+    )}
+    {hud?.state === 'biting' ? (
+      <div className="ph-mine-card ui-panel pointer-events-auto">
+        <div className="ph-mine-info">
+          <b className="text-ui-point">! 입질!</b>
+          <span>지금 낚아채세요!</span>
+          <div className="ui-track" role="progressbar" aria-label="입질 남은 시간" aria-valuenow={Math.round(hud.biteRemainPct)} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ width: `${Math.max(0, hud.biteRemainPct)}%` }} />
+          </div>
+        </div>
+        <button type="button" className="ui-btn-point ph-mine-btn" onClick={onTrigger}>
+          <Fish className="w-4 h-4" />
+          [Z] 낚아채기
+        </button>
+      </div>
+    ) : hud?.state === 'waiting' ? (
+      <div className="ph-mine-card ui-panel pointer-events-auto">
+        <div className="ph-mine-info">
+          <b>찌를 주시하는 중…</b>
+          <span>입질이 오면 Z / 클릭</span>
+        </div>
+        <button type="button" className="ui-btn-sub ph-mine-btn" onClick={onCancel}>중단</button>
+      </div>
+    ) : hud?.nearWater ? (
+      <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={onTrigger}>
+        <Fish className="w-4 h-4" />
+        [Z / 물 클릭] 낚시 시작
+      </button>
+    ) : (
+      <div className="ph-mine-hint ui-panel pointer-events-none">
+        호수 물가에서 Z 키 또는 물 클릭으로 낚시 · 이동하면 중단
+      </div>
+    )}
+  </div>
+);
 
 /** Bottom mining action widget + pickup toast. Pointer-events only on the interactive card. */
 const MineDock: React.FC<{
@@ -246,12 +300,16 @@ export const PlazaHUD: React.FC<Props> = ({
   onTriggerSunset,
   activeFieldId,
   miningHud,
+  fishingHud,
   onEnterLifeField,
   onLeaveMine,
   onTriggerMine,
   onCancelMine,
+  onTriggerFishing,
+  onCancelFishing,
 }) => {
   const lifeMining = !innRoom ? (FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.mining : undefined;
+  const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
@@ -500,7 +558,7 @@ export const PlazaHUD: React.FC<Props> = ({
             >
               <span style={{ width: `${expPct}%` }} />
             </div>
-            {lifeActivity && <LifeBar profile={profile} activity={lifeActivity} className="ph-life-pc" />}
+            {(lifeActivity || lifeFishing) && <LifeBar profile={profile} activity={lifeFishing ? 'fishing' : lifeActivity!} className="ph-life-pc" />}
           </section>
 
           {/* Top-center: borrowed-day pill */}
@@ -553,6 +611,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
           {/* Right: quest tracker + content entry */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
+          {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
           {!inLifeField && (
           <div className="ph-right pointer-events-auto">
             {!compactHud && (
@@ -595,9 +654,13 @@ export const PlazaHUD: React.FC<Props> = ({
                   <Trees />
                   벌목장
                 </button>
-                <button type="button" onClick={() => onEnterLifeField('solaris_farm')} className="ph-cta-sub ui-btn-sub col-span-2" style={{ minHeight: 44, minWidth: 44 }}>
+                <button type="button" onClick={() => onEnterLifeField('solaris_farm')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
                   <Sprout />
                   농장
+                </button>
+                <button type="button" onClick={() => onEnterLifeField('solaris_fishing')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
+                  <Fish />
+                  낚시터
                 </button>
               </div>
             )}
@@ -761,7 +824,7 @@ export const PlazaHUD: React.FC<Props> = ({
                       {profile.starShards}
                     </span>
                   </div>
-                  {lifeActivity && <LifeBar profile={profile} activity={lifeActivity} className="ph-life-mobile" />}
+                  {(lifeActivity || lifeFishing) && <LifeBar profile={profile} activity={lifeFishing ? 'fishing' : lifeActivity!} className="ph-life-mobile" />}
                 </div>
               </div>
             </section>
@@ -810,6 +873,7 @@ export const PlazaHUD: React.FC<Props> = ({
           </div>
 
           {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
+          {lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
 
           {/* Chat preview or expanded chat */}
           <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">
@@ -886,9 +950,13 @@ export const PlazaHUD: React.FC<Props> = ({
                   <Trees className="w-[18px] h-[18px]" />
                   <span>벌목장</span>
                 </button>
-                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_farm'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px] col-span-2">
+                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_farm'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
                   <Sprout className="w-[18px] h-[18px]" />
                   <span>농장</span>
+                </button>
+                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_fishing'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
+                  <Fish className="w-[18px] h-[18px]" />
+                  <span>낚시터</span>
                 </button>
               </div>
             )}

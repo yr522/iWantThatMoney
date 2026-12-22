@@ -2,6 +2,7 @@ import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, PlazaPlay
 import { computeCombatPower } from '@moratorium/shared';
 import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
+import type { FishingHudSnapshot } from './fishingController';
 import type { FarmHost } from './farmTypes';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
@@ -44,6 +45,8 @@ export interface PlazaSceneOptions {
   onContextLost?: () => void;
   /** Mining HUD state (null when the scene closes). */
   onMiningHudChange?: (snapshot: MiningHudSnapshot | null) => void;
+  /** Fishing HUD state (null when the scene closes). */
+  onFishingHudChange?: (snapshot: FishingHudSnapshot | null) => void;
   /** A mined drop reached the player (granted exactly once; also fired when the scene closes with drops on the ground). */
   onMiningLoot?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
   onMiningExp?: (exp: number, sourceName: string) => void;
@@ -72,6 +75,8 @@ export interface PlazaSceneController {
   setPlaceSeq(placeSeq: number): void;
   triggerMineAction?(): void;
   cancelMining?(): void;
+  triggerFishingAction?(): void;
+  cancelFishing?(): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
 }
 

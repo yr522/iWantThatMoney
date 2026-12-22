@@ -5,6 +5,12 @@
 
 ---
 
+### 2026-12-22 · 잔광 낚시터(`solaris_fishing`) 2.5D 생활 필드 추가 (`work/life-fishing`)
+
+- **공유 낚시 규칙 & 어종 4종 (`packages/shared/src/life.ts`, `field25d.ts`)**: `LIFE_MATERIALS`에 `낚시` 재료 4종(`은빛 붕어`, `황금 잉어`, `잔광 송어`, `태양 비단잉어`)과 `FISHING_CATCHES` 확률/생활 경험치 테이블(`16 / 30 / 52 / 80 EXP`, 생활 레벨 비례 희귀도 가중치 보정, 강화석 `5%` 보너스), 타원형 호수 판정(`isPointInLake`, `isNearLakeShore`, `computeCastTarget`) 및 `solaris_fishing` 맵 정의를 추가했다.
+- **2.5D 낚시터 & 낚시 루프 (`fishingVisuals.ts`, `fishingController.ts`, `Field25DScene.ts`)**: 광산·벌목장과 통일된 숲 외곽 공터 중앙에 픽셀아트 호수를 배치하고, 물가에서 `Z` 키 또는 물 클릭 시 찌·낚싯줄·물결 파문과 함께 대기(`2~5초` 랜덤) → `! 입질!` 신호(`1.6초` 제한) → `Z` 또는 클릭으로 물고기 획득 및 생활 EXP/강화석 지급 루프를 구현했다.
+- **HUD & 가방 연동 (`PlazaHUD.tsx`, `BagContents.tsx`, `App.tsx`)**: 광장 PC/모바일 생활 메뉴에 `[낚시터]` 진입 버튼을 추가하고, 낚시터 전용 하단 상태 바(`FishingDock`) 및 가방 재료 탭 어종 아이콘을 연결했다.
+
 ### 2026-12-22 · 차단 기능 보완과 저장·DB 버그 수정 (`work/block-fix`)
 
 > 작업 브랜치 `work/block-fix` (`92e0e35`, `main` 병합 및 비공개 서버 배포). 규칙은 [20-channels-reports-ranking.md](./20-channels-reports-ranking.md). DB 구조 변경 없음.

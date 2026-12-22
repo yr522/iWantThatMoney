@@ -70,7 +70,7 @@ export interface LifeMaterialDef {
   name: string;
   rarity: ItemRarity;
   color: string;
-  kind: '채광' | '벌목' | '농사';
+  kind: '채광' | '벌목' | '농사' | '낚시';
   desc: string;
 }
 
@@ -86,6 +86,10 @@ export const LIFE_MATERIALS = {
   wheat_grain: { id: 'wheat_grain', name: '황금 밀알', rarity: 'common', color: '#E3B94E', kind: '농사', desc: '농장에서 키운 햇밀에서 털어 낸 황금빛 낟알입니다.' },
   amber_carrot: { id: 'amber_carrot', name: '호박빛 당근', rarity: 'uncommon', color: '#E57C3C', kind: '농사', desc: '농장 흙에서 뽑아낸 호박빛으로 익은 당근입니다.' },
   moon_berry: { id: 'moon_berry', name: '달빛 열매', rarity: 'rare', color: '#7C93E8', kind: '농사', desc: '농장에서 정성껏 키워야 맺히는 푸르스름한 열매입니다.' },
+  silver_crucian: { id: 'silver_crucian', name: '은빛 붕어', rarity: 'common', color: '#8ECAE6', kind: '낚시', desc: '잔광 낚시터 호수에서 가장 흔히 낚이는 은빛 민물고기입니다.' },
+  golden_carp: { id: 'golden_carp', name: '황금 잉어', rarity: 'uncommon', color: '#F4A261', kind: '낚시', desc: '햇살을 받아 비늘이 금빛으로 반짝이는 묵직한 잉어입니다.' },
+  amber_trout: { id: 'amber_trout', name: '잔광 송어', rarity: 'rare', color: '#E9C46A', kind: '낚시', desc: '호수 깊은 물목에서 힘차게 입질하는 희귀한 송어입니다.' },
+  sun_koi: { id: 'sun_koi', name: '태양 비단잉어', rarity: 'epic', color: '#E76F51', kind: '낚시', desc: '전설적인 붉은빛 지느러미를 지닌 진귀한 비단잉어입니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;
@@ -384,4 +388,142 @@ export function rollGatherNodeDrops(tier: GatherNodeTier, lifeLevel: number, rng
 /** Backward-compatible mining wrapper. */
 export function rollOreNodeDrops(tier: OreVeinTier, lifeLevel: number, rng: () => number = Math.random): { drops: MineDropItem[]; lifeExp: number } {
   return rollGatherNodeDrops(tier, lifeLevel, rng);
+}
+
+// ───────────────────────── Fishing ─────────────────────────
+
+export interface FieldFishingConfig {
+  lakeCenterX: number;
+  lakeCenterZ: number;
+  lakeRadiusX: number;
+  lakeRadiusZ: number;
+  castRangeWorld: number;
+  minWaitSec: number;
+  maxWaitSec: number;
+  biteWindowSec: number;
+  enhanceStoneChance: number;
+}
+
+export type FishingCatchTier = 'silver_crucian' | 'golden_carp' | 'amber_trout' | 'sun_koi';
+
+export interface FishingCatchDef {
+  id: FishingCatchTier;
+  materialId: LifeMaterialId;
+  name: string;
+  rarity: ItemRarity;
+  color: string;
+  lifeExp: number;
+  baseWeight: number;
+  levelShift: number;
+}
+
+export const FISHING_CATCHES: Record<FishingCatchTier, FishingCatchDef> = {
+  silver_crucian: {
+    id: 'silver_crucian', materialId: 'silver_crucian', name: '은빛 붕어', rarity: 'common', color: '#8ECAE6',
+    lifeExp: 16, baseWeight: 55, levelShift: -18,
+  },
+  golden_carp: {
+    id: 'golden_carp', materialId: 'golden_carp', name: '황금 잉어', rarity: 'uncommon', color: '#F4A261',
+    lifeExp: 30, baseWeight: 28, levelShift: 4,
+  },
+  amber_trout: {
+    id: 'amber_trout', materialId: 'amber_trout', name: '잔광 송어', rarity: 'rare', color: '#E9C46A',
+    lifeExp: 52, baseWeight: 13, levelShift: 8,
+  },
+  sun_koi: {
+    id: 'sun_koi', materialId: 'sun_koi', name: '태양 비단잉어', rarity: 'epic', color: '#E76F51',
+    lifeExp: 80, baseWeight: 4, levelShift: 6,
+  },
+};
+
+const FISHING_TIERS: readonly FishingCatchTier[] = ['silver_crucian', 'golden_carp', 'amber_trout', 'sun_koi'];
+
+export interface FishingCatchRoll {
+  materialId: LifeMaterialId;
+  name: string;
+  rarity: ItemRarity;
+  color: string;
+  lifeExp: number;
+  enhanceStone: boolean;
+}
+
+/** Weighted fish catch roll; higher life levels gently favor rarer fish. */
+export function rollFishingCatch(
+  lifeLevel: number,
+  enhanceStoneChance = 0.05,
+  rng: () => number = Math.random,
+): FishingCatchRoll {
+  const lv = clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1);
+  const t = (lv - 1) / (LIFE_MAX_LEVEL - 1);
+  const weights = FISHING_TIERS.map((tier) => FISHING_CATCHES[tier].baseWeight + FISHING_CATCHES[tier].levelShift * t);
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let roll = rng() * total;
+  let picked = FISHING_CATCHES[FISHING_TIERS[FISHING_TIERS.length - 1]];
+  for (let i = 0; i < FISHING_TIERS.length; i++) {
+    roll -= weights[i];
+    if (roll < 0) {
+      picked = FISHING_CATCHES[FISHING_TIERS[i]];
+      break;
+    }
+  }
+  return {
+    materialId: picked.materialId,
+    name: picked.name,
+    rarity: picked.rarity,
+    color: picked.color,
+    lifeExp: picked.lifeExp,
+    enhanceStone: enhanceStoneChance > 0 && rng() < enhanceStoneChance,
+  };
+}
+
+/** True when world coordinate (x, z) lies inside the elliptical lake. */
+export function isPointInLake(cfg: FieldFishingConfig, x: number, z: number): boolean {
+  const nx = (x - cfg.lakeCenterX) / Math.max(0.01, cfg.lakeRadiusX);
+  const nz = (z - cfg.lakeCenterZ) / Math.max(0.01, cfg.lakeRadiusZ);
+  return nx * nx + nz * nz <= 1;
+}
+
+/** True when player is within `castRangeWorld` of the lake shoreline. */
+export function isNearLakeShore(cfg: FieldFishingConfig, x: number, z: number): boolean {
+  const rx = Math.max(0.01, cfg.lakeRadiusX);
+  const rz = Math.max(0.01, cfg.lakeRadiusZ);
+  const dx = x - cfg.lakeCenterX;
+  const dz = z - cfg.lakeCenterZ;
+  const norm = Math.hypot(dx / rx, dz / rz);
+  if (norm <= 1) return true;
+  const shoreX = cfg.lakeCenterX + (dx / norm);
+  const shoreZ = cfg.lakeCenterZ + (dz / norm);
+  return Math.hypot(x - shoreX, z - shoreZ) <= cfg.castRangeWorld;
+}
+
+/** Computes a valid water target point for the fishing bobber. */
+export function computeCastTarget(
+  cfg: FieldFishingConfig,
+  playerX: number,
+  playerZ: number,
+  clickWorld?: { x: number; z: number },
+): { x: number; z: number } {
+  const rx = Math.max(0.5, cfg.lakeRadiusX);
+  const rz = Math.max(0.5, cfg.lakeRadiusZ);
+  if (clickWorld && isPointInLake(cfg, clickWorld.x, clickWorld.z)) {
+    const dx = clickWorld.x - cfg.lakeCenterX;
+    const dz = clickWorld.z - cfg.lakeCenterZ;
+    const norm = Math.hypot(dx / rx, dz / rz);
+    const scale = norm > 0.82 ? 0.82 / norm : 1;
+    return { x: cfg.lakeCenterX + dx * scale, z: cfg.lakeCenterZ + dz * scale };
+  }
+  const dx = playerX - cfg.lakeCenterX;
+  const dz = playerZ - cfg.lakeCenterZ;
+  const norm = Math.hypot(dx / rx, dz / rz);
+  if (norm < 1e-4) return { x: cfg.lakeCenterX, z: cfg.lakeCenterZ + rz * 0.45 };
+  const shoreX = cfg.lakeCenterX + dx / norm;
+  const shoreZ = cfg.lakeCenterZ + dz / norm;
+  const dirX = (cfg.lakeCenterX - shoreX);
+  const dirZ = (cfg.lakeCenterZ - shoreZ);
+  const len = Math.max(0.01, Math.hypot(dirX, dirZ));
+  const castIn = Math.min(2.1, len * 0.55);
+  return {
+    x: shoreX + (dirX / len) * castIn,
+    z: shoreZ + (dirZ / len) * castIn,
+  };
 }

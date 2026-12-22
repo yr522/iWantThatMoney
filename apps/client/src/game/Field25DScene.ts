@@ -24,6 +24,7 @@ import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
+import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
 import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
@@ -174,6 +175,7 @@ export class Field25DScene implements PlazaSceneController {
   private selfActor!: ActorRuntime;
   private mineCtrl: MineFieldController | null = null;
   private mineAlphaTextures: THREE.Texture[] = [];
+  private fishingCtrl: FishingController | null = null;
   private farmCtrl: FarmController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
@@ -399,6 +401,21 @@ export class Field25DScene implements PlazaSceneController {
           this.mineAlphaTextures.push(tex);
         }
       }
+    }
+
+    if (this.map.fishing && this.overlayEl) {
+      this.fishingCtrl = new FishingController({
+        scene: this.scene,
+        unitPlane: this.unitPlane,
+        overlayEl: this.overlayEl,
+        map: this.map,
+        cfg: this.map.fishing,
+        initialLifeLevel: this.selfLifeLevel,
+        onHudChange: (h) => this.opts.onFishingHudChange?.(h),
+        onLootCollected: (r) => this.opts.onMiningLoot?.(r),
+        onExpGain: (exp, name) => this.opts.onMiningExp?.(exp, name),
+        onNotice: (t) => this.opts.onFieldNotice?.(t),
+      });
     }
 
     if (this.map.id === 'solaris_farm' && this.overlayEl) {
@@ -1246,6 +1263,7 @@ export class Field25DScene implements PlazaSceneController {
   public updateSelfProfile(profile: CharacterProfile) {
     this.latestProfile = profile;
     this.selfLifeLevel = profile.lifeLevel ?? 1;
+    this.fishingCtrl?.setLifeLevel(this.selfLifeLevel);
     if (!this.selfActor) return;
     this.selfActor.nameEl.textContent = playerLabel(profile);
     this.blockedIds = new Set(profile.blockedIds ?? []);
@@ -1290,6 +1308,7 @@ export class Field25DScene implements PlazaSceneController {
     const self = this.selfActor;
     if (!self || MOVE_KEYS.some((k) => this.keys.has(k))) return null;
     this.mineCtrl?.cancelMining();
+    this.fishingCtrl?.cancel(true);
     this.clickTarget = null;
     self.moving = false;
     this.emitMoveSync(false);
@@ -1423,6 +1442,7 @@ export class Field25DScene implements PlazaSceneController {
     this.pinchStartSpan = 0;
     this.suppressNextTap = false;
     this.mineCtrl?.cancelMining();
+    this.fishingCtrl?.cancel(true);
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
       this.selfActor.moving = false;
@@ -1443,6 +1463,14 @@ export class Field25DScene implements PlazaSceneController {
       }
       if (e.code === 'KeyZ') return;
       if (MOVE_KEYS.includes(e.code)) this.mineCtrl.cancelMining();
+    }
+    if (this.fishingCtrl) {
+      if (this.canUseMineKey(e, target)) {
+        this.triggerFishingAction();
+        return;
+      }
+      if (e.code === 'KeyZ') return;
+      if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
     }
     this.keys.add(e.code);
   }
@@ -1485,6 +1513,27 @@ export class Field25DScene implements PlazaSceneController {
 
   public cancelMining() {
     this.mineCtrl?.cancelMining();
+  }
+
+  public triggerFishingAction() {
+    const ctrl = this.fishingCtrl;
+    const self = this.selfActor;
+    if (!ctrl || !self || this.inputPaused) return;
+    if (self.emote === 'sit') {
+      this.setEmote(self, null);
+      this.opts.onEmoteClear?.();
+    }
+    this.clickTarget = null;
+    this.keys.clear();
+    if (self.moving) {
+      self.moving = false;
+      this.emitMoveSync(false);
+    }
+    ctrl.handleZPress(self.x, self.z);
+  }
+
+  public cancelFishing() {
+    this.fishingCtrl?.cancel();
   }
 
   private handleKeyUp(e: KeyboardEvent) {
@@ -1773,6 +1822,14 @@ export class Field25DScene implements PlazaSceneController {
     const walkHits = this.walkableMeshes.length ? this.raycaster.intersectObjects(this.walkableMeshes, false) : [];
     const hitGround = walkHits.length > 0 ? (pt.copy(walkHits[0].point), true) : Boolean(this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt));
     if (hitGround) {
+      if (this.fishingCtrl && this.selfActor) {
+        if (this.fishingCtrl.isBiting() || this.fishingCtrl.isLakeClick(pt.x, pt.z)) {
+          this.clickTarget = null;
+          this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: pt.x, z: pt.z });
+          return;
+        }
+        this.fishingCtrl.cancel();
+      }
       const { bounds, units, backdrop } = this.map;
       const minX = bounds.minX / units;
       const maxX = bounds.maxX / units;
@@ -1843,6 +1900,7 @@ export class Field25DScene implements PlazaSceneController {
     this.updateCamera(dt);
     this.updateOcclusion();
     this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
+    this.fishingCtrl?.update(dt, this.selfActor.x, this.selfActor.z, getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z));
     this.farmCtrl?.update(dt);
 
     if (this.portalGlowMesh) {
@@ -2101,6 +2159,7 @@ export class Field25DScene implements PlazaSceneController {
     const cssW = this.renderer.domElement.clientWidth || 1;
     const cssH = this.renderer.domElement.clientHeight || 1;
     this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.fishingCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
 
     for (const actor of this.actors.values()) {
@@ -2232,6 +2291,11 @@ export class Field25DScene implements PlazaSceneController {
       this.mineCtrl.dispose();
       this.mineCtrl = null;
       this.opts.onMiningHudChange?.(null);
+    }
+    if (this.fishingCtrl) {
+      this.fishingCtrl.dispose();
+      this.fishingCtrl = null;
+      this.opts.onFishingHudChange?.(null);
     }
     if (this.farmCtrl) {
       this.farmCtrl.dispose();

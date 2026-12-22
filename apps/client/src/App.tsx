@@ -86,6 +86,7 @@ import {
   applyLifeExpGain,
 } from '@moratorium/shared';
 import type { MineLootReward, MiningHudSnapshot } from './game/mineController';
+import type { FishingHudSnapshot } from './game/fishingController';
 import { PlazaScene } from './game/PlazaScene';
 import { isPlaza25DRequested, probeWebGLSupport } from './game/plazaFeatureFlag';
 import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
@@ -219,6 +220,7 @@ const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
   solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
   solaris_lumber: '잔광 벌목장에 입장했어요! 나무 앞에서 Z 키를 눌러 벌목해 보세요.',
   solaris_farm: '잔광 소셜 농장에 입장했어요!',
+  solaris_fishing: '잔광 낚시터에 입장했어요! 호수 물가에서 Z 키나 물 클릭으로 낚시해 보세요.',
 };
 
 export function App({ online }: AppProps) {
@@ -452,6 +454,7 @@ export function App({ online }: AppProps) {
   const plazaFieldIdRef = useRef<FieldMapId>('solaris_plaza');
   const [activeFieldId, setActiveFieldId] = useState<FieldMapId>('solaris_plaza');
   const [miningHud, setMiningHud] = useState<MiningHudSnapshot | null>(null);
+  const [fishingHud, setFishingHud] = useState<FishingHudSnapshot | null>(null);
   // Latest life progress, mutated synchronously so rapid EXP gains never read a stale render.
   const lifeRef = useRef({ level: 1, exp: 0 });
   const lifeMatsRef = useRef<Record<string, number>>({});
@@ -485,6 +488,7 @@ export function App({ online }: AppProps) {
       plazaReadyRef.current = false;
       setActiveFieldId(incomingFieldId);
       setMiningHud(null);
+      setFishingHud(null);
       setChats((prev) => prev.filter((c) => c.system));
       setSelectedPlayer(null);
       setPhotoMode(false);
@@ -527,7 +531,7 @@ export function App({ online }: AppProps) {
     if (r.quests) setQuestProgress(parseQuestState(r.quests));
   };
 
-  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm') => {
+  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm' | 'solaris_fishing') => {
     if (plazaFallback2D || !probeWebGLSupport()) {
       addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 생활 필드에 입장할 수 없어요.');
       return;
@@ -539,6 +543,7 @@ export function App({ online }: AppProps) {
     plazaFieldIdRef.current = fieldId;
     setActiveFieldId(fieldId);
     setMiningHud(null);
+    setFishingHud(null);
     setChats((prev) => prev.filter((c) => c.system));
     addNotice(FIELD_ENTRY_NOTICE[fieldId]);
   };
@@ -551,6 +556,7 @@ export function App({ online }: AppProps) {
     plazaFieldIdRef.current = 'solaris_plaza';
     setActiveFieldId('solaris_plaza');
     setMiningHud(null);
+    setFishingHud(null);
     setChats((prev) => prev.filter((c) => c.system));
     addNotice(FIELD_ENTRY_NOTICE.solaris_plaza);
   };
@@ -975,6 +981,7 @@ export function App({ online }: AppProps) {
         setDungeonSelectOpen(true);
       },
       onMiningHudChange: (snap: MiningHudSnapshot | null) => setMiningHud(snap),
+      onFishingHudChange: (snap: FishingHudSnapshot | null) => setFishingHud(snap),
       onMiningLoot: handleMiningLoot,
       onMiningExp: handleMiningExp,
       onFieldNotice: addNotice,
@@ -1048,6 +1055,7 @@ export function App({ online }: AppProps) {
           plazaFieldIdRef.current = 'solaris_plaza';
           setActiveFieldId('solaris_plaza');
           setMiningHud(null);
+      setFishingHud(null);
           netRef.current?.forceLegacy2D();
         }
       },
@@ -1062,6 +1070,7 @@ export function App({ online }: AppProps) {
         plazaFieldIdRef.current = 'solaris_plaza';
         setActiveFieldId('solaris_plaza');
         setMiningHud(null);
+      setFishingHud(null);
         netRef.current?.forceLegacy2D();
         return;
       }
@@ -1114,6 +1123,7 @@ export function App({ online }: AppProps) {
             plazaFieldIdRef.current = 'solaris_plaza';
             setActiveFieldId('solaris_plaza');
             setMiningHud(null);
+      setFishingHud(null);
             netRef.current?.forceLegacy2D();
           }
         }
@@ -2000,10 +2010,13 @@ export function App({ online }: AppProps) {
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
             activeFieldId={activeFieldId}
             miningHud={miningHud}
+            fishingHud={fishingHud}
             onEnterLifeField={handleEnterLifeField}
             onLeaveMine={handleLeaveLifeField}
             onTriggerMine={() => plazaSceneRef.current?.triggerMineAction?.()}
             onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
+            onTriggerFishing={() => plazaSceneRef.current?.triggerFishingAction?.()}
+            onCancelFishing={() => plazaSceneRef.current?.cancelFishing?.()}
           />
           </div>
         )}

@@ -13,7 +13,7 @@
  *   plus its static image assets.
  */
 
-import type { FieldMiningConfig } from './life.js';
+import type { FieldFishingConfig, FieldMiningConfig } from './life.js';
 
 export type FieldMode = 'legacy2d' | 'field25d';
 
@@ -222,6 +222,8 @@ export interface FieldMapDef {
   npcs: readonly FieldNpcAnchor[];
   /** Present only on fields where ore veins can spawn (see life.ts). */
   mining?: FieldMiningConfig;
+  /** Present only on fields with a fishable lake (see life.ts). */
+  fishing?: FieldFishingConfig;
   /** Optional multi-level platforms and 3D ramps (experimental 2F support). */
   terrain?: FieldTerrainDef;
 }
@@ -568,6 +570,60 @@ const SOLARIS_FARM_PROPS: readonly FieldPropDef[] = [
   },
 ];
 
+const SOLARIS_FISHING_COLLIDERS: readonly FieldCollider[] = [
+  { id: 'fishing_exit', x: 0, z: -1020, halfX: 140, halfZ: 40 },
+  { id: 'fishing_lake', x: 0, z: 50, halfX: 465, halfZ: 330 },
+  { id: 'fishing_lantern_nw', x: -720, z: -760, halfX: 36, halfZ: 32 },
+  { id: 'fishing_lantern_ne', x: 720, z: -760, halfX: 36, halfZ: 32 },
+  { id: 'fishing_crate_sw', x: -760, z: 680, halfX: 48, halfZ: 36 },
+  { id: 'fishing_crate_se', x: 760, z: 680, halfX: 48, halfZ: 36 },
+];
+
+const fishingSideTrees = (side: 'w' | 'e'): FieldPropDef[] => {
+  const s = side === 'w' ? -1 : 1;
+  const layer1 = Array.from({ length: 6 }, (_, i) =>
+    borderTree(`fbt-${side}1-${i + 1}`, s * (12.8 + (i % 2) * 0.7), -10.2 + i * 4.2, 5.4 + (i % 3) * 0.35, (i % 2 === 1) !== (side === 'e'), i >= 5),
+  );
+  const layer2 = Array.from({ length: 6 }, (_, i) =>
+    borderTree(`fbt-${side}2-${i + 1}`, s * (16.0 + (i % 2) * 0.9), -9.0 + i * 4.1, 6.0 + (i % 3) * 0.25, (i % 2 === 0) !== (side === 'e')),
+  );
+  return [...layer1, ...layer2];
+};
+
+const SOLARIS_FISHING_PROPS: readonly FieldPropDef[] = [
+  {
+    id: 'fishing-exit-gate',
+    tex: 'procedural:lumber_exit_gate',
+    x: 0, z: -10.2, height: 4.6, aspect: 0.85,
+    shadowRx: 2.0, shadowRz: 0.9,
+    action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
+    occludePlayer: true, colliderId: 'fishing_exit',
+    label: '☀ 광장으로 돌아가기', portalGlow: true,
+  },
+  { id: 'fishing-lantern-nw', tex: 'procedural:mine_lantern', x: -7.2, z: -7.6, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_nw' },
+  { id: 'fishing-lantern-ne', tex: 'procedural:mine_lantern', x: 7.2, z: -7.6, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_ne' },
+  { id: 'fishing-crate-sw', tex: 'procedural:mine_crate', x: -7.6, z: 6.8, height: 1.45, aspect: 1.25, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_sw' },
+  { id: 'fishing-crate-se', tex: 'procedural:mine_crate', x: 7.6, z: 6.8, height: 1.45, aspect: 1.25, flip: true, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_se' },
+  { id: 'fishing-rock-nw', tex: 'procedural:mine_rock_cluster', x: -9.8, z: -8.6, height: 1.4, aspect: 1.5, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'fishing-rock-ne', tex: 'procedural:mine_rock_cluster', x: 9.8, z: -8.6, height: 1.4, aspect: 1.5, flip: true, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'fishing-rock-sw', tex: 'procedural:mine_rock_tall', x: -10.4, z: 8.4, height: 2.3, aspect: 1.0, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
+  { id: 'fishing-rock-se', tex: 'procedural:mine_rock_tall', x: 10.4, z: 8.4, height: 2.3, aspect: 1.0, flip: true, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
+  borderTree('fbt-n-1', -11.4, -12.4, 5.9, false),
+  borderTree('fbt-n-2', -7.6, -12.8, 6.2, true),
+  borderTree('fbt-n-3', -3.8, -12.2, 5.7, false),
+  borderTree('fbt-n-4', 3.8, -12.2, 5.8, true),
+  borderTree('fbt-n-5', 7.6, -12.8, 6.2, false),
+  borderTree('fbt-n-6', 11.4, -12.4, 5.9, true),
+  borderTree('fbt-nb-1', -14.8, -14.0, 6.4, true),
+  borderTree('fbt-nb-2', -9.6, -14.4, 6.6, false),
+  borderTree('fbt-nb-3', -5.4, -14.0, 6.3, true),
+  borderTree('fbt-nb-4', 5.4, -14.0, 6.3, false),
+  borderTree('fbt-nb-5', 9.6, -14.4, 6.6, true),
+  borderTree('fbt-nb-6', 14.8, -14.0, 6.4, false),
+  ...fishingSideTrees('w'),
+  ...fishingSideTrees('e'),
+];
+
 export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
@@ -795,6 +851,63 @@ export const FIELD_MAPS = {
     props: SOLARIS_FARM_PROPS,
     npcs: [],
   },
+  solaris_fishing: {
+    id: 'solaris_fishing',
+    name: '잔광 낚시터',
+    version: 1,
+    units: 100,
+    bounds: { minX: -1200, maxX: 1200, minZ: -1100, maxZ: 1100 },
+    walkSpeed: 4.5,
+    actorRadius: { halfX: 29, halfZ: 25 },
+    spawns: {
+      default: { x: 0, z: -800 },
+      fromInn: { x: 0, z: -800 },
+      spreadX: 80,
+      spreadZ: 40,
+    },
+    floor: { width: 56, depth: 52, texture: 'procedural:lumber_floor', repeatX: 12, repeatZ: 11, mirrored: true },
+    backdrop: { texture: 'procedural:lumber_wall', z: -19.5, width: 76, height: 28 },
+    camera: {
+      fov: 37,
+      minDist: 7.0,
+      maxDist: 17.5,
+      defaultDist: 13.0,
+      pitchDeg: 28,
+      closePitchDeg: 4,
+      pitchPivotDist: 11.0,
+      pitchBandHalfWidth: 1.8,
+      lookYFar: 1.15,
+      lookYClose: 1.35,
+      followRate: 9,
+    },
+    lighting: {
+      day: { sky: 0x080c0a, fog: 0x0c1310, tint: 0xffffff },
+      sunset: { sky: 0x080c0a, fog: 0x101310, tint: 0xffe4c4 },
+      twilight: { sky: 0x080c0a, fog: 0x0a0f12, tint: 0xb6c6dc },
+      fogNear: 18,
+      fogFar: 48,
+      hasSunsetHand: false,
+    },
+    colliders: SOLARIS_FISHING_COLLIDERS,
+    props: SOLARIS_FISHING_PROPS,
+    npcs: [],
+    fishing: {
+      lakeCenterX: 0,
+      lakeCenterZ: 0.5,
+      lakeRadiusX: 5.0,
+      lakeRadiusZ: 3.6,
+      castRangeWorld: 2.8,
+      minWaitSec: 2.0,
+      maxWaitSec: 5.0,
+      biteWindowSec: 1.6,
+      enhanceStoneChance: 0.05,
+    },
+    terrain: {
+      platforms: [],
+      ramps: [],
+      frontFadeColor: 0x080c0a,
+    },
+  },
 } as const satisfies Record<string, FieldMapDef>;
 
 export type FieldMapId = keyof typeof FIELD_MAPS;
@@ -834,6 +947,7 @@ export function validateFieldMap(map: FieldMapDef): void {
     }
   }
   if (map.mining) validateMiningConfig(map);
+  if (map.fishing) validateFishingConfig(map);
   if (map.terrain) validateTerrainConfig(map);
   validateCameraConfig(map);
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
@@ -869,6 +983,18 @@ function validateMiningConfig(map: FieldMapDef): void {
   const paddedW = (map.bounds.maxX - map.bounds.minX) / map.units - 2 * m.paddingWorld;
   const paddedD = (map.bounds.maxZ - map.bounds.minZ) / map.units - 2 * m.paddingWorld;
   if (!(paddedW > m.minNodeDistanceWorld) || !(paddedD > m.minNodeDistanceWorld)) fail('paddingWorld (padded area too small)');
+}
+
+function validateFishingConfig(map: FieldMapDef): void {
+  const f = map.fishing;
+  if (!f) return;
+  const fail = (what: string): never => {
+    throw new Error(`[field25d] invalid fishing.${what} in map "${map.id}"`);
+  };
+  if (!(f.lakeRadiusX > 0) || !(f.lakeRadiusZ > 0)) fail('lakeRadius');
+  if (!(f.castRangeWorld > 0)) fail('castRangeWorld');
+  if (!(f.minWaitSec > 0) || f.maxWaitSec < f.minWaitSec) fail('waitSec');
+  if (!(f.biteWindowSec > 0)) fail('biteWindowSec');
 }
 
 function validateTerrainConfig(map: FieldMapDef): void {

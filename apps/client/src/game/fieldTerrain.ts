@@ -5,6 +5,7 @@ import { TILE_M, bakeGround, hash2, pixelTexture, wallStyle, wallTexture } from 
 import type { FieldLight } from './fieldLight';
 
 const WATER_DEPTH = 0.45;
+const DECK_Y = 0.03;
 /** Rock farther than this from any walkable cell is never in view and is not built. */
 const ROCK_REACH = 13;
 /** Lowest wall on the camera side of a path, and how fast it may rise away from it (just under the camera's slope). */
@@ -160,6 +161,7 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
         ground.add(corners.map(([a, b]) => [px(a, b), y(lx(a), lz(b)), pz(a, b)] as [number, number, number]), corners.map(([a, b]) => groundUv(px(a, b), pz(a, b))), [1, 1, 1, 1]);
       }
       // Water runs one cell under its banks, which hides its square edge behind the rounded one.
+      if (f.bridge[i]) ground.add(corners.map(([a, b]) => [lx(a), DECK_Y, lz(b)] as [number, number, number]), corners.map(([a, b]) => groundUv(lx(a), lz(b))), [1, 1, 1, 1]);
       let level = isWaterish ? f.waterY[i] : NaN;
       if (!isWaterish) {
         for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -262,6 +264,34 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
       mesh.renderOrder = 1;
       mesh.userData.waterY = y;
       waterMeshes.push(mesh);
+    }
+  }
+
+  // Railings stand only where a deck meets open water, so piers and crossings join without a gate.
+  const rails: [x: number, z: number, alongX: boolean][] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!f.bridge[r * cols + c]) continue;
+      if (kind(c, r - 1) === CELL_WATER) rails.push([lx(c) + 0.5, lz(r) + 0.06, true]);
+      if (kind(c, r + 1) === CELL_WATER) rails.push([lx(c) + 0.5, lz(r) + 0.94, true]);
+      if (kind(c - 1, r) === CELL_WATER) rails.push([lx(c) + 0.06, lz(r) + 0.5, false]);
+      if (kind(c + 1, r) === CELL_WATER) rails.push([lx(c) + 0.94, lz(r) + 0.5, false]);
+    }
+  }
+  if (rails.length) {
+    const wood = own(light.patch(new THREE.MeshBasicMaterial({ color: 0x8a6440 }), {}));
+    const dark = own(light.patch(new THREE.MeshBasicMaterial({ color: 0x5a3d26 }), {}));
+    const parts: [THREE.BufferGeometry, THREE.Material, number][] = [
+      [own(new THREE.BoxGeometry(1, 0.08, 0.08)), wood, 0.62], [own(new THREE.BoxGeometry(1, 0.06, 0.06)), wood, 0.34],
+      [own(new THREE.BoxGeometry(0.12, 0.72, 0.12)), dark, 0.36], [own(new THREE.BoxGeometry(1, 0.2, 0.12)), dark, -0.08],
+    ];
+    const m = new THREE.Matrix4();
+    for (const [geo, mat, y] of parts) {
+      const mesh = own(new THREE.InstancedMesh(geo, mat, rails.length));
+      rails.forEach(([x, z, alongX], n) => mesh.setMatrixAt(n, (alongX ? m.identity() : m.makeRotationY(Math.PI / 2)).setPosition(x, y, z)));
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+      solid.push(mesh);
     }
   }
 

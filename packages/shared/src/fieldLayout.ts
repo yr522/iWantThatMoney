@@ -200,7 +200,10 @@ function compileFloor(def: FieldFloorLayout): CompiledFloor {
     f.kind[i] = CELL_WALK;
     if (s.tile) f.tile[i] = indexOf(f.tiles, s.tile);
   });
-  each(def.solid, (i) => { f.kind[i] = CELL_SOLID; });
+  each(def.solid, (i, s: TiledShape) => {
+    f.kind[i] = CELL_SOLID;
+    if (s.tile) f.wall[i] = indexOf(f.wallTiles, s.tile);
+  });
   each(def.paint, (i, s: TiledShape) => { if (s.tile) f.tile[i] = indexOf(f.tiles, s.tile); });
   each(def.walls, (i, s: TiledShape) => { if (s.tile) f.wall[i] = indexOf(f.wallTiles, s.tile); });
   each(def.water, (i, s: WaterShape) => {
@@ -208,7 +211,10 @@ function compileFloor(def: FieldFloorLayout): CompiledFloor {
     f.waterY[i] = s.waterY ?? -0.4;
   });
   each((def.bridges ?? []).map((b) => ({ t: 'rect' as const, ...b })), (i) => {
-    if (f.kind[i] === CELL_WATER) f.bridge[i] = 1;
+    if (f.kind[i] === CELL_WATER) {
+      f.bridge[i] = 1;
+      f.tile[i] = indexOf(f.tiles, 'plank');
+    }
     f.kind[i] = CELL_WALK;
   });
   // The rim is always solid, so nothing ever opens onto the void between floors.

@@ -49,58 +49,6 @@ function pixelArt(w: number, h: number, scale: number, draw: (ctx: Ctx, lw: numb
   return big.canvas;
 }
 
-/** Seamless repeating pixel-art water surface texture for the 3D octagonal lake. */
-export function createLakeWaterTexture(): THREE.CanvasTexture | null {
-  const canvas = pixelArt(128, 128, 2, (ctx, w, h) => {
-    ctx.fillStyle = '#255a7d';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const n = ((x * 17 + y * 31) ^ (x * 7 - y * 13)) & 15;
-        if (n < 3) {
-          ctx.fillStyle = '#2d6a91';
-          ctx.fillRect(x, y, 1, 1);
-        } else if (n === 15) {
-          ctx.fillStyle = '#1e4a69';
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-    // Crisp horizontal pixel wave highlights
-    ctx.fillStyle = '#7ec8e3';
-    const ripples: readonly [number, number, number][] = [
-      [8, 10, 8], [38, 16, 10], [20, 28, 7], [48, 34, 9],
-      [6, 46, 9], [32, 54, 8], [52, 8, 6], [14, 60, 6],
-    ];
-    for (const [rx, ry, len] of ripples) ctx.fillRect(rx, ry, len, 1);
-    ctx.fillStyle = '#c4eefc';
-    ctx.fillRect(40, 15, 4, 1);
-    ctx.fillRect(22, 27, 3, 1);
-    ctx.fillRect(34, 53, 4, 1);
-  });
-  return canvas ? toTexture(canvas, true, true) : null;
-}
-
-/** Sloped pixel-art embankment wall texture (grass lip -> earth -> wet mud/stone). */
-export function createLakeBankTexture(): THREE.CanvasTexture | null {
-  const canvas = pixelArt(64, 64, 2, (ctx, w, h) => {
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const n = (x * 13 + y * 29) & 7;
-        if (y < 6) {
-          ctx.fillStyle = y < 3 ? '#588a42' : '#446e33';
-        } else if (y < 21) {
-          ctx.fillStyle = n === 0 ? '#755b3e' : n === 5 ? '#9c7e5b' : '#8a6c4c';
-        } else {
-          ctx.fillStyle = n < 2 ? '#3b3028' : '#4d3f34';
-        }
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  });
-  return canvas ? toTexture(canvas, true, false) : null;
-}
-
 /** Vertical pixel-art waterfall streaks; tiles in both directions and is scrolled downward at runtime. */
 export function createWaterfallTexture(): THREE.CanvasTexture | null {
   const canvas = pixelArt(64, 128, 2, (ctx, w, h) => {
@@ -143,30 +91,6 @@ export function createFoamTexture(): THREE.CanvasTexture | null {
           ctx.fillRect((((cx + x) % w) + w) % w, cy + y, 1, 1);
         }
       }
-    }
-  });
-  return canvas ? toTexture(canvas, true, false) : null;
-}
-
-/** Weathered wooden bridge planks: planks run across the deck, so the texture repeats along the walk axis. */
-export function createBridgePlankTexture(): THREE.CanvasTexture | null {
-  const canvas = pixelArt(64, 64, 2, (ctx, w, h) => {
-    const plank = w / 4;
-    for (let p = 0; p < 4; p++) {
-      const base = p % 2 === 0 ? '#9a7048' : '#8a6240';
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < plank; x++) {
-          const n = ((x * 13 + y * 7 + p * 29) ^ (y * 3)) & 15;
-          ctx.fillStyle = n === 0 ? '#6e4c30' : n === 9 ? '#b08458' : base;
-          ctx.fillRect(p * plank + x, y, 1, 1);
-        }
-      }
-      // Dark gap between planks and two nail heads at the stringers
-      ctx.fillStyle = '#3d2a1c';
-      ctx.fillRect(p * plank + plank - 1, 0, 1, h);
-      ctx.fillStyle = '#2b2b30';
-      ctx.fillRect(p * plank + 3, 4, 1, 1);
-      ctx.fillRect(p * plank + 3, h - 5, 1, 1);
     }
   });
   return canvas ? toTexture(canvas, true, false) : null;

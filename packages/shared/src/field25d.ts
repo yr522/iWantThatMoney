@@ -116,20 +116,6 @@ export interface FieldRampDef {
   axis: 'x' | 'z';
 }
 
-export type FieldWallSide = 'north' | 'south' | 'west' | 'east';
-
-export interface FieldWallsDef {
-  height: number;
-  thickness?: number;
-  marginX?: number;
-  marginZ?: number;
-  cornerBevel?: number;
-  sides: readonly FieldWallSide[];
-  color?: number;
-  sideColor?: number;
-  trimColor?: number;
-  beams?: boolean;
-}
 
 /**
  * Walkable wooden bridge (world units). Ground height stays the surrounding floor level; `deckY` is the
@@ -149,11 +135,6 @@ export interface FieldBridgeDef {
 export interface FieldTerrainDef {
   platforms: readonly FieldPlatformDef[];
   ramps: readonly FieldRampDef[];
-  walls?: FieldWallsDef;
-  road?: { width: number; texture?: string };
-  frontFadeColor?: number;
-  /** Also fade the ground past the south (camera-side) bounds edge into `frontFadeColor`. */
-  frontFadeSouth?: boolean;
   bridges?: readonly FieldBridgeDef[];
 }
 
@@ -626,36 +607,6 @@ function validateFishingConfig(map: FieldMapDef): void {
     } else {
       fail(`${at}.shape.kind`);
     }
-    if (zone.platformId !== undefined) {
-      // Recessed 2F channels must be rects that sit inside their platform, below its top.
-      const p = map.terrain?.platforms.find((pl) => pl.id === zone.platformId);
-      const eps = 1e-6;
-      if (!p || s.kind !== 'rect') fail(`${at}.platformId`);
-      else if (
-        s.minX < p.minX - eps || s.maxX > p.maxX + eps || s.minZ < p.minZ - eps || s.maxZ > p.maxZ + eps ||
-        !(zone.waterY < p.y)
-      ) fail(`${at} (outside platform "${p.id}")`);
-    }
-  }
-  const hw = map.floor.width / 2;
-  const hd = map.floor.depth / 2;
-  const basinIds = new Set<string>();
-  for (const b of f.basins ?? []) {
-    const at = `basins["${b?.id}"]`;
-    if (typeof b?.id !== 'string' || !b.id || basinIds.has(b.id)) fail(`${at}.id`);
-    basinIds.add(b.id);
-    if (!fin(b.waterY, b.bottomY) || !(b.bottomY < b.waterY) || !(b.waterY < 0)) fail(`${at}.waterY/bottomY`);
-    if (!Array.isArray(b.outline) || b.outline.length < 3) fail(`${at}.outline`);
-    let area2 = 0;
-    for (let i = 0; i < b.outline.length; i++) {
-      const p = b.outline[i];
-      const q = b.outline[(i + 1) % b.outline.length];
-      if (!fin(p?.x, p?.z)) fail(`${at}.outline[${i}]`);
-      // The floor hole must stay strictly inside the floor rectangle or ShapeGeometry triangulation breaks.
-      if (Math.abs(p.x) >= hw - 0.01 || Math.abs(p.z) >= hd - 0.01) fail(`${at}.outline[${i}] (outside floor)`);
-      area2 += p.x * q.z - q.x * p.z;
-    }
-    if (!(Math.abs(area2) > 1e-6)) fail(`${at}.outline (zero area)`);
   }
   for (const w of f.waterfalls ?? []) {
     if (typeof w?.id !== 'string' || !w.id || !fin(w.minX, w.maxX, w.z, w.topY, w.bottomY) || !(w.minX < w.maxX) || !(w.bottomY < w.topY)) {
@@ -687,11 +638,6 @@ function validateTerrainConfig(map: FieldMapDef): void {
       r.minX >= r.maxX || r.minZ >= r.maxZ
     ) {
       throw new Error(`[field25d] invalid terrain ramp "${r.id}" in map "${map.id}"`);
-    }
-  }
-  if (t.walls) {
-    if (!Number.isFinite(t.walls.height) || t.walls.height <= 0 || t.walls.sides.length === 0) {
-      throw new Error(`[field25d] invalid terrain walls in map "${map.id}"`);
     }
   }
   for (const b of t.bridges ?? []) {

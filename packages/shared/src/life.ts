@@ -303,8 +303,6 @@ export interface FieldMiningConfig {
   firstSwingDelaySec: number;
   respawnSec: number;
   respawnRetrySec: number;
-  /** Optional central north-south road exclusion half-width (splits spawns into left/right zones). */
-  roadHalfWidthWorld?: number;
   /** Areas nodes grow in, each with its own cap. Without them nodes grow anywhere inside the bounds. */
   zones?: readonly FieldGatherZone[];
 }
@@ -445,7 +443,6 @@ export function spawnRandomGatherNodesWorld(
       const z = wire.z / u;
       if (x < loX || x > hiX || z < loZ || z > hiZ) continue;
       if (!isFieldPointClear(map, wire.x, wire.z)) continue;
-      if (cfg.roadHalfWidthWorld && Math.abs(x) < cfg.roadHalfWidthWorld) continue;
       if (getFieldGroundSample(map, x, z).onRamp) continue;
       if (map.layout && warpNear(map.layout, x, z)) continue;
       if (!findStandingPointForNodeWorld(map, x, z)) continue;
@@ -545,17 +542,6 @@ export interface FishingWaterZone {
   shoreY: number;
   /** Channel floor Y for recessed rect channels cut into a platform. Defaults to waterY - 0.36. */
   bottomY?: number;
-  /** Terrain platform this zone is recessed into (2F rivers). Omit for zones cut into the 1F floor. */
-  platformId?: string;
-}
-
-/** Continuous 1F floor cutout (lake + river channel) rendered as one recessed basin. Render-only. */
-export interface FishingBasinDef {
-  id: string;
-  /** Simple polygon (world X/Z), any winding, strictly inside the 1F floor rectangle. */
-  outline: readonly { x: number; z: number }[];
-  waterY: number;
-  bottomY: number;
 }
 
 /** South-facing waterfall dropping from an upper zone edge into lower water. Render-only. */
@@ -571,7 +557,6 @@ export interface FishingWaterfallDef {
 
 export interface FieldFishingConfig {
   waterZones: readonly FishingWaterZone[];
-  basins?: readonly FishingBasinDef[];
   waterfalls?: readonly FishingWaterfallDef[];
   castRangeWorld: number;
   minWaitSec: number;
@@ -782,11 +767,6 @@ export function findNearestFishableZone(
     if (!best || distance < best.distance) best = { zone, distance };
   }
   return best;
-}
-
-/** True when world coordinate (x, z) lies inside any water zone (any height). */
-export function isPointInLake(cfg: FieldFishingConfig, x: number, z: number): boolean {
-  return cfg.waterZones.some((zone) => isPointInWaterShape(zone.shape, x, z));
 }
 
 /** True when the player is within `castRangeWorld` of any zone fishable from their shore level. */

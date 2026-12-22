@@ -16,6 +16,7 @@ import {
   findStandingPointForNodeWorld,
   getFieldGroundSample,
   getFieldGroundY,
+  getLakeOctagonVertices,
   snapClearWireCoord,
   stepFieldMove,
 } from '@moratorium/shared';
@@ -62,6 +63,7 @@ const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'Arro
 const EMOTE_SEC = 4.2;
 const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SEC);
 const FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const LAKE_WATER_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.42);
 const CUSTOM_CHAR_HEIGHT = 2.65;
 const CUSTOM_CHAR_ASPECT = 512 / 768;
 const PIXEL_CHAR_HEIGHT = 2.25;
@@ -590,8 +592,34 @@ export class Field25DScene implements PlazaSceneController {
 
   private async buildFloorAndBackdrop() {
     const { floor, backdrop } = this.map;
-    const floorGeo = new THREE.PlaneGeometry(floor.width, floor.depth);
-    floorGeo.rotateX(-Math.PI / 2);
+    let floorGeo: THREE.BufferGeometry;
+    if (this.map.fishing) {
+      const hw = floor.width / 2;
+      const hd = floor.depth / 2;
+      const shape = new THREE.Shape();
+      shape.moveTo(-hw, -hd);
+      shape.lineTo(hw, -hd);
+      shape.lineTo(hw, hd);
+      shape.lineTo(-hw, hd);
+      shape.closePath();
+      const hole = new THREE.Path();
+      const verts = getLakeOctagonVertices(this.map.fishing);
+      verts.forEach((v, i) => (i === 0 ? hole.moveTo(v.x, -v.z) : hole.lineTo(v.x, -v.z)));
+      hole.closePath();
+      shape.holes.push(hole);
+      floorGeo = new THREE.ShapeGeometry(shape);
+      floorGeo.rotateX(-Math.PI / 2);
+      const pos = floorGeo.getAttribute('position') as THREE.BufferAttribute;
+      const uvs = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uvs[i * 2] = (pos.getX(i) + hw) / floor.width;
+        uvs[i * 2 + 1] = 1 - (pos.getZ(i) + hd) / floor.depth;
+      }
+      floorGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    } else {
+      floorGeo = new THREE.PlaneGeometry(floor.width, floor.depth);
+      floorGeo.rotateX(-Math.PI / 2);
+    }
     this.ownedGeometries.push(floorGeo);
 
     const floorTex = await this.loadTexture(floor.texture, false);
@@ -1818,18 +1846,25 @@ export class Field25DScene implements PlazaSceneController {
       }
     }
 
+    if (this.fishingCtrl && this.selfActor) {
+      if (this.fishingCtrl.isBiting()) {
+        this.clickTarget = null;
+        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: this.selfActor.x, z: this.selfActor.z });
+        return;
+      }
+      const waterPt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(LAKE_WATER_PLANE, waterPt) && this.fishingCtrl.isLakeClick(waterPt.x, waterPt.z)) {
+        this.clickTarget = null;
+        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: waterPt.x, z: waterPt.z });
+        return;
+      }
+    }
+
     const pt = new THREE.Vector3();
     const walkHits = this.walkableMeshes.length ? this.raycaster.intersectObjects(this.walkableMeshes, false) : [];
     const hitGround = walkHits.length > 0 ? (pt.copy(walkHits[0].point), true) : Boolean(this.raycaster.ray.intersectPlane(FLOOR_PLANE, pt));
     if (hitGround) {
-      if (this.fishingCtrl && this.selfActor) {
-        if (this.fishingCtrl.isBiting() || this.fishingCtrl.isLakeClick(pt.x, pt.z)) {
-          this.clickTarget = null;
-          this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: pt.x, z: pt.z });
-          return;
-        }
-        this.fishingCtrl.cancel();
-      }
+      this.fishingCtrl?.cancel();
       const { bounds, units, backdrop } = this.map;
       const minX = bounds.minX / units;
       const maxX = bounds.maxX / units;

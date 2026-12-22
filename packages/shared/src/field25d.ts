@@ -572,7 +572,9 @@ const SOLARIS_FARM_PROPS: readonly FieldPropDef[] = [
 
 const SOLARIS_FISHING_COLLIDERS: readonly FieldCollider[] = [
   { id: 'fishing_exit', x: 0, z: -1020, halfX: 140, halfZ: 40 },
-  { id: 'fishing_lake', x: 0, z: 50, halfX: 465, halfZ: 330 },
+  { id: 'fishing_lake_w', x: 0, z: 50, halfX: 500, halfZ: 238 },
+  { id: 'fishing_lake_h', x: 0, z: 50, halfX: 330, halfZ: 360 },
+  { id: 'fishing_lake_m', x: 0, z: 50, halfX: 415, halfZ: 299 },
   { id: 'fishing_lantern_nw', x: -720, z: -760, halfX: 36, halfZ: 32 },
   { id: 'fishing_lantern_ne', x: 720, z: -760, halfX: 36, halfZ: 32 },
   { id: 'fishing_crate_sw', x: -760, z: 680, halfX: 48, halfZ: 36 },

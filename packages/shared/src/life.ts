@@ -476,52 +476,77 @@ export function rollFishingCatch(
   };
 }
 
-/** True when world coordinate (x, z) lies inside the elliptical lake. */
-export function isPointInLake(cfg: FieldFishingConfig, x: number, z: number): boolean {
-  const nx = (x - cfg.lakeCenterX) / Math.max(0.01, cfg.lakeRadiusX);
-  const nz = (z - cfg.lakeCenterZ) / Math.max(0.01, cfg.lakeRadiusZ);
-  return nx * nx + nz * nz <= 1;
+export const LAKE_OCTAGON_BEVEL = 0.34;
+
+/** Returns the 8 vertices (world X/Z) of the octagonal lake, optionally inset inward. */
+export function getLakeOctagonVertices(cfg: FieldFishingConfig, inset = 0): { x: number; z: number }[] {
+  const rx = Math.max(0.2, cfg.lakeRadiusX - inset);
+  const rz = Math.max(0.2, cfg.lakeRadiusZ - inset);
+  const cx = cfg.lakeCenterX;
+  const cz = cfg.lakeCenterZ;
+  const b = LAKE_OCTAGON_BEVEL;
+  const kx = rx * (1 - b);
+  const kz = rz * (1 - b);
+  return [
+    { x: cx + kx, z: cz - rz },
+    { x: cx + rx, z: cz - kz },
+    { x: cx + rx, z: cz + kz },
+    { x: cx + kx, z: cz + rz },
+    { x: cx - kx, z: cz + rz },
+    { x: cx - rx, z: cz + kz },
+    { x: cx - rx, z: cz - kz },
+    { x: cx - kx, z: cz - rz },
+  ];
 }
 
-/** True when player is within `castRangeWorld` of the lake shoreline. */
-export function isNearLakeShore(cfg: FieldFishingConfig, x: number, z: number): boolean {
+function octagonNorm(cfg: FieldFishingConfig, x: number, z: number): number {
   const rx = Math.max(0.01, cfg.lakeRadiusX);
   const rz = Math.max(0.01, cfg.lakeRadiusZ);
+  const ax = Math.abs(x - cfg.lakeCenterX) / rx;
+  const az = Math.abs(z - cfg.lakeCenterZ) / rz;
+  return Math.max(ax, az, (ax + az) / (2 - LAKE_OCTAGON_BEVEL));
+}
+
+/** True when world coordinate (x, z) lies inside the octagonal lake. */
+export function isPointInLake(cfg: FieldFishingConfig, x: number, z: number): boolean {
+  return octagonNorm(cfg, x, z) <= 1;
+}
+
+/** True when player is within `castRangeWorld` of the octagonal lake shoreline. */
+export function isNearLakeShore(cfg: FieldFishingConfig, x: number, z: number): boolean {
+  const norm = octagonNorm(cfg, x, z);
+  if (norm <= 1) return true;
   const dx = x - cfg.lakeCenterX;
   const dz = z - cfg.lakeCenterZ;
-  const norm = Math.hypot(dx / rx, dz / rz);
-  if (norm <= 1) return true;
-  const shoreX = cfg.lakeCenterX + (dx / norm);
-  const shoreZ = cfg.lakeCenterZ + (dz / norm);
+  const shoreX = cfg.lakeCenterX + dx / norm;
+  const shoreZ = cfg.lakeCenterZ + dz / norm;
   return Math.hypot(x - shoreX, z - shoreZ) <= cfg.castRangeWorld;
 }
 
-/** Computes a valid water target point for the fishing bobber. */
+/** Computes a valid water target point inside the octagonal lake for the fishing bobber. */
 export function computeCastTarget(
   cfg: FieldFishingConfig,
   playerX: number,
   playerZ: number,
   clickWorld?: { x: number; z: number },
 ): { x: number; z: number } {
-  const rx = Math.max(0.5, cfg.lakeRadiusX);
-  const rz = Math.max(0.5, cfg.lakeRadiusZ);
   if (clickWorld && isPointInLake(cfg, clickWorld.x, clickWorld.z)) {
     const dx = clickWorld.x - cfg.lakeCenterX;
     const dz = clickWorld.z - cfg.lakeCenterZ;
-    const norm = Math.hypot(dx / rx, dz / rz);
-    const scale = norm > 0.82 ? 0.82 / norm : 1;
+    const norm = octagonNorm(cfg, clickWorld.x, clickWorld.z);
+    const scale = norm > 0.8 ? 0.8 / norm : 1;
     return { x: cfg.lakeCenterX + dx * scale, z: cfg.lakeCenterZ + dz * scale };
   }
+  const norm = octagonNorm(cfg, playerX, playerZ);
+  if (norm < 1e-4) return { x: cfg.lakeCenterX, z: cfg.lakeCenterZ + cfg.lakeRadiusZ * 0.45 };
   const dx = playerX - cfg.lakeCenterX;
   const dz = playerZ - cfg.lakeCenterZ;
-  const norm = Math.hypot(dx / rx, dz / rz);
-  if (norm < 1e-4) return { x: cfg.lakeCenterX, z: cfg.lakeCenterZ + rz * 0.45 };
   const shoreX = cfg.lakeCenterX + dx / norm;
   const shoreZ = cfg.lakeCenterZ + dz / norm;
-  const dirX = (cfg.lakeCenterX - shoreX);
-  const dirZ = (cfg.lakeCenterZ - shoreZ);
+  const dirX = cfg.lakeCenterX - shoreX;
+  const dirZ = cfg.lakeCenterZ - shoreZ;
   const len = Math.max(0.01, Math.hypot(dirX, dirZ));
-  const castIn = Math.min(2.1, len * 0.55);
+  const castIn = Math.min(2.0, len * 0.55);
   return {
     x: shoreX + (dirX / len) * castIn,
     z: shoreZ + (dirZ / len) * castIn,

@@ -25,6 +25,7 @@ export interface PlatformRect {
   minZ: number;
   maxZ: number;
   y: number;
+  bevel?: number;
 }
 
 export interface ChanneledPlatformGeometry {
@@ -57,6 +58,12 @@ class GeoBuilder {
     this.uv.push(t[0], t[1], t[2], t[3], t[4], t[5], t[0], t[1], t[4], t[5], t[6], t[7]);
   }
 
+  tri(a: P3, b: P3, c: P3, uvs?: readonly number[]) {
+    this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    const t = uvs ?? [0, 0, 0, 0, 0, 0];
+    this.uv.push(t[0], t[1], t[2], t[3], t[4], t[5]);
+  }
+
   build(): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -82,8 +89,11 @@ export function buildChanneledPlatformGeometry(
   const clampX = (v: number) => Math.max(p.minX, Math.min(p.maxX, v));
   const clampZ = (v: number) => Math.max(p.minZ, Math.min(p.maxZ, v));
   const uniq = (vs: number[]) => Array.from(new Set(vs.map((v) => Math.round(v * 1e6) / 1e6))).sort((a, b) => a - b);
-  const xs = uniq([p.minX, p.maxX, ...channels.flatMap((c) => [clampX(c.minX), clampX(c.maxX)])]);
-  const zs = uniq([p.minZ, p.maxZ, ...channels.flatMap((c) => [clampZ(c.minZ), clampZ(c.maxZ)])]);
+  const b = Math.max(0, p.bevel ?? 0);
+  const bevelXs = b > 0 ? [p.minX + b, p.maxX - b] : [];
+  const bevelZs = b > 0 ? [p.minZ + b, p.maxZ - b] : [];
+  const xs = uniq([p.minX, p.maxX, ...bevelXs, ...channels.flatMap((c) => [clampX(c.minX), clampX(c.maxX)])]);
+  const zs = uniq([p.minZ, p.maxZ, ...bevelZs, ...channels.flatMap((c) => [clampZ(c.minZ), clampZ(c.maxZ)])]);
   const nx = xs.length - 1;
   const nz = zs.length - 1;
   const cellChannel: (ChannelRect | null)[] = [];
@@ -120,11 +130,38 @@ export function buildChanneledPlatformGeometry(
       const ch = at(i, j) ?? null;
       const y = ch ? ch.bottomY : p.y;
       const target = ch ? beds : top;
-      // Upward-facing winding: (x0,z0) -> (x0,z1) -> (x1,z1) -> (x1,z0)
       const uv00 = uvAt(x0, z0);
       const uv01 = uvAt(x0, z1);
       const uv11 = uvAt(x1, z1);
       const uv10 = uvAt(x1, z0);
+
+      // Clip 45-degree corner bevels when `p.bevel` is set (corners are always solid, never channel).
+      const isNW = b > 0 && !ch && x1 <= p.minX + b + 1e-6 && z1 <= p.minZ + b + 1e-6;
+      const isNE = b > 0 && !ch && x0 >= p.maxX - b - 1e-6 && z1 <= p.minZ + b + 1e-6;
+      const isSW = b > 0 && !ch && x1 <= p.minX + b + 1e-6 && z0 >= p.maxZ - b - 1e-6;
+      const isSE = b > 0 && !ch && x0 >= p.maxX - b - 1e-6 && z0 >= p.maxZ - b - 1e-6;
+      if (isNW) {
+        target.tri(v3(x1, y, z0), v3(x0, y, z1), v3(x1, y, z1), [...uv10, ...uv01, ...uv11]);
+        wall(side, x0, z1, x1, z0, 0, p.y, false);
+        continue;
+      }
+      if (isNE) {
+        target.tri(v3(x0, y, z0), v3(x0, y, z1), v3(x1, y, z1), [...uv00, ...uv01, ...uv11]);
+        wall(side, x0, z0, x1, z1, 0, p.y, false);
+        continue;
+      }
+      if (isSW) {
+        target.tri(v3(x0, y, z0), v3(x1, y, z1), v3(x1, y, z0), [...uv00, ...uv11, ...uv10]);
+        wall(front, x0, z0, x1, z1, 0, p.y, false);
+        continue;
+      }
+      if (isSE) {
+        target.tri(v3(x0, y, z0), v3(x0, y, z1), v3(x1, y, z0), [...uv00, ...uv01, ...uv10]);
+        wall(front, x0, z1, x1, z0, 0, p.y, false);
+        continue;
+      }
+
+      // Upward-facing winding: (x0,z0) -> (x0,z1) -> (x1,z1) -> (x1,z0)
       target.quad(v3(x0, y, z0), v3(x0, y, z1), v3(x1, y, z1), v3(x1, y, z0), [...uv00, ...uv01, ...uv11, ...uv10]);
 
       const edges: readonly { n: ChannelRect | null | undefined; ax: number; az: number; bx: number; bz: number; south: boolean }[] = [

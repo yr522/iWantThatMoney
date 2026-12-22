@@ -9,7 +9,7 @@
 
 > 작업 브랜치 `work/myinfo-scale-and-hunt-timer` (`abed0df` 기준, 로컬 검증 완료 · `main` 병합 대기). DB 구조 변경 없음.
 
-- **내 정보 창 크기 조정 (`apps/client/src/styles/my-info.css`)**: 데스크톱 `.mi-window` 스케일 단위(`--c`)를 기존 대비 `0.7배`로 줄여 창이 과도하게 크지 않도록 개선했다. 모바일(`max-width: 899px` / `max-height: 539px`) 레이아웃은 가독성을 위해 기존 크기를 유지했다.
+- **내 정보 창 크기 조정 (`apps/client/src/styles/my-info.css`)**: 데스크톱 `.mi-window`에 `scale: 0.7`을 적용해 내부 비율·최소 글자 크기 바닥값(`max(12px, ...)`)이 무너지지 않으면서 전체 카드가 0.7배로 균일하게 축소되도록 개선했다. 모바일(`max-width: 899px` / `max-height: 539px`) 레이아웃은 가독성을 위해 `scale: 1`로 기존 크기를 유지했다.
 - **자동전투 누적 경과 시간 동기화 (`apps/client/src/hunt/huntEngine.ts`)**: 오프라인 이후 재접속해 `setClock`으로 서버 시계를 받을 때, 새/재개 전투는 `(MAX_HUNT_DURATION_MS - remainingMs) / 1000`으로 실제 전투 시작 기준 누적 시간을 초기화하고, 같은 전투 재연결 시에는 `Math.max(activeSec, elapsedSec)`로 오프라인 경과 시간을 반영하되 시간이 거꾸로 줄지 않도록 수정했다.
 - **검증**: `apps/client/test/huntEngine.test.ts`에 재개/재접속 누적 시간 회귀 테스트 추가, `npm run test:private` 및 클라이언트 빌드 통과.
 

@@ -1,7 +1,7 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: [27b6693](https://github.com/yr522/iWantThatMoney/commit/27b6693) · 2026-12-16 · 유저 편지 개봉, 상점 WebP 최적화, 퀘스트 장부, 가방 네 탭, 통합 우편 창. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: [56daa3b](https://github.com/yr522/iWantThatMoney/commit/56daa3b) · 2026-12-22 · 2.5D 광장 기본화, 2층 광산·30m 벌목장(쓰러짐 연출)·소셜 농장·포코 NPC 대화창·2.5D 하트 이펙트 복원. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
@@ -13,9 +13,16 @@
 
 - **2.5D 광장 기본 활성화 (`apps/client/src/game/plazaFeatureFlag.ts`)**: `isPlaza25DRequested()` 기본 반환값을 `true`로 변경하여 `?plaza=25d` 쿼리 없이도 2.5D Three.js 광장이 기본으로 열리도록 했다. 구버전 2D 광장 폴백은 `?plaza=2d` 또는 `VITE_PLAZA_25D=0`으로 유지된다.
 
+### 2026-12-22 · 생활 필드 통합(2층 광산·30m 벌목장·소셜 농장) & 포코 NPC 대화창 배포 (`8134d28`)
+
+- **2층 구조 광산 (`solaris_mine`)**: 2층 플랫폼·경사로를 도입하고, 사선 코너 벽·벽면/전면 암흑 페이드·바위 배치 보정으로 폐쇄감을 마감했으며, 마우스 이동 연속 클릭 시 딜레이를 개선했다.
+- **30m 잔광 벌목장 개편 (`dd95e37`)**: 맵 Y축 길이를 2배로 연장하고 중앙 흙길 기준 좌/우 벌목 구역을 분리했다. 투명벽 너머 어두운 숲과 하늘색 그라데이션 배경, 전면 페이드를 적용하고, 소나무·참나무·잔광 고목 3종 스프라이트를 2배 크기로 키우며 밑동·상단 분리 및 벌목 시 우지끈 쓰러짐 연출을 추가했다.
+- **포코 NPC 대화창 (`work/npc-dialog` 통합)**: 게임 스테이지 기준 반투명 대화창과 포코 스탠딩 일러스트(`poko_standing_temp.webp`)를 연동했다.
+- **통합 및 배포**: 2층 광산·30m 벌목장·소셜 농장·포코 NPC 대화창을 `main`(`8134d28`)에 병합해 공개 데모(GitHub Pages)와 비공개 서버(`https://play.moratorium.workers.dev/`)에 배포했다.
+
 ### 2026-12-22 · 소셜 농장 & 2.5D 잔광 소셜 농장 (`work/farm-impl`)
 
-> 작업 브랜치 `work/farm-impl` (`work/farm-design` `ec45d69` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·규칙은 [26-farm-design.md](./26-farm-design.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#22-농장-임시-수치-2026-12-22-workfarm-impl-구현-반영).
+> 작업 브랜치 `work/farm-impl` (`work/farm-design` `ec45d69` 기준, 이후 `8134d28`에서 `main` 병합 및 비공개 서버 배포 완료). 상세 수치·규칙은 [26-farm-design.md](./26-farm-design.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#22-농장-임시-수치-2026-12-22-workfarm-impl-구현-반영).
 
 - **공유 농사 규칙 & 2.5D 농장 필드 (`packages/shared/src/farm.ts`, `life.ts`, `field25d.ts`)**: 작물 3종(`햇밀`·`호박당근`·`달빛 열매나무`)과 수확 재료 3종(`황금 밀알`·`호박빛 당근`·`달빛 열매`), 칸 등급 5단계(0~4등급, 확률 + 천장 보정, 정수 퍼밀 수확량 계산), 타임스탬프 기반 순수 상태 평가(`evaluateFarmTileState`), 월드 24부지(96칸)·1인 4부지(`3,000 / 6,000 / 10,000 / 15,000 G`)·`solaris_farm` 2.5D 필드를 추가했다.
 - **비공개 서버 농장 API & DB (`apps/server/src/private/farm.ts`, `db/schema.ts`, 마이그레이션 `0005`·`0006`)**: `farm_plots`, `farm_tiles`, `farm_actions` 테이블과 `/api/farm/*` 라우트(`state`, `buy`, `till`, `plant`, `water`, `harvest`)를 구현했다. `actionId` 멱등성 재시도, `expectedPrice` 가격 일치 검증, 조건부 UPDATE 이중 처리 방지, 재료 상한(`9,999`) 초과 거절, 방치 회수 및 `INBOX_MAX` 우회 시스템 경고 우편(`sweepFarm`)을 적용했다.

@@ -120,7 +120,9 @@ export class FieldFloors {
           onLabelClick(p.x, p.z);
         });
         overlay.appendChild(el);
-        this.labels.push({ el, x: p.x, y: heightAt(p.x, p.z), z: p.z, floor: floorIndexAt(layout, p.x, p.z) });
+        // Over the pad, or at its near edge when people arrive behind it: it would cover their faces.
+        const behind = p.landZ < p.z;
+        this.labels.push({ el, x: p.x, y: heightAt(p.x, p.z) + (behind ? 0.3 : 2.9), z: p.z + (behind ? 1.5 : 0), floor: floorIndexAt(layout, p.x, p.z) });
       }
     }
   }
@@ -316,7 +318,7 @@ export class FieldFloors {
   projectOverlay(project: ProjectFn, cssW: number, cssH: number, player: { x: number; z: number }) {
     for (const l of this.labels) {
       const near = l.floor === this.index && Math.hypot(player.x - l.x, player.z - l.z) < WARP_RANGE * 5;
-      const p = near ? project(l.x, l.y + 2.9, l.z, cssW, cssH) : null;
+      const p = near ? project(l.x, l.y, l.z, cssW, cssH) : null;
       l.el.style.visibility = p ? 'visible' : 'hidden';
       if (p) l.el.style.transform = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }

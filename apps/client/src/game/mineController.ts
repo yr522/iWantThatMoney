@@ -162,10 +162,14 @@ interface FallingTreeVis {
   z: number;
 }
 
-const TREE_SPRITE_INFO: Record<string, { file: string; aspect: number; stumpRatio: number }> = {
-  pine_tree: { file: 'pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
-  oak_tree: { file: 'oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
-  sunwood_tree: { file: 'sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
+/** Drawn sprites. `stumpRatio` marks the trees, which also have a falling top and a stump. */
+const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: number }> = {
+  copper_vein: { base: './assets/maps/solaris_mine/vein_copper', aspect: 1.273 },
+  iron_vein: { base: './assets/maps/solaris_mine/vein_iron', aspect: 1.253 },
+  quartz_vein: { base: './assets/maps/solaris_mine/vein_quartz', aspect: 1.184 },
+  pine_tree: { base: './assets/maps/lumber/tree-pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
+  oak_tree: { base: './assets/maps/lumber/tree-oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
+  sunwood_tree: { base: './assets/maps/lumber/tree-sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
 };
 
 const CREAK_SEC = 0.28;
@@ -190,7 +194,7 @@ export class MineFieldController {
 
   private nodes = new Map<string, NodeVis>();
   private meshToId = new Map<THREE.Object3D, string>();
-  private treeTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
+  private spriteTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
   private fallingTrees: FallingTreeVis[] = [];
   private drops: DropVis[] = [];
   private particles: Particle[] = [];
@@ -220,7 +224,7 @@ export class MineFieldController {
     this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
     this.arcTex = isLogging ? createAxeArcTexture() : createPickaxeArcTexture();
     this.lifeLevel = opts.initialLifeLevel;
-    if (isLogging) this.loadTreeSprites();
+    this.loadSprites();
 
     const ringGeo = new THREE.RingGeometry(0.78, 1, 40);
     ringGeo.rotateX(-Math.PI / 2);
@@ -244,7 +248,7 @@ export class MineFieldController {
 
   // ───────────── Node lifecycle ─────────────
 
-  private loadTreeSprites() {
+  private loadSprites() {
     const loader = new THREE.TextureLoader();
     const prep = (t: THREE.Texture) => {
       t.colorSpace = THREE.SRGBColorSpace;
@@ -253,10 +257,11 @@ export class MineFieldController {
       t.generateMipmaps = true;
       return t;
     };
-    for (const [tier, info] of Object.entries(TREE_SPRITE_INFO)) {
+    for (const [tier, info] of Object.entries(NODE_SPRITES)) {
+      if (GATHER_NODES[tier as GatherNodeState['tier']].activity !== this.activity) continue;
       const entry: { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture } = {};
-      this.treeTex.set(tier, entry);
-      const base = `./assets/maps/lumber/tree-${info.file}`;
+      this.spriteTex.set(tier, entry);
+      const { base } = info;
       loader.load(`${base}.png`, (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.full = prep(tex);
@@ -267,6 +272,7 @@ export class MineFieldController {
           }
         }
       });
+      if (!info.stumpRatio) continue;
       loader.load(`${base}-top.png`, (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.top = prep(tex);
@@ -280,9 +286,8 @@ export class MineFieldController {
 
   private addNode(state: GatherNodeState) {
     const height = GATHER_NODES[state.tier].heightWorld;
-    const info = this.activity === 'logging' ? TREE_SPRITE_INFO[state.tier] : undefined;
-    const width = height * (info?.aspect ?? (this.activity === 'logging' ? 0.75 : 1));
-    const loadedFull = this.activity === 'logging' ? this.treeTex.get(state.tier)?.full : undefined;
+    const width = height * NODE_SPRITES[state.tier].aspect;
+    const loadedFull = this.spriteTex.get(state.tier)?.full;
     const mat = new THREE.MeshBasicMaterial({
       map: loadedFull ?? this.veinTex[state.tier],
       alphaTest: 0.35,
@@ -492,9 +497,9 @@ export class MineFieldController {
   }
 
   private spawnFallingTree(state: GatherNodeState, selfX: number, gy: number) {
-    const info = TREE_SPRITE_INFO[state.tier];
-    const texEntry = this.treeTex.get(state.tier);
-    if (!info || !texEntry?.top || !texEntry?.stump) return;
+    const info = NODE_SPRITES[state.tier];
+    const texEntry = this.spriteTex.get(state.tier);
+    if (!info?.stumpRatio || !texEntry?.top || !texEntry?.stump) return;
     const totalH = GATHER_NODES[state.tier].heightWorld;
     const totalW = totalH * info.aspect;
     const stumpH = totalH * info.stumpRatio;
@@ -989,12 +994,12 @@ export class MineFieldController {
     for (const m of this.dropMats.values()) m.dispose();
     this.dropMats.clear();
     for (const t of Object.values(this.veinTex)) t.dispose();
-    for (const entry of this.treeTex.values()) {
+    for (const entry of this.spriteTex.values()) {
       entry.full?.dispose();
       entry.top?.dispose();
       entry.stump?.dispose();
     }
-    this.treeTex.clear();
+    this.spriteTex.clear();
     for (const t of Object.values(this.dropTex)) t.dispose();
     this.arcTex.dispose();
   }

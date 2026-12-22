@@ -46,6 +46,7 @@ interface Limits {
   chat: TokenBucket;
   other: TokenBucket;
   view: TokenBucket;
+  light: TokenBucket;
 }
 
 interface PlaceTarget {
@@ -559,7 +560,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (msg.placeSeq !== undefined && msg.placeSeq !== p.placeSeq) return;
       s.emote = sanitizeEmote(msg.emote);
       toSpot(spotOf(p), { type: 'player_emote', id: s.id, emote: s.emote });
-    } else if (msg.type === 'contribute_light' && p.limits.other.take()) {
+    } else if (msg.type === 'contribute_light' && p.limits.light.take()) {
       const amount = typeof msg.amount === 'number' && Number.isFinite(msg.amount) ? Math.min(500, Math.floor(msg.amount)) : 0;
       if (amount > 0) contributeLight(amount).catch(() => console.error('[plaza] world light was not saved'));
     }
@@ -568,7 +569,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function limitsFor(accountId: string): Limits {
     let limits = limitsByAccount.get(accountId);
     if (!limits) {
-      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20) };
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20), light: new TokenBucket(2, 10) };
       limitsByAccount.set(accountId, limits);
     }
     return limits;

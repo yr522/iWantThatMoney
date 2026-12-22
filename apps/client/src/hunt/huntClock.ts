@@ -21,12 +21,12 @@ export function startHuntClock(tick: () => void): () => void {
     useInterval();
   }
 
+  let stopped = false;
   let release = () => {};
   // One name per tab: the lock keeps nobody else out.
   navigator.locks
-    ?.request(`moratorium_hunt_${crypto.randomUUID()}`, () => new Promise<void>((resolve) => (release = resolve)))
+    ?.request(`moratorium_hunt_${crypto.randomUUID()}`, () => (stopped ? undefined : new Promise<void>((resolve) => (release = resolve))))
     .catch(() => {});
-  let stopped = false;
   return () => {
     if (stopped) return;
     stopped = true;

@@ -200,12 +200,13 @@ export class PlazaNetworkClient {
         this.sendPosition();
       }
       if (this.sitting) this.send({ type: 'emote', emote: 'sit', ...(this.protocolHasPlaceSeq && { placeSeq: this.placeSeq }) });
-      const party = this.alone ? undefined : (data.party as Record<string, unknown> | undefined);
+      const party = data.party as Record<string, unknown> | undefined;
       if (this.dungeon) {
-        if (party) this.tellHuntView();
+        if (party && !this.alone) this.tellHuntView();
         else this.tellSolo();
-        this.cb.onPartySync(this.partyView(party));
+        this.cb.onPartySync(this.partyView(this.alone ? undefined : party));
       } else if (party) {
+        // The hunt ended here while there was no connection.
         this.send({ type: 'party_leave' });
       }
       this.askMatch();
@@ -335,7 +336,7 @@ export class PlazaNetworkClient {
     } else if (data.type === 'party_world') {
       if (this.dungeon && !this.alone) this.cb.onPartyWorld(decodeWorld(data));
     } else if (data.type === 'party_kills') {
-      if (this.dungeon && !this.alone) this.cb.onPartyKills(decodeOwedKills(data));
+      this.cb.onPartyKills(decodeOwedKills(data));
     } else if (data.type === 'party_art') {
       this.cb.onPartyArt(String(data.id ?? ''));
     } else if (data.type === 'mail') {

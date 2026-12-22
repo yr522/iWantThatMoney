@@ -467,7 +467,36 @@ describe('matching and parties', () => {
     const { length } = owed();
     await wait(1200);
     assert.equal(owed().length, length, 'nothing is left to tell');
+
+    // Leaving right after a kill: its reward comes along.
+    act(a);
+    act(b, { paid: 2 });
+    kill(a, [now(a).enemies[0].id]);
+    b.tell({ type: 'party_leave' });
+    await wait(100);
+    assert.deepEqual(owed().at(-1), [3]);
     a.ws.close();
+    b.ws.close();
+  });
+
+  it('gives someone who lost the connection what the end of the party brought', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b);
+    act(a);
+    act(b);
+    await wait(250);
+    a.ws.close();
+    await wait(30);
+    kill(b, [now(b).enemies[0].id]);
+    await wait(120);
+    b.tell({ type: 'party_leave' });
+    await wait(30);
+    const back = await connect(a.cookie, a.playId);
+    const order = back.messages.map((m) => m.type);
+    assert.deepEqual(order.slice(0, 3), ['party_world', 'party_kills', 'welcome']);
+    assert.deepEqual(decodeOwedKills(back.of('party_kills')[0]).map((k) => k.n), [1]);
+    assert.deepEqual(back.of('welcome')[0].party.members, []);
+    back.ws.close();
     b.ws.close();
   });
 

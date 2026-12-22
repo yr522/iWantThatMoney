@@ -346,6 +346,8 @@ export class HuntEngine implements Fighter {
   /** Until the server hears from this player again. */
   private tellTimer = 0;
   private partyLost = false;
+  /** The party's dungeon this hunt was last part of; the server may still owe something from it. */
+  private lastShared: SharedWorld | null = null;
   private bubbles: Partial<Record<Seat, { text: string; timer: number }>> = {};
   private lastSpeakerSlot: Seat | null = null;
   private lastSpeakerTimer = 0;
@@ -412,7 +414,7 @@ export class HuntEngine implements Fighter {
     audioManager.silently(true, () => {
       this.handleEvents(this.world instanceof SharedWorld ? [] : this.world.takeEvents().filter((e) => e.type === 'kill'));
       if (this.world instanceof SharedWorld) this.world.dueKills(true).forEach((k) => this.rewardKill(k));
-      this.payOut();
+      this.payOut(true);
     });
     this.stopped = true;
     this.view = null;
@@ -421,11 +423,12 @@ export class HuntEngine implements Fighter {
   private step(realDt: number) {
     // A party's dungeon goes on, whatever window is open here.
     const shared = this.world instanceof SharedWorld ? this.world : null;
+    // Getting up again takes its time, whatever is open.
+    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 0) this.getUp();
     if (!shared && (this.inputLocked || this.offline)) return;
     this.activeSec += realDt;
     this.useBlessing(realDt);
     this.readCharacter();
-    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 0) this.getUp();
     if (shared) this.keepInTouch(shared, realDt);
 
     // Freezes a hard hit for a moment.
@@ -539,8 +542,21 @@ export class HuntEngine implements Fighter {
     if (this.world instanceof SharedWorld) this.world.receive(state);
   }
 
+  /** Also what comes after the party or the hunt has ended: it was earned before. */
   receiveKills(kills: OwedKill[]) {
-    if (this.world instanceof SharedWorld) this.world.receiveKills(kills);
+    const shared = this.lastShared;
+    if (!shared) return;
+    shared.receiveKills(kills);
+    if (!this.stopped && shared === this.world) return;
+    audioManager.silently(true, () => {
+      shared.dueKills(true).forEach((k) => this.rewardKill(k));
+      this.payOut(true);
+    });
+  }
+
+  /** Whether kills the server owes can belong to this hunt. */
+  get hadParty(): boolean {
+    return this.lastShared !== null;
   }
 
   /** The matched players changed: someone left or came back, or their pictures arrived. */
@@ -563,7 +579,7 @@ export class HuntEngine implements Fighter {
   }
 
   private joinParty(seat: Seat, members: PartyMember[]) {
-    if (!(this.world instanceof SharedWorld)) this.world = new SharedWorld(seat, this.host.send);
+    if (!(this.world instanceof SharedWorld)) this.world = this.lastShared = new SharedWorld(seat, this.host.send);
     if (!this.mates.length) {
       this.companions = [];
       this.takeSeat(seat);
@@ -1088,10 +1104,10 @@ export class HuntEngine implements Fighter {
   }
 
   /** Hands over what was earned since the last time. */
-  private payOut() {
+  private payOut(all = false) {
     const { gain, totals } = this;
     // The blessing alone is worth noting only now and then.
-    if (!gain.kills && gain.blessingSec < BLESSING_CHECK_SEC && !(this.stopped && gain.blessingSec)) return;
+    if (!gain.kills && gain.blessingSec < BLESSING_CHECK_SEC && !(all && gain.blessingSec)) return;
     this.gain = emptyHuntGain();
     const { dismantled } = this.host.gain(gain);
     totals.kills += gain.kills;

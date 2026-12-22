@@ -89,18 +89,7 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     }
     const watching = [...fighters].filter(([, f]) => stateOf(f) !== 'away');
     if (watching.length) {
-      const data = encodeWorld({
-        t: now,
-        scrollX: world.scrollX,
-        stage: world.stage,
-        bossCountdown: world.bossCountdown,
-        advancing: started && world.advancing,
-        size: world.size,
-        speed: world.speed,
-        enemies: [...world.enemies],
-        seats: [...fighters.values()].map((f) => ({ seat: f.seat, x: f.x, y: f.y, facing: f.facing, moving: f.moving, hp: f.hp, state: stateOf(f), seq: f.seq })),
-        events,
-      });
+      const data = worldNow(now);
       for (const [id, f] of watching) {
         send(id, data);
         if (!f.owed.length || now - f.toldAt < REPEAT_KILLS_MS) continue;
@@ -110,6 +99,21 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     }
     events = [];
   }
+
+  /** The dungeon as everyone is told of it. */
+  const worldNow = (now: number) =>
+    encodeWorld({
+      t: now,
+      scrollX: world.scrollX,
+      stage: world.stage,
+      bossCountdown: world.bossCountdown,
+      advancing: started && world.advancing,
+      size: world.size,
+      speed: world.speed,
+      enemies: [...world.enemies],
+      seats: [...fighters.values()].map((f) => ({ seat: f.seat, x: f.x, y: f.y, facing: f.facing, moving: f.moving, hp: f.hp, state: stateOf(f), seq: f.seq })),
+      events,
+    });
   const timer = setInterval(tick, PARTY_SEND_MS);
 
   return {
@@ -143,8 +147,16 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     setSpeed(speed: 1 | 2) {
       world.setSpeed(speed);
     },
+    /** They leave; whatever they still have to get comes along. */
     remove(id: string) {
+      const owed = fighters.get(id)?.owed;
+      if (owed?.length) send(id, encodeOwedKills(owed));
       fighters.delete(id);
+    },
+    /** For someone who may have missed the end: how it stood, and what they still have to get. */
+    lastWords(id: string): string[] {
+      const owed = fighters.get(id)?.owed;
+      return [worldNow(Date.now()), ...(owed?.length ? [encodeOwedKills(owed)] : [])];
     },
     /** Ends it. The last player continues alone from this final state. */
     stop() {

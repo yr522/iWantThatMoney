@@ -195,6 +195,7 @@ export class DungeonScene implements HuntView {
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.releaseKeys);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.onVisibility();
     this.app.ticker.add(this.update, this);
@@ -906,10 +907,15 @@ export class DungeonScene implements HuntView {
   public setInputLocked(locked: boolean) {
     this.inputLocked = locked;
     this.engine.setInputLocked(locked);
-    if (!locked) return;
+    if (locked) this.releaseKeys();
+  }
+
+  /** Also when the page loses the keyboard: it never hears of the keys being let go. */
+  private readonly releaseKeys = () => {
     this.keys.clear();
     this.virtualDir = { x: 0, y: 0 };
-  }
+    this.engine.setSteer(0, 0);
+  };
 
   public setVirtualMove(dx: number, dy: number) {
     this.virtualDir = { x: dx, y: dy };
@@ -1151,6 +1157,7 @@ export class DungeonScene implements HuntView {
     this.destroyed = true;
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.releaseKeys);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.app.ticker.remove(this.update, this);
     this.engine.setView(null);

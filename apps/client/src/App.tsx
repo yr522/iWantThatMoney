@@ -296,6 +296,7 @@ export function App({ online }: AppProps) {
   // The hunt belongs to the app, not to a screen: it goes on in the plaza and behind other tabs (docs/27-background-hunt.md).
   const [hunt, setHunt] = useState<HuntSession | null>(null);
   const huntRef = useRef<HuntSession | null>(null);
+  const endedHuntRef = useRef<HuntSession | null>(null);
   const [refusal, setRefusal] = useState<{ text: string } | null>(null);
   /** Whether `action` is possible right now, by the table in shared/huntPolicy.ts. Says so when it is not. */
   const mayDo = useCallback((action: GameAction): boolean => {
@@ -948,7 +949,8 @@ export function App({ online }: AppProps) {
       onPartyLeft: (id) => huntRef.current?.memberLeft(id),
       onPartyChat: (id, text) => huntRef.current?.memberChat(id, text),
       onPartyWorld: (state) => huntRef.current?.receiveWorld(state),
-      onPartyKills: (kills) => huntRef.current?.receiveKills(kills),
+      // The last ones may come right after the hunt ended here.
+      onPartyKills: (kills) => (huntRef.current?.engine.hadParty ? huntRef.current : endedHuntRef.current)?.receiveKills(kills),
       onPartyArt: (id) => huntRef.current?.loadArt(id),
       onMail: () => {
         refreshLetters();
@@ -995,7 +997,13 @@ export function App({ online }: AppProps) {
   useEffect(() => {
     if (saveStatus[0] === 'stopped') huntRef.current?.stop();
   }, [saveStatus]);
-  useEffect(() => () => huntRef.current?.stop(), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(matchTimerRef.current);
+      huntRef.current?.stop();
+    },
+    [],
+  );
 
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
@@ -1147,6 +1155,7 @@ export function App({ online }: AppProps) {
               plaza: scene,
               dungeon: dungeonSceneRef.current,
               boss: bossSceneRef.current,
+              hunt: huntRef.current,
             };
           }
         } catch (err) {
@@ -1639,6 +1648,7 @@ export function App({ online }: AppProps) {
   /** Everything earned already belongs to the character, so there is nothing to settle. */
   const handleEndHunt = () => {
     huntRef.current?.stop();
+    endedHuntRef.current = huntRef.current;
     huntRef.current = null;
     netRef.current?.leaveDungeon();
     setHunt(null);

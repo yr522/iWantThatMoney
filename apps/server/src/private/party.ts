@@ -31,6 +31,8 @@ interface Member {
   view: HuntView;
   /** Their game really started this run; until then it may have been called off on their side. */
   begun: boolean;
+  /** How the shared dungeon ended, for when the connection was lost at that moment. */
+  missed?: string[];
   away?: NodeJS.Timeout;
 }
 
@@ -221,6 +223,7 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     party.hunt?.remove(id);
     if (party.members.size < 2) {
       party.hunt?.stop();
+      for (const [memberId, m] of party.members) m.missed = party.hunt?.lastWords(memberId);
       party.hunt = undefined;
     }
     for (const memberId of party.members.keys()) send(memberId, { type: 'party_member_left', id });
@@ -276,6 +279,8 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
       if (member.playId !== connected(id)?.playId) return void leave(id);
       clearTimeout(member.away);
       member.away = undefined;
+      // Before the news that nobody is left. Told twice does no harm.
+      for (const data of member.missed ?? []) sendRaw(id, data);
       return viewOf(party, id);
     },
     /** Signed out or moved to another tab: also ends runs whose connection is lost right now. */

@@ -1174,6 +1174,7 @@ export class Field25DScene implements PlazaSceneController {
       startWorld,
     );
     this.actors.set(profile.id, this.selfActor);
+    this.setSelfFighting(this.opts.fighting);
   }
 
   private upsertActor(snapshot: PlazaPlayerSnapshot & { lines?: string[]; action?: TownAction; greet?: string }) {

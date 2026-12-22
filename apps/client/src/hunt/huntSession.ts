@@ -103,7 +103,10 @@ export class HuntSession {
   // ---------- party ----------
 
   receiveWorld = (state: PartyWorldState) => this.engine.receiveWorld(state);
-  receiveKills = (kills: OwedKill[]) => this.engine.receiveKills(kills);
+  receiveKills(kills: OwedKill[]) {
+    this.engine.receiveKills(kills);
+    if (this.stopped) this.giveLight();
+  }
   memberChat = (id: string, text: string) => this.engine.memberChat(id, text);
   memberLeft = (id: string) => this.setMembers(this.members.filter((m) => m.id !== id));
 

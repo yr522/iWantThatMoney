@@ -95,6 +95,29 @@ describe('hunt engine', () => {
     assert.equal(Math.round(engine.activeSec), 20);
   });
 
+  it('is paid what the party still owed after it fell apart', () => {
+    const { engine } = start(hero('knight', 10), 'zone0_meadow', true);
+    engine.setMembers(0, []);
+    engine.receiveKills([{ n: 1, t: 0, x: 500, y: 430, isBoss: false, size: 2, rewardScale: 1 }]);
+    assert.equal(engine.totals.kills, 1);
+  });
+
+  it('gets up in time also while a question is open', () => {
+    const { engine, run } = start(hero('mage', 1), 'zone5_iris');
+    while (engine.reviveIn === null) run(0.5);
+    engine.setInputLocked(true);
+    run(REVIVE_SEC + 0.1);
+    assert.equal(engine.reviveIn, null);
+  });
+
+  it('notes the blessing used up to the end', () => {
+    const { engine, state, run } = start(hero('knight', 10));
+    engine.setAutoHunt(false);
+    run(7);
+    engine.stop();
+    assert.ok(Math.abs(state.profile.daylightBlessingSecUsed! - 7) < 0.2, String(state.profile.daylightBlessingSecUsed));
+  });
+
   it('earns nothing any more once stopped', () => {
     const { engine, state, run } = start(hero('knight', 10));
     run(60);
@@ -111,6 +134,8 @@ describe('hunt engine', () => {
     engine.receiveKills([kill(1), kill(2), kill(3)]);
     engine.stop();
     assert.equal(engine.totals.kills, 3);
+    engine.receiveKills([kill(3), kill(4)]);
+    assert.equal(engine.totals.kills, 4, 'what the server still owed when the hunt ended');
     assert.ok(state.profile.exp > 0 || state.profile.level > 10);
   });
 });

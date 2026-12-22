@@ -27,6 +27,10 @@ export interface PlazaSceneOptions {
   /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */
   onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
   profile: CharacterProfile;
+  /** This player's hunt goes on in the background. */
+  fighting: boolean;
+  /** Asked before gathering starts; says why when it is not allowed. */
+  mayGather: () => boolean;
   onEnterDungeon: () => void;
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
   /** Returns the assigned wire move sequence id when transmitted (2.5D mode), else null. */
@@ -64,6 +68,7 @@ export interface PlazaSceneController {
   setInputPaused(paused: boolean): void;
   syncRemotePlayers(list: PlazaPlayerSnapshot[]): void;
   updateSelfProfile(profile: CharacterProfile): void;
+  setSelfFighting(fighting: boolean): void;
   showChatBubble(senderId: string, text: string): void;
   playSelfEmote(emote: EmoteId): EmoteId | null;
   playRemoteEmote(id: string, emote: EmoteId | null): void;

@@ -1,7 +1,7 @@
 import type {
-  ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, InnHours, InnListing, InnRefusal, InnRental, PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
+  ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill, PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
 } from '@moratorium/shared';
-import { FIELD_MAPS, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
+import { FIELD_MAPS, decodeOwedKills, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
 
 export interface PlaceTransitionMeta {
@@ -63,6 +63,8 @@ export interface PlazaClientCallbacks {
   onPartyLeft: (playerId: string) => void;
   onPartyChat: (playerId: string, text: string) => void;
   onPartyWorld: (state: PartyWorldState) => void;
+  /** Kills this player is owed the reward of, until they are confirmed (partyWire.ts). */
+  onPartyKills: (kills: OwedKill[]) => void;
   /** A party member changed their pictures. */
   onPartyArt: (playerId: string) => void;
   /** A letter arrived, or may have arrived while disconnected. */
@@ -85,6 +87,7 @@ export class PlazaNetworkClient {
   private welcomed = false;
   private remoteMap = new Map<string, PlazaPlayerSnapshot>();
   private reconnectTimer: number | undefined;
+  private reconnectAt = Infinity;
   private failures = 0;
   /** Where this player stands now, and what the server was last told. */
   private position = '';
@@ -94,8 +97,10 @@ export class PlazaNetworkClient {
   /** The match being waited for. Answers to an older request are ignored. */
   private match: { ask: MatchAsk; request: number; zoneId?: DungeonZoneId; hosting?: boolean } | null = null;
   private requests = 0;
-  /** Where this player is hunting; the server takes them off the plaza meanwhile. */
+  /** Where this player is hunting. */
   private dungeon: DungeonZoneId | null = null;
+  /** Looking at the fight, the server takes them off the plaza meanwhile. */
+  private huntView: HuntView = 'combat';
   /** Room of the inn this player is in; 0 is the plaza. Told to the server when reconnecting. */
   private room = 0;
   private moving = false;
@@ -130,8 +135,18 @@ export class PlazaNetworkClient {
     this.desiredLegacy2D = !(field25D?.enabled ?? false);
   }
 
+  public get isConnected(): boolean {
+    return this.welcomed;
+  }
+
+  /** Reconnects when its time has come, for pages in the background, whose timers may be up to a minute late. */
+  public reconnectIfDue() {
+    if (Date.now() >= this.reconnectAt) this.connect();
+  }
+
   public connect() {
     window.clearTimeout(this.reconnectTimer);
+    this.reconnectAt = Infinity;
     let extra = '';
     if (!this.forcedLegacy && !this.desiredLegacy2D) {
       const def = FIELD_MAPS[this.desiredFieldId];
@@ -158,7 +173,9 @@ export class PlazaNetworkClient {
       if (ended) return this.cb.onEnded(ended);
       if (!hadWelcome) this.cb.onRefused();
       const base = RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)];
-      this.reconnectTimer = window.setTimeout(() => this.connect(), base * (0.75 + Math.random() * 0.5));
+      const delay = base * (0.75 + Math.random() * 0.5);
+      this.reconnectAt = Date.now() + delay;
+      this.reconnectTimer = window.setTimeout(() => this.connect(), delay);
     };
   }
 
@@ -183,11 +200,13 @@ export class PlazaNetworkClient {
         this.sendPosition();
       }
       if (this.sitting) this.send({ type: 'emote', emote: 'sit', ...(this.protocolHasPlaceSeq && { placeSeq: this.placeSeq }) });
-      const party = this.alone ? undefined : (data.party as Record<string, unknown> | undefined);
+      const party = data.party as Record<string, unknown> | undefined;
       if (this.dungeon) {
-        if (!party) this.send({ type: 'solo_dungeon', zoneId: this.dungeon });
-        this.cb.onPartySync(this.partyView(party));
+        if (party && !this.alone) this.tellHuntView();
+        else this.tellSolo();
+        this.cb.onPartySync(this.partyView(this.alone ? undefined : party));
       } else if (party) {
+        // The hunt ended here while there was no connection.
         this.send({ type: 'party_leave' });
       }
       this.askMatch();
@@ -316,6 +335,8 @@ export class PlazaNetworkClient {
       this.cb.onPartyChat(String(data.id ?? ''), data.text);
     } else if (data.type === 'party_world') {
       if (this.dungeon && !this.alone) this.cb.onPartyWorld(decodeWorld(data));
+    } else if (data.type === 'party_kills') {
+      this.cb.onPartyKills(decodeOwedKills(data));
     } else if (data.type === 'party_art') {
       this.cb.onPartyArt(String(data.id ?? ''));
     } else if (data.type === 'mail') {
@@ -415,6 +436,7 @@ export class PlazaNetworkClient {
     this.sentPosition = '';
     this.lastSentMoveKey = '';
     window.clearTimeout(this.reconnectTimer);
+    this.reconnectAt = Infinity;
     const old = this.ws;
     this.ws = null;
     this.welcomed = false;
@@ -495,21 +517,34 @@ export class PlazaNetworkClient {
     this.send({ type: 'match_cancel' });
   }
 
-  /** Hunting without a matched party. After a match has started this changes nothing. */
+  /** A hunt begins here: alone, or with the party that was just matched. */
   public enterDungeon(zoneId: DungeonZoneId) {
     this.cancelMatch();
     this.sitting = false;
-    if (this.dungeon) return;
+    this.huntView = 'combat';
+    if (this.dungeon) return this.tellHuntView();
     this.dungeon = zoneId;
     this.alone = true;
-    this.send({ type: 'solo_dungeon', zoneId });
+    this.tellSolo();
   }
+
+  /** To the plaza and its fields while the hunt goes on, or back to the fight. */
+  public setHuntView(view: HuntView) {
+    if (!this.dungeon || this.huntView === view) return;
+    this.huntView = view;
+    this.sitting = false;
+    this.sentPosition = '';
+    this.tellHuntView();
+  }
+
+  private tellHuntView = () => this.send({ type: 'hunt_view', view: this.huntView });
+  private tellSolo = () => this.send({ type: 'solo_dungeon', zoneId: this.dungeon, view: this.huntView });
 
   /** Goes on without the matched party. */
   public leaveParty() {
     if (!this.dungeon) return;
     this.alone = true;
-    this.send({ type: 'solo_dungeon', zoneId: this.dungeon });
+    this.tellSolo();
   }
 
   public leaveDungeon() {
@@ -601,6 +636,7 @@ export class PlazaNetworkClient {
 
   public disconnect() {
     window.clearTimeout(this.reconnectTimer);
+    this.reconnectAt = Infinity;
     const { ws } = this;
     this.ws = null;
     this.welcomed = false;

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  LogOut,
   Flame,
-  RotateCcw,
   FastForward,
   Backpack,
   Clock,
@@ -18,6 +18,7 @@ import { getSkillDef } from '@moratorium/shared';
 import type { DungeonHudSnapshot } from '../game/DungeonScene';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
+import { formatHuntTime } from './HuntStatus';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay } from './CombatHudShared';
 
 interface Props {
@@ -31,9 +32,12 @@ interface Props {
   onMpPotion: () => void;
   onToggleAuto: () => void;
   onToggleSpeed: () => void;
-  onTogglePause: () => void;
-  onExitPlaza: (claimReward: boolean) => void;
-  onRetry: () => void;
+  /** To the plaza while the fight goes on. Missing where that is not possible. */
+  onGoToPlaza?: () => void;
+  /** Where the player stood last and comes back to. */
+  outside: string;
+  /** Ends the hunt. */
+  onEndHunt: () => void;
   onSetPartySize: (size: 1 | 2 | 3 | 4) => void;
   onSendPartyChat: (text: string) => void;
   onInputLock?: (locked: boolean) => void;
@@ -64,8 +68,9 @@ export const DungeonHUD: React.FC<Props> = ({
   onMpPotion,
   onToggleAuto,
   onToggleSpeed,
-  onExitPlaza,
-  onRetry,
+  onGoToPlaza,
+  outside,
+  onEndHunt,
   onSetPartySize,
   onSendPartyChat,
   onInputLock,
@@ -80,8 +85,9 @@ export const DungeonHUD: React.FC<Props> = ({
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
 
   useEffect(() => {
-    onInputLock?.(exitConfirmOpen || hud.status !== 'fighting');
-  }, [exitConfirmOpen, hud.status, onInputLock]);
+    onInputLock?.(exitConfirmOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exitConfirmOpen]);
 
   // Distinguish PC (hover-only) vs Mobile/Touch (tap-toggle only)
   useEffect(() => {
@@ -100,8 +106,8 @@ export const DungeonHUD: React.FC<Props> = ({
   // Equipped loadout (slot index = key binding); empty slots are hidden.
   const skillKey = hud.skillIds.join('|');
   const skillSlots = useMemo(() => hud.skillIds.map((id) => getSkillDef(profile.classId, id)), [profile.classId, skillKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mm = String(Math.floor(hud.elapsedSec / 60)).padStart(2, '0');
-  const ss = String(hud.elapsedSec % 60).padStart(2, '0');
+  const { totals } = hud;
+  const isDown = hud.reviveIn !== null;
   const stageLabel = hud.bossName ? 'BOSS' : `${hud.stage}회차`;
   const leftMembers = hud.partyMembers.filter((m) => m.slot < 2);
   const rightMembers = hud.partyMembers.filter((m) => m.slot >= 2);
@@ -115,21 +121,13 @@ export const DungeonHUD: React.FC<Props> = ({
     setChat('');
   };
 
-  const handleRequestExit = () => {
-    if (hud.status === 'fighting') {
-      setExitConfirmOpen(true);
-    } else {
-      onExitPlaza(true);
-    }
-  };
-
   return (
     <div className={`pointer-events-none absolute inset-0 z-20 ${hidden ? 'invisible' : ''}`}>
       {/* ================= ULTIMATE CUT-IN ================= */}
       <SkillCutInOverlay cutIn={cutInOn ? hud.activeCutIn : null} />
 
       {/* ================= HUD CONTROLS ================= */}
-      <div className="absolute inset-0 z-20" inert={exitConfirmOpen || hud.status !== 'fighting' ? true : undefined}>
+      <div className="absolute inset-0 z-20" inert={exitConfirmOpen ? true : undefined}>
         {/* ---- Top-left: skill cut-ins on/off ---- */}
         <button
           type="button"
@@ -192,26 +190,38 @@ export const DungeonHUD: React.FC<Props> = ({
             )}
             <div className="flex items-center gap-1 text-white" title="소요 시간">
               <Clock className="w-3.5 h-3.5 text-[#EADFC6]" />
-              <span>{mm}:{ss}</span>
+              <span>{formatHuntTime(hud.elapsedSec)}</span>
             </div>
             <span className="w-px h-4 bg-white/15" />
             <div className="flex items-center gap-1 text-[#EADFC6]" title="획득 골드">
               <span className="text-[10px] font-extrabold text-[#EADFC6]/75">G</span>
-              <span>{formatCompactNum(hud.sessionGold)}</span>
+              <span>{formatCompactNum(totals.gold)}</span>
             </div>
             <span className="w-px h-4 bg-white/15" />
             <div className="flex items-center gap-1 text-[#A9D4FF]" title="획득 경험치">
               <span className="text-[10px] font-extrabold text-[#A9D4FF]/75">EXP</span>
-              <span>{formatCompactNum(hud.sessionExp)}</span>
+              <span>{formatCompactNum(totals.exp)}</span>
             </div>
           </div>
+          {onGoToPlaza && (
+            <button
+              type="button"
+              onClick={onGoToPlaza}
+              className="fantasy-btn-gold h-9 md:h-10 px-3 text-xs flex items-center gap-1 cursor-pointer"
+              title={`전투를 이어 두고 나갑니다(${outside}). AUTO가 켜집니다.`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {outside === '광장' ? '광장 가기' : '밖으로'}
+            </button>
+          )}
           <button
-            onClick={handleRequestExit}
-            className="fantasy-btn-gold h-9 md:h-10 px-3 text-xs flex items-center gap-1 cursor-pointer"
-            title="광장으로 돌아갑니다"
+            type="button"
+            onClick={() => setExitConfirmOpen(true)}
+            className="glass rounded-xl h-9 md:h-10 px-3 text-xs font-bold text-white/85 flex items-center gap-1 cursor-pointer"
+            title="전투를 끝냅니다"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            광장 복귀
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="max-sm:hidden">전투 종료</span>
           </button>
         </div>
 
@@ -304,7 +314,7 @@ export const DungeonHUD: React.FC<Props> = ({
 
           {hud.reconnecting && (
             <div role="status" className="glass glass-pill px-4 py-1.5 text-xs font-bold text-[#FFE07A] whitespace-nowrap">
-              파티와 다시 연결하는 중이에요
+              {hud.matched ? '파티와 다시 연결하는 중이에요' : '서버와 다시 연결되면 이어서 싸워요'}
             </div>
           )}
 
@@ -347,7 +357,7 @@ export const DungeonHUD: React.FC<Props> = ({
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 short:bottom-2! flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)] short:max-w-[calc(100vw-12rem)]!">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
           <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#EADFC6] tabular-nums mr-1">
-            {preview && <span>처치 {hud.sessionKills} · 보스 {hud.bossDefeatedCount} · 물약 구매 {hud.potionGoldSpent}G</span>}
+            {preview && <span>처치 {totals.kills} · 보스 {totals.bossKills} · 물약 구매 {totals.potionGoldSpent}G</span>}
             <Backpack className="w-3.5 h-3.5" />
             <span>{hud.bagCount}/{hud.bagMax}</span>
           </div>
@@ -482,34 +492,42 @@ export const DungeonHUD: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Early Exit Confirmation Modal (shows accumulated rewards before returning to Plaza) */}
-      {exitConfirmOpen && hud.status === 'fighting' && (
+      {/* Down: everyone gets up again after the same time (docs/27-background-hunt.md) */}
+      {isDown && !exitConfirmOpen && (
+        <div role="status" className="pointer-events-none absolute left-1/2 top-[34%] z-30 -translate-x-1/2 -translate-y-1/2 glass glass-strong rounded-2xl px-6 py-4 text-center">
+          <div className="text-sm font-bold text-[#FFB3BF]">쓰러졌어요</div>
+          <div className="mt-1 text-lg font-extrabold text-white tabular-nums">{hud.reviveIn}초 뒤에 다시 일어나요</div>
+        </div>
+      )}
+
+      {/* Ending asks first and shows what the hunt brought in so far */}
+      {exitConfirmOpen && (
         <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
             <div className="eyebrow">Exit Dungeon</div>
             <h3 className="font-editorial text-2xl md:text-3xl text-[#1E1E1E]">중도 퇴장하시겠습니까?</h3>
             <p className="text-xs text-[#4A453D] leading-relaxed">
-              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <>지금까지 <strong className="text-[#1E1E1E]">{hud.zoneName} ({stageLabel})</strong>에서 획득한 전리품을 정산하고 광장으로 돌아갑니다.</>}
+              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <><strong className="text-[#1E1E1E]">{hud.zoneName} ({stageLabel})</strong> 전투를 끝내고 나갑니다({outside}). 아래 보상은 이미 받았어요.</>}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>
                 <div className="text-[10px] text-[#6B7280] font-bold">획득 골드</div>
-                <div className="font-extrabold text-[#B45309] tabular-nums">+{hud.sessionGold.toLocaleString()}G</div>
+                <div className="font-extrabold text-[#B45309] tabular-nums">+{totals.gold.toLocaleString()}G</div>
               </div>
               <div>
                 <div className="text-[10px] text-[#6B7280] font-bold">획득 경험치</div>
-                <div className="font-extrabold text-[#1D4ED8] tabular-nums">+{hud.sessionExp.toLocaleString()}</div>
+                <div className="font-extrabold text-[#1D4ED8] tabular-nums">+{totals.exp.toLocaleString()}</div>
               </div>
               <div>
                 <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
                 <div className="font-extrabold text-[#1E1E1E] tabular-nums">
-                  +{hud.sessionLight} / +{hud.sessionStones}
+                  +{totals.light} / +{totals.stones}
                 </div>
               </div>
             </div>
-            {hud.potionGoldSpent > 0 && (
+            {totals.potionGoldSpent > 0 && (
               <div className="text-[11px] font-bold text-[#6B7280] mb-3 text-right tabular-nums">
-                물약 자동 구매 −{hud.potionGoldSpent.toLocaleString()}G (구매 즉시 차감)
+                물약 자동 구매 −{totals.potionGoldSpent.toLocaleString()}G (구매 즉시 차감)
               </div>
             )}
             <div className="flex gap-2">
@@ -522,56 +540,11 @@ export const DungeonHUD: React.FC<Props> = ({
               <button
                 onClick={() => {
                   setExitConfirmOpen(false);
-                  onExitPlaza(true);
+                  onEndHunt();
                 }}
                 className="flex-1 fantasy-btn-gold h-11 text-sm cursor-pointer"
               >
-                {preview ? '치트 종료' : '정산 후 퇴장'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Defeat overlay (cream editorial, with full reward summary) */}
-      {hud.status === 'defeat' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 bg-[#121212]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="fantasy-panel w-full max-w-md p-6 text-center space-y-4">
-            <div className="eyebrow">Defeated</div>
-            <h3 className="font-editorial text-3xl text-[#1E1E1E]">전투 불능</h3>
-            <p className="text-xs text-[#4A453D] leading-relaxed">
-              {preview ? '치트 전리품은 저장되지 않습니다. 재도전하면 테스트 소지품이 초기화됩니다.' : '지금까지 모은 전리품을 정산하고 광장으로 돌아가거나 같은 던전에 다시 도전합니다.'}
-            </p>
-            <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
-              <div>
-                <div className="text-[10px] text-[#6B7280] font-bold">획득 골드</div>
-                <div className="font-extrabold text-[#B45309] tabular-nums">+{hud.sessionGold.toLocaleString()}G</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[#6B7280] font-bold">획득 경험치</div>
-                <div className="font-extrabold text-[#1D4ED8] tabular-nums">+{hud.sessionExp.toLocaleString()}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[#6B7280] font-bold">잔광 / 강화석</div>
-                <div className="font-extrabold text-[#1E1E1E] tabular-nums">
-                  +{hud.sessionLight} / +{hud.sessionStones}
-                </div>
-              </div>
-            </div>
-            {hud.potionGoldSpent > 0 && (
-              <div className="text-[11px] font-bold text-[#6B7280] mb-3 text-right tabular-nums">
-                물약 자동 구매 −{hud.potionGoldSpent.toLocaleString()}G (구매 즉시 차감)
-              </div>
-            )}
-            <div className="flex gap-2">
-              <button onClick={() => onExitPlaza(true)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
-                {preview ? '치트 종료' : '보상 정산 후 광장'}
-              </button>
-              <button
-                onClick={onRetry}
-                className="flex-1 fantasy-btn-gold h-12 text-sm flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" /> {preview ? '치트 재도전' : '정산 후 재도전'}
+                {preview ? '치트 종료' : '전투 종료'}
               </button>
             </div>
           </div>

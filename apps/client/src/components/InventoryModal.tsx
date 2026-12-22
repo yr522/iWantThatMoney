@@ -32,7 +32,7 @@ interface Props extends BagActions {
   onEquip: (item: EquipmentItem) => void;
   onUnequip: (slot: EquipSlot) => void;
   /** Equip the highest combat-power loadout; returns how many slots changed and the power before/after. */
-  onAutoEquip: () => { changed: number; before: number; after: number };
+  onAutoEquip: () => { changed: number; before: number; after: number } | null;
   onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: (maxRarity: ItemRarity) => void;
@@ -109,6 +109,7 @@ export const InventoryModal: React.FC<Props> = ({
 
   const handleAutoEquip = () => {
     const r = onAutoEquip();
+    if (!r) return;
     setBagNotice(
       r.changed > 0
         ? { text: `${r.changed}개 부위 교체 · 전투력 ${r.before.toLocaleString()} → ${r.after.toLocaleString()}`, good: true, id: Date.now() }

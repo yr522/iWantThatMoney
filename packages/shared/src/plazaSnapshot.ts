@@ -140,6 +140,7 @@ export function sanitizePlazaSnapshot(raw: unknown): PlazaPlayerSnapshot | null 
   };
   const power = sanitizeCombatPower(raw.combatPower);
   if (power !== undefined) snap.combatPower = power;
+  if (raw.fighting === true) snap.fighting = true;
   if (typeof raw.chatBubble === 'string') snap.chatBubble = raw.chatBubble.slice(0, 140);
   return snap;
 }

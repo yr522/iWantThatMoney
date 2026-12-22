@@ -12,6 +12,8 @@ type Props = RewardMailProps & {
   compose: boolean;
   save: (p:CharacterProfile)=>void;
   session?: OnlineSession;
+  /** Asked before anything is sent, taken or thrown away; says why when it is not allowed. */
+  mayTransact: () => boolean;
   onClose: () => void;
 };
 type View = 'read'|'reward'|'write';
@@ -21,7 +23,7 @@ const quiet='rounded-[var(--ui-radius)] border border-ui-line-strong bg-ui-panel
 const blank:Draft={to:'',title:'',body:'',items:[],paper:'plain'};
 const shortDate=(at:number)=>{const d=new Date(at);return `${d.getMonth()+1}.${d.getDate()}`;};
 
-export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:Props) {
+export function PostOffice({profile:p,compose,save,session,mayTransact,onClose,...rewards}:Props) {
   const [view,setView]=useState<View>(compose?'write':'reward');
   const [draft,setDraft]=useState<Draft>(blank);
   const [selected,setSelected]=useState('');
@@ -44,7 +46,7 @@ export function PostOffice({profile:p,compose,save,session,onClose,...rewards}:P
     update({items});
   };
   const transact=async(action:'send'|'claim'|'remove')=>{
-    if(busy) return;
+    if(busy || !mayTransact()) return;
     setBusy(true);setNotice('');
     try {
       let next:CharacterProfile;

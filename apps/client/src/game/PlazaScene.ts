@@ -31,6 +31,7 @@ import {
   type ServerPositionCorrection,
 } from './plazaSceneTypes';
 export type { LightingMode, PlazaSceneOptions } from './plazaSceneTypes';
+import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 
 interface AvatarActor {
   id: string;
@@ -38,6 +39,8 @@ interface AvatarActor {
   sprite: PIXI.Sprite;
   nameEl: HTMLDivElement;
   bubbleEl: HTMLDivElement;
+  /** Present while a hunt of theirs goes on. */
+  markEl?: HTMLDivElement;
   bubbleTimer: number;
   x: number;
   y: number;
@@ -609,6 +612,11 @@ export class PlazaScene implements PlazaSceneController {
       },
     );
     this.actors.set(profile.id, this.selfActor);
+    this.setSelfFighting(this.opts.fighting);
+  }
+
+  public setSelfFighting(fighting: boolean) {
+    if (this.selfActor) updateFightingMark(this.selfActor, fighting, this.overlayEl);
   }
 
   public updateSelfProfile(profile: CharacterProfile) {
@@ -638,9 +646,11 @@ export class PlazaScene implements PlazaSceneController {
       const created = this.createActor(snapshot);
       created.container.visible = !this.blockedIds.has(snapshot.id);
       this.actors.set(snapshot.id, created);
+      updateFightingMark(created, Boolean(snapshot.fighting), this.overlayEl);
       return;
     }
     if (!snapshot.isNpc) existing.nameEl.textContent = playerLabel(snapshot);
+    updateFightingMark(existing, Boolean(snapshot.fighting), this.overlayEl);
     existing.targetX = snapshot.x;
     existing.targetY = snapshot.y;
     existing.facing = snapshot.facing;
@@ -675,6 +685,7 @@ export class PlazaScene implements PlazaSceneController {
         this.destroyActorTextures(actor);
         actor.heartFx?.destroy();
         actor.nameEl.remove();
+        actor.markEl?.remove();
         actor.bubbleEl.remove();
         this.actorLayer.removeChild(actor.container);
         actor.container.destroy({ children: true });
@@ -974,11 +985,13 @@ export class PlazaScene implements PlazaSceneController {
         actor.nameEl.style.visibility = 'hidden';
       }
 
+      const height = actor.isCustomSprite && actor.emote === 'sit' ? CUSTOM_SIT_BUBBLE_HEIGHT : BUBBLE_HEIGHT;
+      const headY = sy - height * effectiveScale;
+      if (actor.markEl) placeFightingMark(actor.markEl, visible ? { x: sx, y: headY } : null, z + 900);
       if (actor.bubbleTimer > 0) {
         if (visible) {
           actor.bubbleEl.style.visibility = 'visible';
-          const height = actor.isCustomSprite && actor.emote === 'sit' ? CUSTOM_SIT_BUBBLE_HEIGHT : BUBBLE_HEIGHT;
-          actor.bubbleEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - height * effectiveScale).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          actor.bubbleEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(headY - (actor.markEl ? FIGHTING_MARK_PX : 0)).toFixed(1)}px, 0) translate(-50%, -100%)`;
           actor.bubbleEl.style.zIndex = String(z + 1000);
         } else {
           actor.bubbleEl.style.visibility = 'hidden';
@@ -1066,6 +1079,7 @@ export class PlazaScene implements PlazaSceneController {
       this.destroyActorTextures(actor);
       actor.heartFx?.destroy();
       actor.nameEl.remove();
+        actor.markEl?.remove();
       actor.bubbleEl.remove();
     }
     this.actors.clear();

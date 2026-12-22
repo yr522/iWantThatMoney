@@ -397,6 +397,8 @@ export interface PlazaPlayerSnapshot {
   chatBubble?: string | null;
   appearance: AvatarAppearance;
   isNpc?: boolean;
+  /** A hunt runs in the background while they are here. */
+  fighting?: boolean;
 }
 
 export type DungeonZoneId =

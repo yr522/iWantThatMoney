@@ -60,6 +60,8 @@ export interface PartyAct {
   attacks: number;
   /** A healer's healing, as a share of max HP, for everyone else. */
   heal: number;
+  /** The last OwedKill that was paid out here. */
+  paid: number;
 }
 
 export function encodeAct(a: PartyAct): object {
@@ -73,6 +75,7 @@ export function encodeAct(a: PartyAct): object {
     s: a.casts.length ? a.casts.map((c) => [c.skillId, Math.round(c.x), Math.round(c.y), c.facing]) : undefined,
     a: a.attacks || undefined,
     g: a.heal ? Math.round(a.heal * 1000) / 1000 : undefined,
+    k: a.paid || undefined,
   };
 }
 
@@ -113,10 +116,33 @@ export function decodeAct(raw: Record<string, unknown>, classId: StarterClassId)
     casts,
     attacks: typeof raw.a === 'number' ? clamp(Math.floor(raw.a) || 0, 0, MAX_ATTACKS) : 0,
     heal,
+    paid: Number.isSafeInteger(raw.k) ? (raw.k as number) : 0,
   };
 }
 
 // ---------- server → player ----------
+
+/**
+ * A kill this player is owed the reward of. Told apart from what the screen shows and repeated until the player confirms
+ * its number, so a reward is neither lost nor paid twice when the connection drops (docs/27-background-hunt.md §3-3).
+ */
+export interface OwedKill {
+  /** Counts up per player. */
+  n: number;
+  /** Server clock in ms, as in PartyWorldState. */
+  t: number;
+  x: number;
+  y: number;
+  isBoss: boolean;
+  size: PartySize;
+  rewardScale: number;
+}
+
+export const encodeOwedKills = (kills: readonly OwedKill[]): string =>
+  JSON.stringify({ type: 'party_kills', k: kills.map((k) => [k.n, k.t, Math.round(k.x), Math.round(k.y), +k.isBoss, k.size, round1(k.rewardScale)]) });
+
+export const decodeOwedKills = (raw: Record<string, unknown>): OwedKill[] =>
+  (raw.k as number[][]).map(([n, t, x, y, boss, size, rewardScale]) => ({ n, t, x, y, isBoss: boss === 1, size: size as PartySize, rewardScale }));
 
 export interface SeatView {
   seat: Seat;
@@ -178,6 +204,7 @@ function encodeEvent(e: PartyEvent): Array<string | number> {
     case 'attack': return ['a', e.seat];
     case 'heal': return ['g', e.seat, e.share];
     case 'boss': return ['b'];
+    case 'retreat': return ['w', +e.boss];
     case 'enraged': return ['r', Math.round(e.x), Math.round(e.y)];
     case 'strike': return ['t', Math.round(e.x), Math.round(e.y), e.radius, e.atk, Math.round(e.fromX)];
     case 'kill': return ['k', Math.round(e.x), Math.round(e.y), +e.isBoss, e.size, round1(e.rewardScale), ...e.seats];
@@ -193,6 +220,7 @@ function decodeEvent(row: Array<string | number>): PartyEvent | null {
     case 'a': return { type: 'attack', seat };
     case 'g': return { type: 'heal', seat, share: v[1] };
     case 'b': return { type: 'boss' };
+    case 'w': return { type: 'retreat', boss: v[0] === 1 };
     case 'r': return { type: 'enraged', x: v[0], y: v[1] };
     case 't': return { type: 'strike', x: v[0], y: v[1], radius: v[2], atk: v[3], fromX: v[4] };
     case 'k': return { type: 'kill', x: v[0], y: v[1], isBoss: v[2] === 1, size: v[3] as PartySize, rewardScale: v[4], seats: v.slice(5) as Seat[] };

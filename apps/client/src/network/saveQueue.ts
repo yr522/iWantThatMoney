@@ -44,6 +44,9 @@ export class SaveQueue<T> {
   private lastJson = '';
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** When `timer` should have run. */
+  private dueAt = 0;
+  private paceMs: number;
   private failures = 0;
   private held = false;
   private exclusivePending = false;
@@ -53,6 +56,7 @@ export class SaveQueue<T> {
 
   constructor(private readonly opts: Options<T>) {
     this.version = opts.version;
+    this.paceMs = opts.delayMs ?? 1000;
     if (opts.restored) {
       this.sending = opts.restored.sending;
       this.latest = opts.restored.latest;
@@ -67,7 +71,7 @@ export class SaveQueue<T> {
     this.latest = data;
     this.persist();
     // Throttled rather than debounced: constant changes must still be saved. A retry in progress keeps its own pace.
-    if (!this.timer && !this.running) this.arm(this.opts.delayMs ?? 1000);
+    if (!this.timer && !this.running) this.arm(this.paceMs);
   }
 
   /** Resolves once everything scheduled so far is stored; rejects on the first failure. */
@@ -79,6 +83,22 @@ export class SaveQueue<T> {
     await this.running;
     if (!this.held && (this.sending || this.latest !== undefined)) return this.flush();
     if (this.refused) throw this.refused.err;
+  }
+
+  /** Time between saves while changes keep coming. What is waiting is stored on the device meanwhile. */
+  setPace(ms: number) {
+    this.paceMs = ms;
+    if (this.timer && !this.failures && this.dueAt > Date.now() + ms) this.arm(ms);
+  }
+
+  /** Runs a save whose time has come. For pages in the background, whose timers may be up to a minute late. */
+  saveIfDue() {
+    if (this.timer && Date.now() >= this.dueAt) this.onTimer();
+  }
+
+  /** An action that replaces the character is under way. */
+  get isBusy(): boolean {
+    return this.held || this.exclusivePending;
   }
 
   /** Tries now, e.g. when the connection is back or the page is being hidden. Failures show up in the status. */
@@ -129,7 +149,8 @@ export class SaveQueue<T> {
     this.opts.onStatus('stopped', err);
   }
 
-  private async drain() {
+  /** `once`: one save, and what came meanwhile waits for its turn. */
+  private async drain(once = false) {
     while (!this.stopped && !this.held) {
       if (!this.sending) {
         if (this.latest === undefined) break;
@@ -150,7 +171,7 @@ export class SaveQueue<T> {
           this.sending = undefined;
           this.persist();
           this.report('rejected', err);
-          if (this.latest !== undefined) this.arm(this.opts.delayMs ?? 1000);
+          if (this.latest !== undefined) this.arm(this.paceMs);
         } else {
           this.stop(err);
         }
@@ -161,6 +182,7 @@ export class SaveQueue<T> {
       this.refused = null;
       this.persist();
       this.report('saved');
+      if (once) break;
     }
   }
 
@@ -170,10 +192,20 @@ export class SaveQueue<T> {
 
   private arm(ms: number) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      this.saveSoon();
-    }, ms);
+    this.dueAt = Date.now() + ms;
+    this.timer = setTimeout(() => this.onTimer(), ms);
+  }
+
+  private onTimer() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.stopped || this.held || this.running || !(this.sending || this.latest !== undefined)) return;
+    this.running = this.drain(true)
+      .catch(() => {}) // shows up in the status
+      .finally(() => {
+        this.running = null;
+        if (this.latest !== undefined && !this.timer && !this.stopped && !this.held) this.arm(this.paceMs);
+      });
   }
 
   private backoff(failures: number) {

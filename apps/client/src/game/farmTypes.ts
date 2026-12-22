@@ -54,6 +54,8 @@ export interface FarmBackend {
 /** What the scene owner (App) gives Field25DScene for the farm. `remote` is absent in the public/solo demo. */
 export interface FarmHost {
   remote?: FarmBackend;
+  /** Asked before anything is done here; says why when it is not allowed. */
+  mayAct?: () => boolean;
   /** Latest profile: demo mode reads gold from it. */
   getProfile: () => CharacterProfile;
   /** Demo mode only: apply a local profile change (gold, materials, life EXP). */

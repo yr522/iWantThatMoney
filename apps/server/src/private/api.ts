@@ -1,8 +1,8 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
-  type BossId, type CharacterProfile, type QuestState, type ReportReason, type StarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  type BossId, type CharacterProfile, type GameAction, type QuestState, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
   ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, renewRecoveryCode, signedOut, signup, startPlay,
@@ -217,6 +217,10 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     res.json(await recordClear(db, readSessionCookie(config, req), parse(clearBody, req.body)));
   }));
 
+  /** 400 rather than 409, which tells the game that this tab is outdated. */
+  const refuseWhileHunting = (playId: string, action: GameAction) => {
+    if (plaza.mayNot(playId, action)) throw new ApiError(400, 'hunting', HUNTING_REFUSAL);
+  };
   const sendMail = (res: Response, result: MailResult) => {
     if (result.recipientAccountId) plaza.notify(result.recipientAccountId, { type: 'mail' });
     res.json({ character: toClient(result.character), letters: result.letters });
@@ -228,13 +232,19 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     res.json({ letters: character ? await listLetters(db, character.id) : [] });
   }));
   app.post('/api/mail/send', route(async (req, res) => {
-    sendMail(res, await sendLetter(db, readSessionCookie(config, req), parse(sendBody, req.body), config.mailAttachments));
+    const body = parse(sendBody, req.body);
+    refuseWhileHunting(body.playId, 'mail');
+    sendMail(res, await sendLetter(db, readSessionCookie(config, req), body, config.mailAttachments));
   }));
   app.post('/api/mail/claim', route(async (req, res) => {
-    sendMail(res, await claimLetter(db, readSessionCookie(config, req), parse(claimBody, req.body)));
+    const body = parse(claimBody, req.body);
+    refuseWhileHunting(body.playId, 'mail');
+    sendMail(res, await claimLetter(db, readSessionCookie(config, req), body));
   }));
   app.post('/api/mail/remove', route(async (req, res) => {
-    sendMail(res, await removeLetter(db, readSessionCookie(config, req), parse(removeBody, req.body)));
+    const body = parse(removeBody, req.body);
+    refuseWhileHunting(body.playId, 'mail');
+    sendMail(res, await removeLetter(db, readSessionCookie(config, req), body));
   }));
 
   // Farm (docs/26-farm-design.md). Like every other route here it lives under /api.
@@ -247,7 +257,9 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   }));
   for (const action of ['buy', 'till', 'plant', 'water', 'harvest'] as const) {
     app.post(`/api/farm/${action}`, route(async (req, res) => {
-      const out = await farm[action](db, readSessionCookie(config, req), parse(farmBody, req.body));
+      const body = parse(farmBody, req.body);
+      refuseWhileHunting(body.playId, 'farm');
+      const out = await farm[action](db, readSessionCookie(config, req), body);
       res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
     }));
   }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DUNGEON_ZONES, PARTY_MAX, type DungeonRoom, type DungeonZoneId, type PlazaPlayerSnapshot, type RoomRefusal, type Seat } from '@moratorium/shared';
+import { DUNGEON_ZONES, PARTY_MAX, type DungeonRoom, type DungeonZoneId, type HuntView, type PlazaPlayerSnapshot, type RoomRefusal, type Seat } from '@moratorium/shared';
 import { createHunt, type Hunt } from './hunt.js';
 
 /** How long the first player of a room waits for others (docs/17-auto-match.md). */
@@ -8,6 +8,8 @@ export const MATCH_MS = 10_000;
 const PROBE_MS = 2_000;
 /** How long a lost connection keeps its place in a running party. */
 export const REJOIN_MS = 20_000;
+/** One entry per character at most, so this only guards against growing for ever. */
+const UNCLAIMED_MAX = 200;
 
 interface Room {
   id: string;
@@ -27,6 +29,12 @@ interface Member {
   /** Shown to others while the connection is lost. */
   info: PlazaPlayerSnapshot;
   seat: Seat;
+  /** Looking at the fight, or out in the plaza while it goes on (docs/27-background-hunt.md). */
+  view: HuntView;
+  /** Their game really started this run; until then it may have been called off on their side. */
+  begun: boolean;
+  /** How the shared dungeon ended, for when the connection was lost at that moment. */
+  missed?: string[];
   away?: NodeJS.Timeout;
 }
 
@@ -50,8 +58,8 @@ interface Deps {
   send: (characterId: string, payload: unknown) => void;
   /** Sends an already encoded message. */
   sendRaw: (characterId: string, data: string) => void;
-  /** The character left the plaza for a dungeon. */
-  onEnter: (characterId: string) => void;
+  /** The character started to hunt, and with the view `combat` left the plaza for it. */
+  onEnter: (characterId: string, view: HuntView) => void;
   /** The list of rooms made by players changed. */
   onRooms: () => void;
 }
@@ -66,6 +74,7 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
   const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
   const partyOf = new Map<string, Party>();
+  const memberOf = (id: string) => partyOf.get(id)?.members.get(id);
 
   /** The party as one of its members is told: the others, and everyone's seat. */
   const viewOf = (party: Party, forId: string) => ({
@@ -120,18 +129,18 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     if (room.host) onRooms();
   }
 
-  function start(zoneId: DungeonZoneId, ids: string[]) {
+  function start(zoneId: DungeonZoneId, ids: string[], view: HuntView = 'combat') {
     const party: Party = { zoneId, members: new Map() };
     for (const id of ids) {
       const player = connected(id);
-      if (player) party.members.set(id, { ...player, seat: party.members.size as Seat });
+      if (player) party.members.set(id, { ...player, seat: party.members.size as Seat, view, begun: false });
     }
     if (party.members.size > 1) {
       party.hunt = createHunt(zoneId, [...party.members].map(([id, m]) => ({ id, seat: m.seat, classId: m.info.classId })), sendRaw);
     }
     for (const id of party.members.keys()) {
       partyOf.set(id, party);
-      onEnter(id);
+      onEnter(id, view);
     }
     return party;
   }
@@ -205,17 +214,27 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     return others.length > 0;
   }
 
+  /** Rewards of players whose place was given away while they had no connection, for when that tab comes back. */
+  const unclaimed = new Map<string, { playId: string; data: string[] }>();
+
   /** Returns whether the character was in a dungeon. */
   function leave(id: string): boolean {
     cancel(id);
     const party = partyOf.get(id);
     if (!party) return false;
-    clearTimeout(party.members.get(id)?.away);
+    const member = party.members.get(id);
+    clearTimeout(member?.away);
+    if (member && !connected(id)) {
+      const data = member.missed ?? party.hunt?.lastWords(id) ?? [];
+      if (data.length) unclaimed.set(id, { playId: member.playId, data });
+      if (unclaimed.size > UNCLAIMED_MAX) unclaimed.delete(unclaimed.keys().next().value!);
+    }
     party.members.delete(id);
     partyOf.delete(id);
     party.hunt?.remove(id);
     if (party.members.size < 2) {
       party.hunt?.stop();
+      for (const [memberId, m] of party.members) m.missed = party.hunt?.lastWords(memberId);
       party.hunt = undefined;
     }
     for (const memberId of party.members.keys()) send(memberId, { type: 'party_member_left', id });
@@ -232,29 +251,50 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     leave,
     toOthers,
     huntOf: (id: string) => partyOf.get(id)?.hunt,
-    inDungeon: (id: string) => partyOf.has(id),
+    /** In a dungeon run, whatever they look at. */
+    hunting: (id: string) => partyOf.has(id),
+    huntingInTab: (playId: string) => [...partyOf].some(([id, party]) => party.members.get(id)?.playId === playId),
+    /** Looking at the fight, so not standing in the plaza. */
+    inCombatView: (id: string) => memberOf(id)?.view === 'combat',
+    begun: (id: string) => memberOf(id)?.begun ?? false,
+    /** Their game runs this hunt and shows `view`. Returns whether the view changed. */
+    setView(id: string, view: HuntView): boolean {
+      const member = memberOf(id);
+      if (!member) return false;
+      member.begun = true;
+      if (member.view === view) return false;
+      member.view = view;
+      return true;
+    },
     together: (a: string, b: string) => a === b || (partyOf.has(a) && partyOf.get(a) === partyOf.get(b)),
     /** A dungeon run without matching, or one whose party no longer exists. */
-    enterAlone(id: string, zoneId: DungeonZoneId) {
+    enterAlone(id: string, zoneId: DungeonZoneId, view: HuntView) {
       leave(id);
-      start(zoneId, [id]);
+      start(zoneId, [id], view);
+      const member = memberOf(id);
+      if (member) member.begun = true;
     },
     /** The connection was lost: a waiting place is given up, a running party is kept for a moment. */
     lost(id: string) {
       cancel(id);
-      const member = partyOf.get(id)?.members.get(id);
+      const member = memberOf(id);
       if (!member) return;
       clearTimeout(member.away);
       member.away = setTimeout(() => leave(id), rejoinMs);
     },
     /** A character connected. Returns the run it is still part of, if this tab started it. */
     resume(id: string) {
+      const late = unclaimed.get(id);
+      unclaimed.delete(id);
+      if (late?.playId === connected(id)?.playId) for (const data of late?.data ?? []) sendRaw(id, data);
       const party = partyOf.get(id);
       const member = party?.members.get(id);
       if (!party || !member) return undefined;
       if (member.playId !== connected(id)?.playId) return void leave(id);
       clearTimeout(member.away);
       member.away = undefined;
+      // Before the news that nobody is left. Told twice does no harm.
+      for (const data of member.missed ?? []) sendRaw(id, data);
       return viewOf(party, id);
     },
     /** Signed out or moved to another tab: also ends runs whose connection is lost right now. */

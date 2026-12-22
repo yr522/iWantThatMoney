@@ -47,6 +47,8 @@ import type { FishingHudSnapshot } from '../game/fishingController';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 import { formatLeft, useNow } from './time';
+import { HuntTime } from './HuntStatus';
+import type { HuntSession } from '../hunt/huntSession';
 
 export interface InnStay {
   room: number;
@@ -92,6 +94,8 @@ interface Props {
   onCheat: () => void;
   onOpenSettings: () => void;
   onOpenPhotoMode: () => void;
+  /** The hunt that goes on in the background; its button leads back to the fight. */
+  hunt: HuntSession | null;
   onEnterDungeon: () => void;
   onOpenBossRaid: () => void;
   onTriggerSunset: () => void;
@@ -295,6 +299,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onCheat,
   onOpenSettings,
   onOpenPhotoMode,
+  hunt,
   onEnterDungeon,
   onOpenBossRaid,
   onTriggerSunset,
@@ -566,6 +571,7 @@ export const PlazaHUD: React.FC<Props> = ({
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
               <span>{lifeFieldName}</span>
               <button type="button" onClick={onLeaveMine} style={{ minHeight: 44, minWidth: 44 }}>광장으로</button>
+              {hunt && <button type="button" onClick={onEnterDungeon} style={{ minHeight: 44 }}>전투 중 <HuntTime hunt={hunt} /></button>}
             </div>
           ) : innRoom ? (
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
@@ -638,7 +644,7 @@ export const PlazaHUD: React.FC<Props> = ({
             )}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
               <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords />} />
-              일던 자동사냥
+              {hunt ? <span>전투 중 <HuntTime hunt={hunt} /></span> : '일던 자동사냥'}
             </button>
             <button type="button" onClick={onOpenBossRaid} className="ph-cta-sub ui-btn-sub">
               <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
@@ -979,7 +985,7 @@ export const PlazaHUD: React.FC<Props> = ({
                 ))}
               </div>
             ) : (
-              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inLifeField ? 'grid-cols-2' : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
+              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inLifeField ? (hunt ? 'grid-cols-3' : 'grid-cols-2') : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
                 {inLifeField && (
                   <button type="button" onClick={onLeaveMine} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
                     <Sun className="w-[18px] h-[18px]" />
@@ -990,10 +996,10 @@ export const PlazaHUD: React.FC<Props> = ({
                   <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px]" />} />
                   <span>보스</span>
                 </button>}
-                {!inLifeField && (
+                {(!inLifeField || hunt) && (
                   <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
                     <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
-                    <span>일던</span>
+                    {hunt ? <span className="leading-tight text-center">전투 중<br /><HuntTime hunt={hunt} /></span> : <span>일던</span>}
                   </button>
                 )}
                 {inPlaza && (

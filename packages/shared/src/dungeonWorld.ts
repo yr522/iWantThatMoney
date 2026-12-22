@@ -11,6 +11,10 @@ export const ARENA_W = 1120;
 export const ROAD_TOP_Y = 350;
 export const ROAD_BOTTOM_Y = 505;
 export const KILLS_PER_BOSS = 10;
+/** After everyone fell to a boss, this many kills bring it back. */
+export const WIPE_KILLS_TO_BOSS = 3;
+/** How long someone who fell stays down, in real seconds (docs/27-background-hunt.md §3-4). */
+export const REVIVE_SEC = 30;
 
 export type PartySize = 1 | 2 | 3 | 4;
 export const PARTY_EXP_BONUS: Record<PartySize, number> = { 1: 0, 2: 15, 3: 30, 4: 50 };
@@ -59,6 +63,8 @@ interface SimEnemy extends WorldEnemy {
 
 export type WorldEvent =
   | { type: 'boss' }
+  /** Everyone had fallen, so the enemies left. `boss`: one of them was the boss. */
+  | { type: 'retreat'; boss: boolean }
   | { type: 'enraged'; x: number; y: number }
   | { type: 'strike'; x: number; y: number; radius: number; atk: number; fromX: number }
   | { type: 'kill'; x: number; y: number; isBoss: boolean; size: PartySize; rewardScale: number };
@@ -117,13 +123,15 @@ export class DungeonWorld implements CombatWorld {
     this.speed = speed;
   }
 
-  /** Back to the first cycle. */
-  restart() {
+  /** Nobody is left standing: the enemies leave and a boss has to be earned again. The cycle stays. */
+  retreat() {
+    const boss = this.enemies.some((e) => e.isBoss);
+    for (const e of this.enemies) this.cc.forget(e.id);
     this.enemies = [];
-    this.stage = 1;
-    this.bossCountdown = KILLS_PER_BOSS;
+    if (boss) this.bossCountdown = WIPE_KILLS_TO_BOSS;
     this.engaged = false;
-    this.spawnCooldown = 0;
+    this.spawnCooldown = SPAWN_DELAY_SEC;
+    this.events.push({ type: 'retreat', boss });
   }
 
   hit(id: string, damage: number, heavy: boolean, _crit: boolean, fromX: number) {

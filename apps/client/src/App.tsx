@@ -92,7 +92,9 @@ import { isPlaza25DRequested, probeWebGLSupport } from './game/plazaFeatureFlag'
 import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes';
 import type { TownAction } from './game/plazaTownLayout';
 import { PIXI_CURSORS } from './cursors';
-import { DungeonScene, type DungeonHudSnapshot, type PartyMember } from './game/DungeonScene';
+import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
+import { HuntSession } from './hunt/huntSession';
+import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
 import { warmZone } from './game/preload';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
@@ -139,7 +141,7 @@ import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
 import { canAdvanceClass } from './components/AdvancementCard';
 import { SellGearModal } from './components/SellGearModal';
 import { useRaidRanking } from './raidRanking';
-import { BLOCKED_MAX, BOOKMARKS_MAX, isPlazaChannel } from '@moratorium/shared';
+import { BLOCKED_MAX, BOOKMARKS_MAX, FIELD_MAPS, HUNTING_REFUSAL, isAllowedWhileHunting, isPlazaChannel, type GameAction } from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
@@ -156,6 +158,10 @@ const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
 const MATCH_WAIT_MS = 10_000;
 
 const STORAGE_CHANNEL_KEY = 'moratorium_channel';
+
+/** A hunt changes the character all the time. What is not sent yet is stored on this device. */
+const SAVE_PACE_MS = 1000;
+const SAVE_PACE_HUNTING_MS = 5000;
 
 type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss';
 
@@ -227,7 +233,15 @@ export function App({ online }: AppProps) {
   const session = online?.session;
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
   const [savedProfile] = useState<CharacterProfile | null>(() => (online ? null : loadProfile()));
-  const [profile, setProfile] = useState<CharacterProfile | null>(() => online?.profile ?? loadProfile());
+  const [profile, showProfile] = useState<CharacterProfile | null>(() => online?.profile ?? loadProfile());
+  // The character as it is right now. A hunt earns and spends outside of rendering, so every change counts at once
+  // and is drawn afterwards.
+  const profileRef = useRef(profile);
+  const setProfile = useCallback((change: React.SetStateAction<CharacterProfile | null>) => {
+    const next = typeof change === 'function' ? change(profileRef.current) : change;
+    profileRef.current = next;
+    showProfile(next);
+  }, []);
   // Skill loadout follows level / class: auto-equips newly unlocked skills (new character, level-up, restore).
   // normalizeSkillLoadout returns the same object when nothing changes, so this never loops.
   useEffect(() => {
@@ -281,7 +295,17 @@ export function App({ online }: AppProps) {
   const offlineRewardAvailable = offlinePendingSec >= OFFLINE_REWARD_MIN_SEC;
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
   const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
-  const [selectedZoneId, setSelectedZoneId] = useState<DungeonZoneId>('zone1_forest');
+  // The hunt belongs to the app, not to a screen: it goes on in the plaza and behind other tabs (docs/27-background-hunt.md).
+  const [hunt, setHunt] = useState<HuntSession | null>(null);
+  const huntRef = useRef<HuntSession | null>(null);
+  const endedHuntRef = useRef<HuntSession | null>(null);
+  const [refusal, setRefusal] = useState<{ text: string } | null>(null);
+  /** Whether `action` is possible right now, by the table in shared/huntPolicy.ts. Says so when it is not. */
+  const mayDo = useCallback((action: GameAction): boolean => {
+    if (!huntRef.current || isAllowedWhileHunting(action)) return true;
+    setRefusal({ text: HUNTING_REFUSAL });
+    return false;
+  }, []);
   const [selectedBossId, setSelectedBossId] = useState<BossId>('rubric');
   const [useAiCompanion, setUseAiCompanion] = useState(true);
   const [photoMode, setPhotoMode] = useState(false);
@@ -290,7 +314,7 @@ export function App({ online }: AppProps) {
   const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
   const [wsConnected, setWsConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
-  const [dungeonRunId, setDungeonRunId] = useState(0);
+  const [raidRunId, setRaidRunId] = useState(0);
   const [dungeonHud, setDungeonHud] = useState<DungeonHudSnapshot | null>(null);
   const [bossHud, setBossHud] = useState<BossRaidHudSnapshot | null>(null);
   const [chats, setChats] = useState<ChatMessage[]>([
@@ -323,8 +347,8 @@ export function App({ online }: AppProps) {
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const [tabHideCombatUi, setTabHideCombatUi] = useState(false);
-  // Only while auto hunting: manual play, the result screen and menus always show the UI.
-  const canHideCombatUi = screen === 'dungeon' && Boolean(dungeonHud?.autoHunt) && dungeonHud?.status === 'fighting';
+  // Only while auto hunting: manual play, waiting to get up and menus always show the UI.
+  const canHideCombatUi = screen === 'dungeon' && Boolean(dungeonHud?.autoHunt) && dungeonHud?.reviveIn === null;
   const combatUiHidden = tabHideCombatUi && canHideCombatUi;
 
   useEffect(() => {
@@ -365,56 +389,76 @@ export function App({ online }: AppProps) {
   };
   useEffect(() => (session ? connectArt(session) : undefined), [session]);
 
-  // Matching (docs/17-auto-match.md): matched players of the current run, kept across retries.
-  const partyRef = useRef<{ seat: Seat; members: PartyMember[] }>({ seat: 0, members: [] });
-  const updateParty = (members: PartyMember[], seat = partyRef.current.seat) => {
-    partyRef.current = { seat, members };
-    dungeonSceneRef.current?.setMembers(seat, members);
-  };
-  /** Party chat that arrived while the dungeon was still being set up. */
-  const earlyChatRef = useRef<Array<[id: string, text: string]>>([]);
-  const loadPartyArt = (id: string, attempt = 0) => {
-    const stillHere = () => partyRef.current.members.some((m) => m.id === id);
-    session?.partyArt(id).then(
-      (art) => stillHere() && updateParty(partyRef.current.members.map((m) => (m.id === id ? { ...m, art } : m))),
-      () => window.setTimeout(() => stillHere() && loadPartyArt(id, attempt + 1), Math.min(30_000, 2000 * 2 ** attempt)),
-    );
-  };
-  const joinParty = ({ others, seats }: PartyView) => {
-    const known = partyRef.current.members;
-    updateParty(
-      others.map(({ id, nickname, classId, appearance }) => known.find((m) => m.id === id) ?? { id, seat: seats[id] ?? 0, nickname, classId, appearance, art: {} }),
-      (profile && seats[profile.id]) ?? 0,
-    );
-    for (const m of partyRef.current.members) if (!known.includes(m)) loadPartyArt(m.id);
-  };
-
+  // Matching (docs/17-auto-match.md)
   const [match, setMatch] = useState<MatchWait | null>(null);
   const [rooms, setRooms] = useState<DungeonRoom[] | null>(null);
   const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const matchTimerRef = useRef(0);
-  const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }) => {
+  /** One hunt at a time, and not while the server is about to replace the character (a letter, a farm action). */
+  const mayStartHunt = (): boolean => {
+    if (!mayDo('startHunt')) return false;
+    if (!session?.isBusy) return true;
+    setRefusal({ text: '방금 한 일을 저장하고 있어요. 잠시 뒤에 다시 눌러 주세요.' });
+    return false;
+  };
+  /** `cheat`: a borrowed character for trying things out; nothing of it is kept. */
+  const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }, cheat?: CharacterProfile) => {
+    if (huntRef.current || !profileRef.current) return;
     window.clearTimeout(matchTimerRef.current);
     setMatch(null);
-    partyRef.current = { seat: 0, members: [] };
-    earlyChatRef.current = [];
-    joinParty(party);
-    setSelectedZoneId(zoneId);
+    netRef.current?.enterDungeon(zoneId);
+    let borrowed = cheat;
+    const next = new HuntSession({
+      zoneId,
+      party,
+      getProfile: () => borrowed ?? profileRef.current!,
+      setProfile: (change) => {
+        if (borrowed) borrowed = change(borrowed);
+        else setProfile((prev) => prev && change(prev));
+      },
+      onLight: (amount) => {
+        if (borrowed) return;
+        setWorldLight((w) => w + amount);
+        contributeLight(amount);
+      },
+      onBossKills: (count) => !borrowed && reportQuest('dungeon_clear', count),
+      onTick: () => {
+        session?.saveIfDue();
+        netRef.current?.reconnectIfDue();
+      },
+      isConnected: () => !session || Boolean(netRef.current?.isConnected),
+      send: (message) => netRef.current?.sendParty(message) ?? false,
+      leaveParty: () => netRef.current?.leaveParty(),
+      loadArt: session && ((id) => session.partyArt(id)),
+    });
+    huntRef.current = next;
+    setHunt(next);
+    setPreview(cheat ?? null);
+    setDungeonHud(null);
     setDungeonSelectOpen(false);
     setPhotoMode(false);
     setScreen('dungeon');
+  };
+  /** The portal and the dungeon button: back to the fight, or choose where to hunt. */
+  const handleEnterDungeon = () => {
+    setPhotoMode(false);
+    if (huntRef.current) setScreen('dungeon');
+    else setDungeonSelectOpen(true);
+  };
+  /** The character fights on by itself. */
+  const handleGoToPlaza = () => {
+    huntRef.current?.engine.leaveAlone();
+    setScreen('plaza');
   };
   const waitForMatch = ({ zoneId, ms, members, hostId }: MatchInfo) => {
     setMatch({ zoneId, endsAt: ms === undefined ? undefined : Date.now() + ms, members, made: hostId !== undefined, hostId });
     window.clearTimeout(matchTimerRef.current);
     if (ms === undefined) return;
     // No answer from the server: hunt alone instead of waiting forever.
-    matchTimerRef.current = window.setTimeout(() => {
-      netRef.current?.enterDungeon(zoneId);
-      startDungeon(zoneId);
-    }, ms + 3000);
+    matchTimerRef.current = window.setTimeout(() => startDungeon(zoneId), ms + 3000);
   };
   const startMatch = (zoneId: DungeonZoneId) => {
+    if (!mayStartHunt()) return;
     // The demo has nobody to wait for.
     if (!session) return startDungeon(zoneId);
     warmZone(DUNGEON_ZONES[zoneId]);
@@ -424,7 +468,7 @@ export function App({ online }: AppProps) {
   };
   const enterRoom = (zoneId: DungeonZoneId, ask: (net: PlazaNetworkClient) => void) => {
     const net = netRef.current;
-    if (!net) return;
+    if (!net || !mayStartHunt()) return;
     warmZone(DUNGEON_ZONES[zoneId]);
     setRoomNotice(null);
     setMatch({ zoneId, members: [], made: true });
@@ -604,8 +648,6 @@ export function App({ online }: AppProps) {
       }[reason],
     );
   };
-
-  const settlingDungeonRef = useRef<string | null>(null);
 
   const [viewportMetrics, setViewportMetrics] = useState<StageViewportMetrics>(() =>
     computeStageViewport(
@@ -790,6 +832,7 @@ export function App({ online }: AppProps) {
     setSkillOpen(true);
   }, [newSkills]);
   const handleEquipSkill = useCallback((slot: number, skillId: string | null) => {
+    if (!mayDo('changeSkills')) return;
     setProfile((prev) => {
       if (!prev) return prev;
       // Normalize first so the unlock record (skillUnlocksSeen) travels with the edited loadout:
@@ -801,6 +844,7 @@ export function App({ online }: AppProps) {
   }, []);
 
   const handleEquipAutoSkill = useCallback((index: number, skillId: string | null) => {
+    if (!mayDo('changeSkills')) return;
     setProfile((prev) => {
       if (!prev) return prev;
       const base = normalizeSkillLoadout(prev);
@@ -869,7 +913,7 @@ export function App({ online }: AppProps) {
       onRoomRefused: (reason) => {
         window.clearTimeout(matchTimerRef.current);
         setMatch(null);
-        setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.' }[reason]);
+        setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.', hunting: '이미 전투 중이에요.' }[reason]);
       },
       onRooms: setRooms,
       onChannel: (channel, asked, meta) => {
@@ -907,14 +951,13 @@ export function App({ online }: AppProps) {
       onPlace: handlePlace,
       onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
       onPartyStart: startDungeon,
-      onPartySync: joinParty,
-      onPartyLeft: (id) => updateParty(partyRef.current.members.filter((m) => m.id !== id)),
-      onPartyChat: (id, text) => {
-        if (dungeonSceneRef.current) dungeonSceneRef.current.memberChat(id, text);
-        else earlyChatRef.current.push([id, text]);
-      },
-      onPartyWorld: (state) => dungeonSceneRef.current?.receiveWorld(state),
-      onPartyArt: (id) => loadPartyArt(id),
+      onPartySync: (party) => huntRef.current?.syncParty(party),
+      onPartyLeft: (id) => huntRef.current?.memberLeft(id),
+      onPartyChat: (id, text) => huntRef.current?.memberChat(id, text),
+      onPartyWorld: (state) => huntRef.current?.receiveWorld(state),
+      // The last ones may come right after the hunt ended here.
+      onPartyKills: (kills) => (huntRef.current?.engine.hadParty ? huntRef.current : endedHuntRef.current)?.receiveKills(kills),
+      onPartyArt: (id) => huntRef.current?.loadArt(id),
       onMail: () => {
         refreshLetters();
         contributeLight(0);
@@ -948,14 +991,27 @@ export function App({ online }: AppProps) {
     };
   }, [innOpen, dungeonSelectOpen, serverOpen, wantsConnection]);
 
+  // A hunt that starts tells the server itself (startDungeon); from then on only what is shown changes.
   useEffect(() => {
-    if (screen === 'dungeon') netRef.current?.enterDungeon(selectedZoneId);
-    else {
-      partyRef.current = { seat: 0, members: [] };
-      netRef.current?.leaveDungeon();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]);
+    if (hunt) netRef.current?.setHuntView(screen === 'dungeon' ? 'combat' : 'field');
+    plazaSceneRef.current?.setSelfFighting(hunt !== null);
+  }, [screen, hunt]);
+  useEffect(() => {
+    session?.setPace(hunt ? SAVE_PACE_HUNTING_MS : SAVE_PACE_MS);
+  }, [session, hunt]);
+  // Another tab or device plays on from the saved state: nothing may be earned here any more.
+  useEffect(() => {
+    if (saveStatus[0] !== 'stopped') return;
+    window.clearTimeout(matchTimerRef.current);
+    huntRef.current?.stop();
+  }, [saveStatus]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(matchTimerRef.current);
+      huntRef.current?.stop();
+    },
+    [],
+  );
 
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
@@ -971,21 +1027,21 @@ export function App({ online }: AppProps) {
 
     const buildPlazaOptions = () => ({
       profile,
+      fighting: huntRef.current !== null,
+      mayGather: () => mayDo('gather'),
       inRoom: innRoom !== null,
       fromInn: fromInnRef.current,
       placeSeq: plazaPlaceSeqRef.current,
       initialSelf: serverSelfRef.current ?? undefined,
       onLeaveRoom: () => netRef.current?.leaveInn(),
-      onEnterDungeon: () => {
-        setPhotoMode(false);
-        setDungeonSelectOpen(true);
-      },
+      onEnterDungeon: handleEnterDungeon,
       onMiningHudChange: (snap: MiningHudSnapshot | null) => setMiningHud(snap),
       onFishingHudChange: (snap: FishingHudSnapshot | null) => setFishingHud(snap),
       onMiningLoot: handleMiningLoot,
       onMiningExp: handleMiningExp,
       onFieldNotice: addNotice,
       farm: {
+        mayAct: () => mayDo('farm'),
         remote: session
           ? {
               fetchState: () => session.farmState(),
@@ -1110,6 +1166,7 @@ export function App({ online }: AppProps) {
               plaza: scene,
               dungeon: dungeonSceneRef.current,
               boss: bossSceneRef.current,
+              hunt: huntRef.current,
             };
           }
         } catch (err) {
@@ -1183,33 +1240,10 @@ export function App({ online }: AppProps) {
         scene.setInputPaused(plazaModalOpenRef.current);
         scene.syncRemotePlayers(netRef.current?.players ?? []);
         netRef.current?.activateScene(plazaPlaceSeqRef.current);
-      } else if (screen === 'dungeon') {
-        const scene = new DungeonScene(
-          app,
-          preview ?? profile,
-          (snap) => setDungeonHud(snap),
-          {
-            onConsume: (id) => !preview && setProfile((prev) => (prev ? adjustPotionStock(prev, id, -1) : prev)),
-            onBuy: (id, qty, cost) =>
-              !preview && setProfile((prev) =>
-                prev ? { ...adjustPotionStock(prev, id, qty), gold: Math.max(0, prev.gold - cost) } : prev,
-              ),
-          },
-          selectedZoneId,
-          preview
-            ? null
-            : {
-                ...partyRef.current,
-                send: (message) => netRef.current?.sendParty(message) ?? false,
-                onLost: () => {
-                  netRef.current?.leaveParty();
-                  updateParty([], 0);
-                },
-              },
-        );
+      } else if (screen === 'dungeon' && hunt) {
+        const scene = new DungeonScene(app, hunt.engine, preview ?? profile, setDungeonHud);
         dungeonSceneRef.current = scene;
         scene.init();
-        for (const [id, text] of earlyChatRef.current.splice(0)) scene.memberChat(id, text);
       } else if (screen === 'boss') {
         const scene = new BossRaidScene(
           app,
@@ -1228,6 +1262,7 @@ export function App({ online }: AppProps) {
           plaza: plazaSceneRef.current,
           dungeon: dungeonSceneRef.current,
           boss: bossSceneRef.current,
+          hunt: huntRef.current,
         };
       }
     })();
@@ -1250,12 +1285,12 @@ export function App({ online }: AppProps) {
     // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
   }, [
     screen,
-    dungeonRunId,
-    selectedZoneId,
+    raidRunId,
+    screen === 'dungeon' ? hunt : null,
     screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
     screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
-    plazaFallback2D,
-    activeFieldId,
+    screen === 'dungeon' ? false : plazaFallback2D,
+    screen === 'dungeon' ? null : activeFieldId,
   ]);
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
@@ -1338,6 +1373,7 @@ export function App({ online }: AppProps) {
     nextAppearance: AvatarAppearance,
     didDye: boolean,
   ) => {
+    if (!mayDo('changeLook')) return;
     setProfile((prev) =>
       prev
         ? {
@@ -1352,6 +1388,7 @@ export function App({ online }: AppProps) {
 
   /** Returns a message when the change was refused. */
   const handleSaveProfile = async (nextNickname: string, nextBio: string): Promise<string | null> => {
+    if (!mayDo('editProfile')) return HUNTING_REFUSAL;
     let nickname = nextNickname;
     if (session && nickname !== profile?.nickname) {
       try {
@@ -1366,6 +1403,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleBuyItem = (item: ShopItemDef) => {
+    if (!mayDo('shop')) return;
     setProfile((prev) => {
       if (!prev) return prev;
       if (prev.gold < item.goldCost || prev.starShards < item.shardCost) return prev;
@@ -1399,6 +1437,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleBuyPotion = (id: PotionId, qty: number) => {
+    if (!mayDo('shop')) return;
     const def = POTION_DEFS[id];
     setProfile((prev) => {
       if (!prev || qty <= 0 || def.source !== 'shop' || prev.level < def.minLevel) return prev;
@@ -1412,6 +1451,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleCraftPotion = (id: CraftedPotionId, qty: number): { ok: boolean; msg: string } => {
+    if (!mayDo('craft')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!profile || craftPotion(profile, id, qty) === profile) return { ok: false, msg: '제작할 수 없습니다.' };
     setProfile((prev) => (prev ? craftPotion(prev, id, qty) : prev));
     audioManager.playHeal();
@@ -1419,6 +1459,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleChangePotionSettings = (patch: Partial<PotionSettings>) => {
+    if (!mayDo('changeHuntSettings')) return;
     setProfile((prev) =>
       prev ? { ...prev, potionSettings: normalizePotionSettings({ ...prev.potionSettings, ...patch }) } : prev,
     );
@@ -1426,6 +1467,7 @@ export function App({ online }: AppProps) {
 
   /** Returns true only when the reward was actually paid (the ledger plays its signature/seal on true). */
   const handleClaimQuest = (questId: string): boolean => {
+    if (!mayDo('claimReward')) return false;
     const def = getQuestDef(questId);
     if (!def) return false;
     // Roll over first (expired quests cannot pay) and use the ref so double invocations cannot both pass
@@ -1453,6 +1495,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleEquipItem = (item: EquipmentItem) => {
+    if (!mayDo('equip')) return;
     setProfile((prev) => {
       if (!prev) return prev;
       if (prev.level < (item.levelReq ?? 1)) {
@@ -1472,8 +1515,9 @@ export function App({ online }: AppProps) {
     });
   };
 
-  /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). */
-  const handleAutoEquip = (): { changed: number; before: number; after: number } => {
+  /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). null: refused, and already said so. */
+  const handleAutoEquip = (): { changed: number; before: number; after: number } | null => {
+    if (!mayDo('equip')) return null;
     if (!profile) return { changed: 0, before: 0, after: 0 };
     const r = findBestGearLoadout(profile);
     if (r.changedSlots.length > 0) {
@@ -1490,6 +1534,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleUnequipSlot = (slot: EquipSlot) => {
+    if (!mayDo('equip')) return;
     setProfile((prev) => {
       if (!prev) return prev;
       const curGear = { ...createEmptyGear(), ...prev.equippedGear };
@@ -1507,6 +1552,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleEnhanceItem = (itemId: string, isEquipped: boolean): { ok: boolean; success?: boolean; msg: string } => {
+    if (!mayDo('enhance')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!profile) return { ok: false, msg: '프로필을 찾을 수 없습니다.' };
     const curGear = { ...createEmptyGear(), ...profile.equippedGear };
     const targetItem = isEquipped
@@ -1560,6 +1606,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleDismantleItem = (itemId: string) => {
+    if (!mayDo('dismantle')) return;
     let dismantled = false;
     setProfile((prev) => {
       if (!prev) return prev;
@@ -1578,6 +1625,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleBulkDismantle = (maxRarity: ItemRarity) => {
+    if (!mayDo('dismantle')) return;
     const rank = ['common', 'uncommon', 'rare', 'epic'];
     let dismantled = false;
     setProfile((prev) => {
@@ -1605,66 +1653,27 @@ export function App({ online }: AppProps) {
   };
 
   const handleToggleAutoDismantle = (enabled: boolean) => {
-    dungeonSceneRef.current?.setAutoDismantleBelowRare(enabled);
+    if (!mayDo('changeHuntSettings')) return;
     setProfile((prev) => (prev ? { ...prev, autoDismantleBelowRare: enabled } : prev));
   };
 
-  const handleExitDungeon = (claimReward: boolean, destination: 'plaza' | 'retry' = 'plaza') => {
-    const scene = dungeonSceneRef.current;
-    if (!scene) return;
-    const summary = scene.getSessionSummary();
-    if (settlingDungeonRef.current === summary.runId) return;
-    // One reward per run, even if the button is pressed again before the scene is gone.
-    settlingDungeonRef.current = summary.runId;
-    scene.setInputLocked(true);
-    try {
-      if (
-        !preview && claimReward &&
-        (summary.gold > 0 || summary.exp > 0 || summary.residualLight > 0 ||
-          summary.starShards > 0 || summary.enhanceStones > 0 || summary.droppedItems.length > 0 ||
-          summary.bossDefeatedCount > 0 || summary.blessingUsedSec > 0)
-      ) {
-        const todayKey = getKstDateKey();
-        setProfile((prev) => {
-          if (!prev) return prev;
-          const gained = applyExpGain(prev.level, prev.exp, summary.exp, prev.honorPoints);
-          const prevUsed = prev.daylightBlessingDate === todayKey ? (prev.daylightBlessingSecUsed ?? 0) : 0;
-          const nextUsed = Math.min(DAYLIGHT_BLESSING_DURATION_SEC, prevUsed + (summary.blessingUsedSec ?? 0));
-          const existingInv = prev.inventory ?? [];
-          const freeSlots = Math.max(0, BAG_MAX_SLOTS - existingInv.length);
-          const overflowConv = dismantleItems(summary.droppedItems.slice(freeSlots));
-          return {
-            ...prev,
-            level: gained.level,
-            exp: gained.exp,
-            maxExp: gained.maxExp,
-            honorPoints: gained.honorPoints,
-            daylightBlessingDate: todayKey,
-            daylightBlessingSecUsed: nextUsed,
-            bossEpicPityCount: summary.bossEpicPityCount ?? prev.bossEpicPityCount ?? 0,
-            lastActiveAt: Date.now(),
-            gold: Math.max(0, prev.gold + summary.gold + overflowConv.gold),
-            residualLight: prev.residualLight + summary.residualLight,
-            starShards: prev.starShards + summary.starShards,
-            enhanceStones: (prev.enhanceStones ?? 0) + summary.enhanceStones + overflowConv.stones,
-            inventory: [...existingInv, ...summary.droppedItems.slice(0, freeSlots)],
-          };
-        });
-        setWorldLight((w) => w + summary.residualLight);
-        contributeLight(summary.residualLight);
-        reportQuest('dungeon_clear', summary.bossDefeatedCount);
-      }
-      setDungeonHud(null);
-      if (destination === 'retry') setDungeonRunId((n) => n + 1);
-      else {
-        setPreview(null);
-        setScreen('plaza');
-      }
-    } catch (error) {
-      settlingDungeonRef.current = null;
-      scene.setInputLocked(false);
-      throw error;
-    }
+  /** Everything earned already belongs to the character, so there is nothing to settle. */
+  const handleEndHunt = () => {
+    huntRef.current?.stop();
+    // The server may still owe something from a party's hunt; one alone never has anything to come.
+    if (huntRef.current?.engine.hadParty) endedHuntRef.current = huntRef.current;
+    huntRef.current = null;
+    netRef.current?.leaveDungeon();
+    setHunt(null);
+    setPreview(null);
+    setDungeonHud(null);
+    setScreen('plaza');
+  };
+  /** A button of the fight; what it did shows at once. */
+  const inFight = (act: (engine: HuntSession['engine']) => void) => () => {
+    if (!hunt) return;
+    act(hunt.engine);
+    dungeonSceneRef.current?.refreshHud();
   };
 
   // Ranked the moment the boss falls, so the result screen already shows the board and closing the tab loses nothing.
@@ -1709,6 +1718,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleClaimAttendance = () => {
+    if (!mayDo('claimReward')) return;
     const today = new Date().toISOString().slice(0, 10);
     if (profile && profile.lastAttendanceDate !== today) reportQuest('attendance');
     setProfile((prev) => {
@@ -1729,6 +1739,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleClaimOfflineReward = () => {
+    if (!mayDo('claimReward')) return;
     if (!offlineRewardAvailable || !profile) return;
     const reward = calculateOfflineReward(profile.level, offlinePendingSec);
     setOfflinePendingSec(0);
@@ -1752,6 +1763,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleClaimWelcomeMail = () => {
+    if (!mayDo('claimReward')) return;
     setProfile((prev) => {
       if (!prev || prev.claimedMailIds?.includes(WELCOME_MAIL.id)) return prev;
       audioManager.playCoin();
@@ -1764,6 +1776,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleAdvanceClass = () => {
+    if (!mayDo('advanceClass')) return;
     setProfile((prev) => {
       if (!prev || prev.advancedClass || prev.level < 5) return prev;
       const adv = ADVANCEMENT_META[prev.classId];
@@ -1840,6 +1853,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleSellEquipment = (item: EquipmentItem): { ok: boolean; msg: string } => {
+    if (!mayDo('sellGear')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!profile?.inventory?.some((i) => i.id === item.id)) return { ok: false, msg: '이미 가방에 없는 장비입니다.' };
     const { netGold } = computeMarketNetGold(appraiseMarketPrice(item));
     const feePct = Math.round(MARKET_FEE_RATE * 100);
@@ -1856,6 +1870,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleGatherMaterials = (): { msg: string } => {
+    if (!mayDo('gather')) return { msg: HUNTING_REFUSAL };
     const gHerb = 1 + Math.floor(Math.random() * 2);
     const gWheat = 1 + Math.floor(Math.random() * 2);
     const gBerry = Math.random() < 0.65 ? 1 : 0;
@@ -1874,6 +1889,7 @@ export function App({ online }: AppProps) {
   };
 
   const handleMeal = (action: MealAction, id: string, qty: number, replace = false) => {
+    if (!mayDo(action === 'eat' ? 'useFood' : action === 'cook' ? 'craft' : 'shop')) return false;
     const now = Date.now();
     if (!profile || !foodChange(profile, action, id, qty, now, replace)) return false;
     setProfile(prev => prev ? foodChange(prev, action, id, qty, now, replace) ?? prev : prev);
@@ -1885,6 +1901,7 @@ export function App({ online }: AppProps) {
 
   const handleCookFood = (id: string) => {
     const rec = COOKING_RECIPES.find(r => r.id === id);
+    if (!mayDo('craft')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!rec || !profile) return { ok: false, msg: '레시피를 찾을 수 없습니다.' };
     if ((profile.foodStock?.[id] ?? 0) >= FOOD_STACK) return { ok: false, msg: '요리 보관 한도에 도달했습니다.' };
     return handleMeal('cook', id, 1)
@@ -1994,17 +2011,15 @@ export function App({ online }: AppProps) {
             onOpenMail={() => { setAtPostbox(false); setMailOpen(true); }}
             onOpenServer={() => setServerOpen(true)}
             onCheat={() => {
-              setPreview(masterPreview(profile));
-              setSelectedZoneId('zone5_iris');
-              setPhotoMode(false);
-              setScreen('dungeon');
+              if (mayStartHunt()) startDungeon('zone5_iris', undefined, masterPreview(profile));
             }}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenPhotoMode={() => {
               setPhotoMode(true);
               plazaSceneRef.current?.setZoom(1.25);
             }}
-            onEnterDungeon={() => setDungeonSelectOpen(true)}
+            hunt={hunt}
+            onEnterDungeon={handleEnterDungeon}
             onOpenBossRaid={() => setBossLobbyOpen(true)}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
@@ -2036,22 +2051,22 @@ export function App({ online }: AppProps) {
         {screen === 'dungeon' && dungeonHud && (
           <DungeonHUD
             preview={Boolean(preview)}
+            outside={innRoom ? '여관 방' : activeFieldId === 'solaris_plaza' ? '광장' : FIELD_MAPS[activeFieldId].name}
             profile={preview ?? profile}
             hud={dungeonHud}
             hidden={combatUiHidden}
-            onBasicAttack={() => dungeonSceneRef.current?.triggerBasicAttack()}
-            onSkill={(idx) => dungeonSceneRef.current?.triggerSkill(idx)}
-            onDash={() => dungeonSceneRef.current?.triggerDash()}
-            onPotion={() => dungeonSceneRef.current?.triggerPotion()}
-            onMpPotion={() => dungeonSceneRef.current?.triggerMpPotion()}
-            onToggleAuto={() => dungeonSceneRef.current?.toggleAutoHunt()}
-            onToggleSpeed={() => dungeonSceneRef.current?.toggleSpeed()}
-            onTogglePause={() => dungeonSceneRef.current?.togglePause()}
-            onExitPlaza={handleExitDungeon}
-            onRetry={() => handleExitDungeon(true, 'retry')}
-            onSetPartySize={(n) => dungeonSceneRef.current?.setPartySize(n)}
+            onBasicAttack={inFight((e) => e.triggerBasicAttack())}
+            onSkill={(idx) => inFight((e) => e.triggerSkill(idx))()}
+            onDash={inFight((e) => e.triggerDash())}
+            onPotion={inFight((e) => e.triggerPotion('hp'))}
+            onMpPotion={inFight((e) => e.triggerPotion('mp'))}
+            onToggleAuto={inFight((e) => e.setAutoHunt(!e.autoHunt))}
+            onToggleSpeed={inFight((e) => e.toggleSpeed())}
+            onGoToPlaza={preview ? undefined : handleGoToPlaza}
+            onEndHunt={handleEndHunt}
+            onSetPartySize={(n) => inFight((e) => e.setPartySize(n))()}
             onSendPartyChat={(txt) => {
-              dungeonSceneRef.current?.sendPartyChat(txt);
+              inFight((e) => e.sendPartyChat(txt))();
               netRef.current?.sendPartyChat(txt);
             }}
             onInputLock={(locked) => dungeonSceneRef.current?.setInputLocked(locked)}
@@ -2072,7 +2087,7 @@ export function App({ online }: AppProps) {
             onPotion={() => bossSceneRef.current?.triggerPotion()}
             onMpPotion={() => bossSceneRef.current?.triggerMpPotion()}
             onExitPlaza={handleExitBossRaid}
-            onRetry={() => setDungeonRunId((n) => n + 1)}
+            onRetry={() => setRaidRunId((n) => n + 1)}
             onInputLock={(locked) => bossSceneRef.current?.setInputLocked(locked)}
           />
         )}
@@ -2107,6 +2122,7 @@ export function App({ online }: AppProps) {
           inn={inn}
           refusal={innRefusal}
           onRent={(room, hours) => {
+            if (!mayDo('rentInn')) return;
             setInnRefusal(null);
             netRef.current?.rentInn(room, hours);
           }}
@@ -2192,6 +2208,7 @@ export function App({ online }: AppProps) {
 
             <button
               onClick={() => {
+                if (!mayDo('boss')) return;
                 setBossLobbyOpen(false);
                 setPhotoMode(false);
                 setScreen('boss');
@@ -2245,7 +2262,7 @@ export function App({ online }: AppProps) {
           onBuyPotion={handleBuyPotion}
           onCraftPotion={handleCraftPotion}
           onGather={handleGatherMaterials}
-          onBuyPaper={id => setProfile(prev => prev && buyPaper(prev, id))}
+          onBuyPaper={id => mayDo('shop') && setProfile(prev => prev && buyPaper(prev, id))}
           onCookFood={handleCookFood}
           onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
         />
@@ -2307,7 +2324,7 @@ export function App({ online }: AppProps) {
       )}
 
       {mailOpen && (
-        <PostOffice profile={profile} compose={atPostbox} save={setProfile} session={session}
+        <PostOffice profile={profile} compose={atPostbox} save={setProfile} session={session} mayTransact={() => mayDo('mail')}
           offlineReward={offlineRewardAvailable ? calculateOfflineReward(profile.level, offlinePendingSec) : null}
           welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}
@@ -2352,6 +2369,8 @@ export function App({ online }: AppProps) {
           onBlock={handleBlockPlayer}
         />
       )}
+
+      <HuntRefusal notice={refusal} />
 
       {session && (
         <OnlineStatus save={saveStatus[0]} error={saveStatus[1] instanceof RequestError ? saveStatus[1] : undefined}

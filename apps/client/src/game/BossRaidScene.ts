@@ -244,14 +244,18 @@ export class BossRaidScene {
     this.critDamageMult = stats.critDamageMult;
     this.skillSlots = resolveLoadoutDefs(profile);
     const migrated = migratePotionsV1(profile);
+    const stock = { ...migrated.potionStock };
     // Boss raid is manual play: no auto-use and no auto-buy (see docs/12 §3)
     this.potionCtl = new PotionController({
       level: profile.level,
-      stock: migrated.potionStock ?? {},
+      stock: () => stock,
       settings: migrated.potionSettings!,
       maxHp: this.maxHp,
       maxMp: this.maxMp,
-      onConsume: onConsumePotion,
+      onConsume: (id) => {
+        stock[id] = Math.max(0, (stock[id] ?? 0) - 1);
+        onConsumePotion(id);
+      },
     });
 
     const bossDef = BOSS_ROSTER[bossId];
@@ -907,7 +911,7 @@ export class BossRaidScene {
       this.atk = base.atk;
       this.critBonus = base.critBonus;
       this.maxHp = base.maxHp;
-      this.potionCtl.setMaxHp(this.maxHp);
+      this.potionCtl.configure({ maxHp: this.maxHp });
       this.hp = Math.min(this.hp, this.maxHp);
     }
     const dt = Math.min(0.05, ticker.deltaMS / 1000);

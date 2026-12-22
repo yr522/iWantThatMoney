@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeOwedKills, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -279,7 +279,7 @@ describe('matching and parties', () => {
   }
   let seq = 0;
   const act = (p: Online, deeds: Partial<PartyAct> = {}) =>
-    p.tell(encodeAct({ seq: ++seq, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0, ...deeds }));
+    p.tell(encodeAct({ seq: ++seq, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0, paid: 0, ...deeds }));
   const worlds = (p: Online) => p.of('party_world').map(decodeWorld);
   const now = (p: Online) => worlds(p).at(-1)!;
   const happened = (p: Online, type: string) => worlds(p).flatMap((w) => w.events).filter((e) => e.type === type);
@@ -359,9 +359,8 @@ describe('matching and parties', () => {
     await wait(150);
     assert.equal(now(b).speed, 2);
 
-    // A hidden tab neither gets news nor earns.
-    b.tell({ type: 'party_away' });
-    await wait(50);
+    // Whoever has been silent for a while neither gets news nor earns.
+    for (let i = 0; i < 5; i++) { await wait(450); act(a); }
     const before = b.of('party_world').length;
     kill(a, now(a).enemies.map((e) => e.id));
     await wait(200);
@@ -377,7 +376,7 @@ describe('matching and parties', () => {
     assert.deepEqual(happened(b, 'kill').slice(kills).map((e: any) => e.seats), [[0, 1]]);
     act(a);
 
-    // Down together, the first to start over starts the dungeon over.
+    // Down together, the enemies leave but the way to the boss stays.
     act(b);
     act(a, { down: true });
     await wait(150);
@@ -389,9 +388,11 @@ describe('matching and parties', () => {
     act(a, { down: true });
     act(b, { down: true });
     await wait(150);
+    assert.deepEqual([now(b).enemies.length, now(b).bossCountdown], [0, countdown]);
     act(b);
-    await wait(150);
-    assert.ok(now(b).bossCountdown > countdown);
+    await wait(250);
+    assert.deepEqual([now(b).enemies.length > 0, now(b).bossCountdown], [true, countdown]);
+    assert.deepEqual(happened(b, 'retreat'), [{ type: 'retreat', boss: false }], 'only once');
 
     // The last one gets the final state before the news that nobody is left.
     a.tell({ type: 'party_leave' });
@@ -400,6 +401,89 @@ describe('matching and parties', () => {
     assert.deepEqual(order.slice(-2), ['party_world', 'party_member_left']);
     assert.equal(walker.of('tick').length > 0 && a.of('tick').length > ticks, true, 'back in the plaza everyone is in place');
     for (const p of [a, b, walker]) p.ws.close();
+  });
+
+  it('lets someone see the plaza while the hunt goes on, and come back in step', async () => {
+    const [a, b, walker] = [await online('가가'), await online('나나'), await online('산책')];
+    await pair(a, b);
+    for (const p of [a, b]) p.tell({ type: 'hunt_view', view: 'combat' });
+    act(a);
+    act(b);
+    await wait(250);
+    walker.messages.length = 0;
+    b.tell({ type: 'hunt_view', view: 'field' });
+    await wait(80);
+    assert.deepEqual(walker.of('player_join').map((m) => [m.player.id, m.player.fighting]), [[b.id, true]]);
+    walker.tell({ type: 'chat', text: '안녕' });
+    b.tell({ type: 'chat', text: '싸우는 중이야' });
+    b.tell({ type: 'move', x: 60, y: 400, facing: 1, moving: true });
+    act(b);
+    kill(a, now(a).enemies.map((e) => e.id));
+    await wait(250);
+    assert.equal(b.of('chat').some((m) => m.message.text === '안녕'), true, 'hears the plaza');
+    assert.equal(walker.of('chat').some((m) => m.message.text === '싸우는 중이야'), true, 'and is heard there');
+    assert.ok(walker.of('tick').some((m) => m.positions.some((p: any) => p.id === b.id)), 'walks there');
+    assert.deepEqual((happened(b, 'kill').at(-1) as any).seats, [0, 1], 'and earns in the hunt');
+
+    // One hunt at a time.
+    b.tell({ type: 'match_join', zoneId, request: 5 });
+    b.tell({ type: 'room_create', zoneId, request: 6 });
+    await wait(80);
+    assert.ok(b.of('room_refused').length && b.of('room_refused').every((m) => m.reason === 'hunting'));
+    assert.equal(b.of('match_wait').filter((m) => m.request === 5).length, 0);
+
+    b.tell({ type: 'hunt_view', view: 'combat' });
+    act(b);
+    await wait(150);
+    assert.ok(walker.of('player_leave').some((m) => m.id === b.id));
+    assert.deepEqual(now(b), now(a), 'both see the same fight at once');
+
+    // Ended from the fight: no longer marked.
+    b.tell({ type: 'party_leave' });
+    await wait(80);
+    assert.deepEqual(walker.of('player_join').map((m) => Boolean(m.player.fighting)), [true, false]);
+    for (const p of [a, b, walker]) p.ws.close();
+  });
+
+  it('tells of a kill until its reward is confirmed', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b);
+    act(a);
+    act(b);
+    await wait(250);
+    const owed = () => b.of('party_kills').map((m) => decodeOwedKills(m).map((k) => k.n));
+    kill(a, [now(a).enemies[0].id]);
+    await wait(200);
+    assert.deepEqual(owed(), [[1]]);
+    act(b);
+    await wait(1000);
+    assert.deepEqual(owed(), [[1], [1]], 'again, for the answer may have been lost');
+    act(a);
+    act(b, { paid: 1 });
+    kill(a, [now(a).enemies[0].id]);
+    await wait(200);
+    assert.deepEqual(owed().at(-1), [2]);
+    act(b, { paid: 2 });
+    const { length } = owed();
+    await wait(1200);
+    assert.equal(owed().length, length, 'nothing is left to tell');
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('refuses letters and farm work of someone hunting', async () => {
+    const a = await online('가가');
+    a.tell({ type: 'solo_dungeon', zoneId, view: 'field' });
+    await wait(80);
+    const send = () => call('/api/mail/send', { cookie: a.cookie, body: { playId: a.playId, version: 1, sendKey: crypto.randomUUID(), draft: { to: '가가', title: '제목', body: '내용', items: [], paper: 'plain' } } });
+    const refused = await send();
+    assert.deepEqual([refused.status, refused.body.error], [400, 'hunting']);
+    const till = await call('/api/farm/till', { cookie: a.cookie, body: { playId: a.playId, actionId: crypto.randomUUID(), plotIndex: 0, tileIndex: 0 } });
+    assert.deepEqual([till.status, till.body.error], [400, 'hunting']);
+    a.tell({ type: 'party_leave' });
+    await wait(80);
+    assert.notEqual((await send()).body.error, 'hunting');
+    a.ws.close();
   });
 
   it('ignores nonsense in a party', async () => {

@@ -1,5 +1,6 @@
 import {
   encodeAct,
+  type OwedKill,
   type CombatWorld,
   type PartyAct,
   type PartyEvent,
@@ -14,7 +15,7 @@ import {
 
 /** The shown moment lies this far behind the newest news, so there is almost always a next state to move toward. */
 const SHOW_DELAY_MS = 150;
-/** Returning after longer than this, only rewards still count; old strikes and effects are skipped. */
+/** After a gap longer than this, old strikes and effects are skipped. Rewards come separately (OwedKill). */
 const STALE_MS = 1000;
 const BUFFER_MAX = 50;
 
@@ -24,7 +25,7 @@ type Deeds = Pick<PartyAct, 'hits' | 'ccs' | 'moves' | 'casts' | 'attacks' | 'he
 const nothing = (): Deeds => ({ hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0 });
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
-/** Goes on across retries: the server echoes it, and an echo of an earlier run must not confirm newer hits. */
+/** Goes on across runs: the server echoes it, and an echo of an earlier run must not confirm newer hits. */
 let seq = 0;
 
 /**
@@ -51,6 +52,11 @@ export class SharedWorld implements CombatWorld {
   private clock = Infinity;
   private unconfirmed: Array<{ seq: number; id: string; damage: number }> = [];
   private deeds = nothing();
+  /** Told by the server but not shown yet. */
+  private kills: OwedKill[] = [];
+  private lastKill = 0;
+  /** Everything up to here was handed out by `dueKills`. */
+  private paid = 0;
 
   constructor(
     private readonly seat: Seat,
@@ -76,9 +82,27 @@ export class SharedWorld implements CombatWorld {
 
   private events: PartyEvent[] = [];
 
-  private next(onlyRewards = false) {
+  private next(skip = false) {
     this.states.shift();
-    this.events.push(...this.states[0].events.filter((e) => !onlyRewards || e.type === 'kill'));
+    if (!skip) this.events.push(...this.states[0].events);
+  }
+
+  receiveKills(kills: OwedKill[]) {
+    for (const kill of kills) {
+      // The server repeats them until it hears that they were paid.
+      if (kill.n <= this.lastKill) continue;
+      this.lastKill = kill.n;
+      this.kills.push(kill);
+    }
+  }
+
+  /** Kills to be rewarded now, each once: at the moment they are shown, or `all` of them. */
+  dueKills(all = false): OwedKill[] {
+    const shown = performance.now() - this.clock - SHOW_DELAY_MS;
+    const count = all ? this.kills.length : this.kills.findIndex((k) => k.t > shown);
+    const due = this.kills.splice(0, count < 0 ? this.kills.length : count);
+    if (due.length) this.paid = due[due.length - 1].n;
+    return due;
   }
 
   /** Moves the shown moment on and returns what happened in it. */
@@ -151,24 +175,14 @@ export class SharedWorld implements CombatWorld {
   /** Tells the server what this player did since the last time. */
   tell(own: Own) {
     // Kept for the next time when there is no connection.
-    if (this.send(encodeAct({ seq: ++seq, ...own, ...this.deeds }))) this.deeds = nothing();
-  }
-
-  /** Kills the server already told of but that were not shown yet: this run is being settled. */
-  takeKills(): PartyEvent[] {
-    const isKill = (e: PartyEvent) => e.type === 'kill';
-    const ahead = this.states.slice(1);
-    const kills = [...this.events, ...ahead.flatMap((s) => s.events)].filter(isKill);
-    this.events = this.events.filter((e) => !isKill(e));
-    for (const s of ahead) s.events = s.events.filter((e) => !isKill(e));
-    return kills;
+    if (this.send(encodeAct({ seq: ++seq, ...own, ...this.deeds, paid: this.paid }))) this.deeds = nothing();
   }
 
   /** The others are gone: rewards still under way, and where to continue alone. */
-  finish(): { events: PartyEvent[]; start: WorldStart | undefined } {
+  finish(): { events: PartyEvent[]; kills: OwedKill[]; start: WorldStart | undefined } {
     const end = this.states[this.states.length - 1]?.t ?? 0;
     while (this.states.length > 1) this.next(end - this.states[1].t > STALE_MS);
     const [last] = this.states;
-    return { events: this.events.splice(0), start: last && { stage: last.stage, bossCountdown: last.bossCountdown, enemies: last.enemies } };
+    return { events: this.events.splice(0), kills: this.dueKills(true), start: last && { stage: last.stage, bossCountdown: last.bossCountdown, enemies: last.enemies } };
   }
 }

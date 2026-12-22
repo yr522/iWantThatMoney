@@ -5,11 +5,11 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCombatPower, createFieldMoveState, findSafeSpawn,
+  FIELD_MAPS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCombatPower, isAllowedWhileHunting, createFieldMoveState, findSafeSpawn,
   isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ChatMessage, type FieldMapId, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
-  type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
+  type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
 import { touchLastSeen } from './characters.js';
@@ -45,6 +45,7 @@ interface Limits {
   move: TokenBucket;
   chat: TokenBucket;
   other: TokenBucket;
+  view: TokenBucket;
 }
 
 interface PlaceTarget {
@@ -152,7 +153,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       : p.fieldMode === 'field25d'
         ? `field:${p.fieldId}:v${p.mapVersion}:ch:${p.channel}`
         : `legacy:ch:${p.channel}`;
-  const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !parties.inDungeon(p.snapshot.id));
+  const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !parties.inCombatView(p.snapshot.id));
+  const mayNot = (p: Player, action: GameAction) => parties.hunting(p.snapshot.id) && !isAllowedWhileHunting(action);
   const broadcast = (payload: unknown) => {
     const data = JSON.stringify(payload);
     for (const p of players.values()) send(p, data);
@@ -232,7 +234,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const { id } = p.snapshot;
     if (p.place === place) return;
     const before = p.place;
-    const standing = !parties.inDungeon(id);
+    const standing = !parties.inCombatView(id);
     if (standing) toSpot(spotOf(p), { type: 'player_leave', id }, id);
     p.place = place;
     resetMotionForPlace(p, place === 0 && before > 0 ? 'fromInn' : 'default');
@@ -244,7 +246,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   /** Inside a room nothing visible changes: the new channel counts from the moment they step outside. */
   function changeChannel(p: Player, channel: number) {
     const { id } = p.snapshot;
-    if (p.channel === channel || parties.inDungeon(id)) return;
+    if (p.channel === channel || parties.inCombatView(id)) return;
     const outside = p.place === 0;
     if (outside) toSpot(spotOf(p), { type: 'player_leave', id }, id);
     p.channel = channel;
@@ -275,13 +277,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const current = players.get(id);
     if (refused) {
       if (current === p) tell(current, { type: 'inn_refused', reason: refused });
-    } else if (current === p && current.playId === startPlayId && current.placeSeq === startPlaceSeq && !parties.inDungeon(id)) {
+    } else if (current === p && current.playId === startPlayId && current.placeSeq === startPlaceSeq && !parties.inCombatView(id)) {
       moveTo(current, room);
     }
     tellWatchers('inn');
   }
 
-  /** Someone in a dungeon stays connected but does not stand in the plaza. */
+  /** Someone who looks at their fight stays connected but does not stand in the plaza. */
   const parties = createParties({
     matchMs,
     rejoinMs,
@@ -305,20 +307,42 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const p = players.get(id);
       if (p) send(p, data);
     },
-    onEnter: (id) => {
+    onEnter: (id, view) => {
       const p = players.get(id);
       if (!p) return;
-      resetMotionForPlace(p, 'default');
-      toSpot(spotOf(p), { type: 'player_leave', id }, id);
-      if (p.place) tellWatchers('inn');
+      p.snapshot.fighting = true;
+      if (view === 'combat') leavePlaza(p);
+      else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
     },
     onRooms: () => tellWatchers('rooms'),
   });
 
-  /** Back to where the player was before the dungeon. */
+  /** To the fight: the others in this place no longer see the player. */
+  function leavePlaza(p: Player) {
+    resetMotionForPlace(p, 'default');
+    toSpot(spotOf(p), { type: 'player_leave', id: p.snapshot.id }, p.snapshot.id);
+    if (p.place) tellWatchers('inn');
+  }
+
   function endDungeon(p: Player) {
-    if (!parties.inDungeon(p.snapshot.id)) return;
-    parties.leave(p.snapshot.id);
+    const { id } = p.snapshot;
+    if (!parties.hunting(id)) return;
+    const wasAway = parties.inCombatView(id);
+    parties.leave(id);
+    p.snapshot.fighting = undefined;
+    if (wasAway) returnToPlaza(p);
+    else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
+  }
+
+  /** Whoever hunts can go out to the plaza and back while the fight goes on. */
+  function setHuntView(p: Player, view: HuntView) {
+    if (!parties.setView(p.snapshot.id, view)) return;
+    if (view === 'field') returnToPlaza(p);
+    else leavePlaza(p);
+  }
+
+  /** Back to where the player was before looking at the fight. */
+  function returnToPlaza(p: Player) {
     if (p.fieldMode === 'field25d') {
       resetMotionForPlace(p, 'default');
       tell(p, { type: 'place', ...placeOf(p) });
@@ -349,7 +373,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function enterField(p: Player, msg: Record<string, unknown>) {
     const { id } = p.snapshot;
     const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => tell(p, { type: 'field_refused', reason });
-    if (parties.inDungeon(id)) return refuse('dungeon');
+    if (parties.inCombatView(id)) return refuse('dungeon');
     if (p.place > 0) return refuse('inn');
     const legacy = msg.legacy2d === true;
     if (!isFieldMapId(msg.fieldId) || (legacy && msg.fieldId !== DEFAULT_FIELD_ID)) return refuse('invalid');
@@ -370,6 +394,16 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
   }
 
+  /** One hunt at a time. A run that began while the player was calling it off is ended instead. */
+  function freeToHunt(p: Player, request: unknown): boolean {
+    if (parties.begun(p.snapshot.id) && mayNot(p, 'startHunt')) {
+      tell(p, { type: 'room_refused', request, reason: 'hunting' });
+      return false;
+    }
+    endDungeon(p);
+    return true;
+  }
+
   function onMessage(p: Player, raw: string) {
     if (!p.limits.total.take()) return void p.ws.close(1008, 'too many messages');
     let msg: Record<string, unknown>;
@@ -383,18 +417,17 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const s = p.snapshot;
     if (msg.type === 'match_join') {
       if (!isZoneId(msg.zoneId) || !Number.isSafeInteger(msg.request) || !p.limits.other.take()) return;
-      // Still in a run that started while the player was cancelling.
-      endDungeon(p);
+      if (!freeToHunt(p, msg.request)) return;
       parties.join(s.id, msg.zoneId, msg.request as number);
     } else if (msg.type === 'room_create') {
       if (!isZoneId(msg.zoneId) || !Number.isSafeInteger(msg.request)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'room_refused', request: msg.request, reason: 'busy' });
-      endDungeon(p);
+      if (!freeToHunt(p, msg.request)) return;
       parties.createRoom(s.id, msg.zoneId, msg.request as number);
     } else if (msg.type === 'room_join') {
       if (typeof msg.roomId !== 'string' || !Number.isSafeInteger(msg.request)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'room_refused', request: msg.request, reason: 'busy' });
-      endDungeon(p);
+      if (!freeToHunt(p, msg.request)) return;
       parties.joinRoom(s.id, msg.roomId, msg.request as number);
     } else if (msg.type === 'room_start') {
       parties.startMade(s.id);
@@ -404,12 +437,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'channel') {
       if (isPlazaChannel(msg.channel) && p.limits.other.take()) changeChannel(p, msg.channel);
     } else if (msg.type === 'inn_rent') {
-      if (parties.inDungeon(s.id)) return;
+      if (mayNot(p, 'rentInn') || parties.inCombatView(s.id)) return;
       if (!isInnRoom(msg.room) || !isInnHours(msg.hours)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'inn_refused', reason: 'failed' });
       void rentRoom(p, msg.room, msg.hours);
     } else if (msg.type === 'inn_enter') {
-      if (parties.inDungeon(s.id)) return;
+      if (parties.inCombatView(s.id)) return;
       if (!isInnRoom(msg.room)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'inn_refused', reason: 'failed' });
       if (inn.get(msg.room)) moveTo(p, msg.room);
@@ -417,12 +450,17 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'field_enter') {
       enterField(p, msg);
     } else if (msg.type === 'inn_leave') {
-      if (parties.inDungeon(s.id)) return;
+      if (parties.inCombatView(s.id)) return;
       moveTo(p, 0);
     } else if (msg.type === 'match_cancel') {
       parties.cancel(s.id);
     } else if (msg.type === 'solo_dungeon') {
-      if (isZoneId(msg.zoneId)) parties.enterAlone(s.id, msg.zoneId);
+      if (!isZoneId(msg.zoneId)) return;
+      // In the plaza already when a hunt that goes on is told again after a reconnect.
+      parties.enterAlone(s.id, msg.zoneId, msg.view === 'field' && !parties.inCombatView(s.id) ? 'field' : 'combat');
+      if (msg.view === 'field') setHuntView(p, 'field');
+    } else if (msg.type === 'hunt_view') {
+      if ((msg.view === 'combat' || msg.view === 'field') && p.limits.view.take()) setHuntView(p, msg.view);
     } else if (msg.type === 'party_leave') {
       endDungeon(p);
     } else if (msg.type === 'party_chat' && typeof msg.text === 'string') {
@@ -431,12 +469,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (text && p.limits.chat.take() && parties.toOthers(s.id, { type: 'party_chat', id: s.id, text }, (memberId) => hears(memberId, s.id))) said(s.id, text);
     } else if (msg.type === 'party_act') {
       parties.huntOf(s.id)?.act(s.id, msg);
-    } else if (msg.type === 'party_away') {
-      parties.huntOf(s.id)?.away(s.id);
     } else if (msg.type === 'party_speed') {
       if ((msg.speed === 1 || msg.speed === 2) && p.limits.other.take()) parties.huntOf(s.id)?.setSpeed(msg.speed);
     } else if (msg.type === 'move') {
-      if (parties.inDungeon(s.id)) return;
+      if (parties.inCombatView(s.id)) return;
       if (isOutdoor25D(p)) {
         if (!Number.isSafeInteger(msg.placeSeq) || msg.placeSeq !== p.placeSeq) return;
         const seq = msg.seq;
@@ -519,7 +555,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const data = JSON.stringify({ type: 'chat', message });
       const spot = spotOf(p);
       for (const [id, other] of players) if (spotOf(other) === spot && hears(id, s.id)) send(other, data);
-    } else if (msg.type === 'emote' && !parties.inDungeon(s.id) && p.limits.other.take()) {
+    } else if (msg.type === 'emote' && !parties.inCombatView(s.id) && p.limits.other.take()) {
       if (msg.placeSeq !== undefined && msg.placeSeq !== p.placeSeq) return;
       s.emote = sanitizeEmote(msg.emote);
       toSpot(spotOf(p), { type: 'player_emote', id: s.id, emote: s.emote });
@@ -532,7 +568,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function limitsFor(accountId: string): Limits {
     let limits = limitsByAccount.get(accountId);
     if (!limits) {
-      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10) };
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20) };
       limitsByAccount.set(accountId, limits);
     }
     return limits;
@@ -567,7 +603,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         };
       } else {
         if (previous.playId !== entrant.playId) recentPositions.delete(id);
-        if (!parties.inDungeon(id)) toSpot(spotOf(previous), { type: 'player_leave', id }, id);
+        if (!parties.inCombatView(id)) toSpot(spotOf(previous), { type: 'player_leave', id }, id);
       }
       previous.ws.close(CLOSE_CODES.replaced, 'replaced');
     } else {
@@ -625,7 +661,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       // A replaced socket closing late must not remove the new connection.
       if (!isCurrent()) return;
       players.delete(id);
-      if (!parties.inDungeon(id)) {
+      if (!parties.inCombatView(id)) {
         recentPositions.delete(id);
         if (recentPositions.size >= RECONNECT_POS_MAX) {
           const oldest = recentPositions.keys().next().value;
@@ -655,11 +691,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     });
 
     const party = parties.resume(id);
+    if (party) snapshot.fighting = true;
     send(player, JSON.stringify({
       type: 'welcome', worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party,
     }));
-    if (!party) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
+    if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
     if (place) tellWatchers('inn');
   }
@@ -782,9 +819,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     const before = JSON.stringify(p.snapshot);
     const { x, y, facing, moving, emote } = p.snapshot;
-    p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote };
+    p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote, fighting: p.snapshot.fighting };
     inn.renamed(character.id, character.nickname);
-    if (JSON.stringify(p.snapshot) !== before && !parties.inDungeon(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
+    if (JSON.stringify(p.snapshot) !== before && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
   }
 
   function notify(accountId: string, payload: unknown) {
@@ -798,6 +835,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     disconnect,
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
     together: parties.together,
+    /** This tab hunts and the action has to wait until that is over. */
+    mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && parties.huntingInTab(playId),
     /** A character's pictures changed: those who can see them load them again. */
     artChanged: (characterId: string) => parties.toOthers(characterId, { type: 'party_art', id: characterId }),
     online: () => players.size,

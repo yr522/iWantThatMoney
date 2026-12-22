@@ -178,6 +178,22 @@ label,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.18);
 }
 .ui-btn-point:hover:not(:disabled) { background: var(--ui-point-hover); }
+/* 전투가 뒤에서 이어지는 사람의 머리 위 표시. 자리는 장면이 정한다. */
+.fighting-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  padding: 4px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius);
+  background: var(--ui-panel-solid);
+  color: var(--ui-text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  will-change: transform;
+  visibility: hidden;
+  pointer-events: none;
+}
 /* 옆의 보조 버튼(네모)과 모양을 맞춰야 하는 자리에서만 쓰는 네모 붉은 버튼 */
 .ui-btn-point.ui-btn-square { border-radius: var(--ui-radius); }
 .ui-btn-sub {

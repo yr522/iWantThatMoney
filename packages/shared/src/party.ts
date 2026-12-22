@@ -10,8 +10,11 @@ export interface DungeonRoom {
   hostId: string;
   members: Array<{ id: string; nickname: string; level: number; classId: StarterClassId }>;
 }
-/** Why a room could not be made or joined. `busy`: too many requests at once. */
-export type RoomRefusal = 'gone' | 'full' | 'busy';
+/** Why a room could not be made or joined. `busy`: too many requests at once. `hunting`: already in a dungeon. */
+export type RoomRefusal = 'gone' | 'full' | 'busy' | 'hunting';
+
+/** What someone who hunts looks at: the fight, or the plaza and its fields while it goes on. */
+export type HuntView = 'combat' | 'field';
 
 /** Pictures a player chooses for their party card and ultimate. Pixel size of the stored JPEG. */
 export const CUSTOM_ART_SIZES = {

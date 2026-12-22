@@ -175,3 +175,30 @@ it('rejects a second concurrent exclusive action even while flush is still runni
   assert.equal(await first, 'first');
   assert.equal(secondRan, false);
 });
+
+it('saves at its pace during a hunt, not after every change', async () => {
+  const { server, queue } = setup();
+  queue.setPace(60);
+  let value = 0;
+  const hunting = setInterval(() => queue.schedule(++value), 5);
+  await wait(400);
+  clearInterval(hunting);
+  assert.ok(server.sends >= 2 && server.sends <= 7, String(server.sends));
+  await queue.flush();
+  assert.equal(server.value, value, 'the last change is not lost');
+});
+
+it('runs a save whose time has come even if the browser holds back its timer', async () => {
+  const { server, queue } = setup();
+  queue.setPace(40);
+  queue.schedule(1);
+  queue.saveIfDue();
+  assert.equal(server.sends, 0, 'not yet');
+  for (const end = Date.now() + 45; Date.now() < end; ); // no timer can run meanwhile
+  queue.saveIfDue();
+  assert.equal(server.sends, 1);
+  queue.saveIfDue();
+  await until(() => server.applied.length > 0);
+  await wait(60);
+  assert.deepEqual(server.applied, [1]);
+});

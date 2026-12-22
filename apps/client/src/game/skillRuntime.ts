@@ -219,6 +219,15 @@ export class SkillRuntime {
     return true;
   }
 
+  /** The player fell: everything of theirs that is still going on ends. */
+  clear() {
+    this.zones.length = 0;
+    this.channel = null;
+    this.counterDef = null;
+    this.counterRemaining = 0;
+    this.critPrimedRemaining = 0;
+  }
+
   // ---------- frame ----------
   tick(dt: number, host: SkillHost) {
     this.crowd.tick(dt);

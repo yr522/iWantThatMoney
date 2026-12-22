@@ -15,9 +15,10 @@ class AudioManager {
   private bgm: HTMLAudioElement | null = null;
   private bgmEnabled = false;
   private sfxEnabled = readStoredSfx();
+  private silent = false;
 
   private ensureCtx(): AudioContext | null {
-    if (!this.sfxEnabled) return null;
+    if (!this.sfxEnabled || this.silent) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (Ctx) this.ctx = new Ctx();
@@ -26,6 +27,17 @@ class AudioManager {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** Runs something whose sounds nobody should hear, like a fight in the background. */
+  public silently(silent: boolean, run: () => void) {
+    const before = this.silent;
+    this.silent = before || silent;
+    try {
+      run();
+    } finally {
+      this.silent = before;
+    }
   }
 
   public toggleBgm(): boolean {

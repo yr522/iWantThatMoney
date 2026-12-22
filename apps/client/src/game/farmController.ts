@@ -22,6 +22,8 @@ export interface FarmControllerOptions {
   backend: FarmBackend;
   host: Pick<FarmHost, 'getProfile'>;
   onNotice?: (text: string) => void;
+  /** See FarmHost. */
+  mayAct?: () => boolean;
 }
 
 export interface FarmPick {
@@ -352,7 +354,7 @@ export class FarmController {
   // ───────────── Actions ─────────────
 
   private async run(action: FarmActionName, body: FarmActionBody, done: (r: Awaited<ReturnType<FarmBackend['act']>>) => string) {
-    if (this.busy || this.disposed) return;
+    if (this.busy || this.disposed || this.o.mayAct?.() === false) return;
     this.busy = true;
     this.mutationSeq++;
     this.renderPanel();

@@ -209,6 +209,11 @@ export class OnlineSession implements ArtServer {
   }
 
   flush = () => this.queue.flush();
+  setPace = (ms: number) => this.queue.setPace(ms);
+  saveIfDue = () => this.queue.saveIfDue();
+  get isBusy(): boolean {
+    return this.queue.isBusy;
+  }
 
   get plazaUrl(): string {
     return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/plaza?play=${this.playId}`;

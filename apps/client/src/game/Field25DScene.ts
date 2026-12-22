@@ -25,6 +25,8 @@ import { audioManager } from './audioManager';
 import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
 import { FarmController } from './farmController';
+import type { FarmHost } from './farmTypes';
+import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
@@ -92,6 +94,8 @@ interface ActorRuntime {
   shadow: THREE.Mesh;
   nameEl: HTMLDivElement;
   bubbleEl: HTMLDivElement;
+  /** Present while a hunt of theirs goes on. */
+  markEl?: HTMLDivElement;
   heartFx?: HeartWaveFx3D;
   bubbleTimer: number;
   x: number;
@@ -402,7 +406,7 @@ export class Field25DScene implements PlazaSceneController {
     }
 
     if (this.map.id === 'solaris_farm' && this.overlayEl) {
-      const farmHost = this.opts.farm ?? {
+      const farmHost: FarmHost = this.opts.farm ?? {
         getProfile: () => this.latestProfile,
         patchProfile: () => {},
       };
@@ -412,6 +416,7 @@ export class Field25DScene implements PlazaSceneController {
         overlayEl: this.overlayEl,
         backend: farmHost.remote ?? createDemoFarm({ getProfile: () => this.latestProfile, patchProfile: (fn) => farmHost.patchProfile(fn) }),
         host: { getProfile: () => this.latestProfile },
+        mayAct: farmHost.mayAct,
         onNotice: (t) => this.opts.onFieldNotice?.(t),
       });
     }
@@ -1184,12 +1189,14 @@ export class Field25DScene implements PlazaSceneController {
       created.mesh.visible = created.visible;
       created.shadow.visible = created.visible;
       this.actors.set(snapshot.id, created);
+      updateFightingMark(created, Boolean(snapshot.fighting), this.overlayEl);
       return;
     }
     if (!snapshot.isNpc) {
       const label = playerLabel(snapshot);
       if (existing.nameEl.textContent !== label) existing.nameEl.textContent = label;
     }
+    updateFightingMark(existing, Boolean(snapshot.fighting), this.overlayEl);
     existing.targetX = worldPos.x;
     existing.targetZ = worldPos.z;
     existing.facing = snapshot.facing;
@@ -1239,8 +1246,13 @@ export class Field25DScene implements PlazaSceneController {
     // Only dispose per-actor CanvasTexture; shared customTextures belong to the scene!
     actor.ownTexture?.dispose();
     actor.nameEl.remove();
+    actor.markEl?.remove();
     actor.bubbleEl.remove();
     actor.heartFx?.dispose();
+  }
+
+  public setSelfFighting(fighting: boolean) {
+    if (this.selfActor) updateFightingMark(this.selfActor, fighting, this.overlayEl);
   }
 
   public updateSelfProfile(profile: CharacterProfile) {
@@ -1466,7 +1478,7 @@ export class Field25DScene implements PlazaSceneController {
   private beginMining(x: number, z: number, nodeId?: string): boolean {
     const ctrl = this.mineCtrl;
     const self = this.selfActor;
-    if (!ctrl || !self) return false;
+    if (!ctrl || !self || !this.opts.mayGather()) return false;
     const res = ctrl.tryStartMining(x, z, this.selfLifeLevel, nodeId);
     if (!res.started) return false;
     if (self.emote === 'sit') {
@@ -2107,6 +2119,7 @@ export class Field25DScene implements PlazaSceneController {
       if (!actor.visible) {
         actor.nameEl.style.visibility = 'hidden';
         actor.bubbleEl.style.visibility = 'hidden';
+        if (actor.markEl) placeFightingMark(actor.markEl, null, 0);
         continue;
       }
       const foot = this.projectPoint(actor.x, -0.05, actor.z, cssW, cssH);
@@ -2118,12 +2131,14 @@ export class Field25DScene implements PlazaSceneController {
         actor.nameEl.style.visibility = 'hidden';
       }
 
+      if (!actor.markEl && actor.bubbleTimer <= 0) continue;
+      const headY = actor.emote === 'sit' && actor.isCustomSprite ? actor.charHeight * 0.68 : actor.charHeight + 0.28;
+      const head = this.projectPoint(actor.x, headY, actor.z, cssW, cssH);
+      if (actor.markEl) placeFightingMark(actor.markEl, head && { x: head.sx, y: head.sy }, head ? Math.round((1 - head.depth) * 1000) + 1100 : 0);
       if (actor.bubbleTimer > 0) {
-        const headY = actor.emote === 'sit' && actor.isCustomSprite ? actor.charHeight * 0.68 : actor.charHeight + 0.28;
-        const head = this.projectPoint(actor.x, headY, actor.z, cssW, cssH);
         if (head) {
           actor.bubbleEl.style.visibility = 'visible';
-          actor.bubbleEl.style.transform = `translate3d(${head.sx.toFixed(1)}px, ${head.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          actor.bubbleEl.style.transform = `translate3d(${head.sx.toFixed(1)}px, ${(head.sy - (actor.markEl ? FIGHTING_MARK_PX : 0)).toFixed(1)}px, 0) translate(-50%, -100%)`;
           actor.bubbleEl.style.zIndex = String(Math.round((1 - head.depth) * 1000) + 1200);
         } else {
           actor.bubbleEl.style.visibility = 'hidden';
@@ -2167,6 +2182,7 @@ export class Field25DScene implements PlazaSceneController {
       actor.material.dispose();
       actor.ownTexture?.dispose();
       actor.nameEl.remove();
+    actor.markEl?.remove();
       actor.bubbleEl.remove();
       actor.heartFx?.dispose();
     }

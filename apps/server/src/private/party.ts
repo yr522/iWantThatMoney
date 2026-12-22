@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DUNGEON_ZONES, PARTY_MAX, type DungeonRoom, type DungeonZoneId, type PlazaPlayerSnapshot, type RoomRefusal, type Seat } from '@moratorium/shared';
+import { DUNGEON_ZONES, PARTY_MAX, type DungeonRoom, type DungeonZoneId, type HuntView, type PlazaPlayerSnapshot, type RoomRefusal, type Seat } from '@moratorium/shared';
 import { createHunt, type Hunt } from './hunt.js';
 
 /** How long the first player of a room waits for others (docs/17-auto-match.md). */
@@ -27,6 +27,10 @@ interface Member {
   /** Shown to others while the connection is lost. */
   info: PlazaPlayerSnapshot;
   seat: Seat;
+  /** Looking at the fight, or out in the plaza while it goes on (docs/27-background-hunt.md). */
+  view: HuntView;
+  /** Their game really started this run; until then it may have been called off on their side. */
+  begun: boolean;
   away?: NodeJS.Timeout;
 }
 
@@ -50,8 +54,8 @@ interface Deps {
   send: (characterId: string, payload: unknown) => void;
   /** Sends an already encoded message. */
   sendRaw: (characterId: string, data: string) => void;
-  /** The character left the plaza for a dungeon. */
-  onEnter: (characterId: string) => void;
+  /** The character started to hunt, and with the view `combat` left the plaza for it. */
+  onEnter: (characterId: string, view: HuntView) => void;
   /** The list of rooms made by players changed. */
   onRooms: () => void;
 }
@@ -66,6 +70,7 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
   const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
   const partyOf = new Map<string, Party>();
+  const memberOf = (id: string) => partyOf.get(id)?.members.get(id);
 
   /** The party as one of its members is told: the others, and everyone's seat. */
   const viewOf = (party: Party, forId: string) => ({
@@ -120,18 +125,18 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     if (room.host) onRooms();
   }
 
-  function start(zoneId: DungeonZoneId, ids: string[]) {
+  function start(zoneId: DungeonZoneId, ids: string[], view: HuntView = 'combat') {
     const party: Party = { zoneId, members: new Map() };
     for (const id of ids) {
       const player = connected(id);
-      if (player) party.members.set(id, { ...player, seat: party.members.size as Seat });
+      if (player) party.members.set(id, { ...player, seat: party.members.size as Seat, view, begun: false });
     }
     if (party.members.size > 1) {
       party.hunt = createHunt(zoneId, [...party.members].map(([id, m]) => ({ id, seat: m.seat, classId: m.info.classId })), sendRaw);
     }
     for (const id of party.members.keys()) {
       partyOf.set(id, party);
-      onEnter(id);
+      onEnter(id, view);
     }
     return party;
   }
@@ -232,17 +237,33 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     leave,
     toOthers,
     huntOf: (id: string) => partyOf.get(id)?.hunt,
-    inDungeon: (id: string) => partyOf.has(id),
+    /** In a dungeon run, whatever they look at. */
+    hunting: (id: string) => partyOf.has(id),
+    huntingInTab: (playId: string) => [...partyOf].some(([id, party]) => party.members.get(id)?.playId === playId),
+    /** Looking at the fight, so not standing in the plaza. */
+    inCombatView: (id: string) => memberOf(id)?.view === 'combat',
+    begun: (id: string) => memberOf(id)?.begun ?? false,
+    /** Their game runs this hunt and shows `view`. Returns whether the view changed. */
+    setView(id: string, view: HuntView): boolean {
+      const member = memberOf(id);
+      if (!member) return false;
+      member.begun = true;
+      if (member.view === view) return false;
+      member.view = view;
+      return true;
+    },
     together: (a: string, b: string) => a === b || (partyOf.has(a) && partyOf.get(a) === partyOf.get(b)),
     /** A dungeon run without matching, or one whose party no longer exists. */
-    enterAlone(id: string, zoneId: DungeonZoneId) {
+    enterAlone(id: string, zoneId: DungeonZoneId, view: HuntView) {
       leave(id);
-      start(zoneId, [id]);
+      start(zoneId, [id], view);
+      const member = memberOf(id);
+      if (member) member.begun = true;
     },
     /** The connection was lost: a waiting place is given up, a running party is kept for a moment. */
     lost(id: string) {
       cancel(id);
-      const member = partyOf.get(id)?.members.get(id);
+      const member = memberOf(id);
       if (!member) return;
       clearTimeout(member.away);
       member.away = setTimeout(() => leave(id), rejoinMs);

@@ -8,8 +8,7 @@ import { FLOOR_LOOKS, type FloorLook } from './fieldAtmosphere';
 import { FieldLight, type PatchOptions } from './fieldLight';
 import { FieldParticles } from './fieldParticles';
 import { buildFloor, type BuiltFloor } from './fieldTerrain';
-import { hash2, wallStyle } from './fieldTiles';
-import { createProceduralFieldTexture } from './mineVisuals';
+import { hash2 } from './fieldTiles';
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
@@ -39,10 +38,38 @@ function glowTexture(w: number, h: number, value: (u: number, v: number) => numb
   return tex;
 }
 
-const PLANT_TEX: Record<string, { tex: string; aspect: number; sway: number }> = {
-  tree: { tex: 'lumber_border_tree', aspect: 96 / 144, sway: 0.16 },
-  rock: { tex: 'mine_rock_tall', aspect: 1, sway: 0 },
-  cluster: { tex: 'mine_rock_cluster', aspect: 1.5, sway: 0 },
+interface PlantKind { aspect: number; height: number; sway?: number; glow?: number }
+
+/** Sprites in `assets/maps/life-common`. `height` is the tallest they grow. */
+const PLANTS: Record<string, PlantKind> = {
+  conifer: { aspect: 0.648, height: 7.2, sway: 0.14 },
+  oak: { aspect: 1.041, height: 6, sway: 0.16 },
+  birch: { aspect: 0.706, height: 6.4, sway: 0.18 },
+  maple: { aspect: 1.013, height: 5.8, sway: 0.16 },
+  sapling: { aspect: 0.619, height: 3.2, sway: 0.14 },
+  bush: { aspect: 1.392, height: 1.5, sway: 0.05 },
+  blossom: { aspect: 1.373, height: 1.5, sway: 0.05 },
+  boulder: { aspect: 1.51, height: 1.5 },
+  rock_pillar: { aspect: 0.711, height: 2.4 },
+  rock_pile: { aspect: 1.863, height: 1.3 },
+  crystal_cyan: { aspect: 0.688, height: 2.4, glow: 0.95 },
+  crystal_violet: { aspect: 1.273, height: 1.9, glow: 0.95 },
+  stalagmite: { aspect: 0.812, height: 2.6 },
+  ruin_column: { aspect: 0.458, height: 3 },
+  giant_trunk: { aspect: 1.01, height: 9.5 },
+  giant_tree: { aspect: 1.064, height: 8.5, sway: 0.12 },
+};
+
+/** What grows on each kind of wall: tall things where there is room, low ones elsewhere. Repeats raise the odds. */
+const GROWTH: Record<string, { tall: string[]; low: string[]; edge: number; deep: number }> = {
+  forest: { tall: ['conifer', 'conifer', 'oak', 'oak', 'birch', 'maple'], low: ['bush', 'bush', 'blossom', 'boulder', 'sapling'], edge: 0.5, deep: 0.3 },
+  hedge: { tall: ['oak', 'birch', 'oak', 'sapling'], low: ['blossom', 'bush'], edge: 0.1, deep: 0.2 },
+  mossy_rock: { tall: ['conifer', 'birch', 'oak'], low: ['boulder', 'bush', 'sapling'], edge: 0.32, deep: 0.26 },
+  giant_root: { tall: ['giant_tree', 'giant_trunk', 'conifer'], low: ['boulder', 'bush'], edge: 0.16, deep: 0.12 },
+  rock_brown: { tall: ['rock_pillar', 'rock_pile'], low: ['rock_pile'], edge: 0.13, deep: 0.03 },
+  rock_blue: { tall: ['crystal_cyan', 'crystal_violet', 'stalagmite', 'stalagmite'], low: ['stalagmite', 'crystal_cyan'], edge: 0.12, deep: 0.03 },
+  cave_blue: { tall: ['stalagmite', 'stalagmite', 'crystal_cyan'], low: ['stalagmite'], edge: 0.12, deep: 0.03 },
+  ruin_brick: { tall: ['ruin_column'], low: ['ruin_column'], edge: 0.07, deep: 0.02 },
 };
 
 export class FieldFloors {
@@ -212,45 +239,41 @@ export class FieldFloors {
     return floor;
   }
 
-  private plantMat(kind: string): THREE.MeshBasicMaterial | null {
+  private plantMat(kind: string): THREE.MeshBasicMaterial {
     const known = this.plantMats.get(kind);
     if (known) return known;
-    const map = createProceduralFieldTexture(PLANT_TEX[kind].tex);
-    if (!map) return null;
-    this.own(map);
-    const mat = this.own(this.patch(new THREE.MeshBasicMaterial({ map, alphaTest: 0.35, side: THREE.DoubleSide }), { sway: PLANT_TEX[kind].sway, cutaway: true }));
+    const map = this.own(new THREE.TextureLoader().load(`./assets/maps/life-common/${kind}.png`));
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.magFilter = THREE.NearestFilter;
+    const { sway, glow } = PLANTS[kind];
+    const mat = this.own(this.patch(new THREE.MeshBasicMaterial({ map, alphaTest: 0.35, side: THREE.DoubleSide }), { sway, glow, cutaway: true }));
     this.plantMats.set(kind, mat);
     return mat;
   }
 
-  /** Trees and rocks on top of the walls. South of a path they stay as low as the wall itself. */
+  /** Trees, rocks and crystals on top of the walls. South of a path they stay as low as the wall itself. */
   private plant(built: BuiltFloor, add: (o: THREE.Object3D) => THREE.Object3D) {
-    const groups: Record<string, THREE.Matrix4[]> = {};
-    const put = (kind: string, x: number, y: number, z: number, h: number, flip: boolean) => {
-      const w = h * PLANT_TEX[kind].aspect * (flip ? -1 : 1);
-      (groups[kind] ??= []).push(new THREE.Matrix4().makeScale(w, h, 1).setPosition(x, y - 0.12, z));
-    };
+    const groups = new Map<string, THREE.Matrix4[]>();
     for (const p of built.perches) {
-      const a = hash2(Math.round(p.x * 2), Math.round(p.z * 2), 41);
-      const b = hash2(Math.round(p.x * 2), Math.round(p.z * 2), 43);
-      const x = p.x + (a - 0.5) * 0.7;
-      const z = p.z + (b - 0.5) * 0.7;
-      const flip = hash2(Math.round(p.x), Math.round(p.z), 47) > 0.5;
-      const kind = wallStyle(p.wall).scatter;
-      if (kind === 'tree' || kind === 'giant' || (kind === 'hedge' && p.edge > 2)) {
-        const tall = kind === 'giant' ? 9 : 6.4;
-        const h = Math.min(tall, 0.7 + p.room * 0.44) * (0.82 + b * 0.36);
-        if (a < (p.edge <= 2 ? 0.55 : this.weak ? 0.22 : 0.36)) put('tree', x, p.y, z, h, flip);
-      } else if ((kind === 'rock' || kind === 'crystal') && p.edge <= 2 && a < 0.16) {
-        put(b > 0.5 ? 'rock' : 'cluster', x, p.y - 0.1, z, Math.min(1.7, 0.4 + p.room * 0.3) * (0.7 + b * 0.5), flip);
-      }
+      const growth = GROWTH[p.wall];
+      if (!growth) continue;
+      const [cx, cz] = [Math.round(p.x * 2), Math.round(p.z * 2)];
+      const dice = hash2(cx, cz, 41);
+      if (dice > (p.edge <= 2 ? growth.edge : this.weak ? growth.deep * 0.6 : growth.deep)) continue;
+      // Highest thing that still leaves the path to the north in view.
+      const fits = 0.7 + p.room * 0.44;
+      const pool = fits > 2.6 ? growth.tall : growth.low;
+      const kind = pool[Math.floor(hash2(cx, cz, 53) * pool.length)];
+      const h = Math.min(PLANTS[kind].height, fits) * (0.8 + hash2(cx, cz, 43) * 0.35);
+      const w = h * PLANTS[kind].aspect * (hash2(cx, cz, 47) > 0.5 ? -1 : 1);
+      const at = new THREE.Matrix4().makeScale(w, h, 1)
+        .setPosition(p.x + (hash2(cx, cz, 59) - 0.5) * 0.7, p.y - 0.15, p.z + (hash2(cx, cz, 61) - 0.5) * 0.7);
+      groups.set(kind, [...(groups.get(kind) ?? []), at]);
     }
-    for (const [kind, list] of Object.entries(groups)) {
-      const mat = this.plantMat(kind);
-      if (!mat) continue;
+    for (const [kind, list] of groups) {
       // Drawn from the front back, so hidden trees cost little.
       list.sort((p, q) => q.elements[14] - p.elements[14]);
-      const mesh = this.own(new THREE.InstancedMesh(this.standing, mat, list.length));
+      const mesh = this.own(new THREE.InstancedMesh(this.standing, this.plantMat(kind), list.length));
       list.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.computeBoundingSphere();
       add(mesh);

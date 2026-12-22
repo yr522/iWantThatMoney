@@ -214,7 +214,6 @@ export interface WallStyle {
   /** Straight, unweathered edges for built walls. */
   crisp?: boolean;
   /** Plants that grow on top. */
-  scatter?: 'tree' | 'giant' | 'hedge' | 'rock' | 'crystal';
   face: () => Pattern;
   top: () => Pattern;
 }
@@ -222,14 +221,14 @@ export interface WallStyle {
 const forestTop = () => scatter(patches(['#1c3a24', '#23472b', '#2b5532', '#35633a'], 201), 80, 202, tuft('#1a3521', '#4c8547'));
 
 export const WALLS: Record<string, WallStyle> = {
-  rock_brown: { height: 4.6, scatter: 'rock', face: () => scatter(stones(['#2e231d', '#3d2f26', '#4e3c30', '#604b3c', '#75604e'], '#1e1612', 24, 211, 1.5), 6, 212, crack('#1e1612')), top: () => patches(['#120e0c', '#1a1411', '#231b17'], 213) },
-  rock_blue: { height: 5, scatter: 'crystal', face: () => scatter(stones(['#1c2440', '#263154', '#32406a', '#405182', '#53689e'], '#121829', 24, 221, 1.5), 9, 222, shard('#4a7bd0', '#a7f0ff')), top: () => patches(['#0b0f1c', '#101628', '#172036'], 223) },
+  rock_brown: { height: 4.6, face: () => scatter(stones(['#2e231d', '#3d2f26', '#4e3c30', '#604b3c', '#75604e'], '#1e1612', 24, 211, 1.5), 6, 212, crack('#1e1612')), top: () => patches(['#120e0c', '#1a1411', '#231b17'], 213) },
+  rock_blue: { height: 5, face: () => scatter(stones(['#1c2440', '#263154', '#32406a', '#405182', '#53689e'], '#121829', 24, 221, 1.5), 9, 222, shard('#4a7bd0', '#a7f0ff')), top: () => patches(['#0b0f1c', '#101628', '#172036'], 223) },
   ruin_brick: { height: 4.2, crisp: true, face: () => scatter(courses(['#6f5a3a', '#87704a', '#9d855b', '#b39a6d', '#c9b184'], '#43361f', 32, 16, 16, 231), 8, 232, crack('#54452d')), top: () => patches(['#1f180e', '#2a2114', '#362b1b'], 233) },
-  forest: { height: 0.9, scatter: 'tree', face: () => scatter(patches(['#2a2118', '#372b1f', '#28442a', '#33563a'], 241), 60, 242, tuft('#1a3521', '#4c8547')), top: forestTop },
-  mossy_rock: { height: 2.8, scatter: 'rock', face: () => scatter(stones(['#39413a', '#4a534a', '#5d675b', '#727d6e', '#8b9686'], '#262c26', 24, 251, 1.5), 90, 252, fleck('#4d7a42', '#639152')), top: () => scatter(patches(['#2c4a2e', '#365a36', '#426a3f', '#507b49'], 253), 40, 254, tuft('#28452a', '#6a9a57')) },
-  giant_root: { height: 3.6, scatter: 'giant', face: () => { const a = courses(['#2b201a', '#3b2c23', '#4d3a2e', '#60493a', '#775d4a'], '#1a130f', 96, 16, 40, 261, true); const b = new Uint8ClampedArray(a.length); for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) for (let k = 0; k < 4; k++) b[(y * TILE_PX + x) * 4 + k] = a[(x * TILE_PX + y) * 4 + k]; return b; }, top: () => scatter(patches(['#1a2b27', '#213832', '#2a463d', '#355548'], 262), 30, 263, fleck('#6fd8b0', '#3b7a66')) },
-  cave_blue: { height: 4.8, scatter: 'rock', face: () => stones(['#16243a', '#1f314b', '#2a405f', '#385476', '#4b6c90'], '#0e1827', 24, 271, 1.5), top: () => patches(['#090f19', '#0d1624', '#132032'], 272) },
-  hedge: { height: 1.5, crisp: true, scatter: 'hedge', face: () => scatter(patches(['#254c28', '#2e5d30', '#3a7039', '#488444', '#5a9a50'], 281, 2), 24, 282, flower('#ffffff', '#ffd2e0')), top: () => scatter(patches(['#3a7039', '#488444', '#5a9a50', '#6eae60'], 283, 1.8), 40, 284, fleck('#8fcb7a', '#2e5d30')) },
+  forest: { height: 0.9, face: () => scatter(patches(['#2a2118', '#372b1f', '#28442a', '#33563a'], 241), 60, 242, tuft('#1a3521', '#4c8547')), top: forestTop },
+  mossy_rock: { height: 2.8, face: () => scatter(stones(['#39413a', '#4a534a', '#5d675b', '#727d6e', '#8b9686'], '#262c26', 24, 251, 1.5), 90, 252, fleck('#4d7a42', '#639152')), top: () => scatter(patches(['#2c4a2e', '#365a36', '#426a3f', '#507b49'], 253), 40, 254, tuft('#28452a', '#6a9a57')) },
+  giant_root: { height: 3.6, face: () => { const a = courses(['#2b201a', '#3b2c23', '#4d3a2e', '#60493a', '#775d4a'], '#1a130f', 96, 16, 40, 261, true); const b = new Uint8ClampedArray(a.length); for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) for (let k = 0; k < 4; k++) b[(y * TILE_PX + x) * 4 + k] = a[(x * TILE_PX + y) * 4 + k]; return b; }, top: () => scatter(patches(['#1a2b27', '#213832', '#2a463d', '#355548'], 262), 30, 263, fleck('#6fd8b0', '#3b7a66')) },
+  cave_blue: { height: 4.8, face: () => stones(['#16243a', '#1f314b', '#2a405f', '#385476', '#4b6c90'], '#0e1827', 24, 271, 1.5), top: () => patches(['#090f19', '#0d1624', '#132032'], 272) },
+  hedge: { height: 1.5, crisp: true, face: () => scatter(patches(['#254c28', '#2e5d30', '#3a7039', '#488444', '#5a9a50'], 281, 2), 24, 282, flower('#ffffff', '#ffd2e0')), top: () => scatter(patches(['#3a7039', '#488444', '#5a9a50', '#6eae60'], 283, 1.8), 40, 284, fleck('#8fcb7a', '#2e5d30')) },
   stone_wall: { height: 2.2, crisp: true, face: () => stones(['#5b534b', '#71685e', '#887e72', '#a09587', '#b9ae9f'], '#3f3831', 16, 291), top: () => stones(['#71685e', '#887e72', '#a09587', '#b9ae9f'], '#4a4239', 16, 292) },
   cellar_brick: { height: 3.6, crisp: true, face: () => scatter(courses(['#4a2f26', '#5f3c30', '#74493b', '#895847', '#9f6a57'], '#2c1c16', 24, 12, 12, 301), 50, 302, fleck('#2c1c16', '#b07c67')), top: () => patches(['#140d0a', '#1c1310', '#251a15'], 303) },
 };

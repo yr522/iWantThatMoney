@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: [92e0e35](https://github.com/yr522/iWantThatMoney/commit/92e0e35) · 2026-12-22 · 차단 해제·서버 차단 적용, 2.5D 광장 기본화, 2층 광산·30m 벌목장(쓰러짐 연출)·소셜 농장·포코 NPC 대화창·2.5D 하트 이펙트 복원. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: [abed0df](https://github.com/yr522/iWantThatMoney/commit/abed0df) · 2026-12-23 · 12시간 지속 서버 AUTO 사냥, 내 정보 카드·생활 면허 4종, 잔광 낚시터(계곡형), 백그라운드 자동전투 배포 완료. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-23 · 12시간 지속 자동전투 (`work/persistent-hunt`, 미배포)
+### 2026-12-23 · 12시간 지속 자동전투 (`work/persistent-hunt`)
 
-> 작업 브랜치 `work/persistent-hunt`. `main` 병합·배포 전. 규칙은 [27-background-hunt.md](./27-background-hunt.md) §3-7, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §25. **DB 구조 변경 있음**: `characters.active_hunt`(JSONB, null 허용). 마이그레이션은 `db:generate`로 따로 만든다.
+> 작업 브랜치 `work/persistent-hunt` (`abed0df`, `main` 병합 및 비공개 서버 배포 완료). 규칙은 [27-background-hunt.md](./27-background-hunt.md) §3-7, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §25. **DB 구조 변경 있음**: `characters.active_hunt`(JSONB, null 허용, 마이그레이션 `0007_condemned_george_stacy.sql`).
 
 - **12시간 한도**: 전투 하나는 시작부터 12시간이면 끝난다. 탭을 닫은 시간도 센다. 끝나면 안내를 띄운다.
 - **파티 중 끊기면 서버가 대신 싸운다**: 기본 공격만 하고, 맞으면 HP가 줄고 쓰러지면 30초 뒤 일어난다. 다른 파티원에게는 그대로 싸우는 모습이 보인다.
@@ -27,7 +27,7 @@
   - 다른 전투의 요약은 지금 전투에 섞지 않고 그 요약의 구역으로 따로 지급한다.
   - 로그아웃 때의 기록 쓰기를 전투 기록 쓰기와 같은 순서 줄에 넣었다.
   - 테스트: `connect()`에 `tell` 추가, 테스트마다 연 소켓을 닫는다, 「대신 싸우기」 테스트는 최고 레벨 캐릭터로(서버 AUTO 공격력은 그대로). 회귀 테스트 4개 추가(저장 전 끊김, 긴 끊김 뒤 같은 파티, 쓰러진 채 재접속, 끊긴 동안 12시간)와 이전 전투 요약 보존 테스트, 클라이언트 테스트(요약 목록·표시, 끊긴 동안 파티 유지, 부활 이어가기).
-  - 이번 반영분도 빌드·테스트를 실행하지 못했다(명령 실행 승인 불가). 병합 전에 `npm run test:private`가 필요하다.
+  - **최종 검증 및 배포 (`abed0df`)**: `db:generate`(`0007_condemned_george_stacy.sql`) 생성, `shared`·`client` 빌드 통과, `test:private`(서버 99/99 + 클라이언트 39/39) 통과, 코덱스 QA **PASS WITH NOTES**, `npm run deploy:private` 배포 후 보안·동작 체크 5종 모두 `ok` 확인.
 
 ### 2026-12-22 · 내 정보 카드와 생활 면허 4종 (`work/my-info`)
 

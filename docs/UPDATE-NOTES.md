@@ -5,6 +5,10 @@
 
 ---
 
+### 2026-12-22 · 2.5D 하트 감정표현 이펙트 복원 (`work/heart-fx-3d`)
+
+- **3D 공간 수직 하트 파동 이펙트 (`apps/client/src/game/heartWaveFx3D.ts`, `Field25DScene.ts`)**: 2.5D 광장에서 `💗` DOM 이모지로 임시 대체되어 있던 하트 감정표현을 기존 `HeartWaveFx`와 동일한 연출(캐릭터 뒤쪽 `z=-0.06` 핫핑크 네온 하트 파동 3겹 확산 + 앞쪽 `z=+0.06` 미니 핑크 하트 10개 좌우 흔들리며 상승)로 이식했다. 캐릭터 스탠디와 동일한 XY 평면에 수직으로 서도록 배치했다.
+
 ### 2026-12-22 · 2.5D 광장 기본값 전환 (`work/plaza-25d-default`)
 
 - **2.5D 광장 기본 활성화 (`apps/client/src/game/plazaFeatureFlag.ts`)**: `isPlaza25DRequested()` 기본 반환값을 `true`로 변경하여 `?plaza=25d` 쿼리 없이도 2.5D Three.js 광장이 기본으로 열리도록 했다. 구버전 2D 광장 폴백은 `?plaza=2d` 또는 `VITE_PLAZA_25D=0`으로 유지된다.

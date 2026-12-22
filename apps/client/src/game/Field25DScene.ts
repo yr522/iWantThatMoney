@@ -22,6 +22,7 @@ import {
 import { CURSORS } from '../cursors';
 import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
 import { FarmController } from './farmController';
 import { createDemoFarm } from './farmDemo';
@@ -91,7 +92,7 @@ interface ActorRuntime {
   shadow: THREE.Mesh;
   nameEl: HTMLDivElement;
   bubbleEl: HTMLDivElement;
-  heartEl: HTMLDivElement;
+  heartFx?: HeartWaveFx3D;
   bubbleTimer: number;
   x: number;
   z: number;
@@ -1105,19 +1106,7 @@ export class Field25DScene implements PlazaSceneController {
       'will-change:transform',
     ].join(';');
 
-    const heartEl = document.createElement('div');
-    heartEl.textContent = '💗';
-    heartEl.style.cssText = [
-      'position:absolute',
-      'left:0',
-      'top:0',
-      'display:none',
-      'font-size:18px',
-      'filter:drop-shadow(0 2px 4px rgba(179,38,46,0.45))',
-      'will-change:transform',
-    ].join(';');
-
-    this.overlayEl?.append(nameEl, bubbleEl, heartEl);
+    this.overlayEl?.append(nameEl, bubbleEl);
 
     return {
       id: snapshot.id,
@@ -1126,7 +1115,6 @@ export class Field25DScene implements PlazaSceneController {
       shadow,
       nameEl,
       bubbleEl,
-      heartEl,
       bubbleTimer: 0,
       x,
       z,
@@ -1252,7 +1240,7 @@ export class Field25DScene implements PlazaSceneController {
     actor.ownTexture?.dispose();
     actor.nameEl.remove();
     actor.bubbleEl.remove();
-    actor.heartEl.remove();
+    actor.heartFx?.dispose();
   }
 
   public updateSelfProfile(profile: CharacterProfile) {
@@ -1321,6 +1309,13 @@ export class Field25DScene implements PlazaSceneController {
     actor.emote = emote;
     actor.emoteTimer = emote ? emoteDuration(emote) : 0;
     actor.emoteElapsed = 0;
+    if (emote === 'heart') {
+      if (!actor.heartFx) {
+        actor.heartFx = new HeartWaveFx3D();
+        this.scene.add(actor.heartFx.group);
+      }
+      actor.heartFx.restart();
+    }
   }
 
   public triggerGiantHandSunset() {
@@ -2032,6 +2027,11 @@ export class Field25DScene implements PlazaSceneController {
       );
       const g = getFieldGroundSample(this.map, actor.x, actor.z);
       actor.mesh.position.set(actor.x, g.y - (g.onRamp ? 0.05 : 0), actor.z);
+      if (actor.heartFx) {
+        actor.heartFx.group.visible = actor.visible;
+        actor.heartFx.group.position.set(actor.x, g.y + actor.charHeight * 0.56, actor.z);
+        actor.heartFx.update(dt, actor.emote === 'heart' && !actor.moving && actor.visible);
+      }
       actor.shadow.position.set(actor.x, g.y + 0.025, actor.z);
       actor.shadow.rotation.set(Math.atan(-g.slopeZ), 0, Math.atan(g.slopeX));
     }
@@ -2107,7 +2107,6 @@ export class Field25DScene implements PlazaSceneController {
       if (!actor.visible) {
         actor.nameEl.style.visibility = 'hidden';
         actor.bubbleEl.style.visibility = 'hidden';
-        actor.heartEl.style.display = 'none';
         continue;
       }
       const foot = this.projectPoint(actor.x, -0.05, actor.z, cssW, cssH);
@@ -2129,20 +2128,6 @@ export class Field25DScene implements PlazaSceneController {
         } else {
           actor.bubbleEl.style.visibility = 'hidden';
         }
-      }
-
-      if (actor.emote === 'heart' && !actor.moving) {
-        const chest = this.projectPoint(actor.x, actor.charHeight * 0.72, actor.z, cssW, cssH);
-        if (chest) {
-          const bob = Math.sin(actor.emoteElapsed * 5) * 6;
-          actor.heartEl.style.display = 'block';
-          actor.heartEl.style.transform = `translate3d(${chest.sx.toFixed(1)}px, ${(chest.sy - 16 + bob).toFixed(1)}px, 0) translate(-50%, -50%)`;
-          actor.heartEl.style.zIndex = String(Math.round((1 - chest.depth) * 1000) + 1100);
-        } else {
-          actor.heartEl.style.display = 'none';
-        }
-      } else {
-        actor.heartEl.style.display = 'none';
       }
     }
 
@@ -2183,7 +2168,7 @@ export class Field25DScene implements PlazaSceneController {
       actor.ownTexture?.dispose();
       actor.nameEl.remove();
       actor.bubbleEl.remove();
-      actor.heartEl.remove();
+      actor.heartFx?.dispose();
     }
     this.actors.clear();
     this.actorSnapshots.clear();

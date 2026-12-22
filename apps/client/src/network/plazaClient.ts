@@ -122,6 +122,13 @@ export class PlazaNetworkClient {
   /** State to restore if the server refuses (or we fail to send) the in-flight `field_enter`. */
   private pendingFieldEnter: { prevFieldId: FieldMapId; prevLegacy2D: boolean; prevActiveScenePlaceSeq: number | null } | null = null;
   private pendingFieldEnterCount = 0;
+  private disposed = false;
+  private readonly onWakeReconnect = () => {
+    if (this.disposed || this.ws) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    this.failures = 0;
+    this.connect();
+  };
 
   constructor(
     private readonly url: string,
@@ -133,6 +140,8 @@ export class PlazaNetworkClient {
   ) {
     this.desiredFieldId = field25D?.fieldId ?? 'solaris_plaza';
     this.desiredLegacy2D = !(field25D?.enabled ?? false);
+    if (typeof window !== 'undefined') window.addEventListener('online', this.onWakeReconnect);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onWakeReconnect);
   }
 
   public get isConnected(): boolean {
@@ -635,6 +644,9 @@ export class PlazaNetworkClient {
   }
 
   public disconnect() {
+    this.disposed = true;
+    if (typeof window !== 'undefined') window.removeEventListener('online', this.onWakeReconnect);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onWakeReconnect);
     window.clearTimeout(this.reconnectTimer);
     this.reconnectAt = Infinity;
     const { ws } = this;

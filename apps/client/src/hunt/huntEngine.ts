@@ -83,8 +83,8 @@ const MAX_GAP_SEC = 5;
 const HOLD_SEC = 1;
 /** Without news for this long the HUD says so. */
 const SILENT_SEC = 3;
-/** The server has given the place away by now (20 s). */
-const LOST_SEC = 25;
+/** The server has given the place away by now (120 s). */
+const LOST_SEC = 130;
 /** Another player's cut-in that has to wait longer for its turn is dropped. */
 const CUT_IN_WAIT_SEC = 3;
 const CUT_IN_SEC = 1.65;

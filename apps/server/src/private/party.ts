@@ -7,7 +7,7 @@ export const MATCH_MS = 10_000;
 /** Waiting players must answer a ping sent this long before the start, so nobody is matched with a dead connection. */
 const PROBE_MS = 2_000;
 /** How long a lost connection keeps its place in a running party. */
-export const REJOIN_MS = 20_000;
+export const REJOIN_MS = 120_000;
 /** One entry per character at most, so this only guards against growing for ever. */
 const UNCLAIMED_MAX = 200;
 

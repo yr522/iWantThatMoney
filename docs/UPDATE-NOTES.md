@@ -5,6 +5,11 @@
 
 ---
 
+### 2026-12-23 · 백그라운드 사냥 중 파티 분리·NPC 대체 완화 (`work/fix-party-split`)
+
+- **재접속·이탈 유예 확대 (`party.ts`, `huntEngine.ts`)**: 서버 파티 유지 유예(`REJOIN_MS`)를 `20초 → 120초`로, 클라이언트 무응답 이탈 기준(`LOST_SEC`)을 `25초 → 130초`로 늘려 일시적 네트워크 끊김이나 백그라운드 스로틀링으로 파티가 끊겨 NPC로 대체되는 현상을 방지했다.
+- **즉시 재연결 (`plazaClient.ts`)**: 브라우저 탭 복귀(`visibilitychange`) 및 네트워크 복구(`online`) 시 백오프 대기를 초기화하고 즉시 WebSocket 재연결을 시도하도록 개선했다.
+
 ### 2026-12-22 · 내 정보 카드와 생활 면허 4종 (`work/my-info`)
 
 > 작업 브랜치 `work/my-info` (`ed3cfc0` 기준, `main` 병합 및 비공개 서버 배포). 규칙과 디자인은 [28-my-info.md](./28-my-info.md), 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §24. DB 구조 변경 없음.

@@ -320,6 +320,7 @@ export class FishingController {
   private spawnFloater(text: string, x: number, y: number, z: number, color: string): void {
     const el = document.createElement('div');
     el.className = 'mine-floater';
+    el.style.display = 'none';
     el.textContent = text;
     el.style.color = color;
     this.o.overlayEl.appendChild(el);

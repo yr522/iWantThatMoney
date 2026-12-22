@@ -71,8 +71,8 @@ varying vec3 vFieldPos;
 uniform float uTime;
 uniform vec3 uAmbient;
 uniform vec3 uKey;
-uniform vec4 uLampPos[${MAX_LIGHTS}];
-uniform vec3 uLampColor[${MAX_LIGHTS}];
+uniform vec4 uLampPos[MAX_LAMPS];
+uniform vec3 uLampColor[MAX_LAMPS];
 uniform vec3 uPlayer;
 uniform vec4 uAir; // canopy, clouds, caustics, lantern
 uniform vec3 uCausticColor;
@@ -98,7 +98,7 @@ vec3 fieldLight(vec3 p) {
   }
   if (uAir.y > 0.0) key *= 1.0 - uAir.y * smoothstep(0.45, 0.62, texture2D(uNoise, q.xz * 0.011 + uTime * vec2(0.006, 0.003)).b);
   vec3 sum = uAmbient + uKey * key;
-  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+  for (int i = 0; i < MAX_LAMPS; i++) {
     vec3 d = q - uLampPos[i].xyz;
     d.y *= 0.8;
     float k = clamp(1.0 - dot(d, d) / (uLampPos[i].w * uLampPos[i].w), 0.0, 1.0);
@@ -197,29 +197,39 @@ interface Lamp {
   phase: number;
 }
 
+const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
+  uTime: { value: 0 },
+  uAmbient: { value: new THREE.Color(1, 1, 1) },
+  uKey: { value: new THREE.Color(0, 0, 0) },
+  uLampPos: { value: Array.from({ length: lamps }, () => new THREE.Vector4(0, -99, 0, 0.01)) },
+  uLampColor: { value: Array.from({ length: lamps }, () => new THREE.Color(0, 0, 0)) },
+  uPlayer: { value: new THREE.Vector3() },
+  uAir: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uCausticColor: { value: new THREE.Color() },
+  uLanternColor: { value: new THREE.Color() },
+  uNoise: { value: noise as THREE.Texture },
+  uCutaway: { value: 1 },
+  uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
+});
+
 export class FieldLight {
+  /** `lamps`: how many are lit at once; weak devices take fewer. */
+  private readonly lampCount: number;
   private readonly noise = noiseTexture();
-  private readonly uniforms = {
-    uTime: { value: 0 },
-    uAmbient: { value: new THREE.Color(1, 1, 1) },
-    uKey: { value: new THREE.Color(0, 0, 0) },
-    uLampPos: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4(0, -99, 0, 0.01)) },
-    uLampColor: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Color(0, 0, 0)) },
-    uPlayer: { value: new THREE.Vector3() },
-    uAir: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uCausticColor: { value: new THREE.Color() },
-    uLanternColor: { value: new THREE.Color() },
-    uNoise: { value: this.noise as THREE.Texture },
-    uCutaway: { value: 1 },
-    uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
-  };
+  private readonly uniforms: ReturnType<typeof fieldUniforms>;
+
+  constructor(lampCount = MAX_LIGHTS) {
+    this.lampCount = lampCount;
+    this.uniforms = fieldUniforms(lampCount, this.noise);
+  }
+
   private lamps: Lamp[] = [];
   private keyBase = new THREE.Color();
   private ambientBase = new THREE.Color();
 
   /** Lights a basic material. Call once per material, before its first use. */
   patch<T extends THREE.MeshBasicMaterial>(mat: T, o: PatchOptions = {}): T {
-    const defines: Record<string, string> = {};
+    const defines: Record<string, string> = { MAX_LAMPS: String(this.lampCount) };
     if (o.cutaway) defines.FIELD_CUTAWAY = '';
     if (o.sway) defines.FIELD_SWAY = '';
     if (o.unlit) defines.FIELD_UNLIT = '';
@@ -243,6 +253,7 @@ export class FieldLight {
   waterMaterial(def: FieldFloorLayout): THREE.ShaderMaterial {
     const dark = /cave|rock_blue|ruin|cellar/.test(def.wall);
     return new THREE.ShaderMaterial({
+      defines: { MAX_LAMPS: String(this.lampCount) },
       uniforms: {
         ...this.uniforms,
         uDeep: { value: new THREE.Color(dark ? '#0d3350' : '#1f6d8c') },
@@ -291,8 +302,8 @@ void main() {
     u.uKey.value.copy(this.keyBase).multiply(tint);
     // The view reaches farther north than south, so lamps ahead count as closer.
     const rank = (l: Lamp) => Math.hypot(l.x - player.x, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
-    const near = this.lamps.length > MAX_LIGHTS ? [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, MAX_LIGHTS) : this.lamps;
-    for (let i = 0; i < MAX_LIGHTS; i++) {
+    const near = this.lamps.length > this.lampCount ? [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, this.lampCount) : this.lamps;
+    for (let i = 0; i < this.lampCount; i++) {
       const l = near[i];
       if (!l) {
         u.uLampPos.value[i].set(0, -99, 0, 0.01);

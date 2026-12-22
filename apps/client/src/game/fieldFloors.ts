@@ -76,7 +76,7 @@ const GROWTH: Record<string, { tall: string[]; low: string[]; edge: number; deep
 };
 
 export class FieldFloors {
-  readonly light = new FieldLight();
+  readonly light: FieldLight;
   private readonly particles: FieldParticles;
   private readonly floors: (FloorRuntime | undefined)[];
   private readonly lit = new WeakSet<THREE.Material>();
@@ -105,6 +105,7 @@ export class FieldFloors {
     private readonly heightAt: (x: number, z: number) => number,
     onLabelClick: (x: number, z: number) => void,
   ) {
+    this.light = new FieldLight(weak ? 8 : undefined);
     this.floors = layout.floors.map(() => undefined);
     this.particles = new FieldParticles(scene, weak ? 0.5 : 1);
     for (const w of layout.warps) {

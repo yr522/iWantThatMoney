@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import '../styles/field-floors.css';
 import {
-  CELL_WALK, WARP_RANGE, floorIndexAt, warpNear, type CompiledFieldLayout, type CompiledFloor,
+  CELL_WALK, WARP_RANGE, floorIndexAt, warpNear, WARP_STEP_IN, type CompiledFieldLayout, type CompiledFloor,
 } from '@moratorium/shared';
 import { FLOOR_LOOKS, type FloorLook } from './fieldAtmosphere';
 import { FieldLight, type PatchOptions } from './fieldLight';
@@ -16,7 +16,6 @@ type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) =
 const THINGS: PatchOptions = { glow: 0.58, cap: 1.12 };
 
 /** Standing this close to a passage takes you through it. */
-const STEP_IN = 0.95;
 const ASK_AGAIN_MS = 1500;
 
 interface FloorRuntime extends BuiltFloor {
@@ -115,10 +114,8 @@ export class FieldFloors {
         const el = document.createElement('div');
         el.className = 'field-warp-label';
         el.textContent = text;
-        el.addEventListener('pointerdown', (ev) => {
-          ev.stopPropagation();
-          onLabelClick(p.x, p.z);
-        });
+        // A click, not a press: fingers that come down to zoom are not a tap.
+        el.addEventListener('click', () => onLabelClick(p.x, p.z));
         overlay.appendChild(el);
         // Over the pad, or at its near edge when people arrive behind it: it would cover their faces.
         const behind = p.landZ < p.z;
@@ -294,11 +291,16 @@ export class FieldFloors {
     const hit = warpNear(this.layout, x, z);
     const d = hit ? Math.hypot(x - hit.from.x, z - hit.from.z) : Infinity;
     // Leaving re-arms it, and so does a request the server never answered.
-    if (d > STEP_IN + 0.35 || (this.askedAt && performance.now() - this.askedAt > ASK_AGAIN_MS)) this.armed = true;
-    if (!hit || d > STEP_IN || !this.armed) return null;
+    if (d > WARP_STEP_IN + 0.35 || (this.askedAt && performance.now() - this.askedAt > ASK_AGAIN_MS)) this.armed = true;
+    if (!hit || d > WARP_STEP_IN || !this.armed) return null;
     this.armed = false;
     this.askedAt = performance.now();
     return hit.id;
+  }
+
+  /** True where the wall is see-through right now because it stands between the camera and the player. */
+  seesThrough(p: THREE.Vector3, eye: THREE.Vector3) {
+    return this.light.seesThrough(p, eye);
   }
 
   /** Where a passage leads from here, for players without a server. */

@@ -1995,7 +1995,7 @@ describe('life profile fields', () => {
 
 describe('field switching', () => {
   before(reset);
-  const enter = (c: { ws: WebSocket }, fieldId: unknown, extra: object = {}) => c.ws.send(JSON.stringify({ type: 'field_enter', fieldId, ...extra }));
+  const enter = (c: { ws: WebSocket }, fieldId: unknown, extra: object = {}) => c.ws.send(JSON.stringify({ type: 'field_enter', fieldId, mapVersion: FIELD_MAPS[fieldId as keyof typeof FIELD_MAPS]?.version, ...extra }));
   const mine = FIELD_MAPS.solaris_mine;
   /** Two steps inside the mine, and one through its exit gate. */
   const { x: spawnX, z: spawnZ } = mine.spawns.default;
@@ -2220,6 +2220,13 @@ describe('field switching', () => {
     await wait(120);
     assert.deepEqual(F.of('field_refused').map((m) => m.reason), ['invalid', 'invalid', 'invalid', 'invalid', 'invalid']);
     assert.equal(F.of('place').length, 0, 'an invalid request changes nothing');
+    // Pages from before a map changed: the new map is closed to them, the plaza is not.
+    enter(F, 'solaris_mine', { mapVersion: undefined });
+    enter(F, 'solaris_mine', { mapVersion: 1 });
+    enter(F, 'solaris_plaza', { mapVersion: undefined });
+    await wait(120);
+    assert.deepEqual(F.of('field_refused').slice(5).map((m) => m.reason), ['outdated', 'outdated']);
+    assert.equal(F.of('place').length, 1);
     await wait(1200);
     for (let i = 0; i < 25; i++) enter(F, 'solaris_mine');
     await wait(200);

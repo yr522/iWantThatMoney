@@ -21,6 +21,7 @@ import {
   type LifeSkillId,
   snapClearWireCoord,
   stepFieldMove,
+  followRoute,
   warmFieldPath,
 } from '@moratorium/shared';
 import { CURSORS } from '../cursors';
@@ -212,6 +213,11 @@ export class Field25DScene implements PlazaSceneController {
   private clickTarget: { x: number; z: number } | null = null;
   /** Corners still to walk after `clickTarget`. */
   private route: { x: number; z: number }[] = [];
+  /** Where the walk is going, and how often it was planned again after getting stuck. */
+  private walkGoal = { x: 0, z: 0 };
+  private replans = 0;
+  /** Keys that were down while going through a passage: they count again once they are let go. */
+  private heldThrough = new Set<string>();
   /** Floors, light and air of fields that are built from a layout. */
   private floors: FieldFloors | null = null;
   private fadeEl: HTMLDivElement | null = null;
@@ -423,19 +429,13 @@ export class Field25DScene implements PlazaSceneController {
         map: this.map,
         cfg: this.map.mining,
         initialLifeLevel: this.selfLifeLevel,
+        onNodeSprite: (tex) => this.maskNodeSprite(tex),
         onHudChange: (h) => this.opts.onMiningHudChange?.(h),
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
       });
-      // Ore vein textures are procedural: register their alpha so transparent corners fall through to walking.
-      for (const tex of this.mineCtrl.getVeinTextures()) {
-        const mask = this.buildAlphaMask(tex);
-        if (mask) {
-          this.alphaMasks.set(tex, mask);
-          this.mineAlphaTextures.push(tex);
-        }
-      }
+      for (const tex of this.mineCtrl.getVeinTextures()) this.maskNodeSprite(tex);
     }
 
     if (this.map.fishing && this.overlayEl) {
@@ -446,6 +446,7 @@ export class Field25DScene implements PlazaSceneController {
         map: this.map,
         cfg: this.map.fishing,
         initialLifeLevel: this.selfLifeLevel,
+        mayFish: () => this.opts.mayGather(),
         onHudChange: (h) => this.opts.onFishingHudChange?.(h),
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
@@ -666,12 +667,21 @@ export class Field25DScene implements PlazaSceneController {
     }
   }
 
-  private waterOccluderCache: THREE.Object3D[] | null = null;
 
   /** Walkable surfaces + solid terrain, cached once the field is built (both lists are static afterwards). */
-  private getWaterOccluders(): THREE.Object3D[] {
-    if (!this.waterOccluderCache) this.waterOccluderCache = [...this.walkableMeshes, ...this.terrainSolidMeshes];
-    return this.waterOccluderCache;
+  /** Distance to the nearest wall (or, with `ground`, floor) under the pointer, ignoring walls that are cut away in front of the player. */
+  private wallDistance(ground = false): number {
+    const objs = ground ? [...this.walkableMeshes, ...this.terrainSolidMeshes] : this.terrainSolidMeshes;
+    const hit = this.raycaster.intersectObjects(objs, false).find((h) => h.object.visible && !this.floors?.seesThrough(h.point, this.camera.position));
+    return hit?.distance ?? Infinity;
+  }
+
+  /** Remembers which parts of a node sprite are see-through, so clicks there fall through to walking. */
+  private maskNodeSprite(tex: THREE.Texture) {
+    const mask = this.buildAlphaMask(tex);
+    if (!mask) return;
+    this.alphaMasks.set(tex, mask);
+    this.mineAlphaTextures.push(tex);
   }
 
   private async buildProps() {
@@ -913,13 +923,15 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   /** Walks to a point, around walls and water where the field knows the way. */
-  private walkTo(x: number, z: number) {
+  private walkTo(x: number, z: number, replans = 0) {
     const { bounds, units } = this.map;
+    this.replans = replans;
     const goal = {
       x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, x)),
       z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, z)),
     };
     const path = this.map.layout && this.selfActor ? findFieldPath(this.map, this.selfActor, goal) : null;
+    this.walkGoal = goal;
     this.clickTarget = path?.[0] ?? goal;
     this.route = path?.slice(1) ?? [];
   }
@@ -932,6 +944,8 @@ export class Field25DScene implements PlazaSceneController {
     const passage = floors.index >= 0 ? floors.stepInto(self.x, self.z) : null;
     if (passage) {
       this.clickTarget = null;
+      for (const k of this.keys) this.heldThrough.add(k);
+      this.keys.clear();
       self.moving = false;
       this.mineCtrl?.cancelMining();
       this.fishingCtrl?.cancel(true);
@@ -955,8 +969,8 @@ export class Field25DScene implements PlazaSceneController {
     this.camTargetZ = self.z;
     this.walkableMeshes = [...(floors.current?.walkable ?? [])];
     this.terrainSolidMeshes = [...(floors.current?.solid ?? [])];
-    this.waterOccluderCache = null;
     this.fishingCtrl?.setWaterSurfaces(floors.current?.water ?? []);
+    if (before >= 0) this.mineCtrl?.settleDrops();
     warmFieldPath(this.map, floors.index);
     if (before >= 0) this.fadeEl?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 650, easing: 'ease-out' });
   }
@@ -1284,6 +1298,10 @@ export class Field25DScene implements PlazaSceneController {
       if (e.code === 'KeyZ') return;
       if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
     }
+    if (this.heldThrough.has(e.code)) {
+      if (e.repeat) return;
+      this.heldThrough.delete(e.code);
+    }
     this.keys.add(e.code);
   }
 
@@ -1350,6 +1368,7 @@ export class Field25DScene implements PlazaSceneController {
 
   private handleKeyUp(e: KeyboardEvent) {
     this.keys.delete(e.code);
+    this.heldThrough.delete(e.code);
   }
 
   private setPointerFromEvent(e: PointerEvent) {
@@ -1499,7 +1518,7 @@ export class Field25DScene implements PlazaSceneController {
     const hit = ctrl.pick(this.raycaster);
     if (!hit || (this.floors && this.floors.index !== 0)) return null; // Plots are on the first floor.
     const front = this.pickVisibleHitEntry();
-    return front && front.distance < hit.distance ? null : hit;
+    return Math.min(front?.distance ?? Infinity, this.wallDistance()) < hit.distance ? null : hit;
   }
 
   /** Nearest ore vein under the pointer (alpha-masked), unless a closer scene object blocks it. */
@@ -1628,12 +1647,11 @@ export class Field25DScene implements PlazaSceneController {
         this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: this.selfActor.x, z: this.selfActor.z });
         return;
       }
-      // Multi-height water pick (2F river at +1.65, 1F lake/downstream at -0.42); clicks hidden behind terrain,
-      // cliffs or the bridge fall through to walking.
-      const water = this.fishingCtrl.pickWater(this.raycaster, this.getWaterOccluders());
+      // Water hidden behind walls, banks or decks falls through to walking.
+      const water = this.fishingCtrl.pickWater(this.raycaster, this.wallDistance(true));
       if (water) {
         this.clickTarget = null;
-        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: water.x, z: water.z, waterY: water.waterY });
+        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, water);
         return;
       }
     }
@@ -1807,21 +1825,25 @@ export class Field25DScene implements PlazaSceneController {
       const tx = this.clickTarget.x - self.x;
       const tz = this.clickTarget.z - self.z;
       const dist = Math.hypot(tx, tz);
-      if (dist < 0.12) {
-        this.clickTarget = this.route.shift() ?? null;
-        if (!this.clickTarget) self.moving = false;
+      if (dist < 0.02 && !this.route.length) {
+        this.clickTarget = null;
+        self.moving = false;
       } else {
-        const moveDist = Math.min(dist, speed * dt);
-        const step = stepFieldMove(this.map, self.x, self.z, (tx / dist) * moveDist, (tz / dist) * moveDist);
-        const moved = Math.hypot(step.x - self.x, step.z - self.z);
+        const path = [this.clickTarget, ...this.route];
+        const step = followRoute(this.map, self, path, speed * dt);
+        this.clickTarget = path[0] ?? null;
+        this.route = path.slice(1);
         self.x = step.x;
         self.z = step.z;
         if (Math.abs(tx) > 0.02) self.facing = tx >= 0 ? 1 : -1;
         self.moving = true;
         self.emote = null;
-        if (moved < 0.005) {
-          this.clickTarget = null;
-          self.moving = false;
+        if (step.stuck && dt > 0) {
+          if (this.map.layout && this.replans < 2) this.walkTo(this.walkGoal.x, this.walkGoal.z, this.replans + 1);
+          else {
+            this.clickTarget = null;
+            self.moving = false;
+          }
         }
       }
     } else {
@@ -2077,7 +2099,6 @@ export class Field25DScene implements PlazaSceneController {
     this.ownedTextures = [];
     this.terrainSolidMeshes = [];
     this.walkableMeshes = [];
-    this.waterOccluderCache = null;
     for (const t of this.mineAlphaTextures) this.alphaMasks.delete(t);
     this.mineAlphaTextures = [];
     this.alphaMasks.clear();

@@ -6,17 +6,7 @@
  * and hands over the surfaces in view with `setWaterSurfaces`.
  */
 import * as THREE from 'three';
-import {
-  computeCastTarget,
-  castSpotNear,
-  openWaterNear,
-  findWaterZoneAt,
-  getFieldGroundY,
-  isNearLakeShore,
-  rollFishingCatch,
-  type FieldFishingConfig,
-  type FieldMapDef,
-} from '@moratorium/shared';
+import { castSpot, getFieldGroundY, rollFishingCatch, type FieldFishingConfig, type FieldMapDef } from '@moratorium/shared';
 import { audioManager } from './audioManager';
 import {
   createBobberTexture,
@@ -43,19 +33,12 @@ export interface FishingControllerOptions {
   map: FieldMapDef;
   cfg: FieldFishingConfig;
   initialLifeLevel: number;
+  /** Asked before a cast and before a catch, like mining asks before a swing. */
+  mayFish?: () => boolean;
   onHudChange?: (snapshot: FishingHudSnapshot) => void;
   onLootCollected?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
   onExpGain?: (exp: number, sourceName: string) => void;
   onNotice?: (text: string) => void;
-}
-
-/** A water click resolved to a zone (world X/Z on that zone's surface). */
-export interface FishingWaterHit {
-  x: number;
-  z: number;
-  waterY: number;
-  zoneId: string;
-  distance: number;
 }
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
@@ -94,6 +77,8 @@ export class FishingController {
   private biteAtMs = 0;
   private biteExpireMs = 0;
   private nearWater = false;
+  /** Where `nearWater` was last worked out. */
+  private checkedAt = { x: Infinity, z: Infinity };
   private recentCatch: { id: string; text: string; color: string; atMs: number } | null = null;
   private catchSeq = 0;
   private hudDirty = true;
@@ -259,29 +244,12 @@ export class FishingController {
     this.waterMeshes.splice(0, this.waterMeshes.length, ...meshes);
   }
 
-  /** True when (x, z) on a surface at `waterY` (optional) belongs to a fishing zone. */
-  public isLakeClick(x: number, z: number, waterY?: number): boolean {
-    return findWaterZoneAt(this.o.cfg, x, z, waterY) !== null;
-  }
-
-  /**
-   * Nearest visible water-zone hit along the ray. Water meshes are tested in camera-distance order; a hit is
-   * ignored when terrain, a bridge or another solid (`occluders`, plus this controller's own waterfall
-   * sheets) is closer to the camera along the same ray.
-   */
-  public pickWater(raycaster: THREE.Raycaster, occluders: readonly THREE.Object3D[]): FishingWaterHit | null {
-    const hits = raycaster.intersectObjects(this.waterMeshes, false);
-    if (hits.length === 0) return null;
-    const nearestVisible = (objs: readonly THREE.Object3D[]) =>
-      objs.length ? raycaster.intersectObjects(objs as THREE.Object3D[], false).find((b) => b.object.visible)?.distance ?? Infinity : Infinity;
-    const nearestBlock = Math.min(nearestVisible(occluders), nearestVisible(this.solidMeshes));
-    for (const hit of hits) {
-      if (hit.distance >= nearestBlock - 1e-4) return null;
-      const waterY = typeof hit.object.userData.waterY === 'number' ? (hit.object.userData.waterY as number) : hit.point.y;
-      const zone = findWaterZoneAt(this.o.cfg, hit.point.x, hit.point.z, waterY);
-      if (zone) return { x: hit.point.x, z: hit.point.z, waterY: zone.waterY, zoneId: zone.id, distance: hit.distance };
-    }
-    return null;
+  /** Where the ray meets the water in view, unless something nearer than `blockedAt` or a waterfall hides it. */
+  public pickWater(raycaster: THREE.Raycaster, blockedAt: number): { x: number; z: number } | null {
+    const hit = raycaster.intersectObjects(this.waterMeshes, false)[0];
+    if (!hit) return null;
+    const falls = raycaster.intersectObjects(this.solidMeshes, false).find((b) => b.object.visible)?.distance ?? Infinity;
+    return hit.distance < Math.min(blockedAt, falls) - 1e-4 ? { x: hit.point.x, z: hit.point.z } : null;
   }
 
   public handleZPress(playerX: number, playerZ: number): void {
@@ -297,7 +265,7 @@ export class FishingController {
     this.tryCast(playerX, playerZ);
   }
 
-  public handleLakeClick(playerX: number, playerZ: number, clickWorld: { x: number; z: number; waterY?: number }): void {
+  public handleLakeClick(playerX: number, playerZ: number, clickWorld: { x: number; z: number }): void {
     if (this.disposed) return;
     if (this.state === 'biting') {
       this.reelIn();
@@ -319,23 +287,20 @@ export class FishingController {
     if (!quiet) this.o.onNotice?.('낚시를 중단했어요.');
   }
 
-  private tryCast(playerX: number, playerZ: number, clickWorld?: { x: number; z: number; waterY?: number }): void {
-    const playerY = getFieldGroundY(this.o.map, playerX, playerZ);
-    const target = computeCastTarget(this.o.cfg, playerX, playerZ, clickWorld, playerY, this.o.map.terrain?.bridges);
-    if (!target) {
+  private tryCast(playerX: number, playerZ: number, clickWorld?: { x: number; z: number }): void {
+    if (!castSpot(this.o.map, playerX, playerZ)) {
       this.o.onNotice?.('물가 가까이에서 낚싯대를 던져 주세요.');
       return;
     }
-    // Pools have rounded shores and decks across them: keep the float on open water.
-    const { layout } = this.o.map;
-    const open = !layout ? target : clickWorld ? openWaterNear(layout, target.x, target.z) : castSpotNear(layout, playerX, playerZ, playerY);
-    if (!open) {
-      this.o.onNotice?.('이쪽에는 던질 물이 없어요. 물가로 조금 옮겨 주세요.');
+    const spot = castSpot(this.o.map, playerX, playerZ, clickWorld);
+    if (!spot) {
+      this.o.onNotice?.('거기까지는 줄이 안 닿아요. 조금 더 가까운 물을 눌러 주세요.');
       return;
     }
-    this.bobberX = open.x;
-    this.bobberZ = open.z;
-    this.castWaterY = target.waterY;
+    if (this.o.mayFish && !this.o.mayFish()) return;
+    this.bobberX = spot.x;
+    this.bobberZ = spot.z;
+    this.castWaterY = spot.waterY;
     const now = performance.now();
     this.castAtMs = now;
     const waitSec = this.o.cfg.minWaitSec + Math.random() * Math.max(0, this.o.cfg.maxWaitSec - this.o.cfg.minWaitSec);
@@ -351,6 +316,7 @@ export class FishingController {
 
   private reelIn(): void {
     if (this.state !== 'biting') return;
+    if (this.o.mayFish && !this.o.mayFish()) return this.cancel(true);
     const roll = rollFishingCatch(this.lifeLevel, this.o.cfg.enhanceStoneChance);
     this.state = 'idle';
     this.bobberMesh.visible = false;
@@ -403,10 +369,13 @@ export class FishingController {
   public update(dt: number, playerX: number, playerZ: number, playerY: number): void {
     if (this.disposed) return;
     const now = performance.now();
-    const near = isNearLakeShore(this.o.cfg, playerX, playerZ, playerY);
-    if (near !== this.nearWater) {
-      this.nearWater = near;
-      this.hudDirty = true;
+    if (Math.hypot(playerX - this.checkedAt.x, playerZ - this.checkedAt.z) > 0.2) {
+      this.checkedAt = { x: playerX, z: playerZ };
+      const near = castSpot(this.o.map, playerX, playerZ) !== null;
+      if (near !== this.nearWater) {
+        this.nearWater = near;
+        this.hudDirty = true;
+      }
     }
 
     if (this.recentCatch && now - this.recentCatch.atMs > TOAST_TTL_MS) {

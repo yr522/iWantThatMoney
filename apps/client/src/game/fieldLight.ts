@@ -212,6 +212,9 @@ const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
   uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
 });
 
+const AIM = new THREE.Vector3();
+const AT = new THREE.Vector3();
+
 export class FieldLight {
   /** `lamps`: how many are lit at once; weak devices take fewer. */
   private readonly lampCount: number;
@@ -228,6 +231,16 @@ export class FieldLight {
   private ambientBase = new THREE.Color();
 
   /** Lights a basic material. Call once per material, before its first use. */
+  /** Same rule as the FIELD_CUTAWAY part of the shader. */
+  seesThrough(p: THREE.Vector3, eye: THREE.Vector3): boolean {
+    const player = this.uniforms.uPlayer.value as THREE.Vector3;
+    if (!(this.uniforms.uCutaway.value as number) || p.z <= player.z + 0.25) return false;
+    const aim = AIM.set(player.x, player.y + 1.1, player.z).sub(eye);
+    const at = AT.copy(p).sub(eye);
+    const t = at.dot(aim) / aim.dot(aim);
+    return t > 0 && t < 0.97 && at.addScaledVector(aim, -t).length() < 1.55;
+  }
+
   patch<T extends THREE.MeshBasicMaterial>(mat: T, o: PatchOptions = {}): T {
     const defines: Record<string, string> = { MAX_LAMPS: String(this.lampCount) };
     if (o.cutaway) defines.FIELD_CUTAWAY = '';

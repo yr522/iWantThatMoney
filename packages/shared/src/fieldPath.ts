@@ -1,7 +1,7 @@
 /** Walking routes over a compiled field layout, so a click behind a wall leads around it. */
 
-import { isFieldPointClear, isFieldSegmentClear, type FieldMapDef, type FieldPoint } from './field25d.js';
-import { floorIndexAt } from './fieldLayout.js';
+import { isFieldPointClear, isFieldSegmentClear, stepFieldMove, type FieldMapDef, type FieldPoint } from './field25d.js';
+import { floorIndexAt, WARP_STEP_IN } from './fieldLayout.js';
 
 interface NavGrid {
   minX: number;
@@ -52,7 +52,14 @@ function roomyLine(map: FieldMapDef, a: FieldPoint, b: FieldPoint): boolean {
     && clearLine(map, { x: a.x - nx, z: a.z - nz }, { x: b.x - nx, z: b.z - nz });
 }
 
-function nearestOpen(g: NavGrid, x: number, z: number, reach: number): number {
+function distanceToLine(p: FieldPoint, a: FieldPoint, b: FieldPoint): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z);
+}
+
+function nearestOpen(g: NavGrid, x: number, z: number, reach: number, accept: (p: FieldPoint) => boolean = () => true): number {
   const c0 = Math.floor((x - g.minX) / NAV_STEP);
   const r0 = Math.floor((z - g.minZ) / NAV_STEP);
   let best = -1;
@@ -62,8 +69,9 @@ function nearestOpen(g: NavGrid, x: number, z: number, reach: number): number {
       const c = c0 + dc;
       const r = r0 + dr;
       if (c < 0 || r < 0 || c >= g.cols || r >= g.rows || !g.open[r * g.cols + c]) continue;
-      const d = Math.hypot(g.minX + (c + 0.5) * NAV_STEP - x, g.minZ + (r + 0.5) * NAV_STEP - z);
-      if (d < bestD) {
+      const p = { x: g.minX + (c + 0.5) * NAV_STEP, z: g.minZ + (r + 0.5) * NAV_STEP };
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bestD && accept(p)) {
         bestD = d;
         best = r * g.cols + c;
       }
@@ -74,17 +82,30 @@ function nearestOpen(g: NavGrid, x: number, z: number, reach: number): number {
 
 /**
  * Corner points to walk through, ending at the goal (or the closest open spot near it). Returns null when the field
- * has no layout, both points are on different floors, or nothing connects them.
+ * has no layout, both points are on different floors, or nothing connects them. Routes stay off passages they do not
+ * lead to, unless there is no other way.
  */
 export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoint): FieldPoint[] | null {
   if (!map.layout) return null;
   const floor = floorIndexAt(map.layout, from.x, from.z);
   if (floor < 0 || floor !== floorIndexAt(map.layout, goal.x, goal.z)) return null;
-  if (clearLine(map, from, goal)) return [goal];
+  const near = WARP_STEP_IN + 0.1;
+  const pads = map.layout.warps.flatMap((w): FieldPoint[] => [w.a, w.b])
+    .filter((p) => floorIndexAt(map.layout!, p.x, p.z) === floor && [from, goal].every((o) => Math.hypot(o.x - p.x, o.z - p.z) > near));
+  return findRoute(map, floor, from, goal, (a, b) => pads.every((p) => distanceToLine(p, a, b) > near))
+    ?? (pads.length ? findRoute(map, floor, from, goal, () => true) : null);
+}
+
+function findRoute(map: FieldMapDef, floor: number, from: FieldPoint, goal: FieldPoint, allowed: (a: FieldPoint, b: FieldPoint) => boolean): FieldPoint[] | null {
+  const clear = (a: FieldPoint, b: FieldPoint) => allowed(a, b) && clearLine(map, a, b);
+  const roomy = (a: FieldPoint, b: FieldPoint) => allowed(a, b) && roomyLine(map, a, b);
+  if (roomy(from, goal)) return [goal];
+  const straight = clear(from, goal) ? [goal] : null;
   const g = gridOf(map, floor);
-  const start = nearestOpen(g, from.x, from.z, 2);
+  const reachable = nearestOpen(g, from.x, from.z, 2, (p) => clear(from, p));
+  const start = reachable < 0 ? nearestOpen(g, from.x, from.z, 2) : reachable;
   const end = nearestOpen(g, goal.x, goal.z, 5);
-  if (start < 0 || end < 0) return null;
+  if (start < 0 || end < 0) return straight;
   const at = (i: number): FieldPoint => ({ x: g.minX + ((i % g.cols) + 0.5) * NAV_STEP, z: g.minZ + (Math.floor(i / g.cols) + 0.5) * NAV_STEP });
   const endC = end % g.cols;
   const endR = Math.floor(end / g.cols);
@@ -145,7 +166,7 @@ export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoi
         if (!g.open[j] || done[j]) continue;
         let next = cost[i] + (dr && dc ? 1.4142 : 1);
         // Thin ledges can run between two open cells, so each step is checked against the real colliders.
-        if (next >= cost[j] || !clearLine(map, at(i), at(j))) continue;
+        if (next >= cost[j] || !clear(at(i), at(j))) continue;
         // Tight squeezes are a last resort.
         if (!roomyLine(map, at(i), at(j))) {
           if (next + 3 >= cost[j]) continue;
@@ -157,21 +178,40 @@ export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoi
       }
     }
   }
-  if (!done[end]) return null;
+  if (!done[end]) return straight;
 
   const cells: FieldPoint[] = [];
   for (let i = end; i >= 0; i = prev[i]) cells.push(at(i));
   cells.reverse();
-  if (clearLine(map, cells[cells.length - 1], goal)) cells.push(goal);
+  if (clear(cells[cells.length - 1], goal)) cells.push(goal);
   // Keep only the corners: walk straight to the farthest point still in sight.
   const out: FieldPoint[] = [];
   let here = from;
   for (let i = 0; i < cells.length;) {
     let far = i;
-    for (let j = i + 1; j < cells.length && j < i + 60; j++) if (roomyLine(map, here, cells[j])) far = j;
+    for (let j = i + 1; j < cells.length && j < i + 60; j++) if (roomy(here, cells[j])) far = j;
     out.push(cells[far]);
     here = cells[far];
     i = far + 1;
   }
   return out;
+}
+
+/**
+ * One frame of walking along a route. Corners are met exactly before the next leg begins, because a leg is only known
+ * to be clear from its own start. Removes the points passed from `route`.
+ */
+export function followRoute(map: FieldMapDef, at: FieldPoint, route: FieldPoint[], reach: number): { x: number; z: number; stuck: boolean } {
+  // Snap the last centimetres: a hair off a corner that touches a wall is already inside the wall's reach.
+  while (route.length && Math.hypot(route[0].x - at.x, route[0].z - at.z) < 0.02) {
+    const corner = route.shift()!;
+    if (clearLine(map, at, corner)) at = corner;
+  }
+  if (!route.length) return { x: at.x, z: at.z, stuck: false };
+  const dx = route[0].x - at.x;
+  const dz = route[0].z - at.z;
+  const d = Math.hypot(dx, dz);
+  const k = Math.min(1, reach / d);
+  const to = stepFieldMove(map, at.x, at.z, dx * k, dz * k);
+  return { x: to.x, z: to.z, stuck: Math.hypot(to.x - at.x, to.z - at.z) < Math.min(d, reach) * 0.1 };
 }

@@ -10,6 +10,7 @@ export * from './plazaSnapshot.js';
 export * from './field25d.js';
 export * from './fieldLayout.js';
 export * from './fieldPath.js';
+export * from './fieldFishing.js';
 export * from './life.js';
 export * from './farm.js';
 export * from './crowdControl.js';

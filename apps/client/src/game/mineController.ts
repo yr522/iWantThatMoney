@@ -57,6 +57,8 @@ export interface MineLootReward {
 }
 
 export interface MineControllerOptions {
+  /** A drawn node sprite arrived; the scene reads its see-through parts for picking. */
+  onNodeSprite?: (tex: THREE.Texture) => void;
   scene: THREE.Scene;
   unitPlane: THREE.PlaneGeometry;
   shadowGeo: THREE.CircleGeometry;
@@ -265,6 +267,7 @@ export class MineFieldController {
       loader.load(`${base}.png`, (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.full = prep(tex);
+        this.o.onNodeSprite?.(tex);
         for (const n of this.nodes.values()) {
           if (n.state.tier === tier) {
             n.mat.map = entry.full;
@@ -680,6 +683,12 @@ export class MineFieldController {
       color: d.reward.color,
       untilMs: performance.now() + TOAST_TTL_MS,
     };
+  }
+
+  /** Ends the fly-to-player show at once; the loot itself was paid when the node broke. */
+  settleDrops() {
+    for (const d of this.drops) this.collectDrop(d);
+    this.drops = [];
   }
 
   private updateDrops(dt: number, selfX: number, selfZ: number) {

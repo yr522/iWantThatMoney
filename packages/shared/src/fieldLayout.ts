@@ -160,6 +160,8 @@ export interface CompiledLayoutParts {
   plots: FieldPoint[];
 }
 
+/** Stepping this close to the middle of a passage takes you through (metres). */
+export const WARP_STEP_IN = 0.95;
 /** How close (metres) a player must stand to a passage to use it. */
 export const WARP_RANGE = 2.6;
 /** Tallest step a character walks over without a ramp. */
@@ -433,59 +435,6 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
 /** Index of the floor a world point belongs to, or -1 between floors. */
 export function floorIndexAt(layout: CompiledFieldLayout, x: number, z: number): number {
   return layout.floors.findIndex((f) => x >= f.minX && x <= f.minX + f.cols && z >= f.minZ && z <= f.minZ + f.rows);
-}
-
-/**
- * Where a float goes when nobody pointed at the water: open water a rod's length away, on the camera's side if there is any.
- * Only water at the feet of whoever stands there counts, not a river on the hill above.
- */
-export function castSpotNear(layout: CompiledFieldLayout, x: number, z: number, playerY: number): { x: number; z: number; waterY: number } | null {
-  const f = layout.floors[floorIndexAt(layout, x, z)];
-  if (!f) return null;
-  const at = (c: number, r: number) => c >= 0 && r >= 0 && c < f.cols && r < f.rows && f.kind[r * f.cols + c] === CELL_WATER && !f.bridge[r * f.cols + c];
-  const c0 = Math.floor(x - f.minX);
-  const r0 = Math.floor(z - f.minZ);
-  let best: { x: number; z: number; waterY: number } | null = null;
-  let bestScore = Infinity;
-  for (let r = r0 - 5; r <= r0 + 5; r++) {
-    for (let c = c0 - 5; c <= c0 + 5; c++) {
-      if (!at(c, r)) continue;
-      const waterY = f.waterY[r * f.cols + c];
-      const d = Math.hypot(f.minX + c + 0.5 - x, f.minZ + r + 0.5 - z);
-      if (d > 4.6 || playerY - waterY < 0 || playerY - waterY > 1) continue;
-      // Away from banks and decks, where the float would be half hidden.
-      const tight = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dc, dr]) => !at(c + dc, r + dr)).length;
-      const score = Math.abs(d - 2.6) + tight * 0.5 + (r < r0 ? 1.4 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        best = { x: f.minX + c + 0.5, z: f.minZ + r + 0.5, waterY };
-      }
-    }
-  }
-  return best;
-}
-
-/** Middle of the open water cell nearest to a point (never under a deck), within a few metres. */
-export function openWaterNear(layout: CompiledFieldLayout, x: number, z: number, reach = 4): FieldPoint | null {
-  const f = layout.floors[floorIndexAt(layout, x, z)];
-  if (!f) return null;
-  const at = (c: number, r: number) => c >= 0 && r >= 0 && c < f.cols && r < f.rows && f.kind[r * f.cols + c] === CELL_WATER && !f.bridge[r * f.cols + c];
-  const c0 = Math.floor(x - f.minX);
-  const r0 = Math.floor(z - f.minZ);
-  if (at(c0, r0)) return { x, z };
-  let best: FieldPoint | null = null;
-  let bestD = reach;
-  for (let r = r0 - Math.ceil(reach); r <= r0 + reach; r++) {
-    for (let c = c0 - Math.ceil(reach); c <= c0 + reach; c++) {
-      const p = { x: f.minX + c + 0.5, z: f.minZ + r + 0.5 };
-      const d = Math.hypot(p.x - x, p.z - z);
-      if (d < bestD && at(c, r)) {
-        best = p;
-        bestD = d;
-      }
-    }
-  }
-  return best;
 }
 
 /** The passage within reach of a world point, with the spot people arrive at. */

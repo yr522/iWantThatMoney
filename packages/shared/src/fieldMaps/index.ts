@@ -2,7 +2,7 @@
 
 import type { FieldLightingDef, FieldMapDef, FieldPropDef } from '../field25d.js';
 import { compileFieldLayout, type FieldLayoutDef, type FieldShape } from '../fieldLayout.js';
-import type { FishingWaterZone, GatherActivity } from '../life.js';
+import type { GatherActivity } from '../life.js';
 import { FARM_LAYOUT } from './farm.js';
 import { FISHING_LAYOUT } from './fishing.js';
 import { LUMBER_LAYOUT } from './lumber.js';
@@ -75,26 +75,6 @@ function gathering(activity: GatherActivity, parts: ReturnType<typeof compileFie
   };
 }
 
-/** Fishable water in the layout. Straight and round pools only: winding streams are scenery. */
-function waterZones(layout: FieldLayoutDef): FishingWaterZone[] {
-  return layout.floors.flatMap((f) => (f.water ?? []).flatMap((w, n): FishingWaterZone[] => {
-    const waterY = w.waterY ?? -0.4;
-    const s: FieldShape = w;
-    if (w.fish === false || s.t === 'path') return [];
-    const inside = (p: { x0: number; z0: number; x1: number; z1: number }) => {
-      const [x, z] = s.t === 'rect' ? [(s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2] : [s.x, s.z];
-      return x > p.x0 && x < p.x1 && z > p.z0 && z < p.z1;
-    };
-    return [{
-      id: `${f.id}_water_${n + 1}`, name: w.name ?? f.name, waterY, bottomY: waterY - 0.45,
-      shoreY: f.platforms?.find(inside)?.y ?? 0,
-      shape: s.t === 'rect'
-        ? { kind: 'rect', minX: s.x0 + f.originX, maxX: s.x1 + f.originX, minZ: s.z0 + f.originZ, maxZ: s.z1 + f.originZ }
-        : { kind: 'octagon', centerX: s.x + f.originX, centerZ: s.z + f.originZ, radiusX: s.rx, radiusZ: s.rz },
-    }];
-  }));
-}
-
 const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 2, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.png' }, fog: [20, 50] });
 const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 2, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.png' }, fog: [22, 58] });
 const farm = lifeField({
@@ -110,10 +90,9 @@ export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_FISHING: FieldMapDef = {
   ...fishing.map,
   fishing: {
-    waterZones: waterZones(FISHING_LAYOUT),
     waterfalls: FISHING_LAYOUT.floors.flatMap((f) => (f.waterfalls ?? []).map((w, n) => ({
       id: `${f.id}_falls_${n + 1}`, minX: w.x0 + f.originX, maxX: w.x1 + f.originX, z: w.z + f.originZ, topY: w.topY, bottomY: w.bottomY,
     }))),
-    castRangeWorld: 2.8, minWaitSec: 2.0, maxWaitSec: 5.0, biteWindowSec: 1.6, enhanceStoneChance: 0.05,
+    minWaitSec: 2.0, maxWaitSec: 5.0, biteWindowSec: 1.6, enhanceStoneChance: 0.05,
   },
 };

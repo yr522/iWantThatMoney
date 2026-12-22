@@ -418,11 +418,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   /** Switches an outdoor player between 2.5D fields (or back to the legacy plaza). Never partially applies. */
   function enterField(p: Player, msg: Record<string, unknown>) {
     const { id } = p.snapshot;
-    const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => tell(p, { type: 'field_refused', reason });
+    const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => tell(p, { type: 'field_refused', reason });
     if (parties.inCombatView(id)) return refuse('dungeon');
     if (p.place > 0) return refuse('inn');
     const legacy = msg.legacy2d === true;
     if (!isFieldMapId(msg.fieldId) || (legacy && msg.fieldId !== DEFAULT_FIELD_ID)) return refuse('invalid');
+    // A page from before an update would draw the old map under the new coordinates. The plaza lets old pages back in.
+    const known = msg.mapVersion ?? (msg.fieldId === DEFAULT_FIELD_ID ? FIELD_MAPS[msg.fieldId].version : undefined);
+    if (!legacy && known !== FIELD_MAPS[msg.fieldId].version) return refuse('outdated');
     if (!p.limits.other.take()) return refuse('busy');
     parties.cancel(id);
     const target: Pick<PlaceTarget, 'fieldMode' | 'fieldId' | 'mapVersion'> = {

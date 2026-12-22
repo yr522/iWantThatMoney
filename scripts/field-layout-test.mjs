@@ -1,8 +1,8 @@
 // The four life fields: every place is reachable, passages work, props and work spots stand on solid ground.
 import assert from 'node:assert/strict';
 import {
-  castSpotNear, CELL_SOLID, CELL_WALK, CELL_WATER, FARM_PLOT_LAYOUT, FARM_TOTAL_WORLD_PLOTS, FIELD_MAPS, compileFieldLayout, computeCastTarget, findFieldPath,
-  findSafeSpawn, floorIndexAt, getFieldGroundY, isFieldPointClear, isFieldSegmentClear, openWaterNear, stepFieldMove, validateFieldMap, warpNear,
+  AIMED_CAST_REACH, CAST_REACH, castSpot, CELL_SOLID, CELL_WALK, CELL_WATER, FARM_PLOT_LAYOUT, FARM_TOTAL_WORLD_PLOTS, FIELD_MAPS, compileFieldLayout, findFieldPath,
+  findSafeSpawn, floorIndexAt, getFieldGroundY, isFieldPointClear, isFieldSegmentClear, followRoute, validateFieldMap, warpNear, WARP_STEP_IN,
 } from '../packages/shared/dist/index.js';
 
 let passed = 0;
@@ -103,21 +103,50 @@ for (const map of fields) {
         if (floorIndexAt(layout, goal.x, goal.z) !== floorIndexAt(layout, start.x, start.z)) continue;
         const route = findFieldPath(map, start, goal);
         assert.ok(route?.length, w.id);
-        let at = start;
-        for (const next of route) {
-          for (let n = 0; n < 4000 && Math.hypot(next.x - at.x, next.z - at.z) > 0.1; n++) {
-            const d = Math.hypot(next.x - at.x, next.z - at.z);
-            const k = Math.min(1, 0.075 / d);
-            const to = stepFieldMove(map, at.x, at.z, (next.x - at.x) * k, (next.z - at.z) * k);
-            assert.ok(Math.hypot(to.x - at.x, to.z - at.z) > 0.004, `stuck at ${at.x},${at.z}`);
-            at = { x: to.x, z: to.z };
-          }
-        }
-        assert.ok(Math.hypot(at.x - goal.x, at.z - goal.z) < 0.3);
+        assert.ok(walk(map, start, goal, 1 / 60).left < 0.3);
       }
     }
   });
 }
+
+/** Walks like the game does; returns how far from the goal it ended and whether it stepped into a passage. */
+function walk(map, from, goal, dt) {
+  const route = findFieldPath(map, from, goal);
+  if (!route) return { left: Infinity };
+  let at = from;
+  let warped = false;
+  for (let n = 0; n < 60 / dt && route.length; n++) {
+    const to = followRoute(map, at, route, 4.5 * dt);
+    if (to.stuck) return { left: Math.hypot(at.x - goal.x, at.z - goal.z), stuck: at };
+    at = { x: to.x, z: to.z };
+    const hit = warpNear(map.layout, at.x, at.z);
+    if (hit && Math.hypot(hit.from.x - at.x, hit.from.z - at.z) <= WARP_STEP_IN) warped = true;
+  }
+  return { left: Math.hypot(at.x - goal.x, at.z - goal.z), warped };
+}
+
+check('walks between any two spots arrive at any frame rate and stay off passages on the way', () => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const map of fields) {
+    for (const f of map.layout.floors) {
+      const spots = [];
+      f.kind.forEach((k, i) => {
+        const p = { x: f.minX + (i % f.cols) + 0.5, z: f.minZ + Math.floor(i / f.cols) + 0.5 };
+        const hit = warpNear(map.layout, p.x, p.z);
+        if (k === CELL_WALK && isFieldPointClear(map, p.x * 100, p.z * 100) && !hit) spots.push(p);
+      });
+      for (let n = 0; n < 60; n++) {
+        const a = spots[Math.floor(rnd() * spots.length)];
+        const b = spots[Math.floor(rnd() * spots.length)];
+        const got = walk(map, a, b, 1 / [20, 30, 60, 120][n % 4]);
+        assert.ok(got.left < 0.8 && !got.warped, `${map.id} ${f.def.id} ${JSON.stringify({ a, b, got })}`);
+      }
+    }
+  }
+  for (const fps of [20, 30, 60, 90, 120]) assert.ok(walk(FIELD_MAPS.solaris_fishing, { x: -11, z: -45.5 }, { x: -8.5, z: -42.5 }, 1 / fps).left < 0.3, `corner at ${fps} fps`);
+  assert.equal(walk(FIELD_MAPS.solaris_mine, { x: -17.5, z: -17.5 }, { x: -21, z: -13.5 }, 1 / 60).warped, false);
+});
 
 check('raised ground is climbed by its ramp only', () => {
   for (const map of fields) {
@@ -139,29 +168,33 @@ check('farm: 24 plots, each fully walkable', () => {
   for (const p of FARM_PLOT_LAYOUT) for (const [dx, dz] of [[0, 0], [-1.7, -1.4], [1.7, -1.4], [-1.7, 1.4], [1.7, 1.4]]) assert.ok(isFieldPointClear(map, Math.round((p.x + dx) * 100), Math.round((p.z + dz) * 100)), `plot ${p.plotIndex}`);
 });
 
-check('fishing: every pool can be fished from somewhere, and the float always lands on open water', () => {
+check('fishing: every pool can be fished, and the float lands on open water in reach', () => {
   const map = FIELD_MAPS.solaris_fishing;
-  const cfg = map.fishing;
+  const onWater = (spot) => {
+    const f = map.layout.floors[floorIndexAt(map.layout, spot.x, spot.z)];
+    const j = Math.floor(spot.z - f.minZ) * f.cols + Math.floor(spot.x - f.minX);
+    return f.kind[j] === CELL_WATER && !f.bridge[j];
+  };
   const fished = new Set();
-  for (const f of map.layout.floors) {
+  for (const [n, f] of map.layout.floors.entries()) {
     f.kind.forEach((k, i) => {
-      if (k !== CELL_WALK) return;
       const x = f.minX + (i % f.cols) + 0.5;
       const z = f.minZ + Math.floor(i / f.cols) + 0.5;
-      const y = getFieldGroundY(map, x, z);
-      const cast = computeCastTarget(cfg, x, z, undefined, y, map.terrain.bridges);
-      const spot = castSpotNear(map.layout, x, z, y);
-      if (!cast || !spot) return;
-      assert.ok(Math.hypot(spot.x - x, spot.z - z) <= 4.6);
-      assert.deepEqual(openWaterNear(map.layout, spot.x, spot.z), { x: spot.x, z: spot.z });
-      const j = Math.floor(spot.z - f.minZ) * f.cols + Math.floor(spot.x - f.minX);
-      assert.equal(f.kind[j], CELL_WATER);
-      assert.equal(f.bridge[j], 0);
-      fished.add(cast.zoneId);
+      if (k !== CELL_WALK || !isFieldPointClear(map, x * 100, z * 100)) return;
+      const spot = castSpot(map, x, z);
+      if (!spot) return;
+      assert.ok(Math.hypot(spot.x - x, spot.z - z) <= CAST_REACH && onWater(spot));
+      const drop = getFieldGroundY(map, x, z) - spot.waterY;
+      assert.ok(drop >= 0 && drop <= 1);
+      fished.add(`${n}:${spot.waterY.toFixed(2)}:${Math.round(spot.x / 16)}`);
+      const aimed = castSpot(map, x, z, { x: spot.x, z: spot.z });
+      assert.ok(aimed && Math.hypot(aimed.x - spot.x, aimed.z - spot.z) < 1.5, 'an aimed cast lands where it was aimed');
     });
   }
-  assert.ok(fished.size >= 6, [...fished].join());
-  assert.ok([...fished].some((id) => id.startsWith('f2')), 'the cave lake can be fished');
+  assert.ok(fished.size >= 6 && [...fished].some((id) => id.startsWith('1:')), [...fished].join());
+  // Right side of the pier, clicked from the pier: the float stays on that side.
+  const right = castSpot(map, -52.5, -30, { x: -42.9, z: -34.1 });
+  assert.ok(right && right.x > -52.5 && Math.hypot(right.x + 52.5, right.z + 30) <= AIMED_CAST_REACH, JSON.stringify(right));
 });
 
 check('a layout with a broken reference is refused', () => {

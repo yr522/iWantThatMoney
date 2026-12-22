@@ -589,31 +589,11 @@ function validateFishingConfig(map: FieldMapDef): void {
     throw new Error(`[field25d] invalid fishing.${what} in map "${map.id}"`);
   };
   const fin = (...vs: unknown[]) => vs.every((v) => typeof v === 'number' && Number.isFinite(v));
-  if (!Array.isArray(f.waterZones) || f.waterZones.length === 0) fail('waterZones (empty)');
-  const zoneIds = new Set<string>();
-  for (const zone of f.waterZones) {
-    const at = `waterZones["${zone?.id}"]`;
-    if (typeof zone?.id !== 'string' || !zone.id || zoneIds.has(zone.id)) fail(`${at}.id`);
-    zoneIds.add(zone.id);
-    if (typeof zone.name !== 'string' || !zone.name) fail(`${at}.name`);
-    if (!fin(zone.waterY, zone.shoreY)) fail(`${at}.waterY/shoreY`);
-    if (zone.bottomY !== undefined && !(fin(zone.bottomY) && zone.bottomY < zone.waterY)) fail(`${at}.bottomY`);
-    const s = zone.shape;
-    if (s?.kind === 'octagon') {
-      if (!fin(s.centerX, s.centerZ, s.radiusX, s.radiusZ) || !(s.radiusX > 0) || !(s.radiusZ > 0)) fail(`${at}.shape`);
-      if (s.bevel !== undefined && !(fin(s.bevel) && s.bevel >= 0 && s.bevel < 0.9)) fail(`${at}.shape.bevel`);
-    } else if (s?.kind === 'rect') {
-      if (!fin(s.minX, s.maxX, s.minZ, s.maxZ) || !(s.minX < s.maxX) || !(s.minZ < s.maxZ)) fail(`${at}.shape`);
-    } else {
-      fail(`${at}.shape.kind`);
-    }
-  }
   for (const w of f.waterfalls ?? []) {
     if (typeof w?.id !== 'string' || !w.id || !fin(w.minX, w.maxX, w.z, w.topY, w.bottomY) || !(w.minX < w.maxX) || !(w.bottomY < w.topY)) {
       fail(`waterfalls["${w?.id}"]`);
     }
   }
-  if (!(f.castRangeWorld > 0)) fail('castRangeWorld');
   if (!(f.minWaitSec > 0) || f.maxWaitSec < f.minWaitSec) fail('waitSec');
   if (!(f.biteWindowSec > 0)) fail('biteWindowSec');
 }

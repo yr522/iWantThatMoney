@@ -19,23 +19,23 @@
 - 바닥은 구역마다 캔버스 한 장으로 굽고, 벽은 격자에서 입체로 세운다. 남쪽 벽은 캐릭터를 가리지 않게 낮아진다.
 - 빛은 모든 필드 재질에 끼우는 공용 셰이더 조각이다. 파티클은 GPU에서 움직인다.
 
+## 지도를 고치는 법
+
+1. `packages/shared/src/fieldMaps/<맵>.ts`에서 도형·소품·빛 위치를 고친다. 좌표는 층 중심 기준 미터.
+2. `fieldMaps/index.ts`에서 그 맵의 `version`을 올린다.
+3. `npm run test:field25d`를 돌린다. 갈 수 없는 칸, 벽 속 소품, 막힌 층 이동을 찾아 준다.
+- 층의 분위기(햇살, 물결 빛, 빛기둥)는 `apps/client/src/game/fieldAtmosphere.ts`, 벽 위 나무는 `fieldFloors.ts`의 `GROWTH`.
+
 ## 진행 상황
 
-- [x] 작업 브랜치, 이어하기 예약(12-23 07:15)
-- [x] 코덱스 지도 구상 (`packages/shared/src/fieldMaps/*.ts`로 변환함)
-- [x] 바닥·벽 타일, 지형, 빛, 파티클 모듈 작성(`apps/client/src/game/field{Tiles,Terrain,Light,Particles}.ts`), 장면에 연결 전
-- [x] 격자 변환기(작성함) 테스트
-- [x] 층 이동(서버 `field_warp`·클라이언트 `warpFloor` 작성, 장면 쪽 남음)
-- [x] 장면 연결(`Field25DScene.ts`에 `fieldFloors.ts` 붙이기)
-- [ ] 코덱스 피드백 1차 / 2차
-- [ ] 빛 셰이더
-- [x] 오브젝트 그림(코덱스 시트 8장 받음, 잘라 넣기 남음: scratchpad/cx/art)
-- [ ] 파티클
-- [ ] 최종 피드백 1차 / 2차
-- [ ] 전체 테스트, UPDATE-NOTES
+- [x] 코덱스 지도 구상 → 지도 파일
+- [x] 격자 변환기, 층 이동, 길 찾기, 테스트
+- [x] 타일, 지형, 빛, 파티클, 장면 연결
+- [x] 코덱스 그림(소품 8장, 나무·바위 2장, 출구 문 1장)
+- [x] 코덱스 1차 피드백 20개 중 반영
+- [ ] 최종 피드백(요청함: scratchpad `cx/review2.out.md`) 반영
+- [ ] 옛 맵 전용 코드 정리(`mineVisuals`의 바닥·벽 그림, 낚시 `basins`, 지형 `walls`/`road`)
+- [ ] 마지막 전체 테스트
 
-### 이어서 할 때 볼 것 (2026-12-23 05시)
-- 네 맵이 게임에 붙어서 돌아간다. 서버·클라이언트·필드 테스트 모두 통과.
-- 코덱스 1차 지도 피드백을 요청해 둠(결과: scratchpad `cx/review1.out.md`). 반영 → 2차(선택) → 최종 피드백 최대 2회.
-- 남은 일: 피드백 반영, 옛 맵 전용 코드 정리(`Field25DScene`의 buildTerrain·basins 등), 휴대폰 성능 확인, `UPDATE-NOTES`·`11` 문서.
-- main 합치기와 배포는 유저가 "올려"라고 할 때만.
+### 반영하지 않은 피드백 (유저 결정 필요)
+- 농장 지하실의 종자 보관대·버섯 재배대·정리대, 거목 심재의 특별 채집: 새 콘텐츠라서 만들지 않았다.

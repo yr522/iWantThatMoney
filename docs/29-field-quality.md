@@ -22,9 +22,10 @@
 ## 진행 상황
 
 - [x] 작업 브랜치, 이어하기 예약(12-23 07:15)
-- [ ] 코덱스 지도 구상 4장 (요청함. 결과는 `docs/field-maps/*.json`에 저장)
-- [ ] 격자 변환기와 테스트
-- [ ] 층 이동(서버·클라이언트)
+- [x] 코덱스 지도 구상 (`packages/shared/src/fieldMaps/*.ts`로 변환함)
+- [x] 바닥·벽 타일, 지형, 빛, 파티클 모듈 작성(`apps/client/src/game/field{Tiles,Terrain,Light,Particles}.ts`), 장면에 연결 전
+- [ ] 격자 변환기(작성함) 테스트
+- [ ] 층 이동(서버 `field_warp`·클라이언트 `warpFloor` 작성, 장면 쪽 남음)
 - [ ] 바닥·벽 그리기
 - [ ] 코덱스 피드백 1차 / 2차
 - [ ] 빛 셰이더

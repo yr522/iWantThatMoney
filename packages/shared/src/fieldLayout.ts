@@ -69,7 +69,7 @@ export interface FieldFloorLayout {
   ground: string;
   mood: FieldMoodDef;
   carve: readonly TiledShape[];
-  solid?: readonly FieldShape[];
+  solid?: readonly TiledShape[];
   paint?: readonly TiledShape[];
   water?: readonly WaterShape[];
   /** Areas whose walls use another tile than `wall`. */

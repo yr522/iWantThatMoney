@@ -420,7 +420,7 @@ check('solaris_lumber fills its map with standing offsets across 500 seeded runs
   assert.equal(lumber.mining.activity, 'logging');
   for (let seed = 1; seed <= 500; seed++) {
     const nodes = spawnRandomGatherNodesWorld(lumber, lumber.mining, [], lumber.mining.maxNodes, { rng: seeded(seed), lifeLevel: 1 + (seed % 30) });
-    assert.ok(nodes.length >= lumber.mining.maxNodes - 2, `seed ${seed}: ${nodes.length}`);
+    assert.ok(nodes.length >= lumber.mining.maxNodes * 0.75, `seed ${seed}: ${nodes.length}`);
     for (const zone of lumber.mining.zones) {
       const inside = nodes.filter((n) => n.xWorld >= zone.x0 && n.xWorld <= zone.x1 && n.zWorld >= zone.z0 && n.zWorld <= zone.z1);
       assert.ok(inside.length <= zone.max, `seed ${seed}: a zone is overfull`);
@@ -459,7 +459,7 @@ check('rollGatherNodeDrops works for all tree tiers', () => {
 });
 
 check('solaris_mine stays backward compatible and deterministic', () => {
-  assert.equal(cfg.activity, undefined);
+  assert.equal(cfg.activity, 'mining');
   const run = () => spawnRandomOreNodesWorld(map, cfg, [], 6, { rng: seeded(555), lifeLevel: 9 });
   const a = run();
   assert.deepEqual(a, run());

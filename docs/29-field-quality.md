@@ -24,12 +24,18 @@
 - [x] 작업 브랜치, 이어하기 예약(12-23 07:15)
 - [x] 코덱스 지도 구상 (`packages/shared/src/fieldMaps/*.ts`로 변환함)
 - [x] 바닥·벽 타일, 지형, 빛, 파티클 모듈 작성(`apps/client/src/game/field{Tiles,Terrain,Light,Particles}.ts`), 장면에 연결 전
-- [ ] 격자 변환기(작성함) 테스트
-- [ ] 층 이동(서버 `field_warp`·클라이언트 `warpFloor` 작성, 장면 쪽 남음)
-- [ ] 장면 연결(`Field25DScene.ts`에 `fieldFloors.ts` 붙이기)
+- [x] 격자 변환기(작성함) 테스트
+- [x] 층 이동(서버 `field_warp`·클라이언트 `warpFloor` 작성, 장면 쪽 남음)
+- [x] 장면 연결(`Field25DScene.ts`에 `fieldFloors.ts` 붙이기)
 - [ ] 코덱스 피드백 1차 / 2차
 - [ ] 빛 셰이더
-- [ ] 오브젝트 그림(코덱스 시트 8장 받음, 잘라 넣기 남음: scratchpad/cx/art)
+- [x] 오브젝트 그림(코덱스 시트 8장 받음, 잘라 넣기 남음: scratchpad/cx/art)
 - [ ] 파티클
 - [ ] 최종 피드백 1차 / 2차
 - [ ] 전체 테스트, UPDATE-NOTES
+
+### 이어서 할 때 볼 것 (2026-12-23 05시)
+- 네 맵이 게임에 붙어서 돌아간다. 서버·클라이언트·필드 테스트 모두 통과.
+- 코덱스 1차 지도 피드백을 요청해 둠(결과: scratchpad `cx/review1.out.md`). 반영 → 2차(선택) → 최종 피드백 최대 2회.
+- 남은 일: 피드백 반영, 옛 맵 전용 코드 정리(`Field25DScene`의 buildTerrain·basins 등), 휴대폰 성능 확인, `UPDATE-NOTES`·`11` 문서.
+- main 합치기와 배포는 유저가 "올려"라고 할 때만.

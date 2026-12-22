@@ -706,8 +706,10 @@ function validateTerrainConfig(map: FieldMapDef): void {
     const u = map.units;
     const along = b.axis === 'x';
     const c = Math.round(((along ? b.minZ + b.maxZ : b.minX + b.maxX) / 2) * u);
-    const a0 = Math.round((along ? b.minX : b.minZ) * u);
-    const a1 = Math.round((along ? b.maxX : b.maxZ) * u);
+    // Decks of layout fields may be piers that end over the water.
+    const inset = map.layout ? map.actorRadius.halfX + map.actorRadius.halfZ : 0;
+    const a0 = Math.round((along ? b.minX : b.minZ) * u) + inset;
+    const a1 = Math.round((along ? b.maxX : b.maxZ) * u) - inset;
     for (const off of [-40, 0, 40]) {
       const ok = along
         ? isFieldSegmentClear(map, a0, c + off, a1, c + off)

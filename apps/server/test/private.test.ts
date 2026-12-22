@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -1997,6 +1997,10 @@ describe('field switching', () => {
   before(reset);
   const enter = (c: { ws: WebSocket }, fieldId: unknown, extra: object = {}) => c.ws.send(JSON.stringify({ type: 'field_enter', fieldId, ...extra }));
   const mine = FIELD_MAPS.solaris_mine;
+  /** Two steps inside the mine, and one through its exit gate. */
+  const { x: spawnX, z: spawnZ } = mine.spawns.default;
+  const inMineAt = { x: spawnX + 45, y: spawnZ + 20 };
+  const throughGate = { x: spawnX + 45, y: spawnZ - 240 };
 
   it('moves between solaris_plaza and solaris_mine with isolated spots and a fresh placeSeq', async () => {
     const a = await newPlayer('광장주민');
@@ -2022,10 +2026,10 @@ describe('field switching', () => {
     B.ws.send(JSON.stringify({ type: 'move', placeSeq: oldSeq, seq: 1, x: 45, y: -460, facing: 1, moving: true }));
     await wait(80);
     assert.equal(B.of('pos_correct').length, 0);
-    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 1, ...inMineAt, facing: 1, moving: false }));
     await wait(80);
     assert.equal(B.of('pos_correct').length, 0, 'a mine move with the new placeSeq is accepted');
-    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 2, x: 45, y: -700, facing: 1, moving: false }));
+    B.ws.send(JSON.stringify({ type: 'move', placeSeq: inMine.placeSeq, seq: 2, ...throughGate, facing: 1, moving: false }));
     await wait(80);
     assert.equal(B.of('pos_correct').at(-1).reason, 'collision', 'the exit arch blocks walking through it');
 
@@ -2047,8 +2051,8 @@ describe('field switching', () => {
     const B2 = await connect25D(b.cookie, bPlay, { field: 'solaris_mine', mapVer: mine.version });
     const w = B2.of('welcome')[0];
     assert.equal(w.fieldId, 'solaris_mine');
-    assert.equal(w.self.x, 45);
-    assert.equal(w.self.y, -460);
+    assert.equal(w.self.x, inMineAt.x);
+    assert.equal(w.self.y, inMineAt.y);
 
     // Back to the plaza: spawns at the plaza default and A sees B again.
     enter(B2, 'solaris_plaza');
@@ -2126,12 +2130,12 @@ describe('field switching', () => {
 
     // A duplicate field_enter replies with the same place, and the next move (seq continues) is accepted.
     const mineSeq = L2.of('welcome')[0].placeSeq;
-    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 1, x: 45, y: -460, facing: 1, moving: false }));
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 1, ...inMineAt, facing: 1, moving: false }));
     await wait(80);
     enter(L2, 'solaris_mine');
     await wait(80);
     assert.equal(L2.of('place').at(-1)?.placeSeq ?? mineSeq, mineSeq, 'same place, same placeSeq');
-    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 2, x: 50, y: -460, facing: 1, moving: false }));
+    L2.ws.send(JSON.stringify({ type: 'move', placeSeq: mineSeq, seq: 2, x: inMineAt.x + 5, y: inMineAt.y, facing: 1, moving: false }));
     await wait(80);
     assert.equal(L2.of('pos_correct').length, 0, 'the next move after a duplicate field_enter is accepted');
 
@@ -2142,6 +2146,49 @@ describe('field switching', () => {
     assert.equal(back.fieldMode, 'legacy2d');
     assert.equal(back.fieldId, undefined, 'a legacy plaza reply omits fieldId');
     L2.ws.close();
+    await wait(50);
+  });
+
+  it('walks a route to a passage, and only someone standing at it may use it', async () => {
+    await reset();
+    const map = FIELD_MAPS.solaris_fishing;
+    const [warp] = map.layout!.warps;
+    const c = await newPlayer('동굴탐험가');
+    const C = await connect25D(c.cookie, await play(c.cookie));
+    enter(C, 'solaris_fishing');
+    await wait(120);
+    const { placeSeq } = C.of('place').at(-1);
+    const warpNow = (id: unknown, seq = placeSeq) => C.ws.send(JSON.stringify({ type: 'field_warp', warp: id, placeSeq: seq }));
+
+    warpNow(warp.id);
+    await wait(80);
+    assert.equal(C.of('place').length, 1, 'too far away');
+
+    // The same route the client walks, at walking speed and in its 10 Hz steps.
+    let at = { x: map.spawns.default.x / map.units, z: map.spawns.default.z / map.units };
+    let seq = 0;
+    for (const next of findFieldPath(map, at, warp.a)!) {
+      for (let left = Math.hypot(next.x - at.x, next.z - at.z); left > 0.05; left = Math.hypot(next.x - at.x, next.z - at.z)) {
+        const k = Math.min(1, 0.45 / left);
+        at = { x: at.x + (next.x - at.x) * k, z: at.z + (next.z - at.z) * k };
+        C.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: ++seq, x: Math.round(at.x * map.units), y: Math.round(at.z * map.units), facing: 1, moving: true }));
+        await wait(100);
+      }
+    }
+    assert.equal(C.of('pos_correct').length, 0, 'the server accepts every step of the route');
+
+    warpNow('nope');
+    warpNow(warp.id, placeSeq - 1);
+    await wait(80);
+    assert.equal(C.of('place').length, 1, 'unknown passages and stale requests are ignored');
+    warpNow(warp.id);
+    await wait(80);
+    const below = C.of('place').at(-1);
+    assert.equal(C.of('place').length, 2);
+    assert.equal(below.fieldId, 'solaris_fishing');
+    assert.ok(below.placeSeq > placeSeq, 'moves sent before the passage no longer count');
+    assert.ok(Math.hypot(below.self.x / map.units - warp.b.x, below.self.y / map.units - warp.b.z) < 2.6);
+    C.ws.close();
     await wait(50);
   });
 

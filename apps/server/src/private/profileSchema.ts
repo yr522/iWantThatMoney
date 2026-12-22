@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import {
-  BAG_SAVE_MAX_SLOTS, BLOCKED_MAX, BOOKMARKS_MAX, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
+  BAG_SAVE_MAX_SLOTS, BLOCKED_MAX, BOOKMARKS_MAX, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, LIFE_SKILL_IDS, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
   normalizeAppearance, normalizeLifeProfile, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
   type CharacterProfile, type EquipSlot, type EquipmentItem, type PotionId, type StarterClassId,
 } from '@moratorium/shared';
@@ -12,6 +12,7 @@ import type { StoredProfile } from './db/schema.js';
 
 const amount = z.number().min(0).max(1e12);
 const stat = z.number().min(-1e6).max(1e6);
+const lifeLevel = z.number().int().min(1).max(LIFE_MAX_LEVEL);
 const text = (max: number) => z.string().max(max);
 const idList = (max: number) => z.array(text(128)).max(max);
 const classId = z.custom<StarterClassId>(isStarterClassId);
@@ -63,8 +64,9 @@ const fields = {
   dailyGoldEarned: amount.optional(),
   dailyResetDate: text(32).optional(),
   enhanceStones: amount.optional(),
-  lifeLevel: z.number().int().min(1).max(LIFE_MAX_LEVEL).optional(),
+  lifeLevel: lifeLevel.optional(),
   lifeExp: amount.optional(),
+  lifeLicenses: z.partialRecord(z.enum(LIFE_SKILL_IDS), z.object({ level: lifeLevel, exp: amount })).optional(),
   lifeMaterials: stock(LIFE_MATERIAL_MAX_STACK).optional(),
   residualLight: amount,
   starShards: amount,

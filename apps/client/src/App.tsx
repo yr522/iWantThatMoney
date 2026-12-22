@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
 import type {
+  LifeLicenses,
+  LifeSkillId,
   AccessoryId,
   AvatarAppearance,
   BossId,
@@ -83,7 +85,9 @@ import {
   type FieldMapId,
   type FieldMode,
   LIFE_MATERIAL_MAX_STACK,
-  applyLifeExpGain,
+  gainLicenseExp,
+  getLifeLicenses,
+  LIFE_SKILLS,
 } from '@moratorium/shared';
 import type { MineLootReward, MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
@@ -144,6 +148,7 @@ import { useRaidRanking } from './raidRanking';
 import { BLOCKED_MAX, BOOKMARKS_MAX, FIELD_MAPS, HUNTING_REFUSAL, isAllowedWhileHunting, isPlazaChannel, type GameAction } from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
+import { MyInfoModal } from './components/MyInfoModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
 import { PostOffice } from './components/PostOffice';
 import { buyPaper } from '@moratorium/shared';
@@ -268,6 +273,8 @@ export function App({ online }: AppProps) {
   const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  /** The edit window stands in for the card; closing it goes back to the card. */
+  const [profileEditing, setProfileEditing] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [atPostbox, setAtPostbox] = useState(false);
   const refreshLetters = useCallback(() => {
@@ -500,14 +507,14 @@ export function App({ online }: AppProps) {
   const [miningHud, setMiningHud] = useState<MiningHudSnapshot | null>(null);
   const [fishingHud, setFishingHud] = useState<FishingHudSnapshot | null>(null);
   // Latest life progress, mutated synchronously so rapid EXP gains never read a stale render.
-  const lifeRef = useRef({ level: 1, exp: 0 });
+  const lifeRef = useRef<LifeLicenses>(getLifeLicenses({}));
   const lifeMatsRef = useRef<Record<string, number>>({});
   lifeMatsRef.current = profile?.lifeMaterials ?? {};
-  const lifeSyncKey = profile ? `${profile.id}:${profile.lifeLevel ?? 1}:${profile.lifeExp ?? 0}` : '';
+  const lifeSyncKey = profile ? `${profile.id}:${JSON.stringify(getLifeLicenses(profile))}` : '';
   const lifeSyncedRef = useRef('');
   if (profile && lifeSyncedRef.current !== lifeSyncKey) {
     lifeSyncedRef.current = lifeSyncKey;
-    lifeRef.current = { level: profile.lifeLevel ?? 1, exp: profile.lifeExp ?? 0 };
+    lifeRef.current = getLifeLicenses(profile);
   }
   const plazaPlaceSeqRef = useRef<number>(0);
   const serverSelfRef = useRef<{ x: number; z: number; facing?: 1 | -1 } | null>(null);
@@ -628,14 +635,14 @@ export function App({ online }: AppProps) {
     return { credited, capped };
   };
 
-  const handleMiningExp = (gainExp: number) => {
-    const res = applyLifeExpGain(lifeRef.current.level, lifeRef.current.exp, gainExp);
-    lifeRef.current = { level: res.lifeLevel, exp: res.lifeExp };
-    if (res.leveledUp) {
+  const handleLifeExp = (skill: LifeSkillId, gainExp: number) => {
+    const { licenses, result } = gainLicenseExp(lifeRef.current, skill, gainExp);
+    lifeRef.current = licenses;
+    if (result.leveledUp) {
       audioManager.playHeal();
-      addNotice(`생활 레벨이 올랐어요! 생활 Lv.${res.lifeLevel} (채집력이 올라갔어요)`);
+      addNotice(`${LIFE_SKILLS[skill].license}가 Lv.${result.lifeLevel}로 올랐어요!`);
     }
-    setProfile((prev) => (prev ? { ...prev, lifeLevel: res.lifeLevel, lifeExp: res.lifeExp } : prev));
+    setProfile((prev) => (prev ? { ...prev, lifeLicenses: gainLicenseExp(getLifeLicenses(prev), skill, gainExp).licenses } : prev));
   };
 
   const handleFieldRefused = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => {
@@ -1038,7 +1045,7 @@ export function App({ online }: AppProps) {
       onMiningHudChange: (snap: MiningHudSnapshot | null) => setMiningHud(snap),
       onFishingHudChange: (snap: FishingHudSnapshot | null) => setFishingHud(snap),
       onMiningLoot: handleMiningLoot,
-      onMiningExp: handleMiningExp,
+      onLifeExp: handleLifeExp,
       onFieldNotice: addNotice,
       farm: {
         mayAct: () => mayDo('farm'),
@@ -2319,8 +2326,11 @@ export function App({ online }: AppProps) {
         />
       )}
 
-      {profileOpen && (
-        <ProfileEditModal profile={profile} onClose={() => setProfileOpen(false)} onSave={handleSaveProfile} />
+      {profileOpen && !profileEditing && (
+        <MyInfoModal profile={profile} onClose={() => setProfileOpen(false)} onEdit={() => setProfileEditing(true)} />
+      )}
+      {profileOpen && profileEditing && (
+        <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />
       )}
 
       {mailOpen && (

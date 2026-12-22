@@ -30,6 +30,36 @@ export function maxLifeExpForLevel(lv: number): number {
   return LIFE_EXP_TABLE[level - 1];
 }
 
+// ───────────────────────── Licences (one level per life skill) ─────────────────────────
+
+export const LIFE_SKILL_IDS = ['mining', 'logging', 'farming', 'fishing'] as const;
+export type LifeSkillId = (typeof LIFE_SKILL_IDS)[number];
+
+export interface LifeLicense {
+  level: number;
+  exp: number;
+}
+export type LifeLicenses = Record<LifeSkillId, LifeLicense>;
+
+export const LIFE_SKILLS: Record<LifeSkillId, { id: LifeSkillId; name: string; license: string }> = {
+  mining: { id: 'mining', name: '채광', license: '채광 면허' },
+  logging: { id: 'logging', name: '벌목', license: '벌목 면허' },
+  farming: { id: 'farming', name: '농사', license: '농사 면허' },
+  fishing: { id: 'fishing', name: '낚시', license: '낚시 면허' },
+};
+
+/** Licence grades are a name for a level range; they change no number. Highest first. */
+export const LIFE_LICENSE_GRADES: readonly { minLevel: number; name: string }[] = [
+  { minLevel: LIFE_MAX_LEVEL, name: '명장' },
+  { minLevel: 20, name: '전문' },
+  { minLevel: 10, name: '정식' },
+  { minLevel: 1, name: '견습' },
+];
+
+export function lifeLicenseGrade(level: number): string {
+  return (LIFE_LICENSE_GRADES.find((g) => level >= g.minLevel) ?? LIFE_LICENSE_GRADES[LIFE_LICENSE_GRADES.length - 1]).name;
+}
+
 export interface LifeExpResult {
   lifeLevel: number;
   lifeExp: number;
@@ -99,10 +129,56 @@ export function isLifeMaterialId(v: unknown): v is LifeMaterialId {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(LIFE_MATERIALS, v);
 }
 
+interface LifeProfileFields {
+  lifeLevel?: number;
+  lifeExp?: number;
+  lifeLicenses?: Partial<LifeLicenses>;
+  lifeMaterials?: Record<string, number>;
+}
+
+function normalizeLicense(level: unknown, exp: unknown): LifeLicense {
+  const lv = clampInt(level, 1, LIFE_MAX_LEVEL, 1);
+  return { level: lv, exp: lv >= LIFE_MAX_LEVEL ? 0 : clampInt(exp, 0, maxLifeExpForLevel(lv) - 1, 0) };
+}
+
+/**
+ * The four licences of a character. One saved before licences existed had a single shared life level: every
+ * licence starts from it, so nobody loses gathering power. A skill added later starts at Lv.1.
+ */
+export function getLifeLicenses(profile: LifeProfileFields): LifeLicenses {
+  const saved = profile.lifeLicenses && typeof profile.lifeLicenses === 'object' ? profile.lifeLicenses : null;
+  return Object.fromEntries(
+    LIFE_SKILL_IDS.map((id) => [id, saved ? normalizeLicense(saved[id]?.level, saved[id]?.exp) : normalizeLicense(profile.lifeLevel, profile.lifeExp)]),
+  ) as LifeLicenses;
+}
+
+/** Adds EXP to one licence only; the other three stay as they are. */
+export function gainLicenseExp(licenses: LifeLicenses, skill: LifeSkillId, gainExp: number): { licenses: LifeLicenses; result: LifeExpResult } {
+  const result = applyLifeExpGain(licenses[skill].level, licenses[skill].exp, gainExp);
+  return { licenses: { ...licenses, [skill]: { level: result.lifeLevel, exp: result.lifeExp } }, result };
+}
+
+const totalLifeExp = (level: number, exp: number) => LIFE_EXP_TABLE.slice(0, level - 1).reduce((sum, need) => sum + need, exp);
+
+/**
+ * A page opened before licences existed still raises the old shared level and sends the licences back untouched.
+ * What it earned goes to all four, like the shared level itself did. Pages that know licences never raise the old
+ * level, so nothing happens for them.
+ */
+export function carrySharedLifeExp<T extends LifeProfileFields>(stored: LifeProfileFields, incoming: T): T {
+  const was = normalizeLicense(stored.lifeLevel, stored.lifeExp);
+  const now = normalizeLicense(incoming.lifeLevel, incoming.lifeExp);
+  const earned = totalLifeExp(now.level, now.exp) - totalLifeExp(was.level, was.exp);
+  let licenses = getLifeLicenses(incoming);
+  if (earned <= 0 || JSON.stringify(licenses) !== JSON.stringify(getLifeLicenses(stored))) return incoming;
+  for (const id of LIFE_SKILL_IDS) licenses = gainLicenseExp(licenses, id, earned).licenses;
+  return { ...incoming, lifeLicenses: licenses };
+}
+
 /** Clamps life fields to valid ranges and strips unknown/invalid material entries. Pure; never throws. */
-export function normalizeLifeProfile<T extends { lifeLevel?: number; lifeExp?: number; lifeMaterials?: Record<string, number> }>(profile: T): T {
-  const lifeLevel = clampInt(profile.lifeLevel, 1, LIFE_MAX_LEVEL, 1);
-  const lifeExp = lifeLevel >= LIFE_MAX_LEVEL ? 0 : clampInt(profile.lifeExp, 0, maxLifeExpForLevel(lifeLevel) - 1, 0);
+export function normalizeLifeProfile<T extends LifeProfileFields>(profile: T): T {
+  const { level: lifeLevel, exp: lifeExp } = normalizeLicense(profile.lifeLevel, profile.lifeExp);
+  const lifeLicenses = getLifeLicenses(profile);
   const lifeMaterials: Record<string, number> = {};
   const source = profile.lifeMaterials && typeof profile.lifeMaterials === 'object' ? profile.lifeMaterials : {};
   for (const id of LIFE_MATERIAL_IDS) {
@@ -112,7 +188,7 @@ export function normalizeLifeProfile<T extends { lifeLevel?: number; lifeExp?: n
     const count = clampInt(raw, 0, LIFE_MATERIAL_MAX_STACK, 0);
     if (count > 0) lifeMaterials[id] = count;
   }
-  return { ...profile, lifeLevel, lifeExp, lifeMaterials } as T;
+  return { ...profile, lifeLevel, lifeExp, lifeLicenses, lifeMaterials } as T;
 }
 
 // ───────────────────────── Ore veins ─────────────────────────
@@ -241,16 +317,32 @@ export interface MineDropItem {
   amount: number;
 }
 
+/** Chance (0..1) of each entry of a weighted table at a life level. The rolls and the profile card share it. */
+function tierChances(defs: readonly { baseWeight: number; levelShift: number }[], lifeLevel: number): number[] {
+  const t = (clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1) - 1) / (LIFE_MAX_LEVEL - 1);
+  const weights = defs.map((d) => d.baseWeight + d.levelShift * t);
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  return weights.map((w) => w / total);
+}
+
+/** Chance (0..1) that a new node is the best tier (quartz vein, sunwood tree). */
+export function bestGatherNodeChance(activity: GatherActivity, lifeLevel: number): number {
+  return tierChances(TIERS_BY_ACTIVITY[activity].map((id) => GATHER_NODES[id]), lifeLevel).at(-1)!;
+}
+
+/** Chance (0..1) that a catch is rare or better. */
+export function rareCatchChance(lifeLevel: number): number {
+  const defs = FISHING_TIERS.map((id) => FISHING_CATCHES[id]);
+  return tierChances(defs, lifeLevel).reduce((sum, c, i) => (defs[i].rarity === 'rare' || defs[i].rarity === 'epic' ? sum + c : sum), 0);
+}
+
 /** Weighted tier pick. Higher life levels shift weight gently toward rarer tiers; every weight stays > 0. */
 export function rollGatherNodeTier(activity: GatherActivity, lifeLevel: number, rng: () => number = Math.random): GatherNodeTier {
   const tiers = TIERS_BY_ACTIVITY[activity] ?? ORE_TIERS;
-  const lv = clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1);
-  const t = (lv - 1) / (LIFE_MAX_LEVEL - 1);
-  const weights = tiers.map((tier) => GATHER_NODES[tier].baseWeight + GATHER_NODES[tier].levelShift * t);
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  let roll = rng() * total;
+  const chances = tierChances(tiers.map((tier) => GATHER_NODES[tier]), lifeLevel);
+  let roll = rng();
   for (let i = 0; i < tiers.length; i++) {
-    roll -= weights[i];
+    roll -= chances[i];
     if (roll < 0) return tiers[i];
   }
   return tiers[tiers.length - 1];
@@ -511,14 +603,11 @@ export function rollFishingCatch(
   enhanceStoneChance = 0.05,
   rng: () => number = Math.random,
 ): FishingCatchRoll {
-  const lv = clampInt(lifeLevel, 1, LIFE_MAX_LEVEL, 1);
-  const t = (lv - 1) / (LIFE_MAX_LEVEL - 1);
-  const weights = FISHING_TIERS.map((tier) => FISHING_CATCHES[tier].baseWeight + FISHING_CATCHES[tier].levelShift * t);
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  let roll = rng() * total;
+  const chances = tierChances(FISHING_TIERS.map((tier) => FISHING_CATCHES[tier]), lifeLevel);
+  let roll = rng();
   let picked = FISHING_CATCHES[FISHING_TIERS[FISHING_TIERS.length - 1]];
   for (let i = 0; i < FISHING_TIERS.length; i++) {
-    roll -= weights[i];
+    roll -= chances[i];
     if (roll < 0) {
       picked = FISHING_CATCHES[FISHING_TIERS[i]];
       break;

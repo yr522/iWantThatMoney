@@ -1,6 +1,7 @@
 /** New-character state. Single source for the client create screen and the private server. */
 import { migrateAppearanceCosmetics } from './cosmetics.js';
 import { GEAR_SCHEMA_VERSION, STARTER_CLASSES, createEmptyGear, maxExpForLevel } from './gameData.js';
+import { getLifeLicenses } from './life.js';
 import { DEFAULT_POTION_SETTINGS, POTION_SCHEMA_VERSION } from './potions.js';
 import type { AccessoryId, AvatarAppearance, CharacterProfile, StarterClassId } from './types.js';
 
@@ -34,6 +35,7 @@ export function createStarterProfile({ id, nickname, bio, classId, appearance }:
     maxExp: maxExpForLevel(1),
     lifeLevel: 1,
     lifeExp: 0,
+    lifeLicenses: getLifeLicenses({}),
     lifeMaterials: {},
     gold: 180,
     residualLight: 50,

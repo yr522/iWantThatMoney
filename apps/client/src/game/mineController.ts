@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import {
   GATHER_NODES,
+  LIFE_SKILLS,
   applyOreNodeHit,
   gatherPowerForLifeLevel,
   getFieldGroundY,
@@ -463,7 +464,7 @@ export class MineFieldController {
       this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
       const { drops, lifeExp } = rollGatherNodeDrops(node.state.tier, this.lifeLevel);
       this.o.onExpGain?.(lifeExp, GATHER_NODES[node.state.tier].name);
-      this.spawnFloater(`+${lifeExp} 생활 EXP`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
+      this.spawnFloater(`+${lifeExp} ${LIFE_SKILLS[this.activity].name} EXP`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
       for (const drop of drops) {
         // Commit at break so closing the tab before pickup never loses earned loot.
         const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };

@@ -40,8 +40,8 @@ import {
   Fish,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
-import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
-import type { FieldMapDef, GatherActivity } from '@moratorium/shared';
+import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, getLifeLicenses, lifeLicenseGrade, LIFE_SKILLS, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
+import type { FieldMapDef, GatherActivity, LifeSkillId } from '@moratorium/shared';
 import type { MiningHudSnapshot } from '../game/mineController';
 import type { FishingHudSnapshot } from '../game/fishingController';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -112,19 +112,19 @@ interface Props {
 }
 
 /** Compact life-level strip (Ledger tokens only). */
-const LifeBar: React.FC<{ profile: CharacterProfile; activity: GatherActivity | 'fishing'; className?: string }> = ({ profile, activity, className }) => {
-  const lv = profile.lifeLevel ?? 1;
-  const exp = profile.lifeExp ?? 0;
+const LifeBar: React.FC<{ profile: CharacterProfile; activity: LifeSkillId; className?: string }> = ({ profile, activity, className }) => {
+  const { level: lv, exp } = getLifeLicenses(profile)[activity];
+  const skill = LIFE_SKILLS[activity];
   const max = maxLifeExpForLevel(lv);
   const pct = lv >= LIFE_MAX_LEVEL ? 100 : Math.min(100, Math.round((exp / Math.max(1, max)) * 100));
   return (
-    <div className={`ph-life ${className ?? ''}`} aria-label="생활 레벨">
+    <div className={`ph-life ${className ?? ''}`} aria-label={skill.license}>
       <div className="ph-life-row">
-        <b>생활 Lv.{lv}</b>
-        <span>{activity === 'fishing' ? '낚시 중' : `${activity === 'logging' ? '벌목력' : '채굴력'} ${gatherPowerForLifeLevel(lv)}`}</span>
+        <b>{skill.name} Lv.{lv}</b>
+        <span>{activity === 'mining' || activity === 'logging' ? `${activity === 'logging' ? '벌목력' : '채굴력'} ${gatherPowerForLifeLevel(lv)}` : lifeLicenseGrade(lv)}</span>
         <span className="ph-life-exp">{lv >= LIFE_MAX_LEVEL ? 'MAX' : `${exp}/${max}`}</span>
       </div>
-      <div className="ui-track" role="progressbar" aria-label="생활 경험치" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div className="ui-track" role="progressbar" aria-label={`${skill.name} 경험치`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <span style={{ width: `${pct}%` }} />
       </div>
     </div>
@@ -317,6 +317,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
+  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : null);
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
   const inPlaza = activeFieldId === 'solaris_plaza' && !innRoom;
   const [chatInput, setChatInput] = useState('');
@@ -462,7 +463,7 @@ export const PlazaHUD: React.FC<Props> = ({
       alert: false,
     },
     { key: 'skill', label: '스킬', icon: <Sparkles />, onClick: onOpenSkills, alert: skillAlert },
-    { key: 'profile', label: '프로필', icon: <UserRound />, onClick: onOpenProfile, alert: false },
+    { key: 'profile', label: '내 정보', icon: <UserRound />, onClick: onOpenProfile, alert: false },
     { key: 'bag', label: '가방', icon: <UiIcon id="bag" className={ic} fallback={<Backpack />} />, onClick: onOpenInventory, alert: false },
     {
       key: 'enhance',
@@ -535,7 +536,7 @@ export const PlazaHUD: React.FC<Props> = ({
               type="button"
               onClick={onOpenProfile}
               className="ph-profile-btn"
-              aria-label={`프로필 열기 · Lv.${profile.level} ${profile.nickname}`}
+              aria-label={`내 정보 열기 · Lv.${profile.level} ${profile.nickname}`}
             >
               <div className="ph-portrait">
                 <div>
@@ -563,7 +564,7 @@ export const PlazaHUD: React.FC<Props> = ({
             >
               <span style={{ width: `${expPct}%` }} />
             </div>
-            {(lifeActivity || lifeFishing) && <LifeBar profile={profile} activity={lifeFishing ? 'fishing' : lifeActivity!} className="ph-life-pc" />}
+            {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
           </section>
 
           {/* Top-center: borrowed-day pill */}
@@ -830,7 +831,7 @@ export const PlazaHUD: React.FC<Props> = ({
                       {profile.starShards}
                     </span>
                   </div>
-                  {(lifeActivity || lifeFishing) && <LifeBar profile={profile} activity={lifeFishing ? 'fishing' : lifeActivity!} className="ph-life-mobile" />}
+                  {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-mobile" />}
                 </div>
               </div>
             </section>

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { and, count, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import {
   FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
-  LIFE_MATERIAL_MAX_STACK, applyLifeExpGain, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
-  isFarmCropId, normalizeLifeProfile, rollTileGradeUpgrade,
+  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
+  gainLicenseExp, getLifeLicenses, isFarmCropId, normalizeLifeProfile, rollTileGradeUpgrade,
   type FarmCropId, type FarmTileState, type FarmWarning,
 } from '@moratorium/shared';
 import { ApiError, type Character, type Tx } from './accounts.js';
@@ -272,8 +272,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
         if (!mine && helperExpLimiter.take(me.id, now)) {
           helperExp = FARM_HELPER_WATER_EXP;
           const base = normalizeLifeProfile(me.profile);
-          const gained = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, helperExp);
-          character = await storeProfile(tx, me, { ...base, lifeLevel: gained.lifeLevel, lifeExp: gained.lifeExp });
+          character = await storeProfile(tx, me, { ...base, lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', helperExp).licenses });
         }
         return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now), helperExp: mine ? undefined : helperExp };
       });
@@ -298,12 +297,10 @@ export function createFarm(options: { rng?: () => number } = {}) {
           .returning({ tileIndex: farmTiles.tileIndex });
         if (!done.length) throw gone();
         const base = normalizeLifeProfile(me.profile);
-        const gained = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, crop.lifeExp);
         const have = base.lifeMaterials?.[crop.materialId] ?? 0;
         const character = await storeProfile(tx, me, {
           ...base,
-          lifeLevel: gained.lifeLevel,
-          lifeExp: gained.lifeExp,
+          lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', crop.lifeExp).licenses,
           lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: have + yieldAmount },
         });
         return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };

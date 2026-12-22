@@ -4,7 +4,7 @@
  */
 import {
   FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
-  LIFE_MATERIAL_MAX_STACK, applyLifeExpGain, computeFarmHarvestYield, evaluateFarmTileState, isFarmCropId, normalizeLifeProfile,
+  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestYield, evaluateFarmTileState, isFarmCropId, gainLicenseExp, getLifeLicenses, normalizeLifeProfile,
   rollTileGradeUpgrade, type FarmCropId, type FarmTileInput,
 } from '@moratorium/shared';
 import {
@@ -126,8 +126,7 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
             helperExp = FARM_HELPER_WATER_EXP;
             host.patchProfile((p) => {
               const base = normalizeLifeProfile(p);
-              const g = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, FARM_HELPER_WATER_EXP);
-              return { ...base, lifeLevel: g.lifeLevel, lifeExp: g.lifeExp };
+              return { ...base, lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', FARM_HELPER_WATER_EXP).licenses };
             });
           }
         } else {
@@ -153,12 +152,10 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
             Object.assign(tile, { tilled: false, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 });
             host.patchProfile((p) => {
               const base = normalizeLifeProfile(p);
-              const g = applyLifeExpGain(base.lifeLevel ?? 1, base.lifeExp ?? 0, crop.lifeExp);
               const have = base.lifeMaterials?.[crop.materialId] ?? 0;
               return {
                 ...base,
-                lifeLevel: g.lifeLevel,
-                lifeExp: g.lifeExp,
+                lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', crop.lifeExp).licenses,
                 lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: have + amount },
               };
             });

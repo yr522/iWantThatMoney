@@ -10,6 +10,8 @@
 import {
   ADVANCEMENT_META,
   BASE_CRIT_DAMAGE_MULT,
+  MAX_EQUIP_CRIT_DAMAGE,
+  MAX_EQUIP_CRIT_RATE,
   OUTFIT_META,
   STARTER_CLASSES,
   WEAPON_META,
@@ -72,6 +74,63 @@ export function computeCharacterStats(profile: StatsSource, opts: CharacterStats
     critBonus: (gear.critRate + (buff?.critBonusPct ?? 0)) / 100,
     critDamageMult: BASE_CRIT_DAMAGE_MULT + gear.critDamage / 100,
   };
+}
+
+export type StatKey = 'atk' | 'hp' | 'def' | 'mp' | 'critRate' | 'critDamage';
+export type StatSource = 'base' | 'level' | 'advancement' | 'look' | 'gear' | 'set' | 'food';
+
+export interface StatBreakdown {
+  key: StatKey;
+  /** What combat uses. critRate / critDamage are whole percentages (22 = 22%, 150 = ×1.5). */
+  total: number;
+  /** Non-zero parts in a fixed order; they always add up to `total`. */
+  parts: { source: StatSource; value: number }[];
+  /** The equipment cap of this stat is reached: more of it on gear does nothing. */
+  capped: boolean;
+}
+
+/** Where every final stat comes from. Totals are taken from computeCharacterStats, so the card cannot drift from combat. */
+export function computeStatBreakdown(profile: StatsSource, opts: CharacterStatsOptions = {}): StatBreakdown[] {
+  const cls = STARTER_CLASSES[profile.classId];
+  const lv = Math.max(1, profile.level);
+  const gear = computeEquippedBonus(opts.gear ?? profile.equippedGear, lv);
+  const adv = profile.advancedClass ? ADVANCEMENT_META[profile.classId] : null;
+  const outfit = OUTFIT_META[profile.appearance.outfit];
+  const plain = computeCharacterStats(profile, { ...opts, includeBuff: false });
+  const final = computeCharacterStats(profile, opts);
+  const pct = (fraction: number) => Math.round(fraction * 1000) / 10;
+
+  const row = (key: StatKey, total: number, plainTotal: number, parts: Partial<Record<StatSource, number>>, capped = false): StatBreakdown => ({
+    key,
+    total,
+    capped,
+    parts: (['base', 'level', 'advancement', 'look', 'gear', 'set', 'food'] as const)
+      .map((source) => ({ source, value: source === 'food' ? Math.round((total - plainTotal) * 10) / 10 : (parts[source] ?? 0) }))
+      .filter((p) => p.value !== 0),
+  });
+  /** Gear gets what is left of a capped total after the set bonus. */
+  const split = (total: number, set: number) => ({ set: Math.min(set, total), gear: total - Math.min(set, total) });
+  const grown = (perLevel: number) => (lv - 1) * perLevel;
+
+  return [
+    row('atk', final.atk, plain.atk, {
+      base: cls.baseAtk, level: grown(LEVEL_GROWTH.atk), advancement: adv?.bonusAtk, look: WEAPON_META[profile.appearance.weapon]?.atkBonus,
+      ...split(gear.atk, gear.fromSets.atk),
+    }),
+    row('hp', final.maxHp, plain.maxHp, {
+      base: cls.baseHp, level: grown(LEVEL_GROWTH.hp), advancement: adv?.bonusHp, look: outfit?.hpBonus, ...split(gear.hp, gear.fromSets.hp),
+    }),
+    row('def', final.def, plain.def, {
+      base: cls.baseDef, level: grown(LEVEL_GROWTH.def), advancement: adv?.bonusDef, look: outfit?.defBonus, ...split(gear.def, gear.fromSets.def),
+    }),
+    row('mp', final.maxMp, plain.maxMp, { base: cls.baseMp, level: grown(LEVEL_GROWTH.mp) }),
+    row('critRate', pct(BASE_CRIT_CHANCE + final.critBonus), pct(BASE_CRIT_CHANCE + plain.critBonus), {
+      base: pct(BASE_CRIT_CHANCE), ...split(gear.critRate, gear.fromSets.critRate),
+    }, gear.critRate >= MAX_EQUIP_CRIT_RATE),
+    row('critDamage', pct(final.critDamageMult), pct(plain.critDamageMult), {
+      base: pct(BASE_CRIT_DAMAGE_MULT), ...split(gear.critDamage, gear.fromSets.critDamage),
+    }, gear.critDamage >= MAX_EQUIP_CRIT_DAMAGE),
+  ];
 }
 
 /** Expected damage multiplier from crits on a normal hit (1 = no crit value). */

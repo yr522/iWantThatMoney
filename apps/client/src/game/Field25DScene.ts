@@ -18,6 +18,8 @@ import {
   findStandingPointForNodeWorld,
   getFieldGroundSample,
   getFieldGroundY,
+  getLifeLicenses,
+  type LifeSkillId,
   getWaterZoneBottomY,
   snapClearWireCoord,
   stepFieldMove,
@@ -205,6 +207,10 @@ export class Field25DScene implements PlazaSceneController {
   private farmCtrl: FarmController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
+  /** The licence this field works with. */
+  private get lifeSkill(): LifeSkillId {
+    return this.map.mining ? (this.map.mining.activity ?? 'mining') : this.map.fishing ? 'fishing' : 'farming';
+  }
 
   private portalGlowMesh: THREE.Mesh | null = null;
   private portalPulse = 0;
@@ -275,7 +281,7 @@ export class Field25DScene implements PlazaSceneController {
     this.camLookY = initPose.lookY;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.skyColor.setHex(this.map.lighting.day.sky);
-    this.selfLifeLevel = opts.profile.lifeLevel ?? 1;
+    this.selfLifeLevel = getLifeLicenses(opts.profile)[this.lifeSkill].level;
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -416,7 +422,7 @@ export class Field25DScene implements PlazaSceneController {
         initialLifeLevel: this.selfLifeLevel,
         onHudChange: (h) => this.opts.onMiningHudChange?.(h),
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
-        onExpGain: (exp, name) => this.opts.onMiningExp?.(exp, name),
+        onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
       });
       // Ore vein textures are procedural: register their alpha so transparent corners fall through to walking.
@@ -439,7 +445,7 @@ export class Field25DScene implements PlazaSceneController {
         initialLifeLevel: this.selfLifeLevel,
         onHudChange: (h) => this.opts.onFishingHudChange?.(h),
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
-        onExpGain: (exp, name) => this.opts.onMiningExp?.(exp, name),
+        onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
       });
     }
@@ -1514,7 +1520,7 @@ export class Field25DScene implements PlazaSceneController {
 
   public updateSelfProfile(profile: CharacterProfile) {
     this.latestProfile = profile;
-    this.selfLifeLevel = profile.lifeLevel ?? 1;
+    this.selfLifeLevel = getLifeLicenses(profile)[this.lifeSkill].level;
     this.fishingCtrl?.setLifeLevel(this.selfLifeLevel);
     if (!this.selfActor) return;
     this.selfActor.nameEl.textContent = playerLabel(profile);

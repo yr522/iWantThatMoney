@@ -486,7 +486,7 @@ export class FarmController {
         case 'ready': {
           const amount = tile.cropId ? computeFarmHarvestYield(tile.cropId, tile.grade) : 0;
           nodes.push(this.line(`${crop?.name ?? '작물'} 수확 가능 · ${gradeText}`));
-          nodes.push(this.line(`예상 수확 ×${amount} · 생활 EXP +${crop?.lifeExp ?? 0}`));
+          nodes.push(this.line(`예상 수확 ×${amount} · 농사 EXP +${crop?.lifeExp ?? 0}`));
           nodes.push(
             this.btn('수확하기', 'cta', () => void this.run('harvest', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => `${crop?.name ?? '작물'} ×${amount}을(를) 거뒀어요.`)),
           );
@@ -500,9 +500,9 @@ export class FarmController {
         nodes.push(this.line(`${crop?.name ?? '작물'}이(가) 목말라요.`));
         live(() => `시들기까지 ${mmss(at(tile.witherAtMs))}`);
         nodes.push(
-          this.btn(`물주기 도와주기 (+${FARM_HELPER_WATER_EXP} 생활 EXP)`, 'cta', () =>
+          this.btn(`물주기 도와주기 (+${FARM_HELPER_WATER_EXP} 농사 EXP)`, 'cta', () =>
             void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, (r) =>
-              r.helperExp ? `물을 줬어요. 생활 EXP +${r.helperExp}` : '물을 줬어요. (잠시 후에 다시 도우면 EXP를 받아요)',
+              r.helperExp ? `물을 줬어요. 농사 EXP +${r.helperExp}` : '물을 줬어요. (잠시 후에 다시 도우면 EXP를 받아요)',
             ),
           ),
         );

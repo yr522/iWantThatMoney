@@ -723,3 +723,73 @@ At upper right a large landscape of layered forests like reference 1, with large
 
 ---
 
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:시안 A (에디토리얼 매거진) 생성, 5개 중 1개 채택용
+- 프롬포트:Theme keywords: editorial fashion magazine, Swiss typography, oversized numerals, warm off-white paper, ink black, one vermilion red accent, asymmetric grid, hairline rules, confident white space. The card reads like the opening spread of an independent print magazine about this one adventurer: the portrait is cut out and overlaps the giant hero number, stats run as a refined typographic table, the four licences are a numbered index of 01 to 04 with thin progress lines. Palette #F4F1EA, #1E1E1E, #B3262E only, plus the natural colours of the portrait. CONTENT (same information in every concept, laid out your own way): one large full-body portrait of an original young adult fantasy knight with a silver ponytail and a long navy coat, clean modern illustration; player name "Seraphin"; class and level "Knight Lv.24"; one hero number "12,480" labelled POWER; six stat rows HP 2,140 / MP 330 / ATK 412 / DEF 186 / CRIT 31% / CRIT DMG 178%; four separate trade licences, each with its own icon, level and progress bar: MINING Lv.7, LOGGING Lv.4, FARMING Lv.9, FISHING Lv.3; a slim row of eight equipment slots; one small edit button. All text short, crisp and correctly spelled, nothing else written. FORMAT: a finished, shippable PC desktop game UI screen, one "My Info" profile card window seen perfectly flat and front-on, landscape 3:2, the card fills about 90% of the canvas over a plain, quiet, softly toned backdrop. Mouse-and-monitor density, trendy 2026-2027 PC UI design, strong typographic hierarchy, a precise grid, generous spacing, every element buildable in HTML and CSS. No device frame, no hands, no perspective tilt, no watermark, no logo.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:시안 B (노을 유리 홀로그램 ID) 생성, 5개 중 1개 채택용
+- 프롬포트:Theme keywords: holographic ID card, frosted glass, dusk aurora gradient, iridescent foil edge, soft bloom, rounded geometry, calm futuristic. A translucent collectible ID card floats on a peach-to-indigo sunset gradient; the portrait glows with a gentle rim light; stats sit in frosted tiles; the four licences are pill-shaped glass chips with circular progress rings and small iridescent holograms. Palette: #FFB199, #8E7CFF, #2A2550, milky white glass. CONTENT (same information in every concept, laid out your own way): one large full-body portrait of an original young adult fantasy knight with a silver ponytail and a long navy coat, clean modern illustration; player name "Seraphin"; class and level "Knight Lv.24"; one hero number "12,480" labelled POWER; six stat rows HP 2,140 / MP 330 / ATK 412 / DEF 186 / CRIT 31% / CRIT DMG 178%; four separate trade licences, each with its own icon, level and progress bar: MINING Lv.7, LOGGING Lv.4, FARMING Lv.9, FISHING Lv.3; a slim row of eight equipment slots; one small edit button. All text short, crisp and correctly spelled, nothing else written. FORMAT: a finished, shippable PC desktop game UI screen, one "My Info" profile card window seen perfectly flat and front-on, landscape 3:2, the card fills about 90% of the canvas over a plain, quiet, softly toned backdrop. Mouse-and-monitor density, trendy 2026-2027 PC UI design, strong typographic hierarchy, a precise grid, generous spacing, every element buildable in HTML and CSS. No device frame, no hands, no perspective tilt, no watermark, no logo.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:시안 C (블랙 멤버십 카드) 생성, 5개 중 1개 채택용
+- 프롬포트:Theme keywords: ultra premium black membership card, matte graphite, brushed champagne metal, private club, quiet luxury, razor-thin lines, low-key studio light. The window feels like a heavy metal membership card opened into a dossier: portrait emerging from darkness on one side, a large champagne hero number, stats as an elegant ledger, the four licences as four slim engraved metal sub-cards standing in a row. Palette: #121214, #1D1D21, #D8BE8A, #F3EDE0. CONTENT (same information in every concept, laid out your own way): one large full-body portrait of an original young adult fantasy knight with a silver ponytail and a long navy coat, clean modern illustration; player name "Seraphin"; class and level "Knight Lv.24"; one hero number "12,480" labelled POWER; six stat rows HP 2,140 / MP 330 / ATK 412 / DEF 186 / CRIT 31% / CRIT DMG 178%; four separate trade licences, each with its own icon, level and progress bar: MINING Lv.7, LOGGING Lv.4, FARMING Lv.9, FISHING Lv.3; a slim row of eight equipment slots; one small edit button. All text short, crisp and correctly spelled, nothing else written. FORMAT: a finished, shippable PC desktop game UI screen, one "My Info" profile card window seen perfectly flat and front-on, landscape 3:2, the card fills about 90% of the canvas over a plain, quiet, softly toned backdrop. Mouse-and-monitor density, trendy 2026-2027 PC UI design, strong typographic hierarchy, a precise grid, generous spacing, every element buildable in HTML and CSS. No device frame, no hands, no perspective tilt, no watermark, no logo.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:시안 D (벤토 그리드 대시보드) 생성, 5개 중 1개 채택용
+- 프롬포트:Theme keywords: bento grid, modular tiles, bold colour blocking, playful product design, big rounded cards, tactile 3D clay icons, cheerful data visualisation, bright daylight. The profile is a mosaic of differently sized tiles: a tall portrait tile, a wide power tile, a radar chart tile for the stats, and four equal licence tiles each in its own solid colour with a chunky 3D icon (pickaxe, axe, wheat sheaf, fishing rod) and a thick progress bar. Palette: #F7F5EF, #1C1C1C, #FF6B3D, #3BA776, #F2C14E, #3D7DFF. CONTENT (same information in every concept, laid out your own way): one large full-body portrait of an original young adult fantasy knight with a silver ponytail and a long navy coat, clean modern illustration; player name "Seraphin"; class and level "Knight Lv.24"; one hero number "12,480" labelled POWER; six stat rows HP 2,140 / MP 330 / ATK 412 / DEF 186 / CRIT 31% / CRIT DMG 178%; four separate trade licences, each with its own icon, level and progress bar: MINING Lv.7, LOGGING Lv.4, FARMING Lv.9, FISHING Lv.3; a slim row of eight equipment slots; one small edit button. All text short, crisp and correctly spelled, nothing else written. FORMAT: a finished, shippable PC desktop game UI screen, one "My Info" profile card window seen perfectly flat and front-on, landscape 3:2, the card fills about 90% of the canvas over a plain, quiet, softly toned backdrop. Mouse-and-monitor density, trendy 2026-2027 PC UI design, strong typographic hierarchy, a precise grid, generous spacing, every element buildable in HTML and CSS. No device frame, no hands, no perspective tilt, no watermark, no logo.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:시안 E (낮을 빌린 사람의 면허증) 생성, 5개 중 1개 채택용
+- 프롬포트:Theme keywords: official licence document, passport data page, security guilloche line pattern, perforated ticket stubs, rubber stamp and wax seal, contract ledger, contemporary graphic design, archival. The profile is a beautifully modern identity document: a bearer page with the portrait in a framed window over a fine guilloche sun pattern, a machine-readable strip along the bottom, stats set like an official register, and four tear-off licence stubs with perforated edges, each with its own engraved line icon, grade stamp and progress ruler. Fresh and design-forward, not aged or dirty. Palette: #F4F1EA, #1E1E1E, #B3262E, a faint warm grey for the guilloche. CONTENT (same information in every concept, laid out your own way): one large full-body portrait of an original young adult fantasy knight with a silver ponytail and a long navy coat, clean modern illustration; player name "Seraphin"; class and level "Knight Lv.24"; one hero number "12,480" labelled POWER; six stat rows HP 2,140 / MP 330 / ATK 412 / DEF 186 / CRIT 31% / CRIT DMG 178%; four separate trade licences, each with its own icon, level and progress bar: MINING Lv.7, LOGGING Lv.4, FARMING Lv.9, FISHING Lv.3; a slim row of eight equipment slots; one small edit button. All text short, crisp and correctly spelled, nothing else written. FORMAT: a finished, shippable PC desktop game UI screen, one "My Info" profile card window seen perfectly flat and front-on, landscape 3:2, the card fills about 90% of the canvas over a plain, quiet, softly toned backdrop. Mouse-and-monitor density, trendy 2026-2027 PC UI design, strong typographic hierarchy, a precise grid, generous spacing, every element buildable in HTML and CSS. No device frame, no hands, no perspective tilt, no watermark, no logo.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:채택된 시안 E에 넣을 삽화 (채광) 생성
+- 프롬포트:A miner's pickaxe standing diagonally against a small pile of three faceted ore rocks. Fine engraved line illustration in the manner of a banknote or an official document vignette: crisp dark ink lines (#1E1E1E) with cross-hatching and light parallel shading, contemporary and clean, no colour fills except soft ink hatching, fully transparent background, no frame, no ground scenery beyond what is described, no text, no letters. Single centred subject filling about 88% of a square canvas, still readable at 90 pixels, so bold outer contours and not too many hairlines.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:채택된 시안 E에 넣을 삽화 (벌목) 생성
+- 프롬포트:A neat stack of three cut logs with visible growth rings and one small twig with three leaves resting on top. Fine engraved line illustration in the manner of a banknote or an official document vignette: crisp dark ink lines (#1E1E1E) with cross-hatching and light parallel shading, contemporary and clean, no colour fills except soft ink hatching, fully transparent background, no frame, no ground scenery beyond what is described, no text, no letters. Single centred subject filling about 88% of a square canvas, still readable at 90 pixels, so bold outer contours and not too many hairlines.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:채택된 시안 E에 넣을 삽화 (농사) 생성
+- 프롬포트:A small sheaf of four ripe wheat ears with long awns and a few curved leaves, growing up from one point. Fine engraved line illustration in the manner of a banknote or an official document vignette: crisp dark ink lines (#1E1E1E) with cross-hatching and light parallel shading, contemporary and clean, no colour fills except soft ink hatching, fully transparent background, no frame, no ground scenery beyond what is described, no text, no letters. Single centred subject filling about 88% of a square canvas, still readable at 90 pixels, so bold outer contours and not too many hairlines.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:채택된 시안 E에 넣을 삽화 (낚시) 생성
+- 프롬포트:A single leaping carp in a curved pose with a few water splash curls beneath it. Fine engraved line illustration in the manner of a banknote or an official document vignette: crisp dark ink lines (#1E1E1E) with cross-hatching and light parallel shading, contemporary and clean, no colour fills except soft ink hatching, fully transparent background, no frame, no ground scenery beyond what is described, no text, no letters. Single centred subject filling about 88% of a square canvas, still readable at 90 pixels, so bold outer contours and not too many hairlines.
+
+---
+
+- 생성일:2026-12-22
+- 작업:내정보 프로필 카드 신규 제작
+- 목표:채택된 시안 E에 넣을 삽화 (밀랍 봉인) 생성
+- 프롬포트:A round deep red wax seal (#B3262E) with an irregular poured rim, embossed with a radiant sun held above an open hand inside a laurel wreath, two short red ribbon tails below it. Clean modern semi-realistic illustration, soft top-left light, matte wax, gentle highlights, seen perfectly front-on, fully transparent background, no text, no letters, no cast shadow on the background. Single centred subject filling about 92% of a square canvas, readable at 100 pixels.
+
+---
+

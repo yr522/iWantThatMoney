@@ -9,7 +9,14 @@ import {
   GATHER_NODES,
   LOGGING_TREES,
   ORE_VEINS,
+  LIFE_SKILL_IDS,
   applyLifeExpGain,
+  bestGatherNodeChance,
+  gainLicenseExp,
+  getLifeLicenses,
+  lifeLicenseGrade,
+  rareCatchChance,
+  rollFishingCatch,
   applyOreNodeHit,
   createStarterProfile,
   decodeFieldCoord,
@@ -144,8 +151,53 @@ check('normalizeLifeProfile clamps level/exp and strips bogus materials', () => 
   assert.deepEqual(normalizeLifeProfile({ lifeMaterials: null }).lifeMaterials, {});
 });
 
+// ── Licences ──
+check('an old shared life level starts all four licences; a missing licence of a new save starts at Lv.1', () => {
+  assert.deepEqual(getLifeLicenses({}), Object.fromEntries(LIFE_SKILL_IDS.map((id) => [id, { level: 1, exp: 0 }])));
+  const old = normalizeLifeProfile({ lifeLevel: 7, lifeExp: 40 });
+  for (const id of LIFE_SKILL_IDS) assert.deepEqual(old.lifeLicenses[id], { level: 7, exp: 40 });
+  // Once split, the old fields never touch the licences again.
+  const split = normalizeLifeProfile({ lifeLevel: 20, lifeExp: 5, lifeLicenses: { mining: { level: 3, exp: 1 } } });
+  assert.deepEqual(split.lifeLicenses, { mining: { level: 3, exp: 1 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 } });
+  assert.deepEqual(normalizeLifeProfile(split), split, 'idempotent');
+});
+
+check('licences are clamped and unknown skills are dropped', () => {
+  const l = getLifeLicenses({ lifeLicenses: { mining: { level: 99, exp: 5 }, logging: { level: 2, exp: 1e9 }, farming: { level: 'x', exp: -4 }, fishing: null, cooking: { level: 9, exp: 9 } } });
+  assert.deepEqual(l, { mining: { level: LIFE_MAX_LEVEL, exp: 0 }, logging: { level: 2, exp: maxLifeExpForLevel(2) - 1 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 } });
+});
+
+check('EXP raises only its own licence and does not change the input', () => {
+  const before = getLifeLicenses({});
+  const { licenses, result } = gainLicenseExp(before, 'fishing', 75);
+  assert.equal(result.leveledUp, true);
+  assert.deepEqual(licenses.fishing, { level: 2, exp: 15 });
+  for (const id of ['mining', 'logging', 'farming']) assert.deepEqual(licenses[id], { level: 1, exp: 0 });
+  assert.deepEqual(before.fishing, { level: 1, exp: 0 });
+});
+
+check('licence grades change at 10, 20 and 30', () => {
+  assert.deepEqual([1, 9, 10, 19, 20, 29, 30].map(lifeLicenseGrade), ['견습', '견습', '정식', '정식', '전문', '전문', '명장']);
+});
+
+check('the chances shown on the card match what the rolls really give', () => {
+  const N = 40_000;
+  for (const lv of [1, 30]) {
+    const rng = seeded(77 + lv);
+    let quartz = 0, tree = 0, fish = 0;
+    for (let i = 0; i < N; i++) {
+      if (rollGatherNodeTier('mining', lv, rng) === 'quartz_vein') quartz++;
+      if (rollGatherNodeTier('logging', lv, rng) === 'sunwood_tree') tree++;
+      if (['rare', 'epic'].includes(rollFishingCatch(lv, 0, rng).rarity)) fish++;
+    }
+    assert.ok(Math.abs(quartz / N - bestGatherNodeChance('mining', lv)) < 0.01, `mining Lv.${lv}`);
+    assert.ok(Math.abs(tree / N - bestGatherNodeChance('logging', lv)) < 0.01, `logging Lv.${lv}`);
+    assert.ok(Math.abs(fish / N - rareCatchChance(lv)) < 0.01, `fishing Lv.${lv}`);
+  }
+});
+
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'copper_ore', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'sun_crystal', 'sun_heartwood', 'wheat_grain']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'copper_ore', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -324,8 +376,8 @@ const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 const ORE_TIER_IDS = ['copper_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 11);
+check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming + 4 fishing materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 15);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
   assert.equal(byKind('채광').length, 4);

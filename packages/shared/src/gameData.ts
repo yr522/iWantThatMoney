@@ -1678,7 +1678,9 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
   let critRate = 0;
   let critDamage = 0;
   const activeSets: ActiveGearSetSummary[] = [];
-  if (!gear) return { atk, def, hp, critRate, critDamage, activeSets };
+  /** The part of the totals that comes from set bonuses (before the crit caps). */
+  const fromSets = { atk: 0, def: 0, hp: 0, critRate: 0, critDamage: 0 };
+  if (!gear) return { atk, def, hp, critRate, critDamage, activeSets, fromSets };
 
   const setCounts = new Map<GearSetId, number>();
   for (const slot of EQUIP_SLOTS) {
@@ -1703,30 +1705,25 @@ export function computeEquippedBonus(gear?: EquippedGear, playerLevel?: number) 
     const setDef = GEAR_SETS[setId];
     const has2 = count >= 2;
     const has4 = count >= 4;
-    if (has2) {
-      atk += setDef.bonus2.atk ?? 0;
-      def += setDef.bonus2.def ?? 0;
-      hp += setDef.bonus2.hp ?? 0;
-      critRate += setDef.bonus2.critRate ?? 0;
-      critDamage += setDef.bonus2.critDamage ?? 0;
-    }
-    if (has4) {
-      atk += setDef.bonus4.atk ?? 0;
-      def += setDef.bonus4.def ?? 0;
-      hp += setDef.bonus4.hp ?? 0;
-      critRate += setDef.bonus4.critRate ?? 0;
-      critDamage += setDef.bonus4.critDamage ?? 0;
+    for (const bonus of [has2 && setDef.bonus2, has4 && setDef.bonus4]) {
+      if (!bonus) continue;
+      fromSets.atk += bonus.atk ?? 0;
+      fromSets.def += bonus.def ?? 0;
+      fromSets.hp += bonus.hp ?? 0;
+      fromSets.critRate += bonus.critRate ?? 0;
+      fromSets.critDamage += bonus.critDamage ?? 0;
     }
     activeSets.push({ set: setDef, count, has2, has4 });
   }
 
   return {
-    atk,
-    def,
-    hp,
-    critRate: Math.min(MAX_EQUIP_CRIT_RATE, critRate),
-    critDamage: Math.min(MAX_EQUIP_CRIT_DAMAGE, critDamage),
+    atk: atk + fromSets.atk,
+    def: def + fromSets.def,
+    hp: hp + fromSets.hp,
+    critRate: Math.min(MAX_EQUIP_CRIT_RATE, critRate + fromSets.critRate),
+    critDamage: Math.min(MAX_EQUIP_CRIT_DAMAGE, critDamage + fromSets.critDamage),
     activeSets,
+    fromSets,
   };
 }
 

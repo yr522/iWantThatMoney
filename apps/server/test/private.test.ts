@@ -1591,6 +1591,37 @@ describe('life profile fields', () => {
     assert.deepEqual(again.character.profile.lifeMaterials, { copper_ore: 12, iron_ore: 3 });
   });
 
+  it('keeps the four licences apart and starts them from the old shared level', async () => {
+    const t = await newTab('면허저장');
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 9, exp: 2 }, fishing: { level: 30, exp: 0 } };
+    assert.equal((await t.save({ lifeLicenses: licenses })).status, 200);
+    assert.deepEqual((await stored(t.id)).profile.lifeLicenses, licenses);
+    assert.deepEqual((await t.restart()).character.profile.lifeLicenses, licenses);
+    assert.equal((await t.save({ lifeLicenses: { ...licenses, mining: { level: 31, exp: 0 } } })).status, 400);
+    assert.equal((await t.save({ lifeLicenses: { ...licenses, mining: { level: 2, exp: 9999 } } })).status, 200);
+    assert.deepEqual((await stored(t.id)).profile.lifeLicenses!.mining, { level: 2, exp: 109 }, 'exp stays below the bar');
+    const old = JSON.parse(JSON.stringify(sampleProfile));
+    delete old.lifeLicenses;
+    const result = parseProfile({ ...old, lifeLevel: 4, lifeExp: 7 });
+    assert.ok(result.ok);
+    for (const l of Object.values(result.profile.lifeLicenses!)) assert.deepEqual(l, { level: 4, exp: 7 });
+  });
+
+  it('gives EXP earned on a page from before licences to all four', async () => {
+    const t = await newTab('옛화면');
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 20 }, fishing: { level: 30, exp: 0 } };
+    await t.save({ lifeLicenses: licenses });
+    // It knows only the shared level: Lv.1 0/60 -> Lv.2 15/110 is 75 EXP.
+    await t.save({ lifeLicenses: licenses, lifeLevel: 2, lifeExp: 15 });
+    const want = { mining: { level: 3, exp: 85 }, logging: { level: 2, exp: 15 }, farming: { level: 2, exp: 35 }, fishing: { level: 30, exp: 0 } };
+    assert.deepEqual((await stored(t.id)).profile.lifeLicenses, want);
+    // A page that never received licences: they simply follow the shared level, without counting twice.
+    const u = await newTab('더옛화면');
+    await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 15 });
+    await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 40 });
+    for (const l of Object.values((await stored(u.id)).profile.lifeLicenses!)) assert.deepEqual(l, { level: 2, exp: 40 });
+  });
+
   it('saves and loads logging materials', async () => {
     await reset();
     const t = await newTab('벌목저장');
@@ -1965,7 +1996,8 @@ describe('social farm', () => {
     const helped = await act('water', B, 0, { tileIndex: 0 });
     assert.equal(helped.status, 200);
     assert.equal(helped.body.helperExp, 5);
-    assert.equal(helped.body.profile.lifeExp, 5);
+    assert.deepEqual(helped.body.profile.lifeLicenses.farming, { level: 1, exp: 5 });
+    assert.deepEqual(helped.body.profile.lifeLicenses.mining, { level: 1, exp: 0 }, 'only the farming licence');
     assert.equal(helped.body.plot.isMine, false);
     assert.equal(helped.body.plot.tiles[0].stage, 1);
     assert.equal((await plotRow(0)).lastOwnerActionAt!.getTime(), before, 'a neighbour is not owner activity');
@@ -1994,7 +2026,8 @@ describe('social farm', () => {
     const done = await act('harvest', A, 0, { tileIndex: 0 });
     assert.equal(done.status, 200);
     assert.equal(done.body.profile.lifeMaterials.wheat_grain, 15, '6 slots x 2 x 1.25');
-    assert.equal(done.body.profile.lifeExp, 20);
+    assert.equal(done.body.profile.lifeLicenses.farming.exp, 20);
+    assert.equal(done.body.profile.lifeLicenses.logging.exp, 0);
     const tile = await tileRow(0, 0);
     assert.deepEqual([tile.tilled, tile.cropId, tile.plantedAt, tile.waterCount, tile.grade], [false, null, null, 0, 1]);
     assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state');
@@ -2024,7 +2057,7 @@ describe('social farm', () => {
     assert.equal(h2.body.version, h1.body.version);
     const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
     assert.equal(row.profile.lifeMaterials?.wheat_grain, 12, 'granted once');
-    assert.equal(row.profile.lifeExp, 20);
+    assert.equal(row.profile.lifeLicenses?.farming?.exp, 20);
     assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a fresh action id is a new action');
   });
 
@@ -2081,7 +2114,7 @@ describe('social farm', () => {
     assert.equal(results.filter((r) => r.status === 200).length, 1);
     const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
     assert.equal(row.profile.lifeMaterials?.wheat_grain, 12);
-    assert.equal(row.profile.lifeExp, 20);
+    assert.equal(row.profile.lifeLicenses?.farming?.exp, 20);
   });
 
   it('takes back an abandoned plot without refund and mails each warning exactly once', async () => {

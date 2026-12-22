@@ -1,4 +1,5 @@
 import { eq, inArray, sql } from 'drizzle-orm';
+import { carrySharedLifeExp } from '@moratorium/shared';
 import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characters, type StoredProfile } from './db/schema.js';
@@ -38,7 +39,7 @@ export function saveCharacter(db: Database, token: string | undefined, req: Save
     if (current.profile.classId !== req.profile.classId) throw new ApiError(400, 'invalid_profile', '직업은 바꿀 수 없습니다.');
     const [saved] = await tx
       .update(characters)
-      .set({ profile: req.profile, version: current.version + 1, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()` })
+      .set({ profile: carrySharedLifeExp(current.profile, req.profile), version: current.version + 1, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()` })
       .where(eq(characters.id, current.id))
       .returning();
     return saved;

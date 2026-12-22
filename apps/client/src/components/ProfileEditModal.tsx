@@ -88,7 +88,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
   return (
     <DraggableModalShell
       eyebrow="Profile"
-      title="프로필"
+      title="프로필 편집"
       // While cropping, Esc / ✕ / backdrop only leave the cropper.
       onClose={cropping ? closeCropper : saving ? () => {} : onClose}
       footer={
@@ -104,7 +104,7 @@ export const ProfileEditModal: React.FC<Props> = ({ profile, onClose, onSave }) 
             ) : hasChanges ? (
               '변경 사항 있음'
             ) : (
-              `${profile.advancedClass ?? cls.name} · Lv.${profile.level} · 생활 Lv.${profile.lifeLevel ?? 1}`
+              `${profile.advancedClass ?? cls.name} · Lv.${profile.level}`
             )}
           </span>
           <button

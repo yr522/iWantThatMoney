@@ -52,7 +52,7 @@
 - 방치 판정은 "다 자란 시각"에서 센다. 회수는 접속 중 틱이 아니라 **조회 시점 계산 + 주기적 정리 작업**으로 처리한다.
 - 새 테이블 후보: 땅 소유(`farm_plots`), 칸 상태(`farm_tiles`: 등급, 실패 횟수, 작물, 시각들). 스키마는 `apps/server/src/private/db/schema.ts`를 고치고 `db:generate`로 마이그레이션을 만든다. 배포된 마이그레이션은 수정하지 않는다. 서버 변경 시 `npm run test:private`를 통과시킨다.
 - 다른 사람 밭 방문과 물주기는 서버가 권한과 거리를 검사한다. 필드는 기존 다중 2.5D 필드 엔진을 쓴다([24-plaza-25d.md](./24-plaza-25d.md)).
-- 농사 숙련도는 기존 **생활 레벨·경험치**([25-life-mining-field.md](./25-life-mining-field.md))를 재사용하는 것을 후보로 둔다.
+- 농사 숙련도는 **농사 면허**의 레벨이다([28-my-info.md](./28-my-info.md)). 레벨 효과는 아직 없다.
 - 경고 우편은 기존 우편 시스템([post-office.md](./post-office.md))을 쓴다.
 
 ## 아직 정하지 않은 것

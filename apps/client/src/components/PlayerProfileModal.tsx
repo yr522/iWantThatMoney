@@ -11,7 +11,8 @@ interface Props {
   myCombatPower: number;
   isBookmarked: boolean;
   onClose: () => void;
-  onToggleBookmark: (target: PlazaPlayerSnapshot) => void;
+  /** Returns what to tell the player. */
+  onToggleBookmark: (target: PlazaPlayerSnapshot) => string;
   /** Missing where whispers can't be delivered. */
   onWhisper?: (target: PlazaPlayerSnapshot, msg: string) => void;
   /** Missing without a server to receive it. */
@@ -119,10 +120,7 @@ export const PlayerProfileModal: React.FC<Props> = ({
         <div className="grid gap-2">
           <button
             type="button"
-            onClick={() => {
-              onToggleBookmark(target);
-              setToast(isBookmarked ? '관심 자캐에서 해제했습니다.' : '관심 자캐로 등록했습니다.');
-            }}
+            onClick={() => setToast(onToggleBookmark(target))}
             className={`py-2 px-3 rounded-[10px] text-[12px] font-bold flex items-center justify-center gap-1.5 border cursor-pointer ${
               isBookmarked
                 ? 'bg-[#FBEBCB] border-[#B3262E] text-[#7A4E08]'

@@ -3,12 +3,12 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { ensureFarmPlotsInitialized, sweepFarm } from '../src/private/farm.js';
-import { accounts, characters, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { ensureFarmPlotsInitialized, forgetOldFarmActions, sweepFarm } from '../src/private/farm.js';
+import { accounts, characters, farmActions, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
 import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
@@ -548,6 +548,65 @@ describe('matching and parties', () => {
     for (const p of [a, b, c, e]) p.ws.close();
   });
 
+  it('never puts together two players when one blocked the other', async () => {
+    const [a, b, c] = [await online('가가'), await online('나나'), await online('다다')];
+    const setBlocks = async (p: Online, version: number, blockedIds: string[]) => {
+      const r = await call('/api/character/save', { cookie: p.cookie, body: { playId: p.playId, version, saveId: crypto.randomUUID(), profile: { ...p.character.profile, blockedIds } } });
+      assert.equal(r.status, 200);
+    };
+    const listed = (p: Online) => p.of('rooms').at(-1).rooms.length;
+
+    // Whoever asks first, and whichever of the two did the blocking. A third player still finds a match.
+    await setBlocks(a, 1, [b.id]);
+    a.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(30);
+    b.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(30);
+    c.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(550);
+    assert.deepEqual([names(a.of('party_start')[0]), names(b.of('party_start')[0]), names(c.of('party_start')[0])], [['다다'], [], ['가가']]);
+    for (const p of [a, b, c]) p.tell({ type: 'party_leave' });
+
+    // Rooms: hidden for both, and joining by id gets the same answer as a room that is gone.
+    for (const p of [a, b, c]) p.tell({ type: 'watch', list: 'rooms' });
+    a.tell({ type: 'room_create', zoneId, request: 2 });
+    await wait(60);
+    assert.deepEqual([listed(a), listed(b), listed(c)], [1, 0, 1]);
+    b.tell({ type: 'room_join', roomId: a.of('match_wait').at(-1).roomId, request: 3 });
+    await wait(60);
+    assert.deepEqual(b.of('room_refused'), [{ type: 'room_refused', request: 3, reason: 'gone' }]);
+    a.tell({ type: 'match_cancel' });
+    b.tell({ type: 'room_create', zoneId, request: 4 });
+    await wait(60);
+    assert.deepEqual([listed(a), listed(c)], [0, 1]);
+
+    // Unblocking brings the room back to the open list at once.
+    await setBlocks(a, 2, []);
+    await wait(60);
+    assert.equal(listed(a), 1);
+    for (const p of [a, b, c]) p.ws.close();
+  });
+
+  it('keeps party chat from someone blocked during the run', async () => {
+    const [a, b, c] = [await online('가가'), await online('나나'), await online('다다')];
+    for (const p of [a, b, c]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(500);
+    const saved = await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 1, saveId: crypto.randomUUID(), profile: { ...a.character.profile, blockedIds: [b.id] } } });
+    assert.equal(saved.status, 200);
+    b.tell({ type: 'party_chat', text: '안녕' });
+    await wait(60);
+    assert.deepEqual([a.of('party_chat').length, c.of('party_chat').length], [0, 1]);
+    // Now nobody can read it, so it can't be quoted in a report either.
+    c.tell({ type: 'party_leave' });
+    await wait(40);
+    b.tell({ type: 'party_chat', text: '혼잣말' });
+    a.tell({ type: 'party_chat', text: '들리지' });
+    await wait(60);
+    assert.deepEqual(server.plaza.recentChatsOf(b.id).map((l) => l.text), ['안녕']);
+    assert.equal(b.of('party_chat').at(-1).text, '들리지', 'the blocked player still hears the other');
+    for (const p of [a, b, c]) p.ws.close();
+  });
+
   it('stores pictures and shows them only within the party', async () => {
     const [a, b] = [await online('가가'), await online('나나')];
     const jpeg = (width: number, height: number) => {
@@ -880,6 +939,18 @@ describe('saving', () => {
     for (const key of ['id', 'nickname', 'letters']) assert.ok(!(key in row.profile), key);
   });
 
+  it('stores full block and bookmark lists, which is where the game stops adding to them', async () => {
+    // Frees the seats taken by the tests above.
+    await reset();
+    const t = await newTab('꽉찬목록');
+    const { classId, level, title, appearance } = t.profile;
+    const ids = (n: number) => Array.from({ length: n }, () => uuid());
+    const marks = (n: number) => ids(n).map((id) => ({ id, nickname: '친구', classId, level, title, bio: '', appearance }));
+    assert.equal((await t.save({ blockedIds: ids(BLOCKED_MAX), bookmarkedOcs: marks(BOOKMARKS_MAX) })).status, 200);
+    assert.equal((await t.save({ blockedIds: ids(BLOCKED_MAX + 1) })).status, 400);
+    assert.equal((await t.save({ bookmarkedOcs: marks(BOOKMARKS_MAX + 1) })).status, 400);
+  });
+
   it('accepts every kind of gear the game drops, unchanged', () => {
     const zones = ['zone0_meadow', 'zone1_forest', 'zone2_river', 'zone3_wheat', 'zone4_gate', 'zone5_iris'] as const;
     const base = { ...JSON.parse(JSON.stringify(sampleProfile)) };
@@ -1046,6 +1117,34 @@ describe('channels, reports and ranking', () => {
     two.ws.close();
   });
 
+  it('keeps what a blocked player says from whoever blocked them', async () => {
+    const [aid, bid] = [a.character.profile.id, b.character.profile.id];
+    const one = await connect(a.cookie, a.playId, {}, 0, 4);
+    let two = await connect(b.cookie, b.playId, {}, 0, 4);
+    const save = (version: number, blockedIds: string[]) =>
+      call('/api/character/save', { cookie: b.cookie, body: { playId: b.playId, version, saveId: crypto.randomUUID(), profile: { ...b.character.profile, blockedIds } } });
+    const heard = (s: typeof one) => s.of('chat').map((m: any) => m.message.text);
+    assert.equal((await save(1, [aid])).status, 200);
+    await say(one, { type: 'chat', text: '들려?', room: 0 });
+    await say(two, { type: 'chat', text: '응답', room: 0 });
+    assert.deepEqual([heard(one), heard(two)], [['들려?', '응답'], ['응답']]);
+    two.ws.close();
+    await wait(50);
+    two = await connect(b.cookie, b.playId, {}, 0, 4);
+    assert.deepEqual(two.of('welcome')[0].recentChats.map((c: any) => c.text), ['응답'], 'nor in the history after coming back');
+    assert.equal((await save(2, [])).status, 200);
+    await say(one, { type: 'chat', text: '이제 들려?', room: 0 });
+    assert.deepEqual(heard(two), ['이제 들려?']);
+    one.ws.close();
+    two.ws.close();
+
+    const asked = await call('/api/characters/names', { cookie: b.cookie, body: { ids: [aid, bid, crypto.randomUUID()] } });
+    assert.deepEqual(asked.body, { names: { [aid]: '채널하나', [bid]: '채널둘' } });
+    assert.equal((await call('/api/characters/names', { body: { ids: [aid] } })).status, 401);
+    assert.equal((await call('/api/characters/names', { cookie: b.cookie, body: { ids: ['x'] } })).status, 400);
+    assert.deepEqual((await call('/api/characters/names', { cookie: b.cookie, body: { ids: [] } })).body, { names: {} });
+  });
+
   it('stores a report once a day with what the reported player said', async () => {
     const report = (targetId: string, reason = 'abuse') => call('/api/report', { cookie: b.cookie, body: { playId: b.playId, targetId, reason } });
     assert.equal((await report(a.character.profile.id)).status, 200);
@@ -1055,7 +1154,7 @@ describe('channels, reports and ranking', () => {
     const found = await listReports(server.db, 10);
     assert.equal(found.length, 1);
     assert.deepEqual([found[0].reporter, found[0].target, found[0].reason], ['채널둘', '채널하나', 'abuse']);
-    assert.deepEqual(found[0].chats.map((c) => c.text), ['1번 채널']);
+    assert.deepEqual(found[0].chats.map((c) => c.text), ['1번 채널', '들려?', '이제 들려?']);
     assert.equal((await server.db.select().from(reports)).length, 1);
   });
 
@@ -1789,6 +1888,16 @@ describe('social farm', () => {
     assert.equal(row.profile.lifeMaterials?.wheat_grain, 12, 'granted once');
     assert.equal(row.profile.lifeExp, 20);
     assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a fresh action id is a new action');
+  });
+
+  it('forgets stored answers after a few days, not while a retry may still come', async () => {
+    await plantedPlot(A);
+    const kept = async () => (await server.db.select().from(farmActions)).length;
+    assert.equal(await kept(), 3);
+    await forgetOldFarmActions(server.db, Date.now() + 2 * 86_400_000);
+    assert.equal(await kept(), 3);
+    await forgetOldFarmActions(server.db, Date.now() + 4 * 86_400_000);
+    assert.equal(await kept(), 0);
   });
 
   it('refuses a buy when the price the player saw is stale', async () => {

@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import {
-  BAG_SAVE_MAX_SLOTS, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
+  BAG_SAVE_MAX_SLOTS, BLOCKED_MAX, BOOKMARKS_MAX, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
   normalizeAppearance, normalizeLifeProfile, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
   type CharacterProfile, type EquipSlot, type EquipmentItem, type PotionId, type StarterClassId,
 } from '@moratorium/shared';
@@ -84,10 +84,10 @@ const fields = {
   lastAttendanceDate: text(32).optional(),
   bookmarkedOcs: z
     .array(z.object({ id: text(128), nickname: text(24), classId, level: z.number().int().min(1).max(SEASON_0_MAX_LEVEL), title: text(40), bio: text(80), appearance: look }))
-    .max(100)
+    .max(BOOKMARKS_MAX)
     .optional(),
   oathPartner: z.object({ id: text(128), nickname: text(24), date: text(32) }).nullable().optional(),
-  blockedIds: idList(200).optional(),
+  blockedIds: idList(BLOCKED_MAX).optional(),
   claimedMailIds: idList(200).optional(),
   raidRewardWeeks: z.object({ rubric: text(32).optional(), selene: text(32).optional() }).optional(),
   appearance: look,

@@ -80,6 +80,8 @@ interface Entrant extends PlaceTarget {
 
 interface Player extends Entrant {
   snapshot: PlazaPlayerSnapshot;
+  /** Characters this player blocked, as last saved. */
+  blocked: ReadonlySet<string>;
   /** Incremented on every place/channel/dungeon-return transition to reject stale packets. */
   placeSeq: number;
   lastMoveSeq: number;
@@ -111,6 +113,8 @@ function snapshotOf(c: Character): PlazaPlayerSnapshot {
   const profile = { ...c.profile, id: c.id, nickname: c.nickname };
   return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined })!;
 }
+
+const blockedBy = (c: Character): ReadonlySet<string> => new Set(c.profile.blockedIds);
 
 function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -158,6 +162,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const data = JSON.stringify(payload);
     for (const [id, p] of players) if (spotOf(p) === spot && id !== exceptId) send(p, data);
   };
+  /** What someone says never reaches those who blocked them. */
+  const hears = (listenerId: string, speakerId: string) => !players.get(listenerId)?.blocked.has(speakerId);
   const channelCounts = () => {
     const counts = new Array<number>(PLAZA_CHANNELS).fill(0);
     for (const p of players.values()) counts[p.channel - 1]++;
@@ -182,7 +188,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         : createFieldMoveState(FIELD_MAPS[p.fieldId], pos.x, pos.y, now())
       : null;
   };
-  const chatsOf = (p: Player): ChatMessage[] => (p.place > 0 ? [] : (recentChats.get(spotOf(p)) ?? []));
+  const chatsOf = (p: Player): ChatMessage[] => (p.place > 0 ? [] : (recentChats.get(spotOf(p)) ?? []).filter((c) => !p.blocked.has(c.senderId)));
   const placeMeta = (p: Player) =>
     p.fieldMode === 'field25d'
       ? {
@@ -213,7 +219,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   });
 
   const listFor = (p: Player, list: List) =>
-    list === 'inn' ? innFor(p) : list === 'rooms' ? { type: 'rooms', rooms: parties.listRooms() } : { type: 'channels', counts: channelCounts() };
+    list === 'inn' ? innFor(p) : list === 'rooms' ? { type: 'rooms', rooms: parties.listRooms(p.snapshot.id) } : { type: 'channels', counts: channelCounts() };
 
   function tellWatchers(list: List) {
     for (const p of players.values()) if (p.watching === list) tell(p, listFor(p, list));
@@ -289,6 +295,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       p.answered = false;
       p.ws.ping();
     },
+    apart: (a, b) => !hears(a, b) || !hears(b, a),
     answered: (id) => players.get(id)?.answered ?? false,
     send: (id, payload) => {
       const p = players.get(id);
@@ -421,7 +428,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'party_chat' && typeof msg.text === 'string') {
       const text = msg.text.trim().slice(0, PARTY_CHAT_MAX);
       // Only what someone could read counts against a player in a report.
-      if (text && p.limits.chat.take() && parties.toOthers(s.id, { type: 'party_chat', id: s.id, text })) said(s.id, text);
+      if (text && p.limits.chat.take() && parties.toOthers(s.id, { type: 'party_chat', id: s.id, text }, (memberId) => hears(memberId, s.id))) said(s.id, text);
     } else if (msg.type === 'party_act') {
       parties.huntOf(s.id)?.act(s.id, msg);
     } else if (msg.type === 'party_away') {
@@ -509,7 +516,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         if (history.length > CHAT_HISTORY) history.shift();
         recentChats.set(spot, history);
       }
-      toSpot(spotOf(p), { type: 'chat', message });
+      const data = JSON.stringify({ type: 'chat', message });
+      const spot = spotOf(p);
+      for (const [id, other] of players) if (spotOf(other) === spot && hears(id, s.id)) send(other, data);
     } else if (msg.type === 'emote' && !parties.inDungeon(s.id) && p.limits.other.take()) {
       if (msg.placeSeq !== undefined && msg.placeSeq !== p.placeSeq) return;
       s.emote = sanitizeEmote(msg.emote);
@@ -587,6 +596,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       ...entrant,
       place,
       snapshot,
+      blocked: blockedBy(character),
       placeSeq: (previous?.placeSeq ?? 0) + 1,
       lastMoveSeq: 0,
       moveState: initialMoveState,
@@ -764,6 +774,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function refresh(character: Character) {
     const p = players.get(character.id);
     if (!p) return;
+    const { blocked } = p;
+    p.blocked = blockedBy(character);
+    // Rooms with someone just blocked disappear from the open list, and come back when unblocked.
+    if (blocked.size !== p.blocked.size || [...blocked].some((id) => !p.blocked.has(id))) {
+      for (const other of players.values()) if (other.watching === 'rooms') tell(other, listFor(other, 'rooms'));
+    }
     const before = JSON.stringify(p.snapshot);
     const { x, y, facing, moving, emote } = p.snapshot;
     p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote };

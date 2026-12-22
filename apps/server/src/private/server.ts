@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createApi } from './api.js';
 import type { Config } from './config.js';
 import { openDatabase, runMigrations } from './db/client.js';
-import { ensureFarmPlotsInitialized, sweepFarm } from './farm.js';
+import { ensureFarmPlotsInitialized, forgetOldFarmActions, sweepFarm } from './farm.js';
 import { createPlaza, type PlazaOptions } from './plaza.js';
 
 /** How often abandoned farm plots are taken back and warning mails are sent. */
@@ -22,8 +22,11 @@ export async function startServer(config: Config, options: PlazaOptions = {}) {
     server.requestTimeout = 30_000;
     plaza.attach(server);
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(config.port, resolve));
-    const sweep = () =>
-      void sweepFarm(db, Date.now(), config.farmAbandonDays).catch((err: unknown) => console.error('[farm] sweep failed:', (err as Error)?.name));
+    const sweep = () => {
+      const failed = (err: unknown) => console.error('[farm] sweep failed:', (err as Error)?.name);
+      void sweepFarm(db, Date.now(), config.farmAbandonDays).catch(failed);
+      void forgetOldFarmActions(db, Date.now()).catch(failed);
+    };
     sweep();
     const sweepTimer = setInterval(sweep, FARM_SWEEP_MS);
     sweepTimer.unref();

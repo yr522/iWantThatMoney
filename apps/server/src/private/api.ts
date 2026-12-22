@@ -1,7 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type QuestState, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -9,7 +9,7 @@ import {
   type Character, type Credentials,
 } from './accounts.js';
 import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
-import { renameCharacter, saveCharacter } from './characters.js';
+import { nicknamesOf, renameCharacter, saveCharacter } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
@@ -37,6 +37,7 @@ const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.
 const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
 const clearBody = z.object({ ...playing, bossId, seconds: z.number().min(RAID_TIME_MIN_SEC).max(RAID_TIME_MAX_SEC) });
 const reportBody = z.object({ ...playing, targetId: z.uuid(), reason: z.enum(REPORT_REASON_IDS as [ReportReason, ...ReportReason[]]) });
+const namesBody = z.object({ ids: z.array(z.uuid()).max(BLOCKED_MAX) });
 const removeBody = z.object({ ...playing, letterId: z.uuid() });
 const claimBody = z.object({ ...versioned, letterId: z.uuid() });
 const sendBody = z.object({
@@ -198,6 +199,12 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     if (!reportsMade.take(accountId)) throw new ApiError(429, 'rate_limited', '신고를 너무 자주 보냈어요. 잠시 후 다시 시도해 주세요.');
     await fileReport(db, readSessionCookie(config, req), parse(reportBody, req.body), plaza.recentChatsOf);
     res.json({ ok: true });
+  }));
+
+  /** Names for the block list, which stores only ids because players can rename. */
+  app.post('/api/characters/names', route(async (req, res) => {
+    await requireSession(req);
+    res.json({ names: await nicknamesOf(db, parse(namesBody, req.body).ids) });
   }));
 
   app.get('/api/raid/:bossId', route(async (req, res) => {

@@ -138,7 +138,7 @@ import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
 import { canAdvanceClass } from './components/AdvancementCard';
 import { SellGearModal } from './components/SellGearModal';
 import { useRaidRanking } from './raidRanking';
-import { isPlazaChannel } from '@moratorium/shared';
+import { BLOCKED_MAX, BOOKMARKS_MAX, isPlazaChannel } from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
@@ -1766,7 +1766,10 @@ export function App({ online }: AppProps) {
     });
   };
 
-  const handleToggleBookmark = (target: PlazaPlayerSnapshot) => {
+  const handleToggleBookmark = (target: PlazaPlayerSnapshot): string => {
+    const saved = profile?.bookmarkedOcs ?? [];
+    const removing = saved.some((b) => b.id === target.id);
+    if (!removing && saved.length >= BOOKMARKS_MAX) return `관심 자캐는 ${BOOKMARKS_MAX}명까지 등록할 수 있어요.`;
     setProfile((prev) => {
       if (!prev) return prev;
       const cur = prev.bookmarkedOcs ?? [];
@@ -1787,6 +1790,7 @@ export function App({ online }: AppProps) {
           ];
       return { ...prev, bookmarkedOcs: next };
     });
+    return removing ? '관심 자캐에서 해제했습니다.' : '관심 자캐로 등록했습니다.';
   };
 
   const handleWhisper = (target: PlazaPlayerSnapshot, msg: string) => {
@@ -1806,11 +1810,16 @@ export function App({ online }: AppProps) {
   };
 
   const handleBlockPlayer = (target: PlazaPlayerSnapshot) => {
+    if ((profile?.blockedIds?.length ?? 0) >= BLOCKED_MAX) {
+      addNotice(`차단은 ${BLOCKED_MAX}명까지 할 수 있어요. 설정에서 먼저 정리해 주세요.`);
+      return;
+    }
     setProfile((prev) => {
       if (!prev) return prev;
       const next = Array.from(new Set([...(prev.blockedIds ?? []), target.id]));
       return { ...prev, blockedIds: next };
     });
+    addNotice(`${target.nickname}님을 차단했어요.${session ? ' 설정에서 풀 수 있어요.' : ''}`);
   };
 
   const handleUnblockPlayer = (id: string) => {
@@ -2310,6 +2319,8 @@ export function App({ online }: AppProps) {
           potionSettings={normalizePotionSettings(profile.potionSettings)}
           onChangePotionSettings={handleChangePotionSettings}
           session={session}
+          blockedIds={profile.blockedIds ?? []}
+          onUnblock={handleUnblockPlayer}
           onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}
           onClose={() => setSettingsOpen(false)}

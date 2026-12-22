@@ -276,6 +276,9 @@ export class OnlineSession implements ArtServer {
     await api('/api/art', { playId: this.playId, kind, image: dataUrl && dataUrl.slice(dataUrl.indexOf(',') + 1) }, 30_000);
   }
 
+  /** Current names of characters known only by id. */
+  namesOf = async (ids: string[]) => (await api<{ names: Record<string, string> }>('/api/characters/names', { ids }, 20_000)).names;
+
   report = (targetId: string, reason: ReportReason) => api<{ ok: true }>('/api/report', { playId: this.playId, targetId, reason }, 20_000);
 
   /** This week's fastest clears of a boss. */

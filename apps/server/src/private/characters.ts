@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characters, type StoredProfile } from './db/schema.js';
@@ -65,6 +65,13 @@ export function renameCharacter(db: Database, token: string | undefined, playId:
 }
 
 const nicknameTaken = () => new ApiError(409, 'nickname_taken', '이미 사용 중인 닉네임입니다.');
+
+/** Current names by character id, for lists that store only ids. Unknown ids are left out. */
+export async function nicknamesOf(db: Database, ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const rows = await db.select({ id: characters.id, nickname: characters.nickname }).from(characters).where(inArray(characters.id, ids));
+  return Object.fromEntries(rows.map((r) => [r.id, r.nickname]));
+}
 
 export async function touchLastSeen(db: Database, characterId: string): Promise<void> {
   await db.update(characters).set({ lastSeenAt: sql`now()` }).where(eq(characters.id, characterId));

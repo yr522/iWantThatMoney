@@ -213,7 +213,6 @@ export interface WallStyle {
   height: number;
   /** Straight, unweathered edges for built walls. */
   crisp?: boolean;
-  /** Plants that grow on top. */
   face: () => Pattern;
   top: () => Pattern;
 }

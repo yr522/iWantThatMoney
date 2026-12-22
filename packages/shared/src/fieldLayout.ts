@@ -388,7 +388,8 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
   }
   const exit = world(def.exit);
   colliders.push({ id: 'exit', x: Math.round(exit.x * units), z: Math.round(exit.z * units), halfX: 140, halfZ: 40 });
-  props.push({ ...art.exitProp, x: exit.x, z: exit.z, colliderId: 'exit' });
+  // Stands just clear of the uneven wall behind it.
+  props.push({ ...art.exitProp, x: exit.x, z: exit.z + 0.45, colliderId: 'exit' });
 
   const spawn = world(def.spawn);
   const shift = <T extends { x0: number; z0: number; x1: number; z1: number }>(f: FieldFloorLayout, r: T) => ({

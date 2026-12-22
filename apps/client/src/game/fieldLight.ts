@@ -30,7 +30,9 @@ export interface PatchOptions {
   instanced?: boolean;
   /** Only hides with its floor; keeps its own colour (additive glows). */
   unlit?: boolean;
-  /** Keeps its own brightness (glowing things). */
+  /** Never brighter than this, so people keep their own colours next to a lamp. */
+  cap?: number;
+  /** Never darker than this (glowing things, and things to click). */
   glow?: number;
 }
 
@@ -80,6 +82,9 @@ uniform float uCutaway;
 uniform vec4 uRoom;
 #ifdef FIELD_GLOW
 uniform float uGlow;
+#endif
+#ifdef FIELD_CAP
+uniform float uCap;
 #endif
 vec3 fieldLight(vec3 p) {
   vec3 q = (floor(p * 24.0) + 0.5) / 24.0;
@@ -133,6 +138,10 @@ if (vFieldPos.x < uRoom.x || vFieldPos.z < uRoom.y || vFieldPos.x > uRoom.z || v
 vec3 fieldLit = fieldLight(vFieldPos);
 #ifdef FIELD_GLOW
 fieldLit = max(fieldLit, vec3(uGlow));
+#endif
+#ifdef FIELD_CAP
+fieldLit = mix(fieldLit, vec3(dot(fieldLit, vec3(0.333))), 0.35);
+fieldLit *= min(1.0, uCap / max(fieldLit.r, max(fieldLit.g, fieldLit.b)));
 #endif
 diffuseColor.rgb *= fieldLit;
 // Bright spots roll off softly instead of clipping to flat white.
@@ -215,8 +224,9 @@ export class FieldLight {
     if (o.sway) defines.FIELD_SWAY = '';
     if (o.unlit) defines.FIELD_UNLIT = '';
     if (o.glow) defines.FIELD_GLOW = '';
+    if (o.cap) defines.FIELD_CAP = '';
     mat.defines = { ...mat.defines, ...defines };
-    const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 } };
+    const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 }, uCap: { value: o.cap ?? 0 } };
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms, own);
       shader.vertexShader = VERTEX_HEAD + shader.vertexShader

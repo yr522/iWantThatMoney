@@ -13,7 +13,7 @@ const UNITS = 100;
 const exitGate = (id: string, tex: string): Omit<FieldPropDef, 'x' | 'z' | 'colliderId'> => ({
   id, tex, height: 4.6, aspect: 0.85, shadowRx: 2.0, shadowRz: 0.9,
   action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
-  occludePlayer: true, label: '☀ 광장으로 돌아가기', portalGlow: true,
+  occludePlayer: true, label: '☀ 광장으로 돌아가기',
 });
 
 const hexNumber = (c: string) => parseInt(c.slice(1), 16);

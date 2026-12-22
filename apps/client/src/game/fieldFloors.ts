@@ -12,6 +12,9 @@ import { hash2 } from './fieldTiles';
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
+/** Ore, crops, drops and people stay readable whatever the lamps do. */
+const THINGS: PatchOptions = { glow: 0.58, cap: 1.12 };
+
 /** Standing this close to a passage takes you through it. */
 const STEP_IN = 0.95;
 
@@ -169,7 +172,7 @@ export class FieldFloors {
       if (!m) return;
       for (const mat of Array.isArray(m) ? m : [m]) {
         if (!(mat instanceof THREE.MeshBasicMaterial) || this.lit.has(mat)) continue;
-        this.patch(mat, mat.blending === THREE.AdditiveBlending ? { unlit: true } : {});
+        this.patch(mat, mat.blending === THREE.AdditiveBlending ? { unlit: true } : mat.map ? THINGS : {});
       }
     });
   }

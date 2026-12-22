@@ -156,7 +156,7 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
       const k = f.kind[i];
       const corners = [[c, r], [c, r + 1], [c + 1, r + 1], [c + 1, r]] as const;
       const isWaterish = k === CELL_WATER || f.bridge[i] === 1;
-      if (!isWaterish && (k === CELL_WALK || open[i] <= 1)) {
+      if (!isWaterish && (k === CELL_WALK || open[i] <= 3)) {
         const y = (cx: number, cz: number) => (k === CELL_WALK ? floorHeightAt(def, lx(c) + 0.5, lz(r) + 0.5, cx, cz) : 0);
         ground.add(corners.map(([a, b]) => [px(a, b), y(lx(a), lz(b)), pz(a, b)] as [number, number, number]), corners.map(([a, b]) => groundUv(px(a, b), pz(a, b))), [1, 1, 1, 1]);
       }
@@ -216,6 +216,20 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
     if (f.kind[e.a] === CELL_WATER || f.kind[e.b] === CELL_WATER) continue;
     const facesCamera = e.z0 === e.z1 && e.a0 + e.a1 > e.b0 + e.b1;
     bank(e.x0, e.z0, e.x1, e.z1, Math.max(e.a0, e.b0), Math.max(e.a1, e.b1), Math.min(e.a0, e.b0), Math.min(e.a1, e.b1), facesCamera ? 1 : 0.72);
+  }
+  // Raised ground next to rock that was cut lower than it: close the gap down to the rock.
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (kind(c, r) !== CELL_WALK) continue;
+      for (const [dc, dr, a, b] of [[0, 1, [c, r + 1], [c + 1, r + 1]], [0, -1, [c, r], [c + 1, r]], [1, 0, [c + 1, r], [c + 1, r + 1]], [-1, 0, [c, r], [c, r + 1]]] as const) {
+        if (kind(c + dc, r + dr) !== CELL_SOLID) continue;
+        const h0 = floorHeightAt(def, lx(c) + 0.5, lz(r) + 0.5, lx(a[0]), lz(a[1]));
+        const h1 = floorHeightAt(def, lx(c) + 0.5, lz(r) + 0.5, lx(b[0]), lz(b[1]));
+        const t0 = Math.min(h0, topY[cornerIndex(a[0], a[1])]);
+        const t1 = Math.min(h1, topY[cornerIndex(b[0], b[1])]);
+        if (h0 - t0 + h1 - t1 > 0.05) bank(px(a[0], a[1]), pz(a[0], a[1]), px(b[0], b[1]), pz(b[0], b[1]), h0, h1, t0, t1, dr > 0 ? 1 : 0.72);
+      }
+    }
   }
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {

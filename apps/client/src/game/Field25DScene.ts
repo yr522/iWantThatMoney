@@ -2524,7 +2524,8 @@ export class Field25DScene implements PlazaSceneController {
         if (actor.markEl) placeFightingMark(actor.markEl, null, 0);
         continue;
       }
-      const foot = this.projectPoint(actor.x, -0.05, actor.z, cssW, cssH);
+      const groundY = this.floors ? getFieldGroundY(this.map, actor.x, actor.z) : 0;
+      const foot = this.projectPoint(actor.x, groundY - 0.05, actor.z, cssW, cssH);
       if (foot) {
         actor.nameEl.style.visibility = 'visible';
         actor.nameEl.style.transform = `translate3d(${foot.sx.toFixed(1)}px, ${(foot.sy + 4).toFixed(1)}px, 0) translate(-50%, 0)`;
@@ -2535,7 +2536,7 @@ export class Field25DScene implements PlazaSceneController {
 
       if (!actor.markEl && actor.bubbleTimer <= 0) continue;
       const headY = actor.emote === 'sit' && actor.isCustomSprite ? actor.charHeight * 0.68 : actor.charHeight + 0.28;
-      const head = this.projectPoint(actor.x, headY, actor.z, cssW, cssH);
+      const head = this.projectPoint(actor.x, groundY + headY, actor.z, cssW, cssH);
       if (actor.markEl) placeFightingMark(actor.markEl, head && { x: head.sx, y: head.sy }, head ? Math.round((1 - head.depth) * 1000) + 1100 : 0);
       if (actor.bubbleTimer > 0) {
         if (head) {

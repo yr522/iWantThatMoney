@@ -500,6 +500,31 @@ describe('matching and parties', () => {
     b.ws.close();
   });
 
+  for (const othersGoOn of [true, false]) {
+    it(`keeps what someone earned after their place was given away, others ${othersGoOn ? 'go on' : 'left'}`, async () => {
+      const [a, b] = [await online('가가'), await online('나나')];
+      await pair(a, b);
+      act(a);
+      act(b);
+      await wait(250);
+      a.ws.close();
+      await wait(30);
+      kill(b, [now(b).enemies[0].id]);
+      await wait(120);
+      if (!othersGoOn) b.tell({ type: 'party_leave' });
+      await wait(600);
+      const back = await connect(a.cookie, a.playId);
+      assert.deepEqual(back.of('party_kills').map((m) => decodeOwedKills(m).map((k) => k.n)), [[1]]);
+      assert.equal(back.of('welcome')[0].party, undefined);
+      back.ws.close();
+      await wait(50);
+      const again = await connect(a.cookie, a.playId);
+      assert.equal(again.of('party_kills').length, 0, 'told once');
+      again.ws.close();
+      b.ws.close();
+    });
+  }
+
   it('refuses letters and farm work of someone hunting', async () => {
     const a = await online('가가');
     a.tell({ type: 'solo_dungeon', zoneId, view: 'field' });

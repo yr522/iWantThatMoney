@@ -426,8 +426,11 @@ export class HuntEngine implements Fighter {
     // Getting up again takes its time, whatever is open.
     if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 0) this.getUp();
     if (!shared && (this.inputLocked || this.offline)) return;
-    this.activeSec += realDt;
-    this.useBlessing(realDt);
+    // Without news from the party's dungeon nobody fights, so it does not count either.
+    if (!this.isHeld) {
+      this.activeSec += realDt;
+      this.useBlessing(realDt);
+    }
     this.readCharacter();
     if (shared) this.keepInTouch(shared, realDt);
 
@@ -744,7 +747,8 @@ export class HuntEngine implements Fighter {
   }
 
   private get canAct(): boolean {
-    return !this.stopped && this.reviveIn === null && !this.isHeld;
+    const waits = this.offline && !(this.world instanceof SharedWorld);
+    return !this.stopped && !waits && this.reviveIn === null && !this.isHeld;
   }
 
   triggerBasicAttack(fromUser = true) {
@@ -1099,7 +1103,8 @@ export class HuntEngine implements Fighter {
     gain.stones += boss ? 2 : 1;
     gain.items.push(item);
     if (item.rarity === 'epic') gain.epicPity = 0;
-    this.view?.loot({ name: item.name, rarity: shownRarity(item), color: RARITY_META[item.rarity].color, x, y });
+    const full = (this.host.profile().inventory?.length ?? 0) + gain.items.length > BAG_MAX_SLOTS;
+    this.view?.loot({ name: full ? `${item.name} [가방 가득 · 분해]` : item.name, rarity: shownRarity(item), color: RARITY_META[item.rarity].color, x, y });
     return item.rarity === 'epic';
   }
 

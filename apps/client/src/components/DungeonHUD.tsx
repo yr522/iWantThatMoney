@@ -34,6 +34,8 @@ interface Props {
   onToggleSpeed: () => void;
   /** To the plaza while the fight goes on. Missing where that is not possible. */
   onGoToPlaza?: () => void;
+  /** Where the player stood last and comes back to. */
+  outside: string;
   /** Ends the hunt. */
   onEndHunt: () => void;
   onSetPartySize: (size: 1 | 2 | 3 | 4) => void;
@@ -67,6 +69,7 @@ export const DungeonHUD: React.FC<Props> = ({
   onToggleAuto,
   onToggleSpeed,
   onGoToPlaza,
+  outside,
   onEndHunt,
   onSetPartySize,
   onSendPartyChat,
@@ -205,10 +208,10 @@ export const DungeonHUD: React.FC<Props> = ({
               type="button"
               onClick={onGoToPlaza}
               className="fantasy-btn-gold h-9 md:h-10 px-3 text-xs flex items-center gap-1 cursor-pointer"
-              title="전투를 이어 두고 광장으로 갑니다. AUTO가 켜집니다."
+              title={`전투를 이어 두고 나갑니다(${outside}). AUTO가 켜집니다.`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              광장 가기
+              {outside === '광장' ? '광장 가기' : '밖으로'}
             </button>
           )}
           <button
@@ -504,7 +507,7 @@ export const DungeonHUD: React.FC<Props> = ({
             <div className="eyebrow">Exit Dungeon</div>
             <h3 className="font-editorial text-2xl md:text-3xl text-[#1E1E1E]">중도 퇴장하시겠습니까?</h3>
             <p className="text-xs text-[#4A453D] leading-relaxed">
-              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <><strong className="text-[#1E1E1E]">{hud.zoneName} ({stageLabel})</strong> 전투를 끝내고 광장으로 돌아갑니다. 아래 보상은 이미 받았어요.</>}
+              {preview ? '치트 전투 기록은 저장되지 않으며 원래 캐릭터로 돌아갑니다.' : <><strong className="text-[#1E1E1E]">{hud.zoneName} ({stageLabel})</strong> 전투를 끝내고 나갑니다({outside}). 아래 보상은 이미 받았어요.</>}
             </p>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/80 border border-[#D9C7A3]/60 p-3 text-xs">
               <div>

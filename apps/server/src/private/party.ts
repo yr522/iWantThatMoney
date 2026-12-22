@@ -8,6 +8,8 @@ export const MATCH_MS = 10_000;
 const PROBE_MS = 2_000;
 /** How long a lost connection keeps its place in a running party. */
 export const REJOIN_MS = 20_000;
+/** One entry per character at most, so this only guards against growing for ever. */
+const UNCLAIMED_MAX = 200;
 
 interface Room {
   id: string;
@@ -212,12 +214,21 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     return others.length > 0;
   }
 
+  /** Rewards of players whose place was given away while they had no connection, for when that tab comes back. */
+  const unclaimed = new Map<string, { playId: string; data: string[] }>();
+
   /** Returns whether the character was in a dungeon. */
   function leave(id: string): boolean {
     cancel(id);
     const party = partyOf.get(id);
     if (!party) return false;
-    clearTimeout(party.members.get(id)?.away);
+    const member = party.members.get(id);
+    clearTimeout(member?.away);
+    if (member && !connected(id)) {
+      const data = member.missed ?? party.hunt?.lastWords(id) ?? [];
+      if (data.length) unclaimed.set(id, { playId: member.playId, data });
+      if (unclaimed.size > UNCLAIMED_MAX) unclaimed.delete(unclaimed.keys().next().value!);
+    }
     party.members.delete(id);
     partyOf.delete(id);
     party.hunt?.remove(id);
@@ -273,6 +284,9 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     },
     /** A character connected. Returns the run it is still part of, if this tab started it. */
     resume(id: string) {
+      const late = unclaimed.get(id);
+      unclaimed.delete(id);
+      if (late?.playId === connected(id)?.playId) for (const data of late?.data ?? []) sendRaw(id, data);
       const party = partyOf.get(id);
       const member = party?.members.get(id);
       if (!party || !member) return undefined;

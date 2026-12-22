@@ -140,7 +140,7 @@ import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
 import { canAdvanceClass } from './components/AdvancementCard';
 import { SellGearModal } from './components/SellGearModal';
 import { useRaidRanking } from './raidRanking';
-import { BLOCKED_MAX, BOOKMARKS_MAX, HUNTING_REFUSAL, isAllowedWhileHunting, isPlazaChannel, type GameAction } from '@moratorium/shared';
+import { BLOCKED_MAX, BOOKMARKS_MAX, FIELD_MAPS, HUNTING_REFUSAL, isAllowedWhileHunting, isPlazaChannel, type GameAction } from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
@@ -995,7 +995,9 @@ export function App({ online }: AppProps) {
   }, [session, hunt]);
   // Another tab or device plays on from the saved state: nothing may be earned here any more.
   useEffect(() => {
-    if (saveStatus[0] === 'stopped') huntRef.current?.stop();
+    if (saveStatus[0] !== 'stopped') return;
+    window.clearTimeout(matchTimerRef.current);
+    huntRef.current?.stop();
   }, [saveStatus]);
   useEffect(
     () => () => {
@@ -1503,9 +1505,9 @@ export function App({ online }: AppProps) {
     });
   };
 
-  /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). */
-  const handleAutoEquip = (): { changed: number; before: number; after: number } => {
-    if (!mayDo('equip')) return { changed: 0, before: 0, after: 0 };
+  /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). null: refused, and already said so. */
+  const handleAutoEquip = (): { changed: number; before: number; after: number } | null => {
+    if (!mayDo('equip')) return null;
     if (!profile) return { changed: 0, before: 0, after: 0 };
     const r = findBestGearLoadout(profile);
     if (r.changedSlots.length > 0) {
@@ -1648,7 +1650,8 @@ export function App({ online }: AppProps) {
   /** Everything earned already belongs to the character, so there is nothing to settle. */
   const handleEndHunt = () => {
     huntRef.current?.stop();
-    endedHuntRef.current = huntRef.current;
+    // The server may still owe something from a party's hunt; one alone never has anything to come.
+    if (huntRef.current?.engine.hadParty) endedHuntRef.current = huntRef.current;
     huntRef.current = null;
     netRef.current?.leaveDungeon();
     setHunt(null);
@@ -2035,6 +2038,7 @@ export function App({ online }: AppProps) {
         {screen === 'dungeon' && dungeonHud && (
           <DungeonHUD
             preview={Boolean(preview)}
+            outside={innRoom ? '여관 방' : activeFieldId === 'solaris_plaza' ? '광장' : FIELD_MAPS[activeFieldId].name}
             profile={preview ?? profile}
             hud={dungeonHud}
             hidden={combatUiHidden}

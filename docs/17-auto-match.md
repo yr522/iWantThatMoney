@@ -19,7 +19,7 @@
 - 사람이 모두 나가면 AI 동료가 다시 들어온다.
 
 ## 3. 연결
-- 광장 WebSocket을 던전에서도 유지한다. 던전에 있는 사람은 서버가 광장 목록에서 뺀다(player_leave / player_join).
+- 광장 WebSocket을 던전에서도 유지한다. 전투 화면을 보는 사람은 서버가 광장 목록에서 뺀다(player_leave / player_join). 전투를 켜 둔 채 광장에 나오면 다시 넣는다(`27-background-hunt.md`).
 - 보내는 것: `match_join{zoneId,request}` `match_cancel` `solo_dungeon` `party_leave` `party_chat{text}` `party_skill{skillId}`
 - 받는 것: `match_wait{request,ms,members}` `party_start{request,zoneId,members}` `party_member_left{id}` `party_chat{id,text}` `party_skill{id,skillId}`
 - 던전 중 끊기면 20초 동안 자리를 남긴다. 같은 탭(playId)이 돌아오면 `welcome.party`로 이어간다. 새로고침·다른 탭·로그아웃은 바로 퇴장이다.

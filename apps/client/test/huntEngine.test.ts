@@ -102,6 +102,45 @@ describe('hunt engine', () => {
     assert.equal(engine.totals.kills, 1);
   });
 
+  it('does not count time without news from the party, and nothing can be done meanwhile', async () => {
+    const { engine, state, run } = start(hero('knight', 10, { potionStock: { hp_minor: 5 } }), 'zone0_meadow', true);
+    run(20);
+    assert.ok(engine.activeSec < 2, String(engine.activeSec));
+    assert.ok((state.profile.daylightBlessingSecUsed ?? 0) < 2);
+    engine.hp = 10;
+    engine.triggerPotion('hp');
+    assert.equal(engine.hp, 10);
+  });
+
+  it('takes no potion while a hunt alone waits for the server', () => {
+    const { engine, state, run } = start(hero('knight', 10, { potionStock: { hp_minor: 5 } }));
+    run(1);
+    engine.offline = true;
+    engine.hp = 10;
+    engine.triggerPotion('hp');
+    assert.deepEqual([engine.hp, state.profile.potionStock!.hp_minor], [10, 5]);
+    engine.offline = false;
+    engine.triggerPotion('hp');
+    assert.ok(engine.hp > 10);
+  });
+
+  it('starts afresh after a hunt that ended while down', () => {
+    const { engine, state, run } = start(hero('mage', 1), 'zone5_iris');
+    while (engine.reviveIn === null) run(0.5);
+    engine.stop();
+    const next = start(state.profile, 'zone5_iris').engine;
+    assert.deepEqual([next.reviveIn, next.hp, next.snapshot().stage ?? 1], [null, next.maxHp, 1]);
+  });
+
+  it('follows a level gained in the middle of the hunt', () => {
+    const { engine, state, run } = start(hero('knight', 10));
+    run(1);
+    const before = engine.maxHp;
+    state.profile = { ...state.profile, level: 15 };
+    run(1);
+    assert.ok(engine.maxHp > before);
+  });
+
   it('gets up in time also while a question is open', () => {
     const { engine, run } = start(hero('mage', 1), 'zone5_iris');
     while (engine.reviveIn === null) run(0.5);

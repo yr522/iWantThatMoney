@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, count, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import {
   FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
   LIFE_MATERIAL_MAX_STACK, applyLifeExpGain, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
@@ -318,6 +318,16 @@ const WARNING_TEXT: Record<FarmWarning, { title: string; days: number }> = {
   warn3: { title: '[농장] 부지 회수까지 3일 남았어요', days: 3 },
   warn1: { title: '[농장] 부지 회수까지 하루 남았어요', days: 1 },
 };
+
+/**
+ * A stored answer only serves a tab repeating a request whose reply was lost, which it does within seconds of being
+ * online again. Each one holds a whole character, so keeping them all would fill the database.
+ */
+const FARM_ACTION_KEEP_MS = 3 * 86_400_000;
+
+export async function forgetOldFarmActions(db: Database, nowMs: number): Promise<void> {
+  await db.delete(farmActions).where(lt(farmActions.createdAt, new Date(nowMs - FARM_ACTION_KEEP_MS)));
+}
 
 export interface FarmSweepResult {
   reclaimed: number;

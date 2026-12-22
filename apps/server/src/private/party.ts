@@ -44,6 +44,8 @@ interface Deps {
   connected: (characterId: string) => { playId: string; accountId: string; info: PlazaPlayerSnapshot } | undefined;
   /** Asks whether a connection still answers; `answered` tells the result later. */
   probe: (characterId: string) => void;
+  /** One of the two blocked the other, so they are never put together. */
+  apart: (a: string, b: string) => boolean;
   answered: (characterId: string) => boolean;
   send: (characterId: string, payload: unknown) => void;
   /** Sends an already encoded message. */
@@ -60,7 +62,7 @@ export const isZoneId = (v: unknown): v is DungeonZoneId => typeof v === 'string
  * Waiting rooms and running parties, in memory only. A character is in at most one of them. A party of two or more
  * shares one dungeon (hunt.ts); whoever hunts alone computes everything in their own client.
  */
-export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connected, probe, answered, send, sendRaw, onEnter, onRooms }: Deps) {
+export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connected, probe, apart, answered, send, sendRaw, onEnter, onRooms }: Deps) {
   const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
   const partyOf = new Map<string, Party>();
@@ -71,6 +73,8 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     members: [...party.members].filter(([id]) => id !== forId).map(([id, m]) => connected(id)?.info ?? m.info),
     seats: Object.fromEntries([...party.members].map(([id, m]) => [id, m.seat])),
   });
+
+  const unwelcome = (id: string, room: Room) => [...room.waiting.keys()].some((other) => other !== id && apart(id, other));
 
   function announce(room: Room) {
     const members = [...room.waiting.keys()].map((id) => connected(id)?.info).filter(Boolean);
@@ -147,7 +151,7 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
   function join(id: string, zoneId: DungeonZoneId, request: number) {
     const current = roomOf.get(id);
     if (current && !current.host && current.zoneId === zoneId) return put(id, current, request);
-    let room = [...rooms.values()].find((r) => !r.host && r.zoneId === zoneId && r.waiting.size < PARTY_MAX);
+    let room = [...rooms.values()].find((r) => !r.host && r.zoneId === zoneId && r.waiting.size < PARTY_MAX && !unwelcome(id, r));
     if (!room) {
       room = open(zoneId);
       startIn(room, matchMs);
@@ -166,6 +170,8 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     const room = rooms.get(roomId);
     const refuse = (reason: RoomRefusal) => send(id, { type: 'room_refused', request, reason });
     if (!room?.host) return refuse('gone');
+    // Such a room isn't listed for them either. The answer doesn't tell that someone blocked them.
+    if (!room.waiting.has(id) && unwelcome(id, room)) return refuse('gone');
     if (!room.waiting.has(id) && room.waiting.size >= PARTY_MAX) return refuse('full');
     put(id, room, request);
   }
@@ -178,9 +184,11 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
     announce(room);
   }
 
-  const listRooms = (): DungeonRoom[] =>
-    [...rooms.values()].flatMap(({ id, zoneId, host, waiting }) => {
-      if (!host) return [];
+  /** The rooms made by players, as one of them sees the list. */
+  const listRooms = (viewerId: string): DungeonRoom[] =>
+    [...rooms.values()].flatMap((room) => {
+      const { id, zoneId, host, waiting } = room;
+      if (!host || (!waiting.has(viewerId) && unwelcome(viewerId, room))) return [];
       const members = [...waiting.keys()].flatMap((memberId) => {
         const info = connected(memberId)?.info;
         return info ? [{ id: memberId, nickname: info.nickname, level: info.level, classId: info.classId }] : [];
@@ -188,12 +196,13 @@ export function createParties({ matchMs = MATCH_MS, rejoinMs = REJOIN_MS, connec
       return members.length ? [{ id, zoneId, hostId: host, members }] : [];
     });
 
-  /** Returns whether there was anyone to tell. */
-  function toOthers(id: string, payload: unknown): boolean {
+  /** Returns whether there was anyone to tell. `reaches` leaves out members who don't want to hear it. */
+  function toOthers(id: string, payload: unknown, reaches: (memberId: string) => boolean = () => true): boolean {
     const party = partyOf.get(id);
     if (!party) return false;
-    for (const memberId of party.members.keys()) if (memberId !== id) send(memberId, payload);
-    return party.members.size > 1;
+    const others = [...party.members.keys()].filter((memberId) => memberId !== id && reaches(memberId));
+    for (const memberId of others) send(memberId, payload);
+    return others.length > 0;
   }
 
   /** Returns whether the character was in a dungeon. */

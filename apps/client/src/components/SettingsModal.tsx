@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
 import { messageOf } from '../network/api';
@@ -14,6 +14,8 @@ interface Props {
   onChangePotionSettings: (patch: Partial<PotionSettings>) => void;
   /** Set on the private server. */
   session?: OnlineSession;
+  blockedIds: string[];
+  onUnblock: (id: string) => void;
   onToggleBgm: () => void;
   onToggleSfx: () => void;
   onClose: () => void;
@@ -30,7 +32,7 @@ const Toggle: React.FC<{ on: boolean; onClick: () => void }> = ({ on, onClick })
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, session, onToggleBgm, onToggleSfx, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
   // A code being issued replaces the old one, so the window stays until it has been shown.
   const [busy, setBusy] = useState(false);
   const close = () => {
@@ -142,9 +144,57 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
           </div>
         </div>
 
+        {session && <BlockedSection session={session} ids={blockedIds} onUnblock={onUnblock} />}
+
         {session && <AccountSection session={session} busy={busy} setBusy={setBusy} />}
       </div>
     </DraggableModalShell>
+  );
+};
+
+/** Blocked players can't be clicked anywhere in the game, so this is the only place to unblock them. */
+const BlockedSection: React.FC<{ session: OnlineSession; ids: string[]; onUnblock: (id: string) => void }> = ({ session, ids, onUnblock }) => {
+  const [names, setNames] = useState<Record<string, string> | null>(null);
+  // Nobody can be blocked while this window is open, so the names are asked for once.
+  const [asked] = useState(ids);
+  useEffect(() => {
+    if (!asked.length) return;
+    let open = true;
+    session.namesOf(asked).then(
+      (found) => open && setNames(found),
+      () => open && setNames({}),
+    );
+    return () => {
+      open = false;
+    };
+  }, [session, asked]);
+  return (
+    <section className="bg-white border border-[#E3DCCD] rounded-xl p-4">
+      <h3 className="text-[14px] font-bold">차단한 사람 {ids.length > 0 && <span className="tabular-nums text-[#6E685E]">{ids.length}</span>}</h3>
+      <p className="text-[12px] text-[#4A453D] mt-0.5">
+        {ids.length ? '서로 같은 파티가 되지 않고, 상대의 모습과 채팅이 보이지 않아요. 편지도 받지 않아요.' : '차단한 사람이 없어요.'}
+      </p>
+      {ids.length > 0 && (
+        <ul className="mt-2 max-h-[220px] overflow-y-auto divide-y divide-[#E3DCCD]">
+          {ids.map((id) => {
+            const name = names?.[id] ?? (names ? '이름을 불러오지 못했어요' : '불러오는 중…');
+            return (
+              <li key={id} className="flex items-center justify-between gap-3 py-1.5">
+                <span className="text-[13px] font-semibold truncate">{name}</span>
+                <button
+                  type="button"
+                  onClick={() => onUnblock(id)}
+                  aria-label={`${name} 차단 해제`}
+                  className="shrink-0 min-h-[44px] px-3.5 rounded-[10px] border border-[#C9BFAC] bg-[#F4F1EA] text-[12px] font-bold cursor-pointer"
+                >
+                  차단 해제
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 };
 

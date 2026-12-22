@@ -1,5 +1,8 @@
 import { eq, inArray, sql } from 'drizzle-orm';
-import { carrySharedLifeExp } from '@moratorium/shared';
+import {
+  KILL_SUMMARIES_MAX, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
+  type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark,
+} from '@moratorium/shared';
 import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characters, type StoredProfile } from './db/schema.js';
@@ -26,6 +29,8 @@ export interface SaveRequest {
   version: number;
   saveId: string;
   profile: StoredProfile;
+  /** Per server-run hunt, the last kill whose reward `profile` includes. */
+  hunts?: HuntPaidMark[];
 }
 
 /**
@@ -39,7 +44,11 @@ export function saveCharacter(db: Database, token: string | undefined, req: Save
     if (current.profile.classId !== req.profile.classId) throw new ApiError(400, 'invalid_profile', '직업은 바꿀 수 없습니다.');
     const [saved] = await tx
       .update(characters)
-      .set({ profile: carrySharedLifeExp(current.profile, req.profile), version: current.version + 1, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()` })
+      .set({
+        profile: carrySharedLifeExp(current.profile, req.profile), version: current.version + 1, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()`,
+        // In the same write as the reward, so a reward and its mark are never stored apart.
+        ...(req.hunts?.length && { activeHunt: markHuntPaid(current.activeHunt ?? null, req.hunts) }),
+      })
       .where(eq(characters.id, current.id))
       .returning();
     return saved;
@@ -76,4 +85,71 @@ export async function nicknamesOf(db: Database, ids: string[]): Promise<Record<s
 
 export async function touchLastSeen(db: Database, characterId: string): Promise<void> {
   await db.update(characters).set({ lastSeenAt: sql`now()` }).where(eq(characters.id, characterId));
+}
+
+/** A record that is over and has nothing left to pay or to tell is gone. */
+const tidy = (record: ActiveHuntRecord): ActiveHuntRecord | null =>
+  record.endedAt !== undefined && !record.unpaidSummaries?.length && !record.endedReason ? null : record;
+
+/** Without empty fields, so a stored record compares and reads the same however it was made. */
+function shaped(record: ActiveHuntRecord, unpaid: AutoKillSummary[]): ActiveHuntRecord {
+  const out: ActiveHuntRecord = { ...record, unpaidSummaries: unpaid };
+  if (!unpaid.length) delete out.unpaidSummaries;
+  if (!out.endedReason) delete out.endedReason;
+  return out;
+}
+
+/** The record after a save that includes the rewards `marks` name; summaries of every hunt they name are cut. */
+export function markHuntPaid(current: ActiveHuntRecord | null, marks: readonly HuntPaidMark[]): ActiveHuntRecord | null {
+  if (!current || !marks.length) return current;
+  const paidKillN = Math.max(current.paidKillN, paidUpTo(marks, current.huntId));
+  return tidy(shaped({ ...current, paidKillN }, trimKillSummariesBy(current.unpaidSummaries, marks)));
+}
+
+/**
+ * Two writers keep a hunt's record: the running hunt and the saves that pay its kills. Whatever arrives last, a kill
+ * once marked paid stays paid, so no stale write can make it be paid again. A new hunt never drops what an earlier one
+ * still has to pay: the running hunt knows only its own kills, so earlier hunts' summaries are taken from what is stored.
+ */
+export function mergeHuntRecord(current: ActiveHuntRecord | null, next: ActiveHuntRecord | null): ActiveHuntRecord | null {
+  if (!next) return null;
+  const paidKillN = current?.huntId === next.huntId ? Math.max(current.paidKillN, next.paidKillN) : next.paidKillN;
+  // The running hunt's own summaries are the newest; earlier hunts' only ever change by a save, so the stored ones count.
+  const own = trimKillSummaries(next.unpaidSummaries?.filter((s) => s.huntId === next.huntId), next.huntId, paidKillN);
+  const earlier = (current?.unpaidSummaries ?? []).filter((s) => s.huntId !== next.huntId);
+  return tidy(shaped({ ...next, paidKillN }, [...earlier, ...own].slice(-KILL_SUMMARIES_MAX)));
+}
+
+/** Signed out or blocked: the stored hunt cannot be picked up again. Unpaid kills stay until the next sign-in. */
+export async function endStoredHunt(db: Database, characterId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ activeHunt: characters.activeHunt }).from(characters).where(eq(characters.id, characterId)).for('no key update');
+    if (!row?.activeHunt || row.activeHunt.endedAt !== undefined) return;
+    await tx.update(characters).set({ activeHunt: mergeHuntRecord(row.activeHunt, { ...row.activeHunt, endedAt: Date.now() }) }).where(eq(characters.id, characterId));
+  });
+}
+
+/** The character of an account, for writes that must wait their turn behind the ones of its hunt. */
+export async function characterIdOf(db: Database, accountId: string): Promise<string | undefined> {
+  const [row] = await db.select({ id: characters.id }).from(characters).where(eq(characters.accountId, accountId));
+  return row?.id;
+}
+
+/** The game was told why `huntId` ended; the next one need not be. */
+export async function forgetEndReason(db: Database, characterId: string, huntId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ activeHunt: characters.activeHunt }).from(characters).where(eq(characters.id, characterId)).for('no key update');
+    const record = row?.activeHunt;
+    if (record?.huntId !== huntId || !record.endedReason) return;
+    await tx.update(characters).set({ activeHunt: tidy(shaped({ ...record, endedReason: undefined }, record.unpaidSummaries ?? [])) }).where(eq(characters.id, characterId));
+  });
+}
+
+/** Stores the character's hunt (null: none). Never unmarks a paid kill of the same hunt. */
+export async function setActiveHunt(db: Database, characterId: string, hunt: ActiveHuntRecord | null): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ activeHunt: characters.activeHunt }).from(characters).where(eq(characters.id, characterId)).for('no key update');
+    if (!row) return;
+    await tx.update(characters).set({ activeHunt: mergeHuntRecord(row.activeHunt ?? null, hunt) }).where(eq(characters.id, characterId));
+  });
 }

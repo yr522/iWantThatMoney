@@ -1,4 +1,5 @@
 import type {
+  AutoKillSummary,
   CharacterProfile,
   ClassSkillDef,
   CombatWorld,
@@ -6,6 +7,7 @@ import type {
   DungeonZoneId,
   EquipmentItem,
   HuntGain,
+  HuntClock,
   HuntGainResult,
   OwedKill,
   PartyEvent,
@@ -36,6 +38,7 @@ import {
   DungeonWorld,
   GEAR_ORB_GOLD_WEIGHT,
   LOOT_ORB_TABLE,
+  MAX_HUNT_DURATION_MS,
   MOB_LOOT_ORB_CHANCE,
   MOB_LOOT_POOL_SIZE,
   MP_REGEN_PER_SEC,
@@ -64,6 +67,7 @@ import {
   resolveAutoLoadoutDefs,
   resolveLoadoutDefs,
   rollEquipmentDropForZone,
+  trimKillSummary,
   type AutoSkillContext,
 } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
@@ -83,8 +87,11 @@ const MAX_GAP_SEC = 5;
 const HOLD_SEC = 1;
 /** Without news for this long the HUD says so. */
 const SILENT_SEC = 3;
-/** The server has given the place away by now (20 s). */
-const LOST_SEC = 25;
+/**
+ * Connected but without news of the party this long: go on alone. Time without a connection does not count: the server
+ * fights on and keeps the place, and whether the party still exists after a reconnect is told by the welcome.
+ */
+const LOST_SEC = 45;
 /** Another player's cut-in that has to wait longer for its turn is dropped. */
 const CUT_IN_WAIT_SEC = 3;
 const CUT_IN_SEC = 1.65;
@@ -184,6 +191,8 @@ export interface HuntHost {
   send: (message: object) => boolean;
   /** No news of the party for so long that this player goes on alone. */
   onPartyLost: () => void;
+  /** The hunt reached its 12 hours and has stopped; everything earned is paid. */
+  onTimeLimit?: () => void;
 }
 
 export interface HuntTotals {
@@ -300,8 +309,21 @@ export class HuntEngine implements Fighter {
 
   /** Hunting alone waits while the server can't be reached, or that time would later count as being away too. */
   offline = false;
+  /** The server is there right now (welcomed). Without it, silence of the party says nothing. */
+  connected = true;
+  /** Seconds without news of the party while connected. */
+  private quietSec = 0;
+  /** The server's name for this run; null until it tells (or offline in the demo). */
+  huntId: string | null = null;
 
   private view: HuntView | null = null;
+  /** Of the 12 hours, counted by the clock that drives `advance`, sleep and pauses included. */
+  private timeLeftMs = MAX_HUNT_DURATION_MS;
+  private timeUp = false;
+  /** Kills of this run up to here were paid from summaries of the time away. */
+  private summaryPaid = 0;
+  /** The run the party's dungeon belonged to. */
+  private sharedHuntId: string | null = null;
   private lastAdvance: number | null = null;
   private stopped = false;
   private shownScrollX = 0;
@@ -400,12 +422,74 @@ export class HuntEngine implements Fighter {
     const gap = this.lastAdvance === null ? 0 : (now - this.lastAdvance) / 1000;
     if (this.lastAdvance !== null && gap <= 0) return;
     this.lastAdvance = now;
+    // The limit counts real time, also what was not fought.
+    if (gap > 0) this.timeLeftMs -= gap * 1000;
+    if (this.timeLeftMs <= 0) return this.reachTimeLimit();
     if (gap <= 0 || gap > MAX_GAP_SEC) return;
     audioManager.silently(!this.view, () => {
       const steps = Math.ceil(gap / MAX_STEP_SEC - 1e-9);
       for (let i = 0; i < steps && !this.stopped; i++) this.step(gap / steps);
       this.payOut();
     });
+  }
+
+  /** The server's word on this run: its name and how long it has left (it may have begun in another tab). */
+  setClock({ huntId, remainingMs }: HuntClock) {
+    if (huntId !== this.huntId) this.summaryPaid = 0;
+    // The party's dungeon began with this hunt, before the server's word on it arrived.
+    if (this.lastShared && this.sharedHuntId === null) this.sharedHuntId = huntId;
+    this.huntId = huntId;
+    this.timeLeftMs = Math.min(MAX_HUNT_DURATION_MS, Math.max(0, remainingMs));
+  }
+
+  /** Seconds the run has left before its 12 hours are up. */
+  get remainingSec(): number {
+    return Math.max(0, Math.ceil(this.timeLeftMs / 1000));
+  }
+
+  private reachTimeLimit() {
+    if (this.timeUp) return;
+    this.timeUp = true;
+    this.stop();
+    this.host.onTimeLimit?.();
+  }
+
+  /** The last kill of this run that was paid here, in the server's numbering. */
+  get paidKillN(): number {
+    const shared = this.sharedHuntId === this.huntId ? (this.lastShared?.paidN ?? 0) : 0;
+    return Math.max(this.summaryPaid, shared);
+  }
+
+  /**
+   * Pays the kills the server made for this player while they were away, each rolled for its loot like any other
+   * kill, in one go and without showing it. Kills of this run already paid here are skipped. Returns the number of
+   * the last kill it covers, to tell the server.
+   */
+  applyKillSummary(summary: AutoKillSummary): number {
+    const own = this.huntId !== null && summary.huntId === this.huntId;
+    const shared = own && this.sharedHuntId === this.huntId ? this.lastShared : null;
+    const left = own ? trimKillSummary(summary, Math.max(this.summaryPaid, shared?.lastKillN ?? 0)) : summary;
+    if (own) {
+      this.summaryPaid = Math.max(this.summaryPaid, summary.toN);
+      shared?.skipTo(summary.toN);
+    }
+    if (!left) return summary.toN;
+    const { view, blessingLeft } = this;
+    // The blessing is for time fought here; it was not.
+    this.view = null;
+    this.blessingLeft = 0;
+    try {
+      audioManager.silently(true, () => {
+        for (const { isBoss, size, rewardScale, count } of left.buckets) {
+          for (let i = 0; i < count; i++) this.rewardKill({ x: 0, y: 0, isBoss, size, rewardScale });
+        }
+        this.payOut(true);
+      });
+    } finally {
+      this.view = view;
+      this.blessingLeft = blessingLeft;
+    }
+    return summary.toN;
   }
 
   /** Ends it. Everything the server already told of is still paid. */
@@ -534,6 +618,22 @@ export class HuntEngine implements Fighter {
     this.view?.ring(this.x, this.y - 30, 90, 0xfde68a);
   }
 
+  /**
+   * How the server left this character after fighting for it: `hp` 0 to 1, and while down how long until getting up.
+   * A fall goes on with the time that is left, neither starting over nor ending at once.
+   */
+  syncSelf({ hp, reviveInMs }: { hp: number; reviveInMs: number }) {
+    if (this.stopped) return;
+    if (reviveInMs > 0) {
+      if (this.reviveIn === null) this.fall();
+      this.reviveIn = Math.min(REVIVE_SEC, reviveInMs / 1000);
+      this.hp = 0;
+      return;
+    }
+    if (this.reviveIn !== null) this.getUp();
+    this.hp = Math.max(1, Math.min(this.maxHp, hp * this.maxHp));
+  }
+
   // ---------- party ----------
 
   get partySize(): PartySize {
@@ -582,7 +682,10 @@ export class HuntEngine implements Fighter {
   }
 
   private joinParty(seat: Seat, members: PartyMember[]) {
-    if (!(this.world instanceof SharedWorld)) this.world = this.lastShared = new SharedWorld(seat, this.host.send);
+    if (!(this.world instanceof SharedWorld)) {
+      this.world = this.lastShared = new SharedWorld(seat, this.host.send);
+      this.sharedHuntId = this.huntId;
+    }
     if (!this.mates.length) {
       this.companions = [];
       this.takeSeat(seat);
@@ -681,9 +784,13 @@ export class HuntEngine implements Fighter {
     this.tellTimer -= realDt;
     if (this.tellTimer <= 0) {
       this.tellTimer = PARTY_SEND_MS / 1000;
-      shared.tell({ x: this.x, y: this.y, facing: this.facing, moving: this.moving, hp: this.hp / Math.max(1, this.maxHp), down: this.reviveIn !== null });
+      const down = this.reviveIn !== null;
+      shared.tell({ x: this.x, y: this.y, facing: this.facing, moving: this.moving, hp: this.hp / Math.max(1, this.maxHp), down, reviveMs: down ? this.reviveIn! * 1000 : undefined });
     }
-    if (shared.silentSec <= LOST_SEC || this.partyLost) return;
+    // Without a connection the server fights on and keeps the place; the welcome after reconnecting says whether the
+    // party still exists. Only silence while connected means it is gone.
+    this.quietSec = this.connected && !this.offline && shared.silentSec > HOLD_SEC ? this.quietSec + realDt : 0;
+    if (this.quietSec <= LOST_SEC || this.partyLost) return;
     this.partyLost = true;
     this.host.onPartyLost();
   }

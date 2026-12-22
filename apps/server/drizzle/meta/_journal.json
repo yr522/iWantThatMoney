@@ -50,6 +50,13 @@
       "when": 1797888602000,
       "tag": "0006_special_alice",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797960908367,
+      "tag": "0007_condemned_george_stacy",
+      "breakpoints": true
     }
   ]
 }

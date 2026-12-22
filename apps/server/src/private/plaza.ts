@@ -5,18 +5,19 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCombatPower, isAllowedWhileHunting, createFieldMoveState, findSafeSpawn,
-  isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
+  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, isAllowedWhileHunting,
+  createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
-  type ChatMessage, type FieldMapId, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
+  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
-import { touchLastSeen } from './characters.js';
+import { characterIdOf, endStoredHunt, forgetEndReason, markHuntPaid, setActiveHunt, touchLastSeen } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { worldState } from './db/schema.js';
 import { createInn } from './inn.js';
+import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
 import { KeyedLimiter, TokenBucket } from './rateLimit.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from './request.js';
@@ -82,6 +83,10 @@ interface Entrant extends PlaceTarget {
 
 interface Player extends Entrant {
   snapshot: PlazaPlayerSnapshot;
+  /** What the server fights with when it fights for this player (docs/27-background-hunt.md §3-7). */
+  stats: FighterStats;
+  /** The stored run as it was when connecting, until a lone hunt picks it up again. */
+  storedHunt?: ActiveHuntRecord | null;
   /** Characters this player blocked, as last saved. */
   blocked: ReadonlySet<string>;
   /** Incremented on every place/channel/dungeon-return transition to reject stale packets. */
@@ -105,6 +110,14 @@ export interface PlazaOptions {
   matchMs?: number;
   rejoinMs?: number;
   innHourMs?: number;
+  /** One hunt's longest time (12 hours); shorter in tests. */
+  maxHuntMs?: number;
+  /** How often the server saves what it fights for players without a connection. */
+  autoSaveMs?: number;
+  /** How often those players count as present (45 s), so no offline reward builds up meanwhile. */
+  autoTouchMs?: number;
+  /** How long someone the server fights for stays down (30 s). */
+  reviveMs?: number;
   /** Optional monotonic clock override (ms) for deterministic testing. */
   now?: () => number;
 }
@@ -118,11 +131,17 @@ function snapshotOf(c: Character): PlazaPlayerSnapshot {
 
 const blockedBy = (c: Character): ReadonlySet<string> => new Set(c.profile.blockedIds);
 
+/** Without the meal: it may wear off while the server fights for them. */
+function statsOf(c: Character): FighterStats {
+  const { atk, def, maxHp } = computeCharacterStats(c.profile);
+  return { atk, def, maxHp };
+}
+
 function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, now = () => performance.now() }: PlazaOptions = {}) {
+export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now() }: PlazaOptions = {}) {
   for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
@@ -139,6 +158,19 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const rejectCounts: Record<FieldMoveRejectReason, number> = { bounds: 0, collision: 0, speed: 0, coord: 0, seq: 0, rate: 0 };
   const upgradeLimit = new KeyedLimiter(0.5, 20);
   let worldLight = WORLD_LIGHT_START;
+  /** Hunt writes per character, one after another so the last one wins. */
+  const huntWrites = new Map<string, Promise<void>>();
+  function writeHunt(id: string, write: () => Promise<void>): Promise<void> {
+    const next = (huntWrites.get(id) ?? Promise.resolve()).then(write);
+    const done = next.catch(() => {}).then(() => {
+      if (huntWrites.get(id) === done) huntWrites.delete(id);
+    });
+    huntWrites.set(id, done);
+    return next;
+  }
+  const notSaved = () => console.warn('[plaza] hunt was not saved');
+  /** One character per account; known from its first connection, so its hunt writes can be queued by character. */
+  const characterOfAccount = new Map<string, string>();
 
   const isOutdoor25D = (t: Pick<PlaceTarget, 'place' | 'fieldMode'>) => t.place === 0 && t.fieldMode === 'field25d';
   const send = (p: Player, data: string) => {
@@ -288,9 +320,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const parties = createParties({
     matchMs,
     rejoinMs,
+    maxHuntMs,
+    autoSaveMs,
+    autoTouchMs,
+    reviveMs,
     connected: (id) => {
       const p = players.get(id);
-      return p && { playId: p.playId, accountId: p.accountId, info: p.snapshot };
+      return p && { playId: p.playId, accountId: p.accountId, info: p.snapshot, stats: p.stats };
     },
     probe: (id) => {
       const p = players.get(id);
@@ -315,7 +351,16 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (view === 'combat') leavePlaza(p);
       else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
     },
+    onEnded: (id, view) => {
+      const p = players.get(id);
+      if (!p) return;
+      p.snapshot.fighting = undefined;
+      if (view === 'combat') returnToPlaza(p);
+      else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
+    },
     onRooms: () => tellWatchers('rooms'),
+    persist: (id, record) => writeHunt(id, () => setActiveHunt(db, id, record)),
+    touch: (id) => void touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved')),
   });
 
   /** To the fight: the others in this place no longer see the player. */
@@ -458,8 +503,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'solo_dungeon') {
       if (!isZoneId(msg.zoneId)) return;
       // In the plaza already when a hunt that goes on is told again after a reconnect.
-      parties.enterAlone(s.id, msg.zoneId, msg.view === 'field' && !parties.inCombatView(s.id) ? 'field' : 'combat');
+      parties.enterAlone(s.id, msg.zoneId, msg.view === 'field' && !parties.inCombatView(s.id) ? 'field' : 'combat', p.storedHunt);
+      p.storedHunt = undefined;
       if (msg.view === 'field') setHuntView(p, 'field');
+      const clock = parties.clockOf(s.id);
+      if (clock) tell(p, { type: 'hunt_clock', ...clock });
     } else if (msg.type === 'hunt_view') {
       if ((msg.view === 'combat' || msg.view === 'field') && p.limits.view.take()) setHuntView(p, msg.view);
     } else if (msg.type === 'party_leave') {
@@ -633,6 +681,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       ...entrant,
       place,
       snapshot,
+      stats: statsOf(character),
       blocked: blockedBy(character),
       placeSeq: (previous?.placeSeq ?? 0) + 1,
       lastMoveSeq: 0,
@@ -691,15 +740,49 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved'));
     });
 
-    const party = parties.resume(id);
-    if (party) snapshot.fighting = true;
+    characterOfAccount.set(player.accountId, id);
+    const running = parties.resume(id);
+    if (running) snapshot.fighting = true;
+    const party = running && { ...running.view, ...(running.self && { self: running.self }) };
     send(player, JSON.stringify({
       type: 'welcome', worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
-      recentChats: chatsOf(player), party,
+      recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
     }));
     if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
     if (place) tellWatchers('inn');
+  }
+
+  /**
+   * What a connecting player is told of their hunts: every kill not in a saved character yet (`unpaidSummaries`, each
+   * with its own hunt and zone), and without a run in memory the stored one to go on with, or that the server ended it
+   * at its 12 hours. A summary keeps coming until a save includes it; the game skips what its marks say it paid.
+   */
+  function huntWelcome(p: Player, stored: ActiveHuntRecord | null, running?: { huntId: string; unpaidSummaries: AutoKillSummary[] }) {
+    const id = p.snapshot.id;
+    const unpaid = [...(stored?.unpaidSummaries ?? []).filter((s) => s.huntId !== running?.huntId), ...(running?.unpaidSummaries ?? [])];
+    const told = unpaid.length ? { unpaidSummaries: encodeKillSummaries(unpaid) } : {};
+    if (running || !stored) return told;
+    const { huntId, zoneId, startedAt } = stored;
+    const timeUp = { huntTimeLimitReached: true, timeLimitHuntId: huntId };
+    if (stored.endedAt !== undefined) {
+      if (stored.endedReason !== 'time_limit') return told;
+      void writeHunt(id, () => forgetEndReason(db, id, huntId)).catch(notSaved);
+      return { ...told, ...timeUp };
+    }
+    const remainingMs = startedAt + maxHuntMs - Date.now();
+    if (remainingMs <= 0) {
+      void writeHunt(id, () => setActiveHunt(db, id, { ...stored, endedAt: Date.now() })).catch(notSaved);
+      return { ...told, ...timeUp };
+    }
+    p.storedHunt = stored;
+    return { ...told, activeHunt: { huntId, zoneId, startedAt, remainingMs } };
+  }
+
+  /** Ends the stored hunt of a signed-out account, after whatever its running hunt still writes. */
+  async function endStoredHuntOf(accountId: string) {
+    const id = characterOfAccount.get(accountId) ?? (await characterIdOf(db, accountId));
+    if (id) await writeHunt(id, () => endStoredHunt(db, id));
   }
 
   function disconnect(accountId: string, reason: keyof typeof CLOSE_CODES, keepPlayId?: string) {
@@ -708,7 +791,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       entering.delete(e);
       e.ws.close(CLOSE_CODES[reason], reason);
     }
-    parties.leaveAccount(accountId, keepPlayId);
+    parties.leaveAccount(accountId, reason, keepPlayId);
+    // In the same queue as the hunt's own writes, so a late one of those cannot make it go on again.
+    if (reason === 'signed_out') void endStoredHuntOf(accountId).catch(notSaved);
     for (const [id, p] of players) {
       if (p.accountId !== accountId || p.playId === keepPlayId) continue;
       players.delete(id);
@@ -736,7 +821,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     ws.on('error', () => ws.terminate());
     ws.on('close', () => entering.delete(entrant));
     try {
-      const found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
+      let found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
+      // A hunt still being stored is read once it is.
+      const writing = found && huntWrites.get(found.character.id);
+      if (writing) {
+        await writing;
+        found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
+      }
       if (!entering.delete(entrant) || ws.readyState !== WebSocket.OPEN) return;
       if (!found) return void ws.close(CLOSE_CODES.signed_out, 'signed_out');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
@@ -821,6 +912,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const before = JSON.stringify(p.snapshot);
     const { x, y, facing, moving, emote } = p.snapshot;
     p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote, fighting: p.snapshot.fighting };
+    p.stats = statsOf(character);
+    parties.setStats(character.id, p.stats);
     inn.renamed(character.id, character.nickname);
     if (JSON.stringify(p.snapshot) !== before && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
   }
@@ -836,6 +929,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     disconnect,
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
     together: parties.together,
+    /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */
+    huntPaid(characterId: string, marks: readonly HuntPaidMark[]) {
+      parties.paid(characterId, marks);
+      const p = players.get(characterId);
+      if (p?.storedHunt) p.storedHunt = markHuntPaid(p.storedHunt, marks) ?? undefined;
+    },
     /** This tab hunts and the action has to wait until that is over. */
     mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && parties.huntingInTab(playId),
     /** A character's pictures changed: those who can see them load them again. */
@@ -847,13 +946,16 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (row) worldLight = row.value;
       await inn.load();
     },
-    close() {
+    /** Stores every hunt as it stands before the connections close. */
+    async close() {
       clearInterval(tick);
       clearInterval(heartbeat);
-      parties.close();
+      const stored = parties.close();
       inn.close();
       for (const p of [...players.values(), ...entering]) p.ws.close(1012, 'restarting');
       wss.close();
+      await stored;
+      await Promise.all(huntWrites.values());
     },
   };
 }

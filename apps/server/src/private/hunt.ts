@@ -1,45 +1,104 @@
 import {
-  DUNGEON_ZONES, DungeonWorld, PARTY_SEND_MS, decodeAct, encodeOwedKills, encodeWorld,
-  type DungeonZoneId, type OwedKill, type PartyEvent, type PartySize, type Seat, type SeatState, type StarterClassId, type WorldEvent,
+  DUNGEON_ZONES, DungeonWorld, PARTY_SEND_MS, REVIVE_SEC, addAutoKill, computeEnemyHitDamage, decodeAct, encodeOwedKills, encodeWorld, trimKillSummaries,
+  type AutoKillSummary, type DungeonZoneId, type OwedKill, type PartyEvent, type PartySize, type Seat, type SeatState, type StarterClassId, type WorldEvent,
 } from '@moratorium/shared';
 
 /** Nobody has to wait longer than this for the others' game to load. */
 const START_WAIT_MS = 6_000;
-/** Someone silent for this long (lost connection, sleeping computer) neither fights nor earns. */
+/** Someone connected but silent for this long (sleeping computer, busy tab) neither fights nor earns. */
 const AWAY_MS = 2_000;
 /** Unconfirmed kills are told again after this long; normally the next message confirms them. */
 const REPEAT_KILLS_MS = 1_000;
-/** Far more than a lost connection keeps its place for. */
+/** A player who never confirms has the older ones moved into their summary, which only a reconnect hands over. */
 const OWED_MAX = 200;
+const REVIVE_MS = REVIVE_SEC * 1000;
+
+// Server AUTO (docs/27-background-hunt.md §3-7): basic attacks only, as in the game's AUTO without skills.
+const AUTO_WALK = 250;
+const AUTO_ATTACK_SEC = 0.28;
+const AUTO_REACH_MELEE = 90;
+const AUTO_REACH_RANGED = 260;
+const AUTO_REACH_Y = 36;
+const AUTO_HIT_INVULN_MS = 550;
+const AUTO_REVIVE_INVULN_MS = 2_000;
+/** Where each seat waits while the road moves; near the game's formation. */
+const AUTO_HOME: Record<Seat, { x: number; y: number }> = { 0: { x: 440, y: 430 }, 1: { x: 400, y: 385 }, 2: { x: 400, y: 475 }, 3: { x: 360, y: 430 } };
+
+/** What the server needs of a character to fight for it. */
+export interface FighterStats {
+  atk: number;
+  def: number;
+  maxHp: number;
+}
+
+export interface HuntMember {
+  id: string;
+  seat: Seat;
+  classId: StarterClassId;
+  stats: FighterStats;
+  /** The character's run this hunt belongs to; kill numbers count within it. */
+  huntId: string;
+}
 
 interface Fighter {
   seat: Seat;
   classId: StarterClassId;
+  huntId: string;
+  stats: FighterStats;
   /** When they last told something; 0 before the first time. */
   heardAt: number;
   x: number;
   y: number;
   facing: 1 | -1;
   moving: boolean;
+  /** 0 to 1. */
   hp: number;
   down: boolean;
+  /** While down, how long their game said was left until getting up. */
+  reviveLeftMs: number | undefined;
   seq: number;
-  /** Kills whose reward they have not confirmed. */
+  /** Kills they were told of whose reward is not in a saved character yet. */
   owed: OwedKill[];
+  /** Their game paid every kill up to here; those are not told again, but kept until a save includes them. */
+  acked: number;
+  /** Number of the last kill. */
   kills: number;
+  /** Every kill up to here is in a saved character. */
+  paidKillN: number;
+  /** Unpaid kills apart from `owed`: made while they had no connection, or told too long ago. Oldest first. */
+  summaries: AutoKillSummary[];
   /** When `owed` was last told; 0 when something new is in it. */
   toldAt: number;
+  /** Their connection is lost: the server fights for them. */
+  autoPilot: boolean;
+  /** HP while the server fights for them. */
+  life: number;
+  downUntil: number;
+  invulnUntil: number;
+  attackCd: number;
 }
 
 export type Hunt = ReturnType<typeof createHunt>;
 
+const isRanged = (classId: StarterClassId) => classId === 'mage' || classId === 'healer';
+const inStrike = (f: { x: number; y: number }, s: { x: number; y: number; radius: number }) =>
+  Math.hypot((f.x - s.x) / s.radius, (f.y - s.y) / (s.radius * 0.52)) <= 1;
+
 /**
  * One party's shared dungeon (docs/18-party-combat.md): runs the enemies, takes in what the players do and tells
- * everyone the result. Players compute their own character, damage and loot.
+ * everyone the result. Players compute their own character, damage and loot; for one whose connection is lost the
+ * server fights on with basic attacks, and their kills wait in a summary until they come back.
  */
-export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; seat: Seat; classId: StarterClassId }>, send: (characterId: string, data: string) => void) {
+export function createHunt(
+  zoneId: DungeonZoneId, members: HuntMember[], send: (characterId: string, data: string) => void,
+  /** How long someone the server fights for stays down; shorter in tests. */
+  { reviveMs = REVIVE_MS }: { reviveMs?: number } = {},
+) {
   const fighters = new Map<string, Fighter>(
-    members.map(({ id, seat, classId }) => [id, { seat, classId, heardAt: 0, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, seq: 0, owed: [], kills: 0, toldAt: 0 }]),
+    members.map(({ id, seat, classId, stats, huntId }) => [id, {
+      seat, classId, huntId, stats, heardAt: 0, ...AUTO_HOME[seat], facing: 1, moving: false, hp: 1, down: false, reviveLeftMs: undefined, seq: 0,
+      owed: [], acked: 0, kills: 0, paidKillN: 0, summaries: [], toldAt: 0, autoPilot: false, life: stats.maxHp, downUntil: 0, invulnUntil: 0, attackCd: 0,
+    }]),
   );
   const world = new DungeonWorld(DUNGEON_ZONES[zoneId], 1);
   const openedAt = Date.now();
@@ -49,13 +108,40 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
   /** Everyone had fallen; done once until someone fights again. */
   let wiped = false;
 
-  const stateOf = (f: Fighter): SeatState => (Date.now() - f.heardAt > AWAY_MS ? 'away' : f.down ? 'down' : 'fighting');
+  const stateOf = (f: Fighter): SeatState => {
+    if (f.autoPilot) return f.down ? 'down' : 'fighting';
+    return Date.now() - f.heardAt > AWAY_MS ? 'away' : f.down ? 'down' : 'fighting';
+  };
   const fighting = () => [...fighters.values()].filter((f) => stateOf(f) === 'fighting');
+
+  /** Moves told kills into the summaries, which then hold everything unpaid up to `kills`. */
+  function fold(f: Fighter, count = f.owed.length) {
+    for (const k of f.owed.splice(0, count)) addAutoKill(f.summaries, f.huntId, zoneId, k.n, k);
+  }
+
+  /** Their game paid every kill up to `n`. Until a save includes them they are kept, only not told again. */
+  function ack(f: Fighter, n: number) {
+    if (n > f.acked && n <= f.kills) f.acked = n;
+  }
+
+  /** A saved character includes every kill up to `n`: only now are they forgotten. */
+  function saved(f: Fighter, n: number) {
+    const upTo = Math.min(n, f.kills);
+    if (upTo <= f.paidKillN) return;
+    f.paidKillN = upTo;
+    f.acked = Math.max(f.acked, upTo);
+    f.owed = f.owed.filter((k) => k.n > upTo);
+    f.summaries = trimKillSummaries(f.summaries, f.huntId, upTo);
+  }
+
+  const unacked = (f: Fighter) => f.owed.filter((k) => k.n > f.acked);
 
   /** Whoever is fighting at the moment of a kill is rewarded for it. */
   function record(happened: WorldEvent[]) {
     const earning = fighting();
+    const now = Date.now();
     for (const e of happened) {
+      if (e.type === 'strike') strike(e, now);
       if (e.type !== 'kill') {
         events.push(e);
         continue;
@@ -63,11 +149,57 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
       events.push({ ...e, seats: earning.map((f) => f.seat) });
       const { x, y, isBoss, size, rewardScale } = e;
       for (const f of earning) {
-        f.owed.push({ n: ++f.kills, t: Date.now(), x, y, isBoss, size, rewardScale });
-        if (f.owed.length > OWED_MAX) f.owed.shift();
+        const n = ++f.kills;
+        if (f.autoPilot) {
+          addAutoKill(f.summaries, f.huntId, zoneId, n, { isBoss, size, rewardScale });
+          continue;
+        }
+        f.owed.push({ n, t: now, x, y, isBoss, size, rewardScale });
+        if (f.owed.length > OWED_MAX) fold(f, 1);
         f.toldAt = 0;
       }
     }
+  }
+
+  /** An enemy's strike lands on those the server fights for; everyone else's game decides it for them. */
+  function strike(e: Extract<WorldEvent, { type: 'strike' }>, now: number) {
+    for (const f of fighters.values()) {
+      if (!f.autoPilot || f.down || now < f.invulnUntil || !inStrike(f, e)) continue;
+      f.life = Math.max(0, f.life - computeEnemyHitDamage(e.atk, f.stats.def));
+      f.invulnUntil = now + AUTO_HIT_INVULN_MS;
+      f.hp = f.life / f.stats.maxHp;
+      if (f.life > 0) continue;
+      f.down = true;
+      f.moving = false;
+      f.downUntil = now + reviveMs;
+    }
+  }
+
+  /** The server's AUTO for one fighter: walks to the front enemy and hits it whenever it can. */
+  function autoFight(f: Fighter, dt: number, now: number) {
+    if (f.down) {
+      if (now < f.downUntil) return;
+      Object.assign(f, { down: false, life: f.stats.maxHp, hp: 1, invulnUntil: now + AUTO_REVIVE_INVULN_MS });
+    }
+    f.attackCd = Math.max(0, f.attackCd - dt);
+    const front = world.advancing ? undefined : world.enemies.reduce<(typeof world.enemies)[number] | undefined>((a, e) => (!a || e.x < a.x ? e : a), undefined);
+    const goal = front ?? AUTO_HOME[f.seat];
+    const reach = front ? (isRanged(f.classId) ? AUTO_REACH_RANGED : AUTO_REACH_MELEE) : 20;
+    const dx = goal.x - f.x;
+    const dy = goal.y - f.y;
+    const far = Math.abs(dx) > reach || Math.abs(dy) > (front ? AUTO_REACH_Y : 14);
+    f.moving = far;
+    if (far) {
+      const len = Math.hypot(dx, dy) || 1;
+      f.x += (dx / len) * AUTO_WALK * dt;
+      f.y += (dy / len) * AUTO_WALK * 0.78 * dt;
+    }
+    f.facing = front ? (dx >= 0 ? 1 : -1) : 1;
+    if (!front || far || f.attackCd > 0) return;
+    f.attackCd = AUTO_ATTACK_SEC;
+    const damage = Math.max(1, Math.round(f.stats.atk * (isRanged(f.classId) ? 1.05 : 1.15) * (0.92 + Math.random() * 0.16)));
+    events.push({ type: 'attack', seat: f.seat }, { type: 'hit', seat: f.seat, id: front.id, damage, crit: false });
+    world.hit(front.id, damage, false, false, f.x);
   }
 
   /** Moves the world up to now and tells everyone who is looking. */
@@ -76,8 +208,9 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     // A busy host must not make enemies jump.
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
+    if (started) for (const f of fighters.values()) if (f.autoPilot) autoFight(f, dt * world.speed, now);
     const active = fighting();
-    started ||= active.length > 0 && ([...fighters.values()].every((f) => f.heardAt) || now - openedAt > START_WAIT_MS);
+    started ||= active.length > 0 && ([...fighters.values()].every((f) => f.heardAt || f.autoPilot) || now - openedAt > START_WAIT_MS);
     if (started && active.length) {
       world.size = active.length as PartySize;
       record(world.step(dt * world.speed, active));
@@ -87,14 +220,16 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
       world.retreat();
       record(world.takeEvents());
     }
-    const watching = [...fighters].filter(([, f]) => stateOf(f) !== 'away');
+    const watching = [...fighters].filter(([, f]) => !f.autoPilot && stateOf(f) !== 'away');
     if (watching.length) {
       const data = worldNow(now);
       for (const [id, f] of watching) {
         send(id, data);
-        if (!f.owed.length || now - f.toldAt < REPEAT_KILLS_MS) continue;
+        if (now - f.toldAt < REPEAT_KILLS_MS) continue;
+        const told = unacked(f);
+        if (!told.length) continue;
         f.toldAt = now;
-        send(id, encodeOwedKills(f.owed));
+        send(id, encodeOwedKills(told));
       }
     }
     events = [];
@@ -120,12 +255,13 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     seatOf: (id: string) => fighters.get(id)?.seat,
     act(id: string, raw: Record<string, unknown>) {
       const f = fighters.get(id);
-      const act = f && decodeAct(raw, f.classId);
-      if (!act) return;
+      const act = f && !f.autoPilot ? decodeAct(raw, f.classId) : null;
+      if (!f || !act) return;
       const { seat } = f;
-      if (act.paid) f.owed = f.owed.filter((k) => k.n > act.paid);
+      if (act.paid) ack(f, act.paid);
       const { x, y, facing, moving, hp, down, seq } = act;
       const wasDown = f.down;
+      f.reviveLeftMs = down ? Math.min(reviveMs, act.reviveMs ?? reviveMs) : undefined;
       Object.assign(f, { x, y, facing, moving, hp, down: false, seq, heardAt: Date.now() });
       // What they still did before falling counts.
       if (down && wasDown) {
@@ -147,16 +283,60 @@ export function createHunt(zoneId: DungeonZoneId, members: Array<{ id: string; s
     setSpeed(speed: 1 | 2) {
       world.setSpeed(speed);
     },
+    setStats(id: string, stats: FighterStats) {
+      const f = fighters.get(id);
+      if (!f) return;
+      f.life = Math.min(stats.maxHp, f.hp * stats.maxHp);
+      f.stats = stats;
+    },
+    /**
+     * The connection was lost (`on`) or is back. While on, the server fights for them; a fall keeps the time to get up
+     * that their game had left. Returns, for their game to take over: everything still unpaid (a save marks what of it
+     * was paid already), and how they stand.
+     */
+    autoPilot(id: string, on: boolean): { unpaidSummaries: AutoKillSummary[]; hp: number; reviveInMs: number } | undefined {
+      const f = fighters.get(id);
+      if (!f) return undefined;
+      const now = Date.now();
+      if (on && !f.autoPilot) {
+        fold(f);
+        f.life = Math.max(0, f.hp) * f.stats.maxHp;
+        if (f.down || f.life <= 0) Object.assign(f, { down: true, life: 0, hp: 0, downUntil: now + (f.reviveLeftMs ?? reviveMs) });
+        f.attackCd = 0;
+      } else if (!on && f.autoPilot) {
+        // Their own game takes over from where the server left them, once it speaks.
+        f.heardAt = 0;
+        f.toldAt = 0;
+      }
+      f.autoPilot = on;
+      return { unpaidSummaries: structuredClone(f.summaries), hp: f.hp, reviveInMs: f.down ? Math.max(0, f.downUntil - now) : 0 };
+    },
+    isAuto: (id: string) => fighters.get(id)?.autoPilot ?? false,
+    /** A saved character includes every kill up to `n`. */
+    paid(id: string, n: number) {
+      const f = fighters.get(id);
+      if (f) saved(f, n);
+    },
+    /** What to keep of them: everything not in a saved character, the told kills included. */
+    stored(id: string): { paidKillN: number; unpaidSummaries: AutoKillSummary[] } | undefined {
+      const f = fighters.get(id);
+      if (!f) return undefined;
+      const unpaidSummaries = structuredClone(f.summaries);
+      for (const k of f.owed) addAutoKill(unpaidSummaries, f.huntId, zoneId, k.n, k);
+      return { paidKillN: f.paidKillN, unpaidSummaries };
+    },
     /** They leave; whatever they still have to get comes along. */
     remove(id: string) {
-      const owed = fighters.get(id)?.owed;
-      if (owed?.length) send(id, encodeOwedKills(owed));
+      const f = fighters.get(id);
+      const told = f && unacked(f);
+      if (told?.length) send(id, encodeOwedKills(told));
       fighters.delete(id);
     },
     /** For someone who may have missed the end: how it stood, and what they still have to get. */
     lastWords(id: string): string[] {
-      const owed = fighters.get(id)?.owed;
-      return [worldNow(Date.now()), ...(owed?.length ? [encodeOwedKills(owed)] : [])];
+      const f = fighters.get(id);
+      const told = f && unacked(f);
+      return [worldNow(Date.now()), ...(told?.length ? [encodeOwedKills(told)] : [])];
     },
     /** Ends it. The last player continues alone from this final state. */
     stop() {

@@ -97,7 +97,7 @@ import type { LightingMode, PlazaSceneController } from './game/plazaSceneTypes'
 import type { TownAction } from './game/plazaTownLayout';
 import { PIXI_CURSORS } from './cursors';
 import { DungeonScene, type DungeonHudSnapshot } from './game/DungeonScene';
-import { HuntSession } from './hunt/huntSession';
+import { HuntSession, settleKillSummary } from './hunt/huntSession';
 import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
 import { warmZone } from './game/preload';
@@ -111,7 +111,7 @@ import {
 import { messageOf, RequestError } from './network/api';
 import type { FarmOutcome, OnlineStart } from './network/online';
 import type { FarmActionBody, FarmActionName } from './game/farmTypes';
-import { PlazaNetworkClient, type MatchInfo, type PartyView, type PlaceTransitionMeta } from './network/plazaClient';
+import { PlazaNetworkClient, type HuntResume, type MatchInfo, type PartyView, type PlaceTransitionMeta } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { upgradeProfile } from './game/profileUpgrade';
 import { audioManager } from './game/audioManager';
@@ -145,7 +145,10 @@ import { PLAZA_EVENTS, type PlazaEventId } from './components/plazaEvents';
 import { canAdvanceClass } from './components/AdvancementCard';
 import { SellGearModal } from './components/SellGearModal';
 import { useRaidRanking } from './raidRanking';
-import { BLOCKED_MAX, BOOKMARKS_MAX, FIELD_MAPS, HUNTING_REFUSAL, isAllowedWhileHunting, isPlazaChannel, type GameAction } from '@moratorium/shared';
+import {
+  BLOCKED_MAX, BOOKMARKS_MAX, FIELD_MAPS, HUNTING_REFUSAL, HUNT_TIME_LIMIT_NOTICE, isAllowedWhileHunting, isPlazaChannel,
+  type AutoKillSummary, type GameAction,
+} from '@moratorium/shared';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { MyInfoModal } from './components/MyInfoModal';
@@ -408,12 +411,14 @@ export function App({ online }: AppProps) {
     setRefusal({ text: '방금 한 일을 저장하고 있어요. 잠시 뒤에 다시 눌러 주세요.' });
     return false;
   };
-  /** `cheat`: a borrowed character for trying things out; nothing of it is kept. */
-  const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }, cheat?: CharacterProfile) => {
-    if (huntRef.current || !profileRef.current) return;
+  /**
+   * `cheat`: a borrowed character for trying things out; nothing of it is kept. `resumed`: a hunt the server still had
+   * (another tab, a reload, a closed tab); it goes on out in the plaza (docs/27-background-hunt.md §3-7).
+   */
+  const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }, cheat?: CharacterProfile, resumed?: { alone: boolean }) => {
+    if (huntRef.current || !profileRef.current) return false;
     window.clearTimeout(matchTimerRef.current);
     setMatch(null);
-    netRef.current?.enterDungeon(zoneId);
     let borrowed = cheat;
     const next = new HuntSession({
       zoneId,
@@ -437,14 +442,57 @@ export function App({ online }: AppProps) {
       send: (message) => netRef.current?.sendParty(message) ?? false,
       leaveParty: () => netRef.current?.leaveParty(),
       loadArt: session && ((id) => session.partyArt(id)),
+      onTimeLimit: () => endForTimeLimit(next.engine.huntId ?? undefined),
     });
     huntRef.current = next;
+    if (resumed) netRef.current?.resumeDungeon(zoneId, resumed.alone);
+    else netRef.current?.enterDungeon(zoneId);
     setHunt(next);
     setPreview(cheat ?? null);
     setDungeonHud(null);
     setDungeonSelectOpen(false);
     setPhotoMode(false);
-    setScreen('dungeon');
+    if (resumed) {
+      next.engine.leaveAlone();
+      addNotice('진행 중이던 자동전투를 이어서 해요. 「전투 중」 버튼을 누르면 전투 화면으로 돌아가요.');
+    } else setScreen('dungeon');
+    return true;
+  };
+  /** The server still has a hunt of this player and this page has none: go on with it, in the plaza. */
+  const resumeHunt = ({ zoneId, party, alone }: HuntResume): boolean => {
+    if (!profileRef.current || huntRef.current) return false;
+    return startDungeon(zoneId, party, undefined, { alone });
+  };
+  /**
+   * Kills the server made for this player: paid into the running hunt when they are of it, otherwise on their own in
+   * the zone they were made in. The next save tells the server; until then it tells them again, and the character's
+   * marks skip what was paid.
+   */
+  const payKillSummary = (summary: AutoKillSummary) => {
+    const running = huntRef.current;
+    if (running && running.engine.huntId === summary.huntId) return running.applyKillSummary(summary);
+    if (!profileRef.current) return;
+    const totals = settleKillSummary({
+      summary,
+      getProfile: () => profileRef.current!,
+      setProfile: (change) => setProfile((prev) => prev && change(prev)),
+      onLight: (amount) => {
+        setWorldLight((w) => w + amount);
+        contributeLight(amount);
+      },
+      onBossKills: (count) => reportQuest('dungeon_clear', count),
+    });
+    if (totals) addNotice(`자리를 비운 동안 자동전투로 ${totals.kills}마리를 처치했어요. (골드 +${totals.gold.toLocaleString()} · 경험치 +${totals.exp.toLocaleString()})`);
+  };
+  /** The run whose time limit was already told here, so the game's own count and the server's are told once. */
+  const timeLimitToldRef = useRef<string | null>(null);
+  /** The 12 hours are up: the hunt ends as if by hand, everything earned stays. */
+  const endForTimeLimit = (huntId?: string) => {
+    if (huntRef.current) handleEndHunt();
+    if (huntId && timeLimitToldRef.current === huntId) return;
+    if (huntId) timeLimitToldRef.current = huntId;
+    addNotice(HUNT_TIME_LIMIT_NOTICE);
+    setRefusal({ text: HUNT_TIME_LIMIT_NOTICE });
   };
   /** The portal and the dungeon button: back to the fight, or choose where to hunt. */
   const handleEnterDungeon = () => {
@@ -965,6 +1013,10 @@ export function App({ online }: AppProps) {
       // The last ones may come right after the hunt ended here.
       onPartyKills: (kills) => (huntRef.current?.engine.hadParty ? huntRef.current : endedHuntRef.current)?.receiveKills(kills),
       onPartyArt: (id) => huntRef.current?.loadArt(id),
+      onHuntResume: resumeHunt,
+      onHuntClock: (clock) => huntRef.current?.setClock(clock),
+      onKillSummary: payKillSummary,
+      onHuntTimeLimit: endForTimeLimit,
       onMail: () => {
         refreshLetters();
         contributeLight(0);

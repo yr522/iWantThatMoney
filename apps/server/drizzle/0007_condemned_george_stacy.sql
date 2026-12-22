@@ -1,0 +1,1 @@
+ALTER TABLE "characters" ADD COLUMN "active_hunt" jsonb;

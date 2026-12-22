@@ -19,7 +19,7 @@ const SHOW_DELAY_MS = 150;
 const STALE_MS = 1000;
 const BUFFER_MAX = 50;
 
-type Own = Pick<PartyAct, 'x' | 'y' | 'facing' | 'moving' | 'hp' | 'down'>;
+type Own = Pick<PartyAct, 'x' | 'y' | 'facing' | 'moving' | 'hp' | 'down' | 'reviveMs'>;
 type Deeds = Pick<PartyAct, 'hits' | 'ccs' | 'moves' | 'casts' | 'attacks' | 'heal'>;
 
 const nothing = (): Deeds => ({ hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0 });
@@ -101,8 +101,27 @@ export class SharedWorld implements CombatWorld {
     const shown = performance.now() - this.clock - SHOW_DELAY_MS;
     const count = all ? this.kills.length : this.kills.findIndex((k) => k.t > shown);
     const due = this.kills.splice(0, count < 0 ? this.kills.length : count);
-    if (due.length) this.paid = due[due.length - 1].n;
+    if (due.length) this.paid = Math.max(this.paid, due[due.length - 1].n);
     return due;
+  }
+
+  /** The newest kill the server told of, paid or not. */
+  get lastKillN(): number {
+    return this.lastKill;
+  }
+
+  /** Every kill up to here was handed out. */
+  get paidN(): number {
+    return this.paid;
+  }
+
+  /**
+   * Kills up to `n` were paid another way (a summary of the time away), so they are not paid again when told. The
+   * server stops telling them with the next message, and forgets them once a save includes them.
+   */
+  skipTo(n: number) {
+    this.lastKill = Math.max(this.lastKill, n);
+    this.paid = Math.max(this.paid, n);
   }
 
   /** Moves the shown moment on and returns what happened in it. */

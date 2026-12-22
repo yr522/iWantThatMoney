@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, buyPaper, createEmptyGear, createQuestState, decodeOwedKills, decodeWorld, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -43,12 +43,33 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(done: () => boolean, ms = 3000) {
   for (const end = Date.now() + ms; !done() && Date.now() < end; ) await wait(20);
 }
+/** Every socket a test opened; closed after it, so a failed assertion never leaves players behind for the next test. */
+const sockets = new Set<WebSocket>();
+afterEach(async () => {
+  const open = [...sockets].filter((ws) => ws.readyState !== WebSocket.CLOSED);
+  sockets.clear();
+  if (!open.length) return;
+  await Promise.race([
+    Promise.all(open.map((ws) => new Promise<void>((resolve) => {
+      ws.once('close', () => resolve());
+      ws.terminate();
+    }))),
+    wait(1000),
+  ]);
+  // The server lets go of them once it has seen them close.
+  await wait(30);
+});
+
 async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0, channel = 1) {
   const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}`, {
     headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
+  sockets.add(ws);
   const messages: any[] = [];
-  const state = { ws, messages, status: 101, closeCode: 0, of: (type: string) => messages.filter((m) => m.type === type) };
+  const state = {
+    ws, messages, status: 101, closeCode: 0, of: (type: string) => messages.filter((m) => m.type === type),
+    tell: (msg: object) => ws.send(JSON.stringify(msg)),
+  };
   ws.on('message', (d) => messages.push(JSON.parse(String(d))));
   ws.on('close', (code) => (state.closeCode = code));
   ws.on('error', () => {});
@@ -262,7 +283,18 @@ async function online(nickname: string, classId?: string) {
   const playId = await play(p.cookie);
   const id = p.character.profile.id as string;
   const conn = await connect(p.cookie, playId);
-  return { ...conn, ...p, id, playId, tell: (msg: object) => conn.ws.send(JSON.stringify(msg)) };
+  return { ...conn, ...p, id, playId, version: 1 };
+}
+type Player = Awaited<ReturnType<typeof online>>;
+
+/** Saves the way the game does, with the version it was last given; `hunts` marks kills paid with it. */
+async function saveAs(p: Player, profile: Partial<CharacterProfile> = {}, hunts?: Array<{ huntId: string; n: number }>) {
+  const saved = await call('/api/character/save', {
+    cookie: p.cookie, body: { playId: p.playId, version: p.version, saveId: crypto.randomUUID(), profile: { ...p.character.profile, ...profile }, hunts },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  p.version = saved.body.version;
+  return saved;
 }
 
 describe('matching and parties', () => {
@@ -479,7 +511,7 @@ describe('matching and parties', () => {
     b.ws.close();
   });
 
-  it('gives someone who lost the connection what the end of the party brought', async () => {
+  it('keeps what the server fought for someone without a connection after the party broke up', async () => {
     const [a, b] = [await online('가가'), await online('나나')];
     await pair(a, b);
     act(a);
@@ -490,18 +522,21 @@ describe('matching and parties', () => {
     kill(b, [now(b).enemies[0].id]);
     await wait(120);
     b.tell({ type: 'party_leave' });
-    await wait(30);
+    await wait(50);
     const back = await connect(a.cookie, a.playId);
-    const order = back.messages.map((m) => m.type);
-    assert.deepEqual(order.slice(0, 3), ['party_world', 'party_kills', 'welcome']);
-    assert.deepEqual(decodeOwedKills(back.of('party_kills')[0]).map((k) => k.n), [1]);
-    assert.deepEqual(back.of('welcome')[0].party.members, []);
+    const welcome = back.of('welcome')[0];
+    assert.equal(welcome.party, undefined, 'nobody is left to fight with');
+    const [summary] = decodeKillSummaries(welcome.unpaidSummaries);
+    assert.ok(summary?.fromN === 1 && killSummaryCount(summary) >= 1 && summary.zoneId === zoneId, JSON.stringify(welcome.unpaidSummaries));
+    assert.ok((await stored(a.id)).activeHunt?.endedAt, 'kept until it is paid');
+    await saveAs(a, {}, [{ huntId: summary.huntId, n: summary.toN }]);
+    assert.equal((await stored(a.id)).activeHunt, null, 'and gone with the save that pays it');
     back.ws.close();
     b.ws.close();
   });
 
   for (const othersGoOn of [true, false]) {
-    it(`keeps what someone earned after their place was given away, others ${othersGoOn ? 'go on' : 'left'}`, async () => {
+    it(`pays once what the server fought for someone without a connection, others ${othersGoOn ? 'go on' : 'left'}`, async () => {
       const [a, b] = [await online('가가'), await online('나나')];
       await pair(a, b);
       act(a);
@@ -514,12 +549,18 @@ describe('matching and parties', () => {
       if (!othersGoOn) b.tell({ type: 'party_leave' });
       await wait(600);
       const back = await connect(a.cookie, a.playId);
-      assert.deepEqual(back.of('party_kills').map((m) => decodeOwedKills(m).map((k) => k.n)), [[1]]);
-      assert.equal(back.of('welcome')[0].party, undefined);
+      const welcome = back.of('welcome')[0];
+      if (othersGoOn) assert.deepEqual(names(welcome.party), ['나나'], 'the place was kept');
+      else assert.equal(welcome.party, undefined);
+      const [summary] = decodeKillSummaries(welcome.unpaidSummaries);
+      assert.ok(summary?.fromN === 1 && summary.toN >= 1, 'with the kill made while away');
+      await saveAs(a, {}, [{ huntId: summary.huntId, n: summary.toN }]);
       back.ws.close();
       await wait(50);
       const again = await connect(a.cookie, a.playId);
-      assert.equal(again.of('party_kills').length, 0, 'told once');
+      const next = again.of('welcome')[0];
+      const left = decodeKillSummaries(next.unpaidSummaries).filter((s) => s.huntId === summary.huntId);
+      assert.ok(left.every((s) => s.fromN > summary.toN), 'what was paid is never told again');
       again.ws.close();
       b.ws.close();
     });
@@ -593,31 +634,49 @@ describe('matching and parties', () => {
     a.ws.close();
   });
 
-  it('keeps the place of a lost connection for the same tab only', async () => {
+  it('keeps the place of a lost connection, moves it to a tab that takes over and ends it on sign-out', async () => {
     const [a, b] = [await online('가가'), await online('나나')];
-    const together = async () => {
-      for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
-      await wait(500);
-    };
-    await together();
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(500);
+    const runOf = (p: Online) => p.of('party_start')[0].huntId as string;
     b.ws.terminate();
     await wait(150);
     const back = await connect(b.cookie, b.playId);
     assert.deepEqual(names(back.of('welcome')[0].party), ['가가']);
     assert.equal(back.of('welcome')[0].party.seats[b.id], 1);
-    await wait(400);
-    assert.equal(a.of('party_member_left').length, 0);
+    await wait(600);
+    assert.equal(a.of('party_member_left').length, 0, 'longer than a lone hunt keeps its place');
 
-    // Another tab takes over while the connection is lost.
+    // Another tab takes over ('replaced'): the run is its own at once, before it even connects.
     back.ws.terminate();
     await wait(50);
-    const tab = await connect(b.cookie, await play(b.cookie));
-    assert.equal(tab.of('welcome')[0].party, undefined);
+    const tabPlay = await play(b.cookie);
+    const mail = await call('/api/mail/send', { cookie: b.cookie, body: { playId: tabPlay, version: 1, sendKey: crypto.randomUUID(), draft: { to: '가가', title: '제목', body: '내용', items: [], paper: 'plain' } } });
+    assert.deepEqual([mail.status, mail.body.error], [400, 'hunting']);
+    const tab = await connect(b.cookie, tabPlay);
+    const taken = tab.of('welcome')[0].party;
+    assert.deepEqual([names(taken), taken.huntId], [['가가'], runOf(b)]);
+    assert.ok(taken.remainingMs > 0 && taken.startedAt <= Date.now());
+    assert.equal(a.of('party_member_left').length, 0);
+
+    // Signing out ('signed_out') ends it.
+    await call('/api/auth/logout', { cookie: b.cookie, body: {} });
+    await wait(100);
     assert.equal(a.of('party_member_left').length, 1);
+    const ended = (await stored(b.id)).activeHunt;
+    assert.ok(ended === null || ended.endedAt !== undefined, 'cannot be picked up again');
+
+    // Alone now: a lost connection gives up the place after a while, but the run stays stored.
     a.ws.terminate();
     await wait(550);
     const late = await connect(a.cookie, a.playId);
-    assert.equal(late.of('welcome')[0].party, undefined, 'the place is given up after a while');
+    const welcome = late.of('welcome')[0];
+    assert.equal(welcome.party, undefined, 'the place is given up after a while');
+    assert.deepEqual([welcome.activeHunt.zoneId, welcome.activeHunt.huntId], [zoneId, runOf(a)]);
+    late.tell({ type: 'solo_dungeon', zoneId, view: 'field' });
+    await wait(80);
+    const clock = late.of('hunt_clock')[0];
+    assert.deepEqual([clock.huntId, clock.startedAt], [runOf(a), welcome.activeHunt.startedAt], 'goes on with the same run and the same start');
     late.ws.close();
     tab.ws.close();
   });
@@ -774,6 +833,285 @@ describe('matching and parties', () => {
     assert.deepEqual((await call('/api/art', { cookie: a.cookie })).body, { cutIn: jpeg(1560, 390) });
     a.ws.close();
     b.ws.close();
+  });
+});
+
+describe('persistent hunt', () => {
+  const matchMs = 300;
+  const options = { matchMs, rejoinMs: 300, autoSaveMs: 150, autoTouchMs: 150, reviveMs: 500 };
+  before(() => restart(options));
+  beforeEach(reset);
+  after(() => restart({}));
+
+  type Online = Awaited<ReturnType<typeof online>>;
+  let seq = 0;
+  const act = (p: Online, deeds: Partial<PartyAct> = {}) =>
+    p.tell(encodeAct({ seq: ++seq, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0, paid: 0, ...deeds }));
+  const worlds = (p: Online) => p.of('party_world').map(decodeWorld);
+  const seatOf = (p: Online, of: Online) => p.of('party_start')[0].seats[of.id] as number;
+  async function pair(a: Online, b: Online, zoneId: string) {
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId, request: 1 });
+    await wait(matchMs + 200);
+    act(a);
+    act(b);
+    await wait(200);
+  }
+  /** `b` stays in the fight without touching an enemy, until `done` or the time is up. */
+  async function watch(b: Online, ms: number, done: () => boolean = () => false) {
+    for (const end = Date.now() + ms; Date.now() < end && !done(); ) {
+      act(b);
+      await wait(100);
+    }
+  }
+
+  it('fights on for someone without a connection, so the others see them fight and they earn', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    // At level 1 the server's basic attacks need 15-30 s for the first kill; the highest level makes it a few seconds.
+    await saveAs(a, { level: SEASON_0_MAX_LEVEL });
+    await pair(a, b, 'zone0_meadow');
+    a.ws.close();
+    await wait(50);
+    const since = b.of('party_world').length;
+    const seat = seatOf(b, a);
+    const lately = () => worlds(b).slice(since);
+    const events = () => lately().flatMap((w) => w.events);
+    await watch(b, 20_000, () => events().some((e) => e.type === 'kill' && e.seats.includes(seat as never)));
+    assert.ok(events().some((e) => e.type === 'attack' && e.seat === seat), 'attacks');
+    assert.ok(events().some((e) => e.type === 'hit' && e.seat === seat && e.damage > 0), 'hits');
+    assert.ok(events().some((e) => e.type === 'kill' && e.seats.includes(seat as never)), 'and is rewarded for kills');
+    const shown = lately().map((w) => w.seats.find((s) => s.seat === seat)!);
+    assert.ok(shown.length > 0 && shown.every((s) => s.state !== 'away'), 'never shown as away');
+    assert.ok(new Set(shown.map((s) => Math.round(s.x))).size > 1, 'walks to the enemies');
+    b.ws.close();
+  });
+
+  it('lets the server-fought character fall and get up again with full HP', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b, 'zone5_iris');
+    a.ws.close();
+    const seat = seatOf(b, a);
+    const own = () => worlds(b).map((w) => w.seats.find((s) => s.seat === seat)!);
+    await watch(b, 12_000, () => own().some((s) => s.state === 'down'));
+    const fell = own().findIndex((s) => s.state === 'down');
+    assert.ok(fell >= 0, 'an enemy of this zone knocks a new character down');
+    await watch(b, 3000, () => own().slice(fell).some((s) => s.state === 'fighting'));
+    const up = own().slice(fell).find((s) => s.state === 'fighting');
+    assert.equal(up?.hp, 1, 'up again, at full HP');
+    b.ws.close();
+  });
+
+  it('marks kills paid with the save that pays them, so a reconnect never pays them again', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b, 'zone1_forest');
+    a.ws.close();
+    await watch(b, 3000, () => worlds(b).at(-1)!.enemies.length > 0);
+    act(b, { hits: worlds(b).at(-1)!.enemies.map((e) => ({ id: e.id, damage: 1e7, heavy: false, crit: false, fromX: 0 })) });
+    await wait(150);
+    const back = await connect(a.cookie, a.playId);
+    const [summary] = decodeKillSummaries(back.of('welcome')[0].unpaidSummaries);
+    assert.ok(summary?.fromN === 1 && summary.toN >= 1);
+    // The game pays it and saves; the save carries the mark.
+    await saveAs(a, {}, [{ huntId: summary.huntId, n: summary.toN }]);
+    assert.ok((await stored(a.id)).activeHunt!.paidKillN >= summary.toN);
+    back.ws.close();
+    await watch(b, 400);
+    const again = await connect(a.cookie, a.playId);
+    const left = decodeKillSummaries(again.of('welcome')[0].unpaidSummaries);
+    assert.ok(left.every((s) => s.fromN > summary.toN), 'only what came after');
+    // A stale write of the running hunt can't undo the mark.
+    assert.ok((await stored(a.id)).activeHunt!.paidKillN >= summary.toN);
+    again.ws.close();
+    b.ws.close();
+  });
+
+  it('does not count time the server fought for someone as time away', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b, 'zone0_meadow');
+    a.ws.close();
+    await wait(100);
+    const hourAgo = sql`now() - interval '1 hour'`;
+    await server.db.update(characters).set({ lastSeenAt: hourAgo }).where(eq(characters.id, a.id));
+    await watch(b, 500);
+    const { offlineSec } = (await call('/api/play/start', { cookie: a.cookie, body: {} })).body;
+    assert.ok(offlineSec < 60, `hunting while away is not paid twice (${offlineSec} s)`);
+
+    // Once nobody fights for them any more, time away counts again.
+    b.tell({ type: 'party_leave' });
+    await wait(150);
+    await server.db.update(characters).set({ lastSeenAt: hourAgo }).where(eq(characters.id, a.id));
+    await wait(400);
+    assert.ok((await call('/api/play/start', { cookie: a.cookie, body: {} })).body.offlineSec >= 3500);
+    b.ws.close();
+  });
+
+  it('keeps a lone hunt stored across a restart and a closed tab, with its start', async () => {
+    const a = await online('가가');
+    a.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await wait(80);
+    const first = a.of('hunt_clock')[0];
+    assert.ok(first.remainingMs > 12 * 3600_000 - 5000 && first.remainingMs <= 12 * 3600_000);
+    a.ws.close();
+    await restart(options);
+    const back = await connect(a.cookie, a.playId);
+    const { activeHunt } = back.of('welcome')[0];
+    assert.deepEqual([activeHunt.huntId, activeHunt.startedAt, activeHunt.zoneId], [first.huntId, first.startedAt, 'zone1_forest']);
+    // Another zone is a new hunt.
+    back.tell({ type: 'solo_dungeon', zoneId: 'zone2_river', view: 'field' });
+    await wait(80);
+    assert.notEqual(back.of('hunt_clock')[0].huntId, first.huntId);
+    back.ws.close();
+  });
+
+  /** `a` drops out of a party; `b` kills everything in sight until the server has fought some kills for `a`. */
+  async function earnWhileAway(a: Online, b: Online) {
+    await pair(a, b, 'zone0_meadow');
+    a.ws.close();
+    for (let i = 0; i < 30 && !(await unpaidOf(a)); i++) {
+      await watch(b, 300, () => (worlds(b).at(-1)?.enemies.length ?? 0) > 0);
+      act(b, { hits: (worlds(b).at(-1)?.enemies ?? []).map((e) => ({ id: e.id, damage: 1e7, heavy: false, crit: false, fromX: 0 })) });
+      await wait(200);
+    }
+  }
+  const unpaidOf = async (p: Online) => killSummariesCount((await stored(p.id)).activeHunt?.unpaidSummaries);
+
+  it('keeps kills told in a welcome until a save includes them, across a drop before that save', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await earnWhileAway(a, b);
+    const back = await connect(a.cookie, a.playId);
+    const [told] = decodeKillSummaries(back.of('welcome')[0].unpaidSummaries);
+    assert.ok(told?.fromN === 1, 'the kills made while away');
+    // The game paid them, but the tab is gone before its save.
+    back.ws.terminate();
+    await watch(b, 400);
+    assert.ok((await unpaidOf(a)) >= killSummaryCount(told), 'still stored');
+    const again = await connect(a.cookie, a.playId);
+    const [kept] = decodeKillSummaries(again.of('welcome')[0].unpaidSummaries);
+    assert.ok(kept?.fromN === 1 && kept.toN >= told.toN, 'told again, from the first kill');
+    // The save that includes them is the only thing that lets the server forget them.
+    await saveAs(a, {}, [{ huntId: told.huntId, n: told.toN }]);
+    const record = (await stored(a.id)).activeHunt!;
+    assert.ok(record.paidKillN >= told.toN && (record.unpaidSummaries ?? []).every((s) => s.fromN > told.toN));
+    again.ws.close();
+    await watch(b, 300);
+    const last = await connect(a.cookie, a.playId);
+    assert.ok(decodeKillSummaries(last.of('welcome')[0].unpaidSummaries).every((s) => s.fromN > told.toN), 'and never again');
+  });
+
+  it('keeps a party run going for someone away much longer than a lone hunt keeps its place', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await pair(a, b, 'zone0_meadow');
+    const run = a.of('party_start')[0].huntId;
+    a.ws.terminate();
+    // Ten times the time a lone hunt waits (rejoinMs); nothing on the server times out a party run but its 12 hours.
+    await watch(b, 3000);
+    assert.equal(b.of('party_member_left').length, 0, 'the others still fight with them');
+    const back = await connect(a.cookie, a.playId);
+    const { party } = back.of('welcome')[0];
+    assert.deepEqual([party?.huntId, party?.members.map((m: any) => m.nickname)], [run, ['나나']], 'the same party and the same run');
+    assert.equal(party.startedAt, a.of('party_start')[0].startedAt);
+  });
+
+  it('keeps unpaid kills of an earlier hunt when a new one starts', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    await earnWhileAway(a, b);
+    b.tell({ type: 'party_leave' });
+    await wait(100);
+    const back = await connect(a.cookie, a.playId);
+    const [earlier] = decodeKillSummaries(back.of('welcome')[0].unpaidSummaries);
+    assert.ok(earlier, 'the ended party run has kills to pay');
+    // Not paid (no save yet), and a new hunt starts at once.
+    back.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await wait(150);
+    const record = (await stored(a.id)).activeHunt!;
+    assert.notEqual(record.huntId, earlier.huntId);
+    assert.ok(record.unpaidSummaries?.some((s) => s.huntId === earlier.huntId && s.fromN === earlier.fromN && s.toN === earlier.toN), 'kept beside the new one');
+    back.ws.close();
+    const again = await connect(a.cookie, a.playId);
+    const told = decodeKillSummaries(again.of('welcome')[0].unpaidSummaries);
+    assert.ok(told.some((s) => s.huntId === earlier.huntId && s.zoneId === 'zone0_meadow'), 'told again, with its own zone');
+    await saveAs(a, {}, [{ huntId: earlier.huntId, n: earlier.toN }]);
+    assert.ok(!(await stored(a.id)).activeHunt?.unpaidSummaries?.some((s) => s.huntId === earlier.huntId), 'gone once a save pays it');
+  });
+});
+
+describe('server AUTO falls', () => {
+  const reviveMs = 3000;
+  before(() => restart({ matchMs: 300, rejoinMs: 300, autoSaveMs: 150, reviveMs }));
+  beforeEach(reset);
+  after(() => restart({}));
+
+  let seq = 1_000_000;
+  const act = (p: Player, deeds: Partial<PartyAct> = {}) =>
+    p.tell(encodeAct({ seq: ++seq, x: 440, y: 430, facing: 1, moving: false, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: 0, heal: 0, paid: 0, ...deeds }));
+
+  it('goes on with the time left to get up across a reconnect, neither starting over nor ending it', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone0_meadow', request: 1 });
+    await wait(500);
+    act(b);
+    // Down in their own game, with two of the three seconds left (in the game: 20 of 30 s).
+    act(a, { down: true, hp: 0, reviveMs: 2000 });
+    await wait(50);
+    a.ws.terminate();
+    for (let i = 0; i < 10; i++) { act(b); await wait(100); }
+    const back = await connect(a.cookie, a.playId);
+    const { self } = back.of('welcome')[0].party;
+    assert.ok(self && self.reviveInMs > 0 && self.reviveInMs <= 1100, `about one second left (${self?.reviveInMs} ms)`);
+    assert.equal(self.hp, 0);
+  });
+});
+
+describe('12-hour hunt limit', () => {
+  const maxHuntMs = 1200;
+  before(() => restart({ matchMs: 300, rejoinMs: 300, autoSaveMs: 150, maxHuntMs }));
+  beforeEach(reset);
+  after(() => restart({}));
+
+  it('ends a hunt when its time is up, open, in a party or with the tab closed', async () => {
+    const [a, b, c, d] = [await online('가가'), await online('나나'), await online('다다'), await online('라라')];
+    a.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    for (const p of [b, c]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1 });
+    d.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await wait(400);
+    assert.ok(a.of('hunt_clock')[0].remainingMs <= maxHuntMs);
+    assert.ok(b.of('party_start')[0].remainingMs <= maxHuntMs);
+    d.ws.close();
+    await wait(maxHuntMs + 300);
+    for (const p of [a, b, c]) assert.equal(p.of('party_time_limit').length, 1, 'told when it ends');
+    const mail = await call('/api/mail/send', { cookie: a.cookie, body: { playId: a.playId, version: 1, sendKey: uuid(), draft: { to: '가가', title: '제목', body: '내용', items: [], paper: 'plain' } } });
+    assert.notEqual(mail.body.error, 'hunting', 'no longer hunting');
+    const ended = (await stored(a.id)).activeHunt;
+    assert.deepEqual([ended?.endedReason, ended?.endedAt !== undefined, ended?.unpaidSummaries], ['time_limit', true, undefined], 'only why it ended is left');
+
+    // The closed tab learns of it when it comes back.
+    const back = await connect(d.cookie, d.playId);
+    assert.deepEqual([back.of('welcome')[0].huntTimeLimitReached, back.of('welcome')[0].activeHunt], [true, undefined]);
+    await wait(100);
+    assert.equal((await stored(d.id)).activeHunt, null);
+    for (const p of [a, b, c, back]) p.ws.close();
+  });
+
+  it('tells a party member who was away when the time ran out, once, and does not start the run again', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1 });
+    await wait(400);
+    const run = a.of('party_start')[0].huntId;
+    a.ws.terminate();
+    // The server fights for `a` until the 12 hours (here 1.2 s) are up.
+    await wait(maxHuntMs + 300);
+    assert.equal(b.of('party_time_limit').length, 1);
+    assert.equal((await stored(a.id)).activeHunt?.endedReason, 'time_limit');
+
+    const back = await connect(a.cookie, a.playId);
+    const welcome = back.of('welcome')[0];
+    assert.deepEqual([welcome.huntTimeLimitReached, welcome.timeLimitHuntId, welcome.party, welcome.activeHunt], [true, run, undefined, undefined]);
+    const mail = await call('/api/mail/send', { cookie: a.cookie, body: { playId: a.playId, version: 1, sendKey: uuid(), draft: { to: '나나', title: '제목', body: '내용', items: [], paper: 'plain' } } });
+    assert.notEqual(mail.body.error, 'hunting', 'no run goes on for them');
+    await wait(100);
+    assert.equal((await stored(a.id)).activeHunt?.endedReason, undefined, 'told once');
+    back.ws.close();
+    const again = await connect(a.cookie, a.playId);
+    assert.equal(again.of('welcome')[0].huntTimeLimitReached, undefined);
   });
 });
 

@@ -222,6 +222,12 @@ export interface CharacterProfile {
   attendanceDays?: number;
   lastAttendanceDate?: string;
   lastActiveAt?: number;
+  /**
+   * Per server-run hunt, the last kill whose reward this state includes (newest hunt last). Sent along with the save,
+   * so the server marks them paid in the same write as the reward, and never stored in `profile`
+   * (docs/27-background-hunt.md §3-7). Also keeps a summary that arrives again before that save from being paid twice.
+   */
+  huntPaid?: Array<{ huntId: string; n: number }>;
   bookmarkedOcs?: SocialBookmark[];
   oathPartner?: { id: string; nickname: string; date: string } | null;
   blockedIds?: string[];

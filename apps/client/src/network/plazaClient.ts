@@ -1,7 +1,10 @@
 import type {
-  ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill, PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
+  AutoKillSummary, ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
+  PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
 } from '@moratorium/shared';
-import { FIELD_MAPS, decodeOwedKills, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot } from '@moratorium/shared';
+import {
+  DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+} from '@moratorium/shared';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
 
 export interface PlaceTransitionMeta {
@@ -16,6 +19,18 @@ export interface PlaceTransitionMeta {
 export interface PartyView {
   others: PlazaPlayerSnapshot[];
   seats: Record<string, Seat>;
+  /** How long this player's run has left, as the server counts it. */
+  clock?: HuntClock;
+  /** How the server left this player's character after fighting for it: HP 0 to 1, and a fall still going on. */
+  self?: { hp: number; reviveInMs: number };
+}
+
+/** A hunt the server still has for this player when a page without one connects (docs/27-background-hunt.md §3-7). */
+export interface HuntResume {
+  zoneId: DungeonZoneId;
+  /** With others; otherwise hunting alone. */
+  party: PartyView;
+  alone: boolean;
 }
 
 /** Where others are gathering for a dungeon, this player included. */
@@ -67,6 +82,20 @@ export interface PlazaClientCallbacks {
   onPartyKills: (kills: OwedKill[]) => void;
   /** A party member changed their pictures. */
   onPartyArt: (playerId: string) => void;
+  /**
+   * The server still runs a hunt of this player, and this page has none: go on with it. Returns false when this page
+   * can't, which ends it.
+   */
+  onHuntResume: (resume: HuntResume) => boolean;
+  /** The server's word on how long the hunt has left. */
+  onHuntClock: (clock: HuntClock) => void;
+  /**
+   * Kills not in a saved character yet, of the hunt going on or of one that is over (its own zone is in it). Told again
+   * until a save includes them; what the character's marks say was paid must be skipped.
+   */
+  onKillSummary: (summary: AutoKillSummary) => void;
+  /** The 12 hours of the hunt `huntId` are up; the server ended it. */
+  onHuntTimeLimit: (huntId: string | undefined) => void;
   /** A letter arrived, or may have arrived while disconnected. */
   onMail: () => void;
   /** The server ended this tab on purpose; there is no reconnecting. */
@@ -77,6 +106,20 @@ export interface PlazaClientCallbacks {
 
 const RETRY_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 const ENDED: Record<number, 'replaced' | 'signed_out'> = { 4001: 'replaced', 4002: 'signed_out' };
+/** The network came back or the page was looked at again: reconnect this soon instead of waiting for the retry. */
+const WAKE_RECONNECT_MS = 300;
+
+const readClock = (raw: Record<string, unknown> | undefined): HuntClock | undefined =>
+  raw && typeof raw.huntId === 'string' && Number.isFinite(raw.startedAt) && Number.isFinite(raw.remainingMs)
+    ? { huntId: raw.huntId, startedAt: raw.startedAt as number, remainingMs: raw.remainingMs as number }
+    : undefined;
+const isZone = (v: unknown): v is DungeonZoneId => typeof v === 'string' && Object.hasOwn(DUNGEON_ZONES, v);
+const readSelf = (raw: unknown): PartyView['self'] => {
+  const r = raw as { hp?: unknown; reviveInMs?: unknown } | undefined;
+  return r && typeof r.hp === 'number' && Number.isFinite(r.hp) && typeof r.reviveInMs === 'number' && Number.isFinite(r.reviveInMs)
+    ? { hp: Math.max(0, Math.min(1, r.hp)), reviveInMs: Math.max(0, r.reviveInMs) }
+    : undefined;
+};
 /** The server ignores contributions above this in one message. */
 const LIGHT_PER_MESSAGE = 500;
 const LIGHT_MESSAGES = 5;
@@ -122,6 +165,10 @@ export class PlazaNetworkClient {
   /** State to restore if the server refuses (or we fail to send) the in-flight `field_enter`. */
   private pendingFieldEnter: { prevFieldId: FieldMapId; prevLegacy2D: boolean; prevActiveScenePlaceSeq: number | null } | null = null;
   private pendingFieldEnterCount = 0;
+  /** The server ended this tab; nothing brings the connection back. */
+  private ended = false;
+  private wakeTimer: number | undefined;
+  private listening = false;
 
   constructor(
     private readonly url: string,
@@ -144,8 +191,33 @@ export class PlazaNetworkClient {
     if (Date.now() >= this.reconnectAt) this.connect();
   }
 
+  /** Back online, or the page shown again: a reconnect that waits is done now. Several such events count once. */
+  private readonly onWake = () => {
+    if (this.ended || this.ws || this.reconnectAt === Infinity || !navigator.onLine) return;
+    window.clearTimeout(this.wakeTimer);
+    this.wakeTimer = window.setTimeout(() => {
+      if (!this.ended && !this.ws && this.reconnectAt !== Infinity) this.connect();
+    }, WAKE_RECONNECT_MS);
+  };
+
+  private listen(on: boolean) {
+    if (this.listening === on) return;
+    this.listening = on;
+    if (on) {
+      window.addEventListener('online', this.onWake);
+      document.addEventListener('visibilitychange', this.onWake);
+    } else {
+      window.removeEventListener('online', this.onWake);
+      document.removeEventListener('visibilitychange', this.onWake);
+      window.clearTimeout(this.wakeTimer);
+    }
+  }
+
   public connect() {
+    if (this.ended) return;
+    this.listen(true);
     window.clearTimeout(this.reconnectTimer);
+    window.clearTimeout(this.wakeTimer);
     this.reconnectAt = Infinity;
     let extra = '';
     if (!this.forcedLegacy && !this.desiredLegacy2D) {
@@ -170,7 +242,11 @@ export class PlazaNetworkClient {
       this.remoteMap.clear();
       this.emitRemote();
       const ended = ENDED[ev.code];
-      if (ended) return this.cb.onEnded(ended);
+      if (ended) {
+        this.ended = true;
+        this.listen(false);
+        return this.cb.onEnded(ended);
+      }
       if (!hadWelcome) this.cb.onRefused();
       const base = RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)];
       const delay = base * (0.75 + Math.random() * 0.5);
@@ -200,15 +276,7 @@ export class PlazaNetworkClient {
         this.sendPosition();
       }
       if (this.sitting) this.send({ type: 'emote', emote: 'sit', ...(this.protocolHasPlaceSeq && { placeSeq: this.placeSeq }) });
-      const party = data.party as Record<string, unknown> | undefined;
-      if (this.dungeon) {
-        if (party && !this.alone) this.tellHuntView();
-        else this.tellSolo();
-        this.cb.onPartySync(this.partyView(this.alone ? undefined : party));
-      } else if (party) {
-        // The hunt ended here while there was no connection.
-        this.send({ type: 'party_leave' });
-      }
+      this.welcomeHunt(data);
       this.askMatch();
       if (this.watching) this.watch(this.watching);
       this.cb.onMail();
@@ -339,9 +407,58 @@ export class PlazaNetworkClient {
       this.cb.onPartyKills(decodeOwedKills(data));
     } else if (data.type === 'party_art') {
       this.cb.onPartyArt(String(data.id ?? ''));
+    } else if (data.type === 'hunt_clock') {
+      const clock = readClock(data);
+      if (clock && this.dungeon) this.cb.onHuntClock(clock);
+    } else if (data.type === 'party_time_limit') {
+      if (!this.dungeon) return;
+      this.dungeon = null;
+      this.cb.onHuntTimeLimit(typeof data.huntId === 'string' ? data.huntId : undefined);
     } else if (data.type === 'mail') {
       this.cb.onMail();
     }
+  }
+
+  /**
+   * What the server still has of a hunt (docs/27-background-hunt.md §3-7). The welcome, not the time without news,
+   * tells whether the party still exists.
+   */
+  private welcomeHunt(data: Record<string, unknown>) {
+    const party = data.party as Record<string, unknown> | undefined;
+    const stored = data.activeHunt as Record<string, unknown> | undefined;
+    // First what goes on, so that kills of the hunt running here are paid into it (and not twice).
+    if (data.huntTimeLimitReached === true) {
+      // The server ended it while this page had no connection; it must not start a new one in its place.
+      this.dungeon = null;
+      this.cb.onHuntTimeLimit(typeof data.timeLimitHuntId === 'string' ? data.timeLimitHuntId : undefined);
+    } else if (this.dungeon) {
+      const view = this.partyView(this.alone ? undefined : party);
+      if (party && !this.alone) this.tellHuntView();
+      else this.tellSolo();
+      this.cb.onPartySync(view);
+      if (view.clock) this.cb.onHuntClock(view.clock);
+    } else {
+      const zoneId = party?.zoneId ?? stored?.zoneId;
+      if (isZone(zoneId)) {
+        const resume: HuntResume = party
+          ? { zoneId, party: this.partyView(party), alone: false }
+          : { zoneId, party: { others: [], seats: {}, clock: readClock(stored) }, alone: true };
+        // This page can't go on with it.
+        if (!this.cb.onHuntResume(resume) && party) this.send({ type: 'party_leave' });
+      }
+    }
+    // Also when this page already went on alone: the server fought for it until then.
+    for (const summary of decodeKillSummaries(data.unpaidSummaries)) this.cb.onKillSummary(summary);
+  }
+
+  /** Goes on with a hunt the server still had, out in the plaza while it runs. */
+  public resumeDungeon(zoneId: DungeonZoneId, alone: boolean) {
+    this.cancelMatch();
+    this.dungeon = zoneId;
+    this.alone = alone;
+    this.huntView = 'field';
+    if (alone) this.tellSolo();
+    else this.tellHuntView();
   }
 
   private readPlaceMeta(data: Record<string, unknown>): PlaceTransitionMeta {
@@ -446,7 +563,12 @@ export class PlazaNetworkClient {
 
   private partyView(raw: Record<string, unknown> | undefined): PartyView {
     const members = (Array.isArray(raw?.members) ? raw.members : []).map(sanitizePlazaSnapshot);
-    return { others: members.filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[], seats: (raw?.seats as Record<string, Seat> | undefined) ?? {} };
+    return {
+      others: members.filter((p) => p !== null && p.id !== this.selfId) as PlazaPlayerSnapshot[],
+      seats: (raw?.seats as Record<string, Seat> | undefined) ?? {},
+      clock: readClock(raw),
+      self: readSelf(raw?.self),
+    };
   }
 
   public get players(): PlazaPlayerSnapshot[] {
@@ -635,6 +757,7 @@ export class PlazaNetworkClient {
   }
 
   public disconnect() {
+    this.listen(false);
     window.clearTimeout(this.reconnectTimer);
     this.reconnectAt = Infinity;
     const { ws } = this;

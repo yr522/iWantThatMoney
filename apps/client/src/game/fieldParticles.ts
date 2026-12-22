@@ -131,7 +131,8 @@ void main() {
   vUv = vec2((uv.x + frame) / 4.0, uv.y);
   vColor = aColor;
   vec4 view = viewMatrix * vec4(w, 1.0);
-  view.xy += position.xy * uSize;
+  // Grains near the camera shrink instead of filling the screen.
+  view.xy += position.xy * uSize * clamp(-view.z / 11.0, 0.25, 1.0);
   gl_Position = projectionMatrix * view;
 }`;
 const FRAGMENT = /* glsl */ `

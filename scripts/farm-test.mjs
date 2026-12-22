@@ -82,9 +82,9 @@ t('abandonment: only owner actions count, warnings fire once in order', () => {
 t('solaris_farm map: exit collider, bounds and walkability', () => {
   const map = FIELD_MAPS.solaris_farm;
   assert.ok(map);
-  const exit = map.colliders.find((c) => c.id === 'farm_exit');
-  assert.ok(exit, 'farm_exit collider exists');
-  assert.ok(map.props.some((p) => p.colliderId === 'farm_exit' && p.action === 'leave_mine'), 'exit gate prop links the collider and leaves the field');
+  const exit = map.colliders.find((c) => c.id === 'exit');
+  assert.ok(exit, 'exit collider exists');
+  assert.ok(map.props.some((p) => p.colliderId === 'exit' && p.action === 'leave_mine'), 'exit gate prop links the collider and leaves the field');
   assert.ok(exit.x - exit.halfX >= map.bounds.minX && exit.x + exit.halfX <= map.bounds.maxX, 'exit collider inside X bounds');
   assert.ok(exit.z - exit.halfZ >= map.bounds.minZ && exit.z + exit.halfZ <= map.bounds.maxZ, 'exit collider inside Z bounds');
   assert.equal(isFieldPointClear(map, exit.x, exit.z), false, 'the gate itself is solid');

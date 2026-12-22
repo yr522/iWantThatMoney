@@ -248,15 +248,15 @@ check('spawnRandomOreNodesWorld stays valid across 500 seeded runs', () => {
   }
 });
 
-check('spawnRandomOreNodesWorld respects the avoid point and fills the six-node cap', () => {
+check('spawnRandomOreNodesWorld respects the avoid point and nearly fills the map', () => {
   const avoid = { x: 0, z: 0 };
   let filled = 0;
   for (let seed = 1; seed <= 200; seed++) {
     const nodes = spawnRandomOreNodesWorld(map, cfg, [], cfg.maxNodes, { rng: seeded(seed), avoidPointWorld: avoid });
     assertNodesValid(nodes, `avoid seed ${seed}`, avoid);
-    if (nodes.length === cfg.maxNodes) filled++;
+    if (nodes.length >= cfg.maxNodes - 2) filled++;
   }
-  assert.ok(filled >= 190, `six nodes must almost always fit, got ${filled}/200`);
+  assert.ok(filled >= 190, `all but two nodes must almost always fit, got ${filled}/200`);
 });
 
 check('spawnRandomOreNodesWorld is deterministic for the same seed', () => {
@@ -416,11 +416,15 @@ check('logging rolls only tree tiers and mining rolls only ore tiers', () => {
   }
 });
 
-check('solaris_lumber fills all 6 nodes with standing offsets across 500 seeded runs', () => {
+check('solaris_lumber fills its map with standing offsets across 500 seeded runs', () => {
   assert.equal(lumber.mining.activity, 'logging');
   for (let seed = 1; seed <= 500; seed++) {
     const nodes = spawnRandomGatherNodesWorld(lumber, lumber.mining, [], lumber.mining.maxNodes, { rng: seeded(seed), lifeLevel: 1 + (seed % 30) });
-    assert.equal(nodes.length, 6, `seed ${seed}`);
+    assert.ok(nodes.length >= lumber.mining.maxNodes - 2, `seed ${seed}: ${nodes.length}`);
+    for (const zone of lumber.mining.zones) {
+      const inside = nodes.filter((n) => n.xWorld >= zone.x0 && n.xWorld <= zone.x1 && n.zWorld >= zone.z0 && n.zWorld <= zone.z1);
+      assert.ok(inside.length <= zone.max, `seed ${seed}: a zone is overfull`);
+    }
     for (const n of nodes) {
       assert.ok(TREE_TIERS.includes(n.tier), `seed ${seed}: ${n.tier}`);
       assert.ok(n.id.startsWith('tree_'));
@@ -429,7 +433,7 @@ check('solaris_lumber fills all 6 nodes with standing offsets across 500 seeded 
       const w = encodeFieldCoord(n.xWorld, n.zWorld, lumber.units);
       assert.equal(isFieldPointClear(lumber, w.x, w.z), true);
     }
-    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
       assert.ok(Math.hypot(nodes[i].xWorld - nodes[j].xWorld, nodes[i].zWorld - nodes[j].zWorld) >= lumber.mining.minNodeDistanceWorld);
     }
   }

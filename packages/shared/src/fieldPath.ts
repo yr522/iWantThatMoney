@@ -13,6 +13,7 @@ interface NavGrid {
 
 /** Half-metre cells: fine enough to slip past props that stand in the middle of a metre. */
 const NAV_STEP = 0.5;
+const ELBOW = 0.14;
 const grids = new WeakMap<FieldMapDef, (NavGrid | undefined)[]>();
 
 function gridOf(map: FieldMapDef, floor: number): NavGrid {
@@ -34,6 +35,16 @@ function gridOf(map: FieldMapDef, floor: number): NavGrid {
 function clearLine(map: FieldMapDef, a: FieldPoint, b: FieldPoint): boolean {
   const u = map.units;
   return isFieldSegmentClear(map, Math.round(a.x * u), Math.round(a.z * u), Math.round(b.x * u), Math.round(b.z * u));
+}
+
+/** Clear with elbow room: walkers turn a little before or after each corner. */
+function roomyLine(map: FieldMapDef, a: FieldPoint, b: FieldPoint): boolean {
+  const d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  const nx = (-(b.z - a.z) / d) * ELBOW;
+  const nz = ((b.x - a.x) / d) * ELBOW;
+  return clearLine(map, a, b)
+    && clearLine(map, { x: a.x + nx, z: a.z + nz }, { x: b.x + nx, z: b.z + nz })
+    && clearLine(map, { x: a.x - nx, z: a.z - nz }, { x: b.x - nx, z: b.z - nz });
 }
 
 function nearestOpen(g: NavGrid, x: number, z: number, reach: number): number {
@@ -127,9 +138,14 @@ export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoi
         if (cc < 0 || rr < 0 || cc >= g.cols || rr >= g.rows) continue;
         const j = rr * g.cols + cc;
         if (!g.open[j] || done[j]) continue;
-        const next = cost[i] + (dr && dc ? 1.4142 : 1);
+        let next = cost[i] + (dr && dc ? 1.4142 : 1);
         // Thin ledges can run between two open cells, so each step is checked against the real colliders.
         if (next >= cost[j] || !clearLine(map, at(i), at(j))) continue;
+        // Tight squeezes are a last resort.
+        if (!roomyLine(map, at(i), at(j))) {
+          if (next + 3 >= cost[j]) continue;
+          next += 3;
+        }
         cost[j] = next;
         prev[j] = i;
         push(next + guess(j), j);
@@ -147,7 +163,7 @@ export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoi
   let here = from;
   for (let i = 0; i < cells.length;) {
     let far = i;
-    for (let j = i + 1; j < cells.length && j < i + 60; j++) if (clearLine(map, here, cells[j])) far = j;
+    for (let j = i + 1; j < cells.length && j < i + 60; j++) if (roomyLine(map, here, cells[j])) far = j;
     out.push(cells[far]);
     here = cells[far];
     i = far + 1;

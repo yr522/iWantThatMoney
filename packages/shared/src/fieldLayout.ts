@@ -420,6 +420,29 @@ export function floorIndexAt(layout: CompiledFieldLayout, x: number, z: number):
   return layout.floors.findIndex((f) => x >= f.minX && x <= f.minX + f.cols && z >= f.minZ && z <= f.minZ + f.rows);
 }
 
+/** Middle of the open water cell nearest to a point (never under a deck), within a few metres. */
+export function openWaterNear(layout: CompiledFieldLayout, x: number, z: number, reach = 4): FieldPoint | null {
+  const f = layout.floors[floorIndexAt(layout, x, z)];
+  if (!f) return null;
+  const at = (c: number, r: number) => c >= 0 && r >= 0 && c < f.cols && r < f.rows && f.kind[r * f.cols + c] === CELL_WATER && !f.bridge[r * f.cols + c];
+  const c0 = Math.floor(x - f.minX);
+  const r0 = Math.floor(z - f.minZ);
+  if (at(c0, r0)) return { x, z };
+  let best: FieldPoint | null = null;
+  let bestD = reach;
+  for (let r = r0 - Math.ceil(reach); r <= r0 + reach; r++) {
+    for (let c = c0 - Math.ceil(reach); c <= c0 + reach; c++) {
+      const p = { x: f.minX + c + 0.5, z: f.minZ + r + 0.5 };
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bestD && at(c, r)) {
+        best = p;
+        bestD = d;
+      }
+    }
+  }
+  return best;
+}
+
 /** The passage within reach of a world point, with the place it leads to. */
 export function warpNear(layout: CompiledFieldLayout, x: number, z: number, id?: string): { id: string; label: string; from: FieldPoint; to: FieldPoint } | null {
   for (const w of layout.warps) {

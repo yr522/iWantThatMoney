@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import {
   computeCastTarget,
+  openWaterNear,
   findWaterZoneAt,
   getFieldGroundY,
   isNearLakeShore,
@@ -376,8 +377,14 @@ export class FishingController {
       this.o.onNotice?.('물가 가까이에서 낚싯대를 던져 주세요.');
       return;
     }
-    this.bobberX = target.x;
-    this.bobberZ = target.z;
+    // Pools have rounded shores and decks across them: keep the float on open water.
+    const open = this.o.map.layout ? openWaterNear(this.o.map.layout, target.x, target.z) : target;
+    if (!open) {
+      this.o.onNotice?.('이쪽에는 던질 물이 없어요. 물가로 조금 옮겨 주세요.');
+      return;
+    }
+    this.bobberX = open.x;
+    this.bobberZ = open.z;
     this.castWaterY = target.waterY;
     const now = performance.now();
     this.castAtMs = now;

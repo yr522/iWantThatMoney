@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: [56daa3b](https://github.com/yr522/iWantThatMoney/commit/56daa3b) · 2026-12-22 · 2.5D 광장 기본화, 2층 광산·30m 벌목장(쓰러짐 연출)·소셜 농장·포코 NPC 대화창·2.5D 하트 이펙트 복원. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: [92e0e35](https://github.com/yr522/iWantThatMoney/commit/92e0e35) · 2026-12-22 · 차단 해제·서버 차단 적용, 2.5D 광장 기본화, 2층 광산·30m 벌목장(쓰러짐 연출)·소셜 농장·포코 NPC 대화창·2.5D 하트 이펙트 복원. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-22 · 차단 기능 보완과 저장·DB 버그 수정 (`work/block-fix`)
 
-> 작업 브랜치 `work/block-fix` (`main` 미병합 · 비공개 서버 미배포). 규칙은 [20-channels-reports-ranking.md](./20-channels-reports-ranking.md). DB 구조 변경 없음.
+> 작업 브랜치 `work/block-fix` (`92e0e35`, `main` 병합 및 비공개 서버 배포). 규칙은 [20-channels-reports-ranking.md](./20-channels-reports-ranking.md). DB 구조 변경 없음.
 
 - **차단 해제 추가 (`SettingsModal.tsx`)**: 차단은 되는데 푸는 화면이 없어 되돌릴 수 없었다. 「설정 → 차단한 사람」에 현재 이름과 「차단 해제」 버튼을 넣고, 차단하면 채팅창에 안내를 띄운다.
 - **서버가 차단을 적용 (`plaza.ts`, `party.ts`)**: 광장·방·파티 채팅과 지난 채팅을 차단한 사람에게 보내지 않는다. 자동 매칭과 방 목록에서도 서로 만나지 않는다. 전에는 광장 채팅만 화면에서 가렸고 파티 채팅은 그대로 보였다.

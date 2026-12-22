@@ -8,6 +8,7 @@ import {
   decodeFieldCoord, encodeFieldCoord, getFieldGroundSample, isFieldPointClear,
   type FieldBridgeDef, type FieldMapDef,
 } from './field25d.js';
+import { warpNear, type FieldGatherZone } from './fieldLayout.js';
 import type { ItemRarity } from './types.js';
 
 export const LIFE_MAX_LEVEL = 30;
@@ -304,6 +305,8 @@ export interface FieldMiningConfig {
   respawnRetrySec: number;
   /** Optional central north-south road exclusion half-width (splits spawns into left/right zones). */
   roadHalfWidthWorld?: number;
+  /** Areas nodes grow in, each with its own cap. Without them nodes grow anywhere inside the bounds. */
+  zones?: readonly FieldGatherZone[];
 }
 
 export const gatherPowerForLifeLevel = miningPowerForLifeLevel;
@@ -368,6 +371,23 @@ export function findStandingPointForNodeWorld(map: FieldMapDef, xWorld: number, 
   return null;
 }
 
+const inZone = (g: FieldGatherZone, n: GatherNodeState) => n.xWorld >= g.x0 && n.xWorld <= g.x1 && n.zWorld >= g.z0 && n.zWorld <= g.z1;
+
+function emptiestZone(zones: readonly FieldGatherZone[], nodes: readonly GatherNodeState[], rng: () => number): FieldGatherZone | null {
+  let best: FieldGatherZone | null = null;
+  let bestShare = 1;
+  const offset = Math.floor(rng() * zones.length);
+  for (let i = 0; i < zones.length; i++) {
+    const g = zones[(i + offset) % zones.length];
+    const share = nodes.reduce((sum, n) => sum + (inZone(g, n) ? 1 : 0), 0) / g.max;
+    if (share < bestShare) {
+      best = g;
+      bestShare = share;
+    }
+  }
+  return best;
+}
+
 export interface SpawnOreOptions {
   lifeLevel?: number;
   rng?: () => number;
@@ -414,14 +434,20 @@ export function spawnRandomGatherNodesWorld(
   const placed: GatherNodeState[] = [];
   const total = Math.max(0, Math.floor(countToAdd));
   for (let n = 0; n < total; n++) {
+    // The emptiest area (by share of its cap) gets the next node, so every corner of a big field stays worth a visit.
+    const area = cfg.zones && emptiestZone(cfg.zones, [...existingNodes, ...placed], rng);
+    if (cfg.zones && !area) break;
     for (let attempt = 0; attempt < attempts; attempt++) {
-      const wire = encodeFieldCoord(loX + rng() * (hiX - loX), loZ + rng() * (hiZ - loZ), u);
+      const wire = area
+        ? encodeFieldCoord(area.x0 + rng() * (area.x1 - area.x0), area.z0 + rng() * (area.z1 - area.z0), u)
+        : encodeFieldCoord(loX + rng() * (hiX - loX), loZ + rng() * (hiZ - loZ), u);
       const x = wire.x / u;
       const z = wire.z / u;
       if (x < loX || x > hiX || z < loZ || z > hiZ) continue;
       if (!isFieldPointClear(map, wire.x, wire.z)) continue;
       if (cfg.roadHalfWidthWorld && Math.abs(x) < cfg.roadHalfWidthWorld) continue;
       if (getFieldGroundSample(map, x, z).onRamp) continue;
+      if (map.layout && warpNear(map.layout, x, z)) continue;
       if (!findStandingPointForNodeWorld(map, x, z)) continue;
       if (Math.hypot(x - spawn.x, z - spawn.z) < cfg.spawnExclusionRadiusWorld) continue;
       if (opts.avoidPointWorld && Math.hypot(x - opts.avoidPointWorld.x, z - opts.avoidPointWorld.z) < cfg.playerAvoidRadiusWorld) continue;

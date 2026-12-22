@@ -6,9 +6,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, isAllowedWhileHunting,
-  createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
+  createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
-  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
+  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
@@ -24,6 +24,8 @@ import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from 
 import { hashSecret } from './secrets.js';
 
 const TICK_MS = 100;
+/** Metres in front of a passage where people come out, so they do not step right back into it. */
+const WARP_ARRIVE_AHEAD = 1.4;
 export const HEARTBEAT_MS = 30_000;
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const CHAT_HISTORY = 20;
@@ -440,6 +442,21 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
   }
 
+  /** Takes a player through a passage to another floor of the same field, if they stand at it. */
+  function warpFloor(p: Player, msg: Record<string, unknown>) {
+    const { id } = p.snapshot;
+    if (parties.inCombatView(id) || !isOutdoor25D(p) || msg.placeSeq !== p.placeSeq || typeof msg.warp !== 'string') return;
+    const map: FieldMapDef = FIELD_MAPS[p.fieldId];
+    const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
+    if (!hit || !p.limits.other.take()) return;
+    const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round((hit.to.z + WARP_ARRIVE_AHEAD) * map.units) });
+    resetMotionForPlace(p);
+    Object.assign(p.snapshot, { x: to.x, y: to.z });
+    p.moveState = createFieldMoveState(map, to.x, to.z, now());
+    p.moved = true;
+    tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
+  }
+
   /** One hunt at a time. A run that began while the player was calling it off is ended instead. */
   function freeToHunt(p: Player, request: unknown): boolean {
     if (parties.begun(p.snapshot.id) && mayNot(p, 'startHunt')) {
@@ -495,6 +512,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       else tell(p, { type: 'inn_refused', reason: 'ended' });
     } else if (msg.type === 'field_enter') {
       enterField(p, msg);
+    } else if (msg.type === 'field_warp') {
+      warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
       if (parties.inCombatView(s.id)) return;
       moveTo(p, 0);

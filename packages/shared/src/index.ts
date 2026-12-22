@@ -8,6 +8,8 @@ export * from './skills.js';
 export * from './combatPower.js';
 export * from './plazaSnapshot.js';
 export * from './field25d.js';
+export * from './fieldLayout.js';
+export * from './fieldPath.js';
 export * from './life.js';
 export * from './farm.js';
 export * from './crowdControl.js';

@@ -1114,6 +1114,7 @@ export function App({ online }: AppProps) {
         getProfile: () => profile,
         patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
       },
+      onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
       onEmoteClear: () => netRef.current?.sendEmote(null),
       onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {
         setPhotoMode(false);

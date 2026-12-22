@@ -13,6 +13,7 @@
  *   plus its static image assets.
  */
 
+import type { CompiledFieldLayout } from './fieldLayout.js';
 import type { FieldFishingConfig, FieldMiningConfig } from './life.js';
 
 export type FieldMode = 'legacy2d' | 'field25d';
@@ -246,6 +247,8 @@ export interface FieldMapDef {
   fishing?: FieldFishingConfig;
   /** Optional multi-level platforms and 3D ramps (experimental 2F support). */
   terrain?: FieldTerrainDef;
+  /** Multi-floor grid layout (docs/29-field-quality.md). Fields without one are a single open rectangle. */
+  layout?: CompiledFieldLayout;
 }
 
 export function getFieldGroundSample(

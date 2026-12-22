@@ -596,6 +596,11 @@ export class PlazaNetworkClient {
     this.send({ type: 'watch', list });
   }
 
+  /** Asks to go through a passage to another floor of the current field. The answer is a `place` message. */
+  public warpFloor(warp: string): boolean {
+    return this.send({ type: 'field_warp', warp, placeSeq: this.placeSeq });
+  }
+
   /**
    * Asks the server to move this player to another outdoor field. The answer arrives as a `place` message
    * (or `onFieldRefused`). Returns false when the request could not be sent.

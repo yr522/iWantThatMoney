@@ -435,11 +435,18 @@ export class HuntEngine implements Fighter {
 
   /** The server's word on this run: its name and how long it has left (it may have begun in another tab). */
   setClock({ huntId, remainingMs }: HuntClock) {
-    if (huntId !== this.huntId) this.summaryPaid = 0;
+    const clampedRemaining = Math.min(MAX_HUNT_DURATION_MS, Math.max(0, remainingMs));
+    const elapsedSec = (MAX_HUNT_DURATION_MS - clampedRemaining) / 1000;
+    if (huntId !== this.huntId) {
+      this.summaryPaid = 0;
+      this.activeSec = elapsedSec;
+    } else {
+      this.activeSec = Math.max(this.activeSec, elapsedSec);
+    }
     // The party's dungeon began with this hunt, before the server's word on it arrived.
     if (this.lastShared && this.sharedHuntId === null) this.sharedHuntId = huntId;
     this.huntId = huntId;
-    this.timeLeftMs = Math.min(MAX_HUNT_DURATION_MS, Math.max(0, remainingMs));
+    this.timeLeftMs = clampedRemaining;
   }
 
   /** Seconds the run has left before its 12 hours are up. */

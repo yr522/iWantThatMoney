@@ -14,7 +14,7 @@
   user-select: none;
 }
 .mi-window {
-  --c: calc(min(95vw, 138dvh, 1420px) / 1200);
+  --c: calc(min(95vw, 138dvh, 1420px) * 0.7 / 1200);
   --mi-paper: var(--ui-panel-solid);
   --mi-red: var(--ui-point);
   position: relative;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  adjustPotionStock, applyHuntGain, createEmptyGear, DungeonWorld, DUNGEON_ZONES, KILLS_PER_BOSS, REVIVE_SEC, WIPE_KILLS_TO_BOSS,
-  type CharacterProfile, type OwedKill, type StarterClassId,
+  addAutoKill, addPaidMark, adjustPotionStock, applyHuntGain, createEmptyGear, decodeAutoKillSummary, DungeonWorld, DUNGEON_ZONES, encodeAutoKillSummary,
+  HUNT_PAID_MARKS_MAX, KILL_SUMMARIES_MAX, KILLS_PER_BOSS, killSummariesCount, MAX_HUNT_DURATION_SEC, paidUpTo, REVIVE_SEC, trimKillSummariesBy, trimKillSummary,
+  WIPE_KILLS_TO_BOSS,
+  type AutoKillSummary, type CharacterProfile, type OwedKill, type StarterClassId,
 } from '@moratorium/shared';
 
 // The engine needs no page, but its sounds look for the browser's storage once.
@@ -16,7 +18,7 @@ const hero = (classId: StarterClassId, level: number, more: Partial<CharacterPro
   }) as unknown as CharacterProfile;
 
 function start(profile: CharacterProfile, zone: keyof typeof DUNGEON_ZONES = 'zone0_meadow', party = false) {
-  const state = { profile, sent: [] as any[], lost: 0, now: 0 };
+  const state = { profile, sent: [] as any[], lost: 0, limits: 0, now: 0 };
   const engine = new HuntEngine(
     zone,
     {
@@ -30,6 +32,7 @@ function start(profile: CharacterProfile, zone: keyof typeof DUNGEON_ZONES = 'zo
       buyPotions: (id, qty, cost) => (state.profile = { ...adjustPotionStock(state.profile, id, qty), gold: state.profile.gold - cost }),
       send: (message) => (state.sent.push(message), true),
       onPartyLost: () => state.lost++,
+      onTimeLimit: () => state.limits++,
     },
     party ? { seat: 0, members: [{ id: 'b', seat: 1, nickname: '친구', classId: 'knight', appearance: {} as any, art: {} }] } : undefined,
   );
@@ -176,6 +179,131 @@ describe('hunt engine', () => {
     engine.receiveKills([kill(3), kill(4)]);
     assert.equal(engine.totals.kills, 4, 'what the server still owed when the hunt ended');
     assert.ok(state.profile.exp > 0 || state.profile.level > 10);
+  });
+});
+
+describe('12-hour limit', () => {
+  it('stops at the time the server gave, sleep included, and says so once', () => {
+    const { engine, state, run } = start(hero('knight', 10));
+    engine.setClock({ huntId: 'run', startedAt: 0, remainingMs: 70_000 });
+    run(60);
+    assert.equal(state.limits, 0);
+    const kills = engine.totals.kills;
+    assert.ok(kills > 0);
+    // The computer slept: not fought, but the time still passed.
+    engine.advance((state.now += 20_000));
+    assert.equal(state.limits, 1);
+    run(60);
+    assert.deepEqual([state.limits, engine.totals.kills], [1, kills], 'nothing more is earned');
+  });
+
+  it('has the full 12 hours without a word from the server', () => {
+    const { engine } = start(hero('knight', 10));
+    assert.equal(engine.remainingSec, MAX_HUNT_DURATION_SEC);
+  });
+});
+
+describe('kills made while away', () => {
+  const summary = (huntId: string, fromN: number, mobs: number, bosses = 0): AutoKillSummary => ({
+    huntId, zoneId: 'zone0_meadow', fromN, toN: fromN + mobs + bosses - 1,
+    buckets: [{ isBoss: false, size: 2, rewardScale: 1, count: mobs }, ...(bosses ? [{ isBoss: true, size: 2 as const, rewardScale: 1, count: bosses }] : [])],
+  });
+
+  it('pays each kill with its own loot roll, in one go, and only once', () => {
+    const { engine, state } = start(hero('knight', 10, { autoDismantleBelowRare: true }));
+    engine.setClock({ huntId: 'run', startedAt: 0, remainingMs: 1e7 });
+    assert.equal(engine.applyKillSummary(summary('run', 1, 400, 40)), 440);
+    assert.deepEqual([engine.totals.kills, engine.totals.bossKills], [440, 40]);
+    assert.ok(state.profile.gold > 0 && state.profile.exp + state.profile.level > 10);
+    assert.ok(state.profile.inventory!.every((i) => i.rarity !== 'common' && i.rarity !== 'uncommon'), 'auto-dismantle as in the fight');
+    assert.ok(engine.totals.stones > 0, 'loot was rolled');
+    assert.equal(engine.paidKillN, 440);
+    engine.applyKillSummary(summary('run', 1, 400, 40));
+    assert.equal(engine.totals.kills, 440, 'told again: nothing more');
+    engine.applyKillSummary(summary('run', 401, 50));
+    assert.equal(engine.totals.kills, 450, 'only what was not paid yet');
+  });
+
+  it('skips kills the party already told of, which are paid when shown', () => {
+    const { engine } = start(hero('knight', 10), 'zone0_meadow', true);
+    engine.setClock({ huntId: 'run', startedAt: 0, remainingMs: 1e7 });
+    const kill = (n: number): OwedKill => ({ n, t: 0, x: 500, y: 430, isBoss: false, size: 2, rewardScale: 1 });
+    engine.receiveKills([kill(1), kill(2)]);
+    engine.applyKillSummary(summary('run', 1, 5));
+    assert.equal(engine.totals.kills, 3);
+    engine.stop();
+    assert.equal(engine.totals.kills, 5, 'each kill once');
+  });
+
+  it('pays a summary of another run in full', () => {
+    const { engine } = start(hero('knight', 10));
+    engine.setClock({ huntId: 'now', startedAt: 0, remainingMs: 1e7 });
+    engine.applyKillSummary(summary('before', 3, 7));
+    assert.equal(engine.totals.kills, 7);
+  });
+
+  it('cuts off exactly what was paid', () => {
+    const s = summary('run', 1, 4, 1);
+    assert.deepEqual(trimKillSummary(s, 2), { huntId: 'run', zoneId: 'zone0_meadow', fromN: 3, toN: 5, buckets: [{ isBoss: false, size: 2, rewardScale: 1, count: 2 }, { isBoss: true, size: 2, rewardScale: 1, count: 1 }] });
+    assert.equal(trimKillSummary(s, 5), undefined);
+    assert.deepEqual(decodeAutoKillSummary(encodeAutoKillSummary(s)), s);
+    assert.equal(decodeAutoKillSummary({ ...encodeAutoKillSummary(s), t: 9 }), null, 'counts must add up');
+    assert.equal(decodeAutoKillSummary({ ...encodeAutoKillSummary(s), z: 'nowhere' }), null, 'a zone that exists');
+  });
+
+  it('keeps a gap apart and every hunt on its own until a mark pays it', () => {
+    const kill = { isBoss: false, size: 2 as const, rewardScale: 1 };
+    const list: AutoKillSummary[] = [];
+    for (const n of [1, 2, 3, 6, 7]) addAutoKill(list, 'run', 'zone0_meadow', n, kill);
+    addAutoKill(list, 'next', 'zone1_forest', 1, kill);
+    assert.deepEqual(list.map((s) => [s.huntId, s.fromN, s.toN]), [['run', 1, 3], ['run', 6, 7], ['next', 1, 1]]);
+    assert.equal(killSummariesCount(list), 6);
+    const left = trimKillSummariesBy(list, [{ huntId: 'run', n: 6 }]);
+    assert.deepEqual(left.map((s) => [s.huntId, s.fromN, s.toN]), [['run', 7, 7], ['next', 1, 1]], 'other hunts stay');
+    assert.equal(list.length, 3, 'never changes what it was given');
+    for (let n = 10; n < 10 + KILL_SUMMARIES_MAX * 2; n += 2) addAutoKill(list, 'run', 'zone0_meadow', n, kill);
+    assert.equal(list.length, KILL_SUMMARIES_MAX, 'bounded');
+  });
+
+  it('marks paid kills per hunt, newest last and bounded', () => {
+    let marks = addPaidMark(undefined, 'a', 3);
+    marks = addPaidMark(marks, 'b', 1);
+    marks = addPaidMark(marks, 'a', 2);
+    assert.deepEqual(marks, [{ huntId: 'a', n: 3 }, { huntId: 'b', n: 1 }], 'never goes back');
+    marks = addPaidMark(marks, 'a', 5);
+    assert.deepEqual(marks.map((m) => m.huntId), ['b', 'a']);
+    assert.deepEqual([paidUpTo(marks, 'a'), paidUpTo(marks, 'c'), paidUpTo({ huntId: 'a', n: 9 } as never, 'a')], [5, 0, 0]);
+    for (let i = 0; i < HUNT_PAID_MARKS_MAX + 3; i++) marks = addPaidMark(marks, `h${i}`, 1);
+    assert.equal(marks.length, HUNT_PAID_MARKS_MAX);
+  });
+});
+
+describe('party connection', () => {
+  // No news ever arrives here, so the party's silence grows the whole time.
+  it('never gives up the party while the connection is lost, only after silence while connected', () => {
+    const { engine, state, run } = start(hero('knight', 10), 'zone0_meadow', true);
+    engine.connected = false;
+    engine.offline = true;
+    run(120);
+    assert.equal(state.lost, 0, 'the server fights on and keeps the place');
+    engine.connected = true;
+    engine.offline = false;
+    run(30);
+    assert.equal(state.lost, 0, 'just back: the silence before does not count');
+    run(30);
+    assert.equal(state.lost, 1);
+  });
+
+  it('goes on with a fall the server counted, and gets up when its time is up', () => {
+    const { engine, run } = start(hero('knight', 10), 'zone0_meadow', true);
+    engine.syncSelf({ hp: 0, reviveInMs: 10_000 });
+    assert.equal(engine.reviveIn, 10);
+    run(9);
+    assert.ok(engine.reviveIn !== null && engine.reviveIn < 1.5);
+    run(1.5);
+    assert.equal(engine.reviveIn, null);
+    engine.syncSelf({ hp: 0.5, reviveInMs: 0 });
+    assert.ok(engine.reviveIn === null && Math.abs(engine.hp - engine.maxHp / 2) <= 1);
   });
 });
 

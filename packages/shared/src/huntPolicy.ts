@@ -43,3 +43,11 @@ export type GameAction = keyof typeof ALLOWED_WHILE_HUNTING;
 
 export const isAllowedWhileHunting = (action: GameAction): boolean => ALLOWED_WHILE_HUNTING[action];
 export const HUNTING_REFUSAL = '전투 중에는 할 수 없어요. 전투를 끝낸 뒤에 해 주세요.';
+
+/**
+ * One hunt lasts at most this long from its start, wall-clock: with the tab open, closed, or fought by the server
+ * (docs/27-background-hunt.md §3-7). The game and the server both end it here.
+ */
+export const MAX_HUNT_DURATION_SEC = 12 * 3600;
+export const MAX_HUNT_DURATION_MS = MAX_HUNT_DURATION_SEC * 1000;
+export const HUNT_TIME_LIMIT_NOTICE = '12시간 자동전투 한도에 도달해 전투가 종료되었어요. 보상을 확인한 뒤 다시 전투를 시작해 주세요.';

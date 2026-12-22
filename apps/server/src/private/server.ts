@@ -36,16 +36,18 @@ export async function startServer(config: Config, options: PlazaOptions = {}) {
       port: (server.address() as AddressInfo).port,
       async stop() {
         clearInterval(sweepTimer);
-        opened.close();
+        // Runs on the server are stored before the database closes.
+        const stored = opened.close();
         const closed = new Promise<void>((resolve) => server.close(() => resolve()));
         const force = setTimeout(() => server.closeAllConnections(), 5_000);
         await closed;
         clearTimeout(force);
+        await stored;
         await closeDb();
       },
     };
   } catch (err) {
-    plaza?.close();
+    await plaza?.close();
     await closeDb();
     throw err;
   }

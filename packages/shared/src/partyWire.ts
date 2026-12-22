@@ -1,6 +1,7 @@
 import { ARENA_W, ROAD_BOTTOM_Y, ROAD_TOP_Y, type PartySize, type WorldEnemy, type WorldEvent } from './dungeonWorld.js';
+import { DUNGEON_ZONES } from './gameData.js';
 import { getSkillDef } from './skills.js';
-import type { SkillCrowdControl, StarterClassId } from './types.js';
+import type { DungeonZoneId, SkillCrowdControl, StarterClassId } from './types.js';
 
 /**
  * Messages of a matched party's shared dungeon (docs/18-party-combat.md §2), ten a second each way.
@@ -62,6 +63,8 @@ export interface PartyAct {
   heal: number;
   /** The last OwedKill that was paid out here. */
   paid: number;
+  /** While down: how long until getting up, so the server keeps counting from there if the connection drops. */
+  reviveMs?: number;
 }
 
 export function encodeAct(a: PartyAct): object {
@@ -76,6 +79,7 @@ export function encodeAct(a: PartyAct): object {
     a: a.attacks || undefined,
     g: a.heal ? Math.round(a.heal * 1000) / 1000 : undefined,
     k: a.paid || undefined,
+    r: a.down && a.reviveMs !== undefined ? Math.max(0, Math.round(a.reviveMs)) : undefined,
   };
 }
 
@@ -117,6 +121,8 @@ export function decodeAct(raw: Record<string, unknown>, classId: StarterClassId)
     attacks: typeof raw.a === 'number' ? clamp(Math.floor(raw.a) || 0, 0, MAX_ATTACKS) : 0,
     heal,
     paid: Number.isSafeInteger(raw.k) ? (raw.k as number) : 0,
+    // Bounded by the caller, who knows how long anyone stays down.
+    reviveMs: down === 1 && typeof raw.r === 'number' && Number.isFinite(raw.r) ? Math.max(0, raw.r) : undefined,
   };
 }
 
@@ -143,6 +149,170 @@ export const encodeOwedKills = (kills: readonly OwedKill[]): string =>
 
 export const decodeOwedKills = (raw: Record<string, unknown>): OwedKill[] =>
   (raw.k as number[][]).map(([n, t, x, y, boss, size, rewardScale]) => ({ n, t, x, y, isBoss: boss === 1, size: size as PartySize, rewardScale }));
+
+// ---------- kills made while the player was away (docs/27-background-hunt.md §3-7) ----------
+
+/** Kills in a row that pay the same. */
+export interface AutoKillBucket {
+  isBoss: boolean;
+  size: PartySize;
+  rewardScale: number;
+  count: number;
+}
+
+/**
+ * The kills `fromN` to `toN` of one player's numbering (the same as OwedKill.n), in the order they happened. Kept in
+ * order so that whatever part was already paid can be cut off exactly; rows only grow when the kind of kill changes.
+ */
+export interface AutoKillSummary {
+  huntId: string;
+  /** Where they were made: a summary may be paid after its hunt is over, or while another one runs. */
+  zoneId: DungeonZoneId;
+  fromN: number;
+  toN: number;
+  buckets: AutoKillBucket[];
+}
+
+/** Why the server ended a hunt without the player asking, for a game that was not connected at that moment. */
+export type HuntEndReason = 'time_limit';
+
+/** A character's hunt as the server stores it (`characters.active_hunt`); null when there is none. */
+export interface ActiveHuntRecord {
+  huntId: string;
+  zoneId: DungeonZoneId;
+  /** Server clock, ms since 1970. The 12-hour limit counts from here. */
+  startedAt: number;
+  /** Every kill of this hunt up to this number is in a saved character. */
+  paidKillN: number;
+  /**
+   * Kills not in a saved character yet, of this hunt and of earlier ones, oldest first (at most KILL_SUMMARIES_MAX).
+   * A kill leaves only with the save that includes its reward (docs/27-background-hunt.md §3-7).
+   */
+  unpaidSummaries?: AutoKillSummary[];
+  /** The hunt is over; only `unpaidSummaries` are still to be paid. */
+  endedAt?: number;
+  /** Set when the server ended it by itself; told once to the next game that connects. */
+  endedReason?: HuntEndReason;
+}
+
+/** How long a hunt has left, as the server tells the game when it starts or resumes. */
+export interface HuntClock {
+  huntId: string;
+  startedAt: number;
+  remainingMs: number;
+}
+
+/** The last kill of a server-numbered hunt whose reward a character state includes. */
+export interface HuntPaidMark {
+  huntId: string;
+  n: number;
+}
+
+/** Summaries kept for one character. Only reached when saves keep failing while the connection keeps dropping. */
+export const KILL_SUMMARIES_MAX = 16;
+/** Marks a character state carries: one for every hunt that can still have unpaid kills. */
+export const HUNT_PAID_MARKS_MAX = KILL_SUMMARIES_MAX;
+
+export const killSummaryCount = (s: AutoKillSummary | null | undefined): number => (s ? s.toN - s.fromN + 1 : 0);
+export const killSummariesCount = (list: readonly AutoKillSummary[] | null | undefined): number =>
+  (list ?? []).reduce((n, s) => n + killSummaryCount(s), 0);
+
+/**
+ * Adds kill number `n` of `huntId` to `list` (changed in place, and returned): to the last summary when it comes right
+ * after it, otherwise as a new one. Beyond KILL_SUMMARIES_MAX the oldest goes.
+ */
+export function addAutoKill(
+  list: AutoKillSummary[], huntId: string, zoneId: DungeonZoneId, n: number, kill: Pick<AutoKillBucket, 'isBoss' | 'size' | 'rewardScale'>,
+): AutoKillSummary[] {
+  let s = list[list.length - 1];
+  if (!s || s.huntId !== huntId || s.toN + 1 !== n) {
+    s = { huntId, zoneId, fromN: n, toN: n - 1, buckets: [] };
+    list.push(s);
+    if (list.length > KILL_SUMMARIES_MAX) list.shift();
+  }
+  const rewardScale = round1(kill.rewardScale);
+  const last = s.buckets[s.buckets.length - 1];
+  if (last && last.isBoss === kill.isBoss && last.size === kill.size && last.rewardScale === rewardScale) last.count++;
+  else s.buckets.push({ isBoss: kill.isBoss, size: kill.size, rewardScale, count: 1 });
+  s.toN = n;
+  return list;
+}
+
+/** What is left after every kill up to `paidN` was paid. Never changes `summary`. */
+export function trimKillSummary(summary: AutoKillSummary | null | undefined, paidN: number): AutoKillSummary | undefined {
+  if (!summary || paidN >= summary.toN) return undefined;
+  if (paidN < summary.fromN) return summary;
+  let drop = paidN - summary.fromN + 1;
+  const buckets: AutoKillBucket[] = [];
+  for (const b of summary.buckets) {
+    if (drop >= b.count) {
+      drop -= b.count;
+      continue;
+    }
+    buckets.push({ ...b, count: b.count - drop });
+    drop = 0;
+  }
+  return { ...summary, fromN: paidN + 1, buckets };
+}
+
+/** `list` after every kill of `huntId` up to `paidN` was paid; other hunts' summaries stay. Never changes `list`. */
+export function trimKillSummaries(list: readonly AutoKillSummary[] | null | undefined, huntId: string, paidN: number): AutoKillSummary[] {
+  return (list ?? []).flatMap((s) => {
+    const left = s.huntId === huntId ? trimKillSummary(s, paidN) : s;
+    return left ? [left] : [];
+  });
+}
+
+/** `list` without what `marks` say was paid. */
+export const trimKillSummariesBy = (list: readonly AutoKillSummary[] | null | undefined, marks: readonly HuntPaidMark[] | null | undefined): AutoKillSummary[] =>
+  (marks ?? []).reduce<AutoKillSummary[]>((left, m) => trimKillSummaries(left, m.huntId, m.n), [...(list ?? [])]);
+
+/** The last kill of `huntId` that `marks` say was paid; 0 for none. */
+export const paidUpTo = (marks: readonly HuntPaidMark[] | null | undefined, huntId: string): number =>
+  (Array.isArray(marks) ? marks : []).find((m) => m.huntId === huntId)?.n ?? 0;
+
+/** `marks` with the kills of `huntId` paid up to `n`: the newest hunt last, the oldest dropped beyond the limit. */
+export function addPaidMark(marks: readonly HuntPaidMark[] | null | undefined, huntId: string, n: number): HuntPaidMark[] {
+  // A state stored on the device by an older build may hold something else here.
+  const before = Array.isArray(marks) ? marks : [];
+  if (n <= paidUpTo(before, huntId)) return [...before];
+  return [...before.filter((m) => m.huntId !== huntId), { huntId, n }].slice(-HUNT_PAID_MARKS_MAX);
+}
+
+export const encodeAutoKillSummary = (s: AutoKillSummary) =>
+  ({ h: s.huntId, z: s.zoneId, f: s.fromN, t: s.toN, b: s.buckets.map((b) => [+b.isBoss, b.size, b.rewardScale, b.count]) });
+export const encodeKillSummaries = (list: readonly AutoKillSummary[] | null | undefined) => (list ?? []).map(encodeAutoKillSummary);
+
+/** Reads a list of summaries; whatever is not a consistent one is left out. */
+export const decodeKillSummaries = (raw: unknown): AutoKillSummary[] =>
+  (Array.isArray(raw) ? raw.slice(0, KILL_SUMMARIES_MAX * 2) : []).flatMap((s) => {
+    const summary = decodeAutoKillSummary(s);
+    return summary ? [summary] : [];
+  });
+
+/** Reads a summary from the server or the database; null when it is not a consistent one. */
+export function decodeAutoKillSummary(raw: unknown): AutoKillSummary | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  // Either the compact wire form or the stored object.
+  const huntId = r.h ?? r.huntId;
+  const zoneId = r.z ?? r.zoneId;
+  const fromN = r.f ?? r.fromN;
+  const toN = r.t ?? r.toN;
+  const rows = r.b ?? r.buckets;
+  if (typeof huntId !== 'string' || !Number.isSafeInteger(fromN) || !Number.isSafeInteger(toN) || !Array.isArray(rows)) return null;
+  if (typeof zoneId !== 'string' || !Object.hasOwn(DUNGEON_ZONES, zoneId)) return null;
+  const buckets: AutoKillBucket[] = [];
+  for (const row of rows) {
+    const [boss, size, rewardScale, count] = Array.isArray(row) ? row : [row?.isBoss ? 1 : 0, row?.size, row?.rewardScale, row?.count];
+    if (![1, 2, 3, 4].includes(size) || typeof rewardScale !== 'number' || !Number.isFinite(rewardScale) || rewardScale <= 0) return null;
+    if (!Number.isSafeInteger(count) || count <= 0) return null;
+    buckets.push({ isBoss: boss === 1 || boss === true, size, rewardScale, count });
+  }
+  const total = buckets.reduce((n, b) => n + b.count, 0);
+  if ((fromN as number) < 1 || total !== (toN as number) - (fromN as number) + 1) return null;
+  return { huntId, zoneId: zoneId as DungeonZoneId, fromN: fromN as number, toN: toN as number, buckets };
+}
 
 export interface SeatView {
   seat: Seat;

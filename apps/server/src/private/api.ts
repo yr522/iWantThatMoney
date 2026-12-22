@@ -1,7 +1,7 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type GameAction, type QuestState, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -31,7 +31,11 @@ const characterBody = z.object({
 
 const playing = { playId: z.uuid() };
 const versioned = { ...playing, version: z.number().int().min(1) };
-const saveBody = z.object({ ...versioned, saveId: z.uuid(), profile: z.unknown() });
+const saveBody = z.object({
+  ...versioned, saveId: z.uuid(), profile: z.unknown(),
+  /** Per server-run hunt, the last kill whose reward `profile` includes. */
+  hunts: z.array(z.object({ huntId: z.string().min(1).max(64), n: z.number().int().min(1) })).max(HUNT_PAID_MARKS_MAX).optional(),
+});
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
 const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
@@ -155,6 +159,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   app.post('/api/play/start', route(async (req, res) => {
     const { playId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
+    // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
     plaza.disconnect(character.accountId, 'replaced', playId);
     res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id) });
   }));
@@ -168,6 +173,8 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     }
     const saved = await saveCharacter(db, readSessionCookie(config, req), { ...body, profile: checked.profile });
     plaza.refresh(saved);
+    // Only now, with the rewards stored, may the server forget the kills they pay for.
+    if (body.hunts?.length) plaza.huntPaid(saved.id, body.hunts);
     res.json({ version: saved.version });
   }));
 

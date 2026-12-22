@@ -130,8 +130,10 @@ export class OnlineSession implements ArtServer {
         this.status = [status, err];
         this.statusListener(status, err);
       },
-      send: async ({ saveId, version: v, data }) =>
-        (await api<{ version: number }>('/api/character/save', { playId, version: v, saveId, profile: data }, 20_000)).version,
+      // The marks of paid hunt kills go with the state that includes them, and are kept apart from the stored character.
+      // Only this save tells the server they were paid: it forgets them in the same write that stores the rewards.
+      send: async ({ saveId, version: v, data: { huntPaid, ...data } }) =>
+        (await api<{ version: number }>('/api/character/save', { playId, version: v, saveId, profile: data, hunts: Array.isArray(huntPaid) && huntPaid.length ? huntPaid : undefined }, 20_000)).version,
     });
   }
 

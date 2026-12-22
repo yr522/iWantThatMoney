@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import type { BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, ReportReason } from '@moratorium/shared';
+import type { ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, ReportReason } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
-export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt'> & {
+export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt' | 'huntPaid'> & {
   quests?: QuestState;
 };
 
@@ -56,6 +56,11 @@ export const characters = pgTable(
     updatedAt: at('updated_at').notNull().defaultNow(),
     /** Last save, play start or plaza exit. Offline rewards count from here. */
     lastSeenAt: at('last_seen_at').notNull().defaultNow(),
+    /**
+     * The hunt going on, or one that ended with kills still to be paid (docs/27-background-hunt.md §3-7). One value per
+     * character, overwritten in place and set back to null when it is over, so it never grows.
+     */
+    activeHunt: jsonb('active_hunt').$type<ActiveHuntRecord | null>(),
   },
   (t) => [check('characters_version_check', sql`${t.version} > 0`)],
 );

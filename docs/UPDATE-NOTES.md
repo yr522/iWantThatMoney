@@ -5,6 +5,10 @@
 
 ---
 
+### 2026-12-22 · 2.5D 광장 기본값 전환 (`work/plaza-25d-default`)
+
+- **2.5D 광장 기본 활성화 (`apps/client/src/game/plazaFeatureFlag.ts`)**: `isPlaza25DRequested()` 기본 반환값을 `true`로 변경하여 `?plaza=25d` 쿼리 없이도 2.5D Three.js 광장이 기본으로 열리도록 했다. 구버전 2D 광장 폴백은 `?plaza=2d` 또는 `VITE_PLAZA_25D=0`으로 유지된다.
+
 ### 2026-12-22 · 소셜 농장 & 2.5D 잔광 소셜 농장 (`work/farm-impl`)
 
 > 작업 브랜치 `work/farm-impl` (`work/farm-design` `ec45d69` 기준, `main` 미병합 · 비공개 서버 미배포). 상세 수치·규칙은 [26-farm-design.md](./26-farm-design.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md#22-농장-임시-수치-2026-12-22-workfarm-impl-구현-반영).

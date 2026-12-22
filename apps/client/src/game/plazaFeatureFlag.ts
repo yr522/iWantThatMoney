@@ -1,10 +1,10 @@
 /**
- * Feature flag for opting into the 2.5D Three.js outdoor field engine (docs/24-plaza-25d.md §4).
+ * Feature flag for the 2.5D Three.js outdoor field engine (docs/24-plaza-25d.md §4).
  *
  * Priority:
  * 1. URL query override (`?plaza=25d` / `?plaza=2d`)
- * 2. Build-time env (`VITE_PLAZA_25D=1`)
- * 3. Default `false` (legacy 2D Pixi plaza remains the safe baseline until staged rollout)
+ * 2. Build-time env (`VITE_PLAZA_25D=0` / `VITE_PLAZA_25D=1`)
+ * 3. Default `true` (2.5D Three.js outdoor field is the default; use `?plaza=2d` for legacy 2D fallback)
  */
 export function isPlaza25DRequested(): boolean {
   if (typeof window !== 'undefined') {
@@ -12,7 +12,9 @@ export function isPlaza25DRequested(): boolean {
     if (param === '25d') return true;
     if (param === '2d') return false;
   }
-  return import.meta.env.VITE_PLAZA_25D === '1';
+  if (import.meta.env.VITE_PLAZA_25D === '0') return false;
+  if (import.meta.env.VITE_PLAZA_25D === '1') return true;
+  return true;
 }
 
 /** Lightweight hardware-accelerated WebGL probe called before lazy-loading Three.js. */

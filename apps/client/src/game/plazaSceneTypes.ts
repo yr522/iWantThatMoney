@@ -1,4 +1,4 @@
-import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, PlazaPlayerSnapshot } from '@moratorium/shared';
+import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, LifeSkillId, PlazaPlayerSnapshot } from '@moratorium/shared';
 import { computeCombatPower } from '@moratorium/shared';
 import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
@@ -53,7 +53,7 @@ export interface PlazaSceneOptions {
   onFishingHudChange?: (snapshot: FishingHudSnapshot | null) => void;
   /** A mined drop reached the player (granted exactly once; also fired when the scene closes with drops on the ground). */
   onMiningLoot?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
-  onMiningExp?: (exp: number, sourceName: string) => void;
+  onLifeExp?: (skill: LifeSkillId, exp: number) => void;
   onFieldNotice?: (text: string) => void;
   /** Clears a persistent emote (e.g. sitting) on the server when mining stands the player up. */
   onEmoteClear?: () => void;

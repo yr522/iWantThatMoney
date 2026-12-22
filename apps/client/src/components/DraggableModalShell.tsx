@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { X } from 'lucide-react';
+import { useDraggableWindow } from './useDraggableWindow';
 
 interface CurrencyInfo {
   gold: number;
@@ -37,48 +38,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
   tone = 'legacy',
   children,
 }) => {
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<{ sx: number; sy: number } | null>(null);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (!dragRef.current) return;
-      setPos({
-        x: e.clientX - dragRef.current.sx,
-        y: e.clientY - dragRef.current.sy,
-      });
-    };
-    const onUp = () => {
-      if (!dragRef.current) return;
-      dragRef.current = null;
-      setDragging(false);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-  }, []);
-
-  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    dragRef.current = {
-      sx: e.clientX - pos.x,
-      sy: e.clientY - pos.y,
-    };
-    setDragging(true);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
+  const { dragging, onHeaderPointerDown, style } = useDraggableWindow(onClose);
 
   const sizeClass =
     variant === 'reward'
@@ -128,12 +88,12 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
       }}
     >
       <div
-        style={{ transform: pos.x || pos.y ? `translate(${pos.x}px, ${pos.y}px)` : undefined }}
+        style={style}
         className={`${sizeClass} ${c.sheet} ledger-sheet border flex flex-col overflow-hidden`}
       >
         {/* Draggable Header Bar */}
         <div
-          onPointerDown={handleHeaderPointerDown}
+          onPointerDown={onHeaderPointerDown}
           className={`ledger-head h-[60px] shrink-0 flex items-center pl-6 pr-3 border-b ${c.headLine} select-none ${
             dragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}

@@ -196,9 +196,13 @@ export interface CharacterProfile {
   dailyGoldEarned?: number;
   dailyResetDate?: string;
   enhanceStones?: number;
-  /** Life (생활) level 1..LIFE_MAX_LEVEL, its EXP bar, and mined material stock (see life.ts). */
+  /** @deprecated The single shared life level from before licences. Only read to start `lifeLicenses`; never raised. */
   lifeLevel?: number;
+  /** @deprecated See `lifeLevel`. */
   lifeExp?: number;
+  /** Life licences (채광·벌목·농사·낚시), each with its own level and EXP bar (see life.ts). */
+  lifeLicenses?: Partial<import('./life.js').LifeLicenses>;
+  /** Gathered material stock. */
   lifeMaterials?: Record<string, number>;
   residualLight: number;
   starShards: number;

@@ -1,0 +1,373 @@
+/* ==========================================================================
+   내 정보 — a licence card (docs/28-my-info.md). Colors come from theme.css only.
+   Wide screens draw the whole card in --c units, so it scales as one picture;
+   narrow or low screens stack the same parts in one scrolling column (--c = 1px).
+   ========================================================================== */
+.mi-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-scrim);
+  user-select: none;
+}
+.mi-window {
+  --c: calc(min(95vw, 138dvh, 1420px) / 1200);
+  --mi-paper: var(--ui-panel-solid);
+  --mi-red: var(--ui-point);
+  position: relative;
+  outline: none;
+  width: calc(1200 * var(--c));
+  height: calc(790 * var(--c));
+  color: var(--ui-text);
+  font-size: max(12px, calc(14 * var(--c)));
+  line-height: 1.35;
+  filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--theme-sub) 45%, transparent));
+}
+
+/* A plate with scooped corners and a printed line along its edge. --n scoop, --line width, --edge color. */
+.mi-notch {
+  --n: calc(18 * var(--c));
+  --line: 1.5px;
+  --edge: var(--mi-red);
+  position: relative;
+  isolation: isolate;
+  background: var(--edge);
+}
+.mi-notch::before {
+  content: '';
+  position: absolute;
+  inset: var(--line);
+  z-index: -1;
+  background: var(--mi-fill, var(--mi-paper));
+}
+.mi-notch,
+.mi-notch::before {
+  mask:
+    radial-gradient(circle at 0 0, transparent var(--n), black calc(var(--n) + 0.5px)) 0 0 / 60% 60% no-repeat,
+    radial-gradient(circle at 100% 0, transparent var(--n), black calc(var(--n) + 0.5px)) 100% 0 / 60% 60% no-repeat,
+    radial-gradient(circle at 0 100%, transparent var(--n), black calc(var(--n) + 0.5px)) 0 100% / 60% 60% no-repeat,
+    radial-gradient(circle at 100% 100%, transparent var(--n), black calc(var(--n) + 0.5px)) 100% 100% / 60% 60% no-repeat;
+}
+
+.mi-card {
+  --line: calc(3 * var(--c));
+  /* Faint banknote waves over the paper. */
+  --mi-fill:
+    repeating-radial-gradient(circle at 18% 130%, transparent 0 9px, color-mix(in srgb, var(--theme-sub) 5%, transparent) 9px 10px),
+    repeating-radial-gradient(circle at 88% -40%, transparent 0 9px, color-mix(in srgb, var(--theme-point) 6%, transparent) 9px 10px),
+    var(--mi-paper);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: calc(44 * var(--c)) calc(28 * var(--c)) calc(12 * var(--c));
+}
+.mi-ribbon {
+  position: absolute;
+  z-index: 2;
+  top: calc(-14 * var(--c));
+  left: 50%;
+  width: calc(290 * var(--c));
+  height: calc(48 * var(--c));
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  background: var(--mi-red);
+  color: var(--ui-point-ink);
+  clip-path: polygon(7% 0, 93% 0, 100% 50%, 93% 100%, 7% 100%, 0 50%);
+  touch-action: none;
+}
+.mi-ribbon h2 {
+  font-size: calc(23 * var(--c));
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+}
+.mi-close {
+  position: absolute;
+  z-index: 2;
+  top: calc(12 * var(--c));
+  right: calc(24 * var(--c));
+  width: max(32px, calc(34 * var(--c)));
+  height: max(32px, calc(34 * var(--c)));
+  display: grid;
+  place-items: center;
+  color: var(--ui-text-2);
+}
+.mi-close:hover { color: var(--ui-text); background: var(--ui-hover); }
+.mi-close svg { width: 60%; }
+.mi-window :is(button):focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+
+.mi-page {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: calc(284 * var(--c)) minmax(0, 1fr) calc(352 * var(--c));
+  gap: calc(22 * var(--c));
+}
+
+/* ---- Portrait ---- */
+.mi-portrait { position: relative; min-height: 0; }
+.mi-portrait-frame {
+  --edge: var(--ui-line-strong);
+  --n: calc(34 * var(--c));
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+}
+.mi-rosette {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150%;
+  max-width: none;
+  transform: translate(-50%, -54%);
+  color: color-mix(in srgb, var(--theme-sub) 34%, transparent);
+}
+.mi-portrait-frame canvas {
+  position: relative;
+  flex: none;
+  width: 142% !important;
+  height: auto !important;
+  max-width: none;
+  margin-bottom: calc(40 * var(--c));
+  transform: translateX(-7%); /* the weapon side is wider */
+}
+.mi-portrait-frame img { position: relative; width: 100%; height: 100%; object-fit: cover; }
+.mi-face {
+  position: absolute;
+  bottom: calc(14 * var(--c));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  border: 1px solid var(--ui-line-strong);
+  background: var(--mi-paper);
+}
+.mi-face button { padding: 4px 12px; min-height: 30px; white-space: nowrap; color: var(--ui-text-2); font-weight: 700; }
+.mi-face button[aria-pressed='true'] { background: var(--ui-text); color: var(--ui-panel-solid); }
+
+/* ---- Bearer page ---- */
+.mi-bearer { min-width: 0; display: flex; flex-direction: column; gap: calc(12 * var(--c)); }
+.mi-name { display: flex; justify-content: space-between; gap: calc(12 * var(--c)); }
+.mi-name > div { min-width: 0; }
+.mi-name > img { width: calc(104 * var(--c)); height: calc(104 * var(--c)); object-fit: contain; flex: none; }
+.mi-name h3 {
+  font-family: var(--font-editorial);
+  font-weight: 700;
+  font-size: calc(38 * var(--c));
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-class { display: flex; align-items: center; margin-top: calc(5 * var(--c)); flex-wrap: wrap; gap: 0 0.6em; font-size: max(13px, calc(17 * var(--c))); font-weight: 700; }
+.mi-class span { --n: calc(6 * var(--c)); padding: calc(4 * var(--c)) calc(16 * var(--c)); }
+.mi-class b { margin-left: 0.25em; color: var(--mi-red); }
+.mi-class i { font-style: normal; font-weight: 500; font-size: 0.82em; color: var(--ui-text-2); }
+.mi-bio {
+  margin-top: calc(4 * var(--c));
+  color: var(--ui-text-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.mi-power {
+  --n: calc(11 * var(--c));
+  --mi-fill: linear-gradient(90deg, transparent, var(--ui-point-soft) 30% 70%, transparent), var(--mi-paper);
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--c));
+  padding: calc(6 * var(--c)) calc(22 * var(--c));
+}
+/* Second printed line inside the plate. */
+.mi-power::after {
+  content: '';
+  position: absolute;
+  inset: calc(5 * var(--c)) calc(12 * var(--c));
+  border-block: 1px solid color-mix(in srgb, var(--mi-red) 45%, transparent);
+  pointer-events: none;
+}
+.mi-laurel { flex: none; height: calc(42 * var(--c)); color: color-mix(in srgb, var(--mi-red) 70%, transparent); }
+.mi-power span { font-weight: 700; font-size: max(13px, calc(17 * var(--c))); letter-spacing: 0.1em; }
+.mi-power b {
+  margin-left: auto;
+  font-family: var(--font-editorial);
+  font-size: calc(40 * var(--c));
+  line-height: 1.1;
+  color: var(--mi-red);
+  font-variant-numeric: tabular-nums;
+}
+
+.mi-stats { width: 100%; font-size: max(12px, calc(15.5 * var(--c))); border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--theme-main) 80%, transparent); }
+.mi-stats th, .mi-stats td { padding: calc(10 * var(--c)) calc(8 * var(--c)); text-align: right; white-space: nowrap; border-bottom: 1px solid var(--ui-line); }
+.mi-stats :is(th, td):first-child { width: 27%; text-align: left; }
+.mi-stats :is(th, td):last-child { width: 19%; }
+.mi-stats thead th { font-weight: 600; color: var(--ui-text-3); border-block: 1px solid var(--ui-line-strong); font-size: max(12px, calc(12.5 * var(--c))); }
+.mi-stats tbody th { font-weight: 700; }
+.mi-stats tbody th button { display: inline-flex; align-items: center; gap: 0.5em; font-weight: 700; }
+.mi-stats tbody tr { cursor: var(--cursor-pointer, pointer); }
+.mi-stats tbody tr:hover { background: var(--ui-hover); }
+.mi-stats tbody tr.is-open { background: var(--ui-raised-2); box-shadow: inset 3px 0 0 var(--ui-text); }
+.mi-stats-note { word-break: keep-all; margin-top: calc(6 * var(--c)); min-height: 1.4em; color: var(--ui-text-2); }
+.mi-stats-note b { color: var(--ui-text); }
+.mi-stats svg { width: 1.1em; height: 1.1em; flex: none; }
+.mi-stats td { color: var(--ui-text-2); }
+.mi-stats td i { font-style: normal; color: var(--ui-text-3); }
+.mi-stats td b { font-size: 1.18em; font-weight: 800; color: var(--ui-text); }
+.mi-stats td em { margin-left: 0.3em; font-style: normal; font-size: 0.8em; font-weight: 700; color: var(--mi-red); }
+
+.mi-gear { --edge: var(--ui-line-strong); --line: 1px; --n: calc(9 * var(--c)); margin-top: auto; padding: calc(12 * var(--c)) calc(14 * var(--c)) calc(8 * var(--c)); }
+.mi-gear-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: calc(6 * var(--c)); }
+.mi-gear-row button {
+  position: relative;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius);
+  background: var(--mi-paper);
+  overflow: hidden;
+}
+.mi-gear-row button:hover:enabled { background: var(--ui-raised-2); }
+.mi-gear-row button[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--ui-text); }
+.mi-gear-row button:disabled { border-style: dashed; border-color: var(--ui-line); }
+.mi-gear-row button:disabled .mi-gear-icon { opacity: 0.25; }
+.mi-gear-icon { width: 62%; height: 62%; }
+.mi-gear-row button > span { position: absolute; top: 1px; right: 3px; font-size: max(11px, calc(11 * var(--c))); font-weight: 800; }
+.mi-gear-row button > i { position: absolute; inset: auto 0 0; height: 3px; }
+.mi-gear-detail { word-break: keep-all; margin-top: calc(6 * var(--c)); min-height: 2.8em; color: var(--ui-text-2); }
+.mi-gear-detail b { color: var(--ui-text); }
+
+/* ---- Licence stubs ---- */
+.mi-licenses {
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: calc(9 * var(--c));
+  padding-left: calc(20 * var(--c));
+  border-left: 2px dashed var(--ui-line-strong);
+}
+/* The outline follows the punched edge, so it is a shadow of the masked paper, not a border. */
+.mi-stub {
+  min-width: 0;
+  filter: drop-shadow(0 0 0.5px var(--ui-text)) drop-shadow(0 0 0.5px var(--ui-text));
+}
+.mi-stub-paper {
+  --hole: calc(4 * var(--c));
+  --step: calc(15 * var(--c));
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--c));
+  padding: calc(8 * var(--c)) calc(16 * var(--c));
+  background: color-mix(in srgb, var(--theme-main) 97%, var(--theme-sub));
+  mask:
+    radial-gradient(circle at 0 50%, transparent var(--hole), black calc(var(--hole) + 0.5px)) 0 50% / 60% var(--step) repeat-y,
+    radial-gradient(circle at 100% 50%, transparent var(--hole), black calc(var(--hole) + 0.5px)) 100% 50% / 60% var(--step) repeat-y;
+}
+.mi-stub img { width: calc(96 * var(--c)); height: calc(96 * var(--c)); object-fit: contain; flex: none; }
+.mi-stub-body { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: calc(2 * var(--c)) 0.5em; }
+.mi-stub-no { grid-column: 1 / -1; padding-right: calc(62 * var(--c)); display: flex; align-items: center; gap: 0.6em; white-space: nowrap; font-size: max(11px, calc(11.5 * var(--c))); font-weight: 600; letter-spacing: 0.06em; color: var(--ui-text-3); }
+.mi-stub-no::after { content: ''; flex: 1; border-top: 1px solid var(--ui-line-strong); }
+.mi-stub h4 { font-family: var(--font-editorial); font-size: calc(21 * var(--c)); font-weight: 700; white-space: nowrap; }
+.mi-stub-lv { font-weight: 800; color: var(--mi-red); font-size: max(13px, calc(17 * var(--c))); }
+.mi-stub-effect, .mi-stub-exp { grid-column: 1 / -1; color: var(--ui-text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mi-stub-exp { color: var(--ui-text-3); font-size: max(12px, calc(12.5 * var(--c))); }
+.mi-ruler { grid-column: 1 / -1; height: calc(13 * var(--c)); min-height: 9px; border: 1px solid var(--ui-line-strong); position: relative; }
+.mi-ruler span { display: block; height: 100%; background: var(--mi-red); }
+.mi-ruler::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), var(--ui-line-strong) calc(10% - 1px) 10%) 0 0 / 100% 45% no-repeat;
+}
+.mi-stamp {
+  position: absolute;
+  top: calc(10 * var(--c));
+  right: calc(16 * var(--c));
+  width: max(42px, calc(54 * var(--c)));
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--mi-red);
+  border-radius: 50%;
+  outline: 1px dashed var(--mi-red);
+  outline-offset: -5px;
+  color: var(--mi-red);
+  font-weight: 800;
+  font-size: max(12px, calc(15 * var(--c)));
+  transform: rotate(-11deg);
+  opacity: 0.9;
+}
+
+/* ---- Machine-readable strip ---- */
+.mi-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(20 * var(--c));
+  margin-top: calc(12 * var(--c));
+  padding-top: calc(8 * var(--c));
+  border-top: 1px solid var(--ui-line-strong);
+}
+.mi-strip > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.12em; color: var(--ui-text-2); }
+.mi-strip button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: max(32px, calc(36 * var(--c)));
+  padding: 0 calc(18 * var(--c));
+  border: 1.5px solid var(--mi-red);
+  border-radius: var(--ui-radius);
+  background: var(--mi-paper);
+  color: var(--mi-red);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mi-strip button:hover { background: var(--mi-red); color: var(--ui-point-ink); }
+.mi-strip button svg { width: 1.1em; height: 1.1em; }
+
+/* ---- One column: phones, and windows too low for the picture ---- */
+@media (max-width: 899px), (max-height: 539px) {
+  .mi-window { --c: 1px; width: min(94vw, 480px); height: 90dvh; font-size: 13px; }
+  .mi-card { --n: 12px; padding: 40px 14px 14px; }
+  .mi-ribbon { width: 190px; height: 40px; }
+  .mi-ribbon h2 { font-size: 19px; }
+  .mi-close { top: 4px; right: 14px; width: 40px; height: 40px; }
+  .mi-page { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; padding: 2px; }
+  .mi-portrait { flex: none; height: 250px; }
+  .mi-portrait-frame canvas { width: 160px !important; margin-bottom: 8px; transform: none; }
+  .mi-portrait-frame img { object-fit: contain; }
+  .mi-rosette { width: 330px; }
+  .mi-bearer { flex: none; }
+  .mi-name h3 { font-size: 27px; }
+  .mi-name > img { width: 76px; height: 76px; }
+  .mi-power { padding: 6px 18px; }
+  .mi-power b { font-size: 32px; }
+  .mi-stats th, .mi-stats td { padding: 6px 3px; }
+  .mi-stats :is(th, td):first-child { width: 29%; }
+  .mi-gear-row { grid-template-columns: repeat(4, 1fr); }
+  .mi-gear-row button { aspect-ratio: auto; height: 56px; }
+  .mi-gear-icon { width: 34px; height: 34px; }
+  .mi-licenses { flex: none; display: flex; flex-direction: column; padding: 14px 0 0; border-left: 0; border-top: 2px dashed var(--ui-line-strong); }
+  .mi-stub-paper { height: 128px; }
+  .mi-stats tbody th button { min-height: 26px; }
+  .mi-stub img { width: 78px; height: 78px; }
+  .mi-strip { margin-top: 8px; padding-inline: 4px; }
+  .mi-strip > span { font-size: 12px; }
+  .mi-strip button { min-height: 40px; }
+}
+@media (max-width: 379px) {
+  .mi-stats tbody th svg { display: none; }
+}
+/* Low but wide (a phone on its side): the same column, two across. */
+@media (max-height: 539px) and (min-width: 640px) {
+  .mi-window { width: min(94vw, 820px); height: 94dvh; }
+  .mi-page { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-content: start; }
+  .mi-licenses { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: none; }
+}

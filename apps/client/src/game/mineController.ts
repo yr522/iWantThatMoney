@@ -11,6 +11,7 @@ import {
   applyOreNodeHit,
   gatherPowerForLifeLevel,
   getFieldGroundY,
+  isFieldSegmentClear,
   rollGatherNodeDrops,
   spawnRandomGatherNodesWorld,
   type FieldMapDef,
@@ -367,12 +368,22 @@ export class MineFieldController {
     return this.cfg.interactRangeWorld;
   }
 
+  /** Close enough, and not up a ledge or behind a wall. */
+  private canReach(selfX: number, selfZ: number, node: { xWorld: number; zWorld: number }): boolean {
+    const { map } = this.o;
+    if (Math.hypot(node.xWorld - selfX, node.zWorld - selfZ) > this.cfg.interactRangeWorld) return false;
+    if (!map.layout) return true;
+    if (Math.abs(getFieldGroundY(map, selfX, selfZ) - getFieldGroundY(map, node.xWorld, node.zWorld)) > 0.9) return false;
+    const u = map.units;
+    return isFieldSegmentClear(map, Math.round(selfX * u), Math.round(selfZ * u), Math.round(node.xWorld * u), Math.round(node.zWorld * u));
+  }
+
   private nearestInRange(selfX: number, selfZ: number): NodeVis | null {
     let best: NodeVis | null = null;
     let bestD = this.cfg.interactRangeWorld;
     for (const n of this.nodes.values()) {
       const d = Math.hypot(n.state.xWorld - selfX, n.state.zWorld - selfZ);
-      if (d <= bestD) {
+      if (d <= bestD && this.canReach(selfX, selfZ, n.state)) {
         bestD = d;
         best = n;
       }
@@ -387,7 +398,7 @@ export class MineFieldController {
     if (targetNodeId !== undefined) {
       // A clicked vein: only that vein counts (no fallback to a different one, no hint).
       const t = this.nodes.get(targetNodeId);
-      if (!t || Math.hypot(t.state.xWorld - selfX, t.state.zWorld - selfZ) > this.cfg.interactRangeWorld) return { started: false };
+      if (!t || !this.canReach(selfX, selfZ, t.state)) return { started: false };
       node = t;
     } else {
       node = this.nearestInRange(selfX, selfZ);
@@ -423,7 +434,7 @@ export class MineFieldController {
     // Mining session: range check every frame, then wall-clock swings.
     if (this.session) {
       const node = this.nodes.get(this.session.nodeId);
-      if (!node || Math.hypot(node.state.xWorld - selfX, node.state.zWorld - selfZ) > this.cfg.interactRangeWorld) {
+      if (!node || !this.canReach(selfX, selfZ, node.state)) {
         this.cancelMining();
       } else if (now >= this.session.nextSwingAtMs) {
         this.swing(node, now, selfX, selfZ);
@@ -866,7 +877,7 @@ export class MineFieldController {
       const isActive = s.id === activeId;
       const isNearest = !activeId && nearest?.state.id === s.id;
       const show = s.hp < s.maxHp || isActive || isNearest;
-      const top = show || isNearest ? project(s.xWorld, GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
+      const top = show || isNearest ? project(s.xWorld, getFieldGroundY(this.o.map, s.xWorld, s.zWorld) + GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
       if (!top || !show) {
         n.rootEl.style.visibility = 'hidden';
         continue;

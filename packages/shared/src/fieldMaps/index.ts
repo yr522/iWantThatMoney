@@ -11,7 +11,7 @@ import { MINE_LAYOUT } from './mine.js';
 const UNITS = 100;
 
 const exitGate = (id: string, tex: string): Omit<FieldPropDef, 'x' | 'z' | 'colliderId'> => ({
-  id, tex, height: 4.6, aspect: 0.85, shadowRx: 2.0, shadowRz: 0.9,
+  id, tex, height: 4.6, aspect: 1.07, shadowRx: 2.0, shadowRz: 0.9,
   action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
   occludePlayer: true, label: '☀ 광장으로 돌아가기',
 });
@@ -95,13 +95,13 @@ function waterZones(layout: FieldLayoutDef): FishingWaterZone[] {
   }));
 }
 
-const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 2, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: 'procedural:mine_exit_arch' }, fog: [20, 50] });
-const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 2, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: 'procedural:lumber_exit_gate' }, fog: [22, 58] });
+const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 2, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.png' }, fog: [20, 50] });
+const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 2, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.png' }, fog: [22, 58] });
 const farm = lifeField({
-  id: 'solaris_farm', name: '잔광 소셜 농장', version: 2, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: 'procedural:lumber_exit_gate' }, fog: [28, 74],
+  id: 'solaris_farm', name: '잔광 소셜 농장', version: 2, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.png' }, fog: [28, 74],
   camera: { maxDist: 24, defaultDist: 15.5, pitchDeg: 36 },
 });
-const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: 'procedural:lumber_exit_gate' }, fog: [24, 62] });
+const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.png' }, fog: [24, 62] });
 
 export const SOLARIS_MINE: FieldMapDef = { ...mine.map, mining: gathering('mining', mine.parts) };
 export const SOLARIS_LUMBER: FieldMapDef = { ...lumber.map, mining: gathering('logging', lumber.parts) };

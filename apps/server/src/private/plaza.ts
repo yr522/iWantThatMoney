@@ -24,8 +24,6 @@ import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from 
 import { hashSecret } from './secrets.js';
 
 const TICK_MS = 100;
-/** Metres in front of a passage where people come out, so they do not step right back into it. */
-const WARP_ARRIVE_AHEAD = 1.4;
 export const HEARTBEAT_MS = 30_000;
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const CHAT_HISTORY = 20;
@@ -449,7 +447,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const map: FieldMapDef = FIELD_MAPS[p.fieldId];
     const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
     if (!hit || !p.limits.other.take()) return;
-    const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round((hit.to.z + WARP_ARRIVE_AHEAD) * map.units) });
+    const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round(hit.to.z * map.units) });
     resetMotionForPlace(p);
     Object.assign(p.snapshot, { x: to.x, y: to.z });
     p.moveState = createFieldMoveState(map, to.x, to.z, now());

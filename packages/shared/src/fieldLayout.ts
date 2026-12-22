@@ -91,17 +91,28 @@ export interface FieldWarpEnd {
   z: number;
 }
 
+/** One end of a passage. People coming out of it appear at `arrive`, which should lie on their way onward. */
+export interface FieldPassageEnd extends FieldWarpEnd {
+  /** Offset from the passage; defaults to 1.4 m south, in front of it. */
+  arrive?: { dx: number; dz: number };
+}
+
 export interface FieldLayoutDef {
   floors: readonly FieldFloorLayout[];
   spawn: FieldWarpEnd;
   exit: FieldWarpEnd;
-  warps: readonly { id: string; a: FieldWarpEnd; b: FieldWarpEnd; labelA: string; labelB: string }[];
+  warps: readonly { id: string; a: FieldPassageEnd; b: FieldPassageEnd; labelA: string; labelB: string }[];
   propKinds: readonly FieldPropKind[];
 }
 
 export const CELL_SOLID = 0;
 export const CELL_WALK = 1;
 export const CELL_WATER = 2;
+
+export interface CompiledPassageEnd extends FieldPoint {
+  landX: number;
+  landZ: number;
+}
 
 export interface CompiledFloor {
   def: FieldFloorLayout;
@@ -124,8 +135,8 @@ export interface CompiledFloor {
 /** A two-way passage in world units. */
 export interface CompiledWarp {
   id: string;
-  a: FieldPoint;
-  b: FieldPoint;
+  a: CompiledPassageEnd;
+  b: CompiledPassageEnd;
   labelA: string;
   labelB: string;
 }
@@ -360,6 +371,10 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
     const f = floorOf(e.floor);
     return { x: e.x + f.originX, z: e.z + f.originZ };
   };
+  const passage = (e: FieldPassageEnd): CompiledPassageEnd => {
+    const p = world(e);
+    return { ...p, landX: p.x + (e.arrive?.dx ?? 0), landZ: p.z + (e.arrive?.dz ?? 1.4) };
+  };
   const colliders: FieldCollider[] = [];
   const props: FieldPropDef[] = [];
   const kinds = new Map(def.propKinds.map((k) => [k.k, k]));
@@ -398,7 +413,7 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
   const all = <T, U>(pick: (f: FieldFloorLayout) => readonly T[] | undefined, map: (f: FieldFloorLayout, v: T) => U): U[] =>
     def.floors.flatMap((f) => (pick(f) ?? []).map((v) => map(f, v)));
   return {
-    layout: { def, floors, warps: def.warps.map((w) => ({ id: w.id, a: world(w.a), b: world(w.b), labelA: w.labelA, labelB: w.labelB })) },
+    layout: { def, floors, warps: def.warps.map((w) => ({ id: w.id, a: passage(w.a), b: passage(w.b), labelA: w.labelA, labelB: w.labelB })) },
     bounds: {
       minX: Math.round(Math.min(...floors.map((f) => f.minX)) * units),
       maxX: Math.round(Math.max(...floors.map((f) => f.minX + f.cols)) * units),
@@ -418,6 +433,36 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
 /** Index of the floor a world point belongs to, or -1 between floors. */
 export function floorIndexAt(layout: CompiledFieldLayout, x: number, z: number): number {
   return layout.floors.findIndex((f) => x >= f.minX && x <= f.minX + f.cols && z >= f.minZ && z <= f.minZ + f.rows);
+}
+
+/**
+ * Where a float goes when nobody pointed at the water: open water a rod's length away, on the camera's side if there is any.
+ * Only water at the feet of whoever stands there counts, not a river on the hill above.
+ */
+export function castSpotNear(layout: CompiledFieldLayout, x: number, z: number, playerY: number): { x: number; z: number; waterY: number } | null {
+  const f = layout.floors[floorIndexAt(layout, x, z)];
+  if (!f) return null;
+  const at = (c: number, r: number) => c >= 0 && r >= 0 && c < f.cols && r < f.rows && f.kind[r * f.cols + c] === CELL_WATER && !f.bridge[r * f.cols + c];
+  const c0 = Math.floor(x - f.minX);
+  const r0 = Math.floor(z - f.minZ);
+  let best: { x: number; z: number; waterY: number } | null = null;
+  let bestScore = Infinity;
+  for (let r = r0 - 5; r <= r0 + 5; r++) {
+    for (let c = c0 - 5; c <= c0 + 5; c++) {
+      if (!at(c, r)) continue;
+      const waterY = f.waterY[r * f.cols + c];
+      const d = Math.hypot(f.minX + c + 0.5 - x, f.minZ + r + 0.5 - z);
+      if (d > 4.6 || playerY - waterY < 0 || playerY - waterY > 1) continue;
+      // Away from banks and decks, where the float would be half hidden.
+      const tight = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dc, dr]) => !at(c + dc, r + dr)).length;
+      const score = Math.abs(d - 2.6) + tight * 0.5 + (r < r0 ? 1.4 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: f.minX + c + 0.5, z: f.minZ + r + 0.5, waterY };
+      }
+    }
+  }
+  return best;
 }
 
 /** Middle of the open water cell nearest to a point (never under a deck), within a few metres. */
@@ -443,12 +488,12 @@ export function openWaterNear(layout: CompiledFieldLayout, x: number, z: number,
   return best;
 }
 
-/** The passage within reach of a world point, with the place it leads to. */
+/** The passage within reach of a world point, with the spot people arrive at. */
 export function warpNear(layout: CompiledFieldLayout, x: number, z: number, id?: string): { id: string; label: string; from: FieldPoint; to: FieldPoint } | null {
   for (const w of layout.warps) {
     if (id !== undefined && w.id !== id) continue;
-    if (Math.hypot(x - w.a.x, z - w.a.z) <= WARP_RANGE) return { id: w.id, label: w.labelA, from: w.a, to: w.b };
-    if (Math.hypot(x - w.b.x, z - w.b.z) <= WARP_RANGE) return { id: w.id, label: w.labelB, from: w.b, to: w.a };
+    if (Math.hypot(x - w.a.x, z - w.a.z) <= WARP_RANGE) return { id: w.id, label: w.labelA, from: w.a, to: { x: w.b.landX, z: w.b.landZ } };
+    if (Math.hypot(x - w.b.x, z - w.b.z) <= WARP_RANGE) return { id: w.id, label: w.labelB, from: w.b, to: { x: w.a.landX, z: w.a.landZ } };
   }
   return null;
 }

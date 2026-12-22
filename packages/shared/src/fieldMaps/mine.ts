@@ -60,7 +60,8 @@ export const MINE_LAYOUT: FieldLayoutDef = {
         { id: 'sorting_south', x0: 24, z0: -13, x1: 29, z1: -9, fromY: 2, toY: 0, axis: 'z' },
       ],
       gatherZones: [
-        { x0: -32, z0: -14, x1: -29, z1: -10, max: 2 },
+        { x0: -32, z0: -15, x1: -28, z1: -10, max: 2 },
+        { x0: 19, z0: -10, x1: 24, z1: -7, max: 2 },
         { x0: -22, z0: -14, x1: -18, z1: -10, max: 2 },
         { x0: -32, z0: 5, x1: -28, z1: 9, max: 2 },
         { x0: -32, z0: 20, x1: -28, z1: 24, max: 1 },
@@ -68,6 +69,8 @@ export const MINE_LAYOUT: FieldLayoutDef = {
         { x0: 29, z0: 12, x1: 32, z1: 16, max: 1 },
       ],
       props: [
+        { k: 'cart', x: 27.5, z: 3.5, flip: true },
+        { k: 'crate', x: 27.5, z: 5.5, flip: false },
         { k: 'torch', x: -4, z: -24, flip: false },
         { k: 'torch', x: 4, z: -24, flip: true },
         { k: 'desk', x: -8, z: -22, flip: false },
@@ -340,7 +343,7 @@ export const MINE_LAYOUT: FieldLayoutDef = {
         { x: 0, z: -6, y: 5.8, color: '#FFE2A1', r: 7, i: 1.75, flicker: false },
         { x: -3, z: -14, y: 4.1, color: '#FFB840', r: 5, i: 1.3, flicker: true },
         { x: 3, z: -14, y: 4.1, color: '#FFB840', r: 5, i: 1.3, flicker: true },
-        { x: 0, z: -16, y: 7, color: '#FFF0B5', r: 10, i: 2.2, flicker: false },
+        { x: 0, z: -16, y: 7, color: '#FFF0B5', r: 10, i: 1.6, flicker: false },
         { x: 0, z: -12, y: 3.6, color: '#FFD36B', r: 5, i: 1.25, flicker: false },
       ],
       particles: ['dust', 'crystal_mote'],
@@ -349,8 +352,8 @@ export const MINE_LAYOUT: FieldLayoutDef = {
   spawn: { floor: 'f1', x: 0, z: -22.5 },
   exit: { floor: 'f1', x: 0, z: -25 },
   warps: [
-    { id: 'mine_descent', a: { floor: 'f1', x: 26, z: 18 }, b: { floor: 'f2', x: -23, z: 16 }, labelA: '잠든 별의 공동으로', labelB: '불씨의 갱도로' },
-    { id: 'buried_sanctuary', a: { floor: 'f2', x: 22, z: -18 }, b: { floor: 'f3', x: 0, z: 15 }, labelA: '빛을 빌리던 제단으로', labelB: '잠든 별의 공동으로' },
+    { id: 'mine_descent', a: { floor: 'f1', x: 26, z: 18 }, b: { floor: 'f2', x: -23, z: 16, arrive: { dx: 0, dz: -2 } }, labelA: '잠든 별의 공동으로', labelB: '불씨의 갱도로' },
+    { id: 'buried_sanctuary', a: { floor: 'f2', x: 22, z: -18 }, b: { floor: 'f3', x: 0, z: 15, arrive: { dx: 0, dz: -2 } }, labelA: '빛을 빌리던 제단으로', labelB: '잠든 별의 공동으로' },
   ],
   propKinds: [
     { k: 'torch', h: 2.1, aspect: 0.306, solid: false, glow: true }, // 검게 그을린 참나무 말뚝에 철제 바구니를 달고 주황색 불꽃을 피운 광산 횃불.
@@ -367,6 +370,6 @@ export const MINE_LAYOUT: FieldLayoutDef = {
     { k: 'geode', h: 4.8, aspect: 1.062, solid: true, glow: true }, // 검푸른 거대한 정동석이 갈라져 안쪽의 수십 개 청록 결정과 별처럼 하얀 심부가 드러난 동굴의 상징물.
     { k: 'column', h: 2.65, aspect: 0.535, solid: true, glow: false }, // 태양 광선과 사슬 부조가 새겨진 부러진 석회암 기둥. 깨진 단면에 오래된 금박이 남아 있다.
     { k: 'bowl', h: 0.85, aspect: 1.13, solid: false, glow: true }, // 꽃잎 모양의 황동 봉헌 그릇. 오래전에 굳은 밀랍과 금빛으로 타오르는 작은 잔광이 담겨 있다.
-    { k: 'sun', h: 5.6, aspect: 1.011, solid: true, glow: true }, // 열두 갈래 광선을 지닌 거대한 솔라리스의 금빛 태양 원반. 한쪽이 깨지고 중심을 가로지르는 낡은 사슬 세 가닥이 늘어져 있다.
+    { k: 'sun', h: 4.6, aspect: 1.011, solid: true, glow: true }, // 열두 갈래 광선을 지닌 거대한 솔라리스의 금빛 태양 원반. 한쪽이 깨지고 중심을 가로지르는 낡은 사슬 세 가닥이 늘어져 있다.
   ],
 };

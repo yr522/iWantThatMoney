@@ -781,6 +781,15 @@ function expandedBox(map: FieldMapDef, c: FieldCollider) {
 export function isFieldPointClear(map: FieldMapDef, ix: number, iz: number): boolean {
   if (!Number.isFinite(ix) || !Number.isFinite(iz)) return false;
   if (!isInBounds(map, ix, iz)) return false;
+  if (map.layout) {
+    // Colliders only line the edges of rock and water, so the inside is checked here.
+    const x = ix / map.units;
+    const z = iz / map.units;
+    const f = map.layout.floors.find((o) => x >= o.minX && x <= o.minX + o.cols && z >= o.minZ && z <= o.minZ + o.rows);
+    if (!f) return false;
+    const i = Math.min(f.rows - 1, Math.floor(z - f.minZ)) * f.cols + Math.min(f.cols - 1, Math.floor(x - f.minX));
+    if (f.kind[i] === 0 || (f.kind[i] === 2 && !f.bridge[i])) return false;
+  }
   for (const c of map.colliders) {
     const b = expandedBox(map, c);
     if (ix > b.minX && ix < b.maxX && iz > b.minZ && iz < b.maxZ) return false;

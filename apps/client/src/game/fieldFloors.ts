@@ -17,6 +17,7 @@ const THINGS: PatchOptions = { glow: 0.58, cap: 1.12 };
 
 /** Standing this close to a passage takes you through it. */
 const STEP_IN = 0.95;
+const ASK_AGAIN_MS = 1500;
 
 interface FloorRuntime extends BuiltFloor {
   look: FloorLook;
@@ -93,6 +94,7 @@ export class FieldFloors {
   private readonly labels: { el: HTMLDivElement; x: number; y: number; z: number; floor: number }[] = [];
   private pulsing: { mat: THREE.MeshBasicMaterial; base: number; phase: number }[] = [];
   private armed = false;
+  private askedAt = 0;
   private readonly air = new THREE.Color();
   index = -1;
 
@@ -140,14 +142,14 @@ export class FieldFloors {
     return floorIndexAt(this.layout, x, z);
   }
 
-  /** Shows the floor at a world point. Returns the floor when it was just built, so its water can be registered. */
-  enterAt(x: number, z: number): BuiltFloor | null {
+  /** Shows the floor at a world point. */
+  enterAt(x: number, z: number) {
     const next = this.floorAt(x, z);
-    if (next < 0 || next === this.index) return null;
+    if (next < 0 || next === this.index) return;
     this.index = next;
     // Arriving on top of a passage must not send the player straight back.
     this.armed = false;
-    const fresh = !this.floors[next];
+    this.askedAt = 0;
     const floor = (this.floors[next] ??= this.build(this.layout.floors[next]));
     this.floors.forEach((f, i) => {
       if (!f) return;
@@ -155,8 +157,9 @@ export class FieldFloors {
       for (const o of f.extras) o.visible = i === next;
     });
     this.light.setFloor(this.layout.floors[next].def, floor.look);
-    this.particles.setKinds(this.layout.floors[next].def.particles ?? []);
-    return fresh ? floor : null;
+    const { def } = this.layout.floors[next];
+    const anchors = Object.entries(floor.look.sources ?? {}).map(([kind, at]) => [kind, at.map(([ax, az]) => ({ x: ax + def.originX, z: az + def.originZ }))] as const);
+    this.particles.setKinds(def.particles ?? [], new Map(anchors));
   }
 
   /** Lights a material the first time it is seen. */
@@ -200,7 +203,7 @@ export class FieldFloors {
       const z = l.z + f.def.originZ;
       const size = Math.min(5, l.r * 0.62);
       const m = add(new THREE.Mesh(this.plane, glow(this.halo, l.color, 0.26 * Math.min(1.3, l.i ?? 1))));
-      m.position.set(x, this.heightAt(x, z) + (l.y ?? 1.6), z + 0.12);
+      m.position.set(x, l.y ?? this.heightAt(x, z) + 1.6, z + 0.12);
       m.scale.set(size, size, 1);
       m.renderOrder = 4;
     }
@@ -288,9 +291,11 @@ export class FieldFloors {
   stepInto(x: number, z: number): string | null {
     const hit = warpNear(this.layout, x, z);
     const d = hit ? Math.hypot(x - hit.from.x, z - hit.from.z) : Infinity;
-    if (d > STEP_IN + 0.35) this.armed = true;
+    // Leaving re-arms it, and so does a request the server never answered.
+    if (d > STEP_IN + 0.35 || (this.askedAt && performance.now() - this.askedAt > ASK_AGAIN_MS)) this.armed = true;
     if (!hit || d > STEP_IN || !this.armed) return null;
     this.armed = false;
+    this.askedAt = performance.now();
     return hit.id;
   }
 

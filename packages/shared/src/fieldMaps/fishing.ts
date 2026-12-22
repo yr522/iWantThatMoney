@@ -300,7 +300,7 @@ export const FISHING_LAYOUT: FieldLayoutDef = {
   spawn: { floor: 'f1', x: -20, z: -26.5 },
   exit: { floor: 'f1', x: -20, z: -28.5 },
   warps: [
-    { id: 'twin_falls_rift', a: { floor: 'f1', x: 9.5, z: -12.5 }, b: { floor: 'f2', x: -13, z: 9.5 }, labelA: '폭포 뒤의 틈 · 달이 잠긴 동굴', labelB: '물안개 너머 · 햇살물결 계곡' },
+    { id: 'twin_falls_rift', a: { floor: 'f1', x: 9.5, z: -12.5 }, b: { floor: 'f2', x: -13, z: 9.5, arrive: { dx: 0, dz: -2 } }, labelA: '폭포 뒤의 틈 · 달이 잠긴 동굴', labelB: '물안개 너머 · 햇살물결 계곡' },
   ],
   propKinds: [
     { k: 'hut', h: 4.6, aspect: 1.102, solid: true, glow: false }, // 푸른 기와와 낡은 참나무 골조의 어부 오두막. 비늘 모양 지붕, 밧줄에 널린 그물, 작은 금빛 창문과 물고기 풍향계가 달려 있다.

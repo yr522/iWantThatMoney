@@ -99,6 +99,7 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
       ],
       gatherZones: [
         { x0: -14, z0: -22, x1: -9, z1: -19, max: 2 },
+        { x0: -11, z0: 9, x1: -6, z1: 13, max: 1 },
         { x0: -34, z0: 15, x1: -29, z1: 21, max: 2 },
         { x0: -25, z0: 13, x1: -20, z1: 18, max: 2 },
         { x0: 13, z0: -22, x1: 18, z1: -19, max: 2 },
@@ -106,6 +107,8 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
         { x0: 14, z0: 14, x1: 20, z1: 18, max: 2 },
       ],
       props: [
+        { k: 'logs', x: -20, z: 7, flip: true },
+        { k: 'stump', x: -21.5, z: 8.5, flip: false },
         { k: 'cabin', x: -30, z: -26, flip: false },
         { k: 'lantern', x: -25, z: -26, flip: false },
         { k: 'sign', x: -17, z: -25, flip: false },

@@ -32,6 +32,11 @@ function gridOf(map: FieldMapDef, floor: number): NavGrid {
   return (cached[floor] = { minX: f.minX, minZ: f.minZ, cols, rows, open });
 }
 
+/** Prepares a floor's grid ahead of the first click. */
+export function warmFieldPath(map: FieldMapDef, floor: number): void {
+  if (map.layout?.floors[floor]) gridOf(map, floor);
+}
+
 function clearLine(map: FieldMapDef, a: FieldPoint, b: FieldPoint): boolean {
   const u = map.units;
   return isFieldSegmentClear(map, Math.round(a.x * u), Math.round(a.z * u), Math.round(b.x * u), Math.round(b.z * u));

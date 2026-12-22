@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import {
   computeCastTarget,
+  castSpotNear,
   openWaterNear,
   findWaterZoneAt,
   getFieldGroundY,
@@ -305,9 +306,9 @@ export class FishingController {
     return this.state === 'biting';
   }
 
-  /** Registers a water surface that the field draws itself. */
-  public addWaterSurface(mesh: THREE.Mesh): void {
-    this.waterMeshes.push(mesh);
+  /** Clickable water of the floor in view, for fields that draw it themselves. */
+  public setWaterSurfaces(meshes: readonly THREE.Mesh[]): void {
+    this.waterMeshes.splice(0, this.waterMeshes.length, ...meshes);
   }
 
   /** True when (x, z) on a surface at `waterY` (optional) belongs to a fishing zone. */
@@ -378,7 +379,8 @@ export class FishingController {
       return;
     }
     // Pools have rounded shores and decks across them: keep the float on open water.
-    const open = this.o.map.layout ? openWaterNear(this.o.map.layout, target.x, target.z) : target;
+    const { layout } = this.o.map;
+    const open = !layout ? target : clickWorld ? openWaterNear(layout, target.x, target.z) : castSpotNear(layout, playerX, playerZ, playerY);
     if (!open) {
       this.o.onNotice?.('이쪽에는 던질 물이 없어요. 물가로 조금 옮겨 주세요.');
       return;

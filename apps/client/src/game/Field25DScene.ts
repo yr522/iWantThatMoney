@@ -21,6 +21,7 @@ import {
   type LifeSkillId,
   snapClearWireCoord,
   stepFieldMove,
+  warmFieldPath,
 } from '@moratorium/shared';
 import { CURSORS } from '../cursors';
 import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
@@ -47,8 +48,6 @@ import type { TownAction } from './plazaTownLayout';
 
 /** Plants among the layout props that move with the wind. */
 const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
-/** Demo mode places the player this far in front of a passage, like the server does. */
-const FIELD_WARP_ARRIVE_AHEAD = 1.4;
 
 const CUSTOM_SPRITES = {
   idle: 'new_idle_woman',
@@ -452,6 +451,7 @@ export class Field25DScene implements PlazaSceneController {
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
       });
+      if (this.floors?.current) this.fishingCtrl.setWaterSurfaces(this.floors.current.water);
     }
 
     if (this.map.id === 'solaris_farm' && this.overlayEl) {
@@ -700,7 +700,7 @@ export class Field25DScene implements PlazaSceneController {
       this.ownedMaterials.push(mat);
       if (this.floors) {
         const kind = this.map.layout?.def.propKinds.find((k) => def.tex.endsWith(`/${k.k}.png`));
-        this.floors.patch(mat, { glow: kind?.glow ? 0.9 : 0, sway: SWAYING_PROPS.has(kind?.k ?? '') ? 0.09 : 0 });
+        this.floors.patch(mat, { glow: kind?.glow ? 0.9 : def.action ? 0.7 : 0, sway: SWAYING_PROPS.has(kind?.k ?? '') ? 0.09 : 0 });
       }
       const gy = getFieldGroundY(this.map, px, pz);
       const mesh = new THREE.Mesh(this.unitPlane, mat);
@@ -942,12 +942,12 @@ export class Field25DScene implements PlazaSceneController {
         const to = floors.exitOf(passage, self.x, self.z);
         if (to) {
           self.x = to.x;
-          self.z = to.z + FIELD_WARP_ARRIVE_AHEAD;
+          self.z = to.z;
         }
       }
     }
     const before = floors.index;
-    const built = floors.enterAt(self.x, self.z);
+    floors.enterAt(self.x, self.z);
     if (floors.index === before) return;
     this.clickTarget = null;
     this.camTargetX = self.x;
@@ -956,7 +956,8 @@ export class Field25DScene implements PlazaSceneController {
     this.walkableMeshes = [...(floors.current?.walkable ?? [])];
     this.terrainSolidMeshes = [...(floors.current?.solid ?? [])];
     this.waterOccluderCache = null;
-    for (const mesh of built?.water ?? []) this.fishingCtrl?.addWaterSurface(mesh);
+    this.fishingCtrl?.setWaterSurfaces(floors.current?.water ?? []);
+    warmFieldPath(this.map, floors.index);
     if (before >= 0) this.fadeEl?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 650, easing: 'ease-out' });
   }
 

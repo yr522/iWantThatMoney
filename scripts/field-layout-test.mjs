@@ -1,7 +1,7 @@
 // The four life fields: every place is reachable, passages work, props and work spots stand on solid ground.
 import assert from 'node:assert/strict';
 import {
-  CELL_SOLID, CELL_WALK, CELL_WATER, FARM_PLOT_LAYOUT, FARM_TOTAL_WORLD_PLOTS, FIELD_MAPS, compileFieldLayout, computeCastTarget, findFieldPath,
+  castSpotNear, CELL_SOLID, CELL_WALK, CELL_WATER, FARM_PLOT_LAYOUT, FARM_TOTAL_WORLD_PLOTS, FIELD_MAPS, compileFieldLayout, computeCastTarget, findFieldPath,
   findSafeSpawn, floorIndexAt, getFieldGroundY, isFieldPointClear, isFieldSegmentClear, openWaterNear, stepFieldMove, validateFieldMap, warpNear,
 } from '../packages/shared/dist/index.js';
 
@@ -12,7 +12,6 @@ const check = (name, fn) => {
   console.log(`PASS ${name}`);
 };
 const STEP = 50;
-const ARRIVE = 1.4;
 const fields = ['solaris_mine', 'solaris_lumber', 'solaris_fishing', 'solaris_farm'].map((id) => FIELD_MAPS[id]);
 
 /** Everything a player can reach on foot from the spawn, using passages once either end is reached. */
@@ -43,7 +42,7 @@ function explore(map) {
       for (const [from, to] of [[w.a, w.b], [w.b, w.a]]) {
         if (used.has(w.id) || !reached(from.x * 100, from.z * 100)) continue;
         used.add(w.id);
-        push(to.x * 100, (to.z + ARRIVE) * 100);
+        push(to.landX * 100, to.landZ * 100);
       }
     }
   }
@@ -88,8 +87,8 @@ for (const map of fields) {
     for (const w of layout.warps) {
       assert.notEqual(floorIndexAt(layout, w.a.x, w.a.z), floorIndexAt(layout, w.b.x, w.b.z));
       for (const [from, to] of [[w.a, w.b], [w.b, w.a]]) {
-        assert.deepEqual(warpNear(layout, from.x, from.z).to, to);
-        const land = { x: Math.round(to.x * units), z: Math.round((to.z + ARRIVE) * units) };
+        const land = { x: Math.round(to.landX * units), z: Math.round(to.landZ * units) };
+        assert.deepEqual(warpNear(layout, from.x, from.z).to, { x: to.landX, z: to.landZ });
         const spot = findSafeSpawn(map, land);
         assert.ok(Math.hypot(spot.x - land.x, spot.z - land.z) <= 60, `arrival at ${w.id} was moved`);
         assert.ok(Math.hypot(spot.x / units - to.x, spot.z / units - to.z) > 0.95, 'arrives outside the step-in circle');
@@ -149,10 +148,12 @@ check('fishing: every pool can be fished from somewhere, and the float always la
       if (k !== CELL_WALK) return;
       const x = f.minX + (i % f.cols) + 0.5;
       const z = f.minZ + Math.floor(i / f.cols) + 0.5;
-      const cast = computeCastTarget(cfg, x, z, undefined, getFieldGroundY(map, x, z), map.terrain.bridges);
-      if (!cast) return;
-      const spot = openWaterNear(map.layout, cast.x, cast.z);
-      if (!spot) return;
+      const y = getFieldGroundY(map, x, z);
+      const cast = computeCastTarget(cfg, x, z, undefined, y, map.terrain.bridges);
+      const spot = castSpotNear(map.layout, x, z, y);
+      if (!cast || !spot) return;
+      assert.ok(Math.hypot(spot.x - x, spot.z - z) <= 4.6);
+      assert.deepEqual(openWaterNear(map.layout, spot.x, spot.z), { x: spot.x, z: spot.z });
       const j = Math.floor(spot.z - f.minZ) * f.cols + Math.floor(spot.x - f.minX);
       assert.equal(f.kind[j], CELL_WATER);
       assert.equal(f.bridge[j], 0);

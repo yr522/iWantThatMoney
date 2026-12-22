@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 
 const BOX = new THREE.Vector3(30, 8, 26);
+const SOURCE_BOX = new THREE.Vector3(8, 4, 5);
 const FRAME = 12;
 
 /** Four 12 x 12 frames per sprite. Digits are shades: 1 dark, 2 middle, 3 light, 4 white. */
@@ -58,8 +59,8 @@ interface ParticleKind {
 }
 
 export const PARTICLES: Record<string, ParticleKind> = {
-  leaf_green: { sprite: 'leaf', count: 46, drift: [0.55, -0.75, 0.2], swing: [0.7, 1.5], px: 0.042, fps: 5, colors: ['#7fb84f', '#9ccc5e', '#5e9a43', '#c3d667'] },
-  leaf_autumn: { sprite: 'leaf', count: 40, drift: [0.6, -0.7, 0.22], swing: [0.8, 1.3], px: 0.044, fps: 5, colors: ['#e0892f', '#c9552a', '#edb53f', '#a63d2a'] },
+  leaf_green: { sprite: 'leaf', count: 46, drift: [0.55, -0.75, 0.2], swing: [0.7, 1.5], px: 0.032, fps: 5, colors: ['#7fb84f', '#9ccc5e', '#5e9a43', '#c3d667'] },
+  leaf_autumn: { sprite: 'leaf', count: 40, drift: [0.6, -0.7, 0.22], swing: [0.8, 1.3], px: 0.033, fps: 5, colors: ['#e0892f', '#c9552a', '#edb53f', '#a63d2a'] },
   petal: { sprite: 'petal', count: 48, drift: [0.8, -0.5, 0.15], swing: [0.6, 1.7], px: 0.04, fps: 6, colors: ['#ffc4d8', '#ffe1ea', '#ffffff', '#ffb0c9'] },
   butterfly: { sprite: 'butterfly', count: 9, drift: [0.35, 0, 0.1], swing: [1.3, 0.9], px: 0.045, fps: 9, colors: ['#ffd25e', '#ff9ec4', '#a9c8ff', '#ffffff'], y: [0.6, 2.4] },
   dragonfly: { sprite: 'dragonfly', count: 8, drift: [0.9, 0, 0.12], swing: [1.0, 0.7], px: 0.05, fps: 16, colors: ['#58d3c7', '#e05b4f', '#6ea8ff'], y: [0.5, 1.9] },
@@ -150,6 +151,7 @@ void main() {
 }`;
 
 interface Emitter {
+  sources?: readonly { x: number; z: number }[];
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
   glow: boolean;
@@ -165,7 +167,8 @@ export class FieldParticles {
     scene.add(this.group);
   }
 
-  setKinds(kinds: readonly string[]) {
+  /** `sources` pins a kind to places; the one nearest to the player is shown. */
+  setKinds(kinds: readonly string[], sources: ReadonlyMap<string, readonly { x: number; z: number }[]> = new Map()) {
     this.clear();
     kinds.forEach((key, k) => {
       const kind = PARTICLES[key];
@@ -189,7 +192,7 @@ export class FieldParticles {
       const map = atlas(kind.sprite);
       const mat = new THREE.ShaderMaterial({
         uniforms: {
-          uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: BOX }, uDrift: { value: new THREE.Vector3(...kind.drift) },
+          uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: sources.has(key) ? SOURCE_BOX : BOX }, uDrift: { value: new THREE.Vector3(...kind.drift) },
           uSwing: { value: new THREE.Vector2(...kind.swing) }, uBand: { value: new THREE.Vector2(...(kind.y ?? [0, 0])) },
           uSize: { value: kind.px * FRAME }, uFps: { value: kind.fps }, uBlink: { value: kind.blink ?? 0 },
           uMap: { value: map }, uLight: { value: new THREE.Color(1, 1, 1) }, uAlpha: { value: kind.alpha ?? 1 },
@@ -201,7 +204,7 @@ export class FieldParticles {
       mesh.frustumCulled = false;
       mesh.renderOrder = 6;
       this.group.add(mesh);
-      this.emitters.push({ mesh, mat, glow: kind.glow ?? false });
+      this.emitters.push({ mesh, mat, glow: kind.glow ?? false, sources: sources.get(key) });
       this.owned.push(geo, quad, mat, map);
     });
   }
@@ -210,7 +213,9 @@ export class FieldParticles {
   update(time: number, center: { x: number; y: number; z: number }, light: THREE.Color) {
     for (const e of this.emitters) {
       e.mat.uniforms.uTime.value = time;
-      e.mat.uniforms.uCenter.value.set(center.x, center.y, center.z);
+      const from = e.sources?.reduce((a, b) => (Math.hypot(b.x - center.x, b.z - center.z) < Math.hypot(a.x - center.x, a.z - center.z) ? b : a));
+      if (from) e.mat.uniforms.uCenter.value.set(from.x, 0, from.z);
+      else e.mat.uniforms.uCenter.value.set(center.x, center.y, center.z);
       if (!e.glow) e.mat.uniforms.uLight.value.copy(light);
     }
   }

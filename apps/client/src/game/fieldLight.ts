@@ -3,7 +3,7 @@
  * by the same lamps. Lighting is evaluated on 1/24 m world pixels, which keeps it in step with the pixel art.
  */
 import * as THREE from 'three';
-import type { FieldFloorLayout, FieldLightDef } from '@moratorium/shared';
+import { floorHeightAt, type FieldFloorLayout, type FieldLightDef } from '@moratorium/shared';
 
 /** Lamps evaluated per pixel. The nearest ones to the player are used. */
 const MAX_LIGHTS = 14;
@@ -290,7 +290,7 @@ void main() {
     this.uniforms.uCausticColor.value.set(a.causticColor);
     this.uniforms.uLanternColor.value.set(a.lanternColor);
     this.lamps = (def.lights ?? []).map((l, i) => ({
-      def: l, x: l.x + def.originX, y: l.y ?? 1.6, z: l.z + def.originZ, color: new THREE.Color(l.color), phase: i * 2.399,
+      def: l, x: l.x + def.originX, y: l.y ?? floorHeightAt(def, l.x, l.z, l.x, l.z) + 1.6, z: l.z + def.originZ, color: new THREE.Color(l.color), phase: i * 2.399,
     }));
   }
 

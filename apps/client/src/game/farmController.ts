@@ -340,7 +340,9 @@ export class FarmController {
       this.cursor.visible = true;
     }
     this.renderPanel(true);
-    return { x: tile?.x ?? 0, z: (tile?.z ?? 0) + TILE_D * 0.5 + 0.9 };
+    // Beside the plot, never on someone's crops: behind it for the back row, in front of it for the front row.
+    const plot = FARM_PLOT_LAYOUT[plotIndex];
+    return { x: tile?.x ?? 0, z: (plot?.z ?? 0) + (tile && plot && tile.z < plot.z ? -2 : 2) };
   }
 
   closePanel() {

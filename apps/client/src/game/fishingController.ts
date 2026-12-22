@@ -304,6 +304,11 @@ export class FishingController {
     return this.state === 'biting';
   }
 
+  /** Registers a water surface that the field draws itself. */
+  public addWaterSurface(mesh: THREE.Mesh): void {
+    this.waterMeshes.push(mesh);
+  }
+
   /** True when (x, z) on a surface at `waterY` (optional) belongs to a fishing zone. */
   public isLakeClick(x: number, z: number, waterY?: number): boolean {
     return findWaterZoneAt(this.o.cfg, x, z, waterY) !== null;

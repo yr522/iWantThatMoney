@@ -1,5 +1,6 @@
 /** Runs a layout field: builds floors on first visit, shows one at a time, and drives its light, air and passages. */
 import * as THREE from 'three';
+import '../styles/field-floors.css';
 import {
   CELL_WALK, WARP_RANGE, floorIndexAt, warpNear, type CompiledFieldLayout, type CompiledFloor,
 } from '@moratorium/shared';
@@ -141,8 +142,7 @@ export class FieldFloors {
       if (!m) return;
       for (const mat of Array.isArray(m) ? m : [m]) {
         if (!(mat instanceof THREE.MeshBasicMaterial) || this.lit.has(mat)) continue;
-        if (mat.blending === THREE.AdditiveBlending || !mat.map) this.lit.add(mat);
-        else this.patch(mat);
+        this.patch(mat, mat.blending === THREE.AdditiveBlending ? { unlit: true } : {});
       }
     });
   }

@@ -28,6 +28,8 @@ export interface PatchOptions {
   /** Billboard tops swing in the wind by this many metres. */
   sway?: number;
   instanced?: boolean;
+  /** Only hides with its floor; keeps its own colour (additive glows). */
+  unlit?: boolean;
   /** Keeps its own brightness (glowing things). */
   glow?: number;
 }
@@ -75,6 +77,7 @@ uniform vec3 uCausticColor;
 uniform vec3 uLanternColor;
 uniform sampler2D uNoise;
 uniform float uCutaway;
+uniform vec4 uRoom;
 #ifdef FIELD_GLOW
 uniform float uGlow;
 #endif
@@ -109,6 +112,9 @@ vec3 fieldLight(vec3 p) {
 }
 `;
 const FRAGMENT_BODY = /* glsl */ `
+// Other floors lie beyond the horizon of this one: never show them.
+if (vFieldPos.x < uRoom.x || vFieldPos.z < uRoom.y || vFieldPos.x > uRoom.z || vFieldPos.z > uRoom.w) discard;
+#ifndef FIELD_UNLIT
 #ifdef FIELD_CUTAWAY
 {
   // Between the camera and the player: punch a dithered hole around the line of sight.
@@ -131,6 +137,7 @@ fieldLit = max(fieldLit, vec3(uGlow));
 diffuseColor.rgb *= fieldLit;
 // Bright spots roll off softly instead of clipping to flat white.
 diffuseColor.rgb = mix(diffuseColor.rgb, 1.0 - exp(-diffuseColor.rgb * 1.35), 0.55);
+#endif
 `;
 
 /** Three independent noise fields (R, G, B) that tile. */
@@ -195,6 +202,7 @@ export class FieldLight {
     uLanternColor: { value: new THREE.Color() },
     uNoise: { value: this.noise as THREE.Texture },
     uCutaway: { value: 1 },
+    uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
   };
   private lamps: Lamp[] = [];
   private keyBase = new THREE.Color();
@@ -205,6 +213,7 @@ export class FieldLight {
     const defines: Record<string, string> = {};
     if (o.cutaway) defines.FIELD_CUTAWAY = '';
     if (o.sway) defines.FIELD_SWAY = '';
+    if (o.unlit) defines.FIELD_UNLIT = '';
     if (o.glow) defines.FIELD_GLOW = '';
     mat.defines = { ...mat.defines, ...defines };
     const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 } };
@@ -252,6 +261,8 @@ void main() {
   /** Switches to a floor's mood and lamps. */
   setFloor(def: FieldFloorLayout, air: Partial<FloorAtmosphere> = {}) {
     const a = { ...DEFAULT_ATMOSPHERE, ...air };
+    // A little over the edge, for walls and trees that lean out.
+    this.uniforms.uRoom.value.set(def.originX - def.w / 2 - 3, def.originZ - def.d / 2 - 3, def.originX + def.w / 2 + 3, def.originZ + def.d / 2 + 3);
     this.ambientBase.set(def.mood.ambient);
     this.keyBase.set(def.mood.key).multiplyScalar(def.mood.keyStrength);
     this.uniforms.uAir.value.set(a.canopy, a.clouds, a.caustics, a.lantern);

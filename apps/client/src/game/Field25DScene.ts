@@ -15,6 +15,7 @@ import {
   decodeFieldCoord,
   evaluateFieldCameraPose,
   findSafeSpawn,
+  findFieldPath,
   findStandingPointForNodeWorld,
   getFieldGroundSample,
   getFieldGroundY,
@@ -33,6 +34,7 @@ import { FishingController } from './fishingController';
 import { buildChanneledPlatformGeometry, type ChannelRect } from './fishingTerrain';
 import { createBridgePlankTexture, createLakeBankTexture } from './fishingVisuals';
 import { FarmController } from './farmController';
+import { FieldFloors } from './fieldFloors';
 import type { FarmHost } from './farmTypes';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
@@ -47,6 +49,11 @@ import {
   type ServerPositionCorrection,
 } from './plazaSceneTypes';
 import type { TownAction } from './plazaTownLayout';
+
+/** Plants among the layout props that move with the wind. */
+const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
+/** Demo mode places the player this far in front of a passage, like the server does. */
+const FIELD_WARP_ARRIVE_AHEAD = 1.4;
 
 const CUSTOM_SPRITES = {
   idle: 'new_idle_woman',
@@ -226,6 +233,12 @@ export class Field25DScene implements PlazaSceneController {
   private overlayEl: HTMLDivElement | null = null;
   private keys = new Set<string>();
   private clickTarget: { x: number; z: number } | null = null;
+  /** Corners still to walk after `clickTarget`. */
+  private route: { x: number; z: number }[] = [];
+  /** Floors, light and air of fields that are built from a layout. */
+  private floors: FieldFloors | null = null;
+  private fadeEl: HTMLDivElement | null = null;
+  private fieldTime = 0;
   private inputPaused = false;
   private camTargetX = 0;
   private camTargetY = 0;
@@ -387,6 +400,18 @@ export class Field25DScene implements PlazaSceneController {
     this.host.appendChild(overlay);
     this.overlayEl = overlay;
 
+    if (this.map.layout) {
+      const veil = document.createElement('div');
+      veil.className = 'field-vignette';
+      this.fadeEl = document.createElement('div');
+      this.fadeEl.className = 'field-warp-fade';
+      overlay.append(veil, this.fadeEl);
+      const phone = window.matchMedia('(pointer: coarse)').matches;
+      this.floors = new FieldFloors(this.scene, this.map.layout, this.map.id, overlay, phone, (x, z) => getFieldGroundY(this.map, x, z), (x, z) => {
+        if (!this.inputPaused) this.walkTo(x, z);
+      });
+    }
+
     // Build sky elements, floor, backdrop, props, and character sprites in parallel
     this.buildSkyAndHand();
     await Promise.all([
@@ -405,6 +430,7 @@ export class Field25DScene implements PlazaSceneController {
       this.pendingCorrection = null;
       this.applyServerPosition(queued);
     }
+    this.syncFloor();
     this.camTargetX = this.selfActor.x;
     this.camTargetY = getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z);
     this.camTargetZ = this.selfActor.z;
@@ -622,6 +648,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private async buildFloorAndBackdrop() {
+    if (this.map.layout) return; // FieldFloors draws it, one floor at a time.
     const { floor, backdrop } = this.map;
     let floorGeo: THREE.BufferGeometry;
     const basins = this.map.fishing?.basins ?? [];
@@ -1202,6 +1229,10 @@ export class Field25DScene implements PlazaSceneController {
         clippingPlanes: this.wallClipPlanes.length ? this.wallClipPlanes : undefined,
       });
       this.ownedMaterials.push(mat);
+      if (this.floors) {
+        const kind = this.map.layout?.def.propKinds.find((k) => def.tex.endsWith(`/${k.k}.png`));
+        this.floors.patch(mat, { glow: kind?.glow ? 0.9 : 0, sway: SWAYING_PROPS.has(kind?.k ?? '') ? 0.09 : 0 });
+      }
       const gy = getFieldGroundY(this.map, px, pz);
       const mesh = new THREE.Mesh(this.unitPlane, mat);
       mesh.scale.set(def.flip ? -width : width, def.height, 1);
@@ -1410,6 +1441,59 @@ export class Field25DScene implements PlazaSceneController {
       lastRenderKey: 'idle:0::',
       visible: true,
     };
+  }
+
+  /** Walks to a point, around walls and water where the field knows the way. */
+  private walkTo(x: number, z: number) {
+    const { bounds, units } = this.map;
+    const goal = {
+      x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, x)),
+      z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, z)),
+    };
+    const path = this.map.layout && this.selfActor ? findFieldPath(this.map, this.selfActor, goal) : null;
+    this.clickTarget = path?.[0] ?? goal;
+    this.route = path?.slice(1) ?? [];
+  }
+
+  /** Shows the floor the player stands on, and sends them on when they step into a passage. */
+  private syncFloor() {
+    const floors = this.floors;
+    const self = this.selfActor;
+    if (!floors || !self) return;
+    const passage = floors.index >= 0 ? floors.stepInto(self.x, self.z) : null;
+    if (passage) {
+      this.clickTarget = null;
+      self.moving = false;
+      this.mineCtrl?.cancelMining();
+      this.fishingCtrl?.cancel(true);
+      if (this.opts.onFieldWarp) {
+        this.emitMoveSync(false);
+        this.opts.onFieldWarp(passage);
+      } else {
+        const to = floors.exitOf(passage, self.x, self.z);
+        if (to) {
+          self.x = to.x;
+          self.z = to.z + FIELD_WARP_ARRIVE_AHEAD;
+        }
+      }
+    }
+    const before = floors.index;
+    const built = floors.enterAt(self.x, self.z);
+    if (floors.index === before) return;
+    this.clickTarget = null;
+    this.camTargetX = self.x;
+    this.camTargetY = getFieldGroundY(this.map, self.x, self.z);
+    this.camTargetZ = self.z;
+    this.walkableMeshes = [...(floors.current?.walkable ?? [])];
+    this.terrainSolidMeshes = [...(floors.current?.solid ?? [])];
+    this.waterOccluderCache = null;
+    for (const mesh of built?.water ?? []) this.fishingCtrl?.addWaterSurface(mesh);
+    if (before >= 0) this.fadeEl?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 650, easing: 'ease-out' });
+  }
+
+  /** False for things that stand on another floor. */
+  private onThisFloor(x: number, z: number): boolean {
+    return !this.floors || this.floors.floorAt(x, z) === this.floors.index;
   }
 
   private buildSelfActor(profile: CharacterProfile) {
@@ -1866,7 +1950,7 @@ export class Field25DScene implements PlazaSceneController {
   private pickVisibleHitEntry(): { target: HitTarget; distance: number } | null {
     const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
     for (const hit of hits) {
-      if (!hit.object.visible || !hit.uv) continue;
+      if (!hit.object.visible || !hit.uv || !this.onThisFloor(hit.object.position.x, hit.object.position.z)) continue;
       const target = this.hitTargets.get(hit.object);
       if (!target) continue;
       const { x: u, y: v } = hit.uv;
@@ -1943,7 +2027,7 @@ export class Field25DScene implements PlazaSceneController {
     const ctrl = this.farmCtrl;
     if (!ctrl) return null;
     const hit = ctrl.pick(this.raycaster);
-    if (!hit) return null;
+    if (!hit || (this.floors && this.floors.index !== 0)) return null; // Plots are on the first floor.
     const front = this.pickVisibleHitEntry();
     return front && front.distance < hit.distance ? null : hit;
   }
@@ -1954,7 +2038,7 @@ export class Field25DScene implements PlazaSceneController {
     if (!ctrl) return null;
     const hits = this.raycaster.intersectObjects(ctrl.getInteractiveMeshes(), false);
     for (const hit of hits) {
-      if (!hit.object.visible || !hit.uv) continue;
+      if (!hit.object.visible || !hit.uv || !this.onThisFloor(hit.object.position.x, hit.object.position.z)) continue;
       const mat = (hit.object as THREE.Mesh).material as THREE.MeshBasicMaterial;
       const mask = mat.map ? this.alphaMasks.get(mat.map) : undefined;
       if (mask) {
@@ -2015,11 +2099,7 @@ export class Field25DScene implements PlazaSceneController {
       const tile = this.pickFarmTile();
       if (tile) {
         const stand = this.farmCtrl.select(tile.plotIndex, tile.tileIndex);
-        const { bounds, units } = this.map;
-        this.clickTarget = {
-          x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, stand.x)),
-          z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, stand.z)),
-        };
+        this.walkTo(stand.x, stand.z);
         return;
       }
       if (!target) this.farmCtrl.closePanel();
@@ -2034,13 +2114,9 @@ export class Field25DScene implements PlazaSceneController {
         const pos = this.mineCtrl.getNodePos(nodeId);
         if (pos && self) {
           // Out of range: walk to the front (camera side) of the vein.
-          const { bounds, units } = this.map;
           const stand = findStandingPointForNodeWorld(this.map, pos.x, pos.z);
           const goal = stand ?? { x: pos.x + Math.sign(self.x - pos.x || 1) * 0.9, z: pos.z };
-          this.clickTarget = {
-            x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, goal.x)),
-            z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, goal.z)),
-          };
+          this.walkTo(goal.x, goal.z);
         }
         return;
       }
@@ -2113,10 +2189,7 @@ export class Field25DScene implements PlazaSceneController {
       ) {
         return;
       }
-      this.clickTarget = {
-        x: Math.max(minX, Math.min(maxX, pt.x)),
-        z: Math.max(minZ, Math.min(maxZ, pt.z)),
-      };
+      if (this.onThisFloor(pt.x, pt.z)) this.walkTo(pt.x, pt.z);
     }
   }
 
@@ -2163,12 +2236,18 @@ export class Field25DScene implements PlazaSceneController {
   private update(dt: number) {
     this.updateLightingAndSunset(dt);
     this.updateSelfMovement(dt);
+    this.syncFloor();
     this.updateActors(dt);
     this.updateCamera(dt);
     this.updateOcclusion();
     this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
     this.fishingCtrl?.update(dt, this.selfActor.x, this.selfActor.z, getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z));
     this.farmCtrl?.update(dt);
+    if (this.floors) {
+      this.fieldTime += dt;
+      const { x, z } = this.selfActor;
+      this.floors.update(this.fieldTime, { x, y: getFieldGroundY(this.map, x, z), z }, this.activeTint);
+    }
 
     if (this.portalGlowMesh) {
       this.portalPulse += dt * 3;
@@ -2224,6 +2303,12 @@ export class Field25DScene implements PlazaSceneController {
     this.fog.color.setHex(palette.fog);
     this.activeTint.setHex(palette.tint);
     this.scene.background = this.skyColor;
+    if (this.floors) {
+      // Every material takes the tint from the light instead.
+      this.skyColor.set(this.floors.mood.sky).multiply(this.activeTint);
+      this.fog.color.set(this.floors.mood.fog).multiply(this.activeTint);
+      return;
+    }
     for (const p of this.props) p.material.color.copy(this.activeTint);
   }
 
@@ -2253,8 +2338,8 @@ export class Field25DScene implements PlazaSceneController {
       const tz = this.clickTarget.z - self.z;
       const dist = Math.hypot(tx, tz);
       if (dist < 0.12) {
-        this.clickTarget = null;
-        self.moving = false;
+        this.clickTarget = this.route.shift() ?? null;
+        if (!this.clickTarget) self.moving = false;
       } else {
         const moveDist = Math.min(dist, speed * dt);
         const step = stepFieldMove(this.map, self.x, self.z, (tx / dist) * moveDist, (tz / dist) * moveDist);
@@ -2343,7 +2428,7 @@ export class Field25DScene implements PlazaSceneController {
         }
       }
 
-      actor.material.color.copy(this.activeTint);
+      if (!this.floors) actor.material.color.copy(this.activeTint);
       const breath = actor.isCustomSprite && !actor.moving ? Math.sin(actor.animTimer * 1.4) * 0.018 : 0;
       actor.mesh.scale.set(
         actor.facing * actor.charWidth * (1 - breath * 0.45),
@@ -2414,6 +2499,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private projectPoint(x: number, y: number, z: number, cssW: number, cssH: number) {
+    if (!this.onThisFloor(x, z)) return null;
     this.projVec.set(x, y, z).project(this.camera);
     if (this.projVec.z < -1 || this.projVec.z > 1) return null;
     const sx = (this.projVec.x * 0.5 + 0.5) * cssW;
@@ -2429,6 +2515,7 @@ export class Field25DScene implements PlazaSceneController {
     this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.fishingCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.floors?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH, this.selfActor);
 
     for (const actor of this.actors.values()) {
       if (!actor.visible) {
@@ -2463,7 +2550,7 @@ export class Field25DScene implements PlazaSceneController {
 
     for (const p of this.props) {
       if (!p.labelEl) continue;
-      const top = this.projectPoint(p.def.x, p.def.height + 0.35, p.def.z, cssW, cssH);
+      const top = this.projectPoint(p.def.x, p.mesh.position.y + p.def.height + 0.35, p.def.z, cssW, cssH);
       if (top) {
         p.labelEl.style.visibility = 'visible';
         p.labelEl.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
@@ -2508,6 +2595,9 @@ export class Field25DScene implements PlazaSceneController {
       p.labelEl?.remove();
     }
     this.props = [];
+    if (this.floors) this.terrainSolidMeshes = []; // Disposed with their floor.
+    this.floors?.dispose();
+    this.floors = null;
     this.interactiveMeshes = [];
     this.hitTargets.clear();
     for (const g of this.ownedGeometries) g.dispose();

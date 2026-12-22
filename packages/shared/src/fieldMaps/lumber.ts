@@ -335,21 +335,21 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
     { id: 'hollow_of_borrowed_noon', a: { floor: 'f1', x: 28, z: -19 }, b: { floor: 'f2', x: 0, z: -16 }, labelA: '거목의 구멍 안으로', labelB: '벌목 마을의 숲으로' },
   ],
   propKinds: [
-    { k: 'cabin', h: 4.8, aspect: 1.15, solid: true, glow: false }, // 짙은 밤색 통나무 벽에 경사진 청록색 지붕을 얹은 벌목꾼의 작은 집. 다락창과 장작더미, 처마에 걸린 가죽 장갑이 보인다.
-    { k: 'mill', h: 5.8, aspect: 1.25, solid: true, glow: false }, // 개울 쪽으로 큰 수차가 달린 중세 목재소. 황토색 지붕 아래 제재용 톱날과 긴 목재 운반대가 드러나는 마을의 대표 건물.
-    { k: 'logs', h: 1.45, aspect: 2.35, solid: true, glow: false }, // 굵은 밧줄로 묶어 삼각형으로 쌓은 통나무 더미. 잘린 단면의 따뜻한 나이테와 납품용 황동 인장이 보인다.
-    { k: 'cart', h: 1.45, aspect: 1.8, solid: true, glow: false }, // 한쪽 바퀴가 조금 기울어진 목재 운반 수레. 짧은 장작과 삼베 자루, 느슨하게 풀린 밧줄을 싣고 있다.
-    { k: 'bench', h: 1.05, aspect: 2.2, solid: true, glow: false }, // 두꺼운 널빤지 작업대 위에 손도끼와 쐐기, 말려 있는 작업 도면과 나무 부스러기가 놓여 있다.
-    { k: 'sign', h: 1.65, aspect: 0.85, solid: false, glow: false }, // 길이를 달리한 나무 화살표 세 개에 집과 도끼, 태양 문양을 새긴 오래된 숲길 이정표.
-    { k: 'lantern', h: 1.9, aspect: 0.46, solid: false, glow: true }, // 갈고리 모양의 짧은 목재 기둥에 매단 황동 등불. 주황빛 유리 안에서 불꽃이 작게 흔들린다.
-    { k: 'stump', h: 0.55, aspect: 1.8, solid: false, glow: false }, // 도끼 자국과 금빛 수액이 남은 낮은 그루터기. 가장자리에서 새순이 자라며 벌목 대상과 형태가 명확히 구분된다.
-    { k: 'tent', h: 2.25, aspect: 1.6, solid: true, glow: false }, // 황갈색 방수천과 짙은 녹색 덮개로 만든 삼각 야영 천막. 입구의 침낭과 접힌 조사 지도, 작은 취사도구가 보인다.
-    { k: 'dial', h: 1.75, aspect: 1.15, solid: true, glow: true }, // 솔라리스의 광선을 본뜬 황동 해시계. 이끼 낀 원형 석좌와 부러진 그림자 바늘 끝에 한 점의 금빛 잔광이 맺혀 있다.
-    { k: 'arch', h: 7.2, aspect: 1.08, solid: false, glow: true }, // 수백 년 된 거목의 갈라진 밑동이 거대한 아치형 구멍을 이룬다. 내부는 깊은 암흑이고 가장자리에는 청록빛 균사와 금빛 나이테가 이어진다. 하단 중앙은 열린 입구로 표현한다.
-    { k: 'shroom', h: 0.85, aspect: 1.45, solid: false, glow: true }, // 크기가 서로 다른 반투명 청록색 발광 버섯 군락. 갓 아래에 섬세한 빛줄기와 작은 포자가 떠오른다.
-    { k: 'fern', h: 0.65, aspect: 1.9, solid: false, glow: false }, // 젖은 이끼 위로 여러 겹의 잎이 부채처럼 펼쳐진 낮은 고사리와 작은 둥근 돌무더기.
-    { k: 'flowers', h: 0.42, aspect: 2.8, solid: false, glow: false }, // 햇빛을 향해 꽃잎을 펼친 크림색과 연노랑 들꽃 무리. 잎 사이에 작은 황금색 씨앗이 섞여 있다.
-    { k: 'shard', h: 2.1, aspect: 0.84, solid: false, glow: true }, // 원래 원형이었을 태양 문양의 일부만 남은 오래된 석비. 깊게 패인 균열 사이로 금빛 잔광이 희미하게 새어 나온다.
-    { k: 'heart', h: 4.6, aspect: 1.18, solid: true, glow: true }, // 거목의 심재가 꽃봉오리처럼 갈라져 드러난 거대한 황금빛 나이테. 중심부에는 작은 태양을 닮은 잔광 결정이 떠 있고 오래된 뿌리가 제단을 감싸고 있다.
+    { k: 'cabin', h: 4.8, aspect: 1.225, solid: true, glow: false }, // 짙은 밤색 통나무 벽에 경사진 청록색 지붕을 얹은 벌목꾼의 작은 집. 다락창과 장작더미, 처마에 걸린 가죽 장갑이 보인다.
+    { k: 'mill', h: 5.8, aspect: 1.408, solid: true, glow: false }, // 개울 쪽으로 큰 수차가 달린 중세 목재소. 황토색 지붕 아래 제재용 톱날과 긴 목재 운반대가 드러나는 마을의 대표 건물.
+    { k: 'logs', h: 1.45, aspect: 1.344, solid: true, glow: false }, // 굵은 밧줄로 묶어 삼각형으로 쌓은 통나무 더미. 잘린 단면의 따뜻한 나이테와 납품용 황동 인장이 보인다.
+    { k: 'cart', h: 1.45, aspect: 1.409, solid: true, glow: false }, // 한쪽 바퀴가 조금 기울어진 목재 운반 수레. 짧은 장작과 삼베 자루, 느슨하게 풀린 밧줄을 싣고 있다.
+    { k: 'bench', h: 1.05, aspect: 1.597, solid: true, glow: false }, // 두꺼운 널빤지 작업대 위에 손도끼와 쐐기, 말려 있는 작업 도면과 나무 부스러기가 놓여 있다.
+    { k: 'sign', h: 1.65, aspect: 0.689, solid: false, glow: false }, // 길이를 달리한 나무 화살표 세 개에 집과 도끼, 태양 문양을 새긴 오래된 숲길 이정표.
+    { k: 'lantern', h: 1.9, aspect: 0.59, solid: false, glow: true }, // 갈고리 모양의 짧은 목재 기둥에 매단 황동 등불. 주황빛 유리 안에서 불꽃이 작게 흔들린다.
+    { k: 'stump', h: 0.55, aspect: 1.725, solid: false, glow: false }, // 도끼 자국과 금빛 수액이 남은 낮은 그루터기. 가장자리에서 새순이 자라며 벌목 대상과 형태가 명확히 구분된다.
+    { k: 'tent', h: 2.25, aspect: 1.347, solid: true, glow: false }, // 황갈색 방수천과 짙은 녹색 덮개로 만든 삼각 야영 천막. 입구의 침낭과 접힌 조사 지도, 작은 취사도구가 보인다.
+    { k: 'dial', h: 1.75, aspect: 1.045, solid: true, glow: true }, // 솔라리스의 광선을 본뜬 황동 해시계. 이끼 낀 원형 석좌와 부러진 그림자 바늘 끝에 한 점의 금빛 잔광이 맺혀 있다.
+    { k: 'arch', h: 7.2, aspect: 1.245, solid: false, glow: true }, // 수백 년 된 거목의 갈라진 밑동이 거대한 아치형 구멍을 이룬다. 내부는 깊은 암흑이고 가장자리에는 청록빛 균사와 금빛 나이테가 이어진다. 하단 중앙은 열린 입구로 표현한다.
+    { k: 'shroom', h: 0.85, aspect: 1.222, solid: false, glow: true }, // 크기가 서로 다른 반투명 청록색 발광 버섯 군락. 갓 아래에 섬세한 빛줄기와 작은 포자가 떠오른다.
+    { k: 'fern', h: 0.65, aspect: 1.738, solid: false, glow: false }, // 젖은 이끼 위로 여러 겹의 잎이 부채처럼 펼쳐진 낮은 고사리와 작은 둥근 돌무더기.
+    { k: 'flowers', h: 0.42, aspect: 2.125, solid: false, glow: false }, // 햇빛을 향해 꽃잎을 펼친 크림색과 연노랑 들꽃 무리. 잎 사이에 작은 황금색 씨앗이 섞여 있다.
+    { k: 'shard', h: 2.1, aspect: 0.888, solid: false, glow: true }, // 원래 원형이었을 태양 문양의 일부만 남은 오래된 석비. 깊게 패인 균열 사이로 금빛 잔광이 희미하게 새어 나온다.
+    { k: 'heart', h: 4.6, aspect: 1.3, solid: true, glow: true }, // 거목의 심재가 꽃봉오리처럼 갈라져 드러난 거대한 황금빛 나이테. 중심부에는 작은 태양을 닮은 잔광 결정이 떠 있고 오래된 뿌리가 제단을 감싸고 있다.
   ],
 };

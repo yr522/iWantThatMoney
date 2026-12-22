@@ -303,21 +303,21 @@ export const FISHING_LAYOUT: FieldLayoutDef = {
     { id: 'twin_falls_rift', a: { floor: 'f1', x: 9.5, z: -12.5 }, b: { floor: 'f2', x: -13, z: 9.5 }, labelA: '폭포 뒤의 틈 · 달이 잠긴 동굴', labelB: '물안개 너머 · 햇살물결 계곡' },
   ],
   propKinds: [
-    { k: 'hut', h: 4.6, aspect: 1.28, solid: true, glow: false }, // 푸른 기와와 낡은 참나무 골조의 어부 오두막. 비늘 모양 지붕, 밧줄에 널린 그물, 작은 금빛 창문과 물고기 풍향계가 달려 있다.
-    { k: 'rack', h: 1.8, aspect: 1.6, solid: true, glow: false }, // 두 나무 기둥 사이에 은빛 생선과 수선 중인 어망을 널어 둔 건조대. 붉은색과 청록색 실타래가 매달려 있다.
-    { k: 'tub', h: 0.75, aspect: 1.45, solid: false, glow: false }, // 물고기 비늘이 붙은 낮은 나무 어통과 옆으로 기댄 뜰채, 접어 둔 작은 천 자루 한 묶음.
-    { k: 'sign', h: 1.65, aspect: 0.95, solid: false, glow: false }, // 물고기와 물결, 해 모양을 음각한 두 갈래 참나무 이정표. 끝에 빛바랜 청색 천 조각이 묶여 있다.
-    { k: 'sun', h: 3.8, aspect: 0.84, solid: true, glow: true }, // 커다란 황동 태양환을 떠받친 솔라리스의 석조 해시계. 끊어진 쇠사슬이 늘어지고 중앙의 금빛 핵에 희미한 잔광이 남아 있다.
-    { k: 'tent', h: 2.45, aspect: 1.58, solid: true, glow: false }, // 황토색 방수포와 남색 천을 겹쳐 만든 어부의 삼각 천막. 입구에는 말아 둔 침구와 대나무 낚싯대가 기대어 있다.
-    { k: 'fire', h: 0.95, aspect: 1.35, solid: false, glow: true }, // 강돌로 둥글게 두른 모닥불과 검댕 묻은 구리 냄비. 작은 불씨가 장작 사이에서 튀어 오른다.
-    { k: 'reed', h: 1.25, aspect: 1.75, solid: false, glow: false }, // 연둣빛 잎과 황금색 갈대 이삭이 뒤섞인 낮고 풍성한 물가 군락. 잎 끝에는 투명한 이슬이 맺혀 있다.
-    { k: 'float', h: 1.35, aspect: 1.15, solid: false, glow: false }, // 땅에 꽂은 Y자 받침과 가느다란 낚싯대, 매달린 주홍색 찌와 은빛 바늘. 주인이 잠시 자리를 비운 모습.
-    { k: 'lamp', h: 1.65, aspect: 0.48, solid: false, glow: true }, // 구부러진 철제 걸쇠와 짧은 나무 기둥에 달린 육각형 유리 등불. 황금색 잔광 조각이 심지처럼 빛난다.
-    { k: 'crystal', h: 1.45, aspect: 1.05, solid: false, glow: true }, // 젖은 암석 틈에서 부채꼴로 자란 반투명 청색 수정 군락. 중심부에서 민트색 빛이 새어 나온다.
-    { k: 'stone', h: 3.2, aspect: 0.58, solid: true, glow: false }, // 달의 차고 기우는 모양과 태양 계약의 문양이 함께 새겨진 부러진 석주. 균열을 따라 푸른 이끼가 자란다.
-    { k: 'mushroom', h: 0.65, aspect: 1.8, solid: false, glow: true }, // 얇은 우산 모양 갓을 가진 작은 발광 버섯 군락. 청보라색 가장자리와 유백색 줄기가 어둠 속에서 은은하게 빛난다.
-    { k: 'offering', h: 0.58, aspect: 1.3, solid: false, glow: false }, // 해바라기와 흰 들꽃을 담은 작은 돌그릇. 오래된 동전과 깨진 황동 태양 문양이 꽃잎 아래 놓여 있다.
-    { k: 'seat', h: 0.55, aspect: 1.55, solid: false, glow: false }, // 나이테가 드러난 낮은 통나무 의자. 푸른 줄무늬 천과 낡은 가죽 장갑이 한쪽에 걸쳐 있다.
-    { k: 'skiff', h: 1.05, aspect: 3.25, solid: false, glow: false }, // 뭍으로 끌어올린 작은 목선. 청록색 도료가 벗겨진 뱃전과 가로놓인 노, 선수에 감긴 굵은 밧줄이 보인다.
+    { k: 'hut', h: 4.6, aspect: 1.102, solid: true, glow: false }, // 푸른 기와와 낡은 참나무 골조의 어부 오두막. 비늘 모양 지붕, 밧줄에 널린 그물, 작은 금빛 창문과 물고기 풍향계가 달려 있다.
+    { k: 'rack', h: 1.8, aspect: 1.565, solid: true, glow: false }, // 두 나무 기둥 사이에 은빛 생선과 수선 중인 어망을 널어 둔 건조대. 붉은색과 청록색 실타래가 매달려 있다.
+    { k: 'tub', h: 0.75, aspect: 1.313, solid: false, glow: false }, // 물고기 비늘이 붙은 낮은 나무 어통과 옆으로 기댄 뜰채, 접어 둔 작은 천 자루 한 묶음.
+    { k: 'sign', h: 1.65, aspect: 0.802, solid: false, glow: false }, // 물고기와 물결, 해 모양을 음각한 두 갈래 참나무 이정표. 끝에 빛바랜 청색 천 조각이 묶여 있다.
+    { k: 'sun', h: 3.8, aspect: 0.811, solid: true, glow: true }, // 커다란 황동 태양환을 떠받친 솔라리스의 석조 해시계. 끊어진 쇠사슬이 늘어지고 중앙의 금빛 핵에 희미한 잔광이 남아 있다.
+    { k: 'tent', h: 2.45, aspect: 1.331, solid: true, glow: false }, // 황토색 방수포와 남색 천을 겹쳐 만든 어부의 삼각 천막. 입구에는 말아 둔 침구와 대나무 낚싯대가 기대어 있다.
+    { k: 'fire', h: 0.95, aspect: 1.082, solid: false, glow: true }, // 강돌로 둥글게 두른 모닥불과 검댕 묻은 구리 냄비. 작은 불씨가 장작 사이에서 튀어 오른다.
+    { k: 'reed', h: 1.25, aspect: 1.262, solid: false, glow: false }, // 연둣빛 잎과 황금색 갈대 이삭이 뒤섞인 낮고 풍성한 물가 군락. 잎 끝에는 투명한 이슬이 맺혀 있다.
+    { k: 'float', h: 1.35, aspect: 1.337, solid: false, glow: false }, // 땅에 꽂은 Y자 받침과 가느다란 낚싯대, 매달린 주홍색 찌와 은빛 바늘. 주인이 잠시 자리를 비운 모습.
+    { k: 'lamp', h: 1.65, aspect: 0.708, solid: false, glow: true }, // 구부러진 철제 걸쇠와 짧은 나무 기둥에 달린 육각형 유리 등불. 황금색 잔광 조각이 심지처럼 빛난다.
+    { k: 'crystal', h: 1.45, aspect: 1.097, solid: false, glow: true }, // 젖은 암석 틈에서 부채꼴로 자란 반투명 청색 수정 군락. 중심부에서 민트색 빛이 새어 나온다.
+    { k: 'stone', h: 3.2, aspect: 0.59, solid: true, glow: false }, // 달의 차고 기우는 모양과 태양 계약의 문양이 함께 새겨진 부러진 석주. 균열을 따라 푸른 이끼가 자란다.
+    { k: 'mushroom', h: 0.65, aspect: 1.357, solid: false, glow: true }, // 얇은 우산 모양 갓을 가진 작은 발광 버섯 군락. 청보라색 가장자리와 유백색 줄기가 어둠 속에서 은은하게 빛난다.
+    { k: 'offering', h: 0.58, aspect: 1.15, solid: false, glow: false }, // 해바라기와 흰 들꽃을 담은 작은 돌그릇. 오래된 동전과 깨진 황동 태양 문양이 꽃잎 아래 놓여 있다.
+    { k: 'seat', h: 0.55, aspect: 1.8, solid: false, glow: false }, // 나이테가 드러난 낮은 통나무 의자. 푸른 줄무늬 천과 낡은 가죽 장갑이 한쪽에 걸쳐 있다.
+    { k: 'skiff', h: 1.05, aspect: 2.09, solid: false, glow: false }, // 뭍으로 끌어올린 작은 목선. 청록색 도료가 벗겨진 뱃전과 가로놓인 노, 선수에 감긴 굵은 밧줄이 보인다.
   ],
 };

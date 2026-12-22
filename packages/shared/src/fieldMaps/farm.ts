@@ -298,21 +298,21 @@ export const FARM_LAYOUT: FieldLayoutDef = {
     { id: 'barnCellar', a: { floor: 'f1', x: 27, z: -21 }, b: { floor: 'f2', x: -12, z: -10 }, labelA: '헛간 지하문 · 저장고로 내려가기', labelB: '나무 계단 · 농장 마을로 올라가기' },
   ],
   propKinds: [
-    { k: 'mill', h: 8.4, aspect: 0.92, solid: true, glow: false }, // 흰 회벽과 꿀빛 목재로 지은 둥근 풍차. 짙은 청색 원뿔 지붕 아래 네 장의 커다란 아마포 날개와 황동 태양 장식이 달려 있다.
-    { k: 'barn', h: 5.4, aspect: 1.35, solid: true, glow: false }, // 볕에 바랜 적갈색 판재와 두꺼운 참나무 대들보로 세운 헛간. 열린 쌍문 너머로 건초와 지하 계단을 비추는 등불이 보인다.
-    { k: 'glass', h: 3.7, aspect: 1.12, solid: true, glow: true }, // 녹청이 슨 황동 골조와 반투명 유리로 만든 작은 아치형 온실. 내부에는 덩굴과 잔광을 품은 유리 화분이 층층이 놓여 있다.
-    { k: 'well', h: 2.8, aspect: 0.95, solid: true, glow: false }, // 담쟁이가 감긴 원형 석조 우물. 푸른 기와 지붕과 두레박 도르래, 솔라리스의 작은 황금 해 문장이 달려 있다.
-    { k: 'apple', h: 3.5, aspect: 0.94, solid: true, glow: false }, // 살짝 구부러진 줄기와 층층이 갈라진 연두색 수관에 붉은 사과가 달린 나무. 아래에는 떨어진 사과와 작은 흰 꽃이 흩어져 있다.
-    { k: 'sun', h: 1.45, aspect: 1.32, solid: false, glow: false }, // 높이가 서로 다른 해바라기 네다섯 송이가 한쪽을 바라보는 자연스러운 군락. 황금빛 꽃잎 사이에 작은 흰 들꽃이 섞여 있다.
-    { k: 'rail', h: 0.85, aspect: 2.35, solid: true, glow: false }, // 손으로 깎은 밤나무 말뚝 두 개를 가로 판재로 연결한 낮은 울타리. 한쪽 끝에 색이 바랜 재배 표찰과 노끈이 매여 있다.
-    { k: 'tub', h: 0.95, aspect: 1.24, solid: true, glow: false }, // 쇠테를 두른 둥근 나무 물통과 가장자리에 걸친 구리 물뿌리개. 수면에는 부드러운 하늘빛 반사가 일렁인다.
-    { k: 'sacks', h: 1.05, aspect: 1.32, solid: true, glow: false }, // 밀 이삭이 삐져나온 삼베 곡물 포대 두 개와 풀린 노끈. 포대에는 농장 공동 창고의 햇살 낙인이 찍혀 있다.
-    { k: 'crate', h: 0.82, aspect: 1.48, solid: true, glow: false }, // 밝은 원목 수확 상자에 사과와 뿌리채소, 접어 놓은 체크무늬 천이 담겨 있다. 앞면에는 손으로 쓴 수량 표찰이 붙어 있다.
-    { k: 'marker', h: 1.85, aspect: 0.82, solid: false, glow: false }, // 밀 이삭과 물방울, 풍차 날개 그림을 새긴 세 방향 목제 이정표. 꼭대기에 작은 황동 풍향계가 달려 있다.
-    { k: 'bench', h: 0.9, aspect: 2.35, solid: true, glow: false }, // 오래 사용해 모서리가 둥글게 닳은 두 사람용 목제 벤치. 한쪽 자리에 접힌 아마포와 작은 밀짚모자가 놓여 있다.
-    { k: 'sunDial', h: 1.3, aspect: 1.02, solid: true, glow: true }, // 금이 간 백회암 받침에 얹힌 솔라리스의 황동 해시계. 원판 일부가 사라졌고 남은 눈금 사이에 금색 잔광이 가늘게 흐른다.
-    { k: 'lantern', h: 1.85, aspect: 0.42, solid: false, glow: true }, // 굽은 철제 지지대에 걸린 육각 황동 등불. 호박색 유리 안에서 작은 잔광 조각이 흔들리며 주변에 따뜻한 빛을 흘린다.
-    { k: 'shelf', h: 2.25, aspect: 1.12, solid: true, glow: false }, // 두꺼운 목재로 만든 삼단 저장 선반. 밀랍으로 봉한 씨앗 병, 절임 단지, 말린 약초 다발과 빛바랜 재고 장부가 놓여 있다.
-    { k: 'mushroom', h: 1.55, aspect: 1.28, solid: false, glow: true }, // 젖은 참나무 배지에서 솟아난 반투명 연두색 버섯 군락. 우산 아래 가느다란 금빛 균사가 맥동하고 작은 발광 포자가 떠오른다.
+    { k: 'mill', h: 8.4, aspect: 0.797, solid: true, glow: false }, // 흰 회벽과 꿀빛 목재로 지은 둥근 풍차. 짙은 청색 원뿔 지붕 아래 네 장의 커다란 아마포 날개와 황동 태양 장식이 달려 있다.
+    { k: 'barn', h: 5.4, aspect: 1.122, solid: true, glow: false }, // 볕에 바랜 적갈색 판재와 두꺼운 참나무 대들보로 세운 헛간. 열린 쌍문 너머로 건초와 지하 계단을 비추는 등불이 보인다.
+    { k: 'glass', h: 3.7, aspect: 0.886, solid: true, glow: true }, // 녹청이 슨 황동 골조와 반투명 유리로 만든 작은 아치형 온실. 내부에는 덩굴과 잔광을 품은 유리 화분이 층층이 놓여 있다.
+    { k: 'well', h: 2.8, aspect: 0.883, solid: true, glow: false }, // 담쟁이가 감긴 원형 석조 우물. 푸른 기와 지붕과 두레박 도르래, 솔라리스의 작은 황금 해 문장이 달려 있다.
+    { k: 'apple', h: 3.5, aspect: 0.942, solid: true, glow: false }, // 살짝 구부러진 줄기와 층층이 갈라진 연두색 수관에 붉은 사과가 달린 나무. 아래에는 떨어진 사과와 작은 흰 꽃이 흩어져 있다.
+    { k: 'sun', h: 1.45, aspect: 0.903, solid: false, glow: false }, // 높이가 서로 다른 해바라기 네다섯 송이가 한쪽을 바라보는 자연스러운 군락. 황금빛 꽃잎 사이에 작은 흰 들꽃이 섞여 있다.
+    { k: 'rail', h: 0.85, aspect: 1.778, solid: true, glow: false }, // 손으로 깎은 밤나무 말뚝 두 개를 가로 판재로 연결한 낮은 울타리. 한쪽 끝에 색이 바랜 재배 표찰과 노끈이 매여 있다.
+    { k: 'tub', h: 0.95, aspect: 1.098, solid: true, glow: false }, // 쇠테를 두른 둥근 나무 물통과 가장자리에 걸친 구리 물뿌리개. 수면에는 부드러운 하늘빛 반사가 일렁인다.
+    { k: 'sacks', h: 1.05, aspect: 1.134, solid: true, glow: false }, // 밀 이삭이 삐져나온 삼베 곡물 포대 두 개와 풀린 노끈. 포대에는 농장 공동 창고의 햇살 낙인이 찍혀 있다.
+    { k: 'crate', h: 0.82, aspect: 1.365, solid: true, glow: false }, // 밝은 원목 수확 상자에 사과와 뿌리채소, 접어 놓은 체크무늬 천이 담겨 있다. 앞면에는 손으로 쓴 수량 표찰이 붙어 있다.
+    { k: 'marker', h: 1.85, aspect: 0.627, solid: false, glow: false }, // 밀 이삭과 물방울, 풍차 날개 그림을 새긴 세 방향 목제 이정표. 꼭대기에 작은 황동 풍향계가 달려 있다.
+    { k: 'bench', h: 0.9, aspect: 1.552, solid: true, glow: false }, // 오래 사용해 모서리가 둥글게 닳은 두 사람용 목제 벤치. 한쪽 자리에 접힌 아마포와 작은 밀짚모자가 놓여 있다.
+    { k: 'sunDial', h: 1.3, aspect: 0.795, solid: true, glow: true }, // 금이 간 백회암 받침에 얹힌 솔라리스의 황동 해시계. 원판 일부가 사라졌고 남은 눈금 사이에 금색 잔광이 가늘게 흐른다.
+    { k: 'lantern', h: 1.85, aspect: 0.559, solid: false, glow: true }, // 굽은 철제 지지대에 걸린 육각 황동 등불. 호박색 유리 안에서 작은 잔광 조각이 흔들리며 주변에 따뜻한 빛을 흘린다.
+    { k: 'shelf', h: 2.25, aspect: 0.91, solid: true, glow: false }, // 두꺼운 목재로 만든 삼단 저장 선반. 밀랍으로 봉한 씨앗 병, 절임 단지, 말린 약초 다발과 빛바랜 재고 장부가 놓여 있다.
+    { k: 'mushroom', h: 1.55, aspect: 1.01, solid: false, glow: true }, // 젖은 참나무 배지에서 솟아난 반투명 연두색 버섯 군락. 우산 아래 가느다란 금빛 균사가 맥동하고 작은 발광 포자가 떠오른다.
   ],
 };

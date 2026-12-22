@@ -353,20 +353,20 @@ export const MINE_LAYOUT: FieldLayoutDef = {
     { id: 'buried_sanctuary', a: { floor: 'f2', x: 22, z: -18 }, b: { floor: 'f3', x: 0, z: 15 }, labelA: '빛을 빌리던 제단으로', labelB: '잠든 별의 공동으로' },
   ],
   propKinds: [
-    { k: 'torch', h: 2.1, aspect: 0.36, solid: false, glow: true }, // 검게 그을린 참나무 말뚝에 철제 바구니를 달고 주황색 불꽃을 피운 광산 횃불.
-    { k: 'desk', h: 1.25, aspect: 1.6, solid: true, glow: false }, // 광석 무게를 재는 황동 저울과 펼쳐진 작업 장부, 붉은 밀랍이 놓인 낡은 목제 작업대.
-    { k: 'crate', h: 1.05, aspect: 1.35, solid: true, glow: false }, // 철띠로 묶은 참나무 광석 상자와 입구가 풀린 작은 자루 한 묶음.
-    { k: 'token', h: 0.32, aspect: 1.5, solid: false, glow: false }, // 가죽끈이 끊어진 황동 광부 작업패. 얼룩진 표면에 작은 태양 문양이 남아 있다.
-    { k: 'sign', h: 1.65, aspect: 0.85, solid: false, glow: false }, // 광차와 곡괭이, 아래층 계단을 그림으로 새긴 세 방향 목제 이정표.
-    { k: 'cart', h: 1.35, aspect: 1.45, solid: true, glow: false }, // 한쪽 바퀴가 녹슨 철제 광차. 검은 원석 더미 사이로 청록색 잔광 조각이 드러난다.
-    { k: 'pick', h: 0.55, aspect: 1.8, solid: false, glow: false }, // 손잡이가 닳은 철제 곡괭이와 접힌 가죽 장갑이 바닥에 함께 놓인 모습.
-    { k: 'chip', h: 0.42, aspect: 1.9, solid: false, glow: true }, // 쪼개진 돌 사이에 반투명한 잔광 석영 파편이 흩어진 낮은 무더기. 채굴 대상과 구별되는 작은 크기.
-    { k: 'hoist', h: 3.8, aspect: 0.72, solid: true, glow: false }, // 굵은 원목 두 개와 청동 톱니바퀴, 늘어진 쇠사슬로 구성된 광석 인양기.
-    { k: 'cyan', h: 2.3, aspect: 0.83, solid: true, glow: true }, // 푸른 암반에서 부채꼴로 자란 청록색 잔광 석영 군락. 투명한 면 안쪽에 빛의 결이 흐른다.
-    { k: 'violet', h: 1.55, aspect: 1.1, solid: true, glow: true }, // 먹빛 바위에 낮게 번진 자수정 결정 군락. 보랏빛 가장자리와 옅은 분홍색 내부 반사가 특징이다.
-    { k: 'geode', h: 4.8, aspect: 0.82, solid: true, glow: true }, // 검푸른 거대한 정동석이 갈라져 안쪽의 수십 개 청록 결정과 별처럼 하얀 심부가 드러난 동굴의 상징물.
-    { k: 'column', h: 2.65, aspect: 0.53, solid: true, glow: false }, // 태양 광선과 사슬 부조가 새겨진 부러진 석회암 기둥. 깨진 단면에 오래된 금박이 남아 있다.
-    { k: 'bowl', h: 0.85, aspect: 1.15, solid: false, glow: true }, // 꽃잎 모양의 황동 봉헌 그릇. 오래전에 굳은 밀랍과 금빛으로 타오르는 작은 잔광이 담겨 있다.
-    { k: 'sun', h: 5.6, aspect: 1.12, solid: true, glow: true }, // 열두 갈래 광선을 지닌 거대한 솔라리스의 금빛 태양 원반. 한쪽이 깨지고 중심을 가로지르는 낡은 사슬 세 가닥이 늘어져 있다.
+    { k: 'torch', h: 2.1, aspect: 0.306, solid: false, glow: true }, // 검게 그을린 참나무 말뚝에 철제 바구니를 달고 주황색 불꽃을 피운 광산 횃불.
+    { k: 'desk', h: 1.25, aspect: 0.988, solid: true, glow: false }, // 광석 무게를 재는 황동 저울과 펼쳐진 작업 장부, 붉은 밀랍이 놓인 낡은 목제 작업대.
+    { k: 'crate', h: 1.05, aspect: 1.388, solid: true, glow: false }, // 철띠로 묶은 참나무 광석 상자와 입구가 풀린 작은 자루 한 묶음.
+    { k: 'token', h: 0.32, aspect: 1.025, solid: false, glow: false }, // 가죽끈이 끊어진 황동 광부 작업패. 얼룩진 표면에 작은 태양 문양이 남아 있다.
+    { k: 'sign', h: 1.65, aspect: 0.557, solid: false, glow: false }, // 광차와 곡괭이, 아래층 계단을 그림으로 새긴 세 방향 목제 이정표.
+    { k: 'cart', h: 1.35, aspect: 1.116, solid: true, glow: false }, // 한쪽 바퀴가 녹슨 철제 광차. 검은 원석 더미 사이로 청록색 잔광 조각이 드러난다.
+    { k: 'pick', h: 0.55, aspect: 1.15, solid: false, glow: false }, // 손잡이가 닳은 철제 곡괭이와 접힌 가죽 장갑이 바닥에 함께 놓인 모습.
+    { k: 'chip', h: 0.42, aspect: 2.425, solid: false, glow: true }, // 쪼개진 돌 사이에 반투명한 잔광 석영 파편이 흩어진 낮은 무더기. 채굴 대상과 구별되는 작은 크기.
+    { k: 'hoist', h: 3.8, aspect: 0.872, solid: true, glow: false }, // 굵은 원목 두 개와 청동 톱니바퀴, 늘어진 쇠사슬로 구성된 광석 인양기.
+    { k: 'cyan', h: 2.3, aspect: 2, solid: true, glow: true }, // 푸른 암반에서 부채꼴로 자란 청록색 잔광 석영 군락. 투명한 면 안쪽에 빛의 결이 흐른다.
+    { k: 'violet', h: 1.55, aspect: 1.97, solid: true, glow: true }, // 먹빛 바위에 낮게 번진 자수정 결정 군락. 보랏빛 가장자리와 옅은 분홍색 내부 반사가 특징이다.
+    { k: 'geode', h: 4.8, aspect: 1.062, solid: true, glow: true }, // 검푸른 거대한 정동석이 갈라져 안쪽의 수십 개 청록 결정과 별처럼 하얀 심부가 드러난 동굴의 상징물.
+    { k: 'column', h: 2.65, aspect: 0.535, solid: true, glow: false }, // 태양 광선과 사슬 부조가 새겨진 부러진 석회암 기둥. 깨진 단면에 오래된 금박이 남아 있다.
+    { k: 'bowl', h: 0.85, aspect: 1.13, solid: false, glow: true }, // 꽃잎 모양의 황동 봉헌 그릇. 오래전에 굳은 밀랍과 금빛으로 타오르는 작은 잔광이 담겨 있다.
+    { k: 'sun', h: 5.6, aspect: 1.011, solid: true, glow: true }, // 열두 갈래 광선을 지닌 거대한 솔라리스의 금빛 태양 원반. 한쪽이 깨지고 중심을 가로지르는 낡은 사슬 세 가닥이 늘어져 있다.
   ],
 };

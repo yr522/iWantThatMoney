@@ -79,6 +79,7 @@ export class FishingController {
   private nearWater = false;
   /** Where `nearWater` was last worked out. */
   private checkedAt = { x: Infinity, z: Infinity };
+  private seenAt = { x: Infinity, z: Infinity };
   private recentCatch: { id: string; text: string; color: string; atMs: number } | null = null;
   private catchSeq = 0;
   private hudDirty = true;
@@ -369,7 +370,11 @@ export class FishingController {
   public update(dt: number, playerX: number, playerZ: number, playerY: number): void {
     if (this.disposed) return;
     const now = performance.now();
-    if (Math.hypot(playerX - this.checkedAt.x, playerZ - this.checkedAt.z) > 0.2) {
+    // Every few steps while walking, and once more where the player stops.
+    const off = Math.hypot(playerX - this.checkedAt.x, playerZ - this.checkedAt.z);
+    const stopped = playerX === this.seenAt.x && playerZ === this.seenAt.z;
+    this.seenAt = { x: playerX, z: playerZ };
+    if (off > 0.2 || (stopped && off > 0)) {
       this.checkedAt = { x: playerX, z: playerZ };
       const near = castSpot(this.o.map, playerX, playerZ) !== null;
       if (near !== this.nearWater) {

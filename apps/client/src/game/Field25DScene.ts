@@ -391,7 +391,10 @@ export class Field25DScene implements PlazaSceneController {
       overlay.append(veil, this.fadeEl);
       const phone = window.matchMedia('(pointer: coarse)').matches;
       this.floors = new FieldFloors(this.scene, this.map.layout, this.map.id, overlay, phone, (x, z) => getFieldGroundY(this.map, x, z), (x, z) => {
-        if (!this.inputPaused) this.walkTo(x, z);
+        if (this.inputPaused) return;
+        this.mineCtrl?.cancelMining();
+        this.fishingCtrl?.cancel();
+        this.walkTo(x, z);
       });
     }
 
@@ -1282,6 +1285,10 @@ export class Field25DScene implements PlazaSceneController {
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (e.isComposing) return;
+    if (this.heldThrough.has(e.code)) {
+      if (e.repeat) return;
+      this.heldThrough.delete(e.code);
+    }
     if (this.mineCtrl) {
       if (this.canUseMineKey(e, target)) {
         this.triggerMineAction();
@@ -1297,10 +1304,6 @@ export class Field25DScene implements PlazaSceneController {
       }
       if (e.code === 'KeyZ') return;
       if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
-    }
-    if (this.heldThrough.has(e.code)) {
-      if (e.repeat) return;
-      this.heldThrough.delete(e.code);
     }
     this.keys.add(e.code);
   }

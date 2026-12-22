@@ -28,7 +28,7 @@ export function castSpot(map: FieldMapDef, x: number, z: number, aim?: { x: numb
     return i >= 0 && f.kind[i] === CELL_WATER && !f.bridge[i];
   };
   const inTheWay = (tx: number, tz: number) => {
-    const steps = Math.ceil(Math.hypot(tx - x, tz - z) / 0.4);
+    const steps = Math.ceil(Math.hypot(tx - x, tz - z) / 0.1);
     for (let s = 1; s < steps; s++) {
       const px = x + ((tx - x) * s) / steps;
       const pz = z + ((tz - z) * s) / steps;

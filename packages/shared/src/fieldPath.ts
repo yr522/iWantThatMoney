@@ -83,7 +83,7 @@ function nearestOpen(g: NavGrid, x: number, z: number, reach: number, accept: (p
 /**
  * Corner points to walk through, ending at the goal (or the closest open spot near it). Returns null when the field
  * has no layout, both points are on different floors, or nothing connects them. Routes stay off passages they do not
- * lead to, unless there is no other way.
+ * lead to.
  */
 export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoint): FieldPoint[] | null {
   if (!map.layout) return null;
@@ -92,8 +92,7 @@ export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoi
   const near = WARP_STEP_IN + 0.1;
   const pads = map.layout.warps.flatMap((w): FieldPoint[] => [w.a, w.b])
     .filter((p) => floorIndexAt(map.layout!, p.x, p.z) === floor && [from, goal].every((o) => Math.hypot(o.x - p.x, o.z - p.z) > near));
-  return findRoute(map, floor, from, goal, (a, b) => pads.every((p) => distanceToLine(p, a, b) > near))
-    ?? (pads.length ? findRoute(map, floor, from, goal, () => true) : null);
+  return findRoute(map, floor, from, goal, (a, b) => pads.every((p) => distanceToLine(p, a, b) > near));
 }
 
 function findRoute(map: FieldMapDef, floor: number, from: FieldPoint, goal: FieldPoint, allowed: (a: FieldPoint, b: FieldPoint) => boolean): FieldPoint[] | null {
@@ -104,7 +103,7 @@ function findRoute(map: FieldMapDef, floor: number, from: FieldPoint, goal: Fiel
   const g = gridOf(map, floor);
   const reachable = nearestOpen(g, from.x, from.z, 2, (p) => clear(from, p));
   const start = reachable < 0 ? nearestOpen(g, from.x, from.z, 2) : reachable;
-  const end = nearestOpen(g, goal.x, goal.z, 5);
+  const end = nearestOpen(g, goal.x, goal.z, 5, (p) => allowed(p, p));
   if (start < 0 || end < 0) return straight;
   const at = (i: number): FieldPoint => ({ x: g.minX + ((i % g.cols) + 0.5) * NAV_STEP, z: g.minZ + (Math.floor(i / g.cols) + 0.5) * NAV_STEP });
   const endC = end % g.cols;

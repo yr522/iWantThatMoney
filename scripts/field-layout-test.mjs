@@ -146,6 +146,8 @@ check('walks between any two spots arrive at any frame rate and stay off passage
   }
   for (const fps of [20, 30, 60, 90, 120]) assert.ok(walk(FIELD_MAPS.solaris_fishing, { x: -11, z: -45.5 }, { x: -8.5, z: -42.5 }, 1 / fps).left < 0.3, `corner at ${fps} fps`);
   assert.equal(walk(FIELD_MAPS.solaris_mine, { x: -17.5, z: -17.5 }, { x: -21, z: -13.5 }, 1 / 60).warped, false);
+  const beside = walk(FIELD_MAPS.solaris_mine, { x: -15, z: -16 }, { x: -18.4, z: -15 }, 1 / 60);
+  assert.ok(!beside.warped && beside.left < 0.8, 'a goal right beside a passage does not lead into it');
 });
 
 check('raised ground is climbed by its ramp only', () => {
@@ -192,6 +194,14 @@ check('fishing: every pool can be fished, and the float lands on open water in r
     });
   }
   assert.ok(fished.size >= 6 && [...fished].some((id) => id.startsWith('1:')), [...fished].join());
+  const cave = castSpot(map, 56.5, -28);
+  if (cave) {
+    const f = map.layout.floors[1];
+    for (let t = 0.02; t < 1; t += 0.02) {
+      const [px, pz] = [56.5 + (cave.x - 56.5) * t, -28 + (cave.z + 28) * t];
+      assert.notEqual(f.kind[Math.floor(pz - f.minZ) * f.cols + Math.floor(px - f.minX)], CELL_SOLID, 'the line does not cross rock');
+    }
+  }
   // Right side of the pier, clicked from the pier: the float stays on that side.
   const right = castSpot(map, -52.5, -30, { x: -42.9, z: -34.1 });
   assert.ok(right && right.x > -52.5 && Math.hypot(right.x + 52.5, right.z + 30) <= AIMED_CAST_REACH, JSON.stringify(right));

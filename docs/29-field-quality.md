@@ -26,10 +26,10 @@
 - [x] 바닥·벽 타일, 지형, 빛, 파티클 모듈 작성(`apps/client/src/game/field{Tiles,Terrain,Light,Particles}.ts`), 장면에 연결 전
 - [ ] 격자 변환기(작성함) 테스트
 - [ ] 층 이동(서버 `field_warp`·클라이언트 `warpFloor` 작성, 장면 쪽 남음)
-- [ ] 바닥·벽 그리기
+- [ ] 장면 연결(`Field25DScene.ts`에 `fieldFloors.ts` 붙이기)
 - [ ] 코덱스 피드백 1차 / 2차
 - [ ] 빛 셰이더
-- [ ] 오브젝트 그림
+- [ ] 오브젝트 그림(코덱스 시트 8장 받음, 잘라 넣기 남음: scratchpad/cx/art)
 - [ ] 파티클
 - [ ] 최종 피드백 1차 / 2차
 - [ ] 전체 테스트, UPDATE-NOTES

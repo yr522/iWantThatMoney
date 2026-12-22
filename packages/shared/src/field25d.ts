@@ -127,12 +127,30 @@ export interface FieldWallsDef {
   beams?: boolean;
 }
 
+/**
+ * Walkable wooden bridge (world units). Ground height stays the surrounding floor level; `deckY` is the
+ * rendered deck top. `axis` is the walking direction. Railings and the water below are blocked by plain
+ * colliders in `map.colliders` so server and client agree.
+ */
+export interface FieldBridgeDef {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  deckY: number;
+  axis: 'x' | 'z';
+}
+
 export interface FieldTerrainDef {
   platforms: readonly FieldPlatformDef[];
   ramps: readonly FieldRampDef[];
   walls?: FieldWallsDef;
   road?: { width: number; texture?: string };
   frontFadeColor?: number;
+  /** Also fade the ground past the south (camera-side) bounds edge into `frontFadeColor`. */
+  frontFadeSouth?: boolean;
+  bridges?: readonly FieldBridgeDef[];
 }
 
 export interface FieldBackdropDef {
@@ -570,24 +588,105 @@ const SOLARIS_FARM_PROPS: readonly FieldPropDef[] = [
   },
 ];
 
+/*
+ * solaris_fishing "잔광 낚시터" terraced valley (world units, +Z = toward camera / south):
+ * - 1F clearing (y = 0) with the exit gate and spawn on the north strip (z < -9.6).
+ * - 2F hill (y = 2) in the NW: x -11..1, z -9.6..-2.2, reached only by the east ramp (x 1..4.6, z -8.4..-6).
+ *   A 3 m 1F path (x -14..-11) runs along its west cliff so the lake can be walked around in a full loop.
+ *   An L-shaped upstream river (y = 1.65) springs from the west cliff and turns south to a waterfall at z = -2.2.
+ * - Main octagonal lake (y = -0.42) centered (0, 2.5), radii 6.5 x 4.7, directly below the waterfall.
+ * - Downstream channel (x 3.6..6.5) leaves the lake's SE corner and runs off the south fade edge,
+ *   crossed by a wooden bridge at z 10..12.4.
+ */
+const FISHING_HILL = { minX: -11.0, maxX: 1.0, minZ: -9.6, maxZ: -2.2, y: 2.0 } as const;
+const FISHING_LAKE = { centerX: 0, centerZ: 2.5, radiusX: 6.5, radiusZ: 4.7 } as const;
+const FISHING_DOWNSTREAM = { minX: 3.6, maxX: 6.5 } as const;
+const FISHING_BRIDGE = { minX: 3.0, maxX: 7.1, minZ: 10.0, maxZ: 12.4 } as const;
+/** Lake + downstream basin outline. Mirrors getWaterShapeOutline (bevel 0.34) for the lake; the channel replaces the SE bevel. */
+const FISHING_BASIN_OUTLINE: readonly FieldPoint[] = (() => {
+  const { centerX: cx, centerZ: cz, radiusX: rx, radiusZ: rz } = FISHING_LAKE;
+  const kx = rx * (1 - 0.34);
+  const kz = rz * (1 - 0.34);
+  const endZ = 22; // well past the south bounds edge, hidden under the front fade, inside the 64 m floor
+  return [
+    { x: cx + kx, z: cz - rz },
+    { x: cx + rx, z: cz - kz },
+    { x: FISHING_DOWNSTREAM.maxX, z: endZ },
+    { x: FISHING_DOWNSTREAM.minX, z: endZ },
+    { x: FISHING_DOWNSTREAM.minX, z: cz + rz },
+    { x: cx - kx, z: cz + rz },
+    { x: cx - rx, z: cz + kz },
+    { x: cx - rx, z: cz - kz },
+    { x: cx - kx, z: cz - rz },
+  ];
+})();
+
+/**
+ * Centered, nested AABBs that together cover an octagon lake (bevel = LAKE_OCTAGON_BEVEL) with no gaps along the
+ * four diagonal bevels: the bevel's X span is cut into `steps` slices, and slice i gets a box reaching the slice's
+ * outer X with the bevel's tallest Z inside that slice. Wire values are rounded outward so the union never shrinks.
+ * Boxes overshoot the bevel by at most slope * sliceWidth (~0.2 m for the fishing lake at 8 steps).
+ */
+function octagonLakeColliders(
+  idPrefix: string,
+  lake: { centerX: number; centerZ: number; radiusX: number; radiusZ: number },
+  units: number,
+  steps: number,
+): FieldCollider[] {
+  const bevel = 0.34; // must match LAKE_OCTAGON_BEVEL in life.ts (asserted by scripts/field25d-test.mjs)
+  const { centerX, centerZ, radiusX: rx, radiusZ: rz } = lake;
+  const kx = rx * (1 - bevel);
+  const kz = rz * (1 - bevel);
+  const bevelZ = (x: number) => rz - ((x - kx) * (rz - kz)) / (rx - kx);
+  const out: FieldCollider[] = [];
+  for (let i = 0; i < steps; i++) {
+    const xIn = kx + ((rx - kx) * i) / steps;
+    const xOut = kx + ((rx - kx) * (i + 1)) / steps;
+    out.push({
+      id: `${idPrefix}_${i + 1}`,
+      x: Math.round(centerX * units),
+      z: Math.round(centerZ * units),
+      halfX: Math.ceil(xOut * units),
+      halfZ: Math.ceil(bevelZ(xIn) * units),
+    });
+  }
+  return out;
+}
+
 const SOLARIS_FISHING_COLLIDERS: readonly FieldCollider[] = [
-  { id: 'fishing_exit', x: 0, z: -1020, halfX: 140, halfZ: 40 },
-  { id: 'fishing_lake_w', x: 0, z: 50, halfX: 500, halfZ: 238 },
-  { id: 'fishing_lake_h', x: 0, z: 50, halfX: 330, halfZ: 360 },
-  { id: 'fishing_lake_m', x: 0, z: 50, halfX: 415, halfZ: 299 },
-  { id: 'fishing_lantern_nw', x: -720, z: -760, halfX: 36, halfZ: 32 },
-  { id: 'fishing_lantern_ne', x: 720, z: -760, halfX: 36, halfZ: 32 },
-  { id: 'fishing_crate_sw', x: -760, z: 680, halfX: 48, halfZ: 36 },
-  { id: 'fishing_crate_se', x: 760, z: 680, halfX: 48, halfZ: 36 },
+  { id: 'fishing_exit', x: 0, z: -1300, halfX: 140, halfZ: 40 },
+  // Main lake: stepped boxes seal the NW/NE/SW bevels (the SE bevel sits inside the downstream channel opening).
+  ...octagonLakeColliders('fishing_lake', FISHING_LAKE, 100, 8),
+  // Downstream channel, split around the bridge span (z 1000..1240), plus bridge railings
+  { id: 'fishing_down_n', x: 505, z: 770, halfX: 145, halfZ: 230 },
+  { id: 'fishing_down_s', x: 505, z: 1330, halfX: 145, halfZ: 90 },
+  { id: 'fishing_bridge_rail_n', x: 505, z: 1000, halfX: 205, halfZ: 10 },
+  { id: 'fishing_bridge_rail_s', x: 505, z: 1240, halfX: 205, halfZ: 10 },
+  // 2F hill cliff edges (x -1100..125; the west cliff faces the 1F west path) and east ramp opening at z -840..-600
+  { id: 'fishing_2f_cliff_n', x: -488, z: -960, halfX: 613, halfZ: 25 },
+  { id: 'fishing_2f_cliff_s', x: -488, z: -220, halfX: 613, halfZ: 25 },
+  { id: 'fishing_2f_cliff_w', x: -1100, z: -590, halfX: 25, halfZ: 395 },
+  { id: 'fishing_2f_cliff_e_n', x: 100, z: -910, halfX: 25, halfZ: 70 },
+  { id: 'fishing_2f_cliff_e_s', x: 100, z: -400, halfX: 25, halfZ: 200 },
+  { id: 'fishing_ramp_guard_n', x: 280, z: -840, halfX: 180, halfZ: 15 },
+  { id: 'fishing_ramp_guard_s', x: 280, z: -600, halfX: 180, halfZ: 15 },
+  // 2F upstream river (L-shape: west run from the cliff spring + south run to the waterfall)
+  { id: 'fishing_up_river', x: -630, z: -630, halfX: 471, halfZ: 90 },
+  { id: 'fishing_up_falls', x: -260, z: -380, halfX: 100, halfZ: 160 },
+  // Props
+  { id: 'fishing_lantern_nw', x: -300, z: -1180, halfX: 36, halfZ: 32 },
+  { id: 'fishing_lantern_ne', x: 300, z: -1180, halfX: 36, halfZ: 32 },
+  { id: 'fishing_crate_sw', x: -900, z: 1000, halfX: 48, halfZ: 36 },
+  { id: 'fishing_crate_se', x: 950, z: 850, halfX: 48, halfZ: 36 },
 ];
 
 const fishingSideTrees = (side: 'w' | 'e'): FieldPropDef[] => {
   const s = side === 'w' ? -1 : 1;
   const layer1 = Array.from({ length: 6 }, (_, i) =>
-    borderTree(`fbt-${side}1-${i + 1}`, s * (12.8 + (i % 2) * 0.7), -10.2 + i * 4.2, 5.4 + (i % 3) * 0.35, (i % 2 === 1) !== (side === 'e'), i >= 5),
+    borderTree(`fbt-${side}1-${i + 1}`, s * (15.0 + (i % 2) * 0.7), -12.6 + i * 4.6, 5.4 + (i % 3) * 0.35, (i % 2 === 1) !== (side === 'e'), i >= 5),
   );
   const layer2 = Array.from({ length: 6 }, (_, i) =>
-    borderTree(`fbt-${side}2-${i + 1}`, s * (16.0 + (i % 2) * 0.9), -9.0 + i * 4.1, 6.0 + (i % 3) * 0.25, (i % 2 === 0) !== (side === 'e')),
+    borderTree(`fbt-${side}2-${i + 1}`, s * (18.2 + (i % 2) * 0.9), -11.0 + i * 4.5, 6.0 + (i % 3) * 0.25, (i % 2 === 0) !== (side === 'e')),
   );
   return [...layer1, ...layer2];
 };
@@ -596,32 +695,39 @@ const SOLARIS_FISHING_PROPS: readonly FieldPropDef[] = [
   {
     id: 'fishing-exit-gate',
     tex: 'procedural:lumber_exit_gate',
-    x: 0, z: -10.2, height: 4.6, aspect: 0.85,
+    x: 0, z: -13.0, height: 4.6, aspect: 0.85,
     shadowRx: 2.0, shadowRz: 0.9,
     action: 'leave_mine', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
     occludePlayer: true, colliderId: 'fishing_exit',
     label: '☀ 광장으로 돌아가기', portalGlow: true,
   },
-  { id: 'fishing-lantern-nw', tex: 'procedural:mine_lantern', x: -7.2, z: -7.6, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_nw' },
-  { id: 'fishing-lantern-ne', tex: 'procedural:mine_lantern', x: 7.2, z: -7.6, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_ne' },
-  { id: 'fishing-crate-sw', tex: 'procedural:mine_crate', x: -7.6, z: 6.8, height: 1.45, aspect: 1.25, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_sw' },
-  { id: 'fishing-crate-se', tex: 'procedural:mine_crate', x: 7.6, z: 6.8, height: 1.45, aspect: 1.25, flip: true, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_se' },
-  { id: 'fishing-rock-nw', tex: 'procedural:mine_rock_cluster', x: -9.8, z: -8.6, height: 1.4, aspect: 1.5, shadowRx: 0.95, shadowRz: 0.45 },
-  { id: 'fishing-rock-ne', tex: 'procedural:mine_rock_cluster', x: 9.8, z: -8.6, height: 1.4, aspect: 1.5, flip: true, shadowRx: 0.95, shadowRz: 0.45 },
-  { id: 'fishing-rock-sw', tex: 'procedural:mine_rock_tall', x: -10.4, z: 8.4, height: 2.3, aspect: 1.0, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
-  { id: 'fishing-rock-se', tex: 'procedural:mine_rock_tall', x: 10.4, z: 8.4, height: 2.3, aspect: 1.0, flip: true, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
-  borderTree('fbt-n-1', -11.4, -12.4, 5.9, false),
-  borderTree('fbt-n-2', -7.6, -12.8, 6.2, true),
-  borderTree('fbt-n-3', -3.8, -12.2, 5.7, false),
-  borderTree('fbt-n-4', 3.8, -12.2, 5.8, true),
-  borderTree('fbt-n-5', 7.6, -12.8, 6.2, false),
-  borderTree('fbt-n-6', 11.4, -12.4, 5.9, true),
-  borderTree('fbt-nb-1', -14.8, -14.0, 6.4, true),
-  borderTree('fbt-nb-2', -9.6, -14.4, 6.6, false),
-  borderTree('fbt-nb-3', -5.4, -14.0, 6.3, true),
-  borderTree('fbt-nb-4', 5.4, -14.0, 6.3, false),
-  borderTree('fbt-nb-5', 9.6, -14.4, 6.6, true),
-  borderTree('fbt-nb-6', 14.8, -14.0, 6.4, false),
+  { id: 'fishing-lantern-nw', tex: 'procedural:mine_lantern', x: -3.0, z: -11.8, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_nw' },
+  { id: 'fishing-lantern-ne', tex: 'procedural:mine_lantern', x: 3.0, z: -11.8, height: 3.1, aspect: 0.56, shadowRx: 0.7, shadowRz: 0.4, occludePlayer: true, colliderId: 'fishing_lantern_ne' },
+  { id: 'fishing-crate-sw', tex: 'procedural:mine_crate', x: -9.0, z: 10.0, height: 1.45, aspect: 1.25, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_sw' },
+  { id: 'fishing-crate-se', tex: 'procedural:mine_crate', x: 9.5, z: 8.5, height: 1.45, aspect: 1.25, flip: true, shadowRx: 0.8, shadowRz: 0.45, occludePlayer: true, colliderId: 'fishing_crate_se' },
+  // Rocks: river spring on the 2F west cliff, waterfall foot, and corner framing
+  { id: 'fishing-rock-spring', tex: 'procedural:mine_rock_tall', x: -10.6, z: -6.3, height: 1.6, aspect: 1.0, shadowRx: 0.8, shadowRz: 0.4 },
+  { id: 'fishing-rock-hill', tex: 'procedural:mine_rock_cluster', x: -10.1, z: -9.0, height: 1.3, aspect: 1.5, shadowRx: 0.9, shadowRz: 0.4 },
+  { id: 'fishing-rock-falls', tex: 'procedural:mine_rock_tall', x: -5.5, z: -1.5, height: 2.1, aspect: 1.0, occludePlayer: true, shadowRx: 1.0, shadowRz: 0.5 },
+  { id: 'fishing-rock-ne', tex: 'procedural:mine_rock_cluster', x: 11.8, z: -12.0, height: 1.4, aspect: 1.5, flip: true, shadowRx: 0.95, shadowRz: 0.45 },
+  { id: 'fishing-rock-sw', tex: 'procedural:mine_rock_tall', x: -12.2, z: 12.0, height: 2.3, aspect: 1.0, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
+  { id: 'fishing-rock-se', tex: 'procedural:mine_rock_tall', x: 12.4, z: 12.4, height: 2.3, aspect: 1.0, flip: true, occludePlayer: true, shadowRx: 1.1, shadowRz: 0.55 },
+  // Trees standing on the 2F hill (cut-off SW pocket and the north bank)
+  borderTree('fht-1', -10.0, -3.6, 5.6, false, true),
+  borderTree('fht-2', -8.2, -3.8, 5.2, true, true),
+  borderTree('fht-3', -9.4, -9.1, 5.8, false, true),
+  borderTree('fbt-n-1', -12.8, -15.0, 5.9, false),
+  borderTree('fbt-n-2', -8.6, -15.4, 6.2, true),
+  borderTree('fbt-n-3', -4.4, -14.9, 5.7, false),
+  borderTree('fbt-n-4', 4.4, -14.9, 5.8, true),
+  borderTree('fbt-n-5', 8.6, -15.4, 6.2, false),
+  borderTree('fbt-n-6', 12.8, -15.0, 5.9, true),
+  borderTree('fbt-nb-1', -15.8, -16.6, 6.4, true),
+  borderTree('fbt-nb-2', -10.8, -17.0, 6.6, false),
+  borderTree('fbt-nb-3', -6.0, -16.6, 6.3, true),
+  borderTree('fbt-nb-4', 6.0, -16.6, 6.3, false),
+  borderTree('fbt-nb-5', 10.8, -17.0, 6.6, true),
+  borderTree('fbt-nb-6', 15.8, -16.6, 6.4, false),
   ...fishingSideTrees('w'),
   ...fishingSideTrees('e'),
 ];
@@ -856,19 +962,19 @@ export const FIELD_MAPS = {
   solaris_fishing: {
     id: 'solaris_fishing',
     name: '잔광 낚시터',
-    version: 1,
+    version: 2,
     units: 100,
-    bounds: { minX: -1200, maxX: 1200, minZ: -1100, maxZ: 1100 },
+    bounds: { minX: -1400, maxX: 1400, minZ: -1400, maxZ: 1400 },
     walkSpeed: 4.5,
     actorRadius: { halfX: 29, halfZ: 25 },
     spawns: {
-      default: { x: 0, z: -800 },
-      fromInn: { x: 0, z: -800 },
+      default: { x: 0, z: -1080 },
+      fromInn: { x: 0, z: -1080 },
       spreadX: 80,
       spreadZ: 40,
     },
-    floor: { width: 56, depth: 52, texture: 'procedural:lumber_floor', repeatX: 12, repeatZ: 11, mirrored: true },
-    backdrop: { texture: 'procedural:lumber_wall', z: -19.5, width: 76, height: 28 },
+    floor: { width: 64, depth: 64, texture: 'procedural:lumber_floor', repeatX: 14, repeatZ: 14, mirrored: true },
+    backdrop: { texture: 'procedural:lumber_wall', z: -22.5, width: 84, height: 30 },
     camera: {
       fov: 37,
       minDist: 7.0,
@@ -894,10 +1000,39 @@ export const FIELD_MAPS = {
     props: SOLARIS_FISHING_PROPS,
     npcs: [],
     fishing: {
-      lakeCenterX: 0,
-      lakeCenterZ: 0.5,
-      lakeRadiusX: 5.0,
-      lakeRadiusZ: 3.6,
+      waterZones: [
+        {
+          id: 'main_lake', name: '잔광 호수',
+          shape: { kind: 'octagon', ...FISHING_LAKE },
+          waterY: -0.42, shoreY: 0, bottomY: -0.78,
+        },
+        {
+          id: 'downstream_upper', name: '하류 물길',
+          shape: { kind: 'rect', ...FISHING_DOWNSTREAM, minZ: 5.4, maxZ: FISHING_BRIDGE.minZ },
+          waterY: -0.42, shoreY: 0, bottomY: -0.78,
+        },
+        {
+          id: 'downstream_lower', name: '하류 물길',
+          shape: { kind: 'rect', ...FISHING_DOWNSTREAM, minZ: FISHING_BRIDGE.maxZ, maxZ: 15.0 },
+          waterY: -0.42, shoreY: 0, bottomY: -0.78,
+        },
+        {
+          id: 'upstream_river', name: '상류 냇물',
+          shape: { kind: 'rect', minX: FISHING_HILL.minX, maxX: -1.6, minZ: -7.2, maxZ: -5.4 },
+          waterY: 1.65, shoreY: 2.0, bottomY: 1.3, platformId: 'fishing_2f_hill',
+        },
+        {
+          id: 'upstream_falls_run', name: '상류 냇물',
+          shape: { kind: 'rect', minX: -3.6, maxX: -1.6, minZ: -5.4, maxZ: -2.2 },
+          waterY: 1.65, shoreY: 2.0, bottomY: 1.3, platformId: 'fishing_2f_hill',
+        },
+      ],
+      basins: [
+        { id: 'lake_basin', outline: FISHING_BASIN_OUTLINE, waterY: -0.42, bottomY: -0.78 },
+      ],
+      waterfalls: [
+        { id: 'upstream_falls', minX: -3.6, maxX: -1.6, z: -2.2, topY: 1.65, bottomY: -0.42 },
+      ],
       castRangeWorld: 2.8,
       minWaitSec: 2.0,
       maxWaitSec: 5.0,
@@ -905,9 +1040,17 @@ export const FIELD_MAPS = {
       enhanceStoneChance: 0.05,
     },
     terrain: {
-      platforms: [],
-      ramps: [],
+      platforms: [
+        { id: 'fishing_2f_hill', ...FISHING_HILL },
+      ],
+      ramps: [
+        { id: 'fishing_ramp_east', minX: 1.0, maxX: 4.6, minZ: -8.4, maxZ: -6.0, fromY: 2.0, toY: 0.0, axis: 'x' },
+      ],
+      bridges: [
+        { id: 'downstream_bridge', ...FISHING_BRIDGE, deckY: 0.03, axis: 'x' },
+      ],
       frontFadeColor: 0x080c0a,
+      frontFadeSouth: true,
     },
   },
 } as const satisfies Record<string, FieldMapDef>;
@@ -993,7 +1136,61 @@ function validateFishingConfig(map: FieldMapDef): void {
   const fail = (what: string): never => {
     throw new Error(`[field25d] invalid fishing.${what} in map "${map.id}"`);
   };
-  if (!(f.lakeRadiusX > 0) || !(f.lakeRadiusZ > 0)) fail('lakeRadius');
+  const fin = (...vs: unknown[]) => vs.every((v) => typeof v === 'number' && Number.isFinite(v));
+  if (!Array.isArray(f.waterZones) || f.waterZones.length === 0) fail('waterZones (empty)');
+  const zoneIds = new Set<string>();
+  for (const zone of f.waterZones) {
+    const at = `waterZones["${zone?.id}"]`;
+    if (typeof zone?.id !== 'string' || !zone.id || zoneIds.has(zone.id)) fail(`${at}.id`);
+    zoneIds.add(zone.id);
+    if (typeof zone.name !== 'string' || !zone.name) fail(`${at}.name`);
+    if (!fin(zone.waterY, zone.shoreY)) fail(`${at}.waterY/shoreY`);
+    if (zone.bottomY !== undefined && !(fin(zone.bottomY) && zone.bottomY < zone.waterY)) fail(`${at}.bottomY`);
+    const s = zone.shape;
+    if (s?.kind === 'octagon') {
+      if (!fin(s.centerX, s.centerZ, s.radiusX, s.radiusZ) || !(s.radiusX > 0) || !(s.radiusZ > 0)) fail(`${at}.shape`);
+      if (s.bevel !== undefined && !(fin(s.bevel) && s.bevel >= 0 && s.bevel < 0.9)) fail(`${at}.shape.bevel`);
+    } else if (s?.kind === 'rect') {
+      if (!fin(s.minX, s.maxX, s.minZ, s.maxZ) || !(s.minX < s.maxX) || !(s.minZ < s.maxZ)) fail(`${at}.shape`);
+    } else {
+      fail(`${at}.shape.kind`);
+    }
+    if (zone.platformId !== undefined) {
+      // Recessed 2F channels must be rects that sit inside their platform, below its top.
+      const p = map.terrain?.platforms.find((pl) => pl.id === zone.platformId);
+      const eps = 1e-6;
+      if (!p || s.kind !== 'rect') fail(`${at}.platformId`);
+      else if (
+        s.minX < p.minX - eps || s.maxX > p.maxX + eps || s.minZ < p.minZ - eps || s.maxZ > p.maxZ + eps ||
+        !(zone.waterY < p.y)
+      ) fail(`${at} (outside platform "${p.id}")`);
+    }
+  }
+  const hw = map.floor.width / 2;
+  const hd = map.floor.depth / 2;
+  const basinIds = new Set<string>();
+  for (const b of f.basins ?? []) {
+    const at = `basins["${b?.id}"]`;
+    if (typeof b?.id !== 'string' || !b.id || basinIds.has(b.id)) fail(`${at}.id`);
+    basinIds.add(b.id);
+    if (!fin(b.waterY, b.bottomY) || !(b.bottomY < b.waterY) || !(b.waterY < 0)) fail(`${at}.waterY/bottomY`);
+    if (!Array.isArray(b.outline) || b.outline.length < 3) fail(`${at}.outline`);
+    let area2 = 0;
+    for (let i = 0; i < b.outline.length; i++) {
+      const p = b.outline[i];
+      const q = b.outline[(i + 1) % b.outline.length];
+      if (!fin(p?.x, p?.z)) fail(`${at}.outline[${i}]`);
+      // The floor hole must stay strictly inside the floor rectangle or ShapeGeometry triangulation breaks.
+      if (Math.abs(p.x) >= hw - 0.01 || Math.abs(p.z) >= hd - 0.01) fail(`${at}.outline[${i}] (outside floor)`);
+      area2 += p.x * q.z - q.x * p.z;
+    }
+    if (!(Math.abs(area2) > 1e-6)) fail(`${at}.outline (zero area)`);
+  }
+  for (const w of f.waterfalls ?? []) {
+    if (typeof w?.id !== 'string' || !w.id || !fin(w.minX, w.maxX, w.z, w.topY, w.bottomY) || !(w.minX < w.maxX) || !(w.bottomY < w.topY)) {
+      fail(`waterfalls["${w?.id}"]`);
+    }
+  }
   if (!(f.castRangeWorld > 0)) fail('castRangeWorld');
   if (!(f.minWaitSec > 0) || f.maxWaitSec < f.minWaitSec) fail('waitSec');
   if (!(f.biteWindowSec > 0)) fail('biteWindowSec');
@@ -1024,6 +1221,27 @@ function validateTerrainConfig(map: FieldMapDef): void {
   if (t.walls) {
     if (!Number.isFinite(t.walls.height) || t.walls.height <= 0 || t.walls.sides.length === 0) {
       throw new Error(`[field25d] invalid terrain walls in map "${map.id}"`);
+    }
+  }
+  for (const b of t.bridges ?? []) {
+    const fail = (what: string): never => {
+      throw new Error(`[field25d] invalid terrain bridge "${b.id}" (${what}) in map "${map.id}"`);
+    };
+    if (
+      ![b.minX, b.maxX, b.minZ, b.maxZ, b.deckY].every(Number.isFinite) ||
+      b.minX >= b.maxX || b.minZ >= b.maxZ || (b.axis !== 'x' && b.axis !== 'z')
+    ) fail('bounds');
+    // The deck must be crossable end to end through a corridor at least ~0.8 m wide between its railings.
+    const u = map.units;
+    const along = b.axis === 'x';
+    const c = Math.round(((along ? b.minZ + b.maxZ : b.minX + b.maxX) / 2) * u);
+    const a0 = Math.round((along ? b.minX : b.minZ) * u);
+    const a1 = Math.round((along ? b.maxX : b.maxZ) * u);
+    for (const off of [-40, 0, 40]) {
+      const ok = along
+        ? isFieldSegmentClear(map, a0, c + off, a1, c + off)
+        : isFieldSegmentClear(map, c + off, a0, c + off, a1);
+      if (!ok) fail(`deck not walkable at offset ${off}`);
     }
   }
 }

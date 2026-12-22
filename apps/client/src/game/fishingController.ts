@@ -1,13 +1,17 @@
 /**
  * Self-contained fishing subsystem for 2.5D fields that define `map.fishing` (`solaris_fishing`).
  * Owned by Field25DScene; borrows shared unitPlane and overlayEl and disposes all resources it creates.
+ *
+ * Renders every water surface (1F basins + 2F channel zones), basin banks and waterfalls, and runs the
+ * cast / bite / reel loop across all water zones. The bobber, ripple, line and UI follow the matched zone's
+ * surface height. 2F channel banks/beds are part of the platform geometry built by the scene.
  */
 import * as THREE from 'three';
 import {
   computeCastTarget,
-  getLakeOctagonVertices,
+  findWaterZoneAt,
+  getFieldGroundY,
   isNearLakeShore,
-  isPointInLake,
   rollFishingCatch,
   type FieldFishingConfig,
   type FieldMapDef,
@@ -15,10 +19,18 @@ import {
 import { audioManager } from './audioManager';
 import {
   createBobberTexture,
+  createFoamTexture,
   createLakeBankTexture,
   createLakeWaterTexture,
   createSplashRingTexture,
+  createWaterfallTexture,
 } from './fishingVisuals';
+import {
+  buildBasinBankGeometry,
+  buildFlatPolygonGeometry,
+  buildWaterfallGeometry,
+  insetPolygon,
+} from './fishingTerrain';
 import type { MineLootReward } from './mineController';
 
 export type FishingState = 'idle' | 'waiting' | 'biting';
@@ -43,13 +55,23 @@ export interface FishingControllerOptions {
   onNotice?: (text: string) => void;
 }
 
+/** A water click resolved to a zone (world X/Z on that zone's surface). */
+export interface FishingWaterHit {
+  x: number;
+  z: number;
+  waterY: number;
+  zoneId: string;
+  distance: number;
+}
+
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
 const TOAST_TTL_MS = 2600;
 const FLOATER_TTL_SEC = 0.85;
-export const LAKE_WATER_Y = -0.42;
-const LAKE_BOTTOM_Y = -0.78;
 const BANK_INSET = 0.28;
+const WATER_INSET = BANK_INSET * 0.45;
+const WATER_UV_SCALE = 3.2;
+const WATERFALL_SCROLL_PER_SEC = 1.9;
 
 interface Floater {
   el: HTMLDivElement;
@@ -59,12 +81,24 @@ interface Floater {
   age: number;
 }
 
+interface WaterfallRuntime {
+  sheetTex: THREE.Texture | null;
+  foamFlatTex: THREE.Texture | null;
+  foamWallTex: THREE.Texture | null;
+  foamFlat: THREE.Mesh;
+  foamWall: THREE.Mesh;
+  foamFlatMat: THREE.MeshBasicMaterial;
+  foamWallMat: THREE.MeshBasicMaterial;
+  phase: number;
+}
+
 export class FishingController {
   private readonly o: FishingControllerOptions;
   private lifeLevel: number;
   private state: FishingState = 'idle';
   private bobberX = 0;
   private bobberZ = 0;
+  private castWaterY = 0;
   private castAtMs = 0;
   private biteAtMs = 0;
   private biteExpireMs = 0;
@@ -74,27 +108,23 @@ export class FishingController {
   private hudDirty = true;
   private lastHudEmitMs = 0;
 
-  private lakeMesh: THREE.Mesh;
-  private lakeGeo: THREE.BufferGeometry;
-  private lakeMat: THREE.MeshBasicMaterial;
-  private lakeTex: THREE.Texture | null;
+  /** Everything added to the scene, and every GPU resource created here (disposed in dispose()). */
+  private readonly sceneObjects: THREE.Object3D[] = [];
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
 
-  private bankMesh: THREE.Mesh;
-  private bankGeo: THREE.BufferGeometry;
-  private bankMat: THREE.MeshBasicMaterial;
-  private bankTex: THREE.Texture | null;
+  private readonly waterMeshes: THREE.Mesh[] = [];
+  /** Own solid meshes (1F basin banks, waterfall sheets) that hide water behind them from clicks. */
+  private readonly solidMeshes: THREE.Mesh[] = [];
+  private waterTex: THREE.Texture | null;
+  private readonly waterfalls: WaterfallRuntime[] = [];
 
   private bobberMesh: THREE.Mesh;
-  private bobberMat: THREE.MeshBasicMaterial;
-  private bobberTex: THREE.Texture | null;
-
   private ringMesh: THREE.Mesh;
   private ringMat: THREE.MeshBasicMaterial;
-  private ringTex: THREE.Texture | null;
   private ringAge = 99;
-
   private lineGeo: THREE.BufferGeometry;
-  private lineMat: THREE.LineBasicMaterial;
   private lineMesh: THREE.Line;
 
   private biteBadgeEl: HTMLDivElement;
@@ -105,103 +135,161 @@ export class FishingController {
     this.o = opts;
     this.lifeLevel = opts.initialLifeLevel;
 
-    // 1a. Sloped 8-sided inner bank walls (from y=0 rim down to y=LAKE_BOTTOM_Y)
-    const outer = getLakeOctagonVertices(opts.cfg, 0);
-    const inner = getLakeOctagonVertices(opts.cfg, BANK_INSET);
-    const bankPos: number[] = [];
-    const bankUvs: number[] = [];
-    for (let i = 0; i < outer.length; i++) {
-      const j = (i + 1) % outer.length;
-      const o0 = outer[i];
-      const o1 = outer[j];
-      const n0 = inner[i];
-      const n1 = inner[j];
-      const uLen = Math.max(1, Math.hypot(o1.x - o0.x, o1.z - o0.z) / 1.8);
-      bankPos.push(
-        o0.x, 0.005, o0.z,  o1.x, 0.005, o1.z,  n1.x, LAKE_BOTTOM_Y, n1.z,
-        o0.x, 0.005, o0.z,  n1.x, LAKE_BOTTOM_Y, n1.z,  n0.x, LAKE_BOTTOM_Y, n0.z,
-      );
-      bankUvs.push(0, 1, uLen, 1, uLen, 0, 0, 1, uLen, 0, 0, 0);
-    }
-    this.bankGeo = new THREE.BufferGeometry();
-    this.bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPos, 3));
-    this.bankGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bankUvs, 2));
-    this.bankTex = createLakeBankTexture();
-    this.bankMat = new THREE.MeshBasicMaterial({
-      map: this.bankTex ?? undefined,
-      color: this.bankTex ? 0xffffff : 0x755b3e,
-      side: THREE.DoubleSide,
-    });
-    this.bankMesh = new THREE.Mesh(this.bankGeo, this.bankMat);
-    opts.scene.add(this.bankMesh);
-
-    // 1b. Recessed octagonal water surface at y = LAKE_WATER_Y
-    const waterVerts = getLakeOctagonVertices(opts.cfg, BANK_INSET * 0.45);
-    const waterShape = new THREE.Shape();
-    waterVerts.forEach((v, i) => (i === 0 ? waterShape.moveTo(v.x, -v.z) : waterShape.lineTo(v.x, -v.z)));
-    waterShape.closePath();
-    this.lakeGeo = new THREE.ShapeGeometry(waterShape);
-    this.lakeGeo.rotateX(-Math.PI / 2);
-    const wPos = this.lakeGeo.getAttribute('position') as THREE.BufferAttribute;
-    const wUvs = new Float32Array(wPos.count * 2);
-    for (let i = 0; i < wPos.count; i++) {
-      wUvs[i * 2] = wPos.getX(i) / 3.2;
-      wUvs[i * 2 + 1] = wPos.getZ(i) / 3.2;
-    }
-    this.lakeGeo.setAttribute('uv', new THREE.BufferAttribute(wUvs, 2));
-    this.lakeTex = createLakeWaterTexture();
-    this.lakeMat = new THREE.MeshBasicMaterial({
-      map: this.lakeTex ?? undefined,
-      color: this.lakeTex ? 0xffffff : 0x255a7d,
+    // 1. Shared water + bank materials
+    this.waterTex = this.ownTex(createLakeWaterTexture());
+    const waterMat = this.ownMat(new THREE.MeshBasicMaterial({
+      map: this.waterTex ?? undefined,
+      color: this.waterTex ? 0xffffff : 0x255a7d,
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
-    });
-    this.lakeMesh = new THREE.Mesh(this.lakeGeo, this.lakeMat);
-    this.lakeMesh.position.y = LAKE_WATER_Y;
-    opts.scene.add(this.lakeMesh);
+    }));
+    const bankTex = this.ownTex(createLakeBankTexture());
+    const bankMat = this.ownMat(new THREE.MeshBasicMaterial({
+      map: bankTex ?? undefined,
+      color: bankTex ? 0xffffff : 0x755b3e,
+      side: THREE.DoubleSide,
+    }));
 
-    // 2. Bobber mesh
-    this.bobberTex = createBobberTexture();
-    this.bobberMat = new THREE.MeshBasicMaterial({
-      map: this.bobberTex ?? undefined,
-      color: this.bobberTex ? 0xffffff : 0xd93636,
+    // 2. 1F basins (lake + downstream channel): sloped banks + one continuous water surface each
+    for (const basin of opts.cfg.basins ?? []) {
+      const bankGeo = this.ownGeo(buildBasinBankGeometry(basin.outline, BANK_INSET, 0.005, basin.bottomY));
+      this.solidMeshes.push(this.add(new THREE.Mesh(bankGeo, bankMat)));
+      const waterGeo = this.ownGeo(buildFlatPolygonGeometry(insetPolygon(basin.outline, WATER_INSET), basin.waterY, WATER_UV_SCALE));
+      this.addWater(waterGeo, waterMat, basin.waterY);
+    }
+
+    // 3. Platform-recessed zones (2F river): flat water quads; banks/beds come from the platform geometry
+    for (const zone of opts.cfg.waterZones) {
+      if (!zone.platformId || zone.shape.kind !== 'rect') continue;
+      const s = zone.shape;
+      const quad = [
+        { x: s.minX, z: s.minZ }, { x: s.maxX, z: s.minZ }, { x: s.maxX, z: s.maxZ }, { x: s.minX, z: s.maxZ },
+      ];
+      this.addWater(this.ownGeo(buildFlatPolygonGeometry(quad, zone.waterY, WATER_UV_SCALE)), waterMat, zone.waterY);
+    }
+
+    // 4. Waterfalls: scrolling sheet + animated foam at the bottom contact line
+    for (const wf of opts.cfg.waterfalls ?? []) this.buildWaterfall(wf);
+
+    // 5. Bobber
+    const bobberTex = this.ownTex(createBobberTexture());
+    const bobberMat = this.ownMat(new THREE.MeshBasicMaterial({
+      map: bobberTex ?? undefined,
+      color: bobberTex ? 0xffffff : 0xd93636,
       transparent: true,
       alphaTest: 0.1,
-    });
-    this.bobberMesh = new THREE.Mesh(opts.unitPlane, this.bobberMat);
+    }));
+    this.bobberMesh = this.add(new THREE.Mesh(opts.unitPlane, bobberMat));
     this.bobberMesh.scale.set(0.45, 0.45, 1);
     this.bobberMesh.visible = false;
-    opts.scene.add(this.bobberMesh);
 
-    // 3. Water splash ripple ring
-    this.ringTex = createSplashRingTexture();
-    this.ringMat = new THREE.MeshBasicMaterial({
-      map: this.ringTex ?? undefined,
+    // 6. Splash ripple ring
+    const ringTex = this.ownTex(createSplashRingTexture());
+    this.ringMat = this.ownMat(new THREE.MeshBasicMaterial({
+      map: ringTex ?? undefined,
       color: 0xffffff,
       transparent: true,
       opacity: 0,
       depthWrite: false,
-    });
-    this.ringMesh = new THREE.Mesh(opts.unitPlane, this.ringMat);
+    }));
+    this.ringMesh = this.add(new THREE.Mesh(opts.unitPlane, this.ringMat));
     this.ringMesh.rotation.x = -Math.PI / 2;
     this.ringMesh.visible = false;
-    opts.scene.add(this.ringMesh);
 
-    // 4. Fishing line from player hand to bobber
-    this.lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-    this.lineMat = new THREE.LineBasicMaterial({ color: 0xeae4d3, transparent: true, opacity: 0.85 });
-    this.lineMesh = new THREE.Line(this.lineGeo, this.lineMat);
+    // 7. Fishing line from player hand to bobber
+    this.lineGeo = this.ownGeo(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]));
+    const lineMat = this.ownMat(new THREE.LineBasicMaterial({ color: 0xeae4d3, transparent: true, opacity: 0.85 }));
+    this.lineMesh = this.add(new THREE.Line(this.lineGeo, lineMat));
     this.lineMesh.visible = false;
-    opts.scene.add(this.lineMesh);
+    this.lineMesh.frustumCulled = false;
 
-    // 5. Floating bite prompt badge
+    // 8. Floating bite prompt badge
     this.biteBadgeEl = document.createElement('div');
     this.biteBadgeEl.className = 'mine-node-tag';
     this.biteBadgeEl.style.display = 'none';
     this.biteBadgeEl.style.pointerEvents = 'none';
     this.biteBadgeEl.innerHTML = `<span class="mine-node-badge" style="background:#b3262e;color:#f4f1ea;border-color:#1e1e1e;">! 입질! [Z / 클릭]</span>`;
     opts.overlayEl.appendChild(this.biteBadgeEl);
+  }
+
+  private ownGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.geometries.push(g);
+    return g;
+  }
+
+  private ownMat<T extends THREE.Material>(m: T): T {
+    this.materials.push(m);
+    return m;
+  }
+
+  private ownTex<T extends THREE.Texture | null>(t: T): T {
+    if (t) this.textures.push(t);
+    return t;
+  }
+
+  private add<T extends THREE.Object3D>(obj: T): T {
+    this.o.scene.add(obj);
+    this.sceneObjects.push(obj);
+    return obj;
+  }
+
+  private addWater(geo: THREE.BufferGeometry, mat: THREE.Material, waterY: number) {
+    const mesh = this.add(new THREE.Mesh(geo, mat));
+    mesh.userData.waterY = waterY;
+    this.waterMeshes.push(mesh);
+  }
+
+  private buildWaterfall(wf: { minX: number; maxX: number; z: number; topY: number; bottomY: number }) {
+    const sheetTex = this.ownTex(createWaterfallTexture());
+    const sheetMat = this.ownMat(new THREE.MeshBasicMaterial({
+      map: sheetTex ?? undefined,
+      color: sheetTex ? 0xffffff : 0x6fbde3,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }));
+    const sheet = this.add(new THREE.Mesh(this.ownGeo(buildWaterfallGeometry(wf)), sheetMat));
+    sheet.renderOrder = 1;
+    this.solidMeshes.push(sheet);
+
+    const width = wf.maxX - wf.minX;
+    const cx = (wf.minX + wf.maxX) / 2;
+    const foamFlatTex = this.ownTex(createFoamTexture());
+    const foamWallTex = this.ownTex(foamFlatTex ? foamFlatTex.clone() : null);
+    if (foamFlatTex) foamFlatTex.repeat.set(Math.max(1, Math.round(width + 0.8)), 1);
+    if (foamWallTex) {
+      foamWallTex.repeat.set(Math.max(1, Math.round(width + 0.4)), 1);
+      foamWallTex.needsUpdate = true;
+    }
+    const foamMat = (tex: THREE.Texture | null) => this.ownMat(new THREE.MeshBasicMaterial({
+      map: tex ?? undefined,
+      color: tex ? 0xffffff : 0xf4fbff,
+      transparent: true,
+      opacity: 0.9,
+      alphaTest: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
+    const foamFlatMat = foamMat(foamFlatTex);
+    const foamWallMat = foamMat(foamWallTex);
+
+    // Flat foam patch on the lower water surface, spreading out from the impact line
+    const flatGeo = this.ownGeo(new THREE.PlaneGeometry(width + 0.8, 0.9));
+    flatGeo.rotateX(-Math.PI / 2);
+    const foamFlat = this.add(new THREE.Mesh(flatGeo, foamFlatMat));
+    foamFlat.position.set(cx, wf.bottomY + 0.015, wf.z + 0.62);
+    foamFlat.renderOrder = 2;
+
+    // Upright foam curtain where the sheet hits the water (bottom-anchored)
+    const wallGeo = this.ownGeo(new THREE.PlaneGeometry(width + 0.4, 0.5));
+    wallGeo.translate(0, 0.25, 0);
+    const foamWall = this.add(new THREE.Mesh(wallGeo, foamWallMat));
+    foamWall.position.set(cx, wf.bottomY - 0.04, wf.z + 0.26);
+    foamWall.renderOrder = 2;
+
+    this.waterfalls.push({ sheetTex, foamFlatTex, foamWallTex, foamFlat, foamWall, foamFlatMat, foamWallMat, phase: 0 });
   }
 
   public setLifeLevel(lv: number) {
@@ -216,8 +304,29 @@ export class FishingController {
     return this.state === 'biting';
   }
 
-  public isLakeClick(x: number, z: number): boolean {
-    return isPointInLake(this.o.cfg, x, z);
+  /** True when (x, z) on a surface at `waterY` (optional) belongs to a fishing zone. */
+  public isLakeClick(x: number, z: number, waterY?: number): boolean {
+    return findWaterZoneAt(this.o.cfg, x, z, waterY) !== null;
+  }
+
+  /**
+   * Nearest visible water-zone hit along the ray. Water meshes are tested in camera-distance order; a hit is
+   * ignored when terrain, a bridge or another solid (`occluders`, plus this controller's own basin banks and
+   * waterfall sheets) is closer to the camera along the same ray.
+   */
+  public pickWater(raycaster: THREE.Raycaster, occluders: readonly THREE.Object3D[]): FishingWaterHit | null {
+    const hits = raycaster.intersectObjects(this.waterMeshes, false);
+    if (hits.length === 0) return null;
+    const nearestVisible = (objs: readonly THREE.Object3D[]) =>
+      objs.length ? raycaster.intersectObjects(objs as THREE.Object3D[], false).find((b) => b.object.visible)?.distance ?? Infinity : Infinity;
+    const nearestBlock = Math.min(nearestVisible(occluders), nearestVisible(this.solidMeshes));
+    for (const hit of hits) {
+      if (hit.distance >= nearestBlock - 1e-4) return null;
+      const waterY = typeof hit.object.userData.waterY === 'number' ? (hit.object.userData.waterY as number) : hit.point.y;
+      const zone = findWaterZoneAt(this.o.cfg, hit.point.x, hit.point.z, waterY);
+      if (zone) return { x: hit.point.x, z: hit.point.z, waterY: zone.waterY, zoneId: zone.id, distance: hit.distance };
+    }
+    return null;
   }
 
   public handleZPress(playerX: number, playerZ: number): void {
@@ -233,7 +342,7 @@ export class FishingController {
     this.tryCast(playerX, playerZ);
   }
 
-  public handleLakeClick(playerX: number, playerZ: number, clickWorld: { x: number; z: number }): void {
+  public handleLakeClick(playerX: number, playerZ: number, clickWorld: { x: number; z: number; waterY?: number }): void {
     if (this.disposed) return;
     if (this.state === 'biting') {
       this.reelIn();
@@ -255,14 +364,16 @@ export class FishingController {
     if (!quiet) this.o.onNotice?.('낚시를 중단했어요.');
   }
 
-  private tryCast(playerX: number, playerZ: number, clickWorld?: { x: number; z: number }): void {
-    if (!isNearLakeShore(this.o.cfg, playerX, playerZ)) {
-      this.o.onNotice?.('호수 물가 가까이에서 낚싯대를 던져 주세요.');
+  private tryCast(playerX: number, playerZ: number, clickWorld?: { x: number; z: number; waterY?: number }): void {
+    const playerY = getFieldGroundY(this.o.map, playerX, playerZ);
+    const target = computeCastTarget(this.o.cfg, playerX, playerZ, clickWorld, playerY, this.o.map.terrain?.bridges);
+    if (!target) {
+      this.o.onNotice?.('물가 가까이에서 낚싯대를 던져 주세요.');
       return;
     }
-    const target = computeCastTarget(this.o.cfg, playerX, playerZ, clickWorld);
     this.bobberX = target.x;
     this.bobberZ = target.z;
+    this.castWaterY = target.waterY;
     const now = performance.now();
     this.castAtMs = now;
     const waitSec = this.o.cfg.minWaitSec + Math.random() * Math.max(0, this.o.cfg.maxWaitSec - this.o.cfg.minWaitSec);
@@ -307,13 +418,13 @@ export class FishingController {
     const extra = roll.enhanceStone ? ' + 강화석 1' : '';
     const text = `${roll.name} 1마리${extra}${suffix}`;
     this.recentCatch = { id: `fish_${++this.catchSeq}`, text, color: roll.color, atMs: performance.now() };
-    this.spawnFloater(`+${roll.name}`, this.bobberX, LAKE_WATER_Y + 0.75, this.bobberZ, roll.color);
+    this.spawnFloater(`+${roll.name}`, this.bobberX, this.castWaterY + 0.75, this.bobberZ, roll.color);
     this.hudDirty = true;
   }
 
   private triggerRing(x: number, z: number): void {
     this.ringAge = 0;
-    this.ringMesh.position.set(x, LAKE_WATER_Y + 0.02, z);
+    this.ringMesh.position.set(x, this.castWaterY + 0.02, z);
     this.ringMesh.visible = true;
   }
 
@@ -330,7 +441,7 @@ export class FishingController {
   public update(dt: number, playerX: number, playerZ: number, playerY: number): void {
     if (this.disposed) return;
     const now = performance.now();
-    const near = isNearLakeShore(this.o.cfg, playerX, playerZ);
+    const near = isNearLakeShore(this.o.cfg, playerX, playerZ, playerY);
     if (near !== this.nearWater) {
       this.nearWater = near;
       this.hudDirty = true;
@@ -355,16 +466,28 @@ export class FishingController {
       this.hudDirty = true;
     }
 
-    if (this.lakeTex) {
-      this.lakeTex.offset.x = (this.lakeTex.offset.x + dt * 0.03) % 1;
+    if (this.waterTex) {
+      this.waterTex.offset.x = (this.waterTex.offset.x + dt * 0.03) % 1;
+    }
+    for (const wf of this.waterfalls) {
+      wf.phase += dt;
+      if (wf.sheetTex) wf.sheetTex.offset.y = (wf.sheetTex.offset.y + dt * WATERFALL_SCROLL_PER_SEC) % 1;
+      if (wf.foamFlatTex) wf.foamFlatTex.offset.x = (wf.foamFlatTex.offset.x + dt * 0.35) % 1;
+      if (wf.foamWallTex) wf.foamWallTex.offset.x = (wf.foamWallTex.offset.x - dt * 0.55 + 1) % 1;
+      const pulse = Math.sin(wf.phase * 7.5);
+      wf.foamWall.scale.set(1, 0.85 + pulse * 0.18, 1);
+      wf.foamFlat.scale.set(1, 1, 0.9 + Math.sin(wf.phase * 4.3) * 0.12);
+      wf.foamWallMat.opacity = 0.78 + pulse * 0.14;
+      wf.foamFlatMat.opacity = 0.72 + Math.sin(wf.phase * 5.1 + 1.3) * 0.12;
     }
 
-    // Bobber & fishing line animation
+    // Bobber & fishing line animation (heights follow the cast zone's surface)
     if (this.state !== 'idle') {
       const elapsed = (now - this.castAtMs) / 1000;
+      const wy = this.castWaterY;
       const bobY = this.state === 'biting'
-        ? LAKE_WATER_Y - 0.03 + Math.sin(elapsed * 26) * 0.1
-        : LAKE_WATER_Y + 0.08 + Math.sin(elapsed * 3.5) * 0.03;
+        ? wy - 0.03 + Math.sin(elapsed * 26) * 0.1
+        : wy + 0.08 + Math.sin(elapsed * 3.5) * 0.03;
       this.bobberMesh.position.set(this.bobberX, bobY, this.bobberZ);
 
       const posAttr = this.lineGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -407,7 +530,7 @@ export class FishingController {
   public projectOverlay(project: ProjectFn, cssW: number, cssH: number): void {
     if (this.disposed) return;
     if (this.state === 'biting') {
-      const p = project(this.bobberX, LAKE_WATER_Y + 0.72, this.bobberZ, cssW, cssH);
+      const p = project(this.bobberX, this.castWaterY + 0.72, this.bobberZ, cssW, cssH);
       if (p) {
         this.biteBadgeEl.style.display = 'block';
         this.biteBadgeEl.style.left = `${p.sx}px`;
@@ -441,19 +564,17 @@ export class FishingController {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.o.scene.remove(this.lakeMesh, this.bankMesh, this.bobberMesh, this.ringMesh, this.lineMesh);
-    this.lakeGeo.dispose();
-    this.lakeMat.dispose();
-    this.lakeTex?.dispose();
-    this.bankGeo.dispose();
-    this.bankMat.dispose();
-    this.bankTex?.dispose();
-    this.bobberMat.dispose();
-    this.bobberTex?.dispose();
-    this.ringMat.dispose();
-    this.ringTex?.dispose();
-    this.lineGeo.dispose();
-    this.lineMat.dispose();
+    for (const obj of this.sceneObjects) this.o.scene.remove(obj);
+    this.sceneObjects.length = 0;
+    this.waterMeshes.length = 0;
+    this.solidMeshes.length = 0;
+    this.waterfalls.length = 0;
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+    for (const t of this.textures) t.dispose();
+    this.geometries.length = 0;
+    this.materials.length = 0;
+    this.textures.length = 0;
     this.biteBadgeEl.remove();
     for (const f of this.floaters) f.el.remove();
     this.floaters = [];

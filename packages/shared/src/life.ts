@@ -6,7 +6,7 @@
  */
 import {
   decodeFieldCoord, encodeFieldCoord, getFieldGroundSample, isFieldPointClear,
-  type FieldMapDef,
+  type FieldBridgeDef, type FieldMapDef,
 } from './field25d.js';
 import type { ItemRarity } from './types.js';
 
@@ -392,11 +392,69 @@ export function rollOreNodeDrops(tier: OreVeinTier, lifeLevel: number, rng: () =
 
 // ───────────────────────── Fishing ─────────────────────────
 
+/** Beveled octagon (world units). `bevel` defaults to LAKE_OCTAGON_BEVEL. */
+export interface FishingOctagonShape {
+  kind: 'octagon';
+  centerX: number;
+  centerZ: number;
+  radiusX: number;
+  radiusZ: number;
+  bevel?: number;
+}
+
+/** Axis-aligned rectangle (world units). */
+export interface FishingRectShape {
+  kind: 'rect';
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export type FishingWaterShape = FishingOctagonShape | FishingRectShape;
+
+/**
+ * One fishable body of water. Zones may overlap in X/Z (e.g. a river mouth inside a lake) and may sit at
+ * different heights; every zone shares the same catch table (FISHING_CATCHES).
+ */
+export interface FishingWaterZone {
+  id: string;
+  name: string;
+  shape: FishingWaterShape;
+  /** World Y of the water surface (bobber / splash / bite UI height). */
+  waterY: number;
+  /** World Y of the walkable shore a player must stand on to fish this zone. */
+  shoreY: number;
+  /** Channel floor Y for recessed rect channels cut into a platform. Defaults to waterY - 0.36. */
+  bottomY?: number;
+  /** Terrain platform this zone is recessed into (2F rivers). Omit for zones cut into the 1F floor. */
+  platformId?: string;
+}
+
+/** Continuous 1F floor cutout (lake + river channel) rendered as one recessed basin. Render-only. */
+export interface FishingBasinDef {
+  id: string;
+  /** Simple polygon (world X/Z), any winding, strictly inside the 1F floor rectangle. */
+  outline: readonly { x: number; z: number }[];
+  waterY: number;
+  bottomY: number;
+}
+
+/** South-facing waterfall dropping from an upper zone edge into lower water. Render-only. */
+export interface FishingWaterfallDef {
+  id: string;
+  minX: number;
+  maxX: number;
+  /** World Z of the cliff edge the water spills over. */
+  z: number;
+  topY: number;
+  bottomY: number;
+}
+
 export interface FieldFishingConfig {
-  lakeCenterX: number;
-  lakeCenterZ: number;
-  lakeRadiusX: number;
-  lakeRadiusZ: number;
+  waterZones: readonly FishingWaterZone[];
+  basins?: readonly FishingBasinDef[];
+  waterfalls?: readonly FishingWaterfallDef[];
   castRangeWorld: number;
   minWaitSec: number;
   maxWaitSec: number;
@@ -477,14 +535,39 @@ export function rollFishingCatch(
 }
 
 export const LAKE_OCTAGON_BEVEL = 0.34;
+/** Max |playerGroundY - zone.shoreY| for a player to count as standing on that zone's shore. */
+export const FISHING_SHORE_Y_TOLERANCE = 0.5;
+/** Default water depth of recessed rect channels when `bottomY` is omitted. */
+export const FISHING_DEFAULT_CHANNEL_DEPTH = 0.36;
+/** Max |clickWaterY - zone.waterY| when matching a raycast water hit to a zone. */
+const WATER_Y_MATCH_TOLERANCE = 0.35;
 
-/** Returns the 8 vertices (world X/Z) of the octagonal lake, optionally inset inward. */
-export function getLakeOctagonVertices(cfg: FieldFishingConfig, inset = 0): { x: number; z: number }[] {
-  const rx = Math.max(0.2, cfg.lakeRadiusX - inset);
-  const rz = Math.max(0.2, cfg.lakeRadiusZ - inset);
-  const cx = cfg.lakeCenterX;
-  const cz = cfg.lakeCenterZ;
-  const b = LAKE_OCTAGON_BEVEL;
+export interface FishingWaterPoint {
+  x: number;
+  z: number;
+}
+
+/** Channel floor Y of a zone. */
+export function getWaterZoneBottomY(zone: FishingWaterZone): number {
+  return zone.bottomY ?? zone.waterY - FISHING_DEFAULT_CHANNEL_DEPTH;
+}
+
+/** Outline vertices (world X/Z) of a water shape, optionally inset inward. */
+export function getWaterShapeOutline(shape: FishingWaterShape, inset = 0): FishingWaterPoint[] {
+  if (shape.kind === 'rect') {
+    const i = Math.max(0, Math.min(inset, (shape.maxX - shape.minX) / 2 - 0.05, (shape.maxZ - shape.minZ) / 2 - 0.05));
+    return [
+      { x: shape.minX + i, z: shape.minZ + i },
+      { x: shape.maxX - i, z: shape.minZ + i },
+      { x: shape.maxX - i, z: shape.maxZ - i },
+      { x: shape.minX + i, z: shape.maxZ - i },
+    ];
+  }
+  const rx = Math.max(0.2, shape.radiusX - inset);
+  const rz = Math.max(0.2, shape.radiusZ - inset);
+  const cx = shape.centerX;
+  const cz = shape.centerZ;
+  const b = shape.bevel ?? LAKE_OCTAGON_BEVEL;
   const kx = rx * (1 - b);
   const kz = rz * (1 - b);
   return [
@@ -499,56 +582,186 @@ export function getLakeOctagonVertices(cfg: FieldFishingConfig, inset = 0): { x:
   ];
 }
 
-function octagonNorm(cfg: FieldFishingConfig, x: number, z: number): number {
-  const rx = Math.max(0.01, cfg.lakeRadiusX);
-  const rz = Math.max(0.01, cfg.lakeRadiusZ);
-  const ax = Math.abs(x - cfg.lakeCenterX) / rx;
-  const az = Math.abs(z - cfg.lakeCenterZ) / rz;
-  return Math.max(ax, az, (ax + az) / (2 - LAKE_OCTAGON_BEVEL));
+function octagonNorm(s: FishingOctagonShape, x: number, z: number): number {
+  const ax = Math.abs(x - s.centerX) / Math.max(0.01, s.radiusX);
+  const az = Math.abs(z - s.centerZ) / Math.max(0.01, s.radiusZ);
+  return Math.max(ax, az, (ax + az) / (2 - (s.bevel ?? LAKE_OCTAGON_BEVEL)));
 }
 
-/** True when world coordinate (x, z) lies inside the octagonal lake. */
+/** True when (x, z) lies inside (or on the edge of) the shape. */
+export function isPointInWaterShape(shape: FishingWaterShape, x: number, z: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  if (shape.kind === 'rect') return x >= shape.minX && x <= shape.maxX && z >= shape.minZ && z <= shape.maxZ;
+  return octagonNorm(shape, x, z) <= 1;
+}
+
+function distanceToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0;
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+/** Euclidean distance from (x, z) to the shape (0 when inside). */
+export function distanceToWaterShape(shape: FishingWaterShape, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return Infinity;
+  if (isPointInWaterShape(shape, x, z)) return 0;
+  if (shape.kind === 'rect') {
+    const dx = Math.max(shape.minX - x, 0, x - shape.maxX);
+    const dz = Math.max(shape.minZ - z, 0, z - shape.maxZ);
+    return Math.hypot(dx, dz);
+  }
+  const verts = getWaterShapeOutline(shape);
+  let best = Infinity;
+  for (let i = 0; i < verts.length; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % verts.length];
+    best = Math.min(best, distanceToSegment(x, z, a.x, a.z, b.x, b.z));
+  }
+  return best;
+}
+
+function shoreMatches(zone: FishingWaterZone, playerY?: number): boolean {
+  return typeof playerY !== 'number' || !Number.isFinite(playerY) || Math.abs(zone.shoreY - playerY) <= FISHING_SHORE_Y_TOLERANCE;
+}
+
+/**
+ * Zone containing (x, z). When `waterY` is given (a raycast hit height), only zones whose surface is within
+ * tolerance of it match and the closest surface wins; otherwise the first containing zone in list order wins.
+ */
+export function findWaterZoneAt(cfg: FieldFishingConfig, x: number, z: number, waterY?: number): FishingWaterZone | null {
+  const useY = typeof waterY === 'number' && Number.isFinite(waterY);
+  let best: FishingWaterZone | null = null;
+  let bestDy = Infinity;
+  for (const zone of cfg.waterZones) {
+    if (!isPointInWaterShape(zone.shape, x, z)) continue;
+    if (!useY) return zone;
+    const dy = Math.abs(zone.waterY - (waterY as number));
+    if (dy <= WATER_Y_MATCH_TOLERANCE && dy < bestDy) {
+      best = zone;
+      bestDy = dy;
+    }
+  }
+  return best;
+}
+
+/**
+ * Nearest zone the player can fish from where they stand: within `castRangeWorld` of the water and, when
+ * `playerY` is known, standing on that zone's shore level (so 1F players never fish the 2F river and vice versa).
+ * Ties keep list order.
+ */
+export function findNearestFishableZone(
+  cfg: FieldFishingConfig,
+  x: number,
+  z: number,
+  playerY?: number,
+  accept?: (zone: FishingWaterZone) => boolean,
+): { zone: FishingWaterZone; distance: number } | null {
+  let best: { zone: FishingWaterZone; distance: number } | null = null;
+  for (const zone of cfg.waterZones) {
+    if (!shoreMatches(zone, playerY)) continue;
+    if (accept && !accept(zone)) continue;
+    const distance = distanceToWaterShape(zone.shape, x, z);
+    if (distance > cfg.castRangeWorld) continue;
+    if (!best || distance < best.distance) best = { zone, distance };
+  }
+  return best;
+}
+
+/** True when world coordinate (x, z) lies inside any water zone (any height). */
 export function isPointInLake(cfg: FieldFishingConfig, x: number, z: number): boolean {
-  return octagonNorm(cfg, x, z) <= 1;
+  return cfg.waterZones.some((zone) => isPointInWaterShape(zone.shape, x, z));
 }
 
-/** True when player is within `castRangeWorld` of the octagonal lake shoreline. */
-export function isNearLakeShore(cfg: FieldFishingConfig, x: number, z: number): boolean {
-  const norm = octagonNorm(cfg, x, z);
-  if (norm <= 1) return true;
-  const dx = x - cfg.lakeCenterX;
-  const dz = z - cfg.lakeCenterZ;
-  const shoreX = cfg.lakeCenterX + dx / norm;
-  const shoreZ = cfg.lakeCenterZ + dz / norm;
-  return Math.hypot(x - shoreX, z - shoreZ) <= cfg.castRangeWorld;
+/** True when the player is within `castRangeWorld` of any zone fishable from their shore level. */
+export function isNearLakeShore(cfg: FieldFishingConfig, x: number, z: number, playerY?: number): boolean {
+  return findNearestFishableZone(cfg, x, z, playerY) !== null;
 }
 
-/** Computes a valid water target point inside the octagonal lake for the fishing bobber. */
+export interface FishingCastTarget {
+  x: number;
+  z: number;
+  zoneId: string;
+  waterY: number;
+}
+
+/** Pulls a point that is already inside the shape away from its edges so the bobber never sits on the bank. */
+function castPointInsideShape(shape: FishingWaterShape, x: number, z: number): FishingWaterPoint {
+  if (shape.kind === 'rect') {
+    const mx = Math.min(0.6, (shape.maxX - shape.minX) * 0.25);
+    const mz = Math.min(0.6, (shape.maxZ - shape.minZ) * 0.25);
+    return {
+      x: Math.max(shape.minX + mx, Math.min(shape.maxX - mx, x)),
+      z: Math.max(shape.minZ + mz, Math.min(shape.maxZ - mz, z)),
+    };
+  }
+  const norm = octagonNorm(shape, x, z);
+  const scale = norm > 0.8 ? 0.8 / norm : 1;
+  return { x: shape.centerX + (x - shape.centerX) * scale, z: shape.centerZ + (z - shape.centerZ) * scale };
+}
+
+/** Bobber landing point for a cast thrown from the shore toward the water. */
+function castPointFromShore(shape: FishingWaterShape, px: number, pz: number): FishingWaterPoint {
+  if (shape.kind === 'rect') return castPointInsideShape(shape, px, pz);
+  const norm = octagonNorm(shape, px, pz);
+  if (norm < 1e-4) return { x: shape.centerX, z: shape.centerZ + shape.radiusZ * 0.45 };
+  const shoreX = shape.centerX + (px - shape.centerX) / norm;
+  const shoreZ = shape.centerZ + (pz - shape.centerZ) / norm;
+  const dirX = shape.centerX - shoreX;
+  const dirZ = shape.centerZ - shoreZ;
+  const len = Math.max(0.01, Math.hypot(dirX, dirZ));
+  const castIn = Math.min(2.0, len * 0.55);
+  return { x: shoreX + (dirX / len) * castIn, z: shoreZ + (dirZ / len) * castIn };
+}
+
+/** Northernmost world Z of a water shape. */
+function waterShapeMinZ(shape: FishingWaterShape): number {
+  return shape.kind === 'rect' ? shape.minZ : shape.centerZ - shape.radiusZ;
+}
+
+/**
+ * Auto-cast filter for a player standing on an X-axis bridge deck: the camera looks north from the south, so water
+ * north of the deck is drawn under the planks. Only zones entirely south of the deck (camera side) are accepted.
+ * Returns undefined when the player is not on such a bridge.
+ */
+function bridgeCameraSideFilter(
+  bridges: readonly FieldBridgeDef[] | undefined,
+  x: number,
+  z: number,
+): ((zone: FishingWaterZone) => boolean) | undefined {
+  const deck = bridges?.find((b) => b.axis === 'x' && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+  if (!deck) return undefined;
+  return (zone) => waterShapeMinZ(zone.shape) >= deck.maxZ - 1e-6;
+}
+
+/**
+ * Bobber target for a cast, or null when no water is fishable from where the player stands.
+ * A click inside a zone the player can fish lands there (kept off the bank); otherwise the cast goes into the
+ * nearest fishable zone. When `bridges` is given and the player stands on an X-axis deck, the automatic cast
+ * prefers water on the camera (south) side of the deck so the bobber is never hidden under the planks.
+ * The result carries the matched zone's surface height.
+ */
 export function computeCastTarget(
   cfg: FieldFishingConfig,
   playerX: number,
   playerZ: number,
-  clickWorld?: { x: number; z: number },
-): { x: number; z: number } {
-  if (clickWorld && isPointInLake(cfg, clickWorld.x, clickWorld.z)) {
-    const dx = clickWorld.x - cfg.lakeCenterX;
-    const dz = clickWorld.z - cfg.lakeCenterZ;
-    const norm = octagonNorm(cfg, clickWorld.x, clickWorld.z);
-    const scale = norm > 0.8 ? 0.8 / norm : 1;
-    return { x: cfg.lakeCenterX + dx * scale, z: cfg.lakeCenterZ + dz * scale };
+  clickWorld?: { x: number; z: number; waterY?: number },
+  playerY?: number,
+  bridges?: readonly FieldBridgeDef[],
+): FishingCastTarget | null {
+  if (clickWorld) {
+    const zone = findWaterZoneAt(cfg, clickWorld.x, clickWorld.z, clickWorld.waterY);
+    if (zone && shoreMatches(zone, playerY) && distanceToWaterShape(zone.shape, playerX, playerZ) <= cfg.castRangeWorld) {
+      const p = castPointInsideShape(zone.shape, clickWorld.x, clickWorld.z);
+      return { x: p.x, z: p.z, zoneId: zone.id, waterY: zone.waterY };
+    }
   }
-  const norm = octagonNorm(cfg, playerX, playerZ);
-  if (norm < 1e-4) return { x: cfg.lakeCenterX, z: cfg.lakeCenterZ + cfg.lakeRadiusZ * 0.45 };
-  const dx = playerX - cfg.lakeCenterX;
-  const dz = playerZ - cfg.lakeCenterZ;
-  const shoreX = cfg.lakeCenterX + dx / norm;
-  const shoreZ = cfg.lakeCenterZ + dz / norm;
-  const dirX = cfg.lakeCenterX - shoreX;
-  const dirZ = cfg.lakeCenterZ - shoreZ;
-  const len = Math.max(0.01, Math.hypot(dirX, dirZ));
-  const castIn = Math.min(2.0, len * 0.55);
-  return {
-    x: shoreX + (dirX / len) * castIn,
-    z: shoreZ + (dirZ / len) * castIn,
-  };
+  const cameraSide = bridgeCameraSideFilter(bridges, playerX, playerZ);
+  const near =
+    (cameraSide && findNearestFishableZone(cfg, playerX, playerZ, playerY, cameraSide)) ||
+    findNearestFishableZone(cfg, playerX, playerZ, playerY);
+  if (!near) return null;
+  const p = castPointFromShore(near.zone.shape, playerX, playerZ);
+  return { x: p.x, z: p.z, zoneId: near.zone.id, waterY: near.zone.waterY };
 }

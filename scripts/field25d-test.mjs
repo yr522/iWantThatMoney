@@ -20,6 +20,12 @@ import {
   validateFieldMoveStep,
   validateFieldPath,
   validateFieldMap,
+  computeCastTarget,
+  findNearestFishableZone,
+  findWaterZoneAt,
+  isNearLakeShore,
+  isPointInLake,
+  LAKE_OCTAGON_BEVEL,
 } from '../packages/shared/dist/index.js';
 
 const map = FIELD_MAPS.solaris_plaza;
@@ -451,6 +457,195 @@ check('solaris_mine 2F platform, 3D ramp ground query, and cliff wall collision 
   const cliffHit = stepFieldMove(mine, 1.0, -2.0, 2.0, 0);
   assert.equal(cliffHit.blockedX, true);
   assert.ok(cliffHit.x < 1.85);
+});
+
+// ───────────────────────── solaris_fishing terraced valley ─────────────────────────
+
+const fishing = FIELD_MAPS.solaris_fishing;
+const fcfg = fishing.fishing;
+
+/** BFS over a 20-wire-unit grid using the same collider rules as the server; returns reached cells + edges. */
+function floodFill(def, startWire, step = 20) {
+  const key = (x, z) => `${x},${z}`;
+  const sx = Math.round(startWire.x / step) * step;
+  const sz = Math.round(startWire.z / step) * step;
+  assert.equal(isFieldPointClear(def, sx, sz), true, 'flood start must be clear');
+  const seen = new Set([key(sx, sz)]);
+  const queue = [[sx, sz]];
+  const edges = [];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const [x, z] = queue[qi];
+    for (const [dx, dz] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
+      const nx = x + dx;
+      const nz = z + dz;
+      const k = key(nx, nz);
+      if (seen.has(k) || !isFieldPointClear(def, nx, nz) || !isFieldSegmentClear(def, x, z, nx, nz)) continue;
+      seen.add(k);
+      queue.push([nx, nz]);
+      edges.push([x, z, nx, nz]);
+    }
+  }
+  const reached = (wx, wz) => seen.has(key(Math.round(wx / step) * step, Math.round(wz / step) * step));
+  return { reached, edges, count: seen.size };
+}
+
+check('solaris_fishing is a 28m x 28m v2 map with the gate at z=-13 and spawn at (0,-1080)', () => {
+  validateFieldMap(fishing);
+  assert.equal(fishing.version, 2);
+  assert.deepEqual(fishing.bounds, { minX: -1400, maxX: 1400, minZ: -1400, maxZ: 1400 });
+  assert.deepEqual(fishing.spawns.default, { x: 0, z: -1080 });
+  const gate = fishing.props.find((p) => p.id === 'fishing-exit-gate');
+  assert.equal(gate.z, -13.0);
+  assert.equal(getFieldGroundY(fishing, 0, -10.8), 0);
+});
+
+check('solaris_fishing ground heights: 1F clearing, 2F hill, east ramp, bridge stays at floor level', () => {
+  assert.equal(getFieldGroundY(fishing, 8, -4), 0);
+  assert.equal(getFieldGroundY(fishing, -6, -8.4), 2.0);
+  const mid = getFieldGroundSample(fishing, 2.8, -7.2);
+  assert.equal(mid.onRamp, true);
+  assert.ok(Math.abs(mid.y - 1.0) < 1e-6);
+  assert.equal(getFieldGroundY(fishing, 5.05, 11.2), 0);
+});
+
+check('solaris_fishing walkability: loop via bridge, 2F only via ramp, water never walkable', () => {
+  const { reached, edges, count } = floodFill(fishing, fishing.spawns.default);
+  assert.ok(count > 1000, `flood too small: ${count}`);
+  // Reachable: 2F north + east banks, 1F around the lake on both sides of the downstream channel, bridge deck.
+  for (const [x, z, label] of [
+    [-600, -830, '2F north bank'], [-30, -400, '2F east bank'], [300, -720, 'ramp'],
+    [800, 0, '1F east shore'], [0, 1000, '1F south shore'], [-1000, 300, '1F west shore'],
+    [200, 1120, 'bridge west end'], [505, 1120, 'bridge center'], [800, 1120, 'bridge east end'],
+    [1000, 1300, 'east of downstream'], [200, 1350, 'west of downstream'],
+    [-1280, -900, '1F west path north'], [-1280, -600, '1F west path middle'], [-1280, -250, '1F west path south'],
+  ]) assert.equal(reached(x, z), true, label);
+  // Unreachable: river/lake/channel interiors and the cut-off 2F SW pocket.
+  for (const [x, z, label] of [
+    [-800, -630, 'upstream river'], [-260, -380, 'upstream falls run'], [0, 250, 'main lake'],
+    [505, 800, 'downstream above bridge'], [505, 1330, 'downstream below bridge'], [-1000, -380, '2F SW pocket'],
+  ]) assert.equal(reached(x, z), false, label);
+  // No step ever jumps between 1F (y=0) and 2F (y=2) except while on the ramp: cliffs and ramp guards hold.
+  for (const [x0, z0, x1, z1] of edges) {
+    const a = getFieldGroundSample(fishing, x0 / 100, z0 / 100);
+    const b = getFieldGroundSample(fishing, x1 / 100, z1 / 100);
+    if (a.onRamp || b.onRamp) continue;
+    assert.ok(Math.abs(a.y - b.y) < 0.5, `cliff leak between (${x0},${z0}) y=${a.y} and (${x1},${z1}) y=${b.y}`);
+  }
+});
+
+check('solaris_fishing: no walkable point lies in any water zone (dense 0.25 m sweep, bridge deck excepted)', () => {
+  assert.equal(LAKE_OCTAGON_BEVEL, 0.34, 'octagonLakeColliders in field25d.ts hardcodes this bevel');
+  const deck = fishing.terrain.bridges[0];
+  const onDeck = (wx, wz) => wx >= deck.minX && wx <= deck.maxX && wz >= deck.minZ && wz <= deck.maxZ;
+  const { minX, maxX, minZ, maxZ } = fishing.bounds;
+  const leaks = [];
+  let clear = 0;
+  for (let x = minX; x <= maxX; x += 25) {
+    for (let z = minZ; z <= maxZ; z += 25) {
+      if (!isFieldPointClear(fishing, x, z)) continue;
+      clear++;
+      const wx = x / fishing.units;
+      const wz = z / fishing.units;
+      if (isPointInLake(fcfg, wx, wz) && !onDeck(wx, wz)) leaks.push(`(${wx},${wz})`);
+    }
+  }
+  assert.ok(clear > 5000, `sweep found too few clear points: ${clear}`);
+  assert.equal(leaks.length, 0, `walkable points inside water: ${leaks.slice(0, 12).join(' ')}${leaks.length > 12 ? ' ...' : ''}`);
+  // Former leak found by QA on the SW bevel.
+  assert.equal(isFieldPointClear(fishing, -575, -95), false);
+});
+
+check('solaris_fishing: the lake is a 360-degree loop (west path and bridge each close it on their own)', () => {
+  const withBlock = (block) => ({ ...fishing, colliders: [...fishing.colliders, block] });
+  const spots = [
+    [0, -1080, 'north strip (spawn)'], [-1280, -600, '1F west path'], [-1000, 300, '1F west shore'],
+    [200, 1350, 'south shore west of downstream'], [1000, 1300, 'south shore east of downstream'],
+    [800, 0, '1F east shore'], [1000, -1000, 'north-east strip'],
+  ];
+  const expectAll = (def, why) => {
+    const { reached } = floodFill(def, fishing.spawns.default);
+    for (const [x, z, label] of spots) assert.equal(reached(x, z), true, `${label} (${why})`);
+  };
+  expectAll(fishing, 'open map');
+  // Bridge closed: north -> west path -> south-west still connects; east connects via the north strip.
+  expectAll(withBlock({ id: 'test_bridge_block', x: 505, z: 1120, halfX: 260, halfZ: 160 }), 'bridge blocked');
+  // West path closed at its north end: the rest of the path and the south-west are reached the long way round,
+  // east shore -> wooden bridge -> south shore -> west shore -> up the path.
+  const westBlock = { id: 'test_west_path_block', x: -1250, z: -900, halfX: 160, halfZ: 40 };
+  expectAll(withBlock(westBlock), 'west path blocked');
+  // Both closed: the west side is cut off, proving those are the only two routes around the lake.
+  const both = { ...fishing, colliders: [
+    ...fishing.colliders,
+    { id: 'test_bridge_block', x: 505, z: 1120, halfX: 260, halfZ: 160 },
+    westBlock,
+  ] };
+  const { reached } = floodFill(both, fishing.spawns.default);
+  assert.equal(reached(200, 1350), false, 'south-west must be unreachable with both routes blocked');
+  assert.equal(reached(-1000, 300), false, 'west shore must be unreachable with both routes blocked');
+  assert.equal(reached(1000, 1300), true, 'south-east stays reachable from the east shore');
+});
+
+check('solaris_fishing water zones: shared table across lake, downstream and 2F river with per-zone heights', () => {
+  assert.equal(isPointInLake(fcfg, 0, 2.5), true);
+  assert.equal(findWaterZoneAt(fcfg, 0, 2.5).waterY, -0.42);
+  assert.equal(findWaterZoneAt(fcfg, -6, -6.3).waterY, 1.65);
+  assert.equal(findWaterZoneAt(fcfg, -6, -6.3, -0.42), null, 'height must match the clicked surface');
+  assert.equal(findWaterZoneAt(fcfg, 5.05, 11.2), null, 'no water zone under the bridge deck');
+  // Same X/Z, different standing height -> different fishable water.
+  assert.equal(findNearestFishableZone(fcfg, -1.0, -4.0, 2.0).zone.id, 'upstream_falls_run');
+  assert.equal(findNearestFishableZone(fcfg, -1.0, -4.0, 0).zone.id, 'main_lake');
+  assert.equal(isNearLakeShore(fcfg, 0, -10.8, 0), false, 'spawn is not at the water');
+});
+
+check('solaris_fishing computeCastTarget returns the matched zone surface and respects shore level', () => {
+  const up = computeCastTarget(fcfg, -1.0, -4.0, undefined, 2.0);
+  assert.equal(up.zoneId, 'upstream_falls_run');
+  assert.equal(up.waterY, 1.65);
+  assert.ok(up.x > -3.6 && up.x < -1.6 && up.z > -5.4 && up.z < -2.2);
+
+  // On the bridge the auto-cast goes to the camera (south) side so the deck never hides the bobber.
+  const bridges = fishing.terrain.bridges;
+  for (const z of [10.1, 10.5, 11.2, 12.3]) {
+    const bridge = computeCastTarget(fcfg, 5.05, z, undefined, 0, bridges);
+    assert.equal(bridge.zoneId, 'downstream_lower', `deck z=${z}`);
+    assert.equal(bridge.waterY, -0.42);
+    assert.ok(bridge.z > bridges[0].maxZ, `bobber must land south of the deck (z=${bridge.z})`);
+  }
+  // Without bridge info the legacy nearest-zone rule still applies.
+  assert.equal(computeCastTarget(fcfg, 5.05, 10.5, undefined, 0).zoneId, 'downstream_upper');
+  // Off the deck the filter is inactive: north bank of the channel casts north as before.
+  assert.equal(computeCastTarget(fcfg, 2.6, 9.0, undefined, 0, bridges).zoneId !== 'downstream_lower', true);
+
+  const lakeClick = computeCastTarget(fcfg, 0, -2.7, { x: 1, z: 3, waterY: -0.42 }, 0);
+  assert.equal(lakeClick.zoneId, 'main_lake');
+  assert.deepEqual([lakeClick.x, lakeClick.z], [1, 3]);
+
+  // A 1F player clicking the 2F river falls back to their own level's water, never the river.
+  const fallback = computeCastTarget(fcfg, 0, -2.7, { x: -2.6, z: -3.5, waterY: 1.65 }, 0);
+  assert.equal(fallback.zoneId, 'main_lake');
+  assert.equal(computeCastTarget(fcfg, 0, -10.8, undefined, 0), null);
+});
+
+check('validateFieldMap rejects broken fishing zones, basins and bridges', () => {
+  const withFishing = (patch) => ({ ...fishing, fishing: { ...fcfg, ...patch } });
+  assert.throws(() => validateFieldMap(withFishing({ waterZones: [] })), /waterZones/);
+  assert.throws(() => validateFieldMap(withFishing({ waterZones: [fcfg.waterZones[0], fcfg.waterZones[0]] })), /waterZones/);
+  assert.throws(
+    () => validateFieldMap(withFishing({ waterZones: [{ ...fcfg.waterZones[3], platformId: 'nope' }] })),
+    /platformId/,
+  );
+  assert.throws(
+    () => validateFieldMap(withFishing({ waterZones: [{ ...fcfg.waterZones[3], shape: { ...fcfg.waterZones[3].shape, minX: -20 } }] })),
+    /outside platform/,
+  );
+  const basin = fcfg.basins[0];
+  assert.throws(
+    () => validateFieldMap(withFishing({ basins: [{ ...basin, outline: [...basin.outline.slice(1), { x: 0, z: 32 }] }] })),
+    /outside floor/,
+  );
+  const bridge = fishing.terrain.bridges[0];
+  const blocked = { ...fishing, colliders: [...fishing.colliders, { id: 'deck_block', x: 505, z: 1120, halfX: 400, halfZ: 200 }] };
+  assert.throws(() => validateFieldMap(blocked), new RegExp(`bridge "${bridge.id}"`));
 });
 
 console.log(`\nALL ${passed} field25d tests PASSED.`);

@@ -3,8 +3,10 @@ import type {
   AvatarAppearance,
   CharacterProfile,
   EmoteId,
+  FieldBridgeDef,
   FieldMapDef,
   FieldMapId,
+  FieldPlatformDef,
   FieldPropDef,
   PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -16,7 +18,7 @@ import {
   findStandingPointForNodeWorld,
   getFieldGroundSample,
   getFieldGroundY,
-  getLakeOctagonVertices,
+  getWaterZoneBottomY,
   snapClearWireCoord,
   stepFieldMove,
 } from '@moratorium/shared';
@@ -26,6 +28,8 @@ import { audioManager } from './audioManager';
 import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
 import { FishingController } from './fishingController';
+import { buildChanneledPlatformGeometry, type ChannelRect } from './fishingTerrain';
+import { createBridgePlankTexture, createLakeBankTexture } from './fishingVisuals';
 import { FarmController } from './farmController';
 import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
@@ -63,7 +67,6 @@ const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'Arro
 const EMOTE_SEC = 4.2;
 const emoteDuration = (emote: EmoteId) => (emote === 'sit' ? Infinity : EMOTE_SEC);
 const FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const LAKE_WATER_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.42);
 const CUSTOM_CHAR_HEIGHT = 2.65;
 const CUSTOM_CHAR_ASPECT = 512 / 768;
 const PIXEL_CHAR_HEIGHT = 2.25;
@@ -72,6 +75,19 @@ const MAX_PENDING_MOVES = 16;
 const SNAP_ERROR_WIRE = 150;
 const ALPHA_PICK_THRESHOLD = 90;
 const ALPHA_MASK_MAX_DIM = 96;
+/** Brown earth cliff colors of the fishing hill (camera-facing / other faces), shared by its ramp walls. */
+const EARTH_CLIFF_FRONT_COLOR = 0x6b5236;
+const EARTH_CLIFF_SIDE_COLOR = 0x54402b;
+/** Raised-platform fade while the player stands behind it (see updatePlatformFades). */
+const PLATFORM_FADE_OPACITY = 0.32;
+const PLATFORM_FADE_BELOW_TOP = 0.5;
+const PLATFORM_FADE_X_MARGIN = 1.0;
+
+interface PlatformFade {
+  def: FieldPlatformDef;
+  materials: THREE.Material[];
+  faded: boolean;
+}
 
 interface AlphaMask {
   w: number;
@@ -168,6 +184,8 @@ export class Field25DScene implements PlazaSceneController {
   private props: PropRuntime[] = [];
   private interactiveMeshes: THREE.Mesh[] = [];
   private walkableMeshes: THREE.Mesh[] = [];
+  /** Non-walkable solid terrain (cliff faces, channel banks, ramp sides, bridge railings) that hides water behind it. */
+  private terrainSolidMeshes: THREE.Object3D[] = [];
   private wallClipPlanes: THREE.Plane[] = [];
   private hitTargets = new Map<THREE.Object3D, HitTarget>();
   private actors = new Map<string, ActorRuntime>();
@@ -178,6 +196,8 @@ export class Field25DScene implements PlazaSceneController {
   private mineCtrl: MineFieldController | null = null;
   private mineAlphaTextures: THREE.Texture[] = [];
   private fishingCtrl: FishingController | null = null;
+  /** Channeled platforms (fishing hill) that fade while the player is behind them. Materials are owned elsewhere. */
+  private platformFades: PlatformFade[] = [];
   private farmCtrl: FarmController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
@@ -593,7 +613,10 @@ export class Field25DScene implements PlazaSceneController {
   private async buildFloorAndBackdrop() {
     const { floor, backdrop } = this.map;
     let floorGeo: THREE.BufferGeometry;
-    if (this.map.fishing) {
+    const basins = this.map.fishing?.basins ?? [];
+    if (basins.length > 0) {
+      // 1F floor with one continuous hole per basin (lake + downstream channel). validateFieldMap guarantees every
+      // outline vertex lies strictly inside this rectangle, so holes never touch the outer edge.
       const hw = floor.width / 2;
       const hd = floor.depth / 2;
       const shape = new THREE.Shape();
@@ -602,11 +625,12 @@ export class Field25DScene implements PlazaSceneController {
       shape.lineTo(hw, hd);
       shape.lineTo(-hw, hd);
       shape.closePath();
-      const hole = new THREE.Path();
-      const verts = getLakeOctagonVertices(this.map.fishing);
-      verts.forEach((v, i) => (i === 0 ? hole.moveTo(v.x, -v.z) : hole.lineTo(v.x, -v.z)));
-      hole.closePath();
-      shape.holes.push(hole);
+      for (const basin of basins) {
+        const hole = new THREE.Path();
+        basin.outline.forEach((v, i) => (i === 0 ? hole.moveTo(v.x, -v.z) : hole.lineTo(v.x, -v.z)));
+        hole.closePath();
+        shape.holes.push(hole);
+      }
       floorGeo = new THREE.ShapeGeometry(shape);
       floorGeo.rotateX(-Math.PI / 2);
       const pos = floorGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -674,8 +698,21 @@ export class Field25DScene implements PlazaSceneController {
       side: THREE.DoubleSide,
     });
     this.ownedMaterials.push(topMat, sideMatDark, sideMatFront, rampTopMat);
+    // Fishing ramps climb the brown earth hill, so their walls reuse its cliff colors instead of mine stone.
+    let rampSideMat: THREE.Material = sideMatDark;
+    let rampFrontMat: THREE.Material = sideMatDark;
+    if (this.map.fishing && terrain.ramps.length > 0) {
+      rampSideMat = new THREE.MeshBasicMaterial({ color: EARTH_CLIFF_SIDE_COLOR, side: THREE.DoubleSide });
+      rampFrontMat = new THREE.MeshBasicMaterial({ color: EARTH_CLIFF_FRONT_COLOR, side: THREE.DoubleSide });
+      this.ownedMaterials.push(rampSideMat, rampFrontMat);
+    }
 
     for (const p of terrain.platforms) {
+      const channels = this.getPlatformChannels(p);
+      if (channels.length > 0) {
+        this.buildChanneledPlatform(p, channels, topMat);
+        continue;
+      }
       const w = p.maxX - p.minX;
       const d = p.maxZ - p.minZ;
       const geo = new THREE.BoxGeometry(w, p.y, d);
@@ -732,9 +769,16 @@ export class Field25DScene implements PlazaSceneController {
       const sideGeo = new THREE.BufferGeometry();
       sideGeo.setAttribute('position', new THREE.BufferAttribute(sideVerts, 3));
       sideGeo.computeVertexNormals();
+      // Group 0: west/east/north walls (18 verts); group 1: camera-facing south end wall (6 verts).
+      sideGeo.addGroup(0, 18, 0);
+      sideGeo.addGroup(18, 6, 1);
       this.ownedGeometries.push(sideGeo);
-      this.scene.add(new THREE.Mesh(sideGeo, sideMatDark));
+      const rampSides = new THREE.Mesh(sideGeo, [rampSideMat, rampFrontMat]);
+      this.scene.add(rampSides);
+      this.terrainSolidMeshes.push(rampSides);
     }
+
+    for (const b of terrain.bridges ?? []) this.buildBridge(b);
 
     if (terrain.walls) {
       const { bounds, units } = this.map;
@@ -860,6 +904,12 @@ export class Field25DScene implements PlazaSceneController {
       const sideDepth = maxZ - minZ + 20;
       this.addGroundFadeStrip(terrain.frontFadeColor, sideSpan, sideDepth, minX - 0.8 - sideSpan / 2, (minZ + maxZ) / 2, 'west');
       this.addGroundFadeStrip(terrain.frontFadeColor, sideSpan, sideDepth, maxX + 0.8 + sideSpan / 2, (minZ + maxZ) / 2, 'east');
+      if (terrain.frontFadeSouth) {
+        // Camera-side fade so rivers and the floor run off the south edge instead of ending visibly.
+        const southDepth = 14;
+        const southWidth = maxX - minX + 2 * (sideSpan + 0.8);
+        this.addGroundFadeStrip(terrain.frontFadeColor, southWidth, southDepth, (minX + maxX) / 2, maxZ + 0.4 + southDepth / 2, 'south');
+      }
     }
 
     if (terrain.road) {
@@ -886,6 +936,167 @@ export class Field25DScene implements PlazaSceneController {
       this.scene.add(roadMesh);
       this.walkableMeshes.push(roadMesh);
     }
+  }
+
+  private waterOccluderCache: THREE.Object3D[] | null = null;
+
+  /** Walkable surfaces + solid terrain, cached once the field is built (both lists are static afterwards). */
+  private getWaterOccluders(): THREE.Object3D[] {
+    if (!this.waterOccluderCache) this.waterOccluderCache = [...this.walkableMeshes, ...this.terrainSolidMeshes];
+    return this.waterOccluderCache;
+  }
+
+  /** Fishing water zones recessed into this platform (2F rivers), clipped to the platform footprint. */
+  private getPlatformChannels(p: FieldPlatformDef): ChannelRect[] {
+    const zones = this.map.fishing?.waterZones ?? [];
+    const out: ChannelRect[] = [];
+    for (const zone of zones) {
+      if (zone.platformId !== p.id || zone.shape.kind !== 'rect') continue;
+      const s = zone.shape;
+      out.push({
+        minX: Math.max(p.minX, s.minX),
+        maxX: Math.min(p.maxX, s.maxX),
+        minZ: Math.max(p.minZ, s.minZ),
+        maxZ: Math.min(p.maxZ, s.maxZ),
+        waterY: zone.waterY,
+        bottomY: getWaterZoneBottomY(zone),
+      });
+    }
+    return out.filter((c) => c.maxX > c.minX && c.maxZ > c.minZ);
+  }
+
+  /**
+   * Platform with recessed river channels: walkable top with the channels cut out, outer cliff faces that drop to
+   * the water line where a river spills over the edge, and bank walls + beds inside each channel.
+   * The water surfaces themselves are owned by FishingController.
+   */
+  private buildChanneledPlatform(
+    p: FieldPlatformDef,
+    channels: readonly ChannelRect[],
+    topMat: THREE.Material,
+  ) {
+    const { floor } = this.map;
+    // Earth-toned cliffs for a grassy hill (the generic platform walls are mine stone).
+    const frontMat = new THREE.MeshBasicMaterial({ color: EARTH_CLIFF_FRONT_COLOR, side: THREE.DoubleSide });
+    const sideMat = new THREE.MeshBasicMaterial({ color: EARTH_CLIFF_SIDE_COLOR, side: THREE.DoubleSide });
+    // Own top material so fading this hill (see updateOcclusion) never touches other platforms sharing topMat.
+    const hillTopMat = topMat.clone();
+    this.ownedMaterials.push(frontMat, sideMat, hillTopMat);
+    const hw = floor.width / 2;
+    const hd = floor.depth / 2;
+    const geo = buildChanneledPlatformGeometry(p, channels, (x, z) => [(x + hw) / floor.width, 1 - (z + hd) / floor.depth]);
+    this.ownedGeometries.push(geo.top, geo.frontWalls, geo.sideWalls, geo.banks, geo.beds);
+
+    const bankTex = createLakeBankTexture();
+    if (bankTex) this.ownedTextures.push(bankTex);
+    const bankMat = new THREE.MeshBasicMaterial({
+      map: bankTex ?? undefined,
+      color: bankTex ? 0xffffff : 0x755b3e,
+      side: THREE.DoubleSide,
+    });
+    const bedMat = new THREE.MeshBasicMaterial({ color: 0x3b3028 });
+    this.ownedMaterials.push(bankMat, bedMat);
+
+    const top = new THREE.Mesh(geo.top, hillTopMat);
+    this.scene.add(top);
+    this.walkableMeshes.push(top);
+    for (const [g, m] of [[geo.frontWalls, frontMat], [geo.sideWalls, sideMat], [geo.banks, bankMat], [geo.beds, bedMat]] as const) {
+      const mesh = new THREE.Mesh(g, m);
+      this.scene.add(mesh);
+      this.terrainSolidMeshes.push(mesh);
+    }
+    this.platformFades.push({ def: p, materials: [hillTopMat, frontMat, sideMat, bankMat, bedMat], faded: false });
+  }
+
+  /**
+   * Fades a raised platform while the local player stands on the ground behind it (north of its cliff, below its
+   * top, within its X span), where the south-facing camera would otherwise see only the cliff at close zoom.
+   */
+  private updatePlatformFades(px: number, pz: number) {
+    if (this.platformFades.length === 0) return;
+    const groundY = getFieldGroundY(this.map, px, pz);
+    for (const f of this.platformFades) {
+      const p = f.def;
+      const behind =
+        pz < p.minZ &&
+        groundY < p.y - PLATFORM_FADE_BELOW_TOP &&
+        px > p.minX - PLATFORM_FADE_X_MARGIN &&
+        px < p.maxX + PLATFORM_FADE_X_MARGIN;
+      if (behind === f.faded) continue;
+      f.faded = behind;
+      for (const m of f.materials) {
+        m.transparent = behind;
+        m.opacity = behind ? PLATFORM_FADE_OPACITY : 1;
+        m.depthWrite = !behind;
+        m.needsUpdate = true;
+      }
+    }
+  }
+
+  /** Walkable wooden bridge: plank deck, stringers underneath and post-and-rail railings on both long sides. */
+  private buildBridge(b: FieldBridgeDef) {
+    const alongX = b.axis === 'x';
+    const len = alongX ? b.maxX - b.minX : b.maxZ - b.minZ;
+    const wid = alongX ? b.maxZ - b.minZ : b.maxX - b.minX;
+    const group = new THREE.Group();
+    group.position.set((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
+    // Local space: +X is the walking direction, Z is across the deck.
+    if (!alongX) group.rotation.y = Math.PI / 2;
+    this.scene.add(group);
+
+    const plankTex = createBridgePlankTexture();
+    if (plankTex) {
+      plankTex.repeat.set(Math.max(1, Math.round(len / 1.1)), 1);
+      this.ownedTextures.push(plankTex);
+    }
+    const deckMat = new THREE.MeshBasicMaterial({ map: plankTex ?? undefined, color: plankTex ? 0xffffff : 0x9a7048 });
+    const railMat = new THREE.MeshBasicMaterial({ color: 0x6b4a2f });
+    const postMat = new THREE.MeshBasicMaterial({ color: 0x5a3d26 });
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0x4a3220 });
+    this.ownedMaterials.push(deckMat, railMat, postMat, beamMat);
+
+    const deckThick = 0.14;
+    const deckGeo = new THREE.BoxGeometry(len, deckThick, wid);
+    deckGeo.translate(0, b.deckY - deckThick / 2, 0);
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    group.add(deck);
+    this.walkableMeshes.push(deck);
+
+    const beamGeo = new THREE.BoxGeometry(len + 0.2, 0.16, 0.16);
+    const railGeo = new THREE.BoxGeometry(len, 0.07, 0.07);
+    const railH = 0.75;
+    const postGeo = new THREE.BoxGeometry(0.1, railH, 0.1);
+    postGeo.translate(0, railH / 2, 0);
+    this.ownedGeometries.push(deckGeo, beamGeo, railGeo, postGeo);
+
+    const edgeZ = wid / 2 - 0.06;
+    for (const sz of [-1, 1]) {
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(0, b.deckY - deckThick - 0.08, sz * (wid / 2 - 0.25));
+      group.add(beam);
+      for (const ry of [railH - 0.04, railH * 0.5]) {
+        const rail = new THREE.Mesh(railGeo, railMat);
+        rail.position.set(0, b.deckY + ry, sz * edgeZ);
+        group.add(rail);
+        this.terrainSolidMeshes.push(rail);
+      }
+    }
+
+    const perSide = Math.max(2, Math.round(len / 1.0) + 1);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, perSide * 2);
+    const m = new THREE.Matrix4();
+    let k = 0;
+    for (const sz of [-1, 1]) {
+      for (let i = 0; i < perSide; i++) {
+        const x = -len / 2 + 0.08 + ((len - 0.16) * i) / (perSide - 1);
+        m.makeTranslation(x, b.deckY, sz * edgeZ);
+        posts.setMatrixAt(k++, m);
+      }
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    posts.computeBoundingSphere();
+    group.add(posts);
+    this.terrainSolidMeshes.push(posts);
   }
 
   private addFrontFadeStrip(colorHex: number, width: number, centerX: number, frontZ: number) {
@@ -1852,10 +2063,12 @@ export class Field25DScene implements PlazaSceneController {
         this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: this.selfActor.x, z: this.selfActor.z });
         return;
       }
-      const waterPt = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(LAKE_WATER_PLANE, waterPt) && this.fishingCtrl.isLakeClick(waterPt.x, waterPt.z)) {
+      // Multi-height water pick (2F river at +1.65, 1F lake/downstream at -0.42); clicks hidden behind terrain,
+      // cliffs or the bridge fall through to walking.
+      const water = this.fishingCtrl.pickWater(this.raycaster, this.getWaterOccluders());
+      if (water) {
         this.clickTarget = null;
-        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: waterPt.x, z: waterPt.z });
+        this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: water.x, z: water.z, waterY: water.waterY });
         return;
       }
     }
@@ -2155,6 +2368,7 @@ export class Field25DScene implements PlazaSceneController {
     if (!this.selfActor) return;
     const px = this.selfActor.x;
     const pz = this.selfActor.z;
+    this.updatePlatformFades(px, pz);
     for (const p of this.props) {
       if (!p.def.occludePlayer) continue;
       const shouldFade =
@@ -2279,6 +2493,12 @@ export class Field25DScene implements PlazaSceneController {
     this.ownedMaterials = [];
     for (const t of this.ownedTextures) t.dispose();
     this.ownedTextures = [];
+    // InstancedMesh owns its per-instance matrix buffer on the GPU.
+    for (const o of this.terrainSolidMeshes) if (o instanceof THREE.InstancedMesh) o.dispose();
+    this.terrainSolidMeshes = [];
+    this.walkableMeshes = [];
+    this.platformFades = [];
+    this.waterOccluderCache = null;
     for (const t of this.mineAlphaTextures) this.alphaMasks.delete(t);
     this.mineAlphaTextures = [];
     this.alphaMasks.clear();

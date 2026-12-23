@@ -66,7 +66,7 @@ export interface PlazaClientCallbacks {
   /** The town square channel this player is in. `asked`: they just changed it. */
   onChannel: (channel: number, asked: boolean, meta?: PlaceTransitionMeta) => void;
   /** The server refused a `enterField` request; the previous field stays active. */
-  onFieldRefused?: (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => void;
+  onFieldRefused?: (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => void;
   /** Server rejected a 2.5D outdoor move and sent back the authoritative position. */
   onPosCorrect?: (correction: ServerPositionCorrection) => void;
   /** How many people are in each channel, while watching. */
@@ -299,7 +299,7 @@ export class PlazaNetworkClient {
         if (pending && this.activeScenePlaceSeq === null) this.activeScenePlaceSeq = pending.prevActiveScenePlaceSeq;
       }
       const reason = data.reason;
-      this.cb.onFieldRefused?.(reason === 'dungeon' || reason === 'inn' || reason === 'busy' ? reason : 'invalid');
+      this.cb.onFieldRefused?.(reason === 'dungeon' || reason === 'inn' || reason === 'busy' || reason === 'outdated' ? reason : 'invalid');
     } else if (data.type === 'channel') {
       const meta = this.readPlaceMeta(data);
       if (Array.isArray(data.players)) {
@@ -596,6 +596,11 @@ export class PlazaNetworkClient {
     this.send({ type: 'watch', list });
   }
 
+  /** Asks to go through a passage to another floor of the current field. The answer is a `place` message. */
+  public warpFloor(warp: string): boolean {
+    return this.send({ type: 'field_warp', warp, placeSeq: this.placeSeq });
+  }
+
   /**
    * Asks the server to move this player to another outdoor field. The answer arrives as a `place` message
    * (or `onFieldRefused`). Returns false when the request could not be sent.
@@ -611,7 +616,7 @@ export class PlazaNetworkClient {
     this.desiredFieldId = fieldId;
     this.desiredLegacy2D = preferLegacy2D;
     if (!hadPending) this.pendingFieldEnter = snapshot;
-    if (!this.send({ type: 'field_enter', fieldId, ...(preferLegacy2D && { legacy2d: true }) })) {
+    if (!this.send({ type: 'field_enter', fieldId, mapVersion: FIELD_MAPS[fieldId].version, ...(preferLegacy2D && { legacy2d: true }) })) {
       this.desiredFieldId = prevDesired.fieldId;
       this.desiredLegacy2D = prevDesired.legacy;
       if (!hadPending) {

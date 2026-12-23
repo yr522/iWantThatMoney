@@ -35,6 +35,8 @@ export interface PlazaSceneOptions {
   onSelectPlayer: (player: PlazaPlayerSnapshot) => void;
   /** Returns the assigned wire move sequence id when transmitted (2.5D mode), else null. */
   onMoveSync: (x: number, y: number, facing: 1 | -1, moving: boolean, placeSeq?: number) => number | null | void;
+  /** Takes the player through a floor passage on the server. Absent when playing alone: the scene moves them itself. */
+  onFieldWarp?: (warp: string) => void;
   onSunsetStateChange: (active: boolean) => void;
   /** In a rented room of the inn instead of the town. */
   inRoom: boolean;

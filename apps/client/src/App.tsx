@@ -693,13 +693,14 @@ export function App({ online }: AppProps) {
     setProfile((prev) => (prev ? { ...prev, lifeLicenses: gainLicenseExp(getLifeLicenses(prev), skill, gainExp).licenses } : prev));
   };
 
-  const handleFieldRefused = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => {
+  const handleFieldRefused = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => {
     addNotice(
       {
         dungeon: '던전에 있는 동안에는 이동할 수 없어요.',
         inn: '여관 방 안에서는 생활 필드로 이동할 수 없어요. 먼저 광장으로 나와 주세요.',
         invalid: '지금은 그곳으로 이동할 수 없어요.',
         busy: '너무 빨리 눌렀어요. 잠시 후 다시 시도해 주세요.',
+        outdated: '게임이 새로 업데이트됐어요. 새로고침한 뒤 다시 들어가 주세요.',
       }[reason],
     );
   };
@@ -1114,6 +1115,7 @@ export function App({ online }: AppProps) {
         getProfile: () => profile,
         patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
       },
+      onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
       onEmoteClear: () => netRef.current?.sendEmote(null),
       onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {
         setPhotoMode(false);

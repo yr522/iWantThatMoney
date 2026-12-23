@@ -1,0 +1,335 @@
+/**
+ * Field lighting: one shader snippet shared by every material of a field, so ground, walls, props and people are lit
+ * by the same lamps. Lighting is evaluated on 1/24 m world pixels, which keeps it in step with the pixel art.
+ */
+import * as THREE from 'three';
+import { floorHeightAt, type FieldFloorLayout, type FieldLightDef } from '@moratorium/shared';
+
+/** Lamps evaluated per pixel. The nearest ones to the player are used. */
+const MAX_LIGHTS = 14;
+
+export interface FloorAtmosphere {
+  /** Sun falling through leaves: strength 0..1. */
+  canopy: number;
+  /** Slow cloud shadows. */
+  clouds: number;
+  /** Rippling water light on walls and ground. */
+  caustics: number;
+  causticColor: string;
+  /** Extra glow around the player, so nobody is ever lost in the dark. */
+  lantern: number;
+  lanternColor: string;
+}
+
+export interface PatchOptions {
+  ground?: boolean;
+  /** Fades what stands between the camera and the player. */
+  cutaway?: boolean;
+  /** Billboard tops swing in the wind by this many metres. */
+  sway?: number;
+  instanced?: boolean;
+  /** Only hides with its floor; keeps its own colour (additive glows). */
+  unlit?: boolean;
+  /** Never brighter than this, so people keep their own colours next to a lamp. */
+  cap?: number;
+  /** Never darker than this (glowing things, and things to click). */
+  glow?: number;
+}
+
+const DEFAULT_ATMOSPHERE: FloorAtmosphere = { canopy: 0, clouds: 0, caustics: 0, causticColor: '#6fd0ff', lantern: 0.5, lanternColor: '#ffd9a0' };
+
+const VERTEX_HEAD = /* glsl */ `
+varying vec3 vFieldPos;
+uniform float uTime;
+#ifdef FIELD_SWAY
+uniform float uSway;
+#endif
+`;
+const VERTEX_BODY = /* glsl */ `
+vec4 fieldPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+fieldPos = instanceMatrix * fieldPos;
+#endif
+fieldPos = modelMatrix * fieldPos;
+vFieldPos = fieldPos.xyz;
+`;
+const SWAY_BODY = /* glsl */ `
+#ifdef FIELD_SWAY
+{
+  vec4 root = vec4(0.0, 0.0, 0.0, 1.0);
+  #ifdef USE_INSTANCING
+  root = instanceMatrix * root;
+  #endif
+  root = modelMatrix * root;
+  float gust = sin(uTime * 1.3 + root.x * 0.35 + root.z * 0.2) * 0.65 + sin(uTime * 3.1 + root.x * 1.7) * 0.35;
+  transformed.x += gust * uSway * uv.y * uv.y;
+}
+#endif
+`;
+const FRAGMENT_HEAD = /* glsl */ `
+varying vec3 vFieldPos;
+uniform float uTime;
+uniform vec3 uAmbient;
+uniform vec3 uKey;
+uniform vec4 uLampPos[MAX_LAMPS];
+uniform vec3 uLampColor[MAX_LAMPS];
+uniform vec3 uPlayer;
+uniform vec4 uAir; // canopy, clouds, caustics, lantern
+uniform vec3 uCausticColor;
+uniform vec3 uLanternColor;
+uniform sampler2D uNoise;
+uniform float uCutaway;
+uniform vec4 uRoom;
+#ifdef FIELD_GLOW
+uniform float uGlow;
+#endif
+#ifdef FIELD_CAP
+uniform float uCap;
+#endif
+vec3 fieldLight(vec3 p) {
+  vec3 q = (floor(p * 24.0) + 0.5) / 24.0;
+  float key = 1.0;
+  if (uAir.x > 0.0) {
+    vec2 drift = vec2(sin(uTime * 0.31), cos(uTime * 0.23)) * 0.012;
+    float leaves = texture2D(uNoise, (q.xz - q.y * vec2(0.35, 0.5)) * 0.055 + drift).r * 0.65
+                 + texture2D(uNoise, (q.xz - q.y * vec2(0.35, 0.5)) * 0.17 - drift * 2.0).g * 0.35;
+    float spot = smoothstep(0.47, 0.56, leaves);
+    key *= mix(1.0, 0.36 + spot * 1.25, uAir.x);
+  }
+  if (uAir.y > 0.0) key *= 1.0 - uAir.y * smoothstep(0.45, 0.62, texture2D(uNoise, q.xz * 0.011 + uTime * vec2(0.006, 0.003)).b);
+  vec3 sum = uAmbient + uKey * key;
+  for (int i = 0; i < MAX_LAMPS; i++) {
+    vec3 d = q - uLampPos[i].xyz;
+    d.y *= 0.8;
+    float k = clamp(1.0 - dot(d, d) / (uLampPos[i].w * uLampPos[i].w), 0.0, 1.0);
+    sum += uLampColor[i] * k * k;
+  }
+  vec3 dp = q - uPlayer - vec3(0.0, 1.0, 0.0);
+  float near = clamp(1.0 - dot(dp, dp) / 30.0, 0.0, 1.0);
+  sum += uLanternColor * near * near * uAir.w;
+  if (uAir.z > 0.0) {
+    vec2 w = q.xz * 0.16 + q.y * vec2(0.1, 0.16);
+    float a = texture2D(uNoise, w + uTime * vec2(0.013, 0.009)).r;
+    float b = texture2D(uNoise, w * 1.3 - uTime * vec2(0.011, 0.014)).g;
+    sum += uCausticColor * uAir.z * smoothstep(0.075, 0.0, abs(a - b));
+  }
+  return sum;
+}
+`;
+const FRAGMENT_BODY = /* glsl */ `
+// Other floors lie beyond the horizon of this one: never show them.
+if (vFieldPos.x < uRoom.x || vFieldPos.z < uRoom.y || vFieldPos.x > uRoom.z || vFieldPos.z > uRoom.w) discard;
+#ifndef FIELD_UNLIT
+#ifdef FIELD_CUTAWAY
+{
+  // Between the camera and the player: punch a dithered hole around the line of sight.
+  vec3 eye = cameraPosition;
+  vec3 aim = uPlayer + vec3(0.0, 1.1, 0.0) - eye;
+  float t = dot(vFieldPos - eye, aim) / dot(aim, aim);
+  if (uCutaway > 0.0 && t > 0.0 && t < 0.97 && vFieldPos.z > uPlayer.z + 0.25) {
+    float away = length(vFieldPos - eye - aim * t);
+    float keep = smoothstep(1.0, 2.1, away);
+    vec2 cell = mod(floor(gl_FragCoord.xy / 2.0), 4.0);
+    float dither = mod(cell.x * 5.0 + cell.y * 7.0 + cell.x * cell.y * 3.0, 16.0) / 16.0;
+    if (keep < dither + 0.03) discard;
+  }
+}
+#endif
+vec3 fieldLit = fieldLight(vFieldPos);
+#ifdef FIELD_GLOW
+fieldLit = max(fieldLit, vec3(uGlow));
+#endif
+#ifdef FIELD_CAP
+fieldLit = mix(fieldLit, vec3(dot(fieldLit, vec3(0.333))), 0.35);
+fieldLit *= min(1.0, uCap / max(fieldLit.r, max(fieldLit.g, fieldLit.b)));
+#endif
+diffuseColor.rgb *= fieldLit;
+// Bright spots roll off softly instead of clipping to flat white.
+diffuseColor.rgb = mix(diffuseColor.rgb, 1.0 - exp(-diffuseColor.rgb * 1.35), 0.55);
+#endif
+`;
+
+/** Three independent noise fields (R, G, B) that tile. */
+function noiseTexture(): THREE.DataTexture {
+  const n = 128;
+  const data = new Uint8Array(n * n * 4);
+  for (let ch = 0; ch < 3; ch++) {
+    let seed = 1234 + ch * 777;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const field = new Float32Array(n * n);
+    let total = 0;
+    for (const [cells, amp] of [[8, 0.5], [16, 0.3], [32, 0.2]] as const) {
+      const g = Array.from({ length: cells * cells }, rnd);
+      total += amp;
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const fx = (x / n) * cells;
+          const fy = (y / n) * cells;
+          const ix = Math.floor(fx);
+          const iy = Math.floor(fy);
+          const sx = (fx - ix) ** 2 * (3 - 2 * (fx - ix));
+          const sy = (fy - iy) ** 2 * (3 - 2 * (fy - iy));
+          const at = (a: number, b: number) => g[(b % cells) * cells + (a % cells)];
+          const v = (at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx) * (1 - sy) + (at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx) * sy;
+          field[y * n + x] += v * amp;
+        }
+      }
+    }
+    for (let i = 0; i < field.length; i++) data[i * 4 + ch] = Math.round((field[i] / total) * 255);
+  }
+  for (let i = 3; i < data.length; i += 4) data[i] = 255;
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface Lamp {
+  def: FieldLightDef;
+  x: number;
+  y: number;
+  z: number;
+  color: THREE.Color;
+  phase: number;
+}
+
+const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
+  uTime: { value: 0 },
+  uAmbient: { value: new THREE.Color(1, 1, 1) },
+  uKey: { value: new THREE.Color(0, 0, 0) },
+  uLampPos: { value: Array.from({ length: lamps }, () => new THREE.Vector4(0, -99, 0, 0.01)) },
+  uLampColor: { value: Array.from({ length: lamps }, () => new THREE.Color(0, 0, 0)) },
+  uPlayer: { value: new THREE.Vector3() },
+  uAir: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uCausticColor: { value: new THREE.Color() },
+  uLanternColor: { value: new THREE.Color() },
+  uNoise: { value: noise as THREE.Texture },
+  uCutaway: { value: 1 },
+  uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
+});
+
+const AIM = new THREE.Vector3();
+const AT = new THREE.Vector3();
+
+export class FieldLight {
+  /** `lamps`: how many are lit at once; weak devices take fewer. */
+  private readonly lampCount: number;
+  private readonly noise = noiseTexture();
+  private readonly uniforms: ReturnType<typeof fieldUniforms>;
+
+  constructor(lampCount = MAX_LIGHTS) {
+    this.lampCount = lampCount;
+    this.uniforms = fieldUniforms(lampCount, this.noise);
+  }
+
+  private lamps: Lamp[] = [];
+  private keyBase = new THREE.Color();
+  private ambientBase = new THREE.Color();
+
+  /** Lights a basic material. Call once per material, before its first use. */
+  /** Same rule as the FIELD_CUTAWAY part of the shader. */
+  seesThrough(p: THREE.Vector3, eye: THREE.Vector3): boolean {
+    const player = this.uniforms.uPlayer.value as THREE.Vector3;
+    if (!(this.uniforms.uCutaway.value as number) || p.z <= player.z + 0.25) return false;
+    const aim = AIM.set(player.x, player.y + 1.1, player.z).sub(eye);
+    const at = AT.copy(p).sub(eye);
+    const t = at.dot(aim) / aim.dot(aim);
+    return t > 0 && t < 0.97 && at.addScaledVector(aim, -t).length() < 1.55;
+  }
+
+  patch<T extends THREE.MeshBasicMaterial>(mat: T, o: PatchOptions = {}): T {
+    const defines: Record<string, string> = { MAX_LAMPS: String(this.lampCount) };
+    if (o.cutaway) defines.FIELD_CUTAWAY = '';
+    if (o.sway) defines.FIELD_SWAY = '';
+    if (o.unlit) defines.FIELD_UNLIT = '';
+    if (o.glow) defines.FIELD_GLOW = '';
+    if (o.cap) defines.FIELD_CAP = '';
+    mat.defines = { ...mat.defines, ...defines };
+    const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 }, uCap: { value: o.cap ?? 0 } };
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.uniforms, own);
+      shader.vertexShader = VERTEX_HEAD + shader.vertexShader
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_BODY}`)
+        .replace('#include <project_vertex>', `#include <project_vertex>\n${VERTEX_BODY}`);
+
+      shader.fragmentShader = FRAGMENT_HEAD + shader.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n${FRAGMENT_BODY}`);
+    };
+    mat.customProgramCacheKey = () => `field:${Object.keys(defines).join(',')}`;
+    return mat;
+  }
+
+  /** Moving water: two drifting ripple layers, bright crests and the lamps' reflections. */
+  waterMaterial(def: FieldFloorLayout): THREE.ShaderMaterial {
+    const dark = /cave|rock_blue|ruin|cellar/.test(def.wall);
+    return new THREE.ShaderMaterial({
+      defines: { MAX_LAMPS: String(this.lampCount) },
+      uniforms: {
+        ...this.uniforms,
+        uDeep: { value: new THREE.Color(dark ? '#0d3350' : '#1f6d8c') },
+        uShallow: { value: new THREE.Color(dark ? '#2f8fb0' : '#5fc0c8') },
+        uFog: { value: new THREE.Color(def.mood.fog) },
+      },
+      transparent: true,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `varying vec3 vFieldPos; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vFieldPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFog;\n${FRAGMENT_HEAD.replace('varying vec3 vFieldPos;', 'varying vec3 vFieldPos;')}
+void main() {
+  vec2 q = floor(vFieldPos.xz * 16.0) / 16.0;
+  float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
+  float b = texture2D(uNoise, q * vec2(0.13, 0.2) - uTime * vec2(0.018, 0.011)).g;
+  float wave = a * 0.6 + b * 0.4;
+  vec3 col = mix(uDeep, uShallow, floor(smoothstep(0.3, 0.72, wave) * 4.0) / 4.0);
+  vec3 lit = fieldLight(vFieldPos);
+  float crest = step(0.0, 0.016 - abs(a - b)) * step(0.46, wave);
+  col = col * (lit * 0.9 + 0.12) + crest * (lit * 0.45 + 0.08);
+  gl_FragColor = vec4(col, 0.92);
+  #include <colorspace_fragment>
+}`,
+    });
+  }
+
+  /** Switches to a floor's mood and lamps. */
+  setFloor(def: FieldFloorLayout, air: Partial<FloorAtmosphere> = {}) {
+    const a = { ...DEFAULT_ATMOSPHERE, ...air };
+    // A little over the edge, for walls and trees that lean out.
+    this.uniforms.uRoom.value.set(def.originX - def.w / 2 - 3, def.originZ - def.d / 2 - 3, def.originX + def.w / 2 + 3, def.originZ + def.d / 2 + 3);
+    this.ambientBase.set(def.mood.ambient);
+    this.keyBase.set(def.mood.key).multiplyScalar(def.mood.keyStrength);
+    this.uniforms.uAir.value.set(a.canopy, a.clouds, a.caustics, a.lantern);
+    this.uniforms.uCausticColor.value.set(a.causticColor);
+    this.uniforms.uLanternColor.value.set(a.lanternColor);
+    this.lamps = (def.lights ?? []).map((l, i) => ({
+      def: l, x: l.x + def.originX, y: l.y ?? floorHeightAt(def, l.x, l.z, l.x, l.z) + 1.6, z: l.z + def.originZ, color: new THREE.Color(l.color), phase: i * 2.399,
+    }));
+  }
+
+  update(time: number, player: { x: number; y: number; z: number }, tint: THREE.Color) {
+    const u = this.uniforms;
+    u.uTime.value = time;
+    u.uPlayer.value.set(player.x, player.y, player.z);
+    u.uAmbient.value.copy(this.ambientBase).multiply(tint);
+    u.uKey.value.copy(this.keyBase).multiply(tint);
+    // The view reaches farther north than south, so lamps ahead count as closer.
+    const rank = (l: Lamp) => Math.hypot(l.x - player.x, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
+    const near = this.lamps.length > this.lampCount ? [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, this.lampCount) : this.lamps;
+    for (let i = 0; i < this.lampCount; i++) {
+      const l = near[i];
+      if (!l) {
+        u.uLampPos.value[i].set(0, -99, 0, 0.01);
+        u.uLampColor.value[i].setRGB(0, 0, 0);
+        continue;
+      }
+      const wave = l.def.flicker ? 0.88 + 0.08 * Math.sin(time * 9 + l.phase) + 0.06 * Math.sin(time * 23.7 + l.phase * 3) : 0.95 + 0.05 * Math.sin(time * 1.4 + l.phase);
+      u.uLampPos.value[i].set(l.x, l.y, l.z, l.def.r);
+      u.uLampColor.value[i].copy(l.color).multiplyScalar((l.def.i ?? 1) * wave * 1.25);
+    }
+  }
+
+  dispose() {
+    this.noise.dispose();
+  }
+}

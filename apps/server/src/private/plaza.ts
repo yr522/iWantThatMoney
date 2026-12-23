@@ -6,9 +6,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, isAllowedWhileHunting,
-  createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord,
+  createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
-  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
+  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, type Character } from './accounts.js';
@@ -418,11 +418,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   /** Switches an outdoor player between 2.5D fields (or back to the legacy plaza). Never partially applies. */
   function enterField(p: Player, msg: Record<string, unknown>) {
     const { id } = p.snapshot;
-    const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy') => tell(p, { type: 'field_refused', reason });
+    const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => tell(p, { type: 'field_refused', reason });
     if (parties.inCombatView(id)) return refuse('dungeon');
     if (p.place > 0) return refuse('inn');
     const legacy = msg.legacy2d === true;
     if (!isFieldMapId(msg.fieldId) || (legacy && msg.fieldId !== DEFAULT_FIELD_ID)) return refuse('invalid');
+    // A page from before an update would draw the old map under the new coordinates. The plaza lets old pages back in.
+    const known = msg.mapVersion ?? (msg.fieldId === DEFAULT_FIELD_ID ? FIELD_MAPS[msg.fieldId].version : undefined);
+    if (!legacy && known !== FIELD_MAPS[msg.fieldId].version) return refuse('outdated');
     if (!p.limits.other.take()) return refuse('busy');
     parties.cancel(id);
     const target: Pick<PlaceTarget, 'fieldMode' | 'fieldId' | 'mapVersion'> = {
@@ -438,6 +441,21 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     resetMotionForPlace(p, 'default');
     tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
+  }
+
+  /** Takes a player through a passage to another floor of the same field, if they stand at it. */
+  function warpFloor(p: Player, msg: Record<string, unknown>) {
+    const { id } = p.snapshot;
+    if (parties.inCombatView(id) || !isOutdoor25D(p) || msg.placeSeq !== p.placeSeq || typeof msg.warp !== 'string') return;
+    const map: FieldMapDef = FIELD_MAPS[p.fieldId];
+    const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
+    if (!hit || !p.limits.other.take()) return;
+    const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round(hit.to.z * map.units) });
+    resetMotionForPlace(p);
+    Object.assign(p.snapshot, { x: to.x, y: to.z });
+    p.moveState = createFieldMoveState(map, to.x, to.z, now());
+    p.moved = true;
+    tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
   }
 
   /** One hunt at a time. A run that began while the player was calling it off is ended instead. */
@@ -495,6 +513,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       else tell(p, { type: 'inn_refused', reason: 'ended' });
     } else if (msg.type === 'field_enter') {
       enterField(p, msg);
+    } else if (msg.type === 'field_warp') {
+      warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
       if (parties.inCombatView(s.id)) return;
       moveTo(p, 0);

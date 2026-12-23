@@ -3,6 +3,7 @@
  * one source. Crop state is never ticked; it is computed from stored timestamps (`evaluateFarmTileState`), so the
  * result is the same whether the player stayed online or not.
  */
+import { FARM_PLOT_SPOTS } from './fieldMaps/index.js';
 import type { LifeMaterialId } from './life.js';
 
 export const FARM_MAX_PLOTS_PER_PLAYER = 4;
@@ -100,18 +101,8 @@ export interface FarmPlotAnchor {
   z: number;
 }
 
-const PLOT_COLUMNS = 6;
-const PLOT_X0 = -10;
-const PLOT_DX = 4;
-const PLOT_Z0 = -4;
-const PLOT_DZ = 3.5;
-
-/** 6 columns x 4 rows. Row 0 is the one nearest the spawn and the exit gate, which both stay clear. */
-export const FARM_PLOT_LAYOUT: readonly FarmPlotAnchor[] = Array.from({ length: FARM_TOTAL_WORLD_PLOTS }, (_, plotIndex) => ({
-  plotIndex,
-  x: PLOT_X0 + (plotIndex % PLOT_COLUMNS) * PLOT_DX,
-  z: PLOT_Z0 + Math.floor(plotIndex / PLOT_COLUMNS) * PLOT_DZ,
-}));
+/** Plot positions come from the farm's layout. A plot keeps its index, so moving it never touches anyone's crops. */
+export const FARM_PLOT_LAYOUT: readonly FarmPlotAnchor[] = FARM_PLOT_SPOTS.slice(0, FARM_TOTAL_WORLD_PLOTS).map((p, plotIndex) => ({ plotIndex, x: p.x, z: p.z }));
 
 // ───────────────────────── Pure rules ─────────────────────────
 

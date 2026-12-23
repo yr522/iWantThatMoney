@@ -11,6 +11,7 @@ import {
   applyOreNodeHit,
   gatherPowerForLifeLevel,
   getFieldGroundY,
+  isFieldSegmentClear,
   rollGatherNodeDrops,
   spawnRandomGatherNodesWorld,
   type FieldMapDef,
@@ -56,6 +57,8 @@ export interface MineLootReward {
 }
 
 export interface MineControllerOptions {
+  /** A drawn node sprite arrived; the scene reads its see-through parts for picking. */
+  onNodeSprite?: (tex: THREE.Texture) => void;
   scene: THREE.Scene;
   unitPlane: THREE.PlaneGeometry;
   shadowGeo: THREE.CircleGeometry;
@@ -161,10 +164,14 @@ interface FallingTreeVis {
   z: number;
 }
 
-const TREE_SPRITE_INFO: Record<string, { file: string; aspect: number; stumpRatio: number }> = {
-  pine_tree: { file: 'pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
-  oak_tree: { file: 'oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
-  sunwood_tree: { file: 'sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
+/** Drawn sprites. `stumpRatio` marks the trees, which also have a falling top and a stump. */
+const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: number }> = {
+  copper_vein: { base: './assets/maps/solaris_mine/vein_copper', aspect: 1.273 },
+  iron_vein: { base: './assets/maps/solaris_mine/vein_iron', aspect: 1.253 },
+  quartz_vein: { base: './assets/maps/solaris_mine/vein_quartz', aspect: 1.184 },
+  pine_tree: { base: './assets/maps/lumber/tree-pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
+  oak_tree: { base: './assets/maps/lumber/tree-oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
+  sunwood_tree: { base: './assets/maps/lumber/tree-sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
 };
 
 const CREAK_SEC = 0.28;
@@ -189,7 +196,7 @@ export class MineFieldController {
 
   private nodes = new Map<string, NodeVis>();
   private meshToId = new Map<THREE.Object3D, string>();
-  private treeTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
+  private spriteTex = new Map<string, { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture }>();
   private fallingTrees: FallingTreeVis[] = [];
   private drops: DropVis[] = [];
   private particles: Particle[] = [];
@@ -219,7 +226,7 @@ export class MineFieldController {
     this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
     this.arcTex = isLogging ? createAxeArcTexture() : createPickaxeArcTexture();
     this.lifeLevel = opts.initialLifeLevel;
-    if (isLogging) this.loadTreeSprites();
+    this.loadSprites();
 
     const ringGeo = new THREE.RingGeometry(0.78, 1, 40);
     ringGeo.rotateX(-Math.PI / 2);
@@ -243,7 +250,7 @@ export class MineFieldController {
 
   // ───────────── Node lifecycle ─────────────
 
-  private loadTreeSprites() {
+  private loadSprites() {
     const loader = new THREE.TextureLoader();
     const prep = (t: THREE.Texture) => {
       t.colorSpace = THREE.SRGBColorSpace;
@@ -252,13 +259,15 @@ export class MineFieldController {
       t.generateMipmaps = true;
       return t;
     };
-    for (const [tier, info] of Object.entries(TREE_SPRITE_INFO)) {
+    for (const [tier, info] of Object.entries(NODE_SPRITES)) {
+      if (GATHER_NODES[tier as GatherNodeState['tier']].activity !== this.activity) continue;
       const entry: { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture } = {};
-      this.treeTex.set(tier, entry);
-      const base = `./assets/maps/lumber/tree-${info.file}`;
+      this.spriteTex.set(tier, entry);
+      const { base } = info;
       loader.load(`${base}.png`, (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.full = prep(tex);
+        this.o.onNodeSprite?.(tex);
         for (const n of this.nodes.values()) {
           if (n.state.tier === tier) {
             n.mat.map = entry.full;
@@ -266,6 +275,7 @@ export class MineFieldController {
           }
         }
       });
+      if (!info.stumpRatio) continue;
       loader.load(`${base}-top.png`, (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.top = prep(tex);
@@ -279,9 +289,8 @@ export class MineFieldController {
 
   private addNode(state: GatherNodeState) {
     const height = GATHER_NODES[state.tier].heightWorld;
-    const info = this.activity === 'logging' ? TREE_SPRITE_INFO[state.tier] : undefined;
-    const width = height * (info?.aspect ?? (this.activity === 'logging' ? 0.75 : 1));
-    const loadedFull = this.activity === 'logging' ? this.treeTex.get(state.tier)?.full : undefined;
+    const width = height * NODE_SPRITES[state.tier].aspect;
+    const loadedFull = this.spriteTex.get(state.tier)?.full;
     const mat = new THREE.MeshBasicMaterial({
       map: loadedFull ?? this.veinTex[state.tier],
       alphaTest: 0.35,
@@ -367,12 +376,22 @@ export class MineFieldController {
     return this.cfg.interactRangeWorld;
   }
 
+  /** Close enough, and not up a ledge or behind a wall. */
+  private canReach(selfX: number, selfZ: number, node: { xWorld: number; zWorld: number }): boolean {
+    const { map } = this.o;
+    if (Math.hypot(node.xWorld - selfX, node.zWorld - selfZ) > this.cfg.interactRangeWorld) return false;
+    if (!map.layout) return true;
+    if (Math.abs(getFieldGroundY(map, selfX, selfZ) - getFieldGroundY(map, node.xWorld, node.zWorld)) > 0.9) return false;
+    const u = map.units;
+    return isFieldSegmentClear(map, Math.round(selfX * u), Math.round(selfZ * u), Math.round(node.xWorld * u), Math.round(node.zWorld * u));
+  }
+
   private nearestInRange(selfX: number, selfZ: number): NodeVis | null {
     let best: NodeVis | null = null;
     let bestD = this.cfg.interactRangeWorld;
     for (const n of this.nodes.values()) {
       const d = Math.hypot(n.state.xWorld - selfX, n.state.zWorld - selfZ);
-      if (d <= bestD) {
+      if (d <= bestD && this.canReach(selfX, selfZ, n.state)) {
         bestD = d;
         best = n;
       }
@@ -387,7 +406,7 @@ export class MineFieldController {
     if (targetNodeId !== undefined) {
       // A clicked vein: only that vein counts (no fallback to a different one, no hint).
       const t = this.nodes.get(targetNodeId);
-      if (!t || Math.hypot(t.state.xWorld - selfX, t.state.zWorld - selfZ) > this.cfg.interactRangeWorld) return { started: false };
+      if (!t || !this.canReach(selfX, selfZ, t.state)) return { started: false };
       node = t;
     } else {
       node = this.nearestInRange(selfX, selfZ);
@@ -423,7 +442,7 @@ export class MineFieldController {
     // Mining session: range check every frame, then wall-clock swings.
     if (this.session) {
       const node = this.nodes.get(this.session.nodeId);
-      if (!node || Math.hypot(node.state.xWorld - selfX, node.state.zWorld - selfZ) > this.cfg.interactRangeWorld) {
+      if (!node || !this.canReach(selfX, selfZ, node.state)) {
         this.cancelMining();
       } else if (now >= this.session.nextSwingAtMs) {
         this.swing(node, now, selfX, selfZ);
@@ -481,9 +500,9 @@ export class MineFieldController {
   }
 
   private spawnFallingTree(state: GatherNodeState, selfX: number, gy: number) {
-    const info = TREE_SPRITE_INFO[state.tier];
-    const texEntry = this.treeTex.get(state.tier);
-    if (!info || !texEntry?.top || !texEntry?.stump) return;
+    const info = NODE_SPRITES[state.tier];
+    const texEntry = this.spriteTex.get(state.tier);
+    if (!info?.stumpRatio || !texEntry?.top || !texEntry?.stump) return;
     const totalH = GATHER_NODES[state.tier].heightWorld;
     const totalW = totalH * info.aspect;
     const stumpH = totalH * info.stumpRatio;
@@ -664,6 +683,12 @@ export class MineFieldController {
       color: d.reward.color,
       untilMs: performance.now() + TOAST_TTL_MS,
     };
+  }
+
+  /** Ends the fly-to-player show at once; the loot itself was paid when the node broke. */
+  settleDrops() {
+    for (const d of this.drops) this.collectDrop(d);
+    this.drops = [];
   }
 
   private updateDrops(dt: number, selfX: number, selfZ: number) {
@@ -866,7 +891,7 @@ export class MineFieldController {
       const isActive = s.id === activeId;
       const isNearest = !activeId && nearest?.state.id === s.id;
       const show = s.hp < s.maxHp || isActive || isNearest;
-      const top = show || isNearest ? project(s.xWorld, GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
+      const top = show || isNearest ? project(s.xWorld, getFieldGroundY(this.o.map, s.xWorld, s.zWorld) + GATHER_NODES[s.tier].heightWorld + 0.2, s.zWorld, cssW, cssH) : null;
       if (!top || !show) {
         n.rootEl.style.visibility = 'hidden';
         continue;
@@ -978,12 +1003,12 @@ export class MineFieldController {
     for (const m of this.dropMats.values()) m.dispose();
     this.dropMats.clear();
     for (const t of Object.values(this.veinTex)) t.dispose();
-    for (const entry of this.treeTex.values()) {
+    for (const entry of this.spriteTex.values()) {
       entry.full?.dispose();
       entry.top?.dispose();
       entry.stump?.dispose();
     }
-    this.treeTex.clear();
+    this.spriteTex.clear();
     for (const t of Object.values(this.dropTex)) t.dispose();
     this.arcTex.dispose();
   }

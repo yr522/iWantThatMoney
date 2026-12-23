@@ -891,7 +891,8 @@ describe('persistent hunt', () => {
     a.ws.close();
     const seat = seatOf(b, a);
     const own = () => worlds(b).map((w) => w.seats.find((s) => s.seat === seat)!);
-    await watch(b, 12_000, () => own().some((s) => s.state === 'down'));
+    // How long it takes depends on chance: usually 8 to 13 s.
+    await watch(b, 40_000, () => own().some((s) => s.state === 'down'));
     const fell = own().findIndex((s) => s.state === 'down');
     assert.ok(fell >= 0, 'an enemy of this zone knocks a new character down');
     await watch(b, 3000, () => own().slice(fell).some((s) => s.state === 'fighting'));

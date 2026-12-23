@@ -7,7 +7,7 @@
 
 ### 2026-12-23 · 생활 필드 4종 새 지도와 빛 (`work/field-quality`)
 
-> 작업 브랜치 `work/field-quality` (`f082174` 기준, `main` 병합·배포 대기). DB 구조 변경 없음. 구조는 [29-field-quality.md](./29-field-quality.md), 채집 수는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md).
+> 작업 브랜치 `work/field-quality` (`f082174` 기준, `main` 병합 및 비공개 서버 배포). DB 구조 변경 없음. 구조는 [29-field-quality.md](./29-field-quality.md), 채집 수는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md).
 
 - **새 지도**: 광산 3층, 벌목장 2층, 낚시터 2층, 농장 2층. 통로·언덕·다리·막다른 비밀 공간이 있는 80×64m급 지도다. 층은 빛나는 원을 밟으면 넘어간다. 지도 구상은 코덱스가 했다. 광장은 그대로다.
 - **층 이동은 서버가 확정**: `field_warp` 메시지. 원 근처에 있는 사람만 쓸 수 있고, 다른 층 사람과 물건은 보이지 않는다.

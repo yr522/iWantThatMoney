@@ -52,6 +52,17 @@ eq(S.getPrimarySkill('swordsman').id, 'sword_q', 'primary helper');
 
 // --- auto cycle ---
 const defs = (cid) => S.resolveLoadoutDefs({ classId: cid, level: 1 });
+// The selector / step-in checks below were written against the pre-마녀 mage numbers. 마녀 v3 (2026-12-25) changed
+// costs, priorities and 고목의 덩굴's reach, so those numbers are pinned here: the checks keep testing pickAutoSkill /
+// autoEngageDistance, not the class data (witchCombat.test.ts covers the Witch itself).
+const LEGACY_MAGE = {
+  mage_q: { mpCost: 16, cooldownSec: 2.5, ai: { when: 'always', priority: 2 } },
+  mage_w: { mpCost: 28, cooldownSec: 6.5, ai: { when: 'always', priority: 2 } },
+  mage_e: { mpCost: 42, cooldownSec: 12 },
+  mage_b: { mpCost: 20, range: 170, ai: { when: 'enemiesNear', value: 2, priority: 3 } },
+};
+const legacyMage = (id) => ({ ...S.getSkillDef('mage', id), ...(LEGACY_MAGE[id] ?? {}) });
+const legacyMageDefs = () => [legacyMage('mage_q'), legacyMage('mage_w'), legacyMage('mage_e'), null, null];
 const ctx = (o = {}) => ({ mp: 200, hpRatio: 1, cooldowns: [0, 0, 0, 0, 0], readyAt: [0, 0, 0, 0, 0], enemiesInRange: () => 3, ...o });
 eq(S.pickAutoSkill(defs('knight'), ctx()), 2, 'ultimate first');
 eq(S.pickAutoSkill(defs('knight'), ctx({ cooldowns: [0, 0, 5, 0, 0] })), 0, 'then slot 0 (tie, same idle)');
@@ -88,7 +99,11 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   }
   console.log('60s', cid, 'casts per slot', casts);
   ok(casts[0] > 0 && casts[1] > 0 && casts[2] > 0, cid + ' all equipped skills cycle');
-  if (cid !== 'healer') ok(Math.min(casts[0], casts[1]) / Math.max(casts[0], casts[1]) >= 0.5, cid + ' normal skills roughly balanced');
+  if (cid === 'mage') {
+    // 마녀 v3: 꽃가루 탄 (Z) has priority 3 over 나비 떼 습격 (X, priority 2) by design — Z builds 향기, X spends it —
+    // so the two are not balanced. Guard only that the finisher still cycles.
+    ok(casts[1] >= 3, 'mage X (bloom finisher) still cycles');
+  } else if (cid !== 'healer') ok(Math.min(casts[0], casts[1]) / Math.max(casts[0], casts[1]) >= 0.5, cid + ' normal skills roughly balanced');
 }
 // --- Codex P1 QA regressions ---
 // #4 duplicate id must not leave a permanently empty slot
@@ -103,10 +118,10 @@ eq(S.pickAutoSkill(defs('healer'), ctx({ mp: 30, hpRatio: 0.7, cooldowns: [0, 0,
   eq(S.pickAutoSkill(condUlt, ctx({ mp: 50, cooldowns: [0, 0, 0, 0, 0], enemiesInRange: () => 1 })), 0, 'no reservation for ult whose condition is unmet');
 }
 // #2 rotation waits for the next skill's MP (intended, docs/13 §5-5) and resumes once affordable
-eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 20, cooldowns: [0, 0, 5, 0, 0], readyAt: [5, 1, 0, 0, 0] })), null, 'waits for X MP instead of casting Z');
-eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 28, cooldowns: [0, 0, 5, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'casts X once affordable');
+eq(S.pickAutoSkill(legacyMageDefs(), ctx({ mp: 20, cooldowns: [0, 0, 5, 0, 0], readyAt: [5, 1, 0, 0, 0] })), null, 'waits for X MP instead of casting Z');
+eq(S.pickAutoSkill(legacyMageDefs(), ctx({ mp: 28, cooldowns: [0, 0, 5, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'casts X once affordable');
 // deadlock guard: reservation dropped when cost+ult exceeds the MP pool
-eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 30, maxMp: 60, cooldowns: [0, 0, 1, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'reserve skipped when pool too small');
+eq(S.pickAutoSkill(legacyMageDefs(), ctx({ mp: 30, maxMp: 60, cooldowns: [0, 0, 1, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'reserve skipped when pool too small');
 // --- P2 data sanity: 6 skills per class, 1 ultimate, unlock 1/1/1/3/8/13, kind-specific fx present ---
 for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   const sk = S.STARTER_CLASSES[cid].skills;
@@ -179,7 +194,7 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
 }
 // ---- P4: ranged step-in (autoEngageDistance) & survival tie-break ----------------------------
 {
-  const mage = ['mage_q', 'mage_w', 'mage_e', 'mage_a', 'mage_b'].map((id) => S.getSkillDef('mage', id));
+  const mage = ['mage_q', 'mage_w', 'mage_e', 'mage_a', 'mage_b'].map(legacyMage);
   const base = { mp: 300, maxMp: 300, hpRatio: 1, cooldowns: [0, 0, 0, 0, 0], readyAt: [0, 0, 0, 0, 0] };
   const farCtx = { ...base, enemiesInRange: (r) => (r >= 230 ? 1 : 0) };
   const R = { standoff: S.AUTO_STANDOFF_RANGED, aliveEnemies: 4 };

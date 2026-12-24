@@ -254,14 +254,27 @@ export function resolveAutoLoadoutDefs(
   });
 }
 
-/** Damage ×bonus (direct, riposte and zone ticks). Heals and shields use powerMultiplier as HP %, so they are left alone. */
+/**
+ * Damage ×bonus (direct, riposte, zone ticks and mark blooms). Heals and shields use powerMultiplier as HP %, so
+ * they are left alone.
+ */
 export function boostForAutoHunt(def: ClassSkillDef, bonus: number = AUTO_SKILL_POWER_BONUS): ClassSkillDef {
   if (def.kind === 'heal' || def.kind === 'shield') return def;
   const zone = def.fx?.zone;
+  const bloom = def.fx?.markBloom;
+  const boostZone = !!zone?.tickMult;
   return {
     ...def,
     powerMultiplier: def.powerMultiplier * bonus,
-    ...(zone?.tickMult ? { fx: { ...def.fx, zone: { ...zone, tickMult: zone.tickMult * bonus } } } : {}),
+    ...(boostZone || bloom
+      ? {
+          fx: {
+            ...def.fx,
+            ...(boostZone ? { zone: { ...zone!, tickMult: zone!.tickMult! * bonus } } : {}),
+            ...(bloom ? { markBloom: { ...bloom, bonusMultPerStack: bloom.bonusMultPerStack * bonus } } : {}),
+          },
+        }
+      : {}),
   };
 }
 

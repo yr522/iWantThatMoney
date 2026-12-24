@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   KILL_SUMMARIES_MAX, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
   type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark,
@@ -171,10 +171,10 @@ export async function forgetEndReason(db: Database, characterId: string, huntId:
   });
 }
 
-/** Stores the character's hunt (null: none). Never unmarks a paid kill of the same hunt. */
+/** Stores the character's hunt (null: none). Never unmarks a paid kill of the same hunt. A deleted character has none. */
 export async function setActiveHunt(db: Database, characterId: string, hunt: ActiveHuntRecord | null): Promise<void> {
   await db.transaction(async (tx) => {
-    const [row] = await tx.select({ activeHunt: characters.activeHunt }).from(characters).where(eq(characters.id, characterId)).for('no key update');
+    const [row] = await tx.select({ activeHunt: characters.activeHunt }).from(characters).where(and(eq(characters.id, characterId), isNull(characters.deletedAt))).for('no key update');
     if (!row) return;
     await tx.update(characters).set({ activeHunt: mergeHuntRecord(row.activeHunt ?? null, hunt) }).where(eq(characters.id, characterId));
   });

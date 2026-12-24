@@ -40,7 +40,7 @@ const RECONNECT_POS_TTL_MS = 5 * 60_000;
 const RECONNECT_POS_MAX = 1000;
 
 /** Application close codes. The client must not auto-reconnect after these. */
-export const CLOSE_CODES = { replaced: 4001, signed_out: 4002 } as const;
+export const CLOSE_CODES = { replaced: 4001, signed_out: 4002, no_character: 4003 } as const;
 
 interface Limits {
   total: TokenBucket;
@@ -821,7 +821,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       entering.delete(e);
       e.ws.close(CLOSE_CODES[reason], reason);
     }
-    parties.leaveAccount(accountId, reason, keepPlayId);
+    parties.leaveAccount(accountId, reason === 'replaced' ? 'replaced' : 'signed_out', keepPlayId);
     // In the same queue as the hunt's own writes, so a late one of those cannot make it go on again.
     if (reason === 'signed_out') void endStoredHuntOf(accountId).catch(notSaved);
     for (const [id, p] of players) {
@@ -981,7 +981,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     disconnect,
     /** The character was deleted: ends its hunt and connections and empties its inn room. */
     characterDeleted(accountId: string, characterId: string) {
-      disconnect(accountId, 'signed_out');
+      disconnect(accountId, 'no_character');
       if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
       inn.release(characterId);
     },

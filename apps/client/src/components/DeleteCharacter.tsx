@@ -21,7 +21,7 @@ export function DeleteCharacter({ nickname, busy, onCancel, onConfirm }: Props) 
       <div className="space-y-1.5">
         <h2 className="text-[18px] font-extrabold text-[var(--ui-text)]">캐릭터를 삭제할까요?</h2>
         <p className="break-keep text-[13px] leading-relaxed text-[var(--ui-text-2)]">
-          레벨, 장비, 골드, 농장 부지, 빌린 여관 방, 아직 받지 않은 편지가 모두 사라지고 되돌릴 수 없어요. 계정은 그대로라서 바로 새 캐릭터를 만들 수 있어요.
+          레벨, 장비, 골드, 농장 부지, 빌린 여관 방, 아직 받지 않은 편지가 모두 사라지고 되돌릴 수 없어요. 계정은 그대로라서 바로 새 캐릭터를 만들 수 있어요. 삭제는 한 시간에 한 번만 할 수 있어요.
         </p>
       </div>
       <label className="block text-[13px] font-bold text-[var(--ui-text-2)]">

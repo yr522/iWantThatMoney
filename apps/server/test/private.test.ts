@@ -226,7 +226,7 @@ describe('character deletion', () => {
 
     assert.equal((await remove(p.cookie, id, ' 지울이 ')).status, 200);
     await until(() => socket.closeCode !== 0);
-    assert.equal(socket.closeCode, 4002);
+    assert.equal(socket.closeCode, 4003);
     assert.equal((await call('/api/me', { cookie: p.cookie })).body.character, null, 'still signed in, without a character');
     assert.equal((await call('/api/play/start', { cookie: p.cookie, body: {} })).body.error, 'no_character');
 
@@ -341,15 +341,64 @@ describe('character deletion', () => {
     assert.equal((await server.db.select().from(innRentals)).length, 0);
   });
 
-  it('does not let one account delete again and again', async () => {
+  it('lets an account delete once an hour, also after a server restart', async () => {
     const p = await newPlayer('반복영');
-    let { id } = p.character.profile;
-    for (const [i, name] of ['반복영', '반복일', '반복이'].entries()) {
-      if (i) id = (await make(p.cookie, name)).body.character.profile.id;
-      assert.equal((await remove(p.cookie, id, name)).status, 200);
-    }
-    id = (await make(p.cookie, '반복삼')).body.character.profile.id;
-    assert.equal((await remove(p.cookie, id, '반복삼')).status, 429);
+    const first = p.character.profile.id;
+    assert.equal((await remove(p.cookie, first, '틀린이름')).body.error, 'wrong_nickname', 'a refused try costs nothing');
+    assert.equal((await remove(p.cookie, first, '반복영')).status, 200);
+    const { id } = (await make(p.cookie, '반복일')).body.character.profile;
+    const refused = await remove(p.cookie, id, '반복일');
+    assert.deepEqual([refused.status, refused.body.error], [429, 'deleted_lately']);
+    assert.match(refused.body.message, /60분 뒤/);
+    assert.equal((await remove(p.cookie, first, '반복영')).body.error, 'no_character', 'a repeated first request still learns it worked');
+    await restart({ matchMs: 100 });
+    assert.equal((await remove(p.cookie, id, '반복일')).status, 429);
+
+    const other = await newPlayer('다른이');
+    assert.equal((await remove(other.cookie, other.character.profile.id, '다른이')).status, 200, 'others are not held up');
+    await server.db.update(characters).set({ deletedAt: sql`now() - interval '61 minutes'` }).where(eq(characters.id, first));
+    assert.equal((await remove(p.cookie, id, '반복일')).status, 200);
+  });
+
+  it('counts only one of two deletions asked for at once', async () => {
+    const p = await newPlayer('동시에');
+    const { id } = p.character.profile;
+    const replies = await Promise.all([remove(p.cookie, id, '동시에'), remove(p.cookie, id, '동시에')]);
+    assert.deepEqual(replies.map((r) => r.status).sort(), [200, 404]);
+  });
+
+  it('takes it out of its party, waiting room and place in the plaza, and stores no hunt for it', async () => {
+    const [a, b, c] = [await online('사냥꾼'), await online('동료'), await online('방장')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1 });
+    await until(() => a.of('party_start').length > 0 && b.of('party_start').length > 0);
+    assert.equal((await remove(a.cookie, a.id, '사냥꾼')).status, 200);
+    await until(() => b.of('party_member_left').length > 0);
+    assert.deepEqual(b.of('party_member_left'), [{ type: 'party_member_left', id: a.id }]);
+
+    b.tell({ type: 'party_leave' });
+    c.tell({ type: 'room_create', zoneId: 'zone1_forest', request: 2 });
+    await until(() => c.of('match_wait').length > 0);
+    b.tell({ type: 'room_join', roomId: c.of('match_wait')[0].roomId, request: 3 });
+    await until(() => b.of('match_wait').some((m) => m.request === 3));
+    assert.equal((await remove(c.cookie, c.id, '방장')).status, 200);
+    await until(() => b.of('match_wait').at(-1).host === b.id);
+    assert.ok(b.of('player_leave').some((m) => m.id === c.id));
+    await wait(150);
+    const [row] = await server.db.select().from(characters).where(eq(characters.id, a.id));
+    assert.equal(row.activeHunt, null);
+    for (const cookie of [a.cookie, c.cookie]) assert.equal((await call('/api/me', { cookie })).body.character, null);
+  });
+
+  it('refuses what an old tab still sends, also once there is a new character', async () => {
+    const p = await newPlayer('옛탭');
+    const playId = await play(p.cookie);
+    const { profile } = p.character;
+    const save = () => call('/api/character/save', { cookie: p.cookie, body: { playId, version: 1, saveId: crypto.randomUUID(), profile: { ...profile, level: 9 } } });
+    assert.equal((await remove(p.cookie, profile.id, '옛탭')).status, 200);
+    assert.equal((await save()).body.error, 'no_character');
+    assert.equal((await make(p.cookie, '옛탭')).status, 201);
+    assert.equal((await save()).body.error, 'replaced');
+    assert.equal((await call('/api/me', { cookie: p.cookie })).body.character.profile.level, 1);
   });
 });
 

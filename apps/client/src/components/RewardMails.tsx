@@ -38,7 +38,9 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
   hide,
 }) => {
   const [selectedId, setSelectedId] = useState('');
+  const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
 
+  // Hidden mail is remembered by nickname; a new character with a used name must still see what it has not claimed.
   const mails: MailEntry[] = [
     ...(offlineReward
       ? [
@@ -59,7 +61,7 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
       rewards: [`별조각 × ${WELCOME_MAIL.starShards}`],
       msg: '모라토리엄 : 빌린 낮의 도시에 오신 것을 환영합니다. 즐거운 모험 되세요!',
     },
-  ].filter((m) => !hidden.has(m.id));
+  ].filter((m) => !(hidden.has(m.id) && isClaimed(m)));
 
   const cur = mails.find((m) => m.id === selectedId) ?? mails[0];
   const curId = cur?.id;
@@ -67,7 +69,6 @@ export const RewardMails: React.FC<RewardMailProps & ReadState> = ({
     if (curId) markRead(curId);
   }, [curId, markRead]);
   if (!cur) return <p className="h-full flex items-center justify-center font-bold text-ui-text-2">받은 보상 우편이 없습니다.</p>;
-  const isClaimed = (m: MailEntry) => !m.isOffline && welcomeClaimed;
   const claim = (m: MailEntry) => (m.isOffline ? onClaimOfflineReward() : onClaimWelcome());
 
   return (

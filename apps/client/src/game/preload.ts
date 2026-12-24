@@ -1,6 +1,9 @@
-import { DUNGEON_SELECT_LIST, type DungeonZoneDef } from '@moratorium/shared';
+import { DUNGEON_SELECT_LIST, FIELD_MAPS, getRecommendedDungeonForLevel, SEASON_0_MAX_LEVEL } from '@moratorium/shared';
 import { GEAR_ICONS_BY_NAME, GEAR_ICONS_BY_SLOT, SHOP_POTION_ICONS, UI_ICONS } from '../config/iconRegistry';
 import { SEAT_ART } from './customArt';
+import { loadAhead, loadPictures, mayLoadAhead, pictureUrl } from './pictures';
+import { isPlaza25DRequested } from './plazaFeatureFlag';
+import { townPictures, zonePictures } from './scenePictures';
 
 /** Loaded pictures are kept referenced, so the browser shows them at once instead of asking for them again. */
 const held = new Map<string, Promise<void>>();
@@ -29,21 +32,34 @@ async function preloadAll(sources: Iterable<string>) {
   }));
 }
 
-/** Every picture used by windows and HUDs (under 1 MB together). Called once at startup. */
-export function preloadUiImages() {
+/** Every picture used by windows and HUDs (under 1 MB together). */
+function preloadUiImages(): Promise<void> {
   const gear = [...Object.values(GEAR_ICONS_BY_SLOT), ...GEAR_ICONS_BY_NAME.map((g) => g.icon)];
-  void preloadAll([
+  return preloadAll([
     ...Object.values(UI_ICONS),
     ...gear.flatMap((icon) => (icon ? [icon.src] : [])),
     ...Object.values(SHOP_POTION_ICONS),
-    ...DUNGEON_SELECT_LIST.map((z) => z.assets.preview),
+    ...DUNGEON_SELECT_LIST.map((z) => pictureUrl(z.assets.preview)),
     ...SEAT_ART.flatMap((a) => [a.portrait, a.cutIn]),
   ]);
 }
 
-/** Fetches a zone's large battle pictures into the browser cache while the player waits for a match. */
-export function warmZone(zone: DungeonZoneDef) {
-  for (const src of new Set(Object.values(zone.assets))) {
-    if (typeof src === 'string' && src !== zone.assets.preview) fetch(src, { priority: 'low' } as RequestInit).catch(() => {});
-  }
+/** First: the town, while the player still looks at the title or signs in. */
+export function prepareTown() {
+  void loadPictures(townPictures());
+  if (isPlaza25DRequested()) void import('./Field25DScene').catch(() => {}); // the scene asks again and copes
+}
+
+let restAsked = false;
+/** Then, once the player is in: windows, the dungeon that suits them, and the life fields. Other dungeons wait until they are chosen. */
+export async function prepareRest(level: number) {
+  if (restAsked) return;
+  restAsked = true;
+  await preloadUiImages();
+  if (!mayLoadAhead()) return;
+  loadAhead(zonePictures(getRecommendedDungeonForLevel(Math.min(level, SEASON_0_MAX_LEVEL))));
+  void document.fonts.load("16px 'KoPubBatang'", '의뢰').catch(() => {});
+  if (!isPlaza25DRequested()) return;
+  const { fieldPictures } = await import('./fieldPictures');
+  loadAhead(Object.values(FIELD_MAPS).flatMap(fieldPictures));
 }

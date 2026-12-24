@@ -1,4 +1,4 @@
-# Read by Cloudflare only. Pictures keep their names when they change, so only hashed files are cached for long.
+# Read by Cloudflare only. Files with a hash in their name, and the pictures the game asks for by version (?v=, src/game/pictures.ts), are cached for good.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -11,4 +11,10 @@
 /assets/*.woff2
   Cache-Control: public, max-age=31536000, immutable
 /assets/*.ttf
+  Cache-Control: public, max-age=31536000, immutable
+/assets/maps/*
+  Cache-Control: public, max-age=31536000, immutable
+/assets/enemies/*
+  Cache-Control: public, max-age=31536000, immutable
+/assets/sprites/*
   Cache-Control: public, max-age=31536000, immutable

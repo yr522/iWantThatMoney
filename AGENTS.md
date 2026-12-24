@@ -80,6 +80,9 @@
   - 로컬 서버·로컬 DB에서 테스트하고 결과를 보고한 뒤 기다린다.
   - **유저가 "올려"라고 지시한 경우에만** `main`에 합쳐 푸시하고 `npm run deploy:private`를 실행한다. 한 번의 승인은 그때 보고한 변경에만 해당한다.
   - `main`은 배포 가능한 상태로 유지한다. 급한 수정은 `main`에서 새 브랜치를 따서 고치고, 같은 승인 절차로 올린다.
+- **맵·몬스터 그림 바꾸기 (필수)**
+  - `assets/game-source/`의 원본 PNG를 바꾸고 `npm run images`를 실행한다(한 장만: `npm run images -- enemies/이름`). 원본과 만들어진 webp를 함께 커밋한다. `apps/client/public/assets/maps`, `enemies`의 webp를 직접 고치지 않는다.
+  - 이 그림을 불러오는 코드는 `pictureUrl()` 또는 `loadPixiPicture()`를 쓴다. 1년간 보관되므로 번호 없이 부르면 바꾼 그림이 유저에게 안 보인다.
 - **원격 테스트 배포**
   - `main`에 푸시하면 GitHub Actions가 공개 데모(`gh-pages`)를 자동 배포한다.
   - 테스트 URL: https://yr522.github.io/iWantThatMoney/

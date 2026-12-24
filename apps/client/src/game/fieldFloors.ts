@@ -1,5 +1,6 @@
 /** Runs a layout field: builds floors on first visit, shows one at a time, and drives its light, air and passages. */
 import * as THREE from 'three';
+import { pictureUrl } from './pictures';
 import '../styles/field-floors.css';
 import {
   CELL_WALK, WARP_RANGE, floorIndexAt, warpNear, WARP_STEP_IN, type CompiledFieldLayout, type CompiledFloor,
@@ -74,6 +75,12 @@ const GROWTH: Record<string, { tall: string[]; low: string[]; edge: number; deep
   cave_blue: { tall: ['stalagmite', 'stalagmite', 'crystal_cyan'], low: ['stalagmite'], edge: 0.12, deep: 0.03 },
   ruin_brick: { tall: ['ruin_column'], low: ['ruin_column'], edge: 0.07, deep: 0.02 },
 };
+
+const plantSrc = (kind: string) => `./assets/maps/life-common/${kind}.webp`;
+
+/** Every plant that may grow on the walls of these floors. */
+export const plantPictures = (layout: CompiledFieldLayout): string[] =>
+  layout.floors.flatMap((f) => f.wallTiles).flatMap((wall) => (GROWTH[wall] ? [...GROWTH[wall].tall, ...GROWTH[wall].low] : [])).map(plantSrc);
 
 export class FieldFloors {
   readonly light: FieldLight;
@@ -248,7 +255,7 @@ export class FieldFloors {
   private plantMat(kind: string): THREE.MeshBasicMaterial {
     const known = this.plantMats.get(kind);
     if (known) return known;
-    const map = this.own(new THREE.TextureLoader().load(`./assets/maps/life-common/${kind}.png`));
+    const map = this.own(new THREE.TextureLoader().load(pictureUrl(plantSrc(kind))));
     map.colorSpace = THREE.SRGBColorSpace;
     map.magFilter = THREE.NearestFilter;
     const { sway, glow } = PLANTS[kind];

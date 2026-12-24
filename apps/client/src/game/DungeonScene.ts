@@ -7,6 +7,7 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost } from './skillRuntime';
+import { borrowPixiPicture, loadPixiPicture } from './pixiPictures';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
 /** Pixi `label` shared by every in-world UI object. */
@@ -103,7 +104,10 @@ const PORTRAIT_VIEW_W = 520;
 export class DungeonScene implements HuntView {
   private readonly zone: DungeonZoneDef;
   private enemyTexCache = new Map<string, PIXI.Texture>();
-  private loadedZoneAssetUrls = new Set<string>();
+  /** Gives back the pictures only this zone shows. */
+  private borrowed: Array<() => void> = [];
+  /** Settles when the surroundings are drawn, or cannot be. */
+  backdropReady: Promise<void> = Promise.resolve();
 
   private root = new PIXI.Container();
   private worldLayer = new PIXI.Container();
@@ -201,15 +205,19 @@ export class DungeonScene implements HuntView {
     this.app.ticker.add(this.update, this);
   }
 
-  private async safeLoadTexture(url?: string, trackZoneAsset = false): Promise<PIXI.Texture | null> {
-    if (!url || this.destroyed) return null;
+  private async safeLoadTexture(src?: string, trackZoneAsset = false): Promise<PIXI.Texture | null> {
+    if (!src || this.destroyed) return null;
     try {
-      const tex = await PIXI.Assets.load<PIXI.Texture>(url);
-      if (this.destroyed) {
-        if (trackZoneAsset) void PIXI.Assets.unload(url).catch(() => {});
-        return null;
+      let loading: Promise<PIXI.Texture>;
+      if (trackZoneAsset) {
+        const { texture, release } = borrowPixiPicture(src);
+        this.borrowed.push(release);
+        loading = texture;
+      } else {
+        loading = loadPixiPicture(src);
       }
-      if (trackZoneAsset) this.loadedZoneAssetUrls.add(url);
+      const tex = await loading;
+      if (this.destroyed) return null;
       if (tex?.source) tex.source.scaleMode = 'nearest';
       return tex;
     } catch {
@@ -228,7 +236,7 @@ export class DungeonScene implements HuntView {
     // tree placement is laid out for the forest art, which the starter dungeon reuses
     const isForest = assets.midPrimary === DUNGEON_ZONES.zone1_forest.assets.midPrimary;
 
-    void Promise.all([
+    this.backdropReady = Promise.all([
       this.safeLoadTexture(assets.bg, true),
       this.safeLoadTexture(assets.floor, true),
       this.safeLoadTexture(assets.midPrimary, true),
@@ -1167,9 +1175,6 @@ export class DungeonScene implements HuntView {
     this.enemyTexCache.clear();
     this.root.destroy({ children: true });
     // Unload zone-specific background/prop PNGs from global PIXI.Assets cache to keep mobile memory low
-    for (const url of this.loadedZoneAssetUrls) {
-      void PIXI.Assets.unload(url).catch(() => {});
-    }
-    this.loadedZoneAssetUrls.clear();
+    for (const release of this.borrowed.splice(0)) release();
   }
 }

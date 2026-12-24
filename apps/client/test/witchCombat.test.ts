@@ -229,7 +229,9 @@ describe('Witch skills (headless, no VFX)', () => {
       assert.equal(s.opts?.halfZ, 52);
       assert.equal(s.opts?.groundY, 430, 'lane = caster ground Y, not flight height');
       assert.ok(s.y < 430, 'flies above the ground');
-      assert.ok(Math.abs((s.opts!.life! * Math.abs(s.vx)) - 360) < 1e-6, 'flies its 360 reach');
+      assert.equal(s.x, 330, 'spawns 30 ahead of the caster');
+      assert.ok(Math.abs(s.x + s.opts!.life! * s.vx - (300 + 360)) < 1e-6, 'expires at caster + 360 reach, not 30 past it');
+      assert.equal(s.opts?.vfxId, undefined, 'no overlay drew it: the Pixi orb stays visible');
     }
     assert.equal(state.shots[0].dmg + state.shots[1].dmg, 180, 'total ×1.8');
     const tg = dummy('m1', 500, 430);
@@ -244,9 +246,9 @@ describe('Witch skills (headless, no VFX)', () => {
     const { host, state } = makeHost({ atk: 100 });
     const rt = new SkillRuntime(new CrowdControl());
     castSkill(getSkillDef('healer', 'healer_q')!, host, rt);
-    assert.deepEqual(state.shots.map((s) => [s.dmg, s.vx, s.opts]), [
-      [175, 680, undefined],
-      [114, 620, undefined],
+    assert.deepEqual(state.shots.map((s) => [s.x, s.y, s.dmg, s.vx, s.opts]), [
+      [330, 376, 175, 680, undefined],
+      [330, 396, 114, 620, undefined],
     ]);
     assert.equal(rt.pendingCount, 0);
   });
@@ -387,6 +389,51 @@ describe('Witch skills (headless, no VFX)', () => {
     const before = state.damage.length;
     run(rt, host, 0.5);
     assert.equal(state.damage.length, before);
+  });
+
+  it('multi-hit damage sums to exactly ATK × power (remainder on the first hits)', () => {
+    const { host, state } = makeHost({ atk: 29, targets: [dummy('m', 450, 430)] });
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(witch('mage_w'), host, rt);
+    run(rt, host, 0.4);
+    assert.deepEqual(state.damage.filter((d) => d.id === 'm').map((d) => d.dmg), [15, 15, 14, 14]);
+    assert.equal(total(state, 'm'), 58, 'round(29 × 2.0), not 4 × round(14.5) = 60');
+    const q = makeHost({ atk: 33 });
+    const rq = new SkillRuntime(new CrowdControl());
+    castSkill(witch('mage_q'), q.host, rq);
+    run(rq, q.host, 0.1);
+    assert.deepEqual(q.state.shots.map((s) => s.dmg), [30, 29], 'splitTotal: round(33 × 1.8) = 59, not 2 × round(29.5) = 60');
+  });
+
+  it('a shot fired before clear() (caster fell) no longer marks or shows impacts', () => {
+    const { host, state } = makeHost({ atk: 100 });
+    let impacts = 0;
+    host.fx.castVfx = (ev) => {
+      if (ev.kind === 'impact') impacts++;
+      return true;
+    };
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(witch('mage_q'), host, rt);
+    assert.equal(state.shots[0].opts?.vfxId, 'witch_pollen', 'overlay drew it: the Pixi orb may hide');
+    rt.clear();
+    state.shots[0].opts!.onHit!(dummy('m1', 500, 430));
+    assert.equal(rt.marks.get('m1', 'fragrance'), 0);
+    assert.equal(impacts, 0);
+    castSkill(witch('mage_q'), host, rt);
+    state.shots[1].opts!.onHit!(dummy('m1', 500, 430));
+    assert.equal(rt.marks.get('m1', 'fragrance'), 1, 'shots fired after the reset work normally');
+    assert.equal(impacts, 1);
+  });
+
+  it('나비 흩어짐 picks the nearest enemy by 2.5D ground distance, not X alone', () => {
+    const { host, state } = makeHost({
+      atk: 100,
+      player: { x: 500, y: 430, facing: 1 },
+      // right: 60 along X but 200 deep (2.5D ≈ 276); left: 100 along X on the same lane
+      targets: [dummy('deepRight', 560, 630), dummy('left', 400, 430)],
+    });
+    castSkill(witch('mage_a'), host, new SkillRuntime(new CrowdControl()));
+    assert.equal(state.player.x, 670, 'dodges right, away from the truly nearest (left) enemy');
   });
 
   it('auto-hunt boost also scales the bloom bonus', () => {

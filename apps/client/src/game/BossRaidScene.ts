@@ -928,7 +928,7 @@ export class BossRaidScene {
     g.circle(0, 0, 12).fill({ color, alpha: 0.95 }).stroke({ color: 0xffffff, width: 2.5 });
     g.position.set(x, y);
     // the overlay draws this shot itself
-    if (opts?.vfxId && this.vfx) g.visible = false;
+    if (opts?.vfxId && this.vfx?.available) g.visible = false;
     this.vfxLayer.addChild(g);
     const life = opts?.life ?? 1.0;
     this.vfxList.push({
@@ -1210,9 +1210,13 @@ export class BossRaidScene {
     // VFX & Projectiles
     for (let i = this.vfxList.length - 1; i >= 0; i--) {
       const v = this.vfxList[i];
+      // 2.5D lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
+      const step = v.halfZ != null ? Math.min(dt, Math.max(0, v.life)) : dt;
       v.life -= dt;
-      v.g.x += v.vx * dt;
-      v.g.y += v.vy * dt;
+      v.g.x += v.vx * step;
+      v.g.y += v.vy * step;
+      // overlay-drawn shot: bring the Pixi orb back if the overlay went away (WebGL context lost)
+      if (v.vfxId) v.g.visible = !this.vfx?.available;
       v.g.rotation += v.rotSpeed * dt;
       v.g.alpha = Math.max(0, v.life / v.maxLife);
 

@@ -99,11 +99,7 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   }
   console.log('60s', cid, 'casts per slot', casts);
   ok(casts[0] > 0 && casts[1] > 0 && casts[2] > 0, cid + ' all equipped skills cycle');
-  if (cid === 'mage') {
-    // 마녀 v3: 꽃가루 탄 (Z) has priority 3 over 나비 떼 습격 (X, priority 2) by design — Z builds 향기, X spends it —
-    // so the two are not balanced. Guard only that the finisher still cycles.
-    ok(casts[1] >= 3, 'mage X (bloom finisher) still cycles');
-  } else if (cid !== 'healer') ok(Math.min(casts[0], casts[1]) / Math.max(casts[0], casts[1]) >= 0.5, cid + ' normal skills roughly balanced');
+  if (cid !== 'healer') ok(Math.min(casts[0], casts[1]) / Math.max(casts[0], casts[1]) >= 0.5, cid + ' normal skills roughly balanced');
 }
 // --- Codex P1 QA regressions ---
 // #4 duplicate id must not leave a permanently empty slot

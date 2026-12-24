@@ -549,7 +549,8 @@ export class HuntEngine implements Fighter {
     // A party's dungeon goes on, whatever window is open here.
     const shared = this.world instanceof SharedWorld ? this.world : null;
     // Getting up again takes its time, whatever is open.
-    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 0) this.getUp();
+    // (1e-6 s slack: summing frame steps leaves float dust like 6e-13 s at exactly REVIVE_SEC)
+    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 1e-6) this.getUp();
     if (!shared && (this.inputLocked || this.offline)) return;
     // Without news from the party's dungeon nobody fights, so it does not count either.
     if (!this.isHeld) {
@@ -1090,9 +1091,11 @@ export class HuntEngine implements Fighter {
 
   private updateProjectiles(dt: number) {
     for (const p of this.projectiles) {
+      // 2.5D lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
+      const step = p.halfZ != null ? Math.min(dt, Math.max(0, p.life)) : dt;
       p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.x += p.vx * step;
+      p.y += p.vy * step;
       if (!p.damage) continue;
       for (const en of this.world.enemies) {
         if (p.hitIds.has(en.id) || !projectileTouches(p, en)) continue;

@@ -68,6 +68,8 @@ export class SolarisVfxOverlay {
   private readonly onLost = (e: Event) => {
     e.preventDefault();
     this.lost = true;
+    // effects that were in flight must not replay once the context comes back; scenes fall back to Pixi meanwhile
+    this.clear();
   };
   private readonly onRestored = () => {
     this.lost = false;
@@ -248,6 +250,11 @@ export class SolarisVfxOverlay {
     this.render();
   }
 
+  /** Drops every active effect (context loss, scene reset). */
+  clear() {
+    for (const a of [...this.active]) this.remove(a);
+  }
+
   private remove(a: ActiveEffect) {
     this.active.delete(a);
     this.scene.remove(a.effect.root);
@@ -325,20 +332,25 @@ export class SolarisVfxOverlay {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    for (const a of [...this.active]) this.remove(a);
+    this.clear();
     this.teardownGpu();
   }
 }
 
+/** Disposes an effect's GPU resources once each (effects share geometries / materials between meshes). */
 function disposeObject(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    m.geometry?.dispose();
+    if (m.geometry) geometries.add(m.geometry);
     const mat = m.material;
-    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-    else mat?.dispose();
+    if (Array.isArray(mat)) mat.forEach((x) => materials.add(x));
+    else if (mat) materials.add(mat);
   });
+  for (const g of geometries) g.dispose();
+  for (const m of materials) m.dispose();
 }
 
 /** Creates and mounts the overlay; null when WebGL is unavailable (callers keep their Pixi effects). */

@@ -193,6 +193,8 @@ export class SkillRuntime {
   private critPrimedRemaining = 0;
   /** true only while a cast (or channel tick) whose hits must crit is resolving */
   forceCrit = false;
+  /** bumped by `clear()`; callbacks captured before it (shots still in flight) check it and do nothing */
+  private gen = 0;
 
   constructor(private readonly crowd: CrowdControlSink) {}
 
@@ -368,6 +370,7 @@ export class SkillRuntime {
 
   /** The player fell: everything of theirs that is still going on ends. */
   clear() {
+    this.gen += 1;
     this.zones.length = 0;
     this.pending.length = 0;
     this.marks.clear();
@@ -375,6 +378,11 @@ export class SkillRuntime {
     this.counterDef = null;
     this.counterRemaining = 0;
     this.critPrimedRemaining = 0;
+  }
+
+  /** current `clear()` generation (see `gen`) */
+  get generation(): number {
+    return this.gen;
   }
 
   // ---------- frame ----------
@@ -412,8 +420,12 @@ export class SkillRuntime {
         while (z.tickTimer <= 0 && z.ticksLeft > 0) {
           z.tickTimer += z.fx.tickSec;
           z.ticksLeft -= 1;
-          const hits = host.hitInRadius(z.x, z.y, z.fx.radius, Math.round(host.atk * z.fx.tickMult), false);
-          if (z.fx.markApply) for (const tg of hits) this.applyMark(tg, z.fx.markApply, host);
+          const tickDmg = Math.round(host.atk * z.fx.tickMult);
+          if (z.fx.markApply) {
+            // 2.5D zones (마녀 향기 웅덩이): the same ellipse in both scenes, body radius included
+            const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
+            for (const tg of hitHitbox(host, z.x, z.y, 1, box, tickDmg, false)) this.applyMark(tg, z.fx.markApply, host);
+          } else host.hitInRadius(z.x, z.y, z.fx.radius, tickDmg, false);
           host.fx.spark(z.x + (Math.random() - 0.5) * z.fx.radius, z.y - 20, z.color, 5);
         }
       }
@@ -465,32 +477,45 @@ function showVfx(host: SkillHost, ev: SkillVfxEvent): boolean {
   return host.fx.castVfx?.(ev) === true;
 }
 
+/** Hit `i` of `hits` when `total` damage is split evenly: the remainder goes to the first hits, so the sum is exact. */
+export function splitDamage(total: number, hits: number, i: number): number {
+  const base = Math.floor(total / hits);
+  return base + (i < total - base * hits ? 1 : 0);
+}
+
 /** Projectile flight height above the caster's feet (legacy first shot). */
 const SHOT_HEIGHT = 54;
+/** Shots spawn this far ahead of the caster. */
+const SHOT_SPAWN_OFFSET = 30;
 
 /** One shot of a `fx.projectiles` volley, from where the caster stands now. */
 function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: number, color: number, index: number) {
   const pr = def.fx?.projectiles;
   const speed = pr?.speed ?? 680;
   const reach = def.hitbox?.rangeX ?? def.range;
-  const life = Math.max(0.1, reach / speed);
   const { x: px, y: py, facing: f } = host.player();
-  const x = px + f * 30;
+  const x = px + f * SHOT_SPAWN_OFFSET;
+  // the shot starts SHOT_SPAWN_OFFSET ahead, so it flies the rest and expires at px ± reach
+  const life = Math.max(0.1, (reach - SHOT_SPAWN_OFFSET) / speed);
   // alternate shots sit a little apart in height so a volley reads as two shots
   const y = py - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
   const markApply = def.fx?.markApply;
+  const gen = rt.generation;
+  // the Pixi orb is hidden only when the overlay really drew this shot
+  const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: py, vx: f * speed, life, facing: f });
   host.spawnProjectile(x, y, f * speed, 0, dmg, color, {
     halfZ: pr?.halfZ ?? (def.hitbox && def.hitbox.halfZ !== 'ignore' ? def.hitbox.halfZ : undefined),
     groundY: py,
     life,
-    vfxId,
+    ...(drawn ? { vfxId } : {}),
     onHit: (tg) => {
+      // fired before the caster fell (rt.clear()): the shot may still deal damage, but marks / effects are gone
+      if (rt.generation !== gen) return;
       if (markApply) rt.applyMark(tg, markApply, host);
       if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y });
     },
   });
-  if (vfxId) showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: py, vx: f * speed, life, facing: f });
   if (index > 0) audioManager.playMagic();
 }
 
@@ -501,7 +526,7 @@ function castHitboxSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, 
   const { x: px, y: py, facing: f } = host.player();
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
-  const per = Math.round((host.atk * def.powerMultiplier) / hits);
+  const total = Math.round(host.atk * def.powerMultiplier);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
   const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: box, hits, intervalSec: interval, color });
@@ -511,9 +536,9 @@ function castHitboxSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, 
     host.fx.ring(cx, py - 20, ((box.rangeX - minX) / 2) * host.tuning.burstRingMult, color);
     host.fx.spark(cx, py - 35, color, 16);
   }
-  const base: HitboxPulse = { type: 'pulse', delay: 0, def, box, ox: px, oy: py, facing: f, dmg: per, crit, struck: new Set() };
+  const base: HitboxPulse = { type: 'pulse', delay: 0, def, box, ox: px, oy: py, facing: f, dmg: splitDamage(total, hits, 0), crit, struck: new Set() };
   rt.resolvePulse(base, host);
-  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: i * interval });
+  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: i * interval, dmg: splitDamage(total, hits, i) });
 }
 
 /**
@@ -547,9 +572,9 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         const pr = fx.projectiles;
         if (pr) {
           const count = Math.max(1, Math.floor(pr.count));
-          const per = pr.splitTotal ? Math.round((host.atk * def.powerMultiplier) / count) : dmg;
           const stagger = Math.max(0, pr.staggerSec ?? 0);
           for (let i = 0; i < count; i++) {
+            const per = pr.splitTotal ? splitDamage(dmg, count, i) : dmg;
             if (i === 0 || stagger === 0) fireShot(def, host, rt, per, color, i);
             else rt.queue({ type: 'shot', delay: i * stagger, def, dmg: per, color, index: i });
           }
@@ -612,8 +637,10 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
           let dir: 1 | -1 = move.dir === 'forward' ? f : (-f as 1 | -1);
           if (move.dir === 'awayFromNearest') {
             let nearest: SkillTarget | null = null;
+            // 2.5D ground distance (depth weighted × 1.35 like every zone), not X alone
+            const dist = (tg: SkillTarget) => Math.hypot(tg.x - px, (tg.y - py) / ZONE_Y_RATIO);
             for (const tg of host.targets()) {
-              if (!nearest || Math.abs(tg.x - px) < Math.abs(nearest.x - px)) nearest = tg;
+              if (!nearest || dist(tg) < dist(nearest)) nearest = tg;
             }
             if (nearest) dir = nearest.x >= px ? -1 : 1;
           }

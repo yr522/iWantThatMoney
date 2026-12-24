@@ -1099,7 +1099,7 @@ export class DungeonScene implements HuntView {
       g.position.set(p.x, p.y);
       g.alpha = Math.max(0, p.life / p.maxLife);
       // the overlay draws this shot itself
-      g.visible = !(p.vfxId && this.vfx);
+      g.visible = !(p.vfxId && this.vfx?.available);
     }
   }
 

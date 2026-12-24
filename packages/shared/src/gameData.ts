@@ -265,7 +265,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
         id: 'mage_w',
         slotType: 'normal',
         unlockLevel: 1,
-        ai: { when: 'always', priority: 2 },
+        ai: { when: 'always', priority: 3 },
         name: '나비 떼 습격',
         description: '전방에 나비 떼가 4연타를 가합니다(총 ×2.0). [개화] 향기를 모두 소모해 중첩당 ×0.65 추가 폭발(최대 총 ×3.95).',
         mpCost: 22,
@@ -325,7 +325,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'mage_b',
         name: '고목의 덩굴',
-        description: '전방 바닥에서 고목 덩굴이 2회 솟아 적을 1.0초간 속박합니다(총 ×1.6, 보스는 흐트러짐). 적중 시 향기 +1.',
+        description: '전방 바닥에서 고목 덩굴이 2회 솟아 적을 1.0초간 속박합니다(총 ×1.6, 보스는 0.3초 기절). 적중 시 향기 +1.',
         mpCost: 18,
         cooldownSec: 9.5,
         powerMultiplier: 1.6,

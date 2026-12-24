@@ -33,10 +33,19 @@ export interface FarmStateView {
   plots: FarmPlotView[];
 }
 
+/** What a harvest actually paid: `amount` includes `bonus`, which is above 0 only on a bountiful harvest (docs/31). */
+export interface FarmHarvestResult {
+  amount: number;
+  bonus: number;
+  exp: number;
+}
+
 export interface FarmActionResult {
   plot: FarmPlotView;
   /** Neighbour watering: Life EXP granted. */
   helperExp?: number;
+  /** Present after `harvest`. */
+  harvest?: FarmHarvestResult;
   /** Present after `buy`. */
   myPlotCount?: number;
   nextPlotPrice?: number | null;

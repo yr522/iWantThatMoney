@@ -4,7 +4,7 @@
  */
 import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState, RaidRanking, ReportReason } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
-import type { FarmActionBody, FarmActionName, FarmPlotView, FarmStateView } from '../game/farmTypes';
+import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView } from '../game/farmTypes';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQueue';
 
@@ -37,6 +37,7 @@ export interface FarmOutcome {
   quests?: QuestState;
   plot: FarmPlotView;
   helperExp?: number;
+  harvest?: FarmHarvestResult;
   myPlotCount?: number;
   nextPlotPrice?: number | null;
 }
@@ -320,14 +321,14 @@ export class OnlineSession implements ArtServer {
     const actionId = crypto.randomUUID();
     return this.queue
       .exclusive(async () => {
-        const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; myPlotCount?: number; nextPlotPrice?: number | null }>(
+        const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; harvest?: FarmHarvestResult; myPlotCount?: number; nextPlotPrice?: number | null }>(
           `/api/farm/${action}`,
           { playId: this.playId, ...body, actionId },
           20_000,
         );
         return {
           version: r.version,
-          result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
+          result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
         };
       })
       .catch((err: unknown) => {

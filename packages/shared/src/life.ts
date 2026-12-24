@@ -594,3 +594,147 @@ export function rollFishingCatch(
     enhanceStone: enhanceStoneChance > 0 && rng() < enhanceStoneChance,
   };
 }
+
+// ───────────────────────── Licence effects & milestones (docs/31) ─────────────────────────
+
+/** Linear licence effect: `atFirst` at Lv.1, `atMax` at the cap. The level is clamped to 1..LIFE_MAX_LEVEL. */
+export function lifeLevelLerp(level: number, atFirst: number, atMax: number): number {
+  const lv = clampInt(level, 1, LIFE_MAX_LEVEL, 1);
+  return atFirst + ((atMax - atFirst) * (lv - 1)) / (LIFE_MAX_LEVEL - 1);
+}
+
+/** Lv.1 and Lv.30 ends of the farming licence effects. `farm.ts` turns them into rules. */
+export const FARMING_LEVEL_CURVES = {
+  /** Chance (0..1) that a harvest is bountiful. */
+  bonusHarvestChance: [0.03, 0.25],
+  /** Share (0..1) taken off the seed price. */
+  seedDiscountRate: [0, 0.2],
+  /** Multiplier on the chance that tilling lifts a tile grade. */
+  tillUpgradeMult: [1, 1.5],
+} as const satisfies Record<string, readonly [number, number]>;
+
+export interface FarmingLevelEffects {
+  bonusHarvestChance: number;
+  seedDiscountRate: number;
+  tillUpgradeMult: number;
+}
+
+export function getFarmingLevelEffects(level: number): FarmingLevelEffects {
+  const c = FARMING_LEVEL_CURVES;
+  return {
+    bonusHarvestChance: lifeLevelLerp(level, ...c.bonusHarvestChance),
+    seedDiscountRate: lifeLevelLerp(level, ...c.seedDiscountRate),
+    tillUpgradeMult: lifeLevelLerp(level, ...c.tillUpgradeMult),
+  };
+}
+
+const pct1 = (chance: number) => `${(chance * 100).toFixed(1)}%`;
+/** `20%`, but `2.8%` when it is not a whole number. */
+const pctTrim = (chance: number) => `${Number((chance * 100).toFixed(1))}%`;
+const mult2 = (m: number) => `${m.toFixed(2)}×`;
+
+/** Chance (0..1) of the rarest catch (태양 비단잉어). */
+export function bestCatchChance(lifeLevel: number): number {
+  return tierChances(FISHING_TIERS.map((id) => FISHING_CATCHES[id]), lifeLevel).at(-1)!;
+}
+
+/** The three farming numbers in the words the licence cards use. */
+function farmingEffectParts(level: number): { harvest: string; seed: string; till: string } {
+  const e = getFarmingLevelEffects(level);
+  return { harvest: `풍작 ${pct1(e.bonusHarvestChance)}`, seed: `씨앗 할인 ${pctTrim(e.seedDiscountRate)}`, till: `쟁기질 보정 ${mult2(e.tillUpgradeMult)}` };
+}
+
+/** One line of what a licence level does right now (e.g. `풍작 9.8% · 씨앗 할인 6.2% · 쟁기질 보정 1.14×`). */
+export function lifeLicenseEffectText(skill: LifeSkillId, level: number): string {
+  switch (skill) {
+    case 'mining':
+      return `채굴력 ${gatherPowerForLifeLevel(level)} · 석영맥 ${pct1(bestGatherNodeChance('mining', level))}`;
+    case 'logging':
+      return `벌목력 ${gatherPowerForLifeLevel(level)} · 고목 ${pct1(bestGatherNodeChance('logging', level))}`;
+    case 'farming': {
+      const p = farmingEffectParts(level);
+      return `${p.harvest} · ${p.seed} · ${p.till}`;
+    }
+    case 'fishing':
+      return `희귀 이상 ${pct1(rareCatchChance(level))} · 비단잉어 ${pct1(bestCatchChance(level))}`;
+  }
+}
+
+/** Farming licence numbers and their card text at a level. */
+export function getFarmingLicenseSummary(level: number): FarmingLevelEffects & { text: string } {
+  return { ...getFarmingLevelEffects(level), text: lifeLicenseEffectText('farming', level) };
+}
+
+export const LIFE_LICENSE_MILESTONE_LEVELS = [1, 5, 10, 15, 20, 25, LIFE_MAX_LEVEL] as const;
+
+export interface LifeLicenseMilestoneDef {
+  level: number;
+  /** `promotion` changes the licence grade (Lv.10/20/30); `proficiency` is a record on the way. */
+  kind: 'promotion' | 'proficiency';
+  title: string;
+  /** Grade held from this level. */
+  grade: string;
+  /** What the licence does at this level, computed from the same rules the game uses. */
+  effect: string;
+}
+
+const MILESTONE_TITLES: Record<LifeSkillId, readonly string[]> = {
+  mining: ['갱도의 막내', '광맥을 좇는 이', '불씨 갱도의 광부', '잔광의 감별사', '광맥의 장인', '잠든 별을 깨우는 자', '솔라리스 채광 명장'],
+  logging: ['숲길 견습생', '나뭇결을 읽는 이', '햇살톱니의 벌목꾼', '잔광 숲의 길잡이', '거목의 장인', '태양의 심재를 찾는 자', '솔라리스 벌목 명장'],
+  farming: ['볕나루의 새내기 농부', '흙결을 읽는 이', '볕나루의 정식 농부', '황금 이랑의 경작자', '옥토를 일구는 장인', '풍년을 부르는 손', '솔라리스의 들녘 명장'],
+  fishing: ['강가의 초보꾼', '물결을 읽는 이', '강나루의 낚시꾼', '깊은 물목의 낚시꾼', '물길의 장인', '비단잉어를 좇는 자', '솔라리스 낚시 명장'],
+};
+
+/** Farming rows pick the numbers that moved most at that step (docs/31 §2-2). */
+function farmingMilestoneEffect(level: number): string {
+  const p = farmingEffectParts(level);
+  if (level <= 1) return `햇밀 첫 이랑 · ${p.harvest}`;
+  if (level >= LIFE_MAX_LEVEL) {
+    // All three, in the short words of docs/31 so the row fits the page.
+    const e = getFarmingLevelEffects(level);
+    return `${p.harvest} · 씨앗 ${pctTrim(e.seedDiscountRate)} 할인 · 쟁기질 ${mult2(e.tillUpgradeMult)}`;
+  }
+  if (level === 5) return `${p.till} · ${p.seed}`;
+  return level % 10 === 0 ? `${p.harvest} · ${p.seed}` : `${p.till} · ${p.harvest}`;
+}
+
+const milestonesOf = (skill: LifeSkillId): readonly LifeLicenseMilestoneDef[] =>
+  LIFE_LICENSE_MILESTONE_LEVELS.map((level, i) => ({
+    level,
+    kind: level % 10 === 0 ? 'promotion' : 'proficiency',
+    title: MILESTONE_TITLES[skill][i],
+    grade: lifeLicenseGrade(level),
+    effect: skill === 'farming' ? farmingMilestoneEffect(level) : lifeLicenseEffectText(skill, level),
+  }));
+
+/** Lv.1/5/10/15/20/25/30 of each licence. Built once from the live rules, so the numbers can never drift. */
+export const LIFE_LICENSE_MILESTONES: Record<LifeSkillId, readonly LifeLicenseMilestoneDef[]> = {
+  mining: milestonesOf('mining'),
+  logging: milestonesOf('logging'),
+  farming: milestonesOf('farming'),
+  fishing: milestonesOf('fishing'),
+};
+
+export const LIFE_LICENSE_MASTER_NOTES: Record<LifeSkillId, { title: string; ledgerTitle: string; motto: string; masterNote: string }> = {
+  mining: {
+    title: '솔라리스 채광 명장', ledgerTitle: '채굴 인가 기록', motto: '불씨는 꺼져도 맥은 남는다.',
+    masterNote: '불씨 갱도부터 잠든 별의 공동까지, 그대의 곡괭이가 닿지 않은 맥은 없다.',
+  },
+  logging: {
+    title: '솔라리스 벌목 명장', ledgerTitle: '벌목 인가 기록', motto: '한 그루를 베면 한 그루를 기억한다.',
+    masterNote: '거목이 쓰러질 때마다 햇살톱니 마을의 들보가 한 뼘씩 단단해진다.',
+  },
+  farming: {
+    title: '솔라리스의 들녘 명장', ledgerTitle: '경작 인가 기록', motto: '흙은 들인 땀만큼 정직하게 돌려준다.',
+    masterNote: '올해도 볕나루의 곡간이 가득 찼다. 마을 사람들은 그대의 손을 두 번째 햇살이라 부른다.',
+  },
+  fishing: {
+    title: '솔라리스 낚시 명장', ledgerTitle: '어로 인가 기록', motto: '물결이 잔잔할 때 찌가 먼저 말한다.',
+    masterNote: '햇살물결 계곡의 물고기들이 그대의 찌 그림자만 보아도 먼저 수면으로 오른다.',
+  },
+};
+
+/** The milestone a licence reaches next, or null at the cap. */
+export function nextLifeLicenseMilestone(skill: LifeSkillId, level: number): LifeLicenseMilestoneDef | null {
+  return LIFE_LICENSE_MILESTONES[skill].find((m) => m.level > level) ?? null;
+}

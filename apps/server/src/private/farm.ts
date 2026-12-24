@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { and, count, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import {
   FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
-  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
+  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestExp, computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment,
+  farmingBonusHarvestAmount, farmingBonusHarvestChance, farmingSeedPrice, farmingTillUpgradeMult,
   gainLicenseExp, getLifeLicenses, isFarmCropId, normalizeLifeProfile, rollTileGradeUpgrade,
   type FarmCropId, type FarmTileState, type FarmWarning,
 } from '@moratorium/shared';
@@ -39,8 +40,17 @@ export interface FarmStateView {
   plots: FarmPlotView[];
 }
 
+/** What a harvest actually paid (docs/31): `amount` includes `bonus`, which is above 0 only on a bountiful harvest. */
+export interface FarmHarvestResult {
+  amount: number;
+  bonus: number;
+  exp: number;
+}
+
 export interface FarmActionResult {
   character: Character;
+  /** Set by `harvest`. */
+  harvest?: FarmHarvestResult;
   plot: FarmPlotView;
   /** Neighbour watering: Life EXP granted (0 when the rate limit ate it). */
   helperExp?: number;
@@ -86,7 +96,7 @@ function tileView(t: TileRow, now: number, withFails: boolean): FarmTileView {
   return view;
 }
 
-/** Creates the 24 plots with 4 tiles each, once. Safe to call on every start and from several servers. */
+/** Creates every plot (FARM_TOTAL_WORLD_PLOTS) with 4 tiles each; plots added later are filled in on the next start. Safe to call on every start and from several servers. */
 export async function ensureFarmPlotsInitialized(db: Database): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(720_502)`);
@@ -125,7 +135,8 @@ export async function getFarmState(db: Database, viewerId: string, now = Date.no
   );
   const byPlot = new Map<number, TileRow[]>();
   for (const t of tileRows) byPlot.set(t.plotIndex, [...(byPlot.get(t.plotIndex) ?? []), t]);
-  const plots = plotRows.map(({ plot, nickname }): FarmPlotView => {
+  // A plot row beyond the layout (e.g. left by a newer build) has no place on the map, so it is never sent.
+  const plots = plotRows.filter(({ plot }) => plot.plotIndex < FARM_TOTAL_WORLD_PLOTS).map(({ plot, nickname }): FarmPlotView => {
     const isMine = plot.ownerId === viewerId;
     return { plotIndex: plot.plotIndex, ownerNickname: nickname, isMine, tiles: (byPlot.get(plot.plotIndex) ?? []).map((t) => tileView(t, now, isMine)) };
   });
@@ -190,6 +201,9 @@ export async function releasePlots(tx: Tx, ownerId: string): Promise<void> {
   for (const { plotIndex } of freed) await resetTiles(tx, plotIndex);
 }
 
+/** The farming licence level of a stored profile (old shared-level profiles included). */
+const farmingLevelOf = (profile: StoredProfile) => getLifeLicenses(normalizeLifeProfile(profile)).farming.level;
+
 export function createFarm(options: { rng?: () => number } = {}) {
   const rng = options.rng ?? Math.random;
   /** Helper EXP: a burst of 20 waterings, then one per 30 s. Waterings beyond that still work but give no EXP. */
@@ -231,7 +245,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
         const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
         const status = evaluateFarmTileState(tileInput(tile), now).status;
         if (status !== 'untilled' && status !== 'withered') throw badState('이미 갈아 둔 밭이에요.');
-        const roll = rollTileGradeUpgrade(tile.grade, tile.failCount, rng);
+        const roll = rollTileGradeUpgrade(tile.grade, tile.failCount, rng, farmingTillUpgradeMult(farmingLevelOf(me.profile)));
         const done = await tx
           .update(farmTiles)
           .set({ tilled: true, grade: roll.grade, failCount: roll.failCount, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 })
@@ -249,14 +263,15 @@ export function createFarm(options: { rng?: () => number } = {}) {
         await touchOwnPlot(tx, req.plotIndex, me.id, now);
         const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
         if (evaluateFarmTileState(tileInput(tile), now).status !== 'tilled') throw badState('먼저 밭을 갈아야 해요.');
-        if ((me.profile.gold ?? 0) < crop.seedPrice) throw badState('골드가 부족합니다.');
+        const price = farmingSeedPrice(crop.id, farmingLevelOf(me.profile));
+        if ((me.profile.gold ?? 0) < price) throw badState('골드가 부족합니다.');
         const done = await tx
           .update(farmTiles)
           .set({ cropId: crop.id, plantedAt: new Date(now), lastWateredAt: null, waterCount: 0 })
           .where(sameTile(tile))
           .returning({ tileIndex: farmTiles.tileIndex });
         if (!done.length) throw gone();
-        const character = await storeProfile(tx, me, { ...me.profile, gold: me.profile.gold - crop.seedPrice });
+        const character = await storeProfile(tx, me, { ...me.profile, gold: me.profile.gold - price });
         return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };
       });
     },
@@ -296,8 +311,10 @@ export function createFarm(options: { rng?: () => number } = {}) {
         if (evaluateFarmTileState(tileInput(tile), now).status !== 'ready' || !isFarmCropId(tile.cropId)) throw badState('아직 수확할 수 없어요.');
         const crop = FARM_CROPS[tile.cropId];
         const yieldAmount = computeFarmHarvestYield(crop.id, tile.grade);
-        const stock = normalizeLifeProfile(me.profile).lifeMaterials?.[crop.materialId] ?? 0;
-        if (stock + yieldAmount > LIFE_MATERIAL_MAX_STACK) {
+        const base = normalizeLifeProfile(me.profile);
+        const have = base.lifeMaterials?.[crop.materialId] ?? 0;
+        // Only the plain yield can refuse a harvest; a bountiful extra is paid up to the cap.
+        if (have + yieldAmount > LIFE_MATERIAL_MAX_STACK) {
           throw new ApiError(409, 'inventory_full', `재료 보유 상한(${LIFE_MATERIAL_MAX_STACK.toLocaleString('en-US')})을 초과해 수확할 수 없습니다.`);
         }
         const done = await tx
@@ -306,14 +323,17 @@ export function createFarm(options: { rng?: () => number } = {}) {
           .where(sameTile(tile))
           .returning({ tileIndex: farmTiles.tileIndex });
         if (!done.length) throw gone();
-        const base = normalizeLifeProfile(me.profile);
-        const have = base.lifeMaterials?.[crop.materialId] ?? 0;
+        const licenses = getLifeLicenses(base);
+        const extra = rng() < farmingBonusHarvestChance(licenses.farming.level) ? farmingBonusHarvestAmount(yieldAmount) : 0;
+        const total = Math.min(LIFE_MATERIAL_MAX_STACK, have + yieldAmount + extra);
+        const exp = computeFarmHarvestExp(crop.id, tile.grade);
         const character = await storeProfile(tx, me, {
           ...base,
-          lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', crop.lifeExp).licenses,
-          lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: have + yieldAmount },
+          lifeLicenses: gainLicenseExp(licenses, 'farming', exp).licenses,
+          lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: total },
         });
-        return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now) };
+        const amount = total - have;
+        return { character, plot: await loadPlotView(tx, req.plotIndex, me.id, now), harvest: { amount, bonus: amount - yieldAmount, exp } };
       });
     },
   };

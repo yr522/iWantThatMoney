@@ -70,15 +70,16 @@ function gathering(activity: GatherActivity, parts: ReturnType<typeof compileFie
     activity,
     maxNodes: parts.gatherZones.reduce((sum, g) => sum + g.max, 0),
     zones: parts.gatherZones,
-    minNodeDistanceWorld: 2.6, paddingWorld: 1.35, spawnExclusionRadiusWorld: 2.2, playerAvoidRadiusWorld: 1.7,
-    interactRangeWorld: 2.35, firstSwingDelaySec: 0.25, respawnSec: 4.5, respawnRetrySec: 1.0,
+    // Veins stay just wider apart than the swing reach (2.35) so one press never hits the wrong node (docs/31).
+    minNodeDistanceWorld: activity === 'mining' ? 2.45 : 2.5, paddingWorld: 1.35, spawnExclusionRadiusWorld: 2.2, playerAvoidRadiusWorld: 1.7,
+    interactRangeWorld: 2.35, firstSwingDelaySec: 0.25, respawnSec: 4.0, respawnRetrySec: 1.0,
   };
 }
 
-const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 2, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.webp' }, fog: [20, 50] });
-const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 2, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
+const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 3, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.webp' }, fog: [20, 50] });
+const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 3, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
 const farm = lifeField({
-  id: 'solaris_farm', name: '잔광 소셜 농장', version: 2, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.webp' }, fog: [28, 74],
+  id: 'solaris_farm', name: '잔광 소셜 농장', version: 3, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.webp' }, fog: [28, 74],
   camera: { maxDist: 24, defaultDist: 15.5, pitchDeg: 36 },
 });
 const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });

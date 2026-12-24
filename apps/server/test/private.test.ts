@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -2522,12 +2522,12 @@ describe('social farm', () => {
     B = await player('이웃');
   });
 
-  it('serves 24 plots with 96 tiles, nicknames and isMine, never a raw owner id', async () => {
+  it('serves 56 plots with 224 tiles, nicknames and isMine, never a raw owner id', async () => {
     await setGold(A.nick, 5000);
     assert.equal((await act('buy', A, 3)).status, 200);
     const mine = await state(A);
-    assert.equal(mine.plots.length, 24);
-    assert.equal(mine.plots.reduce((n: number, p: any) => n + p.tiles.length, 0), 96);
+    assert.equal(mine.plots.length, 56);
+    assert.equal(mine.plots.reduce((n: number, p: any) => n + p.tiles.length, 0), 224);
     const plot = mine.plots[3];
     assert.deepEqual([plot.ownerNickname, plot.isMine], [A.nick, true]);
     assert.equal(mine.myPlotCount, 1);
@@ -2655,8 +2655,11 @@ describe('social farm', () => {
     assert.equal((await tileRow(0, 0)).cropId, 'sun_wheat', 'and nothing changed');
     const done = await act('harvest', A, 0, { tileIndex: 0 });
     assert.equal(done.status, 200);
-    assert.equal(done.body.profile.lifeMaterials.wheat_grain, 15, '6 slots x 2 x 1.25');
-    assert.equal(done.body.profile.lifeLicenses.farming.exp, 20);
+    assert.ok([0, 4].includes(done.body.harvest.bonus), 'a bountiful harvest adds ceil(15 x 25%) = 4');
+    assert.equal(done.body.profile.lifeMaterials.wheat_grain, 15 + done.body.harvest.bonus, '6 slots x 2 x 1.25');
+    assert.equal(done.body.harvest.amount, done.body.profile.lifeMaterials.wheat_grain);
+    assert.equal(done.body.profile.lifeLicenses.farming.exp, 25, 'crop EXP x the tile grade (1.25)');
+    assert.equal(done.body.harvest.exp, 25);
     assert.equal(done.body.profile.lifeLicenses.logging.exp, 0);
     const tile = await tileRow(0, 0);
     assert.deepEqual([tile.tilled, tile.cropId, tile.plantedAt, tile.waterCount, tile.grade], [false, null, null, 0, 1]);
@@ -2686,7 +2689,8 @@ describe('social farm', () => {
     assert.equal(h2.status, 200);
     assert.equal(h2.body.version, h1.body.version);
     const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
-    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12, 'granted once');
+    assert.deepEqual(h2.body.harvest, h1.body.harvest, 'the repeat reports the same harvest');
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12 + h1.body.harvest.bonus, 'granted once');
     assert.equal(row.profile.lifeLicenses?.farming?.exp, 20);
     assert.equal((await act('harvest', A, 0, { tileIndex: 0 })).body.error, 'farm_bad_state', 'a fresh action id is a new action');
   });
@@ -2723,6 +2727,39 @@ describe('social farm', () => {
     assert.equal(row.profile.lifeMaterials?.wheat_grain, 9998);
   });
 
+  it('pays a bountiful extra only up to the stack cap, never refusing the harvest for it', async () => {
+    await plantedPlot(A);
+    await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
+    await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeMaterials}', '{"wheat_grain": 9987}'::jsonb) where nickname = ${A.nick}`);
+    const done = await act('harvest', A, 0, { tileIndex: 0 });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.profile.lifeMaterials.wheat_grain, 9999);
+    assert.deepEqual(done.body.harvest, { amount: 12, bonus: 0, exp: 20 });
+  });
+
+  it('applies the farming licence: cheaper seeds at a high level', async () => {
+    const licenses = { mining: { level: 1, exp: 0 }, logging: { level: 1, exp: 0 }, farming: { level: 30, exp: 0 }, fishing: { level: 1, exp: 0 } };
+    await setGold(A.nick, 100_000);
+    await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeLicenses}', ${JSON.stringify(licenses)}::jsonb) where nickname = ${A.nick}`);
+    assert.equal((await act('buy', A, 0)).status, 200);
+    assert.equal((await act('till', A, 0, { tileIndex: 0 })).status, 200);
+    const before = await goldOf(A.nick);
+    assert.equal((await act('plant', A, 0, { tileIndex: 0, cropId: 'moon_berry' })).status, 200);
+    assert.equal(before - (await goldOf(A.nick)), 200, '250G seed, 20% off at Lv.30');
+  });
+
+  it('adds the meadow plots to a farm made with 24', async () => {
+    await server.db.delete(farmTiles).where(sql`${farmTiles.plotIndex} >= 24`);
+    await server.db.delete(farmPlots).where(sql`${farmPlots.plotIndex} >= 24`);
+    assert.equal((await state(A)).plots.length, 24);
+    await ensureFarmPlotsInitialized(server.db);
+    assert.equal((await server.db.select().from(farmPlots)).length, FARM_TOTAL_WORLD_PLOTS);
+    assert.equal((await server.db.select().from(farmTiles)).length, FARM_TOTAL_WORLD_PLOTS * 4);
+    const plots = (await state(A)).plots;
+    assert.deepEqual(plots.map((p: any) => p.plotIndex), Array.from({ length: FARM_TOTAL_WORLD_PLOTS }, (_, i) => i));
+    await assert.rejects(server.db.insert(farmPlots).values({ plotIndex: FARM_TOTAL_WORLD_PLOTS }), 'the database refuses a plot past the layout');
+  });
+
   it('still delivers the abandonment warning when the inbox is full', async () => {
     await plantedPlot(A);
     const owner = (await plotRow(0)).ownerId!;
@@ -2741,9 +2778,10 @@ describe('social farm', () => {
     await plantedPlot(A);
     await patchTile(0, 0, { grade: 0, waterCount: 2, lastWateredAt: minutesAgo(11), plantedAt: minutesAgo(40) });
     const results = await Promise.all([1, 2, 3, 4].map(() => act('harvest', A, 0, { tileIndex: 0 })));
-    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    const won = results.filter((r) => r.status === 200);
+    assert.equal(won.length, 1);
     const [row] = await server.db.select().from(characters).where(eq(characters.nickname, A.nick));
-    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12);
+    assert.equal(row.profile.lifeMaterials?.wheat_grain, 12 + won[0].body.harvest.bonus);
     assert.equal(row.profile.lifeLicenses?.farming?.exp, 20);
   });
 

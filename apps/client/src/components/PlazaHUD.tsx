@@ -38,6 +38,7 @@ import {
   Trees,
   Sprout,
   Fish,
+  BookMarked,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
 import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, getLifeLicenses, lifeLicenseGrade, LIFE_SKILLS, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
@@ -105,6 +106,8 @@ interface Props {
   fishingHud: FishingHudSnapshot | null;
   onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm' | 'solaris_fishing') => void;
   onLeaveMine: () => void;
+  /** Opens the 생활 면허첩 (docs/31), on the licence of the field the player is in. */
+  onOpenLicense: (skill: LifeSkillId) => void;
   onTriggerMine: () => void;
   onCancelMine: () => void;
   onTriggerFishing: () => void;
@@ -308,6 +311,7 @@ export const PlazaHUD: React.FC<Props> = ({
   fishingHud,
   onEnterLifeField,
   onLeaveMine,
+  onOpenLicense,
   onTriggerMine,
   onCancelMine,
   onTriggerFishing,
@@ -319,6 +323,8 @@ export const PlazaHUD: React.FC<Props> = ({
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
   const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : null);
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
+  /** The licence the 생활 면허 button opens on: the field's own, or mining in the plaza. */
+  const licenseSkill: LifeSkillId = lifeSkill ?? 'mining';
   const inPlaza = activeFieldId === 'solaris_plaza' && !innRoom;
   const [chatInput, setChatInput] = useState('');
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
@@ -571,6 +577,7 @@ export const PlazaHUD: React.FC<Props> = ({
           {inLifeField ? (
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
               <span>{lifeFieldName}</span>
+              <button type="button" onClick={() => onOpenLicense(licenseSkill)} style={{ minHeight: 44, minWidth: 44 }}>생활 면허</button>
               <button type="button" onClick={onLeaveMine} style={{ minHeight: 44, minWidth: 44 }}>광장으로</button>
               {hunt && <button type="button" onClick={onEnterDungeon} style={{ minHeight: 44 }}>전투 중 <HuntTime hunt={hunt} /></button>}
             </div>
@@ -668,6 +675,10 @@ export const PlazaHUD: React.FC<Props> = ({
                 <button type="button" onClick={() => onEnterLifeField('solaris_fishing')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
                   <Fish />
                   낚시터
+                </button>
+                <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ph-cta-sub ui-btn-sub col-span-2" style={{ minHeight: 44, minWidth: 44 }}>
+                  <BookMarked />
+                  생활 면허
                 </button>
               </div>
             )}
@@ -965,6 +976,10 @@ export const PlazaHUD: React.FC<Props> = ({
                   <Fish className="w-[18px] h-[18px]" />
                   <span>낚시터</span>
                 </button>
+                <button type="button" onClick={() => { setLifeOpen(false); onOpenLicense(licenseSkill); }} className="ui-btn-sub col-span-2 min-h-[48px] gap-1.5 text-[14px]">
+                  <BookMarked className="w-[18px] h-[18px]" />
+                  <span>생활 면허</span>
+                </button>
               </div>
             )}
             {mobileMenuOpen ? (
@@ -986,11 +1001,17 @@ export const PlazaHUD: React.FC<Props> = ({
                 ))}
               </div>
             ) : (
-              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inLifeField ? (hunt ? 'grid-cols-3' : 'grid-cols-2') : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
+              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inLifeField ? (hunt ? 'grid-cols-4' : 'grid-cols-3') : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
                 {inLifeField && (
                   <button type="button" onClick={onLeaveMine} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
                     <Sun className="w-[18px] h-[18px]" />
                     <span>광장으로</span>
+                  </button>
+                )}
+                {inLifeField && (
+                  <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+                    <BookMarked className="w-[18px] h-[18px]" />
+                    <span>면허</span>
                   </button>
                 )}
                 {!inLifeField && <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">

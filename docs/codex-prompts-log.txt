@@ -877,3 +877,38 @@ At upper right a large landscape of layered forests like reference 1, with large
 - 프롬포트:A game sprite sheet: exactly 3 separate mineable ore rocks in the first three cells of the TOP row of a clean grid of 4 columns by 2 rows, the fourth cell and the whole bottom row completely empty, one object centred in each equal cell with wide empty margins, nothing touching or crossing a cell edge. Style: high-density hand-placed pixel art in the manner of a bright medieval fantasy side-view action RPG, crisp hard pixel edges, dark coloured outlines, rich hue-shifted shading with light from the upper left, readable silhouettes. Every rock is seen straight from the front at eye level (a flat upright billboard, width:height about 1.1:1), standing on its flat base, no ground, no cast shadow, no tools, no text or letters, no people. The metal and crystals must read clearly from far away. Background: one perfectly flat solid pure magenta #FF00FF everywhere, no gradient, and no magenta inside the objects. Objects left to right: 1) a copper ore vein: a chunky grey-brown rock mound with thick bright orange copper seams and rounded copper nuggets bulging out 2) an iron ore vein: a heavier blue-grey angular rock mound with broad silvery steel-blue metallic bands and rusty red edges 3) a sunlit quartz vein: a dark rock mound crowned with a cluster of tall glowing amber and pale-gold quartz crystals with a few small violet ones at the base
 
 ---
+
+- 생성일:2026-12-25
+- 작업:생활 면허첩 UI 시안 5종 (Concept 1 — Illuminated Guild Charter)
+- 목표:중세 판타지 길드 공인 생활 면허첩 양면 펼침 UI 시안 1 (양피지 식물 세밀화 + 붉은 밀랍 인장)
+- 프롬포트:2D game UI mockup of an open medieval fantasy leather-bound guild license ledger book lying flat on a dark desk, NO pixel art, crisp vector and copperplate ink illustration style. Color palette strictly warm parchment paper #F4F1EA, dark ink #1E1E1E, muted sepia #6E685E, and crimson wax #B3262E only for interactive wax seals/buttons. Left page: official Solaris Guild Life License certificate with a monochrome sun-and-ledger crest, handwritten calligraphy signature, and 4 large registered license plaques (Mining, Logging, Farming, Fishing) each showing a fine ink emblem, level badge, grade stamp, and progress ruler. Right page: detailed Farming License chronicle with active bonus summary and a 7-step vertical level milestone register (Lv.1 to Lv.30) with stamped ink marks for completed ranks and empty seal slots for locked ranks. Keywords: illuminated parchment, botanical ink filigree, wax-stamped guild charter, clean readable layout, Korean medieval fantasy RPG UI.
+
+---
+
+- 생성일:2026-12-25
+- 작업:생활 면허첩 UI 시안 5종 (Concept 2 — Brass-Cornered Heraldic Ledger)
+- 목표:중세 판타지 길드 공인 생활 면허첩 양면 펼침 UI 시안 2 (황동 모서리 가죽 장부 + 양각 문장 + 리본 책갈피)
+- 프롬포트:2D game UI mockup of an open medieval fantasy guild license book with brass corner clasps and a crimson bookmark ribbon, NO pixel art, refined flat/engraved editorial fantasy UI. Palette: #F4F1EA cream ledger paper, #1E1E1E crisp ink, antique brass accents, crimson #B3262E interactive tab. Left page: structured medieval guild certificate showing 4 prominent life-skill license rows (Mining, Logging, Farming, Fishing) with heraldic shield-frame rank stamps (single ring, double ring, laurel, sunburst) and clean ink EXP bars. Right page: Farming License detail sheet with neat tabular active bonuses and a stepped milestone ledger (Lv.1, 5, 10, 15, 20, 25, 30) with black ink verification stamps and a scribe's wax-sealed footer. Keywords: brass-cornered leather ledger, embossed heraldic crests, ribbon bookmarks, crisp typography, medieval fantasy RPG UI.
+
+---
+
+- 생성일:2026-12-25
+- 작업:생활 면허첩 UI 시안 5종 (Concept 3 — Cartographer's Almanac)
+- 목표:중세 판타지 길드 공인 생활 면허첩 양면 펼침 UI 시안 3 (지도제작자의 연감 + 동판화 에칭 + 4대 생활 휘장)
+- 프롬포트:2D game UI mockup of an open medieval fantasy cartographer's almanac and guild license register, NO pixel art, fine copperplate etching and architectural linework on #F4F1EA ivory paper with #1E1E1E ink and #B3262E crimson accent button. Left page: official Solaris charter header with subtle sunburst watermark, 4 engraved license medallions arranged in a clean 2x2 grid (Mining pickaxe, Logging axe, Farming wheat sheaf, Fishing hook) with prominent level numerals, grade ribbons, and EXP rulers. Right page: Farming License unlock record featuring delicate marginalia ink sketches of seed-to-wheat growth beside a clean 7-tier progression timeline (Lv.1 to Lv.30) with ink check-stamps and a master scribe note box at the bottom. Keywords: cartographer's almanac, copperplate engraving, botanical marginalia, compass & field emblems, clean high-legibility fantasy RPG UI.
+
+---
+
+- 생성일:2026-12-25
+- 작업:생활 면허첩 UI 시안 5종 (Concept 4 — Royal Notary Register)
+- 목표:중세 판타지 길드 공인 생활 면허첩 양면 펼침 UI 시안 4 (왕실 공증 대장 + 진홍 리본 봉인 + 표 형식 마일스톤 대장)
+- 프롬포트:2D game UI mockup of an open medieval fantasy royal notary register and trade license folio, NO pixel art, crisp formal accounting-book aesthetic matching #F4F1EA paper, #1E1E1E ink rules, #6E685E secondary ink, and #B3262E crimson seal button. Left page: formal guild notary certificate with double-ruled border, adventurer signature line, and 4 bold horizontal license registration strips (Mining, Logging, Farming, Fishing) showing monochrome engraved icons, large level stamps, grade seals, and thin ink progress bars. Right page: structured notary detail ledger for Farming License with top summary ledger boxes and a ruled 7-row unlock table (Lv.1 to Lv.30) clearly separating unlocked rows (solid ink stamp), next target row (double-line border), and locked rows (faint ink). Keywords: royal notary register, crimson ribbon seals, tabular milestone ledger, sharp geometric borders, clean modern-readable medieval fantasy UI.
+
+---
+
+- 생성일:2026-12-25
+- 작업:생활 면허첩 UI 시안 5종 (Concept 5 — Sun-Guild Diploma Folio)
+- 목표:중세 판타지 길드 공인 생활 면허첩 양면 펼침 UI 시안 5 (태양 길드 학위 첩 + 금박 태양 워터마크 + 상아빛 벨럼 탭)
+- 프롬포트:2D game UI mockup of an open medieval fantasy Sun-Guild diploma folio and artisan license book, NO pixel art, clean high-craft editorial fantasy UI on #F4F1EA vellum paper with #1E1E1E dark ink, soft muted gold watermark, and #B3262E crimson wax seal action button. Left page: prestigious guild diploma layout with a central faint sunburst watermark, top guild seal, and 4 large illustrated license badges (Mining, Logging, Farming, Fishing) displaying clear level badges, circular artisan rank seals, and progress bars. Right page: Farming License certification detail page with active perk badges at the top, a clear visual ladder of 7 level milestones (Lv.1 to Lv.30) with glowing-ink current target indicator and empty wax outlines for future ranks, and a formal guild master signature strip at the bottom. Keywords: sun-guild diploma folio, gilded sunburst watermark, ivory vellum tabs, refined medieval fantasy UI.
+
+---

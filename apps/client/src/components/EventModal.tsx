@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import type { CharacterProfile } from '@moratorium/shared';
+import { attendanceState, type CharacterProfile } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { AttendanceGrid } from './AttendanceGrid';
-import { attendanceState, type PlazaEventId, PLAZA_EVENTS } from './plazaEvents';
+import { type PlazaEventId, PLAZA_EVENTS } from './plazaEvents';
 
 interface Props {
   profile: CharacterProfile;

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check } from 'lucide-react';
 import type { CharacterProfile, EquipmentItem } from '@moratorium/shared';
-import { MARKET_FEE_RATE, RARITY_META, appraiseMarketPrice, computeMarketNetGold } from '@moratorium/shared';
+import { MARKET_FEE_RATE, RARITY_META, appraiseMarketPrice, computeMarketNetGold, isPreciousGear } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 
 interface Props {
@@ -53,8 +53,7 @@ export const SellGearModal: React.FC<Props> = ({ profile, onClose, onSellEquipme
                 <button
                   type="button"
                   onClick={() => {
-                    const risky = item.enhanceLevel > 0 || item.rarity === 'rare' || item.rarity === 'epic';
-                    if (risky && confirmSellId !== item.id) {
+                    if (isPreciousGear(item) && confirmSellId !== item.id) {
                       setConfirmSellId(item.id);
                       return;
                     }

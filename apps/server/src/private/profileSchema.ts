@@ -84,6 +84,7 @@ const fields = {
     .optional(),
   attendanceDays: amount.optional(),
   lastAttendanceDate: text(32).optional(),
+  offlinePendingSec: amount.optional(),
   bookmarkedOcs: z
     .array(z.object({ id: text(128), nickname: text(24), classId, level: z.number().int().min(1).max(SEASON_0_MAX_LEVEL), title: text(40), bio: text(80), appearance: look }))
     .max(BOOKMARKS_MAX)

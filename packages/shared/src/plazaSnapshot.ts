@@ -141,6 +141,27 @@ export function sanitizePlazaSnapshot(raw: unknown): PlazaPlayerSnapshot | null 
   const power = sanitizeCombatPower(raw.combatPower);
   if (power !== undefined) snap.combatPower = power;
   if (raw.fighting === true) snap.fighting = true;
+  if (Number.isSafeInteger(raw.no) && (raw.no as number) > 0) snap.no = raw.no as number;
   if (typeof raw.chatBubble === 'string') snap.chatBubble = raw.chatBubble.slice(0, 140);
   return snap;
+}
+
+type Position = Pick<PlazaPlayerSnapshot, 'no' | 'x' | 'y' | 'facing' | 'moving'>;
+
+/**
+ * Where players moved, ten times a second to everyone who sees them: by far the most sent message, so numbers only.
+ * Four per player: number, x, y, and 1 for facing left + 2 for walking.
+ */
+export function encodePositions(list: readonly Position[]): number[] {
+  return list.flatMap((p) => [p.no ?? 0, Math.round(p.x), Math.round(p.y), +(p.facing === -1) + 2 * +p.moving]);
+}
+
+export function decodePositions(raw: unknown): Array<Required<Position>> {
+  if (!Array.isArray(raw) || raw.length % 4 || !raw.every(Number.isFinite)) return [];
+  const list: Array<Required<Position>> = [];
+  for (let i = 0; i < raw.length; i += 4) {
+    const [no, x, y, how] = raw.slice(i, i + 4) as number[];
+    list.push({ no, x, y, facing: how & 1 ? -1 : 1, moving: (how & 2) !== 0 });
+  }
+  return list;
 }

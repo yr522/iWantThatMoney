@@ -1,9 +1,52 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: [abed0df](https://github.com/yr522/iWantThatMoney/commit/abed0df) · 2026-12-23 · 12시간 지속 서버 AUTO 사냥, 내 정보 카드·생활 면허 4종, 잔광 낚시터(계곡형), 백그라운드 자동전투 배포 완료. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-24 · 버그 대청소, 서버 최적화, App.tsx 나누기. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
+
+### 2026-12-24 · App.tsx 나누기 (`work/app-split`)
+
+> 작업 브랜치 `work/app-split` (`work/load-test` 위). 2026-12-24 `main` 병합, 비공개 서버 배포. 서버와 저장 형식 변경 없음.
+
+- **구조**: 2,222줄이던 `App.tsx`를 980줄쯤으로 줄이고 기능별로 `apps/client/src/app/`에 나눴다. 동작은 그대로다.
+  - `core.ts` 여러 기능이 함께 쓰는 값의 모양 · `localSave.ts` 데모 저장 불러오기 · `useStage.ts` 화면 크기 · `useGameScenes.ts` 그림(2.5D/2D) 띄우고 내리기
+  - `useHunting.ts` 사냥·매칭·방 · `useCombatUiHidden.ts` Tab 숨김 · `usePlazaPlace.ts` 광장·여관 방·생활 필드 이동
+  - `useCharacterActions.ts` 장비·상점·보상 버튼 · `useSkillBook.ts` · `useQuestLog.ts` · `useLifeSkills.ts` · `useChatLog.ts` · `usePlayerRelations.ts`
+  - 보스 고르는 창은 `components/BossLobby.tsx`.
+- **새 기능을 붙일 때**: 화면 상태만 `App.tsx`에 두고, 규칙은 `packages/shared`, 버튼 처리는 `app/`의 해당 파일에 넣는다.
+- 세 군데에 복사돼 있던 "3D가 안 되면 기존 광장으로" 처리를 하나로 합쳤다.
+- **여관 문구**: 방을 빌릴 수 있는데 창을 연 직후 "오늘은 방을 빌렸어요"가 잠깐 보이던 것을 고쳤다.
+- 동접 테스트 문서 번호가 겹쳐 `30-load-test.md`로 바꿨다.
+- **검증**: 전체 테스트 통과. 데모와 로컬 비공개 서버에서 창 13종, 생활 필드 4곳, 사냥(광장 왕복·새로고침 뒤 이어하기·종료), 보스 입장·퇴장, 채널 이동, 여관을 확인했다.
+
+### 2026-12-24 · 동접 테스트와 서버 최적화 (`work/load-test`)
+
+> 작업 브랜치 `work/load-test` (`work/bug-sweep` 위). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 구조 변경 없음.
+
+- **가짜 유저 테스트**: `npm run test:load`. 임시 DB와 서버를 내 컴퓨터에 띄우고 40·120·300명을 접속시켜 잰다. 결과와 한계는 `docs/30-load-test.md`.
+- **저장**: 저장 한 번마다 캐릭터 전체를 DB에서 두 번 다시 읽던 것을 비교에 필요한 값만 읽게 했다.
+- **접속 확인**: 30초마다 한 명씩 캐릭터 전체를 읽던 것을 모두 합쳐 작은 조회 한 번으로 바꿨다.
+- **광장 위치 메시지**: 긴 이름표 대신 짧은 번호와 숫자만 보낸다. 새로고침하지 않은 옛 화면에는 예전 형식을 계속 보낸다.
+- 농장·우편·랭킹·사진 조회도 캐릭터 번호만 필요할 때는 번호만 읽는다.
+
+### 2026-12-24 · 버그 대청소 (`work/bug-sweep`)
+
+> 작업 브랜치 `work/bug-sweep` (`20a7fec` 기준). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 구조 변경 없음(캐릭터 저장값에 `offlinePendingSec` 하나 추가).
+
+- **방치 보상이 사라지던 문제**: 접속하고 우편을 안 열고 나가면 쌓인 보상이 없어졌다. 이제 받을 때까지 캐릭터에 남고, 여러 번에 걸쳐 최대 12시간분까지 쌓인다. 우편에 경험치도 표시한다.
+- **방치 시간은 한 번만 센다**: 접속 직후 저장하지 못하고 끊겼다가 다시 들어오면 같은 시간이 두 번 쌓일 수 있었다(코덱스 지적). 기기에 남은 기록에 시각을 적어 겹치는 시간을 뺀다.
+- **가방이 가득 찬 채 보스를 잡으면** 장비가 골드·강화석으로 분해된 것을 결과 화면에 알려 준다.
+- **레이드 보상이 사라지던 문제**: 보스를 잡고 결과 화면에서 창을 닫으면 보상을 못 받았다. 이제 보스가 쓰러지는 순간 지급한다.
+- **셀레네 칭호**: 두 번째 보스를 잡아도 첫 번째 보스 칭호(탐욕을 꺾은 자)를 주던 것을 「교만을 꿰뚫은 자」로 고쳤다.
+- **출석 날짜**: 아침 9시에 하루가 바뀌던 것을 다른 일일 콘텐츠처럼 밤 12시(한국 시간)로 맞췄다.
+- **두 번 결제 막음**: 이미 가진 외형을 빠르게 두 번 누르면 또 결제될 수 있던 것을 막았다. 장착·강화·판매·분해도 가방에 실제로 있는 장비인지 매번 확인한다.
+- **가방의 "판매" 버튼 → "분해"**: 실제로는 분해였다(골드 절반 + 강화석). 희귀 이상이거나 강화한 장비는 한 번 더 눌러야 분해된다.
+- **가방이 가득 찼을 때 해제**: 아무 반응이 없던 것을 안내 문구로 알려 준다.
+- **환영 선물**: 아직 안 받았으면 우편 아이콘에 알림 점이 뜬다.
+- **사실과 다르던 문구**: 레이드 보상 "희귀~영웅 장비" → "영웅 장비"(실제 보상). 던전 드롭 목록은 실제 드롭 규칙에서 만든다(없는 약초·황금 밀·칭호 재료 제거). 줄어들지 않던 우편 만료일 표시 제거. 퀘스트 문구 3개를 실제 조건에 맞췄다.
+- **구조**: 장비·상점·보상 규칙을 `packages/shared/src/characterActions.ts`의 순수 함수로 모았다. 테스트 16개 추가(`apps/client/test/characterActions.test.ts`).
+- **검증**: 서버·클라이언트·필드·생활·농장·던전·스킬·우편·음식·경제 테스트 통과. 브라우저에서 방치 보상, 분해, 레이드 칭호, 출석을 확인했다.
 
 ### 2026-12-23 · 생활 필드 4종 새 지도와 빛 (`work/field-quality`)
 

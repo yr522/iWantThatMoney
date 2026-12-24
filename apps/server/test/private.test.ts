@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -60,8 +60,8 @@ afterEach(async () => {
   await wait(30);
 });
 
-async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0, channel = 1) {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}`, {
+async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0, channel = 1, query = '') {
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}${query}`, {
     headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
   sockets.add(ws);
@@ -1238,6 +1238,12 @@ describe('inn', () => {
   });
 });
 
+it('positions survive the short form', () => {
+  const list = [{ no: 1, x: -12, y: 480, facing: 1 as const, moving: false }, { no: 77, x: 9, y: 0, facing: -1 as const, moving: true }];
+  assert.deepEqual(decodePositions(JSON.parse(JSON.stringify(encodePositions(list)))), list);
+  for (const bad of [null, {}, [1, 2, 3], [1, 2, 3, 'x']]) assert.deepEqual(decodePositions(bad), []);
+});
+
 describe('plaza', () => {
   before(reset);
 
@@ -1304,6 +1310,42 @@ describe('plaza', () => {
     assert.equal(B.ws.readyState, WebSocket.OPEN);
     B.ws.close();
     await wait(50);
+  });
+
+  it('tells current pages positions in the short form, also after a save, and older pages in the long one', async () => {
+    await reset();
+    const [a, b, c] = [await newPlayer('걷는이'), await newPlayer('새화면'), await newPlayer('옛화면')];
+    const playId = await play(a.cookie);
+    const A = await connect(a.cookie, playId);
+    const B = await connect(b.cookie, await play(b.cookie), {}, 0, 1, '&ticks=short');
+    const C = await connect(c.cookie, await play(c.cookie));
+    const { id, profile } = a.character;
+    const { no } = B.of('welcome')[0].players.find((p: any) => p.id === (id ?? profile.id));
+    const saved = await call('/api/character/save', { cookie: a.cookie, body: { playId, version: 1, saveId: crypto.randomUUID(), profile: { ...profile, level: 2 } } });
+    assert.equal(saved.status, 200);
+    await until(() => B.of('player_update').length > 0);
+    assert.equal(B.of('player_update')[0].player.no, no);
+    const same = await call('/api/character/save', { cookie: a.cookie, body: { playId, version: 2, saveId: crypto.randomUUID(), profile: { ...profile, level: 2, gold: 7 } } });
+    assert.equal(same.status, 200);
+    A.tell({ type: 'move', x: 120, y: 480, facing: 1, moving: true });
+    await until(() => B.of('moved').length > 0 && C.of('tick').length > 0);
+    assert.deepEqual(decodePositions(B.of('moved')[0].p), [{ no, x: 120, y: 480, facing: 1, moving: true }]);
+    assert.deepEqual(C.of('tick')[0].positions, [{ id: profile.id, x: 120, y: 480, facing: 1, moving: true }]);
+    assert.equal(B.of('tick').length + C.of('moved').length, 0);
+    assert.equal(B.of('player_update').length, 1, 'a save that changes nothing others see is not told');
+    // The first save after connecting has its fields in another order than the database gave them.
+    const D = await connect(b.cookie, await play(b.cookie), {}, 0, 1, '&ticks=short');
+    const again = await connect(a.cookie, playId);
+    await wait(50);
+    const first = await call('/api/character/save', { cookie: a.cookie, body: { playId, version: 3, saveId: crypto.randomUUID(), profile: { ...profile, level: 2, gold: 8 } } });
+    assert.equal(first.status, 200);
+    await wait(100);
+    assert.equal(D.of('player_update').length, 0);
+    again.ws.close();
+    D.ws.close();
+    for (const p of [A, B, C]) p.ws.close();
+    await wait(50);
+    await reset();
   });
 
   it('shows a pose to latecomers until the player walks', async () => {

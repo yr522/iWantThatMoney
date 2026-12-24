@@ -1,4 +1,4 @@
-import type { CharacterProfile } from '@moratorium/shared';
+import { attendanceState, type CharacterProfile } from '@moratorium/shared';
 
 export type PlazaEventId = 'attendance';
 
@@ -7,16 +7,6 @@ export interface PlazaEventDef {
   /** Tab name in the event window */
   title: string;
   hasAlert: (profile: CharacterProfile) => boolean;
-}
-
-const todayKey = () => new Date().toISOString().slice(0, 10);
-
-export function attendanceState(profile: CharacterProfile) {
-  const claimedToday = profile.lastAttendanceDate === todayKey();
-  const claimedDays = profile.attendanceDays ?? 0;
-  // After day 7 the cycle restarts, so an unclaimed day shows a fresh board
-  const daysDone = !claimedToday && claimedDays >= 7 ? 0 : Math.min(claimedDays, 7);
-  return { claimedToday, daysDone, claimable: !claimedToday };
 }
 
 /** Active events, in tab order. Add limited-time events here. */

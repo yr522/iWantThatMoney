@@ -31,8 +31,10 @@ interface Props {
   profile: CharacterProfile;
   hud: BossRaidHudSnapshot;
   leaderboard: RaidRankEntry[];
-  /** This week's loot for this boss was already taken: the clear only counts for ranking. */
+  /** This victory paid no loot: this week's was taken before it. */
   rewardLocked: boolean;
+  /** The bag was full, so the piece of gear became gold and stones. */
+  dropDismantled: boolean;
   onMoveDir: (dx: number, dy: number) => void;
   onBasicAttack: () => void;
   /** Loadout slot index (docs/13 §2). */
@@ -40,7 +42,7 @@ interface Props {
   onDash: () => void;
   onPotion: () => void;
   onMpPotion: () => void;
-  onExitPlaza: (claimReward: boolean) => void;
+  onExitPlaza: () => void;
   onRetry: () => void;
   onInputLock?: (locked: boolean) => void;
 }
@@ -50,6 +52,7 @@ export const BossRaidHUD: React.FC<Props> = ({
   hud,
   leaderboard,
   rewardLocked,
+  dropDismantled,
   onMoveDir,
   onBasicAttack,
   onSkill,
@@ -109,7 +112,7 @@ export const BossRaidHUD: React.FC<Props> = ({
     if (hud.status === 'fighting') {
       setExitConfirmOpen(true);
     } else {
-      onExitPlaza(false);
+      onExitPlaza();
     }
   };
 
@@ -333,7 +336,7 @@ export const BossRaidHUD: React.FC<Props> = ({
               <button
                 onClick={() => {
                   setExitConfirmOpen(false);
-                  onExitPlaza(false);
+                  onExitPlaza();
                 }}
                 className="flex-1 fantasy-btn-gold h-11 text-sm cursor-pointer"
               >
@@ -373,6 +376,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                 <div className="font-bold mt-1" style={{ color: RARITY_META[hud.reward.epicDrop.rarity].color }}>
                   {hud.reward.epicDrop.name}
                 </div>
+                {dropDismantled && <div className="mt-1 text-[#4A453D]">가방이 가득 차서 골드와 강화석으로 분해했어요.</div>}
               </div>}
             </div>
 
@@ -398,10 +402,10 @@ export const BossRaidHUD: React.FC<Props> = ({
             </div>
 
             <button
-              onClick={() => onExitPlaza(true)}
+              onClick={() => onExitPlaza()}
               className="fantasy-btn-gold w-full h-12 text-sm flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4" /> {rewardLocked ? '기록 남기고 광장으로 귀환' : <>보상 수령 &amp; 광장으로 귀환</>}
+              <Sparkles className="w-4 h-4" /> {rewardLocked ? '기록 남기고 광장으로 귀환' : '보상 챙겨서 광장으로 귀환'}
             </button>
           </div>
         </div>
@@ -417,7 +421,7 @@ export const BossRaidHUD: React.FC<Props> = ({
               가방에서 장비를 장착·강화하거나, <strong className="text-[#1E1E1E]">동료 치유사 세라</strong>와 함께 다시 도전해 보세요!
             </p>
             <div className="flex gap-2">
-              <button onClick={() => onExitPlaza(false)} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
+              <button onClick={() => onExitPlaza()} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
                 광장으로
               </button>
               <button onClick={onRetry} className="flex-1 fantasy-btn-gold h-12 text-sm flex items-center justify-center gap-1 cursor-pointer">

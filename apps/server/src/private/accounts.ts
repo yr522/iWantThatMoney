@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { createStarterProfile, normalizeAppearance, type StarterClassId } from '@moratorium/shared';
 import type { Database } from './db/client.js';
 import { accounts, characters, invites, sessions, type StoredProfile } from './db/schema.js';
@@ -193,6 +193,25 @@ export async function startPlay(db: Database, token: string | undefined): Promis
       .returning();
     return { playId, character, offlineSec: before.offlineSec };
   });
+}
+
+/** Which of these sessions still belong to the tab allowed to play. One small query for everyone online. */
+export async function stillPlaying(db: Database, players: ReadonlyArray<{ tokenHash: string; playId: string }>): Promise<(p: { tokenHash: string; playId: string }) => boolean> {
+  const rows = await db
+    .select({ tokenHash: sessions.tokenHash, playId: characters.activePlayId })
+    .from(sessions)
+    .innerJoin(accounts, eq(accounts.id, sessions.accountId))
+    .innerJoin(characters, eq(characters.accountId, accounts.id))
+    .where(
+      and(
+        inArray(sessions.tokenHash, players.map((p) => p.tokenHash)),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, sql`now()`),
+        eq(accounts.status, 'active'),
+      ),
+    );
+  const active = new Map(rows.map((r) => [r.tokenHash, r.playId]));
+  return (p) => active.get(p.tokenHash) === p.playId;
 }
 
 /** Session and character in one snapshot, only if `playId` is the tab allowed to play right now. */

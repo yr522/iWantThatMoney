@@ -1174,7 +1174,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 1.5,
     targetExpPerMin: 300,
     targetGoldPerHour: 900,
-    dropSummary: '견습 모험가 장비 · 약초',
     bossTitle: '도토리 고블린 대장',
     assets: {
       bg: './assets/maps/forest/bg-forest.png',
@@ -1227,7 +1226,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 2.7,
     targetExpPerMin: 350,
     targetGoldPerHour: 1200,
-    dropSummary: '초급 장비 · 강화석 · 약초',
     bossTitle: '이끼 뿔 멧돼지',
     assets: {
       bg: './assets/maps/forest/bg-forest.png',
@@ -1278,7 +1276,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 4.56,
     targetExpPerMin: 620,
     targetGoldPerHour: 2100,
-    dropSummary: '고급 장비 · 강화석 · 별빛 조각',
     bossTitle: '나루터 이끼 거북',
     assets: {
       bg: './assets/maps/river/bg-river.png',
@@ -1330,7 +1327,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 9.72,
     targetExpPerMin: 1050,
     targetGoldPerHour: 3400,
-    dropSummary: '희귀 장비 · 황금 밀 · 강화석',
     bossTitle: '들판의 붉은 수확자',
     assets: {
       bg: './assets/maps/wheat/bg-wheat.png',
@@ -1383,7 +1379,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 20.4,
     targetExpPerMin: 1550,
     targetGoldPerHour: 5200,
-    dropSummary: '희귀~영웅 장비 · 강화석 · 별빛 조각',
     bossTitle: '나태의 전도사 · 모로스',
     isCultistZone: true,
     assets: {
@@ -1437,7 +1432,6 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossGold: 35.22,
     targetExpPerMin: 2150,
     targetGoldPerHour: 7500,
-    dropSummary: '영웅 장비 · 별빛 조각 다량 · 시즌 0 칭호 재료',
     bossTitle: '황혼의 대사제 · 레테',
     isCultistZone: true,
     assets: {

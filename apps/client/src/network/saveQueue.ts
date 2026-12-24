@@ -13,6 +13,16 @@ export interface Unsaved<T> {
   version: number;
   sending?: PendingSave<T>;
   latest?: T;
+  /** When this progress was made, by this device's clock. Missing in notes of older versions. */
+  at?: number;
+}
+
+/**
+ * How much of the time since the server last heard from the character was really spent away. Progress that waited on the
+ * device already includes everything up to the moment it was made; counting that again would pay it twice.
+ */
+export function timeAwaySince(offlineSec: number, unsavedAt: number | undefined, now = Date.now()): number {
+  return unsavedAt ? Math.min(offlineSec, Math.max(0, (now - unsavedAt) / 1000)) : offlineSec;
 }
 
 export type SaveStatus =
@@ -41,6 +51,7 @@ export class SaveQueue<T> {
   private version: number;
   private sending?: PendingSave<T>;
   private latest?: T;
+  private at?: number;
   private lastJson = '';
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,6 +71,7 @@ export class SaveQueue<T> {
     if (opts.restored) {
       this.sending = opts.restored.sending;
       this.latest = opts.restored.latest;
+      this.at = opts.restored.at;
     }
   }
 
@@ -69,6 +81,7 @@ export class SaveQueue<T> {
     if (json === this.lastJson) return;
     this.lastJson = json;
     this.latest = data;
+    this.at = Date.now();
     this.persist();
     // Throttled rather than debounced: constant changes must still be saved. A retry in progress keeps its own pace.
     if (!this.timer && !this.running) this.arm(this.paceMs);
@@ -218,6 +231,6 @@ export class SaveQueue<T> {
     const { version, sending } = this;
     // Refused progress is older than anything being sent, so it must never be replayed after it.
     const latest = this.latest ?? (sending ? undefined : this.refused?.data);
-    this.opts.persist(sending || latest !== undefined ? { version, sending, latest } : null);
+    this.opts.persist(sending || latest !== undefined ? { version, sending, latest, at: this.at } : null);
   }
 }

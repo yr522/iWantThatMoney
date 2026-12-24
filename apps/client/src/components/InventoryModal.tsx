@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Menu } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, EquipmentItem, ItemRarity } from '@moratorium/shared';
 import {
@@ -15,6 +15,7 @@ import {
   createEmptyGear,
   getEffectiveEnhanceSuccessRate,
   getEffectiveItemStats,
+  isPreciousGear,
 } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { GearIcon } from './GameIcon';
@@ -33,7 +34,7 @@ interface Props extends BagActions {
   onUnequip: (slot: EquipSlot) => void;
   /** Equip the highest combat-power loadout; returns how many slots changed and the power before/after. */
   onAutoEquip: () => { changed: number; before: number; after: number } | null;
-  onEnhance: (itemId: string, isEquipped: boolean) => { ok: boolean; success?: boolean; msg: string };
+  onEnhance: (itemId: string) => { ok: boolean; success?: boolean; msg: string };
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: (maxRarity: ItemRarity) => void;
   onToggleAutoDismantle: (enabled: boolean) => void;
@@ -88,6 +89,9 @@ export const InventoryModal: React.FC<Props> = ({
   const [filter, setFilter] = useState('전체');
   const [selected, setSelected] = useState<{ item: EquipmentItem; equipped: boolean } | null>(null);
   const [clearTick, setClearTick] = useState(0);
+  /** Enhanced or rare+ gear needs a second click: dismantling cannot be undone. */
+  const [confirmDismantleId, setConfirmDismantleId] = useState<string | null>(null);
+  useEffect(() => setConfirmDismantleId(null), [selected]);
   const [feedback, setFeedback] = useState<{ text: string; good: boolean } | null>(null);
 
   const inventory = profile.inventory ?? [];
@@ -162,7 +166,7 @@ export const InventoryModal: React.FC<Props> = ({
 
   const handleDoEnhance = () => {
     if (!activeSelected) return;
-    const res = onEnhance(activeSelected.item.id, activeSelected.equipped);
+    const res = onEnhance(activeSelected.item.id);
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
@@ -393,7 +397,16 @@ export const InventoryModal: React.FC<Props> = ({
                   <button type="button" disabled={levelLocked} onClick={() => onEquip(sel.item)} className="ui-btn-point ui-btn-square flex-[3] h-9 text-[13px]">
                     {levelLocked ? `Lv.${sel.item.levelReq} 필요` : '장착'}
                   </button>
-                  <button type="button" onClick={() => onDismantleItem(sel.item.id)} className="ui-btn-sub flex-[2] h-8 text-[12px]">판매</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isPreciousGear(sel.item) && confirmDismantleId !== sel.item.id) return setConfirmDismantleId(sel.item.id);
+                      onDismantleItem(sel.item.id);
+                    }}
+                    className="ui-btn-sub flex-[2] h-8 text-[12px]"
+                  >
+                    {confirmDismantleId === sel.item.id ? '정말 분해?' : '분해'}
+                  </button>
                 </>))}
               />
               </div>

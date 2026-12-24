@@ -3,7 +3,6 @@ import * as PIXI from 'pixi.js';
 import type {
   LifeLicenses,
   LifeSkillId,
-  AccessoryId,
   AvatarAppearance,
   BossId,
   CharacterProfile,
@@ -18,26 +17,19 @@ import type {
   ItemRarity,
   InnRefusal,
   InnRental,
-  OutfitId,
   PlazaPlayerSnapshot,
-  Seat,
   PotionId,
   CraftedPotionId,
   PotionSettings,
   ShopItemDef,
-  WeaponId,
 } from '@moratorium/shared';
 import {
   ADVANCEMENT_META,
-  ATTENDANCE_REWARDS,
-  BAG_MAX_SLOTS,
   BOSS_ROSTER,
   EQUIP_SLOTS,
-  LEGACY_ACCESSORY_SLOT,
   GEAR_BACKUP_STORAGE_KEY,
   GEAR_SCHEMA_VERSION,
   POTION_DEFS,
-  POTION_MAX_STACK,
   POTION_SCHEMA_VERSION,
   adjustPotionStock,
   craftPotion,
@@ -48,7 +40,6 @@ import {
   newUnequippedSkills,
   getClassSkills,
   normalizePotionSettings,
-  applyCosmetic,
   computeCombatPower,
   createEmptyGear,
   findBestGearLoadout,
@@ -57,9 +48,7 @@ import {
   FOOD_STACK,
   type MealAction,
   WELCOME_MAIL,
-  appraiseMarketPrice,
   canClaimWeeklyReward,
-  getKstWeekKey,
   applyQuestEvent,
   claimQuestEntry,
   countClaimableQuests,
@@ -68,17 +57,9 @@ import {
   rolloverQuestState,
   DAYLIGHT_BLESSING_DURATION_SEC,
   DUNGEON_ZONES,
-  ENHANCE_TABLE,
   MARKET_FEE_RATE,
-  OFFLINE_REWARD_MIN_SEC,
   RARITY_META,
   SEASON_0_MAX_LEVEL,
-  STARTER_CLASSES,
-  applyExpGain,
-  calculateOfflineReward,
-  computeMarketNetGold,
-  dismantleItems,
-  getEffectiveEnhanceSuccessRate,
   getKstDateKey,
   maxExpForLevel,
   rollEquipmentDropForZone,
@@ -86,6 +67,24 @@ import {
   type FieldMode,
   LIFE_MATERIAL_MAX_STACK,
   gainLicenseExp,
+  addTimeAway,
+  buyLook,
+  buyPotion,
+  claimAttendance,
+  claimOfflineReward,
+  claimRaidReward,
+  claimWelcomeMail,
+  dismantleItem,
+  dismantleUpTo,
+  enhanceItem,
+  ENHANCE_FAIL_PITY_STEP,
+  equipItem,
+  payQuest,
+  pendingOfflineReward,
+  RAID_REWARD,
+  sellGear,
+  unequipSlot,
+  type EnhanceRefusal,
   getLifeLicenses,
   LIFE_SKILLS,
 } from '@moratorium/shared';
@@ -121,7 +120,7 @@ import { PlazaHUD, type InnStay } from './components/PlazaHUD';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal, type MatchWait } from './components/DungeonSelectModal';
-import { BossRaidHUD, type RaidRankEntry } from './components/BossRaidHUD';
+import { BossRaidHUD } from './components/BossRaidHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
@@ -229,6 +228,12 @@ interface AppProps {
   online?: OnlineStart;
 }
 
+const ENHANCE_REFUSALS: Record<EnhanceRefusal, string> = {
+  missing: '대상 장비를 찾을 수 없습니다.',
+  max: '이미 최대 강화입니다!',
+  cost: '골드 또는 강화석이 부족합니다.',
+};
+
 const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
   solaris_plaza: '빌린 낮의 광장으로 돌아왔어요.',
   solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
@@ -240,8 +245,11 @@ const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
 export function App({ online }: AppProps) {
   const session = online?.session;
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
-  const [savedProfile] = useState<CharacterProfile | null>(() => (online ? null : loadProfile()));
-  const [profile, showProfile] = useState<CharacterProfile | null>(() => online?.profile ?? loadProfile());
+  const [savedProfile] = useState<CharacterProfile | null>(() => {
+    const saved = online ? null : loadProfile();
+    return saved && addTimeAway(saved, saved.lastActiveAt ? (Date.now() - saved.lastActiveAt) / 1000 : 0);
+  });
+  const [profile, showProfile] = useState<CharacterProfile | null>(() => (online ? addTimeAway(online.profile, online.offlineSec) : savedProfile));
   // The character as it is right now. A hunt earns and spends outside of rendering, so every change counts at once
   // and is drawn afterwards.
   const profileRef = useRef(profile);
@@ -250,6 +258,12 @@ export function App({ online }: AppProps) {
     profileRef.current = next;
     showProfile(next);
   }, []);
+  /** Does one of the shared character actions; false when it was not possible and nothing changed. */
+  const act = (action: (p: CharacterProfile) => CharacterProfile | null): boolean => {
+    const next = profileRef.current && action(profileRef.current);
+    if (next) setProfile(next);
+    return Boolean(next);
+  };
   // Skill loadout follows level / class: auto-equips newly unlocked skills (new character, level-up, restore).
   // normalizeSkillLoadout returns the same object when nothing changes, so this never loops.
   useEffect(() => {
@@ -295,14 +309,7 @@ export function App({ online }: AppProps) {
     return isPlazaChannel(saved) ? saved : 1;
   });
   const [channelCounts, setChannelCounts] = useState<number[]>([]);
-  // Snapshot actual offline elapsed seconds ONCE on session start (never counts active online time!)
-  const [offlinePendingSec, setOfflinePendingSec] = useState<number>(() => {
-    const lastActiveAt = online ? Date.now() - online.offlineSec * 1000 : loadProfile()?.lastActiveAt;
-    if (!lastActiveAt) return 0;
-    const elapsed = Math.floor((Date.now() - lastActiveAt) / 1000);
-    return elapsed >= OFFLINE_REWARD_MIN_SEC ? elapsed : 0;
-  });
-  const offlineRewardAvailable = offlinePendingSec >= OFFLINE_REWARD_MIN_SEC;
+  const offlineReward = profile && pendingOfflineReward(profile);
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
   const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
   // The hunt belongs to the app, not to a screen: it goes on in the plaza and behind other tabs (docs/27-background-hunt.md).
@@ -1464,51 +1471,11 @@ export function App({ online }: AppProps) {
   };
 
   const handleBuyItem = (item: ShopItemDef) => {
-    if (!mayDo('shop')) return;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      if (prev.gold < item.goldCost || prev.starShards < item.shardCost) return prev;
-      const next: CharacterProfile = {
-        ...prev,
-        gold: prev.gold - item.goldCost,
-        starShards: prev.starShards - item.shardCost,
-        appearance: { ...prev.appearance },
-        unlockedOutfits: [...prev.unlockedOutfits],
-        unlockedWeapons: [...prev.unlockedWeapons],
-        unlockedAccessories: [...prev.unlockedAccessories],
-      };
-
-      if (item.category === 'outfit') {
-        const oid = item.targetId as OutfitId;
-        if (!next.unlockedOutfits.includes(oid)) next.unlockedOutfits.push(oid);
-        next.appearance = applyCosmetic(next.appearance, 'top', oid);
-      } else if (item.category === 'weapon') {
-        const wid = item.targetId as WeaponId;
-        if (!next.unlockedWeapons.includes(wid)) next.unlockedWeapons.push(wid);
-        next.appearance = applyCosmetic(next.appearance, 'weapon', wid);
-      } else if (item.category === 'accessory') {
-        const aid = item.targetId as AccessoryId;
-        if (!next.unlockedAccessories.includes(aid)) next.unlockedAccessories.push(aid);
-        const accSlot = LEGACY_ACCESSORY_SLOT[aid];
-        if (accSlot) next.appearance = applyCosmetic(next.appearance, accSlot, aid);
-      }
-      audioManager.playCoin();
-      return next;
-    });
+    if (mayDo('shop') && act((p) => buyLook(p, item))) audioManager.playCoin();
   };
 
   const handleBuyPotion = (id: PotionId, qty: number) => {
-    if (!mayDo('shop')) return;
-    const def = POTION_DEFS[id];
-    setProfile((prev) => {
-      if (!prev || qty <= 0 || def.source !== 'shop' || prev.level < def.minLevel) return prev;
-      const room = POTION_MAX_STACK - (prev.potionStock?.[id] ?? 0);
-      if (room < qty) return prev;
-      const cost = def.price * qty;
-      if (prev.gold < cost) return prev;
-      audioManager.playCoin();
-      return { ...adjustPotionStock(prev, id, qty), gold: prev.gold - cost };
-    });
+    if (mayDo('shop') && act((p) => buyPotion(p, id, qty))) audioManager.playCoin();
   };
 
   const handleCraftPotion = (id: CraftedPotionId, qty: number): { ok: boolean; msg: string } => {
@@ -1537,18 +1504,7 @@ export function App({ online }: AppProps) {
     questRef.current = claimed;
     setQuestProgress(claimed);
     const { rewards } = def;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      let next: CharacterProfile = {
-        ...prev,
-        gold: prev.gold + rewards.gold,
-        residualLight: prev.residualLight + rewards.light,
-        starShards: prev.starShards + rewards.shards,
-        enhanceStones: (prev.enhanceStones ?? 0) + rewards.stones,
-      };
-      for (const p of rewards.potions ?? []) next = adjustPotionStock(next, p.id, p.qty);
-      return next;
-    });
+    setProfile((prev) => prev && payQuest(prev, rewards));
     setWorldLight((w) => w + rewards.light);
     contributeLight(rewards.light);
     audioManager.playCoin();
@@ -1557,23 +1513,8 @@ export function App({ online }: AppProps) {
 
   const handleEquipItem = (item: EquipmentItem) => {
     if (!mayDo('equip')) return;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      if (prev.level < (item.levelReq ?? 1)) {
-        audioManager.playHit();
-        return prev;
-      }
-      const curGear = { ...createEmptyGear(), ...prev.equippedGear };
-      const oldEquipped = curGear[item.slot];
-      const nextInv = (prev.inventory ?? []).filter((i) => i.id !== item.id);
-      if (oldEquipped) nextInv.push(oldEquipped);
-      audioManager.playCoin();
-      return {
-        ...prev,
-        equippedGear: { ...curGear, [item.slot]: item },
-        inventory: nextInv,
-      };
-    });
+    if (act((p) => equipItem(p, item.id))) audioManager.playCoin();
+    else audioManager.playHit();
   };
 
   /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). null: refused, and already said so. */
@@ -1596,121 +1537,30 @@ export function App({ online }: AppProps) {
 
   const handleUnequipSlot = (slot: EquipSlot) => {
     if (!mayDo('equip')) return;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const curGear = { ...createEmptyGear(), ...prev.equippedGear };
-      const item = curGear[slot];
-      if (!item) return prev;
-      const nextInv = [...(prev.inventory ?? [])];
-      if (nextInv.length >= BAG_MAX_SLOTS) return prev;
-      nextInv.push(item);
-      return {
-        ...prev,
-        equippedGear: { ...curGear, [slot]: null },
-        inventory: nextInv,
-      };
-    });
+    if (!act((p) => unequipSlot(p, slot))) addNotice('가방이 가득 차서 해제할 수 없어요.');
   };
 
-  const handleEnhanceItem = (itemId: string, isEquipped: boolean): { ok: boolean; success?: boolean; msg: string } => {
+  const handleEnhanceItem = (itemId: string): { ok: boolean; success?: boolean; msg: string } => {
     if (!mayDo('enhance')) return { ok: false, msg: HUNTING_REFUSAL };
-    if (!profile) return { ok: false, msg: '프로필을 찾을 수 없습니다.' };
-    const curGear = { ...createEmptyGear(), ...profile.equippedGear };
-    const targetItem = isEquipped
-      ? EQUIP_SLOTS.map((s) => curGear[s]).find((i) => i?.id === itemId) ?? null
-      : (profile.inventory ?? []).find((i) => i.id === itemId) ?? null;
-
-    if (!targetItem) return { ok: false, msg: '대상 장비를 찾을 수 없습니다.' };
-    const nextRow = ENHANCE_TABLE.find((r) => r.level === targetItem.enhanceLevel + 1);
-    if (!nextRow) return { ok: false, msg: '이미 최대 강화(+10)입니다!' };
-    const curStones = profile.enhanceStones ?? 0;
-    if (profile.gold < nextRow.goldCost || curStones < nextRow.stoneCost) {
-      return { ok: false, msg: '골드 또는 강화석이 부족합니다.' };
-    }
-
-    const effectiveRate = getEffectiveEnhanceSuccessRate(nextRow.successRate, targetItem.enhanceFailCount ?? 0);
-    const success = Math.random() * 100 < effectiveRate;
+    if (!profileRef.current) return { ok: false, msg: ENHANCE_REFUSALS.missing };
+    const tried = enhanceItem(profileRef.current, itemId, Math.random());
+    if (typeof tried === 'string') return { ok: false, msg: ENHANCE_REFUSALS[tried] };
+    setProfile(tried.profile);
     reportQuest('enhance_attempt');
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const updatedItem: EquipmentItem = {
-        ...targetItem,
-        enhanceLevel: success ? targetItem.enhanceLevel + 1 : targetItem.enhanceLevel,
-        enhanceFailCount: success ? 0 : (targetItem.enhanceFailCount ?? 0) + 1,
-      };
-      const nextGear = { ...createEmptyGear(), ...prev.equippedGear };
-      let nextInv = [...(prev.inventory ?? [])];
-      if (isEquipped) {
-        nextGear[targetItem.slot] = updatedItem;
-      } else {
-        nextInv = nextInv.map((i) => (i.id === itemId ? updatedItem : i));
-      }
-      return {
-        ...prev,
-        gold: prev.gold - nextRow.goldCost,
-        enhanceStones: (prev.enhanceStones ?? 0) - nextRow.stoneCost,
-        equippedGear: nextGear,
-        inventory: nextInv,
-      };
-    });
-
-    if (success) {
+    if (tried.success) {
       audioManager.playHeal();
-      return { ok: true, success: true, msg: `✨ 강화 성공! ${targetItem.name} (+${targetItem.enhanceLevel + 1})` };
+      return { ok: true, success: true, msg: `✨ 강화 성공! ${tried.item.name} (+${tried.item.enhanceLevel})` };
     }
     audioManager.playHit();
-    return {
-      ok: true,
-      success: false,
-      msg: `강화에 실패했지만 장비는 안전합니다. (다음 시도 성공률 +5% 보정 누적)`,
-    };
+    return { ok: true, success: false, msg: `강화에 실패했지만 장비는 안전합니다. (다음 시도 성공률 +${ENHANCE_FAIL_PITY_STEP}% 보정 누적)` };
   };
 
   const handleDismantleItem = (itemId: string) => {
-    if (!mayDo('dismantle')) return;
-    let dismantled = false;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const item = (prev.inventory ?? []).find((i) => i.id === itemId);
-      if (!item) return prev;
-      dismantled = true;
-      const conv = dismantleItems([item]);
-      return {
-        ...prev,
-        gold: prev.gold + conv.gold,
-        enhanceStones: (prev.enhanceStones ?? 0) + conv.stones,
-        inventory: (prev.inventory ?? []).filter((i) => i.id !== itemId),
-      };
-    });
-    if (dismantled) audioManager.playCoin();
+    if (mayDo('dismantle') && act((p) => dismantleItem(p, itemId))) audioManager.playCoin();
   };
 
   const handleBulkDismantle = (maxRarity: ItemRarity) => {
-    if (!mayDo('dismantle')) return;
-    const rank = ['common', 'uncommon', 'rare', 'epic'];
-    let dismantled = false;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const toDismantle: EquipmentItem[] = [];
-      const keep: EquipmentItem[] = [];
-      for (const item of prev.inventory ?? []) {
-        if (rank.indexOf(item.rarity) <= rank.indexOf(maxRarity)) {
-          toDismantle.push(item);
-        } else {
-          keep.push(item);
-        }
-      }
-      if (toDismantle.length === 0) return prev;
-      dismantled = true;
-      const conv = dismantleItems(toDismantle);
-      return {
-        ...prev,
-        gold: prev.gold + conv.gold,
-        enhanceStones: (prev.enhanceStones ?? 0) + conv.stones,
-        inventory: keep,
-      };
-    });
-    if (dismantled) audioManager.playCoin();
+    if (mayDo('dismantle') && act((p) => dismantleUpTo(p, maxRarity))) audioManager.playCoin();
   };
 
   const handleToggleAutoDismantle = (enabled: boolean) => {
@@ -1737,103 +1587,37 @@ export function App({ online }: AppProps) {
     dungeonSceneRef.current?.refreshHud();
   };
 
-  // Ranked the moment the boss falls, so the result screen already shows the board and closing the tab loses nothing.
+  // Ranked and paid the moment the boss falls, so closing the tab on the result screen loses nothing.
   const clearedSec = screen === 'boss' && bossHud?.status === 'victory' ? (bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1))) : null;
+  const [raidPaid, setRaidPaid] = useState(true);
   useEffect(() => {
-    if (clearedSec !== null && profile) recordClear(profile, clearedSec);
+    const drop = bossHud?.reward?.epicDrop;
+    if (clearedSec === null || !profile || !drop) return;
+    recordClear(profile, clearedSec);
+    // Ranking and quest progress count on every clear; loot only once per boss per week.
+    reportQuest('boss_raid_clear');
+    setRaidPaid(act((p) => claimRaidReward(p, selectedBossId, drop)));
     // Once per victory: the profile changes while the result screen is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearedSec]);
 
-  const handleExitBossRaid = (claimReward: boolean) => {
-    if (claimReward && bossHud?.status === 'victory' && bossHud.reward && profile) {
-      const r = bossHud.reward;
-      const clearSec = bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1));
-      setProfile((prev) => {
-        // Ranking and quest progress count on every clear; loot only once per boss per week.
-        if (!prev || !canClaimWeeklyReward(prev.raidRewardWeeks?.[selectedBossId])) return prev;
-        const gained = applyExpGain(prev.level, prev.exp, r.exp, prev.honorPoints);
-        const existingInv = prev.inventory ?? [];
-        const hasSpace = existingInv.length < BAG_MAX_SLOTS;
-        const mergedInv = hasSpace ? [...existingInv, r.epicDrop] : existingInv;
-        const overflowConv = hasSpace ? { gold: 0, stones: 0 } : dismantleItems([r.epicDrop]);
-        return {
-          ...prev,
-          title: '탐욕을 꺾은 자',
-          raidRewardWeeks: { ...prev.raidRewardWeeks, [selectedBossId]: getKstWeekKey() },
-          level: gained.level,
-          exp: gained.exp,
-          maxExp: gained.maxExp,
-          honorPoints: gained.honorPoints,
-          lastActiveAt: Date.now(),
-          gold: prev.gold + r.gold + overflowConv.gold,
-          starShards: prev.starShards + r.starShards,
-          enhanceStones: (prev.enhanceStones ?? 0) + r.enhanceStones + overflowConv.stones,
-          inventory: mergedInv,
-        };
-      });
-      reportQuest('boss_raid_clear');
-    }
+  const handleExitBossRaid = () => {
     setBossHud(null);
     setScreen('plaza');
   };
 
   const handleClaimAttendance = () => {
-    if (!mayDo('claimReward')) return;
-    const today = new Date().toISOString().slice(0, 10);
-    if (profile && profile.lastAttendanceDate !== today) reportQuest('attendance');
-    setProfile((prev) => {
-      if (!prev || prev.lastAttendanceDate === today) return prev;
-      const nextDay = ((prev.attendanceDays ?? 0) % 7) + 1;
-      const rew = ATTENDANCE_REWARDS[nextDay - 1];
-      audioManager.playCoin();
-      const withPotions = rew.potions ? adjustPotionStock(prev, 'hp_minor', rew.potions) : prev;
-      return {
-        ...withPotions,
-        attendanceDays: nextDay,
-        lastAttendanceDate: today,
-        gold: prev.gold + rew.gold,
-        enhanceStones: (prev.enhanceStones ?? 0) + rew.stones,
-        starShards: prev.starShards + rew.shards,
-      };
-    });
+    if (!mayDo('claimReward') || !act((p) => claimAttendance(p))) return;
+    reportQuest('attendance');
+    audioManager.playCoin();
   };
 
   const handleClaimOfflineReward = () => {
-    if (!mayDo('claimReward')) return;
-    if (!offlineRewardAvailable || !profile) return;
-    const reward = calculateOfflineReward(profile.level, offlinePendingSec);
-    setOfflinePendingSec(0);
-    if (reward.clampedSec < OFFLINE_REWARD_MIN_SEC) return;
-    const now = Date.now();
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const gained = applyExpGain(prev.level, prev.exp, reward.exp, prev.honorPoints);
-      audioManager.playHeal();
-      return {
-        ...prev,
-        level: gained.level,
-        exp: gained.exp,
-        maxExp: gained.maxExp,
-        honorPoints: gained.honorPoints,
-        lastActiveAt: now,
-        gold: prev.gold + reward.gold,
-        enhanceStones: (prev.enhanceStones ?? 0) + reward.enhanceStones,
-      };
-    });
+    if (mayDo('claimReward') && act(claimOfflineReward)) audioManager.playHeal();
   };
 
   const handleClaimWelcomeMail = () => {
-    if (!mayDo('claimReward')) return;
-    setProfile((prev) => {
-      if (!prev || prev.claimedMailIds?.includes(WELCOME_MAIL.id)) return prev;
-      audioManager.playCoin();
-      return {
-        ...prev,
-        starShards: prev.starShards + WELCOME_MAIL.starShards,
-        claimedMailIds: [...(prev.claimedMailIds ?? []), WELCOME_MAIL.id],
-      };
-    });
+    if (mayDo('claimReward') && act(claimWelcomeMail)) audioManager.playCoin();
   };
 
   const handleAdvanceClass = () => {
@@ -1915,19 +1699,11 @@ export function App({ online }: AppProps) {
 
   const handleSellEquipment = (item: EquipmentItem): { ok: boolean; msg: string } => {
     if (!mayDo('sellGear')) return { ok: false, msg: HUNTING_REFUSAL };
-    if (!profile?.inventory?.some((i) => i.id === item.id)) return { ok: false, msg: '이미 가방에 없는 장비입니다.' };
-    const { netGold } = computeMarketNetGold(appraiseMarketPrice(item));
-    const feePct = Math.round(MARKET_FEE_RATE * 100);
-    setProfile((prev) => {
-      if (!prev?.inventory?.some((i) => i.id === item.id)) return prev;
-      return {
-        ...prev,
-        gold: prev.gold + netGold,
-        inventory: (prev.inventory ?? []).filter((i) => i.id !== item.id),
-      };
-    });
+    const sold = profileRef.current && sellGear(profileRef.current, item.id);
+    if (!sold) return { ok: false, msg: '이미 가방에 없는 장비입니다.' };
+    setProfile(sold.profile);
     audioManager.playCoin();
-    return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 ${feePct}% 제외 +${netGold}G 수령.` };
+    return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 ${Math.round(MARKET_FEE_RATE * 100)}% 제외 +${sold.netGold}G 수령.` };
   };
 
   const handleGatherMaterials = (): { msg: string } => {
@@ -2044,7 +1820,7 @@ export function App({ online }: AppProps) {
             claimableQuests={claimableQuests}
             skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
             eventNotification={eventNotification}
-            mailNotification={offlineRewardAvailable || !!profile.letters?.some(l => !l.claimed && l.items.length)}
+            mailNotification={!!offlineReward || !profile.claimedMailIds?.includes(WELCOME_MAIL.id) || !!profile.letters?.some(l => !l.claimed && l.items.length)}
             onSendChat={handleSendChat}
             onEmote={handleEmote}
             onOpenWardrobe={() => setWardrobeOpen(true)}
@@ -2140,7 +1916,7 @@ export function App({ online }: AppProps) {
             profile={profile}
             hud={bossHud}
             leaderboard={raidLeaderboard}
-            rewardLocked={!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId])}
+            rewardLocked={!raidPaid}
             onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
             onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
             onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}
@@ -2233,7 +2009,7 @@ export function App({ online }: AppProps) {
             </div>
 
             <div className="bg-[#FBF9F4] border border-[#C2B59D] rounded p-3 text-xs text-[#4A3D2F] space-y-1">
-              <div>• <strong>보스 보상</strong>: 확정 희귀~영웅 장비 + 500G + 강화석 10개 + 칭호 <strong>「{BOSS_ROSTER[selectedBossId].rewardTitle}」</strong></div>
+              <div>• <strong>보스 보상</strong>: 확정 {RARITY_META[RAID_REWARD.gearRarity].label} 장비 + {RAID_REWARD.gold}G + 강화석 {RAID_REWARD.enhanceStones}개 + 별조각 {RAID_REWARD.starShards}개 + 칭호 <strong>「{BOSS_ROSTER[selectedBossId].rewardTitle}」</strong></div>
               {!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId]) && (
                 <div className="font-black text-[#C2410C]">이번 주 보상은 받았습니다. 월요일 0시(KST)까지는 기록 도전만 가능합니다.</div>
               )}
@@ -2389,7 +2165,7 @@ export function App({ online }: AppProps) {
 
       {mailOpen && (
         <PostOffice profile={profile} compose={atPostbox} save={setProfile} session={session} mayTransact={() => mayDo('mail')}
-          offlineReward={offlineRewardAvailable ? calculateOfflineReward(profile.level, offlinePendingSec) : null}
+          offlineReward={offlineReward}
           welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}
           onClaimWelcome={handleClaimWelcomeMail}

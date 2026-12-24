@@ -222,6 +222,8 @@ export interface CharacterProfile {
   attendanceDays?: number;
   lastAttendanceDate?: string;
   lastActiveAt?: number;
+  /** Seconds away whose reward still waits in the mailbox (see addTimeAway). */
+  offlinePendingSec?: number;
   /**
    * Per server-run hunt, the last kill whose reward this state includes (newest hunt last). Sent along with the save,
    * so the server marks them paid in the same write as the reward, and never stored in `profile`
@@ -456,7 +458,6 @@ export interface DungeonZoneDef {
   bossGold: number;
   targetExpPerMin: number;
   targetGoldPerHour: number;
-  dropSummary: string;
   bossTitle: string;
   isCultistZone?: boolean;
   /**

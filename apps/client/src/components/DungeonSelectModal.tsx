@@ -8,6 +8,7 @@ import {
   DUNGEON_ZONES,
   PARTY_MAX,
   STARTER_CLASSES,
+  zoneDropNames,
   type DungeonRoom,
   type DungeonZoneId,
   type EquipSlot,
@@ -334,7 +335,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                 </button>
                 {dropsOpen && (
                   <div className="ds-drop-list">
-                    {zone.dropSummary.split(' · ').map((name) => (
+                    {zoneDropNames(zone).map((name) => (
                       <div key={name}>{name}</div>
                     ))}
                   </div>

@@ -6,8 +6,8 @@ import {
   MP_REGEN_PER_SEC,
   POTION_COOLDOWN_SEC,
   POTION_DEFS,
+  RAID_REWARD,
   migratePotionsV1,
-  STARTER_CLASSES,
   BASE_CRIT_DAMAGE_MULT,
   computeCharacterStats,
   resolveLoadoutDefs,
@@ -55,7 +55,6 @@ export interface BossRaidHudSnapshot {
   clearTimeSec?: number;
   reward?: {
     gold: number;
-    exp: number;
     starShards: number;
     enhanceStones: number;
     epicDrop: EquipmentItem;
@@ -708,11 +707,10 @@ export class BossRaidScene {
       this.spawnSparkBurst(this.bossX, this.bossY - 70, 0xfde047, 36);
       audioManager.playCoin();
       this.rewardData = {
-        gold: 500,
-        exp: 240,
-        starShards: 6,
-        enhanceStones: 10,
-        epicDrop: rollEquipmentDropForLevel(Math.max(1, this.profile.level), true, { forceRarity: 'epic' }),
+        gold: RAID_REWARD.gold,
+        starShards: RAID_REWARD.starShards,
+        enhanceStones: RAID_REWARD.enhanceStones,
+        epicDrop: rollEquipmentDropForLevel(Math.max(1, this.profile.level), true, { forceRarity: RAID_REWARD.gearRarity }),
       };
       this.emitHud();
     }

@@ -5,11 +5,26 @@
 
 ---
 
+### 2026-12-24 · App.tsx 나누기 (`work/app-split`)
+
+> 작업 브랜치 `work/app-split` (`work/load-test` 위). `main` 병합·배포 전. 서버와 저장 형식 변경 없음.
+
+- **구조**: 2,222줄이던 `App.tsx`를 980줄쯤으로 줄이고 기능별로 `apps/client/src/app/`에 나눴다. 동작은 그대로다.
+  - `core.ts` 여러 기능이 함께 쓰는 값의 모양 · `localSave.ts` 데모 저장 불러오기 · `useStage.ts` 화면 크기 · `useGameScenes.ts` 그림(2.5D/2D) 띄우고 내리기
+  - `useHunting.ts` 사냥·매칭·방 · `useCombatUiHidden.ts` Tab 숨김 · `usePlazaPlace.ts` 광장·여관 방·생활 필드 이동
+  - `useCharacterActions.ts` 장비·상점·보상 버튼 · `useSkillBook.ts` · `useQuestLog.ts` · `useLifeSkills.ts` · `useChatLog.ts` · `usePlayerRelations.ts`
+  - 보스 고르는 창은 `components/BossLobby.tsx`.
+- **새 기능을 붙일 때**: 화면 상태만 `App.tsx`에 두고, 규칙은 `packages/shared`, 버튼 처리는 `app/`의 해당 파일에 넣는다.
+- 세 군데에 복사돼 있던 "3D가 안 되면 기존 광장으로" 처리를 하나로 합쳤다.
+- **여관 문구**: 방을 빌릴 수 있는데 창을 연 직후 "오늘은 방을 빌렸어요"가 잠깐 보이던 것을 고쳤다.
+- 동접 테스트 문서 번호가 겹쳐 `30-load-test.md`로 바꿨다.
+- **검증**: 전체 테스트 통과. 데모와 로컬 비공개 서버에서 창 13종, 생활 필드 4곳, 사냥(광장 왕복·새로고침 뒤 이어하기·종료), 보스 입장·퇴장, 채널 이동, 여관을 확인했다.
+
 ### 2026-12-24 · 동접 테스트와 서버 최적화 (`work/load-test`)
 
 > 작업 브랜치 `work/load-test` (`work/bug-sweep` 위). `main` 병합·배포 전. DB 구조 변경 없음.
 
-- **가짜 유저 테스트**: `npm run test:load`. 임시 DB와 서버를 내 컴퓨터에 띄우고 40·120·300명을 접속시켜 잰다. 결과와 한계는 `docs/28-load-test.md`.
+- **가짜 유저 테스트**: `npm run test:load`. 임시 DB와 서버를 내 컴퓨터에 띄우고 40·120·300명을 접속시켜 잰다. 결과와 한계는 `docs/30-load-test.md`.
 - **저장**: 저장 한 번마다 캐릭터 전체를 DB에서 두 번 다시 읽던 것을 비교에 필요한 값만 읽게 했다.
 - **접속 확인**: 30초마다 한 명씩 캐릭터 전체를 읽던 것을 모두 합쳐 작은 조회 한 번으로 바꿨다.
 - **광장 위치 메시지**: 긴 이름표 대신 짧은 번호와 숫자만 보낸다. 새로고침하지 않은 옛 화면에는 예전 형식을 계속 보낸다.

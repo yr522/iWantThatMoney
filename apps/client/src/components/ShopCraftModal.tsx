@@ -116,7 +116,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         : potionBlock === 'full'
           ? '더 이상 보유할 수 없습니다.'
           : potionBlock === 'materials'
-            ? '재료가 부족합니다. 요리 탭에서 채집할 수 있습니다.'
+            ? '재료가 부족합니다.'
             : '제작 가능합니다.';
 
     return (

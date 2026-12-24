@@ -24,14 +24,18 @@ export function listAccounts(db: Database) {
     .orderBy(accounts.createdAt);
 }
 
+/** `player`: a nickname, an account id, or the character id shown in `reports`, which also finds deleted characters. */
 async function accountOf(db: Database, player: string): Promise<string> {
   if (UUID_RE.test(player)) {
     const [account] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, player));
     if (account) return account.id;
+    const [character] = await db.select({ accountId: characters.accountId, former: characters.formerAccountId }).from(characters).where(eq(characters.id, player));
+    const owner = character?.accountId ?? character?.former;
+    if (owner) return owner;
   }
   const key = normalizeNickname(player)?.key ?? '';
   const [row] = await db.select({ id: characters.accountId }).from(characters).where(eq(characters.nicknameKey, key));
-  if (!row) throw new Error('no such player');
+  if (!row?.id) throw new Error('no such player');
   return row.id;
 }
 

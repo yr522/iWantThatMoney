@@ -8,7 +8,7 @@ import {
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
 import { ensureFarmPlotsInitialized, forgetOldFarmActions, sweepFarm } from '../src/private/farm.js';
-import { accounts, characters, farmActions, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { accounts, characterArt, characters, farmActions, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
 import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
@@ -204,6 +204,152 @@ describe('characters and recovery', () => {
     await setBlocked(server.db, '로그아웃', true, 5);
     assert.equal((await call('/api/me', { cookie: again.cookie })).status, 401);
     assert.equal((await call('/api/auth/recover', { body: { code: again.body.recoveryCode } })).status, 403);
+  });
+});
+
+describe('character deletion', () => {
+  before(() => restart({ matchMs: 100 }));
+  beforeEach(reset);
+  after(() => restart({}));
+  const remove = (cookie: string, characterId: string, nickname: string) => call('/api/character/delete', { cookie, body: { characterId, nickname } });
+  const make = (cookie: string, nickname: string) => call('/api/character', { cookie, body: { nickname, classId: 'mage', appearance: {} } });
+
+  it('needs the right name, signs the other tab out and frees the account and the name', async () => {
+    const p = await newPlayer('지울이');
+    const other = await newPlayer('남는이');
+    const { id } = p.character.profile;
+    const socket = await connect(p.cookie, await play(p.cookie));
+    assert.equal((await call('/api/character/delete', { body: { characterId: id, nickname: '지울이' } })).status, 401);
+    assert.equal((await remove(p.cookie, id, '지울')).body.error, 'wrong_nickname');
+    assert.equal((await remove(other.cookie, id, '지울이')).body.error, 'no_character');
+    assert.equal((await call('/api/me', { cookie: p.cookie })).body.character.profile.id, id);
+
+    assert.equal((await remove(p.cookie, id, ' 지울이 ')).status, 200);
+    await until(() => socket.closeCode !== 0);
+    assert.equal(socket.closeCode, 4002);
+    assert.equal((await call('/api/me', { cookie: p.cookie })).body.character, null, 'still signed in, without a character');
+    assert.equal((await call('/api/play/start', { cookie: p.cookie, body: {} })).body.error, 'no_character');
+
+    const again = await make(p.cookie, '지울이');
+    assert.equal(again.status, 201);
+    const fresh = again.body.character.profile;
+    assert.ok(fresh.id !== id && fresh.level === 1);
+    // A late repeat of the first request must not touch the new character.
+    assert.equal((await remove(p.cookie, id, '지울이')).body.error, 'no_character');
+    assert.equal((await call('/api/me', { cookie: p.cookie })).body.character.profile.id, fresh.id);
+    const joined = await connect(p.cookie, await play(p.cookie));
+    assert.equal(joined.of('welcome').length, 1);
+    await setBlocked(server.db, id, true, 5);
+    assert.equal((await call('/api/me', { cookie: p.cookie })).status, 401, 'a reported character still leads to its account');
+  });
+
+  it('gives back farm plots, the inn room, pictures and the place in the ranking', async () => {
+    await ensureFarmPlotsInitialized(server.db);
+    const p = await newPlayer('부자');
+    const other = await newPlayer('이웃');
+    const { id } = p.character.profile;
+    const now = new Date();
+    await server.db.update(farmPlots).set({ ownerId: id, purchasedAt: now, lastOwnerActionAt: now }).where(eq(farmPlots.plotIndex, 3));
+    await server.db.update(farmTiles).set({ tilled: true, grade: 2, cropId: 'sun_wheat', plantedAt: now }).where(eq(farmTiles.plotIndex, 3));
+    await server.db.insert(characterArt).values({ characterId: id, kind: 'portrait', image: 'AAAA' });
+    const playId = await play(p.cookie);
+    assert.equal((await call('/api/raid/clear', { cookie: p.cookie, body: { playId, bossId: 'rubric', seconds: 300 } })).body.entries.length, 1);
+    const renter = await connect(p.cookie, playId);
+    const guest = await connect(other.cookie, await play(other.cookie));
+    renter.tell({ type: 'inn_rent', room: 2, hours: 1 });
+    await until(() => renter.of('place').length > 0);
+    guest.tell({ type: 'inn_enter', room: 2 });
+    await until(() => guest.of('place').length > 0);
+
+    assert.equal((await remove(p.cookie, id, '부자')).status, 200);
+    await until(() => guest.of('place').length > 1);
+    assert.equal(guest.of('place').at(-1).room ?? null, null, 'the guest is back outside');
+    const [plot] = await server.db.select().from(farmPlots).where(eq(farmPlots.plotIndex, 3));
+    assert.deepEqual([plot.ownerId, plot.lastOwnerActionAt], [null, null]);
+    for (const t of await server.db.select().from(farmTiles).where(eq(farmTiles.plotIndex, 3))) assert.deepEqual([t.tilled, t.grade, t.cropId], [false, 0, null]);
+    assert.equal((await server.db.select().from(characterArt)).length, 0);
+    assert.equal((await call('/api/raid/rubric', { cookie: other.cookie })).body.entries.length, 0);
+    const [rental] = await server.db.select().from(innRentals);
+    assert.ok(rental.endsAt.getTime() <= Date.now());
+    guest.tell({ type: 'inn_rent', room: 2, hours: 1 });
+    await until(() => guest.of('place').length > 2);
+    assert.equal(guest.of('place').at(-1).room.owner, '이웃');
+  });
+
+  it('keeps letters it sent, and refuses letters to it without taking the items', async () => {
+    const p = await newPlayer('보낸이');
+    const other = await newPlayer('받는이');
+    const write = async (from: typeof p, to: string) => {
+      const me = (await call('/api/me', { cookie: from.cookie })).body.character;
+      return call('/api/mail/send', { cookie: from.cookie, body: { playId: await play(from.cookie), version: me.version, sendKey: crypto.randomUUID(), draft: { to, title: '안녕', body: '잘 지내', paper: 'plain', items: [] } } });
+    };
+    assert.equal((await write(p, '받는이')).status, 200);
+    assert.equal((await remove(p.cookie, p.character.profile.id, '보낸이')).status, 200);
+    const inbox = (await call('/api/mail', { cookie: other.cookie })).body.letters;
+    assert.deepEqual(inbox.map((l: any) => [l.from, l.title]), [['보낸이', '안녕']]);
+    const refused = await write(other, '보낸이');
+    assert.deepEqual([refused.status, refused.body.error], [400, 'no_recipient']);
+  });
+
+  it('refuses a letter that was waiting while its recipient was deleted', async () => {
+    const p = await newPlayer('곧삭제');
+    const other = await newPlayer('발신');
+    const { id } = p.character.profile;
+    const playId = await play(other.cookie);
+    let late!: Promise<Reply>;
+    await server.db.transaction(async (tx) => {
+      await tx.select().from(characters).where(eq(characters.id, id)).for('update');
+      late = call('/api/mail/send', { cookie: other.cookie, body: { playId, version: 1, sendKey: crypto.randomUUID(), draft: { to: '곧삭제', title: '늦은', body: '편지', paper: 'plain', items: [] } } });
+      await wait(200);
+      const [{ accountId }] = await tx.select().from(characters).where(eq(characters.id, id));
+      await tx.update(characters).set({ accountId: null, nicknameKey: null, formerAccountId: accountId, deletedAt: new Date() }).where(eq(characters.id, id));
+    });
+    assert.equal((await late).body.error, 'no_recipient');
+    assert.equal((await server.db.select().from(letters)).length, 0);
+  });
+
+  it('does not block with the farm sweep writing its owner a warning', async () => {
+    await ensureFarmPlotsInitialized(server.db);
+    const p = await newPlayer('농장주');
+    const { id } = p.character.profile;
+    await server.db.update(farmPlots).set({ ownerId: id, purchasedAt: new Date(), lastOwnerActionAt: new Date() }).where(eq(farmPlots.plotIndex, 5));
+    let late!: Promise<Reply>;
+    await server.db.transaction(async (tx) => {
+      await tx.update(farmPlots).set({ warn3SentAt: new Date() }).where(eq(farmPlots.plotIndex, 5));
+      late = remove(p.cookie, id, '농장주');
+      await wait(200);
+      await tx.insert(letters).values({ senderId: id, recipientId: id, sendKey: crypto.randomUUID(), title: '경고', body: '', paper: 'plain', items: [] });
+    });
+    assert.equal((await late).status, 200);
+    assert.equal((await server.db.select().from(farmPlots).where(eq(farmPlots.plotIndex, 5)))[0].ownerId, null);
+  });
+
+  it('leaves no inn room to a character deleted while it rented', async () => {
+    const p = await newPlayer('투숙객');
+    const { id } = p.character.profile;
+    const renter = await connect(p.cookie, await play(p.cookie));
+    let late!: Promise<Reply>;
+    await server.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(720501)`);
+      late = remove(p.cookie, id, '투숙객');
+      await wait(150);
+      renter.tell({ type: 'inn_rent', room: 1, hours: 1 });
+      await wait(150);
+    });
+    assert.equal((await late).status, 200);
+    await wait(150);
+    assert.equal((await server.db.select().from(innRentals)).length, 0);
+  });
+
+  it('does not let one account delete again and again', async () => {
+    const p = await newPlayer('반복영');
+    let { id } = p.character.profile;
+    for (const [i, name] of ['반복영', '반복일', '반복이'].entries()) {
+      if (i) id = (await make(p.cookie, name)).body.character.profile.id;
+      assert.equal((await remove(p.cookie, id, name)).status, 200);
+    }
+    id = (await make(p.cookie, '반복삼')).body.character.profile.id;
+    assert.equal((await remove(p.cookie, id, '반복삼')).status, 429);
   });
 });
 

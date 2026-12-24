@@ -180,6 +180,16 @@ const resetTiles = (tx: Tx, plotIndex: number) =>
     .set({ tilled: false, grade: 0, failCount: 0, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 })
     .where(eq(farmTiles.plotIndex, plotIndex));
 
+/** Gives back every plot of a character that is being deleted. */
+export async function releasePlots(tx: Tx, ownerId: string): Promise<void> {
+  const freed = await tx
+    .update(farmPlots)
+    .set({ ownerId: null, purchasedAt: null, lastOwnerActionAt: null, warn3SentAt: null, warn1SentAt: null })
+    .where(eq(farmPlots.ownerId, ownerId))
+    .returning({ plotIndex: farmPlots.plotIndex });
+  for (const { plotIndex } of freed) await resetTiles(tx, plotIndex);
+}
+
 export function createFarm(options: { rng?: () => number } = {}) {
   const rng = options.rng ?? Math.random;
   /** Helper EXP: a burst of 20 waterings, then one per 30 s. Waterings beyond that still work but give no EXP. */

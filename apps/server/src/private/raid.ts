@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { RAID_RANK_SIZE, getKstWeekKey, type BossId, type RaidRanking } from '@moratorium/shared';
 import { withActivePlay } from './characters.js';
 import type { Database } from './db/client.js';
@@ -10,7 +10,7 @@ export async function raidRanking(db: Database, bossId: BossId, selfId: string |
     .select({ id: characters.id, nickname: characters.nickname, classId: sql<string>`${characters.profile}->>'classId'`, ms: raidRecords.clearMs })
     .from(raidRecords)
     .innerJoin(characters, eq(characters.id, raidRecords.characterId))
-    .where(and(eq(raidRecords.bossId, bossId), eq(raidRecords.week, getKstWeekKey())))
+    .where(and(eq(raidRecords.bossId, bossId), eq(raidRecords.week, getKstWeekKey()), isNull(characters.deletedAt)))
     .orderBy(asc(raidRecords.clearMs), asc(raidRecords.achievedAt))
     .limit(RAID_RANK_SIZE);
   return { bossId, entries: rows.map(({ id, nickname, classId, ms }) => ({ nickname, classId, clearTimeSec: ms / 1000, isSelf: id === selfId })) };

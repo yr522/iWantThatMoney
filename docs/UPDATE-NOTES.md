@@ -1,9 +1,23 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-24 · 로딩 줄이기와 로딩 화면. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-24 · 캐릭터 삭제. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
+
+### 2026-12-24 · 캐릭터 삭제 (`work/character-delete`)
+
+> 작업 브랜치 `work/character-delete` (`6672838` 기준). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 변경: `0008_character_delete`.
+
+- **접속 화면**: "캐릭터 삭제"를 누르고 캐릭터 이름을 그대로 입력하면 삭제된다. 계정과 복구 코드는 그대로라서 바로 새 캐릭터를 만들고, 쓰던 이름도 다시 쓸 수 있다. 공개 데모에는 없다.
+- **사라지는 것**: 레벨·장비·골드, 받지 않은 편지, 직접 올린 그림, 보스 순위 기록. 농장 부지는 환불 없이 매물로 돌아가고, 빌린 여관 방은 바로 비며 안에 있던 손님은 밖으로 나온다.
+- **남는 것**: 다른 사람에게 보낸 편지와 신고 기록. DB의 캐릭터 행도 계정에서 떼어 낸 채 남긴다(`deleted_at`, `former_account_id`). 유저가 되돌리는 기능은 없다.
+- 다른 탭에서 플레이 중이면 그 탭의 사냥과 연결이 끝난다.
+- 삭제는 계정마다 연속 3번까지, 그 뒤로는 한 시간에 한 번 할 수 있다(서버를 다시 켜면 초기화).
+- 삭제하고 새로 만든 캐릭터는 id가 다르다. 신고당한 사람이 캐릭터를 지웠으면 `reports`에 나오는 캐릭터 id로 계정을 차단한다. 다른 유저가 해 둔 차단은 새 캐릭터에 이어지지 않는다.
+- **코드**: `characterDeletion.ts`, `components/DeleteCharacter.tsx`.
+- **코덱스 검토 3건**: 농장 경고 편지와 동시에 삭제할 때 막히던 것, 방을 빌리는 순간 삭제하면 방이 남던 것을 고쳤다. 남은 한 건: 전송이 끊긴 편지를 다시 보내기 전에 받는 사람이 이름을 바꾸거나 캐릭터를 지우고, 다른 사람이 그 이름을 쓰면 그 사람에게 간다. 이름 변경에도 있던 문제라 이번에는 고치지 않았다.
+- **검증**: 전체 테스트 통과(삭제 테스트 7개 추가). 로컬 비공개 서버에서 만들기 → 삭제 → 같은 이름으로 다시 만들기 → 광장 입장과 폰 크기 화면을 확인했다.
 
 ### 2026-12-24 · 로딩 줄이기와 로딩 화면 (`work/loading`)
 

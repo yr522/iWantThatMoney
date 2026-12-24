@@ -176,7 +176,7 @@ export async function createCharacter(db: Database, token: string | undefined, i
 }
 
 /** Makes the calling tab the only one allowed to change the character. */
-export async function startPlay(db: Database, token: string | undefined): Promise<{ playId: string; character: Character; offlineSec: number }> {
+export async function startPlay(db: Database, token: string | undefined): Promise<{ playId: string; accountId: string; character: Character; offlineSec: number }> {
   return withLockedSession(db, token, async (tx, accountId) => {
     const [before] = await tx
       .select({ offlineSec: sql<number>`greatest(0, extract(epoch from now() - ${characters.lastSeenAt}))::int` })
@@ -191,7 +191,7 @@ export async function startPlay(db: Database, token: string | undefined): Promis
       .set({ activePlayId: playId })
       .where(eq(characters.accountId, accountId))
       .returning();
-    return { playId, character, offlineSec: before.offlineSec };
+    return { playId, accountId, character, offlineSec: before.offlineSec };
   });
 }
 
@@ -217,7 +217,7 @@ export async function stillPlaying(db: Database, players: ReadonlyArray<{ tokenH
 /** Session and character in one snapshot, only if `playId` is the tab allowed to play right now. */
 export async function findActivePlay(db: Database, tokenHash: string, playId: string) {
   const [row] = await db
-    .select({ character: characters, expiresAt: sessions.expiresAt })
+    .select({ accountId: sessions.accountId, character: characters, expiresAt: sessions.expiresAt })
     .from(sessions)
     .innerJoin(accounts, eq(accounts.id, sessions.accountId))
     .innerJoin(characters, eq(characters.accountId, accounts.id))

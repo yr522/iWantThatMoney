@@ -45,7 +45,7 @@ DB가 없다. `apps/server/src/index.ts`가 모든 캐릭터를 `data/profiles.j
 | `accounts` | `id uuid PK`, `recovery_hash UNIQUE NOT NULL`, `status` |
 | `invites` | `code_hash PK`, `used_by FK UNIQUE`, `expires_at`. 가입과 같은 트랜잭션에서 소모 |
 | `sessions` | `token_hash PK`, `account_id FK`, `expires_at`, `revoked_at` |
-| `characters` | `id uuid PK`, `account_id FK UNIQUE`, `nickname_key UNIQUE`, `version`, `last_save_id`, `active_play_id`, `schema_version`, `profile jsonb`(퀘스트 포함) |
+| `characters` | `id uuid PK`, `account_id FK UNIQUE`, `nickname_key UNIQUE`, `version`, `last_save_id`, `active_play_id`, `schema_version`, `profile jsonb`(퀘스트 포함), `deleted_at`·`former_account_id`. 유저가 삭제하면 `account_id`와 `nickname_key`를 비우고 행은 남긴다 |
 | `letters` | `sender_id`·`recipient_id FK`, `send_key`, `items jsonb`, `claimed_at`, `deleted_at`. `UNIQUE(sender_id, send_key)`, 수신자·날짜 인덱스 |
 | `world_state` | `key PK`, `value bigint CHECK >= 0` |
 

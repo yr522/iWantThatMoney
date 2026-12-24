@@ -16,6 +16,8 @@ export interface VfxContext {
   laneBottom: number;
   /** top edge of the visible world, for beams that reach off-screen */
   viewTop: number;
+  /** true when rendering inside a Three.js PerspectiveCamera 3D scene (XZ floor, Y-up) */
+  is3D?: boolean;
 }
 
 export interface VfxEffect {
@@ -312,9 +314,9 @@ function boxSpan(box: SkillHitbox25D) {
 }
 
 /** 나비 떼 습격: a sweeping purple/black/white ribbon arc and a rushing swarm of flapping butterflies. */
-function butterflySwarm(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
+function butterflySwarm(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, -ev.y, 0);
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   root.scale.x = ev.facing;
   const { maxX, halfZ } = boxSpan(ev.hitbox);
   const hits = Math.max(1, ev.hits);
@@ -397,8 +399,9 @@ function butterflySwarm(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect
         f.b.group.visible = true;
         const k = ease(lt / 0.34);
         const x = 6 + (f.endX - 6) * k + Math.max(0, lt - 0.34) * 60;
-        const y = -f.z + f.h + Math.sin(lt * 9 + f.wob) * 9;
-        f.b.group.position.set(x, y, 0);
+        const bob = Math.sin(lt * 9 + f.wob) * 9;
+        if (ctx.is3D) f.b.group.position.set(x, f.h + bob, f.z * 1.35);
+        else f.b.group.position.set(x, -f.z + f.h + bob, 0);
         f.b.group.rotation.z = -0.25 + Math.sin(lt * 7 + f.wob) * 0.2;
         flap(f.b, lt, 34, clamp(lt / 0.05, 0, 1) * fadeOut(lt, 0.42, 0.62) * out);
       }
@@ -570,10 +573,16 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
     },
     1,
   );
-  rose.position.set(cx, -laneMid, 0);
+  if (ctx.is3D) {
+    rose.rotation.x = -Math.PI / 2;
+    rose.scale.y = 1.35;
+    rose.position.set(cx, 2, 0);
+  } else {
+    rose.position.set(cx, -laneMid, 0);
+  }
 
   const beamTop = ctx.viewTop - 40;
-  const beamH = Math.max(200, laneMid - beamTop) * 2; // plane is centred; the lower half is cut by the shader
+  const beamH = ctx.is3D ? 560 : Math.max(200, laneMid - beamTop) * 2; // plane is centred; the lower half is cut by the shader
   const r = rng(ev.x * 0.61 + ev.y);
   const beamCount = 5;
   const beams = Array.from({ length: beamCount }, (_, i) => {
@@ -581,10 +590,17 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
     const w = 30 + r() * 14;
     const m = shaderPlane(root, w, beamH, BEAM_FS, { color: col(colr), core: col(C.white) }, 3);
     const bx = minX + 26 + ((spanW - 52) * (i + 0.5)) / beamCount + (r() - 0.5) * 20;
-    const groundY = -(laneMid + (r() - 0.5) * laneDepth * 0.5);
-    m.position.set(bx, groundY, 0);
-    const foot = shaderPlane(root, w * 2.4, w * 0.8, PULSE_FS, { radius: { value: 0.3 }, color: col(colr), core: col(C.white) }, 2);
-    foot.position.set(bx, groundY, 0);
+    const foot = shaderPlane(root, w * 2.4, ctx.is3D ? w * 2.4 : w * 0.8, PULSE_FS, { radius: { value: 0.3 }, color: col(colr), core: col(C.white) }, 2);
+    if (ctx.is3D) {
+      const bz = (r() - 0.5) * laneDepth * 0.65 * 1.35;
+      m.position.set(bx, 0, bz);
+      foot.rotation.x = -Math.PI / 2;
+      foot.position.set(bx, 2, bz);
+    } else {
+      const groundY = -(laneMid + (r() - 0.5) * laneDepth * 0.5);
+      m.position.set(bx, groundY, 0);
+      foot.position.set(bx, groundY, 0);
+    }
     return { m, foot, wave: i % hits, w };
   });
 
@@ -592,8 +608,9 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
   const shards = Array.from({ length: 34 }, (_, i) => ({
     m: mesh(root, shardGeo, [C.witch, C.yellow, C.blue, C.white][i % 4], 1, 4),
     x: minX + r() * spanW,
-    y0: -(beamTop + 40 + r() * (laneMid - beamTop) * 0.5),
-    ground: -(laneMid + (r() - 0.5) * laneDepth * 0.8),
+    y0: ctx.is3D ? 260 + r() * 140 : -(beamTop + 40 + r() * (laneMid - beamTop) * 0.5),
+    ground: ctx.is3D ? 2 : -(laneMid + (r() - 0.5) * laneDepth * 0.8),
+    z: ctx.is3D ? (r() - 0.5) * laneDepth * 0.8 * 1.35 : 0,
     vx: (r() - 0.5) * 40,
     spin: (r() - 0.5) * 16,
     delay: (i % hits) * ev.intervalSec + 0.04 + r() * 0.2,
@@ -632,7 +649,7 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
         s.m.visible = true;
         const y = s.y0 - 260 * lt - 420 * lt * lt;
         const landed = y <= s.ground;
-        s.m.position.set(s.x + s.vx * lt, Math.max(y, s.ground), 0);
+        s.m.position.set(s.x + s.vx * lt, Math.max(y, s.ground), s.z);
         s.m.rotation.z = s.spin * lt;
         (s.m.material as THREE.MeshBasicMaterial).opacity = (landed ? 0 : 1) * out;
       }
@@ -659,11 +676,16 @@ const MIST_FS = /* glsl */ `
 `;
 
 /** 나비 흩어짐: butterflies burst from the origin; a lavender fragrance mist lingers there. */
-function scatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>): VfxEffect {
+function scatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, -ev.y, 0);
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   const duration = 1.4;
-  const mist = shaderPlane(root, ev.radius * 2, ev.radius * 2 * (1 / 1.35), MIST_FS, { color: col(C.lavender), core: col(C.white) }, 0);
+  const mistH = ctx.is3D ? ev.radius * 2 : ev.radius * 2 * (1 / 1.35);
+  const mist = shaderPlane(root, ev.radius * 2, mistH, MIST_FS, { color: col(C.lavender), core: col(C.white) }, 0);
+  if (ctx.is3D) {
+    mist.rotation.x = -Math.PI / 2;
+    mist.position.y = 2;
+  }
   const outerG = wingGeo(14);
   const innerG = wingGeo(8);
   const r = rng(ev.x + ev.y * 0.3);
@@ -712,9 +734,9 @@ const VINE_FS = /* glsl */ `
 `;
 
 /** 고목의 덩굴: gnarled dark vines rise in sequence along the hitbox, thorned, with glowing purple buds. */
-function vines(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
+function vines(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, -ev.y, 0);
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   root.scale.x = ev.facing;
   const { maxX, halfZ } = boxSpan(ev.hitbox);
   const hits = Math.max(1, ev.hits);
@@ -738,10 +760,17 @@ function vines(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       pts.push(new THREE.Vector2(Math.sin(u * 3.2 + seed) * 9 * u + lean * u * u, u * height));
     }
     const group = new THREE.Group();
-    group.position.set(x, -z, -z * 0.001);
+    if (ctx.is3D) group.position.set(x, 0, z * 1.35);
+    else group.position.set(x, -z, -z * 0.001);
     root.add(group);
     const crack = mesh(group, crackG, C.violetDark, 0.55, 1);
-    crack.scale.set(18, 6, 1);
+    if (ctx.is3D) {
+      crack.rotation.x = -Math.PI / 2;
+      crack.position.y = 2;
+      crack.scale.set(18, 18, 1);
+    } else {
+      crack.scale.set(18, 6, 1);
+    }
     const stem = new THREE.Mesh(
       ribbonGeo(pts, 16, 2.5),
       shaderMat(VINE_FS, { grow: { value: 0 }, cWood: col(C.wood), cLight: col(C.woodLight), cGlow: col(C.witch) }, RIBBON_VS),
@@ -829,19 +858,23 @@ const POOL_FS = /* glsl */ `
 `;
 
 /** 향기 웅덩이: persistent elliptical pool matching the ground ellipse that hits, with rising pollen motes. */
-function pool(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEffect {
+function pool(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, -ev.y, 0);
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   const duration = Math.max(0.3, ev.sec);
   const tick = ev.tickSec && ev.tickSec > 0 ? ev.tickSec : 0.8;
   const plane = shaderPlane(
     root,
     ev.radius * 2,
-    ev.radiusZ * 2,
+    ctx.is3D ? ev.radiusZ * 2 * 1.35 : ev.radiusZ * 2,
     POOL_FS,
     { pulse: { value: 0 }, cDark: col(C.violetDark), cPurple: col(C.purple), cLav: col(C.lavender), cWhite: col(C.white) },
     0,
   );
+  if (ctx.is3D) {
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.y = 2;
+  }
   const r = rng(ev.x + ev.y * 0.7);
   const moteG = diamondGeo(4, 6);
   const motes = Array.from({ length: 20 }, (_, i) => {
@@ -867,7 +900,8 @@ function pool(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEffect {
       plane.scale.setScalar(0.85 + 0.15 * ease(t / 0.3));
       for (const m of motes) {
         const ph = (t * 0.55 + m.off) % 1;
-        m.m.position.set(m.x + Math.sin(ph * 6 + m.off * 9) * 4, m.y + ph * m.rise, 0);
+        if (ctx.is3D) m.m.position.set(m.x + Math.sin(ph * 6 + m.off * 9) * 4, ph * m.rise, m.y * 1.35);
+        else m.m.position.set(m.x + Math.sin(ph * 6 + m.off * 9) * 4, m.y + ph * m.rise, 0);
         m.m.rotation.z = ph * 6;
         (m.m.material as THREE.MeshBasicMaterial).opacity = Math.sin(ph * Math.PI) * 0.9 * op;
       }
@@ -885,14 +919,14 @@ export function createWitchEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect
     case 'bloom':
       return bloom(ev);
     case 'cast':
-      if (ev.vfxId === 'witch_butterfly') return butterflySwarm(ev);
+      if (ev.vfxId === 'witch_butterfly') return butterflySwarm(ev, ctx);
       if (ev.vfxId === 'witch_stained_glass') return stainedGlass(ev, ctx);
-      if (ev.vfxId === 'witch_vines') return vines(ev);
+      if (ev.vfxId === 'witch_vines') return vines(ev, ctx);
       return null;
     case 'scatter':
-      return ev.vfxId === 'witch_scatter' ? scatter(ev) : null;
+      return ev.vfxId === 'witch_scatter' ? scatter(ev, ctx) : null;
     case 'zone':
-      return ev.vfxId === 'witch_pool' ? pool(ev) : null;
+      return ev.vfxId === 'witch_pool' ? pool(ev, ctx) : null;
     default:
       return null;
   }

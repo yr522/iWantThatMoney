@@ -12,7 +12,7 @@ import { PIXI_CURSORS } from '../cursors';
 import { DungeonScene } from '../game/DungeonScene';
 import { HuntSession } from '../hunt/huntSession';
 import { BossRaidScene } from '../game/BossRaidScene';
-import type { PracticeScene } from '../game/PracticeScene';
+import type { PracticeSceneController } from '../game/Practice3DScene';
 import type { StageViewportMetrics } from '../game/viewport';
 import { PlazaNetworkClient } from '../network/plazaClient';
 import type { usePlazaPlace } from './usePlazaPlace';
@@ -38,7 +38,7 @@ interface SceneParts {
   plazaSceneRef: RefObject<PlazaSceneController | null>;
   dungeonSceneRef: RefObject<DungeonScene | null>;
   bossSceneRef: RefObject<BossRaidScene | null>;
-  practiceSceneRef: RefObject<PracticeScene | null>;
+  practiceSceneRef: RefObject<PracticeSceneController | null>;
   plazaReadyRef: RefObject<boolean>;
   plazaModalOpenRef: RefObject<boolean>;
   netRef: RefObject<PlazaNetworkClient | null>;
@@ -46,13 +46,14 @@ interface SceneParts {
   plazaOptions: () => PlazaSceneOptions;
   dungeonScene: (app: PIXI.Application, hunt: HuntSession) => DungeonScene;
   bossScene: (app: PIXI.Application) => BossRaidScene;
-  practiceScene: (app: PIXI.Application) => PracticeScene;
+  practiceScene: (app: PIXI.Application) => PracticeSceneController;
+  practice3DScene: (host: HTMLElement) => Promise<PracticeSceneController>;
 }
 
 /** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. Returns what is still being fetched for it. */
 export function useGameScenes({
   session, profile, screen, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
-  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, bossScene, practiceScene,
+  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene,
 }: SceneParts): SceneLoad | null {
   const { innRoom, fromInnRef, plazaFieldMode, plazaFieldIdRef, activeFieldId, plazaPlaceSeqRef, serverSelfRef, plazaFallback2D, fallBackTo2D } = place;
   // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
@@ -70,8 +71,8 @@ export function useGameScenes({
   const [failed, setFailed] = useState(false);
   const ready = scene.every((part, i) => part === shown[i]);
   // Fetching takes a while, and the scene must start from the character as it is by then.
-  const make = useRef({ plazaOptions, dungeonScene, bossScene, practiceScene });
-  make.current = { plazaOptions, dungeonScene, bossScene, practiceScene };
+  const make = useRef({ plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene });
+  make.current = { plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene };
 
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
@@ -168,6 +169,33 @@ export function useGameScenes({
         plazaReadyRef.current = false;
         plazaSceneRef.current?.destroy();
         plazaSceneRef.current = null;
+      };
+    }
+
+    if (screen === 'practice' && probeWebGLSupport()) {
+      let practice3d: PracticeSceneController | null = null;
+      (async () => {
+        try {
+          practice3d = await make.current.practice3DScene(host);
+          if (destroyed) {
+            practice3d.destroy();
+            return;
+          }
+          practiceSceneRef.current = practice3d;
+          practice3d.init();
+          show();
+        } catch (err) {
+          console.error('[practice3d] failed to initialize', err);
+          practice3d?.destroy();
+          if (practiceSceneRef.current === practice3d) practiceSceneRef.current = null;
+          if (!destroyed) setFailed(true);
+        }
+      })();
+
+      return () => {
+        destroyed = true;
+        practiceSceneRef.current?.destroy();
+        practiceSceneRef.current = null;
       };
     }
 

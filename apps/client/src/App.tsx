@@ -18,6 +18,7 @@ import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
 import { PracticeScene, type PracticeHudSnapshot } from './game/PracticeScene';
+import type { PracticeSceneController } from './game/Practice3DScene';
 import { messageOf, RequestError } from './network/api';
 import type { FarmOutcome, OnlineStart } from './network/online';
 import type { FarmActionBody, FarmActionName } from './game/farmTypes';
@@ -226,7 +227,7 @@ export function App({ online }: AppProps) {
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
-  const practiceSceneRef = useRef<PracticeScene | null>(null);
+  const practiceSceneRef = useRef<PracticeSceneController | null>(null);
   /** The plaza shows other players only once its own pictures are loaded. */
   const plazaReadyRef = useRef(false);
   const plazaModalOpenRef = useRef(false);
@@ -269,6 +270,7 @@ export function App({ online }: AppProps) {
 
   const viewportMetrics = useStage(screen, { outerShellRef, stageFrameRef }, (width, height) => {
     plazaSceneRef.current?.resize(width, height);
+    practiceSceneRef.current?.resize(width, height);
     const app = pixiAppRef.current;
     if (!app?.renderer) return;
     app.renderer.resolution = Math.min(window.devicePixelRatio || 1, 2);
@@ -488,6 +490,10 @@ export function App({ online }: AppProps) {
       new BossRaidScene(app, profile!, selectedBossId, useAiCompanion, setBossHud, (id) => setProfile((prev) => prev && adjustPotionStock(prev, id, -1))),
     practiceScene: (app) =>
       new PracticeScene(app, sceneProfile!, setPracticeHud),
+    practice3DScene: async (host) => {
+      const { Practice3DScene } = await import('./game/Practice3DScene');
+      return new Practice3DScene(host, sceneProfile!, setPracticeHud);
+    },
   });
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert

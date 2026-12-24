@@ -1010,6 +1010,10 @@ export class PracticeScene {
     });
   }
 
+  public resize(_width: number, _height: number) {
+    // PixiJS renderer resizing is handled by useStage.
+  }
+
   public destroy() {
     this.destroyed = true;
     window.removeEventListener('keydown', this.handleKeyDown);

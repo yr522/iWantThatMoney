@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-24 · 캐릭터 삭제. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-24 · 캐릭터 삭제 제한. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-24 · 캐릭터 삭제 제한과 경우의 수 점검 (`work/character-delete-limits`)
 
-> 작업 브랜치 `work/character-delete-limits` (`9d57c9c` 기준). 아직 병합·배포하지 않음. DB 변경 없음.
+> 작업 브랜치 `work/character-delete-limits` (`9d57c9c` 기준). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 변경 없음.
 
 - **삭제 제한**: 계정마다 한 시간에 한 번. 이전의 "연속 3번"은 없앴다. DB에 남은 삭제 시각으로 세므로 서버를 다시 켜도 유지되고, 이름을 틀린 시도는 세지 않는다. 거절할 때 몇 분 남았는지 알려 주고, 삭제 확인 창에도 제한을 적었다.
 - **환영 선물**: 받은 뒤 휴지통으로 숨긴 우편을 닉네임으로 기억해서, 같은 이름으로 다시 만든 캐릭터에게 환영 선물(별조각 10개)이 보이지 않았다. 이제 받은 우편만 숨기고, 삭제할 때 이 기기의 우편 읽음·숨김 표시도 지운다.

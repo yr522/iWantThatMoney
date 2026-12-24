@@ -521,6 +521,7 @@ export class Practice3DScene implements PracticeSceneController {
         this.scene.add(bulb);
         const halo = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), glowMat);
         halo.position.copy(bulb.position);
+        halo.userData.noVfxDepth = true;
         this.scene.add(halo);
         this.lanterns.push({ mesh: halo, baseScale: 1, phase: i * 1.4 });
       }
@@ -534,6 +535,7 @@ export class Practice3DScene implements PracticeSceneController {
     );
     spawnRing.rotation.x = -Math.PI / 2;
     spawnRing.position.copy(spPos);
+    spawnRing.userData.noVfxDepth = true;
     this.scene.add(spawnRing);
   }
 
@@ -557,6 +559,7 @@ export class Practice3DScene implements PracticeSceneController {
       map: this.playerTextures['idle_0'],
       transparent: true,
       alphaTest: 0.1,
+      depthWrite: true,
       side: THREE.DoubleSide,
     });
     this.playerMesh = new THREE.Mesh(geo, this.playerMat);
@@ -569,6 +572,7 @@ export class Practice3DScene implements PracticeSceneController {
     );
     this.playerShadow.rotation.x = -Math.PI / 2;
     this.playerShadow.scale.set(1, 0.55, 1);
+    this.playerShadow.userData.noVfxDepth = true;
     this.scene.add(this.playerShadow);
 
     this.playerTagEl = document.createElement('div');
@@ -598,7 +602,7 @@ export class Practice3DScene implements PracticeSceneController {
       const w = h * (64 / 96);
       const geo = new THREE.PlaneGeometry(w, h);
       geo.translate(0, h / 2, 0);
-      const mat = new THREE.MeshBasicMaterial({ map: normalTex, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ map: normalTex, transparent: true, alphaTest: 0.1, depthWrite: true, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(geo, mat);
       const pos = combatToWorld(sp.x, sp.y, 0);
       mesh.position.copy(pos);
@@ -611,6 +615,7 @@ export class Practice3DScene implements PracticeSceneController {
       shadow.rotation.x = -Math.PI / 2;
       shadow.scale.set(1, 0.55, 1);
       shadow.position.set(pos.x, 0.02, pos.z);
+      shadow.userData.noVfxDepth = true;
       this.scene.add(shadow);
 
       // Projected HUD container (CC badge + Fragrance pips + Label + HP bar)
@@ -798,6 +803,7 @@ export class Practice3DScene implements PracticeSceneController {
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.2, depthWrite: false }),
     );
     mesh.position.set(cxWorld, 0.05, czWorld);
+    mesh.userData.noVfxDepth = true;
     this.scene.add(mesh);
 
     const outline = new THREE.LineLoop(
@@ -805,6 +811,7 @@ export class Practice3DScene implements PracticeSceneController {
       new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.9 }),
     );
     outline.position.set(cxWorld, 0.01, czWorld);
+    outline.userData.noVfxDepth = true;
     this.scene.add(outline);
 
     this.hitboxItems.push({ mesh, outline, life: HITBOX_FADE_SEC, maxLife: HITBOX_FADE_SEC });
@@ -1228,7 +1235,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private render() {
     this.renderer.render(this.scene, this.camera);
-    this.vfx3d.render(this.camera);
+    this.vfx3d.render(this.camera, this.scene);
 
     // Update projected DOM overlays
     const pp = this.projectToScreen(this.playerMesh.position.x, 2.38, this.playerMesh.position.z);

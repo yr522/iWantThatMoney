@@ -192,6 +192,16 @@ export class SolarisVfx3D {
     const pos = this.combatToWorld(ev.x, anchorY, groundElevation);
     holder.position.copy(pos);
     holder.scale.setScalar(this.worldScale);
+    effect.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) {
+          if (!m) continue;
+          m.depthTest = true;
+          m.depthWrite = false;
+        }
+      }
+    });
     holder.add(effect.root);
     this.vfxScene.add(holder);
     effect.update(0, 0);
@@ -222,7 +232,7 @@ export class SolarisVfx3D {
     }
   }
 
-  render(camera: THREE.PerspectiveCamera) {
+  render(camera: THREE.PerspectiveCamera, occluderScene?: THREE.Scene) {
     if (this.disposed || this.active.size === 0) return;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
@@ -236,6 +246,41 @@ export class SolarisVfx3D {
     r.setRenderTarget(this.target);
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
+
+    // 1a. Depth-only prepass so floor rings sit under characters and pillars/dummies occlude VFX behind them.
+    if (occluderScene) {
+      const prevBg = occluderScene.background;
+      const hidden: THREE.Object3D[] = [];
+      const savedColorWrite: Array<{ mat: THREE.Material; prev: boolean }> = [];
+      const seenMats = new Set<THREE.Material>();
+      occluderScene.background = null;
+      occluderScene.traverse((obj) => {
+        if (obj.userData.noVfxDepth === true) {
+          if (obj.visible) {
+            hidden.push(obj);
+            obj.visible = false;
+          }
+          return;
+        }
+        if (obj instanceof THREE.Mesh) {
+          const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of list) {
+            if (!m || seenMats.has(m)) continue;
+            seenMats.add(m);
+            savedColorWrite.push({ mat: m, prev: m.colorWrite });
+            m.colorWrite = false;
+          }
+        }
+      });
+      try {
+        r.render(occluderScene, camera);
+      } finally {
+        for (const item of savedColorWrite) item.mat.colorWrite = item.prev;
+        for (const obj of hidden) obj.visible = true;
+        occluderScene.background = prevBg;
+      }
+    }
+
     r.render(this.vfxScene, camera);
 
     // 2. Separable 9-tap Gaussian blur passes

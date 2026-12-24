@@ -258,9 +258,9 @@ function pollenShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxEffe
 }
 
 /** 꽃가루 탄 impact: crisp pollen puff. */
-function pollenPuff(ev: Extract<SkillVfxEvent, { kind: 'impact' }>): VfxEffect {
+function pollenPuff(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, -(ev.y - 42), 0);
+  root.position.set(ev.x, -(ev.y - 42), ctx.is3D ? 6 : 0);
   const ring = shaderPlane(root, 60, 60, PULSE_FS, { radius: { value: 0.2 }, color: col(C.pollen), core: col(C.white) }, 1);
   const flash = mesh(root, new THREE.CircleGeometry(10, 14), C.white, 1, 3);
   const g = diamondGeo(5, 7);
@@ -268,7 +268,12 @@ function pollenPuff(ev: Extract<SkillVfxEvent, { kind: 'impact' }>): VfxEffect {
   const motes = Array.from({ length: 10 }, (_, i) => {
     const a = (i / 10) * TAU + r() * 0.5;
     const sp = 70 + r() * 70;
-    return { m: mesh(root, g, [C.lavender, C.pollen, C.white][i % 3], 1, 2), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp };
+    return {
+      m: mesh(root, g, [C.lavender, C.pollen, C.white][i % 3], 1, 2),
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      vz: ctx.is3D ? (r() * 2 - 1) * 70 : 0,
+    };
   });
   const duration = 0.42;
   return {
@@ -282,7 +287,7 @@ function pollenPuff(ev: Extract<SkillVfxEvent, { kind: 'impact' }>): VfxEffect {
       (flash.material as THREE.MeshBasicMaterial).opacity = fadeOut(t, 0, 0.12);
       const k = 1 - Math.exp(-t * 7);
       for (const p of motes) {
-        p.m.position.set((p.vx * k) / 7, (p.vy * k) / 7 - t * t * 40, 0);
+        p.m.position.set((p.vx * k) / 7, (p.vy * k) / 7 - t * t * 40, (p.vz * k) / 7);
         p.m.rotation.z = t * 12;
         (p.m.material as THREE.MeshBasicMaterial).opacity = 1 - u;
       }
@@ -339,13 +344,23 @@ function butterflySwarm(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCo
   ribbons.forEach((r, i) => {
     r.m.renderOrder = 2 + i;
     r.m.frustumCulled = false;
+    if (ctx.is3D) {
+      r.m.rotation.x = -Math.PI * 0.25;
+      r.m.position.z = i === 0 ? 18 : -18;
+    }
     root.add(r.m);
   });
 
   // a bright burst at the swarm front on every pulse, so the multi-hit reads crisply
   const bursts = Array.from({ length: hits }, (_, k) => {
-    const m = shaderPlane(root, 120, 80, PULSE_FS, { radius: { value: 0.2 }, color: col(C.witch), core: col(C.white) }, 4);
-    m.position.set(maxX * (0.45 + 0.4 * (k / Math.max(1, hits - 1))), 50, 0);
+    const m = shaderPlane(root, 120, ctx.is3D ? 120 : 80, PULSE_FS, { radius: { value: 0.2 }, color: col(C.witch), core: col(C.white) }, 4);
+    const bx = maxX * (0.45 + 0.4 * (k / Math.max(1, hits - 1)));
+    if (ctx.is3D) {
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(bx, 3, 0);
+    } else {
+      m.position.set(bx, 50, 0);
+    }
     return { m, at: k * ev.intervalSec };
   });
   const outerG = wingGeo(16);
@@ -410,7 +425,7 @@ function butterflySwarm(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCo
 }
 
 /** [개화] bloom on a marked target: layered petal ring + rising luminous petals. Brighter at 3 stacks / resonance. */
-function bloom(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>): VfxEffect {
+function bloom(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -(ev.y - 56), 0);
   const big = ev.stacks >= 3 || ev.resonance;
@@ -418,10 +433,16 @@ function bloom(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>): VfxEffect {
   const duration = big ? 1.05 : 0.85;
   const flash = mesh(root, new THREE.CircleGeometry(16 * k, 20), C.white, 1, 6);
   const ring = shaderPlane(root, 150 * k, 150 * k, PULSE_FS, { radius: { value: 0.1 }, color: col(ev.resonance ? C.yellow : C.witch), core: col(C.white) }, 1);
+  if (ctx.is3D) {
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, -54, 0);
+    flash.position.z = 6;
+  }
   const layers = big ? 3 : 2;
   const rings: Array<{ group: THREE.Group; petals: THREE.Mesh[]; reach: number; spin: number }> = [];
   for (let l = 0; l < layers; l++) {
     const group = new THREE.Group();
+    if (ctx.is3D) group.position.z = 6;
     root.add(group);
     const n = 6 + l * 2;
     const g = petalGeo((26 - l * 6) * k, (10 - l * 2) * k);
@@ -440,6 +461,7 @@ function bloom(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>): VfxEffect {
     m: mesh(root, riseG, ev.resonance ? GLASS[i % 3] : [C.lavender, C.white, C.pollen][i % 3], 1, 5),
     x: (r() * 2 - 1) * 34 * k,
     y: (r() * 2 - 1) * 14,
+    z: ctx.is3D ? (r() * 2 - 1) * 28 : 0,
     v: 60 + r() * 80,
     w: r() * TAU,
     d: r() * 0.18,
@@ -466,7 +488,7 @@ function bloom(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>): VfxEffect {
       }
       for (const p of rising) {
         const lt = Math.max(0, t - p.d);
-        p.m.position.set(p.x + Math.sin(lt * 5 + p.w) * 8, p.y + lt * p.v, 0);
+        p.m.position.set(p.x + Math.sin(lt * 5 + p.w) * 8, p.y + lt * p.v, p.z);
         p.m.rotation.z = p.w + lt * 4;
         (p.m.material as THREE.MeshBasicMaterial).opacity = clamp(lt / 0.06, 0, 1) * fadeOut(lt, duration * 0.45, duration * 0.9);
       }
@@ -695,7 +717,7 @@ function scatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContex
     const a = Math.PI / 2 + (r() * 2 - 1) * 1.3;
     const sp = 90 + r() * 130;
     b.group.scale.setScalar(0.7 + r() * 0.5);
-    return { b, vx: Math.cos(a) * sp + away * 30, vy: Math.sin(a) * sp, h: 30 + r() * 30 };
+    return { b, vx: Math.cos(a) * sp + away * 30, vy: Math.sin(a) * sp, vz: ctx.is3D ? (r() * 2 - 1) * 90 : 0, h: 30 + r() * 30 };
   });
   return {
     root,
@@ -707,7 +729,7 @@ function scatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContex
       mist.scale.setScalar(0.6 + 0.4 * ease(t / 0.3));
       const k = (1 - Math.exp(-t * 2.6)) / 2.6;
       for (const f of flock) {
-        f.b.group.position.set(f.vx * k, f.h + f.vy * k, 0);
+        f.b.group.position.set(f.vx * k, f.h + f.vy * k, f.vz * k);
         f.b.group.rotation.z = Math.sin(t * 6 + f.b.phase) * 0.3;
         flap(f.b, t, 30, fadeOut(t, 0.6, 1.05));
       }
@@ -915,9 +937,9 @@ export function createWitchEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect
     case 'projectile':
       return ev.vfxId === 'witch_pollen' ? pollenShot(ev) : null;
     case 'impact':
-      return ev.vfxId === 'witch_pollen' ? pollenPuff(ev) : null;
+      return ev.vfxId === 'witch_pollen' ? pollenPuff(ev, ctx) : null;
     case 'bloom':
-      return bloom(ev);
+      return bloom(ev, ctx);
     case 'cast':
       if (ev.vfxId === 'witch_butterfly') return butterflySwarm(ev, ctx);
       if (ev.vfxId === 'witch_stained_glass') return stainedGlass(ev, ctx);

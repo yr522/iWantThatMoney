@@ -23,6 +23,7 @@ import {
   type MineDropItem,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
+import { pictureUrl } from './pictures';
 import {
   createAxeArcTexture,
   createLoggingTreeTextures,
@@ -174,6 +175,12 @@ const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: 
   sunwood_tree: { base: './assets/maps/lumber/tree-sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
 };
 
+/** The veins or trees of a field, with the parts of a felled tree. */
+export const gatherPictures = (activity: GatherActivity = 'mining'): string[] =>
+  Object.entries(NODE_SPRITES)
+    .filter(([tier]) => GATHER_NODES[tier as GatherNodeState['tier']].activity === activity)
+    .flatMap(([, { base, stumpRatio }]) => [`${base}.webp`, ...(stumpRatio ? [`${base}-top.webp`, `${base}-stump.webp`] : [])]);
+
 const CREAK_SEC = 0.28;
 const FALL_SEC = 0.55;
 const TOP_LINGER_SEC = 1.4;
@@ -264,7 +271,7 @@ export class MineFieldController {
       const entry: { full?: THREE.Texture; top?: THREE.Texture; stump?: THREE.Texture } = {};
       this.spriteTex.set(tier, entry);
       const { base } = info;
-      loader.load(`${base}.png`, (tex) => {
+      loader.load(pictureUrl(`${base}.webp`), (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.full = prep(tex);
         this.o.onNodeSprite?.(tex);
@@ -276,11 +283,11 @@ export class MineFieldController {
         }
       });
       if (!info.stumpRatio) continue;
-      loader.load(`${base}-top.png`, (tex) => {
+      loader.load(pictureUrl(`${base}-top.webp`), (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.top = prep(tex);
       });
-      loader.load(`${base}-stump.png`, (tex) => {
+      loader.load(pictureUrl(`${base}-stump.webp`), (tex) => {
         if (this.disposed) { tex.dispose(); return; }
         entry.stump = prep(tex);
       });

@@ -75,7 +75,7 @@
 
 > 위 일반형 원칙을 최초로 검증·확정한 첫 번째 맵 사례.
 
-- **오브젝트 구성 (`apps/client/public/assets/maps/forest/`)**:
+- **오브젝트 구성 (원본 `assets/game-source/maps/forest/`, 게임은 여기서 만든 webp를 쓴다)**:
   - 배경: `bg-forest.png` (고요한 저채도 낮 숲 전체)
   - 바닥: `floor-dirt.png` (회색빛 침침한 평평한 흙길, `floorScaleY = 1.92`로 하단 끝까지 연장)
   - 원경: `mid-tree-1.png` · `mid-tree-2.png` (높이 `305~440px`, 5그루 불규칙 군락) + `mid-fence.png` (4모듈 반복) + `fg-rock.png` 축소 재사용(`70~108px`, 4곳)

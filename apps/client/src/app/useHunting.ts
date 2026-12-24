@@ -4,7 +4,8 @@ import {
 } from '@moratorium/shared';
 import { DungeonScene, type DungeonHudSnapshot } from '../game/DungeonScene';
 import { HuntSession, settleKillSummary } from '../hunt/huntSession';
-import { warmZone } from '../game/preload';
+import { loadAhead } from '../game/pictures';
+import { zonePictures } from '../game/scenePictures';
 import { PlazaNetworkClient, type HuntResume, type MatchInfo, type PartyView } from '../network/plazaClient';
 import type { SaveStatus } from '../network/saveQueue';
 import type { MatchWait } from '../components/DungeonSelectModal';
@@ -158,7 +159,7 @@ export function useHunting(
     if (!mayStartHunt()) return;
     // The demo has nobody to wait for.
     if (!session) return startDungeon(zoneId);
-    warmZone(DUNGEON_ZONES[zoneId]);
+    loadAhead(zonePictures(DUNGEON_ZONES[zoneId]), true);
     setRoomNotice(null);
     waitForMatch({ zoneId, ms: MATCH_WAIT_MS, members: [] });
     netRef.current?.joinMatch(zoneId);
@@ -166,7 +167,7 @@ export function useHunting(
   const enterRoom = (zoneId: DungeonZoneId, ask: (net: PlazaNetworkClient) => void) => {
     const net = netRef.current;
     if (!net || !mayStartHunt()) return;
-    warmZone(DUNGEON_ZONES[zoneId]);
+    loadAhead(zonePictures(DUNGEON_ZONES[zoneId]), true);
     setRoomNotice(null);
     setMatch({ zoneId, members: [], made: true });
     ask(net);

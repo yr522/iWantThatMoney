@@ -1,6 +1,10 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import * as PIXI from 'pixi.js';
-import type { CharacterProfile } from '@moratorium/shared';
+import { BOSS_ROSTER, FIELD_MAPS, type BossId, type CharacterProfile } from '@moratorium/shared';
+import type { SceneLoad } from '../components/LoadingScreen';
+import { loadPictures } from '../game/pictures';
+import { prepareRest } from '../game/preload';
+import { innPictures, townPictures, zonePictures } from '../game/scenePictures';
 import { PlazaScene } from '../game/PlazaScene';
 import { isPlaza25DRequested, probeWebGLSupport } from '../game/plazaFeatureFlag';
 import type { PlazaSceneController, PlazaSceneOptions } from '../game/plazaSceneTypes';
@@ -14,6 +18,10 @@ import type { usePlazaPlace } from './usePlazaPlace';
 import type { OnlineSession } from '../network/online';
 import type { ScreenMode } from './core';
 
+/** Longest wait for the pictures of a place. After that it opens with what there is. */
+const PATIENCE_MS = 25_000;
+const within = (ms: number, job: Promise<unknown>) => Promise.race([job, new Promise((resolve) => setTimeout(resolve, ms))]);
+
 interface SceneParts {
   session: OnlineSession | undefined;
   profile: CharacterProfile | null;
@@ -21,6 +29,7 @@ interface SceneParts {
   hunt: HuntSession | null;
   /** Goes up for another try at the boss. */
   raidRunId: number;
+  bossId: BossId;
   viewportMetrics: StageViewportMetrics;
   place: ReturnType<typeof usePlazaPlace>;
   canvasHostRef: RefObject<HTMLDivElement | null>;
@@ -37,17 +46,45 @@ interface SceneParts {
   bossScene: (app: PIXI.Application) => BossRaidScene;
 }
 
-/** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. */
+/** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. Returns what is still being fetched for it. */
 export function useGameScenes({
-  session, profile, screen, hunt, raidRunId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef,
+  session, profile, screen, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef,
   plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, bossScene,
-}: SceneParts): void {
+}: SceneParts): SceneLoad | null {
   const { innRoom, fromInnRef, plazaFieldMode, plazaFieldIdRef, activeFieldId, plazaPlaceSeqRef, serverSelfRef, plazaFallback2D, fallBackTo2D } = place;
+  // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
+  const scene = [
+    screen,
+    raidRunId,
+    screen === 'dungeon' ? hunt : null,
+    screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
+    screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
+    screen === 'dungeon' ? false : plazaFallback2D,
+    screen === 'dungeon' ? null : activeFieldId,
+  ];
+  const [shown, setShown] = useState<unknown[]>([]);
+  const [progress, setProgress] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const ready = scene.every((part, i) => part === shown[i]);
+  // Fetching takes a while, and the scene must start from the character as it is by then.
+  const make = useRef({ plazaOptions, dungeonScene, bossScene });
+  make.current = { plazaOptions, dungeonScene, bossScene };
+
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
     if (screen === 'title' || !profile || !canvasHostRef.current) return;
 
     let destroyed = false;
+    setProgress(0);
+    setShown([]);
+    setFailed(false);
+    const onProgress = (done: number) => !destroyed && setProgress(done);
+    const wanted = () => !destroyed;
+    const show = () => {
+      if (destroyed) return;
+      setShown(scene);
+      void prepareRest(profile.level);
+    };
     const host = canvasHostRef.current;
     const want25DOutdoor =
       screen === 'plaza' &&
@@ -61,15 +98,16 @@ export function useGameScenes({
         fallBackTo2D('이 기기에서는 3D 가속이 꺼져 있어 기존 광장으로 열었어요.');
         return;
       }
-      let scene: PlazaSceneController | null = null;
+      let field: PlazaSceneController | null = null;
       (async () => {
         try {
-          const { Field25DScene } = await import('../game/Field25DScene');
+          const { Field25DScene, fieldPictures } = await import('../game/Field25DScene');
+          await within(PATIENCE_MS, loadPictures(fieldPictures(FIELD_MAPS[plazaFieldIdRef.current]), onProgress, wanted));
           if (destroyed) return;
-          scene = new Field25DScene(
+          field = new Field25DScene(
             host,
             {
-              ...plazaOptions(),
+              ...make.current.plazaOptions(),
               // Taking the scene down loses the context too; that is no reason to fall back.
               onContextLost: () => {
                 if (!destroyed) fallBackTo2D('3D 그래픽 연결이 끊겨 기존 광장으로 전환했어요.');
@@ -77,17 +115,17 @@ export function useGameScenes({
             },
             plazaFieldIdRef.current,
           );
-          plazaSceneRef.current = scene;
-          await scene.init();
+          plazaSceneRef.current = field;
+          await field.init();
           if (destroyed) {
-            scene.destroy();
-            if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+            field.destroy();
+            if (plazaSceneRef.current === field) plazaSceneRef.current = null;
             return;
           }
           fromInnRef.current = false;
-          scene.setPlaceSeq(plazaPlaceSeqRef.current);
+          field.setPlaceSeq(plazaPlaceSeqRef.current);
           if (serverSelfRef.current) {
-            scene.applyServerPosition({
+            field.applyServerPosition({
               placeSeq: plazaPlaceSeqRef.current,
               ackSeq: 0,
               x: serverSelfRef.current.x,
@@ -99,12 +137,13 @@ export function useGameScenes({
             serverSelfRef.current = null;
           }
           plazaReadyRef.current = true;
-          scene.setInputPaused(plazaModalOpenRef.current);
-          scene.syncRemotePlayers(netRef.current?.players ?? []);
+          field.setInputPaused(plazaModalOpenRef.current);
+          field.syncRemotePlayers(netRef.current?.players ?? []);
           netRef.current?.activateScene(plazaPlaceSeqRef.current);
+          show();
           if (import.meta.env.DEV) {
             (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
-              plaza: scene,
+              plaza: field,
               dungeon: dungeonSceneRef.current,
               boss: bossSceneRef.current,
               hunt: huntRef.current,
@@ -112,8 +151,8 @@ export function useGameScenes({
           }
         } catch (err) {
           console.warn('[plaza] 2.5D scene failed to initialize, falling back to legacy 2D', err);
-          scene?.destroy();
-          if (plazaSceneRef.current === scene) plazaSceneRef.current = null;
+          field?.destroy();
+          if (plazaSceneRef.current === field) plazaSceneRef.current = null;
           if (!destroyed) {
             fallBackTo2D('2.5D 화면 초기화에 실패해 기존 광장으로 전환했어요.');
           }
@@ -131,7 +170,11 @@ export function useGameScenes({
 
     const app = new PIXI.Application();
 
+    const pictures =
+      screen === 'dungeon' && hunt ? zonePictures(hunt.engine.zone) : screen !== 'plaza' ? [] : innRoom !== null ? innPictures() : townPictures();
+
     (async () => {
+      const fetching = within(PATIENCE_MS, loadPictures(pictures, onProgress, wanted));
       await app.init({
         width: host.clientWidth || viewportMetrics.stageWidth,
         height: host.clientHeight || viewportMetrics.stageHeight,
@@ -162,25 +205,34 @@ export function useGameScenes({
       app.stage.hitArea = app.screen;
 
       if (screen === 'plaza') {
-        const scene = new PlazaScene(app, plazaOptions());
+        await fetching;
+        if (destroyed) return;
+        const plaza = new PlazaScene(app, make.current.plazaOptions());
         fromInnRef.current = false;
-        plazaSceneRef.current = scene;
-        await scene.init();
+        plazaSceneRef.current = plaza;
+        await plaza.init();
 
         if (destroyed) return;
-        scene.setPlaceSeq(plazaPlaceSeqRef.current);
+        plaza.setPlaceSeq(plazaPlaceSeqRef.current);
         plazaReadyRef.current = true;
         // A window may be open while the place changes around it.
-        scene.setInputPaused(plazaModalOpenRef.current);
-        scene.syncRemotePlayers(netRef.current?.players ?? []);
+        plaza.setInputPaused(plazaModalOpenRef.current);
+        plaza.syncRemotePlayers(netRef.current?.players ?? []);
         netRef.current?.activateScene(plazaPlaceSeqRef.current);
       } else if (screen === 'dungeon' && hunt) {
-        dungeonSceneRef.current = dungeonScene(app, hunt);
-        dungeonSceneRef.current.init();
+        // The hunt itself does not wait: the character already fights on its own.
+        await fetching;
+        if (destroyed) return;
+        const dungeon = make.current.dungeonScene(app, hunt);
+        dungeonSceneRef.current = dungeon;
+        dungeon.init();
+        await within(5000, dungeon.backdropReady);
+        if (destroyed) return;
       } else if (screen === 'boss') {
-        bossSceneRef.current = bossScene(app);
+        bossSceneRef.current = make.current.bossScene(app);
         bossSceneRef.current.init();
       }
+      show();
       // Dev-only inspection handle for in-browser QA (stripped from production builds).
       if (import.meta.env.DEV) {
         (window as unknown as { __moraScenes?: unknown }).__moraScenes = {
@@ -190,7 +242,11 @@ export function useGameScenes({
           hunt: huntRef.current,
         };
       }
-    })();
+    })().catch((err) => {
+      if (destroyed) return;
+      console.error('[scene] could not be opened', err);
+      setFailed(true);
+    });
 
     return () => {
       destroyed = true;
@@ -207,14 +263,13 @@ export function useGameScenes({
         pixiAppRef.current = null;
       }
     };
-    // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
-  }, [
-    screen,
-    raidRunId,
-    screen === 'dungeon' ? hunt : null,
-    screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
-    screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
-    screen === 'dungeon' ? false : plazaFallback2D,
-    screen === 'dungeon' ? null : activeFieldId,
-  ]);
+  }, scene);
+
+  if (screen === 'title' || !profile || ready) return null;
+  const title =
+    screen === 'boss' ? BOSS_ROSTER[bossId].name
+    : screen === 'dungeon' ? (hunt?.engine.zone.name ?? '던전')
+    : innRoom !== null ? `낮잠 여관 ${innRoom.room}호실`
+    : FIELD_MAPS[activeFieldId].name;
+  return { title, progress, failed };
 }

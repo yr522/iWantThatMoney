@@ -28,7 +28,11 @@
     "test:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test && npm --workspace=apps/client run test",
     "test:load": "npm --workspace=packages/shared run build && npm --workspace=apps/server run test:load --",
     "admin:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/private-admin.mjs",
+    "images": "node scripts/optimize-images.mjs",
     "deploy:private": "node scripts/private-deploy.mjs",
     "worker": "npx --yes wrangler@4.173.1 --config deploy/cloudflare/wrangler.jsonc"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
   }
 }

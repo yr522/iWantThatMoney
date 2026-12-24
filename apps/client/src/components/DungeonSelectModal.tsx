@@ -16,6 +16,8 @@ import {
 } from '@moratorium/shared';
 import { GEAR_ICONS_BY_SLOT } from '../config/iconRegistry';
 import { setCustomArt, useArtState } from '../game/customArt';
+import { loadAhead, pictureUrl } from '../game/pictures';
+import { zonePictures } from '../game/scenePictures';
 import { DraggableModalShell } from './DraggableModalShell';
 import { useNow } from './time';
 
@@ -47,7 +49,7 @@ const ZoneCard: React.FC<ZoneCardProps> = ({ zone, selected, pinned, onSelect })
     type="button"
     onClick={onSelect}
     aria-pressed={selected}
-    style={urlVar('--art', zone.assets.preview)}
+    style={urlVar('--art', pictureUrl(zone.assets.preview))}
     className={`ds-card${pinned ? ' is-pinned' : ''}${selected ? ' is-on' : ''}`}
   >
     <small>
@@ -67,7 +69,7 @@ const RoomCard: React.FC<{ room: DungeonRoom; selected: boolean; onSelect: () =>
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      style={urlVar('--art', zone.assets.preview)}
+      style={urlVar('--art', pictureUrl(zone.assets.preview))}
       className={`ds-card is-room${selected ? ' is-on' : ''}`}
     >
       <small>Lv. {zone.minLevel}–{zone.maxLevel} {zone.name}</small>
@@ -227,6 +229,9 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   const tier = powerTier(combatPower, zone);
   const isUnderLevel = playerLevel < zone.minLevel;
 
+  // Whoever looks at a dungeon may enter it next.
+  useEffect(() => loadAhead(zonePictures(zone), true), [zone]);
+
   const syncScroll = () => {
     const el = listRef.current;
     if (el) setHasMore(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
@@ -285,7 +290,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
         </div>
 
         <div className="ds-col">
-          <div className="ds-art" style={urlVar('--art', zone.assets.preview)}>
+          <div className="ds-art" style={urlVar('--art', pictureUrl(zone.assets.preview))}>
             <h3>{zone.name}</h3>
           </div>
 

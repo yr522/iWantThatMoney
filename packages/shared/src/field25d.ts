@@ -328,14 +328,14 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   // Landmarks & buildings
   {
     id: 'obj-sun-fountain',
-    tex: `${TOWN_ART}obj-sun-fountain.png`,
+    tex: `${TOWN_ART}obj-sun-fountain.webp`,
     x: 0, z: 0, height: 3.9, aspect: 1.0232,
     shadowRx: 2.0, shadowRz: 1.25,
     occludePlayer: true, colliderId: 'fountain',
   },
   {
     id: 'obj-afterglow-gate',
-    tex: `${TOWN_ART}obj-afterglow-gate.png`,
+    tex: `${TOWN_ART}obj-afterglow-gate.webp`,
     x: 0, z: -20, height: 6.0, aspect: 0.6714,
     shadowRx: 2.2, shadowRz: 1.0,
     action: 'dungeon', hitRect: { minU: 0.18, maxU: 0.82, minV: 0.0, maxV: 0.72 },
@@ -344,7 +344,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-guild-hall',
-    tex: `${TOWN_ART}bld-guild-hall.png`,
+    tex: `${TOWN_ART}bld-guild-hall.webp`,
     x: -8, z: -9, height: 8.2, aspect: 0.825,
     shadowRx: 3.6, shadowRz: 1.35,
     action: 'quest', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -352,7 +352,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-forge',
-    tex: `${TOWN_ART}bld-forge.png`,
+    tex: `${TOWN_ART}bld-forge.webp`,
     x: -15, z: -3, height: 6.8, aspect: 0.7679,
     shadowRx: 2.8, shadowRz: 1.25,
     action: 'enhance', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -360,7 +360,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-general-store',
-    tex: `${TOWN_ART}bld-general-store.png`,
+    tex: `${TOWN_ART}bld-general-store.webp`,
     x: -13, z: 6.5, height: 6.6, aspect: 0.7446,
     shadowRx: 2.6, shadowRz: 1.2,
     action: 'shop', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -368,7 +368,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-tailor',
-    tex: `${TOWN_ART}bld-tailor.png`,
+    tex: `${TOWN_ART}bld-tailor.webp`,
     x: 8, z: -9, height: 7.0, aspect: 0.8536,
     shadowRx: 3.1, shadowRz: 1.25,
     action: 'wardrobe', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -376,7 +376,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-inn',
-    tex: `${TOWN_ART}bld-inn.png`,
+    tex: `${TOWN_ART}bld-inn.webp`,
     x: 15, z: -3, height: 7.8, aspect: 0.8071,
     shadowRx: 3.3, shadowRz: 1.3,
     action: 'inn', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -384,7 +384,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'obj-notice-board',
-    tex: `${TOWN_ART}obj-notice-board.png`,
+    tex: `${TOWN_ART}obj-notice-board.webp`,
     x: 4.2, z: -13.5, height: 3.0, aspect: 0.7964,
     shadowRx: 1.2, shadowRz: 0.55,
     action: 'quest', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.08, maxV: 0.82 },
@@ -392,7 +392,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'obj-market-stall',
-    tex: `${TOWN_ART}obj-market-stall.png`,
+    tex: `${TOWN_ART}obj-market-stall.webp`,
     x: 12.5, z: 6.5, height: 3.8, aspect: 0.9107,
     shadowRx: 1.9, shadowRz: 1.0,
     action: 'market', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.0, maxV: 0.62 },
@@ -400,7 +400,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'obj-mailbox',
-    tex: `${TOWN_ART}obj-mailbox.png`,
+    tex: `${TOWN_ART}obj-mailbox.webp`,
     x: -5.5, z: 5.5, height: 2.3, aspect: 0.4482,
     shadowRx: 0.65, shadowRz: 0.48,
     action: 'postbox', hitRect: { minU: 0.15, maxU: 0.85, minV: 0.0, maxV: 0.88 },
@@ -408,31 +408,31 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
     label: '✉ 우체통',
   },
   // Street lamps
-  { id: 'lamp-nw', tex: `${TOWN_ART}rep-lamp.png`, x: -4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_nw' },
-  { id: 'lamp-ne', tex: `${TOWN_ART}rep-lamp.png`, x: 4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_ne' },
-  { id: 'lamp-sw', tex: `${TOWN_ART}rep-lamp.png`, x: -9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_sw' },
-  { id: 'lamp-se', tex: `${TOWN_ART}rep-lamp.png`, x: 9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_se' },
+  { id: 'lamp-nw', tex: `${TOWN_ART}rep-lamp.webp`, x: -4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_nw' },
+  { id: 'lamp-ne', tex: `${TOWN_ART}rep-lamp.webp`, x: 4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_ne' },
+  { id: 'lamp-sw', tex: `${TOWN_ART}rep-lamp.webp`, x: -9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_sw' },
+  { id: 'lamp-se', tex: `${TOWN_ART}rep-lamp.webp`, x: 9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_se' },
   // Planters flanking the fountain
-  { id: 'planter-w', tex: `${TOWN_ART}rep-planter.png`, x: -3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, colliderId: 'planter_w' },
-  { id: 'planter-e', tex: `${TOWN_ART}rep-planter.png`, x: 3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, flip: true, colliderId: 'planter_e' },
+  { id: 'planter-w', tex: `${TOWN_ART}rep-planter.webp`, x: -3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, colliderId: 'planter_w' },
+  { id: 'planter-e', tex: `${TOWN_ART}rep-planter.webp`, x: 3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, flip: true, colliderId: 'planter_e' },
   // Trees (corner framing inside walkable zone + outer forest rim)
-  { id: 'tree-nw', tex: `${TOWN_ART}rep-tree.png`, x: -18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_nw' },
-  { id: 'tree-ne', tex: `${TOWN_ART}rep-tree.png`, x: 18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_ne' },
-  { id: 'tree-sw', tex: `${TOWN_ART}rep-tree.png`, x: -18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_sw' },
-  { id: 'tree-se', tex: `${TOWN_ART}rep-tree.png`, x: 18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_se' },
-  { id: 'tree-back-l', tex: `${TOWN_ART}rep-tree.png`, x: -13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95 },
-  { id: 'tree-back-r', tex: `${TOWN_ART}rep-tree.png`, x: 13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95, flip: true },
-  { id: 'tree-back-c1', tex: `${TOWN_ART}rep-tree.png`, x: -6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9 },
-  { id: 'tree-back-c2', tex: `${TOWN_ART}rep-tree.png`, x: 6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true },
+  { id: 'tree-nw', tex: `${TOWN_ART}rep-tree.webp`, x: -18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_nw' },
+  { id: 'tree-ne', tex: `${TOWN_ART}rep-tree.webp`, x: 18.5, z: -15.5, height: 5.8, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_ne' },
+  { id: 'tree-sw', tex: `${TOWN_ART}rep-tree.webp`, x: -18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, occludePlayer: true, colliderId: 'tree_sw' },
+  { id: 'tree-se', tex: `${TOWN_ART}rep-tree.webp`, x: 18.8, z: 13.5, height: 5.6, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true, occludePlayer: true, colliderId: 'tree_se' },
+  { id: 'tree-back-l', tex: `${TOWN_ART}rep-tree.webp`, x: -13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95 },
+  { id: 'tree-back-r', tex: `${TOWN_ART}rep-tree.webp`, x: 13.5, z: -22.8, height: 6.2, aspect: 0.7268, shadowRx: 1.8, shadowRz: 0.95, flip: true },
+  { id: 'tree-back-c1', tex: `${TOWN_ART}rep-tree.webp`, x: -6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9 },
+  { id: 'tree-back-c2', tex: `${TOWN_ART}rep-tree.webp`, x: 6.2, z: -23.4, height: 5.9, aspect: 0.7268, shadowRx: 1.7, shadowRz: 0.9, flip: true },
   // Perimeter bushes & fences (outside ±21.99 bounds, visual framing only)
-  { id: 'bush-back-1', tex: `${TOWN_ART}rep-bush.png`, x: -10.0, z: -22.5, height: 1.4, aspect: 3.73 },
-  { id: 'bush-back-2', tex: `${TOWN_ART}rep-bush.png`, x: 10.0, z: -22.5, height: 1.4, aspect: 3.73, flip: true },
-  { id: 'bush-front-l', tex: `${TOWN_ART}rep-bush.png`, x: -12.5, z: 22.8, height: 1.5, aspect: 3.73 },
-  { id: 'bush-front-r', tex: `${TOWN_ART}rep-bush.png`, x: 12.5, z: 22.8, height: 1.5, aspect: 3.73, flip: true },
-  { id: 'fence-bl', tex: `${TOWN_ART}rep-fence.png`, x: -17.5, z: -22.4, height: 1.3, aspect: 3.395 },
-  { id: 'fence-br', tex: `${TOWN_ART}rep-fence.png`, x: 17.5, z: -22.4, height: 1.3, aspect: 3.395, flip: true },
-  { id: 'fence-fl', tex: `${TOWN_ART}rep-fence.png`, x: -17.5, z: 22.6, height: 1.3, aspect: 3.395 },
-  { id: 'fence-fr', tex: `${TOWN_ART}rep-fence.png`, x: 17.5, z: 22.6, height: 1.3, aspect: 3.395, flip: true },
+  { id: 'bush-back-1', tex: `${TOWN_ART}rep-bush.webp`, x: -10.0, z: -22.5, height: 1.4, aspect: 3.73 },
+  { id: 'bush-back-2', tex: `${TOWN_ART}rep-bush.webp`, x: 10.0, z: -22.5, height: 1.4, aspect: 3.73, flip: true },
+  { id: 'bush-front-l', tex: `${TOWN_ART}rep-bush.webp`, x: -12.5, z: 22.8, height: 1.5, aspect: 3.73 },
+  { id: 'bush-front-r', tex: `${TOWN_ART}rep-bush.webp`, x: 12.5, z: 22.8, height: 1.5, aspect: 3.73, flip: true },
+  { id: 'fence-bl', tex: `${TOWN_ART}rep-fence.webp`, x: -17.5, z: -22.4, height: 1.3, aspect: 3.395 },
+  { id: 'fence-br', tex: `${TOWN_ART}rep-fence.webp`, x: 17.5, z: -22.4, height: 1.3, aspect: 3.395, flip: true },
+  { id: 'fence-fl', tex: `${TOWN_ART}rep-fence.webp`, x: -17.5, z: 22.6, height: 1.3, aspect: 3.395 },
+  { id: 'fence-fr', tex: `${TOWN_ART}rep-fence.webp`, x: 17.5, z: 22.6, height: 1.3, aspect: 3.395, flip: true },
 ];
 
 const SOLARIS_PLAZA_NPCS: readonly FieldNpcAnchor[] = [
@@ -464,13 +464,13 @@ export const FIELD_MAPS = {
     floor: {
       width: 112,
       depth: 104,
-      texture: `${TOWN_ART}floor-plaza.png`,
+      texture: `${TOWN_ART}floor-plaza.webp`,
       repeatX: 5,
       repeatZ: 12,
       mirrored: true,
     },
     backdrop: {
-      texture: `${TOWN_ART}bg-town.png`,
+      texture: `${TOWN_ART}bg-town.webp`,
       z: -34,
       width: 108,
       height: 45,

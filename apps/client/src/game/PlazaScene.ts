@@ -3,6 +3,8 @@ import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot }
 import { computeClampedCameraX } from './viewport';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
+import { loadPixiPicture } from './pixiPictures';
+import { CUSTOM_SPRITES, customSpriteSrc, type CustomSpriteId } from './scenePictures';
 import { HeartWaveFx } from './heartWaveFx';
 import { createTownAtmosphereFilter, type TownAtmosphereHandle } from './townAtmosphereFilter';
 import {
@@ -75,19 +77,6 @@ const PIXEL_CHEST_Y = -52;
 
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 
-/** 유저 원화 (assets/sprites/user-temp). 모두 같은 캔버스 크기와 발 위치로 그려져 있다. */
-const CUSTOM_SPRITES = {
-  idle: 'new_idle_woman',
-  walk1: 'walk1_woman',
-  walk2: 'walk2_woman',
-  walk3: 'walk3_woman',
-  heart: 'heart_woman',
-  hello1: 'new_hello1_woman',
-  hello2: 'new_hello2_woman',
-  hello3: 'new_hello3_woman',
-  sit: 'new_sit_woman',
-} as const;
-type CustomSpriteId = keyof typeof CUSTOM_SPRITES;
 
 /** 감정표현별 원화 프레임. 여기 없는 감정표현은 기본 자세를 유지한다. 인사는 1-2-3-2-1로 왕복한다. */
 const CUSTOM_EMOTES: Partial<Record<EmoteId, { frames: CustomSpriteId[]; fps: number }>> = {
@@ -224,11 +213,13 @@ export class PlazaScene implements PlazaSceneController {
 
   private async buildRoom() {
     try {
-      const picture = new PIXI.Sprite(await PIXI.Assets.load<PIXI.Texture>(INN_ROOM_PICTURE.src));
+      const picture = new PIXI.Sprite(await loadPixiPicture(INN_ROOM_PICTURE.src));
+      if (this.destroyed) return;
       picture.y = INN_ROOM_PICTURE.y;
       picture.setSize(this.map.width, INN_ROOM_PICTURE.height);
       this.worldLayer.addChildAt(picture, 0);
     } catch {
+      if (this.destroyed) return;
       console.warn('[plaza] missing inn room picture');
       const wall = new PIXI.Graphics()
         .rect(0, -60, this.map.width, PLAZA_BACK_LINE_Y + 60).fill(0xe7dcc6)
@@ -297,7 +288,7 @@ export class PlazaScene implements PlazaSceneController {
   /** 텍스처 로드 실패 시 null — 누락 에셋 하나가 마을 전체 빌드를 막지 않게 한다. */
   private async loadTownTexture(key: TownTextureKey): Promise<PIXI.Texture | null> {
     try {
-      const tex = await PIXI.Assets.load<PIXI.Texture>(TOWN_TEXTURES[key]);
+      const tex = await loadPixiPicture(TOWN_TEXTURES[key]);
       tex.source.scaleMode = 'nearest';
       return tex;
     } catch {
@@ -309,6 +300,7 @@ export class PlazaScene implements PlazaSceneController {
   private async buildParallaxAndPlaza() {
     const keys = Object.keys(TOWN_TEXTURES) as TownTextureKey[];
     const loaded = await Promise.all(keys.map((k) => this.loadTownTexture(k)));
+    if (this.destroyed) return;
     const tex = new Map<TownTextureKey, PIXI.Texture>();
     keys.forEach((k, i) => {
       const t = loaded[i];
@@ -425,7 +417,7 @@ export class PlazaScene implements PlazaSceneController {
     try {
       const ids = Object.keys(CUSTOM_SPRITES) as CustomSpriteId[];
       const loaded = await Promise.all(
-        ids.map((id) => PIXI.Assets.load<PIXI.Texture>(`./assets/sprites/user-temp/${CUSTOM_SPRITES[id]}.png`)),
+        ids.map((id) => loadPixiPicture(customSpriteSrc(id))),
       );
       for (const tex of loaded) {
         tex.source.scaleMode = 'linear';

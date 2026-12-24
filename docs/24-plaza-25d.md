@@ -36,7 +36,7 @@
 ### 신규 2.5D 필드 추가 방법 (현재 범위와 2호 필드 확장 과제)
 
 1. `packages/shared/src/field25d.ts`의 `FIELD_MAPS`에 새 맵 정의(버전, 경계, `walkSpeed`, `spawns`, `floor`, `backdrop`, `camera`, `lighting`, 사전 계산 정수 `colliders`, `props`, `npcs`)를 추가한다. (`FieldMapId`는 `FIELD_MAPS` 키에서 자동 파생된다.)
-2. `apps/client/public/assets/maps/<field>/` 아래에 바닥 타일·배경·건물/소품 PNG를 배치하고, `props`의 `aspect`(자연 가로/세로 비)와 `colliders`의 정수 반폭/반깊이를 맞춘다.
+2. `assets/game-source/maps/<field>/` 아래에 바닥 타일·배경·건물/소품 PNG를 배치하고 `npm run images`로 webp를 만든 뒤, `props`의 `aspect`(자연 가로/세로 비)와 `colliders`의 정수 반폭/반깊이를 맞춘다.
 3. `npm run test:field25d`로 `validateFieldMap` 및 60Hz→10Hz 이동 검증을 통과시킨다.
 4. **2호 필드(예: 시즌 1 나태) 추가 시 별도 구현이 필요한 연결 작업**: 필드 간 이동 프로토콜(`field_enter`), 필드별 NPC 로스터 데이터화(현재 `AMBIENT_NPCS`는 공용 8종), 던전 포털 액션의 구역 인자 전달, 필드별 캐릭터 스프라이트 세트 분기, `channelCounts`의 spot 기준 집계.
 

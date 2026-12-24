@@ -48,6 +48,7 @@ import { PostOffice } from './components/PostOffice';
 import { ServerModal } from './components/ServerModal';
 import { OnlineStatus } from './components/OnlineStatus';
 import { BossLobby } from './components/BossLobby';
+import { LoadingScreen } from './components/LoadingScreen';
 import type { GameCore, ScreenMode } from './app/core';
 import { useCombatUiHidden } from './app/useCombatUiHidden';
 import { useGameScenes } from './app/useGameScenes';
@@ -436,8 +437,8 @@ export function App({ online }: AppProps) {
     onSunsetStateChange: (active: boolean) => setSunsetActive(active),
   });
 
-  useGameScenes({
-    session, profile, screen, hunt, raidRunId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef,
+  const sceneLoad = useGameScenes({
+    session, profile, screen, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef,
     plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions,
     dungeonScene: (app, current) => new DungeonScene(app, current.engine, preview ?? profile!, hunting.setDungeonHud),
     bossScene: (app) =>
@@ -627,6 +628,7 @@ export function App({ online }: AppProps) {
       >
         {/* Imperative PixiJS v8 Viewport */}
         <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
+        {sceneLoad && <LoadingScreen {...sceneLoad} />}
 
         {/* Plaza HUD or Photo Mode */}
         {screen === 'plaza' && !photoMode && (

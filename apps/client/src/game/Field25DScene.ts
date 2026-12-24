@@ -29,6 +29,10 @@ import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
+import { pictureUrl, TIMEOUT_MS } from './pictures';
+// Handed out together: whoever builds a field fetches its pictures first.
+export { fieldPictures } from './fieldPictures';
+import { CUSTOM_SPRITES, customSpriteSrc, type CustomSpriteId } from './scenePictures';
 import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
 import { FieldFloors } from './fieldFloors';
@@ -50,18 +54,6 @@ import type { TownAction } from './plazaTownLayout';
 /** Plants among the layout props that move with the wind. */
 const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
 
-const CUSTOM_SPRITES = {
-  idle: 'new_idle_woman',
-  walk1: 'walk1_woman',
-  walk2: 'walk2_woman',
-  walk3: 'walk3_woman',
-  heart: 'heart_woman',
-  hello1: 'new_hello1_woman',
-  hello2: 'new_hello2_woman',
-  hello3: 'new_hello3_woman',
-  sit: 'new_sit_woman',
-} as const;
-type CustomSpriteId = keyof typeof CUSTOM_SPRITES;
 
 const CUSTOM_EMOTES: Partial<Record<EmoteId, { frames: CustomSpriteId[]; fps: number }>> = {
   wave: { frames: ['hello1', 'hello2', 'hello3', 'hello2'], fps: 8 },
@@ -521,11 +513,16 @@ export class Field25DScene implements PlazaSceneController {
       return tex;
     }
     return new Promise((resolve) => {
+      let late = false;
+      window.setTimeout(() => {
+        late = true; // the field opens without it
+        resolve(null);
+      }, TIMEOUT_MS);
       const loader = new THREE.TextureLoader();
       loader.load(
-        url,
+        pictureUrl(url),
         (tex) => {
-          if (this.destroyed) {
+          if (this.destroyed || late) {
             tex.dispose();
             resolve(null);
             return;
@@ -574,7 +571,7 @@ export class Field25DScene implements PlazaSceneController {
   private async loadCustomSprites() {
     const ids = Object.keys(CUSTOM_SPRITES) as CustomSpriteId[];
     const loaded = await Promise.all(
-      ids.map((id) => this.loadTexture(`./assets/sprites/user-temp/${CUSTOM_SPRITES[id]}.png`, true)),
+      ids.map((id) => this.loadTexture(customSpriteSrc(id), true)),
     );
     if (this.destroyed) return;
     if (loaded.every((t) => t !== null)) {
@@ -712,7 +709,7 @@ export class Field25DScene implements PlazaSceneController {
       });
       this.ownedMaterials.push(mat);
       if (this.floors) {
-        const kind = this.map.layout?.def.propKinds.find((k) => def.tex.endsWith(`/${k.k}.png`));
+        const kind = this.map.layout?.def.propKinds.find((k) => def.tex.endsWith(`/${k.k}.webp`));
         this.floors.patch(mat, { glow: kind?.glow ? 0.9 : def.action ? 0.7 : 0, sway: SWAYING_PROPS.has(kind?.k ?? '') ? 0.09 : 0 });
       }
       const gy = getFieldGroundY(this.map, px, pz);

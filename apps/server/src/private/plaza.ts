@@ -894,7 +894,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         if (!found) return reject(socket, '401 Unauthorized');
         if (!players.has(found.character.id) && players.size >= config.maxPlayers) return reject(socket, '503 Service Unavailable');
         if (socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.character.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion, shortTicks }));
+        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion, shortTicks }));
       })().catch(() => reject(socket, '503 Service Unavailable'));
     });
   }
@@ -979,6 +979,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     refresh,
     notify,
     disconnect,
+    /** The character was deleted: ends its hunt and connections and empties its inn room. */
+    characterDeleted(accountId: string, characterId: string) {
+      disconnect(accountId, 'signed_out');
+      if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
+      inn.release(characterId);
+    },
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
     together: parties.together,
     /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */

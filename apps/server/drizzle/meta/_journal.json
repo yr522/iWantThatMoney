@@ -57,6 +57,13 @@
       "when": 1797960908367,
       "tag": "0007_condemned_george_stacy",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798102174367,
+      "tag": "0008_character_delete",
+      "breakpoints": true
     }
   ]
 }

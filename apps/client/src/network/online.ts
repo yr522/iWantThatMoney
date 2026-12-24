@@ -94,6 +94,15 @@ export const signOut = () => api('/api/auth/logout', {});
 export const createOnlineCharacter = ({ nickname, bio, classId, appearance }: CharacterProfile) =>
   api('/api/character', { nickname, bio, classId, appearance });
 
+/** The account stays and can make a new character. */
+export async function deleteOnlineCharacter({ id }: CharacterProfile, nickname: string): Promise<void> {
+  await api('/api/character/delete', { characterId: id, nickname }).catch((err: unknown) => {
+    // Already gone: an earlier answer got lost, or another tab did it.
+    if (!(err instanceof RequestError && err.code === 'no_character')) throw err;
+  });
+  for (const key of [UNSAVED_KEY, CONFLICT_KEY, LETTER_KEY, TAB_KEY]) write(key + id, null);
+}
+
 /** The server looked at the request and will never accept it. Being signed out or replaced says nothing about it. */
 const isFinalRefusal = (err: unknown) =>
   err instanceof RequestError && ([400, 404, 413].includes(err.status) || err.code === 'conflict');

@@ -4,9 +4,10 @@ import App from '../App';
 import { upgradeProfile } from '../game/profileUpgrade';
 import { isTransient, messageOf, RequestError } from '../network/api';
 import {
-  OnlineSession, createOnlineCharacter, signInWithRecovery, signOut, signUp, whoAmI, type OnlineStart,
+  OnlineSession, createOnlineCharacter, deleteOnlineCharacter, signInWithRecovery, signOut, signUp, whoAmI, type OnlineStart,
 } from '../network/online';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { DeleteCharacter } from './DeleteCharacter';
 import { RecoveryCode } from './RecoveryCode';
 import { SignOut } from './SignOut';
 import { TitleCreateScreen } from './TitleCreateScreen';
@@ -28,6 +29,7 @@ export function OnlineGate() {
   const [step, setStep] = useState<Step>({ name: 'checking' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const checkId = useRef(0);
   const check = async () => {
@@ -63,7 +65,10 @@ export function OnlineGate() {
       await action();
     } catch (err) {
       setError(messageOf(err));
-      if (err instanceof RequestError && err.code === 'signed_out') setStep({ name: 'signedOut' });
+      if (err instanceof RequestError && err.code === 'signed_out') {
+        setDeleting(false);
+        setStep({ name: 'signedOut' });
+      }
     } finally {
       setBusy(false);
     }
@@ -135,8 +140,26 @@ export function OnlineGate() {
             <div className="text-[13px] text-[#4A453D]">Lv.{profile.level} · {profile.title}</div>
           </div>
           {error && <p role="alert" className={alert}>{error}</p>}
-          {busy ? <Waiting text="캐릭터를 불러오는 중이에요" /> : <button autoFocus className={primary} onClick={() => void enter()}>광장으로 입장</button>}
-          <SignOut disabled={busy} onConfirm={() => void run(async () => { await signOut(); setStep({ name: 'signedOut' }); })} />
+          {deleting ? (
+            <DeleteCharacter
+              nickname={profile.nickname}
+              busy={busy}
+              onCancel={() => { setError(''); setDeleting(false); }}
+              onConfirm={(typed) =>
+                void run(async () => {
+                  await deleteOnlineCharacter(profile, typed);
+                  setDeleting(false);
+                  await check();
+                })
+              }
+            />
+          ) : (
+            <>
+              {busy ? <Waiting text="캐릭터를 불러오는 중이에요" /> : <button autoFocus className={primary} onClick={() => void enter()}>광장으로 입장</button>}
+              <SignOut disabled={busy} onConfirm={() => void run(async () => { await signOut(); setStep({ name: 'signedOut' }); })} />
+              {!busy && <button type="button" onClick={() => { setError(''); setDeleting(true); }} className="block mx-auto py-1 text-[13px] font-semibold text-[#4A453D] underline cursor-pointer">캐릭터 삭제</button>}
+            </>
+          )}
         </Frame>
       );
     }

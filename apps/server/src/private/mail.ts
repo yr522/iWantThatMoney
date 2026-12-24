@@ -75,7 +75,8 @@ export async function sendLetter(db: Database, token: string | undefined, req: S
 
     if (sender.version !== req.version) throw conflict();
     if (!attachmentsEnabled && req.draft.items.length) throw new ApiError(400, 'attachments_off', '지금은 아이템을 첨부할 수 없습니다.');
-    const recipient = target && (target.id === sender.id ? sender : (await tx.select().from(characters).where(eq(characters.id, target.id)))[0]);
+    const recipient = target && (target.id === sender.id ? sender : (await tx.select().from(characters).where(eq(characters.id, target.id)).for('key share'))[0]);
+    // Locked above, so a recipient renamed or deleted at this moment is seen here instead of swallowing the items.
     if (!recipient || recipient.nicknameKey !== key) throw new ApiError(400, 'no_recipient', '받는 분을 찾을 수 없습니다. 닉네임을 확인해 주세요.');
 
     // One letter at a time per inbox, so simultaneous senders can't overfill it.
@@ -92,7 +93,7 @@ export async function sendLetter(db: Database, token: string | undefined, req: S
     const { title, body, paper, items } = composed.letter;
     await tx.insert(letters).values({ senderId: sender.id, recipientId: recipient.id, sendKey: req.sendKey, title, body, paper, items });
     const character = await storeItems(tx, sender, composed.sender);
-    return { character, letters: await listLetters(tx, sender.id), recipientAccountId: recipient.accountId };
+    return { character, letters: await listLetters(tx, sender.id), recipientAccountId: recipient.accountId ?? undefined };
   });
 }
 

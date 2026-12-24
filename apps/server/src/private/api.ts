@@ -10,6 +10,7 @@ import {
 } from './accounts.js';
 import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
 import { characterIdOf, nicknamesOf, renameCharacter, saveCharacter } from './characters.js';
+import { deleteCharacter } from './characterDeletion.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
@@ -37,6 +38,7 @@ const saveBody = z.object({
   hunts: z.array(z.object({ huntId: z.string().min(1).max(64), n: z.number().int().min(1) })).max(HUNT_PAID_MARKS_MAX).optional(),
 });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
+const deleteBody = z.object({ characterId: z.uuid(), nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
 const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
 const clearBody = z.object({ ...playing, bossId, seconds: z.number().min(RAID_TIME_MIN_SEC).max(RAID_TIME_MAX_SEC) });
@@ -90,6 +92,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   const perIp = new KeyedLimiter(5, 60);
   const codeAttempts = new KeyedLimiter(1 / 60, 10);
   const artChanges = new KeyedLimiter(1 / 10, 10);
+  const deletions = new KeyedLimiter(1 / 3600, 3);
   const reportsMade = new KeyedLimiter(1 / 60, 5);
 
   app.use('/api', (req, res, next) => {
@@ -157,10 +160,20 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     res.status(201).json({ character: toClient(await createCharacter(db, readSessionCookie(config, req), parse(characterBody, req.body))) });
   }));
 
+  // From the start screen, where no tab is playing yet, so without a playId.
+  app.post('/api/character/delete', route(async (req, res) => {
+    const session = await requireSession(req);
+    const body = parse(deleteBody, req.body);
+    if (!deletions.take(session.accountId)) throw new ApiError(429, 'rate_limited', '캐릭터를 너무 자주 삭제했어요. 한 시간쯤 뒤에 다시 시도해 주세요.');
+    const { accountId, characterId } = await deleteCharacter(db, readSessionCookie(config, req), body);
+    plaza.characterDeleted(accountId, characterId);
+    res.json({ ok: true });
+  }));
+
   app.post('/api/play/start', route(async (req, res) => {
-    const { playId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
+    const { playId, accountId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
-    plaza.disconnect(character.accountId, 'replaced', playId);
+    plaza.disconnect(accountId, 'replaced', playId);
     res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id) });
   }));
 

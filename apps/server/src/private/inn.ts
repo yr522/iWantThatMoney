@@ -1,11 +1,23 @@
-import { eq, gt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, or, sql } from 'drizzle-orm';
 import { getKstDateKey, msUntilQuestReset, type InnHours, type InnRefusal, type InnRental } from '@moratorium/shared';
+import type { Tx } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characters, innRentals } from './db/schema.js';
 
 const HOUR_MS = 3_600_000;
 /** Serialises renting, also while two servers overlap during a deploy. */
 const RENT_LOCK = 720_501;
+
+const lockRenting = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(${RENT_LOCK})`);
+
+/** Ends what a character that is being deleted still rents, also a rental made at this very moment. */
+export async function endRentals(tx: Tx, characterId: string): Promise<void> {
+  await lockRenting(tx);
+  await tx
+    .update(innRentals)
+    .set({ endsAt: sql`greatest(now(), ${innRentals.startsAt} + interval '1 millisecond')` })
+    .where(and(eq(innRentals.characterId, characterId), gt(innRentals.endsAt, sql`now()`)));
+}
 
 interface Deps {
   db: Database;
@@ -69,9 +81,22 @@ export function createInn({ db, hourMs = HOUR_MS, onEnded }: Deps) {
     renamed(characterId: string, nickname: string) {
       for (const r of rentals.values()) if (r.ownerId === characterId) r.owner = nickname;
     },
+    /** Its renter is gone: the room is free at once. The database was already changed. */
+    release(characterId: string) {
+      againAt.delete(characterId);
+      for (const [room, r] of rentals) {
+        if (r.ownerId !== characterId) continue;
+        clearTimeout(r.timer);
+        rentals.delete(room);
+        onEnded(room);
+      }
+    },
     async rent(characterId: string, nickname: string, room: number, hours: InnHours): Promise<InnRefusal | undefined> {
       const result = await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(${RENT_LOCK})`);
+        await lockRenting(tx);
+        const [renter] = await tx.select({ deletedAt: characters.deletedAt }).from(characters).where(eq(characters.id, characterId));
+        // Deleted while this waited; nobody is left to read the answer.
+        if (!renter || renter.deletedAt) return 'used';
         const startsAt = new Date();
         const day = getKstDateKey(startsAt.getTime());
         const rows = await tx.select().from(innRentals).where(or(gt(innRentals.endsAt, startsAt), eq(innRentals.day, day)));

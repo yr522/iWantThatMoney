@@ -43,9 +43,11 @@ export const characters = pgTable(
   'characters',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    accountId: uuid('account_id').notNull().unique().references(() => accounts.id),
+    /** Null once the player deleted the character (characterDeletion.ts), so lookups by account never find it. */
+    accountId: uuid('account_id').unique().references(() => accounts.id),
     nickname: text('nickname').notNull(),
-    nicknameKey: text('nickname_key').notNull().unique(),
+    /** Null once deleted, which frees the name. */
+    nicknameKey: text('nickname_key').unique(),
     version: integer('version').notNull().default(1),
     lastSaveId: uuid('last_save_id'),
     /** Tabs share the cookie, so the tab currently allowed to change the character is tracked here. */
@@ -61,8 +63,14 @@ export const characters = pgTable(
      * character, overwritten in place and set back to null when it is over, so it never grows.
      */
     activeHunt: jsonb('active_hunt').$type<ActiveHuntRecord | null>(),
+    deletedAt: at('deleted_at'),
+    /** Whose character it was, for the operator. */
+    formerAccountId: uuid('former_account_id').references(() => accounts.id),
   },
-  (t) => [check('characters_version_check', sql`${t.version} > 0`)],
+  (t) => [
+    check('characters_version_check', sql`${t.version} > 0`),
+    check('characters_deleted_check', sql`(${t.deletedAt} is null) = (${t.accountId} is not null) and (${t.deletedAt} is null) = (${t.nicknameKey} is not null)`),
+  ],
 );
 
 export const letters = pgTable(

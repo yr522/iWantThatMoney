@@ -22,4 +22,4 @@ export interface GameCore {
   reportQuest: (metric: QuestMetric, amount?: number) => void;
 }
 
-export type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss';
+export type ScreenMode = 'title' | 'plaza' | 'dungeon' | 'boss' | 'practice';

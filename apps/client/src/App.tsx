@@ -3,8 +3,9 @@ import * as PIXI from 'pixi.js';
 import {
   BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
-  type EquipSlot, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory,
+  type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
+  type EquipSlot, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
 import type { MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
@@ -16,6 +17,7 @@ import { HuntSession } from './hunt/huntSession';
 import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
+import { PracticeScene, type PracticeHudSnapshot } from './game/PracticeScene';
 import { messageOf, RequestError } from './network/api';
 import type { FarmOutcome, OnlineStart } from './network/online';
 import type { FarmActionBody, FarmActionName } from './game/farmTypes';
@@ -28,6 +30,7 @@ import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
 import { BossRaidHUD } from './components/BossRaidHUD';
+import { PracticeHUD } from './components/PracticeHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
@@ -77,6 +80,36 @@ const NPC_ACTION_LABEL: Record<string, string> = {
 
 const STORAGE_CHANNEL_KEY = 'moratorium_channel';
 
+function getPracticeParam(): StarterClassId | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('practice')?.toLowerCase();
+  if (raw === 'witch' || raw === 'mage' || raw === '1') return 'mage';
+  return null;
+}
+
+function createPracticeProfile(classId: StarterClassId): CharacterProfile {
+  const cls = STARTER_CLASSES[classId];
+  const base = createStarterProfile({
+    id: `practice_${classId}`,
+    nickname: classId === 'mage' ? '마녀 테스터' : `${cls.name} 테스터`,
+    bio: '스킬 연습장용 임시 캐릭터',
+    classId,
+    appearance: {
+      hairStyle: 'long_straight',
+      outfit: cls.defaultOutfit,
+      weapon: cls.defaultWeapon,
+      accessory: starterAccessory(classId),
+      skinColor: '#FDE8D7',
+      hairColor: '#D8CEF0',
+      eyeColor: '#6D28D9',
+      outfitPrimary: cls.defaultPrimary,
+      outfitSecondary: cls.defaultSecondary,
+      accentColor: cls.defaultAccent,
+    },
+  });
+  return masterPreview(base);
+}
+
 interface AppProps {
   /** Set when playing on the private server; without it the game is the solo demo kept in this browser. */
   online?: OnlineStart;
@@ -103,7 +136,12 @@ export function App({ online }: AppProps) {
     if (next) setProfile(next);
     return Boolean(next);
   };
-  const [screen, setScreen] = useState<ScreenMode>(online ? 'plaza' : 'title');
+  const [practiceClass] = useState<StarterClassId | null>(() => (online ? null : getPracticeParam()));
+  const [practiceProfile, setPracticeProfile] = useState<CharacterProfile | null>(() =>
+    practiceClass ? createPracticeProfile(practiceClass) : null,
+  );
+  const [practiceHud, setPracticeHud] = useState<PracticeHudSnapshot | null>(null);
+  const [screen, setScreen] = useState<ScreenMode>(() => (online ? 'plaza' : practiceClass ? 'practice' : 'title'));
   const [worldLight, setWorldLight] = useState<number>(() => {
     const raw = online ? null : localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
     return raw ? Number(raw) || 6240 : 6240;
@@ -188,6 +226,7 @@ export function App({ online }: AppProps) {
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   const dungeonSceneRef = useRef<DungeonScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
+  const practiceSceneRef = useRef<PracticeScene | null>(null);
   /** The plaza shows other players only once its own pictures are loaded. */
   const plazaReadyRef = useRef(false);
   const plazaModalOpenRef = useRef(false);
@@ -440,12 +479,15 @@ export function App({ online }: AppProps) {
     onSunsetStateChange: (active: boolean) => setSunsetActive(active),
   });
 
+  const sceneProfile = screen === 'practice' && practiceProfile ? practiceProfile : profile;
   const sceneLoad = useGameScenes({
-    session, profile, screen, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef,
+    session, profile: sceneProfile, screen, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
     plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions,
     dungeonScene: (app, current) => new DungeonScene(app, current.engine, preview ?? profile!, hunting.setDungeonHud),
     bossScene: (app) =>
       new BossRaidScene(app, profile!, selectedBossId, useAiCompanion, setBossHud, (id) => setProfile((prev) => prev && adjustPotionStock(prev, id, -1))),
+    practiceScene: (app) =>
+      new PracticeScene(app, sceneProfile!, setPracticeHud),
   });
 
   // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
@@ -582,7 +624,12 @@ export function App({ online }: AppProps) {
 
   const eventNotification = profile ? PLAZA_EVENTS.some((ev) => ev.hasAlert(profile)) : false;
 
-  if (screen === 'title' || !profile) {
+  const handleExitPractice = () => {
+    setPracticeHud(null);
+    setScreen(profile ? 'plaza' : 'title');
+  };
+
+  if (screen === 'title' || (screen !== 'practice' && !profile) || (screen === 'practice' && !practiceProfile)) {
     return (
       <TitleCreateScreen
         existingProfile={savedProfile}
@@ -596,6 +643,15 @@ export function App({ online }: AppProps) {
           setProfile(created);
           setScreen('plaza');
         }}
+        onEnterPractice={
+          online
+            ? undefined
+            : () => {
+                setPracticeProfile(createPracticeProfile('mage'));
+                setPracticeHud(null);
+                setScreen('practice');
+              }
+        }
       />
     );
   }
@@ -634,7 +690,24 @@ export function App({ online }: AppProps) {
         <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
         {sceneLoad && <LoadingScreen {...sceneLoad} />}
 
+        {/* Practice Arena HUD */}
+        {screen === 'practice' && practiceHud && practiceProfile && (
+          <PracticeHUD
+            profile={practiceProfile}
+            hud={practiceHud}
+            onMoveDir={(dx, dy) => practiceSceneRef.current?.setVirtualMove(dx, dy)}
+            onFlipFacing={() => practiceSceneRef.current?.flipFacing()}
+            onSkill={(idx) => practiceSceneRef.current?.triggerSkill(idx)}
+            onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}
+            onToggleShowHitboxes={() => practiceSceneRef.current?.toggleShowHitboxes()}
+            onReset={() => practiceSceneRef.current?.resetArena()}
+            onExit={handleExitPractice}
+          />
+        )}
+
         {/* Plaza HUD or Photo Mode */}
+        {profile && (
+          <>
         {screen === 'plaza' && !photoMode && (
           <div
             className="contents"
@@ -765,9 +838,13 @@ export function App({ online }: AppProps) {
             onInputLock={(locked) => bossSceneRef.current?.setInputLocked(locked)}
           />
         )}
+          </>
+        )}
       </div>
 
       {/* Boss Raid Lobby Modal */}
+      {profile && (
+        <>
       {dungeonSelectOpen && (
         <DungeonSelectModal
           playerLevel={profile.level}
@@ -989,6 +1066,8 @@ export function App({ online }: AppProps) {
           onReport={session ? (target, reason) => session.report(target.id, reason) : undefined}
           onBlock={handleBlockPlayer}
         />
+      )}
+        </>
       )}
 
       <HuntRefusal notice={refusal} />

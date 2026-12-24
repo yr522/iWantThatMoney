@@ -5,11 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>모라토리엄 : 빌린 낮의 도시 — 베타 프로토타입</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23F3C969' stroke='%238B6420' stroke-width='2.5'/><circle cx='16' cy='16' r='6' fill='%23FFFDF0'/></svg>" />
+    <script>
+      // The game file itself could not be had (line cut, or a new version came out just now): say so instead of waiting forever.
+      addEventListener('error', (e) => {
+        const note = document.getElementById('boot-note');
+        if (!note || !(e.target instanceof HTMLScriptElement)) return;
+        note.textContent = '게임을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
+        document.getElementById('boot-retry').hidden = false;
+      }, true);
+    </script>
     <!-- 폰트는 src/styles/fonts.css에서 로컬 번들(@font-face)로 로드됩니다 -->
-    <script type="module" crossorigin src="./assets/index-C_npb07m.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-4AABJPsU.css">
+    <script type="module" crossorigin src="./assets/index-B-LXWJU6.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C-O6AS9_.css">
   </head>
   <body class="overflow-hidden select-none bg-[#1B2236] text-[#2A231D]">
-    <div id="root"></div>
+    <!-- Shown while the game itself downloads; React replaces it. Same look as src/styles/loading.css, whose colors are not here yet. -->
+    <div id="root"><div style="position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:#1E1E1E"><div role="status" style="width:min(364px,100%);box-sizing:border-box;padding:28px 24px;border-radius:4px;background:#F4F1EA;box-shadow:inset 0 0 0 3px #F4F1EA,inset 0 0 0 4px #C5C2BD;color:#1E1E1E;text-align:center;font-family:'Pretendard',-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif"><b style="display:block;font-size:22px">모라토리엄</b><span id="boot-note" style="display:block;margin-top:8px;font-size:14px">게임을 불러오는 중이에요…</span><button id="boot-retry" hidden onclick="location.reload()" style="margin-top:16px;padding:10px 20px;border:0;border-radius:99px;background:#B3262E;color:#F4F1EA;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer">다시 불러오기</button></div></div></div>
   </body>
 </html>

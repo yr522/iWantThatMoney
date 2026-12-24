@@ -107,25 +107,6 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
     return { ok: true, msg: `「${item.name}」 판매 완료! 수수료 ${Math.round(MARKET_FEE_RATE * 100)}% 제외 +${sold.netGold}G 수령.` };
   };
 
-  const handleGatherMaterials = (): { msg: string } => {
-    if (!mayDo('gather')) return { msg: HUNTING_REFUSAL };
-    const gHerb = 1 + Math.floor(Math.random() * 2);
-    const gWheat = 1 + Math.floor(Math.random() * 2);
-    const gBerry = Math.random() < 0.65 ? 1 : 0;
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            herbs: (prev.herbs ?? 0) + gHerb,
-            wheat: (prev.wheat ?? 0) + gWheat,
-            starBerries: (prev.starBerries ?? 0) + gBerry,
-          }
-        : prev,
-    );
-    audioManager.playCoin();
-    return { msg: `🌿 여명 허브 +${gHerb}, 🌾 황금 밀 +${gWheat}${gBerry ? `, 🫐 별빛 열매 +${gBerry}` : ''} 채집!` };
-  };
-
   const handleMeal = (action: MealAction, id: string, qty: number, replace = false) => {
     if (!mayDo(action === 'eat' ? 'useFood' : action === 'cook' ? 'craft' : 'shop')) return false;
     const now = Date.now();
@@ -210,7 +191,6 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
     handleClaimWelcomeMail,
     handleAdvanceClass,
     handleSellEquipment,
-    handleGatherMaterials,
     handleMeal,
     handleCookFood,
   };

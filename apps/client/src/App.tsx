@@ -160,7 +160,7 @@ export function App({ online }: AppProps) {
   const { handleMiningLoot, handleLifeExp } = useLifeSkills(core);
   const {
     handleBuyItem, handleBuyPotion, handleCraftPotion, handleChangePotionSettings, handleEquipItem, handleAutoEquip, handleUnequipSlot, handleEnhanceItem,
-    handleDismantleItem, handleBulkDismantle, handleToggleAutoDismantle, handleSellEquipment, handleGatherMaterials, handleMeal, handleCookFood,
+    handleDismantleItem, handleBulkDismantle, handleToggleAutoDismantle, handleSellEquipment, handleMeal, handleCookFood,
     handleSaveWardrobe, handleClaimAttendance, handleClaimOfflineReward, handleClaimWelcomeMail, handleAdvanceClass,
   } = useCharacterActions(core);
   const { handleToggleBookmark, handleWhisper, handleBlockPlayer, handleUnblockPlayer } = usePlayerRelations(core, setChats);
@@ -860,7 +860,6 @@ export function App({ online }: AppProps) {
           onBuyItem={handleBuyItem}
           onBuyPotion={handleBuyPotion}
           onCraftPotion={handleCraftPotion}
-          onGather={handleGatherMaterials}
           onBuyPaper={id => mayDo('shop') && setProfile(prev => prev && buyPaper(prev, id))}
           onCookFood={handleCookFood}
           onBuyFood={(id, qty) => handleMeal('buy', id, qty)}

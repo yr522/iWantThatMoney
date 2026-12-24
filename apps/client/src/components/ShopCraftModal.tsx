@@ -40,7 +40,6 @@ interface Props {
   onBuyItem: (item: ShopItemDef) => void;
   onBuyPotion: (id: PotionId, qty: number) => void;
   onCraftPotion: (id: CraftedPotionId, qty: number) => { ok: boolean; msg: string };
-  onGather: () => { msg: string };
   onBuyPaper: (id: string) => void;
   onBuyFood: (id: string, qty: number) => boolean;
   onCookFood: (recipeId: string) => { ok: boolean; msg: string };
@@ -56,7 +55,7 @@ const SHOP_TABS = [
   { id: 'costume', label: '코스튬' },
 ];
 
-export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onGather, onCookFood, onBuyFood, onBuyPaper }) => {
+export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, onClose, onBuyItem, onBuyPotion, onCraftPotion, onCookFood, onBuyFood, onBuyPaper }) => {
   const [mode] = useState<'shop' | 'craft'>(initialTab);
   const [shopCat, setShopCat] = useState<'consumable' | 'food' | 'paper' | 'weapon' | 'costume'>('consumable');
   const [page, setPage] = useState(1);
@@ -117,7 +116,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         : potionBlock === 'full'
           ? '더 이상 보유할 수 없습니다.'
           : potionBlock === 'materials'
-            ? '재료가 부족합니다. 채집 · 요리 탭에서 채집할 수 있습니다.'
+            ? '재료가 부족합니다. 요리 탭에서 채집할 수 있습니다.'
             : '제작 가능합니다.';
 
     return (
@@ -168,7 +167,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               [
                 { id: 'gear', label: '장비 제작' },
                 { id: 'potion', label: '물약 제조' },
-                { id: 'life', label: '채집 · 요리' },
+                { id: 'life', label: '요리' },
               ] as const
             ).map((t) => (
               <button
@@ -209,16 +208,6 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   <div className="text-[11px] text-[#EADFC6] mt-1">적용 중인 버프: {profile.activeBuff.name}</div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const res = onGather();
-                  setToast({ text: res.msg, ok: true });
-                }}
-                className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] text-[13px] font-bold hover:bg-[#9A2129] cursor-pointer shrink-0"
-              >
-                채집하기
-              </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {COOKING_RECIPES.map((rec) => (

@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-24 · 버그 대청소, 서버 최적화, App.tsx 나누기. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-24 · 로딩 줄이기와 로딩 화면. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-24 · 로딩 줄이기와 로딩 화면 (`work/loading`)
 
-> 작업 브랜치 `work/loading` (`927d023` 기준). 아직 배포하지 않음. 서버와 저장 형식 변경 없음.
+> 작업 브랜치 `work/loading` (`927d023` 기준). 2026-12-24 `main` 병합, 비공개 서버 배포. 서버와 저장 형식 변경 없음.
 
 - **그림 용량**: 맵·몬스터 그림 149장을 webp로 바꿔 72.4MB → 15.4MB. 크기와 투명도는 원본과 같다. 던전 배경·몬스터는 화질 90, 도트 소품은 거의 무손실이다. 원본 PNG는 `assets/game-source/`에 있다.
 - **받는 순서**

@@ -1,17 +1,18 @@
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, isAllowedWhileHunting,
+  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
-import { findActivePlay, type Character } from './accounts.js';
+import { findActivePlay, stillPlaying, type Character } from './accounts.js';
 import { characterIdOf, endStoredHunt, forgetEndReason, markHuntPaid, setActiveHunt, touchLastSeen } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
@@ -79,6 +80,8 @@ interface Entrant extends PlaceTarget {
   playId: string;
   /** Which channel of the town square this player stands in when outside. */
   channel: number;
+  /** This page understands `encodePositions`; pages from before it get the long form. */
+  shortTicks: boolean;
 }
 
 interface Player extends Entrant {
@@ -122,17 +125,23 @@ export interface PlazaOptions {
   now?: () => number;
 }
 
+/** What the plaza needs of a character. */
+type Visible = Pick<Character, 'id' | 'nickname' | 'profile'>;
+
 export type Plaza = ReturnType<typeof createPlaza>;
 
-function snapshotOf(c: Character): PlazaPlayerSnapshot {
+function snapshotOf(c: Visible): PlazaPlayerSnapshot {
   const profile = { ...c.profile, id: c.id, nickname: c.nickname };
-  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined })!;
+  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined })!;
 }
 
-const blockedBy = (c: Character): ReadonlySet<string> => new Set(c.profile.blockedIds);
+/** Without fields that are undefined, which nobody receives. */
+const asSent = (s: PlazaPlayerSnapshot): unknown => JSON.parse(JSON.stringify(s));
+
+const blockedBy = (c: Visible): ReadonlySet<string> => new Set(c.profile.blockedIds);
 
 /** Without the meal: it may wear off while the server fights for them. */
-function statsOf(c: Character): FighterStats {
+function statsOf(c: Visible): FighterStats {
   const { atk, def, maxHp } = computeCharacterStats(c.profile);
   return { atk, def, maxHp };
 }
@@ -158,6 +167,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const rejectCounts: Record<FieldMoveRejectReason, number> = { bounds: 0, collision: 0, speed: 0, coord: 0, seq: 0, rate: 0 };
   const upgradeLimit = new KeyedLimiter(0.5, 20);
   let worldLight = WORLD_LIGHT_START;
+  let connections = 0;
   /** Hunt writes per character, one after another so the last one wins. */
   const huntWrites = new Map<string, Promise<void>>();
   function writeHunt(id: string, write: () => Promise<void>): Promise<void> {
@@ -689,7 +699,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       restored = null;
     }
     const startPos = restored ?? spawnFor(target, 'default');
-    Object.assign(snapshot, { x: startPos.x, y: startPos.y, facing: restored?.facing ?? snapshot.facing });
+    Object.assign(snapshot, { no: ++connections, x: startPos.x, y: startPos.y, facing: restored?.facing ?? snapshot.facing });
 
     const initialMoveState = isOutdoor25D(target)
       ? restored && restored.moveBudget !== null && restored.moveLastAtMs !== null
@@ -876,6 +886,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const use25D = reqMode === '25d' && isFieldMapId(reqField) && Number.isInteger(reqVer) && reqVer === FIELD_MAPS[reqField].version;
       const fieldMode: FieldMode = use25D ? 'field25d' : 'legacy2d';
       const fieldId: FieldMapId = use25D ? reqField : DEFAULT_FIELD_ID;
+      const shortTicks = url.searchParams.get('ticks') === 'short';
       const mapVersion = use25D ? FIELD_MAPS[fieldId].version : 0;
 
       void (async () => {
@@ -883,18 +894,36 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         if (!found) return reject(socket, '401 Unauthorized');
         if (!players.has(found.character.id) && players.size >= config.maxPlayers) return reject(socket, '503 Service Unavailable');
         if (socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.character.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion }));
+        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.character.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion, shortTicks }));
       })().catch(() => reject(socket, '503 Service Unavailable'));
     });
   }
 
   const tick = setInterval(() => {
-    const moved = [...players.values()].filter((p) => p.moved);
-    if (!moved.length) return;
-    for (const p of moved) p.moved = false;
-    for (const spot of new Set(moved.map(spotOf))) {
-      const data = JSON.stringify(positionsOf(moved.filter((p) => spotOf(p) === spot)));
-      for (const p of standingIn(spot)) send(p, data);
+    const movedIn = new Map<string, Player[]>();
+    for (const p of players.values()) {
+      if (!p.moved) continue;
+      p.moved = false;
+      const spot = spotOf(p);
+      const list = movedIn.get(spot);
+      if (list) list.push(p);
+      else movedIn.set(spot, [p]);
+    }
+    if (!movedIn.size) return;
+    // Written once per place, and in the long form only where an older page is looking.
+    const short = new Map<string, string>();
+    const long = new Map<string, string>();
+    for (const [id, p] of players) {
+      const spot = spotOf(p);
+      const moved = movedIn.get(spot);
+      if (!moved || parties.inCombatView(id)) continue;
+      const written = p.shortTicks ? short : long;
+      let data = written.get(spot);
+      if (!data) {
+        data = JSON.stringify(p.shortTicks ? { type: 'moved', p: encodePositions(moved.map((m) => m.snapshot)) } : positionsOf(moved));
+        written.set(spot, data);
+      }
+      send(p, data);
     }
   }, TICK_MS);
 
@@ -910,17 +939,19 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       }
       p.alive = false;
       p.ws.ping();
-      // Catches expiry and operator actions made outside this process. A failed check is retried next time.
-      findActivePlay(db, p.tokenHash, p.playId)
-        .then((still) => {
-          if (!still && players.get(p.snapshot.id) === p) disconnect(p.accountId, 'signed_out');
-        })
-        .catch(() => console.warn('[plaza] session check failed'));
     }
+    // Catches expiry and operator actions made outside this process. A failed check is repeated next time.
+    const asked = [...players.values()];
+    if (!asked.length) return;
+    stillPlaying(db, asked)
+      .then((still) => {
+        for (const p of asked) if (!still(p) && players.get(p.snapshot.id) === p) disconnect(p.accountId, 'signed_out');
+      })
+      .catch(() => console.warn('[plaza] session check failed'));
   }, heartbeatMs);
 
   /** The only way others see a new name, look, level or power: after it was saved. */
-  function refresh(character: Character) {
+  function refresh(character: Visible) {
     const p = players.get(character.id);
     if (!p) return;
     const { blocked } = p;
@@ -929,13 +960,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (blocked.size !== p.blocked.size || [...blocked].some((id) => !p.blocked.has(id))) {
       for (const other of players.values()) if (other.watching === 'rooms') tell(other, listFor(other, 'rooms'));
     }
-    const before = JSON.stringify(p.snapshot);
-    const { x, y, facing, moving, emote } = p.snapshot;
-    p.snapshot = { ...snapshotOf(character), x, y, facing, moving, emote, fighting: p.snapshot.fighting };
+    const before = p.snapshot;
+    const { no, x, y, facing, moving, emote } = p.snapshot;
+    p.snapshot = { ...snapshotOf(character), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
     p.stats = statsOf(character);
     parties.setStats(character.id, p.stats);
     inn.renamed(character.id, character.nickname);
-    if (JSON.stringify(p.snapshot) !== before && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
+    // Not as text: the database returns the same look with its fields in another order.
+    if (!isDeepStrictEqual(asSent(p.snapshot), asSent(before)) && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
   }
 
   function notify(accountId: string, payload: unknown) {

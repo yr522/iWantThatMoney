@@ -3,7 +3,7 @@ import type {
   PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
-  DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
 
@@ -224,7 +224,7 @@ export class PlazaNetworkClient {
       const def = FIELD_MAPS[this.desiredFieldId];
       extra = `&fieldMode=25d&field=${encodeURIComponent(def.id)}&mapVer=${def.version}`;
     }
-    const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}${extra}`);
+    const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}&ticks=short${extra}`);
     this.ws = ws;
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -343,6 +343,17 @@ export class PlazaNetworkClient {
       }
     } else if (data.type === 'player_leave') {
       if (this.remoteMap.delete(String(data.id ?? ''))) this.emitRemote();
+    } else if (data.type === 'moved') {
+      const byNo = new Map([...this.remoteMap.values()].map((p) => [p.no, p]));
+      let changed = false;
+      for (const { no, x, y, facing, moving } of decodePositions(data.p)) {
+        const p = byNo.get(no);
+        if (!p) continue;
+        Object.assign(p, { x, y, facing, moving });
+        if (moving) p.emote = null;
+        changed = true;
+      }
+      if (changed) this.emitRemote();
     } else if (data.type === 'tick') {
       let changed = false;
       for (const pos of (data.positions as Array<Pick<PlazaPlayerSnapshot, 'id' | 'x' | 'y' | 'facing' | 'moving'>> | undefined) ?? []) {

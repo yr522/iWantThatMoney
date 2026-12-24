@@ -9,7 +9,7 @@ import {
   type Character, type Credentials,
 } from './accounts.js';
 import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
-import { nicknamesOf, renameCharacter, saveCharacter } from './characters.js';
+import { characterIdOf, nicknamesOf, renameCharacter, saveCharacter } from './characters.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
@@ -172,7 +172,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
       throw new ApiError(400, 'invalid_profile', '저장할 수 없는 값이 있습니다.');
     }
     const saved = await saveCharacter(db, readSessionCookie(config, req), { ...body, profile: checked.profile });
-    plaza.refresh(saved);
+    if (saved.saved) plaza.refresh(saved.saved);
     // Only now, with the rewards stored, may the server forget the kills they pay for.
     if (body.hunts?.length) plaza.huntPaid(saved.id, body.hunts);
     res.json({ version: saved.version });
@@ -195,9 +195,9 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   // Others' pictures are shown only to the people they are in a dungeon with.
   app.get(['/api/art', '/api/art/:characterId'], route(async (req, res) => {
     const { accountId } = await requireSession(req);
-    const own = await getCharacter(db, accountId);
-    const wanted = req.params.characterId ? String(req.params.characterId) : own?.id;
-    if (!own || !wanted || !plaza.together(own.id, wanted)) throw new ApiError(404, 'not_found', '찾을 수 없습니다.');
+    const ownId = await characterIdOf(db, accountId);
+    const wanted = req.params.characterId ? String(req.params.characterId) : ownId;
+    if (!ownId || !wanted || !plaza.together(ownId, wanted)) throw new ApiError(404, 'not_found', '찾을 수 없습니다.');
     res.json(await readArt(db, wanted));
   }));
 
@@ -216,8 +216,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   app.get('/api/raid/:bossId', route(async (req, res) => {
     const { accountId } = await requireSession(req);
-    const own = await getCharacter(db, accountId);
-    res.json(await raidRanking(db, parse(bossId, req.params.bossId), own?.id));
+    res.json(await raidRanking(db, parse(bossId, req.params.bossId), await characterIdOf(db, accountId)));
   }));
   app.post('/api/raid/clear', route(async (req, res) => {
     await requireSession(req);
@@ -235,8 +234,8 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   app.get('/api/mail', route(async (req, res) => {
     const { accountId } = await requireSession(req);
-    const character = await getCharacter(db, accountId);
-    res.json({ letters: character ? await listLetters(db, character.id) : [] });
+    const id = await characterIdOf(db, accountId);
+    res.json({ letters: id ? await listLetters(db, id) : [] });
   }));
   app.post('/api/mail/send', route(async (req, res) => {
     const body = parse(sendBody, req.body);
@@ -258,9 +257,9 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   const farm = createFarm();
   app.get('/api/farm/state', route(async (req, res) => {
     const { accountId } = await requireSession(req);
-    const own = await getCharacter(db, accountId);
-    if (!own) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
-    res.json(await getFarmState(db, own.id));
+    const id = await characterIdOf(db, accountId);
+    if (!id) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+    res.json(await getFarmState(db, id));
   }));
   for (const action of ['buy', 'till', 'plant', 'water', 'harvest'] as const) {
     app.post(`/api/farm/${action}`, route(async (req, res) => {

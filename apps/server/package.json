@@ -8,7 +8,8 @@
     "start": "node dist/private/main.js",
     "admin": "node dist/private/adminCli.js",
     "db:generate": "drizzle-kit generate",
-    "test": "node --import tsx --test test/private.test.ts"
+    "test": "node --import tsx --test test/private.test.ts",
+    "test:load": "node --import tsx test/loadTest.ts"
   },
   "dependencies": {
     "@moratorium/shared": "*",

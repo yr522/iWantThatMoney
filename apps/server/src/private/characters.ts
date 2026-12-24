@@ -7,6 +7,7 @@ import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx
 import type { Database } from './db/client.js';
 import { characters, type StoredProfile } from './db/schema.js';
 
+const noCharacter = () => new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
 export const replaced = () => new ApiError(409, 'replaced', '다른 탭이나 기기에서 플레이 중입니다.');
 export const conflict = () => new ApiError(409, 'conflict', '서버에 더 최근 저장이 있습니다.');
 
@@ -18,7 +19,7 @@ export function withActivePlay<T>(
     // Not a plain FOR UPDATE: sending a letter references the recipient's row, and two players writing to
     // each other would deadlock on it.
     const [character] = await tx.select().from(characters).where(eq(characters.accountId, accountId)).for('no key update');
-    if (!character) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+    if (!character) throw noCharacter();
     if (character.activePlayId !== playId) throw replaced();
     return fn(tx, character);
   });
@@ -33,25 +34,50 @@ export interface SaveRequest {
   hunts?: HuntPaidMark[];
 }
 
+export interface SaveResult {
+  id: string;
+  version: number;
+  /** What was stored; absent for a repeated request, which changed nothing. */
+  saved?: Pick<Character, 'id' | 'nickname' | 'profile'>;
+}
+
+const field = <K extends keyof StoredProfile>(name: K) => sql<StoredProfile[K]>`${characters.profile}->${sql.raw(`'${name}'`)}`;
+
 /**
  * A retry of the last save answers with the current version and changes nothing. Mail clears `lastSaveId`,
  * so an old save can never be mistaken for current after items have moved.
+ *
+ * A hunting player saves every five seconds, and the hosted database bills what is read from it. So this reads only
+ * the fields it compares, never the whole character.
  */
-export function saveCharacter(db: Database, token: string | undefined, req: SaveRequest): Promise<Character> {
-  return withActivePlay(db, token, req.playId, async (tx, current) => {
-    if (current.lastSaveId === req.saveId) return current;
+export function saveCharacter(db: Database, token: string | undefined, req: SaveRequest): Promise<SaveResult> {
+  return withLockedSession(db, token, async (tx, accountId) => {
+    const [current] = await tx
+      .select({
+        id: characters.id, nickname: characters.nickname, version: characters.version, lastSaveId: characters.lastSaveId,
+        activePlayId: characters.activePlayId, activeHunt: characters.activeHunt,
+        classId: field('classId'), lifeLevel: field('lifeLevel'), lifeExp: field('lifeExp'), lifeLicenses: field('lifeLicenses'),
+      })
+      .from(characters)
+      .where(eq(characters.accountId, accountId))
+      .for('no key update');
+    if (!current) throw noCharacter();
+    if (current.activePlayId !== req.playId) throw replaced();
+    const { id, nickname } = current;
+    if (current.lastSaveId === req.saveId) return { id, version: current.version };
     if (current.version !== req.version) throw conflict();
-    if (current.profile.classId !== req.profile.classId) throw new ApiError(400, 'invalid_profile', '직업은 바꿀 수 없습니다.');
-    const [saved] = await tx
+    if (current.classId !== req.profile.classId) throw new ApiError(400, 'invalid_profile', '직업은 바꿀 수 없습니다.');
+    const profile = carrySharedLifeExp(current, req.profile);
+    const version = current.version + 1;
+    await tx
       .update(characters)
       .set({
-        profile: carrySharedLifeExp(current.profile, req.profile), version: current.version + 1, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()`,
+        profile, version, lastSaveId: req.saveId, updatedAt: sql`now()`, lastSeenAt: sql`now()`,
         // In the same write as the reward, so a reward and its mark are never stored apart.
         ...(req.hunts?.length && { activeHunt: markHuntPaid(current.activeHunt ?? null, req.hunts) }),
       })
-      .where(eq(characters.id, current.id))
-      .returning();
-    return saved;
+      .where(eq(characters.id, id));
+    return { id, version, saved: { id, nickname, profile } };
   });
 }
 

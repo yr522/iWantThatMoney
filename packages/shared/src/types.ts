@@ -411,6 +411,8 @@ export interface PlazaPlayerSnapshot {
   isNpc?: boolean;
   /** A hunt runs in the background while they are here. */
   fighting?: boolean;
+  /** Short number the server gives each connection; position updates name players by it. */
+  no?: number;
 }
 
 export type DungeonZoneId =

@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: [abed0df](https://github.com/yr522/iWantThatMoney/commit/abed0df) · 2026-12-23 · 12시간 지속 서버 AUTO 사냥, 내 정보 카드·생활 면허 4종, 잔광 낚시터(계곡형), 백그라운드 자동전투 배포 완료. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-24 · 버그 대청소, 서버 최적화, App.tsx 나누기. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-24 · App.tsx 나누기 (`work/app-split`)
 
-> 작업 브랜치 `work/app-split` (`work/load-test` 위). `main` 병합·배포 전. 서버와 저장 형식 변경 없음.
+> 작업 브랜치 `work/app-split` (`work/load-test` 위). 2026-12-24 `main` 병합, 비공개 서버 배포. 서버와 저장 형식 변경 없음.
 
 - **구조**: 2,222줄이던 `App.tsx`를 980줄쯤으로 줄이고 기능별로 `apps/client/src/app/`에 나눴다. 동작은 그대로다.
   - `core.ts` 여러 기능이 함께 쓰는 값의 모양 · `localSave.ts` 데모 저장 불러오기 · `useStage.ts` 화면 크기 · `useGameScenes.ts` 그림(2.5D/2D) 띄우고 내리기
@@ -22,7 +22,7 @@
 
 ### 2026-12-24 · 동접 테스트와 서버 최적화 (`work/load-test`)
 
-> 작업 브랜치 `work/load-test` (`work/bug-sweep` 위). `main` 병합·배포 전. DB 구조 변경 없음.
+> 작업 브랜치 `work/load-test` (`work/bug-sweep` 위). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 구조 변경 없음.
 
 - **가짜 유저 테스트**: `npm run test:load`. 임시 DB와 서버를 내 컴퓨터에 띄우고 40·120·300명을 접속시켜 잰다. 결과와 한계는 `docs/30-load-test.md`.
 - **저장**: 저장 한 번마다 캐릭터 전체를 DB에서 두 번 다시 읽던 것을 비교에 필요한 값만 읽게 했다.
@@ -32,9 +32,11 @@
 
 ### 2026-12-24 · 버그 대청소 (`work/bug-sweep`)
 
-> 작업 브랜치 `work/bug-sweep` (`20a7fec` 기준). `main` 병합·배포 전. DB 구조 변경 없음(캐릭터 저장값에 `offlinePendingSec` 하나 추가).
+> 작업 브랜치 `work/bug-sweep` (`20a7fec` 기준). 2026-12-24 `main` 병합, 비공개 서버 배포. DB 구조 변경 없음(캐릭터 저장값에 `offlinePendingSec` 하나 추가).
 
 - **방치 보상이 사라지던 문제**: 접속하고 우편을 안 열고 나가면 쌓인 보상이 없어졌다. 이제 받을 때까지 캐릭터에 남고, 여러 번에 걸쳐 최대 12시간분까지 쌓인다. 우편에 경험치도 표시한다.
+- **방치 시간은 한 번만 센다**: 접속 직후 저장하지 못하고 끊겼다가 다시 들어오면 같은 시간이 두 번 쌓일 수 있었다(코덱스 지적). 기기에 남은 기록에 시각을 적어 겹치는 시간을 뺀다.
+- **가방이 가득 찬 채 보스를 잡으면** 장비가 골드·강화석으로 분해된 것을 결과 화면에 알려 준다.
 - **레이드 보상이 사라지던 문제**: 보스를 잡고 결과 화면에서 창을 닫으면 보상을 못 받았다. 이제 보스가 쓰러지는 순간 지급한다.
 - **셀레네 칭호**: 두 번째 보스를 잡아도 첫 번째 보스 칭호(탐욕을 꺾은 자)를 주던 것을 「교만을 꿰뚫은 자」로 고쳤다.
 - **출석 날짜**: 아침 9시에 하루가 바뀌던 것을 다른 일일 콘텐츠처럼 밤 12시(한국 시간)로 맞췄다.

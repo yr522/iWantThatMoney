@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { SaveQueue, type SaveStatus, type Unsaved } from '../src/network/saveQueue.ts';
+import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from '../src/network/saveQueue.ts';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Timers are coarse on some systems, so wait for the outcome instead of a fixed time. */
@@ -201,4 +201,25 @@ it('runs a save whose time has come even if the browser holds back its timer', a
   await until(() => server.applied.length > 0);
   await wait(60);
   assert.deepEqual(server.applied, [1]);
+});
+
+it('time away is counted once when the last visit could not be saved', async () => {
+  const HOUR = 3_600_000;
+  const now = 10 * HOUR;
+  // The server last heard from the character 3 h ago; the unsaved progress of 6 minutes ago already includes those hours.
+  assert.equal(timeAwaySince(3 * 3600, now - HOUR / 10, now), 360);
+  assert.equal(timeAwaySince(3 * 3600, undefined, now), 3 * 3600, 'notes of older versions');
+  assert.equal(timeAwaySince(60, now - HOUR, now), 60, 'saved after the note was written');
+  assert.equal(timeAwaySince(60, now + HOUR, now), 0, 'the clock was set back');
+
+  // Another failed try to send it must not make old progress look new.
+  const { queue, server, log } = setup({ version: 1, latest: 5, at: 1234 });
+  server.fail = 'before';
+  await assert.rejects(queue.flush());
+  assert.equal(log.stored?.at, 1234);
+  const before = Date.now();
+  queue.schedule(6);
+  assert.ok((log.stored?.at ?? 0) >= before, 'new progress has a new time');
+  server.fail = 'no';
+  await until(() => server.value === 6);
 });

@@ -6,7 +6,7 @@ import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState
 import type { ArtServer, CustomArt } from '../game/customArt';
 import type { FarmActionBody, FarmActionName, FarmPlotView, FarmStateView } from '../game/farmTypes';
 import { api, isTransient, RequestError } from './api';
-import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
+import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQueue';
 
 export const ONLINE = import.meta.env.MODE === 'private';
 
@@ -164,6 +164,7 @@ export class OnlineSession implements ArtServer {
       write(LETTER_KEY + id, null);
     }
 
+    let { offlineSec } = started;
     let session = new OnlineSession(id, playId, character.version);
     if (unsaved) {
       const resumed = new OnlineSession(id, playId, unsaved.version, unsaved);
@@ -171,6 +172,7 @@ export class OnlineSession implements ArtServer {
       try {
         await resumed.queue.flush();
         session = resumed;
+        offlineSec = timeAwaySince(offlineSec, unsaved.at);
         if (newest) character = { version: 0, profile: { ...newest, id, nickname: character.profile.nickname }, quests: newest.quests };
       } catch (err) {
         if (!isFinalRefusal(err)) throw err;
@@ -182,7 +184,7 @@ export class OnlineSession implements ArtServer {
     }
     // quests may still hang on the profile of a resumed save
     const { quests: _quests, ...profile } = character.profile as CharacterProfile & { quests?: QuestState };
-    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec: started.offlineSec, notices };
+    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices };
   }
 
   /** A tab that was taken over must not write over the notes of the tab that replaced it. */

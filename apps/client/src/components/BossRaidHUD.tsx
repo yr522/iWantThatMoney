@@ -33,6 +33,8 @@ interface Props {
   leaderboard: RaidRankEntry[];
   /** This victory paid no loot: this week's was taken before it. */
   rewardLocked: boolean;
+  /** The bag was full, so the piece of gear became gold and stones. */
+  dropDismantled: boolean;
   onMoveDir: (dx: number, dy: number) => void;
   onBasicAttack: () => void;
   /** Loadout slot index (docs/13 §2). */
@@ -50,6 +52,7 @@ export const BossRaidHUD: React.FC<Props> = ({
   hud,
   leaderboard,
   rewardLocked,
+  dropDismantled,
   onMoveDir,
   onBasicAttack,
   onSkill,
@@ -373,6 +376,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                 <div className="font-bold mt-1" style={{ color: RARITY_META[hud.reward.epicDrop.rarity].color }}>
                   {hud.reward.epicDrop.name}
                 </div>
+                {dropDismantled && <div className="mt-1 text-[#4A453D]">가방이 가득 차서 골드와 강화석으로 분해했어요.</div>}
               </div>}
             </div>
 

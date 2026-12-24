@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
 import {
-  adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
+  BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type InnRefusal, type PlazaPlayerSnapshot, type GameAction,
@@ -557,12 +557,14 @@ export function App({ online }: AppProps) {
   // Ranked and paid the moment the boss falls, so closing the tab on the result screen loses nothing.
   const clearedSec = screen === 'boss' && bossHud?.status === 'victory' ? (bossHud.clearTimeSec ?? Number(bossHud.elapsedSec.toFixed(1))) : null;
   const [raidPaid, setRaidPaid] = useState(true);
+  const [raidDropDismantled, setRaidDropDismantled] = useState(false);
   useEffect(() => {
     const drop = bossHud?.reward?.epicDrop;
     if (clearedSec === null || !profile || !drop) return;
     recordClear(profile, clearedSec);
     // Ranking and quest progress count on every clear; loot only once per boss per week.
     reportQuest('boss_raid_clear');
+    setRaidDropDismantled((profileRef.current?.inventory ?? []).length >= BAG_MAX_SLOTS);
     setRaidPaid(act((p) => claimRaidReward(p, selectedBossId, drop)));
     // Once per victory: the profile changes while the result screen is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -744,6 +746,7 @@ export function App({ online }: AppProps) {
             hud={bossHud}
             leaderboard={raidLeaderboard}
             rewardLocked={!raidPaid}
+            dropDismantled={raidDropDismantled}
             onMoveDir={(dx, dy) => bossSceneRef.current?.setVirtualMove(dx, dy)}
             onBasicAttack={() => bossSceneRef.current?.triggerBasicAttack()}
             onSkill={(idx) => bossSceneRef.current?.triggerSkill(idx)}

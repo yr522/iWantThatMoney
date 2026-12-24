@@ -68,6 +68,11 @@ export function OnlineGate() {
       if (err instanceof RequestError && err.code === 'signed_out') {
         setDeleting(false);
         setStep({ name: 'signedOut' });
+      } else if (err instanceof RequestError && err.code === 'no_character') {
+        // Deleted in another tab or on another device: on to making a new one.
+        setDeleting(false);
+        setError('');
+        await check();
       }
     } finally {
       setBusy(false);

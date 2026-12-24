@@ -6,6 +6,7 @@ import {
   DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
+import type { EndCode } from './online';
 
 export interface PlaceTransitionMeta {
   fieldMode: FieldMode;
@@ -99,13 +100,13 @@ export interface PlazaClientCallbacks {
   /** A letter arrived, or may have arrived while disconnected. */
   onMail: () => void;
   /** The server ended this tab on purpose; there is no reconnecting. */
-  onEnded: (code: 'replaced' | 'signed_out') => void;
+  onEnded: (code: EndCode) => void;
   /** Connecting failed before the server said anything. */
   onRefused: () => void;
 }
 
 const RETRY_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
-const ENDED: Record<number, 'replaced' | 'signed_out'> = { 4001: 'replaced', 4002: 'signed_out' };
+const ENDED: Record<number, EndCode> = { 4001: 'replaced', 4002: 'signed_out', 4003: 'no_character' };
 /** The network came back or the page was looked at again: reconnect this soon instead of waiting for the retry. */
 const WAKE_RECONNECT_MS = 300;
 

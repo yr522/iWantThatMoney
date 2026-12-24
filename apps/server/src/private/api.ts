@@ -92,7 +92,6 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   const perIp = new KeyedLimiter(5, 60);
   const codeAttempts = new KeyedLimiter(1 / 60, 10);
   const artChanges = new KeyedLimiter(1 / 10, 10);
-  const deletions = new KeyedLimiter(1 / 3600, 3);
   const reportsMade = new KeyedLimiter(1 / 60, 5);
 
   app.use('/api', (req, res, next) => {
@@ -162,10 +161,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   // From the start screen, where no tab is playing yet, so without a playId.
   app.post('/api/character/delete', route(async (req, res) => {
-    const session = await requireSession(req);
-    const body = parse(deleteBody, req.body);
-    if (!deletions.take(session.accountId)) throw new ApiError(429, 'rate_limited', '캐릭터를 너무 자주 삭제했어요. 한 시간쯤 뒤에 다시 시도해 주세요.');
-    const { accountId, characterId } = await deleteCharacter(db, readSessionCookie(config, req), body);
+    const { accountId, characterId } = await deleteCharacter(db, readSessionCookie(config, req), parse(deleteBody, req.body));
     plaza.characterDeleted(accountId, characterId);
     res.json({ ok: true });
   }));

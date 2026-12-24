@@ -19,6 +19,11 @@ const STOPPED: Record<string, { title: string; text: string; button: string }> =
     text: '복구 코드로 다시 들어오면 이어서 할 수 있어요.',
     button: '다시 로그인',
   },
+  no_character: {
+    title: '삭제된 캐릭터예요',
+    text: '다른 화면에서 이 캐릭터를 삭제했어요. 계정은 그대로라서 새 캐릭터를 만들 수 있어요.',
+    button: '처음 화면으로',
+  },
 };
 const OUTDATED = {
   title: '서버에 더 최근 기록이 있어요',

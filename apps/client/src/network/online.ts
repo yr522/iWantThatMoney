@@ -10,6 +10,13 @@ import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQ
 
 export const ONLINE = import.meta.env.MODE === 'private';
 
+/** Why this tab may not play on. `no_character`: the character was deleted in another tab or on another device. */
+export type EndCode = 'replaced' | 'signed_out' | 'no_character';
+
+/** Which mail was opened or cleared away on this device, by nickname. */
+export const MAIL_READ_KEY = 'moratorium_mail_read_v1:';
+export const MAIL_HIDDEN_KEY = 'moratorium_mail_hidden_v1:';
+
 interface ServerCharacter {
   version: number;
   profile: CharacterProfile;
@@ -95,12 +102,14 @@ export const createOnlineCharacter = ({ nickname, bio, classId, appearance }: Ch
   api('/api/character', { nickname, bio, classId, appearance });
 
 /** The account stays and can make a new character. */
-export async function deleteOnlineCharacter({ id }: CharacterProfile, nickname: string): Promise<void> {
+export async function deleteOnlineCharacter({ id, nickname: name }: CharacterProfile, nickname: string): Promise<void> {
   await api('/api/character/delete', { characterId: id, nickname }).catch((err: unknown) => {
     // Already gone: an earlier answer got lost, or another tab did it.
     if (!(err instanceof RequestError && err.code === 'no_character')) throw err;
   });
   for (const key of [UNSAVED_KEY, CONFLICT_KEY, LETTER_KEY, TAB_KEY]) write(key + id, null);
+  // The next character may get the same name.
+  for (const key of [MAIL_READ_KEY, MAIL_HIDDEN_KEY]) write(key + name, null);
 }
 
 /** The server looked at the request and will never accept it. Being signed out or replaced says nothing about it. */
@@ -232,7 +241,7 @@ export class OnlineSession implements ArtServer {
     return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/plaza?play=${this.playId}`;
   }
 
-  stop(code: 'replaced' | 'signed_out') {
+  stop(code: EndCode) {
     this.queue.stop(new RequestError(409, code, ''));
   }
 
@@ -240,7 +249,7 @@ export class OnlineSession implements ArtServer {
   async checkStillPlaying() {
     try {
       const me = await api<Me>(`/api/me?play=${this.playId}`, undefined, 20_000);
-      if (!me.playing) this.stop('replaced');
+      if (!me.playing) this.stop(me.character ? 'replaced' : 'no_character');
     } catch (err) {
       if (err instanceof RequestError && err.code === 'signed_out') this.stop('signed_out');
     }

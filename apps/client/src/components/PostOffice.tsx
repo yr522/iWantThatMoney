@@ -5,7 +5,7 @@ import { MailEnvelope } from './MailEnvelope';
 import { RewardMails, type RewardMailProps } from './RewardMails';
 import { MailRow, MailSplit, ReadingPane, TrashButton, mailState, pointButton, useDeviceSet } from './MailParts';
 import { messageOf, RequestError } from '../network/api';
-import type { OnlineSession } from '../network/online';
+import { MAIL_HIDDEN_KEY, MAIL_READ_KEY, type OnlineSession } from '../network/online';
 
 type Props = RewardMailProps & {
   profile: CharacterProfile;
@@ -30,8 +30,8 @@ export function PostOffice({profile:p,compose,save,session,mayTransact,onClose,.
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   const [confirm,setConfirm]=useState(false);
-  const {set:read,add:markRead}=useDeviceSet('moratorium_mail_read_v1:'+p.nickname);
-  const {set:hidden,add:hide}=useDeviceSet('moratorium_mail_hidden_v1:'+p.nickname);
+  const {set:read,add:markRead}=useDeviceSet(MAIL_READ_KEY+p.nickname);
+  const {set:hidden,add:hide}=useDeviceSet(MAIL_HIDDEN_KEY+p.nickname);
   const inbox=p.letters ?? [];
   const letter=inbox.find(l=>l.id===selected) ?? inbox[0];
   const available=parcels(p);

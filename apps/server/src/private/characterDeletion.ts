@@ -1,9 +1,12 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 import { ApiError, withLockedSession } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characterArt, characters } from './db/schema.js';
 import { releasePlots } from './farm.js';
 import { endRentals } from './inn.js';
+
+/** An account may delete once in this time. Counted from the stored deletions, so a server restart changes nothing. */
+const DELETE_AGAIN_MIN = 60;
 
 /**
  * Takes the character away from its account, which can then make a new one. The row stays: letters it sent still wait
@@ -22,6 +25,11 @@ export function deleteCharacter(
       .from(characters)
       .where(eq(characters.accountId, accountId));
     if (!current || current.id !== req.characterId) throw new ApiError(404, 'no_character', '이미 삭제된 캐릭터입니다.');
+    const [last] = await tx
+      .select({ minutes: sql<number>`ceil(extract(epoch from max(${characters.deletedAt}) + make_interval(mins => ${DELETE_AGAIN_MIN}) - now()) / 60)::int` })
+      .from(characters)
+      .where(and(eq(characters.formerAccountId, accountId), gt(characters.deletedAt, sql`now() - make_interval(mins => ${DELETE_AGAIN_MIN})`)));
+    if (last?.minutes) throw new ApiError(429, 'deleted_lately', `캐릭터 삭제는 한 시간에 한 번만 할 수 있어요. ${last.minutes}분 뒤에 다시 시도해 주세요.`);
     if (req.nickname.normalize('NFC').trim() !== current.nickname.normalize('NFC')) {
       throw new ApiError(400, 'wrong_nickname', '캐릭터 이름이 맞지 않습니다. 그대로 입력해 주세요.');
     }

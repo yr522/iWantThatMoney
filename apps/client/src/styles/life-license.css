@@ -1,129 +1,418 @@
 /* ==========================================================================
-   생활 면허첩 — components/LifeLicenseModal.tsx (docs/31-life-density-and-license.md §3)
-   The book itself (cover, pages, clasp, ribbon, page turn) is the ql-* skeleton of quest-ledger.css.
-   Everything here is scoped to .ll-root so the quest ledger never changes.
-   Ink and paper come from theme.css tokens; red (--theme-point) only on what can be pressed.
+   생활 면허첩 — components/LifeLicenseModal.tsx
+   Left page: Concept 3 (Cartographer's Almanac) 2x2 engraved medallion grid.
+   Right page: Concept 5 (Sun-Guild Diploma) top perk boxes + 7-step seal ladder.
+   Reuses the ql-* 3D book shell from quest-ledger.css; scoped under .ll-root.
+   Palette follows theme.css tokens; red (--theme-point) only on pressable button.
    ========================================================================== */
 
 .ll-root { color: var(--theme-sub); }
-.ll-root .ql-kicker { color: var(--ui-text-3); }
 .ll-root .ql-right .ql-paper { text-align: left; }
 
-/* ── 왼쪽: 길드 공인 면허증 ── */
-.ll-license { padding: 30px 28px; display: flex; flex-direction: column; }
-.ll-guild { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding-bottom: 10px; border-bottom: 3px double var(--ui-line-strong); }
-.ll-crest { flex: none; width: 58px; height: 52px; color: var(--theme-sub); }
-.ll-root .ll-guild h1 { margin: 0; font-size: 27px; line-height: 1.15; }
-.ll-guild p { margin: 4px 0 0; font: italic 12px/1.45 var(--font-kopub); color: var(--ui-text-2); word-break: keep-all; }
+.ll-kicker {
+  display: block;
+  font: 700 11px Georgia, serif;
+  letter-spacing: 0.24em;
+  color: var(--ui-text-3);
+}
 
-.ll-bearer { position: relative; display: flex; align-items: flex-end; gap: 12px; height: 46px; margin: 4px 0 8px; border-bottom: 1px solid var(--ui-line-strong); }
-.ll-bearer > span:first-child { flex: none; padding-bottom: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--ui-text-3); }
+/* ── Left page: 2x2 medallion grid (Concept 3) ── */
+.ll-overview {
+  padding: 26px 26px 24px;
+  display: flex;
+  flex-direction: column;
+}
+.ll-overview-head {
+  position: relative;
+  text-align: center;
+  padding: 6px 0 10px;
+  margin-bottom: 12px;
+  border-bottom: 3px double var(--ui-line-strong);
+  overflow: hidden;
+}
+.ll-sunburst {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 220px;
+  height: 70px;
+  transform: translateX(-50%);
+  color: var(--theme-sub);
+  pointer-events: none;
+}
+.ll-overview-head .ll-kicker,
+.ll-overview-head h1 {
+  position: relative;
+}
+.ll-root .ll-overview-head h1 {
+  margin: 2px 0 0;
+  font: 700 28px/1.15 var(--font-kopub);
+  letter-spacing: 0.04em;
+}
+
+.ll-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 10px;
+  min-height: 0;
+}
+
+.ll-medallion {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 9px;
+  border: 1px solid var(--ui-line-strong);
+  background: color-mix(in srgb, var(--theme-main) 52%, transparent);
+  transition: background-color 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.ll-medallion::before,
+.ll-medallion::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ui-line-strong);
+  pointer-events: none;
+}
+.ll-medallion::before { top: 3px; left: 3px; border-right: 0; border-bottom: 0; }
+.ll-medallion::after { bottom: 3px; right: 3px; border-left: 0; border-top: 0; }
+
+.ll-root .ll-medallion:hover {
+  filter: none;
+  background: color-mix(in srgb, var(--theme-main) 84%, transparent);
+  border-color: var(--theme-sub);
+}
+.ll-medallion.is-active {
+  background: var(--theme-main);
+  border-color: var(--theme-sub);
+  box-shadow: inset 0 0 0 2px var(--theme-sub);
+}
+
+.ll-med-title {
+  font: 700 15px/1 var(--font-kopub);
+  letter-spacing: 0.06em;
+  color: var(--theme-sub);
+}
+
+.ll-med-ring {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ui-line-strong);
+  box-shadow: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px var(--ui-line);
+  background: color-mix(in srgb, var(--theme-main) 75%, transparent);
+  display: grid;
+  place-items: center;
+}
+.ll-med-licensed { border-color: var(--theme-sub); }
+.ll-med-expert { border-width: 2px; border-color: var(--theme-sub); box-shadow: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px var(--theme-sub); }
+.ll-med-master { border-width: 2px; border-color: #8c6522; box-shadow: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px #8c6522; }
+.ll-medallion.is-active .ll-med-ring { border-color: var(--theme-sub); }
+
+.ll-med-ring img {
+  width: 62px;
+  height: 62px;
+  object-fit: contain;
+  filter: grayscale(1) contrast(1.12);
+  mix-blend-mode: multiply;
+}
+.ll-med-lv {
+  position: absolute;
+  right: -8px;
+  bottom: 2px;
+  padding: 2px 5px;
+  background: var(--theme-sub);
+  color: var(--theme-main);
+  font: 700 11px/1.1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--theme-main);
+}
+
+.ll-med-ribbon {
+  position: relative;
+  margin-top: 2px;
+  padding: 2px 14px;
+  border-top: 1px solid var(--ui-line-strong);
+  border-bottom: 1px solid var(--ui-line-strong);
+  background: color-mix(in srgb, var(--theme-sub) 7%, transparent);
+  font: 700 11px/1.2 var(--font-kopub);
+  letter-spacing: 0.08em;
+  color: var(--theme-sub);
+}
+
+.ll-med-exp {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+}
+.ll-med-track {
+  position: relative;
+  height: 6px;
+  border: 1px solid var(--ui-line-strong);
+  background: color-mix(in srgb, var(--theme-main) 65%, transparent);
+}
+.ll-med-track span {
+  display: block;
+  height: 100%;
+  background: var(--theme-sub);
+}
+.ll-med-exp small {
+  text-align: center;
+  font: 600 11px/1.1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-3);
+}
+
+/* ── Right page: top perks + 7-step vertical seal ladder (Concept 5) ── */
+.ll-detail {
+  padding: 26px 26px 22px;
+  display: flex;
+  flex-direction: column;
+}
+.ll-detail-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 44px;
+  padding-bottom: 8px;
+  border-bottom: 3px double var(--ui-line-strong);
+}
+.ll-root .ll-detail-head h2 {
+  margin: 2px 0 0;
+  font: 700 24px/1.15 var(--font-kopub);
+  letter-spacing: -0.02em;
+}
+.ll-rank-pill {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--ui-line-strong);
+  font: 700 12px/1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--theme-sub);
+}
+.ll-rank-master {
+  border-color: #8c6522;
+  color: #6b4b12;
+  box-shadow: inset 0 0 0 1px var(--theme-main), inset 0 0 0 2px #8c6522;
+}
+
+/* Top perk summary cards */
+.ll-perks {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0 8px;
+}
+.ll-perks-2 { grid-template-columns: 1fr 1fr; }
+.ll-perks-3 { grid-template-columns: repeat(3, 1fr); }
+.ll-perk {
+  padding: 7px 6px;
+  text-align: center;
+  border: 1px solid var(--ui-line-strong);
+  background: color-mix(in srgb, var(--theme-main) 68%, transparent);
+  box-shadow: inset 0 0 0 2px var(--theme-main), inset 0 0 0 3px var(--ui-line);
+  display: grid;
+  gap: 2px;
+}
+.ll-perk span {
+  font: 700 11px/1.1 var(--font-ui);
+  color: var(--ui-text-3);
+}
+.ll-perk b {
+  font: 800 15px/1.15 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--theme-sub);
+}
+
+/* Vertical 7-step seal ladder */
+.ll-ladder {
+  position: relative;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+}
+.ll-ladder::before {
+  content: '';
+  position: absolute;
+  left: 71px;
+  top: 22px;
+  bottom: 22px;
+  width: 2px;
+  background: var(--ui-line-strong);
+}
+
+.ll-rung {
+  position: relative;
+  display: grid;
+  grid-template-columns: 42px 36px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+}
+.ll-rung-lv {
+  text-align: right;
+  font: italic 700 13px Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--theme-sub);
+}
+
+.ll-node {
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--theme-main);
+}
+.ll-node-done {
+  background: var(--theme-sub);
+  color: var(--theme-main);
+  box-shadow: 0 0 0 2px var(--theme-main), 0 0 0 3px var(--theme-sub);
+}
+.ll-node-done svg { width: 16px; height: 16px; }
+.ll-node-next {
+  width: 30px;
+  height: 30px;
+  color: #8c6522;
+  background: #f8f1dd;
+  box-shadow: 0 0 0 2px var(--theme-main), 0 0 6px rgba(168, 124, 42, 0.35);
+}
+.ll-node-next svg { width: 30px; height: 30px; }
+.ll-node-locked {
+  width: 22px;
+  height: 22px;
+  border: 1.5px dashed var(--ui-line-strong);
+}
+
+.ll-rung-body {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  line-height: 1.25;
+}
+.ll-rung-label {
+  font: 700 12px var(--font-kopub);
+  color: var(--theme-sub);
+  white-space: nowrap;
+}
+.ll-rung-label.is-promotion {
+  padding: 0 4px;
+  border: 1px solid var(--theme-sub);
+}
+.ll-rung-body small {
+  font: 600 11.5px/1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-2);
+  word-break: keep-all;
+}
+.ll-rung-next {
+  background: color-mix(in srgb, #e6c675 20%, transparent);
+  outline: 1px solid #9e742880;
+  outline-offset: -1px;
+}
+.ll-rung-next .ll-rung-lv,
+.ll-rung-next .ll-rung-label {
+  color: #5f4210;
+}
+.ll-rung-locked .ll-rung-lv,
+.ll-rung-locked .ll-rung-label,
+.ll-rung-locked .ll-rung-body small {
+  color: var(--ui-text-3);
+}
+.ll-rung-locked .ll-rung-label.is-promotion {
+  border-color: var(--ui-line-strong);
+}
+
+/* Compact signature footer */
+.ll-footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-line-strong);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+}
+.ll-footer-sign {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.ll-footer-label {
+  font: 700 11px var(--font-ui);
+  color: var(--ui-text-3);
+  padding-bottom: 4px;
+  white-space: nowrap;
+}
 .ll-sign {
   display: inline-block;
   width: max-content;
   white-space: nowrap;
-  font: 34px/1.1 QuestPen, cursive;
-  transform: rotate(-4deg);
+  font: 30px/1 QuestPen, cursive;
+  transform: rotate(-3deg);
   transform-origin: left bottom;
 }
-/* Faint guild watermark behind the signature line. */
-.ll-bearer::after {
-  content: 'GUILD';
-  position: absolute;
-  right: 2px;
-  bottom: 4px;
-  font: bold 22px Georgia, serif;
-  letter-spacing: 0.3em;
-  color: var(--ui-line);
-  pointer-events: none;
+.ll-footer-status {
+  flex: none;
+  text-align: right;
+  display: grid;
+  gap: 1px;
 }
-
-.ll-plaques { display: grid; gap: 8px; }
-.ll-plaque {
-  position: relative;
+.ll-footer-status span {
+  font: 700 10.5px var(--font-ui);
+  color: var(--ui-text-3);
+}
+.ll-footer-status b {
+  font: 700 12.5px var(--font-kopub);
+  color: var(--theme-sub);
+  white-space: nowrap;
+}
+.ll-footer-status.is-master {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 70px;
-  padding: 0 10px 0 6px;
-  text-align: left;
-  border: 1px solid var(--ui-line-strong);
-  background: color-mix(in srgb, var(--theme-main) 55%, transparent);
-  transition: background-color 0.15s, box-shadow 0.15s;
+  gap: 6px;
 }
-/* Brass corner studs, drawn in ink. */
-.ll-plaque::before,
-.ll-plaque::after {
-  content: '';
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--ui-line-strong);
-  pointer-events: none;
+.ll-footer-status.is-master span {
+  font: 700 12px var(--font-kopub);
+  color: var(--theme-sub);
 }
-.ll-plaque::before { top: 3px; left: 3px; border-right: 0; border-bottom: 0; }
-.ll-plaque::after { bottom: 3px; right: 3px; border-left: 0; border-top: 0; }
-.ll-root .ll-plaque:hover { filter: none; background: color-mix(in srgb, var(--theme-main) 80%, transparent); box-shadow: inset 0 0 0 1px var(--ui-line-strong); }
-.ll-plaque.is-active { background: var(--theme-main); box-shadow: inset 4px 0 0 var(--theme-sub), inset 0 0 0 1px var(--theme-sub); }
-.ll-plaque img { flex: none; width: 56px; height: 56px; object-fit: contain; filter: grayscale(1) contrast(1.1); mix-blend-mode: multiply; }
-.ll-plaque-body { flex: 1; min-width: 0; display: grid; gap: 4px; }
-.ll-plaque-head { display: flex; align-items: baseline; gap: 8px; }
-.ll-plaque-head b { font: 700 16px var(--font-kopub); white-space: nowrap; }
-.ll-plaque-head span { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; }
-.ll-plaque-track { height: 6px; border: 1px solid var(--ui-line-strong); }
-.ll-plaque-track span { display: block; height: 100%; background: var(--theme-sub); }
-.ll-plaque small { font-size: 12px; color: var(--ui-text-3); font-variant-numeric: tabular-nums; }
-.ll-warrant { margin: auto 0 0; padding-top: 8px; font-size: 12px; text-align: right; color: var(--ui-text-3); letter-spacing: 0.04em; }
+.ll-footer-status img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  transform: rotate(-10deg);
+}
 
-/* ── 등급 도장: 견습 단선 / 정식 이중선 / 전문 월계수 / 명장 태양 광륜 ── */
-.ll-seal { position: relative; flex: none; display: inline-grid; place-items: center; color: var(--theme-sub); transform: rotate(-8deg); }
-.ll-seal svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.ll-seal b { position: relative; font: 700 12px var(--font-kopub); letter-spacing: -0.02em; }
-.ll-seal-apprentice { color: var(--ui-text-2); }
-.ll-seal-master b { font-size: 12.5px; }
-
-/* ── 오른쪽: 세부 인가 기록 ── */
-.ll-record { padding: 30px 28px; display: flex; flex-direction: column; }
-.ll-kicker { padding-right: 46px; min-height: 40px; }
-.ll-root .ll-title { margin: 2px 0 2px; font-size: 24px; }
-.ll-held { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: 13px; color: var(--ui-text-2); }
-.ll-held b { color: var(--theme-sub); font-family: var(--font-kopub); }
-.ll-held i { flex-basis: 100%; font: italic 12px var(--font-kopub); color: var(--ui-text-3); }
-
-.ll-effect { margin: 8px 0 6px; padding: 6px 10px; border: 1px solid var(--theme-sub); box-shadow: inset 0 0 0 2px var(--theme-main), inset 0 0 0 3px var(--ui-line); background: color-mix(in srgb, var(--theme-main) 60%, transparent); display: grid; gap: 2px; }
-.ll-effect span { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--ui-text-3); }
-.ll-effect b { font-size: 14px; font-variant-numeric: tabular-nums; word-break: keep-all; }
-
-.ll-steps { list-style: none; margin: 0; padding: 0; border-top: 3px double var(--ui-line-strong); }
-.ll-step { display: grid; grid-template-columns: 44px 62px 1fr 34px; align-items: center; gap: 6px; height: 34px; padding: 0 4px; border-bottom: 1px solid var(--ui-line); }
-.ll-step-lv { font: italic 700 13px Georgia, serif; font-variant-numeric: tabular-nums; }
-.ll-step-tag { justify-self: start; padding: 1px 4px; border: 1px solid var(--ui-line-strong); font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--ui-text-2); }
-.ll-step-tag.is-promotion { border-color: var(--theme-sub); box-shadow: inset 0 0 0 1px var(--theme-main), inset 0 0 0 2px var(--theme-sub); color: var(--theme-sub); padding: 1px 5px; }
-.ll-step-body { min-width: 0; display: grid; line-height: 1.2; }
-.ll-step-body b { font: 700 13px var(--font-kopub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ll-step-body small { font-size: 11px; color: var(--ui-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.ll-step-mark { justify-self: center; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font: 700 11px var(--font-kopub); }
-/* 인가: inked stamp. 다음: double-line frame. 미달성: muted ink and an empty seal slot. */
-.ll-step-done .ll-step-mark { background: var(--theme-sub); color: var(--theme-main); transform: rotate(-10deg); box-shadow: 0 0 0 1px var(--theme-main) inset; }
-.ll-step-next { outline: 3px double var(--theme-sub); outline-offset: -3px; background: color-mix(in srgb, var(--theme-main) 70%, transparent); }
-.ll-step-next .ll-step-mark { border: 1px dashed var(--theme-sub); color: var(--theme-sub); }
-.ll-step-locked { color: var(--ui-text-3); }
-.ll-step-locked .ll-step-body b,
-.ll-step-locked .ll-step-lv { color: var(--ui-text-3); }
-.ll-step-locked .ll-step-body small { color: var(--ui-text-3); }
-.ll-step-locked .ll-step-mark { border: 1px dashed var(--ui-line-strong); }
-
-.ll-scribe { margin-top: auto; display: flex; align-items: center; gap: 10px; min-height: 58px; padding-top: 6px; border-top: 1px solid var(--ui-line-strong); }
-.ll-scribe p { flex: 1; margin: 0; font: italic 12.5px/1.45 var(--font-kopub); word-break: keep-all; }
-.ll-scribe p span { display: block; font: normal 700 12px var(--font-ui); letter-spacing: 0.08em; color: var(--ui-text-3); }
-.ll-scribe img { flex: none; width: 58px; height: 58px; object-fit: contain; transform: rotate(-12deg); filter: drop-shadow(1px 3px 2px #47180966); }
-.ll-scribe-wait { color: var(--ui-text-3); }
-.ll-scribe-slot { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 1px dashed var(--ui-line-strong); }
-
-/* 장부 닫기: the one pressable red on this screen. */
-.ll-root .ll-control { background: var(--theme-point); color: var(--theme-point-ink); outline-color: color-mix(in srgb, var(--theme-point-ink) 55%, transparent); box-shadow: 0 3px 4px #39180655; }
-.ll-root .ll-control:hover { filter: none; background: var(--ui-point-hover); }
+/* 장부 닫기: only pressable crimson red on this modal */
+.ll-root .ll-control {
+  background: var(--theme-point);
+  color: var(--theme-point-ink);
+  outline-color: color-mix(in srgb, var(--theme-point-ink) 55%, transparent);
+  box-shadow: 0 3px 4px #39180655;
+}
+.ll-root .ll-control:hover {
+  filter: none;
+  background: var(--ui-point-hover);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .ll-plaque { transition: none; }
+  .ll-medallion { transition: none; }
 }

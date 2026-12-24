@@ -1,16 +1,18 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { CharacterProfile, LifeLicenseMilestoneDef, LifeSkillId } from '@moratorium/shared';
 import {
-  LIFE_LICENSE_MASTER_NOTES, LIFE_LICENSE_MILESTONES, LIFE_MAX_LEVEL, LIFE_SKILLS, LIFE_SKILL_IDS,
-  getLifeLicenses, lifeLicenseEffectText, lifeLicenseGrade, maxLifeExpForLevel,
+  LIFE_LICENSE_MILESTONES, LIFE_MAX_LEVEL, LIFE_SKILLS, LIFE_SKILL_IDS,
+  bestCatchChance, bestGatherNodeChance, gatherPowerForLifeLevel, getFarmingLevelEffects,
+  getLifeLicenses, lifeLicenseGrade, maxLifeExpForLevel, rareCatchChance,
 } from '@moratorium/shared';
 import { LEDGER_ASSET_DIR, ledgerRootStyle, useLedgerBook, wait } from './useLedgerBook';
 
 /**
- * 생활 면허첩 (docs/31-life-density-and-license.md §3).
- * The quest ledger's leather book (useLedgerBook + the ql-* skeleton of quest-ledger.css) holding the guild licence:
- * the left page lists the four licences, the right page the selected licence's Lv.1~30 record.
- * Own styles are the ll-* classes of styles/life-license.css.
+ * 생활 면허첩 UI.
+ * Left page: Concept 3 (Cartographer's Almanac) 2x2 engraved medallion grid.
+ * Right page: Concept 5 (Sun-Guild Diploma) top perk boxes + 7-step vertical seal ladder.
+ * Reuses the quest ledger 3D book shell (useLedgerBook + ql-* classes).
+ * Own styles are scoped under .ll-root in styles/life-license.css.
  */
 interface Props {
   profile: CharacterProfile;
@@ -18,61 +20,89 @@ interface Props {
   onClose: () => void;
 }
 
-const GUILD_MOTTO = '솔라리스의 낮 아래, 성실한 땀과 결실은 장부에 남으리라.';
-/** The signature line is this wide (px); longer names are scaled down to fit. */
-const SIGN_WIDTH = 210;
-
+const SIGN_WIDTH = 175;
 const GRADE_STYLE: Record<string, string> = { 견습: 'apprentice', 정식: 'licensed', 전문: 'expert', 명장: 'master' };
+const BONUS_DROP_PER_LEVEL = 0.002;
+const BONUS_DROP_CAP = 0.06;
 
-/** Grade seal: one ring (견습), two rings (정식), a laurel (전문), a sunburst (명장). Ink only. */
-const GradeSeal: React.FC<{ grade: string; size?: number }> = ({ grade, size = 46 }) => {
-  const kind = GRADE_STYLE[grade] ?? 'apprentice';
-  return (
-    <span className={`ll-seal ll-seal-${kind}`} style={{ width: size, height: size }} role="img" aria-label={`${grade} 등급`}>
-      <svg viewBox="0 0 48 48" aria-hidden="true">
-        <g fill="none" stroke="currentColor" strokeLinecap="round">
-          {kind === 'master' &&
-            Array.from({ length: 16 }, (_, i) => {
-              const a = (i / 16) * Math.PI * 2;
-              const r0 = 19.5;
-              const r1 = i % 2 ? 22 : 23.5;
-              return <path key={i} d={`M${24 + Math.cos(a) * r0} ${24 + Math.sin(a) * r0}L${24 + Math.cos(a) * r1} ${24 + Math.sin(a) * r1}`} strokeWidth="1.6" />;
-            })}
-          {kind === 'expert' &&
-            [-1, 1].map((side) =>
-              Array.from({ length: 5 }, (_, i) => {
-                const a = Math.PI / 2 + side * (0.45 + i * 0.42);
-                const x = 24 + Math.cos(a) * 20.5;
-                const y = 24 + Math.sin(a) * 20.5;
-                const deg = (a * 180) / Math.PI + (side > 0 ? 60 : -60);
-                return <ellipse key={`${side}${i}`} cx={x} cy={y} rx="3.1" ry="1.3" transform={`rotate(${deg} ${x} ${y})`} strokeWidth="1.2" />;
-              }),
-            )}
-          <circle cx="24" cy="24" r={kind === 'apprentice' ? 19 : 18} strokeWidth={kind === 'master' ? 2.2 : 1.8} />
-          {(kind === 'licensed' || kind === 'master') && <circle cx="24" cy="24" r="15" strokeWidth="1" />}
-          {kind === 'expert' && <circle cx="24" cy="24" r="16" strokeWidth="0.9" strokeDasharray="1.6 2" />}
-        </g>
-      </svg>
-      <b>{grade}</b>
-    </span>
-  );
-};
+const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
+const pctTrim = (v: number) => `${Number((v * 100).toFixed(1))}%`;
+
+interface PerkItem {
+  label: string;
+  value: string;
+}
+
+function getSkillPerks(skill: LifeSkillId, level: number): PerkItem[] {
+  const bonusDrop = Math.min(BONUS_DROP_CAP, Math.max(0, level - 1) * BONUS_DROP_PER_LEVEL);
+  switch (skill) {
+    case 'farming': {
+      const e = getFarmingLevelEffects(level);
+      return [
+        { label: '풍작 확률', value: pct1(e.bonusHarvestChance) },
+        { label: '씨앗 할인', value: pctTrim(e.seedDiscountRate) },
+        { label: '쟁기질', value: `${e.tillUpgradeMult.toFixed(2)}×` },
+      ];
+    }
+    case 'mining':
+      return [
+        { label: '채굴력', value: String(gatherPowerForLifeLevel(level)) },
+        { label: '석영맥', value: pct1(bestGatherNodeChance('mining', level)) },
+        { label: '추가 드랍', value: `+${pct1(bonusDrop)}` },
+      ];
+    case 'logging':
+      return [
+        { label: '벌목력', value: String(gatherPowerForLifeLevel(level)) },
+        { label: '고목', value: pct1(bestGatherNodeChance('logging', level)) },
+        { label: '추가 드랍', value: `+${pct1(bonusDrop)}` },
+      ];
+    case 'fishing':
+      return [
+        { label: '희귀 이상', value: pct1(rareCatchChance(level)) },
+        { label: '비단잉어', value: pct1(bestCatchChance(level)) },
+      ];
+  }
+}
 
 type RowState = 'done' | 'next' | 'locked';
 
-const MilestoneRow: React.FC<{ m: LifeLicenseMilestoneDef; state: RowState }> = ({ m, state }) => (
-  <li className={`ll-step ll-step-${state}`}>
-    <span className="ll-step-lv">Lv.{m.level}</span>
-    <span className={`ll-step-tag ${m.kind === 'promotion' ? 'is-promotion' : ''}`}>{m.kind === 'promotion' ? `승급 · ${m.grade}` : '숙련'}</span>
-    <span className="ll-step-body">
-      <b>{m.title}</b>
-      <small>{m.effect}</small>
-    </span>
-    <span className="ll-step-mark" aria-label={state === 'done' ? '인가됨' : state === 'next' ? '다음 목표' : '미달성'}>
-      {state === 'done' ? '인가' : state === 'next' ? '다음' : ''}
-    </span>
-  </li>
+const LadderSeal: React.FC<{ state: RowState }> = ({ state }) => (
+  <span className={`ll-node ll-node-${state}`} aria-label={state === 'done' ? '달성' : state === 'next' ? '다음 목표' : '미달성'}>
+    {state === 'done' && (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6.5 12.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    )}
+    {state === 'next' && (
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          {Array.from({ length: 12 }, (_, i) => {
+            const a = (i / 12) * Math.PI * 2;
+            const r0 = 10.5;
+            const r1 = i % 2 ? 13 : 14.5;
+            return <path key={i} d={`M${16 + Math.cos(a) * r0} ${16 + Math.sin(a) * r0}L${16 + Math.cos(a) * r1} ${16 + Math.sin(a) * r1}`} />;
+          })}
+          <circle cx="16" cy="16" r="8" strokeWidth="1.6" />
+          <circle cx="16" cy="16" r="3" fill="currentColor" />
+        </g>
+      </svg>
+    )}
+  </span>
 );
+
+const LadderRow: React.FC<{ m: LifeLicenseMilestoneDef; state: RowState }> = ({ m, state }) => {
+  const rankLabel = m.kind === 'promotion' ? `${m.grade} 승급` : m.level <= 1 ? '견습' : '숙련';
+  return (
+    <li className={`ll-rung ll-rung-${state}`}>
+      <span className="ll-rung-lv">Lv.{m.level}</span>
+      <LadderSeal state={state} />
+      <div className="ll-rung-body">
+        <span className={`ll-rung-label${m.kind === 'promotion' ? ' is-promotion' : ''}`}>{rankLabel}</span>
+        <small>{m.effect}</small>
+      </div>
+    </li>
+  );
+};
 
 export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClose }) => {
   const [skill, setSkill] = useState<LifeSkillId>(initialSkill);
@@ -82,23 +112,21 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
 
   const licenses = getLifeLicenses(profile);
   const { level } = licenses[skill];
-  const notes = LIFE_LICENSE_MASTER_NOTES[skill];
   const milestones = LIFE_LICENSE_MILESTONES[skill];
   const next = milestones.find((m) => m.level > level) ?? null;
-  const held = [...milestones].reverse().find((m) => m.level <= level) ?? milestones[0];
+  const nextPromotion = milestones.find((m) => m.kind === 'promotion' && m.level > level) ?? null;
   const grade = lifeLicenseGrade(level);
+  const perks = getSkillPerks(skill, level);
   const mastered = level >= LIFE_MAX_LEVEL;
   const signName = profile.nickname.trim() || '모험가';
 
-  /* ── 서명 글자 크기 맞춤 (긴 닉네임은 줄여서 칸 안에) ── */
   useLayoutEffect(() => {
     const el = signRef.current;
     if (!el) return;
-    el.style.transform = 'rotate(-4deg) scale(1)';
-    el.style.transform = `rotate(-4deg) scale(${Math.min(1, SIGN_WIDTH / Math.max(1, el.offsetWidth))})`;
+    el.style.transform = 'rotate(-3deg) scale(1)';
+    el.style.transform = `rotate(-3deg) scale(${Math.min(1, SIGN_WIDTH / Math.max(1, el.offsetWidth))})`;
   }, [signName, stage.open]);
 
-  /* ── 면허 고르기: 오른쪽 장이 넘어가며 바뀐다 ── */
   const pick = async (id: LifeSkillId) => {
     if (busyRef.current || !openedRef.current || id === skill) return;
     busyRef.current = true;
@@ -113,43 +141,51 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
     <div className="ql-root ll-root" ref={rootRef} style={ledgerRootStyle()} role="dialog" aria-modal="true" aria-label="생활 면허첩">
       <div className={stageClass} ref={stageRef} style={{ '--zoom': zoom } as React.CSSProperties}>
         <div className="ql-book" ref={bookRef}>
-          {/* ── 오른쪽: 세부 인가 기록 ── */}
+          {/* ── Right page: Concept 5 — perks + 7-step vertical seal ladder ── */}
           <div className="ql-right ql-leaf" inert={!stage.ready}>
-            <div className="ql-paper ll-record">
-              <div className="ql-kicker ql-line ll-kicker">
-                <span>SOLARIS · {LIFE_SKILLS[skill].license}</span>
-                <GradeSeal grade={grade} size={40} />
-              </div>
-              <h2 className="ll-title">{notes.ledgerTitle}</h2>
-              <p className="ll-held">
-                <b>{held.title}</b> · Lv.{level}
-                <i>{notes.motto}</i>
-              </p>
+            <div className="ql-paper ll-detail">
+              <header className="ll-detail-head">
+                <div>
+                  <span className="ll-kicker">SOLARIS</span>
+                  <h2>{LIFE_SKILLS[skill].license}</h2>
+                </div>
+                <span className={`ll-rank-pill ll-rank-${GRADE_STYLE[grade] ?? 'apprentice'}`}>
+                  Lv.{level} · {grade}
+                </span>
+              </header>
 
-              <section className="ll-effect" aria-label="현재 적용 효과">
-                <span>현재 적용 효과</span>
-                <b>{lifeLicenseEffectText(skill, level)}</b>
+              <section className={`ll-perks ll-perks-${perks.length}`} aria-label="현재 효과">
+                {perks.map((p) => (
+                  <div className="ll-perk" key={p.label}>
+                    <span>{p.label}</span>
+                    <b>{p.value}</b>
+                  </div>
+                ))}
               </section>
 
-              <ol className="ll-steps" aria-label="성장 기록">
+              <ol className="ll-ladder" aria-label="레벨별 효과 및 승급">
                 {milestones.map((m) => (
-                  <MilestoneRow key={m.level} m={m} state={m.level <= level ? 'done' : m === next ? 'next' : 'locked'} />
+                  <LadderRow key={m.level} m={m} state={m.level <= level ? 'done' : m === next ? 'next' : 'locked'} />
                 ))}
               </ol>
 
-              <footer className={`ll-scribe${mastered ? ' is-sealed' : ''}`}>
+              <footer className="ll-footer">
+                <div className="ll-footer-sign">
+                  <span className="ll-footer-label">서명</span>
+                  <span className="ll-sign" ref={signRef}>
+                    {signName}
+                  </span>
+                </div>
                 {mastered ? (
-                  <>
-                    <p>
-                      <span>길드 서기의 기록</span>“{notes.masterNote}”
-                    </p>
+                  <div className="ll-footer-status is-master">
+                    <span>명장 달성</span>
                     <img src={`${LEDGER_ASSET_DIR}wax.webp`} alt="명장 인장" />
-                  </>
+                  </div>
                 ) : (
-                  <>
-                    <p className="ll-scribe-wait">명장(Lv.30) 달성 시 길드 서기의 기록이 봉인됩니다</p>
-                    <span className="ll-scribe-slot" aria-hidden="true" />
-                  </>
+                  <div className="ll-footer-status">
+                    <span>다음 승급</span>
+                    <b>{nextPromotion ? `Lv.${nextPromotion.level} ${nextPromotion.grade}` : '—'}</b>
+                  </div>
                 )}
               </footer>
 
@@ -160,28 +196,34 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
           </div>
 
           <div className="ql-hinge" ref={hingeRef}>
-            {/* ── 왼쪽: 길드 공인 면허증 ── */}
+            {/* ── Left page: Concept 3 — 2x2 engraved medallion grid ── */}
             <div className="ql-left ql-leaf" inert={!stage.ready}>
-              <div className="ql-paper ll-license">
-                <div className="ql-kicker">SOLARIS LIFE GUILD</div>
-                <header className="ll-guild">
-                  <svg className="ll-crest" aria-hidden="true">
-                    <use href="#ll-crest" />
+              <div className="ql-paper ll-overview">
+                <header className="ll-overview-head">
+                  <svg className="ll-sunburst" viewBox="0 0 220 70" aria-hidden="true">
+                    <g stroke="currentColor" strokeWidth="1" opacity="0.22">
+                      {Array.from({ length: 15 }, (_, i) => {
+                        const a = Math.PI + (i / 14) * Math.PI;
+                        return (
+                          <line
+                            key={i}
+                            x1={110 + Math.cos(a) * 18}
+                            y1={64 + Math.sin(a) * 18}
+                            x2={110 + Math.cos(a) * (i % 2 ? 78 : 104)}
+                            y2={64 + Math.sin(a) * (i % 2 ? 48 : 62)}
+                          />
+                        );
+                      })}
+                    </g>
                   </svg>
-                  <div>
-                    <h1>생활 면허첩</h1>
-                    <p>{GUILD_MOTTO}</p>
-                  </div>
+                  <span className="ll-kicker">SOLARIS</span>
+                  <h1>생활 면허</h1>
                 </header>
-                <div className="ll-bearer">
-                  <span>면허 소지자</span>
-                  <span className="ll-sign" ref={signRef}>
-                    {signName}
-                  </span>
-                </div>
-                <div className="ll-plaques" role="group" aria-label="생활 면허">
+
+                <div className="ll-grid" role="group" aria-label="생활 면허 선택">
                   {LIFE_SKILL_IDS.map((id) => {
                     const lic = licenses[id];
+                    const g = lifeLicenseGrade(lic.level);
                     const maxed = lic.level >= LIFE_MAX_LEVEL;
                     const max = maxLifeExpForLevel(lic.level);
                     const pct = maxed ? 100 : Math.min(100, (lic.exp / Math.max(1, max)) * 100);
@@ -189,29 +231,29 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
                       <button
                         key={id}
                         type="button"
-                        className={`ll-plaque${id === skill ? ' is-active' : ''}`}
+                        className={`ll-medallion${id === skill ? ' is-active' : ''}`}
                         aria-pressed={id === skill}
                         onClick={() => void pick(id)}
                       >
-                        <img src={`./assets/ui/my-info/${id}.webp`} alt="" draggable={false} />
-                        <span className="ll-plaque-body">
-                          <span className="ll-plaque-head">
-                            <b>{LIFE_SKILLS[id].license}</b>
-                            <span>Lv.{lic.level}</span>
-                          </span>
-                          <span className="ll-plaque-track" aria-hidden="true">
+                        <span className="ll-med-title">{LIFE_SKILLS[id].name}</span>
+                        <span className={`ll-med-ring ll-med-${GRADE_STYLE[g] ?? 'apprentice'}`}>
+                          <img src={`./assets/ui/my-info/${id}.webp`} alt="" draggable={false} />
+                          <b className="ll-med-lv">Lv.{lic.level}</b>
+                        </span>
+                        <span className="ll-med-ribbon">{g}</span>
+                        <span className="ll-med-exp">
+                          <span className="ll-med-track" aria-hidden="true">
                             <span style={{ width: `${pct}%` }} />
                           </span>
-                          <small>{maxed ? '최고 레벨' : `${lic.exp.toLocaleString()} / ${max.toLocaleString()} EXP`}</small>
+                          <small>{maxed ? 'MAX' : `${lic.exp.toLocaleString()} / ${max.toLocaleString()}`}</small>
                         </span>
-                        <GradeSeal grade={lifeLicenseGrade(lic.level)} />
                       </button>
                     );
                   })}
                 </div>
-                <p className="ll-warrant">솔라리스 생활 길드가 위 소지자의 면허를 보증함</p>
               </div>
             </div>
+
             <div className="ql-cover ql-leaf" aria-hidden="true">
               <span>✧　 S O L A R I S 　✧</span>
               <strong>생활 면허첩</strong>
@@ -238,7 +280,6 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
 
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
         <defs>
-          {/* Solaris sun over an open ledger. */}
           <symbol id="ll-crest" viewBox="0 0 100 90">
             <g fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
               <circle cx="50" cy="24" r="10" />

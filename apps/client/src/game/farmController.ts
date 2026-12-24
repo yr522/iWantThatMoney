@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import {
   FARM_CROPS, FARM_CROP_IDS, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT,
-  FARM_HELPER_WATER_EXP, computeFarmHarvestYield, isFarmCropId, type FarmCropId,
+  FARM_HELPER_WATER_EXP, computeFarmHarvestExp, computeFarmHarvestYield, farmingBonusHarvestChance, farmingSeedPrice, getLifeLicenses,
+  isFarmCropId, normalizeLifeProfile, type FarmCropId,
 } from '@moratorium/shared';
 import { createFarmFieldTexture } from './farmVisuals';
 import {
@@ -413,6 +414,7 @@ export class FarmController {
     }
     const tile = plot.tiles[sel.tileIndex];
     const goldNow = this.o.host.getProfile().gold ?? 0;
+    const farmingLevel = getLifeLicenses(normalizeLifeProfile(this.o.host.getProfile())).farming.level;
     const key = `${this.rev}|${sel.plotIndex}.${sel.tileIndex}|${goldNow}|${this.busy}|${this.selectedCrop}`;
     if (!force && key === this.panelKey) return;
     this.panelKey = key;
@@ -459,7 +461,7 @@ export class FarmController {
           row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
           for (const id of FARM_CROP_IDS) {
             const c = FARM_CROPS[id];
-            const b = this.btn(`${c.name} ${gold(c.seedPrice)}`, 'sub', () => {
+            const b = this.btn(`${c.name} ${gold(farmingSeedPrice(id, farmingLevel))}`, 'sub', () => {
               this.selectedCrop = id;
               this.renderPanel(true);
             });
@@ -472,7 +474,7 @@ export class FarmController {
           nodes.push(row);
           const seed = FARM_CROPS[this.selectedCrop];
           nodes.push(
-            this.btn('심기', 'cta', () => void this.run('plant', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex, cropId: seed.id }, () => `${seed.name}을(를) 심었어요.`), goldNow < seed.seedPrice),
+            this.btn('심기', 'cta', () => void this.run('plant', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex, cropId: seed.id }, () => `${seed.name}을(를) 심었어요.`), goldNow < farmingSeedPrice(seed.id, farmingLevel)),
           );
           break;
         }
@@ -487,10 +489,18 @@ export class FarmController {
           break;
         case 'ready': {
           const amount = tile.cropId ? computeFarmHarvestYield(tile.cropId, tile.grade) : 0;
+          const exp = tile.cropId ? computeFarmHarvestExp(tile.cropId, tile.grade) : 0;
+          const bountiful = (farmingBonusHarvestChance(farmingLevel) * 100).toFixed(1);
           nodes.push(this.line(`${crop?.name ?? '작물'} 수확 가능 · ${gradeText}`));
-          nodes.push(this.line(`예상 수확 ×${amount} · 농사 EXP +${crop?.lifeExp ?? 0}`));
+          nodes.push(this.line(`예상 수확 ×${amount} · 농사 EXP +${exp} · 풍작 ${bountiful}%`));
           nodes.push(
-            this.btn('수확하기', 'cta', () => void this.run('harvest', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => `${crop?.name ?? '작물'} ×${amount}을(를) 거뒀어요.`)),
+            this.btn('수확하기', 'cta', () => void this.run('harvest', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, (r) => {
+              const got = r.harvest?.amount ?? amount;
+              const bonus = r.harvest?.bonus ?? 0;
+              return bonus > 0
+                ? `풍작! ${crop?.name ?? '작물'} ×${got}(+${bonus})을(를) 거뒀어요.`
+                : `${crop?.name ?? '작물'} ×${got}을(를) 거뒀어요.`;
+            })),
           );
           break;
         }

@@ -1,0 +1,2 @@
+ALTER TABLE "farm_plots" DROP CONSTRAINT "farm_plots_index_check";--> statement-breakpoint
+ALTER TABLE "farm_plots" ADD CONSTRAINT "farm_plots_index_check" CHECK ("farm_plots"."plot_index" between 0 and 55);

@@ -4,11 +4,12 @@
  */
 import {
   FARM_CROPS, FARM_HELPER_WATER_EXP, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_PRICES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS,
-  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestYield, evaluateFarmTileState, isFarmCropId, gainLicenseExp, getLifeLicenses, normalizeLifeProfile,
-  rollTileGradeUpgrade, type FarmCropId, type FarmTileInput,
+  LIFE_MATERIAL_MAX_STACK, computeFarmHarvestExp, computeFarmHarvestYield, evaluateFarmTileState, farmingBonusHarvestAmount,
+  farmingBonusHarvestChance, farmingSeedPrice, farmingTillUpgradeMult, isFarmCropId, gainLicenseExp, getLifeLicenses, normalizeLifeProfile,
+  rollTileGradeUpgrade, type CharacterProfile, type FarmCropId, type FarmTileInput,
 } from '@moratorium/shared';
 import {
-  FarmActionError, type FarmActionBody, type FarmActionName, type FarmActionResult, type FarmBackend, type FarmHost,
+  FarmActionError, type FarmActionBody, type FarmActionName, type FarmActionResult, type FarmBackend, type FarmHarvestResult, type FarmHost,
   type FarmPlotView, type FarmStateView,
 } from './farmTypes';
 
@@ -44,10 +45,15 @@ function seed(now: number): DemoPlot[] {
   return plots;
 }
 
+const isDemoPlot = (p: unknown): p is DemoPlot => Array.isArray((p as DemoPlot | null)?.tiles) && (p as DemoPlot).tiles.length === FARM_TILES_PER_PLOT;
+
 function load(now: number): DemoPlot[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as DemoPlot[] | null;
-    if (Array.isArray(raw) && raw.length === FARM_TOTAL_WORLD_PLOTS && raw.every((p) => Array.isArray(p?.tiles) && p.tiles.length === FARM_TILES_PER_PLOT)) return raw;
+    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    // A save from before the meadow (24 plots) keeps every crop; only the new plots are added, empty.
+    if (Array.isArray(raw) && raw.length > 0 && raw.length <= FARM_TOTAL_WORLD_PLOTS && raw.every(isDemoPlot)) {
+      return [...raw, ...Array.from({ length: FARM_TOTAL_WORLD_PLOTS - raw.length }, emptyPlot)];
+    }
   } catch {
     // Corrupt or blocked storage: start over below.
   }
@@ -64,6 +70,7 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
     }
   };
   const mineCount = () => plots.filter((p) => p.owner === 'me').length;
+  const farmingLevel = (p: CharacterProfile = host.getProfile()) => getLifeLicenses(normalizeLifeProfile(p)).farming.level;
 
   const view = (plotIndex: number, now: number): FarmPlotView => {
     const p = plots[plotIndex];
@@ -103,6 +110,7 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
       const tile = body.tileIndex === undefined ? undefined : plot.tiles[body.tileIndex];
       const status = tile ? evaluateFarmTileState(tile, now).status : null;
       let helperExp: number | undefined;
+      let harvest: FarmHarvestResult | undefined;
 
       if (action === 'buy') {
         if (plot.owner) throw bad('이미 다른 분이 산 부지입니다.');
@@ -134,29 +142,36 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
           plot.lastActionAt = now;
           if (action === 'till') {
             if (status !== 'untilled' && status !== 'withered') throw bad('이미 갈아 둔 밭이에요.');
-            const roll = rollTileGradeUpgrade(tile.grade, tile.failCount);
+            const roll = rollTileGradeUpgrade(tile.grade, tile.failCount, Math.random, farmingTillUpgradeMult(farmingLevel()));
             Object.assign(tile, { tilled: true, grade: roll.grade, failCount: roll.failCount, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 });
           } else if (action === 'plant') {
             if (!isFarmCropId(body.cropId)) throw bad('심을 수 없는 작물입니다.');
             const crop = FARM_CROPS[body.cropId as FarmCropId];
             if (status !== 'tilled') throw bad('먼저 밭을 갈아야 해요.');
-            if (gold < crop.seedPrice) throw bad('골드가 부족합니다.');
+            const price = farmingSeedPrice(crop.id, farmingLevel());
+            if (gold < price) throw bad('골드가 부족합니다.');
             Object.assign(tile, { cropId: crop.id, plantedAt: now, lastWateredAt: null, waterCount: 0 });
-            host.patchProfile((p) => ({ ...p, gold: (p.gold ?? 0) - crop.seedPrice }));
+            host.patchProfile((p) => ({ ...p, gold: (p.gold ?? 0) - price }));
           } else {
             if (status !== 'ready' || !isFarmCropId(tile.cropId)) throw bad('아직 수확할 수 없어요.');
             const crop = FARM_CROPS[tile.cropId];
-            const amount = computeFarmHarvestYield(crop.id, tile.grade);
-            const stock = normalizeLifeProfile(host.getProfile()).lifeMaterials?.[crop.materialId] ?? 0;
-            if (stock + amount > LIFE_MATERIAL_MAX_STACK) throw bad(`재료 보유 상한(${LIFE_MATERIAL_MAX_STACK.toLocaleString('en-US')})을 초과해 수확할 수 없습니다.`);
+            // Same rules as the server: only the plain yield can refuse, a bountiful extra is paid up to the cap.
+            const yieldAmount = computeFarmHarvestYield(crop.id, tile.grade);
+            const profile = normalizeLifeProfile(host.getProfile());
+            const have = profile.lifeMaterials?.[crop.materialId] ?? 0;
+            if (have + yieldAmount > LIFE_MATERIAL_MAX_STACK) throw bad(`재료 보유 상한(${LIFE_MATERIAL_MAX_STACK.toLocaleString('en-US')})을 초과해 수확할 수 없습니다.`);
+            const extra = Math.random() < farmingBonusHarvestChance(farmingLevel(profile)) ? farmingBonusHarvestAmount(yieldAmount) : 0;
+            const amount = Math.min(LIFE_MATERIAL_MAX_STACK, have + yieldAmount + extra) - have;
+            const exp = computeFarmHarvestExp(crop.id, tile.grade);
+            harvest = { amount, bonus: amount - yieldAmount, exp };
             Object.assign(tile, { tilled: false, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 });
             host.patchProfile((p) => {
               const base = normalizeLifeProfile(p);
-              const have = base.lifeMaterials?.[crop.materialId] ?? 0;
+              const held = base.lifeMaterials?.[crop.materialId] ?? 0;
               return {
                 ...base,
-                lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', crop.lifeExp).licenses,
-                lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: have + amount },
+                lifeLicenses: gainLicenseExp(getLifeLicenses(base), 'farming', exp).licenses,
+                lifeMaterials: { ...base.lifeMaterials, [crop.materialId]: Math.min(LIFE_MATERIAL_MAX_STACK, held + amount) },
               };
             });
           }
@@ -167,6 +182,7 @@ export function createDemoFarm(host: Pick<FarmHost, 'getProfile' | 'patchProfile
       return {
         plot: view(body.plotIndex, now),
         helperExp,
+        harvest,
         ...(action === 'buy' ? { myPlotCount: owned, nextPlotPrice: owned < FARM_MAX_PLOTS_PER_PLAYER ? FARM_PLOT_PRICES[owned] : null } : {}),
       };
     },

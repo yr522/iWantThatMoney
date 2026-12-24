@@ -271,6 +271,11 @@
     radial-gradient(circle at 0 50%, transparent var(--hole), black calc(var(--hole) + 0.5px)) 0 50% / 60% var(--step) repeat-y,
     radial-gradient(circle at 100% 50%, transparent var(--hole), black calc(var(--hole) + 0.5px)) 100% 50% / 60% var(--step) repeat-y;
 }
+/* With onOpenLicense the stub opens the 생활 면허첩 (docs/31). */
+.mi-stub-paper.is-link { cursor: var(--cursor-pointer, pointer); transition: background-color 0.15s; }
+.mi-stub-paper.is-link:hover { background: color-mix(in srgb, var(--theme-main) 88%, var(--theme-sub)); }
+.mi-stub-paper.is-link:focus-visible { outline: 2px solid var(--ui-text); outline-offset: calc(-6 * var(--c)); }
+.mi-stub-paper.is-link:hover h4, .mi-stub-paper.is-link:focus-visible h4 { text-decoration: underline; text-underline-offset: 3px; }
 .mi-stub img { width: calc(96 * var(--c)); height: calc(96 * var(--c)); object-fit: contain; flex: none; }
 .mi-stub-body { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: calc(2 * var(--c)) 0.5em; }
 .mi-stub-no { grid-column: 1 / -1; padding-right: calc(62 * var(--c)); display: flex; align-items: center; gap: 0.6em; white-space: nowrap; font-size: max(11px, calc(11.5 * var(--c))); font-weight: 600; letter-spacing: 0.06em; color: var(--ui-text-3); }

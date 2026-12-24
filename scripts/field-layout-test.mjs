@@ -164,7 +164,7 @@ check('raised ground is climbed by its ramp only', () => {
   }
 });
 
-check('farm: 24 plots, each fully walkable', () => {
+check('farm: every plot (FARM_TOTAL_WORLD_PLOTS) is fully walkable', () => {
   const map = FIELD_MAPS.solaris_farm;
   assert.equal(FARM_PLOT_LAYOUT.length, FARM_TOTAL_WORLD_PLOTS);
   for (const p of FARM_PLOT_LAYOUT) for (const [dx, dz] of [[0, 0], [-1.7, -1.4], [1.7, -1.4], [-1.7, 1.4], [1.7, 1.4]]) assert.ok(isFieldPointClear(map, Math.round((p.x + dx) * 100), Math.round((p.z + dz) * 100)), `plot ${p.plotIndex}`);

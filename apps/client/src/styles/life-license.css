@@ -1,0 +1,129 @@
+/* ==========================================================================
+   생활 면허첩 — components/LifeLicenseModal.tsx (docs/31-life-density-and-license.md §3)
+   The book itself (cover, pages, clasp, ribbon, page turn) is the ql-* skeleton of quest-ledger.css.
+   Everything here is scoped to .ll-root so the quest ledger never changes.
+   Ink and paper come from theme.css tokens; red (--theme-point) only on what can be pressed.
+   ========================================================================== */
+
+.ll-root { color: var(--theme-sub); }
+.ll-root .ql-kicker { color: var(--ui-text-3); }
+.ll-root .ql-right .ql-paper { text-align: left; }
+
+/* ── 왼쪽: 길드 공인 면허증 ── */
+.ll-license { padding: 30px 28px; display: flex; flex-direction: column; }
+.ll-guild { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding-bottom: 10px; border-bottom: 3px double var(--ui-line-strong); }
+.ll-crest { flex: none; width: 58px; height: 52px; color: var(--theme-sub); }
+.ll-root .ll-guild h1 { margin: 0; font-size: 27px; line-height: 1.15; }
+.ll-guild p { margin: 4px 0 0; font: italic 12px/1.45 var(--font-kopub); color: var(--ui-text-2); word-break: keep-all; }
+
+.ll-bearer { position: relative; display: flex; align-items: flex-end; gap: 12px; height: 46px; margin: 4px 0 8px; border-bottom: 1px solid var(--ui-line-strong); }
+.ll-bearer > span:first-child { flex: none; padding-bottom: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--ui-text-3); }
+.ll-sign {
+  display: inline-block;
+  width: max-content;
+  white-space: nowrap;
+  font: 34px/1.1 QuestPen, cursive;
+  transform: rotate(-4deg);
+  transform-origin: left bottom;
+}
+/* Faint guild watermark behind the signature line. */
+.ll-bearer::after {
+  content: 'GUILD';
+  position: absolute;
+  right: 2px;
+  bottom: 4px;
+  font: bold 22px Georgia, serif;
+  letter-spacing: 0.3em;
+  color: var(--ui-line);
+  pointer-events: none;
+}
+
+.ll-plaques { display: grid; gap: 8px; }
+.ll-plaque {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 70px;
+  padding: 0 10px 0 6px;
+  text-align: left;
+  border: 1px solid var(--ui-line-strong);
+  background: color-mix(in srgb, var(--theme-main) 55%, transparent);
+  transition: background-color 0.15s, box-shadow 0.15s;
+}
+/* Brass corner studs, drawn in ink. */
+.ll-plaque::before,
+.ll-plaque::after {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--ui-line-strong);
+  pointer-events: none;
+}
+.ll-plaque::before { top: 3px; left: 3px; border-right: 0; border-bottom: 0; }
+.ll-plaque::after { bottom: 3px; right: 3px; border-left: 0; border-top: 0; }
+.ll-root .ll-plaque:hover { filter: none; background: color-mix(in srgb, var(--theme-main) 80%, transparent); box-shadow: inset 0 0 0 1px var(--ui-line-strong); }
+.ll-plaque.is-active { background: var(--theme-main); box-shadow: inset 4px 0 0 var(--theme-sub), inset 0 0 0 1px var(--theme-sub); }
+.ll-plaque img { flex: none; width: 56px; height: 56px; object-fit: contain; filter: grayscale(1) contrast(1.1); mix-blend-mode: multiply; }
+.ll-plaque-body { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.ll-plaque-head { display: flex; align-items: baseline; gap: 8px; }
+.ll-plaque-head b { font: 700 16px var(--font-kopub); white-space: nowrap; }
+.ll-plaque-head span { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ll-plaque-track { height: 6px; border: 1px solid var(--ui-line-strong); }
+.ll-plaque-track span { display: block; height: 100%; background: var(--theme-sub); }
+.ll-plaque small { font-size: 12px; color: var(--ui-text-3); font-variant-numeric: tabular-nums; }
+.ll-warrant { margin: auto 0 0; padding-top: 8px; font-size: 12px; text-align: right; color: var(--ui-text-3); letter-spacing: 0.04em; }
+
+/* ── 등급 도장: 견습 단선 / 정식 이중선 / 전문 월계수 / 명장 태양 광륜 ── */
+.ll-seal { position: relative; flex: none; display: inline-grid; place-items: center; color: var(--theme-sub); transform: rotate(-8deg); }
+.ll-seal svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ll-seal b { position: relative; font: 700 12px var(--font-kopub); letter-spacing: -0.02em; }
+.ll-seal-apprentice { color: var(--ui-text-2); }
+.ll-seal-master b { font-size: 12.5px; }
+
+/* ── 오른쪽: 세부 인가 기록 ── */
+.ll-record { padding: 30px 28px; display: flex; flex-direction: column; }
+.ll-kicker { padding-right: 46px; min-height: 40px; }
+.ll-root .ll-title { margin: 2px 0 2px; font-size: 24px; }
+.ll-held { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: 13px; color: var(--ui-text-2); }
+.ll-held b { color: var(--theme-sub); font-family: var(--font-kopub); }
+.ll-held i { flex-basis: 100%; font: italic 12px var(--font-kopub); color: var(--ui-text-3); }
+
+.ll-effect { margin: 8px 0 6px; padding: 6px 10px; border: 1px solid var(--theme-sub); box-shadow: inset 0 0 0 2px var(--theme-main), inset 0 0 0 3px var(--ui-line); background: color-mix(in srgb, var(--theme-main) 60%, transparent); display: grid; gap: 2px; }
+.ll-effect span { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--ui-text-3); }
+.ll-effect b { font-size: 14px; font-variant-numeric: tabular-nums; word-break: keep-all; }
+
+.ll-steps { list-style: none; margin: 0; padding: 0; border-top: 3px double var(--ui-line-strong); }
+.ll-step { display: grid; grid-template-columns: 44px 62px 1fr 34px; align-items: center; gap: 6px; height: 34px; padding: 0 4px; border-bottom: 1px solid var(--ui-line); }
+.ll-step-lv { font: italic 700 13px Georgia, serif; font-variant-numeric: tabular-nums; }
+.ll-step-tag { justify-self: start; padding: 1px 4px; border: 1px solid var(--ui-line-strong); font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--ui-text-2); }
+.ll-step-tag.is-promotion { border-color: var(--theme-sub); box-shadow: inset 0 0 0 1px var(--theme-main), inset 0 0 0 2px var(--theme-sub); color: var(--theme-sub); padding: 1px 5px; }
+.ll-step-body { min-width: 0; display: grid; line-height: 1.2; }
+.ll-step-body b { font: 700 13px var(--font-kopub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ll-step-body small { font-size: 11px; color: var(--ui-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ll-step-mark { justify-self: center; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font: 700 11px var(--font-kopub); }
+/* 인가: inked stamp. 다음: double-line frame. 미달성: muted ink and an empty seal slot. */
+.ll-step-done .ll-step-mark { background: var(--theme-sub); color: var(--theme-main); transform: rotate(-10deg); box-shadow: 0 0 0 1px var(--theme-main) inset; }
+.ll-step-next { outline: 3px double var(--theme-sub); outline-offset: -3px; background: color-mix(in srgb, var(--theme-main) 70%, transparent); }
+.ll-step-next .ll-step-mark { border: 1px dashed var(--theme-sub); color: var(--theme-sub); }
+.ll-step-locked { color: var(--ui-text-3); }
+.ll-step-locked .ll-step-body b,
+.ll-step-locked .ll-step-lv { color: var(--ui-text-3); }
+.ll-step-locked .ll-step-body small { color: var(--ui-text-3); }
+.ll-step-locked .ll-step-mark { border: 1px dashed var(--ui-line-strong); }
+
+.ll-scribe { margin-top: auto; display: flex; align-items: center; gap: 10px; min-height: 58px; padding-top: 6px; border-top: 1px solid var(--ui-line-strong); }
+.ll-scribe p { flex: 1; margin: 0; font: italic 12.5px/1.45 var(--font-kopub); word-break: keep-all; }
+.ll-scribe p span { display: block; font: normal 700 12px var(--font-ui); letter-spacing: 0.08em; color: var(--ui-text-3); }
+.ll-scribe img { flex: none; width: 58px; height: 58px; object-fit: contain; transform: rotate(-12deg); filter: drop-shadow(1px 3px 2px #47180966); }
+.ll-scribe-wait { color: var(--ui-text-3); }
+.ll-scribe-slot { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 1px dashed var(--ui-line-strong); }
+
+/* 장부 닫기: the one pressable red on this screen. */
+.ll-root .ll-control { background: var(--theme-point); color: var(--theme-point-ink); outline-color: color-mix(in srgb, var(--theme-point-ink) 55%, transparent); box-shadow: 0 3px 4px #39180655; }
+.ll-root .ll-control:hover { filter: none; background: var(--ui-point-hover); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ll-plaque { transition: none; }
+}

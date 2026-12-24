@@ -67,6 +67,11 @@ export const MINE_LAYOUT: FieldLayoutDef = {
         { x0: -32, z0: 20, x1: -28, z1: 24, max: 1 },
         { x0: 3, z0: 20, x1: 7, z1: 24, max: 2 },
         { x0: 29, z0: 12, x1: 32, z1: 16, max: 1 },
+        // v3 (docs/31): the corners the first floor left empty.
+        { x0: -32, z0: -21, x1: -28, z1: -18, max: 1 },
+        { x0: -9, z0: 2, x1: -6, z1: 6, max: 1 },
+        { x0: 29, z0: -8, x1: 32, z1: -5, max: 1 },
+        { x0: -4, z0: 19, x1: 0, z1: 23, max: 1 },
       ],
       props: [
         { k: 'cart', x: 27.5, z: 3.5, flip: true },
@@ -189,6 +194,10 @@ export const MINE_LAYOUT: FieldLayoutDef = {
         { x0: -4, z0: 11, x1: 2, z1: 15, max: 2 },
         { x0: 24, z0: -12, x1: 28, z1: -8, max: 2 },
         { x0: 24, z0: 18, x1: 28, z1: 22, max: 2 },
+        // v3 (docs/31): both lake shores and the west hollow.
+        { x0: -19, z0: 4, x1: -15, z1: 8, max: 1 },
+        { x0: 13, z0: -7, x1: 18, z1: -3, max: 1 },
+        { x0: 8, z0: 6, x1: 13, z1: 9, max: 1 },
       ],
       props: [
         { k: 'torch', x: -27, z: 14, flip: false },

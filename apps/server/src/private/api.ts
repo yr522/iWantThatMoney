@@ -275,7 +275,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
       const body = parse(farmBody, req.body);
       refuseWhileHunting(body.playId, 'farm');
       const out = await farm[action](db, readSessionCookie(config, req), body);
-      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
+      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
     }));
   }
 

@@ -17,7 +17,7 @@ t('every crop yields a real, registered material', () => {
   }
 });
 
-t('plot prices rise and layout has 24 distinct anchors', () => {
+t('plot prices rise and layout has one distinct anchor per plot', () => {
   assert.equal(FARM_PLOT_PRICES.length, 4);
   for (let i = 1; i < FARM_PLOT_PRICES.length; i++) assert.ok(FARM_PLOT_PRICES[i] > FARM_PLOT_PRICES[i - 1]);
   assert.equal(FARM_PLOT_LAYOUT.length, FARM_TOTAL_WORLD_PLOTS);

@@ -3,7 +3,8 @@ import { Pencil, X, Swords, Shield, Heart, Droplet, Sparkle, Sparkles } from 'lu
 import type { CharacterProfile, EquipSlot, LifeSkillId, StatBreakdown, StatKey, StatSource } from '@moratorium/shared';
 import {
   EQUIP_SLOTS, LIFE_MAX_LEVEL, LIFE_SKILLS, LIFE_SKILL_IDS, RARITY_META, SET_PIECE_COUNT, SLOT_DEFS, STARTER_CLASSES,
-  bestGatherNodeChance, computeCombatPower, computeEquippedBonus, computeStatBreakdown, gatherPowerForLifeLevel, getEffectiveItemStats,
+  bestGatherNodeChance, computeCombatPower, computeEquippedBonus, computeStatBreakdown, farmingBonusHarvestChance, farmingSeedDiscountRate,
+  gatherPowerForLifeLevel, getEffectiveItemStats,
   getLifeLicenses, lifeLicenseGrade, maxLifeExpForLevel, rareCatchChance,
 } from '@moratorium/shared';
 import { useCustomArt } from '../game/customArt';
@@ -17,6 +18,8 @@ interface Props {
   profile: CharacterProfile;
   onClose: () => void;
   onEdit: () => void;
+  /** Opens the 생활 면허첩 on one licence. Without it the stubs are not buttons. */
+  onOpenLicense?: (skill: LifeSkillId) => void;
 }
 
 const STAT_META: Record<StatKey, { label: string; icon: React.ReactNode; percent?: boolean }> = {
@@ -45,7 +48,7 @@ const percent = (chance: number) => `${(chance * 100).toFixed(1)}%`;
 const LICENSE_EFFECT: Record<LifeSkillId, (level: number) => string> = {
   mining: (lv) => `채굴력 ${gatherPowerForLifeLevel(lv)} · 석영맥 ${percent(bestGatherNodeChance('mining', lv))}`,
   logging: (lv) => `벌목력 ${gatherPowerForLifeLevel(lv)} · 고목 ${percent(bestGatherNodeChance('logging', lv))}`,
-  farming: () => '레벨 효과 준비 중',
+  farming: (lv) => `풍작 ${percent(farmingBonusHarvestChance(lv))} · 씨앗 -${Math.round(farmingSeedDiscountRate(lv) * 100)}%`,
   fishing: (lv) => `희귀 이상 ${percent(rareCatchChance(lv))}`,
 };
 
@@ -155,13 +158,27 @@ const GearRegister: React.FC<{ profile: CharacterProfile }> = ({ profile }) => {
   );
 };
 
-const LicenseStub: React.FC<{ skill: LifeSkillId; level: number; exp: number }> = ({ skill, level, exp }) => {
+const LicenseStub: React.FC<{ skill: LifeSkillId; level: number; exp: number; onOpen?: (skill: LifeSkillId) => void }> = ({ skill, level, exp, onOpen }) => {
   const maxed = level >= LIFE_MAX_LEVEL;
   const max = maxLifeExpForLevel(level);
   const pct = maxed ? 100 : Math.min(100, (exp / max) * 100);
+  // A button holds only phrasing content, so the stub is a button-role div that also answers Enter and Space.
+  const open = onOpen
+    ? {
+        role: 'button',
+        tabIndex: 0,
+        title: `${LIFE_SKILLS[skill].license} 면허첩 열기`,
+        onClick: () => onOpen(skill),
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          onOpen(skill);
+        },
+      }
+    : {};
   return (
     <li className="mi-stub">
-      <div className="mi-stub-paper">
+      <div className={`mi-stub-paper${onOpen ? ' is-link' : ''}`} {...open}>
         <img src={`./assets/ui/my-info/${skill}.webp`} alt="" draggable={false} />
         <div className="mi-stub-body">
           <span className="mi-stub-no">생활 면허 {String(LIFE_SKILL_IDS.indexOf(skill) + 1).padStart(2, '0')}</span>
@@ -180,7 +197,7 @@ const LicenseStub: React.FC<{ skill: LifeSkillId; level: number; exp: number }> 
 };
 
 /** 내 정보: the character's licence card (docs/28-my-info.md). */
-export const MyInfoModal: React.FC<Props> = ({ profile, onClose, onEdit }) => {
+export const MyInfoModal: React.FC<Props> = ({ profile, onClose, onEdit, onOpenLicense }) => {
   const win = useDraggableWindow(onClose);
   const windowRef = useRef<HTMLDivElement>(null);
   useDialogFocus(windowRef);
@@ -241,7 +258,7 @@ export const MyInfoModal: React.FC<Props> = ({ profile, onClose, onEdit }) => {
             </section>
 
             <ul className="mi-licenses" aria-label="생활 면허">
-              {LIFE_SKILL_IDS.map((id) => <LicenseStub key={id} skill={id} level={licenses[id].level} exp={licenses[id].exp} />)}
+              {LIFE_SKILL_IDS.map((id) => <LicenseStub key={id} skill={id} level={licenses[id].level} exp={licenses[id].exp} onOpen={onOpenLicense} />)}
             </ul>
           </div>
           <footer className="mi-strip">

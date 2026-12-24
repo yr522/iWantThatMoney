@@ -165,7 +165,7 @@ export const farmActions = pgTable(
   (t) => [primaryKey({ columns: [t.characterId, t.actionId] }), index('farm_actions_created_idx').on(t.createdAt)],
 );
 
-/** The world's 24 farm plots, created once. `ownerId` is null while a plot is for sale. */
+/** The world's farm plots (FARM_TOTAL_WORLD_PLOTS: 24 village + 32 meadow, docs/31), created on start. `ownerId` is null while a plot is for sale. */
 export const farmPlots = pgTable(
   'farm_plots',
   {
@@ -180,7 +180,7 @@ export const farmPlots = pgTable(
   (t) => [
     index('farm_plots_owner_idx').on(t.ownerId),
     index('farm_plots_last_action_idx').on(t.lastOwnerActionAt),
-    check('farm_plots_index_check', sql`${t.plotIndex} between 0 and 23`),
+    check('farm_plots_index_check', sql`${t.plotIndex} between 0 and 55`),
   ],
 );
 

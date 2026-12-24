@@ -64,6 +64,13 @@
       "when": 1798102174367,
       "tag": "0008_character_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798127725353,
+      "tag": "0009_farm_meadow_plots",
+      "breakpoints": true
     }
   ]
 }

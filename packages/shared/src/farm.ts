@@ -4,7 +4,7 @@
  * result is the same whether the player stayed online or not.
  */
 import { FARM_PLOT_SPOTS } from './fieldMaps/index.js';
-import type { LifeMaterialId } from './life.js';
+import { getFarmingLevelEffects, type LifeMaterialId } from './life.js';
 
 export const FARM_MAX_PLOTS_PER_PLAYER = 4;
 export const FARM_TILES_PER_PLOT = 4;
@@ -12,7 +12,8 @@ export const FARM_TILES_PER_PLOT = 4;
 export const FARM_VIRTUAL_SLOTS_PER_TILE = 6;
 /** Price of the 1st, 2nd, 3rd, 4th plot a player buys (gold). Provisional. */
 export const FARM_PLOT_PRICES = [3000, 6000, 10000, 15000] as const;
-export const FARM_TOTAL_WORLD_PLOTS = 24;
+/** Plots 0..23 are the first village fields; 24..55 the south meadow (docs/31). Raise only, never reorder. */
+export const FARM_TOTAL_WORLD_PLOTS = 56;
 /** Life EXP a neighbour gets for watering somebody else's thirsty crop. */
 export const FARM_HELPER_WATER_EXP = 5;
 /** Default of the server setting; the real value comes from the server config. */
@@ -124,17 +125,54 @@ export interface FarmGradeRoll {
 }
 
 /**
- * One tilling roll. Chance = base + failCount * pityStep; once `failCount` reaches the cap the roll always
+ * One tilling roll. Chance = base * chanceMult (farming licence) + failCount * pityStep; once `failCount` reaches the cap the roll always
  * succeeds. An upgrade resets the fail counter, a miss adds one. The top grade is never rolled.
  */
-export function rollTileGradeUpgrade(grade: number, failCount: number, rng: () => number = Math.random): FarmGradeRoll {
+export function rollTileGradeUpgrade(grade: number, failCount: number, rng: () => number = Math.random, chanceMult = 1): FarmGradeRoll {
   const g = isFarmTileGrade(grade) ? grade : 0;
   const fails = Number.isFinite(failCount) ? Math.max(0, Math.floor(failCount)) : 0;
   if (g >= FARM_MAX_TILE_GRADE) return { grade: g, failCount: 0, upgraded: false };
   const def = FARM_TILE_GRADES[g];
-  const chance = Math.min(1, def.upgradeChance + fails * def.pityStep);
+  const mult = Number.isFinite(chanceMult) && chanceMult > 0 ? chanceMult : 1;
+  const chance = Math.min(1, def.upgradeChance * mult + fails * def.pityStep);
   if (fails >= def.pityCap || rng() < chance) return { grade: g + 1, failCount: 0, upgraded: true };
   return { grade: g, failCount: fails + 1, upgraded: false };
+}
+
+// ───────────────────────── Farming licence effects (docs/31 §2-1) ─────────────────────────
+
+/** Chance (0..1) that a harvest is bountiful: Lv.1 3% -> Lv.30 25%. */
+export function farmingBonusHarvestChance(level: number): number {
+  return getFarmingLevelEffects(level).bonusHarvestChance;
+}
+
+/** Extra crops of a bountiful harvest: +25% of the tile's yield, rounded up, at least 2. */
+export function farmingBonusHarvestAmount(baseYield: number): number {
+  const base = Number.isFinite(baseYield) ? Math.max(0, baseYield) : 0;
+  return Math.max(2, Math.ceil(base * 0.25));
+}
+
+/** Share (0..1) taken off seed prices: Lv.1 0% -> Lv.30 20%. */
+export function farmingSeedDiscountRate(level: number): number {
+  return getFarmingLevelEffects(level).seedDiscountRate;
+}
+
+/** Seed price after the licence discount, rounded down, never below 1G. Unknown crops cost 0 (they cannot be planted). */
+export function farmingSeedPrice(cropId: string, level: number): number {
+  if (!isFarmCropId(cropId)) return 0;
+  return Math.max(1, Math.floor(FARM_CROPS[cropId].seedPrice * (1 - farmingSeedDiscountRate(level))));
+}
+
+/** Multiplier on the tilling upgrade chance: Lv.1 x1.00 -> Lv.30 x1.50 (pity steps are not multiplied). */
+export function farmingTillUpgradeMult(level: number): number {
+  return getFarmingLevelEffects(level).tillUpgradeMult;
+}
+
+/** Farming EXP of harvesting one's own tile: the crop's EXP times the tile grade's yield multiplier, rounded. */
+export function computeFarmHarvestExp(cropId: string, grade: number): number {
+  if (!isFarmCropId(cropId)) return 0;
+  const gradeDef = FARM_TILE_GRADES[isFarmTileGrade(grade) ? grade : 0];
+  return Math.round((FARM_CROPS[cropId].lifeExp * gradeDef.yieldPermille) / 1000);
 }
 
 /** Timestamps are epoch milliseconds. */

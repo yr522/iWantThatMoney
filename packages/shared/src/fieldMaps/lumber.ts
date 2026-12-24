@@ -105,6 +105,14 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
         { x0: 13, z0: -22, x1: 18, z1: -19, max: 2 },
         { x0: 19, z0: -4, x1: 24, z1: 0, max: 2 },
         { x0: 14, z0: 14, x1: 20, z1: 18, max: 2 },
+        // v3 (docs/31): every clearing of the village forest gets trees.
+        { x0: -30, z0: -24, x1: -25, z1: -19, max: 2 },
+        { x0: 24, z0: -15, x1: 30, z1: -12, max: 2 },
+        { x0: 29, z0: 17, x1: 36, z1: 22, max: 2 },
+        { x0: -11, z0: 20, x1: -5, z1: 24, max: 2 },
+        { x0: -32, z0: 5, x1: -28, z1: 10, max: 1 },
+        { x0: -23, z0: -4, x1: -17, z1: 0, max: 1 },
+        { x0: 14, z0: 3, x1: 19, z1: 9, max: 1 },
       ],
       props: [
         { k: 'logs', x: -20, z: 7, flip: true },
@@ -263,6 +271,11 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
         { x0: 22, z0: -7, x1: 26, z1: -3, max: 2 },
         { x0: -24, z0: -3, x1: -21, z1: 2, max: 1 },
         { x0: -15, z0: -6, x1: -12, z1: -3, max: 1 },
+        // v3 (docs/31): the north glade, the root hall and the west paths.
+        { x0: -25, z0: -12, x1: -22, z1: -8, max: 1 },
+        { x0: -19, z0: 2, x1: -13, z1: 5, max: 1 },
+        { x0: 5, z0: -20, x1: 11, z1: -16, max: 2 },
+        { x0: 15, z0: -14, x1: 21, z1: -9, max: 2 },
       ],
       props: [
         { k: 'arch', x: 0, z: -20, flip: false },

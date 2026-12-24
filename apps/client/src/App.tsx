@@ -4,7 +4,7 @@ import {
   BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
-  type EquipSlot, type InnRefusal, type PlazaPlayerSnapshot, type GameAction,
+  type EquipSlot, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction,
 } from '@moratorium/shared';
 import type { MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
@@ -32,6 +32,7 @@ import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
+import { LifeLicenseModal } from './components/LifeLicenseModal';
 import { NpcDialog, type NpcTalk } from './components/NpcDialog';
 import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
@@ -120,6 +121,8 @@ export function App({ online }: AppProps) {
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
+  /** 생활 면허첩: the licence it opens on, or null when closed (docs/31). */
+  const [licenseOpen, setLicenseOpen] = useState<LifeSkillId | null>(null);
   const [npcTalk, setNpcTalk] = useState<(NpcTalk & { action: string }) | null>(null);
   const [skillOpen, setSkillOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
@@ -379,7 +382,7 @@ export function App({ online }: AppProps) {
             act: async (action: FarmActionName, body: FarmActionBody) => {
               const r = await session.farmAction(action, body);
               applyFarmOutcome(r);
-              return { plot: r.plot, helperExp: r.helperExp, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice };
+              return { plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice };
             },
           }
         : undefined,
@@ -456,6 +459,7 @@ export function App({ online }: AppProps) {
     shopOpen ||
     marketOpen ||
     questOpen ||
+    licenseOpen !== null ||
     npcTalk !== null ||
     skillOpen ||
     bossLobbyOpen ||
@@ -696,6 +700,7 @@ export function App({ online }: AppProps) {
             fishingHud={place.fishingHud}
             onEnterLifeField={place.handleEnterLifeField}
             onLeaveMine={place.handleLeaveLifeField}
+            onOpenLicense={setLicenseOpen}
             onTriggerMine={() => plazaSceneRef.current?.triggerMineAction?.()}
             onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
             onTriggerFishing={() => plazaSceneRef.current?.triggerFishingAction?.()}
@@ -910,6 +915,10 @@ export function App({ online }: AppProps) {
         />
       )}
 
+      {licenseOpen && profile && (
+        <LifeLicenseModal profile={profile} initialSkill={licenseOpen} onClose={() => setLicenseOpen(null)} />
+      )}
+
       {eventOpen && (
         <EventModal
           key={eventOpen}
@@ -921,7 +930,15 @@ export function App({ online }: AppProps) {
       )}
 
       {profileOpen && !profileEditing && (
-        <MyInfoModal profile={profile} onClose={() => setProfileOpen(false)} onEdit={() => setProfileEditing(true)} />
+        <MyInfoModal
+          profile={profile}
+          onClose={() => setProfileOpen(false)}
+          onEdit={() => setProfileEditing(true)}
+          onOpenLicense={(skill) => {
+            setProfileOpen(false);
+            setLicenseOpen(skill);
+          }}
+        />
       )}
       {profileOpen && profileEditing && (
         <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />

@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 필드 미니맵. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 접속 로딩창. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-25 · 접속 로딩창에서 미리 받기 (`work/opening-load`)
 
-> 작업 브랜치 `work/opening-load` (`5f6f135` 기준). 아직 `main`에 합치지 않음. 서버·DB·확률·수치 변경 없음.
+> 작업 브랜치 `work/opening-load` (`5f6f135` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. 서버·DB·확률·수치 변경 없음.
 
 - **접속 로딩창**: 캐릭터로 들어갈 때 "게임을 준비하는 중 · 모라토리엄" 로딩창이 광장 그림뿐 아니라 창과 아이콘, 레벨에 맞는 추천 던전, 생활 필드 네 곳까지 받고 나서 연다. 전에는 광장만 기다리고 나머지는 들어간 뒤 받았다.
 - **빠져 있던 그림**: 의뢰 장부, 생활 면허첩, 상점, 내 정보 창의 그림을 미리 받기 목록에 넣었다. 전에는 창을 처음 열 때 받았다.

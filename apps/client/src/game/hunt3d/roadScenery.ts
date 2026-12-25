@@ -12,7 +12,9 @@ import { groundTexture, wallTexture } from '../fieldTiles';
 import { pictureUrl } from '../pictures';
 import type { GraphicsPreset } from '../graphicsQuality';
 import { CLOUDS, cloudSrc, propSrc, stageOf, type HuntStage } from './stage';
-import { hash, Roadside, wave, type Placed } from './roadside';
+import { MIRROR_GLSL, MIRROR_LAYER, RoadMirror } from './roadMirror';
+import { banksOf, hash, rainAt, Roadside, wave, wetAt, type Placed } from './roadside';
+import { riverMaterial, Shores } from './roadWater';
 
 /** The road is remade in steps of this many metres. The ground's grid divides it. */
 const STEP = 8;
@@ -20,6 +22,9 @@ const GROUND_FRONT = 14;
 /** Beyond this shadows are too small and too hazy to be seen. */
 const SHADOW_BACK = -30;
 const CLOUD_LOOP = 560;
+/** The bright edge on whoever fights: metres, and strength. */
+const RIM_WIDTH = 0.034;
+const RIM = 1;
 
 interface Kind {
   aspect: number;
@@ -50,6 +55,11 @@ export class RoadScenery {
   private readonly sky: THREE.Mesh;
   private readonly ground: THREE.Mesh;
   private readonly rows: number[];
+  /** For the river, or for the road while it is wet. */
+  private readonly mirror: RoadMirror | null = null;
+  private readonly shores: Shores | null = null;
+  private readonly wet = { value: 0 };
+  private readonly rain = { value: 0 };
   private readonly beams: THREE.InstancedMesh | null = null;
   private readonly tint = new THREE.Color();
   private readonly air = new THREE.Color();
@@ -57,6 +67,8 @@ export class RoadScenery {
   /** Distance the group's origin stands at. */
   private base = NaN;
   private span = 0;
+  /** Metres of ground to either side of the group's origin. */
+  private half = 0;
   /** Blurred plants right in front of the camera; only where their lower edge is out of sight. */
   private closeUps = false;
   private lamps: { x: number; y: number; z: number; color: string; r: number; i?: number; flicker?: boolean }[] = [];
@@ -69,11 +81,16 @@ export class RoadScenery {
     private readonly zoneId: DungeonZoneId,
     private readonly preset: GraphicsPreset,
     private readonly reach: Reach,
+    renderer: THREE.WebGLRenderer,
   ) {
     const stage = (this.stage = stageOf(zoneId));
     this.road = new Roadside(stage, 7919 * (Number(zoneId[4]) + 1));
     this.light = new FieldLight(preset.lamps);
     this.light.setMood(stage, { lantern: 0.1, ...stage.air });
+    // The sun stands behind the hills; a low one still shines a little from above.
+    this.light.setRim(stage.sky.sun[0] * 1.3, 0.3 + stage.sky.sun[1], RIM_WIDTH);
+    const river = stage.water && !stage.water.clouds ? stage.water : null;
+    if (preset.mirror && (river || stage.showers)) this.mirror = new RoadMirror(renderer, river?.y ?? 0, preset.mirror);
     this.particles = new FieldParticles(scene, preset.particles);
     this.particles.setKinds(stage.particles);
     scene.fog = this.fog = new THREE.Fog(stage.fog, stage.fogNear, stage.fogFar);
@@ -85,10 +102,14 @@ export class RoadScenery {
     this.rows = this.groundRows();
     this.ground = new THREE.Mesh(this.own(new THREE.BufferGeometry()), this.groundMaterial());
     this.ground.frustumCulled = false;
+    this.ground.layers.enable(MIRROR_LAYER);
+    this.sky.layers.enable(MIRROR_LAYER);
     this.group.add(this.ground);
     if (stage.water) {
       const { y, from, to, clouds } = stage.water;
-      const water = new THREE.Mesh(this.own(new THREE.PlaneGeometry(700, to - from).rotateX(-Math.PI / 2)), this.own(clouds ? this.cloudSea(clouds) : this.light.waterMaterial({ wall: '', mood: stage })));
+      if (river && this.mirror) this.shores = this.own(new Shores());
+      const mat = clouds ? this.cloudSea(clouds) : this.mirror && this.shores ? riverMaterial(this.light, this.mirror, this.shores) : this.light.waterMaterial({ wall: '', mood: stage });
+      const water = new THREE.Mesh(this.own(new THREE.PlaneGeometry(700, to - from).rotateX(-Math.PI / 2)), this.own(mat));
       water.position.set(0, y, (from + to) / 2);
       water.renderOrder = 1;
       scene.add(water);
@@ -139,6 +160,7 @@ export class RoadScenery {
           const near = this.own(new THREE.MeshBasicMaterial({ map: soft, color: 0x3a3f4a, transparent: true, opacity: 0.94, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true }));
           const kind = this.makeKind(p.h, p.aspect, 0.22, near, null);
           kind.mesh.renderOrder = 8;
+          kind.mesh.layers.disable(MIRROR_LAYER);
           this.kinds.set(`${k}~close`, kind);
         }
       }),
@@ -160,6 +182,7 @@ export class RoadScenery {
           mesh.position.set(0, 15 + roll(3) ** 1.6 * 72, -205 + roll(4) * 25);
           mat.side = THREE.DoubleSide;
           mesh.renderOrder = -8;
+          mesh.layers.enable(MIRROR_LAYER);
           scene.add(mesh);
           this.clouds.push({ mesh, x: ((n + i * CLOUDS.length + roll(5) * 0.8) / (each * CLOUDS.length)) * CLOUD_LOOP });
         }
@@ -176,7 +199,9 @@ export class RoadScenery {
       this.group.add(mesh);
       return mesh;
     };
-    return { height, aspect, sink, mesh: make(mat), shadow: shadowOf && make(this.shadows.material(shadowOf)) };
+    const mesh = make(mat);
+    mesh.layers.enable(MIRROR_LAYER);
+    return { height, aspect, sink, mesh, shadow: shadowOf && make(this.shadows.material(shadowOf)) };
   }
 
   /** Room for `n`; an instanced mesh cannot grow. */
@@ -185,6 +210,7 @@ export class RoadScenery {
     const bigger = new THREE.InstancedMesh(mesh.geometry, mesh.material, Math.ceil(n * 1.4));
     bigger.frustumCulled = false;
     bigger.renderOrder = mesh.renderOrder;
+    bigger.layers.mask = mesh.layers.mask;
     this.group.remove(mesh);
     this.group.add(bigger);
     mesh.dispose();
@@ -298,6 +324,7 @@ export class RoadScenery {
     mat.onBeforeCompile = (shader, renderer) => {
       lit(shader, renderer);
       Object.assign(shader.uniforms, tiles);
+      if (this.stage.showers) this.letGetWet(shader);
       shader.fragmentShader = `uniform sampler2D uEdge, uBeyond, uCliff, uPatch;\nuniform float uEdgeTo, uOverhang;\nuniform vec3 uLandTint, uCliffTint;\n${shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
         vec2 land = vFieldPos.xz + uShift;
         vec2 dots = (floor(land * 24.0) + 0.5) / 24.0;
@@ -324,8 +351,23 @@ export class RoadScenery {
         diffuseColor.rgb *= land3;
       `)}`;
     };
-    mat.customProgramCacheKey = () => 'hunt-ground';
+    mat.customProgramCacheKey = () => `hunt-ground${this.stage.showers ? (this.mirror ? '-mirror' : '-wet') : ''}`;
     return mat;
+  }
+
+  /** Wet stones: darker, shining, with puddles that hold what stands around them. */
+  private letGetWet(shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }) {
+    const { mirror } = this;
+    shader.uniforms.uWet = this.wet;
+    if (!mirror) {
+      shader.fragmentShader = `uniform float uWet;\n${shader.fragmentShader.replace('#include <opaque_fragment>', 'if (abs(normal.y) > 0.9) outgoingLight *= 1.0 - uWet * 0.3;\n#include <opaque_fragment>')}`;
+      return;
+    }
+    Object.assign(shader.uniforms, mirror.uniforms, { uRain: this.rain });
+    shader.vertexShader = `varying vec4 vScreen;\n${shader.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\nvScreen = gl_Position;')}`;
+    shader.fragmentShader = `varying vec4 vScreen;\nuniform float uWet, uRain, uSkin;\n${MIRROR_GLSL}${shader.fragmentShader
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vFieldPos.y < uSkin) discard;')
+      .replace('#include <opaque_fragment>', `${WET_GLSL}\n#include <opaque_fragment>`)}`;
   }
 
   private shapeGround() {
@@ -368,6 +410,12 @@ export class RoadScenery {
     }
     top.needsUpdate = true;
     pos.needsUpdate = true;
+    if (this.shores && this.stage.water) {
+      const height = (c: number, r: number) => pos.getY(r * cols + c);
+      const depth = (c: number, r: number) => pos.getZ(r * cols + c);
+      this.shores.set(Array.from({ length: cols }, (_, c) => banksOf(rows.length, (r) => depth(c, r), (r) => height(c, r), this.stage.water!.y)));
+      this.half = half;
+    }
   }
 
   /** Makes the stretch around `base`. */
@@ -465,8 +513,9 @@ export class RoadScenery {
     });
   }
 
-  /** The view became wider or narrower. */
-  reshape(closeUps: boolean) {
+  /** The view became wider or narrower; its size in device pixels. */
+  reshape(closeUps: boolean, width: number, height: number) {
+    this.mirror?.resize(width, height);
     this.closeUps = closeUps && this.preset.closeUps;
     this.base = NaN;
   }
@@ -488,8 +537,14 @@ export class RoadScenery {
     light.update(time, focus, this.tint);
     this.fog.color.set(stage.fog).multiplyScalar(shade);
     this.air.set(stage.key).multiplyScalar(stage.keyStrength * shade).add(TINT.set(stage.ambient));
-    if (stage.showers) this.particles.setStrength('rain', Math.min(1, Math.max(0, (wave(8, distance, 45) - 0.42) * 6)));
+    if (stage.showers) {
+      this.rain.value = rainAt(distance);
+      this.particles.setStrength('rain', this.rain.value);
+      this.wet.value = wetAt(distance);
+    }
     this.particles.update(time, focus, this.air, distance);
+    if (this.shores) this.shores.uniforms.uShoresAt.value = this.group.position.x - this.half;
+    light.shared.uRimColor.value.set(stage.sky.glow).multiplyScalar(RIM * (stage.rim ?? 1) * shade);
     this.sky.position.copy(camera.position);
     for (const c of this.clouds) {
       const x = (((c.x - distance * 0.35 + time * 0.8) % CLOUD_LOOP) + CLOUD_LOOP) % CLOUD_LOOP;
@@ -497,8 +552,14 @@ export class RoadScenery {
     }
   }
 
+  /** Before the picture itself: what the river or the wet road will show of it. */
+  drawMirror(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    if (this.mirror && (this.shores || this.wet.value > 0)) this.mirror.render(scene, camera, this.sky);
+  }
+
   dispose() {
     this.disposed = true;
+    this.mirror?.dispose();
     for (const k of [...this.kinds.values(), ...this.ridges]) {
       k?.mesh.dispose();
       k?.shadow?.dispose();
@@ -511,6 +572,32 @@ export class RoadScenery {
 }
 
 const TILT = new THREE.Vector3();
+
+/** Goes last, as what is mirrored has its light already. */
+const WET_GLSL = /* glsl */ `
+if (uWet > 0.0 && abs(vFieldPos.y) < 0.3 && abs(normal.y) > 0.9) {
+  // Water gathers in hollows, and more of it the longer it rains.
+  float hollow = texture2D(uNoise, dots * vec2(0.035, 0.075)).r * 0.75 + texture2D(uNoise, dots * 0.19).g * 0.25;
+  float brim = 0.72 - 0.17 * uWet;
+  float puddle = smoothstep(brim, brim + 0.03, hollow);
+  // Rings where drops fall: one per cell, each at its own time.
+  vec2 cell = dots * 1.6;
+  // The ground's coordinates start over every 1000 m, which is 1600 cells.
+  float roll = fract(sin(dot(mod(floor(cell), 1600.0), vec2(12.9898, 78.233))) * 43758.5453);
+  float age = fract(uTime * 0.9 + roll);
+  float ring = step(abs(length((fract(cell) - 0.5) * vec2(1.0, 1.25)) - age * 0.42), 0.035) * (1.0 - age) * uRain;
+  vec3 eye = cameraPosition - vFieldPos;
+  float away = length(eye);
+  float bump = dot(tLane, vec3(0.333)) - 0.35;
+  vec2 rough = vec2((ragged + bump * 2.0) * 0.12, bump * 0.5) * (1.0 - puddle * 0.92) + ring * 0.12;
+  // On bare stones what is mirrored runs downwards in streaks.
+  vec3 seen = mirrored(vScreen, rough / away);
+  vec3 streak = (seen + mirrored(vScreen, (rough + vec2(0.05, 0.5)) / away) + mirrored(vScreen, (rough + vec2(-0.05, 1.1)) / away)) / 3.0;
+  float graze = 1.0 - eye.y / away;
+  outgoingLight *= 1.0 - uWet * mix(0.3, 0.5, puddle);
+  outgoingLight = mix(outgoingLight, mix(streak, seen, puddle), uWet * mix(0.12 + 0.3 * graze * max(0.0, 0.6 + bump * 2.0), 0.35 + 0.4 * graze, puddle));
+  outgoingLight += ring * puddle * 0.16;
+}`;
 
 /** Out of focus: shrunk to a few dots and stretched again. Works where canvas filters do not. */
 function softCopy(map: THREE.Texture): THREE.CanvasTexture {

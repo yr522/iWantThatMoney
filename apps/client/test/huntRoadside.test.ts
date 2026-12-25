@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { DUNGEON_ZONES } from '@moratorium/shared';
-import { Roadside } from '../src/game/hunt3d/roadside';
+import { banksOf, rainAt, Roadside, wetAt } from '../src/game/hunt3d/roadside';
 import { CLOUDS, cloudSrc, stageOf, stagePictures } from '../src/game/hunt3d/stage';
 
 for (const zone of Object.values(DUNGEON_ZONES)) {
@@ -34,3 +34,20 @@ for (const zone of Object.values(DUNGEON_ZONES)) {
     for (let x = 0; x < 600; x += 7) for (const z of [-2.5, 0, 2.5]) assert.ok(Math.abs(road.heightAt(x, z)) < 0.01);
   });
 }
+
+test('the road is wet wherever it rains, and dry again between showers', () => {
+  let dry = 0;
+  for (let x = 0; x < 5000; x++) {
+    assert.ok(wetAt(x) >= rainAt(x), `rain on a dry road at ${x} m`);
+    if (wetAt(x) === 0) dry++;
+  }
+  assert.ok(dry > 500 && dry < 4500, `dry for ${dry} m of 5000`);
+});
+
+test('banks lie where the ground crosses the water', () => {
+  const z = [0, -4, -6, -20, -22, -30];
+  const y = [0, 0, -2, -2, 0, 1];
+  assert.deepEqual(banksOf(z.length, (r) => z[r], (r) => y[r], -1), [-5, -21]);
+  // Never comes out again: water to the end.
+  assert.deepEqual(banksOf(4, (r) => z[r], (r) => y[r], -1), [-5, -20]);
+});

@@ -36,6 +36,8 @@ export interface PatchOptions {
   cap?: number;
   /** Never darker than this (glowing things, and things to click). */
   glow?: number;
+  /** The sun catches the edge that faces it (see setRim). For upright pictures. */
+  rim?: boolean;
 }
 
 const DEFAULT_ATMOSPHERE: FloorAtmosphere = { canopy: 0, clouds: 0, caustics: 0, causticColor: '#6fd0ff', lantern: 0.5, lanternColor: '#ffd9a0' };
@@ -46,6 +48,9 @@ uniform float uTime;
 #ifdef FIELD_SWAY
 uniform float uSway;
 #endif
+#ifdef FIELD_RIM
+varying vec2 vRimSize;
+#endif
 `;
 const VERTEX_BODY = /* glsl */ `
 vec4 fieldPos = vec4(transformed, 1.0);
@@ -54,6 +59,9 @@ fieldPos = instanceMatrix * fieldPos;
 #endif
 fieldPos = modelMatrix * fieldPos;
 vFieldPos = fieldPos.xyz;
+#ifdef FIELD_RIM
+vRimSize = vec2(modelMatrix[0][0], modelMatrix[1][1]);
+#endif
 `;
 const SWAY_BODY = /* glsl */ `
 #ifdef FIELD_SWAY
@@ -68,7 +76,8 @@ const SWAY_BODY = /* glsl */ `
 }
 #endif
 `;
-const FRAGMENT_HEAD = /* glsl */ `
+/** `fieldLight(p)`: the light at a point, with everything it needs. For shaders written elsewhere. */
+export const FIELD_LIGHT_GLSL = /* glsl */ `
 varying vec3 vFieldPos;
 uniform float uTime;
 uniform vec3 uAmbient;
@@ -88,6 +97,11 @@ uniform float uGlow;
 #endif
 #ifdef FIELD_CAP
 uniform float uCap;
+#endif
+#ifdef FIELD_RIM
+uniform vec2 uRimWay;
+uniform vec3 uRimColor;
+varying vec2 vRimSize;
 #endif
 vec3 fieldLight(vec3 p) {
   // Light patterns stick to the ground, also where the ground itself moves (the hunting road).
@@ -152,6 +166,21 @@ fieldLit *= min(1.0, uCap / max(fieldLit.r, max(fieldLit.g, fieldLit.b)));
 diffuseColor.rgb *= fieldLit;
 // Bright spots roll off softly instead of clipping to flat white.
 diffuseColor.rgb = mix(diffuseColor.rgb, 1.0 - exp(-diffuseColor.rgb * 1.35), 0.55);
+#ifdef FIELD_RIM
+{
+  // Where a step towards the sun leaves the picture, its light catches the edge.
+  vec2 rimStep = uRimWay / vRimSize;
+  float rim = 0.0;
+  for (int i = 1; i <= 2; i++) {
+    vec2 at = vMapUv + rimStep * float(i);
+    float inside = step(0.0, at.x) * step(at.x, 1.0) * step(at.y, 1.0);
+    rim += (1.0 - inside * step(0.5, texture2D(map, at).a)) * (i == 1 ? 0.7 : 0.3);
+  }
+  // Not on what is only a haze in the picture, like the soft shadow painted under the feet.
+  rim *= step(0.5, texture2D(map, vMapUv).a);
+  diffuseColor.rgb += uRimColor * rim * (0.55 + 0.45 * diffuseColor.rgb);
+}
+#endif
 #endif
 `;
 
@@ -217,6 +246,8 @@ const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
   uCutaway: { value: 1 },
   uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
   uShift: { value: new THREE.Vector2() },
+  uRimWay: { value: new THREE.Vector2(0, 0.03) },
+  uRimColor: { value: new THREE.Color(0, 0, 0) },
 });
 
 const AIM = new THREE.Vector3();
@@ -224,7 +255,7 @@ const AT = new THREE.Vector3();
 
 export class FieldLight {
   /** `lamps`: how many are lit at once; weak devices take fewer. */
-  private readonly lampCount: number;
+  readonly lampCount: number;
   private readonly noise = noiseTexture();
   private readonly uniforms: ReturnType<typeof fieldUniforms>;
 
@@ -255,6 +286,7 @@ export class FieldLight {
     if (o.unlit) defines.FIELD_UNLIT = '';
     if (o.glow) defines.FIELD_GLOW = '';
     if (o.cap) defines.FIELD_CAP = '';
+    if (o.rim) defines.FIELD_RIM = '';
     mat.defines = { ...mat.defines, ...defines };
     const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 }, uCap: { value: o.cap ?? 0 } };
     mat.onBeforeCompile = (shader) => {
@@ -263,7 +295,7 @@ export class FieldLight {
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_BODY}`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${VERTEX_BODY}`);
 
-      shader.fragmentShader = FRAGMENT_HEAD + shader.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n${FRAGMENT_BODY}`);
+      shader.fragmentShader = FIELD_LIGHT_GLSL + shader.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n${FRAGMENT_BODY}`);
     };
     mat.customProgramCacheKey = () => `field:${Object.keys(defines).join(',')}`;
     return mat;
@@ -283,7 +315,7 @@ export class FieldLight {
       transparent: true,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */ `varying vec3 vFieldPos; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vFieldPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFog;\n${FRAGMENT_HEAD.replace('varying vec3 vFieldPos;', 'varying vec3 vFieldPos;')}
+      fragmentShader: `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFog;\n${FIELD_LIGHT_GLSL}
 void main() {
   vec2 q = floor((vFieldPos.xz + uShift) * 16.0) / 16.0;
   float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
@@ -315,6 +347,11 @@ void main() {
     this.uniforms.uAir.value.set(a.canopy, a.clouds, a.caustics, a.lantern);
     this.uniforms.uCausticColor.value.set(a.causticColor);
     this.uniforms.uLanternColor.value.set(a.lanternColor);
+  }
+
+  /** `x`, `y`: towards the sun on the screen. `width` of the bright edge in metres. */
+  setRim(x: number, y: number, width: number) {
+    this.uniforms.uRimWay.value.set(x, y).setLength(width);
   }
 
   setLamps(defs: readonly (FieldLightDef & { y: number })[]) {

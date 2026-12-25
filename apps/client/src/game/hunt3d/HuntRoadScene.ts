@@ -12,6 +12,7 @@ import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type Sk
 import { SolarisVfx3D } from '../vfx/SolarisVfx3D';
 import { HuntFx } from './huntFx';
 import { HuntOverlay } from './huntOverlay';
+import { MIRROR_LAYER } from './roadMirror';
 import { RoadScenery } from './roadScenery';
 import { DEPTH, ORIGIN_X, ORIGIN_Y, PX, toX, toZ } from './space';
 
@@ -136,7 +137,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     hostEl.append(this.renderer.domElement, this.overlay.canvas);
 
     this.vfx = new SolarisVfx3D(this.renderer, { worldScale: PX, originX: ORIGIN_X, originZ: ORIGIN_Y, zStretch: DEPTH, laneDepth: ROAD_BOTTOM_Y - ROAD_TOP_Y });
-    this.scenery = new RoadScenery(this.scene, this.unitPlane, this.shadows, this.zone.id, this.preset, (z) => this.reach(z));
+    this.scenery = new RoadScenery(this.scene, this.unitPlane, this.shadows, this.zone.id, this.preset, (z) => this.reach(z), this.renderer);
     // Beside the road: nothing there hides a skill.
     this.scenery.group.userData.noVfxDepth = true;
     this.focusX = this.wantedFocus();
@@ -196,7 +197,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.vfx.setViewport(w, h);
     this.overlay.resize(w, h, Math.min(window.devicePixelRatio || 1, 2));
     // The tall view of an upright phone would show where the close-up plants are cut off.
-    this.scenery.reshape(this.view === WIDE);
+    this.scenery.reshape(this.view === WIDE, w * ratio, h * ratio);
   }
 
   /** Half the width seen at depth z. */
@@ -225,6 +226,16 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   // ---------- people ----------
 
+  /** An upright picture on the road, lit like the land around it. */
+  private addFighter(map: THREE.Texture, alphaTest: number) {
+    const mat = this.scenery.light.patch(new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest, side: THREE.DoubleSide, forceSinglePass: true }), { ...FIGHTER_LIGHT, rim: this.preset.rim });
+    const mesh = new THREE.Mesh(this.unitPlane, mat);
+    mesh.renderOrder = 3;
+    mesh.layers.enable(MIRROR_LAYER);
+    this.scene.add(mesh);
+    return { mesh, mat };
+  }
+
   private createPerson(appearance: AvatarAppearance, seat: number): Person {
     const pictures: Record<string, THREE.Texture> = {};
     const poses: [Pose, number][] = [['idle', 2], ['walk', 4], ['attack', 2]];
@@ -238,10 +249,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
         pictures[`${pose}_${f}`] = tex;
       }
     }
-    const mat = this.scenery.light.patch(new THREE.MeshBasicMaterial({ map: pictures.idle_0, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide, forceSinglePass: true }), FIGHTER_LIGHT);
-    const mesh = new THREE.Mesh(this.unitPlane, mat);
-    mesh.renderOrder = 3;
-    this.scene.add(mesh);
+    const { mesh, mat } = this.addFighter(pictures.idle_0, 0.1);
     const shadow = this.shadows.cast(pictures.idle_0, 1, 1, 0, 0, FLAT);
     shadow.userData.noVfxDepth = true;
     return { mesh, mat, shadow, pictures, animTimer: seat * 1.3 };
@@ -342,10 +350,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   private createEnemy(en: WorldEnemy): EnemyView {
     const def = en.isBoss ? this.zone.boss : this.zone.mobs[en.mob];
-    const mat = this.scenery.light.patch(new THREE.MeshBasicMaterial({ map: this.unseen, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide, forceSinglePass: true }), FIGHTER_LIGHT);
-    const mesh = new THREE.Mesh(this.unitPlane, mat);
-    mesh.renderOrder = 3;
-    this.scene.add(mesh);
+    const { mesh, mat } = this.addFighter(this.unseen, 0.2);
     return { mesh, mat, shadow: null, picture: def.spriteUrl, name: def.name, height: def.heightPx * ENEMY_PX, aspect: 1, hurtFlash: 0, squash: 0, walk: Math.random() * 6, lastX: en.x, lastY: en.y };
   }
 
@@ -538,6 +543,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.placeCamera(real);
     this.scenery.update(this.time, this.shownScrollX * PX, { x: this.focusX, y: 0, z: toZ(engine.y) }, this.camera);
     this.vfx.update(dt);
+    this.scenery.drawMirror(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.vfx.render(this.camera, this.scene);
     this.drawOverlay(dt);

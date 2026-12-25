@@ -12,12 +12,16 @@ export interface GraphicsPreset {
   shadows: boolean;
   /** Blurred things passing right in front of the camera. */
   closeUps: boolean;
+  /** Size of what water and wet stones reflect, next to the screen; 0: they reflect nothing. */
+  mirror: number;
+  /** Sunlight on the edges of people and enemies. */
+  rim: boolean;
 }
 
 export const QUALITY_PRESETS: Record<GraphicsQuality, GraphicsPreset> = {
-  low: { maxPixelRatio: 1, lamps: 4, particles: 0.3, shadows: false, closeUps: false },
-  mid: { maxPixelRatio: 1.5, lamps: 8, particles: 0.6, shadows: true, closeUps: true },
-  high: { maxPixelRatio: 2, lamps: 14, particles: 1, shadows: true, closeUps: true },
+  low: { maxPixelRatio: 1, lamps: 4, particles: 0.3, shadows: false, closeUps: false, mirror: 0, rim: false },
+  mid: { maxPixelRatio: 1.5, lamps: 8, particles: 0.6, shadows: true, closeUps: true, mirror: 0.35, rim: true },
+  high: { maxPixelRatio: 2, lamps: 14, particles: 1, shadows: true, closeUps: true, mirror: 0.5, rim: true },
 };
 
 /** Set to false to let the choice in the settings window take effect. Until then every device gets what suits it. */

@@ -44,6 +44,8 @@ export interface HuntStage {
   air: { canopy?: number; clouds?: number; caustics?: number; causticColor?: string };
   /** The light sinks by this share now and then along the way. */
   dim: number;
+  /** Strength of the sunlight on the edges of people and enemies; 1 if left out. */
+  rim?: number;
   ground: { lane: string; edge: string; beyond: string; cliff: string; patch?: string; /** Where `edge` turns into `beyond`. */ edgeTo: number; /** Colours laid over the wild land and over the cliffs. */ landTint?: string; cliffTint?: string; /** How far the land hangs over a cliff's edge, in metres. */ overhang: number };
   profile: readonly ProfilePoint[];
   /** How far the cross-section wanders to and fro. */
@@ -54,7 +56,7 @@ export interface HuntStage {
   steps?: number;
   /** Level water, or a sea of clouds, between two depths (`from` is the far one). */
   water?: { y: number; from: number; to: number; clouds?: { light: string; dark: string } };
-  /** Showers of rain that come and go along the way. */
+  /** Showers of rain that come and go along the way and leave the road wet. */
   showers?: boolean;
   props: Record<string, HuntProp>;
   /** Share of the way left open between vignettes. */

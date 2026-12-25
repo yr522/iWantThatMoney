@@ -29,8 +29,27 @@ export function wave(seed: number, x: number, cell: number): number {
   return hash(seed, i, 7) * (1 - s) + hash(seed, i + 1, 7) * s;
 }
 
+/** How hard it rains here, 0..1. Showers come and go along the way, the same for everyone. */
+export const rainAt = (x: number): number => Math.min(1, Math.max(0, (wave(8, x, 45) - 0.42) * 6));
+
+/** How wet the road is, 0..1: a little before the rain, and for a while after it. */
+export const wetAt = (x: number): number => Math.min(1, Math.max(0, (Math.max(wave(8, x, 45), wave(8, x - 14, 45)) - 0.36) * 5));
+
 /** Ground lower than this next to the water, or the road, holds nothing. */
 const DEEP = 0.8;
+
+/** Depths where the ground dips under the water and comes out again; `rows` run away from the road. */
+export function banksOf(rows: number, z: (row: number) => number, y: (row: number) => number, level: number): [near: number, far: number] {
+  const crossing = (r: number) => z(r) + ((z(r + 1) - z(r)) * (level - y(r))) / (y(r + 1) - y(r));
+  let near = z(rows - 1);
+  let far = near;
+  for (let r = 0; r + 1 < rows; r++) {
+    const [here, next] = [y(r) >= level, y(r + 1) >= level];
+    if (here && !next && near === z(rows - 1)) near = crossing(r);
+    if (!here && next) far = crossing(r);
+  }
+  return [near, far];
+}
 
 export class Roadside {
   private readonly highs = new Map<number, number>();

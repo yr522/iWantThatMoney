@@ -624,7 +624,7 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   };
 }
 
-// ------------------------------------------------------------------ C 궁: 금서의 봉인식 (WINGED CATHEDRAL DESCENT)
+// ------------------------------------------------------------------ C 궁: 금서의 봉인식 (3-ACT ULTIMATE RITUAL: NO CROSS!)
 
 function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -635,94 +635,278 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
   const cx = reach * 0.48;
   const laneR = Math.min(150, (ctx.laneBottom - ctx.laneTop) * 0.72);
 
-  // Wide monochrome-bronze octagonal cathedral floor seal
-  const seal = makeFloorSeal(root, laneR, C.goldMuted, C.silver, C.charcoal, is3D, -2);
-  seal.position.x = cx;
-  const innerSeal = makeFloorSeal(root, laneR * 0.48, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -1);
-  innerSeal.position.x = cx;
-  const shockRing = tagOp(mesh(root, octagonRingGeo(laneR * 0.76, laneR * 0.94), C.goldPale, 0.92, -1), 0.92);
+  // 1. Full-lane XZ ritual domain
+  const outerArray = new THREE.Group();
+  outerArray.position.set(cx, is3D ? 2.2 : 0, 0);
+  if (is3D) {
+    outerArray.rotation.x = -Math.PI / 2;
+  } else {
+    outerArray.scale.y = 1 / Z_STRETCH;
+  }
+  tagOp(mesh(outerArray, new THREE.CircleGeometry(laneR, 36), C.pitchBlack, 0.34, -3), 0.34).position.z = -0.35;
+
+  const outerSpin = new THREE.Group();
+  tagOp(mesh(outerSpin, new THREE.RingGeometry(laneR * 0.9, laneR, 40), C.goldMuted, 0.94, -2), 0.94).position.z = -0.1;
+  tagOp(mesh(outerSpin, new THREE.RingGeometry(laneR * 0.7, laneR * 0.75, 36), C.silver, 0.78, -2), 0.78).position.z = -0.05;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    const pip = tagOp(mesh(outerSpin, new THREE.PlaneGeometry(8, 8), C.goldPale, 0.9, -2), 0.9);
+    pip.position.set(Math.cos(a) * laneR * 0.82, Math.sin(a) * laneR * 0.82, 0.05);
+    pip.rotation.z = a + Math.PI / 4;
+  }
+  outerArray.add(outerSpin);
+  root.add(outerArray);
+
+  const innerArray = makeFloorSeal(root, laneR * 0.46, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -1);
+  innerArray.position.x = cx;
+
+  // 8 slender perimeter vertical light beams (dark-teal in Act 1 → pale-gold on sealing)
+  const pillars = Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * TAU + Math.PI / 8;
+    const px = cx + Math.cos(a) * laneR * 0.86;
+    const pz = is3D ? Math.sin(a) * laneR * 0.86 : -0.4;
+    const wrap = new THREE.Group();
+    wrap.position.set(px, 85, pz);
+    const teal = tagOp(mesh(wrap, new THREE.PlaneGeometry(9, 170), C.spirit, 0.42, 0), 0.42);
+    const gold = tagOp(mesh(wrap, new THREE.PlaneGeometry(9, 170), C.goldPale, 0.36, 1), 0.36);
+    gold.position.z = 0.05;
+    root.add(wrap);
+    return { wrap, teal, gold };
+  });
+
+  // 2. Act 1: 8 layered pitch-black + dark-teal abyssal spirit tendrils surging then crushed down
+  const spirits = Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * TAU + 0.12;
+    const rad = laneR * 0.5;
+    const wrap = new THREE.Group();
+    wrap.position.set(cx + Math.cos(a) * rad, 2, is3D ? Math.sin(a) * rad : 0);
+    const dirX = Math.cos(a) >= 0 ? 1 : -1;
+    tagOp(mesh(wrap, wispGeo(38, 138), C.pitchBlack, 0.96, 1), 0.96).position.z = -0.2;
+    tagOp(mesh(wrap, wispGeo(20, 108), C.spirit, 0.9, 2), 0.9).position.z = 0;
+    tagOp(mesh(wrap, wispGeo(9, 76), C.spiritGlow, 0.84, 3), 0.84).position.z = 0.2;
+    root.add(wrap);
+    return { wrap, dirX, phase: i * 0.85, baseX: cx + Math.cos(a) * rad, baseZ: is3D ? Math.sin(a) * rad : 0 };
+  });
+
+  // Centerpiece Giant Forbidden Tome + dark-teal → pale-gold aura
+  const book = makeOpenBook(root, 1.85, 6);
+  book.position.set(cx, 128, is3D ? 4 : 0.6);
+
+  const bookAura = tagOp(mesh(root, sparkleGeo(58), C.spirit, 0.72, 4), 0.72);
+  bookAura.position.set(cx, 128, is3D ? -2 : 0.35);
+  const bookGoldAura = tagOp(mesh(root, sparkleGeo(72), C.goldPale, 0.9, 5), 0.9);
+  bookGoldAura.position.set(cx, 128, is3D ? -1 : 0.45);
+  bookGoldAura.scale.setScalar(0.01);
+
+  // 3. Act 2: Huge layered Gothic wings + Rotating Cathedral Saint's Halo behind the Forbidden Tome
+  const leftWing = makeGothicWing(root, -1, 1.38, 2);
+  leftWing.position.set(cx - 16, 114, is3D ? -14 : -0.6);
+  const rightWing = makeGothicWing(root, 1, 1.38, 2);
+  rightWing.position.set(cx + 16, 114, is3D ? -14 : -0.6);
+
+  const haloCrown = new THREE.Group();
+  haloCrown.position.set(cx, 128, is3D ? -8 : -0.3);
+  tagOp(mesh(haloCrown, new THREE.RingGeometry(72, 79, 40), C.goldMuted, 0.95, 3), 0.95).position.z = 0;
+  tagOp(mesh(haloCrown, new THREE.RingGeometry(50, 53.5, 36), C.goldPale, 0.9, 3), 0.9).position.z = 0.1;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    const ray = tagOp(mesh(haloCrown, new THREE.PlaneGeometry(5, 28), i % 2 === 0 ? C.goldPale : C.ivory, 0.85, 3), 0.85);
+    ray.position.set(Math.cos(a) * 64, Math.sin(a) * 64, 0.15);
+    ray.rotation.z = a - Math.PI / 2;
+  }
+  haloCrown.scale.setScalar(0.2);
+  setOp(haloCrown, 0);
+  root.add(haloCrown);
+
+  // Horizontal sealing ring slam (replaces the Z-like descending cross!)
+  const sealDropRing = new THREE.Group();
+  sealDropRing.position.set(cx, 210, 0);
+  tagOp(mesh(sealDropRing, new THREE.RingGeometry(laneR * 0.8, laneR * 0.94, 40), C.goldPale, 0.96, 4), 0.96);
+  if (is3D) {
+    sealDropRing.rotation.x = -Math.PI / 2;
+  } else {
+    sealDropRing.scale.y = 1 / Z_STRETCH;
+  }
+  setOp(sealDropRing, 0);
+  root.add(sealDropRing);
+
+  // Sanctification shockwave ring on seal impact
+  const shockRing = tagOp(mesh(root, octagonRingGeo(laneR * 0.78, laneR * 0.96), C.goldPale, 0.94, -1), 0.94);
   shockRing.position.set(cx, is3D ? 3 : 0, 0);
   if (is3D) shockRing.rotation.x = -Math.PI / 2;
   else shockRing.scale.y = 1 / Z_STRETCH;
+  shockRing.scale.setScalar(0.01);
+  setOp(shockRing, 0);
 
-  // Phase 1: Dark charcoal-teal spirits surge upward before being sealed down
-  const wisps = Array.from({ length: 6 }, (_, i) => {
-    const a = (i / 6) * TAU;
-    const rad = laneR * 0.56;
-    const m = tagOp(mesh(root, wispGeo(26, 98), i % 2 === 0 ? C.spiritAbyss : C.spiritDark, 0.9, 1), 0.9);
-    m.position.set(cx + Math.cos(a) * rad, 4, is3D ? Math.sin(a) * rad : 0);
-    return { m };
-  });
+  // 3D Golden Protective Barrier Dome (party-wide shield visual)
+  const dome = new THREE.Group();
+  dome.position.set(cx, is3D ? 2 : 0, 0);
+  if (is3D) {
+    tagOp(
+      mesh(dome, new THREE.SphereGeometry(laneR * 0.88, 16, 10, 0, TAU, 0, Math.PI * 0.5), C.goldPale, 0.13, 1),
+      0.13,
+    );
+    [0, Math.PI / 3, (2 * Math.PI) / 3].forEach((ry, idx) => {
+      const arch = tagOp(
+        mesh(
+          dome,
+          new THREE.RingGeometry(laneR * 0.85, laneR * 0.89, 24, 1, 0, Math.PI),
+          idx === 1 ? C.goldPale : C.goldMuted,
+          0.62,
+          4,
+        ),
+        0.62,
+      );
+      arch.rotation.y = ry;
+    });
+  } else {
+    tagOp(mesh(dome, new THREE.CircleGeometry(laneR * 0.86, 24, 0, Math.PI), C.goldPale, 0.12, 1), 0.12);
+    tagOp(mesh(dome, new THREE.RingGeometry(laneR * 0.85, laneR * 0.89, 24, 1, 0, Math.PI), C.goldMuted, 0.62, 4), 0.62);
+  }
+  dome.scale.setScalar(0.25);
+  setOp(dome, 0);
+  root.add(dome);
 
-  // Monumental Left & Right Layered Gothic Wings unfurling behind the impaled cross!
-  const leftWing = makeGothicWing(root, -1, 1.05, 2);
-  leftWing.position.set(cx - 12, 96, is3D ? -10 : -0.5);
-  const rightWing = makeGothicWing(root, 1, 1.05, 2);
-  rightWing.position.set(cx + 12, 96, is3D ? -10 : -0.5);
-
-  // Solemn wide vertical light column
-  const pillar = tagOp(mesh(root, new THREE.PlaneGeometry(66, 260), C.goldPale, 0.2, 0), 0.2);
-  pillar.position.set(cx, 130, is3D ? -6 : -0.8);
-
-  // Massive Heavy Gothic Cathedral Cross slamming down under gravity & impaling dead-still!
-  const cross = makeSolemnCross(root, 162, 1.0, 5);
-  cross.position.set(cx, 250, is3D ? 6 : 0.5);
-
-  // Calm hovering white Scripture Tome above the monument
-  const book = makeOpenBook(root, 1.25, 6);
-  book.position.set(cx, 184, is3D ? 4 : 0.6);
-
-  const dust = makeDriftDust(root, 16, ev.x + 109, laneR * 0.98, is3D, false);
+  // 4. Act 3: 24 drifting scripture pages & golden sparkles across the ritual arena
+  const dust = makeDriftDust(root, 24, ev.x + 109, laneR * 1.05, is3D, false);
   dust.forEach((d) => {
     d.x0 += cx;
     d.m.position.x = d.x0;
   });
 
-  const slamAt = 0.26;
-  const dur = 2.55;
+  const sealAt = 0.68;
+  const fadeStart = 1.92;
+  const dur = 2.65;
+
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 1.82, dur);
-      const sealGrow = ease(clamp(t / 0.26, 0, 1));
-      const drop = easeIn(clamp(t / slamAt, 0, 1));
-      const impacted = t >= slamAt;
-      const postT = Math.max(0, t - slamAt);
-      const shockP = clamp(postT / 0.62, 0, 1);
-      const wingUnfurl = ease(clamp((t - 0.16) / 0.56, 0, 1));
+      const op = fadeOut(t, fadeStart, dur);
+      const sealed = t >= sealAt;
+      const postSeal = Math.max(0, t - sealAt);
 
-      seal.scale.setScalar(0.68 + sealGrow * 0.34);
-      innerSeal.scale.setScalar(0.6 + sealGrow * 0.45);
-      setOp(seal, op);
-      setOp(innerSeal, op * fadeOut(t, 0.95, 1.85));
+      // Floor domain opens and spins solemnly
+      const domainGrow = ease(clamp(t / 0.3, 0, 1));
+      if (is3D) {
+        outerArray.scale.setScalar(0.52 + domainGrow * 0.5);
+      } else {
+        const s = 0.52 + domainGrow * 0.5;
+        outerArray.scale.set(s, s / Z_STRETCH, 1);
+      }
+      outerSpin.rotation.z = t * 0.22;
+      setOp(outerArray, op);
 
-      // Heavy gravity slam — locks dead-still into the cathedral seal
-      cross.position.y = impacted ? 0 : 250 * (1 - drop);
-      setOp(cross, op);
+      innerArray.scale.setScalar(0.55 + domainGrow * 0.48);
+      innerArray.rotation.z = sealed ? -sealAt * 0.45 : -t * 0.45;
+      setOp(innerArray, op * fadeOut(t, 0.78, 1.45));
 
-      shockRing.scale.setScalar(impacted ? 0.5 + ease(shockP) * 1.45 : 0.01);
-      setOp(shockRing, impacted ? (1 - shockP) * 0.92 : 0);
-
-      // Symmetrical gothic wings unfurl solemnly outward
-      leftWing.rotation.z = -0.58 * (1 - wingUnfurl);
-      rightWing.rotation.z = 0.58 * (1 - wingUnfurl);
-      leftWing.scale.set(0.25 + wingUnfurl * 0.8, 0.65 + wingUnfurl * 0.4, 1);
-      rightWing.scale.set(-(0.25 + wingUnfurl * 0.8), 0.65 + wingUnfurl * 0.4, 1);
-      setOp(leftWing, op * (impacted ? 1 : 0.45));
-      setOp(rightWing, op * (impacted ? 1 : 0.45));
-
-      // Dark-teal spirits crush downward once the cross impales
-      for (const w of wisps) {
-        const up = ease(clamp(t / 0.2, 0, 1));
-        const crush = impacted ? Math.max(0.15, 1 - ease(clamp(postT / 0.3, 0, 1)) * 0.85) : 1;
-        w.m.scale.set(1, (0.2 + up * 0.9) * crush, 1);
-        setOp(w.m, fadeOut(t, 0.65, 1.35));
+      // Perimeter vertical light beams transition from dark-teal (Act 1) → pale-gold (Act 2/3)
+      const pGrow = ease(clamp(t / 0.26, 0, 1));
+      for (const p of pillars) {
+        p.wrap.scale.set(1, 0.15 + pGrow * 0.85, 1);
+        const tealOp = sealed ? fadeOut(postSeal, 0, 0.28) : 1;
+        const goldOp = sealed ? 0.5 + 0.5 * fadeOut(postSeal, 0, 0.35) : 0;
+        (p.teal.material as THREE.MeshBasicMaterial).opacity = 0.42 * tealOp * op;
+        (p.gold.material as THREE.MeshBasicMaterial).opacity = 0.36 * goldOp * op;
       }
 
-      setOp(pillar, op * (impacted ? 0.95 : 0.4));
+      // Act 1 spirits: erupt → thrash menacingly → crush flat into the floor on sealAt
+      for (const sp of spirits) {
+        if (!sealed) {
+          const erupt = ease(clamp(t / 0.28, 0, 1));
+          const sway = t > 0.2 ? Math.sin(t * 14 + sp.phase) * 0.14 : 0;
+          const jitter = t > 0.2 ? Math.sin(t * 19 + sp.phase * 1.3) * 0.08 : 0;
+          sp.wrap.scale.set(1, 0.1 + erupt * (0.9 + jitter), 1);
+          sp.wrap.rotation.z = sway;
+          setOp(sp.wrap, op);
+        } else {
+          const crush = ease(clamp(postSeal / 0.16, 0, 1));
+          sp.wrap.scale.set(1 + crush * 0.28, Math.max(0.08, 1 - crush * 0.92), 1);
+          sp.wrap.rotation.z = sp.dirX * crush * 0.22;
+          setOp(sp.wrap, fadeOut(postSeal, 0.06, 0.36) * op);
+        }
+      }
+
+      // Giant Forbidden Tome opens grandly and shifts aura teal → gold on sealAt
+      const bookOpen = 0.25 + ease(clamp(t / 0.32, 0, 1)) * 0.75;
+      book.scale.setScalar(bookOpen);
       setOp(book, op);
 
+      bookAura.scale.setScalar(0.4 + ease(clamp(t / 0.3, 0, 1)) * 0.75);
+      bookAura.rotation.z = t * 0.6;
+      setOp(bookAura, sealed ? fadeOut(postSeal, 0, 0.22) * 0.72 * op : 0.72 * op);
+
+      if (sealed) {
+        const gp = clamp(postSeal / 0.28, 0, 1);
+        bookGoldAura.scale.setScalar(0.4 + ease(gp) * 0.95);
+        bookGoldAura.rotation.z = -t * 0.35;
+        setOp(bookGoldAura, op * (0.55 + 0.45 * fadeOut(postSeal, 0.1, 0.55)));
+      } else {
+        bookGoldAura.scale.setScalar(0.01);
+        setOp(bookGoldAura, 0);
+      }
+
+      // Act 2 monumental gothic wings unfurl solemnly (0.32s → 0.88s)
+      const wingUnfurl = ease(clamp((t - 0.32) / 0.56, 0, 1));
+      const wingVis = clamp((t - 0.26) / 0.18, 0, 1);
+      leftWing.rotation.z = -0.62 * (1 - wingUnfurl);
+      rightWing.rotation.z = 0.62 * (1 - wingUnfurl);
+      const wsX = 0.22 + wingUnfurl * 0.82;
+      const wsY = 0.62 + wingUnfurl * 0.4;
+      leftWing.scale.set(wsX, wsY, 1);
+      rightWing.scale.set(-wsX, wsY, 1);
+      setOp(leftWing, op * wingVis);
+      setOp(rightWing, op * wingVis);
+
+      // Rotating Cathedral Saint's Halo blooms behind Forbidden Tome (0.56s → 0.84s)
+      if (t >= 0.52) {
+        const hp = ease(clamp((t - 0.56) / 0.28, 0, 1));
+        haloCrown.scale.setScalar(0.2 + hp * 0.85);
+        haloCrown.rotation.z = t * 0.38;
+        setOp(haloCrown, op * clamp((t - 0.52) / 0.14, 0, 1));
+      } else {
+        haloCrown.scale.setScalar(0.2);
+        setOp(haloCrown, 0);
+      }
+
+      // Horizontal sealing ring slam (0.46s → 0.68s)
+      if (t >= 0.46 && t < sealAt + 0.28) {
+        const dp = easeIn(clamp((t - 0.46) / (sealAt - 0.46), 0, 1));
+        sealDropRing.position.y = sealed ? (is3D ? 3 : 0) : 210 * (1 - dp);
+        const slamOp = sealed ? fadeOut(postSeal, 0, 0.28) : clamp((t - 0.46) / 0.08, 0, 1);
+        setOp(sealDropRing, slamOp * op);
+      } else {
+        setOp(sealDropRing, 0);
+      }
+
+      // Sanctification shockwave ring on seal impact
+      if (sealed) {
+        const sp = clamp(postSeal / 0.55, 0, 1);
+        const sr = 0.45 + ease(sp) * 1.1; // 0.45 → 1.55
+        if (is3D) {
+          shockRing.scale.setScalar(sr);
+        } else {
+          shockRing.scale.set(sr, sr / Z_STRETCH, 1);
+        }
+        setOp(shockRing, (1 - sp) * 0.94 * op);
+      } else {
+        shockRing.scale.setScalar(0.01);
+        setOp(shockRing, 0);
+      }
+
+      // 3D Golden Protective Barrier Dome blooms rapidly after sealAt
+      if (sealed) {
+        const domeP = ease(clamp(postSeal / 0.28, 0, 1));
+        const shimmer = 0.92 + Math.sin(postSeal * 6) * 0.08;
+        dome.scale.setScalar(0.25 + domeP * 0.75);
+        setOp(dome, op * shimmer * clamp(postSeal / 0.14, 0, 1));
+      } else {
+        dome.scale.setScalar(0.25);
+        setOp(dome, 0);
+      }
+
+      // Act 3 raining scripture pages & golden sparkles
       for (const d of dust) {
         d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
         setOp(d.m, op);

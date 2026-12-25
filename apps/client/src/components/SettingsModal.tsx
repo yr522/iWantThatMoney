@@ -11,6 +11,8 @@ import { SignOut } from './SignOut';
 interface Props {
   bgmOn: boolean;
   sfxOn: boolean;
+  showFps: boolean;
+  onShowFps: (on: boolean) => void;
   potionSettings: PotionSettings;
   onChangePotionSettings: (patch: Partial<PotionSettings>) => void;
   /** Set on the private server. */
@@ -22,18 +24,19 @@ interface Props {
   onClose: () => void;
 }
 
-const Toggle: React.FC<{ on: boolean; onClick: () => void }> = ({ on, onClick }) => (
+const Toggle: React.FC<{ label: string; on: boolean; onClick: () => void }> = ({ label, on, onClick }) => (
   <button
     type="button"
     onClick={onClick}
     aria-pressed={on}
-    className={`w-11 h-[26px] rounded-full relative transition cursor-pointer ${on ? 'bg-[#B3262E]' : 'bg-[#C9BFAC]'}`}
+    aria-label={label}
+    className={`shrink-0 w-[44px] h-[26px] rounded-full relative transition cursor-pointer ${on ? 'bg-[#B3262E]' : 'bg-[#C9BFAC]'}`}
   >
-    <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-white transition-all ${on ? 'left-[21px]' : 'left-[3px]'}`} />
+    <span className={`absolute top-[3px] w-[20px] h-[20px] rounded-full bg-white transition-all ${on ? 'left-[21px]' : 'left-[3px]'}`} />
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFps, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
   // A code being issued replaces the old one, so the window stays until it has been shown.
   const [busy, setBusy] = useState(false);
   const close = () => {
@@ -55,6 +58,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
             type="button"
             onClick={() => {
               if (!sfxOn) onToggleSfx();
+              onShowFps(false);
               if (!QUALITY_LOCKED) setQuality('mid');
             }}
             className="px-4 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] cursor-pointer"
@@ -75,11 +79,18 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
         <div className="bg-white border border-[#E3DCCD] rounded-xl px-4">
           <div className="flex items-center justify-between py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
             <span>배경음악 (BGM)</span>
-            <Toggle on={bgmOn} onClick={onToggleBgm} />
+            <Toggle label="배경음악" on={bgmOn} onClick={onToggleBgm} />
           </div>
           <div className="flex items-center justify-between py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
             <span>효과음</span>
-            <Toggle on={sfxOn} onClick={onToggleSfx} />
+            <Toggle label="효과음" on={sfxOn} onClick={onToggleSfx} />
+          </div>
+          <div className="flex items-center justify-between gap-3 py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
+            <span>
+              프레임 표시 (FPS)
+              <span className="block text-[12px] font-normal text-[#6E685E] mt-0.5">1초에 화면을 몇 번 그리는지 보여줘요. 숫자가 클수록 부드러워요.</span>
+            </span>
+            <Toggle label="프레임 표시" on={showFps} onClick={() => onShowFps(!showFps)} />
           </div>
           <div className="flex items-center justify-between py-3.5 text-[14px] font-bold">
             <span>
@@ -149,7 +160,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
               <div>물약 자동 구매</div>
               <div className="text-[12px] font-medium text-[#6E685E] mt-0.5">재고가 3개 미만이면 골드로 보충합니다. 골드가 없으면 회복 없이 계속 사냥합니다.</div>
             </div>
-            <Toggle on={potionSettings.autoBuy} onClick={() => onChangePotionSettings({ autoBuy: !potionSettings.autoBuy })} />
+            <Toggle label="물약 자동 구매" on={potionSettings.autoBuy} onClick={() => onChangePotionSettings({ autoBuy: !potionSettings.autoBuy })} />
           </div>
         </div>
 

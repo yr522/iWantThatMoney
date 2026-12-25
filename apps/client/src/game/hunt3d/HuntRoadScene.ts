@@ -16,6 +16,7 @@ import { HuntOverlay } from './huntOverlay';
 import { MIRROR_LAYER } from './roadMirror';
 import { RoadScenery } from './roadScenery';
 import { DEPTH, ORIGIN_X, ORIGIN_Y, PX, toX, toZ } from './space';
+import { markFrame } from '../frameRate';
 
 /** After a pause of the page, movement goes on from here instead of jumping. */
 const MAX_FRAME_SEC = 0.1;
@@ -570,6 +571,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     if (this.recentLootTimer > 0 && (this.recentLootTimer -= real) <= 0) this.recentLoot = null;
     try {
       this.draw(dt, Math.min(MAX_FRAME_SEC, real));
+      markFrame();
     } catch (err) {
       this.fail(err);
       return;

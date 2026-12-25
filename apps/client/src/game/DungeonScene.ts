@@ -13,6 +13,7 @@ import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
 import { drawMarkPips } from './vfx/fragrancePips';
 import { borrowPixiPicture, loadPixiPicture } from './pixiPictures';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
+import { markFrame } from './frameRate';
 
 /** Pixi `label` shared by every in-world UI object. */
 const COMBAT_UI = 'combat-ui';
@@ -960,6 +961,7 @@ export class DungeonScene implements HuntView, HuntScene {
   }
 
   private update(ticker: PIXI.Ticker) {
+    markFrame();
     const { engine } = this;
     this.controls.steer();
     engine.advance(performance.now());

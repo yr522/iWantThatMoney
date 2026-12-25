@@ -55,6 +55,7 @@ import {
   type ServerPositionCorrection,
 } from './plazaSceneTypes';
 import type { TownAction } from './plazaTownLayout';
+import { markFrame } from './frameRate';
 
 /** Plants among the layout props that move with the wind. */
 const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
@@ -1737,6 +1738,7 @@ export class Field25DScene implements PlazaSceneController {
     try {
       this.update(dt);
       this.renderer.render(this.scene, this.camera);
+      markFrame();
       this.projectOverlay();
       this.consecutiveFrameErrors = 0;
     } catch (err) {

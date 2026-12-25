@@ -56,6 +56,8 @@ import { ServerModal } from './components/ServerModal';
 import { OnlineStatus } from './components/OnlineStatus';
 import { BossLobby } from './components/BossLobby';
 import { LoadingScreen } from './components/LoadingScreen';
+import { FpsMeter } from './components/FpsMeter';
+import { storedShowFps, storeShowFps } from './game/frameRate';
 import type { GameCore, ScreenMode } from './app/core';
 import { useCombatUiHidden } from './app/useCombatUiHidden';
 import { useGameScenes } from './app/useGameScenes';
@@ -220,6 +222,7 @@ export function App({ online }: AppProps) {
   const [photoMode, setPhotoMode] = useState(false);
   const [sunsetActive, setSunsetActive] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
+  const [showFps, setShowFps] = useState(storedShowFps);
   const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
   const [wsConnected, setWsConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
@@ -744,6 +747,7 @@ export function App({ online }: AppProps) {
       >
         {/* Imperative PixiJS v8 Viewport */}
         <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
+        {showFps && !photoMode && !sceneLoad && <FpsMeter screen={screen} />}
         {sceneLoad && <LoadingScreen {...sceneLoad} />}
 
         {/* Practice Arena HUD */}
@@ -1102,6 +1106,11 @@ export function App({ online }: AppProps) {
         <SettingsModal
           bgmOn={bgmOn}
           sfxOn={sfxOn}
+          showFps={showFps}
+          onShowFps={(on) => {
+            storeShowFps(on);
+            setShowFps(on);
+          }}
           potionSettings={normalizePotionSettings(profile.potionSettings)}
           onChangePotionSettings={handleChangePotionSettings}
           session={session}

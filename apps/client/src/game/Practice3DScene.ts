@@ -29,6 +29,7 @@ import {
 } from './skillRuntime';
 import { ShaderKeeper } from './shaderKeeper';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
+import { markFrame } from './frameRate';
 
 export interface PracticeSceneController {
   init(): void;
@@ -1290,6 +1291,7 @@ export class Practice3DScene implements PracticeSceneController {
   private render() {
     this.renderer.render(this.scene, this.camera);
     this.vfx3d.render(this.camera, this.scene);
+    markFrame();
 
     // Update projected DOM overlays
     const pp = this.projectToScreen(this.playerMesh.position.x, 2.38, this.playerMesh.position.z);

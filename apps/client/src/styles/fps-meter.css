@@ -1,0 +1,23 @@
+/* Frame rate (settings → 프레임 표시). It sits where the plaza, life fields, hunt, raid and practice screens
+   are all empty: beside the character card when wide, under the event button when tall. In a raid and
+   the practice room that wide place is taken, so there it goes under the way out at the top right. */
+.fps-meter {
+  position: absolute;
+  z-index: 40;
+  left: 26%;
+  top: max(8px, calc(16 * var(--u)));
+  padding: 2px 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.fps-meter > span { display: inline-block; min-width: 1.9em; text-align: right; }
+.fps-meter:is([data-screen="boss"], [data-screen="practice"]) { left: auto; right: max(8px, calc(16 * var(--u))); top: max(56px, calc(64 * var(--u))); }
+@media (max-width: 767.98px) and (orientation: portrait) {
+  .fps-meter,
+  .fps-meter:is([data-screen="boss"], [data-screen="practice"]) { left: auto; right: 8px; top: 212px; }
+}

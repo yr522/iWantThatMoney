@@ -28,6 +28,7 @@ import {
 import { drawMarkPips } from './vfx/fragrancePips';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
+import { markFrame } from './frameRate';
 
 const MAX_FRAME_SEC = 0.1;
 const HUD_EMIT_SEC = 0.06;
@@ -829,6 +830,7 @@ export class PracticeScene {
 
   private update(ticker: PIXI.Ticker) {
     if (this.destroyed) return;
+    markFrame();
     const dt = Math.min(MAX_FRAME_SEC, ticker.deltaMS / 1000);
 
     // Cooldowns & timers

@@ -40,6 +40,7 @@ const BOSS_TARGET_ID = 'boss';
 const BOSS_BODY_RADIUS = 36;
 const SEAL_BODY_RADIUS = 20;
 import type { SkillCutInData } from '../components/CombatHudShared';
+import { markFrame } from './frameRate';
 
 export interface BossRaidHudSnapshot {
   hp: number;
@@ -1007,6 +1008,7 @@ export class BossRaidScene {
   }
 
   private update(ticker: PIXI.Ticker) {
+    markFrame();
     if (this.mealExpiry && Date.now() >= this.mealExpiry) {
       this.mealExpiry = 0;
       const base = computeCharacterStats(this.profile, { includeBuff: false });

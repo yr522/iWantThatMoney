@@ -3,6 +3,7 @@
 @import "./styles/theme.css";
 @import "./styles/plaza-hud.css";
 @import "./styles/loading.css";
+@import "./styles/fps-meter.css";
 @import "./styles/dungeon-select.css";
 @import "./styles/inn.css";
 @import "./styles/quest-ledger.css";

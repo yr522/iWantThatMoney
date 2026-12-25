@@ -36,6 +36,7 @@ import {
 } from './plazaSceneTypes';
 export type { LightingMode, PlazaSceneOptions } from './plazaSceneTypes';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
+import { markFrame } from './frameRate';
 
 interface AvatarActor {
   id: string;
@@ -829,6 +830,7 @@ export class PlazaScene implements PlazaSceneController {
   }
 
   private update(ticker: PIXI.Ticker) {
+    markFrame();
     const dt = ticker.deltaMS / 1000;
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;

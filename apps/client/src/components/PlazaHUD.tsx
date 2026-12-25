@@ -820,7 +820,7 @@ export const PlazaHUD: React.FC<Props> = ({
         /* ================= MOBILE PORTRAIT (< md) ================= */
         <div className="text-ui-text">
           {/* Top row: profile + time / channel */}
-          <div className="absolute inset-x-3 top-3 grid grid-cols-[1fr_92px] items-start gap-1.5">
+          <div className="ph-mobile-top absolute inset-x-3 top-3 grid grid-cols-[1fr_92px] items-start gap-1.5">
             <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto row-span-2 p-2.5">
               <div className="flex items-center gap-2.5">
                 <div className="w-12 h-12 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">

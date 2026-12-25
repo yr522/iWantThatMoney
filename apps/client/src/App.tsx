@@ -58,6 +58,7 @@ import { BossLobby } from './components/BossLobby';
 import { LoadingScreen } from './components/LoadingScreen';
 import { FpsMeter } from './components/FpsMeter';
 import { storedShowFps, storeShowFps } from './game/frameRate';
+import { graphicsPreset, storeQuality, storedQuality, type GraphicsQuality } from './game/graphicsQuality';
 import type { GameCore, ScreenMode } from './app/core';
 import { useCombatUiHidden } from './app/useCombatUiHidden';
 import { useGameScenes } from './app/useGameScenes';
@@ -223,6 +224,7 @@ export function App({ online }: AppProps) {
   const [sunsetActive, setSunsetActive] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
   const [showFps, setShowFps] = useState(storedShowFps);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(storedQuality);
   const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
   const [wsConnected, setWsConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
@@ -285,10 +287,19 @@ export function App({ online }: AppProps) {
     dungeonSceneRef.current?.resize?.(width, height);
     const app = pixiAppRef.current;
     if (!app?.renderer) return;
-    app.renderer.resolution = Math.min(window.devicePixelRatio || 1, 2);
+    app.renderer.resolution = Math.min(window.devicePixelRatio || 1, graphicsPreset().maxPixelRatio);
     app.renderer.resize(width, height);
     app.stage.hitArea = app.screen;
   });
+
+  const handleChangeGraphicsQuality = useCallback((q: GraphicsQuality) => {
+    storeQuality(q);
+    if (screen === 'plaza') {
+      const pos = plazaSceneRef.current?.getSelfWirePosition?.();
+      if (pos) place.serverSelfRef.current = pos;
+    }
+    setGraphicsQuality(q);
+  }, [screen, place.serverSelfRef]);
 
   // Keep progress: on the private server through the save queue, in the solo demo in this browser only
   useEffect(() => {
@@ -504,7 +515,7 @@ export function App({ online }: AppProps) {
 
   const sceneProfile = screen === 'practice' && practiceProfile ? practiceProfile : profile;
   const sceneLoad = useGameScenes({
-    session, profile: sceneProfile, screen, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
+    session, profile: sceneProfile, screen, graphicsQuality, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
     plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions,
     dungeonScene: (app, current) => new DungeonScene(app, current.engine, preview ?? profile!, hunting.setDungeonHud),
     dungeon3DScene: async (host, current, onFailure) => {
@@ -1111,6 +1122,8 @@ export function App({ online }: AppProps) {
             storeShowFps(on);
             setShowFps(on);
           }}
+          graphicsQuality={graphicsQuality}
+          onChangeGraphicsQuality={handleChangeGraphicsQuality}
           potionSettings={normalizePotionSettings(profile.potionSettings)}
           onChangePotionSettings={handleChangePotionSettings}
           session={session}

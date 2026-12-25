@@ -10,6 +10,8 @@ import { FieldLight, type PatchOptions } from './fieldLight';
 import { FieldParticles } from './fieldParticles';
 import { buildFloor, type BuiltFloor } from './fieldTerrain';
 import { hash2 } from './fieldTiles';
+import type { GraphicsPreset } from './graphicsQuality';
+import { MIRROR_LAYER } from './planarMirror';
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
@@ -97,10 +99,15 @@ export class FieldFloors {
   private readonly plane = this.own(new THREE.PlaneGeometry(1, 1));
   private readonly standing = this.own(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0));
   private readonly plantMats = new Map<string, THREE.MeshBasicMaterial>();
-  private readonly labels: { el: HTMLDivElement; x: number; y: number; z: number; floor: number }[] = [];
+  private readonly textureLoader = new THREE.TextureLoader();
+  private readonly labels: { el: HTMLDivElement; x: number; y: number; z: number; floor: number; vis?: boolean; tx?: string }[] = [];
   private pulsing: { mat: THREE.MeshBasicMaterial; base: number; phase: number }[] = [];
   private armed = false;
   private askedAt = 0;
+  private newcomerDirty = true;
+  private lastSceneChildren = -1;
+  private deviceW = 1;
+  private deviceH = 1;
   private readonly air = new THREE.Color();
   index = -1;
 
@@ -109,13 +116,14 @@ export class FieldFloors {
     private readonly layout: CompiledFieldLayout,
     private readonly fieldId: string,
     overlay: HTMLElement,
-    private readonly weak: boolean,
+    private readonly preset: GraphicsPreset,
+    private readonly renderer: THREE.WebGLRenderer,
     private readonly heightAt: (x: number, z: number) => number,
     onLabelClick: (x: number, z: number) => void,
   ) {
-    this.light = new FieldLight(weak ? 8 : undefined);
+    this.light = new FieldLight(preset.lamps);
     this.floors = layout.floors.map(() => undefined);
-    this.particles = new FieldParticles(scene, weak ? 0.5 : 1);
+    this.particles = new FieldParticles(scene, preset.particles);
     for (const w of layout.warps) {
       for (const [p, text] of [[w.a, w.labelA], [w.b, w.labelB]] as const) {
         const el = document.createElement('div');
@@ -166,6 +174,29 @@ export class FieldFloors {
     const { def } = this.layout.floors[next];
     const anchors = Object.entries(floor.look.sources ?? {}).map(([kind, at]) => [kind, at.map(([ax, az]) => ({ x: ax + def.originX, z: az + def.originZ }))] as const);
     this.particles.setKinds(def.particles ?? [], new Map(anchors));
+    this.newcomerDirty = true;
+  }
+
+  /** Marks scene materials as needing a one-time light patch check (e.g. after swapping material on an existing mesh). */
+  markMaterialsDirty() {
+    this.newcomerDirty = true;
+  }
+
+  resize(deviceW: number, deviceH: number) {
+    this.deviceW = Math.max(1, Math.round(deviceW));
+    this.deviceH = Math.max(1, Math.round(deviceH));
+    for (const f of this.floors) {
+      if (!f) continue;
+      for (const m of f.mirrors) m.resize(this.deviceW, this.deviceH);
+    }
+  }
+
+  drawMirrors(camera: THREE.PerspectiveCamera) {
+    if (this.preset.mirror <= 0) return;
+    const cur = this.current;
+    if (!cur?.mirrors.length) return;
+    const cutawayUniform = this.light.shared.uCutaway;
+    for (const m of cur.mirrors) m.render(this.scene, camera, null, { cutawayUniform });
   }
 
   /** Lights a material the first time it is seen. */
@@ -175,8 +206,12 @@ export class FieldFloors {
     return this.light.patch(mat, o);
   }
 
-  /** Lights whatever other code added to the scene since the last frame (ore, drops, crops, people). */
+  /** Lights whatever other code added to the scene since the last check (ore, drops, crops, people). */
   private lightNewcomers() {
+    const childCount = this.scene.children.length;
+    if (!this.newcomerDirty && childCount === this.lastSceneChildren) return;
+    this.newcomerDirty = false;
+    this.lastSceneChildren = childCount;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (!m) return;
@@ -189,7 +224,8 @@ export class FieldFloors {
 
   private build(f: CompiledFloor): FloorRuntime {
     const look = FLOOR_LOOKS[`${this.fieldId}/${f.def.id}`] ?? {};
-    const built = buildFloor(f, this.light);
+    const built = buildFloor(f, this.light, { renderer: this.renderer, mirrorShare: this.preset.mirror });
+    for (const m of built.mirrors) m.resize(this.deviceW, this.deviceH);
     this.scene.add(built.group);
     const floor: FloorRuntime = { ...built, look, extras: [] };
     const add = <T extends THREE.Object3D>(o: T): T => {
@@ -255,7 +291,7 @@ export class FieldFloors {
   private plantMat(kind: string): THREE.MeshBasicMaterial {
     const known = this.plantMats.get(kind);
     if (known) return known;
-    const map = this.own(new THREE.TextureLoader().load(pictureUrl(plantSrc(kind))));
+    const map = this.own(this.textureLoader.load(pictureUrl(plantSrc(kind))));
     map.colorSpace = THREE.SRGBColorSpace;
     map.magFilter = THREE.NearestFilter;
     const { sway, glow } = PLANTS[kind];
@@ -272,7 +308,7 @@ export class FieldFloors {
       if (!growth) continue;
       const [cx, cz] = [Math.round(p.x * 2), Math.round(p.z * 2)];
       const dice = hash2(cx, cz, 41);
-      if (dice > (p.edge <= 2 ? growth.edge : this.weak ? growth.deep * 0.6 : growth.deep)) continue;
+      if (dice > (p.edge <= 2 ? growth.edge : this.preset.particles < 0.5 ? growth.deep * 0.6 : growth.deep)) continue;
       // Highest thing that still leaves the path to the north in view.
       const fits = 0.7 + p.room * 0.44;
       const pool = fits > 2.6 ? growth.tall : growth.low;
@@ -289,6 +325,7 @@ export class FieldFloors {
       const mesh = this.own(new THREE.InstancedMesh(this.standing, this.plantMat(kind), list.length));
       list.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.computeBoundingSphere();
+      mesh.layers.enable(MIRROR_LAYER);
       add(mesh);
     }
   }
@@ -328,8 +365,18 @@ export class FieldFloors {
     for (const l of this.labels) {
       const near = l.floor === this.index && Math.hypot(player.x - l.x, player.z - l.z) < WARP_RANGE * 5;
       const p = near ? project(l.x, l.y, l.z, cssW, cssH) : null;
-      l.el.style.visibility = p ? 'visible' : 'hidden';
-      if (p) l.el.style.transform = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      const vis = Boolean(p);
+      if (l.vis !== vis) {
+        l.vis = vis;
+        l.el.style.visibility = vis ? 'visible' : 'hidden';
+      }
+      if (p) {
+        const tx = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        if (l.tx !== tx) {
+          l.tx = tx;
+          l.el.style.transform = tx;
+        }
+      }
     }
   }
 

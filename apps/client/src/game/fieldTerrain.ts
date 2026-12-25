@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CELL_SOLID, CELL_WALK, CELL_WATER, floorEdges, floorHeightAt, type CompiledFloor } from '@moratorium/shared';
 import { TILE_M, bakeGround, hash2, pixelTexture, wallStyle, wallTexture } from './fieldTiles';
 import type { FieldLight } from './fieldLight';
+import { MIRROR_LAYER, PlanarMirror } from './planarMirror';
 
 const WATER_DEPTH = 0.45;
 const DECK_Y = 0.03;
@@ -19,6 +20,8 @@ export interface BuiltFloor {
   water: THREE.Mesh[];
   /** Solid parts that hide water behind them. */
   solid: THREE.Mesh[];
+  /** Planar water reflections owned by this floor. */
+  mirrors: PlanarMirror[];
   /** Where plants can stand on top of walls: world position, wall height there, and room for tall ones. */
   perches: { x: number; y: number; z: number; room: number; wall: string; edge: number }[];
   dispose(): void;
@@ -81,7 +84,75 @@ function distanceToOpen(f: CompiledFloor): Uint8Array {
   return d;
 }
 
-export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
+const MAX_SHORE_M = 6;
+
+/**
+ * Encodes distance (0..MAX_SHORE_M metres, normalized 0..255) from each cell to the nearest dry bank or waterfall drop.
+ * Bridges over water are treated as open water so they do not generate shoreline foam underneath.
+ */
+export function buildShoreDistanceData(f: CompiledFloor): Uint8Array<ArrayBuffer> {
+  const { cols, rows } = f;
+  const n = cols * rows;
+  const dist = new Float32Array(n).fill(MAX_SHORE_M);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (f.kind[i] !== CELL_WATER && !f.bridge[i]) {
+        dist[i] = 0;
+        continue;
+      }
+      if (f.kind[i] === CELL_WATER) {
+        const wy = f.waterY[i];
+        if (
+          (c > 0 && f.kind[i - 1] === CELL_WATER && Math.abs(f.waterY[i - 1] - wy) > 0.2) ||
+          (c + 1 < cols && f.kind[i + 1] === CELL_WATER && Math.abs(f.waterY[i + 1] - wy) > 0.2) ||
+          (r > 0 && f.kind[i - cols] === CELL_WATER && Math.abs(f.waterY[i - cols] - wy) > 0.2) ||
+          (r + 1 < rows && f.kind[i + cols] === CELL_WATER && Math.abs(f.waterY[i + cols] - wy) > 0.2)
+        ) {
+          dist[i] = 0;
+        }
+      }
+    }
+  }
+  const diag = Math.SQRT2;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      let d = dist[i];
+      if (c > 0) d = Math.min(d, dist[i - 1] + 1);
+      if (r > 0) d = Math.min(d, dist[i - cols] + 1);
+      if (c > 0 && r > 0) d = Math.min(d, dist[i - cols - 1] + diag);
+      if (c + 1 < cols && r > 0) d = Math.min(d, dist[i - cols + 1] + diag);
+      dist[i] = d;
+    }
+  }
+  for (let r = rows - 1; r >= 0; r--) {
+    for (let c = cols - 1; c >= 0; c--) {
+      const i = r * cols + c;
+      let d = dist[i];
+      if (c + 1 < cols) d = Math.min(d, dist[i + 1] + 1);
+      if (r + 1 < rows) d = Math.min(d, dist[i + cols] + 1);
+      if (c + 1 < cols && r + 1 < rows) d = Math.min(d, dist[i + cols + 1] + diag);
+      if (c > 0 && r + 1 < rows) d = Math.min(d, dist[i + cols - 1] + diag);
+      dist[i] = d;
+    }
+  }
+  const out = new Uint8Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const v = Math.round(Math.min(1, dist[i] / MAX_SHORE_M) * 255);
+    out[i * 4] = v;
+    out[i * 4 + 1] = v;
+    out[i * 4 + 2] = v;
+    out[i * 4 + 3] = 255;
+  }
+  return out;
+}
+
+export function buildFloor(
+  f: CompiledFloor,
+  light: FieldLight,
+  opts?: { renderer?: THREE.WebGLRenderer; mirrorShare?: number },
+): BuiltFloor {
   const { cols, rows, def } = f;
   const group = new THREE.Group();
   const owned: { dispose(): void }[] = [];
@@ -143,10 +214,12 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
   }
 
   const ground = new Quads();
+  const decks = new Quads();
   const ledges = new Quads();
   const faces = new Map<string, Quads>();
   const tops = new Map<string, Quads>();
   const water = new Map<number, Quads>();
+  const waterBounds = new Map<number, { minX: number; maxX: number; minZ: number; maxZ: number }>();
   const pick = <K>(m: Map<K, Quads>, k: K) => m.get(k) ?? m.set(k, new Quads()).get(k)!;
   const groundUv = (x: number, z: number): [number, number] => [(x + cols / 2) / cols, 1 - (z + rows / 2) / rows];
 
@@ -161,7 +234,7 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
         ground.add(corners.map(([a, b]) => [px(a, b), y(lx(a), lz(b)), pz(a, b)] as [number, number, number]), corners.map(([a, b]) => groundUv(px(a, b), pz(a, b))), [1, 1, 1, 1]);
       }
       // Water runs one cell under its banks, which hides its square edge behind the rounded one.
-      if (f.bridge[i]) ground.add(corners.map(([a, b]) => [lx(a), DECK_Y, lz(b)] as [number, number, number]), corners.map(([a, b]) => groundUv(lx(a), lz(b))), [1, 1, 1, 1]);
+      if (f.bridge[i]) decks.add(corners.map(([a, b]) => [lx(a), DECK_Y, lz(b)] as [number, number, number]), corners.map(([a, b]) => groundUv(lx(a), lz(b))), [1, 1, 1, 1]);
       let level = isWaterish ? f.waterY[i] : NaN;
       if (!isWaterish) {
         for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -175,6 +248,18 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
       if (!Number.isNaN(level)) {
         const y = level;
         pick(water, y).add(corners.map(([a, b]) => [lx(a), y, lz(b)] as [number, number, number]), corners.map(([a, b]) => [lx(a) / TILE_M, -lz(b) / TILE_M]), [1, 1, 1, 1]);
+        const wb = waterBounds.get(y);
+        const x0 = lx(c) + def.originX;
+        const x1 = lx(c + 1) + def.originX;
+        const z0 = lz(r) + def.originZ;
+        const z1 = lz(r + 1) + def.originZ;
+        if (!wb) waterBounds.set(y, { minX: x0, maxX: x1, minZ: z0, maxZ: z1 });
+        else {
+          if (x0 < wb.minX) wb.minX = x0;
+          if (x1 > wb.maxX) wb.maxX = x1;
+          if (z0 < wb.minZ) wb.minZ = z0;
+          if (z1 > wb.maxZ) wb.maxZ = z1;
+        }
       }
       if (k === CELL_SOLID && open[i] <= ROCK_REACH) {
         const far = Math.max(0.25, 1 - Math.max(0, open[i] - 2) * 0.09);
@@ -264,16 +349,44 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
   };
   const groundMat = own(light.patch(new THREE.MeshBasicMaterial({ map: own(pixelTexture(bakeGround(f))), side: THREE.DoubleSide }), { ground: true }));
   const walkable = [add(ground, groundMat)];
+  if (decks.index.length) {
+    const deckMesh = add(decks, groundMat);
+    deckMesh.layers.enable(MIRROR_LAYER);
+    walkable.push(deckMesh);
+  }
   const solid: THREE.Mesh[] = [];
   const wallMat = (key: string, part: 'face' | 'top') =>
     own(light.patch(new THREE.MeshBasicMaterial({ map: own(wallTexture(key, part)), vertexColors: true, side: THREE.DoubleSide }), { cutaway: true }));
-  for (const [key, q] of faces) solid.push(add(q, wallMat(key, 'face')));
+  for (const [key, q] of faces) {
+    const mesh = add(q, wallMat(key, 'face'));
+    mesh.layers.enable(MIRROR_LAYER);
+    solid.push(mesh);
+  }
   for (const [key, q] of tops) solid.push(add(q, wallMat(key, 'top')));
-  if (ledges.index.length) solid.push(add(ledges, wallMat(def.wall === 'hedge' ? 'stone_wall' : def.wall === 'forest' ? 'mossy_rock' : def.wall, 'face')));
+  if (ledges.index.length) {
+    const mesh = add(ledges, wallMat(def.wall === 'hedge' ? 'stone_wall' : def.wall === 'forest' ? 'mossy_rock' : def.wall, 'face'));
+    mesh.layers.enable(MIRROR_LAYER);
+    solid.push(mesh);
+  }
   const waterMeshes: THREE.Mesh[] = [];
+  const mirrors: PlanarMirror[] = [];
   if (water.size) {
-    const mat = own(light.waterMaterial(def));
+    const shoreTex = own(new THREE.DataTexture(buildShoreDistanceData(f), cols, rows, THREE.RGBAFormat));
+    shoreTex.magFilter = THREE.LinearFilter;
+    shoreTex.minFilter = THREE.LinearFilter;
+    shoreTex.wrapS = THREE.ClampToEdgeWrapping;
+    shoreTex.wrapT = THREE.ClampToEdgeWrapping;
+    shoreTex.needsUpdate = true;
+    const floorOrigin: readonly [number, number] = [def.originX - cols / 2, def.originZ - rows / 2];
+    const floorSize: readonly [number, number] = [cols, rows];
+    const share = opts?.mirrorShare ?? 0;
     for (const [y, q] of water) {
+      const bounds = waterBounds.get(y);
+      const mirror = opts?.renderer && share > 0 && bounds
+        ? own(new PlanarMirror(opts.renderer, { y, bounds, spread: 0.06 }, share))
+        : null;
+      if (mirror) mirrors.push(mirror);
+      const mat = own(light.waterMaterial(def, { mirror, shoreTex, floorOrigin, floorSize }));
       const mesh = add(q, mat);
       mesh.renderOrder = 1;
       mesh.userData.waterY = y;
@@ -304,6 +417,7 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
       const mesh = own(new THREE.InstancedMesh(geo, mat, rails.length));
       rails.forEach(([x, z, alongX], n) => mesh.setMatrixAt(n, (alongX ? m.identity() : m.makeRotationY(Math.PI / 2)).setPosition(x, y, z)));
       mesh.computeBoundingSphere();
+      mesh.layers.enable(MIRROR_LAYER);
       group.add(mesh);
       solid.push(mesh);
     }
@@ -323,5 +437,5 @@ export function buildFloor(f: CompiledFloor, light: FieldLight): BuiltFloor {
 
   group.position.set(def.originX, 0, def.originZ);
   group.updateMatrixWorld(true);
-  return { group, walkable, water: waterMeshes, solid, perches, dispose: () => { group.removeFromParent(); for (const o of owned) o.dispose(); } };
+  return { group, walkable, water: waterMeshes, solid, mirrors, perches, dispose: () => { group.removeFromParent(); for (const o of owned) o.dispose(); } };
 }

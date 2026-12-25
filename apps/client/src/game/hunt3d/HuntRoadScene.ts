@@ -5,7 +5,7 @@ import type { Fighter, HuntEngine, HuntView, LootShow, Mate, Projectile } from '
 import { audioManager } from '../audioManager';
 import { bakeAvatarCanvas } from '../avatarRenderer';
 import { FieldShadows } from '../fieldShadows';
-import { graphicsPreset } from '../graphicsQuality';
+import { FAST_FRAME_MS, graphicsPreset } from '../graphicsQuality';
 import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from '../huntScene';
 import { pictureUrl } from '../pictures';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from '../skillRuntime';
@@ -21,8 +21,6 @@ import { markFrame } from '../frameRate';
 /** After a pause of the page, movement goes on from here instead of jumping. */
 const MAX_FRAME_SEC = 0.1;
 const HUD_EMIT_SEC = 0.08;
-/** Pictures closer together than this come from a screen of more than 90 Hz. */
-const FAST_FRAME_MS = 10.5;
 
 const PERSON_H = 2.35;
 const PERSON_W = PERSON_H * (64 / 96);
@@ -42,7 +40,7 @@ type Pose = 'idle' | 'walk' | 'attack';
 interface Person {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
   pictures: Record<string, THREE.Texture>;
   animTimer: number;
 }
@@ -143,7 +141,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.renderer = new THREE.WebGLRenderer({
       // On dense screens the pixel art's own steps are far larger than what this would smooth.
       antialias: this.pixelRatio() < 1.5,
-      stencil: true,
+      stencil: this.preset.shadows,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -301,14 +299,14 @@ export class HuntRoadScene implements HuntView, HuntScene {
       }
     }
     const { mesh, mat } = this.addFighter(pictures.idle_0, 0.1);
-    const shadow = this.shadows.cast(pictures.idle_0, 1, 1, 0, 0, FLAT);
-    shadow.userData.noVfxDepth = true;
+    const shadow = this.preset.shadows ? this.shadows.cast(pictures.idle_0, 1, 1, 0, 0, FLAT) : null;
+    if (shadow) shadow.userData.noVfxDepth = true;
     return { mesh, mat, shadow, pictures, animTimer: seat * 1.3 };
   }
 
   private removePerson(p: Person) {
     p.mesh.removeFromParent();
-    p.shadow.removeFromParent();
+    p.shadow?.removeFromParent();
     p.mat.dispose();
     for (const tex of Object.values(p.pictures)) {
       this.shadows.release(tex);
@@ -325,8 +323,10 @@ export class HuntRoadScene implements HuntView, HuntScene {
     p.mat.opacity = alpha;
     p.mesh.position.set(x, -PERSON_H * 0.03, z);
     p.mesh.scale.set(w, PERSON_H, 1);
-    p.shadow.material = this.shadows.material(picture);
-    this.shadows.place(p.shadow, w, PERSON_H, x, z, FLAT);
+    if (p.shadow) {
+      p.shadow.material = this.shadows.material(picture);
+      this.shadows.place(p.shadow, w, PERSON_H, x, z, FLAT);
+    }
   }
 
   private drawPeople(dt: number) {
@@ -412,8 +412,10 @@ export class HuntRoadScene implements HuntView, HuntScene {
     const image = map.image as { width: number; height: number };
     v.mat.map = map;
     v.aspect = image.width / image.height;
-    v.shadow = this.shadows.cast(map, 1, 1, 0, 0, FLAT);
-    v.shadow.userData.noVfxDepth = true;
+    if (this.preset.shadows) {
+      v.shadow = this.shadows.cast(map, 1, 1, 0, 0, FLAT);
+      v.shadow.userData.noVfxDepth = true;
+    }
   }
 
   private drawEnemies(dt: number, roadShift: number) {
@@ -659,6 +661,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   /** Bounces on the ground, then flies to the player, who already owns it. */
   private moveLoot(dt: number) {
+    if (this.loots.length === 0) return;
     this.loots = this.loots.filter((l) => {
       l.age += dt;
       if (l.z > 0 || l.vz > 0) {

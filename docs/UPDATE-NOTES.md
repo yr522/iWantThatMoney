@@ -5,6 +5,32 @@
 
 ---
 
+### 2026-12-25 · 생활 필드 수면 반사 · 전 장면 최적화 점검 · 그래픽 품질 잠금 해제 (`work/life-water-reflect-opt-quality`)
+
+> 작업 브랜치 `work/life-water-reflect-opt-quality` (`origin/main` `8d3fd26` 기준). **`main` 미반영, 배포 안 함**(유저 "올려" 대기). 서버·DB·확률·스킬 수치 변경 없음.
+
+- **생활 컨텐츠 맵 수면 반사(3구역 나루터 방식 이식)**:
+  - `apps/client/src/game/hunt3d/roadMirror.ts`를 `apps/client/src/game/planarMirror.ts`(`PlanarMirror`, `MIRROR_LAYER`, `MIRROR_GLSL`, `computeMirrorScissor`)로 일반화해 1D 강 구간과 2D 월드 바운드 수면(화면 밖/카메라 뒤 수면 시저 컬링, `uCutaway` 임시 해제로 벽체 반사 구멍 방지)을 함께 지원(`roadMirror.ts`는 호환 재내보내기).
+  - `fieldTerrain.ts`에 2D 물가 거리 맵(`buildShoreDistanceData`, 다리 아래는 제외하고 폭포 낙차·둑 경계에 0 저장)과 수면 높이별 `PlanarMirror`를 추가하고, 절벽 면(`faces`)·단차(`ledges`)·다리 상판(`decks`)·다리 난간(`rails`)·벽 위 식물(`fieldFloors.ts`)·소품/캐릭터(`Field25DScene.ts`)·광맥/나무/쓰러지는 나무(`mineController.ts`)·폭포/물거품 벽/찌(`fishingController.ts`)·농작물(`farmController.ts`)에 `MIRROR_LAYER`를 적용(양면 `ground`/`tops`·그림자·입자는 제외해 밑면 가림 방지).
+  - `fieldLight.ts`의 `waterMaterial`에 나루터와 같은 물결 스트립 왜곡 반사(`WATER_MIRROR`)·물가 거품/밀려오는 물결선(`WATER_SHORE`)·Three.js 안개(`#include <colorspace_fragment>` → `#include <fog_fragment>`)를 추가.
+- **전 장면 최적화 누락분 보완**:
+  - `fieldFloors.ts`: 매 프레임 `scene.traverse()` 하던 `lightNewcomers()`를 `markMaterialsDirty()` + `children.length` 기반 변경 감지로 전환(액터·광맥·농장 재질 생성 시 즉시 표시).
+  - `Field25DScene.ts`: `scene.matrixWorldAutoUpdate = false` 적용(프레임당 1회 `updateMatrixWorld()`), `projectOverlay()`의 `clientWidth/Height`·`groundY` 재계산 제거 및 DOM 스타일 캐시 비교, 공용 `TextureLoader` 재사용, `dpr >= 1.5`일 때 `antialias` 비활성화 및 `stencil: preset.shadows`.
+  - `fieldLight.ts`: `FieldLight.update()`에서 매 프레임 `[...this.lamps].sort().slice()` 하던 것을 플레이어가 0.5m 이상 이동하거나 층/조명이 바뀔 때만 재정렬하도록 캐시.
+  - `HuntRoadScene.ts`: `low` 프리셋에서 `stencil` 버퍼와 캐릭터/몬스터 그림자까지 완전히 끄도록 수정, 빈 `loots` 배열일 때 매 프레임 `.filter()` 할당 제거.
+  - `Practice3DScene.ts` 및 PixiJS 장면(`useGameScenes.ts`): `FAST_FRAME_MS`(10.5ms) 프레임 제한 및 Pixi `ticker.maxFPS` / `resolution` 일관 적용.
+- **그래픽 품질 잠금 해제 및 전 장면 일관성 통합(`graphicsQuality.ts`, `SettingsModal.tsx`, `App.tsx`, `useGameScenes.ts`)**:
+  - `QUALITY_LOCKED = false`로 해제하고 `storedQuality()` 기본 폴백을 `'mid'` 고정에서 `defaultQuality()`(PC `'high'`, 터치 기기 `'mid'`)로 교정.
+  - `SettingsModal`의 `낮음 / 보통 / 높음` 버튼 활성화 및 `"기본값"` 연동. 품질 변경 시 3D 광장/생활 필드(`getSelfWirePosition`으로 위치·방향 유지)·3D 자동사냥 길·3D 연습장이 즉시 재적용되며, PixiJS 장면(보스 레이드·여관·2D 광장)은 진행을 끊지 않고 해상도/FPS 상한만 실시간 갱신.
+- **코덱스 리뷰 반영**:
+  - Pixi 2D 광장/여관에서 품질 변경 시 위치가 초기화되지 않도록 `useGameScenes` 재구축 조건을 3D 장면으로 한정(Pixi는 실시간 `resolution`/`maxFPS` 갱신).
+  - 동시 입퇴장으로 `children.length`가 같을 때도 새 액터/광맥 재질이 조명 패치를 놓치지 않도록 `markMaterialsDirty()` 연결.
+  - 다리 상판(`decks`)을 `ground`에서 분리해 `MIRROR_LAYER`에 포함.
+  - 물 셰이더에서 `colorspace_fragment` 뒤에 `fog_fragment`가 오도록 순서 교정.
+- **검증**:
+  - 공용 빌드, `npm run test:private`(서버 122 + 클라이언트 **165**, 신규 `graphicsQuality.test.ts` 3 · `planarMirror.test.ts` 3 포함), `node scripts/skill-test.mjs` **270/0**, `node scripts/field25d-test.mjs` **29/29**, 클라이언트 일반/비공개 빌드 통과.
+  - 실기 브라우저 QA(`http://127.0.0.1:5173`, `1280×720`, 콘솔·페이지·HTTP 오류 **0건**): 낚시터(`높음`/`보통`/`낮음` 위치 유지·반사/그림자 전환)·설정창 잠금 해제·광산·벌목장·농장 수면 반사·자동사냥 2/3구역 나루터(`높음`/`낮음` 반사·전 그림자 OFF) 확인.
+
 ### 2026-12-25 · 설정에 프레임 표시 (`work/fps-display`)
 
 > `main`과 비공개 서버에 반영(2026-12-25). 화면만 바뀌었고 전투·서버 변경 없음.

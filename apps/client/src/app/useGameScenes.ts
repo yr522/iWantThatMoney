@@ -19,6 +19,7 @@ import { PlazaNetworkClient } from '../network/plazaClient';
 import type { usePlazaPlace } from './usePlazaPlace';
 import type { OnlineSession } from '../network/online';
 import type { ScreenMode } from './core';
+import { graphicsPreset, type GraphicsQuality } from '../game/graphicsQuality';
 
 /** Longest wait for the pictures of a place. After that it opens with what there is. */
 const PATIENCE_MS = 25_000;
@@ -28,6 +29,7 @@ interface SceneParts {
   session: OnlineSession | undefined;
   profile: CharacterProfile | null;
   screen: ScreenMode;
+  graphicsQuality: GraphicsQuality;
   hunt: HuntSession | null;
   /** Goes up for another try at the boss. */
   raidRunId: number;
@@ -55,12 +57,21 @@ interface SceneParts {
 
 /** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. Returns what is still being fetched for it. */
 export function useGameScenes({
-  session, profile, screen, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
+  session, profile, screen, graphicsQuality, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
   plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene,
 }: SceneParts): SceneLoad | null {
   const { innRoom, fromInnRef, plazaFieldMode, plazaFieldIdRef, activeFieldId, plazaPlaceSeqRef, serverSelfRef, plazaFallback2D, fallBackTo2D } = place;
   const [huntIsFlat, setHuntIsFlat] = useState(false);
-  // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
+  const want25DOutdoor =
+    screen === 'plaza' &&
+    innRoom === null &&
+    !plazaFallback2D &&
+    (activeFieldId !== 'solaris_plaza' || (session ? plazaFieldMode === 'field25d' : isPlaza25DRequested()));
+  const want3DScene =
+    want25DOutdoor ||
+    screen === 'practice' ||
+    (screen === 'dungeon' && !huntIsFlat && isHunt3DPossible());
+  // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; PixiJS scenes (boss, inn, 2D) update live.
   const scene = [
     screen,
     raidRunId,
@@ -70,6 +81,7 @@ export function useGameScenes({
     screen === 'dungeon' ? false : plazaFallback2D,
     screen === 'dungeon' ? null : activeFieldId,
     screen === 'dungeon' && huntIsFlat,
+    want3DScene ? graphicsQuality : null,
   ];
   const [shown, setShown] = useState<unknown[]>([]);
   const [progress, setProgress] = useState(0);
@@ -260,12 +272,14 @@ export function useGameScenes({
 
     (async () => {
       const fetching = fetchFor(pictures);
+      const preset = graphicsPreset();
+      const res = Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio);
       await app.init({
         width: host.clientWidth || viewportMetrics.stageWidth,
         height: host.clientHeight || viewportMetrics.stageHeight,
         backgroundColor: 0x151413,
-        antialias: true,
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        antialias: res < 1.5,
+        resolution: res,
         autoDensity: true,
         roundPixels: true,
         preserveDrawingBuffer: true,
@@ -285,7 +299,8 @@ export function useGameScenes({
       // Sync renderer immediately in case window resized or screen aspect changed during async app.init()
       const latestW = host.clientWidth || viewportMetrics.stageWidth;
       const latestH = host.clientHeight || viewportMetrics.stageHeight;
-      app.renderer.resolution = Math.min(window.devicePixelRatio || 1, 2);
+      app.renderer.resolution = res;
+      app.ticker.maxFPS = preset.everyFrame ? 0 : 60;
       app.renderer.resize(latestW, latestH);
       app.stage.hitArea = app.screen;
 
@@ -354,6 +369,23 @@ export function useGameScenes({
       }
     };
   }, scene);
+
+  // Live update PixiJS resolution and FPS cap when graphics quality changes during an active Boss Raid.
+  useEffect(() => {
+    const app = pixiAppRef.current;
+    if (!app?.renderer) return;
+    const preset = graphicsPreset();
+    const res = Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio);
+    if (app.renderer.resolution !== res) {
+      app.renderer.resolution = res;
+      const host = canvasHostRef.current;
+      if (host) {
+        app.renderer.resize(host.clientWidth || viewportMetrics.stageWidth, host.clientHeight || viewportMetrics.stageHeight);
+        app.stage.hitArea = app.screen;
+      }
+    }
+    app.ticker.maxFPS = preset.everyFrame ? 0 : 60;
+  }, [graphicsQuality, pixiAppRef, canvasHostRef, viewportMetrics.stageWidth, viewportMetrics.stageHeight]);
 
   if (screen === 'title' || !profile || ready) return null;
   const title =

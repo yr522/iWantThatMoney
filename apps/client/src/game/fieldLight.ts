@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { floorHeightAt, type FieldFloorLayout, type FieldLightDef, type FieldMoodDef } from '@moratorium/shared';
+import { MIRROR_GLSL, type PlanarMirror } from './planarMirror';
 
 /** Lamps evaluated per pixel. The nearest ones to the player are used. */
 const MAX_LIGHTS = 14;
@@ -21,6 +22,13 @@ export interface FloorAtmosphere {
   /** Extra glow around the player, so nobody is ever lost in the dark. */
   lantern: number;
   lanternColor: string;
+}
+
+export interface WaterMaterialOptions {
+  mirror?: PlanarMirror | null;
+  shoreTex?: THREE.Texture | null;
+  floorOrigin?: readonly [number, number];
+  floorSize?: readonly [number, number];
 }
 
 export interface PatchOptions {
@@ -268,6 +276,9 @@ export class FieldLight {
   }
 
   private lamps: Lamp[] = [];
+  private nearLamps: Lamp[] = [];
+  private lastSortX = Infinity;
+  private lastSortZ = Infinity;
   /** Where x = 0 of the lamps lies now, when they move with the ground. */
   private lampsX = 0;
   private keyBase = new THREE.Color();
@@ -306,33 +317,93 @@ export class FieldLight {
     return mat;
   }
 
-  /** Moving water: two drifting ripple layers, bright crests and the lamps' reflections. */
-  waterMaterial(def: { wall: string; mood: { fog: string } }): THREE.ShaderMaterial {
+  /** Moving water: two drifting ripple layers, bright crests, planar reflections, and shoreline foam. */
+  waterMaterial(def: { wall: string; mood: { fog: string } }, opts: WaterMaterialOptions = {}): THREE.ShaderMaterial {
     const dark = /cave|rock_blue|ruin|cellar/.test(def.wall);
+    const defines: Record<string, string> = { MAX_LAMPS: String(this.lampCount) };
+    if (opts.mirror) defines.WATER_MIRROR = '1';
+    if (opts.shoreTex) defines.WATER_SHORE = '1';
     return new THREE.ShaderMaterial({
-      defines: { MAX_LAMPS: String(this.lampCount) },
+      defines,
       uniforms: {
+        ...THREE.UniformsLib.fog,
         ...this.uniforms,
+        ...(opts.mirror ? opts.mirror.uniforms : {}),
         uDeep: { value: new THREE.Color(dark ? '#0d3350' : '#1f6d8c') },
         uShallow: { value: new THREE.Color(dark ? '#2f8fb0' : '#5fc0c8') },
-        uFog: { value: new THREE.Color(def.mood.fog) },
+        uReflectTint: { value: new THREE.Color(dark ? '#c2ebff' : '#d6f7ff') },
+        uShore: { value: opts.shoreTex ?? null },
+        uFloorOrigin: { value: new THREE.Vector2(...(opts.floorOrigin ?? [0, 0])) },
+        uFloorSize: { value: new THREE.Vector2(...(opts.floorSize ?? [1, 1])) },
       },
+      fog: true,
       transparent: true,
       side: THREE.DoubleSide,
-      vertexShader: /* glsl */ `varying vec3 vFieldPos; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vFieldPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFog;\n${FIELD_LIGHT_GLSL}
-void main() {
-  vec2 q = floor((vFieldPos.xz + uShift) * 16.0) / 16.0;
-  float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
-  float b = texture2D(uNoise, q * vec2(0.13, 0.2) - uTime * vec2(0.018, 0.011)).g;
-  float wave = a * 0.6 + b * 0.4;
-  vec3 col = mix(uDeep, uShallow, floor(smoothstep(0.3, 0.72, wave) * 4.0) / 4.0);
-  vec3 lit = fieldLight(vFieldPos);
-  float crest = step(0.0, 0.016 - abs(a - b)) * step(0.46, wave);
-  col = col * (lit * 0.9 + 0.12) + crest * (lit * 0.45 + 0.08);
-  gl_FragColor = vec4(col, 0.92);
-  #include <colorspace_fragment>
-}`,
+      vertexShader: /* glsl */ `
+        varying vec3 vFieldPos;
+        #ifdef WATER_MIRROR
+        varying vec4 vScreen;
+        #endif
+        #include <fog_pars_vertex>
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vFieldPos = w.xyz;
+          vec4 mvPosition = viewMatrix * w;
+          gl_Position = projectionMatrix * mvPosition;
+          #ifdef WATER_MIRROR
+          vScreen = gl_Position;
+          #endif
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `
+        uniform vec3 uDeep;
+        uniform vec3 uShallow;
+        uniform vec3 uReflectTint;
+        #ifdef WATER_SHORE
+        uniform sampler2D uShore;
+        uniform vec2 uFloorOrigin;
+        uniform vec2 uFloorSize;
+        #endif
+        #ifdef WATER_MIRROR
+        varying vec4 vScreen;
+        ${MIRROR_GLSL}
+        #endif
+        ${FIELD_LIGHT_GLSL}
+        #include <fog_pars_fragment>
+        void main() {
+          vec2 q = floor((vFieldPos.xz + uShift) * 16.0) / 16.0;
+          float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
+          float b = texture2D(uNoise, q * vec2(0.13, 0.2) - uTime * vec2(0.018, 0.011)).g;
+          float wave = a * 0.6 + b * 0.4;
+          vec3 lit = fieldLight(vFieldPos);
+          vec3 col = mix(uDeep, uShallow, floor(smoothstep(0.3, 0.72, wave) * 4.0) / 4.0) * (lit * 0.9 + 0.12);
+
+          #ifdef WATER_MIRROR
+          vec3 eye = cameraPosition - vFieldPos;
+          float away = max(1.0, length(eye));
+          float strip = texture2D(uNoise, q * vec2(0.03, 0.31) + uTime * vec2(0.01, 0.034)).b - 0.5;
+          vec3 seen = mirrored(vScreen, vec2(strip * 0.42 + (b - 0.5) * 0.14, (a - 0.5) * 0.3 + strip * 0.3) / away);
+          float flat2 = 1.0 - clamp(eye.y / away, 0.0, 1.0);
+          col = mix(col, seen * uReflectTint, mix(0.32, 0.92, flat2 * flat2) * (0.82 + 0.36 * wave));
+          #endif
+
+          float crest = step(0.0, 0.016 - abs(a - b)) * step(0.46, wave);
+          col += crest * (lit * 0.45 + 0.08);
+
+          #ifdef WATER_SHORE
+          vec2 shoreUv = clamp((vFieldPos.xz - uFloorOrigin) / uFloorSize, 0.001, 0.999);
+          float off = texture2D(uShore, shoreUv).r * 6.0;
+          float rag = texture2D(uNoise, q * vec2(0.23, 0.17) + uTime * 0.008).g;
+          float run = fract(uTime * 0.16 + texture2D(uNoise, q * vec2(0.02, 0.0)).r * 3.0);
+          float line = step(abs(off - (1.0 - run) * 2.8 - (rag - 0.5) * 0.7), 0.06) * smoothstep(0.0, 0.3, run);
+          float foam = max(step(off, 0.12 + rag * 0.34), line * step(0.42, rag));
+          col = mix(col, vec3(0.93, 0.99, 1.0) * (lit * 0.85 + 0.12), foam * 0.68);
+          #endif
+
+          gl_FragColor = vec4(col, 0.92);
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
     });
   }
 
@@ -362,6 +433,8 @@ void main() {
   /** For ground that moves: call when other lamps come into reach, and `moveLamps` every frame. */
   setLamps(defs: readonly (FieldLightDef & { y: number })[]) {
     this.lamps = defs.map((l) => ({ def: l, x: l.x, y: l.y, z: l.z, color: new THREE.Color(l.color), phase: l.x * 0.37 * 2.399 }));
+    this.lastSortX = Infinity;
+    this.lastSortZ = Infinity;
   }
 
   moveLamps(x: number) {
@@ -381,6 +454,8 @@ void main() {
     this.lamps = (def.lights ?? []).map((l, i) => ({
       def: l, x: l.x + def.originX, y: l.y ?? floorHeightAt(def, l.x, l.z, l.x, l.z) + 1.6, z: l.z + def.originZ, color: new THREE.Color(l.color), phase: i * 2.399,
     }));
+    this.lastSortX = Infinity;
+    this.lastSortZ = Infinity;
   }
 
   update(time: number, player: { x: number; y: number; z: number }, tint: THREE.Color) {
@@ -389,9 +464,20 @@ void main() {
     u.uPlayer.value.set(player.x, player.y, player.z);
     u.uAmbient.value.copy(this.ambientBase).multiply(tint);
     u.uKey.value.copy(this.keyBase).multiply(tint);
-    // The view reaches farther north than south, so lamps ahead count as closer.
-    const rank = (l: Lamp) => Math.hypot(l.x + this.lampsX - player.x, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
-    const near = this.lamps.length > this.lampCount ? [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, this.lampCount) : this.lamps;
+    let near: Lamp[];
+    if (this.lamps.length <= this.lampCount) {
+      near = this.lamps;
+    } else {
+      const localX = player.x - this.lampsX;
+      if (Math.hypot(localX - this.lastSortX, player.z - this.lastSortZ) > 0.5) {
+        this.lastSortX = localX;
+        this.lastSortZ = player.z;
+        // The view reaches farther north than south, so lamps ahead count as closer.
+        const rank = (l: Lamp) => Math.hypot(l.x - localX, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
+        this.nearLamps = [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, this.lampCount);
+      }
+      near = this.nearLamps;
+    }
     u.uLampsLit.value = near.length;
     for (let i = 0; i < near.length; i++) {
       const l = near[i];

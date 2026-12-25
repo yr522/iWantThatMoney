@@ -11,6 +11,7 @@ import {
   isFarmCropId, normalizeLifeProfile, type FarmCropId,
 } from '@moratorium/shared';
 import { createFarmFieldTexture } from './farmVisuals';
+import { MIRROR_LAYER } from './planarMirror';
 import {
   FarmActionError, type FarmActionBody, type FarmActionName, type FarmBackend, type FarmHost, type FarmPlotView, type FarmStateView,
   type FarmTileView,
@@ -23,6 +24,8 @@ export interface FarmControllerOptions {
   backend: FarmBackend;
   host: Pick<FarmHost, 'getProfile'>;
   onNotice?: (text: string) => void;
+  /** Called whenever a new material is created so FieldFloors can light it without per-frame traversal. */
+  onNewMaterial?: () => void;
   /** See FarmHost. */
   mayAct?: () => boolean;
 }
@@ -181,6 +184,7 @@ export class FarmController {
       const crop = new THREE.Mesh(this.o.unitPlane, this.material('crop_growing'));
       crop.position.set(x, 0, z + 0.2);
       crop.visible = false;
+      crop.layers.enable(MIRROR_LAYER);
       this.o.scene.add(crop);
       const tile: TileVis = { plotIndex, tileIndex: i, x, z, ground, crop, groundKey, cropKey: '', cropScale: 1, phase: (plotIndex * 7 + i * 3) % 6.28, status: 'untilled' };
       tiles.push(tile);
@@ -225,6 +229,7 @@ export class FarmController {
     });
     this.materials.set(key, mat);
     this.ownedMats.push(mat);
+    this.o.onNewMaterial?.();
     return mat;
   }
 

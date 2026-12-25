@@ -11,6 +11,7 @@ import type {
 import {
   FIELD_MAPS,
   decodeFieldCoord,
+  encodeFieldCoord,
   evaluateFieldCameraPose,
   type FieldCameraAngleOverride,
   findSafeSpawn,
@@ -56,6 +57,8 @@ import {
 } from './plazaSceneTypes';
 import type { TownAction } from './plazaTownLayout';
 import { markFrame } from './frameRate';
+import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
+import { MIRROR_LAYER } from './planarMirror';
 
 /** Plants among the layout props that move with the wind. */
 const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
@@ -92,13 +95,16 @@ interface PropRuntime {
   width: number;
   occluded: boolean;
   labelEl?: HTMLDivElement;
+  labelVis?: boolean;
+  labelTx?: string;
+  labelZ?: string;
 }
 
 interface ActorRuntime {
   id: string;
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
   nameEl: HTMLDivElement;
   bubbleEl: HTMLDivElement;
   /** Present while a hunt of theirs goes on. */
@@ -107,6 +113,7 @@ interface ActorRuntime {
   bubbleTimer: number;
   x: number;
   z: number;
+  groundY: number;
   targetX: number;
   targetZ: number;
   facing: 1 | -1;
@@ -132,6 +139,12 @@ interface ActorRuntime {
   ownTexture?: THREE.CanvasTexture;
   lastRenderKey: string;
   visible: boolean;
+  nameVis?: boolean;
+  nameTx?: string;
+  nameZ?: string;
+  bubbleVis?: boolean;
+  bubbleTx?: string;
+  bubbleZ?: string;
 }
 
 interface PendingMoveDelta {
@@ -238,6 +251,9 @@ export class Field25DScene implements PlazaSceneController {
   private pendingMoves: PendingMoveDelta[] = [];
   private pendingCorrection: ServerPositionCorrection | null = null;
   private lastTimeMs = 0;
+  private wiped = false;
+  private readonly preset = graphicsPreset();
+  private readonly textureLoader = new THREE.TextureLoader();
   private rafId = 0;
   private destroyed = false;
   private disposed = false;
@@ -315,10 +331,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private getEffectiveDpr(): number {
-    const isMobile =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 820);
-    return Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+    return Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio);
   }
 
   private scheduleContextLostFallback() {
@@ -336,9 +349,9 @@ export class Field25DScene implements PlazaSceneController {
     const dpr = this.getEffectiveDpr();
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: dpr < 1.5,
       alpha: false,
-      stencil: true, // for the shadows (fieldShadows.ts)
+      stencil: this.preset.shadows, // for the shadows (fieldShadows.ts)
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(dpr);
@@ -352,6 +365,7 @@ export class Field25DScene implements PlazaSceneController {
 
     const { lighting } = this.map;
     this.scene = new THREE.Scene();
+    this.scene.matrixWorldAutoUpdate = false;
     this.scene.background = this.skyColor.clone();
     this.fog = new THREE.Fog(lighting.day.fog, lighting.fogNear, lighting.fogFar);
     this.scene.fog = this.fog;
@@ -396,13 +410,13 @@ export class Field25DScene implements PlazaSceneController {
       this.fadeEl = document.createElement('div');
       this.fadeEl.className = 'field-warp-fade';
       overlay.append(veil, this.fadeEl);
-      const phone = window.matchMedia('(pointer: coarse)').matches;
-      this.floors = new FieldFloors(this.scene, this.map.layout, this.map.id, overlay, phone, (x, z) => getFieldGroundY(this.map, x, z), (x, z) => {
+      this.floors = new FieldFloors(this.scene, this.map.layout, this.map.id, overlay, this.preset, renderer, (x, z) => getFieldGroundY(this.map, x, z), (x, z) => {
         if (this.inputPaused) return;
         this.mineCtrl?.cancelMining();
         this.fishingCtrl?.cancel();
         this.walkTo(x, z);
       });
+      this.floors.resize(Math.round(width * dpr), Math.round(height * dpr));
     }
 
     // Build sky elements, floor, backdrop, props, and character sprites in parallel
@@ -436,11 +450,13 @@ export class Field25DScene implements PlazaSceneController {
         shadowGeo: this.shadowGeo,
         shadowMat: this.shadowMat,
         shadows: this.shadows,
+        shadowsEnabled: this.preset.shadows,
         overlayEl: this.overlayEl,
         map: this.map,
         cfg: this.map.mining,
         initialLifeLevel: this.selfLifeLevel,
         onNodeSprite: (tex) => this.maskNodeSprite(tex),
+        onNewMaterial: () => this.floors?.markMaterialsDirty(),
         onHudChange: (h) => this.opts.onMiningHudChange?.(h),
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
@@ -479,6 +495,7 @@ export class Field25DScene implements PlazaSceneController {
         host: { getProfile: () => this.latestProfile },
         mayAct: farmHost.mayAct,
         onNotice: (t) => this.opts.onFieldNotice?.(t),
+        onNewMaterial: () => this.floors?.markMaterialsDirty(),
       });
     }
 
@@ -534,8 +551,7 @@ export class Field25DScene implements PlazaSceneController {
         late = true; // the field opens without it
         resolve(null);
       }, TIMEOUT_MS);
-      const loader = new THREE.TextureLoader();
-      loader.load(
+      this.textureLoader.load(
         pictureUrl(url),
         (tex) => {
           if (this.destroyed || late) {
@@ -732,9 +748,10 @@ export class Field25DScene implements PlazaSceneController {
       const mesh = new THREE.Mesh(this.unitPlane, mat);
       mesh.scale.set(def.flip ? -width : width, def.height, 1);
       mesh.position.set(px, gy, pz);
+      mesh.layers.enable(MIRROR_LAYER);
       this.scene.add(mesh);
 
-      if (def.shadowRx && def.shadowRz) this.shadows.cast(tex, mesh.scale.x, def.height, px, pz, getFieldGroundSample(this.map, px, pz));
+      if (this.preset.shadows && def.shadowRx && def.shadowRz) this.shadows.cast(tex, mesh.scale.x, def.height, px, pz, getFieldGroundSample(this.map, px, pz));
 
       const runtimeProp: PropRuntime = { def, mesh, material: mat, width, occluded: false };
 
@@ -828,15 +845,17 @@ export class Field25DScene implements PlazaSceneController {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
+    this.floors?.markMaterialsDirty();
     const mesh = new THREE.Mesh(this.unitPlane, material);
     const x = worldPos?.x ?? snapshot.x;
     const z = worldPos?.z ?? snapshot.y;
     const g = getFieldGroundSample(this.map, x, z);
     mesh.position.set(x, g.y - (g.onRamp ? 0.05 : 0), z);
     mesh.scale.set(snapshot.facing * charWidth, charHeight, 1);
+    mesh.layers.enable(MIRROR_LAYER);
     this.scene.add(mesh);
 
-    const shadow = this.shadows.cast(initialMap, mesh.scale.x, charHeight, x, z, g);
+    const shadow = this.preset.shadows ? this.shadows.cast(initialMap, mesh.scale.x, charHeight, x, z, g) : null;
 
     if (snapshot.id !== this.opts.profile.id) {
       this.interactiveMeshes.push(mesh);
@@ -902,6 +921,7 @@ export class Field25DScene implements PlazaSceneController {
       bubbleTimer: 0,
       x,
       z,
+      groundY: g.y,
       targetX: x,
       targetZ: z,
       facing: snapshot.facing,
@@ -1025,7 +1045,7 @@ export class Field25DScene implements PlazaSceneController {
       const created = this.createActor(snapshot, worldPos);
       created.visible = !this.blockedIds.has(snapshot.id);
       created.mesh.visible = created.visible;
-      created.shadow.visible = created.visible;
+      if (created.shadow) created.shadow.visible = created.visible;
       this.actors.set(snapshot.id, created);
       updateFightingMark(created, Boolean(snapshot.fighting), this.overlayEl);
       return;
@@ -1079,7 +1099,7 @@ export class Field25DScene implements PlazaSceneController {
     this.actorSnapshots.delete(actor.id);
     this.renderFailedIds.delete(actor.id);
     this.scene.remove(actor.mesh);
-    this.scene.remove(actor.shadow);
+    if (actor.shadow) this.scene.remove(actor.shadow);
     actor.material.dispose();
     // Only dispose per-actor CanvasTexture; shared customTextures belong to the scene!
     if (actor.ownTexture) {
@@ -1107,7 +1127,7 @@ export class Field25DScene implements PlazaSceneController {
       if (id !== this.selfActor.id) {
         actor.visible = !this.blockedIds.has(id);
         actor.mesh.visible = actor.visible;
-        actor.shadow.visible = actor.visible;
+        if (actor.shadow) actor.shadow.visible = actor.visible;
       }
     }
     const nextKey = JSON.stringify(profile.appearance);
@@ -1201,12 +1221,22 @@ export class Field25DScene implements PlazaSceneController {
     this.lastResize = { w, h, dpr };
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    this.wiped = true;
+    this.floors?.resize(Math.round(w * dpr), Math.round(h * dpr));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
+  public getSelfWirePosition(): { x: number; z: number; facing: 1 | -1 } | null {
+    if (!this.selfActor || this.destroyed) return null;
+    const wire = encodeFieldCoord(this.selfActor.x, this.selfActor.z, this.map.units);
+    return { x: wire.x, z: wire.z, facing: this.selfActor.facing };
+  }
+
   public captureCanvasDataUrl(): string {
     if (this.destroyed || !this.renderer) return '';
+    this.scene.updateMatrixWorld();
+    this.floors?.drawMirrors(this.camera);
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
   }
@@ -1733,10 +1763,14 @@ export class Field25DScene implements PlazaSceneController {
     if (this.destroyed) return;
     this.rafId = window.requestAnimationFrame(this.loop);
     if (this.contextLost) return;
+    if (!this.preset.everyFrame && !this.wiped && nowMs - this.lastTimeMs < FAST_FRAME_MS) return;
+    this.wiped = false;
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
     try {
       this.update(dt);
+      this.scene.updateMatrixWorld();
+      this.floors?.drawMirrors(this.camera);
       this.renderer.render(this.scene, this.camera);
       markFrame();
       this.projectOverlay();
@@ -1940,7 +1974,7 @@ export class Field25DScene implements PlazaSceneController {
         if (actor.material.map !== tex) {
           actor.material.map = tex;
           actor.material.needsUpdate = true;
-          actor.shadow.material = this.shadows.material(tex);
+          if (actor.shadow) actor.shadow.material = this.shadows.material(tex);
         }
       } else if (actor.ctx && actor.ownTexture) {
         const state: AvatarAnimState = actor.moving ? 'walk' : actor.emote ? 'emote' : 'idle';
@@ -1962,13 +1996,14 @@ export class Field25DScene implements PlazaSceneController {
         1,
       );
       const g = getFieldGroundSample(this.map, actor.x, actor.z);
+      actor.groundY = g.y;
       actor.mesh.position.set(actor.x, g.y - (g.onRamp ? 0.05 : 0), actor.z);
       if (actor.heartFx) {
         actor.heartFx.group.visible = actor.visible;
         actor.heartFx.group.position.set(actor.x, g.y + actor.charHeight * 0.56, actor.z);
         actor.heartFx.update(dt, actor.emote === 'heart' && !actor.moving && actor.visible);
       }
-      this.shadows.place(actor.shadow, actor.mesh.scale.x, actor.mesh.scale.y, actor.x, actor.z, g);
+      if (actor.shadow) this.shadows.place(actor.shadow, actor.mesh.scale.x, actor.mesh.scale.y, actor.x, actor.z, g);
     }
   }
 
@@ -2001,6 +2036,7 @@ export class Field25DScene implements PlazaSceneController {
     const camZ = Math.cos(pitch) * this.camDist;
     this.camera.position.set(this.camTargetX, camY, this.camTargetZ + camZ);
     this.camera.lookAt(this.camTargetX, this.camTargetY + this.camLookY, this.camTargetZ);
+    this.camera.updateMatrixWorld();
   }
 
   private updateOcclusion() {
@@ -2044,8 +2080,8 @@ export class Field25DScene implements PlazaSceneController {
 
   private projectOverlay() {
     if (!this.overlayEl) return;
-    const cssW = this.renderer.domElement.clientWidth || 1;
-    const cssH = this.renderer.domElement.clientHeight || 1;
+    const cssW = this.lastResize.w || 1;
+    const cssH = this.lastResize.h || 1;
     this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.fishingCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
@@ -2053,19 +2089,35 @@ export class Field25DScene implements PlazaSceneController {
 
     for (const actor of this.actors.values()) {
       if (!actor.visible) {
-        actor.nameEl.style.visibility = 'hidden';
-        actor.bubbleEl.style.visibility = 'hidden';
+        if (actor.nameVis !== false) {
+          actor.nameVis = false;
+          actor.nameEl.style.visibility = 'hidden';
+        }
+        if (actor.bubbleVis !== false) {
+          actor.bubbleVis = false;
+          actor.bubbleEl.style.visibility = 'hidden';
+        }
         if (actor.markEl) placeFightingMark(actor.markEl, null, 0);
         continue;
       }
-      const groundY = this.floors ? getFieldGroundY(this.map, actor.x, actor.z) : 0;
+      const groundY = this.floors ? actor.groundY : 0;
       const foot = this.projectPoint(actor.x, groundY - 0.05, actor.z, cssW, cssH);
+      const nameVis = Boolean(foot);
+      if (actor.nameVis !== nameVis) {
+        actor.nameVis = nameVis;
+        actor.nameEl.style.visibility = nameVis ? 'visible' : 'hidden';
+      }
       if (foot) {
-        actor.nameEl.style.visibility = 'visible';
-        actor.nameEl.style.transform = `translate3d(${foot.sx.toFixed(1)}px, ${(foot.sy + 4).toFixed(1)}px, 0) translate(-50%, 0)`;
-        actor.nameEl.style.zIndex = String(Math.round((1 - foot.depth) * 1000));
-      } else {
-        actor.nameEl.style.visibility = 'hidden';
+        const tx = `translate3d(${foot.sx.toFixed(1)}px, ${(foot.sy + 4).toFixed(1)}px, 0) translate(-50%, 0)`;
+        const z = String(Math.round((1 - foot.depth) * 1000));
+        if (actor.nameTx !== tx) {
+          actor.nameTx = tx;
+          actor.nameEl.style.transform = tx;
+        }
+        if (actor.nameZ !== z) {
+          actor.nameZ = z;
+          actor.nameEl.style.zIndex = z;
+        }
       }
 
       if (!actor.markEl && actor.bubbleTimer <= 0) continue;
@@ -2073,12 +2125,22 @@ export class Field25DScene implements PlazaSceneController {
       const head = this.projectPoint(actor.x, groundY + headY, actor.z, cssW, cssH);
       if (actor.markEl) placeFightingMark(actor.markEl, head && { x: head.sx, y: head.sy }, head ? Math.round((1 - head.depth) * 1000) + 1100 : 0);
       if (actor.bubbleTimer > 0) {
+        const bVis = Boolean(head);
+        if (actor.bubbleVis !== bVis) {
+          actor.bubbleVis = bVis;
+          actor.bubbleEl.style.visibility = bVis ? 'visible' : 'hidden';
+        }
         if (head) {
-          actor.bubbleEl.style.visibility = 'visible';
-          actor.bubbleEl.style.transform = `translate3d(${head.sx.toFixed(1)}px, ${(head.sy - (actor.markEl ? FIGHTING_MARK_PX : 0)).toFixed(1)}px, 0) translate(-50%, -100%)`;
-          actor.bubbleEl.style.zIndex = String(Math.round((1 - head.depth) * 1000) + 1200);
-        } else {
-          actor.bubbleEl.style.visibility = 'hidden';
+          const tx = `translate3d(${head.sx.toFixed(1)}px, ${(head.sy - (actor.markEl ? FIGHTING_MARK_PX : 0)).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          const z = String(Math.round((1 - head.depth) * 1000) + 1200);
+          if (actor.bubbleTx !== tx) {
+            actor.bubbleTx = tx;
+            actor.bubbleEl.style.transform = tx;
+          }
+          if (actor.bubbleZ !== z) {
+            actor.bubbleZ = z;
+            actor.bubbleEl.style.zIndex = z;
+          }
         }
       }
     }
@@ -2086,12 +2148,22 @@ export class Field25DScene implements PlazaSceneController {
     for (const p of this.props) {
       if (!p.labelEl) continue;
       const top = this.projectPoint(p.def.x, p.mesh.position.y + p.def.height + 0.35, p.def.z, cssW, cssH);
+      const vis = Boolean(top);
+      if (p.labelVis !== vis) {
+        p.labelVis = vis;
+        p.labelEl.style.visibility = vis ? 'visible' : 'hidden';
+      }
       if (top) {
-        p.labelEl.style.visibility = 'visible';
-        p.labelEl.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
-        p.labelEl.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 500);
-      } else {
-        p.labelEl.style.visibility = 'hidden';
+        const tx = `translate3d(${top.sx.toFixed(1)}px, ${top.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const z = String(Math.round((1 - top.depth) * 1000) + 500);
+        if (p.labelTx !== tx) {
+          p.labelTx = tx;
+          p.labelEl.style.transform = tx;
+        }
+        if (p.labelZ !== z) {
+          p.labelZ = z;
+          p.labelEl.style.zIndex = z;
+        }
       }
     }
   }

@@ -30,6 +30,7 @@ import {
 import { ShaderKeeper } from './shaderKeeper';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
 import { markFrame } from './frameRate';
+import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
 
 export interface PracticeSceneController {
   init(): void;
@@ -256,7 +257,9 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly skillRt = new SkillRuntime(this.crowd);
   private readonly host: SkillHost;
 
+  private readonly preset = graphicsPreset();
   private renderer!: THREE.WebGLRenderer;
+  private wiped = false;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private vfx3d!: SolarisVfx3D;
@@ -413,8 +416,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.cssW = Math.max(1, this.hostEl.clientWidth || window.innerWidth);
     this.cssH = Math.max(1, this.hostEl.clientHeight || window.innerHeight);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio);
+    this.renderer = new THREE.WebGLRenderer({ antialias: dpr < 1.5, stencil: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.cssW, this.cssH, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
@@ -588,6 +592,7 @@ export class Practice3DScene implements PracticeSceneController {
     );
     this.playerShadow.rotation.x = -Math.PI / 2;
     this.playerShadow.scale.set(1, 0.55, 1);
+    this.playerShadow.visible = this.preset.shadows;
     this.playerShadow.userData.noVfxDepth = true;
     this.scene.add(this.playerShadow);
 
@@ -631,6 +636,7 @@ export class Practice3DScene implements PracticeSceneController {
       shadow.rotation.x = -Math.PI / 2;
       shadow.scale.set(1, 0.55, 1);
       shadow.position.set(pos.x, 0.02, pos.z);
+      shadow.visible = this.preset.shadows;
       shadow.userData.noVfxDepth = true;
       this.scene.add(shadow);
 
@@ -879,7 +885,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.camera.aspect = aspect;
     this.camera.fov = this.fovForAspect(aspect);
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio));
     this.renderer.setSize(this.cssW, this.cssH, false);
+    this.wiped = true;
     this.vfx3d.setViewport(this.cssW, this.cssH);
     if (wasPortrait !== isPortrait) this.updateCamera(true);
   }
@@ -1080,6 +1088,11 @@ export class Practice3DScene implements PracticeSceneController {
 
   private readonly loop = (now: number) => {
     if (this.destroyed) return;
+    if (!this.preset.everyFrame && !this.wiped && now - this.lastTime < FAST_FRAME_MS) {
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+    this.wiped = false;
     const dt = Math.min(MAX_FRAME_SEC, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;

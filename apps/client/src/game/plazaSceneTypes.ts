@@ -88,6 +88,7 @@ export interface PlazaSceneController {
   triggerFishingAction?(): void;
   cancelFishing?(): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
+  getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }
 
 export const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>

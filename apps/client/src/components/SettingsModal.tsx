@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
 import { messageOf } from '../network/api';
-import { QUALITY_LOCKED, storeQuality, storedQuality, type GraphicsQuality } from '../game/graphicsQuality';
+import { QUALITY_LOCKED, defaultQuality, type GraphicsQuality } from '../game/graphicsQuality';
 import { signOut, type OnlineSession } from '../network/online';
 import { DraggableModalShell } from './DraggableModalShell';
 import { RecoveryCode } from './RecoveryCode';
@@ -13,6 +13,8 @@ interface Props {
   sfxOn: boolean;
   showFps: boolean;
   onShowFps: (on: boolean) => void;
+  graphicsQuality: GraphicsQuality;
+  onChangeGraphicsQuality: (q: GraphicsQuality) => void;
   potionSettings: PotionSettings;
   onChangePotionSettings: (patch: Partial<PotionSettings>) => void;
   /** Set on the private server. */
@@ -36,16 +38,11 @@ const Toggle: React.FC<{ label: string; on: boolean; onClick: () => void }> = ({
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFps, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFps, graphicsQuality, onChangeGraphicsQuality, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
   // A code being issued replaces the old one, so the window stays until it has been shown.
   const [busy, setBusy] = useState(false);
   const close = () => {
     if (!busy) onClose();
-  };
-  const [quality, setQualityShown] = useState(storedQuality);
-  const setQuality = (q: GraphicsQuality) => {
-    storeQuality(q);
-    setQualityShown(q);
   };
   return (
     <DraggableModalShell
@@ -59,7 +56,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFp
             onClick={() => {
               if (!sfxOn) onToggleSfx();
               onShowFps(false);
-              if (!QUALITY_LOCKED) setQuality('mid');
+              if (!QUALITY_LOCKED) onChangeGraphicsQuality(defaultQuality());
             }}
             className="px-4 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] cursor-pointer"
           >
@@ -95,7 +92,11 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFp
           <div className="flex items-center justify-between py-3.5 text-[14px] font-bold">
             <span>
               그래픽 품질
-              {QUALITY_LOCKED && <span className="block text-[12px] font-normal text-[#6E685E] mt-0.5">준비 중이에요. 지금은 기기에 맞춰 자동으로 정해져요.</span>}
+              <span className="block text-[12px] font-normal text-[#6E685E] mt-0.5">
+                {QUALITY_LOCKED
+                  ? '준비 중이에요. 지금은 기기에 맞춰 자동으로 정해져요.'
+                  : '해상도·물 반사·그림자·입자·프레임을 조절해요. 바꾸면 바로 적용돼요.'}
+              </span>
             </span>
             <div className={`inline-flex shrink-0 bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5 ${QUALITY_LOCKED ? 'opacity-50' : ''}`}>
               {(
@@ -109,9 +110,9 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFp
                   key={q.id}
                   type="button"
                   disabled={QUALITY_LOCKED}
-                  onClick={() => setQuality(q.id)}
+                  onClick={() => onChangeGraphicsQuality(q.id)}
                   className={`px-3 py-1 rounded-lg text-[12px] ${QUALITY_LOCKED ? 'cursor-not-allowed' : 'cursor-pointer'} ${
-                    quality === q.id
+                    graphicsQuality === q.id
                       ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
                       : 'text-[#4A453D] font-semibold'
                   }`}

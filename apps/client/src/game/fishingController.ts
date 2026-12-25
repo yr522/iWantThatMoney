@@ -15,6 +15,7 @@ import {
   createWaterfallTexture,
 } from './fishingVisuals';
 import { buildWaterfallGeometry } from './fishingTerrain';
+import { MIRROR_LAYER } from './planarMirror';
 import type { MineLootReward } from './mineController';
 
 export type FishingState = 'idle' | 'waiting' | 'biting';
@@ -124,6 +125,7 @@ export class FishingController {
     }));
     this.bobberMesh = this.add(new THREE.Mesh(opts.unitPlane, bobberMat));
     this.bobberMesh.scale.set(0.45, 0.45, 1);
+    this.bobberMesh.layers.enable(MIRROR_LAYER);
     this.bobberMesh.visible = false;
 
     // 3. Splash ripple ring
@@ -188,6 +190,7 @@ export class FishingController {
     }));
     const sheet = this.add(new THREE.Mesh(this.ownGeo(buildWaterfallGeometry(wf)), sheetMat));
     sheet.renderOrder = 1;
+    sheet.layers.enable(MIRROR_LAYER);
     this.solidMeshes.push(sheet);
 
     const width = wf.maxX - wf.minX;
@@ -224,6 +227,7 @@ export class FishingController {
     const foamWall = this.add(new THREE.Mesh(wallGeo, foamWallMat));
     foamWall.position.set(cx, wf.bottomY - 0.04, wf.z + 0.26);
     foamWall.renderOrder = 2;
+    foamWall.layers.enable(MIRROR_LAYER);
 
     this.waterfalls.push({ sheetTex, foamFlatTex, foamWallTex, foamFlat, foamWall, foamFlatMat, foamWallMat, phase: 0 });
   }

@@ -26,6 +26,7 @@ import {
 import { audioManager } from './audioManager';
 import type { FieldShadows } from './fieldShadows';
 import { pictureUrl } from './pictures';
+import { MIRROR_LAYER } from './planarMirror';
 import {
   createAxeArcTexture,
   createLoggingTreeTextures,
@@ -62,11 +63,13 @@ export interface MineLootReward {
 export interface MineControllerOptions {
   /** A drawn node sprite arrived; the scene reads its see-through parts for picking. */
   onNodeSprite?: (tex: THREE.Texture) => void;
+  onNewMaterial?: () => void;
   scene: THREE.Scene;
   unitPlane: THREE.PlaneGeometry;
   shadowGeo: THREE.CircleGeometry;
   shadowMat: THREE.MeshBasicMaterial;
   shadows: FieldShadows;
+  shadowsEnabled?: boolean;
   overlayEl: HTMLElement;
   map: FieldMapDef;
   cfg: FieldMiningConfig;
@@ -100,7 +103,7 @@ interface NodeVis {
   state: GatherNodeState;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
   rootEl: HTMLDivElement;
   nameEl: HTMLDivElement;
   barFill: HTMLSpanElement;
@@ -114,7 +117,7 @@ interface DropVis {
   reward: MineLootReward;
   textureKey: LifeMaterialId | 'enhance_stone';
   mesh: THREE.Mesh;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
   tagEl: HTMLDivElement;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
@@ -158,7 +161,7 @@ interface FallingTreeVis {
   stumpMat: THREE.MeshBasicMaterial;
   topMesh: THREE.Mesh | null;
   topMat: THREE.MeshBasicMaterial | null;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
   baseX: number;
   dir: number;
   impacted: boolean;
@@ -226,10 +229,12 @@ export class MineFieldController {
   private lastHudKey = '';
   private flushed = false;
   private disposed = false;
+  private shadowsEnabled: boolean;
   private pulse = 0;
 
   constructor(opts: MineControllerOptions) {
     this.o = opts;
+    this.shadowsEnabled = opts.shadowsEnabled ?? true;
     this.cfg = opts.cfg;
     this.activity = opts.cfg.activity ?? 'mining';
     const isLogging = this.activity === 'logging';
@@ -282,7 +287,7 @@ export class MineFieldController {
           if (n.state.tier === tier) {
             n.mat.map = entry.full;
             n.mat.needsUpdate = true;
-            n.shadow.material = this.o.shadows.material(entry.full);
+            if (n.shadow) n.shadow.material = this.o.shadows.material(entry.full);
           }
         }
       });
@@ -309,12 +314,16 @@ export class MineFieldController {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
+    this.o.onNewMaterial?.();
     const gy = getFieldGroundY(this.o.map, state.xWorld, state.zWorld);
     const mesh = new THREE.Mesh(this.o.unitPlane, mat);
     mesh.scale.set(width, height, 1);
     mesh.position.set(state.xWorld, gy, state.zWorld);
+    mesh.layers.enable(MIRROR_LAYER);
     this.o.scene.add(mesh);
-    const shadow = this.o.shadows.cast(mat.map!, width, height, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld));
+    const shadow = this.shadowsEnabled
+      ? this.o.shadows.cast(mat.map!, width, height, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld))
+      : null;
 
     const rootEl = document.createElement('div');
     rootEl.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;display:flex;flex-direction:column;align-items:center;gap:3px;';
@@ -339,7 +348,7 @@ export class MineFieldController {
 
   private removeNode(vis: NodeVis) {
     this.o.scene.remove(vis.mesh);
-    this.o.scene.remove(vis.shadow);
+    if (vis.shadow) this.o.scene.remove(vis.shadow);
     vis.mat.dispose();
     vis.rootEl.remove();
     this.meshToId.delete(vis.mesh);
@@ -531,6 +540,7 @@ export class MineFieldController {
     const stumpMesh = new THREE.Mesh(this.o.unitPlane, stumpMat);
     stumpMesh.scale.set(totalW, stumpH, 1);
     stumpMesh.position.set(state.xWorld, gy, state.zWorld);
+    stumpMesh.layers.enable(MIRROR_LAYER);
     this.o.scene.add(stumpMesh);
 
     const topMat = new THREE.MeshBasicMaterial({
@@ -543,9 +553,12 @@ export class MineFieldController {
     const topMesh = new THREE.Mesh(this.o.unitPlane, topMat);
     topMesh.scale.set(totalW, topH, 1);
     topMesh.position.set(state.xWorld, gy + stumpH, state.zWorld + 0.02);
+    topMesh.layers.enable(MIRROR_LAYER);
     this.o.scene.add(topMesh);
 
-    const shadow = this.o.shadows.cast(texEntry.stump, totalW, stumpH, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld));
+    const shadow = this.shadowsEnabled
+      ? this.o.shadows.cast(texEntry.stump, totalW, stumpH, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld))
+      : null;
 
     this.fallingTrees.push({
       stumpMesh,
@@ -566,7 +579,7 @@ export class MineFieldController {
   private disposeFallingTree(ft: FallingTreeVis) {
     this.o.scene.remove(ft.stumpMesh);
     ft.stumpMat.dispose();
-    this.o.scene.remove(ft.shadow);
+    if (ft.shadow) this.o.scene.remove(ft.shadow);
     if (ft.topMesh && ft.topMat) {
       this.o.scene.remove(ft.topMesh);
       ft.topMat.dispose();
@@ -612,7 +625,7 @@ export class MineFieldController {
         anyDone = true;
       } else if (ft.age > STUMP_LINGER_SEC) {
         ft.stumpMat.opacity = Math.max(0, 1 - (ft.age - STUMP_LINGER_SEC) / STUMP_FADE_SEC);
-        ft.shadow.visible = ft.stumpMat.opacity > 0.5;
+        if (ft.shadow) ft.shadow.visible = ft.stumpMat.opacity > 0.5;
       }
     }
     if (anyDone) this.fallingTrees = this.fallingTrees.filter((ft) => ft.age < stumpEnd);
@@ -629,6 +642,7 @@ export class MineFieldController {
         side: THREE.DoubleSide,
       });
       this.dropMats.set(key, m);
+      this.o.onNewMaterial?.();
     }
     return m;
   }
@@ -643,9 +657,11 @@ export class MineFieldController {
     const mesh = new THREE.Mesh(this.o.unitPlane, this.dropMaterial(textureKey));
     mesh.scale.set(DROP_SIZE, DROP_SIZE, 1);
     this.o.scene.add(mesh);
-    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
-    shadow.scale.set(0.26, 1, 0.16);
-    this.o.scene.add(shadow);
+    const shadow = this.shadowsEnabled ? new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat) : null;
+    if (shadow) {
+      shadow.scale.set(0.26, 1, 0.16);
+      this.o.scene.add(shadow);
+    }
 
     const tagEl = document.createElement('div');
     tagEl.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;padding:1px 7px;border-radius:999px;font:700 11px Pretendard,sans-serif;background:var(--ui-panel-solid,#F4F1EA);color:var(--ui-text,#1E1E1E);border:1px solid var(--ui-line-strong,#1E1E1E);white-space:nowrap;display:flex;align-items:center;gap:4px;';
@@ -678,7 +694,7 @@ export class MineFieldController {
 
   private disposeDrop(d: DropVis) {
     this.o.scene.remove(d.mesh);
-    this.o.scene.remove(d.shadow);
+    if (d.shadow) this.o.scene.remove(d.shadow);
     d.tagEl.remove();
   }
 
@@ -743,10 +759,12 @@ export class MineFieldController {
       }
       const groundY = getFieldGroundY(this.o.map, d.x, d.z);
       d.mesh.position.set(d.x, d.y - DROP_SIZE / 2, d.z);
-      const lift = Math.max(0, d.y - (groundY + DROP_GROUND_Y));
-      d.shadow.position.set(d.x, groundY + 0.025, d.z);
-      const s = Math.max(0.5, 1 - lift * 0.12);
-      d.shadow.scale.set(0.26 * s, 1, 0.16 * s);
+      if (d.shadow) {
+        const lift = Math.max(0, d.y - (groundY + DROP_GROUND_Y));
+        d.shadow.position.set(d.x, groundY + 0.025, d.z);
+        const s = Math.max(0.5, 1 - lift * 0.12);
+        d.shadow.scale.set(0.26 * s, 1, 0.16 * s);
+      }
     }
     if (anyCollected) this.drops = this.drops.filter((d) => !d.collected);
   }

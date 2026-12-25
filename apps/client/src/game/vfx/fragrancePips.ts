@@ -14,6 +14,10 @@ const KNOT_FULL = 0xf3c98b;
 const KNOT_INK = 0x2a0a14;
 const KNOT_SHINE = 0xfff8fa;
 
+const SPIRIT_FILL = 0x22c55e;
+const SPIRIT_INK = 0x111217;
+const SPIRIT_SHINE = 0xbbf7d0;
+
 /**
  * 마녀 [향기] stacks as small crisp diamonds (1..3) centred over a target, bottom edge at `y`.
  * At full stacks the pips turn lavender so "ready to bloom" reads at a glance. Clears when `stacks` is 0.
@@ -23,13 +27,23 @@ export function drawFragrancePips(g: PIXI.Graphics, stacks: number, y: number) {
 }
 
 /**
- * Draws either 마녀 [향기] (purple diamonds) or 큐피드 [붉은 매듭] (crimson heart-knots turning pastel gold at 3).
+ * Draws 마녀 [향기] (purple diamonds), 큐피드 [붉은 매듭] (crimson heart-knots turning pastel gold at 3),
+ * or 프리스트 [악령 낙인] (emerald rune diamond).
  */
 export function drawMarkPips(g: PIXI.Graphics, markId: SkillMarkId, stacks: number, y: number) {
   g.clear();
   const n = Math.max(0, Math.min(3, Math.floor(stacks)));
   if (n === 0) return;
   const total = n * PIP_W + (n - 1) * PIP_GAP;
+  if (markId === 'spirit_brand') {
+    const cx = 0;
+    const top = y - PIP_H - 1;
+    g.poly([cx, top, cx + PIP_W * 0.7, top + (PIP_H + 1) / 2, cx, y, cx - PIP_W * 0.7, top + (PIP_H + 1) / 2])
+      .fill(SPIRIT_FILL)
+      .stroke({ color: SPIRIT_INK, width: 1.5 });
+    g.rect(cx - 1.2, top + 3, 2.4, 3).fill(SPIRIT_SHINE);
+    return;
+  }
   if (markId === 'red_knot') {
     const fill = n >= 3 ? KNOT_FULL : KNOT_FILL;
     for (let i = 0; i < n; i++) {

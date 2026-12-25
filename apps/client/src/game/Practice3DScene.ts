@@ -696,6 +696,13 @@ export class Practice3DScene implements PracticeSceneController {
       }
       return;
     }
+    if (markId === 'spirit_brand') {
+      const pip = document.createElement('span');
+      pip.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1;color:#4ADE80;text-shadow:0 0 6px #22C55E,0 1px 2px #064E3B;';
+      pip.textContent = '◈';
+      el.appendChild(pip);
+      return;
+    }
     const fill = n >= 3 ? '#D8B4FE' : '#A855F7';
     for (let i = 0; i < n; i++) {
       const pip = document.createElement('span');

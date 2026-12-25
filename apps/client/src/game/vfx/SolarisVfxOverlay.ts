@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
 import { createCupidEffect } from './cupidVfx';
+import { createPriestEffect } from './priestVfx';
 
 /**
  * SolarisVFX-style skill effect overlay: a transparent Three.js canvas on top of the Pixi canvas.
@@ -213,7 +214,7 @@ export class SolarisVfxOverlay {
     if (!this.available) return false;
     let effect: VfxEffect | null = null;
     try {
-      effect = createCupidEffect(ev, this.ctx) ?? createWitchEffect(ev, this.ctx);
+      effect = createPriestEffect(ev, this.ctx) ?? createCupidEffect(ev, this.ctx) ?? createWitchEffect(ev, this.ctx);
     } catch (err) {
       console.warn('[vfx] effect failed', err);
       return false;

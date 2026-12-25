@@ -242,10 +242,24 @@ describe('Witch skills (headless, no VFX)', () => {
     assert.ok(state.texts.includes('향기 2'));
   });
 
-  it('legacy projectile skills (healer_q) keep their two unchanged shots', () => {
+  it('legacy projectile skills (no fx.projectiles) keep their two unchanged shots', () => {
     const { host, state } = makeHost({ atk: 100 });
     const rt = new SkillRuntime(new CrowdControl());
-    castSkill(getSkillDef('healer', 'healer_q')!, host, rt);
+    const legacyShot: ClassSkillDef = {
+      id: 'legacy_q',
+      name: '구 빛의 화살',
+      description: 'test',
+      mpCost: 14,
+      cooldownSec: 2.8,
+      powerMultiplier: 1.75,
+      range: 340,
+      kind: 'projectile',
+      color: '#FCE38A',
+      slotType: 'normal',
+      unlockLevel: 1,
+      ai: { when: 'always', priority: 2 },
+    };
+    castSkill(legacyShot, host, rt);
     assert.deepEqual(state.shots.map((s) => [s.x, s.y, s.dmg, s.vx, s.opts]), [
       [330, 376, 175, 680, undefined],
       [330, 396, 114, 620, undefined],

@@ -128,6 +128,14 @@ const MARK_TEXT_COLOR = '#D8B4FE';
 const MARK_SPARK_COLOR = 0xc084fc;
 const KNOT_TEXT_COLOR = '#FDA4AF';
 const KNOT_SPARK_COLOR = 0xf43f5e;
+const SPIRIT_TEXT_COLOR = '#4ADE80';
+const SPIRIT_SPARK_COLOR = 0x22c55e;
+const SCRIPTURE_TEXT_COLOR = '#E6D5A8';
+
+const SPIRIT_OPEN_SEC = 6;
+const PENANCE_SEC = 6;
+const SPIRIT_BRAND_MULT = 0.45;
+const SPIRIT_BRAND_SPEC: SkillMarkApply = { id: 'spirit_brand', delta: 1, max: 1, durationSec: 8 };
 
 /** Where crowd control takes effect: the raid's own state, or the dungeon world. */
 export type CrowdControlSink = Pick<CrowdControl, 'apply' | 'isStaggered' | 'tick'>;
@@ -144,6 +152,9 @@ export interface ActiveZone {
   healAcc: number;
   /** an overlay effect draws this zone; the Pixi layer only keeps a faint outline */
   overlay?: boolean;
+  /** purification burst multiplier fired when the zone expires (침묵의 성역) */
+  expireMult?: number;
+  vfxId?: SkillVfxId;
 }
 
 interface ChannelState {
@@ -170,7 +181,9 @@ interface HitboxPulse {
   dmg: number;
   crit: boolean;
   extraMark?: SkillMarkApply;
-  /** targets already struck by this cast: first-hit effects (CC, mark, bloom) resolve once per target */
+  /** priest [악령 개방] active on this cast (healer_w grants 1-shot spirit_brand instead of detonating) */
+  grantSpiritBrand?: boolean;
+  /** targets already struck by this cast: first-hit effects (CC, mark, bloom, pull) resolve once per target */
   struck: Set<string>;
 }
 
@@ -217,6 +230,8 @@ export class SkillRuntime {
   private rhythmRemaining = 0;
   private rhythmCdHastePct = 0;
   private rhythmMoveSpeedPct = 0;
+  private spiritOpenRemaining = 0;
+  private penanceRemaining = 0;
   /** true only while a cast (or channel tick) whose hits must crit is resolving */
   forceCrit = false;
   /** extra crit chance (percentage points) while a bloom at max stacks is resolving (심장 관통 3단계 치확 +30%) */
@@ -250,22 +265,66 @@ export class SkillRuntime {
     const stacks = this.marks.add(target.id, spec);
     if (stacks > before) {
       const isKnot = spec.id === 'red_knot';
-      const label = isKnot ? `매듭 ${stacks}` : `향기 ${stacks}`;
-      const textCol = isKnot ? KNOT_TEXT_COLOR : MARK_TEXT_COLOR;
-      const sparkCol = isKnot ? KNOT_SPARK_COLOR : MARK_SPARK_COLOR;
+      const isSpirit = spec.id === 'spirit_brand';
+      const label = isKnot ? `매듭 ${stacks}` : isSpirit ? '악령 낙인' : `향기 ${stacks}`;
+      const textCol = isKnot ? KNOT_TEXT_COLOR : isSpirit ? SPIRIT_TEXT_COLOR : MARK_TEXT_COLOR;
+      const sparkCol = isKnot ? KNOT_SPARK_COLOR : isSpirit ? SPIRIT_SPARK_COLOR : MARK_SPARK_COLOR;
       host.fx.text(target.x, target.y - (target.isBoss ? 150 : 92), label, textCol);
       host.fx.spark(target.x, target.y - (target.isBoss ? 80 : 40), sparkCol, 4);
     }
     return stacks;
   }
 
+  /** Detonates a pre-existing 1-shot [악령 낙인] on `tg` (self-only bonus ×0.45). */
+  detonateSpiritBrand(tg: SkillTarget, host: SkillHost): boolean {
+    if (this.marks.get(tg.id, 'spirit_brand') <= 0) return false;
+    this.marks.consume(tg.id, 'spirit_brand');
+    const bonus = Math.round(host.atk * SPIRIT_BRAND_MULT);
+    if (bonus > 0) host.damageTarget(tg.id, bonus, true);
+    host.fx.text(tg.x, tg.y - (tg.isBoss ? 172 : 112), '낙인 폭발!', SPIRIT_TEXT_COLOR);
+    const shown = host.fx.castVfx?.({ kind: 'bloom', markId: 'spirit_brand', x: tg.x, y: tg.y, stacks: 1, resonance: false }) === true;
+    if (!shown) host.fx.ring(tg.x, tg.y - 40, 48, SPIRIT_SPARK_COLOR);
+    return true;
+  }
+
   /** Returns the primary mark active on a target (used by scenes for pips). */
   primaryMarkOf(targetId: string): { id: SkillMarkId; stacks: number } | null {
     const knot = this.marks.get(targetId, 'red_knot');
     if (knot > 0) return { id: 'red_knot', stacks: knot };
+    const brand = this.marks.get(targetId, 'spirit_brand');
+    if (brand > 0) return { id: 'spirit_brand', stacks: brand };
     const frag = this.marks.get(targetId, 'fragrance');
     if (frag > 0) return { id: 'fragrance', stacks: frag };
     return null;
+  }
+
+  // ---------- priest 1:1 alternation (성서 ↔ 악령) ----------
+  get isSpiritOpen(): boolean {
+    return this.spiritOpenRemaining > 0;
+  }
+
+  get isPenance(): boolean {
+    return this.penanceRemaining > 0;
+  }
+
+  consumeSpiritOpen(): boolean {
+    if (this.spiritOpenRemaining <= 0) return false;
+    this.spiritOpenRemaining = 0;
+    return true;
+  }
+
+  consumePenance(): boolean {
+    if (this.penanceRemaining <= 0) return false;
+    this.penanceRemaining = 0;
+    return true;
+  }
+
+  grantSpiritOpen() {
+    this.spiritOpenRemaining = SPIRIT_OPEN_SEC;
+  }
+
+  grantPenance() {
+    this.penanceRemaining = PENANCE_SEC;
   }
 
   // ---------- self rhythm buff (발레 리듬) ----------
@@ -300,9 +359,9 @@ export class SkillRuntime {
   }
 
   // ---------- zones ----------
-  addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false) {
+  addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false, expireMult?: number, vfxId?: SkillVfxId) {
     const ticksLeft = fx.tickSec && fx.tickMult ? Math.round(fx.sec / fx.tickSec) : 0;
-    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, overlay });
+    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, overlay, expireMult, vfxId });
   }
 
   /** dungeon world conveyor: keep ground zones and pending ground hits glued to the road */
@@ -439,6 +498,11 @@ export class SkillRuntime {
         if (fx.cc) this.applyCc(tg, fx.cc, host);
         if (fx.markApply) this.applyMark(tg, fx.markApply, host);
         if (p.extraMark) this.applyMark(tg, p.extraMark, host);
+        if (p.grantSpiritBrand) {
+          this.applyMark(tg, SPIRIT_BRAND_SPEC, host);
+        } else if (fx.priestSchool === 'scripture' || fx.priestSchool === 'spirit') {
+          this.detonateSpiritBrand(tg, host);
+        }
         if (fx.markBloom) this.resolveBloom(tg, fx.markBloom, host);
       }
     } finally {
@@ -482,6 +546,8 @@ export class SkillRuntime {
     this.rhythmRemaining = 0;
     this.rhythmCdHastePct = 0;
     this.rhythmMoveSpeedPct = 0;
+    this.spiritOpenRemaining = 0;
+    this.penanceRemaining = 0;
     this.bonusCritPct = 0;
   }
 
@@ -497,6 +563,8 @@ export class SkillRuntime {
     this.counterRemaining = Math.max(0, this.counterRemaining - dt);
     if (this.counterRemaining <= 0) this.counterDef = null;
     this.critPrimedRemaining = Math.max(0, this.critPrimedRemaining - dt);
+    this.spiritOpenRemaining = Math.max(0, this.spiritOpenRemaining - dt);
+    this.penanceRemaining = Math.max(0, this.penanceRemaining - dt);
     if (this.boostState) {
       this.boostState.remaining -= dt;
       if (this.boostState.remaining <= 0) this.boostState = null;
@@ -555,7 +623,18 @@ export class SkillRuntime {
           host.healPlayer(amt);
         }
       }
-      if (z.remaining <= 0) this.zones.splice(i, 1);
+      if (z.remaining <= 0) {
+        if (z.expireMult && z.expireMult > 0) {
+          const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
+          const burstDmg = Math.round(host.atk * z.expireMult);
+          const hits = hitHitbox(host, z.x, z.y, 1, box, burstDmg, true);
+          for (const tg of hits) this.detonateSpiritBrand(tg, host);
+          if (z.vfxId) host.fx.castVfx?.({ kind: 'impact', vfxId: z.vfxId, x: z.x, y: z.y });
+          host.fx.ring(z.x, z.y - 20, z.fx.radius * 0.9, z.color);
+          host.fx.text(z.x, z.y - 110, '정화 폭발!', SCRIPTURE_TEXT_COLOR);
+        }
+        this.zones.splice(i, 1);
+      }
     }
 
     if (this.channel) {
@@ -648,6 +727,7 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
       const count = (volley.hitCounts.get(tg.id) ?? 0) + 1;
       volley.hitCounts.set(tg.id, count);
       if (markApply) rt.applyMark(tg, markApply, host);
+      if (def.fx?.priestSchool === 'scripture') rt.detonateSpiritBrand(tg, host);
       if (volley.extraMark && !volley.extraMarkStruck.has(tg.id)) {
         volley.extraMarkStruck.add(tg.id);
         rt.applyMark(tg, volley.extraMark, host);
@@ -667,13 +747,15 @@ function castHitboxSkill(
   color: number,
   crit: boolean,
   boost: { dmgMult: number; extraMark?: SkillMarkApply } | null,
+  priestDmgMult = 1,
+  grantSpiritBrand = false,
 ) {
   const box = def.hitbox!;
   const fx = def.fx ?? {};
   const { x: px, y: py, facing: f } = host.player();
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
-  const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1));
+  const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
   const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: box, hits, intervalSec: interval, color });
@@ -694,6 +776,7 @@ function castHitboxSkill(
     dmg: splitDamage(total, hits, 0),
     crit,
     extraMark: boost?.extraMark,
+    grantSpiritBrand,
     struck: new Set(),
   };
   rt.resolvePulse(base, host);
@@ -710,9 +793,34 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
   // A primed crit (검사 그림자 회피) or next-skill boost (큐피드 발레 스텝) applies to the next non-reposition skill.
   const crit = def.kind !== 'reposition' && rt.takePrimedCrit();
   const boost = def.kind !== 'reposition' ? rt.takePrimedBoost() : null;
-  const dmg = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1));
-  const t = host.tuning;
   const fx = def.fx ?? {};
+
+  // Priest 1:1 alternation: [성서] consumes [참회] and grants [악령 개방]; [악령] consumes [악령 개방] and grants [참회]; [복합] ignores both.
+  let priestDmgMult = 1;
+  let priestHealPct = def.powerMultiplier;
+  let grantSpiritBrand = false;
+  if (fx.priestSchool === 'scripture') {
+    if (rt.consumePenance()) {
+      priestDmgMult = 1.25;
+      if (def.kind === 'heal') priestHealPct = 0.4;
+    }
+    rt.grantSpiritOpen();
+    host.fx.text(px, py - 134, '악령 개방!', SPIRIT_TEXT_COLOR);
+  } else if (fx.priestSchool === 'spirit') {
+    if (rt.consumeSpiritOpen()) {
+      priestDmgMult = 1.3;
+      if (def.id === 'healer_w') grantSpiritBrand = true;
+    }
+    rt.grantPenance();
+    host.fx.text(px, py - 134, '참회!', SCRIPTURE_TEXT_COLOR);
+  }
+  if (fx.shieldSec) {
+    host.setShield(fx.shieldSec);
+    host.fx.text(px, py - 134, '봉인 보호막!', SCRIPTURE_TEXT_COLOR);
+  }
+
+  const dmg = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
+  const t = host.tuning;
   const clampX = (x: number) => Math.max(t.dashMargin, Math.min(host.arenaW - t.dashMargin, x));
 
   rt.forceCrit = crit;
@@ -721,10 +829,14 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
       case 'heal':
       case 'shield': {
         audioManager.playHeal();
-        const healAmt = Math.round(host.maxHp * def.powerMultiplier);
+        const healAmt = Math.round(host.maxHp * (def.kind === 'heal' ? priestHealPct : def.powerMultiplier));
         if (healAmt > 0) host.healPlayer(healAmt);
-        if (def.kind === 'shield') host.setShield(4.5);
-        host.fx.ring(px, py - 30, 92, color);
+        if (def.kind === 'shield') host.setShield(fx.shieldSec ?? 4.5);
+        const shown =
+          !!fx.vfxId &&
+          !!def.hitbox &&
+          showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: def.hitbox, hits: 1, intervalSec: 0.2, color });
+        if (!shown) host.fx.ring(px, py - 30, 92, color);
         break;
       }
       case 'projectile': {
@@ -760,7 +872,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
       }
       case 'burst_aoe': {
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit, boost);
+          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand);
           break;
         }
         audioManager.playMagic();
@@ -795,6 +907,14 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         // 발레 스텝 / 회피는 진행 중인 채널링(피루엣 사격 등)을 즉시 끊는다.
         rt.cancelChannel();
         audioManager.playMagic();
+        // 붕대 결박: strike & stun targets at the origin before retreating.
+        if (def.powerMultiplier > 0 && def.hitbox) {
+          const hits = hitHitbox(host, px, py, f, def.hitbox, dmg, true);
+          for (const tg of hits) {
+            if (fx.cc) rt.applyCc(tg, fx.cc, host);
+            if (fx.priestSchool === 'spirit') rt.detonateSpiritBrand(tg, host);
+          }
+        }
         const move = fx.move;
         if (move) {
           let dir: 1 | -1 = move.dir === 'forward' ? f : (-f as 1 | -1);
@@ -842,7 +962,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
       }
       case 'nova': {
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit, boost);
+          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand);
           break;
         }
         audioManager.playMagic();
@@ -855,7 +975,10 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
       }
       case 'zone': {
         audioManager.playMagic();
-        if (fx.zone) placeZone(fx.zone, px, py, host, rt, color, fx.vfxId);
+        if (fx.zone) {
+          const expireMult = fx.zone.expireMult ? fx.zone.expireMult * priestDmgMult : undefined;
+          placeZone(fx.zone, px, py, host, rt, color, fx.vfxId, expireMult);
+        }
         break;
       }
       case 'launch': {
@@ -919,7 +1042,16 @@ export function castCounterStrike(def: ClassSkillDef, host: SkillHost, rt: Skill
   host.hitInRadius(px + f * 40, py, def.range, Math.round(host.atk * def.powerMultiplier), true);
 }
 
-function placeZone(zone: SkillZoneFx, px: number, py: number, host: SkillHost, rt: SkillRuntime, color: number, vfxId?: SkillVfxId) {
+function placeZone(
+  zone: SkillZoneFx,
+  px: number,
+  py: number,
+  host: SkillHost,
+  rt: SkillRuntime,
+  color: number,
+  vfxId?: SkillVfxId,
+  expireMult?: number,
+) {
   const p = host.player();
   let x = p.x;
   let y = p.y;
@@ -933,6 +1065,6 @@ function placeZone(zone: SkillZoneFx, px: number, py: number, host: SkillHost, r
   const shown =
     !!vfxId &&
     showVfx(host, { kind: 'zone', vfxId, x, y, radius: zone.radius, radiusZ: zone.radius * ZONE_Y_RATIO, sec: zone.sec, tickSec: zone.tickSec });
-  rt.addZone(x, y, zone, color, shown);
+  rt.addZone(x, y, zone, color, shown, expireMult, vfxId);
   if (!shown) host.fx.ring(x, y - 10, zone.radius * 0.9, color);
 }

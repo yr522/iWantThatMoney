@@ -130,6 +130,14 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
                   <Sparkles className="w-4 h-4 text-[#FDE68A]" />
                   큐피드 스킬 연습장
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('healer')}
+                  className="px-4 py-2.5 rounded-xl bg-[#27272A]/95 hover:bg-[#3F3F46] border border-[#C5A96A]/80 text-[#F4F1EA] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Heart className="w-4 h-4 text-[#4ADE80]" />
+                  프리스트 스킬 연습장
+                </button>
               </>
             )}
             {existingProfile && (

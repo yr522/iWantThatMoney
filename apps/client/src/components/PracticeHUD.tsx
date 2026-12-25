@@ -45,7 +45,12 @@ function shortSkillName(name: string): string {
     .replace('심장 관통: 매듭 절단', '심장 관통')
     .replace('붉은 매듭 화살', '매듭 화살')
     .replace('리본 휘감기', '리본 감기')
-    .replace('피루엣 사격', '피루엣');
+    .replace('피루엣 사격', '피루엣')
+    .replace('성서의 구절', '성서 구절')
+    .replace('악령의 손아귀', '악령 손아귀')
+    .replace('금서의 봉인식', '봉인식(궁)')
+    .replace('성서의 기도', '성서 기도')
+    .replace('침묵의 성역', '침묵 성역');
 }
 
 export const PracticeHUD: React.FC<Props> = ({

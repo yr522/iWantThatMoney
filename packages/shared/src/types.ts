@@ -299,9 +299,13 @@ export interface SkillZoneFx {
   dmgTakenMult?: number;
   /** player damage multiplier inside (e.g. 1.1 = +10%) */
   atkMult?: number;
+  /** purification burst damage multiplier when the zone expires (침묵의 성역 ×1.8) */
+  expireMult?: number;
   /** mark applied to every target a damage tick hits */
   markApply?: SkillMarkApply;
 }
+
+export type PriestSchool = 'scripture' | 'spirit' | 'hybrid';
 
 /**
  * Effect parameters for the P2 skill kinds (docs/13 §3-2). Every field is optional and only read by the
@@ -322,6 +326,10 @@ export interface SkillFx {
   nextSkillCritSec?: number;
   /** next non-reposition skill damage multiplier and optional extra mark application (발레 스텝) */
   nextSkillBoost?: { sec: number; dmgMult: number; extraMark?: SkillMarkApply };
+  /** priest 1:1 alternation school ([성서] / [악령] / [복합]) */
+  priestSchool?: PriestSchool;
+  /** shield duration granted by the skill (금서의 봉인식 4s) */
+  shieldSec?: number;
   /** projectile kind: `count` shots; `splitTotal` divides the TOTAL multiplier evenly; `staggerSec` between shots */
   projectiles?: {
     count: number;
@@ -354,7 +362,13 @@ export type SkillVfxId =
   | 'cupid_heart_pierce'
   | 'cupid_ballet_step'
   | 'cupid_ribbon_wrap'
-  | 'cupid_pirouette';
+  | 'cupid_pirouette'
+  | 'priest_verse'
+  | 'priest_grasp'
+  | 'priest_seal_rite'
+  | 'priest_bandage'
+  | 'priest_prayer'
+  | 'priest_sanctuary';
 
 export type ClassSkillKind =
   | 'melee_aoe'

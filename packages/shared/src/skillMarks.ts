@@ -2,7 +2,7 @@
  * Per-target skill marks (마녀 [향기]). Pure and scene-independent: the skill runtime owns one tracker,
  * scenes only read it to draw pips.
  */
-export type SkillMarkId = 'fragrance' | 'red_knot';
+export type SkillMarkId = 'fragrance' | 'red_knot' | 'spirit_brand';
 
 export interface SkillMarkApply {
   id: SkillMarkId;

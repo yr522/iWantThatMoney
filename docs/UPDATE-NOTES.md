@@ -5,6 +5,16 @@
 
 ---
 
+### 2026-12-25 · 봉인 사제(프리스트) 리메이크 2·3단계: 성서↔악령 교대 순환 · 악령 낙인 · SolarisVFX 2D/3D · 3D 연습장 (`work/priest-remake-vfx`)
+
+> 작업 브랜치 `work/priest-remake-vfx` (`work/cupid-remake-vfx` 기반). **`main` 미반영, 배포 안 함**(유저 승인 대기). DB 변경 없음. 수치: [11-season0 §29](./11-season0-balance-and-economy-spec.md).
+
+- **봉인 사제(구 치유사, `classId: 'healer'`)**: 클래스 id `healer`와 스킬 id(`healer_q`~`healer_c`)는 기존 저장 호환을 위해 유지하고 이름·역할·색·6스킬을 승인된 v3로 교체(유일한 서포터 + 솔플 서브딜, **받피감 0%**). 기본 능력치 HP 180 · MP 145 · ATK 23 · DEF 11.
+- **1:1 교대 순환(`skillRuntime.ts`)**: `[성서]` 사용 시 6초간 `[악령 개방]`(다음 `[악령]` 피해 +30%, `악령의 손아귀` 적중 시 본인 전용 1회성 `[악령 낙인]` ×0.45 부여), `[악령]` 사용 시 6초간 `[참회]`(다음 `[성서]` 공격 피해 +25% / 회복량 34%→40%). 궁극기 `[복합]`(`금서의 봉인식`)은 교대 버프 비간섭.
+- **이펙트(`priestVfx.ts`)**: 큐피드 v2에서 검증된 **연속 3D 곡면 리본/붕대 스트립(`buildRibbonStrip`)** 구조를 채택해 모노톤·저채도 금색·불길한 녹색 컨셉의 7종 이펙트 구현(성서의 구절 · 악령의 손아귀 · 금서의 봉인식 · 붕대 결박 · 성서의 기도 · 침묵의 성역 5초 + 정화 폭발 · 악령 낙인 폭발). 십자가(`✚`), 떠다니는 성서 페이지, `✦` 반짝이 및 반투명 3D 셸·XZ 바닥 성인(聖印) 포함.
+- **3D 연습장(`/?practice=priest`)**: `Practice3DScene`/`PracticeHUD`/타이틀 화면 `"프리스트 스킬 연습장"` 버튼 연동, 적 머리 위 녹색 `◈` `[악령 낙인]` 표시.
+- **검증**: 공용 빌드, 클라이언트 테스트 **110/110**(신규 `priestCombat.test.ts` 6개 + 큐피드 6개 + 마녀 21개 포함), 클라이언트 빌드(`dist/assets/priestVfx-DWSvKqbH.js`), 로컬/Cloudflare 터널(`/?practice=priest`) HTTP 200. 실기 브라우저 QA(`844×390` 가로 · `390×844` 세로, 컷인 OFF) 콘솔·WebGL·네트워크 오류 **0건**, `악령 개방!` · `참회!` · `◈` 녹색 표식 · `낙인 폭발!` · `기절` 및 3D 앞뒤 가림 확인.
+
 ### 2026-12-25 · 큐피드(궁수) 리메이크 2·3단계: 붉은 매듭 · 발레 리듬 · SolarisVFX 2D/3D · 모바일 3D 연습장 (`work/cupid-remake-vfx`)
 
 > 작업 브랜치 `work/cupid-remake-vfx` (`work/witch-remake-vfx` 기반). **`main` 미반영, 배포 안 함**(유저 승인 대기). DB 변경 없음. 수치: [11-season0 §28](./11-season0-balance-and-economy-spec.md).

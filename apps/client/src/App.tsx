@@ -86,25 +86,27 @@ function getPracticeParam(): StarterClassId | null {
   const raw = new URLSearchParams(window.location.search).get('practice')?.toLowerCase();
   if (raw === 'witch' || raw === 'mage' || raw === '1') return 'mage';
   if (raw === 'cupid' || raw === 'archer' || raw === '2') return 'archer';
+  if (raw === 'priest' || raw === 'healer' || raw === '3') return 'healer';
   return null;
 }
 
 function createPracticeProfile(classId: StarterClassId): CharacterProfile {
   const cls = STARTER_CLASSES[classId];
   const isCupid = classId === 'archer';
+  const isPriest = classId === 'healer';
   const base = createStarterProfile({
     id: `practice_${classId}`,
-    nickname: classId === 'mage' ? '마녀 테스터' : isCupid ? '큐피드 테스터' : `${cls.name} 테스터`,
+    nickname: classId === 'mage' ? '마녀 테스터' : isCupid ? '큐피드 테스터' : isPriest ? '사제 테스터' : `${cls.name} 테스터`,
     bio: '스킬 연습장용 임시 캐릭터',
     classId,
     appearance: {
-      hairStyle: isCupid ? 'short_tousled' : 'long_straight',
+      hairStyle: isCupid ? 'short_tousled' : isPriest ? 'layered_bob' : 'long_straight',
       outfit: cls.defaultOutfit,
       weapon: cls.defaultWeapon,
       accessory: starterAccessory(classId),
       skinColor: '#FDE8D7',
-      hairColor: isCupid ? '#E8B868' : '#D8CEF0',
-      eyeColor: isCupid ? '#B45309' : '#6D28D9',
+      hairColor: isCupid ? '#E8B868' : isPriest ? '#E5E7EB' : '#D8CEF0',
+      eyeColor: isCupid ? '#B45309' : isPriest ? '#A1824A' : '#6D28D9',
       outfitPrimary: cls.defaultPrimary,
       outfitSecondary: cls.defaultSecondary,
       accentColor: cls.defaultAccent,

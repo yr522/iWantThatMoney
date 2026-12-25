@@ -15,6 +15,7 @@
 - **이펙트(`cupidVfx.ts`)**: SolarisVFX 파이프라인(2D `SolarisVfxOverlay` + 3D `SolarisVfx3D` Depth Prepass) 공용으로 7종(하트 연사·충돌, 붉은 매듭 화살, 심장 관통: 매듭 절단, 발레 스텝, 리본 휘감기, 피루엣 사격, 매듭 절단 폭발) 제작. 3D(`ctx.is3D`)에서는 바닥 링·문장을 XZ 바닥(`y = 2`)에 눕히고 리본·화살·파편은 실제 Z 깊이를 써서 앞뒤 가림이 맞물리도록 구현.
 - **3D 스킬 연습장(`/?practice=cupid`)**: `Practice3DScene`/`PracticeScene`/`PracticeHUD`에 큐피드 연결(단축 버튼 `하트 연사 / 매듭 화살 / 심장 관통 / 발레 스텝 / 리본 감기 / 피루엣`), 타이틀 화면에 `"큐피드 스킬 연습장"` 버튼 추가.
 - **검증**: 공용 빌드, 클라이언트 테스트 **104/104**(신규 `cupidCombat.test.ts` 6개 + 기존 `witchCombat.test.ts` 21개 포함), 클라이언트 빌드(`dist/assets/cupidVfx-CJFqIVZ3.js`), `npm run test:private` 전체 통과. 로컬/Cloudflare 터널(`/?practice=cupid`) HTTP 200. 실기 브라우저 QA(`844×390` 가로 · `390×844` 세로, 컷인 OFF)에서 콘솔·WebGL·네트워크 오류 **0건**, 바닥 링 XZ 밀착 및 뒤쪽 빔/리본 Depth 가림, 3단계 `♥♥♥` 골드 전환, `매듭 절단! ×3`·`1035!` 확인.
+- **VFX 리본·연출 개선(피드백 반영)**: 끊어진 짧은 조각(컨페티 느낌)을 동적 `BufferGeometry` 기반 **연속 3D 곡면 리본 스트립(`buildRibbonStrip`)**으로 전면 교체해, 반투명 3D 셸(가로 튜브·테이퍼드 콘·모래시계·구·S곡선) 외곽을 따라 자연스럽게 감기도록 구현. 모든 스킬에 반짝이 `✦`(`sparkleGeo`)와 떠다니는 하트 `♥`(`heartGeo`)를 추가하고, 연출 시간을 확대(`충돌 0.34→0.62s`, `발레 스텝 0.52→0.95s`, `리본 휘감기 0.56→1.05s`, `심장 관통 0.72→1.25s`, `피루엣 ~1.55s`, `매듭 절단 0.48→0.90s`). 실기 QA 재확인 결과 콘솔/WebGL/네트워크 오류 **0건**, 앞뒤 가림·연속 리본·하트/반짝이 가독성 확인(`dist/assets/cupidVfx-TS6O_TEK.js`).
 
 ### 2026-12-25 · 마녀 리메이크 2·3단계: 2.5D 판정 · 향기 표식 · SolarisVFX 이펙트 (`work/witch-remake-vfx`)
 

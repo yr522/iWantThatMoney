@@ -6,9 +6,13 @@ import type { VfxContext, VfxEffect } from './witchVfx';
  * 큐피드 (Cupid) procedural skill effects for SolarisVFX (2D overlay & 3D PerspectiveCamera).
  *
  * Palette from concept art: crimson / rose / coral / pink / blush / pastel gold / white / dark rose ink.
- * 1st-job restrained scale: crisp small hearts, silk ribbons, feathers and ballet floor rings (no giant wings).
- * In 3D (`ctx.is3D`), ground circles lie flat on the XZ floor (`rotation.x = -Math.PI / 2`, `y = 2`),
- * while ribbons, arrows, feathers and heart bursts occupy true 3D Z depth (`× 1.35`).
+ * 1st-job restrained scale: continuous flowing silk ribbons wrapping invisible 3D shells (cylinder,
+ * tapered cone, hourglass, lance tube, sphere), floating hearts (♥), twinkling 4-point sparkles (✦),
+ * soft feathers and flat ballet floor rings.
+ *
+ * In 3D (`ctx.is3D`), ground rings/disks lie flat on the XZ floor (`rotation.x = -Math.PI / 2`, `y = 2`),
+ * while ribbons, arrows, feathers, hearts and sparkles occupy true 3D Z depth (`× 1.35`) so the back half
+ * of every helical ribbon naturally occludes behind Cupid and dummies via SolarisVfx3D's depth prepass.
  */
 export const CUPID_COLORS = {
   ink: 0x2a0a14,
@@ -26,6 +30,10 @@ const TAU = Math.PI * 2;
 const Z_STRETCH = 1.35;
 const clamp = THREE.MathUtils.clamp;
 const ease = (t: number) => 1 - (1 - clamp(t, 0, 1)) ** 3;
+const easeInOut = (t: number) => {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
+};
 const fadeOut = (t: number, start: number, end: number) => 1 - clamp((t - start) / Math.max(1e-4, end - start), 0, 1);
 
 function rng(seed: number) {
@@ -59,6 +67,10 @@ function mesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, color: number, 
   return m;
 }
 
+function setMatOpacity(obj: THREE.Mesh, op: number) {
+  (obj.material as THREE.MeshBasicMaterial).opacity = clamp(op, 0, 1);
+}
+
 /** Small crisp heart pointing right (+X) or up (+Y). */
 function heartGeo(size: number, pointRight = false) {
   const s = new THREE.Shape();
@@ -75,24 +87,98 @@ function heartGeo(size: number, pointRight = false) {
   return new THREE.ShapeGeometry(s, 8);
 }
 
-/** Flat tapered ribbon segment. */
-function ribbonGeo(len: number, wStart: number, wEnd: number) {
+/** Crisp 4-point twinkling star sparkle (✦). */
+function sparkleGeo(size: number) {
   const s = new THREE.Shape();
-  s.moveTo(0, -wStart / 2);
-  s.lineTo(len, -wEnd / 2);
-  s.lineTo(len, wEnd / 2);
-  s.lineTo(0, wStart / 2);
-  s.closePath();
-  return new THREE.ShapeGeometry(s);
+  const r = size;
+  const k = size * 0.24;
+  s.moveTo(0, r);
+  s.quadraticCurveTo(k * 0.6, k * 0.6, r * 0.92, 0);
+  s.quadraticCurveTo(k * 0.6, -k * 0.6, 0, -r);
+  s.quadraticCurveTo(-k * 0.6, -k * 0.6, -r * 0.92, 0);
+  s.quadraticCurveTo(-k * 0.6, k * 0.6, 0, r);
+  return new THREE.ShapeGeometry(s, 4);
 }
 
-/** Simple soft feather blade pointing +Y. */
+/** Soft feather blade pointing +Y. */
 function featherGeo(len: number, wid: number) {
   const s = new THREE.Shape();
   s.moveTo(0, 0);
   s.quadraticCurveTo(wid, len * 0.45, 0, len);
   s.quadraticCurveTo(-wid * 0.65, len * 0.5, 0, 0);
   return new THREE.ShapeGeometry(s, 6);
+}
+
+/** Taper profile: silky narrow ends, fuller center. */
+const silkTaper = (u: number, maxW: number) => maxW * Math.sin(clamp(u, 0, 1) * Math.PI) ** 0.55;
+
+type Vec3 = [number, number, number];
+
+interface RibbonStrip {
+  mesh: THREE.Mesh;
+  /** Recomputes ribbon strip vertices in-place along `curve(u)` (`u` in [0, 1]). */
+  setCurve(curve: (u: number) => Vec3, halfWidth: (u: number) => number, sideDir?: (u: number) => Vec3): void;
+  setOpacity(op: number): void;
+}
+
+/**
+ * Dynamic continuous triangle-strip silk ribbon (zero per-frame geometry allocations).
+ * `sideDir(u)` sets the ribbon surface's width axis (e.g. cylinder tangent/up so it hugs a 3D shell).
+ */
+function buildRibbonStrip(parent: THREE.Object3D, segs: number, color: number, opacity = 0.92, order = 3): RibbonStrip {
+  const count = segs + 1;
+  const positions = new Float32Array(count * 2 * 3);
+  const indices: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, b, c, b, d, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  const attr = new THREE.BufferAttribute(positions, 3);
+  attr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', attr);
+  geo.setIndex(indices);
+
+  const m = mesh(parent, geo, color, opacity, order);
+
+  const setCurve = (
+    curve: (u: number) => Vec3,
+    halfWidth: (u: number) => number,
+    sideDir?: (u: number) => Vec3,
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const u = i / segs;
+      const [px, py, pz] = curve(u);
+      const hw = halfWidth(u);
+      let sx = 0;
+      let sy = 1;
+      let sz = 0;
+      if (sideDir) {
+        [sx, sy, sz] = sideDir(u);
+        const len = Math.hypot(sx, sy, sz) || 1;
+        sx /= len;
+        sy /= len;
+        sz /= len;
+      }
+      const idx = i * 6;
+      positions[idx] = px - sx * hw;
+      positions[idx + 1] = py - sy * hw;
+      positions[idx + 2] = pz - sz * hw;
+      positions[idx + 3] = px + sx * hw;
+      positions[idx + 4] = py + sy * hw;
+      positions[idx + 5] = pz + sz * hw;
+    }
+    attr.needsUpdate = true;
+  };
+
+  return {
+    mesh: m,
+    setCurve,
+    setOpacity: (op) => setMatOpacity(m, op),
+  };
 }
 
 /** Flat floor ring helper for both 2D squash and 3D XZ ground plane. */
@@ -105,7 +191,7 @@ function floorRing(
   is3D: boolean,
   order = -2,
 ) {
-  const m = mesh(parent, new THREE.RingGeometry(inner, outer, 32), color, opacity, order);
+  const m = mesh(parent, new THREE.RingGeometry(inner, outer, 36), color, opacity, order);
   if (is3D) {
     m.rotation.x = -Math.PI / 2;
     m.position.y = 2;
@@ -115,9 +201,9 @@ function floorRing(
   return m;
 }
 
-/** Returns a flat ground ellipse/circle disk. */
+/** Flat floor disk helper. */
 function floorDisk(parent: THREE.Object3D, r: number, color: number, opacity: number, is3D: boolean, order = -3) {
-  const m = mesh(parent, new THREE.CircleGeometry(r, 28), color, opacity, order);
+  const m = mesh(parent, new THREE.CircleGeometry(r, 32), color, opacity, order);
   if (is3D) {
     m.rotation.x = -Math.PI / 2;
     m.position.y = 1.5;
@@ -127,69 +213,190 @@ function floorDisk(parent: THREE.Object3D, r: number, color: number, opacity: nu
   return m;
 }
 
-function setMatOpacity(obj: THREE.Mesh, op: number) {
-  (obj.material as THREE.MeshBasicMaterial).opacity = op;
+interface FloatingAccent {
+  m: THREE.Mesh;
+  x0: number;
+  y0: number;
+  z0: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  freq: number;
+  baseScale: number;
+  isSparkle: boolean;
+}
+
+function makeSparkleCluster(
+  parent: THREE.Object3D,
+  count: number,
+  seed: number,
+  is3D: boolean,
+  place: (i: number, rand: () => number) => {
+    x: number;
+    y: number;
+    z: number;
+    vx?: number;
+    vy?: number;
+    vz?: number;
+    size?: number;
+    color?: number;
+    isHeart?: boolean;
+  },
+): FloatingAccent[] {
+  const rand = rng(seed);
+  const items: FloatingAccent[] = [];
+  for (let i = 0; i < count; i++) {
+    const p = place(i, rand);
+    const isSparkle = !p.isHeart;
+    const size = p.size ?? (isSparkle ? 8 + rand() * 5 : 9 + rand() * 5);
+    const color = p.color ?? (isSparkle ? (i % 2 === 0 ? C.white : C.gold) : i % 2 === 0 ? C.rose : C.pink);
+    const m = mesh(parent, isSparkle ? sparkleGeo(size) : heartGeo(size), color, 0.95, 5);
+    m.position.set(p.x, p.y, is3D ? p.z : 0);
+    items.push({
+      m,
+      x0: p.x,
+      y0: p.y,
+      z0: is3D ? p.z : 0,
+      vx: p.vx ?? 0,
+      vy: p.vy ?? 24 + rand() * 28,
+      vz: is3D ? p.vz ?? 0 : 0,
+      phase: rand() * TAU,
+      freq: 6 + rand() * 6,
+      baseScale: 0.9 + rand() * 0.35,
+      isSparkle,
+    });
+  }
+  return items;
+}
+
+function updateAccents(items: FloatingAccent[], t: number, lifeRatio: number, fade: number) {
+  for (const a of items) {
+    a.m.position.set(
+      a.x0 + a.vx * lifeRatio + Math.sin(t * 2.5 + a.phase) * 5,
+      a.y0 + a.vy * lifeRatio,
+      a.z0 + a.vz * lifeRatio,
+    );
+    const twinkle = a.isSparkle
+      ? 0.45 + 0.85 * Math.abs(Math.sin(t * a.freq + a.phase))
+      : 0.78 + 0.28 * Math.sin(t * 5 + a.phase);
+    a.m.scale.setScalar(a.baseScale * twinkle);
+    if (!a.isSparkle) a.m.rotation.z = Math.sin(t * 3.2 + a.phase) * 0.25;
+    setMatOpacity(a.m, (a.isSparkle ? 0.98 : 0.92) * fade);
+  }
 }
 
 // ------------------------------------------------------------------ projectile: 하트 연사 / 붉은 매듭 화살
 
-function heartArrow(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, _ctx: VfxContext): VfxEffect {
+function heartArrow(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   root.scale.x = ev.facing;
-
+  const is3D = !!ctx.is3D;
   const isKnot = ev.vfxId === 'cupid_red_knot';
-  const shaftLen = isKnot ? 52 : 34;
-  const shaft = mesh(root, new THREE.PlaneGeometry(shaftLen, isKnot ? 6 : 4), isKnot ? C.crimson : C.gold, 0.95, 2);
+
+  const shaftLen = isKnot ? 58 : 38;
+  const arrowGroup = new THREE.Group();
+  root.add(arrowGroup);
+
+  const shaft = mesh(arrowGroup, new THREE.PlaneGeometry(shaftLen, isKnot ? 6.5 : 4.5), isKnot ? C.crimson : C.gold, 0.96, 2);
   shaft.position.x = -shaftLen * 0.45;
-  const glow = mesh(root, new THREE.PlaneGeometry(shaftLen + 14, isKnot ? 16 : 10), isKnot ? C.rose : C.pink, 0.45, 1);
+  const glow = mesh(arrowGroup, new THREE.PlaneGeometry(shaftLen + 18, isKnot ? 18 : 11), isKnot ? C.rose : C.pink, 0.48, 1);
   glow.position.x = -shaftLen * 0.5;
 
-  const head = mesh(root, heartGeo(isKnot ? 19 : 13, true), isKnot ? C.crimson : C.rose, 1, 3);
-  head.position.x = 6;
-  const core = mesh(root, heartGeo(isKnot ? 11 : 7, true), C.white, 0.95, 4);
-  core.position.x = 7;
+  const head = mesh(arrowGroup, heartGeo(isKnot ? 22 : 15, true), isKnot ? C.crimson : C.rose, 1, 3);
+  head.position.x = 7;
+  const core = mesh(arrowGroup, heartGeo(isKnot ? 12 : 8, true), C.white, 0.95, 4);
+  core.position.x = 8;
 
-  // Fletching feathers
-  const f1 = mesh(root, featherGeo(14, 5), C.blush, 0.9, 2);
-  f1.position.set(-shaftLen + 8, 2, 0);
+  const f1 = mesh(arrowGroup, featherGeo(15, 5.5), C.blush, 0.92, 2);
+  f1.position.set(-shaftLen + 10, 2, 0);
   f1.rotation.z = Math.PI * 0.62;
-  const f2 = mesh(root, featherGeo(14, 5), C.pink, 0.9, 2);
-  f2.position.set(-shaftLen + 8, -2, 0);
+  const f2 = mesh(arrowGroup, featherGeo(15, 5.5), C.pink, 0.92, 2);
+  f2.position.set(-shaftLen + 10, -2, 0);
   f2.rotation.z = Math.PI * 0.38;
 
-  // Trailing silk ribbons for 붉은 매듭 화살
-  const tails: THREE.Mesh[] = [];
-  if (isKnot) {
-    for (let i = 0; i < 4; i++) {
-      const seg = mesh(root, ribbonGeo(18, 6 - i * 0.9, 4.5 - i * 0.8), i % 2 === 0 ? C.crimson : C.rose, 0.88 - i * 0.14, 1);
-      seg.position.set(-shaftLen + 4 - i * 15, 0, 0);
-      tails.push(seg);
-    }
-  }
+  // Long continuous silk ribbons trailing gracefully behind the arrow
+  const tailLen = isKnot ? 165 : 82;
+  const mainTail = buildRibbonStrip(root, isKnot ? 30 : 18, isKnot ? C.crimson : C.pink, 0.9, 2);
+  const goldTail = buildRibbonStrip(root, isKnot ? 24 : 14, isKnot ? C.gold : C.blush, 0.85, 3);
+
+  const accents = makeSparkleCluster(root, isKnot ? 10 : 6, ev.x + ev.y, is3D, (i, rand) => ({
+    x: -i * (isKnot ? 16 : 12),
+    y: (rand() - 0.5) * (isKnot ? 28 : 18),
+    z: (rand() - 0.5) * (isKnot ? 24 : 12),
+    vy: 14 + rand() * 20,
+    size: i % 3 === 0 ? 10 : 7.5,
+    isHeart: i % 3 === 0,
+    color: i % 3 === 0 ? C.rose : i % 2 === 0 ? C.white : C.gold,
+  }));
 
   const speed = Math.abs(ev.vx);
   const startX = ev.x;
-  const dur = Math.max(0.12, ev.life);
+  const flightDur = Math.max(0.14, ev.life);
+  const totalDur = flightDur + 0.34;
 
   return {
     root,
-    duration: dur + 0.08,
+    duration: totalDur,
     update(t) {
-      const travel = Math.min(dur, t) * speed * ev.facing;
-      root.position.x = startX + travel;
-      const op = fadeOut(t, dur - 0.05, dur + 0.08);
-      setMatOpacity(shaft, 0.95 * op);
-      setMatOpacity(glow, 0.45 * op);
-      setMatOpacity(head, op);
-      setMatOpacity(core, 0.95 * op);
-      setMatOpacity(f1, 0.9 * op);
-      setMatOpacity(f2, 0.9 * op);
-      tails.forEach((seg, i) => {
-        seg.position.y = Math.sin(t * 22 - i * 1.15) * (4 + i * 2);
-        seg.rotation.z = Math.cos(t * 22 - i * 1.15) * 0.25 + Math.PI;
-        setMatOpacity(seg, (0.88 - i * 0.14) * op);
-      });
+      const traveled = Math.min(flightDur, t) * speed;
+      const headX = traveled;
+      arrowGroup.position.x = headX;
+      const arrowOp = fadeOut(t, flightDur - 0.04, flightDur + 0.14);
+      setMatOpacity(shaft, 0.96 * arrowOp);
+      setMatOpacity(glow, 0.48 * arrowOp);
+      setMatOpacity(head, arrowOp);
+      setMatOpacity(core, 0.95 * arrowOp);
+      setMatOpacity(f1, 0.92 * arrowOp);
+      setMatOpacity(f2, 0.92 * arrowOp);
+
+      const tailOp = fadeOut(t, flightDur - 0.02, totalDur);
+      const waveAmp = isKnot ? 13 : 7;
+      mainTail.setCurve(
+        (u) => {
+          const back = u * tailLen;
+          const x = headX - 10 - back;
+          const a = t * 11 - u * 5.2;
+          return [
+            x,
+            Math.sin(a) * waveAmp * (0.25 + u * 0.85),
+            is3D ? Math.cos(a) * waveAmp * 0.9 * (0.2 + u * 0.9) : 0,
+          ];
+        },
+        (u) => silkTaper(u, isKnot ? 7.5 : 4.2) * (0.35 + (1 - u) * 0.65),
+        (u) => {
+          const a = t * 11 - u * 5.2;
+          return [0, Math.cos(a), is3D ? -Math.sin(a) : 0];
+        },
+      );
+      mainTail.setOpacity(0.9 * tailOp);
+
+      goldTail.setCurve(
+        (u) => {
+          const back = u * tailLen * 0.82;
+          const x = headX - 6 - back;
+          const a = t * 13 - u * 6.0 + Math.PI * 0.85;
+          return [
+            x,
+            Math.sin(a) * (waveAmp * 0.8) * (0.2 + u * 0.9),
+            is3D ? Math.cos(a) * (waveAmp * 0.75) * (0.2 + u * 0.9) : 0,
+          ];
+        },
+        (u) => silkTaper(u, isKnot ? 3.8 : 2.5),
+        () => [0, 1, 0],
+      );
+      goldTail.setOpacity(0.84 * tailOp);
+
+      // Accents trail behind the moving arrowhead
+      root.position.x = startX;
+      for (let i = 0; i < accents.length; i++) {
+        const ac = accents[i];
+        const frac = i / Math.max(1, accents.length);
+        const ax = Math.max(0, headX - frac * tailLen * 0.85);
+        ac.x0 = ax;
+      }
+      updateAccents(accents, t, clamp(t / totalDur, 0, 1), tailOp);
     },
   };
 }
@@ -198,33 +405,64 @@ function heartArrow(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, _ctx: Vf
 
 function cupidImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, ctx.is3D ? 42 : -ev.y + 42, 0);
+  root.position.set(ev.x, ctx.is3D ? 44 : -ev.y + 44, 0);
+  const is3D = !!ctx.is3D;
   const isKnot = ev.vfxId === 'cupid_red_knot';
-  const ring = mesh(root, new THREE.RingGeometry(8, isKnot ? 16 : 12, 20), isKnot ? C.crimson : C.pink, 0.95, 2);
-  const heart = mesh(root, heartGeo(isKnot ? 24 : 16), isKnot ? C.rose : C.coral, 0.95, 3);
-  const sparks: Array<{ m: THREE.Mesh; vx: number; vy: number; vz: number }> = [];
-  const rand = rng(ev.x + ev.y * 1.7);
-  for (let i = 0; i < (isKnot ? 8 : 5); i++) {
-    const a = (i / (isKnot ? 8 : 5)) * TAU + rand() * 0.4;
-    const sp = mesh(root, ribbonGeo(10, 3.5, 1), i % 2 === 0 ? C.gold : C.rose, 0.9, 2);
-    sp.rotation.z = a;
-    sparks.push({ m: sp, vx: Math.cos(a) * (80 + rand() * 70), vy: Math.sin(a) * (80 + rand() * 60), vz: ctx.is3D ? (rand() - 0.5) * 90 : 0 });
-  }
-  const dur = 0.34;
+
+  const ring = mesh(root, new THREE.RingGeometry(10, isKnot ? 18 : 13, 24), isKnot ? C.crimson : C.pink, 0.95, 2);
+  const heart = mesh(root, heartGeo(isKnot ? 26 : 19), isKnot ? C.rose : C.coral, 0.95, 4);
+  const coreHeart = mesh(root, heartGeo(isKnot ? 14 : 10), C.white, 0.92, 5);
+
+  // Two short curling silk flicks
+  const flicks = [0, 1].map((i) =>
+    buildRibbonStrip(root, 16, i === 0 ? (isKnot ? C.crimson : C.rose) : C.gold, 0.9, 3),
+  );
+
+  const accents = makeSparkleCluster(root, isKnot ? 12 : 8, ev.x * 1.3 + ev.y * 2.1, is3D, (i, rand) => {
+    const a = (i / (isKnot ? 12 : 8)) * TAU + rand() * 0.35;
+    const speed = isKnot ? 65 + rand() * 45 : 48 + rand() * 35;
+    return {
+      x: Math.cos(a) * 10,
+      y: Math.sin(a) * 10,
+      z: Math.sin(a * 2) * 14,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed + 22,
+      vz: Math.cos(a * 1.5) * 45,
+      size: i % 3 === 0 ? 11 : 8,
+      isHeart: i % 3 === 0,
+      color: i % 3 === 0 ? (isKnot ? C.crimson : C.pink) : i % 2 === 0 ? C.white : C.gold,
+    };
+  });
+
+  const dur = 0.62;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = 1 - p;
-      ring.scale.setScalar(0.5 + ease(p) * (isKnot ? 2.4 : 1.7));
-      setMatOpacity(ring, op * 0.9);
-      heart.scale.setScalar(0.7 + ease(p) * 1.2);
+      const op = fadeOut(t, 0.2, dur);
+      ring.scale.setScalar(0.5 + ease(p) * (isKnot ? 2.6 : 1.9));
+      setMatOpacity(ring, op * 0.92);
+      heart.scale.setScalar(0.65 + ease(p) * 1.25);
+      coreHeart.scale.setScalar(0.55 + ease(p) * 0.95);
       setMatOpacity(heart, op);
-      for (const s of sparks) {
-        s.m.position.set(s.vx * p * 0.65, s.vy * p * 0.65, s.vz * p * 0.65);
-        setMatOpacity(s.m, op);
-      }
+      setMatOpacity(coreHeart, fadeOut(t, 0.14, 0.48));
+
+      flicks.forEach((rb, i) => {
+        const side = i === 0 ? 1 : -1;
+        rb.setCurve(
+          (u) => {
+            const a = u * Math.PI * 1.35 + p * 3.8 + (i === 1 ? Math.PI : 0);
+            const r = (14 + ease(p) * (isKnot ? 48 : 34)) * (0.4 + u * 0.65);
+            return [Math.cos(a) * r, Math.sin(a) * r * 0.85 + side * u * 10, is3D ? Math.sin(a * 1.2) * r * 0.85 : 0];
+          },
+          (u) => silkTaper(u, isKnot ? 5.5 : 4),
+          () => [0, 1, 0],
+        );
+        rb.setOpacity(0.9 * op);
+      });
+
+      updateAccents(accents, t, ease(p), op);
     },
   };
 }
@@ -239,91 +477,125 @@ function heartPierce(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   const reach = ev.hitbox.rangeX;
   const halfZ = ev.hitbox.halfZ === 'ignore' ? 95 : ev.hitbox.halfZ;
   const spanZ = is3D ? halfZ * Z_STRETCH : halfZ;
-  const beat = Math.max(0.08, ev.intervalSec);
+  const beat = Math.max(0.12, ev.intervalSec);
+  const centerY = 48;
 
-  // Ground ribbon-crest circle at feet (XZ floor in 3D)
-  const crest = floorRing(root, 44, 58, C.gold, 0.9, is3D, -1);
-  const floorLane = mesh(root, new THREE.PlaneGeometry(reach, spanZ * 1.65), C.crimson, 0.16, -3);
+  // Flat XZ gold/crimson ballet crest ring beneath Cupid
+  const crest = floorRing(root, 44, 58, C.gold, 0.92, is3D, -1);
+  const crestInner = floorRing(root, 26, 33, C.pink, 0.85, is3D, -1);
+  const floorLane = mesh(root, new THREE.PlaneGeometry(reach, spanZ * 1.65), C.crimson, 0.14, -3);
   floorLane.position.x = reach / 2;
   if (is3D) {
     floorLane.rotation.x = -Math.PI / 2;
     floorLane.position.y = 2;
   }
 
-  // Twin high-speed piercing beams
-  const beam1 = mesh(root, new THREE.PlaneGeometry(reach + 40, 24), C.crimson, 0.92, 3);
-  beam1.position.set(reach / 2, 48, 0);
-  const beamCore = mesh(root, new THREE.PlaneGeometry(reach + 50, 9), C.white, 0.98, 4);
-  beamCore.position.set(reach / 2, 48, 0);
-  const beam2 = mesh(root, new THREE.PlaneGeometry(reach + 30, 34), C.pink, 0.6, 2);
-  beam2.position.set(reach / 2, 48, 0);
-
-  // Diagonal taut ribbons snapping outward on hit 2
-  const ribbons: Array<{ m: THREE.Mesh; z: number; tilt: number }> = [];
-  for (let i = 0; i < 6; i++) {
-    const z = is3D ? ((i / 5) - 0.5) * spanZ * 1.7 : 0;
-    const tilt = (i % 2 === 0 ? 1 : -1) * (0.28 + (i % 3) * 0.14);
-    const m = mesh(root, ribbonGeo(reach * 0.9, 9, 4), i % 2 === 0 ? C.rose : C.gold, 0.9, 3);
-    m.position.set(20, 48 + (i - 2.5) * 14, z);
-    m.rotation.z = tilt;
-    ribbons.push({ m, z, tilt });
+  // Translucent 3D horizontal lance tube (subtle geometric shell guiding the helical ribbons)
+  let tubeVeil: THREE.Mesh | null = null;
+  if (is3D) {
+    const cylGeo = new THREE.CylinderGeometry(36, 52, reach, 24, 1, true);
+    cylGeo.rotateZ(-Math.PI / 2);
+    tubeVeil = mesh(root, cylGeo, C.pink, 0.08, 0);
+    tubeVeil.position.set(reach / 2, centerY, 0);
   }
 
-  // Heart crest bursting down the lane
-  const bigHeart = mesh(root, heartGeo(48, true), C.rose, 0.95, 4);
-  bigHeart.position.set(60, 48, 0);
-  const bigHeartCore = mesh(root, heartGeo(28, true), C.blush, 0.95, 5);
-  bigHeartCore.position.set(60, 48, 0);
+  // Core high-speed piercing beam
+  const beamCore = mesh(root, new THREE.PlaneGeometry(reach + 40, 10), C.white, 0.96, 4);
+  beamCore.position.set(reach / 2, centerY, 0);
+  const beamGlow = mesh(root, new THREE.PlaneGeometry(reach + 40, 30), C.rose, 0.42, 2);
+  beamGlow.position.set(reach / 2, centerY, 0);
 
-  // Ground impact rings along X
+  // Twin continuous helical silk ribbons spiraling around the invisible horizontal 3D cylinder
+  const helixA = buildRibbonStrip(root, 44, C.crimson, 0.94, 3);
+  const helixB = buildRibbonStrip(root, 44, C.gold, 0.92, 3);
+  const helixC = buildRibbonStrip(root, 38, C.pink, 0.88, 3);
+
+  // Large flying heart crest down the lane
+  const bigHeart = mesh(root, heartGeo(50, true), C.rose, 0.96, 4);
+  bigHeart.position.set(48, centerY, 0);
+  const bigHeartCore = mesh(root, heartGeo(28, true), C.blush, 0.95, 5);
+  bigHeartCore.position.set(48, centerY, 0);
+
+  // Ground rings along the lane
   const hitRings = [0.35, 0.65, 0.9].map((ratio) => {
-    const r = floorRing(root, 18, 28, ratio > 0.6 ? C.gold : C.rose, 0.9, is3D, -1);
+    const r = floorRing(root, 20, 30, ratio > 0.6 ? C.gold : C.rose, 0.88, is3D, -1);
     r.position.x = reach * ratio;
     return r;
   });
 
-  const dur = 0.72;
+  // Floating hearts & twinkling sparkles lingering along the piercing path
+  const accents = makeSparkleCluster(root, 18, ev.x + 17, is3D, (i, rand) => ({
+    x: 24 + (i / 18) * (reach - 36) + (rand() - 0.5) * 20,
+    y: centerY + (rand() - 0.5) * 58,
+    z: (rand() - 0.5) * spanZ * 0.95,
+    vy: 18 + rand() * 34,
+    size: i % 3 === 0 ? 12 + rand() * 5 : 9 + rand() * 5,
+    isHeart: i % 3 === 0,
+    color: i % 3 === 0 ? (i % 6 === 0 ? C.crimson : C.pink) : i % 2 === 0 ? C.white : C.gold,
+  }));
+
+  const dur = 1.25;
   return {
     root,
     duration: dur,
     update(t) {
-      const p1 = ease(clamp(t / 0.14, 0, 1));
-      const snap = clamp((t - beat) / 0.35, 0, 1);
-      const op = fadeOut(t, 0.32, dur);
+      const pExtend = ease(clamp(t / 0.24, 0, 1));
+      const snap = easeInOut(clamp((t - beat * 1.4) / 0.55, 0, 1));
+      const op = fadeOut(t, 0.62, dur);
 
-      crest.scale.setScalar(0.5 + ease(clamp(t / 0.4, 0, 1)) * 1.9);
-      setMatOpacity(crest, 0.85 * op);
-      setMatOpacity(floorLane, 0.18 * op);
+      crest.scale.setScalar(0.55 + ease(clamp(t / 0.55, 0, 1)) * 1.85);
+      crestInner.scale.setScalar(0.45 + ease(clamp(t / 0.45, 0, 1)) * 1.45);
+      setMatOpacity(crest, 0.9 * op);
+      setMatOpacity(crestInner, 0.82 * op);
+      setMatOpacity(floorLane, 0.15 * op);
+      if (tubeVeil) {
+        tubeVeil.scale.set(pExtend, 1 + snap * 0.35, 1 + snap * 0.35);
+        setMatOpacity(tubeVeil, 0.085 * op);
+      }
 
-      beam1.scale.set(p1, 0.55 + Math.sin(clamp(t / 0.25, 0, 1) * Math.PI) * 0.9, 1);
-      beamCore.scale.set(p1, 0.6 + (1 - snap) * 0.7, 1);
-      beam2.scale.set(p1, 0.5 + ease(snap) * 1.3, 1);
-      setMatOpacity(beam1, 0.9 * op);
-      setMatOpacity(beamCore, 0.98 * fadeOut(t, 0.2, 0.55));
-      setMatOpacity(beam2, 0.55 * op);
+      beamCore.scale.set(pExtend, 0.75 + (1 - snap) * 0.6, 1);
+      beamGlow.scale.set(pExtend, 0.65 + snap * 1.1, 1);
+      setMatOpacity(beamCore, 0.96 * fadeOut(t, 0.42, 1.05));
+      setMatOpacity(beamGlow, 0.46 * op);
 
-      ribbons.forEach((rb, i) => {
-        const s = ease(clamp((t - i * 0.02) / 0.18, 0, 1));
-        rb.m.scale.x = s;
-        rb.m.position.y = 48 + (i - 2.5) * (14 + ease(snap) * 26);
-        rb.m.rotation.z = rb.tilt * (1 + ease(snap) * 0.6);
-        setMatOpacity(rb.m, 0.88 * op);
-      });
+      // Update continuous helical ribbons wrapping the invisible horizontal cylinder
+      const drawHelix = (rb: RibbonStrip, turns: number, phase: number, baseR: number, width: number, alpha: number) => {
+        rb.setCurve(
+          (u) => {
+            const x = 16 + u * (reach - 10) * pExtend;
+            const r = (baseR + u * 18) * (1 + snap * 0.65);
+            const a = u * TAU * turns + phase - t * 5.2;
+            return [x, centerY + Math.sin(a) * r, is3D ? Math.cos(a) * r * Z_STRETCH * 0.85 : 0];
+          },
+          (u) => silkTaper(u, width) * (1 - snap * 0.25),
+          (u) => {
+            const a = u * TAU * turns + phase - t * 5.2;
+            // Tangent around cylinder axis so ribbon surface wraps cleanly around the tube
+            return [0, Math.cos(a), is3D ? -Math.sin(a) : 0];
+          },
+        );
+        rb.setOpacity(alpha * op);
+      };
+      drawHelix(helixA, 2.3, 0, 30, 8.5, 0.95);
+      drawHelix(helixB, 2.3, Math.PI, 32, 6.2, 0.92);
+      drawHelix(helixC, 1.8, Math.PI * 0.5, 42, 5.4, 0.82);
 
-      const hx = 40 + ease(clamp(t / 0.28, 0, 1)) * (reach - 80);
+      const hx = 42 + ease(clamp(t / 0.38, 0, 1)) * (reach - 76);
       bigHeart.position.x = hx;
       bigHeartCore.position.x = hx;
-      const hs = 0.7 + ease(snap) * 0.9;
+      const hs = 0.72 + ease(snap) * 0.85;
       bigHeart.scale.setScalar(hs);
       bigHeartCore.scale.setScalar(hs);
-      setMatOpacity(bigHeart, 0.95 * fadeOut(t, 0.28, 0.64));
-      setMatOpacity(bigHeartCore, 0.95 * fadeOut(t, 0.24, 0.54));
+      setMatOpacity(bigHeart, 0.96 * fadeOut(t, 0.52, 1.12));
+      setMatOpacity(bigHeartCore, 0.95 * fadeOut(t, 0.44, 0.96));
 
       hitRings.forEach((r, i) => {
-        const rp = clamp((t - beat * (0.4 + i * 0.25)) / 0.32, 0, 1);
-        r.scale.setScalar(0.35 + ease(rp) * 2.2);
-        setMatOpacity(r, rp > 0 ? (1 - rp) * 0.85 : 0);
+        const rp = clamp((t - beat * (0.6 + i * 0.4)) / 0.48, 0, 1);
+        r.scale.setScalar(0.35 + ease(rp) * 2.3);
+        setMatOpacity(r, rp > 0 ? (1 - rp) * 0.88 : 0);
       });
+
+      updateAccents(accents, t, ease(clamp(t / dur, 0, 1)), op);
     },
   };
 }
@@ -336,59 +608,87 @@ function balletStep(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxCon
   const is3D = !!ctx.is3D;
   const distX = ev.toX - ev.x;
 
-  // Ballet floor circle at origin
-  const originDisk = floorDisk(root, 44, C.pink, 0.28, is3D, -3);
-  const originRing = floorRing(root, 36, 46, C.gold, 0.95, is3D, -2);
+  // Flat XZ ballet floor circle at origin
+  const originDisk = floorDisk(root, 48, C.pink, 0.24, is3D, -3);
+  const originRing = floorRing(root, 38, 48, C.gold, 0.94, is3D, -2);
+  const innerRing = floorRing(root, 20, 26, C.blush, 0.82, is3D, -2);
 
-  // Fluttering ribbon arc linking origin → destination
-  const arcSegments: THREE.Mesh[] = [];
-  for (let i = 0; i < 6; i++) {
-    const seg = mesh(root, ribbonGeo(34, 8, 5), i % 2 === 0 ? C.pink : C.gold, 0.9, 2);
-    arcSegments.push(seg);
-  }
+  // Two long continuous S-curve silk ribbons sweeping gracefully from origin to destination
+  const silkA = buildRibbonStrip(root, 34, C.pink, 0.94, 3);
+  const silkB = buildRibbonStrip(root, 34, C.gold, 0.9, 3);
 
-  // Feathers swirling upward
+  // Swirling feathers
   const rand = rng(ev.x * 0.7 + ev.toX * 1.1);
   const feathers = Array.from({ length: 7 }, (_, i) => {
-    const m = mesh(root, featherGeo(16, 6), i % 2 === 0 ? C.white : C.pink, 0.92, 3);
+    const m = mesh(root, featherGeo(17, 6.5), i % 2 === 0 ? C.white : C.pink, 0.92, 3);
     const a = (i / 7) * TAU;
     return {
       m,
-      x0: Math.cos(a) * 18,
-      z0: is3D ? Math.sin(a) * 24 : 0,
-      vy: 45 + rand() * 55,
-      sway: 14 + rand() * 18,
+      x0: Math.cos(a) * 22,
+      z0: is3D ? Math.sin(a) * 28 : 0,
+      vy: 38 + rand() * 42,
+      sway: 14 + rand() * 16,
       phase: rand() * TAU,
     };
   });
 
-  const dur = 0.52;
+  const accents = makeSparkleCluster(root, 12, ev.x + ev.toX, is3D, (i, r) => ({
+    x: distX * (i / 11),
+    y: 26 + Math.sin((i / 11) * Math.PI) * 44 + (r() - 0.5) * 16,
+    z: (r() - 0.5) * 34,
+    vy: 20 + r() * 22,
+    size: i % 3 === 0 ? 11 : 8,
+    isHeart: i % 3 === 0,
+    color: i % 3 === 0 ? C.rose : i % 2 === 0 ? C.white : C.gold,
+  }));
+
+  const dur = 0.95;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = 1 - p;
-      originDisk.scale.setScalar(0.6 + ease(p) * 1.15);
-      originRing.scale.setScalar(0.5 + ease(p) * 1.55);
-      setMatOpacity(originDisk, 0.28 * op);
-      setMatOpacity(originRing, 0.9 * op);
+      const op = fadeOut(t, 0.42, dur);
+      const unfurl = ease(clamp(t / 0.36, 0, 1));
 
-      arcSegments.forEach((seg, i) => {
-        const u = i / arcSegments.length;
-        const px = distX * u;
-        const py = 28 + Math.sin(u * Math.PI) * 32;
-        const pz = is3D ? Math.sin(u * Math.PI * 2 + t * 8) * 18 : 0;
-        seg.position.set(px, py, pz);
-        seg.rotation.z = Math.cos(u * Math.PI) * 0.4 + (distX < 0 ? Math.PI : 0);
-        setMatOpacity(seg, 0.9 * fadeOut(t, u * 0.16, dur));
-      });
+      originDisk.scale.setScalar(0.55 + ease(p) * 1.25);
+      originRing.scale.setScalar(0.5 + ease(p) * 1.65);
+      innerRing.scale.setScalar(0.4 + ease(p) * 1.35);
+      setMatOpacity(originDisk, 0.24 * op);
+      setMatOpacity(originRing, 0.92 * op);
+      setMatOpacity(innerRing, 0.8 * op);
+
+      const drawArc = (rb: RibbonStrip, phase: number, width: number, alpha: number) => {
+        rb.setCurve(
+          (u) => {
+            const k = u * unfurl;
+            const x = distX * k;
+            const arch = Math.sin(k * Math.PI) * 52;
+            const twist = k * TAU * 1.1 + phase + t * 4.0;
+            return [
+              x,
+              24 + arch + Math.sin(twist) * 16,
+              is3D ? Math.cos(twist) * 26 * Z_STRETCH * 0.8 : 0,
+            ];
+          },
+          (u) => silkTaper(u, width),
+          (u) => {
+            const twist = u * TAU * 1.1 + phase + t * 4.0;
+            return [0, Math.cos(twist), is3D ? -Math.sin(twist) : 0];
+          },
+        );
+        rb.setOpacity(alpha * op);
+      };
+      drawArc(silkA, 0, 7.2, 0.94);
+      drawArc(silkB, Math.PI, 4.8, 0.9);
 
       for (const f of feathers) {
-        f.m.position.set(f.x0 + Math.sin(t * 9 + f.phase) * f.sway, 16 + f.vy * p, f.z0);
-        f.m.rotation.z = Math.sin(t * 8 + f.phase) * 0.65;
+        f.m.position.set(f.x0 + Math.sin(t * 5.2 + f.phase) * f.sway, 16 + f.vy * ease(p), f.z0);
+        f.m.rotation.z = Math.sin(t * 4.5 + f.phase) * 0.65;
         setMatOpacity(f.m, op);
       }
+
+      updateAccents(accents, t, ease(p), op);
     },
   };
 }
@@ -402,45 +702,81 @@ function ribbonWrap(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContex
   const is3D = !!ctx.is3D;
   const cx = ev.hitbox.rangeX * 0.45;
   const halfZ = ev.hitbox.halfZ === 'ignore' ? 95 : ev.hitbox.halfZ;
-  const r = Math.min(110, halfZ * (is3D ? Z_STRETCH * 0.8 : 1));
+  const maxR = Math.min(108, halfZ * (is3D ? Z_STRETCH * 0.78 : 1));
 
-  // Flat base circle on the floor
-  const baseDisk = floorDisk(root, r, C.crimson, 0.2, is3D, -3);
+  // Flat XZ crimson ballet base ring
+  const baseDisk = floorDisk(root, maxR, C.crimson, 0.18, is3D, -3);
   baseDisk.position.x = cx;
-  const baseRing = floorRing(root, r - 10, r, C.rose, 0.92, is3D, -2);
+  const baseRing = floorRing(root, maxR - 9, maxR, C.rose, 0.92, is3D, -2);
   baseRing.position.x = cx;
 
-  // Coiling 3D ribbons spiraling inward
-  const bands: Array<{ m: THREE.Mesh; angle0: number; y0: number; radius: number }> = [];
-  for (let i = 0; i < 8; i++) {
-    const m = mesh(root, ribbonGeo(48, 9, 4), i % 2 === 0 ? C.crimson : C.pink, 0.92, 3);
-    bands.push({ m, angle0: (i / 8) * TAU, y0: 14 + (i % 4) * 18, radius: r * 0.92 });
+  // Translucent 3D tapered cylinder/cone veil showing the invisible wrapping surface
+  let veil: THREE.Mesh | null = null;
+  if (is3D) {
+    const cylGeo = new THREE.CylinderGeometry(maxR * 0.68, maxR * 0.96, 86, 28, 1, true);
+    veil = mesh(root, cylGeo, C.pink, 0.09, 0);
+    veil.position.set(cx, 45, 0);
   }
 
-  const dur = 0.56;
+  // Three long continuous silk ribbons coiling 1.8 turns around the 3D cylinder/cone surface
+  const ribbonA = buildRibbonStrip(root, 40, C.crimson, 0.95, 3);
+  const ribbonB = buildRibbonStrip(root, 40, C.pink, 0.92, 3);
+  const ribbonC = buildRibbonStrip(root, 36, C.gold, 0.9, 4);
+
+  const accents = makeSparkleCluster(root, 14, ev.x + 53, is3D, (i, rand) => {
+    const a = (i / 14) * TAU;
+    const rad = maxR * (0.45 + rand() * 0.5);
+    return {
+      x: cx + Math.cos(a) * rad,
+      y: 16 + rand() * 68,
+      z: Math.sin(a) * rad,
+      vy: 28 + rand() * 26,
+      size: i % 3 === 0 ? 12 : 8.5,
+      isHeart: i % 3 === 0,
+      color: i % 3 === 0 ? C.rose : i % 2 === 0 ? C.white : C.gold,
+    };
+  });
+
+  const dur = 1.05;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = fadeOut(t, 0.24, dur);
-      const squeeze = 1 - ease(clamp(t / 0.36, 0, 1)) * 0.58;
-      baseDisk.scale.setScalar(squeeze + 0.12);
-      baseRing.scale.setScalar(squeeze + 0.18);
-      setMatOpacity(baseDisk, 0.22 * op);
-      setMatOpacity(baseRing, 0.9 * op);
+      const op = fadeOut(t, 0.56, dur);
+      const wrapIn = ease(clamp(t / 0.34, 0, 1));
+      const squeeze = 1 - easeInOut(clamp((t - 0.14) / 0.45, 0, 1)) * 0.38;
+      const rise = ease(clamp((t - 0.58) / 0.47, 0, 1)) * 28;
 
-      for (const b of bands) {
-        const a = b.angle0 + t * 9.5;
-        const rad = b.radius * squeeze;
-        const z = is3D ? Math.sin(a) * rad : 0;
-        const x = cx + Math.cos(a) * rad;
-        const y = b.y0 + ease(p) * 28;
-        b.m.position.set(x, y, z);
-        if (is3D) b.m.rotation.y = -a + Math.PI / 2;
-        else b.m.rotation.z = a + Math.PI / 2;
-        setMatOpacity(b.m, 0.92 * op);
+      baseDisk.scale.setScalar(squeeze + 0.12);
+      baseRing.scale.setScalar(squeeze + 0.16);
+      setMatOpacity(baseDisk, 0.2 * op);
+      setMatOpacity(baseRing, 0.92 * op);
+      if (veil) {
+        veil.scale.set(squeeze, 0.95 + rise * 0.008, squeeze);
+        setMatOpacity(veil, 0.095 * op);
       }
+
+      const drawCoil = (rb: RibbonStrip, phase: number, turns: number, yStart: number, yEnd: number, width: number, alpha: number) => {
+        rb.setCurve(
+          (u) => {
+            const k = u * wrapIn;
+            const y = yStart + (yEnd - yStart) * k + rise;
+            const taper = 1 - 0.28 * k;
+            const r = maxR * taper * squeeze;
+            const a = k * TAU * turns + phase + t * 4.8;
+            return [cx + Math.cos(a) * r, y, is3D ? Math.sin(a) * r : 0];
+          },
+          (u) => silkTaper(u, width),
+          () => [0, 1, 0],
+        );
+        rb.setOpacity(alpha * op);
+      };
+      drawCoil(ribbonA, 0, 1.85, 10, 86, 8.2, 0.95);
+      drawCoil(ribbonB, (TAU * 1) / 3, 1.65, 22, 92, 6.8, 0.92);
+      drawCoil(ribbonC, (TAU * 2) / 3, 1.75, 14, 78, 4.6, 0.9);
+
+      updateAccents(accents, t, ease(p), op);
     },
   };
 }
@@ -453,61 +789,108 @@ function pirouette(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext
   root.scale.x = ev.facing;
   const is3D = !!ctx.is3D;
   const reach = ev.hitbox.rangeX;
-  const beat = Math.max(0.12, ev.intervalSec);
+  const beat = Math.max(0.14, ev.intervalSec);
   const hits = Math.max(1, ev.hits);
-  const dur = beat * hits + 0.22;
+  const dur = beat * hits + 0.55;
 
-  // Spinning ballet floor circle
-  const floorBase = floorRing(root, 40, 52, C.pink, 0.9, is3D, -2);
-  const floorInner = floorRing(root, 18, 25, C.gold, 0.9, is3D, -1);
+  // Flat XZ spinning ballet floor rings
+  const floorOuter = floorRing(root, 44, 56, C.pink, 0.9, is3D, -2);
+  const floorInner = floorRing(root, 20, 27, C.gold, 0.92, is3D, -1);
 
-  // Orbiting ribbon vortex around caster
-  const ribbons = Array.from({ length: 4 }, (_, i) => {
-    const m = mesh(root, ribbonGeo(46, 9, 3), i % 2 === 0 ? C.gold : C.rose, 0.9, 3);
-    return { m, a0: (i / 4) * TAU, y: 22 + i * 16 };
+  // Subtle translucent hourglass/cone veil centered on Cupid
+  let dressVeil: THREE.Mesh | null = null;
+  if (is3D) {
+    const skirtGeo = new THREE.CylinderGeometry(28, 62, 68, 28, 1, true);
+    dressVeil = mesh(root, skirtGeo, C.blush, 0.085, 0);
+    dressVeil.position.y = 38;
+  }
+
+  // Three long continuous ballet silk ribbons spiraling around an invisible 3D hourglass shell around Cupid
+  const silkA = buildRibbonStrip(root, 40, C.rose, 0.95, 3);
+  const silkB = buildRibbonStrip(root, 40, C.pink, 0.92, 3);
+  const silkC = buildRibbonStrip(root, 36, C.gold, 0.92, 4);
+
+  // 5 longer-lived heart-arrow tracer ribbons
+  const streaks = Array.from({ length: hits }, (_, i) => {
+    const line = mesh(root, new THREE.PlaneGeometry(reach, i === hits - 1 ? 11 : 7), i === hits - 1 ? C.crimson : C.pink, 0, 4);
+    const py = 40 + ((i % 3) - 1) * 14;
+    const pz = is3D ? ((i % 3) - 1) * 26 : 0;
+    line.position.set(reach / 2 + 12, py, pz);
+    const tip = mesh(root, heartGeo(i === hits - 1 ? 28 : 18, true), i === hits - 1 ? C.gold : C.rose, 0, 5);
+    tip.position.set(30, py, pz);
+    return { line, tip, fireAt: i * beat + 0.04, isFinal: i === hits - 1 };
   });
 
-  // 5 rapid heart-arrow tracer streaks
-  const streaks = Array.from({ length: hits }, (_, i) => {
-    const line = mesh(root, new THREE.PlaneGeometry(reach, 8), i === hits - 1 ? C.crimson : C.pink, 0, 4);
-    line.position.set(reach / 2 + 12, 42 + ((i % 3) - 1) * 14, is3D ? ((i % 3) - 1) * 28 : 0);
-    const tip = mesh(root, heartGeo(i === hits - 1 ? 26 : 16, true), i === hits - 1 ? C.gold : C.rose, 0, 5);
-    tip.position.set(30, line.position.y, line.position.z);
-    return { line, tip, fireAt: i * beat + 0.04, isFinal: i === hits - 1 };
+  // Orbiting hearts & twinkling sparkles around Cupid
+  const accents = makeSparkleCluster(root, 14, ev.x + 101, is3D, (i, rand) => {
+    const a = (i / 14) * TAU;
+    const rad = 52 + rand() * 18;
+    return {
+      x: Math.cos(a) * rad,
+      y: 22 + (i % 4) * 18,
+      z: Math.sin(a) * rad * Z_STRETCH * 0.8,
+      vy: 14 + rand() * 18,
+      size: i % 3 === 0 ? 11 : 8.5,
+      isHeart: i % 3 === 0,
+      color: i % 3 === 0 ? C.rose : i % 2 === 0 ? C.white : C.gold,
+    };
   });
 
   return {
     root,
     duration: dur,
     update(t) {
-      const endFade = fadeOut(t, dur - 0.2, dur);
-      floorBase.scale.setScalar(0.85 + Math.sin(t * 14) * 0.12);
-      floorInner.scale.setScalar(0.8 + Math.cos(t * 18) * 0.16);
-      setMatOpacity(floorBase, 0.85 * endFade);
-      setMatOpacity(floorInner, 0.9 * endFade);
+      const endFade = fadeOut(t, dur - 0.36, dur);
+      floorOuter.scale.setScalar(0.88 + Math.sin(t * 9.5) * 0.12);
+      floorInner.scale.setScalar(0.82 + Math.cos(t * 11.5) * 0.16);
+      setMatOpacity(floorOuter, 0.88 * endFade);
+      setMatOpacity(floorInner, 0.92 * endFade);
+      if (dressVeil) setMatOpacity(dressVeil, 0.085 * endFade);
 
-      for (const rb of ribbons) {
-        const a = rb.a0 + t * 14;
-        rb.m.position.set(Math.cos(a) * 44, rb.y, is3D ? Math.sin(a) * 58 : 0);
-        if (is3D) rb.m.rotation.y = -a + Math.PI / 2;
-        else rb.m.rotation.z = a;
-        setMatOpacity(rb.m, 0.88 * endFade);
-      }
+      const drawHourglass = (rb: RibbonStrip, phase: number, width: number, alpha: number) => {
+        rb.setCurve(
+          (u) => {
+            const y = 8 + u * 84;
+            // Hourglass radius: wide at bottom & top, graceful waist in the middle
+            const waist = Math.abs(u - 0.52) * 2;
+            const r = 34 + waist ** 1.4 * 34;
+            const a = u * TAU * 1.9 + phase + t * 7.2;
+            return [Math.cos(a) * r, y, is3D ? Math.sin(a) * r * Z_STRETCH * 0.85 : 0];
+          },
+          (u) => silkTaper(u, width),
+          () => [0, 1, 0],
+        );
+        rb.setOpacity(alpha * endFade);
+      };
+      drawHourglass(silkA, 0, 7.6, 0.95);
+      drawHourglass(silkB, (TAU * 1) / 3, 6.2, 0.92);
+      drawHourglass(silkC, (TAU * 2) / 3, 4.4, 0.92);
 
       for (const s of streaks) {
         const local = t - s.fireAt;
-        if (local < 0 || local > 0.26) {
+        const life = s.isFinal ? 0.56 : 0.42;
+        if (local < 0 || local > life) {
           setMatOpacity(s.line, 0);
           setMatOpacity(s.tip, 0);
           continue;
         }
-        const sp = clamp(local / 0.16, 0, 1);
-        const op = 1 - clamp(local / 0.26, 0, 1);
-        s.line.scale.set(ease(sp), s.isFinal ? 1.8 : 1, 1);
+        const sp = clamp(local / 0.2, 0, 1);
+        const op = 1 - clamp((local - 0.12) / (life - 0.12), 0, 1);
+        s.line.scale.set(ease(sp), s.isFinal ? 1.5 : 1, 1);
         s.tip.position.x = 24 + ease(sp) * (reach - 40);
         setMatOpacity(s.line, (s.isFinal ? 0.95 : 0.72) * op);
         setMatOpacity(s.tip, op);
       }
+
+      // Gently orbit hearts & sparkles around Cupid
+      for (let i = 0; i < accents.length; i++) {
+        const ac = accents[i];
+        const baseA = (i / accents.length) * TAU + t * 2.2;
+        const rad = 52 + (i % 3) * 14;
+        ac.x0 = Math.cos(baseA) * rad;
+        ac.z0 = is3D ? Math.sin(baseA) * rad * Z_STRETCH * 0.8 : 0;
+      }
+      updateAccents(accents, t, clamp(t / dur, 0, 1), endFade);
     },
   };
 }
@@ -517,41 +900,68 @@ function pirouette(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext
 function knotSever(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 48 : -ev.y + 48, 0);
-  const scale = 0.85 + ev.stacks * 0.22;
-  const ring = mesh(root, new THREE.RingGeometry(14, 24, 24), C.crimson, 0.95, 3);
-  const goldRing = mesh(root, new THREE.RingGeometry(8, 13, 24), C.gold, 0.95, 4);
+  const is3D = !!ctx.is3D;
+  const scale = 0.88 + ev.stacks * 0.2;
 
-  // Two snapping ribbon halves flying apart
-  const leftHalf = mesh(root, ribbonGeo(36 * scale, 10, 3), C.crimson, 0.95, 4);
-  leftHalf.rotation.z = Math.PI * 0.85;
-  const rightHalf = mesh(root, ribbonGeo(36 * scale, 10, 3), C.rose, 0.95, 4);
-  rightHalf.rotation.z = -Math.PI * 0.15;
+  const ring = mesh(root, new THREE.RingGeometry(16, 26, 28), C.crimson, 0.95, 3);
+  const goldRing = mesh(root, new THREE.RingGeometry(9, 14, 28), C.gold, 0.95, 4);
 
-  const hearts = Array.from({ length: 4 + ev.stacks * 2 }, (_, i) => {
-    const a = (i / (4 + ev.stacks * 2)) * TAU;
-    const m = mesh(root, heartGeo(11 + ev.stacks * 2), i % 2 === 0 ? C.gold : C.pink, 0.95, 4);
-    return { m, vx: Math.cos(a) * 95 * scale, vy: Math.sin(a) * 95 * scale, vz: ctx.is3D ? Math.sin(a * 2) * 55 : 0 };
+  // Two continuous silk ribbons wrapping an invisible 3D sphere, snapping & fluttering outward
+  const ribbonA = buildRibbonStrip(root, 28, C.crimson, 0.95, 4);
+  const ribbonB = buildRibbonStrip(root, 28, C.gold, 0.92, 4);
+
+  // Rich shower of floating hearts & twinkling sparkles
+  const accents = makeSparkleCluster(root, 12 + ev.stacks * 3, ev.x * 1.9 + ev.stacks * 13, is3D, (i, rand) => {
+    const count = 12 + ev.stacks * 3;
+    const a = (i / count) * TAU + rand() * 0.25;
+    const spd = (68 + rand() * 48) * scale;
+    return {
+      x: Math.cos(a) * 12,
+      y: Math.sin(a) * 12,
+      z: Math.sin(a * 2) * 16,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd + 20,
+      vz: Math.cos(a) * 58 * scale,
+      size: i % 2 === 0 ? 11 + ev.stacks * 1.5 : 8.5 + ev.stacks,
+      isHeart: i % 2 === 0,
+      color: i % 2 === 0 ? (i % 4 === 0 ? C.crimson : C.pink) : i % 3 === 0 ? C.white : C.gold,
+    };
   });
 
-  const dur = 0.48;
+  const dur = 0.9;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = 1 - p;
-      ring.scale.setScalar((0.5 + ease(p) * 2.5) * scale);
-      goldRing.scale.setScalar((0.4 + ease(p) * 1.9) * scale);
+      const op = fadeOut(t, 0.36, dur);
+      const burst = ease(p);
+
+      ring.scale.setScalar((0.5 + burst * 2.7) * scale);
+      goldRing.scale.setScalar((0.4 + burst * 2.0) * scale);
       setMatOpacity(ring, op * 0.95);
-      setMatOpacity(goldRing, op * 0.9);
-      leftHalf.position.set(-ease(p) * 56 * scale, ease(p) * 24, 0);
-      rightHalf.position.set(ease(p) * 56 * scale, -ease(p) * 24, 0);
-      setMatOpacity(leftHalf, op);
-      setMatOpacity(rightHalf, op);
-      for (const h of hearts) {
-        h.m.position.set(h.vx * ease(p), h.vy * ease(p), h.vz * ease(p));
-        setMatOpacity(h.m, op);
-      }
+      setMatOpacity(goldRing, op * 0.92);
+
+      const drawSplit = (rb: RibbonStrip, sign: number, tilt: number, alpha: number) => {
+        rb.setCurve(
+          (u) => {
+            const lat = (u - 0.5) * Math.PI * 0.95;
+            const lon = u * TAU * 1.15 + t * 3.8 * sign + (sign > 0 ? 0 : Math.PI);
+            const r = (28 + burst * 54) * scale;
+            const x = Math.cos(lat) * Math.cos(lon) * r + sign * burst * 24;
+            const y = Math.sin(lat) * r * Math.cos(tilt) + burst * 12 * sign;
+            const z = is3D ? Math.cos(lat) * Math.sin(lon) * r * Z_STRETCH * 0.85 : 0;
+            return [x, y, z];
+          },
+          (u) => silkTaper(u, 7.2 * scale),
+          () => [0, 1, 0],
+        );
+        rb.setOpacity(alpha * op);
+      };
+      drawSplit(ribbonA, 1, 0.35, 0.95);
+      drawSplit(ribbonB, -1, -0.45, 0.92);
+
+      updateAccents(accents, t, burst, op);
     },
   };
 }

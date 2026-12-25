@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, encodePositions, isAllowedWhileHunting,
+  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
@@ -17,6 +17,7 @@ import { characterIdOf, endStoredHunt, forgetEndReason, markHuntPaid, setActiveH
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { worldState } from './db/schema.js';
+import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gatherFields.js';
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
@@ -98,6 +99,8 @@ interface Player extends Entrant {
   /** Incremented on every place/channel/dungeon-return transition to reject stale packets. */
   placeSeq: number;
   lastMoveSeq: number;
+  /** Licence levels the gathering damage and loot are rolled with. */
+  lifeLevels: { mining: number; logging: number };
   /** Non-null only while standing outdoors in a 2.5D field. */
   moveState: FieldMoveBudgetState | null;
   /** The list this player has open and gets updates for. */
@@ -143,6 +146,11 @@ const asSent = (s: PlazaPlayerSnapshot): unknown => JSON.parse(JSON.stringify(s)
 
 const blockedBy = (c: Visible): ReadonlySet<string> => new Set(c.profile.blockedIds);
 
+const lifeLevelsOf = (c: Visible) => {
+  const licenses = getLifeLicenses(c.profile);
+  return { mining: licenses.mining.level, logging: licenses.logging.level };
+};
+
 /** Without the meal: it may wear off while the server fights for them. */
 function statsOf(c: Visible): FighterStats {
   const { atk, def, maxHp } = computeCharacterStats(c.profile);
@@ -169,6 +177,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const saidLately = new Map<string, Array<{ at: number; text: string }>>();
   const rejectCounts: Record<FieldMoveRejectReason, number> = { bounds: 0, collision: 0, speed: 0, coord: 0, seq: 0, rate: 0 };
   const upgradeLimit = new KeyedLimiter(0.5, 20);
+  const gather = createGatherFields();
   let worldLight = WORLD_LIGHT_START;
   let connections = 0;
   /** Hunt writes per character, one after another so the last one wins. */
@@ -200,6 +209,34 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         ? `field:${p.fieldId}:v${p.mapVersion}:ch:${p.channel}`
         : `legacy:ch:${p.channel}`;
   const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !parties.inCombatView(p.snapshot.id));
+  const gatherSpot = (channel: number, fieldId: GatherFieldId) =>
+    spotOf({ place: 0, channel, fieldMode: 'field25d', fieldId, mapVersion: FIELD_MAPS[fieldId].version });
+  /** Tells a player the nodes of the mine or lumber yard they stand in. */
+  function sendGatherSync(p: Player) {
+    if (!isOutdoor25D(p) || !isGatherFieldId(p.fieldId)) return;
+    tell(p, { type: 'gather_sync', fieldId: p.fieldId, nodes: gather.getSnapshot(p.channel, p.fieldId, now()) });
+  }
+  function gatherHit(p: Player, msg: Record<string, unknown>) {
+    const fieldId = p.fieldId;
+    if (!isOutdoor25D(p) || !isGatherFieldId(fieldId) || msg.fieldId !== fieldId || typeof msg.nodeId !== 'string' || msg.nodeId.length > 32) return;
+    // Same rule as the rest of the game: a background hunt blocks gathering (see ALLOWED_WHILE_HUNTING.gather).
+    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !p.limits.other.take()) return;
+    const map = FIELD_MAPS[fieldId];
+    const pos = { x: p.snapshot.x / map.units, z: p.snapshot.y / map.units };
+    const activity = map.mining?.activity ?? 'mining';
+    const res = gather.hitNode(
+      p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(),
+      (id) => { const o = players.get(id); return !!o && o.channel === p.channel && o.fieldId === fieldId && isOutdoor25D(o); },
+    );
+    if (!res.ok) return;
+    const spot = gatherSpot(p.channel, fieldId);
+    toSpot(spot, { type: 'gather_node_hit', fieldId, ...res.hit });
+    const done = res.broken;
+    if (!done) return;
+    toSpot(spot, { type: 'gather_node_break', fieldId, nodeId: done.nodeId, winnerId: done.winnerId, winnerName: done.winnerName, xWorld: done.xWorld, zWorld: done.zWorld });
+    const winner = done.winnerId ? players.get(done.winnerId) : undefined;
+    if (winner) tell(winner, { type: 'gather_reward', fieldId, nodeId: done.nodeId, activity: done.activity, tier: done.tier, drops: done.drops, lifeExp: done.lifeExp });
+  }
   const mayNot = (p: Player, action: GameAction) => parties.hunting(p.snapshot.id) && !isAllowedWhileHunting(action);
   const broadcast = (payload: unknown) => {
     const data = JSON.stringify(payload);
@@ -303,7 +340,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       type: 'channel', channel,
       ...(outside && { players: standingIn(spotOf(p)).map((other) => other.snapshot), recentChats: chatsOf(p), ...placeMeta(p) }),
     });
-    if (outside) toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
+    if (outside) {
+      sendGatherSync(p);
+      toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
+    }
     tellWatchers('channels');
   }
 
@@ -453,6 +493,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     Object.assign(p, target);
     resetMotionForPlace(p, 'default');
     tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
+    sendGatherSync(p);
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
   }
 
@@ -526,6 +567,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       else tell(p, { type: 'inn_refused', reason: 'ended' });
     } else if (msg.type === 'field_enter') {
       enterField(p, msg);
+    } else if (msg.type === 'gather_hit') {
+      gatherHit(p, msg);
     } else if (msg.type === 'field_warp') {
       warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
@@ -718,6 +761,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       blocked: blockedBy(character),
       placeSeq: (previous?.placeSeq ?? 0) + 1,
       lastMoveSeq: 0,
+      lifeLevels: lifeLevelsOf(character),
       moveState: initialMoveState,
       moved: false,
       alive: true,
@@ -781,6 +825,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       type: 'welcome', worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
     }));
+    sendGatherSync(player);
     if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
     if (place) tellWatchers('inn');
@@ -906,6 +951,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   }
 
   const tick = setInterval(() => {
+    for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
     const movedIn = new Map<string, Player[]>();
     for (const p of players.values()) {
       if (!p.moved) continue;
@@ -970,6 +1016,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const { no, x, y, facing, moving, emote } = p.snapshot;
     p.snapshot = { ...snapshotOf(character), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
     p.stats = statsOf(character);
+    p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
     inn.renamed(character.id, character.nickname);
     // Not as text: the database returns the same look with its fields in another order.

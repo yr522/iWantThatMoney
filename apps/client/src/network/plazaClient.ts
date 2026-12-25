@@ -1,5 +1,5 @@
 import type {
-  AutoKillSummary, ChatMessage, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
+  AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
   PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
@@ -46,6 +46,16 @@ export interface MatchInfo {
 
 type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId } | { type: 'room_join'; roomId: string };
 
+export interface GatherHitMessage { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }
+export interface GatherBreakMessage { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }
+export interface GatherRewardMessage { nodeId: string; tier: GatherNodeTier; drops: MineDropItem[]; lifeExp: number }
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const asNode = (v: unknown): GatherNodeState | null => {
+  const n = v as Partial<GatherNodeState> | null;
+  return n && typeof n.id === 'string' && typeof n.tier === 'string' && isNum(n.xWorld) && isNum(n.zWorld) && isNum(n.hp) && isNum(n.maxHp) ? (n as GatherNodeState) : null;
+};
+
 export type PlazaList = 'inn' | 'rooms' | 'channels';
 
 export interface PlazaClientCallbacks {
@@ -70,6 +80,13 @@ export interface PlazaClientCallbacks {
   onFieldRefused?: (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => void;
   /** Server rejected a 2.5D outdoor move and sent back the authoritative position. */
   onPosCorrect?: (correction: ServerPositionCorrection) => void;
+  /** The mine or lumber yard of this channel: every node alive now. */
+  onGatherSync?: (fieldId: string, nodes: GatherNodeState[]) => void;
+  onGatherNodeHit?: (fieldId: string, hit: GatherHitMessage) => void;
+  onGatherNodeBreak?: (fieldId: string, info: GatherBreakMessage) => void;
+  onGatherNodeSpawn?: (fieldId: string, node: GatherNodeState) => void;
+  /** Only the one who dealt the most damage gets this. */
+  onGatherReward?: (fieldId: string, reward: GatherRewardMessage) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
@@ -368,6 +385,23 @@ export class PlazaNetworkClient {
         changed = true;
       }
       if (changed) this.emitRemote();
+    } else if (data.type === 'gather_sync' && typeof data.fieldId === 'string' && Array.isArray(data.nodes)) {
+      this.cb.onGatherSync?.(data.fieldId, data.nodes.map(asNode).filter((n): n is GatherNodeState => n !== null));
+    } else if (data.type === 'gather_node_spawn' && typeof data.fieldId === 'string') {
+      const node = asNode(data.node);
+      if (node) this.cb.onGatherNodeSpawn?.(data.fieldId, node);
+    } else if (data.type === 'gather_node_hit' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string' && isNum(data.hp) && isNum(data.maxHp) && isNum(data.damage)) {
+      this.cb.onGatherNodeHit?.(data.fieldId, {
+        nodeId: data.nodeId, playerId: String(data.playerId ?? ''), damage: data.damage, hp: data.hp, maxHp: data.maxHp,
+        grade: data.grade === 'perfect' || data.grade === 'good' ? data.grade : 'ok',
+      });
+    } else if (data.type === 'gather_node_break' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string') {
+      this.cb.onGatherNodeBreak?.(data.fieldId, {
+        nodeId: data.nodeId, winnerId: typeof data.winnerId === 'string' ? data.winnerId : null,
+        winnerName: typeof data.winnerName === 'string' ? data.winnerName : null, xWorld: Number(data.xWorld) || 0, zWorld: Number(data.zWorld) || 0,
+      });
+    } else if (data.type === 'gather_reward' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string' && Array.isArray(data.drops) && isNum(data.lifeExp)) {
+      this.cb.onGatherReward?.(data.fieldId, { nodeId: data.nodeId, tier: data.tier as GatherNodeTier, drops: data.drops as MineDropItem[], lifeExp: data.lifeExp });
     } else if (data.type === 'player_emote') {
       const existing = this.remoteMap.get(String(data.id ?? ''));
       if (existing) {
@@ -606,6 +640,11 @@ export class PlazaNetworkClient {
   public watch(list: PlazaList | null) {
     this.watching = list;
     this.send({ type: 'watch', list });
+  }
+
+  /** One timing hit on a node of the mine or lumber yard. The server decides the damage from the grade. */
+  public sendGatherHit(fieldId: string, nodeId: string, grade: GatherTimingGrade): boolean {
+    return this.send({ type: 'gather_hit', fieldId, nodeId, grade });
   }
 
   /** Asks to go through a passage to another floor of the current field. The answer is a `place` message. */

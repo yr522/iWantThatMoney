@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, gatherPowerForLifeLevel } from '@moratorium/shared';
+import { createGatherFields, pickGatherWinner, type GatherFieldId } from '../src/private/gatherFields.js';
+
+const FIELD: GatherFieldId = 'solaris_mine';
+const cfg = FIELD_MAPS[FIELD].mining!;
+
+function seeded(seed = 7) {
+  let s = seed;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+function setup() {
+  const fields = createGatherFields({ rng: seeded() });
+  const nodes = fields.getSnapshot(1, FIELD, 0);
+  assert.ok(nodes.length > 0);
+  const node = nodes[0];
+  const near = { x: node.xWorld, z: node.zWorld };
+  return { fields, node, near };
+}
+
+/** Hits until the node breaks; each hit is one cooldown apart. */
+function hitUntilBroken(fields: ReturnType<typeof createGatherFields>, nodeId: string, near: { x: number; z: number }, who: string, grade: string, startMs: number) {
+  let t = startMs;
+  for (let i = 0; i < 200; i++, t += 2000) {
+    const r = fields.hitNode(1, FIELD, who, who, 1, near, nodeId, grade, t);
+    assert.ok(r.ok, JSON.stringify(r));
+    if (r.broken) return { r, t };
+  }
+  throw new Error('never broke');
+}
+
+test('a channel grows its nodes once and everyone gets the same set', () => {
+  const fields = createGatherFields({ rng: seeded() });
+  const a = fields.getSnapshot(1, FIELD, 0);
+  const b = fields.getSnapshot(1, FIELD, 5);
+  assert.deepEqual(a, b);
+  assert.ok(a.length <= cfg.maxNodes);
+  assert.notDeepEqual(fields.getSnapshot(2, FIELD, 0).map((n) => n.id).join() === '', true);
+});
+
+test('damage comes from the licence level and the grade the server was told', () => {
+  const { fields, node, near } = setup();
+  const r = fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'perfect', 1000);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.ok(Math.abs(r.hit.damage - Math.min(node.hp, gatherPowerForLifeLevel(1) * GATHER_TIMING_MULT.perfect)) < 1e-9);
+  assert.equal(r.hit.hp, node.hp - r.hit.damage);
+});
+
+test('an unknown grade counts as ok', () => {
+  const { fields, node, near } = setup();
+  const r = fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'god', 1000);
+  assert.ok(r.ok);
+  if (r.ok) assert.equal(r.hit.grade, 'ok');
+});
+
+test('hits from too far, on a missing node or too soon are refused', () => {
+  const { fields, node, near } = setup();
+  const far = { x: node.xWorld + cfg.interactRangeWorld + 5, z: node.zWorld };
+  assert.deepEqual(fields.hitNode(1, FIELD, 'p1', 'A', 1, far, node.id, 'ok', 1000), { ok: false, reason: 'range' });
+  assert.deepEqual(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, 'nope', 'ok', 1000), { ok: false, reason: 'no_node' });
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 1000).ok);
+  const cooldownMs = GATHER_NODES[node.tier].swingIntervalSec * 0.65 * 1000;
+  assert.deepEqual(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 1000 + cooldownMs - 5), { ok: false, reason: 'cooldown' });
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 1000 + cooldownMs + 5).ok);
+  // Another player has a cooldown of their own.
+  assert.ok(fields.hitNode(1, FIELD, 'p2', 'B', 1, near, node.id, 'ok', 1001).ok);
+});
+
+test('the player who dealt the most damage wins the loot', () => {
+  const { fields, node, near } = setup();
+  // B hits first with ok, A follows with perfect hits and wins by damage.
+  assert.ok(fields.hitNode(1, FIELD, 'B', 'Bee', 1, near, node.id, 'ok', 0).ok);
+  const { r } = hitUntilBroken(fields, node.id, near, 'A', 'perfect', 10);
+  assert.ok(r.ok && r.broken);
+  if (r.ok && r.broken) {
+    assert.equal(r.broken.winnerId, 'A');
+    assert.ok(r.broken.drops.length > 0);
+    assert.equal(r.broken.lifeExp, GATHER_NODES[node.tier].lifeExp);
+  }
+});
+
+test('a tie in damage goes to whoever hit first', () => {
+  const fields = createGatherFields({ rng: seeded(3) });
+  const [node] = fields.getSnapshot(1, FIELD, 0);
+  const near = { x: node.xWorld, z: node.zWorld };
+  // Alternate equal hits: whoever struck first is ahead or level at the end, so the first hitter takes it.
+  let t = 0;
+  let broken = null as null | { winnerId: string | null };
+  const order = ['first', 'second'];
+  for (let i = 0; i < 400 && !broken; i++, t += 2000) {
+    const r = fields.hitNode(1, FIELD, order[i % 2], order[i % 2], 1, near, node.id, 'ok', t);
+    if (r.ok && r.broken) broken = r.broken;
+  }
+  assert.ok(broken);
+  assert.equal(broken!.winnerId, 'first');
+});
+
+test('float noise in summed damage does not decide a tie: the earlier first hit wins', () => {
+  const late = { damage: 17.55, firstHitAt: 500, lifeLevel: 1, name: 'late' };
+  const early = { damage: 17.549999999999997, firstHitAt: 100, lifeLevel: 1, name: 'early' };
+  assert.equal(pickGatherWinner([['late', late], ['early', early]])?.[0], 'early');
+  assert.equal(pickGatherWinner([['early', early], ['late', late]])?.[0], 'early');
+  assert.equal(pickGatherWinner([['early', early], ['more', { ...late, damage: 17.56 }]])?.[0], 'more');
+  assert.equal(pickGatherWinner([['early', early], ['late', late]], (id) => id === 'late')?.[0], 'late');
+});
+
+test('someone who left cannot win; the loot goes to the next one present', () => {
+  const { fields, node, near } = setup();
+  assert.ok(fields.hitNode(1, FIELD, 'gone', 'Gone', 1, near, node.id, 'perfect', 0).ok);
+  let t = 1000;
+  for (let i = 0; i < 300; i++, t += 2000) {
+    const r = fields.hitNode(1, FIELD, 'here', 'Here', 1, near, node.id, 'ok', t, (id) => id === 'here');
+    assert.ok(r.ok);
+    if (r.ok && r.broken) {
+      assert.equal(r.broken.winnerId, 'here');
+      return;
+    }
+  }
+  assert.fail('never broke');
+});
+
+test('a broken node is told once and grows back after the respawn time, in the same channel only', () => {
+  const { fields, node, near } = setup();
+  const { r, t } = hitUntilBroken(fields, node.id, near, 'A', 'perfect', 0);
+  assert.ok(r.ok && r.broken);
+  assert.equal(fields.getSnapshot(1, FIELD, t).some((n) => n.id === node.id), false);
+  assert.deepEqual(fields.hitNode(1, FIELD, 'A', 'A', 1, near, node.id, 'ok', t + 5000), { ok: false, reason: 'no_node' });
+  assert.deepEqual(fields.tickRespawns(t + cfg.respawnSec * 1000 - 1), []);
+  const born = fields.tickRespawns(t + cfg.respawnSec * 1000 + 1);
+  assert.equal(born.length, 1);
+  assert.equal(born[0].channel, 1);
+  assert.equal(born[0].fieldId, FIELD);
+  assert.equal(fields.getSnapshot(1, FIELD, t).some((n) => n.id === born[0].node.id), true);
+  // Nothing more is due, and another channel is untouched.
+  assert.deepEqual(fields.tickRespawns(t + cfg.respawnSec * 1000 + 2), []);
+});

@@ -12,6 +12,7 @@ export * from './fieldLayout.js';
 export * from './fieldPath.js';
 export * from './fieldFishing.js';
 export * from './life.js';
+export * from './lifeMinigame.js';
 export * from './farm.js';
 export * from './crowdControl.js';
 export * from './hitbox25d.js';

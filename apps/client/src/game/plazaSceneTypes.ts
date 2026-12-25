@@ -1,4 +1,4 @@
-import type { AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, LifeSkillId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import type { GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, AvatarAppearance, CharacterProfile, EmoteId, FieldPoint, LifeSkillId, PlazaPlayerSnapshot } from '@moratorium/shared';
 import { computeCombatPower } from '@moratorium/shared';
 import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
@@ -7,6 +7,15 @@ import type { FarmHost } from './farmTypes';
 import type { MinimapView } from './minimap';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
+
+/** A shared-gathering message in the order the server sent it. */
+export type GatherEvent =
+  | { type: 'spawn'; fieldId: string; node: GatherNodeState }
+  | { type: 'hit'; fieldId: string; hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade } }
+  | { type: 'break'; fieldId: string; info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number } };
+
+/** What was really credited for each drop of a reward, in drop order. */
+export type GatherRewardCredit = { credited: number; capped: boolean };
 
 export type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
 
@@ -60,6 +69,18 @@ export interface PlazaSceneOptions {
   onFieldNotice?: (text: string) => void;
   /** Clears a persistent emote (e.g. sitting) on the server when mining stands the player up. */
   onEmoteClear?: () => void;
+  /**
+   * Shared gathering on the private server: the server owns nodes, damage and loot. Absent when playing alone,
+   * where the scene rolls everything itself.
+   */
+  gather?: {
+    selfId: string;
+    sendHit: (fieldId: string, nodeId: string, grade: GatherTimingGrade) => void;
+    /** The nodes the server told last, for a scene that was built after the message came. */
+    initialNodes: (fieldId: string) => GatherNodeState[] | null;
+    /** Hits, spawns and breaks that came after that sync but before the scene could show them; handing them over empties the queue. */
+    takePendingEvents: (fieldId: string) => GatherEvent[];
+  };
   /** Farm wiring for `solaris_farm`: the private-server backend, or (absent) the local demo. */
   farm?: FarmHost;
 }
@@ -84,6 +105,13 @@ export interface PlazaSceneController {
   /** Where everybody is right now, for the minimap; null until the place is built. */
   getMinimap(): MinimapView | null;
   triggerMineAction?(): void;
+  applyGatherSync?(fieldId: string, nodes: readonly GatherNodeState[]): void;
+  /** The next three return false when the scene cannot show the event yet (still building), so the caller keeps it. */
+  applyGatherNodeSpawn?(fieldId: string, node: GatherNodeState): boolean;
+  applyGatherNodeHit?(fieldId: string, hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }): boolean;
+  applyGatherNodeBreak?(fieldId: string, info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }): boolean;
+  /** Only the drop effects: the loot and EXP were already credited by the app (`credits` says how much of each drop). */
+  applyGatherReward?(fieldId: string, reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }, credits: readonly GatherRewardCredit[]): void;
   cancelMining?(): void;
   triggerFishingAction?(): void;
   cancelFishing?(): void;

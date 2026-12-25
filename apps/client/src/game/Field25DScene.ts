@@ -6,6 +6,7 @@ import type {
   FieldMapDef,
   FieldMapId,
   FieldPropDef,
+  GatherNodeState,
   PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import {
@@ -461,7 +462,21 @@ export class Field25DScene implements PlazaSceneController {
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
+        onlineMode: this.opts.gather !== undefined,
+        onServerHit: (nodeId, grade) => this.opts.gather?.sendHit(this.map.id, nodeId, grade),
+        selfId: this.opts.gather?.selfId,
       });
+      // The nodes may have been told before this scene existed.
+      const told = this.opts.gather?.initialNodes(this.map.id);
+      if (told) {
+        this.mineCtrl.applyServerSync(told);
+        // What came after that sync while this scene was still being built, in the order it came.
+        for (const ev of this.opts.gather?.takePendingEvents(this.map.id) ?? []) {
+          if (ev.type === 'spawn') this.mineCtrl.applyServerSpawn(ev.node);
+          else if (ev.type === 'hit') this.mineCtrl.applyServerHit(ev.hit);
+          else this.mineCtrl.applyServerBreak(ev.info);
+        }
+      }
       for (const tex of this.mineCtrl.getVeinTextures()) this.maskNodeSprite(tex);
     }
 
@@ -1300,6 +1315,8 @@ export class Field25DScene implements PlazaSceneController {
 
   private clearHeldInput() {
     this.keys.clear();
+    this.fishingCtrl?.setReelHeld(false);
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     this.activePointers.clear();
     this.primaryPointerId = null;
     this.pointerDownPos = null;
@@ -1349,7 +1366,12 @@ export class Field25DScene implements PlazaSceneController {
     }
     if (this.fishingCtrl) {
       if (this.canUseMineKey(e, target)) {
+        // Holding Z while a big fish is on the line lifts the bar; it is not another cast.
+        // The press that hooks the fish also starts the reel: keep holding it from this very keydown.
+        const wasReeling = this.fishingCtrl.isReeling();
+        if (wasReeling) this.fishingCtrl.setReelHeld(true);
         this.triggerFishingAction();
+        if (!wasReeling && this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true);
         return;
       }
       if (e.code === 'KeyZ') return;
@@ -1379,7 +1401,12 @@ export class Field25DScene implements PlazaSceneController {
   public triggerMineAction() {
     const ctrl = this.mineCtrl;
     const self = this.selfActor;
-    if (!ctrl || !self || this.inputPaused || ctrl.isMining()) return;
+    if (!ctrl || !self || this.inputPaused) return;
+    // Already gathering: Z is the timing hit.
+    if (ctrl.isMining()) {
+      ctrl.triggerTimingHit();
+      return;
+    }
     this.beginMining(self.x, self.z);
   }
 
@@ -1401,6 +1428,33 @@ export class Field25DScene implements PlazaSceneController {
       this.emitMoveSync(false);
     }
     return true;
+  }
+
+  public applyGatherSync(fieldId: string, nodes: readonly GatherNodeState[]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerSync(nodes);
+  }
+
+  /** False while the controller is not built yet (the scene is still initialising), so the app keeps the event. */
+  public applyGatherNodeSpawn(fieldId: string, node: GatherNodeState): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerSpawn(node);
+    return true;
+  }
+
+  public applyGatherNodeHit(fieldId: string, hit: Parameters<MineFieldController['applyServerHit']>[0]): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerHit(hit);
+    return true;
+  }
+
+  public applyGatherNodeBreak(fieldId: string, info: Parameters<MineFieldController['applyServerBreak']>[0]): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerBreak(info);
+    return true;
+  }
+
+  public applyGatherReward(fieldId: string, reward: Parameters<MineFieldController['applyServerReward']>[0], credits: Parameters<MineFieldController['applyServerReward']>[1]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerReward(reward, credits);
   }
 
   public cancelMining() {
@@ -1429,6 +1483,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handleKeyUp(e: KeyboardEvent) {
+    if (e.code === 'KeyZ') this.fishingCtrl?.setReelHeld(false);
     this.keys.delete(e.code);
     this.heldThrough.delete(e.code);
   }
@@ -1454,6 +1509,17 @@ export class Field25DScene implements PlazaSceneController {
 
   private handlePointerDown(e: PointerEvent) {
     if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    // Reeling in a big fish: pressing the screen holds the bar up instead of walking or clicking.
+    if (this.fishingCtrl?.isReeling()) {
+      this.fishingCtrl.setReelHeld(true, 'pointer');
+      return;
+    }
+    // Pressing the screen to hook a biting fish: if that starts the reel, the press is already held.
+    if (this.fishingCtrl?.isBiting() && (e.pointerType !== 'mouse' || e.button === 0)) {
+      this.triggerFishingAction();
+      if (this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true, 'pointer');
+      return; // The press is used up; it must not also walk or cast on release.
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'touch') {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1477,6 +1543,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerCancel(e: PointerEvent) {
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size < 2) {
       this.pinchActive = false;
@@ -1608,6 +1675,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerUp(e: PointerEvent) {
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     if (e.pointerType === 'touch') {
       const wasTracked = this.activePointers.delete(e.pointerId);
       if (this.pinchActive) {

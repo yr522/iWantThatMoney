@@ -57,6 +57,8 @@ export class RoadScenery {
   /** Distance the group's origin stands at. */
   private base = NaN;
   private span = 0;
+  /** Blurred plants right in front of the camera; only where their lower edge is out of sight. */
+  private closeUps = false;
   private lamps: { x: number; y: number; z: number; color: string; r: number; i?: number; flicker?: boolean }[] = [];
   private disposed = false;
 
@@ -380,7 +382,7 @@ export class RoadScenery {
       const def = stage.props[p.k];
       if (!def || Math.abs(p.x - base) > reach(p.z) + STEP + def.h * def.aspect) continue;
       const key = p.close ? `${p.k}~close` : p.k;
-      if (!p.close || this.preset.closeUps) byKind.set(key, [...(byKind.get(key) ?? []), p]);
+      if (!p.close || this.closeUps) byKind.set(key, [...(byKind.get(key) ?? []), p]);
       if (def.light) this.lamps.push({ ...def.light, x: p.x, y: p.y + def.light.y * p.s, z: p.z + 0.4 });
     }
     for (const [key, kind] of this.kinds) {
@@ -464,7 +466,8 @@ export class RoadScenery {
   }
 
   /** The view became wider or narrower. */
-  reshape() {
+  reshape(closeUps: boolean) {
+    this.closeUps = closeUps && this.preset.closeUps;
     this.base = NaN;
   }
 

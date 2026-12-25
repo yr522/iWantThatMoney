@@ -195,7 +195,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.renderer.setSize(w, h, false);
     this.vfx.setViewport(w, h);
     this.overlay.resize(w, h, Math.min(window.devicePixelRatio || 1, 2));
-    this.scenery.reshape();
+    // The tall view of an upright phone would show where the close-up plants are cut off.
+    this.scenery.reshape(this.view === WIDE);
   }
 
   /** Half the width seen at depth z. */

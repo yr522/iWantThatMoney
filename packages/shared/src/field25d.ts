@@ -481,11 +481,11 @@ export const FIELD_MAPS = {
       maxDist: 24,
       defaultDist: 15,
       pitchDeg: 32,
-      closePitchDeg: 4,
+      closePitchDeg: 1,
       pitchPivotDist: 12.0,
       pitchBandHalfWidth: 2.0,
       lookYFar: 1.15,
-      lookYClose: 1.35,
+      lookYClose: 1.72,
       followRate: 9,
     },
     lighting: {

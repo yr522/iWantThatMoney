@@ -5,6 +5,13 @@
 
 ---
 
+### 2026-12-25 · 3D 광장 최대 확대 시 하늘 시야 개선 (`work/plaza-camera-sky`)
+
+> 작업 브랜치 `work/plaza-camera-sky` (`main` `5f6f135` 기준). **`main` 미반영, 배포 안 함**(유저 승인 대기). DB·서버·밸런스 변경 없음.
+
+- **광장 근접 카메라 시점 조정(`packages/shared/src/field25d.ts`)**: `solaris_plaza.camera`의 최대 확대 시 `closePitchDeg`를 `4 → 1`로 완만히 눕히고 `lookYClose`를 `1.35 → 1.72`로 올려, 건물 지붕·분수대 위로 탁 트인 하늘이 넉넉히 보이면서 캐릭터 발끝과 이름표가 하단 HUD 바 위로 여유 있게 배치되도록 개선. 줌아웃 시점(`pitchDeg: 32`, `lookYFar: 1.15`) 및 생활 필드 4곳 카메라는 그대로 유지.
+- **검증**: 공용 빌드, `node scripts/field25d-test.mjs` **28/28**, 클라이언트 테스트 **77/77**, 클라이언트 빌드 통과. 로컬 브라우저(`1280×720`) 최대 확대(`minDist = 7.5`) 실기 QA 콘솔·WebGL·HTTP 오류 **0건**.
+
 ### 2026-12-25 · 낮은 화면에서도 미니맵을 오른쪽 줄에 (`work/minimap-column`)
 
 > 작업 브랜치 `work/minimap-column` (`5362ade` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. 화면 배치만 바뀜.

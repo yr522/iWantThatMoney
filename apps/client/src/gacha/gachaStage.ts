@@ -6,7 +6,7 @@
 import type { ItemRarity } from '@moratorium/shared';
 import { markFrame } from '../game/frameRate';
 import { RING_SOCKETS, rarityColor, rarityRank, type GachaResult } from './gachaRules';
-import { LAUNCH_DEG, SOCKET_STEP, angleDelta, notchShare, planReveal, planSpin, socketAtTop, spinAngle, type RevealStep, type SpinPlan } from './gachaWheel';
+import { LAUNCH_DEG, REVEAL_SPEED, SOCKET_STEP, angleDelta, planSpin, ratchet, revealBeat, socketAtTop, spinAngle, type SpinPlan } from './gachaWheel';
 
 /** Lengths are shares of the picture's width, measured from the middle of the ring. Made by scripts/gacha-layers.mjs. */
 export interface MachineShape {
@@ -191,7 +191,7 @@ export class GachaStage {
   private direction: 1 | -1 = 1;
   private step = 0;
   private stepFrom = 0;
-  private readonly steps: RevealStep[];
+  private stepLit = false;
   private readonly waves: Wave[] = [];
   /** Socket index → what it shows and since when. */
   private readonly lit: ({ rarity: ItemRarity; at: number } | null)[] = Array.from({ length: RING_SOCKETS }, () => null);
@@ -210,7 +210,6 @@ export class GachaStage {
     this.art = options.art;
     this.result = options.result;
     this.calm = options.reducedMotion ?? false;
-    this.steps = planReveal(this.result.ring);
     this.blurRing = this.smearRing();
     this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(options.canvas);
@@ -265,7 +264,7 @@ export class GachaStage {
   private launch(direction: 1 | -1) {
     this.pointer = null;
     this.direction = direction;
-    this.spin = planSpin(this.angle, direction, this.steps[0].enter, this.calm ? 1.2 : 2.1, this.calm ? 1 : 4);
+    this.spin = planSpin(this.angle, direction, REVEAL_SPEED, this.calm ? 0.9 : 1.75, this.calm ? 1 : 4);
     this.buzz(18);
     this.enter('spin');
   }
@@ -337,26 +336,28 @@ export class GachaStage {
   private beginReveal(late: number) {
     this.step = 0;
     this.stepFrom = this.spin!.from + this.spin!.turn;
+    this.stepLit = false;
     this.enter('reveal');
     this.t = late;
     this.reveal();
   }
 
   private reveal() {
-    let step = this.steps[this.step];
-    while (this.t >= step.seconds) {
-      this.t -= step.seconds;
-      this.stepFrom += this.direction * SOCKET_STEP;
-      this.angle = this.stepFrom;
-      this.light(socketAtTop(this.angle), this.result.ring[this.step]);
-      this.step++;
-      if (this.step >= RING_SOCKETS) {
-        this.enter('center');
-        return;
-      }
-      step = this.steps[this.step];
+    const rarity = this.result.ring[this.step];
+    const beat = revealBeat(rarity, this.step === 0);
+    const end = this.stepFrom + this.direction * SOCKET_STEP;
+    this.angle = this.stepFrom + this.direction * SOCKET_STEP * ratchet((this.t - beat.hold) / beat.turn);
+    if (!this.stepLit && this.t >= beat.hold + beat.turn * beat.lit) {
+      this.stepLit = true;
+      this.light(socketAtTop(end), rarity);
     }
-    this.angle = this.stepFrom + this.direction * SOCKET_STEP * notchShare(step, this.t);
+    if (this.t < beat.hold + beat.turn + beat.after) return;
+    this.angle = end;
+    this.stepFrom = end;
+    this.stepLit = false;
+    this.step++;
+    this.t = 0;
+    if (this.step >= RING_SOCKETS) this.enter('center');
   }
 
   private light(socket: number, rarity: ItemRarity) {
@@ -785,12 +786,14 @@ export class GachaStage {
         this.arc(art.shape.orbit + ((i % 5) / 2 - 1) * wide, a, a + 0.5 + (i % 3) * 0.3, blur * 0.5, S * 0.0028);
       }
     }
-    // An epic glimmers while it creeps up to the top.
-    if (this.phase === 'reveal' && this.result.ring[this.step] === 'epic') {
-      const near = clamp01(this.t / this.steps[this.step].seconds);
-      const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));
-      g.globalCompositeOperation = 'lighter';
-      this.stamp(this.glow('#ffffff'), p.x, p.y, size * (1.1 + near * 0.9), (0.55 + 0.45 * Math.sin(this.t * 48)) * near * near);
+    // An epic flickers before the ring moves on to it.
+    if (this.phase === 'reveal' && !this.stepLit) {
+      const { hold } = revealBeat(this.result.ring[this.step], this.step === 0);
+      if (hold > 0.2 && this.t < hold) {
+        const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));
+        g.globalCompositeOperation = 'lighter';
+        this.stamp(this.glow('#ffffff'), p.x, p.y, size * (1.2 + this.t), (0.4 + 0.4 * Math.sin(this.t * 60)) * (this.t / hold));
+      }
     }
     for (let i = 0; i < RING_SOCKETS; i++) {
       const lit = this.lit[i];

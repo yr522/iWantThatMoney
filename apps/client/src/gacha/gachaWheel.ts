@@ -17,7 +17,7 @@ export interface SpinPlan {
 
 const mod = (n: number, m: number) => ((n % m) + m) % m;
 
-// Speed over the run: it keeps the push of the hand, races, then slows to the pace of the first light.
+// Speed over the run: it keeps the push of the hand, races, then slows until the first click takes over.
 const START_SPEED = 0.35;
 const RISE = 0.16;
 const FALL_FROM = 0.42;
@@ -35,7 +35,7 @@ const travelTable = (last: number): number[] => {
 };
 
 /** Ends with a socket exactly at twelve o'clock, still moving at `endSpeed` degrees a second. */
-export function planSpin(from: number, direction: 1 | -1, endSpeed: number, seconds = 2.1, turns = 4): SpinPlan {
+export function planSpin(from: number, direction: 1 | -1, endSpeed: number, seconds = 1.75, turns = 4): SpinPlan {
   const end = Math.round((from + direction * turns * 360) / SOCKET_STEP) * SOCKET_STEP;
   const turn = end - from;
   // The average speed grows evenly with the last speed, so the right one follows from two samples.
@@ -59,42 +59,33 @@ export const socketAtTop = (angle: number): number => mod(Math.round(-angle / SO
 /** The shorter way from one pointer angle to the next. */
 export const angleDelta = (from: number, to: number): number => mod(to - from + 180, 360) - 180;
 
-/** One notch of the ring; its socket lights on arrival. Speeds are degrees a second at both ends. */
-export interface RevealStep {
-  seconds: number;
-  enter: number;
-  leave: number;
+/** Seconds for one click of the ring: `hold` is the dark wait before a good one, `after` the time to enjoy it. */
+export interface RevealBeat {
+  hold: number;
+  turn: number;
+  after: number;
+  /** Share of the turn at which the socket lights. */
+  lit: number;
 }
 
-/** `before`: extra seconds creeping up to a good one, `after`: extra seconds leaving it, `speed`: share of the pace kept while it lights. */
-const ACCENT: Record<ItemRarity, { before: number; after: number; speed: number }> = {
-  common: { before: 0, after: 0, speed: 1 },
-  uncommon: { before: 0, after: 0.04, speed: 0.9 },
-  rare: { before: 0.12, after: 0.4, speed: 0.3 },
-  epic: { before: 0.5, after: 0.95, speed: 0.04 },
+const BEATS: Record<ItemRarity, RevealBeat> = {
+  common: { hold: 0, turn: 0.2, after: 0.1, lit: 0.8 },
+  uncommon: { hold: 0, turn: 0.2, after: 0.16, lit: 0.8 },
+  rare: { hold: 0.08, turn: 0.24, after: 0.34, lit: 0.8 },
+  epic: { hold: 0.42, turn: 0.34, after: 0.85, lit: 0.8 },
 };
-const FIRST_NOTCH_S = 0.2;
-const LAST_NOTCH_S = 0.36;
 
-/** The ring never stops between lights: it goes on slowing from the spin, and lingers on the good ones. */
-export function planReveal(ring: readonly ItemRarity[]): RevealStep[] {
-  const pace = (i: number) => FIRST_NOTCH_S + (LAST_NOTCH_S - FIRST_NOTCH_S) * (i / Math.max(1, ring.length - 1));
-  const seconds = ring.map((rarity, i) => pace(i) + ACCENT[rarity].before + (i > 0 ? ACCENT[ring[i - 1]].after : 0));
-  // Entering a long notch too fast would mean overshooting it, so the ring eases off one notch earlier.
-  const limit = (i: number) => (3 * SOCKET_STEP) / seconds[i];
-  let enter = Math.min(SOCKET_STEP / FIRST_NOTCH_S, limit(0));
-  return ring.map((rarity, i) => {
-    const leave = i === ring.length - 1 ? 0 : Math.min((SOCKET_STEP / pace(i)) * ACCENT[rarity].speed, limit(i), limit(i + 1));
-    const step = { seconds: seconds[i], enter, leave };
-    enter = leave;
-    return step;
-  });
-}
+/** The clicks begin while the ring still slows down, at this many degrees a second. Higher = sooner. */
+export const REVEAL_SPEED = 420;
+const OVERSHOOT = 1.4;
 
-/** How far into the notch the ring is after `t` seconds, 0 to 1. Joins the steps without a jerk and never turns back. */
-export function notchShare({ seconds, enter, leave }: RevealStep, t: number): number {
-  const u = Math.min(1, Math.max(0, t / seconds));
-  // A curve through both ends with the given slopes; planReveal keeps them at 3 or less, above that it would overshoot.
-  const a = (enter * seconds) / SOCKET_STEP, b = (leave * seconds) / SOCKET_STEP;
-  return a * u + (3 - 2 * a - b) * u * u + (a + b - 2) * u * u * u;
+/** The first click catches the ring in motion: no wait, and just as long as it takes to start at the ring's own speed.
+ *  Its light comes as the socket reaches the top, before the ring has settled. */
+export const revealBeat = (rarity: ItemRarity, first: boolean): RevealBeat =>
+  first ? { ...BEATS[rarity], hold: 0, turn: ((3 + OVERSHOOT) * SOCKET_STEP) / REVEAL_SPEED, lit: 0.35 } : BEATS[rarity];
+
+/** Runs a little past the notch and settles, like a ratchet. */
+export function ratchet(u: number): number {
+  const x = Math.min(1, Math.max(0, u)) - 1;
+  return 1 + (1 + OVERSHOOT) * x * x * x + OVERSHOOT * x * x;
 }

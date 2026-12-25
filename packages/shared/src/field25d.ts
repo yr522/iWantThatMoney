@@ -184,6 +184,32 @@ export function evaluateFieldCameraPose(
   return { dist, pitchDeg, lookY, blend };
 }
 
+export type FieldCameraAngleOverride = 'close' | 'far' | null;
+
+export function getFieldCameraNaturalSide(cam: FieldCameraDef, dist: number): 'close' | 'far' {
+  return dist < cam.pitchPivotDist ? 'close' : 'far';
+}
+
+/** Toggles between the natural camera angle and the opposite angle at the current zoom level. */
+export function toggleFieldCameraAngleOverride(
+  cam: FieldCameraDef,
+  dist: number,
+  current: FieldCameraAngleOverride,
+): FieldCameraAngleOverride {
+  if (current !== null) return null;
+  return getFieldCameraNaturalSide(cam, dist) === 'close' ? 'far' : 'close';
+}
+
+/** Clears the angle override once zoom crosses back onto the overridden side of the pivot. */
+export function resolveFieldCameraAngleOverride(
+  cam: FieldCameraDef,
+  dist: number,
+  current: FieldCameraAngleOverride,
+): FieldCameraAngleOverride {
+  if (current === null) return null;
+  return getFieldCameraNaturalSide(cam, dist) === current ? null : current;
+}
+
 export interface FieldLightingPalette {
   sky: number;
   fog: number;

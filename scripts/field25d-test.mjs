@@ -15,8 +15,10 @@ import {
   isFieldPointClear,
   isFieldSegmentClear,
   parseFieldWireCoord,
+  resolveFieldCameraAngleOverride,
   snapClearWireCoord,
   stepFieldMove,
+  toggleFieldCameraAngleOverride,
   validateFieldMoveStep,
   validateFieldPath,
   validateFieldMap,
@@ -413,6 +415,36 @@ check('validateFieldMap rejects invalid camera configs', () => {
   ]) {
     assert.throws(() => validateFieldMap(bad(patch)), /camera/, JSON.stringify(patch));
   }
+});
+
+check('camera angle override toggles opposite view and resets only when crossing pivot', () => {
+  const cam = map.camera;
+  const closeDist = cam.minDist;
+  const stillCloseDist = cam.pitchPivotDist - 0.2;
+  const farDist = cam.defaultDist;
+  const stillFarDist = cam.pitchPivotDist + 0.2;
+
+  // Close side -> toggle to 'far' -> stays 'far' while < pivot -> resets to null when >= pivot
+  let ov = toggleFieldCameraAngleOverride(cam, closeDist, null);
+  assert.equal(ov, 'far');
+  ov = resolveFieldCameraAngleOverride(cam, stillCloseDist, ov);
+  assert.equal(ov, 'far');
+  ov = resolveFieldCameraAngleOverride(cam, farDist, ov);
+  assert.equal(ov, null);
+
+  // Far side -> toggle to 'close' -> stays 'close' while >= pivot -> resets to null when < pivot
+  ov = toggleFieldCameraAngleOverride(cam, farDist, null);
+  assert.equal(ov, 'close');
+  ov = resolveFieldCameraAngleOverride(cam, stillFarDist, ov);
+  assert.equal(ov, 'close');
+  ov = resolveFieldCameraAngleOverride(cam, closeDist, ov);
+  assert.equal(ov, null);
+
+  // Double toggle on same side returns to natural (null)
+  ov = toggleFieldCameraAngleOverride(cam, closeDist, null);
+  assert.equal(ov, 'far');
+  ov = toggleFieldCameraAngleOverride(cam, closeDist, ov);
+  assert.equal(ov, null);
 });
 
 console.log(`\nALL ${passed} field25d tests PASSED.`);

@@ -12,6 +12,7 @@ import {
   FIELD_MAPS,
   decodeFieldCoord,
   evaluateFieldCameraPose,
+  type FieldCameraAngleOverride,
   findSafeSpawn,
   findFieldPath,
   findStandingPointForNodeWorld,
@@ -19,8 +20,10 @@ import {
   getFieldGroundY,
   getLifeLicenses,
   type LifeSkillId,
+  resolveFieldCameraAngleOverride,
   snapClearWireCoord,
   stepFieldMove,
+  toggleFieldCameraAngleOverride,
   followRoute,
   warmFieldPath,
 } from '@moratorium/shared';
@@ -225,6 +228,8 @@ export class Field25DScene implements PlazaSceneController {
   private camTargetDist: number;
   private camPitchDeg: number;
   private camLookY: number;
+  private camAngleOverride: FieldCameraAngleOverride = null;
+  private camAngleBlend: number;
   private syncTimer = 0;
   private lastSyncedWire = { x: 0, z: 0 };
   private pendingMoves: PendingMoveDelta[] = [];
@@ -270,6 +275,7 @@ export class Field25DScene implements PlazaSceneController {
     this.camTargetDist = initPose.dist;
     this.camPitchDeg = initPose.pitchDeg;
     this.camLookY = initPose.lookY;
+    this.camAngleBlend = initPose.blend;
     this.blockedIds = new Set(opts.profile.blockedIds ?? []);
     this.skyColor.setHex(this.map.lighting.day.sky);
     this.selfLifeLevel = getLifeLicenses(opts.profile)[this.lifeSkill].level;
@@ -1289,6 +1295,19 @@ export class Field25DScene implements PlazaSceneController {
       if (e.repeat) return;
       this.heldThrough.delete(e.code);
     }
+    if (
+      e.code === 'KeyV' &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      tag !== 'SELECT' &&
+      !target?.isContentEditable
+    ) {
+      this.toggleCameraViewAngle();
+      return;
+    }
     if (this.mineCtrl) {
       if (this.canUseMineKey(e, target)) {
         this.triggerMineAction();
@@ -1314,6 +1333,15 @@ export class Field25DScene implements PlazaSceneController {
     if (e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
     const tag = target?.tagName;
     return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable);
+  }
+
+  /** Toggles between front-level and overhead camera angles at the current zoom distance. */
+  public toggleCameraViewAngle() {
+    this.camAngleOverride = toggleFieldCameraAngleOverride(
+      this.map.camera,
+      this.camTargetDist,
+      this.camAngleOverride,
+    );
   }
 
   /** Starts mining the nearest in-range vein; ignored while already mining (no accidental cancel). */
@@ -1952,9 +1980,19 @@ export class Field25DScene implements PlazaSceneController {
     // Smooth only distance and derive pitch/lookY strictly from it so the pivot transition never lags or flattens.
     const zt = dt >= 1 ? 1 : 1 - Math.exp(-12 * dt);
     this.camDist += (this.camTargetDist - this.camDist) * zt;
+    this.camAngleOverride = resolveFieldCameraAngleOverride(
+      this.map.camera,
+      this.camTargetDist,
+      this.camAngleOverride,
+    );
     const pose = evaluateFieldCameraPose(this.map.camera, this.camDist);
-    this.camPitchDeg = pose.pitchDeg;
-    this.camLookY = pose.lookY;
+    const targetBlend =
+      this.camAngleOverride === 'far' ? 1 : this.camAngleOverride === 'close' ? 0 : pose.blend;
+    const at = dt >= 1 ? 1 : 1 - Math.exp(-10 * dt);
+    this.camAngleBlend += (targetBlend - this.camAngleBlend) * at;
+    const cam = this.map.camera;
+    this.camPitchDeg = cam.closePitchDeg + (cam.pitchDeg - cam.closePitchDeg) * this.camAngleBlend;
+    this.camLookY = cam.lookYClose + (cam.lookYFar - cam.lookYClose) * this.camAngleBlend;
 
     const pitch = (this.camPitchDeg * Math.PI) / 180;
     const camY = this.camTargetY + this.camLookY + Math.sin(pitch) * this.camDist;
@@ -2085,6 +2123,7 @@ export class Field25DScene implements PlazaSceneController {
       camTargetDist: Number(this.camTargetDist.toFixed(2)),
       camPitchDeg: Number(this.camPitchDeg.toFixed(2)),
       camLookY: Number(this.camLookY.toFixed(2)),
+      camAngleOverride: this.camAngleOverride,
     };
   }
 

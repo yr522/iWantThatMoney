@@ -1,6 +1,8 @@
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
+import { FIELD_MAPS } from '@moratorium/shared';
 import { computeClampedCameraX } from './viewport';
+import { streetMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { loadPixiPicture } from './pixiPictures';
@@ -124,6 +126,7 @@ export class PlazaScene implements PlazaSceneController {
   /** Unset until the first frame, so the view starts at the player. */
   private cameraX: number | null = null;
   private syncTimer = 0;
+  private minimapBase: MinimapBase | null = null;
   private portalPulse = 0;
   private destroyed = false;
 
@@ -749,6 +752,17 @@ export class PlazaScene implements PlazaSceneController {
 
   public setPlaceSeq(placeSeq: number) {
     this.opts.placeSeq = placeSeq;
+  }
+
+  public getMinimap(): MinimapView | null {
+    const self = this.selfActor;
+    if (!self || this.destroyed || this.opts.inRoom) return null;
+    this.minimapBase ??= streetMinimapBase(FIELD_MAPS.solaris_plaza.name);
+    const spots: MinimapSpot[] = [];
+    for (const a of this.actors.values()) {
+      if (a !== self && a.container.visible) spots.push({ x: a.x, z: a.y, mark: a.isNpc ? 'npc' : 'player' });
+    }
+    return { base: this.minimapBase, self: { x: self.x, z: self.y, facing: self.facing }, spots };
   }
 
   public captureCanvasDataUrl(): string {

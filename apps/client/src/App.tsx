@@ -327,13 +327,13 @@ export function App({ online }: AppProps) {
       },
       onEnded: (code) => session.stop(code),
       onRefused: () => void session.checkStillPlaying(),
-    }, currentChannel, { enabled: isPlaza25DRequested() && !place.plazaFallback2D, fieldId: 'solaris_plaza' });
+    }, currentChannel, { enabled: isPlaza25DRequested() && !place.plazaFallback2D, fieldId: place.plazaFieldIdRef.current });
     netRef.current = net;
     net.connect();
     return () => {
       net.disconnect();
       netRef.current = null;
-      // A new connection starts in the plaza.
+      // A new connection (after a boss raid) starts outdoors, in the field the player was in.
       place.innRoomRef.current = 0;
       place.setInnRoom(null);
     };
@@ -575,6 +575,8 @@ export function App({ online }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearedSec]);
 
+  /** Where the player stands once a fight is left. */
+  const outside = innRoom ? '여관 방' : activeFieldId === 'solaris_plaza' ? '광장' : FIELD_MAPS[activeFieldId].name;
   const handleExitBossRaid = () => {
     setBossHud(null);
     setScreen('plaza');
@@ -698,6 +700,7 @@ export function App({ online }: AppProps) {
             activeFieldId={activeFieldId}
             miningHud={place.miningHud}
             fishingHud={place.fishingHud}
+            getMinimap={() => plazaSceneRef.current?.getMinimap() ?? null}
             onEnterLifeField={place.handleEnterLifeField}
             onLeaveMine={place.handleLeaveLifeField}
             onOpenLicense={setLicenseOpen}
@@ -724,7 +727,7 @@ export function App({ online }: AppProps) {
         {screen === 'dungeon' && dungeonHud && (
           <DungeonHUD
             preview={Boolean(preview)}
-            outside={innRoom ? '여관 방' : activeFieldId === 'solaris_plaza' ? '광장' : FIELD_MAPS[activeFieldId].name}
+            outside={outside}
             profile={preview ?? profile}
             hud={dungeonHud}
             hidden={combatUiHidden}
@@ -750,6 +753,7 @@ export function App({ online }: AppProps) {
         {screen === 'boss' && bossHud && (
           <BossRaidHUD
             profile={profile}
+            outside={outside}
             hud={bossHud}
             leaderboard={raidLeaderboard}
             rewardLocked={!raidPaid}

@@ -29,6 +29,8 @@ export interface RaidRankEntry {
 
 interface Props {
   profile: CharacterProfile;
+  /** Where leaving leads, e.g. '광장' or the name of a life field. */
+  outside: string;
   hud: BossRaidHudSnapshot;
   leaderboard: RaidRankEntry[];
   /** This victory paid no loot: this week's was taken before it. */
@@ -49,6 +51,7 @@ interface Props {
 
 export const BossRaidHUD: React.FC<Props> = ({
   profile,
+  outside,
   hud,
   leaderboard,
   rewardLocked,
@@ -183,7 +186,7 @@ export const BossRaidHUD: React.FC<Props> = ({
           onClick={handleRequestExit}
           className="glass glass-pill h-9 md:h-10 px-3 md:px-3.5 text-xs font-bold text-[#EADFC6] flex items-center gap-1 cursor-pointer hover:bg-[#1E2744]/85"
         >
-          <ArrowLeft className="w-3.5 h-3.5" /> 광장 복귀
+          <ArrowLeft className="w-3.5 h-3.5" /> {outside === '광장' ? '광장 복귀' : '밖으로'}
         </button>
       </div>
 
@@ -324,7 +327,7 @@ export const BossRaidHUD: React.FC<Props> = ({
             <div className="eyebrow">Boss Raid Exit</div>
             <h3 className="font-editorial text-2xl text-[#1E1E1E]">중도 퇴장하시겠습니까?</h3>
             <p className="text-xs text-[#4A453D] leading-relaxed">
-              보스 레이드 토벌 중 퇴장하면 클리어 보상을 받을 수 없으며, 광장으로 돌아갑니다.
+              보스 레이드 토벌 중 퇴장하면 클리어 보상을 받을 수 없으며, 있던 곳으로 돌아갑니다({outside}).
             </p>
             <div className="flex gap-2">
               <button
@@ -340,7 +343,7 @@ export const BossRaidHUD: React.FC<Props> = ({
                 }}
                 className="flex-1 fantasy-btn-gold h-11 text-sm cursor-pointer"
               >
-                광장 복귀
+                {outside === '광장' ? '광장 복귀' : '밖으로'}
               </button>
             </div>
           </div>
@@ -405,7 +408,7 @@ export const BossRaidHUD: React.FC<Props> = ({
               onClick={() => onExitPlaza()}
               className="fantasy-btn-gold w-full h-12 text-sm flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4" /> {rewardLocked ? '기록 남기고 광장으로 귀환' : '보상 챙겨서 광장으로 귀환'}
+              <Sparkles className="w-4 h-4" /> {rewardLocked ? '기록 남기고 ' : '보상 챙겨서 '}{outside === '광장' ? '광장으로 귀환' : '돌아가기'}
             </button>
           </div>
         </div>
@@ -422,7 +425,7 @@ export const BossRaidHUD: React.FC<Props> = ({
             </p>
             <div className="flex gap-2">
               <button onClick={() => onExitPlaza()} className="flex-1 fantasy-btn-navy h-12 text-sm cursor-pointer">
-                광장으로
+                {outside === '광장' ? '광장으로' : '밖으로'}
               </button>
               <button onClick={onRetry} className="flex-1 fantasy-btn-gold h-12 text-sm flex items-center justify-center gap-1 cursor-pointer">
                 <RotateCcw className="w-4 h-4" /> 다시 도전

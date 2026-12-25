@@ -348,6 +348,11 @@ export class MineFieldController {
 
   // ───────────── Public API ─────────────
 
+  /** Where something can be gathered now. */
+  spots(): { x: number; z: number }[] {
+    return Array.from(this.nodes.values(), (n) => ({ x: n.state.xWorld, z: n.state.zWorld }));
+  }
+
   getInteractiveMeshes(): THREE.Mesh[] {
     return Array.from(this.nodes.values(), (n) => n.mesh);
   }

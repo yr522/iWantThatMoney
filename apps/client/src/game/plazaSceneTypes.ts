@@ -4,6 +4,7 @@ import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
 import type { FishingHudSnapshot } from './fishingController';
 import type { FarmHost } from './farmTypes';
+import type { MinimapView } from './minimap';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
@@ -80,6 +81,8 @@ export interface PlazaSceneController {
   captureCanvasDataUrl(): string;
   applyServerPosition(correction: ServerPositionCorrection): void;
   setPlaceSeq(placeSeq: number): void;
+  /** Where everybody is right now, for the minimap; null until the place is built. */
+  getMinimap(): MinimapView | null;
   triggerMineAction?(): void;
   cancelMining?(): void;
   triggerFishingAction?(): void;

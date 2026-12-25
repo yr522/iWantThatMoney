@@ -39,6 +39,9 @@ export interface FarmPick {
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
 const POLL_MS = 6000;
+/** The watering gauge: how long a full press takes, and where the line sits (share of the gauge). */
+const WATER_FILL_MS = 900;
+const WATER_TARGET = 0.65;
 const EVENT_REFETCH_MIN_MS = 1500;
 const TILE_W = 1.5;
 const TILE_D = 1.2;
@@ -118,6 +121,8 @@ export class FarmController {
   private rev = 0;
   private readonly plotJson: string[] = [];
   private liveText = '';
+  /** Tears down the watering minigame in progress (timers, window listeners). */
+  private stopWaterGame: (() => void) | null = null;
   private pollTimer = POLL_MS / 1000;
   private lastFetchAt = 0;
   private failedOnce = false;
@@ -357,6 +362,7 @@ export class FarmController {
   }
 
   closePanel() {
+    this.stopWaterGame?.();
     if (!this.selection) return;
     this.selection = null;
     this.cursor.visible = false;
@@ -408,6 +414,82 @@ export class FarmController {
     return b;
   }
 
+  /**
+   * Watering minigame: hold the button and the gauge fills in WATER_FILL_MS. Letting go at or past the line
+   * waters the crop; letting go early only empties the gauge. No reward, no penalty.
+   */
+  private waterGame(onWatered: () => void, label = '꾹 눌러 물주기'): HTMLElement {
+    this.stopWaterGame?.();
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+    const track = document.createElement('div');
+    track.style.cssText = 'position:relative;height:14px;border:2px solid var(--ui-text,#1E1E1E);background:var(--ui-panel-solid,#F4F1EA);box-sizing:border-box;overflow:hidden;';
+    const fill = document.createElement('div');
+    fill.style.cssText = 'position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ui-text,#1E1E1E);';
+    const line = document.createElement('div');
+    line.style.cssText = `position:absolute;top:0;bottom:0;left:${WATER_TARGET * 100}%;width:2px;background:var(--ui-point,#B3262E);`;
+    track.append(fill, line);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ui-btn-point';
+    btn.textContent = label;
+    btn.disabled = this.busy;
+    btn.style.cssText = 'min-height:44px;min-width:44px;width:100%;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none;';
+    wrap.append(track, btn);
+
+    let raf = 0;
+    let startMs = 0;
+    let holding = false;
+    const level = () => (holding ? Math.min(1, (performance.now() - startMs) / WATER_FILL_MS) : 0);
+    const draw = () => { fill.style.width = `${(level() * 100).toFixed(1)}%`; };
+    const detach = () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+    };
+    const finish = (watered: boolean) => {
+      detach();
+      holding = false;
+      draw();
+      if (watered) onWatered();
+      else this.o.onNotice?.('조금 더 꾹 눌러 물을 채워 주세요.');
+    };
+    const tick = () => {
+      draw();
+      if (level() >= 1) return finish(true);
+      raf = requestAnimationFrame(tick);
+    };
+    const onUp = () => {
+      if (!holding) return;
+      finish(level() >= WATER_TARGET);
+    };
+    const onCancel = () => {
+      if (!holding) return;
+      detach();
+      holding = false;
+      draw();
+    };
+    btn.addEventListener('pointerdown', (ev) => {
+      if (holding || this.busy || this.disposed) return;
+      ev.preventDefault();
+      holding = true;
+      startMs = performance.now();
+      try { btn.setPointerCapture(ev.pointerId); } catch { /* not every pointer can be captured */ }
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', onCancel);
+      tick();
+    });
+    btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    this.stopWaterGame = () => {
+      detach();
+      holding = false;
+      this.stopWaterGame = null;
+    };
+    return wrap;
+  }
+
   private line(text: string, strong = false): HTMLDivElement {
     const d = document.createElement('div');
     d.textContent = text;
@@ -427,6 +509,9 @@ export class FarmController {
     const farmingLevel = getLifeLicenses(normalizeLifeProfile(this.o.host.getProfile())).farming.level;
     const key = `${this.rev}|${sel.plotIndex}.${sel.tileIndex}|${goldNow}|${this.busy}|${this.selectedCrop}`;
     if (!force && key === this.panelKey) return;
+    // A press on the watering button must not be rebuilt under the finger by a background refresh.
+    if (!force && this.stopWaterGame && !this.busy) return;
+    this.stopWaterGame?.();
     this.panelKey = key;
     this.liveEl = null;
     this.liveText = '';
@@ -495,7 +580,7 @@ export class FarmController {
         case 'needs_water':
           nodes.push(this.line(`${crop?.name ?? '작물'} · 물이 필요해요`));
           live(() => `시들기까지 ${mmss(at(tile.witherAtMs))}`);
-          nodes.push(this.btn('물주기', 'cta', () => void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => '물을 줬어요.')));
+          nodes.push(this.waterGame(() => void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => '물을 줬어요.')));
           break;
         case 'ready': {
           const amount = tile.cropId ? computeFarmHarvestYield(tile.cropId, tile.grade) : 0;
@@ -522,10 +607,11 @@ export class FarmController {
         nodes.push(this.line(`${crop?.name ?? '작물'}이(가) 목말라요.`));
         live(() => `시들기까지 ${mmss(at(tile.witherAtMs))}`);
         nodes.push(
-          this.btn(`물주기 도와주기 (+${FARM_HELPER_WATER_EXP} 농사 EXP)`, 'cta', () =>
+          this.waterGame(() =>
             void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, (r) =>
               r.helperExp ? `물을 줬어요. 농사 EXP +${r.helperExp}` : '물을 줬어요. (잠시 후에 다시 도우면 EXP를 받아요)',
             ),
+            `꾹 눌러 물주기 도와주기 (+${FARM_HELPER_WATER_EXP} 농사 EXP)`,
           ),
         );
       } else {
@@ -616,6 +702,7 @@ export class FarmController {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopWaterGame?.();
     for (const plot of this.plots) {
       this.o.scene.remove(plot.frame);
       for (const t of plot.tiles) {

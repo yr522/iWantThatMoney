@@ -173,6 +173,16 @@ const FishingDock: React.FC<{
           [Z] 낚아채기
         </button>
       </div>
+    ) : hud?.state === 'reeling' ? (
+      <div className="ph-mine-card ui-panel pointer-events-none">
+        <div className="ph-mine-info">
+          <b className="text-ui-point">대어가 걸렸어요!</b>
+          <span>Z 또는 화면을 누르고 있으면 낚시 바가 올라가요.</span>
+          <div className="ui-track" role="progressbar" aria-label="포획 진행도" aria-valuenow={hud.reelPct} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ width: `${hud.reelPct}%` }} />
+          </div>
+        </div>
+      </div>
     ) : hud?.state === 'waiting' ? (
       <div className="ph-mine-card ui-panel pointer-events-auto">
         <div className="ph-mine-info">

@@ -6,6 +6,7 @@ import type {
   FieldMapDef,
   FieldMapId,
   FieldPropDef,
+  GatherNodeState,
   PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import {
@@ -461,7 +462,13 @@ export class Field25DScene implements PlazaSceneController {
         onLootCollected: (r) => this.opts.onMiningLoot?.(r),
         onExpGain: (exp) => this.opts.onLifeExp?.(this.lifeSkill, exp),
         onNotice: (t) => this.opts.onFieldNotice?.(t),
+        onlineMode: this.opts.gather !== undefined,
+        onServerHit: (nodeId, grade) => this.opts.gather?.sendHit(this.map.id, nodeId, grade),
+        selfId: this.opts.gather?.selfId,
       });
+      // The nodes may have been told before this scene existed.
+      const told = this.opts.gather?.initialNodes(this.map.id);
+      if (told) this.mineCtrl.applyServerSync(told);
       for (const tex of this.mineCtrl.getVeinTextures()) this.maskNodeSprite(tex);
     }
 
@@ -1300,6 +1307,8 @@ export class Field25DScene implements PlazaSceneController {
 
   private clearHeldInput() {
     this.keys.clear();
+    this.fishingCtrl?.setReelHeld(false);
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     this.activePointers.clear();
     this.primaryPointerId = null;
     this.pointerDownPos = null;
@@ -1349,6 +1358,8 @@ export class Field25DScene implements PlazaSceneController {
     }
     if (this.fishingCtrl) {
       if (this.canUseMineKey(e, target)) {
+        // Holding Z while a big fish is on the line lifts the bar; it is not another cast.
+        if (this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true);
         this.triggerFishingAction();
         return;
       }
@@ -1379,7 +1390,12 @@ export class Field25DScene implements PlazaSceneController {
   public triggerMineAction() {
     const ctrl = this.mineCtrl;
     const self = this.selfActor;
-    if (!ctrl || !self || this.inputPaused || ctrl.isMining()) return;
+    if (!ctrl || !self || this.inputPaused) return;
+    // Already gathering: Z is the timing hit.
+    if (ctrl.isMining()) {
+      ctrl.triggerTimingHit();
+      return;
+    }
     this.beginMining(self.x, self.z);
   }
 
@@ -1401,6 +1417,26 @@ export class Field25DScene implements PlazaSceneController {
       this.emitMoveSync(false);
     }
     return true;
+  }
+
+  public applyGatherSync(fieldId: string, nodes: readonly GatherNodeState[]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerSync(nodes);
+  }
+
+  public applyGatherNodeSpawn(fieldId: string, node: GatherNodeState) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerSpawn(node);
+  }
+
+  public applyGatherNodeHit(fieldId: string, hit: Parameters<MineFieldController['applyServerHit']>[0]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerHit(hit);
+  }
+
+  public applyGatherNodeBreak(fieldId: string, info: Parameters<MineFieldController['applyServerBreak']>[0]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerBreak(info);
+  }
+
+  public applyGatherReward(fieldId: string, reward: Parameters<MineFieldController['applyServerReward']>[0]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerReward(reward);
   }
 
   public cancelMining() {
@@ -1429,6 +1465,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handleKeyUp(e: KeyboardEvent) {
+    if (e.code === 'KeyZ') this.fishingCtrl?.setReelHeld(false);
     this.keys.delete(e.code);
     this.heldThrough.delete(e.code);
   }
@@ -1454,6 +1491,11 @@ export class Field25DScene implements PlazaSceneController {
 
   private handlePointerDown(e: PointerEvent) {
     if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    // Reeling in a big fish: pressing the screen holds the bar up instead of walking or clicking.
+    if (this.fishingCtrl?.isReeling()) {
+      this.fishingCtrl.setReelHeld(true, 'pointer');
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'touch') {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1477,6 +1519,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerCancel(e: PointerEvent) {
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size < 2) {
       this.pinchActive = false;
@@ -1608,6 +1651,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerUp(e: PointerEvent) {
+    this.fishingCtrl?.setReelHeld(false, 'pointer');
     if (e.pointerType === 'touch') {
       const wasTracked = this.activePointers.delete(e.pointerId);
       if (this.pinchActive) {

@@ -6,7 +6,10 @@
  * and hands over the surfaces in view with `setWaterSurfaces`.
  */
 import * as THREE from 'three';
-import { castSpot, getFieldGroundY, rollFishingCatch, type FieldFishingConfig, type FieldMapDef } from '@moratorium/shared';
+import {
+  castSpot, createFishingReelState, getFieldGroundY, isRareFishingCatch, rollFishingCatch, stepFishingReel,
+  type FieldFishingConfig, type FieldMapDef, type FishingCatchRoll, type FishingReelState,
+} from '@moratorium/shared';
 import { audioManager } from './audioManager';
 import {
   createBobberTexture,
@@ -18,13 +21,15 @@ import { buildWaterfallGeometry } from './fishingTerrain';
 import { MIRROR_LAYER } from './planarMirror';
 import type { MineLootReward } from './mineController';
 
-export type FishingState = 'idle' | 'waiting' | 'biting';
+export type FishingState = 'idle' | 'waiting' | 'biting' | 'reeling';
 
 export interface FishingHudSnapshot {
   state: FishingState;
   nearWater: boolean;
   biteRemainPct: number;
   recentCatch: { id: string; text: string; color: string } | null;
+  /** Progress (0..100) of the reeling minigame; 0 outside it. */
+  reelPct: number;
 }
 
 export interface FishingControllerOptions {
@@ -67,6 +72,15 @@ interface WaterfallRuntime {
   phase: number;
 }
 
+interface ReelUi {
+  root: HTMLDivElement;
+  fishEl: HTMLDivElement;
+  barEl: HTMLDivElement;
+  fillEl: HTMLDivElement;
+}
+
+const REEL_TRACK_PX = 168;
+
 export class FishingController {
   private readonly o: FishingControllerOptions;
   private lifeLevel: number;
@@ -103,6 +117,13 @@ export class FishingController {
   private ringAge = 99;
   private lineGeo: THREE.BufferGeometry;
   private lineMesh: THREE.Line;
+
+  /** The catch rolled when the fish was hooked; paid out when it is landed. */
+  private pendingCatch: FishingCatchRoll | null = null;
+  private reel: FishingReelState | null = null;
+  private reelEl: ReelUi | null = null;
+  /** Z key and screen press are held independently; either one holds the bar up. */
+  private reelHeld = { key: false, pointer: false };
 
   private biteBadgeEl: HTMLDivElement;
   private floaters: Floater[] = [];
@@ -244,6 +265,16 @@ export class FishingController {
     return this.state === 'biting';
   }
 
+  public isReeling(): boolean {
+    return this.state === 'reeling';
+  }
+
+  /** Z key (default) or a press on the screen/bar: while held the bar rises, otherwise it sinks. */
+  public setReelHeld(held: boolean, source: 'key' | 'pointer' = 'key'): void {
+    this.reelHeld[source] = held;
+    if (this.reel) this.reel.holding = this.reelHeld.key || this.reelHeld.pointer;
+  }
+
   /** Clickable water of the floor in view, for fields that draw it themselves. */
   public setWaterSurfaces(meshes: readonly THREE.Mesh[]): void {
     this.waterMeshes.splice(0, this.waterMeshes.length, ...meshes);
@@ -259,6 +290,8 @@ export class FishingController {
 
   public handleZPress(playerX: number, playerZ: number): void {
     if (this.disposed) return;
+    // While reeling, Z is held rather than pressed again: the scene reports it through setReelHeld.
+    if (this.state === 'reeling') return;
     if (this.state === 'biting') {
       this.reelIn();
       return;
@@ -272,6 +305,7 @@ export class FishingController {
 
   public handleLakeClick(playerX: number, playerZ: number, clickWorld: { x: number; z: number }): void {
     if (this.disposed) return;
+    if (this.state === 'reeling') return;
     if (this.state === 'biting') {
       this.reelIn();
       return;
@@ -288,6 +322,7 @@ export class FishingController {
     this.bobberMesh.visible = false;
     this.lineMesh.visible = false;
     this.biteBadgeEl.style.display = 'none';
+    this.endReel();
     this.hudDirty = true;
     if (!quiet) this.o.onNotice?.('낚시를 중단했어요.');
   }
@@ -323,11 +358,26 @@ export class FishingController {
     if (this.state !== 'biting') return;
     if (this.o.mayFish && !this.o.mayFish()) return this.cancel(true);
     const roll = rollFishingCatch(this.lifeLevel, this.o.cfg.enhanceStoneChance);
-    this.state = 'idle';
-    this.bobberMesh.visible = false;
-    this.lineMesh.visible = false;
     this.biteBadgeEl.style.display = 'none';
     this.triggerRing(this.bobberX, this.bobberZ);
+    // Common fish come in at once; a rare or epic one has to be reeled in first.
+    if (isRareFishingCatch(roll.rarity)) {
+      this.pendingCatch = roll;
+      this.reel = createFishingReelState(roll.rarity as 'rare' | 'epic', this.lifeLevel);
+      this.reel.holding = this.reelHeld.key || this.reelHeld.pointer;
+      this.state = 'reeling';
+      this.showReel();
+      this.hudDirty = true;
+      return;
+    }
+    this.landCatch(roll);
+  }
+
+  private landCatch(roll: FishingCatchRoll): void {
+    this.state = 'idle';
+    this.endReel();
+    this.bobberMesh.visible = false;
+    this.lineMesh.visible = false;
 
     const res = this.o.onLootCollected?.({
       kind: 'life_material',
@@ -353,6 +403,64 @@ export class FishingController {
     this.recentCatch = { id: `fish_${++this.catchSeq}`, text, color: roll.color, atMs: performance.now() };
     this.spawnFloater(`+${roll.name}`, this.bobberX, this.castWaterY + 0.75, this.bobberZ, roll.color);
     this.hudDirty = true;
+  }
+
+  // ───────────── Reeling minigame ─────────────
+
+  private showReel(): void {
+    if (!this.reelEl) {
+      const root = document.createElement('div');
+      root.setAttribute('data-fishing-reel', 'true');
+      root.style.cssText = 'position:absolute;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 14px;background:var(--ui-panel-solid,#F4F1EA);border:2px solid var(--ui-text,#1E1E1E);color:var(--ui-text,#1E1E1E);pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;z-index:900;';
+      const title = document.createElement('div');
+      title.textContent = '대어 낚시! [Z / 화면 누르기 유지]';
+      title.style.cssText = 'font:800 max(12px,0.8rem) Pretendard,sans-serif;white-space:nowrap;';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:10px;align-items:stretch;';
+      const track = document.createElement('div');
+      track.style.cssText = `position:relative;width:34px;height:${REEL_TRACK_PX}px;border:2px solid var(--ui-text,#1E1E1E);background:var(--ui-sunken,#ECE8DD);box-sizing:border-box;overflow:hidden;`;
+      const barEl = document.createElement('div');
+      barEl.style.cssText = 'position:absolute;left:0;right:0;background:var(--ui-line-strong,rgba(30,30,30,.55));border-top:2px solid var(--ui-text,#1E1E1E);border-bottom:2px solid var(--ui-text,#1E1E1E);box-sizing:border-box;';
+      const fishEl = document.createElement('div');
+      fishEl.textContent = '🐟';
+      fishEl.style.cssText = 'position:absolute;left:0;right:0;text-align:center;font-size:18px;line-height:20px;height:20px;margin-top:-10px;';
+      track.append(barEl, fishEl);
+      const gauge = document.createElement('div');
+      gauge.style.cssText = `position:relative;width:12px;height:${REEL_TRACK_PX}px;border:2px solid var(--ui-text,#1E1E1E);background:var(--ui-panel-solid,#F4F1EA);box-sizing:border-box;overflow:hidden;`;
+      const fillEl = document.createElement('div');
+      fillEl.style.cssText = 'position:absolute;left:0;right:0;bottom:0;background:var(--ui-text,#1E1E1E);';
+      gauge.appendChild(fillEl);
+      row.append(track, gauge);
+      root.append(title, row);
+      root.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.setReelHeld(true, 'pointer'); });
+      const release = () => this.setReelHeld(false, 'pointer');
+      root.addEventListener('pointerup', release);
+      root.addEventListener('pointercancel', release);
+      root.addEventListener('pointerleave', release);
+      root.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      this.o.overlayEl.appendChild(root);
+      this.reelEl = { root, fishEl, barEl, fillEl };
+    }
+    this.reelEl.root.style.display = 'flex';
+    this.drawReel();
+  }
+
+  private drawReel(): void {
+    const ui = this.reelEl;
+    const r = this.reel;
+    if (!ui || !r) return;
+    // 0 is the bottom of the track, so positions are flipped for CSS.
+    ui.barEl.style.top = `${((1 - r.barPos - r.barSize) * 100).toFixed(2)}%`;
+    ui.barEl.style.height = `${(r.barSize * 100).toFixed(2)}%`;
+    ui.fishEl.style.top = `${((1 - r.fishPos) * 100).toFixed(2)}%`;
+    ui.fillEl.style.height = `${(r.progress * 100).toFixed(1)}%`;
+  }
+
+  private endReel(): void {
+    this.reel = null;
+    this.pendingCatch = null;
+    this.reelHeld.pointer = false;
+    if (this.reelEl) this.reelEl.root.style.display = 'none';
   }
 
   private triggerRing(x: number, z: number): void {
@@ -390,6 +498,22 @@ export class FishingController {
     if (this.recentCatch && now - this.recentCatch.atMs > TOAST_TTL_MS) {
       this.recentCatch = null;
       this.hudDirty = true;
+    }
+
+    if (this.state === 'reeling' && this.reel && this.pendingCatch) {
+      const result = stepFishingReel(this.reel, dt);
+      this.drawReel();
+      if (result === 'caught') {
+        const roll = this.pendingCatch;
+        this.landCatch(roll);
+      } else if (result === 'escaped') {
+        this.state = 'idle';
+        this.endReel();
+        this.bobberMesh.visible = false;
+        this.lineMesh.visible = false;
+        this.o.onNotice?.('대어가 줄을 끊고 달아났어요!');
+        this.hudDirty = true;
+      }
     }
 
     if (this.state === 'waiting' && now >= this.biteAtMs) {
@@ -449,7 +573,7 @@ export class FishingController {
 
     for (const f of this.floaters) f.age += dt;
 
-    if (this.hudDirty || (this.state === 'biting' && now - this.lastHudEmitMs > 60)) {
+    if (this.hudDirty || ((this.state === 'biting' || this.state === 'reeling') && now - this.lastHudEmitMs > 60)) {
       this.hudDirty = false;
       this.lastHudEmitMs = now;
       const biteRemainPct = this.state === 'biting'
@@ -459,6 +583,7 @@ export class FishingController {
         state: this.state,
         nearWater: this.nearWater,
         biteRemainPct,
+        reelPct: this.state === 'reeling' && this.reel ? Math.round(this.reel.progress * 100) : 0,
         recentCatch: this.recentCatch ? { id: this.recentCatch.id, text: this.recentCatch.text, color: this.recentCatch.color } : null,
       });
     }
@@ -513,6 +638,8 @@ export class FishingController {
     this.materials.length = 0;
     this.textures.length = 0;
     this.biteBadgeEl.remove();
+    this.reelEl?.root.remove();
+    this.reelEl = null;
     for (const f of this.floaters) f.el.remove();
     this.floaters = [];
   }

@@ -9,7 +9,11 @@ import {
   GATHER_NODES,
   LIFE_SKILLS,
   applyOreNodeHit,
+  GATHER_TIMING_MULT,
   gatherPowerForLifeLevel,
+  gatherTimingZone,
+  judgeGatherTiming,
+  rollGatherTargetCenter,
   getFieldGroundSample,
   getFieldGroundY,
   isFieldSegmentClear,
@@ -20,6 +24,7 @@ import {
   type GatherActivity,
   type GatherNodeState,
   type GatherNodeTier,
+  type GatherTimingGrade,
   type LifeMaterialId,
   type MineDropItem,
 } from '@moratorium/shared';
@@ -79,6 +84,14 @@ export interface MineControllerOptions {
   onLootCollected?: (reward: MineLootReward) => { credited: number; capped: boolean } | void;
   onExpGain?: (exp: number, sourceName: string) => void;
   onNotice?: (text: string) => void;
+  /**
+   * Online play: the server owns nodes, damage and loot. The controller shows what the server tells it
+   * (applyServer*) and only reports its own timing hits through `onServerHit`.
+   */
+  onlineMode?: boolean;
+  onServerHit?: (nodeId: string, grade: GatherTimingGrade) => void;
+  /** This player's character id; their own hits are told apart from others'. */
+  selfId?: string;
 }
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
@@ -145,9 +158,33 @@ interface Floater {
 
 interface MiningSession {
   nodeId: string;
-  nextSwingAtMs: number;
   swingIntervalMs: number;
   startedAtMs: number;
+  /** The timing bar sweeps from this moment (cursor 0) over `windowMs` (cursor 1). */
+  cycleStartMs: number;
+  windowMs: number;
+  /** Where the good/perfect zone sits on this cycle's bar, 0..1. */
+  targetCenter: number;
+  /** One judgement per cycle; further input is ignored until the next cycle. */
+  resolved: boolean;
+  /** When the next cycle may start. */
+  nextCycleAtMs: number;
+}
+
+/** Longest the cursor takes to cross the bar, and the share of the swing interval it uses. */
+const TIMING_WINDOW_MAX_MS = 1150;
+const TIMING_WINDOW_SHARE = 0.78;
+/** After a late hit the next cycle waits this share of the interval, so two hits stay beyond the server's cooldown. */
+const MIN_HIT_SPACING_SHARE = 0.8;
+const GRADE_LABEL: Record<GatherTimingGrade, string> = { perfect: 'PERFECT!', good: 'GOOD', ok: 'OK' };
+const GRADE_COLOR: Record<GatherTimingGrade, string> = { perfect: '#FFE08A', good: '#9BE3B0', ok: '#E8E4D8' };
+
+interface TimingBar {
+  root: HTMLDivElement;
+  good: HTMLDivElement;
+  perfect: HTMLDivElement;
+  cursor: HTMLDivElement;
+  zoneKey: string;
 }
 
 interface ArcFx {
@@ -216,6 +253,10 @@ export class MineFieldController {
   private floaters: Floater[] = [];
   private respawns: { readyAtMs: number }[] = [];
   private session: MiningSession | null = null;
+  private bar: TimingBar | null = null;
+  private readonly online: boolean;
+  /** Where nodes broke lately, so the reward that follows knows where to drop its loot. */
+  private brokenAt = new Map<string, { x: number; z: number; tier: GatherNodeTier }>();
   private arc: ArcFx | null = null;
   private ring: THREE.Mesh;
   private ringMat: THREE.MeshBasicMaterial;
@@ -236,6 +277,7 @@ export class MineFieldController {
     this.o = opts;
     this.shadowsEnabled = opts.shadowsEnabled ?? true;
     this.cfg = opts.cfg;
+    this.online = opts.onlineMode === true;
     this.activity = opts.cfg.activity ?? 'mining';
     const isLogging = this.activity === 'logging';
     this.veinTex = isLogging ? createLoggingTreeTextures() : createOreVeinTextures();
@@ -253,13 +295,15 @@ export class MineFieldController {
     this.ring.position.y = 0.03;
     opts.scene.add(this.ring);
 
-    const initial = spawnRandomGatherNodesWorld(opts.map, this.cfg, [], this.cfg.maxNodes, {
-      lifeLevel: opts.initialLifeLevel,
-      nextId: () => `ore_c${++this.idSeq}`,
-    });
-    for (const state of initial) this.addNode(state);
-    const shortfall = Math.max(0, this.cfg.maxNodes - initial.length);
-    for (let i = 0; i < shortfall; i++) this.respawns.push({ readyAtMs: performance.now() + this.cfg.respawnRetrySec * 1000 });
+    if (!this.online) {
+      const initial = spawnRandomGatherNodesWorld(opts.map, this.cfg, [], this.cfg.maxNodes, {
+        lifeLevel: opts.initialLifeLevel,
+        nextId: () => `ore_c${++this.idSeq}`,
+      });
+      for (const state of initial) this.addNode(state);
+      const shortfall = Math.max(0, this.cfg.maxNodes - initial.length);
+      for (let i = 0; i < shortfall; i++) this.respawns.push({ readyAtMs: performance.now() + this.cfg.respawnRetrySec * 1000 });
+    }
     this.emitHud(true);
   }
 
@@ -438,11 +482,17 @@ export class MineFieldController {
       return { started: false };
     }
     const now = performance.now();
+    const swingIntervalMs = GATHER_NODES[node.state.tier].swingIntervalSec * 1000;
+    const firstAt = now + this.cfg.firstSwingDelaySec * 1000;
     this.session = {
       nodeId: node.state.id,
-      nextSwingAtMs: now + this.cfg.firstSwingDelaySec * 1000,
-      swingIntervalMs: GATHER_NODES[node.state.tier].swingIntervalSec * 1000,
+      swingIntervalMs,
       startedAtMs: now,
+      cycleStartMs: firstAt,
+      windowMs: Math.min(TIMING_WINDOW_MAX_MS, swingIntervalMs * TIMING_WINDOW_SHARE),
+      targetCenter: rollGatherTargetCenter(),
+      resolved: false,
+      nextCycleAtMs: firstAt + swingIntervalMs,
     };
     this.emitHud();
     return { started: true, faceX: node.state.xWorld };
@@ -451,7 +501,39 @@ export class MineFieldController {
   cancelMining() {
     if (!this.session) return;
     this.session = null;
+    this.hideBar();
     this.emitHud();
+  }
+
+  /** Z, or a tap on the bar: judges the cursor where it stands. One judgement per cycle; the rest is ignored. */
+  triggerTimingHit(): boolean {
+    const s = this.session;
+    if (!s || this.disposed) return false;
+    const node = this.nodes.get(s.nodeId);
+    const now = performance.now();
+    if (!node || s.resolved || now < s.cycleStartMs) return false;
+    this.resolveSwing(node, s, now, Math.min(1, Math.max(0, (now - s.cycleStartMs) / s.windowMs)));
+    return true;
+  }
+
+  private resolveSwing(node: NodeVis, s: MiningSession, now: number, cursor01: number | null) {
+    const { grade } = judgeGatherTiming(cursor01, s.targetCenter, this.lifeLevel);
+    s.resolved = true;
+    s.nextCycleAtMs = Math.max(s.cycleStartMs + s.swingIntervalMs, now + s.swingIntervalMs * MIN_HIT_SPACING_SHARE);
+    this.swing(node, now, this.lastSelf.x, this.lastSelf.z, grade);
+  }
+
+  /** Advances the bar: a new cycle when its time has come, and an automatic 'ok' when the cursor ran off the end. */
+  private stepTiming(node: NodeVis, s: MiningSession, now: number) {
+    if (s.resolved) {
+      if (now < s.nextCycleAtMs) return;
+      s.cycleStartMs = now;
+      s.targetCenter = rollGatherTargetCenter();
+      s.resolved = false;
+      s.nextCycleAtMs = now + s.swingIntervalMs;
+      return;
+    }
+    if (now >= s.cycleStartMs + s.windowMs) this.resolveSwing(node, s, now, null);
   }
 
   update(dt: number, selfX: number, selfZ: number, lifeLevel: number) {
@@ -466,8 +548,8 @@ export class MineFieldController {
       const node = this.nodes.get(this.session.nodeId);
       if (!node || !this.canReach(selfX, selfZ, node.state)) {
         this.cancelMining();
-      } else if (now >= this.session.nextSwingAtMs) {
-        this.swing(node, now, selfX, selfZ);
+      } else {
+        this.stepTiming(node, this.session, now);
       }
     }
 
@@ -477,19 +559,39 @@ export class MineFieldController {
     this.updateArc(dt);
     this.updateDrops(dt, selfX, selfZ);
     this.updateFloaters(dt);
-    this.updateRespawns(now, selfX, selfZ);
+    if (!this.online) this.updateRespawns(now, selfX, selfZ);
     if (this.recentDrop && now >= this.recentDrop.untilMs) this.recentDrop = null;
     this.emitHud();
   }
 
   // ───────────── Swing / break ─────────────
 
-  private swing(node: NodeVis, now: number, selfX: number, selfZ: number) {
+  private swing(node: NodeVis, now: number, selfX: number, selfZ: number, grade: GatherTimingGrade) {
     const session = this.session;
     if (!session) return;
-    const { next, dealt, broken } = applyOreNodeHit(node.state, gatherPowerForLifeLevel(this.lifeLevel));
-    node.state = next;
     const logging = this.activity === 'logging';
+    if (this.online) {
+      // The server decides damage and breaking; only the swing itself is shown and reported.
+      this.playSwingFx(node, selfX, selfZ, logging);
+      const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+      this.spawnFloater(GRADE_LABEL[grade], node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, GRADE_COLOR[grade]);
+      this.o.onServerHit?.(node.state.id, grade);
+      this.emitHud();
+      return;
+    }
+    const { next, dealt, broken } = applyOreNodeHit(node.state, gatherPowerForLifeLevel(this.lifeLevel) * GATHER_TIMING_MULT[grade]);
+    node.state = next;
+    this.playSwingFx(node, selfX, selfZ, logging);
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    this.spawnFloater(`${GRADE_LABEL[grade]} -${Math.round(dealt)}`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, GRADE_COLOR[grade]);
+
+    if (broken) {
+      this.breakLocally(node, now, selfX, logging);
+    }
+    this.emitHud();
+  }
+
+  private playSwingFx(node: NodeVis, selfX: number, selfZ: number, logging: boolean) {
     if (logging) audioManager.playChopHit();
     else audioManager.playMineHit();
     node.shakeT = SHAKE_SEC;
@@ -497,28 +599,156 @@ export class MineFieldController {
     this.spawnArc(selfX, selfZ, node);
     const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
     this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 7, logging ? 0xc49a6c : 0xd8d4c8);
-    this.spawnFloater(`-${Math.round(dealt)}`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, '#E9C46A');
+  }
 
-    if (broken) {
-      if (logging) audioManager.playChopBreak();
-      else audioManager.playMineBreak();
-      this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
-      const { drops, lifeExp } = rollGatherNodeDrops(node.state.tier, this.lifeLevel);
-      this.o.onExpGain?.(lifeExp, GATHER_NODES[node.state.tier].name);
-      this.spawnFloater(`+${lifeExp} ${LIFE_SKILLS[this.activity].name} EXP`, node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.7, node.state.zWorld, '#9BE3B0');
-      for (const drop of drops) {
-        // Commit at break so closing the tab before pickup never loses earned loot.
-        const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
-        this.spawnDrop(drop, node.state.xWorld, node.state.zWorld, result);
-      }
-      if (logging) this.spawnFallingTree(node.state, selfX, gy);
-      this.removeNode(node);
+  /** Break effects shared by local play and a server-told break: sound, sparks, the falling tree, the node gone. */
+  private breakFx(node: NodeVis, selfX: number, logging: boolean) {
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    if (logging) audioManager.playChopBreak();
+    else audioManager.playMineBreak();
+    this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
+    if (logging) this.spawnFallingTree(node.state, selfX, gy);
+    if (this.session?.nodeId === node.state.id) {
       this.session = null;
-      this.respawns.push({ readyAtMs: now + this.cfg.respawnSec * 1000 });
-    } else {
-      session.nextSwingAtMs = now + session.swingIntervalMs;
+      this.hideBar();
+    }
+    this.removeNode(node);
+  }
+
+  /** Loot and EXP of a finished node: rolled here when playing alone, told by the server online. */
+  private grantReward(tier: GatherNodeTier, x: number, z: number, drops: readonly MineDropItem[], lifeExp: number) {
+    const gy = getFieldGroundY(this.o.map, x, z);
+    this.o.onExpGain?.(lifeExp, GATHER_NODES[tier].name);
+    this.spawnFloater(`+${lifeExp} ${LIFE_SKILLS[this.activity].name} EXP`, x, gy + GATHER_NODES[tier].heightWorld + 0.7, z, '#9BE3B0');
+    for (const drop of drops) {
+      // Commit at once so closing the tab before pickup never loses earned loot.
+      const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
+      this.spawnDrop(drop, x, z, result);
+    }
+  }
+
+  private breakLocally(node: NodeVis, now: number, selfX: number, logging: boolean) {
+    const { x, z } = { x: node.state.xWorld, z: node.state.zWorld };
+    const tier = node.state.tier;
+    const { drops, lifeExp } = rollGatherNodeDrops(tier, this.lifeLevel);
+    this.breakFx(node, selfX, logging);
+    this.grantReward(tier, x, z, drops, lifeExp);
+    this.respawns.push({ readyAtMs: now + this.cfg.respawnSec * 1000 });
+  }
+
+  // ───────────── Server events (online play) ─────────────
+
+  /** The whole set of nodes of this channel: replaces what is shown. */
+  applyServerSync(nodes: readonly GatherNodeState[]) {
+    if (this.disposed || !this.online) return;
+    for (const n of Array.from(this.nodes.values())) this.removeNode(n);
+    this.session = null;
+    this.hideBar();
+    for (const n of nodes) this.addNode({ ...n });
+    this.emitHud(true);
+  }
+
+  applyServerSpawn(node: GatherNodeState) {
+    if (this.disposed || !this.online || this.nodes.has(node.id)) return;
+    this.addNode({ ...node });
+    this.emitHud();
+  }
+
+  /** Someone's hit landed: the new HP, and the damage shown over the node. */
+  applyServerHit(hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }) {
+    if (this.disposed || !this.online) return;
+    const node = this.nodes.get(hit.nodeId);
+    if (!node) return;
+    node.state = { ...node.state, hp: hit.hp, maxHp: hit.maxHp };
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    const mine = hit.playerId === this.o.selfId;
+    if (!mine) {
+      // Others' swings: the same shake and sparks, without our own arc.
+      node.shakeT = SHAKE_SEC;
+      node.flashT = FLASH_SEC;
+      this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 5, this.activity === 'logging' ? 0xc49a6c : 0xd8d4c8);
+    }
+    this.spawnFloater(`-${Math.round(hit.damage)}`, node.state.xWorld + (mine ? 0 : 0.3), gy + GATHER_NODES[node.state.tier].heightWorld + (mine ? 0.6 : 0.2), node.state.zWorld, mine ? '#E9C46A' : '#E8E4D8');
+    this.emitHud();
+  }
+
+  applyServerBreak(info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }) {
+    if (this.disposed || !this.online) return;
+    const node = this.nodes.get(info.nodeId);
+    if (!node) return;
+    this.brokenAt.set(info.nodeId, { x: node.state.xWorld, z: node.state.zWorld, tier: node.state.tier });
+    if (this.brokenAt.size > 16) this.brokenAt.delete(this.brokenAt.keys().next().value as string);
+    this.breakFx(node, this.lastSelf.x, this.activity === 'logging');
+    if (info.winnerId && info.winnerId !== this.o.selfId && info.winnerName) {
+      this.o.onNotice?.(`${info.winnerName}님이 ${GATHER_NODES[node.state.tier].name}의 전리품을 가져갔어요.`);
     }
     this.emitHud();
+  }
+
+  /** Only the winner is told: its loot and EXP are credited here, like a break played alone. */
+  applyServerReward(reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }) {
+    if (this.disposed || !this.online) return;
+    const at = this.brokenAt.get(reward.nodeId) ?? { x: this.lastSelf.x, z: this.lastSelf.z };
+    this.brokenAt.delete(reward.nodeId);
+    this.grantReward(reward.tier, at.x, at.z, reward.drops, reward.lifeExp);
+  }
+
+  // ───────────── Timing bar ─────────────
+
+  private buildBar(): TimingBar {
+    const root = document.createElement('div');
+    // The padding makes the bar easy to hit with a thumb; a tap anywhere in it counts.
+    root.style.cssText = 'position:absolute;left:0;top:0;padding:12px;pointer-events:auto;touch-action:none;cursor:pointer;visibility:hidden;will-change:transform;';
+    const track = document.createElement('div');
+    track.style.cssText = 'position:relative;width:136px;height:14px;background:var(--ui-panel-solid,#F4F1EA);border:2px solid var(--ui-text,#1E1E1E);box-sizing:border-box;overflow:hidden;';
+    const good = document.createElement('div');
+    good.style.cssText = 'position:absolute;top:0;bottom:0;background:var(--ui-line-strong,rgba(30,30,30,.55));';
+    const perfect = document.createElement('div');
+    perfect.style.cssText = 'position:absolute;top:0;bottom:0;background:var(--ui-text,#1E1E1E);';
+    const cursor = document.createElement('div');
+    cursor.style.cssText = 'position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:var(--ui-point,#B3262E);box-shadow:0 0 0 1px var(--ui-panel-solid,#F4F1EA);';
+    track.append(good, perfect, cursor);
+    root.appendChild(track);
+    root.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      this.triggerTimingHit();
+    });
+    this.o.overlayEl.appendChild(root);
+    return { root, good, perfect, cursor, zoneKey: '' };
+  }
+
+  private hideBar() {
+    if (this.bar) this.bar.root.style.visibility = 'hidden';
+  }
+
+  private updateBar(project: ProjectFn, cssW: number, cssH: number, now: number) {
+    const s = this.session;
+    const node = s ? this.nodes.get(s.nodeId) : null;
+    if (!s || !node) return this.hideBar();
+    const top = project(node.state.xWorld, getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld) + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, cssW, cssH);
+    if (!top) return this.hideBar();
+    const bar = (this.bar ??= this.buildBar());
+    const { perfectHalf, goodHalf } = gatherTimingZone(this.lifeLevel);
+    const zoneKey = `${s.targetCenter.toFixed(3)}|${perfectHalf.toFixed(3)}`;
+    if (zoneKey !== bar.zoneKey) {
+      bar.zoneKey = zoneKey;
+      const place = (el: HTMLDivElement, half: number) => {
+        const lo = Math.max(0, s.targetCenter - half);
+        const hi = Math.min(1, s.targetCenter + half);
+        el.style.left = `${(lo * 100).toFixed(2)}%`;
+        el.style.width = `${((hi - lo) * 100).toFixed(2)}%`;
+      };
+      place(bar.good, goodHalf);
+      place(bar.perfect, perfectHalf);
+    }
+    const cursor = s.resolved || now < s.cycleStartMs ? (s.resolved ? 1 : 0) : Math.min(1, (now - s.cycleStartMs) / s.windowMs);
+    bar.cursor.style.left = `${(cursor * 100).toFixed(2)}%`;
+    bar.cursor.style.opacity = s.resolved ? '0.35' : '1';
+    bar.root.style.visibility = 'visible';
+    // Above the name and HP bar of the node (about 56px of them).
+    bar.root.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${(top.sy - 52).toFixed(1)}px, 0) translate(-50%, -100%)`;
+    bar.root.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 700);
   }
 
   private spawnFallingTree(state: GatherNodeState, selfX: number, gy: number) {
@@ -948,6 +1178,7 @@ export class MineFieldController {
       d.tagEl.style.transform = `translate3d(${p.sx.toFixed(1)}px, ${p.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
       d.tagEl.style.zIndex = String(Math.round((1 - p.depth) * 1000) + 450);
     }
+    this.updateBar(project, cssW, cssH, performance.now());
     for (const f of this.floaters) {
       const k = f.age / FLOATER_TTL_SEC;
       const p = project(f.x, f.y + k * 0.9, f.z, cssW, cssH);
@@ -1009,6 +1240,8 @@ export class MineFieldController {
     if (this.disposed) return;
     this.disposed = true;
     this.session = null;
+    this.bar?.root.remove();
+    this.bar = null;
     for (const n of Array.from(this.nodes.values())) this.removeNode(n);
     for (const ft of this.fallingTrees) this.disposeFallingTree(ft);
     this.fallingTrees = [];

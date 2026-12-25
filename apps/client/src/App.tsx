@@ -5,7 +5,7 @@ import {
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
-  type EquipSlot, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
+  type EquipSlot, type GatherNodeState, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
 import type { MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
@@ -238,6 +238,8 @@ export function App({ online }: AppProps) {
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
+  /** The last mine or lumber yard nodes the server told, for a scene that is built after the message came. */
+  const gatherSyncRef = useRef<{ fieldId: string; nodes: GatherNodeState[] } | null>(null);
   const dungeonSceneRef = useRef<HuntScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const practiceSceneRef = useRef<PracticeSceneController | null>(null);
@@ -382,6 +384,14 @@ export function App({ online }: AppProps) {
       onFieldRefused: place.handleFieldRefused,
       onPlace: place.handlePlace,
       onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
+      onGatherSync: (fieldId, nodes) => {
+        gatherSyncRef.current = { fieldId, nodes };
+        plazaSceneRef.current?.applyGatherSync?.(fieldId, nodes);
+      },
+      onGatherNodeSpawn: (fieldId, node) => plazaSceneRef.current?.applyGatherNodeSpawn?.(fieldId, node),
+      onGatherNodeHit: (fieldId, hit) => plazaSceneRef.current?.applyGatherNodeHit?.(fieldId, hit),
+      onGatherNodeBreak: (fieldId, info) => plazaSceneRef.current?.applyGatherNodeBreak?.(fieldId, info),
+      onGatherReward: (fieldId, reward) => plazaSceneRef.current?.applyGatherReward?.(fieldId, reward),
       onPartyStart: startDungeon,
       onPartySync: (party) => huntRef.current?.syncParty(party),
       onPartyLeft: (id) => huntRef.current?.memberLeft(id),
@@ -447,6 +457,13 @@ export function App({ online }: AppProps) {
     onMiningLoot: handleMiningLoot,
     onLifeExp: handleLifeExp,
     onFieldNotice: addNotice,
+    gather: session && profile
+      ? {
+          selfId: profile.id,
+          sendHit: (fieldId, nodeId, grade) => { netRef.current?.sendGatherHit(fieldId, nodeId, grade); },
+          initialNodes: (fieldId) => (gatherSyncRef.current?.fieldId === fieldId ? gatherSyncRef.current.nodes : null),
+        }
+      : undefined,
     farm: {
       mayAct: () => mayDo('farm'),
       remote: session

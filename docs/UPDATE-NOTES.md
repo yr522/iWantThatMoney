@@ -5,6 +5,25 @@
 
 ---
 
+### 2026-12-26 · 생활 미니게임 4종 + 채광/벌목 서버 멀티플레이 동기화 (`work/life-minigames-sync`)
+
+> 작업 브랜치에서만 커밋(미반영). 로컬 테스트 후 "올려" 지시를 기다린다. DB·마이그레이션 변경 없음.
+
+- **순수 규칙 모듈(`packages/shared/src/lifeMinigame.ts`)**: 채광/벌목 타이밍(`judgeGatherTiming`·`gatherTimingZone`·`rollGatherTargetCenter`·`GATHER_TIMING_MULT` ok 1.0 / good 1.35 / perfect 1.75), 낚시 릴링(`createFishingReelState`·`stepFishingReel`·`isRareFishingCatch`).
+- **채광/벌목(`mineController.ts`)**: 노드 위 가로 타이밍 바(136×14px, 주변 12px 터치 여백). 기준선이 0→1로 1회만 이동, 매 사이클 목표 구간 재추첨. Z 또는 바 터치로 판정, 무입력이면 끝에서 자동 `ok`. 판정마다 PERFECT!/GOOD/OK 플로터 + 피해량.
+- **농사 물주기(`farmController.ts`)**: 보상 없는 꾹 누르기 게이지(0.9초 충전, 65% 선). 65% 이상에서 떼거나 100% 도달 시 기존 `water` 실행, 미만이면 게이지 초기화 + 안내. `pointercancel`·창 blur·패널 닫힘·dispose에서 RAF/리스너 정리.
+- **낚시(`fishingController.ts`)**: 상태 `reeling` 추가. common/uncommon은 즉시 포획, rare/epic은 릴링 바 미니게임(Z·화면 누르기 유지). 성공 시 예약한 포획 보상 지급, 실패 시 "대어가 줄을 끊고 달아났어요!".
+- **서버 동기화(`apps/server/src/private/gatherFields.ts`, `plaza.ts`)**: 채널×필드별 메모리 노드(DB 부하 0). 서버가 등급으로 피해를 직접 계산하고(`gatherPower × 배율`), 거리(사거리+1.2)·플레이어별 쿨다운(스윙 간격×0.65) 검증. 파괴 시 누적 피해 최고자(동점은 먼저 때린 사람)만 `gather_reward` 수령. 메시지: `gather_sync`·`gather_hit`(요청)·`gather_node_hit`·`gather_node_break`·`gather_node_spawn`·`gather_reward`.
+- **검증**: 서버 `gatherFields.test.ts` 8건, 클라이언트 `lifeMinigame.test.ts` 7건 추가.
+- **임의 결정(유저 확인 요청)**:
+  - 사이클 사이 최소 간격: 늦게 누르면 다음 사이클을 판정 시각+스윙 간격×0.8 이후로 미룸(서버 쿨다운 0.65에 걸려 공격이 버려지는 것 방지).
+  - 릴링 물리 상수(중력 1.5 / 상승 2.4 / 반동 0.25), 물고기 속도·방향 전환 주기(epic: 0.3~0.7초·최대 속도 1.1, rare: 0.7~1.4초·0.55).
+  - 서버가 `gather_reward`에 `nodeId`를 추가로 실어 보냄(전리품이 떨어질 위치용), `gather_node_break`에는 좌표 포함.
+  - `gather_hit`은 기존 `other` 레이트 리밋 버킷을 공유. 승자가 접속을 끊었으면 남은 참가자 중 최다 피해자에게 보상.
+  - 보상(재료·EXP)은 지금까지처럼 클라이언트가 `onMiningLoot`로 반영(서버가 프로필을 직접 쓰지 않음).
+
+---
+
 ### 2026-12-25 · 전투 중 퀘스트·이벤트·우편 수령 허용 (`work/allow-rewards-mail-while-hunting`)
 
 > `main`과 비공개 서버에 반영(2026-12-25 · `work/allow-rewards-mail-while-hunting`). 확률·스킬·전투 밸런스 수치 변경 없음.

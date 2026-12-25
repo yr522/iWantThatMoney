@@ -1,9 +1,9 @@
-import { useEffect, useState, type RefObject } from 'react';
-import { DungeonScene, type DungeonHudSnapshot } from '../game/DungeonScene';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { DungeonHudSnapshot, HuntScene } from '../game/huntScene';
 import type { ScreenMode } from './core';
 
 /** Tab hides the buttons and numbers while the character hunts by itself. */
-export function useCombatUiHidden(screen: ScreenMode, dungeonHud: DungeonHudSnapshot | null, dungeonSceneRef: RefObject<DungeonScene | null>): boolean {
+export function useCombatUiHidden(screen: ScreenMode, dungeonHud: DungeonHudSnapshot | null, dungeonSceneRef: RefObject<HuntScene | null>): boolean {
   const [tabHideCombatUi, setTabHideCombatUi] = useState(false);
   // Only while auto hunting: manual play, waiting to get up and menus always show the UI.
   const canHideCombatUi = screen === 'dungeon' && Boolean(dungeonHud?.autoHunt) && dungeonHud?.reviveIn === null;
@@ -26,9 +26,14 @@ export function useCombatUiHidden(screen: ScreenMode, dungeonHud: DungeonHudSnap
     return () => window.removeEventListener('keydown', onTab);
   }, [canHideCombatUi]);
 
+  // The scene may be replaced during a hunt (3D gave up), and the new one has to hear it as well.
+  const told = useRef<{ scene: HuntScene | null; hidden: boolean }>({ scene: null, hidden: false });
   useEffect(() => {
-    dungeonSceneRef.current?.setCombatUiHidden(combatUiHidden);
-  }, [combatUiHidden]);
+    const scene = dungeonSceneRef.current;
+    if (told.current.scene === scene && told.current.hidden === combatUiHidden) return;
+    told.current = { scene, hidden: combatUiHidden };
+    scene?.setCombatUiHidden(combatUiHidden);
+  });
 
   return combatUiHidden;
 }

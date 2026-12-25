@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   DUNGEON_ZONES, HUNT_TIME_LIMIT_NOTICE, type CharacterProfile, type DungeonRoom, type DungeonZoneId, type AutoKillSummary,
 } from '@moratorium/shared';
-import { DungeonScene, type DungeonHudSnapshot } from '../game/DungeonScene';
+import type { DungeonHudSnapshot, HuntScene } from '../game/huntScene';
 import { HuntSession, settleKillSummary } from '../hunt/huntSession';
 import { loadAhead } from '../game/pictures';
 import { zonePictures } from '../game/scenePictures';
@@ -21,7 +21,7 @@ const SAVE_PACE_HUNTING_MS = 5000;
 interface HuntingParts {
   huntRef: RefObject<HuntSession | null>;
   netRef: RefObject<PlazaNetworkClient | null>;
-  dungeonSceneRef: RefObject<DungeonScene | null>;
+  dungeonSceneRef: RefObject<HuntScene | null>;
   saveStatus: SaveStatus;
   /** The window for choosing where to hunt. */
   dungeonSelectOpen: boolean;

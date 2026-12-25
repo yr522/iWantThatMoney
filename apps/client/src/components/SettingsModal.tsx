@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
 import { messageOf } from '../network/api';
+import { QUALITY_LOCKED, storeQuality, storedQuality, type GraphicsQuality } from '../game/graphicsQuality';
 import { signOut, type OnlineSession } from '../network/online';
 import { DraggableModalShell } from './DraggableModalShell';
 import { RecoveryCode } from './RecoveryCode';
@@ -38,7 +39,11 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
   const close = () => {
     if (!busy) onClose();
   };
-  const [quality, setQuality] = useState<'low' | 'mid' | 'high'>('mid');
+  const [quality, setQualityShown] = useState(storedQuality);
+  const setQuality = (q: GraphicsQuality) => {
+    storeQuality(q);
+    setQualityShown(q);
+  };
   return (
     <DraggableModalShell
       eyebrow="Settings"
@@ -50,7 +55,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
             type="button"
             onClick={() => {
               if (!sfxOn) onToggleSfx();
-              setQuality('mid');
+              if (!QUALITY_LOCKED) setQuality('mid');
             }}
             className="px-4 py-2 rounded-[10px] border border-[#C9BFAC] bg-white text-[13px] font-semibold text-[#1E1E1E] hover:bg-[#ECE6DA] cursor-pointer"
           >
@@ -77,8 +82,11 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
             <Toggle on={sfxOn} onClick={onToggleSfx} />
           </div>
           <div className="flex items-center justify-between py-3.5 text-[14px] font-bold">
-            <span>그래픽 품질</span>
-            <div className="inline-flex bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5">
+            <span>
+              그래픽 품질
+              {QUALITY_LOCKED && <span className="block text-[12px] font-normal text-[#6E685E] mt-0.5">준비 중이에요. 지금은 기기에 맞춰 자동으로 정해져요.</span>}
+            </span>
+            <div className={`inline-flex shrink-0 bg-[#ECE6DA] rounded-[10px] p-[3px] gap-0.5 ${QUALITY_LOCKED ? 'opacity-50' : ''}`}>
               {(
                 [
                   { id: 'low', label: '낮음' },
@@ -89,8 +97,9 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, potionSettings, o
                 <button
                   key={q.id}
                   type="button"
+                  disabled={QUALITY_LOCKED}
                   onClick={() => setQuality(q.id)}
-                  className={`px-3 py-1 rounded-lg text-[12px] cursor-pointer ${
+                  className={`px-3 py-1 rounded-lg text-[12px] ${QUALITY_LOCKED ? 'cursor-not-allowed' : 'cursor-pointer'} ${
                     quality === q.id
                       ? 'bg-white text-[#1E1E1E] font-extrabold border border-[#E3DCCD]'
                       : 'text-[#4A453D] font-semibold'

@@ -211,6 +211,11 @@ export class SolarisVfx3D {
     return true;
   }
 
+  /** Everything on the ground moves along with it, by combat px. */
+  shiftX(dx: number) {
+    for (const a of this.active) a.holder.position.x += dx * this.worldScale;
+  }
+
   private normalizeEvent(ev: SkillVfxEvent): SkillVfxEvent {
     switch (ev.kind) {
       case 'projectile':

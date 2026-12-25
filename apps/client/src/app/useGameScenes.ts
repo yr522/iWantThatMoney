@@ -6,10 +6,11 @@ import { loadPictures } from '../game/pictures';
 import { prepareOpening, prepareRest } from '../game/preload';
 import { innPictures, townPictures, zonePictures } from '../game/scenePictures';
 import { PlazaScene } from '../game/PlazaScene';
-import { isPlaza25DRequested, probeWebGLSupport } from '../game/plazaFeatureFlag';
+import { giveUpHunt3D, isHunt3DPossible, isPlaza25DRequested, probeWebGLSupport } from '../game/plazaFeatureFlag';
 import type { PlazaSceneController, PlazaSceneOptions } from '../game/plazaSceneTypes';
 import { PIXI_CURSORS } from '../cursors';
-import { DungeonScene } from '../game/DungeonScene';
+import type { DungeonScene } from '../game/DungeonScene';
+import type { HuntScene } from '../game/huntScene';
 import { HuntSession } from '../hunt/huntSession';
 import { BossRaidScene } from '../game/BossRaidScene';
 import type { PracticeSceneController } from '../game/Practice3DScene';
@@ -36,7 +37,7 @@ interface SceneParts {
   canvasHostRef: RefObject<HTMLDivElement | null>;
   pixiAppRef: RefObject<PIXI.Application | null>;
   plazaSceneRef: RefObject<PlazaSceneController | null>;
-  dungeonSceneRef: RefObject<DungeonScene | null>;
+  dungeonSceneRef: RefObject<HuntScene | null>;
   bossSceneRef: RefObject<BossRaidScene | null>;
   practiceSceneRef: RefObject<PracticeSceneController | null>;
   plazaReadyRef: RefObject<boolean>;
@@ -45,6 +46,8 @@ interface SceneParts {
   huntRef: RefObject<HuntSession | null>;
   plazaOptions: () => PlazaSceneOptions;
   dungeonScene: (app: PIXI.Application, hunt: HuntSession) => DungeonScene;
+  /** Fetches the 3D code first; what comes back builds the scene, which takes over the host at once. */
+  dungeon3DScene: (host: HTMLElement, hunt: HuntSession, onFailure: (why: unknown) => void) => Promise<() => HuntScene>;
   bossScene: (app: PIXI.Application) => BossRaidScene;
   practiceScene: (app: PIXI.Application) => PracticeSceneController;
   practice3DScene: (host: HTMLElement) => Promise<PracticeSceneController>;
@@ -53,9 +56,10 @@ interface SceneParts {
 /** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. Returns what is still being fetched for it. */
 export function useGameScenes({
   session, profile, screen, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
-  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene,
+  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene,
 }: SceneParts): SceneLoad | null {
   const { innRoom, fromInnRef, plazaFieldMode, plazaFieldIdRef, activeFieldId, plazaPlaceSeqRef, serverSelfRef, plazaFallback2D, fallBackTo2D } = place;
+  const [huntIsFlat, setHuntIsFlat] = useState(false);
   // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; a running dungeon is left alone.
   const scene = [
     screen,
@@ -65,6 +69,7 @@ export function useGameScenes({
     screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
     screen === 'dungeon' ? false : plazaFallback2D,
     screen === 'dungeon' ? null : activeFieldId,
+    screen === 'dungeon' && huntIsFlat,
   ];
   const [shown, setShown] = useState<unknown[]>([]);
   const [progress, setProgress] = useState(0);
@@ -73,8 +78,8 @@ export function useGameScenes({
   const openedRef = useRef(false);
   const ready = scene.every((part, i) => part === shown[i]);
   // Fetching takes a while, and the scene must start from the character as it is by then.
-  const make = useRef({ plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene });
-  make.current = { plazaOptions, dungeonScene, bossScene, practiceScene, practice3DScene };
+  const make = useRef({ plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene });
+  make.current = { plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene };
 
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
@@ -205,6 +210,46 @@ export function useGameScenes({
         destroyed = true;
         practiceSceneRef.current?.destroy();
         practiceSceneRef.current = null;
+      };
+    }
+
+    if (screen === 'dungeon' && hunt && !huntIsFlat && isHunt3DPossible()) {
+      let road: HuntScene | null = null;
+      const goFlat = (why: unknown) => {
+        if (destroyed) return;
+        console.warn('[hunt] 3D road unavailable, showing the flat one', why);
+        giveUpHunt3D();
+        setHuntIsFlat(true);
+      };
+      (async () => {
+        try {
+          // The hunt itself does not wait: the character already fights on its own.
+          await fetchFor(zonePictures(hunt.engine.zone));
+          if (destroyed) return;
+          const build = await make.current.dungeon3DScene(host, hunt, goFlat);
+          // By now another scene may own the host.
+          if (destroyed) return;
+          road = build();
+          dungeonSceneRef.current = road;
+          await within(5000, road.backdropReady);
+          if (destroyed) return;
+          road.init();
+          show();
+          if (import.meta.env.DEV) {
+            (window as unknown as { __moraScenes?: unknown }).__moraScenes = { plaza: null, dungeon: road, boss: null, hunt: huntRef.current };
+          }
+        } catch (err) {
+          road?.destroy();
+          if (dungeonSceneRef.current === road) dungeonSceneRef.current = null;
+          goFlat(err);
+        }
+      })();
+
+      return () => {
+        destroyed = true;
+        if (import.meta.env.DEV) delete (window as unknown as { __moraScenes?: unknown }).__moraScenes;
+        dungeonSceneRef.current?.destroy();
+        dungeonSceneRef.current = null;
       };
     }
 

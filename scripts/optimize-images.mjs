@@ -13,7 +13,7 @@ const SOURCE = join(ROOT, 'assets/game-source');
 const OUT = join(ROOT, 'apps/client/public/assets');
 
 /** Large paintings are shown smaller than they are, so a little loss is invisible. Everything else is magnified dots. */
-const PAINTED = /^(enemies|maps\/(forest|river|wheat|gate|iris))\//;
+const PAINTED = /^(enemies|maps\/(forest|river|wheat|gate|iris)|maps\/hunt\/\w+(?=\/preview\.))\//;
 const PAINTING = { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 6 };
 const DOTS = { nearLossless: true, quality: 60, effort: 6 };
 

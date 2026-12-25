@@ -17,6 +17,16 @@ export function isPlaza25DRequested(): boolean {
   return true;
 }
 
+let huntIn3D: boolean | null = null;
+/** Whether hunts are shown in 3D here. Asked for often, so the answer is kept; `false` after 3D has failed once. */
+export function isHunt3DPossible(): boolean {
+  huntIn3D ??= new URLSearchParams(window.location.search).get('hunt') !== '2d' && probeWebGLSupport();
+  return huntIn3D;
+}
+export function giveUpHunt3D() {
+  huntIn3D = false;
+}
+
 /** Lightweight hardware-accelerated WebGL probe called before lazy-loading Three.js. */
 export function probeWebGLSupport(): boolean {
   if (typeof document === 'undefined') return false;

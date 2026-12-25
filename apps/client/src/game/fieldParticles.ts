@@ -31,6 +31,7 @@ const SPRITES = {
   ember: [['33', '42'], ['34', '23'], ['3.', '.2'], ['4']],
   sparkle: [['..3..', '..4..', '34443', '..4..', '..3..'], ['.....', '..3..', '.343.', '..3..'], ['.....', '.....', '..4..'], ['.....', '..3..', '.343.', '..3..']],
   drop: [['3', '3', '4', '4'], ['2', '3', '4', '4'], ['3', '3', '4', '4'], ['2', '3', '3', '4']],
+  streak: [['4', '4', '3', '3', '3', '2', '2', '2', '2', '1', '1'], ['4', '3', '3', '2', '2', '2', '1'], ['4', '4', '3', '3', '3', '2', '2', '2', '1'], ['4', '3', '3', '2', '2']],
   chaff: [['..33', '33..'], ['3333'], ['33..', '..33'], ['.3', '.3', '3.']],
   puff: [
     ['...2222...', '..222222..', '.22222222.', '2222222222', '.22222222.', '...2222...'], ['...2222...', '..222222..', '.22222222.', '2222222222', '.22222222.', '...2222...'],
@@ -72,6 +73,7 @@ export const PARTICLES: Record<string, ParticleKind> = {
   sawdust: { sprite: 'chaff', count: 26, drift: [0.4, -0.35, 0.1], swing: [0.4, 2.0], px: 0.03, fps: 7, colors: ['#e2bd83', '#f0d5a5'] },
   chaff: { sprite: 'chaff', count: 40, drift: [1.1, -0.15, 0.1], swing: [0.4, 1.9], px: 0.036, fps: 7, colors: ['#f2d77e', '#ffe9ac', '#dfb552'] },
   drip: { sprite: 'drop', count: 26, drift: [0, -6.5, 0], swing: [0, 0], px: 0.032, fps: 1, colors: ['#9fd8f0', '#c9f0ff'], alpha: 0.75 },
+  rain: { sprite: 'streak', count: 260, drift: [-1.6, -13, 0], swing: [0, 0], px: 0.036, fps: 1, colors: ['#b9cbe2', '#dbe7f5', '#94a9c6'], alpha: 0.5 },
   spray: { sprite: 'dust', count: 60, drift: [0.15, 0.5, 0.2], swing: [0.5, 1.8], px: 0.036, fps: 1, colors: ['#ffffff', '#d6f4ff'], blink: 1.4, alpha: 0.8, y: [0, 2.2] },
   mist: { sprite: 'puff', count: 20, drift: [0.35, 0, 0], swing: [0.8, 0.25], px: 0.42, fps: 1, colors: ['#dcefff', '#ffffff'], alpha: 0.1, blink: 0.2, y: [0.2, 1.3] },
 };
@@ -107,6 +109,7 @@ uniform float uTime;
 uniform vec3 uCenter;
 uniform vec3 uBox;
 uniform vec3 uDrift;
+uniform float uPassed;
 uniform vec2 uSwing;
 uniform vec2 uBand;
 uniform float uSize;
@@ -118,6 +121,7 @@ varying float vAlpha;
 void main() {
   float t = uTime * (0.75 + aSeed.w * 0.5);
   vec3 p = aSeed.xyz * uBox + uDrift * t;
+  p.x -= uPassed;
   p.x += sin(t * uSwing.y + aSeed.w * 40.0) * uSwing.x;
   p.z += cos(t * uSwing.y * 0.8 + aSeed.x * 40.0) * uSwing.x * 0.5;
   vec3 low = uCenter - uBox * vec3(0.5, 0.0, 0.62);
@@ -151,6 +155,7 @@ void main() {
 }`;
 
 interface Emitter {
+  key: string;
   sources?: readonly { x: number; z: number }[];
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
@@ -192,7 +197,7 @@ export class FieldParticles {
       const map = atlas(kind.sprite);
       const mat = new THREE.ShaderMaterial({
         uniforms: {
-          uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: sources.has(key) ? SOURCE_BOX : BOX }, uDrift: { value: new THREE.Vector3(...kind.drift) },
+          uTime: { value: 0 }, uPassed: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: sources.has(key) ? SOURCE_BOX : BOX }, uDrift: { value: new THREE.Vector3(...kind.drift) },
           uSwing: { value: new THREE.Vector2(...kind.swing) }, uBand: { value: new THREE.Vector2(...(kind.y ?? [0, 0])) },
           uSize: { value: kind.px * FRAME }, uFps: { value: kind.fps }, uBlink: { value: kind.blink ?? 0 },
           uMap: { value: map }, uLight: { value: new THREE.Color(1, 1, 1) }, uAlpha: { value: kind.alpha ?? 1 },
@@ -204,15 +209,28 @@ export class FieldParticles {
       mesh.frustumCulled = false;
       mesh.renderOrder = 6;
       this.group.add(mesh);
-      this.emitters.push({ mesh, mat, glow: kind.glow ?? false, sources: sources.get(key) });
+      this.emitters.push({ key, mesh, mat, glow: kind.glow ?? false, sources: sources.get(key) });
       this.owned.push(geo, quad, mat, map);
     });
   }
 
-  /** `light` is the colour ordinary grains take: roughly what the air around the player looks like. */
-  update(time: number, center: { x: number; y: number; z: number }, light: THREE.Color) {
+  /** How much of a kind is to be seen now, for weather that comes and goes. */
+  setStrength(key: string, share: number) {
+    for (const e of this.emitters) {
+      if (e.key !== key) continue;
+      e.mat.uniforms.uAlpha.value = (PARTICLES[key].alpha ?? 1) * share;
+      e.mesh.visible = share > 0.02;
+    }
+  }
+
+  /**
+   * `light` is the colour ordinary grains take: roughly what the air around the player looks like. `passed`: metres the
+   * ground has moved to the left under them.
+   */
+  update(time: number, center: { x: number; y: number; z: number }, light: THREE.Color, passed = 0) {
     for (const e of this.emitters) {
       e.mat.uniforms.uTime.value = time;
+      e.mat.uniforms.uPassed.value = passed % BOX.x;
       const from = e.sources?.reduce((a, b) => (Math.hypot(b.x - center.x, b.z - center.z) < Math.hypot(a.x - center.x, a.z - center.z) ? b : a));
       if (from) e.mat.uniforms.uCenter.value.set(from.x, 0, from.z);
       else e.mat.uniforms.uCenter.value.set(center.x, center.y, center.z);

@@ -251,6 +251,7 @@ export function pixelTexture(canvas: HTMLCanvasElement, repeat = false): THREE.C
   return tex;
 }
 
+export const groundTexture = (key: string) => pixelTexture(patternCanvas((GROUND[key] ?? GROUND.dirt).make()), true);
 export const wallTexture = (key: string, part: 'face' | 'top') => pixelTexture(patternCanvas(wallStyle(key)[part]()), true);
 
 /** Rails follow the drawn path instead of the grid, so curves stay curves. */

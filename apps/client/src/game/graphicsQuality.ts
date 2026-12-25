@@ -1,0 +1,48 @@
+/** How much is drawn. The player's choice is kept, but not used yet: see QUALITY_LOCKED. */
+
+export type GraphicsQuality = 'low' | 'mid' | 'high';
+
+export interface GraphicsPreset {
+  /** Most device pixels per CSS pixel. */
+  maxPixelRatio: number;
+  /** Lamps lit at once. */
+  lamps: number;
+  /** Share of the particles. */
+  particles: number;
+  shadows: boolean;
+  /** Blurred things passing right in front of the camera. */
+  closeUps: boolean;
+}
+
+export const QUALITY_PRESETS: Record<GraphicsQuality, GraphicsPreset> = {
+  low: { maxPixelRatio: 1, lamps: 4, particles: 0.3, shadows: false, closeUps: false },
+  mid: { maxPixelRatio: 1.5, lamps: 8, particles: 0.6, shadows: true, closeUps: true },
+  high: { maxPixelRatio: 2, lamps: 14, particles: 1, shadows: true, closeUps: true },
+};
+
+/** Set to false to let the choice in the settings window take effect. Until then every device gets what suits it. */
+export const QUALITY_LOCKED: boolean = true;
+
+const STORAGE_KEY = 'moratorium_graphics_quality_v1';
+
+export function storedQuality(): GraphicsQuality {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw === 'low' || raw === 'high' ? raw : 'mid';
+  } catch {
+    return 'mid';
+  }
+}
+
+export function storeQuality(quality: GraphicsQuality) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, quality);
+  } catch {
+    // storage unavailable: stays as it is
+  }
+}
+
+const suited = (): GraphicsQuality => (window.matchMedia?.('(pointer: coarse)').matches ? 'mid' : 'high');
+
+/** What to draw with right now. Read once when a scene opens. */
+export const graphicsPreset = (locked = QUALITY_LOCKED): GraphicsPreset => QUALITY_PRESETS[locked ? suited() : storedQuality()];

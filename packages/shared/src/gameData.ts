@@ -1315,7 +1315,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '도토리 고블린 대장',
     assets: {
       bg: './assets/maps/forest/bg-forest.webp',
-      preview: './assets/maps/forest/preview.webp',
+      preview: './assets/maps/hunt/zone0_meadow/preview.webp',
       floor: './assets/maps/forest/floor-dirt.webp',
       midPrimary: './assets/maps/forest/mid-tree-1.webp',
       midSecondary: './assets/maps/forest/mid-tree-2.webp',
@@ -1367,7 +1367,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '이끼 뿔 멧돼지',
     assets: {
       bg: './assets/maps/forest/bg-forest.webp',
-      preview: './assets/maps/forest/preview.webp',
+      preview: './assets/maps/hunt/zone1_forest/preview.webp',
       floor: './assets/maps/forest/floor-dirt.webp',
       midPrimary: './assets/maps/forest/mid-tree-1.webp',
       midSecondary: './assets/maps/forest/mid-tree-2.webp',
@@ -1417,7 +1417,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '나루터 이끼 거북',
     assets: {
       bg: './assets/maps/river/bg-river.webp',
-      preview: './assets/maps/river/preview.webp',
+      preview: './assets/maps/hunt/zone2_river/preview.webp',
       floor: './assets/maps/river/floor-river.webp',
       midPrimary: './assets/maps/river/mid-willow.webp',
       midSecondary: './assets/maps/river/mid-pier.webp',
@@ -1468,7 +1468,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     bossTitle: '들판의 붉은 수확자',
     assets: {
       bg: './assets/maps/wheat/bg-wheat.webp',
-      preview: './assets/maps/wheat/preview.webp',
+      preview: './assets/maps/hunt/zone3_wheat/preview.webp',
       floor: './assets/maps/wheat/floor-wheat.webp',
       midPrimary: './assets/maps/wheat/mid-windmill.webp',
       midSecondary: './assets/maps/wheat/mid-hay.webp',
@@ -1521,7 +1521,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     isCultistZone: true,
     assets: {
       bg: './assets/maps/gate/bg-gate.webp',
-      preview: './assets/maps/gate/preview.webp',
+      preview: './assets/maps/hunt/zone4_gate/preview.webp',
       floor: './assets/maps/gate/floor-gate.webp',
       midPrimary: './assets/maps/gate/mid-pillar.webp',
       midSecondary: './assets/maps/gate/mid-wall.webp',
@@ -1574,7 +1574,7 @@ export const DUNGEON_ZONES: Record<DungeonZoneId, DungeonZoneDef> = {
     isCultistZone: true,
     assets: {
       bg: './assets/maps/iris/bg-iris.webp',
-      preview: './assets/maps/iris/preview.webp',
+      preview: './assets/maps/hunt/zone5_iris/preview.webp',
       floor: './assets/maps/iris/floor-iris.webp',
       midPrimary: './assets/maps/iris/mid-tree.webp',
       midSecondary: './assets/maps/iris/mid-bush.webp',

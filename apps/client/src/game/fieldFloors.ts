@@ -26,7 +26,7 @@ interface FloorRuntime extends BuiltFloor {
 }
 
 /** Soft round and shaft-shaped glows, drawn once in coarse pixels. */
-function glowTexture(w: number, h: number, value: (u: number, v: number) => number): THREE.DataTexture {
+export function glowTexture(w: number, h: number, value: (u: number, v: number) => number): THREE.DataTexture {
   const data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {

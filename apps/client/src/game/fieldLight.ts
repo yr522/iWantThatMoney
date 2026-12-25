@@ -3,10 +3,12 @@
  * by the same lamps. Lighting is evaluated on 1/24 m world pixels, which keeps it in step with the pixel art.
  */
 import * as THREE from 'three';
-import { floorHeightAt, type FieldFloorLayout, type FieldLightDef } from '@moratorium/shared';
+import { floorHeightAt, type FieldFloorLayout, type FieldLightDef, type FieldMoodDef } from '@moratorium/shared';
 
 /** Lamps evaluated per pixel. The nearest ones to the player are used. */
 const MAX_LIGHTS = 14;
+/** Metres after which every light and water pattern repeats: all their scales are multiples of 1/1000. */
+const SHIFT_PERIOD = 1000;
 
 export interface FloorAtmosphere {
   /** Sun falling through leaves: strength 0..1. */
@@ -80,6 +82,7 @@ uniform vec3 uLanternColor;
 uniform sampler2D uNoise;
 uniform float uCutaway;
 uniform vec4 uRoom;
+uniform vec2 uShift;
 #ifdef FIELD_GLOW
 uniform float uGlow;
 #endif
@@ -87,16 +90,19 @@ uniform float uGlow;
 uniform float uCap;
 #endif
 vec3 fieldLight(vec3 p) {
-  vec3 q = (floor(p * 24.0) + 0.5) / 24.0;
+  // Light patterns stick to the ground, also where the ground itself moves (the hunting road).
+  vec3 shift = vec3(uShift.x, 0.0, uShift.y);
+  vec3 g = (floor((p + shift) * 24.0) + 0.5) / 24.0;
+  vec3 q = g - shift;
   float key = 1.0;
   if (uAir.x > 0.0) {
     vec2 drift = vec2(sin(uTime * 0.31), cos(uTime * 0.23)) * 0.012;
-    float leaves = texture2D(uNoise, (q.xz - q.y * vec2(0.35, 0.5)) * 0.055 + drift).r * 0.65
-                 + texture2D(uNoise, (q.xz - q.y * vec2(0.35, 0.5)) * 0.17 - drift * 2.0).g * 0.35;
+    float leaves = texture2D(uNoise, (g.xz - g.y * vec2(0.35, 0.5)) * 0.055 + drift).r * 0.65
+                 + texture2D(uNoise, (g.xz - g.y * vec2(0.35, 0.5)) * 0.17 - drift * 2.0).g * 0.35;
     float spot = smoothstep(0.47, 0.56, leaves);
     key *= mix(1.0, 0.36 + spot * 1.25, uAir.x);
   }
-  if (uAir.y > 0.0) key *= 1.0 - uAir.y * smoothstep(0.45, 0.62, texture2D(uNoise, q.xz * 0.011 + uTime * vec2(0.006, 0.003)).b);
+  if (uAir.y > 0.0) key *= 1.0 - uAir.y * smoothstep(0.45, 0.62, texture2D(uNoise, g.xz * 0.011 + uTime * vec2(0.006, 0.003)).b);
   vec3 sum = uAmbient + uKey * key;
   for (int i = 0; i < MAX_LAMPS; i++) {
     vec3 d = q - uLampPos[i].xyz;
@@ -108,7 +114,7 @@ vec3 fieldLight(vec3 p) {
   float near = clamp(1.0 - dot(dp, dp) / 30.0, 0.0, 1.0);
   sum += uLanternColor * near * near * uAir.w;
   if (uAir.z > 0.0) {
-    vec2 w = q.xz * 0.16 + q.y * vec2(0.1, 0.16);
+    vec2 w = g.xz * 0.16 + g.y * vec2(0.1, 0.16);
     float a = texture2D(uNoise, w + uTime * vec2(0.013, 0.009)).r;
     float b = texture2D(uNoise, w * 1.3 - uTime * vec2(0.011, 0.014)).g;
     sum += uCausticColor * uAir.z * smoothstep(0.075, 0.0, abs(a - b));
@@ -210,6 +216,7 @@ const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
   uNoise: { value: noise as THREE.Texture },
   uCutaway: { value: 1 },
   uRoom: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
+  uShift: { value: new THREE.Vector2() },
 });
 
 const AIM = new THREE.Vector3();
@@ -263,7 +270,7 @@ export class FieldLight {
   }
 
   /** Moving water: two drifting ripple layers, bright crests and the lamps' reflections. */
-  waterMaterial(def: FieldFloorLayout): THREE.ShaderMaterial {
+  waterMaterial(def: { wall: string; mood: { fog: string } }): THREE.ShaderMaterial {
     const dark = /cave|rock_blue|ruin|cellar/.test(def.wall);
     return new THREE.ShaderMaterial({
       defines: { MAX_LAMPS: String(this.lampCount) },
@@ -278,7 +285,7 @@ export class FieldLight {
       vertexShader: /* glsl */ `varying vec3 vFieldPos; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vFieldPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFog;\n${FRAGMENT_HEAD.replace('varying vec3 vFieldPos;', 'varying vec3 vFieldPos;')}
 void main() {
-  vec2 q = floor(vFieldPos.xz * 16.0) / 16.0;
+  vec2 q = floor((vFieldPos.xz + uShift) * 16.0) / 16.0;
   float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
   float b = texture2D(uNoise, q * vec2(0.13, 0.2) - uTime * vec2(0.018, 0.011)).g;
   float wave = a * 0.6 + b * 0.4;
@@ -292,16 +299,38 @@ void main() {
     });
   }
 
-  /** Switches to a floor's mood and lamps. */
-  setFloor(def: FieldFloorLayout, air: Partial<FloorAtmosphere> = {}) {
+  /**
+   * How far the ground has moved, in metres. Every pattern above repeats after `SHIFT_PERIOD`, so the number stays
+   * small enough for the shader however long a hunt goes on.
+   */
+  setShift(x: number, z = 0) {
+    this.uniforms.uShift.value.set(((x % SHIFT_PERIOD) + SHIFT_PERIOD) % SHIFT_PERIOD, z);
+  }
+
+  /** Mood without a floor: for scenes that bring their own ground and move their own lamps. */
+  setMood(mood: Pick<FieldMoodDef, 'ambient' | 'key' | 'keyStrength'>, air: Partial<FloorAtmosphere> = {}) {
     const a = { ...DEFAULT_ATMOSPHERE, ...air };
-    // A little over the edge, for walls and trees that lean out.
-    this.uniforms.uRoom.value.set(def.originX - def.w / 2 - 3, def.originZ - def.d / 2 - 3, def.originX + def.w / 2 + 3, def.originZ + def.d / 2 + 3);
-    this.ambientBase.set(def.mood.ambient);
-    this.keyBase.set(def.mood.key).multiplyScalar(def.mood.keyStrength);
+    this.ambientBase.set(mood.ambient);
+    this.keyBase.set(mood.key).multiplyScalar(mood.keyStrength);
     this.uniforms.uAir.value.set(a.canopy, a.clouds, a.caustics, a.lantern);
     this.uniforms.uCausticColor.value.set(a.causticColor);
     this.uniforms.uLanternColor.value.set(a.lanternColor);
+  }
+
+  setLamps(defs: readonly (FieldLightDef & { y: number })[]) {
+    this.lamps = defs.map((l, i) => ({ def: l, x: l.x, y: l.y, z: l.z, color: new THREE.Color(l.color), phase: (l.x * 0.37 + i) * 2.399 }));
+  }
+
+  /** The values shared by every lit material, for shaders written elsewhere. */
+  get shared() {
+    return this.uniforms;
+  }
+
+  /** Switches to a floor's mood and lamps. */
+  setFloor(def: FieldFloorLayout, air: Partial<FloorAtmosphere> = {}) {
+    this.setMood(def.mood, air);
+    // A little over the edge, for walls and trees that lean out.
+    this.uniforms.uRoom.value.set(def.originX - def.w / 2 - 3, def.originZ - def.d / 2 - 3, def.originX + def.w / 2 + 3, def.originZ + def.d / 2 + 3);
     this.lamps = (def.lights ?? []).map((l, i) => ({
       def: l, x: l.x + def.originX, y: l.y ?? floorHeightAt(def, l.x, l.z, l.x, l.z) + 1.6, z: l.z + def.originZ, color: new THREE.Color(l.color), phase: i * 2.399,
     }));

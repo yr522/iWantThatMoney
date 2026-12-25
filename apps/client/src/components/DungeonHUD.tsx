@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
 import { getSkillDef } from '@moratorium/shared';
-import type { DungeonHudSnapshot } from '../game/DungeonScene';
+import type { DungeonHudSnapshot } from '../game/huntScene';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { formatHuntTime } from './HuntStatus';

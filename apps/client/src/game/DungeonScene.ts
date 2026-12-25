@@ -5,7 +5,8 @@ import type { Companion, Fighter, HuntEngine, HuntSnapshot, HuntView, LootShow, 
 import { FORMATION, HOME } from '../hunt/formation';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
-import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
+import { drawOverheadBars } from './combatKeys';
+import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from './huntScene';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from './skillRuntime';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
@@ -18,17 +19,6 @@ const COMBAT_UI = 'combat-ui';
 /** After a pause of the page, movement goes on from here instead of jumping. */
 const MAX_FRAME_SEC = 0.1;
 const HUD_EMIT_SEC = 0.08;
-
-export interface LootNotification {
-  id: string;
-  name: string;
-  rarity: LootShow['rarity'];
-  iconColor: string;
-}
-
-export interface DungeonHudSnapshot extends HuntSnapshot {
-  recentLoot: LootNotification | null;
-}
 
 /** A character other than the player's own. */
 interface Avatar {
@@ -107,13 +97,15 @@ interface VfxEntity {
 /** World units visible across an upright phone screen. */
 const PORTRAIT_VIEW_W = 520;
 
-/** Shows a hunt and passes on what the player presses. The hunt itself goes on without it (hunt/huntEngine.ts). */
-export class DungeonScene implements HuntView {
+/**
+ * The flat road, for devices without 3D (everyone else gets hunt3d/HuntRoadScene.ts). Shows a hunt and passes on what the
+ * player presses. The hunt itself goes on without it (hunt/huntEngine.ts).
+ */
+export class DungeonScene implements HuntView, HuntScene {
   private readonly zone: DungeonZoneDef;
   private enemyTexCache = new Map<string, PIXI.Texture>();
   /** Gives back the pictures only this zone shows. */
   private borrowed: Array<() => void> = [];
-  /** Settles when the surroundings are drawn, or cannot be. */
   backdropReady: Promise<void> = Promise.resolve();
 
   private root = new PIXI.Container();
@@ -156,9 +148,7 @@ export class DungeonScene implements HuntView {
   private floatingTexts: FloatingText[] = [];
   private screenShake = 0;
 
-  private keys = new Set<string>();
-  private virtualDir = { x: 0, y: 0 };
-  private inputLocked = false;
+  private readonly controls: HuntControls;
   private combatUiHidden = false;
   private hudEmitTimer = 0;
 
@@ -174,6 +164,7 @@ export class DungeonScene implements HuntView {
     this.zone = engine.zone;
     this.shownScrollX = engine.world.scrollX;
     this.shownFightSec = engine.fightSec;
+    this.controls = new HuntControls(engine);
   }
 
   public init() {
@@ -216,9 +207,6 @@ export class DungeonScene implements HuntView {
     this.draw(0);
     this.emitHud();
 
-    window.addEventListener('keydown', this.handleKeyDown);
-    window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('blur', this.releaseKeys);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.onVisibility();
     this.app.ticker.add(this.update, this);
@@ -947,58 +935,15 @@ export class DungeonScene implements HuntView {
   // ---------- controls ----------
 
   public setInputLocked(locked: boolean) {
-    this.inputLocked = locked;
-    this.engine.setInputLocked(locked);
-    if (locked) this.releaseKeys();
+    this.controls.setLocked(locked);
   }
-
-  /** Also when the page loses the keyboard: it never hears of the keys being let go. */
-  private readonly releaseKeys = () => {
-    this.keys.clear();
-    this.virtualDir = { x: 0, y: 0 };
-    this.engine.setSteer(0, 0);
-  };
 
   public setVirtualMove(dx: number, dy: number) {
-    this.virtualDir = { x: dx, y: dy };
+    this.controls.setVirtualMove(dx, dy);
   }
-
-  /** Where keys and stick point right now. */
-  private steer() {
-    let { x, y } = this.virtualDir;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) x -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) x += 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) y -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) y += 1;
-    this.engine.setSteer(x, y);
-  }
-
-  private readonly handleKeyDown = (e: KeyboardEvent) => {
-    if (this.inputLocked) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const { code } = e;
-    const isOneOf = (codes: readonly string[]) => codes.includes(code);
-    this.keys.add(code);
-    if (e.repeat) return;
-    const skillSlot = skillSlotForCode(code);
-    if (skillSlot !== null) this.engine.triggerSkill(skillSlot);
-    else if (isOneOf(COMBAT_KEYS.POTION_CODES)) this.engine.triggerPotion('hp');
-    else if (isOneOf(COMBAT_KEYS.MP_POTION_CODES)) this.engine.triggerPotion('mp');
-    else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.engine.triggerBasicAttack();
-    else if (isOneOf(COMBAT_KEYS.DASH_CODES)) {
-      e.preventDefault();
-      this.engine.triggerDash();
-    }
-  };
-
-  private readonly handleKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.code);
-  };
 
   // ---------- drawing ----------
 
-  /** Hides in-world UI (names, HP bars, damage numbers, loot tags) for a clean view. */
   public setCombatUiHidden(hidden: boolean) {
     this.combatUiHidden = hidden;
   }
@@ -1016,7 +961,7 @@ export class DungeonScene implements HuntView {
 
   private update(ticker: PIXI.Ticker) {
     const { engine } = this;
-    this.steer();
+    this.controls.steer();
     engine.advance(performance.now());
     // Animation follows the fight: it freezes in a hit-stop and runs twice as fast at double speed.
     const dt = Math.min(MAX_FRAME_SEC, Math.max(0, engine.fightSec - this.shownFightSec));
@@ -1208,16 +1153,13 @@ export class DungeonScene implements HuntView {
     this.onHudUpdate({ ...this.engine.snapshot(), recentLoot: this.recentLoot });
   }
 
-  /** Something was pressed: shown at once instead of with the next update. */
   public refreshHud() {
     this.emitHud();
   }
 
   public destroy() {
     this.destroyed = true;
-    window.removeEventListener('keydown', this.handleKeyDown);
-    window.removeEventListener('keyup', this.handleKeyUp);
-    window.removeEventListener('blur', this.releaseKeys);
+    this.controls.dispose();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.app.ticker.remove(this.update, this);
     this.engine.setView(null);

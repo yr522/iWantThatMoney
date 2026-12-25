@@ -1,5 +1,7 @@
 /** Which pictures each place needs before it can be shown. Life fields are in fieldPictures.ts, next to Three.js. */
 import type { DungeonZoneDef } from '@moratorium/shared';
+import { stagePictures } from './hunt3d/stage';
+import { isHunt3DPossible } from './plazaFeatureFlag';
 import { INN_ROOM_PICTURE, TOWN_TEXTURES } from './plazaTownLayout';
 
 /** 유저 원화 (public/assets/sprites/user-temp). 모두 같은 캔버스 크기와 발 위치로 그려져 있다. */
@@ -21,7 +23,9 @@ export const customSpritePictures = () => (Object.keys(CUSTOM_SPRITES) as Custom
 export const townPictures = () => [...Object.values(TOWN_TEXTURES), ...customSpritePictures()];
 export const innPictures = () => [INN_ROOM_PICTURE.src, ...customSpritePictures()];
 
-export function zonePictures(zone: DungeonZoneDef): string[] {
+/** The 3D road's pictures, or those of the flat one where 3D cannot run. */
+export function zonePictures(zone: DungeonZoneDef, flat = !isHunt3DPossible()): string[] {
+  if (!flat) return stagePictures(zone);
   const { bg, floor, midPrimary, midSecondary, midFence, fgPrimary, fgSecondary } = zone.assets;
   return [bg, floor, midPrimary, midSecondary, midFence, fgPrimary, fgSecondary, zone.boss.spriteUrl, ...zone.mobs.map((m) => m.spriteUrl)]
     .filter((src): src is string => Boolean(src));

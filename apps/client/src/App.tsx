@@ -13,6 +13,7 @@ import { isPlaza25DRequested } from './game/plazaFeatureFlag';
 import type { LightingMode, PlazaSceneController, PlazaSceneOptions } from './game/plazaSceneTypes';
 import type { TownAction } from './game/plazaTownLayout';
 import { DungeonScene } from './game/DungeonScene';
+import type { HuntScene } from './game/huntScene';
 import { HuntSession } from './hunt/huntSession';
 import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
@@ -232,7 +233,7 @@ export function App({ online }: AppProps) {
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const pixiAppRef = useRef<PIXI.Application | null>(null);
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
-  const dungeonSceneRef = useRef<DungeonScene | null>(null);
+  const dungeonSceneRef = useRef<HuntScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const practiceSceneRef = useRef<PracticeSceneController | null>(null);
   /** The plaza shows other players only once its own pictures are loaded. */
@@ -278,6 +279,7 @@ export function App({ online }: AppProps) {
   const viewportMetrics = useStage(screen, { outerShellRef, stageFrameRef }, (width, height) => {
     plazaSceneRef.current?.resize(width, height);
     practiceSceneRef.current?.resize(width, height);
+    dungeonSceneRef.current?.resize?.(width, height);
     const app = pixiAppRef.current;
     if (!app?.renderer) return;
     app.renderer.resolution = Math.min(window.devicePixelRatio || 1, 2);
@@ -502,6 +504,10 @@ export function App({ online }: AppProps) {
     session, profile: sceneProfile, screen, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
     plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions,
     dungeonScene: (app, current) => new DungeonScene(app, current.engine, preview ?? profile!, hunting.setDungeonHud),
+    dungeon3DScene: async (host, current, onFailure) => {
+      const { HuntRoadScene } = await import('./game/hunt3d/HuntRoadScene');
+      return () => new HuntRoadScene(host, current.engine, preview ?? profile!, { onHud: hunting.setDungeonHud, onFailure });
+    },
     bossScene: (app) =>
       new BossRaidScene(app, profile!, selectedBossId, useAiCompanion, setBossHud, (id) => setProfile((prev) => prev && adjustPotionStock(prev, id, -1))),
     practiceScene: (app) =>

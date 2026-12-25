@@ -80,9 +80,9 @@ export const REVEAL_SPEED = 420;
 const OVERSHOOT = 1.4;
 
 /** The first click catches the ring in motion: no wait, and just as long as it takes to start at the ring's own speed.
- *  Its light comes as the socket reaches the top, before the ring has settled. */
+ *  Its light comes as the socket reaches the top, before the ring has settled, so less waiting is left afterwards. */
 export const revealBeat = (rarity: ItemRarity, first: boolean): RevealBeat =>
-  first ? { ...BEATS[rarity], hold: 0, turn: ((3 + OVERSHOOT) * SOCKET_STEP) / REVEAL_SPEED, lit: 0.35 } : BEATS[rarity];
+  first ? { ...BEATS[rarity], hold: 0, turn: ((3 + OVERSHOOT) * SOCKET_STEP) / REVEAL_SPEED, after: Math.max(0, BEATS[rarity].after - 0.15), lit: 0.35 } : BEATS[rarity];
 
 /** Runs a little past the notch and settles, like a ratchet. */
 export function ratchet(u: number): number {

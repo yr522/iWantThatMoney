@@ -20,6 +20,23 @@ export function pictureUrl(src: string): string {
 /** Object URLs by picture. Never revoked: a place may be opened again at any time. */
 const kept = new Map<string, string>();
 const running = new Map<string, Promise<void>>();
+/** Bytes that came in so far, for pictures still on their way. */
+const received = new Map<string, number>();
+const watchers = new Set<() => void>();
+
+/** The picture as it comes in, telling the loading screen about every piece. */
+async function readPicture(src: string, r: Response): Promise<Blob> {
+  if (!r.body) return r.blob();
+  const parts: BlobPart[] = [];
+  const reader = r.body.getReader();
+  let bytes = 0;
+  for (let piece = await reader.read(); !piece.done; piece = await reader.read()) {
+    parts.push(piece.value as BlobPart);
+    received.set(src, (bytes += piece.value.length));
+    watchers.forEach((tell) => tell());
+  }
+  return new Blob(parts, { type: r.headers.get('content-type') ?? '' });
+}
 
 /** Never fails: a picture that cannot be had is left to the scene, which draws without it. */
 function fetchPicture(src: string, priority: 'auto' | 'low'): Promise<void> {
@@ -29,9 +46,12 @@ function fetchPicture(src: string, priority: 'auto' | 'low'): Promise<void> {
     const once = async () => {
       const r = await fetch(pictureUrl(src), { priority, signal: AbortSignal.timeout(TIMEOUT_MS) } as RequestInit);
       if (!r.ok) throw new Error(String(r.status));
-      kept.set(src, URL.createObjectURL(await r.blob()));
+      kept.set(src, URL.createObjectURL(await readPicture(src, r)));
     };
-    job = once().catch(once).catch(() => {}).finally(() => running.delete(src));
+    job = once().catch(once).catch(() => {}).finally(() => {
+      running.delete(src);
+      received.delete(src);
+    });
     running.set(src, job);
   }
   return job;
@@ -43,17 +63,26 @@ async function inParallel(queue: string[], lanes: number, run: (src: string) => 
   }));
 }
 
+const sizeOf = (src: string) => entry(src)?.[1] ?? 0;
+export const bytesOf = (sources: Iterable<string>) => [...new Set(sources)].reduce((sum, src) => sum + sizeOf(src), 0);
+
 /** Resolves when everything is there or was given up on. `onProgress` gets 0..1, weighted by size. Stops asking for more once nobody wants them. */
 export async function loadPictures(sources: Iterable<string>, onProgress?: (done: number) => void, wanted?: () => boolean): Promise<void> {
   const list = [...new Set(sources)].filter(entry);
-  const bytes = (src: string) => entry(src)![1];
-  const total = list.reduce((sum, src) => sum + bytes(src), 0);
-  let done = 0;
+  const total = bytesOf(list);
+  const over = new Set<string>();
+  let shown = 0;
+  // Never goes back, also when a picture has to be asked for a second time.
+  const tell = () => {
+    const now = list.reduce((sum, src) => sum + (over.has(src) ? sizeOf(src) : Math.min(received.get(src) ?? 0, sizeOf(src))), 0) / total;
+    if (now > shown) onProgress?.((shown = now));
+  };
+  if (onProgress) watchers.add(tell);
   await inParallel([...list], PARALLEL, async (src) => {
     await fetchPicture(src, 'auto');
-    done += bytes(src);
-    onProgress?.(done / total);
-  }, wanted);
+    over.add(src);
+    tell();
+  }, wanted).finally(() => watchers.delete(tell));
 }
 
 /** Phones that asked to save data, or are on a very slow line, only get what they are about to see. */

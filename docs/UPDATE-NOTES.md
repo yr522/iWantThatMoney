@@ -1,9 +1,29 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 생활 필드 수면 반사 · 최적화 · 그래픽 품질. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 전투 중 퀘스트·이벤트·우편 수령 허용. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
+
+### 2026-12-25 · 전투 중 퀘스트·이벤트·우편 수령 허용 (`work/allow-rewards-mail-while-hunting`)
+
+> `main`과 비공개 서버에 반영(2026-12-25 · `work/allow-rewards-mail-while-hunting`). 확률·스킬·전투 밸런스 수치 변경 없음.
+
+- **전투 중 허용 범위 확대(`packages/shared/src/huntPolicy.ts`)**:
+  - `claimReward: true`: 백그라운드 자동전투 중에도 **퀘스트 완료 보상 받기**, **이벤트 출석 보상 받기**, **보상 우편(오프라인 보상·환영 선물) 받기**를 허용.
+  - `claimMail: true` / `sendMail: false`: **받은 편지 첨부 받기·삭제**는 전투 중 허용하고, **우편 보내기**(`POST /api/mail/send`)는 기존과 같이 전투 중 차단 유지.
+- **동시 사냥 진행 보존 병합(`packages/shared/src/post.ts`, `saveQueue.ts`, `online.ts`, `PostOffice.tsx`, `App.tsx`)**:
+  - `mergeClaimedMail()`을 추가해 서버에서 첨부 아이템을 수령한 뒤에도 사냥 중 동시에 누적된 골드·경험치·레벨·`huntPaid`·물약 소모·중간 드롭 장비를 덮어쓰지 않고 안전하게 합침.
+  - 수령 도중 사냥 드롭으로 가방(`BAG_MAX_SLOTS`)이 가득 찬 경우 중간 드롭 장비를 자동 분해해 골드/강화석으로 환산하고 우편 장비를 보존하며, 물약 자동구매와 수령이 겹쳐 최대 스택을 초과한 경우 초과분 골드를 환불.
+  - `SaveQueue.exclusive()`에서 버전이 실제로 바뀐 경우 `lastJson`을 초기화하고, 변하지 않은 멱등 응답에서는 대기 중이던 사냥 진행(`latest`)을 유지해 즉시 저장.
+  - `OnlineSession.removeLetter()`는 캐릭터 버전을 바꾸지 않으므로 `exclusive` 잠금 없이 처리.
+- **서버 API 및 문서(`apps/server/src/private/api.ts`, `docs/27-background-hunt.md`)**:
+  - `/api/mail/send`는 `sendMail`, `/api/mail/claim`·`/api/mail/remove`는 `claimMail` 정책을 따르도록 분리.
+- **코덱스 리뷰 반영**:
+  - 물약 자동구매와 우편 첨부 수령이 동시에 겹쳐 스택 상한(`POTION_MAX_STACK`)을 넘길 때 초과분 물약을 상점 가격 기준으로 골드 환불하도록 보완(회귀 테스트 추가).
+- **검증**:
+  - `npm run test:private` 통과: 서버 통합 테스트 **123/123** 통과(전투 중 편지 수령/삭제 허용 및 발송 차단 회귀 테스트 포함), 클라이언트 단위 테스트 **170/170** 통과(`mailHuntPolicy.test.ts` · `saveQueue.test.ts` 포함).
+  - 클라이언트 일반/비공개 빌드 통과, 실기 브라우저 QA(`http://127.0.0.1:5173`, `1280×720`, 콘솔/페이지 오류 **0건**)로 전투 중 퀘스트·이벤트·보상 우편·받은 편지 첨부 수령/삭제 허용 및 상점 구매 차단 유지 확인.
 
 ### 2026-12-25 · 생활 필드 수면 반사 · 전 장면 최적화 점검 · 그래픽 품질 잠금 해제 (`work/life-water-reflect-opt-quality`)
 

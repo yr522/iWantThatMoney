@@ -265,17 +265,17 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   }));
   app.post('/api/mail/send', route(async (req, res) => {
     const body = parse(sendBody, req.body);
-    refuseWhileHunting(body.playId, 'mail');
+    refuseWhileHunting(body.playId, 'sendMail');
     sendMail(res, await sendLetter(db, readSessionCookie(config, req), body, config.mailAttachments));
   }));
   app.post('/api/mail/claim', route(async (req, res) => {
     const body = parse(claimBody, req.body);
-    refuseWhileHunting(body.playId, 'mail');
+    refuseWhileHunting(body.playId, 'claimMail');
     sendMail(res, await claimLetter(db, readSessionCookie(config, req), body));
   }));
   app.post('/api/mail/remove', route(async (req, res) => {
     const body = parse(removeBody, req.body);
-    refuseWhileHunting(body.playId, 'mail');
+    refuseWhileHunting(body.playId, 'claimMail');
     sendMail(res, await removeLetter(db, readSessionCookie(config, req), body));
   }));
 

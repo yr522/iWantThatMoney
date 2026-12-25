@@ -777,6 +777,50 @@ describe('matching and parties', () => {
     a.ws.close();
   });
 
+  it('allows claiming and removing letters while hunting, while still refusing to send', async () => {
+    const [a, b] = [await online('가가'), await online('나나')];
+    const [bMe] = [(await call('/api/me', { cookie: b.cookie })).body.character];
+    const sent = await call('/api/mail/send', {
+      cookie: b.cookie,
+      body: {
+        playId: b.playId,
+        version: bMe.version,
+        sendKey: crypto.randomUUID(),
+        draft: { to: '가가', title: '응원', body: '사냥 잘해', paper: 'plain', items: [{ key: 'hp_minor', qty: 1 }] },
+      },
+    });
+    assert.equal(sent.status, 200);
+    const [letter] = (await call('/api/mail', { cookie: a.cookie })).body.letters;
+    assert.ok(letter);
+
+    a.tell({ type: 'solo_dungeon', zoneId, view: 'field' });
+    await wait(80);
+    const refusedSend = await call('/api/mail/send', {
+      cookie: a.cookie,
+      body: { playId: a.playId, version: 1, sendKey: crypto.randomUUID(), draft: { to: '나나', title: '답장', body: '고마워', paper: 'plain', items: [] } },
+    });
+    assert.deepEqual([refusedSend.status, refusedSend.body.error], [400, 'hunting']);
+
+    const aMe = (await call('/api/me', { cookie: a.cookie })).body.character;
+    const claimed = await call('/api/mail/claim', {
+      cookie: a.cookie,
+      body: { playId: a.playId, version: aMe.version, letterId: letter.id },
+    });
+    assert.equal(claimed.status, 200);
+    assert.equal(claimed.body.character.version, aMe.version + 1);
+    assert.equal(claimed.body.letters[0].claimed, true);
+
+    const removed = await call('/api/mail/remove', {
+      cookie: a.cookie,
+      body: { playId: a.playId, letterId: letter.id },
+    });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.letters.length, 0);
+
+    a.ws.close();
+    b.ws.close();
+  });
+
   it('ignores nonsense in a party', async () => {
     const [a, b] = [await online('가가'), await online('나나', 'mage')];
     await pair(a, b);

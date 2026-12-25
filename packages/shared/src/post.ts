@@ -1,6 +1,6 @@
 import type { CharacterProfile as Profile, EquipmentItem } from './types.js';
-import { appraiseMarketPrice, BAG_MAX_SLOTS, COOKING_RECIPES } from './gameData.js';
-import { POTION_DEFS, POTION_IDS, POTION_MAX_STACK } from './potions.js';
+import { appraiseMarketPrice, BAG_MAX_SLOTS, COOKING_RECIPES, dismantleItems } from './gameData.js';
+import { POTION_DEFS, POTION_IDS, POTION_MAX_STACK, type PotionId } from './potions.js';
 import { FOOD_STACK } from './food.js';
 
 export const PAPERS = [
@@ -126,4 +126,73 @@ export function collectLetter(p:Profile,id:string,remove=false):Profile {
   if(remove && (letter.claimed || !letter.items.length)) return {...p,letters:p.letters!.filter(x=>x.id!==id)};
   if(remove || letter.claimed || !letter.items.length) throw Error('첨부 상태를 확인해 주세요.');
   return {...transfer(p,letter.items,false),letters:p.letters!.map(x=>x.id===id?{...x,claimed:true}:x)};
+}
+
+/**
+ * Merges a server-side mail claim onto `live` so concurrent background hunt progress
+ * (gold, exp, level, huntPaid, potions, mid-request drops) is preserved.
+ */
+export function mergeClaimedMail(
+  live: Profile,
+  serverProfile: Profile,
+  letters: Letter[],
+  claimedItems: Parcel[],
+  applied: boolean,
+): Profile {
+  if (!applied) return { ...live, letters };
+  let next: Profile = { ...live, letters };
+  let bag = [...(next.inventory ?? [])];
+  const mailGear: EquipmentItem[] = [];
+
+  for (const item of claimedItems) {
+    const k = item.key;
+    if (item.gear) {
+      const gear = item.gear;
+      const alreadyHas =
+        bag.some((g) => g.id === gear.id) ||
+        mailGear.some((g) => g.id === gear.id) ||
+        Object.values(next.equippedGear ?? {}).some((g) => g?.id === gear.id);
+      if (!alreadyHas) mailGear.push(gear);
+    } else if (Object.prototype.hasOwnProperty.call(resources, k)) {
+      const key = k as keyof typeof resources;
+      next = { ...next, [key]: (next[key] ?? 0) + item.qty };
+    } else {
+      const isFood = COOKING_RECIPES.some((r) => r.id === k);
+      const field = isFood ? 'foodStock' : 'potionStock';
+      const maxCap = isFood ? FOOD_STACK : POTION_MAX_STACK;
+      const stock: Record<string, number> = { ...next[field] };
+      const sum = (stock[k] ?? 0) + item.qty;
+      if (sum > maxCap && !isFood) {
+        const def = POTION_DEFS[k as PotionId];
+        if (def?.price) next = { ...next, gold: next.gold + (sum - maxCap) * def.price };
+      }
+      stock[k] = Math.min(maxCap, sum);
+      next = { ...next, [field]: stock };
+    }
+  }
+
+  if (mailGear.length) {
+    const overflow = bag.length + mailGear.length - BAG_MAX_SLOTS;
+    if (overflow > 0) {
+      const serverIds = new Set((serverProfile.inventory ?? []).map((g) => g.id));
+      const dropIds = new Set<string>();
+      for (let i = bag.length - 1; i >= 0 && dropIds.size < overflow; i--) {
+        if (!serverIds.has(bag[i].id)) dropIds.add(bag[i].id);
+      }
+      for (let i = bag.length - 1; i >= 0 && dropIds.size < overflow; i--) {
+        dropIds.add(bag[i].id);
+      }
+      const dropped = bag.filter((g) => dropIds.has(g.id));
+      bag = bag.filter((g) => !dropIds.has(g.id));
+      const dismantled = dismantleItems(dropped);
+      next = {
+        ...next,
+        gold: next.gold + dismantled.gold,
+        enhanceStones: (next.enhanceStones ?? 0) + dismantled.stones,
+      };
+    }
+    next = { ...next, inventory: [...bag, ...mailGear] };
+  }
+
+  return next;
 }

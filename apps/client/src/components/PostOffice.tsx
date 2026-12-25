@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, type CharacterProfile, type Draft } from '@moratorium/shared';
+import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, mergeClaimedMail, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
 import { MailEnvelope } from './MailEnvelope';
 import { RewardMails, type RewardMailProps } from './RewardMails';
@@ -10,10 +10,10 @@ import { MAIL_HIDDEN_KEY, MAIL_READ_KEY, type OnlineSession } from '../network/o
 type Props = RewardMailProps & {
   profile: CharacterProfile;
   compose: boolean;
-  save: (p:CharacterProfile)=>void;
+  save: (change: CharacterProfile | ((prev: CharacterProfile) => CharacterProfile)) => void;
   session?: OnlineSession;
   /** Asked before anything is sent, taken or thrown away; says why when it is not allowed. */
-  mayTransact: () => boolean;
+  mayTransact: (action: 'send' | 'claim' | 'remove') => boolean;
   onClose: () => void;
 };
 type View = 'read'|'reward'|'write';
@@ -46,18 +46,26 @@ export function PostOffice({profile:p,compose,save,session,mayTransact,onClose,.
     update({items});
   };
   const transact=async(action:'send'|'claim'|'remove')=>{
-    if(busy || !mayTransact()) return;
+    if(busy || !mayTransact(action)) return;
     setBusy(true);setNotice('');
     try {
-      let next:CharacterProfile;
       if(session) {
-        const result=await (action==='send'?session.sendLetter(draft):action==='claim'?session.claimLetter(letter.id):session.removeLetter(letter.id));
-        next=result.profile;
+        if(action==='send') {
+          const result=await session.sendLetter(draft);
+          save(result.profile);
+        } else if(action==='claim') {
+          const result=await session.claimLetter(letter.id);
+          save((prev)=>mergeClaimedMail(prev,result.profile,result.letters,result.claimedItems,result.applied));
+        } else {
+          const letters=await session.removeLetter(letter.id);
+          save((prev)=>({...prev,letters}));
+        }
       } else if(action==='send') {
         if(draft.to.trim()!==p.nickname) throw Error('체험판에서는 내 캐릭터에게만 보낼 수 있어요.');
-        next=postLetter(p,p,draft,crypto.randomUUID(),Date.now()).sender;
-      } else next=collectLetter(p,letter.id,action==='remove');
-      save(next);
+        save((prev)=>postLetter(prev,prev,draft,crypto.randomUUID(),Date.now()).sender);
+      } else {
+        save((prev)=>collectLetter(prev,letter.id,action==='remove'));
+      }
       setNotice(action==='send'?'편지를 보냈습니다.':action==='claim'?'첨부를 가방에 담았습니다.':'편지를 삭제했습니다.');
       if(action==='send') {setDraft(blank);setView('read');setSelected('');}
     } catch(e) {

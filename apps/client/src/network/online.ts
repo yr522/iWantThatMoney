@@ -4,7 +4,7 @@
  */
 import {
   classReselectedElsewhereNotice,
-  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type QuestState, type RaidRanking, type ReportReason,
+  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type Parcel, type QuestState, type RaidRanking, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
@@ -35,6 +35,14 @@ type SaveData = Omit<CharacterProfile, 'letters' | 'lastActiveAt'> & { quests: Q
 /** Everything after the server moved items: replaces the local character. */
 export interface MailOutcome {
   profile: CharacterProfile;
+}
+
+/** Result of claiming a letter's attachments; merged onto the live character when hunting. */
+export interface MailClaimOutcome {
+  profile: CharacterProfile;
+  letters: Letter[];
+  claimedItems: Parcel[];
+  applied: boolean;
 }
 
 /** After a farm action: the character as the server now has it, plus the plot that changed. */
@@ -387,8 +395,47 @@ export class OnlineSession implements ArtServer {
       });
   }
 
-  claimLetter = (letterId: string) => this.mail('claim', (version) => ({ version, letterId }));
-  removeLetter = (letterId: string) => this.mail('remove', () => ({ letterId }));
+  async claimLetter(letterId: string): Promise<MailClaimOutcome> {
+    try {
+      return await this.queue.exclusive(async (version) => {
+        const r = await api<{ character: ServerCharacter; letters: Letter[] }>(
+          '/api/mail/claim',
+          { playId: this.playId, version, letterId },
+          20_000,
+        );
+        this.mailChanges++;
+        const claimedItems = r.letters.find((l) => l.id === letterId)?.items ?? [];
+        return {
+          version: r.character.version,
+          result: {
+            profile: { ...r.character.profile, letters: r.letters },
+            letters: r.letters,
+            claimedItems,
+            applied: r.character.version !== version,
+          },
+        };
+      });
+    } catch (err: unknown) {
+      // Another tab or a newer save: this tab's character is outdated.
+      if (err instanceof RequestError && (err.status === 409 || err.code === 'signed_out')) this.queue.stop(err);
+      throw err;
+    }
+  }
+
+  async removeLetter(letterId: string): Promise<Letter[]> {
+    try {
+      const r = await api<{ character: ServerCharacter; letters: Letter[] }>(
+        '/api/mail/remove',
+        { playId: this.playId, letterId },
+        20_000,
+      );
+      this.mailChanges++;
+      return r.letters;
+    } catch (err: unknown) {
+      if (err instanceof RequestError && (err.status === 409 || err.code === 'signed_out')) this.queue.stop(err);
+      throw err;
+    }
+  }
 
   async rename(nickname: string): Promise<string> {
     return (await api<{ nickname: string }>('/api/character/rename', { playId: this.playId, nickname }, 20_000)).nickname;

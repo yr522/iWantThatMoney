@@ -2,9 +2,10 @@
  * What a player may do while a hunt runs in the background (docs/27-background-hunt.md §3-6).
  * The game and the server read this one table: switching an entry to `true` allows it in both.
  *
+ * `claimMail` safely merges server-claimed items onto the live hunting profile (`mergeClaimedMail`).
  * Before allowing the entries marked (sync): they change the character on the server or its fighting strength. The hunt
  * reads gear, skills, food and potion settings from the character at once, but a reward earned while the server replaces
- * the character (mail, farm) would be lost, so `SaveQueue.exclusive` has to merge it first.
+ * the character (farm, sendMail) would be lost, so `SaveQueue.exclusive` has to merge it first.
  */
 export const ALLOWED_WHILE_HUNTING = {
   move: true,
@@ -31,9 +32,10 @@ export const ALLOWED_WHILE_HUNTING = {
   gather: false,
   /** (sync) */
   farm: false,
+  claimMail: true,
   /** (sync) */
-  mail: false,
-  claimReward: false,
+  sendMail: false,
+  claimReward: true,
   rentInn: false,
   boss: false,
   startHunt: false,

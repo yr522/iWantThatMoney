@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 3D 자동사냥 길. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 설정에 프레임 표시. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-25 · 설정에 프레임 표시 (`work/fps-display`)
 
-> `main` 미반영, 배포 안 함(유저 "올려" 대기). 화면만 바뀌었고 전투·서버 변경 없음.
+> `main`과 비공개 서버에 반영(2026-12-25). 화면만 바뀌었고 전투·서버 변경 없음.
 
 - 설정 창에 "프레임 표시 (FPS)" 켜고 끄기를 넣었다. 기본은 꺼짐이고, 켠 상태는 그 기기에 저장된다(`moratorium_show_fps_v1`). "기본값"을 누르면 꺼진다.
 - 켜면 광장·생활 필드·사냥터·보스전·연습장에 작은 종이 표로 0.5초마다 숫자가 나온다. 로딩 화면과 사진 모드에서는 숨는다.

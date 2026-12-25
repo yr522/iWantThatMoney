@@ -8,7 +8,9 @@ import type { Band, HuntStage, ProfilePoint } from './stage';
 /** Metres one vignette, or one open stretch, takes up. */
 const BEAT = 11;
 /** Stretch in which the single things are drawn lots for. */
-const CELL = 20;
+export const CELL = 20;
+/** Wider than any screen shows, to either side. */
+const CELLS_KEPT = 24;
 
 const BAND_Z: Record<Band, readonly [number, number]> = { back: [-32, -13], mid: [-12.5, -4.8], edge: [-4.2, -2.9], front: [2.9, 4.4], close: [6.4, 7.6] };
 
@@ -53,6 +55,7 @@ export function banksOf(rows: number, z: (row: number) => number, y: (row: numbe
 
 export class Roadside {
   private readonly highs = new Map<number, number>();
+  private readonly cells = new Map<number, Placed[]>();
 
   constructor(
     private readonly stage: HuntStage,
@@ -139,6 +142,20 @@ export class Roadside {
     out.push({ k, x, y: ground + y, z, s, flip, shade: 0.9 + hash(this.seed, Math.round(x * 100), 5) * 0.14, close });
   }
 
+  /**
+   * Everything on one stretch of CELL metres. Kept for a while: the road is laid out anew every few metres, and most of
+   * it was there before.
+   */
+  cell(c: number): readonly Placed[] {
+    let list = this.cells.get(c);
+    if (!list) {
+      list = this.between(c * CELL, (c + 1) * CELL);
+      for (const old of this.cells.keys()) if (Math.abs(old - c) > CELLS_KEPT) this.cells.delete(old);
+      this.cells.set(c, list);
+    }
+    return list;
+  }
+
   /** Everything whose centre lies between two distances. */
   between(from: number, to: number): Placed[] {
     const { stage, seed } = this;
@@ -166,7 +183,7 @@ export class Roadside {
         if (x >= from && x < to) this.add(out, l.k, x, l.z, 1, hash(seed, i, 140 + n) < 0.5, l.y, false, true);
       }
     }
-    for (let c = Math.floor(from / CELL); c <= Math.floor(to / CELL); c++) {
+    for (let c = Math.floor(from / CELL); c < Math.ceil(to / CELL); c++) {
       const here: { x: number; z: number; r: number }[] = [];
       stage.singles.forEach((single, n) => {
         const want = (single.per100m * CELL) / 100;

@@ -13,7 +13,7 @@ import { pictureUrl } from '../pictures';
 import type { GraphicsPreset } from '../graphicsQuality';
 import { CLOUDS, cloudSrc, propSrc, stageOf, type HuntStage } from './stage';
 import { MIRROR_GLSL, MIRROR_LAYER, RoadMirror } from './roadMirror';
-import { banksOf, hash, rainAt, Roadside, wave, wetAt, type Placed } from './roadside';
+import { banksOf, CELL, hash, rainAt, Roadside, wave, wetAt, type Placed } from './roadside';
 import { riverMaterial, Shores } from './roadWater';
 
 /** The road is remade in steps of this many metres. The ground's grid divides it. */
@@ -22,6 +22,8 @@ const GROUND_FRONT = 14;
 /** Beyond this shadows are too small and too hazy to be seen. */
 const SHADOW_BACK = -30;
 const CLOUD_LOOP = 560;
+/** Level ground that can get wet ends here. */
+const WET_BACK = -9;
 /** The bright edge on whoever fights: metres, and strength. */
 const RIM_WIDTH = 0.034;
 const RIM = 1;
@@ -33,6 +35,8 @@ interface Kind {
   mesh: THREE.InstancedMesh;
   shadow: THREE.InstancedMesh | null;
 }
+
+interface Column { y: number[]; z: number[]; top: number[] | null; /** Where it meets the water. */ banks: readonly [near: number, far: number] }
 
 const M = new THREE.Matrix4();
 const TINT = new THREE.Color();
@@ -55,6 +59,8 @@ export class RoadScenery {
   private readonly sky: THREE.Mesh;
   private readonly ground: THREE.Mesh;
   private readonly rows: number[];
+  /** The ground's cross-section every metre along the road, kept while it is in reach. */
+  private readonly columns = new Map<number, Column>();
   /** For the river, or for the road while it is wet. */
   private readonly mirror: RoadMirror | null = null;
   private readonly shores: Shores | null = null;
@@ -90,7 +96,7 @@ export class RoadScenery {
     // The sun stands behind the hills; a low one still shines a little from above.
     this.light.setRim(stage.sky.sun[0] * 1.3, 0.3 + stage.sky.sun[1], RIM_WIDTH);
     const river = stage.water && !stage.water.clouds ? stage.water : null;
-    if (preset.mirror && (river || stage.showers)) this.mirror = new RoadMirror(renderer, river?.y ?? 0, preset.mirror);
+    if (preset.mirror && (river || stage.showers)) this.mirror = new RoadMirror(renderer, river ? { y: river.y, far: river.from, near: river.to, spread: 0.05 } : { y: 0, far: WET_BACK, near: GROUND_FRONT, spread: 0.13 }, preset.mirror);
     this.particles = new FieldParticles(scene, preset.particles);
     this.particles.setKinds(stage.particles);
     scene.fog = this.fog = new THREE.Fog(stage.fog, stage.fogNear, stage.fogFar);
@@ -104,6 +110,8 @@ export class RoadScenery {
     this.ground.frustumCulled = false;
     this.ground.layers.enable(MIRROR_LAYER);
     this.sky.layers.enable(MIRROR_LAYER);
+    // The dearest pixels come after the things in front of them, so what is hidden is never worked out.
+    this.ground.renderOrder = 2;
     this.group.add(this.ground);
     if (stage.water) {
       const { y, from, to, clouds } = stage.water;
@@ -112,6 +120,7 @@ export class RoadScenery {
       const water = new THREE.Mesh(this.own(new THREE.PlaneGeometry(700, to - from).rotateX(-Math.PI / 2)), this.own(mat));
       water.position.set(0, y, (from + to) / 2);
       water.renderOrder = 1;
+      water.userData.noVfxDepth = true;
       scene.add(water);
     }
     if (stage.beams) {
@@ -166,7 +175,7 @@ export class RoadScenery {
       }),
       ...stage.ridges.map(async (r, i) => {
         const map = await this.picture(propSrc(zoneId, r.k));
-        if (map) this.ridges[i] = this.makeKind(r.h, r.aspect, 0, this.hazeMaterial(map, r.haze), null);
+        if (map) this.ridges[i] = this.makeKind(r.h, r.aspect, 0, this.hazeMaterial(map, r.haze), null, false);
       }),
       ...(stage.sky.clouds ? CLOUDS : []).map(async (k, n) => {
         const map = await this.picture(cloudSrc(k));
@@ -183,6 +192,7 @@ export class RoadScenery {
           mat.side = THREE.DoubleSide;
           mesh.renderOrder = -8;
           mesh.layers.enable(MIRROR_LAYER);
+          mesh.userData.noVfxDepth = true;
           scene.add(mesh);
           this.clouds.push({ mesh, x: ((n + i * CLOUDS.length + roll(5) * 0.8) / (each * CLOUDS.length)) * CLOUD_LOOP });
         }
@@ -191,7 +201,7 @@ export class RoadScenery {
     this.base = NaN; // fills in what has just arrived
   }
 
-  private makeKind(height: number, aspect: number, sink: number, mat: THREE.Material, shadowOf: THREE.Texture | null): Kind {
+  private makeKind(height: number, aspect: number, sink: number, mat: THREE.Material, shadowOf: THREE.Texture | null, tinted = true): Kind {
     const make = (material: THREE.Material) => {
       const mesh = new THREE.InstancedMesh(this.unitPlane, material, 8);
       mesh.count = 0;
@@ -201,6 +211,8 @@ export class RoadScenery {
     };
     const mesh = make(mat);
     mesh.layers.enable(MIRROR_LAYER);
+    // Without colours from the start, the shader would be built again when the first one of its kind comes into sight.
+    if (tinted) mesh.setColorAt(0, TINT.setScalar(1));
     return { height, aspect, sink, mesh, shadow: shadowOf && make(this.shadows.material(shadowOf)) };
   }
 
@@ -235,12 +247,12 @@ export class RoadScenery {
   private makeSky(): THREE.Mesh {
     const { sky } = this.stage;
     const mat = this.own(new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+      side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
         uTop: { value: new THREE.Color(sky.top) }, uLow: { value: new THREE.Color(sky.low) }, uGlow: { value: new THREE.Color(sky.glow) },
         uSun: { value: new THREE.Vector3(sky.sun[0], sky.sun[1], -1).normalize() }, uSize: { value: sky.sunSize }, uStars: { value: sky.stars ?? 0 }, uMoon: { value: new THREE.Vector3(...(sky.moon ?? [0, 0, 0])) }, uMeteors: { value: sky.meteors ? 1 : 0 }, uTime: this.light.shared.uTime,
       },
-      vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',
       fragmentShader: /* glsl */ `
         varying vec3 vDir;
         uniform vec3 uTop, uLow, uGlow, uSun;
@@ -283,8 +295,10 @@ export class RoadScenery {
         }`,
     }));
     const mesh = new THREE.Mesh(this.own(new THREE.SphereGeometry(100, 24, 16)), mat);
-    mesh.renderOrder = -10;
+    // Behind everything (`xyww`) and after it: only where nothing else is.
+    mesh.renderOrder = 3;
     mesh.frustumCulled = false;
+    mesh.userData.noVfxDepth = true;
     return mesh;
   }
 
@@ -389,33 +403,58 @@ export class RoadScenery {
       }
       geo.setIndex(index);
     }
-    for (let r = 0; r < rows.length; r++) {
-      for (let c = 0; c < cols; c++) {
-        const x = base - half + c;
-        // Corners keep their height and move to and fro instead, so cliffs stay sharp.
-        const z = rows[r] - road.wander(x, rows[r]);
-        pos.setXYZ(r * cols + c, c - half, road.heightAt(x, z), z);
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+    for (const x of this.columns.keys()) if (Math.abs(x - base) > half + STEP * 2) this.columns.delete(x);
+    for (let c = 0; c < cols; c++) {
+      const x = base - half + c;
+      const column = this.column(x);
+      const top = this.topsOf(x, column);
+      for (let r = 0; r < rows.length; r++) {
+        pos.setXYZ(r * cols + c, c - half, column.y[r], column.z[r]);
+        uv.setX(r * cols + c, top[r]);
       }
     }
-    // Each corner knows the height of the cliff above it, for what hangs over the edge.
-    const top = geo.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      const c = i % cols;
-      let above = y;
-      for (const n of [i + cols, c > 0 ? i - 1 : i, c + 1 < cols ? i + 1 : i]) {
-        if (n < pos.count && pos.getY(n) - y > Math.hypot(pos.getZ(n) - pos.getZ(i), pos.getX(n) - pos.getX(i)) * 1.2) above = Math.max(above, pos.getY(n));
-      }
-      top.setX(i, above);
-    }
-    top.needsUpdate = true;
     pos.needsUpdate = true;
-    if (this.shores && this.stage.water) {
-      const height = (c: number, r: number) => pos.getY(r * cols + c);
-      const depth = (c: number, r: number) => pos.getZ(r * cols + c);
-      this.shores.set(Array.from({ length: cols }, (_, c) => banksOf(rows.length, (r) => depth(c, r), (r) => height(c, r), this.stage.water!.y)));
-      this.half = half;
+    uv.needsUpdate = true;
+    if (!this.shores) return;
+    this.shores.set(Array.from({ length: cols }, (_, c) => this.column(base - half + c).banks));
+    this.half = half;
+  }
+
+  private column(x: number): Column {
+    let col = this.columns.get(x);
+    if (!col) {
+      const { rows, road } = this;
+      // Corners keep their height and move to and fro instead, so cliffs stay sharp.
+      const z = rows.map((row) => row - road.wander(x, row));
+      const y = z.map((at) => road.heightAt(x, at));
+      col = { y, z, top: null, banks: banksOf(rows.length, (r) => z[r], (r) => y[r], this.stage.water?.y ?? -Infinity) };
+      this.columns.set(x, col);
     }
+    return col;
+  }
+
+  /** Each corner knows the height of the cliff above it, for what hangs over the edge. */
+  private topsOf(x: number, col: Column): number[] {
+    if (col.top) return col.top;
+    const [left, right] = [this.column(x - 1), this.column(x + 1)];
+    return (col.top = col.y.map((y, r) => {
+      const over = (yTo: number, zTo: number, dx: number) => (yTo - y > Math.hypot(zTo - col.z[r], dx) * 1.2 ? yTo : y);
+      const behind = r + 1 < col.y.length ? over(col.y[r + 1], col.z[r + 1], 0) : y;
+      return Math.max(behind, over(left.y[r], left.z[r], 1), over(right.y[r], right.z[r], 1));
+    }));
+  }
+
+  /** Lays out what the next refill will need while there is nothing else to do, so that none of them stalls the picture. */
+  private lookAhead() {
+    const { base } = this;
+    const reach = Math.ceil(this.span / STEP) * STEP;
+    for (let x = base + reach + 1; x <= base + reach + STEP + 1; x++) {
+      if (this.columns.has(x)) continue;
+      this.column(x);
+      return;
+    }
+    this.road.cell(Math.floor((base + this.reach(-34) + STEP * 3) / CELL));
   }
 
   /** Makes the stretch around `base`. */
@@ -426,13 +465,20 @@ export class RoadScenery {
     this.shapeGround();
     const byKind = new Map<string, Placed[]>();
     this.lamps = [];
-    for (const p of road.between(base - widest - 8, base + widest + 8)) {
+    const cells: Placed[] = [];
+    for (let c = Math.floor((base - widest - 8) / CELL); c * CELL < base + widest + 8; c++) cells.push(...road.cell(c));
+    for (const p of cells) {
       const def = stage.props[p.k];
       if (!def || Math.abs(p.x - base) > reach(p.z) + STEP + def.h * def.aspect) continue;
       const key = p.close ? `${p.k}~close` : p.k;
-      if (!p.close || this.closeUps) byKind.set(key, [...(byKind.get(key) ?? []), p]);
+      if (!p.close || this.closeUps) {
+        const list = byKind.get(key);
+        if (list) list.push(p);
+        else byKind.set(key, [p]);
+      }
       if (def.light) this.lamps.push({ ...def.light, x: p.x, y: p.y + def.light.y * p.s, z: p.z + 0.4 });
     }
+    this.light.setLamps(this.lamps);
     for (const [key, kind] of this.kinds) {
       const list = byKind.get(key) ?? [];
       kind.mesh = this.roomFor(kind.mesh, list.length);
@@ -492,7 +538,6 @@ export class RoadScenery {
   private cloudSea(c: { light: string; dark: string }): THREE.ShaderMaterial {
     const { uTime, uShift, uNoise } = this.light.shared;
     return new THREE.ShaderMaterial({
-      transparent: true,
       uniforms: { uTime, uShift, uNoise, uTone: { value: this.tint }, uLight: { value: new THREE.Color(c.light) }, uDark: { value: new THREE.Color(c.dark) }, uFog: { value: new THREE.Color(this.stage.fog) }, uFar: { value: this.stage.fogFar } },
       vertexShader: 'varying vec3 vPos; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: /* glsl */ `
@@ -527,13 +572,13 @@ export class RoadScenery {
     if (wanted !== this.base) {
       this.base = wanted;
       this.refill();
-    }
+    } else this.lookAhead();
     this.group.position.x = this.base - distance;
     // Clouds pass and the light changes as the road goes on.
     const shade = 1 - stage.dim * Math.max(0, wave(5, distance, 60) * 1.6 - 0.6);
     this.tint.setScalar(shade);
     light.setShift(distance);
-    light.setLamps(this.lamps.map((l) => ({ ...l, x: l.x - distance })));
+    light.moveLamps(-distance);
     light.update(time, focus, this.tint);
     this.fog.color.set(stage.fog).multiplyScalar(shade);
     this.air.set(stage.key).multiplyScalar(stage.keyStrength * shade).add(TINT.set(stage.ambient));

@@ -3,6 +3,7 @@
  * own are drawn by vfx/SolarisVfx3D.ts.
  */
 import * as THREE from 'three';
+import type { ShaderKeeper } from '../shaderKeeper';
 import type { ActiveZone } from '../skillRuntime';
 import { ZONE_Y_RATIO } from '../skillRuntime';
 import { DEPTH, PX, toX, toZ } from './space';
@@ -31,12 +32,14 @@ export class HuntFx {
   private readonly marks: { fill: THREE.Mesh; line: THREE.Mesh }[] = [];
   private marked = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, private readonly shaders: ShaderKeeper) {
     this.group.userData.noVfxDepth = true;
     scene.add(this.group);
     this.sparks = new THREE.InstancedMesh(this.dot, this.own(new THREE.MeshBasicMaterial({ fog: false })), MAX_SPARKS);
     this.sparks.frustumCulled = false;
     this.sparks.count = 0;
+    // Without colours from the start, the shader would be built again at the first spark.
+    this.sparks.setColorAt(0, new THREE.Color());
     this.group.add(this.sparks);
   }
 
@@ -52,6 +55,21 @@ export class HuntFx {
     this.group.add(mesh);
     this.fading.push({ mesh, mat, life, maxLife: life, vx: o.vx ?? 0, spin: o.spin ?? 0, grow: o.grow ?? 0, alpha: o.alpha ?? 1 });
     return mesh;
+  }
+
+  /** One of everything, for the shaders to be built before the first blow. `done` takes it away again. */
+  rehearse(): { done(): void } {
+    this.fade(this.dot, 0, 0);
+    this.fade(this.dot, 0, 0, { map: new THREE.Texture() });
+    this.mark(0, 0, 1, 1, 0, 0, 0);
+    const shot = this.shot(0);
+    return {
+      done: () => {
+        this.dropShot(shot);
+        this.endMarks();
+        this.update(0);
+      },
+    };
   }
 
   ring(x: number, y: number, z: number, radius: number, color: number) {
@@ -102,7 +120,7 @@ export class HuntFx {
 
   dropShot(mesh: THREE.Mesh) {
     mesh.removeFromParent();
-    for (const m of [mesh, ...(mesh.children as THREE.Mesh[])]) (m.material as THREE.Material).dispose();
+    for (const m of [mesh, ...(mesh.children as THREE.Mesh[])]) this.shaders.release(m.material as THREE.Material);
   }
 
   beginMarks() {
@@ -161,7 +179,7 @@ export class HuntFx {
       f.life -= dt;
       if (f.life <= 0) {
         f.mesh.removeFromParent();
-        f.mat.dispose();
+        this.shaders.release(f.mat);
         return false;
       }
       f.mat.opacity = f.alpha * (f.life / f.maxLife);

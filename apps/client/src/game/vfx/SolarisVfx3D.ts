@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ShaderKeeper } from '../shaderKeeper';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
 import { createCupidEffect } from './cupidVfx';
@@ -39,6 +40,19 @@ export interface SolarisVfx3DOptions {
   laneDepth?: number;
 }
 
+function isFlat(geo: THREE.BufferGeometry): boolean {
+  geo.computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3());
+  return Math.min(size.x, size.y, size.z) < 1e-4;
+}
+
+/** Parts of an effect that wait for their moment, or had it, are not drawn. */
+function hideFaded(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshBasicMaterial) obj.material.visible = obj.material.opacity > 0;
+  });
+}
+
 export class SolarisVfx3D {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly vfxScene = new THREE.Scene();
@@ -61,7 +75,7 @@ export class SolarisVfx3D {
   private cssH = 1;
   private disposed = false;
 
-  constructor(renderer: THREE.WebGLRenderer, opts: SolarisVfx3DOptions = {}) {
+  constructor(renderer: THREE.WebGLRenderer, private readonly shaders: ShaderKeeper, opts: SolarisVfx3DOptions = {}) {
     this.renderer = renderer;
     this.worldScale = opts.worldScale ?? 1 / 45;
     this.originX = opts.originX ?? 560;
@@ -163,6 +177,24 @@ export class SolarisVfx3D {
     this.blurTargets[1].setSize(lw, lh);
   }
 
+  /** Starts building the shaders all effects share, so that the first skill does not wait for them. Returns what is being built. */
+  prepare(): THREE.Material[] {
+    const { renderer: r, vfxScene, quadScene, quadCamera, quad } = this;
+    const before = r.getRenderTarget();
+    const samples = [true, false].map((forceSinglePass) => new THREE.Mesh(quad.geometry, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass })));
+    vfxScene.add(...samples);
+    quad.material = this.blurMaterial;
+    r.setRenderTarget(this.target);
+    const building = [...r.compile(vfxScene, quadCamera), ...r.compile(quadScene, quadCamera)];
+    quad.material = this.compositeMaterial;
+    r.setRenderTarget(null);
+    building.push(...r.compile(quadScene, quadCamera));
+    r.setRenderTarget(before);
+    vfxScene.remove(...samples);
+    for (const s of samples) this.shaders.release(s.material);
+    return building;
+  }
+
   combatToWorld(x: number, groundY: number, elevation = 0): THREE.Vector3 {
     return new THREE.Vector3(
       (x - this.originX) * this.worldScale,
@@ -201,12 +233,16 @@ export class SolarisVfx3D {
           if (!m) continue;
           m.depthTest = true;
           m.depthWrite = false;
+          // Two passes, back and front, only matter to shapes with a volume. For the flat ones, nearly all, they double
+          // the draw calls and have three.js look the shader up anew for each.
+          m.forceSinglePass = isFlat(obj.geometry);
         }
       }
     });
     holder.add(effect.root);
     this.vfxScene.add(holder);
     effect.update(0, 0);
+    hideFaded(effect.root);
     this.active.add({ holder, effect, time: 0 });
     return true;
   }
@@ -236,6 +272,7 @@ export class SolarisVfx3D {
         continue;
       }
       a.effect.update(a.time, dt);
+      hideFaded(a.effect.root);
     }
   }
 
@@ -279,9 +316,17 @@ export class SolarisVfx3D {
           }
         }
       });
+      // Only depth is written, so the colours of the target do not matter. Taken for the screen's, they spare three.js
+      // from looking up every shader anew here and again for the next picture.
+      const target = this.target as THREE.WebGLRenderTarget & { isXRRenderTarget?: boolean };
+      const { colorSpace } = target.texture;
+      target.isXRRenderTarget = true;
+      target.texture.colorSpace = r.outputColorSpace as THREE.ColorSpace;
       try {
         r.render(occluderScene, camera);
       } finally {
+        target.isXRRenderTarget = false;
+        target.texture.colorSpace = colorSpace;
         for (const item of savedColorWrite) item.mat.colorWrite = item.prev;
         for (const obj of hidden) obj.visible = true;
         occluderScene.background = prevBg;
@@ -336,7 +381,7 @@ export class SolarisVfx3D {
       }
     });
     for (const g of geometries) g.dispose();
-    for (const m of materials) m.dispose();
+    for (const m of materials) this.shaders.release(m);
   }
 
   clear() {

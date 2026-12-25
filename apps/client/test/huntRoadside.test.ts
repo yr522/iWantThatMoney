@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { DUNGEON_ZONES } from '@moratorium/shared';
-import { banksOf, rainAt, Roadside, wetAt } from '../src/game/hunt3d/roadside';
+import { banksOf, CELL, rainAt, Roadside, wetAt } from '../src/game/hunt3d/roadside';
 import { CLOUDS, cloudSrc, stageOf, stagePictures } from '../src/game/hunt3d/stage';
 
 for (const zone of Object.values(DUNGEON_ZONES)) {
@@ -23,6 +23,8 @@ for (const zone of Object.values(DUNGEON_ZONES)) {
     const whole = road.between(400, 560).map(key).sort();
     const parts = [...new Roadside(stage, 7919).between(480, 560), ...road.between(400, 480)].map(key).sort();
     assert.deepEqual(parts, whole);
+    const kept = Array.from({ length: 160 / CELL }, (_, i) => road.cell(400 / CELL + i)).flat().map(key).sort();
+    assert.deepEqual(kept, whole);
   });
 
   test(`${zone.id}: the road is free, level and never bare`, () => {

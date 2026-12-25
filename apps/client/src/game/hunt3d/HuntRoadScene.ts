@@ -9,6 +9,7 @@ import { graphicsPreset } from '../graphicsQuality';
 import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from '../huntScene';
 import { pictureUrl } from '../pictures';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from '../skillRuntime';
+import { ShaderKeeper } from '../shaderKeeper';
 import { SolarisVfx3D } from '../vfx/SolarisVfx3D';
 import { HuntFx } from './huntFx';
 import { HuntOverlay } from './huntOverlay';
@@ -19,6 +20,8 @@ import { DEPTH, ORIGIN_X, ORIGIN_Y, PX, toX, toZ } from './space';
 /** After a pause of the page, movement goes on from here instead of jumping. */
 const MAX_FRAME_SEC = 0.1;
 const HUD_EMIT_SEC = 0.08;
+/** Pictures closer together than this come from a screen of more than 90 Hz. */
+const FAST_FRAME_MS = 10.5;
 
 const PERSON_H = 2.35;
 const PERSON_W = PERSON_H * (64 / 96);
@@ -73,6 +76,9 @@ const NO_CROWD: CrowdControlSink = { apply: () => {}, isStaggered: () => false, 
  * Shows a hunt on an endless 3D road and passes on what the player presses. The hunt itself goes on without it
  * (hunt/huntEngine.ts). What stands along the road is in stages.ts, how it is laid out in roadside.ts.
  */
+/** The part of three.js's own programs used here; its types leave it out. */
+interface Program { isReady(): boolean; getUniforms(): unknown }
+
 export class HuntRoadScene implements HuntView, HuntScene {
   private readonly zone: DungeonZoneDef;
   private readonly preset = graphicsPreset();
@@ -82,7 +88,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
   private readonly unitPlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   private readonly shadows = new FieldShadows(this.scene, this.unitPlane);
   private readonly scenery: RoadScenery;
-  private readonly fx = new HuntFx(this.scene);
+  private readonly fx: HuntFx;
+  private readonly shaders: ShaderKeeper;
   private readonly overlay = new HuntOverlay(this.camera);
   private readonly vfx: SolarisVfx3D;
   private readonly controls: HuntControls;
@@ -107,6 +114,9 @@ export class HuntRoadScene implements HuntView, HuntScene {
   private focusX: number;
   private time = 0;
   private lastFrame = 0;
+  private started = false;
+  /** A new size empties the canvas: the next picture may not be skipped. */
+  private wiped = false;
   private hudTimer = 0;
   private frame = 0;
   private uiHidden = false;
@@ -129,21 +139,33 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.zone = engine.zone;
     this.shownScrollX = engine.world.scrollX;
     this.shownFightSec = engine.fightSec;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      // On dense screens the pixel art's own steps are far larger than what this would smooth.
+      antialias: this.pixelRatio() < 1.5,
+      stencil: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     hostEl.innerHTML = '';
     hostEl.append(this.renderer.domElement, this.overlay.canvas);
 
-    this.vfx = new SolarisVfx3D(this.renderer, { worldScale: PX, originX: ORIGIN_X, originZ: ORIGIN_Y, zStretch: DEPTH, laneDepth: ROAD_BOTTOM_Y - ROAD_TOP_Y });
+    this.shaders = new ShaderKeeper(this.renderer);
+    this.fx = new HuntFx(this.scene, this.shaders);
+    this.vfx = new SolarisVfx3D(this.renderer, this.shaders, { worldScale: PX, originX: ORIGIN_X, originZ: ORIGIN_Y, zStretch: DEPTH, laneDepth: ROAD_BOTTOM_Y - ROAD_TOP_Y });
     this.scenery = new RoadScenery(this.scene, this.unitPlane, this.shadows, this.zone.id, this.preset, (z) => this.reach(z), this.renderer);
     // Beside the road: nothing there hides a skill.
     this.scenery.group.userData.noVfxDepth = true;
     this.focusX = this.wantedFocus();
     this.own = this.createPerson(self.appearance, 0);
     this.controls = new HuntControls(engine);
-    this.backdropReady = Promise.all([this.scenery.ready, this.loadEnemyPictures()]).then(() => {});
+    this.scene.matrixWorldAutoUpdate = false; // once a frame is enough for all passes, see draw()
+    this.backdropReady = Promise.all([this.scenery.ready, this.loadEnemyPictures()]).then(() => this.warmUp());
+  }
+
+  private pixelRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio);
   }
 
   private fail(why: unknown) {
@@ -153,8 +175,35 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.o.onFailure(why);
   }
 
-  init() {
+  /** Has the shaders built while the loading screen still shows. */
+  private async warmUp() {
+    // On a slow line the fight is on screen already; it builds them as it goes.
+    if (this.destroyed || this.failed || this.started) return;
+    this.fit();
+    this.placeCamera(0);
+    this.scenery.update(0, this.shownScrollX * PX, { x: this.focusX, y: 0, z: 0 }, this.camera);
+    this.fx.beginMarks();
+    const fx = this.fx.rehearse();
+    const materials = [...this.renderer.compile(this.scene, this.camera), ...this.vfx.prepare()];
+    fx.done();
+    // Not `compileAsync`: that one trips over materials gone in the meantime, as when the player leaves while this loads.
+    const programs = () => materials.flatMap((m) => [...((this.renderer.properties.get(m) as { programs?: Map<string, Program> }).programs?.values() ?? [])]);
+    const gone = () => this.destroyed || this.failed || this.started;
+    while (!gone() && programs().some((p) => !p.isReady())) await new Promise((r) => setTimeout(r, 10));
+    if (gone()) return;
+    // The first use of a shader waits for the graphics card, and so does that of a picture.
+    for (const p of programs()) p.getUniforms();
+    for (const m of materials) if (m instanceof THREE.MeshBasicMaterial && m.map) this.renderer.initTexture(m.map);
+    for (const tex of this.enemyPictures.values()) this.renderer.initTexture(tex);
+  }
+
+  private fit() {
     this.resize(this.hostEl.clientWidth || window.innerWidth, this.hostEl.clientHeight || window.innerHeight);
+  }
+
+  init() {
+    this.started = true;
+    this.fit();
     document.addEventListener('visibilitychange', this.onVisibility);
     this.onVisibility();
     this.emitHud();
@@ -185,7 +234,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     if (this.destroyed) return;
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
-    const ratio = Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio);
+    const ratio = this.pixelRatio();
     this.view = w < h ? UPRIGHT : WIDE;
     this.camera.aspect = w / h;
     // Upright phones: wide enough for the player and what they fight, however tall that makes the view.
@@ -194,6 +243,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
+    this.wiped = true;
     this.vfx.setViewport(w, h);
     this.overlay.resize(w, h, Math.min(window.devicePixelRatio || 1, 2));
     // The tall view of an upright phone would show where the close-up plants are cut off.
@@ -506,6 +556,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
   private readonly loop = (now: number) => {
     if (this.destroyed || this.failed) return;
     this.frame = requestAnimationFrame(this.loop);
+    if (!this.preset.everyFrame && !this.wiped && now - this.lastFrame < FAST_FRAME_MS) return;
+    this.wiped = false;
     const { engine } = this;
     const real = Math.max(0, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
@@ -543,6 +595,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.placeCamera(real);
     this.scenery.update(this.time, this.shownScrollX * PX, { x: this.focusX, y: 0, z: toZ(engine.y) }, this.camera);
     this.vfx.update(dt);
+    this.scene.updateMatrixWorld();
     this.scenery.drawMirror(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.vfx.render(this.camera, this.scene);
@@ -650,6 +703,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     for (const mesh of this.shots.values()) this.fx.dropShot(mesh);
     this.fx.dispose();
     this.vfx.dispose();
+    this.shaders.dispose();
     this.scenery.dispose();
     this.shadows.dispose();
     this.unitPlane.dispose();

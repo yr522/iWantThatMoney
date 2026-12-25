@@ -27,6 +27,7 @@ import {
   type SkillTarget,
   type SkillVfxEvent,
 } from './skillRuntime';
+import { ShaderKeeper } from './shaderKeeper';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
 
 export interface PracticeSceneController {
@@ -258,6 +259,7 @@ export class Practice3DScene implements PracticeSceneController {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private vfx3d!: SolarisVfx3D;
+  private shaders!: ShaderKeeper;
   private overlayEl!: HTMLDivElement;
   private playerTagEl!: HTMLDivElement;
 
@@ -431,7 +433,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.camera = new THREE.PerspectiveCamera(this.fovForAspect(this.cssW / this.cssH), this.cssW / this.cssH, 0.1, 180);
     this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
 
-    this.vfx3d = new SolarisVfx3D(this.renderer, {
+    this.shaders = new ShaderKeeper(this.renderer);
+    this.vfx3d = new SolarisVfx3D(this.renderer, this.shaders, {
       worldScale: WORLD_SCALE,
       originX: ORIGIN_X,
       originZ: ORIGIN_Z,
@@ -1343,6 +1346,7 @@ export class Practice3DScene implements PracticeSceneController {
 
     this.skillRt.clear();
     this.vfx3d.dispose();
+    this.shaders.dispose();
     this.clearHitboxMeshes();
     for (const t of Object.values(this.playerTextures)) t.dispose();
     for (const d of this.dummies) {

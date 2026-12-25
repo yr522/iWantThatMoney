@@ -34,8 +34,6 @@ export function riverMaterial(light: FieldLight, mirror: RoadMirror, shores: Sho
   return new THREE.ShaderMaterial({
     defines: { MAX_LAMPS: String(light.lampCount) },
     uniforms: { ...light.shared, ...mirror.uniforms, ...shores.uniforms, uDeep: { value: new THREE.Color('#1a6485') }, uShallow: { value: new THREE.Color('#58bcc6') } },
-    transparent: true,
-    side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       varying vec3 vFieldPos;
       varying vec4 vScreen;
@@ -79,7 +77,7 @@ export function riverMaterial(light: FieldLight, mirror: RoadMirror, shores: Sho
         float line = step(abs(off - (1.0 - run) * 3.2 - (rag - 0.5) * 0.7), 0.05) * smoothstep(0.0, 0.3, run);
         float foam = max(step(off, 0.08 + rag * 0.34), line * step(0.42, rag));
         col = mix(col, vec3(0.93, 0.99, 1.0) * (lit * 0.85 + 0.12), foam * 0.72);
-        gl_FragColor = vec4(col, mix(0.93, 1.0, foam));
+        gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
   });

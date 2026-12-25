@@ -84,6 +84,7 @@ uniform vec3 uAmbient;
 uniform vec3 uKey;
 uniform vec4 uLampPos[MAX_LAMPS];
 uniform vec3 uLampColor[MAX_LAMPS];
+uniform int uLampsLit;
 uniform vec3 uPlayer;
 uniform vec4 uAir; // canopy, clouds, caustics, lantern
 uniform vec3 uCausticColor;
@@ -119,6 +120,7 @@ vec3 fieldLight(vec3 p) {
   if (uAir.y > 0.0) key *= 1.0 - uAir.y * smoothstep(0.45, 0.62, texture2D(uNoise, g.xz * 0.011 + uTime * vec2(0.006, 0.003)).b);
   vec3 sum = uAmbient + uKey * key;
   for (int i = 0; i < MAX_LAMPS; i++) {
+    if (i >= uLampsLit) break;
     vec3 d = q - uLampPos[i].xyz;
     d.y *= 0.8;
     float k = clamp(1.0 - dot(d, d) / (uLampPos[i].w * uLampPos[i].w), 0.0, 1.0);
@@ -238,6 +240,7 @@ const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
   uKey: { value: new THREE.Color(0, 0, 0) },
   uLampPos: { value: Array.from({ length: lamps }, () => new THREE.Vector4(0, -99, 0, 0.01)) },
   uLampColor: { value: Array.from({ length: lamps }, () => new THREE.Color(0, 0, 0)) },
+  uLampsLit: { value: 0 },
   uPlayer: { value: new THREE.Vector3() },
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },
   uCausticColor: { value: new THREE.Color() },
@@ -265,6 +268,8 @@ export class FieldLight {
   }
 
   private lamps: Lamp[] = [];
+  /** Where x = 0 of the lamps lies now, when they move with the ground. */
+  private lampsX = 0;
   private keyBase = new THREE.Color();
   private ambientBase = new THREE.Color();
 
@@ -354,8 +359,13 @@ void main() {
     this.uniforms.uRimWay.value.set(x, y).setLength(width);
   }
 
+  /** For ground that moves: call when other lamps come into reach, and `moveLamps` every frame. */
   setLamps(defs: readonly (FieldLightDef & { y: number })[]) {
-    this.lamps = defs.map((l, i) => ({ def: l, x: l.x, y: l.y, z: l.z, color: new THREE.Color(l.color), phase: (l.x * 0.37 + i) * 2.399 }));
+    this.lamps = defs.map((l) => ({ def: l, x: l.x, y: l.y, z: l.z, color: new THREE.Color(l.color), phase: l.x * 0.37 * 2.399 }));
+  }
+
+  moveLamps(x: number) {
+    this.lampsX = x;
   }
 
   /** The values shared by every lit material, for shaders written elsewhere. */
@@ -380,17 +390,13 @@ void main() {
     u.uAmbient.value.copy(this.ambientBase).multiply(tint);
     u.uKey.value.copy(this.keyBase).multiply(tint);
     // The view reaches farther north than south, so lamps ahead count as closer.
-    const rank = (l: Lamp) => Math.hypot(l.x - player.x, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
+    const rank = (l: Lamp) => Math.hypot(l.x + this.lampsX - player.x, (l.z - player.z + 4) * 0.9) - l.def.r * 0.5;
     const near = this.lamps.length > this.lampCount ? [...this.lamps].sort((p, q) => rank(p) - rank(q)).slice(0, this.lampCount) : this.lamps;
-    for (let i = 0; i < this.lampCount; i++) {
+    u.uLampsLit.value = near.length;
+    for (let i = 0; i < near.length; i++) {
       const l = near[i];
-      if (!l) {
-        u.uLampPos.value[i].set(0, -99, 0, 0.01);
-        u.uLampColor.value[i].setRGB(0, 0, 0);
-        continue;
-      }
       const wave = l.def.flicker ? 0.88 + 0.08 * Math.sin(time * 9 + l.phase) + 0.06 * Math.sin(time * 23.7 + l.phase * 3) : 0.95 + 0.05 * Math.sin(time * 1.4 + l.phase);
-      u.uLampPos.value[i].set(l.x, l.y, l.z, l.def.r);
+      u.uLampPos.value[i].set(l.x + this.lampsX, l.y, l.z, l.def.r);
       u.uLampColor.value[i].copy(l.color).multiplyScalar((l.def.i ?? 1) * wave * 1.25);
     }
   }

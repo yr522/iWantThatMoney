@@ -16,12 +16,14 @@ export interface GraphicsPreset {
   mirror: number;
   /** Sunlight on the edges of people and enemies. */
   rim: boolean;
+  /** False: fast screens (120 Hz and more) get every second picture, which spares the battery. */
+  everyFrame: boolean;
 }
 
 export const QUALITY_PRESETS: Record<GraphicsQuality, GraphicsPreset> = {
-  low: { maxPixelRatio: 1, lamps: 4, particles: 0.3, shadows: false, closeUps: false, mirror: 0, rim: false },
-  mid: { maxPixelRatio: 1.5, lamps: 8, particles: 0.6, shadows: true, closeUps: true, mirror: 0.35, rim: true },
-  high: { maxPixelRatio: 2, lamps: 14, particles: 1, shadows: true, closeUps: true, mirror: 0.5, rim: true },
+  low: { maxPixelRatio: 1, lamps: 4, particles: 0.3, shadows: false, closeUps: false, mirror: 0, rim: false, everyFrame: false },
+  mid: { maxPixelRatio: 1.5, lamps: 8, particles: 0.6, shadows: true, closeUps: true, mirror: 0.35, rim: true, everyFrame: false },
+  high: { maxPixelRatio: 2, lamps: 14, particles: 1, shadows: true, closeUps: true, mirror: 0.5, rim: true, everyFrame: true },
 };
 
 /** Set to false to let the choice in the settings window take effect. Until then every device gets what suits it. */

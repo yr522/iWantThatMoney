@@ -1,4 +1,4 @@
-import{_ as y,ag as x,ah as l,ai as _,aj as g,ak as h,E as I,al as p}from"./index-CqNtmHUs.js";const E={name:"texture-bit",vertex:{header:`
+import{_ as y,ag as x,ah as l,ai as _,aj as g,ak as h,E as I,al as p}from"./index-CIQiVIPm.js";const E={name:"texture-bit",vertex:{header:`
 
         struct TextureUniforms {
             uTextureMatrix:mat3x3<f32>,

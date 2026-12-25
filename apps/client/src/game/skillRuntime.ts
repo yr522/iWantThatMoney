@@ -750,28 +750,50 @@ function castHitboxSkill(
   priestDmgMult = 1,
   grantSpiritBrand = false,
 ) {
-  const box = def.hitbox!;
+  const searchBox = def.hitbox!;
   const fx = def.fx ?? {};
   const { x: px, y: py, facing: f } = host.player();
+  const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
+
+  // Targeted enemy-position strike (성서의 구절): find nearest target inside def.hitbox, or fall back forward.
+  let ox = px;
+  let oy = py;
+  let box: SkillHitbox25D = searchBox;
+  if (fx.targetNearest) {
+    let best: SkillTarget | null = null;
+    let bestDist = Infinity;
+    for (const tg of host.targets()) {
+      if (!isTargetInHitbox25D({ x: px, y: py }, f, searchBox, tg, bodyOf(tg))) continue;
+      const d = Math.hypot(tg.x - px, (tg.y - py) / ZONE_Y_RATIO);
+      if (d < bestDist) {
+        bestDist = d;
+        best = tg;
+      }
+    }
+    ox = best ? best.x : clampX(px + f * fx.targetNearest.fallbackDist);
+    oy = best ? best.y : py;
+    box = { shape: 'ellipse', rangeX: fx.targetNearest.radius, halfZ: fx.targetNearest.radius * ZONE_Y_RATIO, offsetX: 0 };
+  }
+
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
   const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
-  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: box, hits, intervalSec: interval, color });
+  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: ox, y: oy, facing: f, hitbox: box, hits, intervalSec: interval, color });
   if (!shown) {
     const minX = box.shape === 'ellipse' ? -box.rangeX : (box.minX ?? -24);
-    const cx = px + f * (box.shape === 'ellipse' ? (box.offsetX ?? 0) : (minX + box.rangeX) / 2);
-    host.fx.ring(cx, py - 20, ((box.rangeX - minX) / 2) * host.tuning.burstRingMult, color);
-    host.fx.spark(cx, py - 35, color, 16);
+    const cx = ox + f * (box.shape === 'ellipse' ? (box.offsetX ?? 0) : (minX + box.rangeX) / 2);
+    host.fx.ring(cx, oy - 20, ((box.rangeX - minX) / 2) * host.tuning.burstRingMult, color);
+    host.fx.spark(cx, oy - 35, color, 16);
   }
   const base: HitboxPulse = {
     type: 'pulse',
     delay: 0,
     def,
     box,
-    ox: px,
-    oy: py,
+    ox,
+    oy,
     facing: f,
     dmg: splitDamage(total, hits, 0),
     crit,

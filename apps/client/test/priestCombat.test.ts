@@ -111,11 +111,11 @@ describe('Exorcist Priest (healer) 1:1 alternation & 0% DR kit', () => {
     const { host, state } = makeHost({ targets: [tg] });
     const rt = new SkillRuntime(new CrowdControl());
 
-    // Z (성서의 구절): base ×1.4 (140), grants [악령 개방]
+    // Z (성서의 구절): targeted instant strike (0 projectiles), base ×1.4 (140), grants [악령 개방]
     castSkill(priest('healer_q'), host, rt);
-    rt.tick(0.09, host);
-    assert.equal(state.shots.length, 2);
-    assert.equal(state.shots.reduce((s, sh) => s + sh.dmg, 0), 140);
+    rt.tick(0.15, host);
+    assert.equal(state.shots.length, 0, 'targeted instant strike, not projectile');
+    assert.equal(state.damage.filter((d) => d.via === 'hitbox').reduce((s, d) => s + d.dmg, 0), 140);
     assert.equal(rt.isSpiritOpen, true);
     assert.equal(rt.isPenance, false);
 
@@ -130,13 +130,11 @@ describe('Exorcist Priest (healer) 1:1 alternation & 0% DR kit', () => {
     assert.equal(rt.marks.get('m1', 'spirit_brand'), 1);
 
     // Next Z (성서의 구절): consumes [참회] → ×1.75 (175) + detonates spirit_brand (+45)
-    state.shots.length = 0;
     state.damage.length = 0;
     castSkill(priest('healer_q'), host, rt);
-    rt.tick(0.09, host);
-    assert.equal(state.shots.reduce((s, sh) => s + sh.dmg, 0), 175);
-    state.shots[0].opts?.onHit?.(tg);
-    state.shots[1].opts?.onHit?.(tg);
+    rt.tick(0.15, host);
+    assert.equal(state.shots.length, 0, 'targeted instant strike');
+    assert.equal(state.damage.filter((d) => d.via === 'hitbox').reduce((s, d) => s + d.dmg, 0), 175);
     assert.equal(rt.marks.get('m1', 'spirit_brand'), 0, 'brand consumed on first hit');
     assert.equal(state.damage.filter((d) => d.via === 'direct').reduce((s, d) => s + d.dmg, 0), 45, '1-shot ×0.45');
     assert.equal(rt.isPenance, false);

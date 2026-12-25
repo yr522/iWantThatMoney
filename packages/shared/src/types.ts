@@ -330,6 +330,8 @@ export interface SkillFx {
   priestSchool?: PriestSchool;
   /** shield duration granted by the skill (금서의 봉인식 4s) */
   shieldSec?: number;
+  /** strikes directly at the nearest living target inside `def.hitbox` (성서의 구절) */
+  targetNearest?: { radius: number; fallbackDist: number };
   /** projectile kind: `count` shots; `splitTotal` divides the TOTAL multiplier evenly; `staggerSec` between shots */
   projectiles?: {
     count: number;

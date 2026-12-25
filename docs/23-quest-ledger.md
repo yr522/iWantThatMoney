@@ -3,8 +3,8 @@
 V8 시안은 `LedgerKit8/index.html`이다. 게임에서는 `components/QuestModal.tsx`와 `styles/quest-ledger.css`를 사용한다. 공개 데모와 비공개 서버에 반영됐다.
 
 ## 구성
-- 소재 폴더: `apps/client/public/assets/ui/quest-ledger/` — `cover/spread/paper/clasp/inside/wax/ribbon.webp`, `pen.ttf`, `OFL-NanumPen.txt`. 공용 소재는 `.../ui/shared/`.
-- 에셋 주소는 `document.baseURI`를 기준으로 만든다. 컴포넌트는 배경 이미지를 절대 URL로 변환해 CSS 변수로 전달한다. 이미지 WebP 7장 합계는 약 1.15MB이며, 서명용 `pen.ttf`는 약 3.20MB다. `wax.webp`는 받은 편지 개봉에도 사용한다.
+- 소재 폴더: `apps/client/public/assets/ui/quest-ledger/` — `cover/spread/paper/clasp/inside/wax/ribbon.webp`, `pen.woff2`, `OFL-NanumPen.txt`. 공용 소재는 `.../ui/shared/`.
+- 에셋 주소는 `document.baseURI`를 기준으로 만든다. 컴포넌트는 배경 이미지를 절대 URL로 변환해 CSS 변수로 전달한다. 이미지 WebP 7장 합계는 약 1.15MB이며, 서명용 `pen.woff2`는 약 3.20MB다. `wax.webp`는 받은 편지 개봉에도 사용한다.
 - 서명 폰트 `QuestPen`은 `FontFace`로 불러온다. 폰트가 없으면 cursive 폴백.
 
 ## 동작 (V8 유지)

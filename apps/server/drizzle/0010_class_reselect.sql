@@ -1,4 +1,4 @@
-ALTER TABLE "characters" ADD COLUMN "class_reselect_pending" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "characters" ADD COLUMN IF NOT EXISTS "class_reselect_pending" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 -- 2026-12-25 class line-up change: knight stays; mage = witch, healer = exorcist priest, archer (cupid) replaces the swordsman.
 -- The class statements below are idempotent: running them again changes nothing.
 -- A living character of a changed class may choose its class once more for free. One that already did carries classRemakeVersion >= 1.

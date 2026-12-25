@@ -24,6 +24,11 @@ const STOPPED: Record<string, { title: string; text: string; button: string }> =
     text: '다른 화면에서 이 캐릭터를 삭제했어요. 계정은 그대로라서 새 캐릭터를 만들 수 있어요.',
     button: '처음 화면으로',
   },
+  class_reselect: {
+    title: '직업을 먼저 골라 주세요',
+    text: '직업 개편으로 직업을 한 번 무료로 다시 고를 수 있어요. 고르기 전에는 광장에 들어갈 수 없어요.',
+    button: '직업 고르러 가기',
+  },
 };
 const OUTDATED = {
   title: '서버에 더 최근 기록이 있어요',

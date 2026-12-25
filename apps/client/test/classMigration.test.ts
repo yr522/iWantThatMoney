@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { before, beforeEach, describe, it } from 'node:test';
 import {
-  ADVANCEMENT_META, CLASS_REMAKE_VERSION, STARTER_CLASSES, applyClassReselect, createEmptyGear, createStarterProfile, getClassSkills,
+  ADVANCEMENT_META, CLASS_REMAKE_VERSION, STARTER_CLASSES, applyClassReselect, classReselectedElsewhereNotice, createEmptyGear, withKoreanRo, createStarterProfile, getClassSkills,
   mapLegacyClassId, needsLocalClassReselect, normalizeLegacyClassProfile, rollEquipmentDropForZone, sanitizePlazaSnapshot,
   type CharacterProfile, type StarterClassId,
 } from '@moratorium/shared';
@@ -185,5 +185,19 @@ describe('localSave class backup', () => {
     store.set(local.STORAGE_PROFILE_KEY, JSON.stringify(applyClassReselect(upgradeProfile(veteran('mage')), 'mage')));
     assert.equal(local.loadProfile()?.classId, 'mage');
     assert.equal(store.has(local.CLASS_REMAKE_BACKUP_STORAGE_KEY), false);
+  });
+});
+
+describe('class choice stored elsewhere', () => {
+  it('says nothing when the stored class is the one asked for, and names the stored one otherwise', () => {
+    assert.equal(classReselectedElsewhereNotice('archer', 'archer'), undefined);
+    const notice = classReselectedElsewhereNotice('mage', 'archer');
+    assert.ok(notice?.includes(STARTER_CLASSES.mage.name) && notice.includes(withKoreanRo(STARTER_CLASSES.archer.name)), notice);
+    // A legacy class in the answer counts as the class that replaced it.
+    assert.equal(classReselectedElsewhereNotice('archer', 'swordsman'), undefined);
+  });
+
+  it('puts 로 or 으로 after a word', () => {
+    assert.deepEqual(['기사', '봉인 사제', '마녀', '큐피드', '검', '별'].map(withKoreanRo), ['기사로', '봉인 사제로', '마녀로', '큐피드로', '검으로', '별로']);
   });
 });

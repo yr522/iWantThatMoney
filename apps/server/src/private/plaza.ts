@@ -39,8 +39,11 @@ const DEFAULT_FIELD_ID: FieldMapId = 'solaris_plaza';
 const RECONNECT_POS_TTL_MS = 5 * 60_000;
 const RECONNECT_POS_MAX = 1000;
 
-/** Application close codes. The client must not auto-reconnect after these. */
-export const CLOSE_CODES = { replaced: 4001, signed_out: 4002, no_character: 4003 } as const;
+/**
+ * Application close codes. The client must not auto-reconnect after these.
+ * `class_reselect`: the free class choice is still open; the game must be started again to make it.
+ */
+export const CLOSE_CODES = { replaced: 4001, signed_out: 4002, no_character: 4003, class_reselect: 4004 } as const;
 
 interface Limits {
   total: TokenBucket;
@@ -860,6 +863,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       }
       if (!entering.delete(entrant) || ws.readyState !== WebSocket.OPEN) return;
       if (!found) return void ws.close(CLOSE_CODES.signed_out, 'signed_out');
+      // A page from before the class change skips the choice. It may still save what it had, but never enters the
+      // plaza, so it cannot join a party or start or pick up a hunt with the old class.
+      if (found.character.classReselectPending) return void ws.close(CLOSE_CODES.class_reselect, 'class_reselect');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
       admit(entrant, found.character);
     } catch {

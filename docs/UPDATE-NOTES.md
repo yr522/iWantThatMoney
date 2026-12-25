@@ -18,6 +18,15 @@
 - **정리**: 남아 있던 `swordsman` 참조를 `archer`로(동료 카이, 행상인 티모, 아이콘 표, 시뮬레이터 도움말). `skill-test.mjs`는 검사 검사를 큐피드로, 치유 검사를 봉인 사제의 `성서의 기도`(Lv.8, G칸)로 옮겼다(사제 리메이크 뒤 실패하던 6건 해결).
 - **코드**: 새 `packages/shared/src/classMigration.ts`, `gameData.ts`, `types.ts`, `starterProfile.ts`, `plazaSnapshot.ts`, 서버 `db/schema.ts`, `drizzle/0010_class_reselect.sql`, `profileSchema.ts`, `characters.ts`, `api.ts`, `plaza.ts`, `hunt.ts`, 클라이언트 `ClassReselectModal.tsx`, `OnlineGate.tsx`, `App.tsx`, `online.ts`, `localSave.ts`, `profileUpgrade.ts`.
 - **검증**: 공용 빌드, `npm run test:private`(서버 **120**, 클라이언트 **127**, 신규 서버 5 · 클라이언트 14), `node scripts/skill-test.mjs` **270/0**, 클라이언트 빌드 · 비공개용 빌드 통과. 브라우저 실기 확인·스크린샷은 하지 않았다.
+- **코덱스 리뷰 반영(제미나이 네온 채택분)**:
+  - 재선택을 안 한 캐릭터는 광장 WebSocket에 못 들어온다(닫힘 코드 `4004 class_reselect`). 그래서 예전 화면이 재선택을 건너뛰어도 파티·사냥을 시작하거나 이어 갈 수 없다. 못 보낸 저장(`POST /api/character/save`)은 전처럼 받는다. 새 화면은 이 코드를 받으면 "직업을 먼저 골라 주세요" 안내를 띄우고, 버튼을 누르면 새로고침해서 직업 선택 창으로 간다.
+  - 재선택할 때, 서버가 재시작돼 DB에만 남은 진행 중 사냥(`activeHunt`, `endedAt` 없음)도 같은 기록 안에서 끝낸다. 못 받은 처치 보상(`unpaidSummaries`)은 그대로 남는다.
+  - `0010_class_reselect.sql` 첫 줄을 `ADD COLUMN IF NOT EXISTS`로 바꿨다(0000~0009는 그대로).
+  - 공개 데모 자동저장(`localStorage`)이 저장 공간 부족 등으로 실패해도 게임이 멈추지 않는다(빛 설정 저장 포함).
+  - 응답을 못 받아 다시 보낸 재선택이 "이미 고름"으로 거절됐는데 저장된 직업이 이번에 고른 직업과 다르면, 게임 대화창에 "앞서 보낸 직업 선택이 이미 저장돼 있어서 ○○ 대신 △△로 시작해요." 안내를 띄운다.
+  - 직업 선택 창: Tab 키가 창 밖으로 안 나가고, 직업 카드는 방향키로 옮겨 다니며(선택된 카드만 Tab으로 들어감), 확정 단계에서 Esc를 누르면 "다시 고르기"와 같다. 12px보다 작던 글자("지금" 표시 11px)를 12px로 키웠다.
+  - 테스트: 서버 신규 2(광장 차단 · 재시작 뒤 DB에만 남은 사냥 종료), 마이그레이션 테스트에 ALTER 재실행 확인 추가. 클라이언트 신규 2(안내 문구 · 로/으로).
+  - 검증: 공용 빌드, `npm run test:private`(서버 **122**, 클라이언트 **129**), `node scripts/skill-test.mjs` **270/0**, 클라이언트 빌드 · 비공개용 빌드 통과. 브라우저 실기 확인·스크린샷은 하지 않았다.
 
 ### 2026-12-25 · 3D 광장 최대 확대 시 하늘 시야 개선 (`work/plaza-camera-sky`)
 

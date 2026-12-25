@@ -115,9 +115,13 @@ export function reselectCharacterClass(
   return withActivePlay(db, token, playId, async (tx, current) => {
     if (!current.classReselectPending) throw alreadyReselected();
     const profile = applyClassReselect(current.profile, nextClassId, { applyDefaultLook });
+    // A run only the database still knows of (the server restarted meanwhile) was fought with the old class: it ends
+    // here too, so it is never picked up again. Its unpaid kills stay and are paid by the next save that includes them.
+    const hunt = current.activeHunt;
+    const activeHunt = hunt && hunt.endedAt === undefined ? mergeHuntRecord(hunt, { ...hunt, endedAt: Date.now() }) : hunt;
     const [saved] = await tx
       .update(characters)
-      .set({ profile, classReselectPending: false, version: current.version + 1, lastSaveId: null, updatedAt: sql`now()` })
+      .set({ profile, activeHunt, classReselectPending: false, version: current.version + 1, lastSaveId: null, updatedAt: sql`now()` })
       .where(eq(characters.id, current.id))
       .returning();
     return saved;

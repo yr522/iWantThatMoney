@@ -103,3 +103,21 @@ export function applyClassReselect<T extends Reselectable>(profile: T, nextClass
   };
   return { ...next, ...computeSkillLoadout(next) };
 }
+
+/** A Korean word with '로' or '으로' after it, e.g. a class name (a final consonant other than ㄹ takes '으로'). */
+export function withKoreanRo(word: string): string {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  const final = code >= 0 && code < 11172 ? code % 28 : 0;
+  return word + (final === 0 || final === 8 ? '로' : '으로');
+}
+
+/**
+ * The free choice was already stored with another class than the one just asked for (an earlier try whose answer got
+ * lost): what to tell the player. Nothing when the stored class is the one asked for.
+ */
+export function classReselectedElsewhereNotice(asked: StarterClassId, stored: unknown): string | undefined {
+  const actual = mapLegacyClassId(stored);
+  if (actual === asked) return undefined;
+  const { name } = STARTER_CLASSES[actual];
+  return `앞서 보낸 직업 선택이 이미 저장돼 있어서 ${STARTER_CLASSES[asked].name} 대신 ${withKoreanRo(name)} 시작해요.`;
+}

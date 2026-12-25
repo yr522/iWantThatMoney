@@ -291,12 +291,21 @@ export function App({ online }: AppProps) {
       if (profile) session.save(profile, questProgress);
       return;
     }
-    if (profile) localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...profile, lastActiveAt: Date.now() }));
-    localStorage.setItem(STORAGE_QUESTS_KEY, JSON.stringify(questProgress));
+    try {
+      if (profile) localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...profile, lastActiveAt: Date.now() }));
+      localStorage.setItem(STORAGE_QUESTS_KEY, JSON.stringify(questProgress));
+    } catch {
+      // storage full / unavailable: the game goes on in memory, and the next change tries again
+    }
   }, [session, profile, questProgress]);
 
   useEffect(() => {
-    if (!session) localStorage.setItem(STORAGE_WORLD_LIGHT_KEY, String(worldLight));
+    if (session) return;
+    try {
+      localStorage.setItem(STORAGE_WORLD_LIGHT_KEY, String(worldLight));
+    } catch {
+      // storage full / unavailable: only the light setting is not kept
+    }
   }, [session, worldLight]);
 
   // One connection for the plaza and dungeons, so a matched party stays together.

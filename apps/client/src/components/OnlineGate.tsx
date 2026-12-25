@@ -107,7 +107,9 @@ export function OnlineGate() {
                 const out = await online.session.reselectClass(classId, applyDefaultLook);
                 // Letters are not part of the character; the ones from the start still hold.
                 const profile = upgradeProfile({ ...out.profile, letters: online.profile.letters });
-                setStep({ name: 'playing', online: { ...online, profile, quests: out.quests ?? online.quests, classReselectPending: false } });
+                // Shown in the game's chat log with the other start notices.
+                const notices = out.notice ? [...online.notices, out.notice] : online.notices;
+                setStep({ name: 'playing', online: { ...online, profile, quests: out.quests ?? online.quests, notices, classReselectPending: false } });
               })
             }
           />

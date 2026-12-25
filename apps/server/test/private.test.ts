@@ -2851,7 +2851,9 @@ describe('class reselect (2026-12-25 class change)', () => {
   }
 
   it('migration: marks living characters of a changed class, maps swordsmen and their bookmarks, and ends open tabs', async () => {
-    assert.match(statements[0], /ALTER TABLE "characters" ADD COLUMN "class_reselect_pending" boolean DEFAULT false NOT NULL/);
+    assert.match(statements[0], /ALTER TABLE "characters" ADD COLUMN IF NOT EXISTS "class_reselect_pending" boolean DEFAULT false NOT NULL/);
+    // The column is there already (the test database is migrated); running the statement again changes nothing.
+    await server.db.execute(sql.raw(statements[0]));
     const rows = {
       knight: await legacyRow('옛기사', 'knight'),
       mage: await legacyRow('옛마법사', 'mage'),
@@ -2975,6 +2977,53 @@ describe('class reselect (2026-12-25 class change)', () => {
     a.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
     await until(() => a.of('hunt_clock').length > 1);
     assert.notEqual(a.of('hunt_clock').at(-1).huntId, a.of('hunt_clock')[0].huntId);
+  });
+
+  it('keeps a page that skipped the choice out of the plaza, but lets it save', async () => {
+    const t = await pendingTab('광장막힘');
+    // What a page from before the change does: it saves what it had and then opens the plaza without choosing.
+    const saved = await saveFor(t, t.started.character.version, { ...t.started.character.profile, gold: 555 });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const refused = await connect(t.cookie, t.playId);
+    await until(() => refused.closeCode !== 0);
+    assert.equal(refused.closeCode, 4004);
+    assert.equal(refused.of('welcome').length, 0, 'never entered');
+    // So it cannot start a hunt either.
+    refused.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await wait(150);
+    assert.equal(refused.of('hunt_clock').length, 0);
+    assert.equal((await stored(t.id)).activeHunt, null);
+
+    assert.equal((await reselect(t, { classId: 'archer' })).status, 200);
+    const admitted = await connect(t.cookie, t.playId);
+    await until(() => admitted.of('welcome').length > 0);
+    assert.deepEqual([admitted.closeCode, admitted.of('welcome').length], [0, 1], 'the plaza opens once the class is chosen');
+  });
+
+  it('ends a run only the database knows of after a restart, keeping its unpaid kills', async () => {
+    const t = await pendingTab('재시작사냥', 'mage');
+    const bucket = { isBoss: false, size: 1 as const, rewardScale: 1, count: 1 };
+    const unpaidSummaries = [
+      { huntId: 'earlier-run', zoneId: 'zone1_forest' as const, fromN: 1, toN: 3, buckets: [{ ...bucket, count: 3 }] },
+      { huntId: 'stored-run', zoneId: 'zone1_forest' as const, fromN: 3, toN: 7, buckets: [{ ...bucket, count: 5 }] },
+    ];
+    const record = { huntId: 'stored-run', zoneId: 'zone1_forest' as const, startedAt: Date.now() - 60_000, paidKillN: 2, unpaidSummaries };
+    await server.db.update(characters).set({ activeHunt: record }).where(eq(characters.id, t.id));
+    // The server that ran the hunt is gone; the new one has no party for it, only the stored record.
+    await restart({});
+    const startedBefore = Date.now();
+    const r = await reselect(t, { classId: 'healer' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const hunt = (await stored(t.id)).activeHunt!;
+    assert.ok(hunt, 'kept for its unpaid kills');
+    assert.ok(hunt.endedAt !== undefined && hunt.endedAt >= startedBefore, 'ended with the choice');
+    assert.deepEqual({ ...hunt, endedAt: undefined }, { ...record, endedAt: undefined }, 'nothing else changed');
+    assert.deepEqual(hunt.unpaidSummaries, unpaidSummaries);
+
+    // The ended run is never picked up again: the plaza starts without it.
+    const back = await connect(t.cookie, t.playId);
+    await until(() => back.of('welcome').length > 0);
+    assert.equal(back.of('welcome')[0].activeHunt, undefined);
   });
 
   it('accepts saves of a game opened before the change', () => {

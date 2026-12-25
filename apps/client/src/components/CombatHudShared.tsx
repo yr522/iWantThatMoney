@@ -32,6 +32,8 @@ export const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) =>
       return <Sparkles className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />;
     case 'swordsman':
       return <Swords className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />;
+    case 'archer':
+      return <Heart className="w-3.5 h-3.5 text-[#FB7185] shrink-0" />;
   }
 };
 

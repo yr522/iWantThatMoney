@@ -8,6 +8,7 @@ import {
   type SkillCrowdControl,
   type SkillHitbox25D,
   type SkillMarkApply,
+  type SkillMarkId,
   type SkillVfxId,
   type SkillZoneFx,
 } from '@moratorium/shared';
@@ -61,7 +62,7 @@ export type SkillVfxEvent =
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on */
   | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1 }
   | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number }
-  | { kind: 'bloom'; x: number; y: number; stacks: number; resonance: boolean }
+  | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number }
   | { kind: 'scatter'; vfxId: SkillVfxId; x: number; y: number; radius: number; toX: number };
 
@@ -72,6 +73,8 @@ export interface SkillProjectileOpts {
   groundY?: number;
   /** flight time in seconds (defaults to the host's legacy life) */
   life?: number;
+  /** true when the shot pierces through every target along its path (붉은 매듭 화살) */
+  pierce?: boolean;
   vfxId?: SkillVfxId;
   /** called once per target the shot damages */
   onHit?: (target: SkillTarget) => void;
@@ -123,6 +126,8 @@ const MOB_BODY_RADIUS = 16;
 const BOSS_BODY_RADIUS = 36;
 const MARK_TEXT_COLOR = '#D8B4FE';
 const MARK_SPARK_COLOR = 0xc084fc;
+const KNOT_TEXT_COLOR = '#FDA4AF';
+const KNOT_SPARK_COLOR = 0xf43f5e;
 
 /** Where crowd control takes effect: the raid's own state, or the dungeon world. */
 export type CrowdControlSink = Pick<CrowdControl, 'apply' | 'isStaggered' | 'tick'>;
@@ -149,6 +154,8 @@ interface ChannelState {
   dmgPerHit: number;
   forceCrit: boolean;
   color: number;
+  extraMark?: SkillMarkApply;
+  extraMarkStruck: Set<string>;
 }
 
 /** One hit of a multi-hit hitbox skill, fixed to the ground where it was cast. */
@@ -162,8 +169,16 @@ interface HitboxPulse {
   facing: 1 | -1;
   dmg: number;
   crit: boolean;
+  extraMark?: SkillMarkApply;
   /** targets already struck by this cast: first-hit effects (CC, mark, bloom) resolve once per target */
   struck: Set<string>;
+}
+
+/** Shared state across every shot of a single volley cast (하트 연사 multi-hit tracking). */
+interface VolleyState {
+  hitCounts: Map<string, number>;
+  extraMark?: SkillMarkApply;
+  extraMarkStruck: Set<string>;
 }
 
 /** A later shot of a volley; it leaves from where the caster is when it fires. */
@@ -174,6 +189,13 @@ interface DelayedShot {
   dmg: number;
   color: number;
   index: number;
+  volley: VolleyState;
+}
+
+interface NextSkillBoostState {
+  remaining: number;
+  dmgMult: number;
+  extraMark?: SkillMarkApply;
 }
 
 type PendingAction = HitboxPulse | DelayedShot;
@@ -191,8 +213,14 @@ export class SkillRuntime {
   private counterDef: ClassSkillDef | null = null;
   private counterRemaining = 0;
   private critPrimedRemaining = 0;
+  private boostState: NextSkillBoostState | null = null;
+  private rhythmRemaining = 0;
+  private rhythmCdHastePct = 0;
+  private rhythmMoveSpeedPct = 0;
   /** true only while a cast (or channel tick) whose hits must crit is resolving */
   forceCrit = false;
+  /** extra crit chance (percentage points) while a bloom at max stacks is resolving (심장 관통 3단계 치확 +30%) */
+  bonusCritPct = 0;
   /** bumped by `clear()`; callbacks captured before it (shots still in flight) check it and do nothing */
   private gen = 0;
 
@@ -221,10 +249,54 @@ export class SkillRuntime {
     const before = this.marks.get(target.id, spec.id);
     const stacks = this.marks.add(target.id, spec);
     if (stacks > before) {
-      host.fx.text(target.x, target.y - (target.isBoss ? 150 : 92), `향기 ${stacks}`, MARK_TEXT_COLOR);
-      host.fx.spark(target.x, target.y - (target.isBoss ? 80 : 40), MARK_SPARK_COLOR, 4);
+      const isKnot = spec.id === 'red_knot';
+      const label = isKnot ? `매듭 ${stacks}` : `향기 ${stacks}`;
+      const textCol = isKnot ? KNOT_TEXT_COLOR : MARK_TEXT_COLOR;
+      const sparkCol = isKnot ? KNOT_SPARK_COLOR : MARK_SPARK_COLOR;
+      host.fx.text(target.x, target.y - (target.isBoss ? 150 : 92), label, textCol);
+      host.fx.spark(target.x, target.y - (target.isBoss ? 80 : 40), sparkCol, 4);
     }
     return stacks;
+  }
+
+  /** Returns the primary mark active on a target (used by scenes for pips). */
+  primaryMarkOf(targetId: string): { id: SkillMarkId; stacks: number } | null {
+    const knot = this.marks.get(targetId, 'red_knot');
+    if (knot > 0) return { id: 'red_knot', stacks: knot };
+    const frag = this.marks.get(targetId, 'fragrance');
+    if (frag > 0) return { id: 'fragrance', stacks: frag };
+    return null;
+  }
+
+  // ---------- self rhythm buff (발레 리듬) ----------
+  activateSelfBuff(buff: { sec: number; cdHastePct: number; moveSpeedPct: number }) {
+    this.rhythmRemaining = Math.max(this.rhythmRemaining, buff.sec);
+    this.rhythmCdHastePct = Math.max(this.rhythmCdHastePct, buff.cdHastePct);
+    this.rhythmMoveSpeedPct = Math.max(this.rhythmMoveSpeedPct, buff.moveSpeedPct);
+  }
+
+  cdHasteMult(): number {
+    return this.rhythmRemaining > 0 ? 1 + this.rhythmCdHastePct / 100 : 1;
+  }
+
+  moveSpeedMult(): number {
+    return this.rhythmRemaining > 0 ? 1 + this.rhythmMoveSpeedPct / 100 : 1;
+  }
+
+  get rhythmBuffActive(): boolean {
+    return this.rhythmRemaining > 0;
+  }
+
+  // ---------- next-skill boost (발레 스텝) ----------
+  primeBoost(spec: { sec: number; dmgMult: number; extraMark?: SkillMarkApply }) {
+    this.boostState = { remaining: spec.sec, dmgMult: spec.dmgMult, extraMark: spec.extraMark };
+  }
+
+  takePrimedBoost(): { dmgMult: number; extraMark?: SkillMarkApply } | null {
+    if (!this.boostState || this.boostState.remaining <= 0) return null;
+    const { dmgMult, extraMark } = this.boostState;
+    this.boostState = null;
+    return { dmgMult, extraMark };
   }
 
   // ---------- zones ----------
@@ -293,18 +365,21 @@ export class SkillRuntime {
   }
 
   // ---------- channel ----------
-  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean) {
+  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean, boost?: { dmgMult: number; extraMark?: SkillMarkApply } | null) {
     const ch = def.fx?.channel;
     if (!ch || ch.hits <= 0) return;
+    const mult = boost?.dmgMult ?? 1;
     this.channel = {
       def,
       left: ch.hits,
       interval: ch.sec / ch.hits,
       // hits land at interval, 2×interval … sec, so the root lasts the full channel time
       timer: ch.sec / ch.hits,
-      dmgPerHit: Math.round((atk * def.powerMultiplier) / ch.hits),
+      dmgPerHit: Math.round((atk * def.powerMultiplier * mult) / ch.hits),
       forceCrit,
       color: colorNum(def.color),
+      extraMark: boost?.extraMark,
+      extraMarkStruck: new Set(),
     };
   }
 
@@ -338,34 +413,59 @@ export class SkillRuntime {
     return this.pending.length;
   }
 
-  /** One hit of a hitbox skill; first-hit effects (CC, mark, bloom) resolve once per target per cast. */
+  /** One hit of a hitbox skill; first-hit effects (CC, mark, bloom, pull) resolve once per target per cast. */
   resolvePulse(p: HitboxPulse, host: SkillHost) {
     const prevCrit = this.forceCrit;
+    const prevBonusCrit = this.bonusCritPct;
     this.forceCrit = p.crit;
+    const bloom = p.def.fx?.markBloom;
     try {
       const fx = p.def.fx ?? {};
+      // For skills like 심장 관통 that grant +30% crit at max knot stacks, inspect surviving targets before the hit.
+      if (bloom?.critBonusAtMax) {
+        const hasMax = host
+          .targets()
+          .some((t) => isTargetInHitbox25D({ x: p.ox, y: p.oy }, p.facing, p.box, t, bodyOf(t)) && this.marks.get(t.id, bloom.id) >= 3);
+        if (hasMax) this.bonusCritPct = bloom.critBonusAtMax;
+      }
       const hits = hitHitbox(host, p.ox, p.oy, p.facing, p.box, p.dmg, true);
+      const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
       for (const tg of hits) {
         if (p.struck.has(tg.id)) continue;
         p.struck.add(tg.id);
+        if (fx.pull && !tg.isBoss) {
+          host.moveTarget(tg.id, clampX(p.ox + p.facing * 75), tg.y + (p.oy - tg.y) * 0.5);
+        }
         if (fx.cc) this.applyCc(tg, fx.cc, host);
         if (fx.markApply) this.applyMark(tg, fx.markApply, host);
+        if (p.extraMark) this.applyMark(tg, p.extraMark, host);
         if (fx.markBloom) this.resolveBloom(tg, fx.markBloom, host);
       }
     } finally {
       this.forceCrit = prevCrit;
+      this.bonusCritPct = prevBonusCrit;
     }
   }
 
   private resolveBloom(tg: SkillTarget, bloom: NonNullable<NonNullable<ClassSkillDef['fx']>['markBloom']>, host: SkillHost) {
     const stacks = this.marks.get(tg.id, bloom.id);
     if (stacks <= 0) return;
+    const isKnot = bloom.id === 'red_knot';
     if (bloom.consume) this.marks.consume(tg.id, bloom.id);
     const bonus = Math.round(host.atk * bloom.bonusMultPerStack * stacks);
-    if (bonus > 0) host.damageTarget(tg.id, bonus, true);
-    host.fx.text(tg.x, tg.y - (tg.isBoss ? 172 : 112), bloom.consume ? `개화! ×${stacks}` : `공명 개화! ×${stacks}`, bloom.consume ? '#E9D5FF' : '#FDE68A');
-    const shown = host.fx.castVfx?.({ kind: 'bloom', x: tg.x, y: tg.y, stacks, resonance: !bloom.consume }) === true;
-    if (!shown) host.fx.ring(tg.x, tg.y - 40, 40 + stacks * 14, bloom.consume ? 0xa855f7 : 0xf4d35e);
+    const prevBonusCrit = this.bonusCritPct;
+    if (stacks >= 3 && bloom.critBonusAtMax) this.bonusCritPct = bloom.critBonusAtMax;
+    try {
+      if (bonus > 0) host.damageTarget(tg.id, bonus, true);
+    } finally {
+      this.bonusCritPct = prevBonusCrit;
+    }
+    if (bloom.selfBuff) this.activateSelfBuff(bloom.selfBuff);
+    const text = isKnot ? `매듭 절단! ×${stacks}` : bloom.consume ? `개화! ×${stacks}` : `공명 개화! ×${stacks}`;
+    const textCol = isKnot ? KNOT_TEXT_COLOR : bloom.consume ? '#E9D5FF' : '#FDE68A';
+    host.fx.text(tg.x, tg.y - (tg.isBoss ? 172 : 112), text, textCol);
+    const shown = host.fx.castVfx?.({ kind: 'bloom', markId: bloom.id, x: tg.x, y: tg.y, stacks, resonance: !bloom.consume }) === true;
+    if (!shown) host.fx.ring(tg.x, tg.y - 40, 40 + stacks * 14, isKnot ? 0xf43f5e : bloom.consume ? 0xa855f7 : 0xf4d35e);
   }
 
   /** The player fell: everything of theirs that is still going on ends. */
@@ -378,6 +478,11 @@ export class SkillRuntime {
     this.counterDef = null;
     this.counterRemaining = 0;
     this.critPrimedRemaining = 0;
+    this.boostState = null;
+    this.rhythmRemaining = 0;
+    this.rhythmCdHastePct = 0;
+    this.rhythmMoveSpeedPct = 0;
+    this.bonusCritPct = 0;
   }
 
   /** current `clear()` generation (see `gen`) */
@@ -392,6 +497,17 @@ export class SkillRuntime {
     this.counterRemaining = Math.max(0, this.counterRemaining - dt);
     if (this.counterRemaining <= 0) this.counterDef = null;
     this.critPrimedRemaining = Math.max(0, this.critPrimedRemaining - dt);
+    if (this.boostState) {
+      this.boostState.remaining -= dt;
+      if (this.boostState.remaining <= 0) this.boostState = null;
+    }
+    if (this.rhythmRemaining > 0) {
+      this.rhythmRemaining = Math.max(0, this.rhythmRemaining - dt);
+      if (this.rhythmRemaining <= 0) {
+        this.rhythmCdHastePct = 0;
+        this.rhythmMoveSpeedPct = 0;
+      }
+    }
 
     if (this.pending.length > 0) {
       const due: PendingAction[] = [];
@@ -406,7 +522,7 @@ export class SkillRuntime {
       due.sort((a, b) => a.delay - b.delay);
       for (const a of due) {
         if (a.type === 'pulse') this.resolvePulse(a, host);
-        else fireShot(a.def, host, this, a.dmg, a.color, a.index);
+        else fireShot(a.def, host, this, a.dmg, a.color, a.index, a.volley);
       }
     }
 
@@ -448,13 +564,28 @@ export class SkillRuntime {
       while (ch.timer <= 0 && ch.left > 0) {
         ch.timer += ch.interval;
         ch.left -= 1;
+        const isFinal = ch.left === 0;
         const pl = host.player();
-        const cx = pl.x + pl.facing * 62;
         this.forceCrit = ch.forceCrit;
-        host.fx.crescent(cx, pl.y - 46, 96, 0xffffff, ch.color);
-        host.hitInRadius(cx, pl.y, ch.def.range, ch.dmgPerHit, ch.left === 0);
+        if (ch.def.hitbox) {
+          const hits = hitHitbox(host, pl.x, pl.y, pl.facing, ch.def.hitbox, ch.dmgPerHit, isFinal);
+          for (const tg of hits) {
+            if (ch.extraMark && !ch.extraMarkStruck.has(tg.id)) {
+              ch.extraMarkStruck.add(tg.id);
+              this.applyMark(tg, ch.extraMark, host);
+            }
+            if (isFinal && ch.def.fx?.markBloom) {
+              this.resolveBloom(tg, ch.def.fx.markBloom, host);
+            }
+          }
+          audioManager.playMagic();
+        } else {
+          const cx = pl.x + pl.facing * 62;
+          host.fx.crescent(cx, pl.y - 46, 96, 0xffffff, ch.color);
+          host.hitInRadius(cx, pl.y, ch.def.range, ch.dmgPerHit, isFinal);
+          audioManager.playSlash();
+        }
         this.forceCrit = false;
-        audioManager.playSlash();
       }
       if (ch.left <= 0) this.channel = null;
     }
@@ -489,7 +620,7 @@ const SHOT_HEIGHT = 54;
 const SHOT_SPAWN_OFFSET = 30;
 
 /** One shot of a `fx.projectiles` volley, from where the caster stands now. */
-function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: number, color: number, index: number) {
+function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: number, color: number, index: number, volley: VolleyState) {
   const pr = def.fx?.projectiles;
   const speed = pr?.speed ?? 680;
   const reach = def.hitbox?.rangeX ?? def.range;
@@ -497,10 +628,11 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
   const x = px + f * SHOT_SPAWN_OFFSET;
   // the shot starts SHOT_SPAWN_OFFSET ahead, so it flies the rest and expires at px ± reach
   const life = Math.max(0.1, (reach - SHOT_SPAWN_OFFSET) / speed);
-  // alternate shots sit a little apart in height so a volley reads as two shots
+  // alternate shots sit a little apart in height so a volley reads as distinct shots
   const y = py - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
   const markApply = def.fx?.markApply;
+  const multiHitMark = pr?.markOnMultiHit;
   const gen = rt.generation;
   // the Pixi orb is hidden only when the overlay really drew this shot
   const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: py, vx: f * speed, life, facing: f });
@@ -508,11 +640,19 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
     halfZ: pr?.halfZ ?? (def.hitbox && def.hitbox.halfZ !== 'ignore' ? def.hitbox.halfZ : undefined),
     groundY: py,
     life,
+    ...(pr?.pierce ? { pierce: true } : {}),
     ...(drawn ? { vfxId } : {}),
     onHit: (tg) => {
       // fired before the caster fell (rt.clear()): the shot may still deal damage, but marks / effects are gone
       if (rt.generation !== gen) return;
+      const count = (volley.hitCounts.get(tg.id) ?? 0) + 1;
+      volley.hitCounts.set(tg.id, count);
       if (markApply) rt.applyMark(tg, markApply, host);
+      if (volley.extraMark && !volley.extraMarkStruck.has(tg.id)) {
+        volley.extraMarkStruck.add(tg.id);
+        rt.applyMark(tg, volley.extraMark, host);
+      }
+      if (multiHitMark && multiHitMark.atHits.includes(count)) rt.applyMark(tg, multiHitMark.apply, host);
       if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y });
     },
   });
@@ -520,13 +660,20 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
 }
 
 /** Hitbox kinds (burst_aoe / nova with `def.hitbox`): first pulse now, the rest queued on the cast ground. */
-function castHitboxSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, color: number, crit: boolean) {
+function castHitboxSkill(
+  def: ClassSkillDef,
+  host: SkillHost,
+  rt: SkillRuntime,
+  color: number,
+  crit: boolean,
+  boost: { dmgMult: number; extraMark?: SkillMarkApply } | null,
+) {
   const box = def.hitbox!;
   const fx = def.fx ?? {};
   const { x: px, y: py, facing: f } = host.player();
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
-  const total = Math.round(host.atk * def.powerMultiplier);
+  const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1));
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
   const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: box, hits, intervalSec: interval, color });
@@ -536,7 +683,19 @@ function castHitboxSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, 
     host.fx.ring(cx, py - 20, ((box.rangeX - minX) / 2) * host.tuning.burstRingMult, color);
     host.fx.spark(cx, py - 35, color, 16);
   }
-  const base: HitboxPulse = { type: 'pulse', delay: 0, def, box, ox: px, oy: py, facing: f, dmg: splitDamage(total, hits, 0), crit, struck: new Set() };
+  const base: HitboxPulse = {
+    type: 'pulse',
+    delay: 0,
+    def,
+    box,
+    ox: px,
+    oy: py,
+    facing: f,
+    dmg: splitDamage(total, hits, 0),
+    crit,
+    extraMark: boost?.extraMark,
+    struck: new Set(),
+  };
   rt.resolvePulse(base, host);
   for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: i * interval, dmg: splitDamage(total, hits, i) });
 }
@@ -548,13 +707,14 @@ function castHitboxSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, 
 export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime) {
   const color = colorNum(def.color);
   const { x: px, y: py, facing: f } = host.player();
-  const dmg = Math.round(host.atk * def.powerMultiplier);
+  // A primed crit (검사 그림자 회피) or next-skill boost (큐피드 발레 스텝) applies to the next non-reposition skill.
+  const crit = def.kind !== 'reposition' && rt.takePrimedCrit();
+  const boost = def.kind !== 'reposition' ? rt.takePrimedBoost() : null;
+  const dmg = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1));
   const t = host.tuning;
   const fx = def.fx ?? {};
   const clampX = (x: number) => Math.max(t.dashMargin, Math.min(host.arenaW - t.dashMargin, x));
 
-  // A primed crit (검사 그림자 회피) applies to the next skill that is not itself a reposition.
-  const crit = def.kind !== 'reposition' && rt.takePrimedCrit();
   rt.forceCrit = crit;
   try {
     switch (def.kind) {
@@ -573,10 +733,11 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         if (pr) {
           const count = Math.max(1, Math.floor(pr.count));
           const stagger = Math.max(0, pr.staggerSec ?? 0);
+          const volley: VolleyState = { hitCounts: new Map(), extraMark: boost?.extraMark, extraMarkStruck: new Set() };
           for (let i = 0; i < count; i++) {
             const per = pr.splitTotal ? splitDamage(dmg, count, i) : dmg;
-            if (i === 0 || stagger === 0) fireShot(def, host, rt, per, color, i);
-            else rt.queue({ type: 'shot', delay: i * stagger, def, dmg: per, color, index: i });
+            if (i === 0 || stagger === 0) fireShot(def, host, rt, per, color, i, volley);
+            else rt.queue({ type: 'shot', delay: i * stagger, def, dmg: per, color, index: i, volley });
           }
           break;
         }
@@ -599,7 +760,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
       }
       case 'burst_aoe': {
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit);
+          castHitboxSkill(def, host, rt, color, crit, boost);
           break;
         }
         audioManager.playMagic();
@@ -631,6 +792,8 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         break;
       }
       case 'reposition': {
+        // 발레 스텝 / 회피는 진행 중인 채널링(피루엣 사격 등)을 즉시 끊는다.
+        rt.cancelChannel();
         audioManager.playMagic();
         const move = fx.move;
         if (move) {
@@ -654,6 +817,11 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
           const p = host.player();
           host.fx.text(p.x, p.y - 120, '다음 스킬 치명타', '#E2E8F0');
         }
+        if (fx.nextSkillBoost) {
+          rt.primeBoost(fx.nextSkillBoost);
+          const p = host.player();
+          host.fx.text(p.x, p.y - 120, '발레 리듬!', '#FBCFE8');
+        }
         let shown = false;
         if (fx.markApply) {
           // 나비 흩어짐: fragrance mist at the origin marks (and slows) whoever stands in it
@@ -666,13 +834,15 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
           if (fx.vfxId) {
             shown = showVfx(host, { kind: 'scatter', vfxId: fx.vfxId, x: px, y: py, radius: SCATTER_MIST_RADIUS, toX: host.player().x });
           }
+        } else if (fx.vfxId) {
+          shown = showVfx(host, { kind: 'scatter', vfxId: fx.vfxId, x: px, y: py, radius: 68, toX: host.player().x });
         }
         if (!shown) host.fx.ring(px, py - 30, 60, color);
         break;
       }
       case 'nova': {
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit);
+          castHitboxSkill(def, host, rt, color, crit, boost);
           break;
         }
         audioManager.playMagic();
@@ -698,7 +868,20 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         break;
       }
       case 'channel': {
-        rt.startChannel(def, host.atk, crit);
+        rt.startChannel(def, host.atk, crit, boost);
+        if (fx.vfxId && def.hitbox && fx.channel) {
+          showVfx(host, {
+            kind: 'cast',
+            vfxId: fx.vfxId,
+            x: px,
+            y: py,
+            facing: f,
+            hitbox: def.hitbox,
+            hits: fx.channel.hits,
+            intervalSec: fx.channel.sec / Math.max(1, fx.channel.hits),
+            color,
+          });
+        }
         host.fx.text(px, py - 120, def.name, '#FBCFE8');
         break;
       }

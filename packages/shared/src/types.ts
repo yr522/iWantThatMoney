@@ -2,7 +2,7 @@ import type { PotionSettings, PotionStock } from './potions.js';
 import type { SkillHitbox25D } from './hitbox25d.js';
 import type { SkillMarkApply, SkillMarkBloom } from './skillMarks.js';
 
-export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman';
+export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman' | 'archer';
 
 export type HairStyleId = 'long_straight' | 'high_ponytail' | 'layered_bob' | 'short_tousled';
 export type OutfitId =
@@ -320,8 +320,18 @@ export interface SkillFx {
   channel?: { sec: number; hits: number };
   /** guaranteed crit on the next skill cast within this many seconds */
   nextSkillCritSec?: number;
+  /** next non-reposition skill damage multiplier and optional extra mark application (발레 스텝) */
+  nextSkillBoost?: { sec: number; dmgMult: number; extraMark?: SkillMarkApply };
   /** projectile kind: `count` shots; `splitTotal` divides the TOTAL multiplier evenly; `staggerSec` between shots */
-  projectiles?: { count: number; splitTotal?: boolean; speed?: number; halfZ?: number; staggerSec?: number };
+  projectiles?: {
+    count: number;
+    splitTotal?: boolean;
+    speed?: number;
+    halfZ?: number;
+    staggerSec?: number;
+    pierce?: boolean;
+    markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
+  };
   /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
   multiHit?: { hits: number; intervalSec?: number };
   /** mark applied to targets the skill hits (once per target per cast) */
@@ -338,7 +348,13 @@ export type SkillVfxId =
   | 'witch_stained_glass'
   | 'witch_scatter'
   | 'witch_vines'
-  | 'witch_pool';
+  | 'witch_pool'
+  | 'cupid_heart_volley'
+  | 'cupid_red_knot'
+  | 'cupid_heart_pierce'
+  | 'cupid_ballet_step'
+  | 'cupid_ribbon_wrap'
+  | 'cupid_pirouette';
 
 export type ClassSkillKind =
   | 'melee_aoe'

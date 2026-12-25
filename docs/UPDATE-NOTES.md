@@ -5,6 +5,17 @@
 
 ---
 
+### 2026-12-25 · 큐피드(궁수) 리메이크 2·3단계: 붉은 매듭 · 발레 리듬 · SolarisVFX 2D/3D · 모바일 3D 연습장 (`work/cupid-remake-vfx`)
+
+> 작업 브랜치 `work/cupid-remake-vfx` (`work/witch-remake-vfx` 기반). **`main` 미반영, 배포 안 함**(유저 승인 대기). DB 변경 없음. 수치: [11-season0 §28](./11-season0-balance-and-economy-spec.md).
+
+- **큐피드(궁수, `classId: 'archer'`)**: 순수 단일·기동 딜러(파티 버프·받피감 0개) 신규 추가. 승급 메타(`세라핌 큐피드`) 및 6스킬(하트 연사 · 붉은 매듭 화살 · 심장 관통: 매듭 절단 · 발레 스텝 · 리본 휘감기 · 피루엣 사격) 구현. 기존 의상/무기/악세사리 프리셋을 재사용해 서버 스키마 호환성 유지.
+- **붉은 매듭 표식(`skillMarks.ts`)**: `SkillMarkId`에 `'red_knot'` 추가, `requireExisting`(하트 연사가 단독 부착하지 않도록 제한), `critBonusAtMax`(3단계 절단 시 치명타 확률 +30%), `selfBuff`(본인 전용 4초간 쿨가속 +10% · 이속 +12%) 지원. 적 머리 위에 붉은 하트 1~2개 → 3단계 완충 시 파스텔 골드 `♥♥♥`로 표시.
+- **스킬 런타임(`skillRuntime.ts`)**: `VolleyState`로 `하트 연사` 2·3타 추가 매듭 판정, `nextSkillBoost`(`발레 스텝` 다음 스킬 피해 +15% · 매듭 +1), 채널링 중 `발레 스텝` 즉시 취소 허용, `hitbox` 기반 채널링(`피루엣 사격` 5타 막타 `[매듭 절단]`), `resolvePulse` 내 끌어당기기(`리본 휘감기`, 보스 제외) 추가. `fireShot`의 `markApply`는 기존 마녀 `꽃가루 탄`의 발당 적중 적립을 유지.
+- **이펙트(`cupidVfx.ts`)**: SolarisVFX 파이프라인(2D `SolarisVfxOverlay` + 3D `SolarisVfx3D` Depth Prepass) 공용으로 7종(하트 연사·충돌, 붉은 매듭 화살, 심장 관통: 매듭 절단, 발레 스텝, 리본 휘감기, 피루엣 사격, 매듭 절단 폭발) 제작. 3D(`ctx.is3D`)에서는 바닥 링·문장을 XZ 바닥(`y = 2`)에 눕히고 리본·화살·파편은 실제 Z 깊이를 써서 앞뒤 가림이 맞물리도록 구현.
+- **3D 스킬 연습장(`/?practice=cupid`)**: `Practice3DScene`/`PracticeScene`/`PracticeHUD`에 큐피드 연결(단축 버튼 `하트 연사 / 매듭 화살 / 심장 관통 / 발레 스텝 / 리본 감기 / 피루엣`), 타이틀 화면에 `"큐피드 스킬 연습장"` 버튼 추가.
+- **검증**: 공용 빌드, 클라이언트 테스트 **104/104**(신규 `cupidCombat.test.ts` 6개 + 기존 `witchCombat.test.ts` 21개 포함), 클라이언트 빌드(`dist/assets/cupidVfx-CJFqIVZ3.js`), `npm run test:private` 전체 통과. 로컬/Cloudflare 터널(`/?practice=cupid`) HTTP 200. 실기 브라우저 QA(`844×390` 가로 · `390×844` 세로, 컷인 OFF)에서 콘솔·WebGL·네트워크 오류 **0건**, 바닥 링 XZ 밀착 및 뒤쪽 빔/리본 Depth 가림, 3단계 `♥♥♥` 골드 전환, `매듭 절단! ×3`·`1035!` 확인.
+
 ### 2026-12-25 · 마녀 리메이크 2·3단계: 2.5D 판정 · 향기 표식 · SolarisVFX 이펙트 (`work/witch-remake-vfx`)
 
 > 작업 브랜치 `work/witch-remake-vfx`. **`main` 미반영, 배포 안 함**(유저 승인 대기). DB 변경 없음. 수치: [11-season0 §27](./11-season0-balance-and-economy-spec.md).

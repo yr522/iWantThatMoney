@@ -41,7 +41,11 @@ function shortSkillName(name: string): string {
     .replace('나비 떼 습격', '나비 떼')
     .replace('나비 흩어짐', '흩어짐')
     .replace('고목의 덩굴', '고목 덩굴')
-    .replace('향기 웅덩이', '향기 장판');
+    .replace('향기 웅덩이', '향기 장판')
+    .replace('심장 관통: 매듭 절단', '심장 관통')
+    .replace('붉은 매듭 화살', '매듭 화살')
+    .replace('리본 휘감기', '리본 감기')
+    .replace('피루엣 사격', '피루엣');
 }
 
 export const PracticeHUD: React.FC<Props> = ({

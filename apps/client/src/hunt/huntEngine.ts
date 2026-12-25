@@ -126,7 +126,7 @@ function projectileTouches(p: Projectile, en: WorldEnemy): boolean {
   return Math.hypot(en.x - p.x, en.y - 42 - p.y) <= 34 + (en.isBoss ? 24 : 12);
 }
 
-const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer';
+const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer' || classId === 'archer';
 const clampRoadY = (y: number) => Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
 const hexNumber = (hex: string) => parseInt(hex.replace('#', ''), 16);
 
@@ -589,7 +589,7 @@ export class HuntEngine implements Fighter {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     for (const f of [this, ...this.companions, ...this.mates]) f.attackAnim = Math.max(0, f.attackAnim - dt);
     this.shakeCooldown = Math.max(0, this.shakeCooldown - realDt);
-    this.skillTimers.tick(dt, this.fightSec);
+    this.skillTimers.tick(dt * this.skillRt.cdHasteMult(), this.fightSec);
     this.updateCutIns(realDt);
     if (this.lastSpeakerTimer > 0 && (this.lastSpeakerTimer -= realDt) <= 0) this.lastSpeakerSlot = null;
     for (const [slot, bubble] of Object.entries(this.bubbles)) {
@@ -924,8 +924,8 @@ export class HuntEngine implements Fighter {
   triggerSkill(slot: number, fromUser = true) {
     if ((fromUser && this.inputLocked) || !this.canAct) return;
     const skill = this.skillSlots[slot];
-    // Rooted while channeling (연환 검무): only dash can break it.
-    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
+    if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnim = 0.34;
@@ -1026,9 +1026,14 @@ export class HuntEngine implements Fighter {
     };
   }
 
-  /** Stacks of the Witch's [향기] mark on an enemy (0 when none); the scene draws them as pips. */
+  /** Stacks of the Witch's [향기] mark on an enemy (0 when none); kept for existing callers. */
   fragranceStacksOf(enemyId: string): number {
     return this.skillRt.marks.get(enemyId, 'fragrance');
+  }
+
+  /** Primary active skill mark on an enemy (red_knot or fragrance). */
+  primaryMarkOf(enemyId: string) {
+    return this.skillRt.primaryMarkOf(enemyId);
   }
 
   /** Damages every living enemy in range; returns the enemies that were hit (CC is applied by the caller). */
@@ -1051,7 +1056,9 @@ export class HuntEngine implements Fighter {
   }
 
   private damageEnemy(en: WorldEnemy, baseDmg: number, heavy: boolean) {
-    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    const isCrit =
+      this.skillRt.forceCrit ||
+      Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus + this.skillRt.bonusCritPct / 100;
     // Sanctuary ATK buff (player standing in zone) × stagger vulnerability (boss hit by 올려베기)
     const mods = this.skillRt.playerAtkMult(this.x, this.y) * this.skillRt.damageTakenMultOf(en.id);
     const dmg = Math.round(baseDmg * mods * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
@@ -1335,7 +1342,7 @@ export class HuntEngine implements Fighter {
     if (!this.moving) return 0;
 
     const len = Math.hypot(dx, dy);
-    const speed = 250;
+    const speed = 250 * this.skillRt.moveSpeedMult();
     const nextX = this.x + (dx / len) * speed * dt;
     let walk = 0;
     if (!this.autoHunt && advancing && nextX > 680 && this.world instanceof DungeonWorld) {
@@ -1480,7 +1487,10 @@ export class HuntEngine implements Fighter {
       ally.atkCd = isRanged ? 0.72 : 0.56;
       ally.attackAnim = 0.24;
       const dmg = Math.round(this.atk * 0.78);
-      if (isRanged) this.shoot(ally.x + facing * 24, ally.y - 46, facing * 600, 0, dmg, classId === 'mage' ? 0xc084fc : 0x38bdf8);
+      if (isRanged) {
+        const shotCol = classId === 'mage' ? 0xc084fc : classId === 'archer' ? 0xfb7185 : 0x38bdf8;
+        this.shoot(ally.x + facing * 24, ally.y - 46, facing * 600, 0, dmg, shotCol);
+      }
       else {
         this.view?.crescent(ally.x + facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8, facing);
         this.hitInRadius(ally.x + facing * 52, ally.y, 95, dmg, false);

@@ -2,7 +2,7 @@
  * Per-target skill marks (마녀 [향기]). Pure and scene-independent: the skill runtime owns one tracker,
  * scenes only read it to draw pips.
  */
-export type SkillMarkId = 'fragrance';
+export type SkillMarkId = 'fragrance' | 'red_knot';
 
 export interface SkillMarkApply {
   id: SkillMarkId;
@@ -13,14 +13,20 @@ export interface SkillMarkApply {
   durationSec: number;
   /** only adds while the target has fewer stacks than this (e.g. 향기 웅덩이 stops at 2) */
   capBelow?: number;
+  /** only adds when the target already has at least 1 stack (e.g. 하트 연사 tightens an existing red knot) */
+  requireExisting?: boolean;
 }
 
 export interface SkillMarkBloom {
   id: SkillMarkId;
-  /** true = stacks are removed (개화), false = they stay (공명 개화) */
+  /** true = stacks are removed (개화 / 절단), false = they stay (공명 개화) */
   consume: boolean;
   /** bonus damage = ATK × this × stacks */
   bonusMultPerStack: number;
+  /** extra crit chance (percentage points) when triggering bloom at 3 (max) stacks */
+  critBonusAtMax?: number;
+  /** self-only rhythm buff granted to the caster on sever (zero party effect) */
+  selfBuff?: { sec: number; cdHastePct: number; moveSpeedPct: number };
 }
 
 export interface SkillMarkEntry {
@@ -42,6 +48,7 @@ export class SkillMarkTracker {
   add(targetId: string, spec: SkillMarkApply): number {
     let marks = this.byTarget.get(targetId);
     const current = marks?.get(spec.id)?.stacks ?? 0;
+    if (spec.requireExisting && current <= 0) return current;
     if (spec.capBelow != null && current >= spec.capBelow) return current;
     const stacks = Math.max(0, Math.min(spec.max, current + spec.delta));
     if (stacks <= 0) {

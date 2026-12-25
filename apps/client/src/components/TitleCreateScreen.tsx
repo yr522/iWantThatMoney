@@ -20,7 +20,7 @@ interface Props {
   existingProfile: CharacterProfile | null;
   onContinue: () => void;
   onCreate: (profile: CharacterProfile) => void;
-  onEnterPractice?: () => void;
+  onEnterPractice?: (classId: StarterClassId) => void;
   /** Set on the private server, where creating a character can fail. */
   online?: { busy: boolean; error: string };
 }
@@ -30,6 +30,7 @@ const CLASS_ICONS: Record<StarterClassId, React.ReactNode> = {
   healer: <Heart className="w-4 h-4" />,
   mage: <Wand2 className="w-4 h-4" />,
   swordsman: <Swords className="w-4 h-4" />,
+  archer: <Sparkles className="w-4 h-4" />,
 };
 
 export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue, onCreate, onEnterPractice, online }) => {
@@ -112,14 +113,24 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onEnterPractice && (
-              <button
-                type="button"
-                onClick={onEnterPractice}
-                className="px-4 py-2.5 rounded-xl bg-[#4C1D95]/90 hover:bg-[#5B21B6] border border-[#E9D5FF]/70 text-[#FAF5FF] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
-              >
-                <Wand2 className="w-4 h-4 text-[#E9D5FF]" />
-                마녀 스킬 연습장
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('mage')}
+                  className="px-4 py-2.5 rounded-xl bg-[#4C1D95]/90 hover:bg-[#5B21B6] border border-[#E9D5FF]/70 text-[#FAF5FF] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Wand2 className="w-4 h-4 text-[#E9D5FF]" />
+                  마녀 스킬 연습장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('archer')}
+                  className="px-4 py-2.5 rounded-xl bg-[#9F1239]/90 hover:bg-[#BE123C] border border-[#FECDD3]/70 text-[#FFF1F2] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Sparkles className="w-4 h-4 text-[#FDE68A]" />
+                  큐피드 스킬 연습장
+                </button>
+              </>
             )}
             {existingProfile && (
               <button

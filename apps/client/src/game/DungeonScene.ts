@@ -9,7 +9,7 @@ import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } fro
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from './skillRuntime';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
-import { drawFragrancePips } from './vfx/fragrancePips';
+import { drawMarkPips } from './vfx/fragrancePips';
 import { borrowPixiPicture, loadPixiPicture } from './pixiPictures';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
@@ -67,6 +67,7 @@ interface EnemyView {
   /** 마녀 [향기] pips over the HP bar, redrawn only when the stack count changes */
   marksG: PIXI.Graphics;
   markStacks: number;
+  markId?: string;
 }
 
 interface LootDropEntity extends LootShow {
@@ -787,10 +788,13 @@ export class DungeonScene implements HuntView {
       view.hpBar.clear();
       view.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
       view.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
-      const stacks = this.engine.fragranceStacksOf(en.id);
-      if (stacks !== view.markStacks) {
+      const mark = this.engine.primaryMarkOf(en.id);
+      const stacks = mark?.stacks ?? 0;
+      const markId = mark?.id ?? '';
+      if (stacks !== view.markStacks || markId !== (view.markId ?? '')) {
         view.markStacks = stacks;
-        drawFragrancePips(view.marksG, stacks, by - 9);
+        view.markId = markId;
+        drawMarkPips(view.marksG, mark?.id ?? 'fragrance', stacks, by - 9);
       }
 
       if (en.telegraph) {

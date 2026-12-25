@@ -190,6 +190,8 @@ function createFloorTexture(): THREE.CanvasTexture {
 interface Dummy3D {
   id: string;
   label: string;
+  homeX: number;
+  homeY: number;
   x: number;
   y: number;
   hp: number;
@@ -209,6 +211,7 @@ interface Dummy3D {
   pipsEl: HTMLDivElement;
   ccEl: HTMLDivElement;
   markStacks: number;
+  markId: string;
 }
 
 interface Projectile3D {
@@ -220,6 +223,7 @@ interface Projectile3D {
   dmg: number;
   life: number;
   halfZ: number;
+  pierce?: boolean;
   hitIds: Set<string>;
   onHit?: (target: SkillTarget) => void;
   mesh?: THREE.Mesh;
@@ -372,7 +376,15 @@ export class Practice3DScene implements PracticeSceneController {
         const d = this.dummies.find((it) => it.id === id);
         if (d) this.applyDummyDamage(d, dmg, heavy);
       },
-      moveTarget: () => {},
+      moveTarget: (id, x, y) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (!d || d.isBoss) return;
+        d.x = Math.max(80, Math.min(ARENA_W - 80, x));
+        d.y = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y));
+        const pos = combatToWorld(d.x, d.y, 0);
+        d.mesh.position.copy(pos);
+        d.shadow.position.set(pos.x, 0.02, pos.z);
+      },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
         this.spawnProjectile(x, y, vx, vy, dmg, color, opts);
       },
@@ -645,6 +657,8 @@ export class Practice3DScene implements PracticeSceneController {
       this.dummies.push({
         id: sp.id,
         label: sp.label,
+        homeX: sp.x,
+        homeY: sp.y,
         x: sp.x,
         y: sp.y,
         hp: DUMMY_MAX_HP,
@@ -664,13 +678,24 @@ export class Practice3DScene implements PracticeSceneController {
         pipsEl,
         ccEl,
         markStacks: 0,
+        markId: '',
       });
     }
   }
 
-  private renderFragrancePipsDom(el: HTMLDivElement, stacks: number) {
+  private renderMarkPipsDom(el: HTMLDivElement, markId: string, stacks: number) {
     el.innerHTML = '';
     const n = Math.max(0, Math.min(3, stacks));
+    if (markId === 'red_knot') {
+      const fill = n >= 3 ? '#F3C98B' : '#E11D48';
+      for (let i = 0; i < n; i++) {
+        const pip = document.createElement('span');
+        pip.style.cssText = `display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:${fill};text-shadow:0 0 4px ${fill},0 1px 2px #2A0A14;`;
+        pip.textContent = '♥';
+        el.appendChild(pip);
+      }
+      return;
+    }
     const fill = n >= 3 ? '#D8B4FE' : '#A855F7';
     for (let i = 0; i < n; i++) {
       const pip = document.createElement('span');
@@ -689,7 +714,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.totalDamage += dmg;
 
     const jitterX = (Math.random() - 0.5) * 32;
-    const isCrit = this.skillRt.forceCrit || heavy;
+    const isCrit = this.skillRt.forceCrit || heavy || (this.skillRt.bonusCritPct > 0 && Math.random() < this.skillRt.bonusCritPct / 100);
     this.spawnFloating(
       d.x + jitterX,
       d.y,
@@ -721,6 +746,7 @@ export class Practice3DScene implements PracticeSceneController {
       dmg,
       life: opts?.life ?? 0.9,
       halfZ: opts?.halfZ ?? 52,
+      pierce: opts?.pierce,
       hitIds: new Set(),
       onHit: opts?.onHit,
       mesh,
@@ -867,6 +893,7 @@ export class Practice3DScene implements PracticeSceneController {
     const def = this.skills[index];
     if (!def) return;
     if ((this.cooldowns[index] ?? 0) > 0) return;
+    if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
 
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
@@ -940,14 +967,20 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.projectiles.length = 0;
     for (const d of this.dummies) {
+      d.x = d.homeX;
+      d.y = d.homeY;
+      const pos = combatToWorld(d.x, d.y, 0);
+      d.mesh.position.copy(pos);
+      d.shadow.position.set(pos.x, 0.02, pos.z);
       d.hp = d.maxHp;
       d.hurtFlash = 0;
       d.squashTimer = 0;
       d.markStacks = 0;
+      d.markId = '';
       d.mat.map = d.normalTex;
       d.hpFillEl.style.width = '100%';
       d.ccEl.textContent = '';
-      this.renderFragrancePipsDom(d.pipsEl, 0);
+      this.renderMarkPipsDom(d.pipsEl, '', 0);
       this.crowd.forget(d.id);
     }
     this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
@@ -1047,7 +1080,8 @@ export class Practice3DScene implements PracticeSceneController {
   };
 
   private step(dt: number) {
-    for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - dt);
+    const cdStep = dt * this.skillRt.cdHasteMult();
+    for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
@@ -1058,13 +1092,17 @@ export class Practice3DScene implements PracticeSceneController {
       if (this.cutInTimer <= 0) this.activeCutIn = null;
     }
 
-    // Movement
+    // Movement (rooted while channeling 피루엣 사격)
     let mx = this.virtualDir.x;
     let my = this.virtualDir.y;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) mx -= 1;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) mx += 1;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) my -= 1;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) my += 1;
+    if (this.skillRt.isChanneling()) {
+      mx = 0;
+      my = 0;
+    }
     const mlen = Math.hypot(mx, my);
     if (mlen > 1) {
       mx /= mlen;
@@ -1072,8 +1110,9 @@ export class Practice3DScene implements PracticeSceneController {
     }
     const moving = mlen > 0.08;
     if (moving) {
-      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * dt));
-      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * dt));
+      const spdMult = this.skillRt.moveSpeedMult();
+      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
+      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
       if (Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
     }
 
@@ -1115,8 +1154,10 @@ export class Practice3DScene implements PracticeSceneController {
           p.hitIds.add(d.id);
           this.applyDummyDamage(d, p.dmg, false);
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
-          p.life = 0;
-          break;
+          if (!p.pierce) {
+            p.life = 0;
+            break;
+          }
         }
       }
       if (p.life <= 0) {
@@ -1144,10 +1185,13 @@ export class Practice3DScene implements PracticeSceneController {
         d.mesh.scale.set(1, 1, 1);
       }
       d.hpFillEl.style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
-      const stacks = this.skillRt.marks.get(d.id, 'fragrance');
-      if (stacks !== d.markStacks) {
+      const mark = this.skillRt.primaryMarkOf(d.id);
+      const stacks = mark?.stacks ?? 0;
+      const markId = mark?.id ?? '';
+      if (stacks !== d.markStacks || markId !== d.markId) {
         d.markStacks = stacks;
-        this.renderFragrancePipsDom(d.pipsEl, stacks);
+        d.markId = markId;
+        this.renderMarkPipsDom(d.pipsEl, markId, stacks);
       }
       const moveMult = this.crowd.moveMult(d.id);
       if (!this.crowd.canAct(d.id)) {

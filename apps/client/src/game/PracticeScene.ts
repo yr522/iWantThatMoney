@@ -25,7 +25,7 @@ import {
   type SkillTarget,
   type SkillVfxEvent,
 } from './skillRuntime';
-import { drawFragrancePips } from './vfx/fragrancePips';
+import { drawMarkPips } from './vfx/fragrancePips';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
 
@@ -59,6 +59,8 @@ export interface PracticeHudSnapshot {
 interface PracticeDummy {
   id: string;
   label: string;
+  homeX: number;
+  homeY: number;
   x: number;
   y: number;
   hp: number;
@@ -72,6 +74,7 @@ interface PracticeDummy {
   hpBar: PIXI.Graphics;
   marksG: PIXI.Graphics;
   markStacks: number;
+  markId: string;
   ccText: PIXI.Text;
 }
 
@@ -85,6 +88,7 @@ interface PracticeProjectile {
   color: number;
   life: number;
   halfZ: number;
+  pierce?: boolean;
   hidden: boolean;
   hitIds: Set<string>;
   onHit?: (target: SkillTarget) => void;
@@ -248,8 +252,13 @@ export class PracticeScene {
         const d = this.dummies.find((it) => it.id === id);
         if (d) this.applyDummyDamage(d, dmg, heavy);
       },
-      moveTarget: () => {
-        // Training dummies stay anchored so 2.5D spacing remains predictable.
+      moveTarget: (id, x, y) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (!d || d.isBoss) return;
+        d.x = Math.max(80, Math.min(ARENA_W - 80, x));
+        d.y = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y));
+        d.container.position.set(d.x, d.y);
+        d.container.zIndex = Math.round(d.y);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
         this.spawnProjectile(x, y, vx, vy, dmg, color, opts);
@@ -439,6 +448,8 @@ export class PracticeScene {
       const dummy: PracticeDummy = {
         id: sp.id,
         label: sp.label,
+        homeX: sp.x,
+        homeY: sp.y,
         x: sp.x,
         y: sp.y,
         hp: DUMMY_MAX_HP,
@@ -452,6 +463,7 @@ export class PracticeScene {
         hpBar,
         marksG,
         markStacks: 0,
+        markId: '',
         ccText,
       };
       drawOverheadBars(dummy.hpBar, sp.isBoss ? -124 : -84, 1, null, sp.isBoss ? 86 : 56);
@@ -498,7 +510,7 @@ export class PracticeScene {
     this.totalDamage += dmg;
 
     const jitterX = (Math.random() - 0.5) * 32;
-    const isCrit = this.skillRt.forceCrit || heavy;
+    const isCrit = this.skillRt.forceCrit || heavy || (this.skillRt.bonusCritPct > 0 && Math.random() < this.skillRt.bonusCritPct / 100);
     this.spawnText(
       d.x + jitterX,
       d.y - (d.isBoss ? 112 : 76),
@@ -528,6 +540,7 @@ export class PracticeScene {
       color,
       life: opts?.life ?? 0.9,
       halfZ: opts?.halfZ ?? 52,
+      pierce: opts?.pierce,
       hidden,
       hitIds: new Set(),
       onHit: opts?.onHit,
@@ -682,6 +695,7 @@ export class PracticeScene {
     const def = this.skills[index];
     if (!def) return;
     if ((this.cooldowns[index] ?? 0) > 0) return;
+    if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
 
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
@@ -756,10 +770,15 @@ export class PracticeScene {
     for (const p of this.projectiles) p.g.destroy();
     this.projectiles.length = 0;
     for (const d of this.dummies) {
+      d.x = d.homeX;
+      d.y = d.homeY;
+      d.container.position.set(d.x, d.y);
+      d.container.zIndex = Math.round(d.y);
       d.hp = d.maxHp;
       d.hurtFlash = 0;
       d.squashTimer = 0;
       d.markStacks = 0;
+      d.markId = '';
       d.marksG.clear();
       d.ccText.text = '';
       this.crowd.forget(d.id);
@@ -813,8 +832,9 @@ export class PracticeScene {
     const dt = Math.min(MAX_FRAME_SEC, ticker.deltaMS / 1000);
 
     // Cooldowns & timers
+    const cdStep = dt * this.skillRt.cdHasteMult();
     for (let i = 0; i < this.cooldowns.length; i++) {
-      this.cooldowns[i] = Math.max(0, this.cooldowns[i] - dt);
+      this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     }
     this.basicCd = Math.max(0, this.basicCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
@@ -833,6 +853,10 @@ export class PracticeScene {
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) mx += 1;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) my -= 1;
     if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) my += 1;
+    if (this.skillRt.isChanneling()) {
+      mx = 0;
+      my = 0;
+    }
     const mlen = Math.hypot(mx, my);
     if (mlen > 1) {
       mx /= mlen;
@@ -840,8 +864,9 @@ export class PracticeScene {
     }
     const moving = mlen > 0.08;
     if (moving) {
-      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * dt));
-      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * dt));
+      const spdMult = this.skillRt.moveSpeedMult();
+      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
+      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
       if (Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
     }
 
@@ -873,8 +898,10 @@ export class PracticeScene {
           p.hitIds.add(d.id);
           this.applyDummyDamage(d, p.dmg, false);
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
-          p.life = 0;
-          break;
+          if (!p.pierce) {
+            p.life = 0;
+            break;
+          }
         }
       }
       if (p.life <= 0) {
@@ -898,10 +925,13 @@ export class PracticeScene {
         d.bodyG.scale.set(1, 1);
       }
       drawOverheadBars(d.hpBar, d.isBoss ? -124 : -84, d.hp / d.maxHp, null, d.isBoss ? 86 : 56);
-      const stacks = this.skillRt.marks.get(d.id, 'fragrance');
-      if (stacks !== d.markStacks) {
+      const mark = this.skillRt.primaryMarkOf(d.id);
+      const stacks = mark?.stacks ?? 0;
+      const markId = mark?.id ?? '';
+      if (stacks !== d.markStacks || markId !== d.markId) {
         d.markStacks = stacks;
-        drawFragrancePips(d.marksG, stacks, d.isBoss ? -144 : -104);
+        d.markId = markId;
+        drawMarkPips(d.marksG, mark?.id ?? 'fragrance', stacks, d.isBoss ? -144 : -104);
       }
       const moveMult = this.crowd.moveMult(d.id);
       if (!this.crowd.canAct(d.id)) {

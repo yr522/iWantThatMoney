@@ -30,7 +30,7 @@ import {
   type SkillProjectileOpts,
   type SkillTarget,
 } from './skillRuntime';
-import { drawFragrancePips } from './vfx/fragrancePips';
+import { drawMarkPips } from './vfx/fragrancePips';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
 
@@ -100,6 +100,7 @@ interface SealEntity {
   hpBar: PIXI.Graphics;
   marksG: PIXI.Graphics;
   markStacks: number;
+  markId?: string;
 }
 
 interface VfxEntity {
@@ -185,6 +186,7 @@ export class BossRaidScene {
   private bossBodyG = new PIXI.Graphics();
   private bossMarksG = new PIXI.Graphics();
   private bossMarkStacks = 0;
+  private bossMarkId = '';
   /** SolarisVFX skill overlay (Three.js canvas over this one); null until loaded or without WebGL */
   private vfx: SolarisVfxOverlay | null = null;
   private destroyed = false;
@@ -529,10 +531,11 @@ export class BossRaidScene {
     if (this.skillRt.isChanneling()) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
-    const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
+    const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer' || this.profile.classId === 'archer';
     if (isRanged) {
       audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 640, 0, Math.round(this.atk * 1.1), 0x7cc6fe);
+      const shotCol = this.profile.classId === 'archer' ? 0xfb7185 : this.profile.classId === 'mage' ? 0xc084fc : 0x7cc6fe;
+      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 640, 0, Math.round(this.atk * 1.1), shotCol);
     } else {
       audioManager.playSlash();
       this.spawnCrescentSmear(this.px + this.pFacing * 56, this.py - 46, 92, 0xfff8dc, 0xfacc15);
@@ -544,8 +547,8 @@ export class BossRaidScene {
   public triggerSkill(slot: number) {
     if (this.inputLocked || this.status !== 'fighting') return;
     const skill = this.skillSlots[slot];
-    // Rooted while channeling (연환 검무): only dash can break it.
-    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
+    if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
@@ -750,7 +753,9 @@ export class BossRaidScene {
   private damageBoss(baseDmg: number, heavy: boolean) {
     const sealsAlive = this.seals.filter((s) => s.hp > 0).length;
     const sealReduction = sealsAlive > 0 ? 0.55 : 1.0;
-    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    const isCrit =
+      this.skillRt.forceCrit ||
+      Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus + this.skillRt.bonusCritPct / 100;
     // Sanctuary ATK buff × stagger vulnerability (올려베기 on a boss)
     const mods = this.skillRt.playerAtkMult(this.px, this.py) * this.skillRt.damageTakenMultOf(BOSS_TARGET_ID);
     const dmg = Math.max(1, Math.round(baseDmg * sealReduction * mods * (isCrit ? this.critDamageMult : 0.94 + Math.random() * 0.14)));
@@ -1027,7 +1032,7 @@ export class BossRaidScene {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
-    this.skillTimers.tick(dt, this.elapsedSec);
+    this.skillTimers.tick(dt * this.skillRt.cdHasteMult(), this.elapsedSec);
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -1059,7 +1064,7 @@ export class BossRaidScene {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
         const len = Math.hypot(dx, dy);
-        const speed = 265;
+        const speed = 265 * this.skillRt.moveSpeedMult();
         this.px = Math.max(55, Math.min(ARENA_W - 55, this.px + (dx / len) * speed * dt));
         this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (dy / len) * (speed * 0.8) * dt));
         if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
@@ -1152,17 +1157,22 @@ export class BossRaidScene {
         s.hpBar.rect(-24, -54, 48, 6).fill(0x181622);
         s.hpBar.rect(-23, -53, 46 * (s.hp / s.maxHp), 4).fill(0xfacc15);
         s.container.zIndex = Math.round(s.y);
-        const stacks = this.skillRt.marks.get(s.id, 'fragrance');
-        if (stacks !== s.markStacks) {
+        const mark = this.skillRt.primaryMarkOf(s.id);
+        const stacks = mark?.stacks ?? 0;
+        const markId = mark?.id ?? '';
+        if (stacks !== s.markStacks || markId !== (s.markId ?? '')) {
           s.markStacks = stacks;
-          drawFragrancePips(s.marksG, stacks, -74);
+          s.markId = markId;
+          drawMarkPips(s.marksG, mark?.id ?? 'fragrance', stacks, -74);
         }
       }
-      // 마녀 [향기] pips over the boss name
-      const bossStacks = this.bossHp > 0 ? this.skillRt.marks.get(BOSS_TARGET_ID, 'fragrance') : 0;
-      if (bossStacks !== this.bossMarkStacks) {
+      // 마녀 [향기] / 큐피드 [붉은 매듭] pips over the boss name
+      const bossMark = this.bossHp > 0 ? this.skillRt.primaryMarkOf(BOSS_TARGET_ID) : null;
+      const bossStacks = bossMark?.stacks ?? 0;
+      if (bossStacks !== this.bossMarkStacks || (bossMark?.id ?? '') !== (this.bossMarkId ?? '')) {
         this.bossMarkStacks = bossStacks;
-        drawFragrancePips(this.bossMarksG, bossStacks, -192);
+        this.bossMarkId = bossMark?.id ?? '';
+        drawMarkPips(this.bossMarksG, bossMark?.id ?? 'fragrance', bossStacks, -192);
       }
 
       // Render & tick Telegraphs

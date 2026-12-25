@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
+import { createCupidEffect } from './cupidVfx';
 
 /**
  * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
@@ -175,7 +176,7 @@ export class SolarisVfx3D {
     const localEv = this.normalizeEvent(ev);
     let effect: VfxEffect | null = null;
     try {
-      effect = createWitchEffect(localEv, this.ctx3D);
+      effect = createCupidEffect(localEv, this.ctx3D) ?? createWitchEffect(localEv, this.ctx3D);
     } catch (err) {
       console.warn('[vfx3d] effect failed', err);
       return false;

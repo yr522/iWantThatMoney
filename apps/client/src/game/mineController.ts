@@ -10,6 +10,7 @@ import {
   LIFE_SKILLS,
   applyOreNodeHit,
   gatherPowerForLifeLevel,
+  getFieldGroundSample,
   getFieldGroundY,
   isFieldSegmentClear,
   rollGatherNodeDrops,
@@ -23,6 +24,7 @@ import {
   type MineDropItem,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
+import type { FieldShadows } from './fieldShadows';
 import { pictureUrl } from './pictures';
 import {
   createAxeArcTexture,
@@ -64,6 +66,7 @@ export interface MineControllerOptions {
   unitPlane: THREE.PlaneGeometry;
   shadowGeo: THREE.CircleGeometry;
   shadowMat: THREE.MeshBasicMaterial;
+  shadows: FieldShadows;
   overlayEl: HTMLElement;
   map: FieldMapDef;
   cfg: FieldMiningConfig;
@@ -279,6 +282,7 @@ export class MineFieldController {
           if (n.state.tier === tier) {
             n.mat.map = entry.full;
             n.mat.needsUpdate = true;
+            n.shadow.material = this.o.shadows.material(entry.full);
           }
         }
       });
@@ -310,10 +314,7 @@ export class MineFieldController {
     mesh.scale.set(width, height, 1);
     mesh.position.set(state.xWorld, gy, state.zWorld);
     this.o.scene.add(mesh);
-    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
-    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
-    shadow.scale.set(height * 0.5, 1, height * 0.26);
-    this.o.scene.add(shadow);
+    const shadow = this.o.shadows.cast(mat.map!, width, height, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld));
 
     const rootEl = document.createElement('div');
     rootEl.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;display:flex;flex-direction:column;align-items:center;gap:3px;';
@@ -544,10 +545,7 @@ export class MineFieldController {
     topMesh.position.set(state.xWorld, gy + stumpH, state.zWorld + 0.02);
     this.o.scene.add(topMesh);
 
-    const shadow = new THREE.Mesh(this.o.shadowGeo, this.o.shadowMat);
-    shadow.position.set(state.xWorld, gy + 0.02, state.zWorld);
-    shadow.scale.set(totalH * 0.45, 1, totalH * 0.24);
-    this.o.scene.add(shadow);
+    const shadow = this.o.shadows.cast(texEntry.stump, totalW, stumpH, state.xWorld, state.zWorld, getFieldGroundSample(this.o.map, state.xWorld, state.zWorld));
 
     this.fallingTrees.push({
       stumpMesh,
@@ -614,6 +612,7 @@ export class MineFieldController {
         anyDone = true;
       } else if (ft.age > STUMP_LINGER_SEC) {
         ft.stumpMat.opacity = Math.max(0, 1 - (ft.age - STUMP_LINGER_SEC) / STUMP_FADE_SEC);
+        ft.shadow.visible = ft.stumpMat.opacity > 0.5;
       }
     }
     if (anyDone) this.fallingTrees = this.fallingTrees.filter((ft) => ft.age < stumpEnd);

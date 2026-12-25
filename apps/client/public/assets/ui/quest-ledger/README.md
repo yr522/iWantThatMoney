@@ -11,6 +11,6 @@
 | `inside.webp` | 잠금쇠 뒷면 |
 | `wax.webp` | 수령 인장 |
 | `ribbon.webp` | 닫기 책갈피 |
-| `pen.ttf` | 서명 손글씨 (나눔손글씨 펜, SIL OFL 1.1 — `OFL-NanumPen.txt`) |
+| `pen.woff2` | 서명 손글씨 (나눔손글씨 펜, SIL OFL 1.1 — `OFL-NanumPen.txt`) |
 
 출처: LedgerKit8 (유저 제작 시안). 폰트는 앱 번들이 아니라 이 폴더에서 `FontFace`로 불러온다 (`QuestPen`).

@@ -14,7 +14,7 @@ let penFontRequested = false;
 export function ensurePenFont() {
   if (penFontRequested || typeof FontFace === 'undefined') return;
   penFontRequested = true;
-  const face = new FontFace('QuestPen', `url(${LEDGER_ASSET_DIR}pen.ttf)`);
+  const face = new FontFace('QuestPen', `url(${LEDGER_ASSET_DIR}pen.woff2)`);
   face
     .load()
     .then((f) => document.fonts.add(f))

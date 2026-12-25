@@ -39,6 +39,7 @@ import { CUSTOM_SPRITES, customSpriteSrc, type CustomSpriteId } from './scenePic
 import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
 import { FieldFloors } from './fieldFloors';
+import { FieldShadows, ONCE_PER_PIXEL } from './fieldShadows';
 import type { FarmHost } from './farmTypes';
 import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
@@ -162,6 +163,7 @@ export class Field25DScene implements PlazaSceneController {
   private unitPlane!: THREE.PlaneGeometry;
   private shadowGeo!: THREE.CircleGeometry;
   private shadowMat!: THREE.MeshBasicMaterial;
+  private shadows!: FieldShadows;
   private ownedGeometries: THREE.BufferGeometry[] = [];
   private ownedMaterials: THREE.Material[] = [];
   private ownedTextures: THREE.Texture[] = [];
@@ -335,6 +337,7 @@ export class Field25DScene implements PlazaSceneController {
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
+      stencil: true, // for the shadows (fieldShadows.ts)
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(dpr);
@@ -367,8 +370,10 @@ export class Field25DScene implements PlazaSceneController {
       transparent: true,
       opacity: 0.24,
       depthWrite: false,
+      ...ONCE_PER_PIXEL,
     });
     this.ownedMaterials.push(this.shadowMat);
+    this.shadows = new FieldShadows(this.scene, this.unitPlane);
 
     // Mount canvas + DOM overlay ONLY if not cancelled
     if (this.destroyed) {
@@ -429,6 +434,7 @@ export class Field25DScene implements PlazaSceneController {
         unitPlane: this.unitPlane,
         shadowGeo: this.shadowGeo,
         shadowMat: this.shadowMat,
+        shadows: this.shadows,
         overlayEl: this.overlayEl,
         map: this.map,
         cfg: this.map.mining,
@@ -727,12 +733,7 @@ export class Field25DScene implements PlazaSceneController {
       mesh.position.set(px, gy, pz);
       this.scene.add(mesh);
 
-      if (def.shadowRx && def.shadowRz) {
-        const sh = new THREE.Mesh(this.shadowGeo, this.shadowMat);
-        sh.position.set(px, gy + 0.015, pz);
-        sh.scale.set(def.shadowRx, 1, def.shadowRz);
-        this.scene.add(sh);
-      }
+      if (def.shadowRx && def.shadowRz) this.shadows.cast(tex, mesh.scale.x, def.height, px, pz, getFieldGroundSample(this.map, px, pz));
 
       const runtimeProp: PropRuntime = { def, mesh, material: mat, width, occluded: false };
 
@@ -834,11 +835,7 @@ export class Field25DScene implements PlazaSceneController {
     mesh.scale.set(snapshot.facing * charWidth, charHeight, 1);
     this.scene.add(mesh);
 
-    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
-    shadow.position.set(x, g.y + 0.025, z);
-    shadow.rotation.set(Math.atan(-g.slopeZ), 0, Math.atan(g.slopeX));
-    shadow.scale.set(0.42, 1, 0.24);
-    this.scene.add(shadow);
+    const shadow = this.shadows.cast(initialMap, mesh.scale.x, charHeight, x, z, g);
 
     if (snapshot.id !== this.opts.profile.id) {
       this.interactiveMeshes.push(mesh);
@@ -1084,7 +1081,10 @@ export class Field25DScene implements PlazaSceneController {
     this.scene.remove(actor.shadow);
     actor.material.dispose();
     // Only dispose per-actor CanvasTexture; shared customTextures belong to the scene!
-    actor.ownTexture?.dispose();
+    if (actor.ownTexture) {
+      this.shadows.release(actor.ownTexture);
+      actor.ownTexture.dispose();
+    }
     actor.nameEl.remove();
     actor.markEl?.remove();
     actor.bubbleEl.remove();
@@ -1938,6 +1938,7 @@ export class Field25DScene implements PlazaSceneController {
         if (actor.material.map !== tex) {
           actor.material.map = tex;
           actor.material.needsUpdate = true;
+          actor.shadow.material = this.shadows.material(tex);
         }
       } else if (actor.ctx && actor.ownTexture) {
         const state: AvatarAnimState = actor.moving ? 'walk' : actor.emote ? 'emote' : 'idle';
@@ -1965,8 +1966,7 @@ export class Field25DScene implements PlazaSceneController {
         actor.heartFx.group.position.set(actor.x, g.y + actor.charHeight * 0.56, actor.z);
         actor.heartFx.update(dt, actor.emote === 'heart' && !actor.moving && actor.visible);
       }
-      actor.shadow.position.set(actor.x, g.y + 0.025, actor.z);
-      actor.shadow.rotation.set(Math.atan(-g.slopeZ), 0, Math.atan(g.slopeX));
+      this.shadows.place(actor.shadow, actor.mesh.scale.x, actor.mesh.scale.y, actor.x, actor.z, g);
     }
   }
 
@@ -2147,6 +2147,7 @@ export class Field25DScene implements PlazaSceneController {
       p.labelEl?.remove();
     }
     this.props = [];
+    this.shadows?.dispose();
     this.floors?.dispose();
     this.floors = null;
     this.interactiveMeshes = [];

@@ -1,13 +1,13 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 설정에 프레임 표시. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 생활 필드 수면 반사 · 최적화 · 그래픽 품질. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-25 · 생활 필드 수면 반사 · 전 장면 최적화 점검 · 그래픽 품질 잠금 해제 (`work/life-water-reflect-opt-quality`)
 
-> 작업 브랜치 `work/life-water-reflect-opt-quality` (`origin/main` `8d3fd26` 기준). **`main` 미반영, 배포 안 함**(유저 "올려" 대기). 서버·DB·확률·스킬 수치 변경 없음.
+> `main`과 비공개 서버에 반영(2026-12-25 · `work/life-water-reflect-opt-quality`). 서버·DB·확률·스킬 수치 변경 없음.
 
 - **생활 컨텐츠 맵 수면 반사(3구역 나루터 방식 이식)**:
   - `apps/client/src/game/hunt3d/roadMirror.ts`를 `apps/client/src/game/planarMirror.ts`(`PlanarMirror`, `MIRROR_LAYER`, `MIRROR_GLSL`, `computeMirrorScissor`)로 일반화해 1D 강 구간과 2D 월드 바운드 수면(화면 밖/카메라 뒤 수면 시저 컬링, `uCutaway` 임시 해제로 벽체 반사 구멍 방지)을 함께 지원(`roadMirror.ts`는 호환 재내보내기).

@@ -12,6 +12,7 @@ import type { VfxContext, VfxEffect } from './witchVfx';
  *   with zero bounce; monumental layered gothic wings unfurl symmetrically in the ultimate.
  */
 export const PRIEST_COLORS = {
+  pitchBlack: 0x050608,
   ink: 0x0e1015,
   charcoal: 0x1d2028,
   slate: 0x323642,
@@ -430,21 +431,68 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   const seal = makeFloorSeal(root, maxR, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -2);
   seal.position.x = cx;
 
-  // 5 jagged skeletal charcoal-teal claws erupting from the floor & gripping inward
+  // 5 claws: thick solid pitch-black exterior with recessed ominous green interior core
   const claws = Array.from({ length: 5 }, (_, i) => {
-    const a = (i / 5) * TAU + 0.3;
+    const a = (i / 5) * TAU + 0.28;
     const rad = maxR * 0.78;
+    const dirX = Math.cos(a);
+    const dirZ = is3D ? Math.sin(a) : 0;
     const wrap = new THREE.Group();
-    const x0 = cx + Math.cos(a) * rad;
-    const z0 = is3D ? Math.sin(a) * rad : 0;
+    const x0 = cx + dirX * rad * 0.72;
+    const z0 = is3D ? dirZ * rad * 0.72 : 0;
     wrap.position.set(x0, 0, z0);
 
-    tagOp(mesh(wrap, clawGeo(96 + (i % 2) * 18, 22, -Math.cos(a) * 26), C.ink, 0.96, 2), 0.96).position.z = -0.2;
-    tagOp(mesh(wrap, clawGeo(86 + (i % 2) * 16, 14, -Math.cos(a) * 22), C.spiritDark, 0.96, 3), 0.96).position.z = 0;
-    tagOp(mesh(wrap, clawGeo(68 + (i % 2) * 14, 6.5, -Math.cos(a) * 16), C.spiritGlow, 0.85, 4), 0.85).position.z = 0.2;
+    const hExtra = (i % 2) * 18;
+    const hInnerExtra = (i % 2) * 14;
+    const hVeinExtra = (i % 2) * 10;
+    const curveBase = -dirX * 30;
+
+    // 1. Thick pitch-black outer body
+    tagOp(mesh(wrap, clawGeo(108 + hExtra, 32, curveBase), C.pitchBlack, 0.99, 2), 0.99).position.z = -0.35;
+
+    // 2. Recessed dark-green inner flesh/core (offset upward & inward toward cx)
+    const core = tagOp(mesh(wrap, clawGeo(82 + hInnerExtra, 14, -dirX * 23), C.spirit, 0.94, 3), 0.94);
+    core.position.set(-dirX * 2.5, 6, 0);
+
+    // 3. Narrow glowing green inner vein (pulses during tremor & flashes on clench)
+    const vein = tagOp(mesh(wrap, clawGeo(56 + hVeinExtra, 6.5, -dirX * 16), C.spiritGlow, 0.86, 4), 0.86);
+    vein.position.set(-dirX * 3.5, 11, 0.25);
+
     root.add(wrap);
-    return { wrap, x0, z0, tiltDir: Math.cos(a) >= 0 ? 1 : -1, delay: i * 0.03 };
+    return {
+      wrap,
+      core,
+      vein,
+      dirX,
+      dirZ,
+      rad,
+      tiltDir: dirX >= 0 ? 1 : -1,
+      idx: i,
+    };
   });
+
+  // Clench impact shockwave ring on the XZ floor (hidden until t >= 0.61)
+  const clenchRing = new THREE.Group();
+  clenchRing.position.set(cx, is3D ? 3 : 0, 0);
+  tagOp(mesh(clenchRing, octagonRingGeo(maxR * 0.72, maxR * 0.98), C.pitchBlack, 0.92, -1), 0.92).position.z = -0.1;
+  tagOp(mesh(clenchRing, octagonRingGeo(maxR * 0.80, maxR * 0.92), C.spiritGlow, 0.98, 0), 0.98).position.z = 0.1;
+  if (is3D) {
+    clenchRing.rotation.x = -Math.PI / 2;
+  } else {
+    clenchRing.scale.y = 1 / Z_STRETCH;
+  }
+  clenchRing.scale.setScalar(0.01);
+  setOp(clenchRing, 0);
+  root.add(clenchRing);
+
+  // Clench crushing impact core burst at the grip focal point (hidden until t >= 0.61)
+  const clenchCore = new THREE.Group();
+  clenchCore.position.set(cx, 48, is3D ? 2 : 0.6);
+  tagOp(mesh(clenchCore, sparkleGeo(42), C.spirit, 0.94, 5), 0.94).position.z = 0;
+  tagOp(mesh(clenchCore, sparkleGeo(24), C.spiritGlow, 1.0, 6), 1.0).position.z = 0.2;
+  clenchCore.scale.setScalar(0.01);
+  setOp(clenchCore, 0);
+  root.add(clenchCore);
 
   const rand = rng(ev.x + 71);
   const wisps = Array.from({ length: 8 }, (_, i) => {
@@ -461,32 +509,115 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
     d.m.position.x = d.x0;
   });
 
-  const dur = 1.2;
+  const dur = 1.16;
+  const splayEnd = 0.17;
+  const tremorEnd = 0.28;
+  const clenchEnd = 0.39;
+  const impactAt = 0.38;
+  const settleEnd = 0.45;
+  const fadeStart = 0.78;
+
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.68, dur);
-      seal.scale.setScalar(0.68 + ease(clamp(t / 0.24, 0, 1)) * 0.36);
+      const op = fadeOut(t, fadeStart, dur);
+
+      // Floor seal: opens rapidly, recoils sharply on clench impact (0.61 → 0.74)
+      let sealScale = 0.48 + ease(clamp(t / splayEnd, 0, 1)) * 0.60;
+      if (t >= impactAt) {
+        const rp = clamp((t - impactAt) / 0.13, 0, 1);
+        const recoil = rp < 0.35
+          ? 1.08 - (rp / 0.35) * 0.20 // 1.08 → 0.88
+          : 0.88 + ((rp - 0.35) / 0.65) * 0.15; // 0.88 → 1.03
+        sealScale = recoil;
+      }
+      seal.scale.setScalar(sealScale);
       setOp(seal, op);
 
+      // 4-beat claw animation (simultaneous slam-clench with NO stagger delay!)
+      let innerPulse = 1;
       for (const cl of claws) {
-        const up = ease(clamp((t - cl.delay) / 0.2, 0, 1));
-        const clench = ease(clamp((t - 0.16 - cl.delay) / 0.32, 0, 1));
-        cl.wrap.scale.set(1, 0.05 + up * 0.98, 1);
-        cl.wrap.position.x = cl.x0 + (cx - cl.x0) * clench * 0.32;
-        cl.wrap.rotation.z = cl.tiltDir * clench * 0.24;
+        let curRad = cl.rad * 1.14;
+        let rotZ = -cl.tiltDir * 0.42;
+        let scaleY = 1.04;
+
+        if (t < splayEnd) {
+          // Beat 1: Erupt & splay wide open (0.00 → 0.24s)
+          const p = ease(clamp(t / splayEnd, 0, 1));
+          curRad = cl.rad * (0.72 + p * 0.42);
+          rotZ = -cl.tiltDir * (0.08 + p * 0.34);
+          scaleY = 0.04 + p * 1.0;
+          innerPulse = 0.85 + p * 0.15;
+        } else if (t < tremorEnd) {
+          // Beat 2: Brief tense tremor held wide open (0.24 → 0.50s)
+          const tp = clamp((t - splayEnd) / (tremorEnd - splayEnd), 0, 1);
+          const angJitter = Math.sin(t * 78 + cl.idx * 2.1) * 0.042 + Math.sin(t * 119 + cl.idx) * 0.016;
+          const radJitter = Math.sin(t * 91 + cl.idx * 1.7) * 3.5;
+          curRad = cl.rad * 1.14 + radJitter;
+          rotZ = -cl.tiltDir * 0.42 + angJitter;
+          scaleY = 1.04 + tp * 0.07;
+          innerPulse = 0.92 + Math.abs(Math.sin(t * 42 + cl.idx * 0.8)) * 0.28;
+        } else if (t < clenchEnd) {
+          // Beat 3: Simultaneous snappy slam-clench (0.50 → 0.62s)
+          const snap = clamp((t - tremorEnd) / (clenchEnd - tremorEnd), 0, 1) ** 2.2;
+          curRad = cl.rad * (1.14 - snap * 0.88); // 1.14 → 0.26
+          rotZ = -cl.tiltDir * 0.42 + cl.tiltDir * (0.94 * snap); // -0.42 → +0.52
+          scaleY = 1.11 - snap * 0.09; // 1.11 → 1.02
+          innerPulse = 1.0 + snap * 0.45;
+        } else {
+          // Beat 4: Tiny settle overshoot (0.62 → 0.68s) → locked hold → fade
+          const sp = clamp((t - clenchEnd) / (settleEnd - clenchEnd), 0, 1);
+          const settle = 1 - Math.sin(sp * Math.PI) * 0.14;
+          curRad = cl.rad * (sp < 1 ? 0.26 + (1 - settle) * 0.08 : 0.26);
+          rotZ = cl.tiltDir * (sp < 1 ? 0.52 + Math.sin(sp * Math.PI) * 0.05 : 0.52);
+          scaleY = sp < 1 ? 0.98 + sp * 0.04 : 1.02;
+          innerPulse = t < 0.56 ? 1.35 - ((t - clenchEnd) / 0.17) * 0.35 : 1.0;
+        }
+
+        cl.wrap.position.set(cx + cl.dirX * curRad, 0, is3D ? cl.dirZ * curRad : 0);
+        cl.wrap.rotation.z = rotZ;
+        cl.wrap.scale.set(1, scaleY, 1);
         setOp(cl.wrap, op);
+
+        // Keep outer black solid at 0.99*op while pulsing green inner core/vein
+        (cl.core.material as THREE.MeshBasicMaterial).opacity = clamp(0.94 * innerPulse, 0, 1) * op;
+        (cl.vein.material as THREE.MeshBasicMaterial).opacity = clamp(0.86 * innerPulse, 0, 1) * op;
       }
 
+      // Clench impact shockwave ring & crushing core burst
+      if (t >= impactAt) {
+        const ringP = clamp((t - impactAt) / 0.28, 0, 1);
+        const rs = 0.25 + ease(ringP) * 1.17; // 0.25 → 1.42
+        if (is3D) {
+          clenchRing.scale.set(rs, rs, rs);
+        } else {
+          clenchRing.scale.set(rs, rs / Z_STRETCH, 1);
+        }
+        setOp(clenchRing, (1 - ringP) * op);
+
+        const coreP = clamp((t - impactAt) / 0.23, 0, 1);
+        const cs = 0.35 + ease(coreP) * 1.15;
+        clenchCore.scale.setScalar(cs);
+        clenchCore.rotation.z = coreP * 0.35;
+        setOp(clenchCore, (1 - coreP) ** 1.4 * op);
+      } else {
+        clenchRing.scale.setScalar(0.01);
+        setOp(clenchRing, 0);
+        clenchCore.scale.setScalar(0.01);
+        setOp(clenchCore, 0);
+      }
+
+      // Wisps & dust accelerate upward on clench (t >= 0.61)
+      const postClench = t >= impactAt ? (t - impactAt) * 1.9 : 0;
       for (const w of wisps) {
         const k = clamp(t / dur, 0, 1);
-        w.m.position.y = 4 + w.vy * k;
+        w.m.position.y = 4 + w.vy * (k + postClench * 0.55);
         setOp(w.m, op * 0.84);
       }
 
       for (const d of dust) {
-        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        d.m.position.y = d.y0 + d.vy * (clamp(t / dur, 0, 1) + postClench * 0.7);
         setOp(d.m, op);
       }
     },
@@ -547,24 +678,24 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
     d.m.position.x = d.x0;
   });
 
-  const slamAt = 0.22;
-  const dur = 1.75;
+  const slamAt = 0.26;
+  const dur = 2.55;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 1.12, dur);
+      const op = fadeOut(t, 1.82, dur);
       const sealGrow = ease(clamp(t / 0.26, 0, 1));
       const drop = easeIn(clamp(t / slamAt, 0, 1));
       const impacted = t >= slamAt;
       const postT = Math.max(0, t - slamAt);
-      const shockP = clamp(postT / 0.45, 0, 1);
-      const wingUnfurl = ease(clamp((t - 0.14) / 0.42, 0, 1));
+      const shockP = clamp(postT / 0.62, 0, 1);
+      const wingUnfurl = ease(clamp((t - 0.16) / 0.56, 0, 1));
 
       seal.scale.setScalar(0.68 + sealGrow * 0.34);
       innerSeal.scale.setScalar(0.6 + sealGrow * 0.45);
       setOp(seal, op);
-      setOp(innerSeal, op * fadeOut(t, 0.55, 1.15));
+      setOp(innerSeal, op * fadeOut(t, 0.95, 1.85));
 
       // Heavy gravity slam — locks dead-still into the cathedral seal
       cross.position.y = impacted ? 0 : 250 * (1 - drop);
@@ -586,7 +717,7 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
         const up = ease(clamp(t / 0.2, 0, 1));
         const crush = impacted ? Math.max(0.15, 1 - ease(clamp(postT / 0.3, 0, 1)) * 0.85) : 1;
         w.m.scale.set(1, (0.2 + up * 0.9) * crush, 1);
-        setOp(w.m, fadeOut(t, 0.45, 0.95));
+        setOp(w.m, fadeOut(t, 0.65, 1.35));
       }
 
       setOp(pillar, op * (impacted ? 0.95 : 0.4));
@@ -600,25 +731,7 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
   };
 }
 
-// ------------------------------------------------------------------ A / F: 붕대 결박 (HORIZONTAL BANDAGE SHACKLES, NO X-CROSS!)
-
-function makeHorizontalBandageRing(parent: THREE.Object3D, rx: number, bandH: number, is3D: boolean, order = 4): THREE.Group {
-  const g = new THREE.Group();
-  if (is3D) {
-    const outer = tagOp(mesh(g, new THREE.CylinderGeometry(rx + 2, rx + 2, bandH + 3, 24, 1, true), C.ink, 0.92, order), 0.92);
-    const cloth = tagOp(mesh(g, new THREE.CylinderGeometry(rx, rx, bandH, 24, 1, true), C.ivory, 0.94, order + 1), 0.94);
-    const trim = tagOp(mesh(g, new THREE.CylinderGeometry(rx + 0.5, rx + 0.5, 2.5, 24, 1, true), C.spirit, 0.9, order + 2), 0.9);
-    trim.position.y = -bandH * 0.34;
-    outer.position.y = 0;
-    cloth.position.y = 0;
-  } else {
-    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2 + 4, bandH + 3), C.ink, 0.92, order), 0.92);
-    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2, bandH), C.ivory, 0.94, order + 1), 0.94);
-    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2, 2.5), C.spirit, 0.9, order + 2), 0.9).position.y = -bandH * 0.34;
-  }
-  parent.add(g);
-  return g;
-}
+// ------------------------------------------------------------------ A / F: 붕대 결박 (SIMPLE GOLDEN MAGIC CIRCLE + PARTICLES)
 
 function bandageBind(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -626,62 +739,73 @@ function bandageBind(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxCo
   const is3D = !!ctx.is3D;
   const distX = ev.toX - ev.x;
 
-  // Flat XZ dark-teal octagonal bind seal at origin
-  const originSeal = makeFloorSeal(root, 60, C.spirit, C.silver, C.spiritAbyss, is3D, -2);
+  // Clean circular golden magic circle lying flat on the ground
+  const circleGroup = new THREE.Group();
+  circleGroup.position.set(0, is3D ? 2.2 : 0, 0);
+  if (is3D) {
+    circleGroup.rotation.x = -Math.PI / 2;
+  } else {
+    circleGroup.scale.y = 1 / Z_STRETCH;
+  }
 
-  // 3 horizontal stacked white mummy-bandage shackle rings tightening at origin (NO X-cross!)
-  const shackles = [
-    { y: 18, rx: 46, h: 9 },
-    { y: 40, rx: 40, h: 10 },
-    { y: 62, rx: 36, h: 9 },
-  ].map((s) => {
-    const r = makeHorizontalBandageRing(root, s.rx, s.h, is3D, 4);
-    r.position.y = s.y;
-    return r;
+  tagOp(mesh(circleGroup, new THREE.CircleGeometry(56, 32), C.goldMuted, 0.16, -2), 0.16).position.z = -0.2;
+  tagOp(mesh(circleGroup, new THREE.RingGeometry(52, 57, 36), C.goldMuted, 0.9, -1), 0.9).position.z = -0.05;
+
+  const ringInner = new THREE.Group();
+  tagOp(mesh(ringInner, new THREE.RingGeometry(36, 39, 32), C.goldPale, 0.82, 0), 0.82).position.z = 0.05;
+  tagOp(mesh(ringInner, new THREE.PlaneGeometry(72, 2.2), C.goldPale, 0.45, 0), 0.45).position.z = 0.08;
+  tagOp(mesh(ringInner, new THREE.PlaneGeometry(2.2, 72), C.goldPale, 0.45, 0), 0.45).position.z = 0.08;
+  circleGroup.add(ringInner);
+  root.add(circleGroup);
+
+  // 16 drifting golden motes floating up & slightly along retreat direction
+  const rand = rng(ev.x + ev.toX + 37);
+  const particles = Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * TAU + rand() * 0.35;
+    const rad = 12 + rand() * 42;
+    const useSparkle = i % 2 === 0;
+    const geo = useSparkle
+      ? sparkleGeo(4.5 + rand() * 3)
+      : new THREE.PlaneGeometry(4 + rand() * 1.5, 4 + rand() * 1.5);
+    const col = i % 3 === 0 ? C.ivory : i % 3 === 1 ? C.goldPale : C.goldMuted;
+    const m = tagOp(mesh(root, geo, col, 0.92, 4), 0.92);
+    const x0 = Math.cos(a) * rad;
+    const y0 = 6 + rand() * 20;
+    const z0 = is3D ? Math.sin(a) * rad : 0;
+    m.position.set(x0, y0, z0);
+    return {
+      m,
+      x0,
+      y0,
+      z0,
+      vy: 26 + rand() * 32,
+      drift: distX * (0.15 + rand() * 0.4),
+      spin: (rand() - 0.5) * 1.4,
+    };
   });
 
-  // Two small dark-teal spectral claws gripping from sides of the bind seal
-  const clawL = tagOp(mesh(root, clawGeo(68, 16, 20), C.spiritDark, 0.95, 3), 0.95);
-  clawL.position.set(-44, 0, is3D ? 4 : 0);
-  const clawR = tagOp(mesh(root, clawGeo(68, 16, -20), C.spiritDark, 0.95, 3), 0.95);
-  clawR.position.set(44, 0, is3D ? -4 : 0);
-
-  // Subtle horizontal white cloth trailing back toward the Priest's retreat point
-  const trailLen = Math.max(40, Math.abs(distX));
-  const trail = tagOp(mesh(root, new THREE.PlaneGeometry(trailLen, 6), C.silver, 0.62, 2), 0.62);
-  trail.position.set(distX / 2, 34, 0);
-
-  const dust = makeDriftDust(root, 8, ev.x + ev.toX, 66, is3D, true);
-
-  const dur = 1.05;
+  const dur = 0.85;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.55, dur);
-      const snap = ease(clamp(t / 0.16, 0, 1));
-      const tighten = 1 - ease(clamp((t - 0.1) / 0.25, 0, 1)) * 0.22;
+      const k = clamp(t / dur, 0, 1);
+      const op = fadeOut(t, 0.42, dur);
+      const grow = 0.55 + ease(clamp(t / 0.22, 0, 1)) * 0.53; // 0.55 → 1.08
 
-      originSeal.scale.setScalar(0.65 + snap * 0.42);
-      setOp(originSeal, op);
+      if (is3D) {
+        circleGroup.scale.set(grow, grow, grow);
+      } else {
+        circleGroup.scale.set(grow, grow / Z_STRETCH, 1);
+      }
+      ringInner.rotation.z = t * 0.65;
+      setOp(circleGroup, op);
 
-      shackles.forEach((sh, i) => {
-        const s = ease(clamp((t - i * 0.03) / 0.16, 0, 1));
-        sh.scale.set(tighten * (0.6 + s * 0.45), s, tighten * (0.6 + s * 0.45));
-        setOp(sh, op);
-      });
-
-      clawL.scale.y = snap;
-      clawR.scale.y = snap;
-      setOp(clawL, op);
-      setOp(clawR, op);
-
-      trail.scale.x = snap;
-      setOp(trail, fadeOut(t, 0.22, 0.72));
-
-      for (const d of dust) {
-        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
-        setOp(d.m, op);
+      for (const p of particles) {
+        const move = ease(k);
+        p.m.position.set(p.x0 + p.drift * move, p.y0 + p.vy * k, p.z0);
+        p.m.rotation.z = p.spin * k;
+        setOp(p.m, op);
       }
     },
   };

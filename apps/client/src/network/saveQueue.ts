@@ -135,9 +135,14 @@ export class SaveQueue<T> {
           const { version, result } = await action(this.version);
           // Replaced meanwhile: the new tab already plays on with this outcome.
           if (this.stopped) throw (this.stopped as { err: unknown }).err;
+          const versionChanged = version !== this.version;
           this.version = version;
           // Built on the character from before the action; saving it would undo the action.
-          this.latest = undefined;
+          // When version did not change (e.g. idempotent claim), keep any queued progress for immediate flush.
+          if (versionChanged) {
+            this.latest = undefined;
+            this.lastJson = '';
+          }
           this.report('saved');
           return result;
         } catch (err) {

@@ -223,3 +223,28 @@ it('time away is counted once when the last visit could not be saved', async () 
   server.fail = 'no';
   await until(() => server.value === 6);
 });
+
+it('clears lastJson when exclusive changes version, and keeps queued progress when version is unchanged', async () => {
+  const { server, queue } = setup();
+  queue.schedule(10);
+  await queue.flush();
+  assert.equal(server.value, 10);
+
+  // Version changed: post-exclusive schedule with the same value (10) must NOT be skipped by stale lastJson.
+  await queue.exclusive(async (version) => {
+    server.version = version + 1;
+    server.value = 99;
+    return { version: server.version, result: 'changed' };
+  });
+  queue.schedule(10);
+  await queue.flush();
+  assert.equal(server.value, 10);
+
+  // Version unchanged (idempotent action): progress scheduled while held is preserved and flushed.
+  await queue.exclusive(async (version) => {
+    queue.schedule(42);
+    return { version, result: 'noop' };
+  });
+  await queue.flush();
+  assert.equal(server.value, 42);
+});

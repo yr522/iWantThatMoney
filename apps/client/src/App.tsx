@@ -1095,7 +1095,12 @@ export function App({ online }: AppProps) {
       )}
 
       {mailOpen && (
-        <PostOffice profile={profile} compose={atPostbox} save={setProfile} session={session} mayTransact={() => mayDo('mail')}
+        <PostOffice
+          profile={profile}
+          compose={atPostbox}
+          save={(change) => setProfile((prev) => (prev ? (typeof change === 'function' ? change(prev) : change) : prev))}
+          session={session}
+          mayTransact={(action) => mayDo(action === 'send' ? 'sendMail' : 'claimMail')}
           offlineReward={offlineReward}
           welcomeClaimed={Boolean(profile.claimedMailIds?.includes(WELCOME_MAIL.id))}
           onClaimOfflineReward={handleClaimOfflineReward}

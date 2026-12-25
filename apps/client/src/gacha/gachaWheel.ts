@@ -11,38 +11,46 @@ export interface SpinPlan {
   /** Signed total turn. */
   turn: number;
   seconds: number;
+  /** Share of the way done at each of SAMPLES + 1 even moments. */
+  travel: number[];
 }
 
 const mod = (n: number, m: number) => ((n % m) + m) % m;
 
-// Speed over the run: it keeps the push of the hand, races, then winds down.
+// Speed over the run: it keeps the push of the hand, races, then slows to the pace of the first light.
 const START_SPEED = 0.35;
 const RISE = 0.16;
 const FALL_FROM = 0.42;
-const speedAt = (u: number): number => {
+const SAMPLES = 240;
+const speedAt = (u: number, last: number): number => {
   if (u < RISE) return START_SPEED + (1 - START_SPEED) * (u / RISE);
   if (u < FALL_FROM) return 1;
   const left = (1 - u) / (1 - FALL_FROM);
-  return left * left;
+  return last + (1 - last) * left * left;
 };
-const SAMPLES = 240;
-const TRAVEL = (() => {
+const travelTable = (last: number): number[] => {
   const table = [0];
-  for (let i = 1; i <= SAMPLES; i++) table.push(table[i - 1] + (speedAt((i - 1) / SAMPLES) + speedAt(i / SAMPLES)) / 2);
-  return table.map((v) => v / table[SAMPLES]);
-})();
+  for (let i = 1; i <= SAMPLES; i++) table.push(table[i - 1] + (speedAt((i - 1) / SAMPLES, last) + speedAt(i / SAMPLES, last)) / 2);
+  return table;
+};
 
-/** Always stops with a socket exactly under the pointer at twelve o'clock. */
-export function planSpin(from: number, direction: 1 | -1, seconds = 2.5, turns = 4): SpinPlan {
-  const rough = from + direction * turns * 360;
-  const end = Math.round(rough / SOCKET_STEP) * SOCKET_STEP;
-  return { from, turn: end - from, seconds };
+/** Ends with a socket exactly at twelve o'clock, still moving at `endSpeed` degrees a second. */
+export function planSpin(from: number, direction: 1 | -1, endSpeed: number, seconds = 2.1, turns = 4): SpinPlan {
+  const end = Math.round((from + direction * turns * 360) / SOCKET_STEP) * SOCKET_STEP;
+  const turn = end - from;
+  // The average speed grows evenly with the last speed, so the right one follows from two samples.
+  const mean = (last: number) => travelTable(last)[SAMPLES] / SAMPLES;
+  const wanted = (endSpeed * seconds) / Math.abs(turn);
+  const still = mean(0);
+  const last = (wanted * still) / (1 - wanted * (mean(1) - still));
+  const table = travelTable(last);
+  return { from, turn, seconds, travel: table.map((v) => v / table[SAMPLES]) };
 }
 
 export function spinAngle(plan: SpinPlan, t: number): number {
   const x = Math.min(1, Math.max(0, t / plan.seconds)) * SAMPLES;
   const i = Math.min(SAMPLES - 1, Math.floor(x));
-  return plan.from + plan.turn * (TRAVEL[i] + (TRAVEL[i + 1] - TRAVEL[i]) * (x - i));
+  return plan.from + plan.turn * (plan.travel[i] + (plan.travel[i + 1] - plan.travel[i]) * (x - i));
 }
 
 /** Which socket sits at twelve o'clock. */
@@ -51,22 +59,42 @@ export const socketAtTop = (angle: number): number => mod(Math.round(-angle / SO
 /** The shorter way from one pointer angle to the next. */
 export const angleDelta = (from: number, to: number): number => mod(to - from + 180, 360) - 180;
 
-/** Seconds for one click of the ring: `hold` is the dark wait before a good one, `after` the time to enjoy it. */
-export interface RevealBeat {
-  hold: number;
-  turn: number;
-  after: number;
+/** One notch of the ring; its socket lights on arrival. Speeds are degrees a second at both ends. */
+export interface RevealStep {
+  seconds: number;
+  enter: number;
+  leave: number;
 }
 
-export const REVEAL_BEATS: Record<ItemRarity, RevealBeat> = {
-  common: { hold: 0, turn: 0.2, after: 0.1 },
-  uncommon: { hold: 0, turn: 0.2, after: 0.16 },
-  rare: { hold: 0.08, turn: 0.24, after: 0.34 },
-  epic: { hold: 0.42, turn: 0.34, after: 0.85 },
+/** `before`: extra seconds creeping up to a good one, `after`: extra seconds leaving it, `speed`: share of the pace kept while it lights. */
+const ACCENT: Record<ItemRarity, { before: number; after: number; speed: number }> = {
+  common: { before: 0, after: 0, speed: 1 },
+  uncommon: { before: 0, after: 0.04, speed: 0.9 },
+  rare: { before: 0.12, after: 0.4, speed: 0.3 },
+  epic: { before: 0.5, after: 0.95, speed: 0.04 },
 };
+const FIRST_NOTCH_S = 0.2;
+const LAST_NOTCH_S = 0.36;
 
-/** Runs a little past the notch and settles, like a ratchet. */
-export function ratchet(u: number): number {
-  const x = Math.min(1, Math.max(0, u)) - 1;
-  return 1 + 2.4 * x * x * x + 1.4 * x * x;
+/** The ring never stops between lights: it goes on slowing from the spin, and lingers on the good ones. */
+export function planReveal(ring: readonly ItemRarity[]): RevealStep[] {
+  const pace = (i: number) => FIRST_NOTCH_S + (LAST_NOTCH_S - FIRST_NOTCH_S) * (i / Math.max(1, ring.length - 1));
+  const seconds = ring.map((rarity, i) => pace(i) + ACCENT[rarity].before + (i > 0 ? ACCENT[ring[i - 1]].after : 0));
+  // Entering a long notch too fast would mean overshooting it, so the ring eases off one notch earlier.
+  const limit = (i: number) => (3 * SOCKET_STEP) / seconds[i];
+  let enter = Math.min(SOCKET_STEP / FIRST_NOTCH_S, limit(0));
+  return ring.map((rarity, i) => {
+    const leave = i === ring.length - 1 ? 0 : Math.min((SOCKET_STEP / pace(i)) * ACCENT[rarity].speed, limit(i), limit(i + 1));
+    const step = { seconds: seconds[i], enter, leave };
+    enter = leave;
+    return step;
+  });
+}
+
+/** How far into the notch the ring is after `t` seconds, 0 to 1. Joins the steps without a jerk and never turns back. */
+export function notchShare({ seconds, enter, leave }: RevealStep, t: number): number {
+  const u = Math.min(1, Math.max(0, t / seconds));
+  // A curve through both ends with the given slopes; planReveal keeps them at 3 or less, above that it would overshoot.
+  const a = (enter * seconds) / SOCKET_STEP, b = (leave * seconds) / SOCKET_STEP;
+  return a * u + (3 - 2 * a - b) * u * u + (a + b - 2) * u * u * u;
 }

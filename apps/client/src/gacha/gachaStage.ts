@@ -6,7 +6,7 @@
 import type { ItemRarity } from '@moratorium/shared';
 import { markFrame } from '../game/frameRate';
 import { RING_SOCKETS, rarityColor, rarityRank, type GachaResult } from './gachaRules';
-import { LAUNCH_DEG, REVEAL_BEATS, SOCKET_STEP, angleDelta, planSpin, ratchet, socketAtTop, spinAngle, type SpinPlan } from './gachaWheel';
+import { LAUNCH_DEG, SOCKET_STEP, angleDelta, notchShare, planReveal, planSpin, socketAtTop, spinAngle, type RevealStep, type SpinPlan } from './gachaWheel';
 
 /** Lengths are shares of the picture's width, measured from the middle of the ring. Made by scripts/gacha-layers.mjs. */
 export interface MachineShape {
@@ -50,12 +50,24 @@ interface Particle {
   size: number;
   color: string;
   pull: number;
+  /** Falls at this speed-up, px/s². */
+  fall: number;
+  star: boolean;
+}
+
+/** A ring of light running out from a socket. */
+interface Wave {
+  socket: number;
+  at: number;
+  life: number;
+  reach: number;
+  color: string;
 }
 
 const TAU = Math.PI * 2;
 const RAD = Math.PI / 180;
 const ART_PX = 1100;
-const MAX_PARTICLES = 260;
+const MAX_PARTICLES = 320;
 const DESCEND_S = 1.7;
 const SWALLOW_S = 1.0;
 const CHARGE_S = 1.9;
@@ -158,6 +170,7 @@ export class GachaStage {
   private readonly blurRing: HTMLCanvasElement;
   private readonly glows = new Map<string, HTMLCanvasElement>();
   private readonly gems = new Map<string, HTMLCanvasElement>();
+  private readonly stars = new Map<string, HTMLCanvasElement>();
   private readonly rays = new Map<ItemRarity, HTMLCanvasElement>();
   private readonly particles: Particle[] = [];
   private readonly resize: ResizeObserver;
@@ -178,7 +191,8 @@ export class GachaStage {
   private direction: 1 | -1 = 1;
   private step = 0;
   private stepFrom = 0;
-  private stepLit = false;
+  private readonly steps: RevealStep[];
+  private readonly waves: Wave[] = [];
   /** Socket index → what it shows and since when. */
   private readonly lit: ({ rarity: ItemRarity; at: number } | null)[] = Array.from({ length: RING_SOCKETS }, () => null);
   private centerAt = -1;
@@ -196,6 +210,7 @@ export class GachaStage {
     this.art = options.art;
     this.result = options.result;
     this.calm = options.reducedMotion ?? false;
+    this.steps = planReveal(this.result.ring);
     this.blurRing = this.smearRing();
     this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(options.canvas);
@@ -250,7 +265,7 @@ export class GachaStage {
   private launch(direction: 1 | -1) {
     this.pointer = null;
     this.direction = direction;
-    this.spin = planSpin(this.angle, direction, this.calm ? 1.2 : 2.5, this.calm ? 1 : 4);
+    this.spin = planSpin(this.angle, direction, this.steps[0].enter, this.calm ? 1.2 : 2.1, this.calm ? 1 : 4);
     this.buzz(18);
     this.enter('spin');
   }
@@ -287,12 +302,13 @@ export class GachaStage {
       if (this.t >= SWALLOW_S) this.enter('turn');
     } else if (this.phase === 'spin' && this.spin) {
       this.angle = spinAngle(this.spin, this.t);
-      if (this.t >= this.spin.seconds) this.beginReveal();
+      if (this.t >= this.spin.seconds) this.beginReveal(this.t - this.spin.seconds);
     } else if (this.phase === 'reveal') {
       this.reveal();
     } else if (this.phase === 'center') {
       this.center(dt);
     }
+    this.twinkle(dt);
     if (dt > 0) this.speed = this.phase === 'spin' || this.phase === 'reveal' ? Math.abs(this.angle - before) / dt : 0;
     this.shake = Math.max(0, this.shake - dt * 2.2);
     this.flash = Math.max(0, this.flash - dt * 1.7);
@@ -309,6 +325,7 @@ export class GachaStage {
         p.vx += (lens.x - p.x) * p.pull * dt;
         p.vy += (lens.y - p.y) * p.pull * dt;
       }
+      p.vy += p.fall * dt;
       p.vx *= 1 - 1.6 * dt;
       p.vy *= 1 - 1.6 * dt;
       p.x += p.vx * dt;
@@ -316,40 +333,67 @@ export class GachaStage {
     }
   }
 
-  private beginReveal() {
-    // One notch short of the first light: each click of the ring then brings its socket to twelve o'clock.
+  /** `late`: time already past the end of the spin, carried over so the ring doesn't hitch. */
+  private beginReveal(late: number) {
     this.step = 0;
-    this.stepFrom = this.angle;
-    this.stepLit = false;
+    this.stepFrom = this.spin!.from + this.spin!.turn;
     this.enter('reveal');
+    this.t = late;
+    this.reveal();
   }
 
   private reveal() {
-    const rarity = this.result.ring[this.step];
-    const beat = REVEAL_BEATS[rarity];
-    this.angle = this.stepFrom + this.direction * SOCKET_STEP * ratchet((this.t - beat.hold) / beat.turn);
-    if (!this.stepLit && this.t >= beat.hold + beat.turn * 0.8) {
-      this.stepLit = true;
-      const end = this.stepFrom + this.direction * SOCKET_STEP;
-      this.lit[socketAtTop(end)] = { rarity, at: this.clock };
-      const x = this.mx;
-      const y = this.my - this.art.shape.orbit * this.S;
-      const rank = rarityRank(rarity);
-      this.burst(x, y, lightOf(rarity), [5, 9, 22, 60][rank], [0.25, 0.3, 0.5, 0.9][rank]);
-      this.shake = Math.max(this.shake, [0.08, 0.1, 0.25, 0.75][rank]);
-      this.buzz([6, 8, 20, 60][rank]);
-      if (rarity === 'epic') {
-        this.flash = 0.55;
-        this.flashColor = lightOf(rarity);
+    let step = this.steps[this.step];
+    while (this.t >= step.seconds) {
+      this.t -= step.seconds;
+      this.stepFrom += this.direction * SOCKET_STEP;
+      this.angle = this.stepFrom;
+      this.light(socketAtTop(this.angle), this.result.ring[this.step]);
+      this.step++;
+      if (this.step >= RING_SOCKETS) {
+        this.enter('center');
+        return;
       }
+      step = this.steps[this.step];
     }
-    if (this.t < beat.hold + beat.turn + beat.after) return;
-    this.angle = this.stepFrom + this.direction * SOCKET_STEP;
-    this.stepFrom = this.angle;
-    this.stepLit = false;
-    this.step++;
-    this.t = 0;
-    if (this.step >= RING_SOCKETS) this.enter('center');
+    this.angle = this.stepFrom + this.direction * SOCKET_STEP * notchShare(step, this.t);
+  }
+
+  private light(socket: number, rarity: ItemRarity) {
+    this.lit[socket] = { rarity, at: this.clock };
+    const { x, y } = this.socketAt(socket);
+    const rank = rarityRank(rarity);
+    const color = lightOf(rarity);
+    this.burst(x, y, color, [5, 9, 20, 44][rank], [0.25, 0.3, 0.45, 0.8][rank]);
+    this.shake = Math.max(this.shake, [0.08, 0.1, 0.3, 0.8][rank]);
+    this.buzz([6, 8, 24, 60][rank]);
+    if (rank < 2) return;
+    const epic = rarity === 'epic';
+    this.fountain(x, y, color, epic ? 46 : 20, epic ? 1.35 : 0.9);
+    for (let i = 0; i < (epic ? 3 : 1); i++) {
+      this.waves.push({ socket, at: this.clock + i * 0.16, life: epic ? 0.85 : 0.6, reach: epic ? 4.6 : 3, color });
+    }
+    if (epic) {
+      this.flash = 0.6;
+      this.flashColor = color;
+    }
+  }
+
+  /** Good sockets keep giving off little stars, wherever the ring carries them. */
+  private twinkle(dt: number) {
+    if (this.calm) return;
+    const r = this.art.shape.socket * this.S;
+    this.lit.forEach((lit, i) => {
+      const rank = lit ? rarityRank(lit.rarity) : 0;
+      if (!lit || rank < 2 || this.particles.length > MAX_PARTICLES * 0.7 || Math.random() > dt * (rank === 3 ? 13 : 5)) return;
+      const p = this.socketAt(i);
+      const a = Math.random() * TAU;
+      const far = r * (0.7 + Math.random() * 0.8);
+      this.particles.push({
+        x: p.x + Math.cos(a) * far, y: p.y + Math.sin(a) * far, vx: Math.cos(a) * r * 0.4, vy: Math.sin(a) * r * 0.4 - r * 0.5,
+        age: 0, life: 0.6 + Math.random() * 0.6, size: r * (0.16 + Math.random() * 0.2), color: lightOf(lit.rarity), pull: 0, fall: 0, star: true,
+      });
+    });
   }
 
   private center(dt: number) {
@@ -362,7 +406,7 @@ export class GachaStage {
         const a = (i * SOCKET_STEP + this.angle) * RAD;
         this.particles.push({
           x: p.x, y: p.y, vx: Math.cos(a) * swirl, vy: Math.sin(a) * swirl, age: 0, life: 0.75,
-          size: this.S * 0.014, color: lightOf(this.lit[i]?.rarity ?? 'common'), pull: 26,
+          size: this.S * 0.014, color: lightOf(this.lit[i]?.rarity ?? 'common'), pull: 26, fall: 0, star: false,
         });
       }
       this.shake = Math.max(this.shake, clamp01(this.t / charge) * 0.4);
@@ -502,7 +546,7 @@ export class GachaStage {
     this.particles.push({
       x: this.orb.x + (Math.random() - 0.5) * r * 1.4, y: this.orb.y + (Math.random() - 0.5) * r,
       vx: (Math.random() - 0.5) * r, vy: -Math.random() * r * 1.5,
-      age: 0, life: 0.5 + Math.random() * 0.7, size: r * (0.15 + Math.random() * 0.2), color: this.art.light, pull: 0,
+      age: 0, life: 0.5 + Math.random() * 0.7, size: r * (0.15 + Math.random() * 0.2), color: this.art.light, pull: 0, fall: 0, star: false,
     });
   }
 
@@ -512,7 +556,20 @@ export class GachaStage {
       const v = (0.2 + Math.random() * 0.8) * power * this.S * 0.8;
       this.particles.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.4 + Math.random() * 0.8 * Math.max(0.6, power),
-        size: this.S * (0.006 + Math.random() * 0.012), color: Math.random() < 0.3 ? '#ffffff' : color, pull: 0,
+        size: this.S * (0.006 + Math.random() * 0.012), color: Math.random() < 0.3 ? '#ffffff' : color, pull: 0, fall: 0, star: false,
+      });
+    }
+  }
+
+  /** Stars thrown up out of a socket that fall back down. */
+  private fountain(x: number, y: number, color: string, count: number, power: number) {
+    const { S } = this;
+    for (let i = 0; i < (this.calm ? 0 : count) && this.particles.length < MAX_PARTICLES; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+      const v = (0.35 + Math.random() * 0.65) * power * S;
+      this.particles.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.7 + Math.random() * 0.7,
+        size: S * (0.015 + Math.random() * 0.02), color: Math.random() < 0.25 ? '#ffffff' : color, pull: 0, fall: S * 1.9, star: true,
       });
     }
   }
@@ -528,6 +585,12 @@ export class GachaStage {
   private gem(color: string) {
     let c = this.gems.get(color);
     if (!c) this.gems.set(color, (c = makeGem(color)));
+    return c;
+  }
+
+  private star(color: string) {
+    let c = this.stars.get(color);
+    if (!c) this.stars.set(color, (c = makeRays(color, 4)));
     return c;
   }
 
@@ -608,6 +671,7 @@ export class GachaStage {
     if (art.front) this.stamp(art.front, this.mx, this.my, S, entered);
     this.drawInvitation();
     this.drawSockets(blur);
+    this.drawWaves();
     this.drawLens();
     g.translate(0, -rise);
 
@@ -615,7 +679,11 @@ export class GachaStage {
     g.globalCompositeOperation = 'lighter';
     for (const p of this.particles) {
       const left = 1 - p.age / p.life;
-      this.stamp(this.glow(p.color), p.x, p.y, p.size * 5 * (0.5 + left * 0.5), left);
+      if (p.star) {
+        const blink = 0.65 + 0.35 * Math.sin(p.age * 17 + p.size * 9);
+        this.stamp(this.glow(p.color), p.x, p.y, p.size * 3.6, left * 0.6);
+        this.stamp(this.star(p.color), p.x, p.y, p.size * 6 * blink * (0.4 + left * 0.6), Math.min(1, left * 2));
+      } else this.stamp(this.glow(p.color), p.x, p.y, p.size * 5 * (0.5 + left * 0.5), left);
     }
     g.restore();
 
@@ -717,15 +785,12 @@ export class GachaStage {
         this.arc(art.shape.orbit + ((i % 5) / 2 - 1) * wide, a, a + 0.5 + (i % 3) * 0.3, blur * 0.5, S * 0.0028);
       }
     }
-    // The next good one flickers before the ring moves.
-    if (this.phase === 'reveal' && !this.stepLit) {
-      const rarity = this.result.ring[this.step];
-      const hold = REVEAL_BEATS[rarity].hold;
-      if (hold > 0.2 && this.t < hold) {
-        const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));
-        g.globalCompositeOperation = 'lighter';
-        this.stamp(this.glow('#ffffff'), p.x, p.y, size * (1.2 + this.t), (0.4 + 0.4 * Math.sin(this.t * 60)) * (this.t / hold));
-      }
+    // An epic glimmers while it creeps up to the top.
+    if (this.phase === 'reveal' && this.result.ring[this.step] === 'epic') {
+      const near = clamp01(this.t / this.steps[this.step].seconds);
+      const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow('#ffffff'), p.x, p.y, size * (1.1 + near * 0.9), (0.55 + 0.45 * Math.sin(this.t * 48)) * near * near);
     }
     for (let i = 0; i < RING_SOCKETS; i++) {
       const lit = this.lit[i];
@@ -734,14 +799,38 @@ export class GachaStage {
       const age = this.clock - lit.at;
       const on = easeOut(age / 0.25);
       const pop = 1 + 0.35 * (1 - easeOut(age / 0.45));
+      // The good ones swell out of their socket and settle back.
+      const swell = this.calm ? 1 : 1 + [0, 0, 0.28, 0.5][rarityRank(lit.rarity)] * (1 - easeInOut(age / 0.55));
       const color = lightOf(lit.rarity);
       const rank = rarityRank(lit.rarity);
       const breath = 0.88 + 0.12 * Math.sin(this.clock * 2.6 + i);
       g.globalCompositeOperation = 'source-over';
-      this.stamp(this.gem(color), p.x, p.y, size, on);
+      this.stamp(this.gem(color), p.x, p.y, size * swell, on);
       g.globalCompositeOperation = 'lighter';
       this.stamp(this.glow(color), p.x, p.y, size * (1.7 + rank * 0.35) * pop, on * (0.35 + rank * 0.14) * breath);
-      if (RAY_POINTS[lit.rarity]) this.stamp(this.ray(lit.rarity), p.x, p.y, size * (rank === 3 ? 2.9 : 1.9) * pop, on * 0.85 * breath, this.clock * (this.calm ? 0 : 0.35));
+      if (RAY_POINTS[lit.rarity]) this.stamp(this.ray(lit.rarity), p.x, p.y, size * (rank === 3 ? 2.9 : 1.9) * pop * swell * swell, on * 0.85 * breath, this.clock * (this.calm ? 0 : 0.35));
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  private drawWaves() {
+    const { g } = this;
+    g.globalCompositeOperation = 'lighter';
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const w = this.waves[i];
+      const k = (this.clock - w.at) / w.life;
+      if (k >= 1) this.waves.splice(i, 1);
+      if (k <= 0 || k >= 1) continue;
+      const p = this.socketAt(w.socket);
+      const r = this.art.shape.socket * this.S;
+      for (const [width, color, alpha] of [[0.34, w.color, 0.5], [0.1, '#ffffff', 0.9]] as const) {
+        g.globalAlpha = alpha * (1 - k);
+        g.strokeStyle = color;
+        g.lineWidth = r * width * (1 - k * 0.7);
+        g.beginPath();
+        g.arc(p.x, p.y, r * lerp(1, w.reach, easeOut(k)), 0, TAU);
+        g.stroke();
+      }
     }
     g.globalCompositeOperation = 'source-over';
   }

@@ -37,6 +37,7 @@ import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
 import { FieldFloors } from './fieldFloors';
 import type { FarmHost } from './farmTypes';
+import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
 import { createProceduralFieldTexture } from './mineVisuals';
@@ -213,6 +214,8 @@ export class Field25DScene implements PlazaSceneController {
   /** Floors, light and air of fields that are built from a layout. */
   private floors: FieldFloors | null = null;
   private fadeEl: HTMLDivElement | null = null;
+  private minimapBase: MinimapBase | null = null;
+  private minimapFloor = -1;
   private fieldTime = 0;
   private inputPaused = false;
   private camTargetX = 0;
@@ -2051,6 +2054,24 @@ export class Field25DScene implements PlazaSceneController {
         p.labelEl.style.visibility = 'hidden';
       }
     }
+  }
+
+  public getMinimap(): MinimapView | null {
+    const self = this.selfActor;
+    if (!self || this.destroyed) return null;
+    const floor = this.floors?.index ?? 0;
+    if (!this.minimapBase || this.minimapFloor !== floor) {
+      this.minimapBase = fieldMinimapBase(this.map, floor);
+      this.minimapFloor = floor;
+    }
+    const spots: MinimapSpot[] = [];
+    const add = (mark: MinimapSpot['mark'], list: Iterable<{ x: number; z: number }>) => {
+      for (const { x, z } of list) if (this.onThisFloor(x, z)) spots.push({ x, z, mark });
+    };
+    add('plot', this.farmCtrl?.ownPlots() ?? []);
+    add('resource', this.mineCtrl?.spots() ?? []);
+    for (const actor of this.actors.values()) if (actor !== self && actor.visible) add(actor.isNpc ? 'npc' : 'player', [actor]);
+    return { base: this.minimapBase, self, spots };
   }
 
   /** Lightweight debug snapshot used by dev QA inspection. */

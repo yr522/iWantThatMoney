@@ -45,6 +45,8 @@ import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, ga
 import type { FieldMapDef, GatherActivity, LifeSkillId } from '@moratorium/shared';
 import type { MiningHudSnapshot } from '../game/mineController';
 import type { FishingHudSnapshot } from '../game/fishingController';
+import { MiniMap } from './MiniMap';
+import type { MinimapView } from '../game/minimap';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
 import { formatLeft, useNow } from './time';
@@ -58,6 +60,14 @@ export interface InnStay {
 }
 
 const RoomLeft: React.FC<{ stay: InnStay }> = ({ stay }) => <>{formatLeft(Math.max(0, stay.endsAt - useNow(1000)))} 남음</>;
+
+type LifeFieldId = Exclude<FieldMapId, 'solaris_plaza'>;
+const LIFE_FIELDS: { id: LifeFieldId; label: string; short?: string; icon: React.ReactNode }[] = [
+  { id: 'solaris_mine', label: '채굴 광산', short: '광산', icon: <Pickaxe /> },
+  { id: 'solaris_lumber', label: '벌목장', icon: <Trees /> },
+  { id: 'solaris_farm', label: '농장', icon: <Sprout /> },
+  { id: 'solaris_fishing', label: '낚시터', icon: <Fish /> },
+];
 
 interface Props {
   profile: CharacterProfile;
@@ -104,7 +114,8 @@ interface Props {
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
   fishingHud: FishingHudSnapshot | null;
-  onEnterLifeField: (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm' | 'solaris_fishing') => void;
+  getMinimap: () => MinimapView | null;
+  onEnterLifeField: (fieldId: LifeFieldId) => void;
   onLeaveMine: () => void;
   /** Opens the 생활 면허첩 (docs/31), on the licence of the field the player is in. */
   onOpenLicense: (skill: LifeSkillId) => void;
@@ -309,6 +320,7 @@ export const PlazaHUD: React.FC<Props> = ({
   activeFieldId,
   miningHud,
   fishingHud,
+  getMinimap,
   onEnterLifeField,
   onLeaveMine,
   onOpenLicense,
@@ -325,7 +337,6 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
   /** The licence the 생활 면허 button opens on: the field's own, or mining in the plaza. */
   const licenseSkill: LifeSkillId = lifeSkill ?? 'mining';
-  const inPlaza = activeFieldId === 'solaris_plaza' && !innRoom;
   const [chatInput, setChatInput] = useState('');
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [emoteOpen, setEmoteOpen] = useState(false);
@@ -338,7 +349,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const utilToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const lifeToggleRef = useRef<HTMLButtonElement | null>(null);
-  // 생활 popover: close on outside pointerdown, Escape (restoring focus), or when leaving mobile plaza.
+  // 생활 popover: close on outside pointerdown, Escape (restoring focus), or when the place or the layout changes.
   useEffect(() => {
     if (!lifeOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -359,8 +370,8 @@ export const PlazaHUD: React.FC<Props> = ({
     };
   }, [lifeOpen]);
   useEffect(() => {
-    if (!inPlaza || isDesktop) setLifeOpen(false);
-  }, [inPlaza, isDesktop]);
+    setLifeOpen(false);
+  }, [activeFieldId, innRoom, isDesktop]);
 
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const cls = STARTER_CLASSES[profile.classId];
@@ -536,50 +547,72 @@ export const PlazaHUD: React.FC<Props> = ({
       {/* ================= PC / landscape (≥ md) ================= */}
       {isDesktop ? (
         <div>
-          {/* Top-left: character frame */}
-          <section aria-label="캐릭터 정보" className="ph-profile ui-panel pointer-events-auto">
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              className="ph-profile-btn"
-              aria-label={`내 정보 열기 · Lv.${profile.level} ${profile.nickname}`}
-            >
-              <div className="ph-portrait">
-                <div>
-                  <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+          {/* Top-left: character frame, quest tracker below it */}
+          <div className="ph-left">
+            <section aria-label="캐릭터 정보" className="ph-profile ui-panel pointer-events-auto">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="ph-profile-btn"
+                aria-label={`내 정보 열기 · Lv.${profile.level} ${profile.nickname}`}
+              >
+                <div className="ph-portrait">
+                  <div>
+                    <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+                  </div>
                 </div>
+                <div className="flex-1 min-w-0">
+                  <div className="ph-name">
+                    <b>Lv.{profile.level}</b>
+                    {profile.nickname}
+                  </div>
+                  <div className="ph-class">
+                    {profile.advancedClass ?? cls.name}
+                    <span className="ph-power"> · 전투력 <b>{combatPower.toLocaleString()}</b></span>
+                  </div>
+                </div>
+              </button>
+              <div
+                className="ph-exp ui-track"
+                role="progressbar"
+                aria-label="경험치"
+                aria-valuenow={expPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span style={{ width: `${expPct}%` }} />
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="ph-name">
-                  <b>Lv.{profile.level}</b>
-                  {profile.nickname}
-                </div>
-                <div className="ph-class">
-                  {profile.advancedClass ?? cls.name}
-                  <span className="ph-power"> · 전투력 <b>{combatPower.toLocaleString()}</b></span>
-                </div>
-              </div>
-            </button>
-            <div
-              className="ph-exp ui-track"
-              role="progressbar"
-              aria-label="경험치"
-              aria-valuenow={expPct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <span style={{ width: `${expPct}%` }} />
-            </div>
-            {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
-          </section>
+              {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
+            </section>
+            {!compactHud && (
+              <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
+                <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
+                  <ScrollText />
+                  퀘스트
+                  {claimableQuests > 0 && <span className="ui-dot" />}
+                </button>
+                {trackedQuests.length > 0 ? (
+                  <ul>
+                    {trackedQuests.map((r) => (
+                      <li key={r.def.id} className={r.done ? 'is-done' : undefined}>
+                        <span className="ph-q-box" />
+                        <span className="ph-q-title">{r.def.title}</span>
+                        <span className="ph-q-count">{r.done ? '완료' : `${r.current}/${r.def.target}`}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="ph-quest-empty">진행 중인 퀘스트가 없습니다.</div>
+                )}
+              </section>
+            )}
+          </div>
 
           {/* Top-center: borrowed-day pill */}
           {inLifeField ? (
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
               <span>{lifeFieldName}</span>
-              <button type="button" onClick={() => onOpenLicense(licenseSkill)} style={{ minHeight: 44, minWidth: 44 }}>생활 면허</button>
               <button type="button" onClick={onLeaveMine} style={{ minHeight: 44, minWidth: 44 }}>광장으로</button>
-              {hunt && <button type="button" onClick={onEnterDungeon} style={{ minHeight: 44 }}>전투 중 <HuntTime hunt={hunt} /></button>}
             </div>
           ) : innRoom ? (
             <div className="ph-time ph-room-left ui-panel pointer-events-auto">
@@ -623,33 +656,11 @@ export const PlazaHUD: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Right: quest tracker + content entry */}
+          {/* Right: minimap + content entry, the same in every field */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
           {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
-          {!inLifeField && (
-          <div className="ph-right pointer-events-auto">
-            {!compactHud && (
-              <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
-                <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
-                  <ScrollText />
-                  퀘스트
-                  {claimableQuests > 0 && <span className="ui-dot" />}
-                </button>
-                {trackedQuests.length > 0 ? (
-                  <ul>
-                    {trackedQuests.map((r) => (
-                      <li key={r.def.id} className={r.done ? 'is-done' : undefined}>
-                        <span className="ph-q-box" />
-                        <span className="ph-q-title">{r.def.title}</span>
-                        <span className="ph-q-count">{r.done ? '완료' : `${r.current}/${r.def.target}`}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="ph-quest-empty">진행 중인 퀘스트가 없습니다.</div>
-                )}
-              </section>
-            )}
+          <div className="ph-right">
+            {!innRoom && <MiniMap getView={getMinimap} />}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
               <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords />} />
               {hunt ? <span>전투 중 <HuntTime hunt={hunt} /></span> : '일던 자동사냥'}
@@ -658,25 +669,22 @@ export const PlazaHUD: React.FC<Props> = ({
               <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
               보스 레이드
             </button>
-            {inPlaza && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <button type="button" onClick={() => onEnterLifeField('solaris_mine')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
-                  <Pickaxe />
-                  채굴 광산
-                </button>
-                <button type="button" onClick={() => onEnterLifeField('solaris_lumber')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
-                  <Trees />
-                  벌목장
-                </button>
-                <button type="button" onClick={() => onEnterLifeField('solaris_farm')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
-                  <Sprout />
-                  농장
-                </button>
-                <button type="button" onClick={() => onEnterLifeField('solaris_fishing')} className="ph-cta-sub ui-btn-sub" style={{ minHeight: 44, minWidth: 44 }}>
-                  <Fish />
-                  낚시터
-                </button>
-                <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ph-cta-sub ui-btn-sub col-span-2" style={{ minHeight: 44, minWidth: 44 }}>
+            {!innRoom && (
+              <div className="ph-life-links">
+                {LIFE_FIELDS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onEnterLifeField(f.id)}
+                    disabled={f.id === activeFieldId}
+                    aria-current={f.id === activeFieldId ? 'location' : undefined}
+                    className="ph-cta-sub ui-btn-sub"
+                  >
+                    {f.icon}
+                    {(compactHud && f.short) || f.label}
+                  </button>
+                ))}
+                <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ph-cta-sub ui-btn-sub is-wide">
                   <BookMarked />
                   생활 면허
                 </button>
@@ -684,7 +692,6 @@ export const PlazaHUD: React.FC<Props> = ({
             )}
             <EventBanner profile={profile} onOpen={onOpenEvents} className="ph-event-banner" />
           </div>
-          )}
 
           <div className="ph-bottom">
             {/* Bottom-left: chat (full panel, or one-line preview on short landscape) */}
@@ -814,7 +821,7 @@ export const PlazaHUD: React.FC<Props> = ({
         <div className="text-ui-text">
           {/* Top row: profile + time / channel */}
           <div className="absolute inset-x-3 top-3 grid grid-cols-[1fr_92px] items-start gap-1.5">
-            <section aria-label="캐릭터 정보" className="ui-panel pointer-events-auto row-span-2 p-2.5">
+            <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto row-span-2 p-2.5">
               <div className="flex items-center gap-2.5">
                 <div className="w-12 h-12 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
                   <div className="scale-[0.95] translate-y-1">
@@ -887,7 +894,8 @@ export const PlazaHUD: React.FC<Props> = ({
                 CH.{currentChannel}
               </button>
             )}
-            {!inLifeField && <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />}
+            {!innRoom && <MiniMap getView={getMinimap} className="col-start-2" />}
+            <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
           </div>
 
           {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
@@ -958,24 +966,21 @@ export const PlazaHUD: React.FC<Props> = ({
 
           {/* Bottom bar: [보스 / 일던 / 메뉴] ↔ horizontal menu strip */}
           <div className="pointer-events-auto absolute inset-x-3 bottom-3">
-            {lifeOpen && inPlaza && !mobileMenuOpen && (
+            {lifeOpen && !innRoom && !mobileMenuOpen && (
               <div data-life-popover className="ui-panel absolute inset-x-0 bottom-full mb-2 grid grid-cols-2 gap-1 p-1" role="region" aria-label="생활 필드">
-                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_mine'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
-                  <Pickaxe className="w-[18px] h-[18px]" />
-                  <span>채굴 광산</span>
-                </button>
-                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_lumber'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
-                  <Trees className="w-[18px] h-[18px]" />
-                  <span>벌목장</span>
-                </button>
-                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_farm'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
-                  <Sprout className="w-[18px] h-[18px]" />
-                  <span>농장</span>
-                </button>
-                <button type="button" onClick={() => { setLifeOpen(false); onEnterLifeField('solaris_fishing'); }} className="ui-btn-sub min-h-[48px] gap-1.5 text-[14px]">
-                  <Fish className="w-[18px] h-[18px]" />
-                  <span>낚시터</span>
-                </button>
+                {LIFE_FIELDS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => { setLifeOpen(false); onEnterLifeField(f.id); }}
+                    disabled={f.id === activeFieldId}
+                    aria-current={f.id === activeFieldId ? 'location' : undefined}
+                    className="ph-life-go ui-btn-sub"
+                  >
+                    {f.icon}
+                    <span>{f.label}</span>
+                  </button>
+                ))}
                 <button type="button" onClick={() => { setLifeOpen(false); onOpenLicense(licenseSkill); }} className="ui-btn-sub col-span-2 min-h-[48px] gap-1.5 text-[14px]">
                   <BookMarked className="w-[18px] h-[18px]" />
                   <span>생활 면허</span>
@@ -1001,30 +1006,16 @@ export const PlazaHUD: React.FC<Props> = ({
                 ))}
               </div>
             ) : (
-              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${inLifeField ? (hunt ? 'grid-cols-4' : 'grid-cols-3') : inPlaza ? 'grid-cols-4' : 'grid-cols-3'}`}>
-                {inLifeField && (
-                  <button type="button" onClick={onLeaveMine} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
-                    <Sun className="w-[18px] h-[18px]" />
-                    <span>광장으로</span>
-                  </button>
-                )}
-                {inLifeField && (
-                  <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
-                    <BookMarked className="w-[18px] h-[18px]" />
-                    <span>면허</span>
-                  </button>
-                )}
-                {!inLifeField && <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+              <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${innRoom ? 'grid-cols-3' : 'grid-cols-4'}`}>
+                <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
                   <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px]" />} />
                   <span>보스</span>
-                </button>}
-                {(!inLifeField || hunt) && (
-                  <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
-                    <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
-                    {hunt ? <span className="leading-tight text-center">전투 중<br /><HuntTime hunt={hunt} /></span> : <span>일던</span>}
-                  </button>
-                )}
-                {inPlaza && (
+                </button>
+                <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
+                  <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />
+                  {hunt ? <span className="leading-tight text-center">전투 중<br /><HuntTime hunt={hunt} /></span> : <span>일던</span>}
+                </button>
+                {!innRoom && (
                   <button
                     type="button"
                     data-life-toggle

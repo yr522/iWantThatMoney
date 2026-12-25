@@ -158,6 +158,11 @@ export class FarmController {
 
   // ───────────── Build ─────────────
 
+  /** Middles of the plots this player owns. */
+  ownPlots(): { x: number; z: number }[] {
+    return this.state?.plots.filter((p) => p.isMine).map((p) => FARM_PLOT_LAYOUT[p.plotIndex]) ?? [];
+  }
+
   private buildPlot(plotIndex: number, cx: number, cz: number): PlotVis {
     const frame = new THREE.Mesh(this.frameGeo, this.frameMats.empty);
     frame.position.set(cx, 0.015, cz);

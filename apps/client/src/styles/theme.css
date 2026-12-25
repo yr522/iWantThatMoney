@@ -50,6 +50,20 @@
   --ui-success: var(--theme-success);
   --ui-scrim: color-mix(in srgb, var(--theme-sub) 45%, transparent);
   --ui-shadow: 0 10px 26px -14px color-mix(in srgb, var(--theme-sub) 60%, transparent);
+  /* Minimap (docs/32-minimap.md): a map drawn on the ledger paper. */
+  --map-wall: color-mix(in srgb, var(--theme-main) 48%, var(--theme-sub));
+  --map-ground: color-mix(in srgb, var(--theme-main) 93%, var(--theme-sub));
+  --map-path: var(--theme-main);
+  --map-soil: #C9AE86;
+  --map-water: #9DBAC6;
+  --map-building: color-mix(in srgb, var(--theme-main) 30%, var(--theme-sub));
+  --map-self: var(--theme-sub);
+  --map-player: #2F6FA8;
+  --map-npc: #6B4E9B;
+  --map-resource: #C77A12;
+  --map-passage: var(--theme-success);
+  --map-plot: #D9A514;
+  --map-halo: var(--theme-main);
   /* Ledger rule: a hairline drawn inside the border, like a printed form. */
   --ui-inner-rule: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px var(--ui-line);
   --ui-radius: 4px;

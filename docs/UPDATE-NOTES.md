@@ -1,9 +1,20 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-24 · 캐릭터 삭제 제한. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 필드 미니맵. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
+
+### 2026-12-25 · 필드 미니맵과 어디서나 같은 오른쪽 메뉴 (`work/minimap`)
+
+> 작업 브랜치 `work/minimap` (`86c3f89` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. DB·서버·확률·수치 변경 없음. 설명: [32-minimap.md](./32-minimap.md).
+
+- **미니맵**: 광장과 생활 필드 네 곳 오른쪽 위에 항상 보인다. 내 주변을 보여 주고, 누르면 전체 지도로 바뀐다. 나·다른 유저·NPC·광맥과 나무·통로·내 밭을 표시한다. 맵 데이터로 그려서 맵이 바뀌면 함께 바뀐다.
+- **퀘스트 칸**: 오른쪽에서 왼쪽 위 캐릭터 정보 아래로 옮겼다(PC). 생활 필드에서도 보인다. 작은 화면과 휴대폰에서는 전처럼 메뉴에서 연다.
+- **오른쪽 메뉴**: 자동사냥, 보스 레이드, 생활 필드 이동, 생활 면허, 이벤트가 생활 필드에서도 보인다. 광장을 거치지 않고 다른 생활 필드로 바로 간다. 휴대폰 아래 메뉴도 모든 필드에서 같다.
+- **보스 레이드에서 돌아올 때**: 생활 필드에서 보스에 들어갔다 나오면 광장으로 가던 것을 있던 필드로 돌아오게 고쳤다. 나가기 버튼과 안내 글도 있던 곳에 맞췄다.
+- **코드**: 새 `minimap.ts`·`MiniMap.tsx`, `PlazaHUD.tsx`, `BossRaidHUD.tsx`, `App.tsx`, `Field25DScene.ts`, `PlazaScene.ts`, `mineController.ts`, `farmController.ts`, `plaza-hud.css`, `theme.css`.
+- **검증**: 서버 115, 클라이언트 77 테스트와 스크립트 테스트 9개 통과, 비공개용 빌드 통과. 로컬 서버에서 두 명으로 서로의 점, 필드 간 이동, 자동사냥과 보스 레이드 후 복귀를 확인했다. 실제 휴대폰에서는 확인하지 않았다.
 
 ### 2026-12-25 · 생활 필드 밀도 · 농사 면허 효과 · 생활 면허첩 (`work/life-density-and-license`)
 

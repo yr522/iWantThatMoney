@@ -167,6 +167,8 @@ interface MiningSession {
   targetCenter: number;
   /** One judgement per cycle; further input is ignored until the next cycle. */
   resolved: boolean;
+  /** Cursor position (0..1) captured at judgement so the needle freezes where the player hit. */
+  resolvedCursor: number | null;
   /** When the next cycle may start. */
   nextCycleAtMs: number;
 }
@@ -492,6 +494,7 @@ export class MineFieldController {
       windowMs: Math.min(TIMING_WINDOW_MAX_MS, swingIntervalMs * TIMING_WINDOW_SHARE),
       targetCenter: rollGatherTargetCenter(),
       resolved: false,
+      resolvedCursor: null,
       nextCycleAtMs: firstAt + swingIntervalMs,
     };
     this.emitHud();
@@ -519,6 +522,7 @@ export class MineFieldController {
   private resolveSwing(node: NodeVis, s: MiningSession, now: number, cursor01: number | null) {
     const { grade } = judgeGatherTiming(cursor01, s.targetCenter, this.lifeLevel);
     s.resolved = true;
+    s.resolvedCursor = cursor01;
     s.nextCycleAtMs = Math.max(s.cycleStartMs + s.swingIntervalMs, now + s.swingIntervalMs * MIN_HIT_SPACING_SHARE);
     this.swing(node, now, this.lastSelf.x, this.lastSelf.z, grade);
   }
@@ -530,6 +534,7 @@ export class MineFieldController {
       s.cycleStartMs = now;
       s.targetCenter = rollGatherTargetCenter();
       s.resolved = false;
+      s.resolvedCursor = null;
       s.nextCycleAtMs = now + s.swingIntervalMs;
       return;
     }
@@ -702,16 +707,22 @@ export class MineFieldController {
   private buildBar(): TimingBar {
     const root = document.createElement('div');
     // The padding makes the bar easy to hit with a thumb; a tap anywhere in it counts.
-    root.style.cssText = 'position:absolute;left:0;top:0;padding:12px;pointer-events:auto;touch-action:none;cursor:pointer;visibility:hidden;will-change:transform;';
+    root.style.cssText = 'position:absolute;left:0;top:0;padding:14px;pointer-events:auto;touch-action:none;cursor:pointer;visibility:hidden;will-change:transform;';
     const track = document.createElement('div');
-    track.style.cssText = 'position:relative;width:136px;height:14px;background:var(--ui-panel-solid,#F4F1EA);border:2px solid var(--ui-text,#1E1E1E);box-sizing:border-box;overflow:hidden;';
+    track.style.cssText = 'position:relative;width:168px;height:18px;background:var(--ui-text,#1E1E1E);border:2px solid var(--ui-panel-solid,#F4F1EA);box-shadow:0 0 0 2px var(--ui-text,#1E1E1E),0 4px 12px rgba(0,0,0,0.45);box-sizing:border-box;overflow:visible;';
+    const zones = document.createElement('div');
+    zones.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;';
     const good = document.createElement('div');
-    good.style.cssText = 'position:absolute;top:0;bottom:0;background:var(--ui-line-strong,rgba(30,30,30,.55));';
+    good.style.cssText = 'position:absolute;top:0;bottom:0;background:color-mix(in srgb, var(--ui-success,#3E7A55) 75%, #8FF0A4);';
     const perfect = document.createElement('div');
-    perfect.style.cssText = 'position:absolute;top:0;bottom:0;background:var(--ui-text,#1E1E1E);';
+    perfect.style.cssText = 'position:absolute;top:0;bottom:0;background:linear-gradient(180deg, #FFE885 0%, var(--map-plot,#D9A514) 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.75);';
     const cursor = document.createElement('div');
-    cursor.style.cssText = 'position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:var(--ui-accent,#8B6914);box-shadow:0 0 0 1px var(--ui-panel-solid,#F4F1EA);';
-    track.append(good, perfect, cursor);
+    cursor.style.cssText = 'position:absolute;top:-5px;bottom:-5px;width:4px;margin-left:-2px;background:#FFFFFF;border:1px solid var(--ui-text,#1E1E1E);box-shadow:0 0 6px rgba(255,255,255,0.95);pointer-events:none;';
+    const pointer = document.createElement('div');
+    pointer.style.cssText = 'position:absolute;top:-7px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #FFFFFF;filter:drop-shadow(0 0 1px #1E1E1E);pointer-events:none;';
+    cursor.appendChild(pointer);
+    zones.append(good, perfect);
+    track.append(zones, cursor);
     root.appendChild(track);
     root.addEventListener('pointerdown', (ev) => {
       ev.stopPropagation();
@@ -730,7 +741,9 @@ export class MineFieldController {
     const s = this.session;
     const node = s ? this.nodes.get(s.nodeId) : null;
     if (!s || !node) return this.hideBar();
-    const top = project(node.state.xWorld, getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld) + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, cssW, cssH);
+    // Logging trees are 4.5-5.9m tall, so anchoring at chest height keeps the bar inside the player's camera view.
+    const anchorHeight = this.activity === 'logging' ? 2.1 : GATHER_NODES[node.state.tier].heightWorld + 0.2;
+    const top = project(node.state.xWorld, getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld) + anchorHeight, node.state.zWorld, cssW, cssH);
     if (!top) return this.hideBar();
     const bar = (this.bar ??= this.buildBar());
     const { perfectHalf, goodHalf } = gatherTimingZone(this.lifeLevel);
@@ -746,12 +759,14 @@ export class MineFieldController {
       place(bar.good, goodHalf);
       place(bar.perfect, perfectHalf);
     }
-    const cursor = s.resolved || now < s.cycleStartMs ? (s.resolved ? 1 : 0) : Math.min(1, (now - s.cycleStartMs) / s.windowMs);
+    const cursor = s.resolved ? (s.resolvedCursor ?? 1) : now < s.cycleStartMs ? 0 : Math.min(1, (now - s.cycleStartMs) / s.windowMs);
     bar.cursor.style.left = `${(cursor * 100).toFixed(2)}%`;
-    bar.cursor.style.opacity = s.resolved ? '0.35' : '1';
+    bar.cursor.style.opacity = s.resolved ? '0.65' : '1';
     bar.root.style.visibility = 'visible';
-    // Above the name and HP bar of the node (about 56px of them).
-    bar.root.style.transform = `translate3d(${top.sx.toFixed(1)}px, ${(top.sy - 52).toFixed(1)}px, 0) translate(-50%, -100%)`;
+    const yOffset = this.activity === 'logging' ? 12 : 52;
+    const sx = Math.max(104, Math.min(cssW - 104, top.sx));
+    const sy = Math.max(76, Math.min(cssH - 96, top.sy - yOffset));
+    bar.root.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
     bar.root.style.zIndex = String(Math.round((1 - top.depth) * 1000) + 700);
   }
 

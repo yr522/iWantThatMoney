@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "build:private": "tsc && vite build --mode private",
     "preview": "vite preview --port 4173",
-    "test": "node --import tsx --test test/saveQueue.test.ts test/huntEngine.test.ts test/statBreakdown.test.ts test/characterActions.test.ts test/lifeDensityAndFarm.test.ts test/minimap.test.ts test/fieldShadows.test.ts test/witchCombat.test.ts test/cupidCombat.test.ts test/priestCombat.test.ts test/classMigration.test.ts test/huntRoadside.test.ts test/shaderKeeper.test.ts test/frameRate.test.ts test/graphicsQuality.test.ts test/planarMirror.test.ts test/mailHuntPolicy.test.ts test/lifeMinigame.test.ts"
+    "test": "node --import tsx --test test/saveQueue.test.ts test/huntEngine.test.ts test/statBreakdown.test.ts test/characterActions.test.ts test/lifeDensityAndFarm.test.ts test/minimap.test.ts test/fieldShadows.test.ts test/witchCombat.test.ts test/cupidCombat.test.ts test/priestCombat.test.ts test/classMigration.test.ts test/huntRoadside.test.ts test/shaderKeeper.test.ts test/frameRate.test.ts test/graphicsQuality.test.ts test/planarMirror.test.ts test/mailHuntPolicy.test.ts test/lifeMinigame.test.ts test/gachaWheel.test.ts"
   },
   "dependencies": {
     "@moratorium/shared": "*",

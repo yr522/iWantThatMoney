@@ -1,0 +1,823 @@
+/**
+ * The draw machine: an orb comes down, the player puts it in the slot and turns the ring, the ten sockets light
+ * up one by one and the big one in the middle last. Drawn on its own 2D canvas laid over the game, so it needs no
+ * third WebGL context on phones. The outcome is decided before the stage starts; nothing here changes it.
+ */
+import type { ItemRarity } from '@moratorium/shared';
+import { markFrame } from '../game/frameRate';
+import { RING_SOCKETS, rarityColor, rarityRank, type GachaResult } from './gachaRules';
+import { LAUNCH_DEG, REVEAL_BEATS, SOCKET_STEP, angleDelta, planSpin, ratchet, socketAtTop, spinAngle, type SpinPlan } from './gachaWheel';
+
+/** Lengths are shares of the picture's width, measured from the middle of the ring. Made by scripts/gacha-layers.mjs. */
+export interface MachineShape {
+  orbit: number;
+  socket: number;
+  inner: number;
+  outer: number;
+  lens: { x: number; y: number; r: number };
+  slot: { x: number; y: number };
+  top: number;
+  bottom: number;
+}
+
+export interface MachineArt {
+  shape: MachineShape;
+  frame: CanvasImageSource;
+  ring: CanvasImageSource;
+  /** Parts of the frame that hang over the ring. */
+  front?: CanvasImageSource;
+  /** Colour of the orb and of the machine's own light. */
+  light: string;
+}
+
+export type GachaPhase = 'descend' | 'insert' | 'swallow' | 'turn' | 'spin' | 'reveal' | 'center' | 'done';
+
+export interface GachaStageOptions {
+  canvas: HTMLCanvasElement;
+  art: MachineArt;
+  result: GachaResult;
+  reducedMotion?: boolean;
+  onPhase?: (phase: GachaPhase) => void;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+  size: number;
+  color: string;
+  pull: number;
+}
+
+const TAU = Math.PI * 2;
+const RAD = Math.PI / 180;
+const ART_PX = 1100;
+const MAX_PARTICLES = 260;
+const DESCEND_S = 1.7;
+const SWALLOW_S = 1.0;
+const CHARGE_S = 1.9;
+const AFTERGLOW_S = 1.7;
+
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const easeOut = (t: number) => 1 - (1 - clamp01(t)) ** 3;
+const easeIn = (t: number) => clamp01(t) ** 3;
+const easeInOut = (t: number) => {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+};
+
+function picture(size: number, draw: (g: CanvasRenderingContext2D, size: number) => void): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d')!, size);
+  return c;
+}
+
+const rgba = (hex: string, a: number) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+};
+
+/** Soft round light. */
+const makeGlow = (color: string) =>
+  picture(256, (g, s) => {
+    const r = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    r.addColorStop(0, rgba(color, 1));
+    r.addColorStop(0.18, rgba(color, 0.62));
+    r.addColorStop(0.45, rgba(color, 0.18));
+    r.addColorStop(1, rgba(color, 0));
+    g.fillStyle = r;
+    g.fillRect(0, 0, s, s);
+  });
+
+/** Lit glass that fills a socket: bright heart, coloured body, darker edge, a reflection on top. */
+const makeGem = (color: string) =>
+  picture(320, (g, s) => {
+    const c = s / 2;
+    g.beginPath();
+    g.arc(c, c, c - 1, 0, TAU);
+    g.clip();
+    const body = g.createRadialGradient(c, c * 1.12, 0, c, c, c);
+    body.addColorStop(0, '#ffffff');
+    body.addColorStop(0.2, rgba(color, 1));
+    body.addColorStop(0.72, rgba(color, 0.92));
+    body.addColorStop(1, rgba(color, 0.45));
+    g.fillStyle = body;
+    g.fillRect(0, 0, s, s);
+    const edge = g.createRadialGradient(c, c, c * 0.6, c, c, c);
+    edge.addColorStop(0, 'rgba(10,8,24,0)');
+    edge.addColorStop(1, 'rgba(10,8,24,.6)');
+    g.fillStyle = edge;
+    g.fillRect(0, 0, s, s);
+    const shine = g.createLinearGradient(0, s * 0.08, 0, s * 0.42);
+    shine.addColorStop(0, 'rgba(255,255,255,.75)');
+    shine.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = shine;
+    g.beginPath();
+    g.ellipse(c, s * 0.25, s * 0.31, s * 0.16, 0, 0, TAU);
+    g.fill();
+  });
+
+/** Long thin rays for the good ones. More points = higher grade, so the colour is not the only sign. */
+const makeRays = (color: string, points: number) =>
+  picture(512, (g, s) => {
+    g.translate(s / 2, s / 2);
+    for (let i = 0; i < points; i++) {
+      const long = i % 2 === 0 ? 0.49 : 0.32;
+      g.save();
+      g.rotate((i / points) * TAU);
+      const ray = g.createLinearGradient(0, 0, 0, -s * long);
+      ray.addColorStop(0, rgba('#ffffff', 0.95));
+      ray.addColorStop(0.25, rgba(color, 0.7));
+      ray.addColorStop(1, rgba(color, 0));
+      g.fillStyle = ray;
+      g.beginPath();
+      g.moveTo(-s * 0.016, 0);
+      g.lineTo(0, -s * long);
+      g.lineTo(s * 0.016, 0);
+      g.fill();
+      g.restore();
+    }
+  });
+
+/** Light adds up on the screen, and the epic yellow would turn to lemon, so its light starts from a deeper gold. */
+const lightOf = (rarity: ItemRarity) => (rarity === 'epic' ? '#ffa726' : rarityColor(rarity));
+
+const RAY_POINTS: Record<ItemRarity, number> = { common: 0, uncommon: 0, rare: 8, epic: 16 };
+
+export class GachaStage {
+  phase: GachaPhase = 'descend';
+  private readonly g: CanvasRenderingContext2D;
+  private readonly art: MachineArt;
+  private readonly result: GachaResult;
+  private readonly calm: boolean;
+  private readonly blurRing: HTMLCanvasElement;
+  private readonly glows = new Map<string, HTMLCanvasElement>();
+  private readonly gems = new Map<string, HTMLCanvasElement>();
+  private readonly rays = new Map<ItemRarity, HTMLCanvasElement>();
+  private readonly particles: Particle[] = [];
+  private readonly resize: ResizeObserver;
+
+  private W = 1;
+  private H = 1;
+  private S = 1;
+  private mx = 0;
+  private my = 0;
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private t = 0;
+
+  private angle = 0;
+  private speed = 0;
+  private spin: SpinPlan | null = null;
+  private direction: 1 | -1 = 1;
+  private step = 0;
+  private stepFrom = 0;
+  private stepLit = false;
+  /** Socket index → what it shows and since when. */
+  private readonly lit: ({ rarity: ItemRarity; at: number } | null)[] = Array.from({ length: RING_SOCKETS }, () => null);
+  private centerAt = -1;
+  private flash = 0;
+  private flashColor = '#ffffff';
+  private shake = 0;
+
+  private orb = { x: 0, y: 0 };
+  private hover = { x: 0, y: 0 };
+  private swallowFrom = { x: 0, y: 0 };
+  private pointer: { id: number; mode: 'orb' | 'ring'; lastAngle: number; turned: number; moved: number; x: number; y: number } | null = null;
+
+  constructor(private readonly options: GachaStageOptions) {
+    this.g = options.canvas.getContext('2d')!;
+    this.art = options.art;
+    this.result = options.result;
+    this.calm = options.reducedMotion ?? false;
+    this.blurRing = this.smearRing();
+    this.resize = new ResizeObserver(() => this.layout());
+    this.resize.observe(options.canvas);
+    this.layout();
+    const c = options.canvas;
+    c.addEventListener('pointerdown', this.onDown);
+    c.addEventListener('pointermove', this.onMove);
+    c.addEventListener('pointerup', this.onUp);
+    c.addEventListener('pointercancel', this.onCancel);
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+    options.onPhase?.('descend');
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.resize.disconnect();
+    const c = this.options.canvas;
+    c.removeEventListener('pointerdown', this.onDown);
+    c.removeEventListener('pointermove', this.onMove);
+    c.removeEventListener('pointerup', this.onUp);
+    c.removeEventListener('pointercancel', this.onCancel);
+  }
+
+  /** For the keyboard and for players who don't want to drag: does whatever the machine is waiting for. */
+  act() {
+    if (this.phase === 'insert') this.swallow();
+    else if (this.phase === 'turn') this.launch(1);
+  }
+
+  /** Straight to the end, with everything lit. */
+  skip() {
+    if (this.phase === 'done') return;
+    this.pointer = null;
+    this.enter('done');
+  }
+
+  // ---- flow ----
+
+  private enter(phase: GachaPhase) {
+    this.phase = phase;
+    this.t = 0;
+    this.options.onPhase?.(phase);
+  }
+
+  private swallow() {
+    this.swallowFrom = { ...this.orb };
+    this.pointer = null;
+    this.enter('swallow');
+  }
+
+  private launch(direction: 1 | -1) {
+    this.pointer = null;
+    this.direction = direction;
+    this.spin = planSpin(this.angle, direction, this.calm ? 1.2 : 2.5, this.calm ? 1 : 4);
+    this.buzz(18);
+    this.enter('spin');
+  }
+
+  private buzz(ms: number | number[]) {
+    if (!this.calm) navigator.vibrate?.(ms);
+  }
+
+  private advance(dt: number) {
+    this.t += dt;
+    const before = this.angle;
+    if (this.phase === 'descend') {
+      const k = easeOut(this.t / DESCEND_S);
+      const sway = Math.sin(this.t * 3.1) * (1 - k) * this.S * 0.05;
+      this.orb = { x: this.hover.x + sway, y: lerp(-this.S * 0.15, this.hover.y, k) };
+      if (this.t < DESCEND_S) this.trail(dt, 60);
+      else this.enter('insert');
+    } else if (this.phase === 'insert') {
+      if (this.pointer?.mode !== 'orb') {
+        const ease = 1 - Math.exp(-dt * 9);
+        this.orb.x = lerp(this.orb.x, this.hover.x, ease);
+        this.orb.y = lerp(this.orb.y, this.hover.y + Math.sin(this.clock * 2.4) * this.S * 0.008, ease);
+      }
+      this.trail(dt, 14);
+    } else if (this.phase === 'swallow') {
+      const slot = this.slot();
+      const k = easeInOut(this.t / 0.42);
+      this.orb = { x: lerp(this.swallowFrom.x, slot.x, k), y: lerp(this.swallowFrom.y, slot.y, k) };
+      if (this.t - dt < 0.42 && this.t >= 0.42) {
+        this.shake = 0.6;
+        this.buzz(30);
+        this.burst(slot.x, slot.y, this.art.light, 26, 0.5);
+      }
+      if (this.t >= SWALLOW_S) this.enter('turn');
+    } else if (this.phase === 'spin' && this.spin) {
+      this.angle = spinAngle(this.spin, this.t);
+      if (this.t >= this.spin.seconds) this.beginReveal();
+    } else if (this.phase === 'reveal') {
+      this.reveal();
+    } else if (this.phase === 'center') {
+      this.center(dt);
+    }
+    if (dt > 0) this.speed = this.phase === 'spin' || this.phase === 'reveal' ? Math.abs(this.angle - before) / dt : 0;
+    this.shake = Math.max(0, this.shake - dt * 2.2);
+    this.flash = Math.max(0, this.flash - dt * 1.7);
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.particles[i] = this.particles[this.particles.length - 1];
+        this.particles.pop();
+        continue;
+      }
+      if (p.pull) {
+        const lens = this.lens();
+        p.vx += (lens.x - p.x) * p.pull * dt;
+        p.vy += (lens.y - p.y) * p.pull * dt;
+      }
+      p.vx *= 1 - 1.6 * dt;
+      p.vy *= 1 - 1.6 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+
+  private beginReveal() {
+    // One notch short of the first light: each click of the ring then brings its socket to twelve o'clock.
+    this.step = 0;
+    this.stepFrom = this.angle;
+    this.stepLit = false;
+    this.enter('reveal');
+  }
+
+  private reveal() {
+    const rarity = this.result.ring[this.step];
+    const beat = REVEAL_BEATS[rarity];
+    this.angle = this.stepFrom + this.direction * SOCKET_STEP * ratchet((this.t - beat.hold) / beat.turn);
+    if (!this.stepLit && this.t >= beat.hold + beat.turn * 0.8) {
+      this.stepLit = true;
+      const end = this.stepFrom + this.direction * SOCKET_STEP;
+      this.lit[socketAtTop(end)] = { rarity, at: this.clock };
+      const x = this.mx;
+      const y = this.my - this.art.shape.orbit * this.S;
+      const rank = rarityRank(rarity);
+      this.burst(x, y, lightOf(rarity), [5, 9, 22, 60][rank], [0.25, 0.3, 0.5, 0.9][rank]);
+      this.shake = Math.max(this.shake, [0.08, 0.1, 0.25, 0.75][rank]);
+      this.buzz([6, 8, 20, 60][rank]);
+      if (rarity === 'epic') {
+        this.flash = 0.55;
+        this.flashColor = lightOf(rarity);
+      }
+    }
+    if (this.t < beat.hold + beat.turn + beat.after) return;
+    this.angle = this.stepFrom + this.direction * SOCKET_STEP;
+    this.stepFrom = this.angle;
+    this.stepLit = false;
+    this.step++;
+    this.t = 0;
+    if (this.step >= RING_SOCKETS) this.enter('center');
+  }
+
+  private center(dt: number) {
+    const charge = this.calm ? CHARGE_S * 0.6 : CHARGE_S;
+    if (this.centerAt < 0) {
+      if (this.particles.length < MAX_PARTICLES && Math.random() < dt * 90) {
+        const i = Math.floor(Math.random() * RING_SOCKETS);
+        const p = this.socketAt(i);
+        const swirl = 0.5 * this.S;
+        const a = (i * SOCKET_STEP + this.angle) * RAD;
+        this.particles.push({
+          x: p.x, y: p.y, vx: Math.cos(a) * swirl, vy: Math.sin(a) * swirl, age: 0, life: 0.75,
+          size: this.S * 0.014, color: lightOf(this.lit[i]?.rarity ?? 'common'), pull: 26,
+        });
+      }
+      this.shake = Math.max(this.shake, clamp01(this.t / charge) * 0.4);
+      if (this.t < charge) return;
+      this.centerAt = this.clock;
+      const lens = this.lens();
+      const rarity = this.result.center;
+      const top = rarity === 'epic';
+      this.burst(lens.x, lens.y, lightOf(rarity), top ? 120 : 60, top ? 1.5 : 1);
+      this.flash = top ? 1 : 0.75;
+      this.flashColor = lightOf(rarity);
+      this.shake = top ? 1 : 0.6;
+      this.buzz(top ? [60, 40, 120] : 50);
+    } else if (this.clock - this.centerAt > AFTERGLOW_S) {
+      this.enter('done');
+    }
+  }
+
+  // ---- hands ----
+
+  private at(e: PointerEvent) {
+    const box = this.options.canvas.getBoundingClientRect();
+    return { x: e.clientX - box.left, y: e.clientY - box.top };
+  }
+
+  private readonly onDown = (e: PointerEvent) => {
+    if (this.pointer || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const p = this.at(e);
+    const base = { id: e.pointerId, lastAngle: 0, turned: 0, moved: 0, ...p };
+    if (this.phase === 'insert') {
+      if (Math.hypot(p.x - this.orb.x, p.y - this.orb.y) > Math.max(44, this.orbRadius() * 2.2)) return;
+      this.pointer = { ...base, mode: 'orb' };
+    } else if (this.phase === 'turn') {
+      const r = Math.hypot(p.x - this.mx, p.y - this.my);
+      if (r > this.S * 0.5 || r < this.art.shape.lens.r * this.S * 0.8) return;
+      this.pointer = { ...base, mode: 'ring', lastAngle: Math.atan2(p.y - this.my, p.x - this.mx) / RAD };
+    } else return;
+    try {
+      this.options.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // The finger may already be up.
+    }
+    e.preventDefault();
+  };
+
+  private readonly onMove = (e: PointerEvent) => {
+    const hand = this.pointer;
+    if (!hand || hand.id !== e.pointerId) return;
+    const p = this.at(e);
+    hand.moved += Math.hypot(p.x - hand.x, p.y - hand.y);
+    if (hand.mode === 'orb') {
+      this.orb.x += p.x - hand.x;
+      this.orb.y += p.y - hand.y;
+      hand.x = p.x;
+      hand.y = p.y;
+      const slot = this.slot();
+      if (Math.hypot(this.orb.x - slot.x, this.orb.y - slot.y) < Math.max(26, this.S * 0.075)) this.swallow();
+      return;
+    }
+    hand.x = p.x;
+    hand.y = p.y;
+    const now = Math.atan2(p.y - this.my, p.x - this.mx) / RAD;
+    const d = angleDelta(hand.lastAngle, now);
+    hand.lastAngle = now;
+    hand.turned += d;
+    this.angle += d;
+    if (Math.abs(hand.turned) >= LAUNCH_DEG) this.launch(hand.turned > 0 ? 1 : -1);
+  };
+
+  private readonly onUp = (e: PointerEvent) => {
+    const hand = this.pointer;
+    if (!hand || hand.id !== e.pointerId) return;
+    this.pointer = null;
+    // A tap on the orb drops it in. The ring wants a real turn, however small.
+    if (hand.mode === 'orb' && hand.moved < 10) this.swallow();
+    else if (hand.mode === 'ring' && Math.abs(hand.turned) > 2) this.launch(hand.turned > 0 ? 1 : -1);
+  };
+
+  private readonly onCancel = (e: PointerEvent) => {
+    if (this.pointer?.id === e.pointerId) this.pointer = null;
+  };
+
+  // ---- places ----
+
+  private layout() {
+    const c = this.options.canvas;
+    const box = c.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const oldX = this.mx, oldY = this.my, oldS = this.S;
+    this.W = box.width;
+    this.H = box.height;
+    c.width = Math.round(this.W * ratio);
+    c.height = Math.round(this.H * ratio);
+    this.g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    this.S = Math.min(this.W * 1.06, this.H * 0.8, 900);
+    this.mx = this.W / 2;
+    this.my = Math.min(this.H * 0.56, this.H - this.S * 0.5 - 8);
+    const slot = this.slot();
+    this.hover = { x: slot.x, y: Math.max(this.orbRadius() + 6, slot.y - this.S * 0.21) };
+    // Turning the phone must not leave the orb or the lights behind.
+    const move = (p: { x: number; y: number }) => {
+      p.x = this.mx + ((p.x - oldX) / oldS) * this.S;
+      p.y = this.my + ((p.y - oldY) / oldS) * this.S;
+    };
+    if (oldS > 1) {
+      move(this.orb);
+      move(this.swallowFrom);
+      this.particles.forEach(move);
+    }
+  }
+
+  private slot() {
+    return { x: this.mx + this.art.shape.slot.x * this.S, y: this.my + this.art.shape.slot.y * this.S };
+  }
+
+  private lens() {
+    const { x, y, r } = this.art.shape.lens;
+    return { x: this.mx + x * this.S, y: this.my + y * this.S, r: r * this.S };
+  }
+
+  private orbRadius() {
+    return this.S * 0.046;
+  }
+
+  private socketAt(i: number) {
+    const a = (i * SOCKET_STEP + this.angle) * RAD;
+    const r = this.art.shape.orbit * this.S;
+    return { x: this.mx + Math.sin(a) * r, y: this.my - Math.cos(a) * r };
+  }
+
+  // ---- sparks ----
+
+  private trail(dt: number, perSecond: number) {
+    if (this.calm || this.particles.length >= MAX_PARTICLES || Math.random() > dt * perSecond) return;
+    const r = this.orbRadius();
+    this.particles.push({
+      x: this.orb.x + (Math.random() - 0.5) * r * 1.4, y: this.orb.y + (Math.random() - 0.5) * r,
+      vx: (Math.random() - 0.5) * r, vy: -Math.random() * r * 1.5,
+      age: 0, life: 0.5 + Math.random() * 0.7, size: r * (0.15 + Math.random() * 0.2), color: this.art.light, pull: 0,
+    });
+  }
+
+  private burst(x: number, y: number, color: string, count: number, power: number) {
+    for (let i = 0; i < (this.calm ? count / 4 : count) && this.particles.length < MAX_PARTICLES; i++) {
+      const a = Math.random() * TAU;
+      const v = (0.2 + Math.random() * 0.8) * power * this.S * 0.8;
+      this.particles.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.4 + Math.random() * 0.8 * Math.max(0.6, power),
+        size: this.S * (0.006 + Math.random() * 0.012), color: Math.random() < 0.3 ? '#ffffff' : color, pull: 0,
+      });
+    }
+  }
+
+  // ---- drawing ----
+
+  private glow(color: string) {
+    let c = this.glows.get(color);
+    if (!c) this.glows.set(color, (c = makeGlow(color)));
+    return c;
+  }
+
+  private gem(color: string) {
+    let c = this.gems.get(color);
+    if (!c) this.gems.set(color, (c = makeGem(color)));
+    return c;
+  }
+
+  private ray(rarity: ItemRarity) {
+    let c = this.rays.get(rarity);
+    if (!c) this.rays.set(rarity, (c = makeRays(lightOf(rarity), RAY_POINTS[rarity])));
+    return c;
+  }
+
+  /** The ring averaged over a short arc, shown while it races: one picture instead of many. */
+  private smearRing(): HTMLCanvasElement {
+    return picture(ART_PX / 2, (g, s) => {
+      const copies = 30;
+      for (let i = 0; i < copies; i++) {
+        g.save();
+        g.globalAlpha = 1 / (i + 1);
+        g.translate(s / 2, s / 2);
+        g.rotate((i / copies) * SOCKET_STEP * 0.9 * RAD);
+        g.drawImage(this.art.ring, -s / 2, -s / 2, s, s);
+        g.restore();
+      }
+    });
+  }
+
+  private stamp(img: CanvasImageSource, x: number, y: number, size: number, alpha: number, turn = 0) {
+    if (alpha <= 0.004 || size <= 0) return;
+    const g = this.g;
+    g.globalAlpha = Math.min(1, alpha);
+    if (turn) {
+      g.save();
+      g.translate(x, y);
+      g.rotate(turn);
+      g.drawImage(img, -size / 2, -size / 2, size, size);
+      g.restore();
+    } else g.drawImage(img, x - size / 2, y - size / 2, size, size);
+  }
+
+  private readonly frame = (now: number) => {
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.clock += dt;
+    this.advance(dt);
+    this.draw();
+    markFrame();
+  };
+
+  private draw() {
+    const { g, W, H, S, art } = this;
+    const { shape } = art;
+    const entered = this.phase === 'descend' ? easeOut(this.t / 1.1) : 1;
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, W, H);
+    // The dark sheet over the game. The room gets a little darker while the middle gathers light.
+    const gathering = this.phase === 'center' && this.centerAt < 0 ? clamp01(this.t / 0.6) : 0;
+    g.fillStyle = `rgba(9,8,18,${(0.74 + 0.12 * gathering) * clamp01(this.phase === 'descend' ? this.t / 0.5 : 1)})`;
+    g.fillRect(0, 0, W, H);
+
+    g.save();
+    if (this.shake > 0 && !this.calm) {
+      const k = this.shake * this.shake * S * 0.016;
+      g.translate(Math.sin(this.clock * 71) * k, Math.cos(this.clock * 83) * k);
+    }
+
+    g.globalCompositeOperation = 'lighter';
+    this.stamp(this.glow(art.light), this.mx, this.my, S * 1.7, 0.2 * entered + 0.12 * gathering);
+    this.drawShaft(entered);
+
+    g.globalCompositeOperation = 'source-over';
+    const rise = (1 - entered) * S * 0.25;
+    g.globalAlpha = entered;
+    g.translate(0, rise);
+    g.drawImage(art.frame, this.mx - S / 2, this.my - S / 2, S, S);
+    const blur = clamp01((this.speed - 260) / 420);
+    if (blur < 1) this.stamp(art.ring, this.mx, this.my, S, entered, this.angle * RAD);
+    if (blur > 0) this.stamp(this.blurRing, this.mx, this.my, S, blur, this.angle * RAD);
+    if (art.front) this.stamp(art.front, this.mx, this.my, S, entered);
+    this.drawInvitation();
+    this.drawSockets(blur);
+    this.drawLens();
+    g.translate(0, -rise);
+
+    this.drawOrb();
+    g.globalCompositeOperation = 'lighter';
+    for (const p of this.particles) {
+      const left = 1 - p.age / p.life;
+      this.stamp(this.glow(p.color), p.x, p.y, p.size * 5 * (0.5 + left * 0.5), left);
+    }
+    g.restore();
+
+    if (this.flash > 0) {
+      g.globalCompositeOperation = 'lighter';
+      const k = this.flash * this.flash * (this.calm ? 0.35 : 1);
+      const c = this.centerAt >= 0 ? this.lens() : { x: this.mx, y: this.my - shape.orbit * S };
+      this.stamp(this.glow(this.flashColor), c.x, c.y, Math.max(W, H) * 2.4, k);
+      this.stamp(this.glow('#ffffff'), c.x, c.y, S * 1.6, k);
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  /** Light from the sky while the orb is on its way. */
+  private drawShaft(entered: number) {
+    const on = this.phase === 'descend' ? entered : this.phase === 'insert' ? 1 : this.phase === 'swallow' ? 1 - clamp01(this.t / 0.7) : 0;
+    if (on <= 0) return;
+    const { g } = this;
+    const bottom = this.slot().y;
+    const wide = this.S * 0.2;
+    const light = g.createLinearGradient(0, 0, 0, bottom);
+    light.addColorStop(0, rgba(this.art.light, 0.34));
+    light.addColorStop(1, rgba(this.art.light, 0));
+    g.globalAlpha = on * (0.85 + Math.sin(this.clock * 1.7) * 0.15);
+    g.fillStyle = light;
+    for (const k of [1, 0.45]) {
+      g.beginPath();
+      g.moveTo(this.hover.x - wide * 0.3 * k, 0);
+      g.lineTo(this.hover.x + wide * 0.3 * k, 0);
+      g.lineTo(this.hover.x + wide * k, bottom);
+      g.lineTo(this.hover.x - wide * k, bottom);
+      g.fill();
+    }
+  }
+
+  /** What to touch next: a pulse on the slot, then arrows running round the ring. */
+  private drawInvitation() {
+    const { g, S, art } = this;
+    const pulse = 0.5 + 0.5 * Math.sin(this.clock * 4);
+    if (this.phase === 'insert') {
+      const s = this.slot();
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(art.light), s.x, s.y, S * (0.2 + pulse * 0.06), 0.55 + pulse * 0.4);
+    } else if (this.phase === 'swallow' && this.t > 0.42) {
+      // The light runs from the slot down both sides of the ring.
+      const k = easeInOut((this.t - 0.42) / (SWALLOW_S - 0.42));
+      g.globalCompositeOperation = 'lighter';
+      this.arc((art.shape.inner + art.shape.outer) / 2, -Math.PI / 2 - Math.PI * k, -Math.PI / 2 + Math.PI * k, (1 - k) * 0.9 + 0.1, S * 0.012);
+    } else if (this.phase === 'turn' && !this.pointer) {
+      const r = art.shape.outer - (art.shape.outer - art.shape.orbit - art.shape.socket) * 0.5;
+      g.globalCompositeOperation = 'lighter';
+      const turn = this.clock * 0.9;
+      for (let i = 0; i < 2; i++) {
+        const a = turn + i * Math.PI;
+        this.arc(r, a, a + 1, 0.5 + pulse * 0.4, S * 0.008);
+        const x = this.mx + Math.cos(a + 1) * r * S;
+        const y = this.my + Math.sin(a + 1) * r * S;
+        g.save();
+        g.translate(x, y);
+        g.rotate(a + 1 + Math.PI / 2);
+        g.fillStyle = '#fff';
+        g.globalAlpha = 0.95;
+        const h = S * 0.021;
+        g.beginPath();
+        g.moveTo(h * 1.3, 0);
+        g.lineTo(-h * 0.6, -h);
+        g.lineTo(-h * 0.2, 0);
+        g.lineTo(-h * 0.6, h);
+        g.fill();
+        g.restore();
+      }
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  private arc(r: number, from: number, to: number, alpha: number, width: number) {
+    const { g } = this;
+    g.lineCap = 'round';
+    for (const [w, color, a] of [[width * 3.2, this.art.light, alpha * 0.35], [width, '#ffffff', alpha]] as const) {
+      g.globalAlpha = clamp01(a);
+      g.strokeStyle = color;
+      g.lineWidth = w;
+      g.beginPath();
+      g.arc(this.mx, this.my, r * this.S, from, to);
+      g.stroke();
+    }
+  }
+
+  private drawSockets(blur: number) {
+    const { g, S, art } = this;
+    const size = art.shape.socket * S * 2;
+    if (blur > 0) {
+      g.globalCompositeOperation = 'lighter';
+      // Streaks of light race with the glass.
+      const wide = (art.shape.outer - art.shape.inner) * 0.36;
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4 + this.angle * RAD * (0.8 + i * 0.03);
+        this.arc(art.shape.orbit + ((i % 5) / 2 - 1) * wide, a, a + 0.5 + (i % 3) * 0.3, blur * 0.5, S * 0.0028);
+      }
+    }
+    // The next good one flickers before the ring moves.
+    if (this.phase === 'reveal' && !this.stepLit) {
+      const rarity = this.result.ring[this.step];
+      const hold = REVEAL_BEATS[rarity].hold;
+      if (hold > 0.2 && this.t < hold) {
+        const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));
+        g.globalCompositeOperation = 'lighter';
+        this.stamp(this.glow('#ffffff'), p.x, p.y, size * (1.2 + this.t), (0.4 + 0.4 * Math.sin(this.t * 60)) * (this.t / hold));
+      }
+    }
+    for (let i = 0; i < RING_SOCKETS; i++) {
+      const lit = this.lit[i];
+      if (!lit) continue;
+      const p = this.socketAt(i);
+      const age = this.clock - lit.at;
+      const on = easeOut(age / 0.25);
+      const pop = 1 + 0.35 * (1 - easeOut(age / 0.45));
+      const color = lightOf(lit.rarity);
+      const rank = rarityRank(lit.rarity);
+      const breath = 0.88 + 0.12 * Math.sin(this.clock * 2.6 + i);
+      g.globalCompositeOperation = 'source-over';
+      this.stamp(this.gem(color), p.x, p.y, size, on);
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(color), p.x, p.y, size * (1.7 + rank * 0.35) * pop, on * (0.35 + rank * 0.14) * breath);
+      if (RAY_POINTS[lit.rarity]) this.stamp(this.ray(lit.rarity), p.x, p.y, size * (rank === 3 ? 2.9 : 1.9) * pop, on * 0.85 * breath, this.clock * (this.calm ? 0 : 0.35));
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  private drawLens() {
+    if (this.phase !== 'center' && this.centerAt < 0) return;
+    const { g } = this;
+    const lens = this.lens();
+    const size = lens.r * 2;
+    const rarity = this.result.center;
+    const color = lightOf(rarity);
+    if (this.centerAt < 0) {
+      const k = clamp01(this.t / (this.calm ? CHARGE_S * 0.6 : CHARGE_S));
+      // It wavers between the two possible colours, faster and faster, and gives nothing away.
+      const other = Math.sin(this.t * this.t * 9) > 0 ? lightOf('epic') : lightOf('rare');
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(other), lens.x, lens.y, size * (0.4 + k * 1.1), 0.25 + k * 0.65);
+      this.stamp(this.glow('#ffffff'), lens.x, lens.y, size * easeIn(k) * 1.1, k);
+      for (let i = 0; i < RING_SOCKETS; i++) {
+        const lit = this.lit[i];
+        if (!lit) continue;
+        const p = this.socketAt(i);
+        const run = clamp01(this.t / 0.7 - i * 0.05);
+        if (run <= 0) continue;
+        g.strokeStyle = lightOf(lit.rarity);
+        g.lineCap = 'round';
+        g.lineWidth = this.S * 0.006 * (1 + k);
+        g.globalAlpha = 0.55;
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(lerp(p.x, lens.x, run * 0.86), lerp(p.y, lens.y, run * 0.86));
+        g.stroke();
+      }
+    } else {
+      const age = this.clock - this.centerAt;
+      const pop = 1 + 0.5 * (1 - easeOut(age / 0.7));
+      const breath = 0.9 + 0.1 * Math.sin(this.clock * 2.2);
+      g.globalCompositeOperation = 'lighter';
+      const turn = this.calm ? 0 : this.clock * 0.22;
+      const reach = rarity === 'epic' ? 3.4 : 2.5;
+      this.stamp(this.ray(rarity), lens.x, lens.y, size * reach * pop, 0.9 * breath, turn);
+      if (rarity === 'epic') this.stamp(this.ray(rarity), lens.x, lens.y, size * 2.5 * pop, 0.7 * breath, -turn * 1.4);
+      g.globalCompositeOperation = 'source-over';
+      this.stamp(this.gem(color), lens.x, lens.y, size, 1);
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(color), lens.x, lens.y, size * 2.3 * pop, 0.6 * breath);
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  private drawOrb() {
+    let size = this.orbRadius() * 2;
+    let alpha = 1;
+    if (this.phase === 'swallow') {
+      const k = clamp01((this.t - 0.26) / 0.18);
+      size *= 1 - k * 0.75;
+      alpha = 1 - easeIn(k);
+    } else if (this.phase !== 'descend' && this.phase !== 'insert') return;
+    const { g } = this;
+    const held = this.pointer?.mode === 'orb' ? 1.15 : 1;
+    const breath = 1 + Math.sin(this.clock * 3) * 0.06;
+    g.globalCompositeOperation = 'lighter';
+    this.stamp(this.glow(this.art.light), this.orb.x, this.orb.y, size * 4.2 * breath * held, alpha * 0.8);
+    g.globalCompositeOperation = 'source-over';
+    this.stamp(this.gem(this.art.light), this.orb.x, this.orb.y, size * held, alpha);
+    // A thin struck rim, so it reads as a coin of light.
+    g.globalAlpha = alpha * 0.9;
+    g.strokeStyle = '#fffdf2';
+    g.lineWidth = size * 0.05;
+    g.beginPath();
+    g.arc(this.orb.x, this.orb.y, size * held * 0.47, 0, TAU);
+    g.stroke();
+    g.globalAlpha = alpha * 0.55;
+    g.lineWidth = size * 0.025;
+    g.beginPath();
+    g.arc(this.orb.x, this.orb.y, size * held * 0.34, 0, TAU);
+    g.stroke();
+  }
+}

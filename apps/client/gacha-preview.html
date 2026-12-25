@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>뽑기 연출 프로토타입</title>
+    <meta name="claude:search" content="한국어 판타지 게임의 뽑기(가챠) 연출 프로토타입. 빛의 구슬을 기계에 넣고 원판을 돌리면 10칸이 차례로 켜지고 가운데 큰 칸이 마지막에 열린다. 태양, 달밤, 스테인드글라스, 꽃, 제국 테마의 화려한 기계 다섯 개를 골라 볼 수 있다." />
+    <link rel="stylesheet" href="/src/gacha/preview.css" />
+  </head>
+  <body>
+    <div id="world"></div>
+    <canvas id="stage" tabindex="0" aria-label="뽑기 기계. 스페이스 키로도 진행할 수 있어요."></canvas>
+    <div id="hint" class="off" role="status"></div>
+    <button id="skip" hidden>건너뛰기</button>
+    <main id="sheet">
+      <h1>뽑기 연출 프로토타입</h1>
+      <p>구슬을 넣고, 판을 살짝 돌려 보세요. 10칸이 하나씩 켜지고 가운데 칸이 마지막이에요.</p>
+      <fieldset><legend>기계</legend><div id="themes"></div></fieldset>
+      <fieldset><legend>결과</legend><div id="luck"></div></fieldset>
+      <button class="go" id="start">뽑기 시작</button>
+      <p class="note" id="rates"></p>
+    </main>
+    <section id="results" hidden>
+      <div id="prizes"></div>
+      <nav><button id="back">기계 고르기</button><button class="go" id="again">다시 뽑기</button></nav>
+    </section>
+    <script type="module" src="/src/gacha/preview.ts"></script>
+  </body>
+</html>

@@ -30,7 +30,7 @@ interface Props {
 const SLOT_KEYS = COMBAT_KEYS.SKILL_LABELS;
 /** Pointer travel before a press on a list tile becomes a drag (a shorter one stays a tap). */
 const DRAG_THRESHOLD_PX = 6;
-const CLASS_EMOJI: Record<StarterClassId, string> = { knight: '🛡️', healer: '✨', mage: '🔮', swordsman: '🗡️' };
+const CLASS_EMOJI: Record<StarterClassId, string> = { knight: '🛡️', healer: '✨', mage: '🔮', swordsman: '🗡️', archer: '🏹' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 function kindTag(def: ClassSkillDef): string {

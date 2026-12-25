@@ -1,12 +1,15 @@
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, ClassSkillDef, DungeonZoneDef, DungeonZoneId, Seat, WorldEnemy } from '@moratorium/shared';
-import { ARENA_W, DUNGEON_ZONES, telegraphSec } from '@moratorium/shared';
+import { ARENA_W, DUNGEON_ZONES, ROAD_BOTTOM_Y, ROAD_TOP_Y, telegraphSec } from '@moratorium/shared';
 import type { Companion, Fighter, HuntEngine, HuntSnapshot, HuntView, LootShow, Mate, Projectile } from '../hunt/huntEngine';
 import { FORMATION, HOME } from '../hunt/formation';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
-import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost } from './skillRuntime';
+import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from './skillRuntime';
+import { loadSolarisVfx } from './vfx/loadSolarisVfx';
+import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
+import { drawMarkPips } from './vfx/fragrancePips';
 import { borrowPixiPicture, loadPixiPicture } from './pixiPictures';
 import { createAtmosphereFilter, createGroundShadow, type AtmosphereFilterHandle } from './atmosphereFilter';
 
@@ -61,6 +64,10 @@ interface EnemyView {
   bodyG: PIXI.Graphics;
   sprite?: PIXI.Sprite;
   hpBar: PIXI.Graphics;
+  /** 마녀 [향기] pips over the HP bar, redrawn only when the stack count changes */
+  marksG: PIXI.Graphics;
+  markStacks: number;
+  markId?: string;
 }
 
 interface LootDropEntity extends LootShow {
@@ -121,6 +128,8 @@ export class DungeonScene implements HuntView {
   private lootLayer = new PIXI.Container();
   private vfxLayer = new PIXI.Container();
   private atmosphere: AtmosphereFilterHandle | null = null;
+  /** SolarisVFX skill overlay (Three.js canvas over this one); null until loaded or without WebGL */
+  private vfx: SolarisVfxOverlay | null = null;
   private shaderTime = 0;
   private destroyed = false;
 
@@ -190,6 +199,16 @@ export class DungeonScene implements HuntView {
     } catch {
       this.atmosphere = null;
     }
+
+    void loadSolarisVfx(this.app.canvas.parentElement, { lane: { top: ROAD_TOP_Y, bottom: ROAD_BOTTOM_Y } }).then((overlay) => {
+      if (!overlay) return;
+      if (this.destroyed) {
+        overlay.dispose();
+        return;
+      }
+      this.vfx = overlay;
+      this.syncVfxView();
+    });
 
     this.buildScrollingForestAndRoad();
     this.buildPlayer();
@@ -612,7 +631,7 @@ export class DungeonScene implements HuntView {
       hitInRadius: () => [],
       damageTarget: () => {},
       moveTarget: () => {},
-      spawnProjectile: (x, y, vx, vy, _dmg, color) => this.engine.shootForShow(x, y, vx, vy, color),
+      spawnProjectile: (x, y, vx, vy, _dmg, color, opts) => this.engine.shootForShow(x, y, vx, vy, color, opts),
       fx: {
         ring: (x, y, r, c) => this.ring(x, y, r, c),
         spark: (x, y, c, n) => this.spark(x, y, c, n),
@@ -621,6 +640,7 @@ export class DungeonScene implements HuntView {
         text: (x, y, s, c) => this.text(x, y, s, c),
         // Someone else's hits must not shake this screen.
         shake: () => {},
+        castVfx: (ev) => this.castVfx(ev),
       },
     };
   }
@@ -648,10 +668,11 @@ export class DungeonScene implements HuntView {
     label.anchor.set(0.5, 1);
     label.position.set(0, -(mobDef.heightPx + 14));
 
-    hpBar.label = label.label = COMBAT_UI;
-    container.addChild(createGroundShadow(isBoss ? 44 : 24, isBoss ? 13 : 8), bodyG, hpBar, label);
+    const marksG = new PIXI.Graphics();
+    hpBar.label = label.label = marksG.label = COMBAT_UI;
+    container.addChild(createGroundShadow(isBoss ? 44 : 24, isBoss ? 13 : 8), bodyG, hpBar, marksG, label);
     this.entityLayer.addChild(container);
-    const view: EnemyView = { kind, hurtFlash: 0, squashTimer: 0, container, bodyG, hpBar };
+    const view: EnemyView = { kind, hurtFlash: 0, squashTimer: 0, container, bodyG, hpBar, marksG, markStacks: 0 };
 
     // Load high-craft pixel PNG sprite asynchronously (falls back cleanly to vector bodyG)
     if (mobDef.spriteUrl) {
@@ -767,6 +788,14 @@ export class DungeonScene implements HuntView {
       view.hpBar.clear();
       view.hpBar.rect(-bw / 2 - 1, by - 1, bw + 2, 7).fill(0x181622);
       view.hpBar.rect(-bw / 2, by, bw * (en.hp / en.maxHp), 5).fill(en.isBoss ? 0xf59e0b : 0xef4444);
+      const mark = this.engine.primaryMarkOf(en.id);
+      const stacks = mark?.stacks ?? 0;
+      const markId = mark?.id ?? '';
+      if (stacks !== view.markStacks || markId !== (view.markId ?? '')) {
+        view.markStacks = stacks;
+        view.markId = markId;
+        drawMarkPips(view.marksG, mark?.id ?? 'fragrance', stacks, by - 9);
+      }
 
       if (en.telegraph) {
         const { x, y, radius, left } = en.telegraph;
@@ -782,6 +811,11 @@ export class DungeonScene implements HuntView {
   }
 
   // ---------- what the hunt shows (HuntView) ----------
+
+  /** Overlay skill effect (HuntView); false when the overlay isn't there and the Pixi fallback should draw. */
+  public castVfx(ev: SkillVfxEvent): boolean {
+    return this.vfx?.cast(ev) ?? false;
+  }
 
   public hit(en: WorldEnemy, dmg: number, isCrit: boolean, isOwn: boolean) {
     const view = this.enemyViews.get(en.id);
@@ -1011,6 +1045,21 @@ export class DungeonScene implements HuntView {
     this.drawLoot(dt);
     this.drawEffects(dt);
     this.fitCamera();
+    if (this.vfx) {
+      this.syncVfxView();
+      this.vfx.update(dt);
+    }
+  }
+
+  /** The overlay's camera shows exactly the world rect the world layer shows (portrait follow-cam and shake included). */
+  private syncVfxView() {
+    const vfx = this.vfx;
+    if (!vfx) return;
+    const { width: sw, height: sh } = this.app.screen;
+    const s = this.worldLayer.scale.x || 1;
+    const { x, y } = this.worldLayer.position;
+    vfx.setViewport(sw, sh);
+    vfx.setViewRect(-x / s, (sw - x) / s, -y / s, (sh - y) / s);
   }
 
   /** Everything lying on the road moves with it. */
@@ -1024,6 +1073,7 @@ export class DungeonScene implements HuntView {
     for (const v of this.vfxList) v.g.x -= shift;
     for (const p of this.particles) p.g.x -= shift;
     for (const m of this.mateViews.values()) m.effects.shiftX(-shift);
+    this.vfx?.shiftX(-shift);
   }
 
   private placeRoad() {
@@ -1052,6 +1102,8 @@ export class DungeonScene implements HuntView {
       }
       g.position.set(p.x, p.y);
       g.alpha = Math.max(0, p.life / p.maxLife);
+      // the overlay draws this shot itself
+      g.visible = !(p.vfxId && this.vfx?.available);
     }
   }
 
@@ -1169,6 +1221,8 @@ export class DungeonScene implements HuntView {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.app.ticker.remove(this.update, this);
     this.engine.setView(null);
+    this.vfx?.dispose();
+    this.vfx = null;
     this.destroyAvatar(this.player);
     for (const view of this.companionViews.values()) this.destroyAvatar(view);
     for (const [mate, view] of this.mateViews) this.removeMateView(mate, view);

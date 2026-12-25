@@ -1,0 +1,352 @@
+import * as THREE from 'three';
+import type { SkillVfxEvent } from '../skillRuntime';
+import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
+import { createCupidEffect } from './cupidVfx';
+import { createPriestEffect } from './priestVfx';
+
+/**
+ * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
+ * and renders procedural skill effects in real 3D space using the scene's live PerspectiveCamera,
+ * with the same 3px low-res NearestFilter + 2-pass 9-tap Gaussian blur glow pipeline as the 2D overlay.
+ */
+
+const PIXEL = 3;
+const GLOW_STRENGTH = 0.72;
+const GLOW_SPREAD_PX = 6;
+const MAX_ACTIVE = 48;
+
+const FULLSCREEN_VS = /* glsl */ `
+  varying vec2 tex;
+  void main(){ tex = uv; gl_Position = vec4(position.xy, 0., 1.); }
+`;
+
+interface ActiveEffect {
+  holder: THREE.Group;
+  effect: VfxEffect;
+  time: number;
+}
+
+export interface SolarisVfx3DOptions {
+  /** Three.js world units per combat px (default 1/45: 1120px ≈ 24.9 units). */
+  worldScale?: number;
+  /** Combat X that maps to Three.js world X = 0. */
+  originX?: number;
+  /** Combat ground Y (depth) that maps to Three.js world Z = 0. */
+  originZ?: number;
+  /** Depth stretch matching 2.5D ellipse squash (default 1.35). */
+  zStretch?: number;
+  /** Ground lane depth in combat px for lane-wide effects (default 155). */
+  laneDepth?: number;
+}
+
+export class SolarisVfx3D {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly vfxScene = new THREE.Scene();
+  private readonly quadScene = new THREE.Scene();
+  private readonly quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly quad: THREE.Mesh;
+  private readonly target: THREE.WebGLRenderTarget;
+  private readonly blurTargets: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private readonly blurMaterial: THREE.ShaderMaterial;
+  private readonly compositeMaterial: THREE.ShaderMaterial;
+  private readonly active = new Set<ActiveEffect>();
+
+  private readonly worldScale: number;
+  private readonly originX: number;
+  private readonly originZ: number;
+  private readonly zStretch: number;
+  private readonly ctx3D: VfxContext;
+
+  private cssW = 1;
+  private cssH = 1;
+  private disposed = false;
+
+  constructor(renderer: THREE.WebGLRenderer, opts: SolarisVfx3DOptions = {}) {
+    this.renderer = renderer;
+    this.worldScale = opts.worldScale ?? 1 / 45;
+    this.originX = opts.originX ?? 560;
+    this.originZ = opts.originZ ?? 427.5;
+    this.zStretch = opts.zStretch ?? 1.35;
+    const laneDepth = opts.laneDepth ?? 155;
+    this.ctx3D = {
+      laneTop: -laneDepth / 2,
+      laneBottom: laneDepth / 2,
+      viewTop: -300,
+      is3D: true,
+    };
+
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    const linearTarget = () =>
+      new THREE.WebGLRenderTarget(1, 1, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+      });
+    this.blurTargets = [linearTarget(), linearTarget()];
+
+    this.blurMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+      uniforms: { map: { value: this.target.texture }, stepSize: { value: new THREE.Vector2() } },
+      vertexShader: FULLSCREEN_VS,
+      fragmentShader: /* glsl */ `
+        varying vec2 tex;
+        uniform sampler2D map;
+        uniform vec2 stepSize;
+        void main(){
+          vec4 value = texture2D(map, tex) * .227027;
+          float weights[4] = float[4](.1945946, .1216216, .054054, .016216);
+          for (int i = 1; i <= 4; i++) {
+            vec2 offset = float(i) * stepSize;
+            value += (texture2D(map, tex + offset) + texture2D(map, tex - offset)) * weights[i - 1];
+          }
+          gl_FragColor = value;
+        }
+      `,
+    });
+
+    this.compositeMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      blending: THREE.NormalBlending,
+      uniforms: {
+        map: { value: this.target.texture },
+        glowMap: { value: this.blurTargets[1].texture },
+        strength: { value: GLOW_STRENGTH },
+      },
+      vertexShader: FULLSCREEN_VS,
+      fragmentShader: /* glsl */ `
+        varying vec2 tex;
+        uniform sampler2D map;
+        uniform sampler2D glowMap;
+        uniform float strength;
+        void main(){
+          vec4 sharp = texture2D(map, tex);
+          vec3 glow = texture2D(glowMap, tex).rgb * strength;
+          float glowA = clamp(max(glow.r, max(glow.g, glow.b)), 0., 1.);
+          vec3 light = sharp.rgb + glow;
+          float a = clamp(sharp.a + (1. - sharp.a) * glowA, 0., 1.);
+          if (a < .003) discard;
+          gl_FragColor = vec4(min(light / a, vec3(1.)), a);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compositeMaterial);
+    this.quad.frustumCulled = false;
+    this.quadScene.add(this.quad);
+  }
+
+  get hasActive(): boolean {
+    return this.active.size > 0;
+  }
+
+  setViewport(cssW: number, cssH: number) {
+    if (this.disposed) return;
+    const w = Math.max(1, Math.round(cssW));
+    const h = Math.max(1, Math.round(cssH));
+    if (w === this.cssW && h === this.cssH) return;
+    this.cssW = w;
+    this.cssH = h;
+    const lw = Math.max(1, Math.round(w / PIXEL));
+    const lh = Math.max(1, Math.round(h / PIXEL));
+    this.target.setSize(lw, lh);
+    this.blurTargets[0].setSize(lw, lh);
+    this.blurTargets[1].setSize(lw, lh);
+  }
+
+  combatToWorld(x: number, groundY: number, elevation = 0): THREE.Vector3 {
+    return new THREE.Vector3(
+      (x - this.originX) * this.worldScale,
+      elevation,
+      (groundY - this.originZ) * this.worldScale * this.zStretch,
+    );
+  }
+
+  cast(ev: SkillVfxEvent, groundElevation = 0): boolean {
+    if (this.disposed) return false;
+    const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.y;
+    const localEv = this.normalizeEvent(ev);
+    let effect: VfxEffect | null = null;
+    try {
+      effect = createPriestEffect(localEv, this.ctx3D) ?? createCupidEffect(localEv, this.ctx3D) ?? createWitchEffect(localEv, this.ctx3D);
+    } catch (err) {
+      console.warn('[vfx3d] effect failed', err);
+      return false;
+    }
+    if (!effect) return false;
+
+    while (this.active.size >= MAX_ACTIVE) {
+      const oldest = this.active.values().next().value;
+      if (!oldest) break;
+      this.remove(oldest);
+    }
+
+    const holder = new THREE.Group();
+    const pos = this.combatToWorld(ev.x, anchorY, groundElevation);
+    holder.position.copy(pos);
+    holder.scale.setScalar(this.worldScale);
+    effect.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) {
+          if (!m) continue;
+          m.depthTest = true;
+          m.depthWrite = false;
+        }
+      }
+    });
+    holder.add(effect.root);
+    this.vfxScene.add(holder);
+    effect.update(0, 0);
+    this.active.add({ holder, effect, time: 0 });
+    return true;
+  }
+
+  private normalizeEvent(ev: SkillVfxEvent): SkillVfxEvent {
+    switch (ev.kind) {
+      case 'projectile':
+        return { ...ev, x: 0, y: ev.y - ev.groundY, groundY: 0 };
+      case 'scatter':
+        return { ...ev, x: 0, y: 0, toX: ev.toX - ev.x };
+      default:
+        return { ...ev, x: 0, y: 0 };
+    }
+  }
+
+  update(dt: number) {
+    if (this.disposed || this.active.size === 0) return;
+    for (const a of this.active) {
+      a.time += dt;
+      if (a.time >= a.effect.duration) {
+        this.remove(a);
+        continue;
+      }
+      a.effect.update(a.time, dt);
+    }
+  }
+
+  render(camera: THREE.PerspectiveCamera, occluderScene?: THREE.Scene) {
+    if (this.disposed || this.active.size === 0) return;
+    const r = this.renderer;
+    const prevTarget = r.getRenderTarget();
+    const prevAutoClear = r.autoClear;
+    const prevClearAlpha = r.getClearAlpha();
+    const prevClearColor = new THREE.Color();
+    r.getClearColor(prevClearColor);
+
+    r.autoClear = false;
+    // 1. Render sharp pixelated effects into low-res NearestFilter target using live 3D camera
+    r.setRenderTarget(this.target);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, true, false);
+
+    // 1a. Depth-only prepass so floor rings sit under characters and pillars/dummies occlude VFX behind them.
+    if (occluderScene) {
+      const prevBg = occluderScene.background;
+      const hidden: THREE.Object3D[] = [];
+      const savedColorWrite: Array<{ mat: THREE.Material; prev: boolean }> = [];
+      const seenMats = new Set<THREE.Material>();
+      occluderScene.background = null;
+      occluderScene.traverse((obj) => {
+        if (obj.userData.noVfxDepth === true) {
+          if (obj.visible) {
+            hidden.push(obj);
+            obj.visible = false;
+          }
+          return;
+        }
+        if (obj instanceof THREE.Mesh) {
+          const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of list) {
+            if (!m || seenMats.has(m)) continue;
+            seenMats.add(m);
+            savedColorWrite.push({ mat: m, prev: m.colorWrite });
+            m.colorWrite = false;
+          }
+        }
+      });
+      try {
+        r.render(occluderScene, camera);
+      } finally {
+        for (const item of savedColorWrite) item.mat.colorWrite = item.prev;
+        for (const obj of hidden) obj.visible = true;
+        occluderScene.background = prevBg;
+      }
+    }
+
+    r.render(this.vfxScene, camera);
+
+    // 2. Separable 9-tap Gaussian blur passes
+    const lw = this.target.width;
+    const lh = this.target.height;
+    const stepX = GLOW_SPREAD_PX / Math.max(1, this.cssW);
+    const stepY = GLOW_SPREAD_PX / Math.max(1, this.cssH);
+
+    this.quad.material = this.blurMaterial;
+    this.blurMaterial.uniforms.map.value = this.target.texture;
+    this.blurMaterial.uniforms.stepSize.value.set(stepX, 0);
+    r.setRenderTarget(this.blurTargets[0]);
+    r.clear(true, false, false);
+    r.render(this.quadScene, this.quadCamera);
+
+    this.blurMaterial.uniforms.map.value = this.blurTargets[0].texture;
+    this.blurMaterial.uniforms.stepSize.value.set(0, stepY);
+    r.setRenderTarget(this.blurTargets[1]);
+    r.clear(true, false, false);
+    r.render(this.quadScene, this.quadCamera);
+
+    // 3. Composite sharp + blurred glow over the already-drawn main 3D scene
+    r.setRenderTarget(null);
+    this.quad.material = this.compositeMaterial;
+    this.compositeMaterial.uniforms.map.value = this.target.texture;
+    this.compositeMaterial.uniforms.glowMap.value = this.blurTargets[1].texture;
+    void lw;
+    void lh;
+    r.render(this.quadScene, this.quadCamera);
+
+    r.setClearColor(prevClearColor, prevClearAlpha);
+    r.autoClear = prevAutoClear;
+    r.setRenderTarget(prevTarget);
+  }
+
+  private remove(a: ActiveEffect) {
+    this.active.delete(a);
+    this.vfxScene.remove(a.holder);
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    a.effect.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry) geometries.add(obj.geometry);
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) if (m) materials.add(m);
+      }
+    });
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+  }
+
+  clear() {
+    for (const a of Array.from(this.active)) this.remove(a);
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.clear();
+    this.target.dispose();
+    this.blurTargets[0].dispose();
+    this.blurTargets[1].dispose();
+    this.blurMaterial.dispose();
+    this.compositeMaterial.dispose();
+    this.quad.geometry.dispose();
+  }
+}

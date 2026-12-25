@@ -1,0 +1,1370 @@
+import * as THREE from 'three';
+import {
+  ARENA_W,
+  CrowdControl,
+  ROAD_BOTTOM_Y,
+  ROAD_TOP_Y,
+  STARTER_CLASSES,
+  computeCharacterStats,
+  evaluateFieldCameraPose,
+  isTargetInHitbox25D,
+  type CharacterProfile,
+  type ClassSkillDef,
+  type FieldCameraDef,
+  type SkillHitbox25D,
+} from '@moratorium/shared';
+import type { SkillCutInData } from '../components/CombatHudShared';
+import { audioManager } from './audioManager';
+import { bakeAvatarCanvas } from './avatarRenderer';
+import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import { SEAT_ART } from './customArt';
+import type { PracticeHudSnapshot } from './PracticeScene';
+import {
+  castSkill,
+  SkillRuntime,
+  type SkillHost,
+  type SkillProjectileOpts,
+  type SkillTarget,
+  type SkillVfxEvent,
+} from './skillRuntime';
+import { SolarisVfx3D } from './vfx/SolarisVfx3D';
+
+export interface PracticeSceneController {
+  init(): void;
+  resize(width: number, height: number): void;
+  setVirtualMove(dx: number, dy: number): void;
+  flipFacing(): void;
+  triggerSkill(index: number): void;
+  triggerBasicAttack(): void;
+  triggerDash(): void;
+  toggleNoCooldown(): void;
+  toggleShowHitboxes(): void;
+  resetArena(): void;
+  destroy(): void;
+}
+
+const WORLD_SCALE = 1 / 45;
+const ORIGIN_X = ARENA_W / 2;
+const ORIGIN_Z = (ROAD_TOP_Y + ROAD_BOTTOM_Y) / 2;
+const Z_STRETCH = 1.35;
+const LANE_DEPTH = ROAD_BOTTOM_Y - ROAD_TOP_Y;
+
+const MAX_FRAME_SEC = 0.1;
+const HUD_EMIT_SEC = 0.06;
+const DUMMY_MAX_HP = 99999;
+const DUMMY_REFILL_RATIO = 0.2;
+const SPAWN_X = 340;
+const SPAWN_Y = 428;
+const MOVE_SPEED_X = 240;
+const MOVE_SPEED_Y = 140;
+const DASH_DIST = 140;
+const CUT_IN_SEC = 1.65;
+const HITBOX_FADE_SEC = 0.85;
+
+const PRACTICE_SKILL_CODES: readonly string[] = ['KeyZ', 'KeyX', 'KeyC', 'KeyF', 'KeyG', 'KeyH'];
+const PRACTICE_DIGIT_CODES: readonly string[] = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'];
+
+const CAM_DEF: FieldCameraDef = {
+  fov: 42,
+  defaultDist: 13.0,
+  minDist: 7.0,
+  maxDist: 34.0,
+  pitchDeg: 28,
+  closePitchDeg: 10,
+  pitchPivotDist: 12.0,
+  pitchBandHalfWidth: 3.5,
+  lookYFar: 1.1,
+  lookYClose: 1.45,
+  followRate: 0.1,
+};
+
+const colorNum = (hex: string) => parseInt(hex.replace('#', ''), 16);
+
+function combatToWorld(x: number, groundY: number, elev = 0): THREE.Vector3 {
+  return new THREE.Vector3(
+    (x - ORIGIN_X) * WORLD_SCALE,
+    elev,
+    (groundY - ORIGIN_Z) * WORLD_SCALE * Z_STRETCH,
+  );
+}
+
+function drawDummyCanvas(isBoss: boolean, flash: boolean): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  const wood = flash ? '#FFFFFF' : '#7C5333';
+  const woodDark = flash ? '#E9D5FF' : '#4F321C';
+  const cloth = flash ? '#FFFFFF' : isBoss ? '#6B2F4D' : '#9C8B75';
+  const trim = flash ? '#FAF5FF' : isBoss ? '#D9A441' : '#D6C7B2';
+  const ink = '#15101F';
+
+  // Base stand
+  ctx.fillStyle = ink;
+  ctx.fillRect(16, 84, 32, 10);
+  ctx.fillStyle = woodDark;
+  ctx.fillRect(18, 86, 28, 6);
+  // Pole
+  ctx.fillStyle = ink;
+  ctx.fillRect(27, 36, 10, 50);
+  ctx.fillStyle = wood;
+  ctx.fillRect(29, 38, 6, 46);
+  // Arms crossbar
+  ctx.fillStyle = ink;
+  ctx.fillRect(6, 42, 52, 10);
+  ctx.fillStyle = wood;
+  ctx.fillRect(8, 44, 48, 6);
+  // Torso
+  ctx.fillStyle = ink;
+  ctx.fillRect(16, 36, 32, 34);
+  ctx.fillStyle = cloth;
+  ctx.fillRect(18, 38, 28, 30);
+  // Target crest
+  ctx.fillStyle = ink;
+  ctx.fillRect(24, 45, 16, 16);
+  ctx.fillStyle = trim;
+  ctx.fillRect(26, 47, 12, 12);
+  ctx.fillStyle = '#B3262E';
+  ctx.fillRect(29, 50, 6, 6);
+  // Head
+  ctx.fillStyle = ink;
+  ctx.fillRect(20, 14, 24, 24);
+  ctx.fillStyle = cloth;
+  ctx.fillRect(22, 16, 20, 20);
+  // Simple stitched eyes
+  ctx.fillStyle = ink;
+  ctx.fillRect(26, 24, 3, 3);
+  ctx.fillRect(35, 24, 3, 3);
+  if (isBoss) {
+    ctx.fillStyle = ink;
+    ctx.fillRect(21, 6, 22, 10);
+    ctx.fillStyle = trim;
+    ctx.fillRect(23, 8, 4, 7);
+    ctx.fillRect(30, 6, 4, 9);
+    ctx.fillRect(37, 8, 4, 7);
+    ctx.fillRect(23, 12, 18, 3);
+  }
+  return c;
+}
+
+function createFloorTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1D2030';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle stone flagstones
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 32; col++) {
+      const shade = ((row * 7 + col * 13) % 5) * 3;
+      ctx.fillStyle = `rgb(${28 + shade}, ${31 + shade}, ${48 + shade})`;
+      ctx.fillRect(col * 32 + 1, row * 32 + 1, 30, 30);
+    }
+  }
+  // Center Z guide line
+  ctx.fillStyle = 'rgba(130, 120, 175, 0.35)';
+  ctx.fillRect(0, h / 2 - 1, w, 2);
+  ctx.fillStyle = 'rgba(100, 104, 145, 0.25)';
+  ctx.fillRect(0, Math.round(h * 0.2), w, 1);
+  ctx.fillRect(0, Math.round(h * 0.8), w, 1);
+
+  // Vertical X guide lines every 100 combat px
+  for (let x = 0; x <= ARENA_W; x += 100) {
+    const px = Math.round((x / ARENA_W) * w);
+    ctx.fillStyle = x % 200 === 0 ? 'rgba(155, 140, 210, 0.4)' : 'rgba(92, 96, 136, 0.28)';
+    ctx.fillRect(px, 0, x % 200 === 0 ? 2 : 1, h);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.NearestFilter;
+  return tex;
+}
+
+interface Dummy3D {
+  id: string;
+  label: string;
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  isBoss: boolean;
+  bodyRadius: number;
+  height: number;
+  hurtFlash: number;
+  squashTimer: number;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  normalTex: THREE.CanvasTexture;
+  flashTex: THREE.CanvasTexture;
+  shadow: THREE.Mesh;
+  hudEl: HTMLDivElement;
+  hpFillEl: HTMLDivElement;
+  pipsEl: HTMLDivElement;
+  ccEl: HTMLDivElement;
+  markStacks: number;
+  markId: string;
+}
+
+interface Projectile3D {
+  x: number;
+  y: number;
+  groundY: number;
+  vx: number;
+  vy: number;
+  dmg: number;
+  life: number;
+  halfZ: number;
+  pierce?: boolean;
+  hitIds: Set<string>;
+  onHit?: (target: SkillTarget) => void;
+  mesh?: THREE.Mesh;
+}
+
+interface HitboxMeshItem {
+  mesh: THREE.Mesh;
+  outline: THREE.LineLoop;
+  life: number;
+  maxLife: number;
+}
+
+interface FloatingDomText {
+  el: HTMLDivElement;
+  wx: number;
+  wy: number;
+  wz: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+
+export class Practice3DScene implements PracticeSceneController {
+  private readonly skills: ClassSkillDef[];
+  private readonly atk: number;
+  private readonly maxHp: number;
+  private readonly crowd = new CrowdControl();
+  private readonly skillRt = new SkillRuntime(this.crowd);
+  private readonly host: SkillHost;
+
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private vfx3d!: SolarisVfx3D;
+  private overlayEl!: HTMLDivElement;
+  private playerTagEl!: HTMLDivElement;
+
+  private playerMesh!: THREE.Mesh;
+  private playerMat!: THREE.MeshBasicMaterial;
+  private playerShadow!: THREE.Mesh;
+  private playerTextures: Record<string, THREE.CanvasTexture> = {};
+  private playerX = SPAWN_X;
+  private playerY = SPAWN_Y;
+  private facing: 1 | -1 = 1;
+  private animTimer = 0;
+  private attackAnim = 0;
+  private invulnTimer = 0;
+  private basicCd = 0;
+  private dashCd = 0;
+
+  private camDist = CAM_DEF.defaultDist;
+  private camFocusX = 0;
+  private camFocusZ = 0;
+  private screenShake = 0;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist = 0;
+  private pinchStartCamDist = 0;
+
+  private dummies: Dummy3D[] = [];
+  private projectiles: Projectile3D[] = [];
+  private hitboxItems: HitboxMeshItem[] = [];
+  private floatingTexts: FloatingDomText[] = [];
+  private lanterns: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number }> = [];
+
+  private cooldowns: number[];
+  private noCooldown = false;
+  private showHitboxes = false;
+  private totalDamage = 0;
+  private lastSkillName: string | null = null;
+  private activeCutIn: SkillCutInData | null = null;
+  private cutInTimer = 0;
+  private cutInSeq = 0;
+
+  private keys = new Set<string>();
+  private virtualDir = { x: 0, y: 0 };
+  private hudEmitTimer = 0;
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private cssW = 1;
+  private cssH = 1;
+  private destroyed = false;
+
+  private readonly projVec = new THREE.Vector3();
+
+  constructor(
+    private readonly hostEl: HTMLElement,
+    private readonly profile: CharacterProfile,
+    private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
+  ) {
+    this.skills = [...STARTER_CLASSES[profile.classId].skills];
+    this.cooldowns = this.skills.map(() => 0);
+    const stats = computeCharacterStats(profile);
+    this.atk = Math.max(120, stats.atk);
+    this.maxHp = Math.max(1000, stats.maxHp);
+
+    this.host = {
+      atk: this.atk,
+      maxHp: this.maxHp,
+      arenaW: ARENA_W,
+      tuning: {
+        dashDist: 165,
+        dashMargin: 60,
+        dashCrescent: 90,
+        dashRangeMult: 1.0,
+        burstRingMult: 1.0,
+        meleeCrescent: 80,
+      },
+      player: () => ({ x: this.playerX, y: this.playerY, facing: this.facing }),
+      setPlayerX: (x) => {
+        this.playerX = Math.max(60, Math.min(ARENA_W - 60, x));
+      },
+      addInvuln: (sec) => {
+        this.invulnTimer = Math.max(this.invulnTimer, sec);
+      },
+      setShield: () => {},
+      healPlayer: (amt) => {
+        if (amt > 0) this.spawnFloating(this.playerX, this.playerY, 2.5, `+${amt}`, '#86EFAC', 14);
+      },
+      targets: () =>
+        this.dummies.map((d) => ({
+          id: d.id,
+          x: d.x,
+          y: d.y,
+          isBoss: d.isBoss,
+          bodyRadius: d.bodyRadius,
+        })),
+      hitInRadius: (cx, cy, radius, dmg, heavy) => {
+        const hit: SkillTarget[] = [];
+        for (const d of this.dummies) {
+          const dist = Math.hypot(d.x - cx, (d.y - cy) * 1.35);
+          if (dist <= radius + d.bodyRadius) {
+            this.applyDummyDamage(d, dmg, heavy);
+            hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+          }
+        }
+        return hit;
+      },
+      hitInHitbox25D: (ox, oy, f, box, dmg, heavy) => {
+        const hit: SkillTarget[] = [];
+        for (const d of this.dummies) {
+          if (isTargetInHitbox25D({ x: ox, y: oy }, f, box, { x: d.x, y: d.y }, d.bodyRadius)) {
+            this.applyDummyDamage(d, dmg, heavy);
+            hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+          }
+        }
+        return hit;
+      },
+      damageTarget: (id, dmg, heavy) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (d) this.applyDummyDamage(d, dmg, heavy);
+      },
+      moveTarget: (id, x, y) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (!d || d.isBoss) return;
+        d.x = Math.max(80, Math.min(ARENA_W - 80, x));
+        d.y = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y));
+        const pos = combatToWorld(d.x, d.y, 0);
+        d.mesh.position.copy(pos);
+        d.shadow.position.set(pos.x, 0.02, pos.z);
+      },
+      spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
+        this.spawnProjectile(x, y, vx, vy, dmg, color, opts);
+      },
+      fx: {
+        ring: () => {},
+        spark: () => {},
+        crescent: () => {},
+        afterimage: () => {},
+        text: (x, y, s, color) => {
+          const target = this.dummies.find((d) => Math.abs(d.x - x) < 20 && Math.abs(d.y - y) < 20);
+          const elev = target ? target.height + 0.5 : 2.3;
+          this.spawnFloating(x, y, elev, s, color, 13);
+        },
+        shake: (sec) => {
+          this.screenShake = Math.max(this.screenShake, sec);
+        },
+        castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
+      },
+    };
+  }
+
+  public init() {
+    this.cssW = Math.max(1, this.hostEl.clientWidth || window.innerWidth);
+    this.cssH = Math.max(1, this.hostEl.clientHeight || window.innerHeight);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(this.cssW, this.cssH, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
+
+    this.hostEl.innerHTML = '';
+    this.hostEl.appendChild(this.renderer.domElement);
+
+    // Projected DOM overlay for crisp pixel-sharp name tags, HP bars, Fragrance pips, damage numbers
+    this.overlayEl = document.createElement('div');
+    this.overlayEl.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2;';
+    this.hostEl.appendChild(this.overlayEl);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x11121e);
+    this.scene.fog = new THREE.FogExp2(0x11121e, 0.014);
+
+    this.camera = new THREE.PerspectiveCamera(this.fovForAspect(this.cssW / this.cssH), this.cssW / this.cssH, 0.1, 180);
+    this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
+
+    this.vfx3d = new SolarisVfx3D(this.renderer, {
+      worldScale: WORLD_SCALE,
+      originX: ORIGIN_X,
+      originZ: ORIGIN_Z,
+      zStretch: Z_STRETCH,
+      laneDepth: LANE_DEPTH,
+    });
+    this.vfx3d.setViewport(this.cssW, this.cssH);
+
+    this.buildEnvironment();
+    this.buildPlayer();
+    this.buildDummies();
+    this.updateCamera(true);
+    this.emitHud();
+
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.releaseKeys);
+    this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.handlePointerUp);
+
+    this.lastTime = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private buildEnvironment() {
+    const laneW = ARENA_W * WORLD_SCALE;
+    const laneD = LANE_DEPTH * WORLD_SCALE * Z_STRETCH;
+
+    // Outer dark stone apron
+    const apronMat = new THREE.MeshBasicMaterial({ color: 0x0c0d16 });
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(laneW + 40, laneD + 36), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.y = -0.04;
+    this.scene.add(apron);
+
+    // Main 2.5D combat courtyard floor
+    const floorTex = createFloorTexture();
+    const floorMat = new THREE.MeshBasicMaterial({ map: floorTex });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(laneW, laneD), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0;
+    this.scene.add(floor);
+
+    // Glowing lane rails (front & back boundaries)
+    const railMat = new THREE.MeshBasicMaterial({ color: 0x6b608c, transparent: true, opacity: 0.72 });
+    const railGeo = new THREE.BoxGeometry(laneW + 0.4, 0.08, 0.1);
+    const backRail = new THREE.Mesh(railGeo, railMat);
+    backRail.position.set(0, 0.04, -laneD / 2);
+    const frontRail = new THREE.Mesh(railGeo, railMat);
+    frontRail.position.set(0, 0.04, laneD / 2);
+    this.scene.add(backRail, frontRail);
+
+    // Rear 3D stone wall with gothic arch recesses & lanterns
+    const wallZ = -laneD / 2 - 0.5;
+    const wallMat = new THREE.MeshBasicMaterial({ color: 0x1b1d2e });
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(laneW + 10, 7.2, 0.8), wallMat);
+    backWall.position.set(0, 3.6, wallZ);
+    this.scene.add(backWall);
+
+    const trimMat = new THREE.MeshBasicMaterial({ color: 0x2c2947 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(laneW + 10, 0.6, 1.05), trimMat);
+    plinth.position.set(0, 0.3, wallZ + 0.05);
+    this.scene.add(plinth);
+
+    const archMat = new THREE.MeshBasicMaterial({ color: 0x10111d });
+    const pillarMat = new THREE.MeshBasicMaterial({ color: 0x25243b });
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xf6c96c });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xf6c96c, transparent: true, opacity: 0.22 });
+
+    const archCount = 5;
+    for (let i = 0; i < archCount; i++) {
+      const ax = -laneW * 0.4 + (laneW * 0.8 * i) / (archCount - 1);
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.1, 0.22), archMat);
+      arch.position.set(ax, 2.35, wallZ + 0.38);
+      this.scene.add(arch);
+
+      const archFrame = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.24, 0.34), trimMat);
+      archFrame.position.set(ax, 4.45, wallZ + 0.42);
+      this.scene.add(archFrame);
+    }
+
+    // Side pillars & lanterns between arches
+    const pillarXs = [-laneW * 0.5 - 0.3, -laneW * 0.2, 0, laneW * 0.2, laneW * 0.5 + 0.3];
+    for (let i = 0; i < pillarXs.length; i++) {
+      const px = pillarXs[i];
+      const isEdge = i === 0 || i === pillarXs.length - 1;
+      const pz = isEdge ? 0 : wallZ + 0.55;
+      const ph = isEdge ? 5.6 : 6.2;
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(isEdge ? 0.75 : 0.58, ph, isEdge ? laneD + 1 : 0.58), pillarMat);
+      pillar.position.set(px, ph / 2, pz);
+      this.scene.add(pillar);
+
+      if (!isEdge) {
+        const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.28), lanternMat);
+        bulb.position.set(px, 2.9, wallZ + 0.92);
+        this.scene.add(bulb);
+        const halo = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), glowMat);
+        halo.position.copy(bulb.position);
+        halo.userData.noVfxDepth = true;
+        this.scene.add(halo);
+        this.lanterns.push({ mesh: halo, baseScale: 1, phase: i * 1.4 });
+      }
+    }
+
+    // Spawn ring on the 3D floor
+    const spPos = combatToWorld(SPAWN_X, SPAWN_Y, 0.03);
+    const spawnRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.64, 32),
+      new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+    );
+    spawnRing.rotation.x = -Math.PI / 2;
+    spawnRing.position.copy(spPos);
+    spawnRing.userData.noVfxDepth = true;
+    this.scene.add(spawnRing);
+  }
+
+  private buildPlayer() {
+    const make = (key: string, state: 'idle' | 'walk' | 'attack', frame: number) => {
+      const tex = new THREE.CanvasTexture(bakeAvatarCanvas(this.profile.appearance, state, frame));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.NearestFilter;
+      tex.magFilter = THREE.NearestFilter;
+      this.playerTextures[key] = tex;
+    };
+    for (let f = 0; f < 2; f++) make(`idle_${f}`, 'idle', f);
+    for (let f = 0; f < 4; f++) make(`walk_${f}`, 'walk', f);
+    for (let f = 0; f < 2; f++) make(`attack_${f}`, 'attack', f);
+
+    const h = 2.25;
+    const w = h * (64 / 96);
+    const geo = new THREE.PlaneGeometry(w, h);
+    geo.translate(0, h / 2, 0);
+    this.playerMat = new THREE.MeshBasicMaterial({
+      map: this.playerTextures['idle_0'],
+      transparent: true,
+      alphaTest: 0.1,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    this.playerMesh = new THREE.Mesh(geo, this.playerMat);
+    this.scene.add(this.playerMesh);
+
+    const shGeo = new THREE.CircleGeometry(0.55, 18);
+    this.playerShadow = new THREE.Mesh(
+      shGeo,
+      new THREE.MeshBasicMaterial({ color: 0x05050a, transparent: true, opacity: 0.45 }),
+    );
+    this.playerShadow.rotation.x = -Math.PI / 2;
+    this.playerShadow.scale.set(1, 0.55, 1);
+    this.playerShadow.userData.noVfxDepth = true;
+    this.scene.add(this.playerShadow);
+
+    this.playerTagEl = document.createElement('div');
+    this.playerTagEl.textContent = this.profile.nickname;
+    this.playerTagEl.style.cssText =
+      'position:absolute;transform:translate(-50%,-100%);font-size:11px;font-weight:700;color:#F4F1EA;text-shadow:0 1px 3px #000,0 0 2px #15101F;white-space:nowrap;';
+    this.overlayEl.appendChild(this.playerTagEl);
+  }
+
+  private buildDummies() {
+    const specs: Array<{ id: string; label: string; x: number; y: number; isBoss: boolean; bodyRadius: number }> = [
+      { id: 'dummy_center', label: '중앙 허수아비', x: 565, y: 428, isBoss: false, bodyRadius: 16 },
+      { id: 'dummy_top', label: '상단 허수아비', x: 660, y: 374, isBoss: false, bodyRadius: 16 },
+      { id: 'dummy_boss', label: '보스 허수아비', x: 695, y: 482, isBoss: true, bodyRadius: 36 },
+    ];
+
+    for (const sp of specs) {
+      const normalTex = new THREE.CanvasTexture(drawDummyCanvas(sp.isBoss, false));
+      const flashTex = new THREE.CanvasTexture(drawDummyCanvas(sp.isBoss, true));
+      for (const tex of [normalTex, flashTex]) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.NearestFilter;
+        tex.magFilter = THREE.NearestFilter;
+      }
+
+      const h = sp.isBoss ? 2.85 : 2.05;
+      const w = h * (64 / 96);
+      const geo = new THREE.PlaneGeometry(w, h);
+      geo.translate(0, h / 2, 0);
+      const mat = new THREE.MeshBasicMaterial({ map: normalTex, transparent: true, alphaTest: 0.1, depthWrite: true, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      const pos = combatToWorld(sp.x, sp.y, 0);
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+
+      const shadow = new THREE.Mesh(
+        new THREE.CircleGeometry(sp.isBoss ? 0.92 : 0.55, 18),
+        new THREE.MeshBasicMaterial({ color: 0x05050a, transparent: true, opacity: 0.48 }),
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.scale.set(1, 0.55, 1);
+      shadow.position.set(pos.x, 0.02, pos.z);
+      shadow.userData.noVfxDepth = true;
+      this.scene.add(shadow);
+
+      // Projected HUD container (CC badge + Fragrance pips + Label + HP bar)
+      const hudEl = document.createElement('div');
+      hudEl.style.cssText =
+        'position:absolute;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap;';
+
+      const ccEl = document.createElement('div');
+      ccEl.style.cssText = 'font-size:11px;font-weight:800;text-shadow:0 1px 3px #000;min-height:13px;';
+
+      const pipsEl = document.createElement('div');
+      pipsEl.style.cssText = 'display:flex;gap:3px;min-height:10px;align-items:center;';
+
+      const labelEl = document.createElement('div');
+      labelEl.textContent = sp.label;
+      labelEl.style.cssText = `font-size:${sp.isBoss ? 11 : 10}px;font-weight:700;color:${sp.isBoss ? '#FDE68A' : '#E2E8F0'};text-shadow:0 1px 3px #000,0 0 2px #15101F;`;
+
+      const hpTrack = document.createElement('div');
+      hpTrack.style.cssText = `width:${sp.isBoss ? 76 : 52}px;height:6px;background:#181622;border:1px solid #0B0A10;border-radius:2px;overflow:hidden;`;
+      const hpFillEl = document.createElement('div');
+      hpFillEl.style.cssText = 'width:100%;height:100%;background:#EF4444;';
+      hpTrack.appendChild(hpFillEl);
+
+      hudEl.append(ccEl, pipsEl, labelEl, hpTrack);
+      this.overlayEl.appendChild(hudEl);
+
+      this.dummies.push({
+        id: sp.id,
+        label: sp.label,
+        homeX: sp.x,
+        homeY: sp.y,
+        x: sp.x,
+        y: sp.y,
+        hp: DUMMY_MAX_HP,
+        maxHp: DUMMY_MAX_HP,
+        isBoss: sp.isBoss,
+        bodyRadius: sp.bodyRadius,
+        height: h,
+        hurtFlash: 0,
+        squashTimer: 0,
+        mesh,
+        mat,
+        normalTex,
+        flashTex,
+        shadow,
+        hudEl,
+        hpFillEl,
+        pipsEl,
+        ccEl,
+        markStacks: 0,
+        markId: '',
+      });
+    }
+  }
+
+  private renderMarkPipsDom(el: HTMLDivElement, markId: string, stacks: number) {
+    el.innerHTML = '';
+    const n = Math.max(0, Math.min(3, stacks));
+    if (markId === 'red_knot') {
+      const fill = n >= 3 ? '#F3C98B' : '#E11D48';
+      for (let i = 0; i < n; i++) {
+        const pip = document.createElement('span');
+        pip.style.cssText = `display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:${fill};text-shadow:0 0 4px ${fill},0 1px 2px #2A0A14;`;
+        pip.textContent = '♥';
+        el.appendChild(pip);
+      }
+      return;
+    }
+    if (markId === 'spirit_brand') {
+      const pip = document.createElement('span');
+      pip.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1;color:#4ADE80;text-shadow:0 0 6px #22C55E,0 1px 2px #064E3B;';
+      pip.textContent = '◈';
+      el.appendChild(pip);
+      return;
+    }
+    const fill = n >= 3 ? '#D8B4FE' : '#A855F7';
+    for (let i = 0; i < n; i++) {
+      const pip = document.createElement('span');
+      pip.style.cssText = `display:inline-block;width:7px;height:7px;background:${fill};border:1.5px solid #15101F;transform:rotate(45deg);box-shadow:0 0 4px ${fill};`;
+      el.appendChild(pip);
+    }
+  }
+
+  private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean) {
+    const mult = this.skillRt.damageTakenMultOf(d.id);
+    const dmg = Math.max(1, Math.round(rawDmg * mult));
+    d.hp = Math.max(1, d.hp - dmg);
+    if (d.hp < d.maxHp * DUMMY_REFILL_RATIO) d.hp = d.maxHp;
+    d.hurtFlash = 0.1;
+    d.squashTimer = 0.14;
+    this.totalDamage += dmg;
+
+    const jitterX = (Math.random() - 0.5) * 32;
+    const isCrit = this.skillRt.forceCrit || heavy || (this.skillRt.bonusCritPct > 0 && Math.random() < this.skillRt.bonusCritPct / 100);
+    this.spawnFloating(
+      d.x + jitterX,
+      d.y,
+      d.height * 0.85,
+      isCrit ? `${dmg}!` : `${dmg}`,
+      isCrit ? '#FDE68A' : '#FFFFFF',
+      isCrit ? 19 : 14,
+    );
+    audioManager.playHit();
+  }
+
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts) {
+    let mesh: THREE.Mesh | undefined;
+    if (!opts?.vfxId) {
+      mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 10, 8),
+        new THREE.MeshBasicMaterial({ color }),
+      );
+      const pos = combatToWorld(x, opts?.groundY ?? this.playerY, 1.0);
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+    }
+    this.projectiles.push({
+      x,
+      y,
+      groundY: opts?.groundY ?? this.playerY,
+      vx,
+      vy,
+      dmg,
+      life: opts?.life ?? 0.9,
+      halfZ: opts?.halfZ ?? 52,
+      pierce: opts?.pierce,
+      hitIds: new Set(),
+      onHit: opts?.onHit,
+      mesh,
+    });
+  }
+
+  private spawnFloating(x: number, groundY: number, elev: number, text: string, color: string, size: number) {
+    const p = combatToWorld(x, groundY, elev);
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = `position:absolute;transform:translate(-50%,-50%);font-size:${size}px;font-weight:900;color:${color};text-shadow:0 2px 4px #000,0 0 3px #15101F;white-space:nowrap;`;
+    this.overlayEl.appendChild(el);
+    this.floatingTexts.push({ el, wx: p.x, wy: p.y, wz: p.z, vy: 1.4, life: 0.72, maxLife: 0.72 });
+  }
+
+  private recordHitboxOverlay(def: ClassSkillDef) {
+    if (!this.showHitboxes) return;
+    let box: SkillHitbox25D | null = def.hitbox ?? null;
+    if (!box && def.kind === 'projectile') {
+      box = { shape: 'lane', rangeX: def.range, minX: 0, halfZ: 52 };
+    } else if (!box && def.kind === 'zone' && def.fx?.zone) {
+      const r = def.fx.zone.radius;
+      box = { shape: 'ellipse', rangeX: r, halfZ: r / 1.35, offsetX: def.range };
+    } else if (!box && def.kind === 'reposition') {
+      box = { shape: 'ellipse', rangeX: 90, halfZ: 90 / 1.35, offsetX: 0 };
+    }
+    if (!box) return;
+
+    const hex = colorNum(def.color);
+    let geo: THREE.BufferGeometry;
+    let outlineGeo: THREE.BufferGeometry;
+    let cxWorld: number;
+    let czWorld: number;
+
+    if (box.shape === 'ellipse') {
+      const rx = box.rangeX * WORLD_SCALE;
+      const rz = (box.halfZ === 'ignore' ? LANE_DEPTH / 2 : box.halfZ) * WORLD_SCALE * Z_STRETCH;
+      const segs = 32;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * rx, 0.06, Math.sin(a) * rz));
+      }
+      geo = new THREE.CircleGeometry(1, segs);
+      geo.rotateX(-Math.PI / 2);
+      geo.scale(rx, 1, rz);
+      outlineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const pos = combatToWorld(
+        this.playerX + this.facing * (box.offsetX ?? 0),
+        box.halfZ === 'ignore' ? ORIGIN_Z : this.playerY,
+        0.05,
+      );
+      cxWorld = pos.x;
+      czWorld = pos.z;
+    } else {
+      const minX = box.minX ?? -24;
+      const x1 = this.playerX + this.facing * minX;
+      const x2 = this.playerX + this.facing * box.rangeX;
+      const w = Math.abs(x2 - x1) * WORLD_SCALE;
+      const d = (box.halfZ === 'ignore' ? LANE_DEPTH : box.halfZ * 2) * WORLD_SCALE * Z_STRETCH;
+      geo = new THREE.PlaneGeometry(w, d);
+      geo.rotateX(-Math.PI / 2);
+      outlineGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-w / 2, 0.06, -d / 2),
+        new THREE.Vector3(w / 2, 0.06, -d / 2),
+        new THREE.Vector3(w / 2, 0.06, d / 2),
+        new THREE.Vector3(-w / 2, 0.06, d / 2),
+      ]);
+      const pos = combatToWorld(
+        (x1 + x2) / 2,
+        box.halfZ === 'ignore' ? ORIGIN_Z : this.playerY,
+        0.05,
+      );
+      cxWorld = pos.x;
+      czWorld = pos.z;
+    }
+
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.2, depthWrite: false }),
+    );
+    mesh.position.set(cxWorld, 0.05, czWorld);
+    mesh.userData.noVfxDepth = true;
+    this.scene.add(mesh);
+
+    const outline = new THREE.LineLoop(
+      outlineGeo,
+      new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.9 }),
+    );
+    outline.position.set(cxWorld, 0.01, czWorld);
+    outline.userData.noVfxDepth = true;
+    this.scene.add(outline);
+
+    this.hitboxItems.push({ mesh, outline, life: HITBOX_FADE_SEC, maxLife: HITBOX_FADE_SEC });
+  }
+
+  // ---------- Public Controls ----------
+
+  private fovForAspect(aspect: number): number {
+    if (aspect >= 1) return CAM_DEF.fov;
+    // Keep horizontal FOV usable on tall portrait phones so Witch + dummies fit together.
+    const targetHalfW = 7.4;
+    const dist = Math.max(18.5, this.camDist || 19.0);
+    const halfH = targetHalfW / Math.max(0.35, aspect);
+    const neededFov = (2 * Math.atan(halfH / dist) * 180) / Math.PI;
+    return Math.min(72, Math.max(CAM_DEF.fov, neededFov));
+  }
+
+  public resize(width: number, height: number) {
+    if (this.destroyed) return;
+    const wasPortrait = this.cssW < this.cssH;
+    this.cssW = Math.max(1, Math.round(width));
+    this.cssH = Math.max(1, Math.round(height));
+    const isPortrait = this.cssW < this.cssH;
+    if (wasPortrait !== isPortrait) {
+      this.camDist = isPortrait ? 19.0 : 13.5;
+    }
+    const aspect = this.cssW / this.cssH;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.fovForAspect(aspect);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(this.cssW, this.cssH, false);
+    this.vfx3d.setViewport(this.cssW, this.cssH);
+    if (wasPortrait !== isPortrait) this.updateCamera(true);
+  }
+
+  public setVirtualMove(dx: number, dy: number) {
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      this.virtualDir.x = dx / len;
+      this.virtualDir.y = dy / len;
+    } else {
+      this.virtualDir.x = dx;
+      this.virtualDir.y = dy;
+    }
+  }
+
+  public flipFacing() {
+    this.facing = this.facing === 1 ? -1 : 1;
+    this.emitHud();
+  }
+
+  public triggerSkill(index: number) {
+    const def = this.skills[index];
+    if (!def) return;
+    if ((this.cooldowns[index] ?? 0) > 0) return;
+    if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
+
+    this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
+    this.attackAnim = 0.25;
+    this.lastSkillName = def.name;
+    this.recordHitboxOverlay(def);
+
+    if (def.slotType === 'ultimate') {
+      this.cutInSeq += 1;
+      this.cutInTimer = CUT_IN_SEC;
+      this.activeCutIn = {
+        id: this.cutInSeq,
+        slot: 0,
+        isSelf: true,
+        speakerName: this.profile.nickname,
+        skillName: def.name,
+        accentColor: def.color,
+        cutInUrl: SEAT_ART[0].cutIn,
+      };
+    }
+
+    castSkill(def, this.host, this.skillRt);
+    this.emitHud();
+  }
+
+  public triggerBasicAttack() {
+    if (this.basicCd > 0) return;
+    this.basicCd = 0.36;
+    this.attackAnim = 0.18;
+    const ox = this.playerX + this.facing * 56;
+    this.host.hitInRadius(ox, this.playerY, 64, Math.round(this.atk * 0.7), false);
+    audioManager.playSlash();
+  }
+
+  public triggerDash() {
+    if (this.dashCd > 0) return;
+    this.dashCd = 0.8;
+    this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + this.facing * DASH_DIST));
+    this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+  }
+
+  public toggleNoCooldown() {
+    this.noCooldown = !this.noCooldown;
+    if (this.noCooldown) this.cooldowns = this.skills.map(() => 0);
+    this.emitHud();
+  }
+
+  public toggleShowHitboxes() {
+    this.showHitboxes = !this.showHitboxes;
+    if (!this.showHitboxes) this.clearHitboxMeshes();
+    this.emitHud();
+  }
+
+  public resetArena() {
+    this.playerX = SPAWN_X;
+    this.playerY = SPAWN_Y;
+    this.facing = 1;
+    this.totalDamage = 0;
+    this.lastSkillName = null;
+    this.cooldowns = this.skills.map(() => 0);
+    this.activeCutIn = null;
+    this.cutInTimer = 0;
+    this.skillRt.clear();
+    this.vfx3d.clear();
+    this.clearHitboxMeshes();
+    for (const p of this.projectiles) {
+      if (p.mesh) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+      }
+    }
+    this.projectiles.length = 0;
+    for (const d of this.dummies) {
+      d.x = d.homeX;
+      d.y = d.homeY;
+      const pos = combatToWorld(d.x, d.y, 0);
+      d.mesh.position.copy(pos);
+      d.shadow.position.set(pos.x, 0.02, pos.z);
+      d.hp = d.maxHp;
+      d.hurtFlash = 0;
+      d.squashTimer = 0;
+      d.markStacks = 0;
+      d.markId = '';
+      d.mat.map = d.normalTex;
+      d.hpFillEl.style.width = '100%';
+      d.ccEl.textContent = '';
+      this.renderMarkPipsDom(d.pipsEl, '', 0);
+      this.crowd.forget(d.id);
+    }
+    this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
+    this.camera.fov = this.fovForAspect(this.cssW / this.cssH);
+    this.camera.updateProjectionMatrix();
+    this.updateCamera(true);
+    this.emitHud();
+  }
+
+  private clearHitboxMeshes() {
+    for (const h of this.hitboxItems) {
+      this.scene.remove(h.mesh, h.outline);
+      h.mesh.geometry.dispose();
+      (h.mesh.material as THREE.Material).dispose();
+      h.outline.geometry.dispose();
+      (h.outline.material as THREE.Material).dispose();
+    }
+    this.hitboxItems.length = 0;
+  }
+
+  // ---------- Input ----------
+
+  private readonly handleKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    this.keys.add(e.code);
+
+    const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
+    if (skillIdx >= 0) {
+      this.triggerSkill(skillIdx);
+      return;
+    }
+    const digitIdx = PRACTICE_DIGIT_CODES.indexOf(e.code);
+    if (digitIdx >= 0) {
+      this.triggerSkill(digitIdx);
+      return;
+    }
+    if (e.code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
+    else if ((COMBAT_KEYS.DASH_CODES as readonly string[]).includes(e.code)) this.triggerDash();
+    else if (e.code === 'KeyR') this.resetArena();
+  };
+
+  private readonly handleKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private readonly releaseKeys = () => {
+    this.keys.clear();
+    this.virtualDir.x = 0;
+    this.virtualDir.y = 0;
+    this.activePointers.clear();
+  };
+
+  private readonly handleWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.camDist = Math.max(CAM_DEF.minDist, Math.min(CAM_DEF.maxDist, this.camDist + e.deltaY * 0.01));
+  };
+
+  private readonly handlePointerDown = (e: PointerEvent) => {
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointers.size === 2) {
+      const [a, b] = Array.from(this.activePointers.values());
+      this.pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.pinchStartCamDist = this.camDist;
+    }
+  };
+
+  private readonly handlePointerMove = (e: PointerEvent) => {
+    if (!this.activePointers.has(e.pointerId)) return;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointers.size === 2 && this.pinchStartDist > 10) {
+      const [a, b] = Array.from(this.activePointers.values());
+      const cur = Math.hypot(a.x - b.x, a.y - b.y);
+      const next = this.pinchStartCamDist * (this.pinchStartDist / Math.max(10, cur));
+      this.camDist = Math.max(CAM_DEF.minDist, Math.min(CAM_DEF.maxDist, next));
+    }
+  };
+
+  private readonly handlePointerUp = (e: PointerEvent) => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) this.pinchStartDist = 0;
+  };
+
+  // ---------- Frame Loop ----------
+
+  private readonly loop = (now: number) => {
+    if (this.destroyed) return;
+    const dt = Math.min(MAX_FRAME_SEC, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+    this.elapsed += dt;
+
+    this.step(dt);
+    this.render();
+
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private step(dt: number) {
+    const cdStep = dt * this.skillRt.cdHasteMult();
+    for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
+    this.basicCd = Math.max(0, this.basicCd - dt);
+    this.dashCd = Math.max(0, this.dashCd - dt);
+    this.attackAnim = Math.max(0, this.attackAnim - dt);
+    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    this.screenShake = Math.max(0, this.screenShake - dt);
+    if (this.cutInTimer > 0) {
+      this.cutInTimer = Math.max(0, this.cutInTimer - dt);
+      if (this.cutInTimer <= 0) this.activeCutIn = null;
+    }
+
+    // Movement (rooted while channeling 피루엣 사격)
+    let mx = this.virtualDir.x;
+    let my = this.virtualDir.y;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) mx -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) mx += 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) my -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) my += 1;
+    if (this.skillRt.isChanneling()) {
+      mx = 0;
+      my = 0;
+    }
+    const mlen = Math.hypot(mx, my);
+    if (mlen > 1) {
+      mx /= mlen;
+      my /= mlen;
+    }
+    const moving = mlen > 0.08;
+    if (moving) {
+      const spdMult = this.skillRt.moveSpeedMult();
+      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
+      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
+      if (Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
+    }
+
+    // Player visual
+    this.animTimer += dt * (moving ? 8 : 3);
+    const frame = Math.floor(this.animTimer);
+    if (this.attackAnim > 0) this.playerMat.map = this.playerTextures[`attack_${frame % 2}`];
+    else if (moving) this.playerMat.map = this.playerTextures[`walk_${frame % 4}`];
+    else this.playerMat.map = this.playerTextures[`idle_${frame % 2}`];
+    this.playerMat.opacity = this.invulnTimer > 0 ? 0.65 : 1;
+    const pPos = combatToWorld(this.playerX, this.playerY, 0);
+    this.playerMesh.position.copy(pPos);
+    this.playerMesh.scale.x = this.facing;
+    this.playerShadow.position.set(pPos.x, 0.02, pPos.z);
+
+    // Subtle lantern breathing
+    for (const l of this.lanterns) {
+      const s = l.baseScale * (0.94 + 0.08 * Math.sin(this.elapsed * 3.1 + l.phase));
+      l.mesh.scale.setScalar(s);
+    }
+
+    // Skills & VFX3D
+    this.skillRt.tick(dt, this.host);
+    this.vfx3d.update(dt);
+
+    // Projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.mesh) {
+        const wp = combatToWorld(p.x, p.groundY, 1.0);
+        p.mesh.position.copy(wp);
+      }
+      for (const d of this.dummies) {
+        if (p.hitIds.has(d.id)) continue;
+        if (Math.abs(d.x - p.x) <= 24 + d.bodyRadius && Math.abs(d.y - p.groundY) <= p.halfZ + d.bodyRadius * 0.7) {
+          p.hitIds.add(d.id);
+          this.applyDummyDamage(d, p.dmg, false);
+          p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+          if (!p.pierce) {
+            p.life = 0;
+            break;
+          }
+        }
+      }
+      if (p.life <= 0) {
+        if (p.mesh) {
+          this.scene.remove(p.mesh);
+          p.mesh.geometry.dispose();
+          (p.mesh.material as THREE.Material).dispose();
+        }
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Dummies
+    for (const d of this.dummies) {
+      const wasFlashing = d.hurtFlash > 0;
+      d.hurtFlash = Math.max(0, d.hurtFlash - dt);
+      if (wasFlashing !== (d.hurtFlash > 0)) {
+        d.mat.map = d.hurtFlash > 0 ? d.flashTex : d.normalTex;
+      }
+      if (d.squashTimer > 0) {
+        d.squashTimer = Math.max(0, d.squashTimer - dt);
+        const t = d.squashTimer / 0.14;
+        d.mesh.scale.set(1 + 0.14 * t, 1 - 0.1 * t, 1);
+      } else {
+        d.mesh.scale.set(1, 1, 1);
+      }
+      d.hpFillEl.style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
+      const mark = this.skillRt.primaryMarkOf(d.id);
+      const stacks = mark?.stacks ?? 0;
+      const markId = mark?.id ?? '';
+      if (stacks !== d.markStacks || markId !== d.markId) {
+        d.markStacks = stacks;
+        d.markId = markId;
+        this.renderMarkPipsDom(d.pipsEl, markId, stacks);
+      }
+      const moveMult = this.crowd.moveMult(d.id);
+      if (!this.crowd.canAct(d.id)) {
+        d.ccEl.textContent = '기절';
+        d.ccEl.style.color = '#FDE68A';
+      } else if (moveMult < 1) {
+        d.ccEl.textContent = '둔화';
+        d.ccEl.style.color = '#BAE6FD';
+      } else {
+        d.ccEl.textContent = '';
+      }
+    }
+
+    // Hitbox overlays fade
+    for (let i = this.hitboxItems.length - 1; i >= 0; i--) {
+      const h = this.hitboxItems[i];
+      h.life -= dt;
+      if (h.life <= 0) {
+        this.scene.remove(h.mesh, h.outline);
+        h.mesh.geometry.dispose();
+        (h.mesh.material as THREE.Material).dispose();
+        h.outline.geometry.dispose();
+        (h.outline.material as THREE.Material).dispose();
+        this.hitboxItems.splice(i, 1);
+      } else {
+        const alpha = h.life / h.maxLife;
+        (h.mesh.material as THREE.MeshBasicMaterial).opacity = 0.2 * alpha;
+        (h.outline.material as THREE.LineBasicMaterial).opacity = 0.9 * alpha;
+      }
+    }
+
+    // Floating damage text
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt;
+      ft.wy += ft.vy * dt;
+      ft.vy *= 0.94;
+      ft.el.style.opacity = String(Math.min(1, (ft.life / ft.maxLife) * 1.4));
+      if (ft.life <= 0) {
+        ft.el.remove();
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+
+    this.updateCamera(false);
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= HUD_EMIT_SEC) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateCamera(snap: boolean) {
+    const portrait = this.cssW < this.cssH;
+    const pose = evaluateFieldCameraPose(CAM_DEF, this.camDist);
+    const lookCombatX = portrait ? Math.min(580, this.playerX + 185) : (this.playerX + 560) * 0.5;
+    const targetPos = combatToWorld(lookCombatX, this.playerY, 0);
+    if (snap) {
+      this.camFocusX = targetPos.x;
+      this.camFocusZ = targetPos.z;
+    } else {
+      this.camFocusX += (targetPos.x - this.camFocusX) * 0.1;
+      this.camFocusZ += (targetPos.z - this.camFocusZ) * 0.1;
+    }
+    const pitchRad = (pose.pitchDeg * Math.PI) / 180;
+    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 0.14 : 0;
+    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 0.1 : 0;
+    this.camera.position.set(
+      this.camFocusX + shakeX,
+      pose.lookY + Math.sin(pitchRad) * pose.dist + shakeY,
+      this.camFocusZ + Math.cos(pitchRad) * pose.dist,
+    );
+    this.camera.lookAt(this.camFocusX, pose.lookY * 0.72, this.camFocusZ - 0.15);
+  }
+
+  private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean } {
+    this.projVec.set(wx, wy, wz).project(this.camera);
+    const visible = this.projVec.z >= -1 && this.projVec.z <= 1;
+    return {
+      x: (this.projVec.x * 0.5 + 0.5) * this.cssW,
+      y: (-this.projVec.y * 0.5 + 0.5) * this.cssH,
+      visible,
+    };
+  }
+
+  private render() {
+    this.renderer.render(this.scene, this.camera);
+    this.vfx3d.render(this.camera, this.scene);
+
+    // Update projected DOM overlays
+    const pp = this.projectToScreen(this.playerMesh.position.x, 2.38, this.playerMesh.position.z);
+    this.playerTagEl.style.display = pp.visible ? 'block' : 'none';
+    if (pp.visible) {
+      this.playerTagEl.style.left = `${pp.x}px`;
+      this.playerTagEl.style.top = `${pp.y}px`;
+    }
+
+    for (const d of this.dummies) {
+      const sp = this.projectToScreen(d.mesh.position.x, d.height + 0.12, d.mesh.position.z);
+      d.hudEl.style.display = sp.visible ? 'flex' : 'none';
+      if (sp.visible) {
+        d.hudEl.style.left = `${sp.x}px`;
+        d.hudEl.style.top = `${sp.y}px`;
+      }
+    }
+
+    for (const ft of this.floatingTexts) {
+      const sp = this.projectToScreen(ft.wx, ft.wy, ft.wz);
+      ft.el.style.display = sp.visible ? 'block' : 'none';
+      if (sp.visible) {
+        ft.el.style.left = `${sp.x}px`;
+        ft.el.style.top = `${sp.y}px`;
+      }
+    }
+  }
+
+  private emitHud() {
+    this.onHudUpdate({
+      className: STARTER_CLASSES[this.profile.classId].name,
+      skillIds: this.skills.map((s) => s.id),
+      cooldowns: [...this.cooldowns],
+      noCooldown: this.noCooldown,
+      showHitboxes: this.showHitboxes,
+      totalDamage: this.totalDamage,
+      lastSkillName: this.lastSkillName,
+      activeCutIn: this.activeCutIn,
+      facing: this.facing,
+    });
+  }
+
+  public destroy() {
+    this.destroyed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.releaseKeys);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerUp);
+
+    this.skillRt.clear();
+    this.vfx3d.dispose();
+    this.clearHitboxMeshes();
+    for (const t of Object.values(this.playerTextures)) t.dispose();
+    for (const d of this.dummies) {
+      d.normalTex.dispose();
+      d.flashTex.dispose();
+      d.mat.dispose();
+      d.mesh.geometry.dispose();
+      d.shadow.geometry.dispose();
+      (d.shadow.material as THREE.Material).dispose();
+    }
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && 'map' in m && m.map instanceof THREE.Texture) m.map.dispose();
+          m?.dispose();
+        }
+      }
+    });
+    this.renderer.dispose();
+    this.overlayEl.remove();
+    this.renderer.domElement.remove();
+  }
+}

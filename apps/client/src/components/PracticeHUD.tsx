@@ -1,0 +1,284 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Crosshair,
+  Image as ImageIcon,
+  ImageOff,
+  RotateCcw,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { getSkillDef, type CharacterProfile } from '@moratorium/shared';
+import type { PracticeHudSnapshot } from '../game/PracticeScene';
+import { setCutInOn, useCutInOn } from '../game/combatPrefs';
+import { SkillCutInOverlay } from './CombatHudShared';
+
+interface Props {
+  profile: CharacterProfile;
+  hud: PracticeHudSnapshot;
+  onMoveDir: (dx: number, dy: number) => void;
+  onFlipFacing: () => void;
+  onSkill: (index: number) => void;
+  onToggleNoCooldown: () => void;
+  onToggleShowHitboxes: () => void;
+  onReset: () => void;
+  onExit: () => void;
+}
+
+const KEY_LABELS = ['Z', 'X', 'C', 'F', 'G', 'H'] as const;
+const JOY_MAX_R = 36;
+
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.floor(n));
+}
+
+function shortSkillName(name: string): string {
+  return name
+    .replace('스테인드글라스의 개화', '개화(궁)')
+    .replace('나비 떼 습격', '나비 떼')
+    .replace('나비 흩어짐', '흩어짐')
+    .replace('고목의 덩굴', '고목 덩굴')
+    .replace('향기 웅덩이', '향기 장판')
+    .replace('심장 관통: 매듭 절단', '심장 관통')
+    .replace('붉은 매듭 화살', '매듭 화살')
+    .replace('리본 휘감기', '리본 감기')
+    .replace('피루엣 사격', '피루엣')
+    .replace('성서의 구절', '성서 구절')
+    .replace('악령의 손아귀', '악령 손아귀')
+    .replace('금서의 봉인식', '봉인식(궁)')
+    .replace('성서의 기도', '성서 기도')
+    .replace('침묵의 성역', '침묵 성역');
+}
+
+export const PracticeHUD: React.FC<Props> = ({
+  profile,
+  hud,
+  onMoveDir,
+  onFlipFacing,
+  onSkill,
+  onToggleNoCooldown,
+  onToggleShowHitboxes,
+  onReset,
+  onExit,
+}) => {
+  const cutInOn = useCutInOn();
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const pointerIdRef = useRef<number | null>(null);
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+
+  const skillKey = hud.skillIds.join('|');
+  const skills = useMemo(
+    () => hud.skillIds.map((id) => getSkillDef(profile.classId, id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [profile.classId, skillKey],
+  );
+
+  const updateStick = (clientX: number, clientY: number) => {
+    const el = padRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const rawX = clientX - cx;
+    const rawY = clientY - cy;
+    const dist = Math.hypot(rawX, rawY);
+    const scale = dist > JOY_MAX_R ? JOY_MAX_R / dist : 1;
+    const kx = rawX * scale;
+    const ky = rawY * scale;
+    setKnob({ x: kx, y: ky });
+    onMoveDir(kx / JOY_MAX_R, ky / JOY_MAX_R);
+  };
+
+  const resetStick = () => {
+    pointerIdRef.current = null;
+    setKnob({ x: 0, y: 0 });
+    onMoveDir(0, 0);
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 select-none">
+      {/* Ultimate Cut-In */}
+      <SkillCutInOverlay cutIn={cutInOn ? hud.activeCutIn : null} />
+
+      {/* ================= TOP BAR + LAST SKILL CHIP ================= */}
+      <div className="pointer-events-none absolute inset-x-2 top-[max(0.5rem,env(safe-area-inset-top))] md:inset-x-4 md:top-4 flex flex-col gap-1.5 z-30">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          {/* Left: title + damage + cut-in */}
+          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+            <div className="glass glass-pill h-9 px-3 flex items-center gap-1.5 text-xs font-extrabold text-[#EADFC6] whitespace-nowrap">
+              <Sparkles className="w-3.5 h-3.5 text-[#D8B4FE]" />
+              <span>{hud.className} 스킬 연습장</span>
+            </div>
+            <div className="glass rounded-xl h-9 px-2.5 flex items-center gap-1.5 text-[11px] font-bold text-white tabular-nums whitespace-nowrap">
+              <span className="text-[#EADFC6]/75">누적 피해</span>
+              <span className="text-[#FDE68A]">{formatCompact(hud.totalDamage)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCutInOn(!cutInOn)}
+              aria-pressed={cutInOn}
+              className={`glass h-9 px-2.5 rounded-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${
+                cutInOn ? 'text-[#EADFC6]' : 'text-white/50'
+              }`}
+            >
+              {cutInOn ? <ImageIcon className="w-3.5 h-3.5" /> : <ImageOff className="w-3.5 h-3.5" />}
+              <span>컷인</span>
+            </button>
+          </div>
+
+          {/* Right: toggles + reset + exit */}
+          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={onToggleNoCooldown}
+              aria-pressed={hud.noCooldown}
+              className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                hud.noCooldown
+                  ? 'bg-[#B3262E] border-[#FBF5EE] text-[#FBF5EE] shadow-[0_0_12px_rgba(179,38,46,0.5)]'
+                  : 'glass text-white/75'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>노쿨</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleShowHitboxes}
+              aria-pressed={hud.showHitboxes}
+              className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                hud.showHitboxes
+                  ? 'bg-[#6D28D9] border-[#E9D5FF] text-white shadow-[0_0_12px_rgba(139,92,246,0.5)]'
+                  : 'glass text-white/75'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>범위</span>
+            </button>
+            <button
+              type="button"
+              onClick={onReset}
+              className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-white/85 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>리셋</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="fantasy-btn-gold h-9 px-3 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>나가기</span>
+            </button>
+          </div>
+        </div>
+
+        {hud.lastSkillName && (
+          <div className="flex justify-center">
+            <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#E9D5FF] whitespace-nowrap">
+              최근 시전: {hud.lastSkillName}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ================= BOTTOM-LEFT: ANALOG TOUCH JOYSTICK ================= */}
+      <div className="pointer-events-none absolute left-3 md:left-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 flex flex-col items-start gap-2 z-30">
+        <button
+          type="button"
+          onClick={onFlipFacing}
+          className="pointer-events-auto glass glass-pill h-8 px-2.5 flex items-center gap-1 text-[11px] font-bold text-[#EADFC6] cursor-pointer active:scale-95 transition"
+          aria-label="방향 전환"
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5" />
+          <span>{hud.facing === 1 ? '우향' : '좌향'}</span>
+        </button>
+
+        <div
+          ref={padRef}
+          onPointerDown={(e) => {
+            pointerIdRef.current = e.pointerId;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            updateStick(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (pointerIdRef.current !== e.pointerId) return;
+            updateStick(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => {
+            if (pointerIdRef.current !== e.pointerId) return;
+            resetStick();
+          }}
+          onPointerCancel={(e) => {
+            if (pointerIdRef.current !== e.pointerId) return;
+            resetStick();
+          }}
+          aria-label="이동 조이스틱"
+          className="pointer-events-auto relative w-[112px] h-[112px] rounded-full border border-[#EADFC6]/35 bg-[rgba(17,23,41,0.48)] backdrop-blur-md touch-none flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+        >
+          <div className="w-16 h-16 rounded-full border border-white/10" />
+          <div
+            className="absolute w-12 h-12 rounded-full bg-gradient-to-b from-[#EADFC6] to-[#B9A785] border-2 border-[#1E1E1E] shadow-[0_4px_12px_rgba(0,0,0,0.5)] pointer-events-none"
+            style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+          />
+        </div>
+      </div>
+
+      {/* ================= BOTTOM-RIGHT: 6-SKILL MOBILE PAD (3x2) ================= */}
+      <div className="pointer-events-auto absolute right-3 md:right-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 z-30">
+        <div className="glass rounded-3xl p-2.5 grid grid-cols-3 gap-x-2.5 gap-y-3.5">
+          {skills.map((sk, idx) => {
+            if (!sk) return null;
+            const cd = hud.cooldowns[idx] ?? 0;
+            const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, sk.cooldownSec);
+            const ratio = cd > 0 ? Math.min(1, cd / maxCd) : 0;
+            const isReady = cd <= 0;
+            const isUlt = sk.slotType === 'ultimate';
+            const keyLabel = KEY_LABELS[idx] ?? String(idx + 1);
+            return (
+              <div key={sk.id} className="relative flex flex-col items-center">
+                <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 w-4 h-4 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">
+                  {keyLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSkill(idx)}
+                  disabled={!isReady}
+                  className={`glass-circle relative w-[52px] h-[52px] sm:w-14 sm:h-14 flex flex-col items-center justify-center overflow-hidden cursor-pointer touch-manipulation transition active:scale-95 ${
+                    isUlt ? 'ult-ring' : ''
+                  } ${
+                    isReady
+                      ? '!bg-gradient-to-b !from-[#9A2129] !to-[#7C1920] !border-[#FBF5EE] !text-[#FBF5EE] shadow-[0_0_14px_rgba(179,38,46,0.55)]'
+                      : 'text-white/55'
+                  }`}
+                  title={`${sk.name} [${keyLabel}] - ${sk.description}`}
+                  aria-label={`${sk.name} (${keyLabel})`}
+                >
+                  <span className={`text-[9px] font-extrabold leading-none ${isReady ? 'text-[#FDE68A]' : 'text-[#EADFC6]/75'}`}>
+                    {isUlt ? '✦' : 'SKILL'}
+                  </span>
+                  <span className="text-[9.5px] font-extrabold leading-tight text-center mt-0.5 px-0.5 break-keep line-clamp-2">
+                    {shortSkillName(sk.name)}
+                  </span>
+                  {cd > 0 && (
+                    <span
+                      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums"
+                      style={{
+                        background: `conic-gradient(rgba(6,10,24,0.84) ${ratio * 360}deg, rgba(6,10,24,0.4) 0deg)`,
+                      }}
+                    >
+                      {cd.toFixed(1)}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -13,16 +13,32 @@ import {
   resolveLoadoutDefs,
   rollEquipmentDropForLevel,
   SkillSlotTimers,
+  isTargetInHitbox25D,
+  type SkillHitbox25D,
+  type SkillVfxId,
 } from '@moratorium/shared';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { CUSTOM_ART_SPECS } from './customArt';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
-import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from './skillRuntime';
+import {
+  castCounterStrike,
+  castSkill,
+  SkillRuntime,
+  type SkillHost,
+  type SkillProjectileOpts,
+  type SkillTarget,
+} from './skillRuntime';
+import { drawMarkPips } from './vfx/fragrancePips';
+import { loadSolarisVfx } from './vfx/loadSolarisVfx';
+import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
 
 /** Skill-runtime target id of the raid boss (seals use their own ids). */
 const BOSS_TARGET_ID = 'boss';
+/** Body radii used by AoE, 2.5D hitboxes and lane shots. */
+const BOSS_BODY_RADIUS = 36;
+const SEAL_BODY_RADIUS = 20;
 import type { SkillCutInData } from '../components/CombatHudShared';
 
 export interface BossRaidHudSnapshot {
@@ -82,6 +98,9 @@ interface SealEntity {
   container: PIXI.Container;
   g: PIXI.Graphics;
   hpBar: PIXI.Graphics;
+  marksG: PIXI.Graphics;
+  markStacks: number;
+  markId?: string;
 }
 
 interface VfxEntity {
@@ -94,6 +113,11 @@ interface VfxEntity {
   damage?: number;
   radius?: number;
   hitIds?: Set<string>;
+  /** 2.5D shot: hits by ground lane (|target ground Y − groundY| ≤ halfZ + body × 0.7) */
+  halfZ?: number;
+  groundY?: number;
+  vfxId?: SkillVfxId;
+  onHit?: (target: SkillTarget) => void;
 }
 
 interface ParticleEntity {
@@ -160,6 +184,12 @@ export class BossRaidScene {
   // Boss: 탐욕의 사도 루브릭
   private bossContainer = new PIXI.Container();
   private bossBodyG = new PIXI.Graphics();
+  private bossMarksG = new PIXI.Graphics();
+  private bossMarkStacks = 0;
+  private bossMarkId = '';
+  /** SolarisVFX skill overlay (Three.js canvas over this one); null until loaded or without WebGL */
+  private vfx: SolarisVfxOverlay | null = null;
+  private destroyed = false;
   private bossX = 820;
   private bossY = 430;
   private bossFacing: 1 | -1 = -1;
@@ -282,6 +312,27 @@ export class BossRaidScene {
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     this.app.ticker.add(this.update, this);
+
+    void loadSolarisVfx(this.app.canvas.parentElement, { lane: { top: ARENA_MIN_Y, bottom: ARENA_MAX_Y } }).then((overlay) => {
+      if (!overlay) return;
+      if (this.destroyed) {
+        overlay.dispose();
+        return;
+      }
+      this.vfx = overlay;
+      this.syncVfxView();
+    });
+  }
+
+  /** The overlay's camera shows exactly the world rect the world layer shows (shake included). */
+  private syncVfxView() {
+    const vfx = this.vfx;
+    if (!vfx) return;
+    const { width: sw, height: sh } = this.app.screen;
+    const sc = this.worldLayer.scale.x || 1;
+    const { x, y } = this.worldLayer.position;
+    vfx.setViewport(sw, sh);
+    vfx.setViewRect(-x / sc, (sw - x) / sc, -y / sc, (sh - y) / sc);
   }
 
   private buildCathedralArena() {
@@ -400,7 +451,7 @@ export class BossRaidScene {
     });
     label.anchor.set(0.5, 1);
     label.position.set(0, -172);
-    this.bossContainer.addChild(this.bossBodyG, label);
+    this.bossContainer.addChild(this.bossBodyG, this.bossMarksG, label);
     this.bossContainer.position.set(this.bossX, this.bossY);
     this.entityLayer.addChild(this.bossContainer);
   }
@@ -457,10 +508,11 @@ export class BossRaidScene {
       });
       tag.anchor.set(0.5, 1);
       tag.position.set(0, -58);
-      container.addChild(g, hpBar, tag);
+      const marksG = new PIXI.Graphics();
+      container.addChild(g, hpBar, marksG, tag);
       container.position.set(sp.x, sp.y);
       this.entityLayer.addChild(container);
-      this.seals.push({ id: `seal_${i}`, x: sp.x, y: sp.y, hp: 220, maxHp: 220, container, g, hpBar });
+      this.seals.push({ id: `seal_${i}`, x: sp.x, y: sp.y, hp: 220, maxHp: 220, container, g, hpBar, marksG, markStacks: 0 });
     });
   }
 
@@ -479,10 +531,11 @@ export class BossRaidScene {
     if (this.skillRt.isChanneling()) return;
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
-    const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer';
+    const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer' || this.profile.classId === 'archer';
     if (isRanged) {
       audioManager.playMagic();
-      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 640, 0, Math.round(this.atk * 1.1), 0x7cc6fe);
+      const shotCol = this.profile.classId === 'archer' ? 0xfb7185 : this.profile.classId === 'mage' ? 0xc084fc : 0x7cc6fe;
+      this.spawnProjectile(this.px + this.pFacing * 28, this.py - 50, this.pFacing * 640, 0, Math.round(this.atk * 1.1), shotCol);
     } else {
       audioManager.playSlash();
       this.spawnCrescentSmear(this.px + this.pFacing * 56, this.py - 46, 92, 0xfff8dc, 0xfacc15);
@@ -494,8 +547,8 @@ export class BossRaidScene {
   public triggerSkill(slot: number) {
     if (this.inputLocked || this.status !== 'fighting') return;
     const skill = this.skillSlots[slot];
-    // Rooted while channeling (연환 검무): only dash can break it.
-    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
+    if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
@@ -549,9 +602,10 @@ export class BossRaidScene {
         scene.spawnFloatingText(scene.px, scene.py - 112, `+${amount}`, '#4ADE80');
       },
       targets: () => scene.liveTargets(),
-      // CC only reaches a living boss: seals are inert objects and never receive crowd control
-      hitInRadius: (cx, cy, r, dmg, heavy) =>
-        scene.hitTargetsInRadius(cx, cy, r, dmg, heavy).filter((t) => t.id === BOSS_TARGET_ID && scene.bossHp > 0),
+      // Only survivors are returned. Seals come back `ccImmune` (inert objects never receive crowd control) so marks
+      // can still land on them.
+      hitInRadius: (cx, cy, r, dmg, heavy) => scene.survivors(scene.hitTargetsInRadius(cx, cy, r, dmg, heavy)),
+      hitInHitbox25D: (ox, oy, f, box, dmg, heavy) => scene.survivors(scene.hitTargetsInHitbox(ox, oy, f, box, dmg, heavy)),
       damageTarget: (id, dmg, heavy) => {
         if (id === BOSS_TARGET_ID) {
           if (scene.bossHp > 0) scene.damageBoss(dmg, heavy);
@@ -563,7 +617,7 @@ export class BossRaidScene {
       moveTarget: () => {
         // boss and seals are immovable
       },
-      spawnProjectile: (x, y, vx, vy, dmg, color) => scene.spawnProjectile(x, y, vx, vy, dmg, color),
+      spawnProjectile: (x, y, vx, vy, dmg, color, opts) => scene.spawnProjectile(x, y, vx, vy, dmg, color, opts),
       fx: {
         ring: (x, y, r, c) => scene.spawnRingVfx(x, y, r, c),
         spark: (x, y, c, n) => scene.spawnSparkBurst(x, y, c, n),
@@ -573,15 +627,29 @@ export class BossRaidScene {
         shake: (sec) => {
           scene.screenShake = sec;
         },
+        castVfx: (ev) => scene.vfx?.cast(ev) ?? false,
       },
     };
   }
 
+  private bossTarget(): SkillTarget {
+    return { id: BOSS_TARGET_ID, x: this.bossX, y: this.bossY, isBoss: true, bodyRadius: BOSS_BODY_RADIUS };
+  }
+
+  private sealTarget(s: SealEntity): SkillTarget {
+    return { id: s.id, x: s.x, y: s.y, isBoss: true, bodyRadius: SEAL_BODY_RADIUS, ccImmune: true };
+  }
+
   private liveTargets(): SkillTarget[] {
     const out: SkillTarget[] = [];
-    if (this.bossHp > 0) out.push({ id: BOSS_TARGET_ID, x: this.bossX, y: this.bossY, isBoss: true });
-    for (const s of this.seals) if (s.hp > 0) out.push({ id: s.id, x: s.x, y: s.y, isBoss: true });
+    if (this.bossHp > 0) out.push(this.bossTarget());
+    for (const s of this.seals) if (s.hp > 0) out.push(this.sealTarget(s));
     return out;
+  }
+
+  /** Targets of `hits` still standing after the hit (CC / marks never go to what the hit just destroyed). */
+  private survivors(hits: SkillTarget[]): SkillTarget[] {
+    return hits.filter((t) => (t.id === BOSS_TARGET_ID ? this.bossHp > 0 : (this.seals.find((s) => s.id === t.id)?.hp ?? 0) > 0));
   }
 
   public triggerDash() {
@@ -637,14 +705,31 @@ export class BossRaidScene {
     // Check seals first
     for (const s of this.seals) {
       if (s.hp <= 0) continue;
-      if (Math.hypot(s.x - cx, (s.y - cy) * 1.35) <= radius + 20) {
-        hit.push({ id: s.id, x: s.x, y: s.y, isBoss: true });
+      if (Math.hypot(s.x - cx, (s.y - cy) * 1.35) <= radius + SEAL_BODY_RADIUS) {
+        hit.push(this.sealTarget(s));
         this.damageSeal(s, baseDmg);
       }
     }
     // Check boss
-    if (this.bossHp > 0 && Math.hypot(this.bossX - cx, (this.bossY - cy) * 1.35) <= radius + 36) {
-      hit.push({ id: BOSS_TARGET_ID, x: this.bossX, y: this.bossY, isBoss: true });
+    if (this.bossHp > 0 && Math.hypot(this.bossX - cx, (this.bossY - cy) * 1.35) <= radius + BOSS_BODY_RADIUS) {
+      hit.push(this.bossTarget());
+      this.damageBoss(baseDmg, heavy);
+    }
+    if (hit.length > 0 && heavy) this.hitStopTimer = 0.045;
+    return hit;
+  }
+
+  /** Damages seals + boss inside a 2.5D ground hitbox (body radius: boss 36, seal 20). */
+  private hitTargetsInHitbox(ox: number, oy: number, facing: 1 | -1, box: SkillHitbox25D, baseDmg: number, heavy: boolean): SkillTarget[] {
+    const hit: SkillTarget[] = [];
+    const origin = { x: ox, y: oy };
+    for (const s of this.seals) {
+      if (s.hp <= 0 || !isTargetInHitbox25D(origin, facing, box, s, SEAL_BODY_RADIUS)) continue;
+      hit.push(this.sealTarget(s));
+      this.damageSeal(s, baseDmg);
+    }
+    if (this.bossHp > 0 && isTargetInHitbox25D(origin, facing, box, { x: this.bossX, y: this.bossY }, BOSS_BODY_RADIUS)) {
+      hit.push(this.bossTarget());
       this.damageBoss(baseDmg, heavy);
     }
     if (hit.length > 0 && heavy) this.hitStopTimer = 0.045;
@@ -659,6 +744,7 @@ export class BossRaidScene {
     this.spawnFloatingText(s.x, s.y - 54, `${dmg}`, '#FFE07A');
     if (s.hp <= 0) {
       s.container.visible = false;
+      this.skillRt.marks.forget(s.id);
       this.spawnSparkBurst(s.x, s.y - 24, 0xffffff, 16);
       this.showAlert('✨ 황금 수호석 파괴! 보스의 방어력이 약화됩니다!', 2.2);
     }
@@ -667,7 +753,9 @@ export class BossRaidScene {
   private damageBoss(baseDmg: number, heavy: boolean) {
     const sealsAlive = this.seals.filter((s) => s.hp > 0).length;
     const sealReduction = sealsAlive > 0 ? 0.55 : 1.0;
-    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    const isCrit =
+      this.skillRt.forceCrit ||
+      Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus + this.skillRt.bonusCritPct / 100;
     // Sanctuary ATK buff × stagger vulnerability (올려베기 on a boss)
     const mods = this.skillRt.playerAtkMult(this.px, this.py) * this.skillRt.damageTakenMultOf(BOSS_TARGET_ID);
     const dmg = Math.max(1, Math.round(baseDmg * sealReduction * mods * (isCrit ? this.critDamageMult : 0.94 + Math.random() * 0.14)));
@@ -840,12 +928,28 @@ export class BossRaidScene {
     this.vfxList.push({ g, vx: 0, vy: 0, rotSpeed: 0, life: 0.32, maxLife: 0.32 });
   }
 
-  private spawnProjectile(x: number, y: number, vx: number, vy: number, damage: number, color: number) {
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, damage: number, color: number, opts?: SkillProjectileOpts) {
     const g = new PIXI.Graphics();
     g.circle(0, 0, 12).fill({ color, alpha: 0.95 }).stroke({ color: 0xffffff, width: 2.5 });
     g.position.set(x, y);
+    // the overlay draws this shot itself
+    if (opts?.vfxId && this.vfx?.available) g.visible = false;
     this.vfxLayer.addChild(g);
-    this.vfxList.push({ g, vx, vy, rotSpeed: 0, life: 1.0, maxLife: 1.0, damage, radius: 36, hitIds: new Set() });
+    const life = opts?.life ?? 1.0;
+    this.vfxList.push({
+      g,
+      vx,
+      vy,
+      rotSpeed: 0,
+      life,
+      maxLife: life,
+      damage,
+      radius: 36,
+      hitIds: new Set(),
+      ...(opts?.halfZ != null ? { halfZ: opts.halfZ, groundY: opts.groundY ?? y + 54 } : {}),
+      ...(opts?.vfxId ? { vfxId: opts.vfxId } : {}),
+      ...(opts?.onHit ? { onHit: opts.onHit } : {}),
+    });
   }
 
   private spawnSparkBurst(x: number, y: number, color: number, count: number) {
@@ -928,7 +1032,7 @@ export class BossRaidScene {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
-    this.skillTimers.tick(dt, this.elapsedSec);
+    this.skillTimers.tick(dt * this.skillRt.cdHasteMult(), this.elapsedSec);
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -960,7 +1064,7 @@ export class BossRaidScene {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
         const len = Math.hypot(dx, dy);
-        const speed = 265;
+        const speed = 265 * this.skillRt.moveSpeedMult();
         this.px = Math.max(55, Math.min(ARENA_W - 55, this.px + (dx / len) * speed * dt));
         this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (dy / len) * (speed * 0.8) * dt));
         if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
@@ -1053,6 +1157,22 @@ export class BossRaidScene {
         s.hpBar.rect(-24, -54, 48, 6).fill(0x181622);
         s.hpBar.rect(-23, -53, 46 * (s.hp / s.maxHp), 4).fill(0xfacc15);
         s.container.zIndex = Math.round(s.y);
+        const mark = this.skillRt.primaryMarkOf(s.id);
+        const stacks = mark?.stacks ?? 0;
+        const markId = mark?.id ?? '';
+        if (stacks !== s.markStacks || markId !== (s.markId ?? '')) {
+          s.markStacks = stacks;
+          s.markId = markId;
+          drawMarkPips(s.marksG, mark?.id ?? 'fragrance', stacks, -74);
+        }
+      }
+      // 마녀 [향기] / 큐피드 [붉은 매듭] pips over the boss name
+      const bossMark = this.bossHp > 0 ? this.skillRt.primaryMarkOf(BOSS_TARGET_ID) : null;
+      const bossStacks = bossMark?.stacks ?? 0;
+      if (bossStacks !== this.bossMarkStacks || (bossMark?.id ?? '') !== (this.bossMarkId ?? '')) {
+        this.bossMarkStacks = bossStacks;
+        this.bossMarkId = bossMark?.id ?? '';
+        drawMarkPips(this.bossMarksG, bossMark?.id ?? 'fragrance', bossStacks, -192);
       }
 
       // Render & tick Telegraphs
@@ -1100,23 +1220,40 @@ export class BossRaidScene {
     // VFX & Projectiles
     for (let i = this.vfxList.length - 1; i >= 0; i--) {
       const v = this.vfxList[i];
+      // 2.5D lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
+      const step = v.halfZ != null ? Math.min(dt, Math.max(0, v.life)) : dt;
       v.life -= dt;
-      v.g.x += v.vx * dt;
-      v.g.y += v.vy * dt;
+      v.g.x += v.vx * step;
+      v.g.y += v.vy * step;
+      // overlay-drawn shot: bring the Pixi orb back if the overlay went away (WebGL context lost)
+      if (v.vfxId) v.g.visible = !this.vfx?.available;
       v.g.rotation += v.rotSpeed * dt;
       v.g.alpha = Math.max(0, v.life / v.maxLife);
 
       if (v.damage && v.radius && v.hitIds) {
+        // 2.5D lane shots compare ground lanes so flight height never skews the depth check
+        const lane = v.halfZ != null ? { halfZ: v.halfZ, groundY: v.groundY ?? v.g.y + 54 } : null;
         for (const s of this.seals) {
           if (s.hp <= 0 || v.hitIds.has(s.id)) continue;
-          if (Math.hypot(s.x - v.g.x, s.y - 24 - v.g.y) <= v.radius + 18) {
+          const touches = lane
+            ? Math.abs(s.x - v.g.x) <= 28 + SEAL_BODY_RADIUS && Math.abs(s.y - lane.groundY) <= lane.halfZ + SEAL_BODY_RADIUS * 0.7
+            : Math.hypot(s.x - v.g.x, s.y - 24 - v.g.y) <= v.radius + 18;
+          if (touches) {
             v.hitIds.add(s.id);
             this.damageSeal(s, v.damage);
+            if (v.onHit && s.hp > 0) v.onHit(this.sealTarget(s));
           }
         }
-        if (this.bossHp > 0 && !v.hitIds.has('boss') && Math.hypot(this.bossX - v.g.x, this.bossY - 68 - v.g.y) <= v.radius + 36) {
-          v.hitIds.add('boss');
+        const bossTouches =
+          this.bossHp > 0 &&
+          !v.hitIds.has(BOSS_TARGET_ID) &&
+          (lane
+            ? Math.abs(this.bossX - v.g.x) <= 28 + BOSS_BODY_RADIUS && Math.abs(this.bossY - lane.groundY) <= lane.halfZ + BOSS_BODY_RADIUS * 0.7
+            : Math.hypot(this.bossX - v.g.x, this.bossY - 68 - v.g.y) <= v.radius + 36);
+        if (bossTouches) {
+          v.hitIds.add(BOSS_TARGET_ID);
           this.damageBoss(v.damage, false);
+          if (v.onHit && this.bossHp > 0) v.onHit(this.bossTarget());
         }
       }
 
@@ -1164,6 +1301,10 @@ export class BossRaidScene {
     const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 12 : 0;
     this.worldLayer.scale.set(scale);
     this.worldLayer.position.set((sw - ARENA_W * scale) / 2 + shakeX, (sh - 620 * scale) / 2 + shakeY);
+    if (this.vfx) {
+      this.syncVfxView();
+      this.vfx.update(dt);
+    }
 
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= 0.08) {
@@ -1204,6 +1345,9 @@ export class BossRaidScene {
   }
 
   public destroy() {
+    this.destroyed = true;
+    this.vfx?.dispose();
+    this.vfx = null;
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     this.app.ticker.remove(this.update, this);

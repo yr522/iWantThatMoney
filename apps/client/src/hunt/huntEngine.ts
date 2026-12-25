@@ -62,6 +62,7 @@ import {
   getSkillDef,
   getUltimateSkill,
   getZoneKillRewards,
+  isTargetInHitbox25D,
   normalizePotionSettings,
   pickAutoSkill,
   resolveAutoLoadoutDefs,
@@ -69,13 +70,23 @@ import {
   rollEquipmentDropForZone,
   trimKillSummary,
   type AutoSkillContext,
+  type SkillHitbox25D,
+  type SkillVfxId,
 } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
 import { isCutInOn } from '../game/combatPrefs';
 import { SEAT_ART, type CustomArt } from '../game/customArt';
 import { PotionController } from '../game/potionController';
 import { SharedWorld } from '../game/sharedWorld';
-import { castCounterStrike, castSkill, SkillRuntime, type SkillHost, type SkillTarget } from '../game/skillRuntime';
+import {
+  castCounterStrike,
+  castSkill,
+  SkillRuntime,
+  type SkillHost,
+  type SkillProjectileOpts,
+  type SkillTarget,
+  type SkillVfxEvent,
+} from '../game/skillRuntime';
 import type { SkillCutInData } from '../components/CombatHudShared';
 import { COMPANION_PRESETS, FORMATION, HOME, type CompanionPreset } from './formation';
 
@@ -101,7 +112,21 @@ const REVIVE_INVULN_SEC = 2;
 const BLESSING_CHECK_SEC = 20;
 const DEFAULT_PARTY_SIZE = 2;
 
-const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer';
+/** Body radius used by 2.5D hitboxes and lane shots. */
+const BOSS_BODY_RADIUS = 36;
+const MOB_BODY_RADIUS = 16;
+
+/**
+ * Whether a shot touches an enemy. 2.5D shots (`halfZ`) compare ground lanes (the caster's feet vs. the enemy's
+ * feet) so the flight height never skews the depth check; legacy shots keep their centre-distance test.
+ */
+function projectileTouches(p: Projectile, en: WorldEnemy): boolean {
+  const bodyR = en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS;
+  if (p.halfZ != null) return Math.abs(en.x - p.x) <= 28 + bodyR && Math.abs(en.y - (p.groundY ?? p.y)) <= p.halfZ + bodyR * 0.7;
+  return Math.hypot(en.x - p.x, en.y - 42 - p.y) <= 34 + (en.isBoss ? 24 : 12);
+}
+
+const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer' || classId === 'archer';
 const clampRoadY = (y: number) => Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
 const hexNumber = (hex: string) => parseInt(hex.replace('#', ''), 16);
 
@@ -155,6 +180,13 @@ export interface Projectile {
   maxLife: number;
   damage: number;
   hitIds: Set<string>;
+  /** 2.5D shot: hits only enemies whose ground Y is within `halfZ` of `groundY` (and within reach along X) */
+  halfZ?: number;
+  /** ground Y of the lane the shot travels on (the caster's feet when it was fired) */
+  groundY?: number;
+  /** an overlay effect draws this shot; the plain Pixi orb is not needed */
+  vfxId?: SkillVfxId;
+  onHit?: (target: SkillTarget) => void;
 }
 
 /** Loot as it is shown falling to the ground. It already belongs to the player. */
@@ -178,6 +210,8 @@ export interface HuntView {
   loot(loot: LootShow): void;
   /** Another player's skill. What it did to the enemies comes from the server. */
   mateSkill(mate: Mate, skill: ClassSkillDef): void;
+  /** Overlay skill effect; true when it was drawn. */
+  castVfx?(ev: SkillVfxEvent): boolean | void;
 }
 
 export interface HuntHost {
@@ -515,7 +549,8 @@ export class HuntEngine implements Fighter {
     // A party's dungeon goes on, whatever window is open here.
     const shared = this.world instanceof SharedWorld ? this.world : null;
     // Getting up again takes its time, whatever is open.
-    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 0) this.getUp();
+    // (1e-6 s slack: summing frame steps leaves float dust like 6e-13 s at exactly REVIVE_SEC)
+    if (this.reviveIn !== null && (this.reviveIn -= realDt) <= 1e-6) this.getUp();
     if (!shared && (this.inputLocked || this.offline)) return;
     // Without news from the party's dungeon nobody fights, so it does not count either.
     if (!this.isHeld) {
@@ -554,7 +589,7 @@ export class HuntEngine implements Fighter {
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     for (const f of [this, ...this.companions, ...this.mates]) f.attackAnim = Math.max(0, f.attackAnim - dt);
     this.shakeCooldown = Math.max(0, this.shakeCooldown - realDt);
-    this.skillTimers.tick(dt, this.fightSec);
+    this.skillTimers.tick(dt * this.skillRt.cdHasteMult(), this.fightSec);
     this.updateCutIns(realDt);
     if (this.lastSpeakerTimer > 0 && (this.lastSpeakerTimer -= realDt) <= 0) this.lastSpeakerSlot = null;
     for (const [slot, bubble] of Object.entries(this.bubbles)) {
@@ -889,8 +924,8 @@ export class HuntEngine implements Fighter {
   triggerSkill(slot: number, fromUser = true) {
     if ((fromUser && this.inputLocked) || !this.canAct) return;
     const skill = this.skillSlots[slot];
-    // Rooted while channeling (연환 검무): only dash can break it.
-    if (!skill || this.skillRt.isChanneling() || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
+    if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnim = 0.34;
@@ -936,7 +971,13 @@ export class HuntEngine implements Fighter {
   private createSkillHost(): SkillHost {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const engine = this;
-    const toTarget = (en: WorldEnemy): SkillTarget => ({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss });
+    const toTarget = (en: WorldEnemy): SkillTarget => ({
+      id: en.id,
+      x: en.x,
+      y: en.y,
+      isBoss: en.isBoss,
+      bodyRadius: en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS,
+    });
     return {
       get atk() {
         return engine.atk;
@@ -965,12 +1006,14 @@ export class HuntEngine implements Fighter {
       targets: () => engine.world.enemies.map(toTarget),
       // only survivors are returned: CC is never applied to a target the hit just killed
       hitInRadius: (cx, cy, r, dmg, heavy) => engine.hitInRadius(cx, cy, r, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
+      hitInHitbox25D: (ox, oy, f, box, dmg, heavy) =>
+        engine.hitInHitbox25D(ox, oy, f, box, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
       damageTarget: (id, dmg, heavy) => {
         const en = engine.world.enemies.find((e) => e.id === id);
         if (en) engine.damageEnemy(en, dmg, heavy);
       },
       moveTarget: (id, x, y) => engine.world.moveEnemy(id, x, y),
-      spawnProjectile: (x, y, vx, vy, dmg, color) => engine.shoot(x, y, vx, vy, dmg, color),
+      spawnProjectile: (x, y, vx, vy, dmg, color, opts) => engine.shoot(x, y, vx, vy, dmg, color, opts),
       fx: {
         ring: (x, y, r, c) => engine.view?.ring(x, y, r, c),
         spark: (x, y, c, n) => engine.view?.spark(x, y, c, n),
@@ -978,8 +1021,19 @@ export class HuntEngine implements Fighter {
         afterimage: () => engine.view?.afterimage(engine.x, engine.y),
         text: (x, y, s, c) => engine.view?.text(x, y, s, c),
         shake: (sec) => engine.view?.shake(sec),
+        castVfx: (ev) => engine.view?.castVfx?.(ev) === true,
       },
     };
+  }
+
+  /** Stacks of the Witch's [향기] mark on an enemy (0 when none); kept for existing callers. */
+  fragranceStacksOf(enemyId: string): number {
+    return this.skillRt.marks.get(enemyId, 'fragrance');
+  }
+
+  /** Primary active skill mark on an enemy (red_knot or fragrance). */
+  primaryMarkOf(enemyId: string) {
+    return this.skillRt.primaryMarkOf(enemyId);
   }
 
   /** Damages every living enemy in range; returns the enemies that were hit (CC is applied by the caller). */
@@ -990,8 +1044,21 @@ export class HuntEngine implements Fighter {
     return hit;
   }
 
+  /** Damages every living enemy inside a 2.5D ground hitbox (body radius: boss 36, mob 16). */
+  private hitInHitbox25D(ox: number, oy: number, facing: 1 | -1, box: SkillHitbox25D, baseDmg: number, heavy: boolean): WorldEnemy[] {
+    const origin = { x: ox, y: oy };
+    const hit = this.world.enemies.filter(
+      (en) => en.hp > 0 && isTargetInHitbox25D(origin, facing, box, en, en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS),
+    );
+    for (const en of hit) this.damageEnemy(en, baseDmg, heavy);
+    if (hit.length > 0 && heavy) this.hitStopTimer = 0.045;
+    return hit;
+  }
+
   private damageEnemy(en: WorldEnemy, baseDmg: number, heavy: boolean) {
-    const isCrit = this.skillRt.forceCrit || Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus;
+    const isCrit =
+      this.skillRt.forceCrit ||
+      Math.random() < (heavy ? 0.35 : 0.22) + this.critBonus + this.skillRt.bonusCritPct / 100;
     // Sanctuary ATK buff (player standing in zone) × stagger vulnerability (boss hit by 올려베기)
     const mods = this.skillRt.playerAtkMult(this.x, this.y) * this.skillRt.damageTakenMultOf(en.id);
     const dmg = Math.round(baseDmg * mods * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
@@ -1004,27 +1071,44 @@ export class HuntEngine implements Fighter {
     this.world.hit(en.id, dmg, heavy, isCrit, this.x);
   }
 
-  private shoot(x: number, y: number, vx: number, vy: number, damage: number, color: number) {
+  private shoot(x: number, y: number, vx: number, vy: number, damage: number, color: number, opts?: SkillProjectileOpts) {
     // Without damage it is only something to look at.
     if (!damage && !this.view) return;
-    this.projectiles.push({ x, y, vx, vy, color, life: 0.9, maxLife: 0.9, damage, hitIds: new Set() });
+    const life = opts?.life ?? 0.9;
+    this.projectiles.push({
+      x,
+      y,
+      vx,
+      vy,
+      color,
+      life,
+      maxLife: life,
+      damage,
+      hitIds: new Set(),
+      ...(opts?.halfZ != null ? { halfZ: opts.halfZ, groundY: opts.groundY ?? y + 54 } : {}),
+      ...(opts?.vfxId ? { vfxId: opts.vfxId } : {}),
+      ...(opts?.onHit ? { onHit: opts.onHit } : {}),
+    });
   }
 
   /** Another player's shot, only to look at. */
-  shootForShow(x: number, y: number, vx: number, vy: number, color: number) {
-    this.shoot(x, y, vx, vy, 0, color);
+  shootForShow(x: number, y: number, vx: number, vy: number, color: number, opts?: Pick<SkillProjectileOpts, 'life' | 'vfxId'>) {
+    this.shoot(x, y, vx, vy, 0, color, opts && { life: opts.life, vfxId: opts.vfxId });
   }
 
   private updateProjectiles(dt: number) {
     for (const p of this.projectiles) {
+      // 2.5D lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
+      const step = p.halfZ != null ? Math.min(dt, Math.max(0, p.life)) : dt;
       p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.x += p.vx * step;
+      p.y += p.vy * step;
       if (!p.damage) continue;
       for (const en of this.world.enemies) {
-        if (p.hitIds.has(en.id) || Math.hypot(en.x - p.x, en.y - 42 - p.y) > 34 + (en.isBoss ? 24 : 12)) continue;
+        if (p.hitIds.has(en.id) || !projectileTouches(p, en)) continue;
         p.hitIds.add(en.id);
         this.damageEnemy(en, p.damage, false);
+        if (p.onHit && en.hp > 0) p.onHit({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss, bodyRadius: en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS });
       }
     }
     this.projectiles = this.projectiles.filter((p) => p.life > 0);
@@ -1045,6 +1129,8 @@ export class HuntEngine implements Fighter {
     }
     this.handleEvents(events);
     if (world instanceof SharedWorld) world.dueKills().forEach((k) => this.rewardKill(k));
+    // Marks of enemies that left the world (killed, cycle reset) go with them.
+    if (this.skillRt.marks.size > 0) this.skillRt.marks.retain(new Set(world.enemies.filter((e) => e.hp > 0).map((e) => e.id)));
     if (this.reviveIn !== null || this.isHeld) return;
     // Ground zones (heal / fire / sanctuary), channel hits, counter window
     this.skillRt.tick(dt, this.skillHost);
@@ -1256,7 +1342,7 @@ export class HuntEngine implements Fighter {
     if (!this.moving) return 0;
 
     const len = Math.hypot(dx, dy);
-    const speed = 250;
+    const speed = 250 * this.skillRt.moveSpeedMult();
     const nextX = this.x + (dx / len) * speed * dt;
     let walk = 0;
     if (!this.autoHunt && advancing && nextX > 680 && this.world instanceof DungeonWorld) {
@@ -1401,7 +1487,10 @@ export class HuntEngine implements Fighter {
       ally.atkCd = isRanged ? 0.72 : 0.56;
       ally.attackAnim = 0.24;
       const dmg = Math.round(this.atk * 0.78);
-      if (isRanged) this.shoot(ally.x + facing * 24, ally.y - 46, facing * 600, 0, dmg, classId === 'mage' ? 0xc084fc : 0x38bdf8);
+      if (isRanged) {
+        const shotCol = classId === 'mage' ? 0xc084fc : classId === 'archer' ? 0xfb7185 : 0x38bdf8;
+        this.shoot(ally.x + facing * 24, ally.y - 46, facing * 600, 0, dmg, shotCol);
+      }
       else {
         this.view?.crescent(ally.x + facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8, facing);
         this.hitInRadius(ally.x + facing * 52, ally.y, 95, dmg, false);

@@ -1,6 +1,8 @@
 import type { PotionSettings, PotionStock } from './potions.js';
+import type { SkillHitbox25D } from './hitbox25d.js';
+import type { SkillMarkApply, SkillMarkBloom } from './skillMarks.js';
 
-export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman';
+export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman' | 'archer';
 
 export type HairStyleId = 'long_straight' | 'high_ponytail' | 'layered_bob' | 'short_tousled';
 export type OutfitId =
@@ -297,7 +299,13 @@ export interface SkillZoneFx {
   dmgTakenMult?: number;
   /** player damage multiplier inside (e.g. 1.1 = +10%) */
   atkMult?: number;
+  /** purification burst damage multiplier when the zone expires (침묵의 성역 ×1.8) */
+  expireMult?: number;
+  /** mark applied to every target a damage tick hits */
+  markApply?: SkillMarkApply;
 }
+
+export type PriestSchool = 'scripture' | 'spirit' | 'hybrid';
 
 /**
  * Effect parameters for the P2 skill kinds (docs/13 §3-2). Every field is optional and only read by the
@@ -316,7 +324,53 @@ export interface SkillFx {
   channel?: { sec: number; hits: number };
   /** guaranteed crit on the next skill cast within this many seconds */
   nextSkillCritSec?: number;
+  /** next non-reposition skill damage multiplier and optional extra mark application (발레 스텝) */
+  nextSkillBoost?: { sec: number; dmgMult: number; extraMark?: SkillMarkApply };
+  /** priest 1:1 alternation school ([성서] / [악령] / [복합]) */
+  priestSchool?: PriestSchool;
+  /** shield duration granted by the skill (금서의 봉인식 4s) */
+  shieldSec?: number;
+  /** strikes directly at the nearest living target inside `def.hitbox` (성서의 구절) */
+  targetNearest?: { radius: number; fallbackDist: number };
+  /** projectile kind: `count` shots; `splitTotal` divides the TOTAL multiplier evenly; `staggerSec` between shots */
+  projectiles?: {
+    count: number;
+    splitTotal?: boolean;
+    speed?: number;
+    halfZ?: number;
+    staggerSec?: number;
+    pierce?: boolean;
+    markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
+  };
+  /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
+  multiHit?: { hits: number; intervalSec?: number };
+  /** mark applied to targets the skill hits (once per target per cast) */
+  markApply?: SkillMarkApply;
+  /** reads the mark once per target per cast (on the first hit that strikes it) for bonus damage */
+  markBloom?: SkillMarkBloom;
+  vfxId?: SkillVfxId;
 }
+
+/** Overlay effect (apps/client/src/game/vfx). Purely visual: combat is identical without it. */
+export type SkillVfxId =
+  | 'witch_pollen'
+  | 'witch_butterfly'
+  | 'witch_stained_glass'
+  | 'witch_scatter'
+  | 'witch_vines'
+  | 'witch_pool'
+  | 'cupid_heart_volley'
+  | 'cupid_red_knot'
+  | 'cupid_heart_pierce'
+  | 'cupid_ballet_step'
+  | 'cupid_ribbon_wrap'
+  | 'cupid_pirouette'
+  | 'priest_verse'
+  | 'priest_grasp'
+  | 'priest_seal_rite'
+  | 'priest_bandage'
+  | 'priest_prayer'
+  | 'priest_sanctuary';
 
 export type ClassSkillKind =
   | 'melee_aoe'
@@ -349,6 +403,8 @@ export interface ClassSkillDef {
   unlockLevel: number;
   ai: SkillAiRule;
   fx?: SkillFx;
+  /** 2.5D ground hitbox (X along the road, Z = depth). Kinds without one keep their radius checks. */
+  hitbox?: SkillHitbox25D;
 }
 
 export interface StarterClassDef {

@@ -20,6 +20,7 @@ interface Props {
   existingProfile: CharacterProfile | null;
   onContinue: () => void;
   onCreate: (profile: CharacterProfile) => void;
+  onEnterPractice?: (classId: StarterClassId) => void;
   /** Set on the private server, where creating a character can fail. */
   online?: { busy: boolean; error: string };
 }
@@ -29,9 +30,10 @@ const CLASS_ICONS: Record<StarterClassId, React.ReactNode> = {
   healer: <Heart className="w-4 h-4" />,
   mage: <Wand2 className="w-4 h-4" />,
   swordsman: <Swords className="w-4 h-4" />,
+  archer: <Sparkles className="w-4 h-4" />,
 };
 
-export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue, onCreate, online }) => {
+export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue, onCreate, onEnterPractice, online }) => {
   const [classId, setClassId] = useState<StarterClassId>('knight');
   const [nickname, setNickname] = useState(online ? '' : '세라핀');
   const [bio, setBio] = useState('사라진 낮을 되찾기 위해 광장에 들른 모험가');
@@ -109,15 +111,45 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
             </p>
           </div>
 
-          {existingProfile && (
-            <button
-              onClick={onContinue}
-              className="fantasy-btn-gold px-5 py-2.5 rounded-xl flex items-center gap-2 text-sm cursor-pointer shrink-0"
-            >
-              <RotateCcw className="w-4 h-4" />
-              기존 캐릭터로 이어하기 ({existingProfile.nickname} · Lv.{existingProfile.level})
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onEnterPractice && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('mage')}
+                  className="px-4 py-2.5 rounded-xl bg-[#4C1D95]/90 hover:bg-[#5B21B6] border border-[#E9D5FF]/70 text-[#FAF5FF] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Wand2 className="w-4 h-4 text-[#E9D5FF]" />
+                  마녀 스킬 연습장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('archer')}
+                  className="px-4 py-2.5 rounded-xl bg-[#9F1239]/90 hover:bg-[#BE123C] border border-[#FECDD3]/70 text-[#FFF1F2] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Sparkles className="w-4 h-4 text-[#FDE68A]" />
+                  큐피드 스킬 연습장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onEnterPractice('healer')}
+                  className="px-4 py-2.5 rounded-xl bg-[#27272A]/95 hover:bg-[#3F3F46] border border-[#C5A96A]/80 text-[#F4F1EA] flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm transition"
+                >
+                  <Heart className="w-4 h-4 text-[#4ADE80]" />
+                  프리스트 스킬 연습장
+                </button>
+              </>
+            )}
+            {existingProfile && (
+              <button
+                onClick={onContinue}
+                className="fantasy-btn-gold px-5 py-2.5 rounded-xl flex items-center gap-2 text-sm cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-4 h-4" />
+                기존 캐릭터로 이어하기 ({existingProfile.nickname} · Lv.{existingProfile.level})
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Main Fantasy Parchment Card */}

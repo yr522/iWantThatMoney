@@ -8,7 +8,7 @@ import { ONLINE } from './network/online';
 import './index.css';
 
 installCursors();
-prepareTown();
+void prepareTown();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>{ONLINE ? <OnlineGate /> : <App />}</React.StrictMode>,

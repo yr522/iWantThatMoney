@@ -7,6 +7,8 @@ export interface SceneLoad {
   progress: number;
   /** It cannot be opened at all. */
   failed: boolean;
+  /** The first one after signing in, which fetches the game's pictures as well. */
+  opening: boolean;
 }
 
 const TIPS = [
@@ -18,7 +20,7 @@ const TIPS = [
 ];
 
 /** Covers the stage until a place can be shown. Looks like the plain stage at first, so a quick change does not flash. */
-export function LoadingScreen({ title, progress, failed }: SceneLoad) {
+export function LoadingScreen({ title, progress, failed, opening }: SceneLoad) {
   const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -29,8 +31,8 @@ export function LoadingScreen({ title, progress, failed }: SceneLoad) {
   return (
     <div className="ls-cover">
       <section className="ls-sheet" aria-label="불러오는 중">
-        <p className="ls-eyebrow">다음 장을 펼치는 중</p>
-        <h2 className="ls-title">{title}</h2>
+        <p className="ls-eyebrow">{opening ? '게임을 준비하는 중' : '다음 장을 펼치는 중'}</p>
+        <h2 className="ls-title">{opening ? '모라토리엄' : title}</h2>
         <div className="ls-row">
           <div className="ls-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <div className="ls-ink" style={{ transform: `scaleX(${progress})` }} />
@@ -43,7 +45,7 @@ export function LoadingScreen({ title, progress, failed }: SceneLoad) {
             <button type="button" className="ui-btn-point ls-retry" onClick={() => window.location.reload()}>다시 불러오기</button>
           </>
         ) : (
-          <p className="ls-tip">{slow ? '인터넷이 느려서 조금 더 걸리고 있어요.' : tip}</p>
+          <p className="ls-tip">{slow ? opening ? '필요한 그림을 미리 받고 있어요. 다음부터는 더 빨리 열려요.' : '인터넷이 느려서 조금 더 걸리고 있어요.' : tip}</p>
         )}
       </section>
     </div>

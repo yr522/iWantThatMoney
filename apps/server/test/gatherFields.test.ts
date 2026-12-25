@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, gatherPowerForLifeLevel } from '@moratorium/shared';
-import { createGatherFields, type GatherFieldId } from '../src/private/gatherFields.js';
+import { createGatherFields, pickGatherWinner, type GatherFieldId } from '../src/private/gatherFields.js';
 
 const FIELD: GatherFieldId = 'solaris_mine';
 const cfg = FIELD_MAPS[FIELD].mining!;
@@ -96,6 +96,15 @@ test('a tie in damage goes to whoever hit first', () => {
   }
   assert.ok(broken);
   assert.equal(broken!.winnerId, 'first');
+});
+
+test('float noise in summed damage does not decide a tie: the earlier first hit wins', () => {
+  const late = { damage: 17.55, firstHitAt: 500, lifeLevel: 1, name: 'late' };
+  const early = { damage: 17.549999999999997, firstHitAt: 100, lifeLevel: 1, name: 'early' };
+  assert.equal(pickGatherWinner([['late', late], ['early', early]])?.[0], 'early');
+  assert.equal(pickGatherWinner([['early', early], ['late', late]])?.[0], 'early');
+  assert.equal(pickGatherWinner([['early', early], ['more', { ...late, damage: 17.56 }]])?.[0], 'more');
+  assert.equal(pickGatherWinner([['early', early], ['late', late]], (id) => id === 'late')?.[0], 'late');
 });
 
 test('someone who left cannot win; the loot goes to the next one present', () => {

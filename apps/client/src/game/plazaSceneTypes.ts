@@ -8,6 +8,15 @@ import type { MinimapView } from './minimap';
 
 export type LightingMode = 'day' | 'sunset' | 'twilight';
 
+/** A shared-gathering message in the order the server sent it. */
+export type GatherEvent =
+  | { type: 'spawn'; fieldId: string; node: GatherNodeState }
+  | { type: 'hit'; fieldId: string; hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade } }
+  | { type: 'break'; fieldId: string; info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number } };
+
+/** What was really credited for each drop of a reward, in drop order. */
+export type GatherRewardCredit = { credited: number; capped: boolean };
+
 export type NpcDef = PlazaPlayerSnapshot & { lines: string[]; action: TownAction; greet: string };
 
 export interface ServerPositionCorrection {
@@ -69,6 +78,8 @@ export interface PlazaSceneOptions {
     sendHit: (fieldId: string, nodeId: string, grade: GatherTimingGrade) => void;
     /** The nodes the server told last, for a scene that was built after the message came. */
     initialNodes: (fieldId: string) => GatherNodeState[] | null;
+    /** Hits, spawns and breaks that came after that sync but before the scene could show them; handing them over empties the queue. */
+    takePendingEvents: (fieldId: string) => GatherEvent[];
   };
   /** Farm wiring for `solaris_farm`: the private-server backend, or (absent) the local demo. */
   farm?: FarmHost;
@@ -95,10 +106,12 @@ export interface PlazaSceneController {
   getMinimap(): MinimapView | null;
   triggerMineAction?(): void;
   applyGatherSync?(fieldId: string, nodes: readonly GatherNodeState[]): void;
-  applyGatherNodeSpawn?(fieldId: string, node: GatherNodeState): void;
-  applyGatherNodeHit?(fieldId: string, hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }): void;
-  applyGatherNodeBreak?(fieldId: string, info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }): void;
-  applyGatherReward?(fieldId: string, reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }): void;
+  /** The next three return false when the scene cannot show the event yet (still building), so the caller keeps it. */
+  applyGatherNodeSpawn?(fieldId: string, node: GatherNodeState): boolean;
+  applyGatherNodeHit?(fieldId: string, hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }): boolean;
+  applyGatherNodeBreak?(fieldId: string, info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }): boolean;
+  /** Only the drop effects: the loot and EXP were already credited by the app (`credits` says how much of each drop). */
+  applyGatherReward?(fieldId: string, reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }, credits: readonly GatherRewardCredit[]): void;
   cancelMining?(): void;
   triggerFishingAction?(): void;
   cancelFishing?(): void;

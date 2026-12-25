@@ -123,6 +123,8 @@ export class FarmController {
   private liveText = '';
   /** Tears down the watering minigame in progress (timers, window listeners). */
   private stopWaterGame: (() => void) | null = null;
+  /** True only while a pointer is actually pressing the watering button. */
+  private waterHoldActive = false;
   private pollTimer = POLL_MS / 1000;
   private lastFetchAt = 0;
   private failedOnce = false;
@@ -374,6 +376,8 @@ export class FarmController {
 
   private async run(action: FarmActionName, body: FarmActionBody, done: (r: Awaited<ReturnType<FarmBackend['act']>>) => string) {
     if (this.busy || this.disposed || this.o.mayAct?.() === false) return;
+    // Whatever the watering gauge was doing (timer, frame loop, hold flag) ends here, so the panel redraws on done or failure.
+    this.stopWaterGame?.();
     this.busy = true;
     this.mutationSeq++;
     this.renderPanel();
@@ -427,7 +431,7 @@ export class FarmController {
     const fill = document.createElement('div');
     fill.style.cssText = 'position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ui-text,#1E1E1E);';
     const line = document.createElement('div');
-    line.style.cssText = `position:absolute;top:0;bottom:0;left:${WATER_TARGET * 100}%;width:2px;background:var(--ui-point,#B3262E);`;
+    line.style.cssText = `position:absolute;top:0;bottom:0;left:${WATER_TARGET * 100}%;width:2px;background:var(--ui-accent,#8B6914);`;
     track.append(fill, line);
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -451,6 +455,7 @@ export class FarmController {
     const finish = (watered: boolean) => {
       detach();
       holding = false;
+      this.waterHoldActive = false;
       draw();
       if (watered) onWatered();
       else this.o.onNotice?.('조금 더 꾹 눌러 물을 채워 주세요.');
@@ -468,12 +473,14 @@ export class FarmController {
       if (!holding) return;
       detach();
       holding = false;
+      this.waterHoldActive = false;
       draw();
     };
     btn.addEventListener('pointerdown', (ev) => {
       if (holding || this.busy || this.disposed) return;
       ev.preventDefault();
       holding = true;
+      this.waterHoldActive = true;
       startMs = performance.now();
       try { btn.setPointerCapture(ev.pointerId); } catch { /* not every pointer can be captured */ }
       window.addEventListener('pointerup', onUp);
@@ -485,6 +492,7 @@ export class FarmController {
     this.stopWaterGame = () => {
       detach();
       holding = false;
+      this.waterHoldActive = false;
       this.stopWaterGame = null;
     };
     return wrap;
@@ -510,7 +518,8 @@ export class FarmController {
     const key = `${this.rev}|${sel.plotIndex}.${sel.tileIndex}|${goldNow}|${this.busy}|${this.selectedCrop}`;
     if (!force && key === this.panelKey) return;
     // A press on the watering button must not be rebuilt under the finger by a background refresh.
-    if (!force && this.stopWaterGame && !this.busy) return;
+    // Only a finger really holding it counts: a finished or failed press leaves the panel free to redraw.
+    if (!force && this.waterHoldActive) return;
     this.stopWaterGame?.();
     this.panelKey = key;
     this.liveEl = null;

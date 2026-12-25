@@ -5,12 +5,12 @@ import {
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
-  type EquipSlot, type GatherNodeState, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
+  type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
 import type { MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
 import { isPlaza25DRequested } from './game/plazaFeatureFlag';
-import type { LightingMode, PlazaSceneController, PlazaSceneOptions } from './game/plazaSceneTypes';
+import type { GatherEvent, GatherRewardCredit, LightingMode, PlazaSceneController, PlazaSceneOptions } from './game/plazaSceneTypes';
 import type { TownAction } from './game/plazaTownLayout';
 import { DungeonScene } from './game/DungeonScene';
 import type { HuntScene } from './game/huntScene';
@@ -240,6 +240,24 @@ export function App({ online }: AppProps) {
   const plazaSceneRef = useRef<PlazaSceneController | null>(null);
   /** The last mine or lumber yard nodes the server told, for a scene that is built after the message came. */
   const gatherSyncRef = useRef<{ fieldId: string; nodes: GatherNodeState[] } | null>(null);
+  /** Gather events that came after that sync while the scene could not show them yet, in order. */
+  const gatherPendingRef = useRef<GatherEvent[]>([]);
+  /** Credits a won gather reward (loot + licence EXP); always the latest render's handlers. */
+  const gatherRewardRef = useRef<((fieldId: string, reward: { drops: readonly MineDropItem[]; lifeExp: number }) => GatherRewardCredit[]) | null>(null);
+  gatherRewardRef.current = (fieldId, reward) => {
+    handleLifeExp((FIELD_MAPS as Record<string, FieldMapDef | undefined>)[fieldId]?.mining?.activity ?? 'mining', reward.lifeExp);
+    return reward.drops.map((d) => handleMiningLoot({ kind: d.kind, materialId: d.materialId, name: d.name, color: d.color, amount: d.amount }));
+  };
+  const deliverGatherEvent = (ev: GatherEvent) => {
+    const scene = plazaSceneRef.current;
+    const shown = ev.type === 'spawn' ? scene?.applyGatherNodeSpawn?.(ev.fieldId, ev.node)
+      : ev.type === 'hit' ? scene?.applyGatherNodeHit?.(ev.fieldId, ev.hit)
+        : scene?.applyGatherNodeBreak?.(ev.fieldId, ev.info);
+    if (shown) return;
+    gatherPendingRef.current.push(ev);
+    // Long gone events never matter: a node dies after a few hits, so only the newest are worth keeping.
+    if (gatherPendingRef.current.length > 300) gatherPendingRef.current.splice(0, gatherPendingRef.current.length - 300);
+  };
   const dungeonSceneRef = useRef<HuntScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const practiceSceneRef = useRef<PracticeSceneController | null>(null);
@@ -386,12 +404,19 @@ export function App({ online }: AppProps) {
       onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
       onGatherSync: (fieldId, nodes) => {
         gatherSyncRef.current = { fieldId, nodes };
+        // A full sync is a new starting point: whatever was waiting belongs to the old picture.
+        gatherPendingRef.current = [];
         plazaSceneRef.current?.applyGatherSync?.(fieldId, nodes);
       },
-      onGatherNodeSpawn: (fieldId, node) => plazaSceneRef.current?.applyGatherNodeSpawn?.(fieldId, node),
-      onGatherNodeHit: (fieldId, hit) => plazaSceneRef.current?.applyGatherNodeHit?.(fieldId, hit),
-      onGatherNodeBreak: (fieldId, info) => plazaSceneRef.current?.applyGatherNodeBreak?.(fieldId, info),
-      onGatherReward: (fieldId, reward) => plazaSceneRef.current?.applyGatherReward?.(fieldId, reward),
+      onGatherNodeSpawn: (fieldId, node) => deliverGatherEvent({ type: 'spawn', fieldId, node }),
+      onGatherNodeHit: (fieldId, hit) => deliverGatherEvent({ type: 'hit', fieldId, hit }),
+      onGatherNodeBreak: (fieldId, info) => deliverGatherEvent({ type: 'break', fieldId, info }),
+      onGatherReward: (fieldId, reward) => {
+        // Credit at once, scene or not: a reward must not vanish because the field was left a moment after the break.
+        const apply = gatherRewardRef.current;
+        const credits = apply ? apply(fieldId, reward) : [];
+        plazaSceneRef.current?.applyGatherReward?.(fieldId, reward, credits);
+      },
       onPartyStart: startDungeon,
       onPartySync: (party) => huntRef.current?.syncParty(party),
       onPartyLeft: (id) => huntRef.current?.memberLeft(id),
@@ -462,6 +487,11 @@ export function App({ online }: AppProps) {
           selfId: profile.id,
           sendHit: (fieldId, nodeId, grade) => { netRef.current?.sendGatherHit(fieldId, nodeId, grade); },
           initialNodes: (fieldId) => (gatherSyncRef.current?.fieldId === fieldId ? gatherSyncRef.current.nodes : null),
+          takePendingEvents: (fieldId) => {
+            const mine = gatherPendingRef.current.filter((e) => e.fieldId === fieldId);
+            gatherPendingRef.current = gatherPendingRef.current.filter((e) => e.fieldId !== fieldId);
+            return mine;
+          },
         }
       : undefined,
     farm: {

@@ -175,7 +175,7 @@ interface MiningSession {
 const TIMING_WINDOW_MAX_MS = 1150;
 const TIMING_WINDOW_SHARE = 0.78;
 /** After a late hit the next cycle waits this share of the interval, so two hits stay beyond the server's cooldown. */
-const MIN_HIT_SPACING_SHARE = 0.8;
+const MIN_HIT_SPACING_SHARE = 0.68;
 const GRADE_LABEL: Record<GatherTimingGrade, string> = { perfect: 'PERFECT!', good: 'GOOD', ok: 'OK' };
 const GRADE_COLOR: Record<GatherTimingGrade, string> = { perfect: '#FFE08A', good: '#9BE3B0', ok: '#E8E4D8' };
 
@@ -617,14 +617,18 @@ export class MineFieldController {
 
   /** Loot and EXP of a finished node: rolled here when playing alone, told by the server online. */
   private grantReward(tier: GatherNodeTier, x: number, z: number, drops: readonly MineDropItem[], lifeExp: number) {
-    const gy = getFieldGroundY(this.o.map, x, z);
     this.o.onExpGain?.(lifeExp, GATHER_NODES[tier].name);
-    this.spawnFloater(`+${lifeExp} ${LIFE_SKILLS[this.activity].name} EXP`, x, gy + GATHER_NODES[tier].heightWorld + 0.7, z, '#9BE3B0');
-    for (const drop of drops) {
+    const credits = drops.map((drop) =>
       // Commit at once so closing the tab before pickup never loses earned loot.
-      const result = this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false };
-      this.spawnDrop(drop, x, z, result);
-    }
+      this.o.onLootCollected?.({ kind: drop.kind, materialId: drop.materialId, name: drop.name, color: drop.color, amount: drop.amount }) ?? { credited: drop.amount, capped: false });
+    this.showReward(tier, x, z, drops, lifeExp, credits);
+  }
+
+  /** The EXP text and the falling drops only; whoever calls this has already credited the loot and EXP. */
+  private showReward(tier: GatherNodeTier, x: number, z: number, drops: readonly MineDropItem[], lifeExp: number, credits: readonly { credited: number; capped: boolean }[]) {
+    const gy = getFieldGroundY(this.o.map, x, z);
+    this.spawnFloater(`+${lifeExp} ${LIFE_SKILLS[this.activity].name} EXP`, x, gy + GATHER_NODES[tier].heightWorld + 0.7, z, '#9BE3B0');
+    drops.forEach((drop, i) => this.spawnDrop(drop, x, z, credits[i] ?? { credited: drop.amount, capped: false }));
   }
 
   private breakLocally(node: NodeVis, now: number, selfX: number, logging: boolean) {
@@ -685,12 +689,12 @@ export class MineFieldController {
     this.emitHud();
   }
 
-  /** Only the winner is told: its loot and EXP are credited here, like a break played alone. */
-  applyServerReward(reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }) {
+  /** Only the winner is told. The app credited the loot and EXP already (even with no scene); this shows the drops. */
+  applyServerReward(reward: { nodeId: string; tier: GatherNodeTier; drops: readonly MineDropItem[]; lifeExp: number }, credits: readonly { credited: number; capped: boolean }[]) {
     if (this.disposed || !this.online) return;
     const at = this.brokenAt.get(reward.nodeId) ?? { x: this.lastSelf.x, z: this.lastSelf.z };
     this.brokenAt.delete(reward.nodeId);
-    this.grantReward(reward.tier, at.x, at.z, reward.drops, reward.lifeExp);
+    this.showReward(reward.tier, at.x, at.z, reward.drops, reward.lifeExp, credits);
   }
 
   // ───────────── Timing bar ─────────────
@@ -706,7 +710,7 @@ export class MineFieldController {
     const perfect = document.createElement('div');
     perfect.style.cssText = 'position:absolute;top:0;bottom:0;background:var(--ui-text,#1E1E1E);';
     const cursor = document.createElement('div');
-    cursor.style.cssText = 'position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:var(--ui-point,#B3262E);box-shadow:0 0 0 1px var(--ui-panel-solid,#F4F1EA);';
+    cursor.style.cssText = 'position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:var(--ui-accent,#8B6914);box-shadow:0 0 0 1px var(--ui-panel-solid,#F4F1EA);';
     track.append(good, perfect, cursor);
     root.appendChild(track);
     root.addEventListener('pointerdown', (ev) => {

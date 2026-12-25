@@ -219,7 +219,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function gatherHit(p: Player, msg: Record<string, unknown>) {
     const fieldId = p.fieldId;
     if (!isOutdoor25D(p) || !isGatherFieldId(fieldId) || msg.fieldId !== fieldId || typeof msg.nodeId !== 'string' || msg.nodeId.length > 32) return;
-    if (parties.inCombatView(p.snapshot.id) || !p.limits.other.take()) return;
+    // Same rule as the rest of the game: a background hunt blocks gathering (see ALLOWED_WHILE_HUNTING.gather).
+    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !p.limits.other.take()) return;
     const map = FIELD_MAPS[fieldId];
     const pos = { x: p.snapshot.x / map.units, z: p.snapshot.y / map.units };
     const activity = map.mining?.activity ?? 'mining';

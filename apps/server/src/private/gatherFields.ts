@@ -20,13 +20,29 @@ const COOLDOWN_SHARE = 0.65;
 /** Stops a long-gone contributor's record from piling up on a node forever. */
 const MAX_CONTRIBUTORS = 64;
 
-interface Contribution { damage: number; firstHitAt: number; lifeLevel: number; name: string }
+export interface Contribution { damage: number; firstHitAt: number; lifeLevel: number; name: string }
 interface ServerNode extends GatherNodeState { contributions: Map<string, Contribution> }
 interface Room {
   nodes: Map<string, ServerNode>;
   respawns: number[];
   lastHitAt: Map<string, number>;
   seq: number;
+}
+
+/**
+ * Most damage wins; equal damage goes to whoever hit first. Someone who left cannot be paid.
+ * Damage is compared in whole thousandths so float noise (17.549999999999997 vs 17.55) cannot decide a tie.
+ */
+export function pickGatherWinner(
+  contributions: Iterable<[string, Contribution]>, isPresent: (id: string) => boolean = () => true,
+): [string, Contribution] | null {
+  const milli = (c: Contribution) => Math.round(c.damage * 1000);
+  let winner: [string, Contribution] | null = null;
+  for (const entry of contributions) {
+    if (!isPresent(entry[0])) continue;
+    if (!winner || milli(entry[1]) > milli(winner[1]) || (milli(entry[1]) === milli(winner[1]) && entry[1].firstHitAt < winner[1].firstHitAt)) winner = entry;
+  }
+  return winner;
 }
 
 export interface GatherHit {
@@ -120,12 +136,7 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
       const hit: GatherHit = { nodeId, playerId, playerName, grade: safeGrade, damage: dealt, hp: node.hp, maxHp: node.maxHp };
       if (!broken) return { ok: true, hit, broken: null };
 
-      // Most damage wins; equal damage goes to whoever hit first. Someone who left cannot be paid.
-      let winner: [string, Contribution] | null = null;
-      for (const entry of node.contributions) {
-        if (!isPresent(entry[0])) continue;
-        if (!winner || entry[1].damage > winner[1].damage || (entry[1].damage === winner[1].damage && entry[1].firstHitAt < winner[1].firstHitAt)) winner = entry;
-      }
+      const winner = pickGatherWinner(node.contributions, isPresent);
       const loot = rollGatherNodeDrops(node.tier, winner?.[1].lifeLevel ?? lifeLevel, rng);
       room.nodes.delete(nodeId);
       room.respawns.push(nowMs + cfg.respawnSec * 1000);

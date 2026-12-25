@@ -468,7 +468,15 @@ export class Field25DScene implements PlazaSceneController {
       });
       // The nodes may have been told before this scene existed.
       const told = this.opts.gather?.initialNodes(this.map.id);
-      if (told) this.mineCtrl.applyServerSync(told);
+      if (told) {
+        this.mineCtrl.applyServerSync(told);
+        // What came after that sync while this scene was still being built, in the order it came.
+        for (const ev of this.opts.gather?.takePendingEvents(this.map.id) ?? []) {
+          if (ev.type === 'spawn') this.mineCtrl.applyServerSpawn(ev.node);
+          else if (ev.type === 'hit') this.mineCtrl.applyServerHit(ev.hit);
+          else this.mineCtrl.applyServerBreak(ev.info);
+        }
+      }
       for (const tex of this.mineCtrl.getVeinTextures()) this.maskNodeSprite(tex);
     }
 
@@ -1359,8 +1367,11 @@ export class Field25DScene implements PlazaSceneController {
     if (this.fishingCtrl) {
       if (this.canUseMineKey(e, target)) {
         // Holding Z while a big fish is on the line lifts the bar; it is not another cast.
-        if (this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true);
+        // The press that hooks the fish also starts the reel: keep holding it from this very keydown.
+        const wasReeling = this.fishingCtrl.isReeling();
+        if (wasReeling) this.fishingCtrl.setReelHeld(true);
         this.triggerFishingAction();
+        if (!wasReeling && this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true);
         return;
       }
       if (e.code === 'KeyZ') return;
@@ -1423,20 +1434,27 @@ export class Field25DScene implements PlazaSceneController {
     if (fieldId === this.map.id) this.mineCtrl?.applyServerSync(nodes);
   }
 
-  public applyGatherNodeSpawn(fieldId: string, node: GatherNodeState) {
-    if (fieldId === this.map.id) this.mineCtrl?.applyServerSpawn(node);
+  /** False while the controller is not built yet (the scene is still initialising), so the app keeps the event. */
+  public applyGatherNodeSpawn(fieldId: string, node: GatherNodeState): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerSpawn(node);
+    return true;
   }
 
-  public applyGatherNodeHit(fieldId: string, hit: Parameters<MineFieldController['applyServerHit']>[0]) {
-    if (fieldId === this.map.id) this.mineCtrl?.applyServerHit(hit);
+  public applyGatherNodeHit(fieldId: string, hit: Parameters<MineFieldController['applyServerHit']>[0]): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerHit(hit);
+    return true;
   }
 
-  public applyGatherNodeBreak(fieldId: string, info: Parameters<MineFieldController['applyServerBreak']>[0]) {
-    if (fieldId === this.map.id) this.mineCtrl?.applyServerBreak(info);
+  public applyGatherNodeBreak(fieldId: string, info: Parameters<MineFieldController['applyServerBreak']>[0]): boolean {
+    if (!this.mineCtrl) return false;
+    if (fieldId === this.map.id) this.mineCtrl.applyServerBreak(info);
+    return true;
   }
 
-  public applyGatherReward(fieldId: string, reward: Parameters<MineFieldController['applyServerReward']>[0]) {
-    if (fieldId === this.map.id) this.mineCtrl?.applyServerReward(reward);
+  public applyGatherReward(fieldId: string, reward: Parameters<MineFieldController['applyServerReward']>[0], credits: Parameters<MineFieldController['applyServerReward']>[1]) {
+    if (fieldId === this.map.id) this.mineCtrl?.applyServerReward(reward, credits);
   }
 
   public cancelMining() {
@@ -1495,6 +1513,12 @@ export class Field25DScene implements PlazaSceneController {
     if (this.fishingCtrl?.isReeling()) {
       this.fishingCtrl.setReelHeld(true, 'pointer');
       return;
+    }
+    // Pressing the screen to hook a biting fish: if that starts the reel, the press is already held.
+    if (this.fishingCtrl?.isBiting() && (e.pointerType !== 'mouse' || e.button === 0)) {
+      this.triggerFishingAction();
+      if (this.fishingCtrl.isReeling()) this.fishingCtrl.setReelHeld(true, 'pointer');
+      return; // The press is used up; it must not also walk or cast on release.
     }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'touch') {

@@ -7,7 +7,9 @@
 
 ### 2026-12-26 · 생활 미니게임 4종 + 채광/벌목 서버 멀티플레이 동기화 (`work/life-minigames-sync`)
 
-> 작업 브랜치에서만 커밋(미반영). 로컬 테스트 후 "올려" 지시를 기다린다. DB·마이그레이션 변경 없음.
+> `main` 통합 완료(2026-12-26). 비공개 서버 배포(`deploy:private`)는 미실행. DB·마이그레이션 변경 없음.
+
+- **브라우저 실기 QA (`http://127.0.0.1:5173`, `1280×720`, 콘솔/페이지 에러 0건)**: 채굴 광산(가로 타이밍 바 `136×14px`, `PERFECT! -13` / 자동 `OK -10` 판정), 벌목장(동일 타이밍 바 & 원목 획득), 농장(이웃 밭 `needs_water` 꾹 눌러 물주기 게이지 충전 및 `농사 EXP +5` 반영), 낚시터(찌 투척·입질·`Z`/클릭 즉시 포획) 확인. (빈 땅 구매 3,000G 및 대어 RNG 릴링은 단위 테스트로 검증)
 
 - **순수 규칙 모듈(`packages/shared/src/lifeMinigame.ts`)**: 채광/벌목 타이밍(`judgeGatherTiming`·`gatherTimingZone`·`rollGatherTargetCenter`·`GATHER_TIMING_MULT` ok 1.0 / good 1.35 / perfect 1.75), 낚시 릴링(`createFishingReelState`·`stepFishingReel`·`isRareFishingCatch`).
 - **채광/벌목(`mineController.ts`)**: 노드 위 가로 타이밍 바(136×14px, 주변 12px 터치 여백). 기준선이 0→1로 1회만 이동, 매 사이클 목표 구간 재추첨. Z 또는 바 터치로 판정, 무입력이면 끝에서 자동 `ok`. 판정마다 PERFECT!/GOOD/OK 플로터 + 피해량.
@@ -21,6 +23,17 @@
   - 서버가 `gather_reward`에 `nodeId`를 추가로 실어 보냄(전리품이 떨어질 위치용), `gather_node_break`에는 좌표 포함.
   - `gather_hit`은 기존 `other` 레이트 리밋 버킷을 공유. 승자가 접속을 끊었으면 남은 참가자 중 최다 피해자에게 보상.
   - 보상(재료·EXP)은 지금까지처럼 클라이언트가 `onMiningLoot`로 반영(서버가 프로필을 직접 쓰지 않음).
+
+**코드 리뷰 반영 (P1/P2)**
+- **물주기 버튼 고착**: 패널 재렌더 보류를 `stopWaterGame` 존재 여부가 아니라 실제로 누르는 중(`waterHoldActive`)일 때만 하도록 변경. `run()` 시작 시 게이지(타이머·RAF·눌림 상태)를 초기화해 완료·실패 후 패널이 정상 갱신됨.
+- **동기화 이벤트 유실**: 씬이 준비되기 전에 온 `gather_node_hit/break/spawn`을 App의 대기열에 순서대로 쌓고, 씬이 `gather_sync` 기준으로 노드를 만든 직후 순서대로 적용. 새 `gather_sync`가 오면 대기열 초기화. 씬이 못 받은 이벤트는 `false`를 돌려줘 대기열에 남김.
+- **동점 판정 오차**: 승자 선정을 `pickGatherWinner`로 분리, 피해량을 천분의 1 정수(`Math.round(damage*1000)`)로 비교. `17.549999999999997` vs `17.55` 회귀 테스트 추가.
+- **보상 유실 방지**: `gather_reward`는 씬 유무와 무관하게 App이 즉시 재료·EXP를 반영. 씬은 드랍 연출만 담당(`applyServerReward`에서 중복 지급 제거).
+- **타격 간격**: 늦게 누른 뒤 다음 사이클 최소 간격을 스윙 간격×0.8 → ×0.68로 조정(서버 쿨다운 0.65보다 약간 큼). 무입력·정상 입력 모두 최소 `swingIntervalMs` 간격 유지.
+- **낚시 최초 누르기**: 입질 중 Z 키다운·화면 누르기로 릴링에 진입하면 그 누름이 곧바로 "누르는 중"으로 유지됨.
+- **사냥 중 채집 정책**: 서버 `gather_hit`도 `mayNot(p,'gather')`로 검사해 `ALLOWED_WHILE_HUNTING.gather`와 일치.
+- **색 원칙**: 물주기 목표선·채광 타이밍 커서는 `var(--ui-accent,#8B6914)`, 낚시 카드 제목은 `text-ui-text`로 변경(빨강은 누르는 버튼에만).
+- **임의 결정**: 위 `--ui-accent`는 theme.css에 아직 없는 토큰이라 폴백색 `#8B6914`가 쓰임. 낚시는 입질 중 화면 누르기를 "낚아채기"로 즉시 처리(기존: 손 뗄 때 클릭 처리). 요청에 있던 `fieldSceneRef`는 코드에 없어 `plazaSceneRef`와 씬 반환값으로 대체.
 
 ---
 

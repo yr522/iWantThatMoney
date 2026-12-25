@@ -1,4 +1,4 @@
-import{X as y,ae as x,af as l,ag as _,ah as g,ai as h,E as I,aj as p}from"./index-BthUj620.js";const E={name:"texture-bit",vertex:{header:`
+import{Y as y,af as x,ag as l,ah as _,ai as g,aj as h,E as I,ak as p}from"./index-BAEw63Tv.js";const E={name:"texture-bit",vertex:{header:`
 
         struct TextureUniforms {
             uTextureMatrix:mat3x3<f32>,
@@ -95,7 +95,7 @@ import{X as y,ae as x,af as l,ag as _,ah as g,ai as h,E as I,aj as p}from"./inde
                 cv[2] = v.blue;
                 gl.uniform3f(ud[name].location, v.red, v.green, v.blue);
             }
-        `}];function A(e,t,a){const s=[`
+        `}];function k(e,t,a){const s=[`
         var v = null;
         var v2 = null;
         var t = 0;
@@ -157,9 +157,9 @@ import{X as y,ae as x,af as l,ag as _,ah as g,ai as h,E as I,aj as p}from"./inde
         data[offset + 10] = v[8];`,"mat4x4<f32>":`
         for (let i = 0; i < 16; i++) {
             data[offset + i] = v[i];
-        }`,"mat3x2<f32>":d(3,2),"mat4x2<f32>":d(4,2),"mat2x3<f32>":d(2,3),"mat4x3<f32>":d(4,3),"mat2x4<f32>":d(2,4),"mat3x4<f32>":d(3,4)},R={...U,"mat2x2<f32>":`
+        }`,"mat3x2<f32>":d(3,2),"mat4x2<f32>":d(4,2),"mat2x3<f32>":d(2,3),"mat4x3<f32>":d(4,3),"mat2x4<f32>":d(2,4),"mat3x4<f32>":d(3,4)},A={...U,"mat2x2<f32>":`
         data[offset] = v[0];
         data[offset + 1] = v[1];
         data[offset + 2] = v[2];
         data[offset + 3] = v[3];
-    `};class k extends I{constructor({buffer:t,offset:a,size:s,watch:f=!0}){super(),this.uid=p("buffer"),this._resourceType="bufferResource",this._resourceId=p("resource"),this._bufferResource=!0,this.destroyed=!1,this.buffer=t,this.offset=a|0,this.size=s,this.watch=f,f&&this.buffer.on("change",this.onBufferChange,this)}get _gcLastUsed(){var t;return((t=this.buffer)==null?void 0:t._gcLastUsed)??-1}set _gcLastUsed(t){this.buffer&&(this.buffer._gcLastUsed=t)}onBufferChange(){this._resourceId=p("resource"),this.emit("change",this)}destroy(t=!1){this.destroyed=!0,t&&this.buffer.destroy(),this.emit("change",this),this.watch&&this.buffer.off("change",this.onBufferChange,this),this.buffer=null,this.removeAllListeners()}}function B(e,t,a,s,f){if(e=Math.max(0,e),t=Math.min(t,a*s),e>=t)return 0;const n=Math.floor(e/a),r=e-n*a,o=Math.floor(t/a),v=t-o*a;if(n===o)return f[0].set(r,n,v-r,1),1;let u=0,i=n;return r>0&&(f[u++].set(r,n,a-r,1),i++),o>i&&f[u++].set(0,i,a,o-i),v>0&&f[u++].set(0,o,v,1),u}export{k as B,m as G,O as U,U as a,b,A as c,T as d,D as e,B as g,E as t,R as u};
+    `};class R extends I{constructor({buffer:t,offset:a,size:s,watch:f=!0}){super(),this.uid=p("buffer"),this._resourceType="bufferResource",this._resourceId=p("resource"),this._bufferResource=!0,this.destroyed=!1,this.buffer=t,this.offset=a|0,this.size=s,this.watch=f,f&&this.buffer.on("change",this.onBufferChange,this)}get _gcLastUsed(){var t;return((t=this.buffer)==null?void 0:t._gcLastUsed)??-1}set _gcLastUsed(t){this.buffer&&(this.buffer._gcLastUsed=t)}onBufferChange(){this._resourceId=p("resource"),this.emit("change",this)}destroy(t=!1){this.destroyed=!0,t&&this.buffer.destroy(),this.emit("change",this),this.watch&&this.buffer.off("change",this.onBufferChange,this),this.buffer=null,this.removeAllListeners()}}function B(e,t,a,s,f){if(e=Math.max(0,e),t=Math.min(t,a*s),e>=t)return 0;const n=Math.floor(e/a),r=e-n*a,o=Math.floor(t/a),v=t-o*a;if(n===o)return f[0].set(r,n,v-r,1),1;let u=0,i=n;return r>0&&(f[u++].set(r,n,a-r,1),i++),o>i&&f[u++].set(0,i,a,o-i),v>0&&f[u++].set(0,o,v,1),u}export{R as B,m as G,O as U,U as a,b,k as c,T as d,D as e,B as g,E as t,A as u};

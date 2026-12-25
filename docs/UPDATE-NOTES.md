@@ -1,17 +1,29 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 필드 미니맵. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-25 · 3D 광장 근접 시야 & V 키 시점 전환. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
 ### 2026-12-25 · 3D 광장 최대 확대 시 하늘 시야 개선 (`work/plaza-camera-sky`)
 
-> 작업 브랜치 `work/plaza-camera-sky` (`main` `5f6f135` 기준). **`main` 미반영, 배포 안 함**(유저 승인 대기). DB·서버·밸런스 변경 없음.
+> 작업 브랜치 `work/plaza-camera-sky` (`main` `5f6f135` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. DB·서버·밸런스 변경 없음.
 
 - **광장 근접 카메라 시점 조정(`packages/shared/src/field25d.ts`)**: `solaris_plaza.camera`의 최대 확대 시 `closePitchDeg`를 `4 → 1`로 완만히 눕히고 `lookYClose`를 `1.35 → 1.72`로 올려, 건물 지붕·분수대 위로 탁 트인 하늘이 넉넉히 보이면서 캐릭터 발끝과 이름표가 하단 HUD 바 위로 여유 있게 배치되도록 개선. 줌아웃 시점(`pitchDeg: 32`, `lookYFar: 1.15`) 및 생활 필드 4곳 카메라는 그대로 유지.
 - **`V` 키 시점 전환 & 전환점 교차 시 자동 복귀(`Field25DScene.ts` · `field25d.ts`)**: `V`(`KeyV`, 입력창 포커스 제외) 단축키를 누르면 현재 확대/축소 거리는 유지한 채 반대쪽 카메라 각도(근접 시 탑뷰 ↔ 원거리 시 정면 뷰)로 부드럽게 전환되며, 같은 쪽 범위 내 확대·축소는 전환 각도를 유지하다가 보간된 `camDist`가 전환 구간 바깥 경계(`lo`/`hi`, `blend` 0 또는 1)에 닿는 순간 자동으로 원래 카메라 각도에 매끄럽게 합류(덜컥거림 제거).
-- **검증**: 공용 빌드, `node scripts/field25d-test.mjs` **29/29**, 클라이언트 테스트 **77/77**, 클라이언트 빌드 통과. 로컬 브라우저(`1280×720`) 최대 확대(`minDist = 7.5`) · `V` 근접 탑뷰 · 줌아웃 자동 복귀 후 `V` 원거리 정면 뷰 실기 QA 콘솔·WebGL·HTTP 오류 **0건**.
+- **검증**: 공용 빌드, `node scripts/field25d-test.mjs` **29/29**, `npm run test:private`(서버 115 · 클라이언트 77), 클라이언트 빌드 통과. 로컬 브라우저(`1280×720`) 최대 확대(`minDist = 7.5`) · `V` 근접 탑뷰 · 줌아웃 자동 복귀 후 `V` 원거리 정면 뷰 실기 QA 콘솔·WebGL·HTTP 오류 **0건**.
+
+### 2026-12-25 · 접속 로딩창에서 미리 받기 (`work/opening-load`)
+
+> 작업 브랜치 `work/opening-load` (`5f6f135` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. 서버·DB·확률·수치 변경 없음.
+
+- **접속 로딩창**: 캐릭터로 들어갈 때 "게임을 준비하는 중 · 모라토리엄" 로딩창이 광장 그림뿐 아니라 창과 아이콘, 레벨에 맞는 추천 던전, 생활 필드 네 곳까지 받고 나서 연다. 전에는 광장만 기다리고 나머지는 들어간 뒤 받았다.
+- **빠져 있던 그림**: 의뢰 장부, 생활 면허첩, 상점, 내 정보 창의 그림을 미리 받기 목록에 넣었다. 전에는 창을 처음 열 때 받았다.
+- **진행률**: 파일이 끝날 때가 아니라 받은 만큼 바로 오른다. 광장 코드와 그림을 가장 먼저 받는다.
+- **기다리는 한도**: 최대 25초. 넘으면 먼저 들어가고 나머지는 뒤에서 받는다. 데이터 절약 모드나 아주 느린 회선은 광장과 창 그림만 받는다.
+- **로딩창에서 받지 않는 것**: 의뢰 글꼴(2.4MB, 들어간 뒤 받음), 추천이 아닌 던전(고를 때 받음), 배경 음악(켤 때 받음).
+- **코드**: `game/preload.ts`, `game/pictures.ts`, `useGameScenes.ts`, `LoadingScreen.tsx`, `main.tsx`.
+- **검증**: 서버 115, 클라이언트 77 테스트 통과. 속도를 제한한 로컬 서버에서 첫 접속은 10Mbps 약 11~15초, 30Mbps 6.5초, 재접속은 1.7초였고 들어간 뒤 새로 받는 그림은 없었다. 2.5Mbps에서는 한도에 걸려 먼저 들어갔다. 로컬 비공개 서버에 로그인해 광장과 광산 이동을 확인했다. 실제 휴대폰에서는 확인하지 않았다.
 
 ### 2026-12-25 · 낮은 화면에서도 미니맵을 오른쪽 줄에 (`work/minimap-column`)
 

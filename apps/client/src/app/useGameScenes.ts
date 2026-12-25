@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import { BOSS_ROSTER, FIELD_MAPS, type BossId, type CharacterProfile } from '@moratorium/shared';
 import type { SceneLoad } from '../components/LoadingScreen';
 import { loadPictures } from '../game/pictures';
-import { prepareRest } from '../game/preload';
+import { prepareOpening, prepareRest } from '../game/preload';
 import { innPictures, townPictures, zonePictures } from '../game/scenePictures';
 import { PlazaScene } from '../game/PlazaScene';
 import { isPlaza25DRequested, probeWebGLSupport } from '../game/plazaFeatureFlag';
@@ -65,6 +65,8 @@ export function useGameScenes({
   const [shown, setShown] = useState<unknown[]>([]);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
+  /** The first place after signing in also waits for what comes after it. */
+  const openedRef = useRef(false);
   const ready = scene.every((part, i) => part === shown[i]);
   // Fetching takes a while, and the scene must start from the character as it is by then.
   const make = useRef({ plazaOptions, dungeonScene, bossScene });
@@ -80,8 +82,15 @@ export function useGameScenes({
     setFailed(false);
     const onProgress = (done: number) => !destroyed && setProgress(done);
     const wanted = () => !destroyed;
+    const fetchFor = async (pictures: string[]) => {
+      if (openedRef.current) return void (await within(PATIENCE_MS, loadPictures(pictures, onProgress, wanted)));
+      let waiting = true;
+      await within(PATIENCE_MS, prepareOpening(pictures, profile.level, onProgress, () => waiting && !destroyed));
+      waiting = false; // what is left comes quietly, through prepareRest
+    };
     const show = () => {
       if (destroyed) return;
+      openedRef.current = true;
       setShown(scene);
       void prepareRest(profile.level);
     };
@@ -102,7 +111,7 @@ export function useGameScenes({
       (async () => {
         try {
           const { Field25DScene, fieldPictures } = await import('../game/Field25DScene');
-          await within(PATIENCE_MS, loadPictures(fieldPictures(FIELD_MAPS[plazaFieldIdRef.current]), onProgress, wanted));
+          await fetchFor(fieldPictures(FIELD_MAPS[plazaFieldIdRef.current]));
           if (destroyed) return;
           field = new Field25DScene(
             host,
@@ -174,7 +183,7 @@ export function useGameScenes({
       screen === 'dungeon' && hunt ? zonePictures(hunt.engine.zone) : screen !== 'plaza' ? [] : innRoom !== null ? innPictures() : townPictures();
 
     (async () => {
-      const fetching = within(PATIENCE_MS, loadPictures(pictures, onProgress, wanted));
+      const fetching = fetchFor(pictures);
       await app.init({
         width: host.clientWidth || viewportMetrics.stageWidth,
         height: host.clientHeight || viewportMetrics.stageHeight,
@@ -271,5 +280,5 @@ export function useGameScenes({
     : screen === 'dungeon' ? (hunt?.engine.zone.name ?? '던전')
     : innRoom !== null ? `낮잠 여관 ${innRoom.room}호실`
     : FIELD_MAPS[activeFieldId].name;
-  return { title, progress, failed };
+  return { title, progress, failed, opening: !openedRef.current };
 }

@@ -7,7 +7,11 @@
 
 ## 1. 유저 원문 지시 (Verbatim)
 
-> ※ 컨셉아트 원본 이미지 파일은 공개 저장소 보호를 위해 본 문서 폴더에 복사하지 않았으며, 로컬 업로드 경로 기록만 남깁니다.
+### 1-0. 참고 컨셉아트 3종
+
+| 1. 마녀 (마법사) | 2. 큐피드 (궁수) | 3. 프리스트 (사제) |
+|---|---|---|
+| ![마녀 컨셉아트](./temp-class-remake-assets/concept-1-witch.jpg) | ![큐피드 컨셉아트](./temp-class-remake-assets/concept-2-cupid.jpg) | ![프리스트 컨셉아트](./temp-class-remake-assets/concept-3-priest.jpg) |
 
 ### 1-1. 최초 지시 (2026-12-25 02:09 KST)
 

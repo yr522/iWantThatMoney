@@ -2,7 +2,7 @@
  * One signed-in tab of the private server: what the game may ask for, and the rules for keeping progress
  * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
  */
-import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState, RaidRanking, ReportReason } from '@moratorium/shared';
+import type { BossId, CharacterProfile, CustomArtKind, Draft, Letter, QuestState, RaidRanking, ReportReason, StarterClassId } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
 import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView } from '../game/farmTypes';
 import { api, isTransient, RequestError } from './api';
@@ -21,6 +21,8 @@ interface ServerCharacter {
   version: number;
   profile: CharacterProfile;
   quests?: QuestState;
+  /** May choose its class once more for free (2026-12-25 class change). Absent from a server before it. */
+  classReselectPending?: boolean;
 }
 
 /** What is stored per character. Letters and identity belong to the server. */
@@ -49,6 +51,14 @@ export interface OnlineStart {
   offlineSec: number;
   /** Things the player should know about what happened to unfinished business. */
   notices: string[];
+  /** The free class choice is still open: asked before the game starts (ClassReselectModal). */
+  classReselectPending: boolean;
+}
+
+/** The character after the free class choice, as the server stored it. */
+export interface ReselectOutcome {
+  profile: CharacterProfile;
+  quests?: QuestState;
 }
 
 const UNSAVED_KEY = 'moratorium_online_unsaved:';
@@ -165,6 +175,8 @@ export class OnlineSession implements ArtServer {
     const started = await api<{ playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[] }>('/api/play/start', {});
     const { playId } = started;
     let { character, letters } = started;
+    // Read before a resumed save may stand in for the character below; only the server changes it.
+    const classReselectPending = started.character.classReselectPending === true;
     const { id } = character.profile;
     const notices: string[] = [];
     const unsaved = read<Unsaved<SaveData>>(UNSAVED_KEY + id);
@@ -203,7 +215,7 @@ export class OnlineSession implements ArtServer {
     }
     // quests may still hang on the profile of a resumed save
     const { quests: _quests, ...profile } = character.profile as CharacterProfile & { quests?: QuestState };
-    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices };
+    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices, classReselectPending };
   }
 
   /** A tab that was taken over must not write over the notes of the tab that replaced it. */
@@ -334,6 +346,35 @@ export class OnlineSession implements ArtServer {
       .catch((err: unknown) => {
         // Only "this tab is outdated" ends the session; farm rule refusals (409 farm_changed, plot_taken) do not.
         if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'conflict' || err.code === 'signed_out')) this.queue.stop(err);
+        throw err;
+      });
+  }
+
+  /**
+   * The one free class choice. Runs through the save queue like mail, so what was waiting is saved first and nothing
+   * from before the change is saved after it. A retry whose first answer got lost is refused as already done; then
+   * the character is read again and the change counts as made.
+   */
+  reselectClass(classId: StarterClassId, applyDefaultLook: boolean): Promise<ReselectOutcome> {
+    return this.queue
+      .exclusive(async () => {
+        try {
+          const r = await api<{ character: ServerCharacter; version: number }>(
+            '/api/character/reselect-class', { playId: this.playId, classId, applyDefaultLook }, 20_000,
+          );
+          return { version: r.version, result: { profile: r.character.profile, quests: r.character.quests } };
+        } catch (err) {
+          if (!(err instanceof RequestError && err.code === 'already_reselected')) throw err;
+          const me = await api<Me>(`/api/me?play=${this.playId}`, undefined, 20_000);
+          if (!me.character) throw new RequestError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+          if (!me.playing) throw new RequestError(409, 'replaced', '다른 탭이나 기기에서 플레이 중입니다.');
+          if (me.character.classReselectPending) throw err;
+          return { version: me.character.version, result: { profile: me.character.profile, quests: me.character.quests } };
+        }
+      })
+      .catch((err: unknown) => {
+        // Another tab took over or the sign-in ended: this tab is outdated. A refused choice leaves it as it is.
+        if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'no_character' || err.code === 'signed_out')) this.queue.stop(err);
         throw err;
       });
   }

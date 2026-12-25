@@ -1,5 +1,5 @@
 import React from 'react';
-import { Droplet, Heart, Shield, Sparkles, Swords } from 'lucide-react';
+import { Droplet, Heart, Shield, Sparkles } from 'lucide-react';
 import type { Seat, StarterClassId } from '@moratorium/shared';
 import { CUSTOM_ART_SPECS, useCustomArt } from '../game/customArt';
 
@@ -30,8 +30,6 @@ export const ClassIcon: React.FC<{ classId: StarterClassId }> = ({ classId }) =>
       return <Heart className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />;
     case 'mage':
       return <Sparkles className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />;
-    case 'swordsman':
-      return <Swords className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />;
     case 'archer':
       return <Heart className="w-3.5 h-3.5 text-[#FB7185] shrink-0" />;
   }

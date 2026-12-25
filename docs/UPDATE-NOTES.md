@@ -5,6 +5,20 @@
 
 ---
 
+### 2026-12-25 · 3직업 교체(마녀·큐피드·봉인 사제) + 기사 유지 + 1회 무료 직업 재선택 (`work/class-remake-migration`)
+
+> 작업 브랜치 `work/class-remake-migration` (`main` + `work/priest-remake-vfx` 병합본). **`main` 미반영, 배포 안 함**(유저 "올려" 대기). **DB 변경 있음**: 마이그레이션 `0010_class_reselect.sql`. 직업 능력치·스킬 수치는 바꾸지 않음(각 리메이크 브랜치 그대로).
+
+- **직업 4종 확정(`StarterClassId`)**: `knight`(기사, 그대로) · `mage`(마녀) · `archer`(큐피드, 검사 자리) · `healer`(봉인 사제). `swordsman` 직업과 그 전직 정보(검성)를 지웠다. 의상 `swordsman_coat`, 무기 `azure_blade`는 남겨서 가진 사람과 NPC 티모가 그대로 쓴다. `CLASS_REMAKE_VERSION = 1`.
+- **기존 유저 보호**: 레벨·경험치·장비·강화·골드·별조각·생활 면허·퀘스트·칭호·우편·사진·옷장은 그대로. 예전 마법사·치유사·검사 캐릭터는 한 번 무료로 4직업 중 하나를 다시 고른다. 기사와 새로 만든 캐릭터는 묻지 않는다.
+- **비공개 서버**: `characters.class_reselect_pending` 칸을 추가. 마이그레이션이 살아 있는 `mage`·`healer`·`swordsman` 캐릭터에 표시하고, 모든 `swordsman`을 `archer`로, 즐겨찾기 안의 `swordsman`도 `archer`로 바꾸고, 열려 있던 탭(`active_play_id`)을 모두 끊는다(다시 실행해도 결과가 같음). 새 `POST /api/character/reselect-class`는 지금 플레이 중인 탭만, 표시가 있을 때 한 번만 받는다(아니면 409 `already_reselected`). 서버가 대신 돌리던 사냥은 먼저 끝내고 바꾼다(못 받은 처치 보상은 다음 저장에 그대로 들어감). 저장으로 직업을 바꾸는 것은 계속 막는다. 예전 게임이 보낸 `swordsman` 저장은 `archer`로 받는다. 서버 자동사냥에서 큐피드를 원거리로 친다.
+- **화면**: 새 `ClassReselectModal`(계약 장부 테마, 4직업 카드 · 유지 항목 안내 · 미리보기 · "기본 무기·의상 외형으로 바꾸기" 체크(기본 켬) · 2단계 확정, 붉은 버튼은 마지막 확정에만). 비공개 서버는 플레이 시작과 못 보낸 저장 전송이 끝난 뒤 광장 입장 전에, 공개 데모는 "이어하기"를 누르면 뜬다.
+- **고를 때 바뀌는 것**: 직업, 스킬 칸(새 직업 기본 배치), 전직했다면 새 직업의 전직 이름(칭호가 예전 전직 칭호였다면 그것도), 기본 의상·무기를 옷장에 추가, 체크했다면 의상·무기·옷 색 3가지. 머리·피부·눈·장신구·꾸미기 아이템은 그대로.
+- **공개 데모 저장**: 바꾸기 전 원본을 `moratorium_profile_backup_class_remake_v1`에 한 번만 보관한다(있으면 덮어쓰지 않음).
+- **정리**: 남아 있던 `swordsman` 참조를 `archer`로(동료 카이, 행상인 티모, 아이콘 표, 시뮬레이터 도움말). `skill-test.mjs`는 검사 검사를 큐피드로, 치유 검사를 봉인 사제의 `성서의 기도`(Lv.8, G칸)로 옮겼다(사제 리메이크 뒤 실패하던 6건 해결).
+- **코드**: 새 `packages/shared/src/classMigration.ts`, `gameData.ts`, `types.ts`, `starterProfile.ts`, `plazaSnapshot.ts`, 서버 `db/schema.ts`, `drizzle/0010_class_reselect.sql`, `profileSchema.ts`, `characters.ts`, `api.ts`, `plaza.ts`, `hunt.ts`, 클라이언트 `ClassReselectModal.tsx`, `OnlineGate.tsx`, `App.tsx`, `online.ts`, `localSave.ts`, `profileUpgrade.ts`.
+- **검증**: 공용 빌드, `npm run test:private`(서버 **120**, 클라이언트 **127**, 신규 서버 5 · 클라이언트 14), `node scripts/skill-test.mjs` **270/0**, 클라이언트 빌드 · 비공개용 빌드 통과. 브라우저 실기 확인·스크린샷은 하지 않았다.
+
 ### 2026-12-25 · 3D 광장 최대 확대 시 하늘 시야 개선 (`work/plaza-camera-sky`)
 
 > 작업 브랜치 `work/plaza-camera-sky` (`main` `5f6f135` 기준). 2026-12-25 `main` 병합, 비공개 서버 배포. DB·서버·밸런스 변경 없음.

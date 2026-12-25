@@ -403,111 +403,6 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
     ],
   },
-  swordsman: {
-    id: 'swordsman',
-    name: '검사',
-    role: '기동 · 연격',
-    tagline: '날렵한 보법과 연속 발도술로 적의 빈틈을 파고듭니다.',
-    baseHp: 185,
-    baseMp: 105,
-    baseAtk: 27,
-    baseDef: 10,
-    defaultOutfit: 'swordsman_coat',
-    defaultWeapon: 'azure_blade',
-    defaultPrimary: '#F7F5F2',
-    defaultSecondary: '#1E2A45',
-    defaultAccent: '#E86A42',
-    skills: [
-      {
-        id: 'sword_q',
-        slotType: 'normal',
-        unlockLevel: 1,
-        ai: { when: 'always', priority: 2 },
-        name: '질풍 발도',
-        description: '전방으로 빠르게 돌진하며 경로의 모든 적을 베어 넘깁니다.',
-        mpCost: 15,
-        cooldownSec: 3.0,
-        powerMultiplier: 2.1,
-        range: 190,
-        kind: 'dash_slash',
-        color: '#63E6BE',
-      },
-      {
-        id: 'sword_w',
-        slotType: 'normal',
-        unlockLevel: 1,
-        ai: { when: 'always', priority: 2 },
-        name: '초승달 연격',
-        description: '검기를 크게 휘둘러 전방 적들에게 강한 치명타 피해를 줍니다.',
-        mpCost: 22,
-        cooldownSec: 5.5,
-        powerMultiplier: 2.6,
-        range: 155,
-        kind: 'melee_aoe',
-        color: '#F6AD55',
-      },
-      {
-        id: 'sword_e',
-        slotType: 'ultimate',
-        unlockLevel: 1,
-        ai: { when: 'always', priority: 9 },
-        name: '황혼 일섬',
-        description: '순간 가속해 잔상을 남기며 거대한 일섬으로 적을 양단합니다.',
-        mpCost: 34,
-        cooldownSec: 10.5,
-        powerMultiplier: 3.7,
-        range: 230,
-        kind: 'dash_slash',
-        color: '#FC8181',
-      },
-      // ---- P2 skills (docs/13 §3-2) ----
-      {
-        id: 'sword_a',
-        name: '그림자 회피',
-        description: '뒤로 물러나며 0.35초간 무적이 되고, 1.5초 안에 쓰는 다음 스킬이 반드시 치명타가 됩니다.',
-        mpCost: 10,
-        cooldownSec: 7,
-        powerMultiplier: 0,
-        range: 140,
-        kind: 'reposition',
-        color: '#94A3B8',
-        slotType: 'normal',
-        unlockLevel: 3,
-        ai: { when: 'incomingHit', value: 0.5, priority: 3 },
-        fx: { move: { dist: 140, dir: 'back', invulnSec: 0.35 }, nextSkillCritSec: 1.5 },
-      },
-      {
-        id: 'sword_b',
-        name: '올려베기',
-        description: '전방의 적을 베어 올려 0.9초간 띄웁니다.',
-        mpCost: 16,
-        cooldownSec: 7,
-        powerMultiplier: 1.6,
-        range: 130,
-        kind: 'launch',
-        color: '#5EEAD4',
-        slotType: 'normal',
-        unlockLevel: 8,
-        ai: { when: 'always', priority: 2 },
-        fx: { cc: { type: 'launch', sec: 0.9 } },
-      },
-      {
-        id: 'sword_c',
-        name: '연환 검무',
-        description: '1.2초 동안 제자리에서 6연타를 펼칩니다(타당 ×0.8, 총 ×4.8). 회피로 끊을 수 있습니다.',
-        mpCost: 28,
-        cooldownSec: 10,
-        powerMultiplier: 4.8, // P4: ×3.0 → ×4.8 — 채널링 1.2초 동안 막히는 평타(≈×4.9 상당) 기회비용 보상 (docs/11 §11)
-        range: 140,
-        kind: 'channel',
-        color: '#F472B6',
-        slotType: 'normal',
-        unlockLevel: 13,
-        ai: { when: 'enemiesNear', value: 1, priority: 2 },
-        fx: { channel: { sec: 1.2, hits: 6 } },
-      },
-    ],
-  },
   archer: {
     id: 'archer',
     // 2026-12-25 큐피드 리메이크 v3: 순수 단일·기동 딜러 (파티 버프/받피감 0개).
@@ -860,14 +755,6 @@ export const ADVANCEMENT_META: Record<
     bonusDef: 5,
     description: '별빛과 잔광을 완벽히 다루는 마법의 정점. 폭발적인 공격력을 얻습니다.',
   },
-  swordsman: {
-    name: '검성',
-    title: '바람의 검성',
-    bonusAtk: 19,
-    bonusHp: 80,
-    bonusDef: 6,
-    description: '찰나의 발도술을 완성한 검의 달인. 공격력과 기동 전투력이 대폭 상승합니다.',
-  },
   archer: {
     name: '세라핌 큐피드',
     title: '붉은 매듭의 무희',
@@ -1173,6 +1060,12 @@ export const SLOT_DEFS: Record<EquipSlot, SlotDef> = {
 };
 
 export const SET_PIECE_COUNT = SET_SLOTS.length; // 5
+
+/**
+ * Class line-up version (2026-12-25 3직업 교체). 1 = knight · witch (mage) · exorcist priest (healer) · cupid (archer);
+ * the swordsman is gone. A save made before it may choose its class once more for free (classMigration.ts).
+ */
+export const CLASS_REMAKE_VERSION = 1;
 
 export const GEAR_SCHEMA_VERSION = 2;
 export const GEAR_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_v1';

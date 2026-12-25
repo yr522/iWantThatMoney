@@ -2,7 +2,7 @@ import type { PotionSettings, PotionStock } from './potions.js';
 import type { SkillHitbox25D } from './hitbox25d.js';
 import type { SkillMarkApply, SkillMarkBloom } from './skillMarks.js';
 
-export type StarterClassId = 'knight' | 'healer' | 'mage' | 'swordsman' | 'archer';
+export type StarterClassId = 'knight' | 'healer' | 'mage' | 'archer';
 
 export type HairStyleId = 'long_straight' | 'high_ponytail' | 'layered_bob' | 'short_tousled';
 export type OutfitId =
@@ -184,6 +184,11 @@ export interface CharacterProfile {
   bio: string;
   classId: StarterClassId;
   advancedClass?: string | null;
+  /**
+   * Class line-up this save was made for (CLASS_REMAKE_VERSION). Only the solo demo reads it to offer the one free
+   * class change; the private server keeps that in its own column. Absent = made before the 2026-12-25 change.
+   */
+  classRemakeVersion?: number;
   level: number;
   exp: number;
   maxExp: number;

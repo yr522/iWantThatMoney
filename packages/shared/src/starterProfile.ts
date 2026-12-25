@@ -1,6 +1,6 @@
 /** New-character state. Single source for the client create screen and the private server. */
 import { migrateAppearanceCosmetics } from './cosmetics.js';
-import { GEAR_SCHEMA_VERSION, STARTER_CLASSES, createEmptyGear, maxExpForLevel } from './gameData.js';
+import { CLASS_REMAKE_VERSION, GEAR_SCHEMA_VERSION, STARTER_CLASSES, createEmptyGear, maxExpForLevel } from './gameData.js';
 import { getLifeLicenses } from './life.js';
 import { DEFAULT_POTION_SETTINGS, POTION_SCHEMA_VERSION } from './potions.js';
 import type { AccessoryId, AvatarAppearance, CharacterProfile, StarterClassId } from './types.js';
@@ -30,6 +30,7 @@ export function createStarterProfile({ id, nickname, bio, classId, appearance }:
     title: '빌린 낮의 여행자',
     bio: bio.trim().slice(0, BIO_LENGTH_MAX),
     classId,
+    classRemakeVersion: CLASS_REMAKE_VERSION,
     level: 1,
     exp: 0,
     maxExp: maxExpForLevel(1),

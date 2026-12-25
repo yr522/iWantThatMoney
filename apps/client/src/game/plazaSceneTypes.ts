@@ -150,7 +150,7 @@ export const AMBIENT_NPCS: NpcDef[] = [
     lines: ['친구들이랑 조용히 쉬다 가요.', '방은 하루에 한 번, 세 시간까지 빌려드려요.'],
   },
   {
-    id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'swordsman', level: 16,
+    id: 'npc_timo', nickname: '행상인 티모', title: '행상 노점 · 거래/판매', classId: 'archer', level: 16,
     ...NPC_POSTS.peddler, facing: -1, moving: false, isNpc: true, action: 'market',
     appearance: npcLook('short_tousled', 'crimson_duelist', 'azure_blade', 'dawn_scarf', ['#F5CDB0', '#E2A54A', '#0EA5E9', '#7A2E2E', '#F2E6CC', '#F3C65F']),
     greet: '전리품 정리하러 왔지? 값 쳐줄게!',

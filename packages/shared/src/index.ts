@@ -25,4 +25,5 @@ export * from './inn.js';
 export * from './social.js';
 export * from './post.js';
 export * from './starterProfile.js';
+export * from './classMigration.js';
 export * from './characterActions.js';

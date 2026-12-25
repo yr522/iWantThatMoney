@@ -9,7 +9,7 @@ import {
   type Character, type Credentials,
 } from './accounts.js';
 import { ART_MAX_BYTES, readArt, saveArt } from './art.js';
-import { characterIdOf, nicknamesOf, renameCharacter, saveCharacter } from './characters.js';
+import { alreadyReselected, characterIdOf, nicknamesOf, renameCharacter, replaced, reselectCharacterClass, saveCharacter } from './characters.js';
 import { deleteCharacter } from './characterDeletion.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
@@ -38,6 +38,7 @@ const saveBody = z.object({
   hunts: z.array(z.object({ huntId: z.string().min(1).max(64), n: z.number().int().min(1) })).max(HUNT_PAID_MARKS_MAX).optional(),
 });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
+const reselectBody = z.object({ ...playing, classId: z.custom<StarterClassId>(isStarterClassId), applyDefaultLook: z.boolean().default(true) });
 const deleteBody = z.object({ characterId: z.uuid(), nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
 const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
@@ -73,9 +74,9 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return result.data;
 }
 
-function toClient(c: Character): { version: number; profile: CharacterProfile; quests?: QuestState } {
+function toClient(c: Character): { version: number; profile: CharacterProfile; quests?: QuestState; classReselectPending: boolean } {
   const { quests, ...profile } = c.profile;
-  return { version: c.version, profile: { ...profile, id: c.id, nickname: c.nickname }, quests };
+  return { version: c.version, profile: { ...profile, id: c.id, nickname: c.nickname }, quests, classReselectPending: c.classReselectPending };
 }
 
 /** Express 4 ignores rejected handlers; forward them to the error handler. */
@@ -185,6 +186,22 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     // Only now, with the rewards stored, may the server forget the kills they pay for.
     if (body.hunts?.length) plaza.huntPaid(saved.id, body.hunts);
     res.json({ version: saved.version });
+  }));
+
+  // The one free class change (2026-12-25 class line-up change), asked for before the game is entered.
+  app.post('/api/character/reselect-class', route(async (req, res) => {
+    const { playId, classId, applyDefaultLook } = parse(reselectBody, req.body);
+    const { accountId } = await requireSession(req);
+    // Checked here as well, so a request that will be refused never ends a hunt.
+    const before = await getCharacter(db, accountId);
+    if (!before) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+    if (before.activePlayId !== playId) throw replaced();
+    if (!before.classReselectPending) throw alreadyReselected();
+    // A run the server goes on with fights with the old class: it ends first, in the queue of the hunt's own writes.
+    await plaza.endHunt(before.id);
+    const saved = await reselectCharacterClass(db, readSessionCookie(config, req), playId, classId, applyDefaultLook);
+    plaza.refresh(saved);
+    res.json({ character: toClient(saved), version: saved.version });
   }));
 
   app.post('/api/character/rename', route(async (req, res) => {

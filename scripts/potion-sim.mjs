@@ -271,7 +271,7 @@ function main() {
   if (o.help) {
     console.log(`
 Potion Sink Simulation CLI
-  --zone <id|all> --class <knight|healer|mage|swordsman> --rarity <r> --party <1..4>
+  --zone <id|all> --class <knight|healer|mage|archer> --rarity <r> --party <1..4>
   --hit <0..1>        mob telegraph hit rate (default ${o.hit})     --boss-hit <0..1> (default ${o.bossHit})
   --engage <0..1>     mob engaged fraction (default ${o.engage})
   --heal <0..1>       HP potion heal ratio (default ${o.heal})      --mp-heal <0..1> (default ${o.mpHeal})

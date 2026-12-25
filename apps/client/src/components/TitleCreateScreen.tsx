@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, Shield, Heart, Wand2, Swords, ArrowRight, RotateCcw } from 'lucide-react';
+import { Sparkles, Shield, Heart, Wand2, ArrowRight, RotateCcw } from 'lucide-react';
 import type { AvatarAppearance, CharacterProfile, HairStyleId, StarterClassId } from '@moratorium/shared';
 import {
   EYE_PRESETS,
@@ -29,7 +29,6 @@ const CLASS_ICONS: Record<StarterClassId, React.ReactNode> = {
   knight: <Shield className="w-4 h-4" />,
   healer: <Heart className="w-4 h-4" />,
   mage: <Wand2 className="w-4 h-4" />,
-  swordsman: <Swords className="w-4 h-4" />,
   archer: <Sparkles className="w-4 h-4" />,
 };
 

@@ -157,7 +157,7 @@ Options:
   --zone <id|all>       zone1_forest .. zone5_iris | all (default: all)
   --rarity <r>          common | uncommon | rare | epic (default: rare)
   --enhance <0..10>     enhance level for all 8 slots (default: 0)
-  --class <id>          knight | healer | mage | swordsman (default: knight)
+  --class <id>          knight | healer | mage | archer (default: knight)
   --samples <n>         Monte Carlo drop sample count (default: 2000)
   --boss                use boss drop table (+5-pity) for drop simulation
   --json                output raw JSON

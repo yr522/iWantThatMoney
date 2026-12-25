@@ -66,6 +66,11 @@ export const characters = pgTable(
     deletedAt: at('deleted_at'),
     /** Whose character it was, for the operator. */
     formerAccountId: uuid('former_account_id').references(() => accounts.id),
+    /**
+     * May choose its class once more for free (2026-12-25 class change, characters.ts reselectCharacterClass). Set by
+     * migration 0010 for characters of a changed class; only the server changes it, never a save.
+     */
+    classReselectPending: boolean('class_reselect_pending').notNull().default(false),
   },
   (t) => [
     check('characters_version_check', sql`${t.version} > 0`),

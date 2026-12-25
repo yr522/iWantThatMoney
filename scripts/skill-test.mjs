@@ -9,7 +9,7 @@ const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } }
 const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b));
 
 // --- loadout: legacy save keeps classic Z/X/C; Lv.3/8 unlocks fill F/G, Lv.13 has no free slot ---
-for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+for (const cid of ['knight', 'healer', 'mage', 'archer']) {
   const ids = S.STARTER_CLASSES[cid].skills.map((s) => s.id);
   const n = S.computeSkillLoadout({ classId: cid, level: 20 });
   eq(n.skillLoadout, [ids[0], ids[1], ids[2], ids[3], ids[4]], cid + ' legacy layout');
@@ -48,7 +48,7 @@ ok(n.skillUnlocksSeen.includes('knight_c'), 'Lv.13 skill marked seen');
 
 // --- companions helpers ---
 eq(S.getUltimateSkill('mage').id, 'mage_e', 'ultimate helper');
-eq(S.getPrimarySkill('swordsman').id, 'sword_q', 'primary helper');
+eq(S.getPrimarySkill('archer').id, 'archer_q', 'primary helper');
 
 // --- auto cycle ---
 const defs = (cid) => S.resolveLoadoutDefs({ classId: cid, level: 1 });
@@ -67,14 +67,17 @@ const ctx = (o = {}) => ({ mp: 200, hpRatio: 1, cooldowns: [0, 0, 0, 0, 0], read
 eq(S.pickAutoSkill(defs('knight'), ctx()), 2, 'ultimate first');
 eq(S.pickAutoSkill(defs('knight'), ctx({ cooldowns: [0, 0, 5, 0, 0] })), 0, 'then slot 0 (tie, same idle)');
 eq(S.pickAutoSkill(defs('knight'), ctx({ cooldowns: [0, 0, 5, 0, 0], readyAt: [3, 1, 0, 0, 0] })), 1, 'longest idle wins');
-// healer self-heal only under 72%
-eq(S.pickAutoSkill(defs('healer'), ctx({ cooldowns: [2, 0, 5, 0, 0] })), null, 'healer heal skipped at full hp');
-eq(S.pickAutoSkill(defs('healer'), ctx({ cooldowns: [0, 0, 5, 0, 0], hpRatio: 0.5, readyAt: [0, 9, 0, 0, 0] })), 1, 'heal (survival) beats offense under 72%');
+// healer self-heal only under 72%. Since the 봉인 사제 remake (2026-12-25) the heal is 성서의 기도 (healer_b, Lv.8, slot G);
+// healer_a (붕대 결박) is kept on cooldown so only the heal's own rule is tested.
+const healerDefs = () => S.resolveLoadoutDefs({ classId: 'healer', level: 8 });
+eq(healerDefs().map((d) => d?.id), ['healer_q', 'healer_w', 'healer_e', 'healer_a', 'healer_b'], 'healer Lv.8 bar');
+eq(S.pickAutoSkill(healerDefs(), ctx({ cooldowns: [2, 2, 5, 2, 0] })), null, 'healer heal skipped at full hp');
+eq(S.pickAutoSkill(healerDefs(), ctx({ cooldowns: [0, 0, 5, 2, 0], hpRatio: 0.5, readyAt: [0, 0, 0, 0, 9] })), 4, 'heal (survival) beats offense under 72%');
 // ult MP reservation: ult 1s away, mp 40, knight_q 15 → 40-15=25 < 35 → hold
 eq(S.pickAutoSkill(defs('knight'), ctx({ mp: 40, cooldowns: [0, 0, 1, 0, 0] })), null, 'reserve MP for ultimate');
 eq(S.pickAutoSkill(defs('knight'), ctx({ mp: 40, cooldowns: [0, 0, 5, 0, 0] })), 0, 'no reserve when ult far');
 // healer heal ignores reservation
-eq(S.pickAutoSkill(defs('healer'), ctx({ mp: 40, hpRatio: 0.3, cooldowns: [0, 0, 1, 0, 0] })), 1, 'survival ignores reservation');
+eq(S.pickAutoSkill(healerDefs(), ctx({ mp: 40, hpRatio: 0.3, cooldowns: [0, 0, 1, 2, 0] })), 4, 'survival ignores reservation');
 // no MP for anything
 eq(S.pickAutoSkill(defs('mage'), ctx({ mp: 5 })), null, 'basic attack when no mp');
 // enemiesNear rule
@@ -86,7 +89,7 @@ const nev = [{ ...defs('mage')[0], ai: { when: 'never', priority: 9 } }, null, n
 eq(S.pickAutoSkill(nev, ctx()), null, 'never skill not auto-cast');
 
 // --- rotation simulation: 60s of knight, all equipped skills get cast ---
-for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+for (const cid of ['knight', 'healer', 'mage', 'archer']) {
   const slots = defs(cid);
   const maxMp = S.STARTER_CLASSES[cid].baseMp;
   const t = new S.SkillSlotTimers();
@@ -106,7 +109,7 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
 n = S.computeSkillLoadout({ classId: 'knight', level: 2, skillLoadout: ['knight_q', 'knight_q', 'knight_e', null, null], skillUnlocksSeen: ['knight_q', 'knight_w', 'knight_e'] });
 eq(n.skillLoadout, ['knight_q', 'knight_w', 'knight_e', null, null], 'duplicate slot repaired');
 // #1 healer: survival heal under 72% is intentionally preferred over Z (docs/13 §5-4)
-eq(S.pickAutoSkill(defs('healer'), ctx({ mp: 30, hpRatio: 0.7, cooldowns: [0, 0, 5, 0, 0] })), 1, 'healer heal first at 70% hp');
+eq(S.pickAutoSkill(healerDefs(), ctx({ mp: 30, hpRatio: 0.7, cooldowns: [0, 0, 5, 2, 0] })), 4, 'healer heal first at 70% hp');
 // #3 conditional ultimate that cannot fire must not reserve MP
 {
   const m = defs('mage');
@@ -119,7 +122,7 @@ eq(S.pickAutoSkill(legacyMageDefs(), ctx({ mp: 28, cooldowns: [0, 0, 5, 0, 0], r
 // deadlock guard: reservation dropped when cost+ult exceeds the MP pool
 eq(S.pickAutoSkill(legacyMageDefs(), ctx({ mp: 30, maxMp: 60, cooldowns: [0, 0, 1, 0, 0], readyAt: [5, 1, 0, 0, 0] })), 1, 'reserve skipped when pool too small');
 // --- P2 data sanity: 6 skills per class, 1 ultimate, unlock 1/1/1/3/8/13, kind-specific fx present ---
-for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+for (const cid of ['knight', 'healer', 'mage', 'archer']) {
   const sk = S.STARTER_CLASSES[cid].skills;
   eq(sk.length, 6, cid + ' has 6 skills');
   eq(sk.filter((s) => s.slotType === 'ultimate').length, 1, cid + ' one ultimate');
@@ -144,10 +147,10 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   const k = [S.getSkillDef('knight', 'knight_c'), null, null, null, null];
   eq(S.pickAutoSkill(k, ctx()), null, 'counter not used without incoming hit');
   eq(S.pickAutoSkill(k, ctx({ incomingHitSec: 0.4 })), 0, 'counter on incoming hit (stance 0.6s, window capped 0.45s)');
-  eq(S.incomingHitWindowOf(S.getSkillDef('swordsman', 'sword_a')), 0.35, 'dodge window = i-frames');
+  eq(S.incomingHitWindowOf(S.getSkillDef('archer', 'archer_a')), 0.28, 'dodge window = i-frames');
 }
 // full 5-slot rotation at Lv.13 (default build): every equipped skill fires in 60s of engaged combat
-for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
+for (const cid of ['knight', 'healer', 'mage', 'archer']) {
   const slots = S.resolveLoadoutDefs({ classId: cid, level: 13 });
   const maxMp = S.STARTER_CLASSES[cid].baseMp + 12 * 10;
   const t = new S.SkillSlotTimers();
@@ -226,12 +229,12 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
 
   // survival tie-break: two incomingHit skills of equal priority alternate by longest idle
   const healer = ['healer_q', 'healer_w', 'healer_e', 'healer_a', null].map((id) => (id ? S.getSkillDef('healer', id) : null));
-  const sw = ['sword_q', 'sword_w', 'sword_e', 'sword_a', null].map((id) => (id ? S.getSkillDef('swordsman', id) : null));
+  const sw = ['archer_q', 'archer_w', 'archer_e', 'archer_a', null].map((id) => (id ? S.getSkillDef('archer', id) : null));
   ok(S.getSkillDef('healer', 'healer_a').ai.when === 'incomingHit', 'healer_a dodges on an incoming hit (P4)');
   const hit = { ...base, cooldowns: [0, 0, 9, 0, 0], enemiesInRange: () => 1, incomingHitSec: 0.2 };
   eq(S.pickAutoSkill(healer, hit), 3, 'healer_a: fires on an incoming hit');
   eq(S.pickAutoSkill(healer, { ...hit, incomingHitSec: null, hpRatio: 0.5 }), 3, 'healer_a: HP 60 % fallback kept');
-  const two = [sw[0], sw[1], sw[2], sw[3], { ...sw[3], id: 'sword_a2' }];
+  const two = [sw[0], sw[1], sw[2], sw[3], { ...sw[3], id: 'archer_a2' }];
   eq(S.pickAutoSkill(two, { ...hit, readyAt: [0, 0, 0, 5, 1] }), 4, 'survival tie: longest-idle survival skill wins');
   eq(S.pickAutoSkill(two, { ...hit, readyAt: [0, 0, 0, 1, 5] }), 3, 'survival tie: order flips with idle time');
 }
@@ -247,8 +250,8 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
   // recommendedPower = previous zone maxLv + previous-zone epic set +3 (lowest class) × 0.8, ±5 % of the stored value.
   // Affix rolls use Math.random inside the generator: swap in a seeded PRNG for this block so the
   // result is identical on every run (a gear-curve change still trips it on purpose).
-  const outfit = { knight: 'knight_tunic', healer: 'healer_robe', mage: 'mage_cloak', swordsman: 'swordsman_coat' };
-  const weapon = { knight: 'iron_longsword', healer: 'dawn_staff', mage: 'star_grimoire', swordsman: 'azure_blade' };
+  const outfit = Object.fromEntries(Object.entries(S.STARTER_CLASSES).map(([id, c]) => [id, c.defaultOutfit]));
+  const weapon = Object.fromEntries(Object.entries(S.STARTER_CLASSES).map(([id, c]) => [id, c.defaultWeapon]));
   const avgPower = (cls, level, zoneId, rarity, enh, n = 30) => {
     let sum = 0;
     for (let i = 0; i < n; i++) {
@@ -337,9 +340,9 @@ for (const cid of ['knight', 'healer', 'mage', 'swordsman']) {
 
 // --- healer sustain (docs/11 §16): no infinite heal cadence ---
 {
-  const w = S.STARTER_CLASSES.healer.skills.find((k) => k.id === 'healer_w');
-  ok(w.powerMultiplier / w.cooldownSec <= 0.03, 'healer: 여명의 기도 sustained heal ≤ 3 % max HP/s');
-  ok(w.description.includes(`${Math.round(w.powerMultiplier * 100)}%`), 'healer: 여명의 기도 description matches heal %');
+  const w = S.STARTER_CLASSES.healer.skills.find((k) => k.kind === 'heal');
+  ok(w.powerMultiplier / w.cooldownSec <= 0.03, `healer: ${w.name} sustained heal ≤ 3 % max HP/s`);
+  ok(w.description.includes(`${Math.round(w.powerMultiplier * 100)}%`), `healer: ${w.name} description matches heal %`);
   const c = S.COMPANION_HEAL;
   ok(c.cooldownSec >= 5 && c.pct / c.cooldownSec <= 0.03, 'companion heal: own cooldown, ≤ 3 % max HP/s');
   ok(c.hpBelow > 0 && c.hpBelow < 1, 'companion heal: HP threshold in (0, 1)');

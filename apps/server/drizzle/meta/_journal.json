@@ -71,6 +71,13 @@
       "when": 1798127725353,
       "tag": "0009_farm_meadow_plots",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798181018740,
+      "tag": "0010_class_reselect",
+      "breakpoints": true
     }
   ]
 }

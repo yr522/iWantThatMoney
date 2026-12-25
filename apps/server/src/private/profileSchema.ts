@@ -15,7 +15,8 @@ const stat = z.number().min(-1e6).max(1e6);
 const lifeLevel = z.number().int().min(1).max(LIFE_MAX_LEVEL);
 const text = (max: number) => z.string().max(max);
 const idList = (max: number) => z.array(text(128)).max(max);
-const classId = z.custom<StarterClassId>(isStarterClassId);
+/** A save from a game opened before the 2026-12-25 class change may still name the swordsman, which became the cupid. */
+const classId = z.preprocess((v) => (v === 'swordsman' ? 'archer' : v), z.custom<StarterClassId>(isStarterClassId));
 const look = z.record(z.string(), z.unknown());
 const slot = z.enum(EQUIP_SLOTS);
 
@@ -49,6 +50,7 @@ const fields = {
   bio: text(80),
   classId,
   advancedClass: text(40).nullable().optional(),
+  classRemakeVersion: z.number().int().min(0).max(1000).optional(),
   level: z.number().int().min(1).max(SEASON_0_MAX_LEVEL),
   exp: amount,
   maxExp: amount,

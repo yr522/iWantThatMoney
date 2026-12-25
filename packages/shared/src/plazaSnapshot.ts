@@ -18,6 +18,7 @@ import {
   WEAPON_META,
   isEquipSlot,
 } from './gameData.js';
+import { mapLegacyClassId } from './classMigration.js';
 import { COSMETIC_DEFS } from './cosmetics.js';
 import type {
   AccessoryId,
@@ -124,7 +125,8 @@ export function sanitizePlazaSnapshot(raw: unknown): PlazaPlayerSnapshot | null 
   // The id is identity (self-detection, server map key): reject anything unusual, never rewrite it.
   const id = typeof raw.id === 'string' ? raw.id : '';
   if (!id || id.length > ID_MAX || id !== id.trim()) return null;
-  const classId: StarterClassId = isStarterClassId(raw.classId) ? raw.classId : 'knight';
+  // An old client may still send a removed class.
+  const classId: StarterClassId = mapLegacyClassId(raw.classId);
   const snap: PlazaPlayerSnapshot = {
     id,
     nickname: textOr(raw.nickname, NICKNAME_MAX, '여행자'),

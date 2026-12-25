@@ -985,6 +985,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
       inn.release(characterId);
     },
+    /**
+     * Ends the character's run and any waiting place (before its class changes). Resolves once everything its hunt
+     * wrote is stored; unpaid kills stay in the stored record and are paid by the next save that includes them.
+     */
+    async endHunt(characterId: string) {
+      parties.leave(characterId, 'end');
+      await huntWrites.get(characterId);
+    },
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
     together: parties.together,
     /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */

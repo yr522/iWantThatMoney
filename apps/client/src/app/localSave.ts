@@ -1,5 +1,5 @@
 import {
-  ADVANCEMENT_META, EQUIP_SLOTS, GEAR_BACKUP_STORAGE_KEY, GEAR_SCHEMA_VERSION, POTION_SCHEMA_VERSION, normalizeSkillLoadout,
+  ADVANCEMENT_META, CLASS_REMAKE_VERSION, EQUIP_SLOTS, GEAR_BACKUP_STORAGE_KEY, GEAR_SCHEMA_VERSION, POTION_SCHEMA_VERSION, normalizeSkillLoadout,
   normalizePotionSettings, createEmptyGear, parseQuestState, DAYLIGHT_BLESSING_DURATION_SEC, SEASON_0_MAX_LEVEL, getKstDateKey, maxExpForLevel,
   rollEquipmentDropForZone, type CharacterProfile, type QuestState,
 } from '@moratorium/shared';
@@ -10,6 +10,8 @@ export const STORAGE_QUESTS_KEY = 'moratorium_beta_quests_v2';
 export const STORAGE_WORLD_LIGHT_KEY = 'moratorium_beta_world_light_v1';
 
 const POTION_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_potion_v1';
+/** The save as it was before the 2026-12-25 class change (swordsman → cupid, free class choice). */
+export const CLASS_REMAKE_BACKUP_STORAGE_KEY = 'moratorium_profile_backup_class_remake_v1';
 
 export function loadProfile(): CharacterProfile | null {
   try {
@@ -26,6 +28,7 @@ export function loadProfile(): CharacterProfile | null {
     };
     if ((saved.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION) backup(GEAR_BACKUP_STORAGE_KEY);
     if ((saved.potionSchemaVersion ?? 0) < POTION_SCHEMA_VERSION) backup(POTION_BACKUP_STORAGE_KEY);
+    if ((saved.classRemakeVersion ?? 0) < CLASS_REMAKE_VERSION) backup(CLASS_REMAKE_BACKUP_STORAGE_KEY);
     return upgradeProfile(saved);
   } catch {
     return null;

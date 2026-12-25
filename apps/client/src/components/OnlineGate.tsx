@@ -7,6 +7,7 @@ import {
   OnlineSession, createOnlineCharacter, deleteOnlineCharacter, signInWithRecovery, signOut, signUp, whoAmI, type OnlineStart,
 } from '../network/online';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { ClassReselectModal } from './ClassReselectModal';
 import { DeleteCharacter } from './DeleteCharacter';
 import { RecoveryCode } from './RecoveryCode';
 import { SignOut } from './SignOut';
@@ -19,6 +20,8 @@ type Step =
   | { name: 'recoveryCode'; code: string }
   | { name: 'create' }
   | { name: 'ready'; profile: CharacterProfile }
+  /** Play has started in this tab and what it had unsaved is stored; the free class choice comes before the game. */
+  | { name: 'reselect'; online: OnlineStart }
   | { name: 'playing'; online: OnlineStart };
 
 const WAKE_LIMIT_MS = 120_000;
@@ -73,16 +76,44 @@ export function OnlineGate() {
         setDeleting(false);
         setError('');
         await check();
+      } else if (err instanceof RequestError && err.code === 'replaced') {
+        // Another tab took over while the class was being chosen: this one starts again from the character card.
+        await check();
       }
     } finally {
       setBusy(false);
     }
   };
-  const enter = () => run(async () => setStep({ name: 'playing', online: await OnlineSession.start(upgradeProfile) }));
+  /** Takes over play; a character with the free class choice open is asked first. */
+  const begin = async () => {
+    const online = await OnlineSession.start(upgradeProfile);
+    setStep(online.classReselectPending ? { name: 'reselect', online } : { name: 'playing', online });
+  };
+  const enter = () => run(begin);
 
   switch (step.name) {
     case 'playing':
       return <App online={step.online} />;
+    case 'reselect': {
+      const { online } = step;
+      return (
+        <div className="h-dvh w-full bg-[var(--theme-sub)]">
+          <ClassReselectModal
+            profile={online.profile}
+            busy={busy}
+            error={error}
+            onConfirm={(classId, applyDefaultLook) =>
+              void run(async () => {
+                const out = await online.session.reselectClass(classId, applyDefaultLook);
+                // Letters are not part of the character; the ones from the start still hold.
+                const profile = upgradeProfile({ ...out.profile, letters: online.profile.letters });
+                setStep({ name: 'playing', online: { ...online, profile, quests: out.quests ?? online.quests, classReselectPending: false } });
+              })
+            }
+          />
+        </div>
+      );
+    }
     case 'create':
       return (
         <TitleCreateScreen
@@ -95,7 +126,7 @@ export function OnlineGate() {
                 // The character was made, but its answer got lost.
                 if (!(err instanceof RequestError && err.code === 'character_exists')) throw err;
               });
-              setStep({ name: 'playing', online: await OnlineSession.start(upgradeProfile) });
+              await begin();
             })
           }
         />

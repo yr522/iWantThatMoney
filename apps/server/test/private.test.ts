@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { and, eq, sql } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -2822,5 +2823,169 @@ describe('social farm', () => {
     assert.equal((await act('till', A, 0, { tileIndex: 0 })).body.error, 'not_owner');
     await setGold(B.nick, 5000);
     assert.equal((await act('buy', B, 0)).status, 200, 'the plot is for sale again');
+  });
+});
+
+describe('class reselect (2026-12-25 class change)', () => {
+  beforeEach(reset);
+
+  const SQL_FILE = new URL('../drizzle/0010_class_reselect.sql', import.meta.url);
+  const statements = readFileSync(SQL_FILE, 'utf8').split('--> statement-breakpoint');
+  /** The data part of the migration, run again on rows made the way they were before it. */
+  const runDataMigration = async () => {
+    for (const s of statements.slice(1)) await server.db.execute(sql.raw(s));
+  };
+  const mark = (id: string, classId: string) => ({ id, nickname: '친구', classId, level: 3, title: '', bio: '', appearance: look });
+
+  /** A character as an older server stored it; seats are not checked, so every test starts from `reset`. */
+  async function legacyRow(nickname: string, classId: string, extra: Record<string, unknown> = {}, row: Partial<typeof characters.$inferInsert> = {}) {
+    const { id: _id, nickname: _nickname, lastActiveAt: _a, letters: _l, recoveryCode: _r, mailRevision: _m, classRemakeVersion: _v, ...profile } = createStarterProfile({
+      id: '', nickname, bio: '', classId: 'knight', appearance: look as never,
+    });
+    const [account] = await server.db.insert(accounts).values({ recoveryHash: `legacy-${uuid()}` }).returning({ id: accounts.id });
+    const [made] = await server.db
+      .insert(characters)
+      .values({ accountId: account.id, nickname, nicknameKey: nickname, activePlayId: uuid(), profile: { ...profile, classId, ...extra } as never, ...row })
+      .returning();
+    return made;
+  }
+
+  it('migration: marks living characters of a changed class, maps swordsmen and their bookmarks, and ends open tabs', async () => {
+    assert.match(statements[0], /ALTER TABLE "characters" ADD COLUMN "class_reselect_pending" boolean DEFAULT false NOT NULL/);
+    const rows = {
+      knight: await legacyRow('옛기사', 'knight'),
+      mage: await legacyRow('옛마법사', 'mage'),
+      healer: await legacyRow('옛사제', 'healer'),
+      sword: await legacyRow('옛검사', 'swordsman', {
+        advancedClass: '검성', bookmarkedOcs: [mark('a', 'swordsman'), mark('b', 'knight'), mark('c', 'swordsman')],
+        skillLoadout: ['sword_q', 'sword_w', 'sword_e', null, null],
+      }),
+      fan: await legacyRow('옛친구', 'knight', { bookmarkedOcs: [mark('d', 'healer'), mark('e', 'swordsman')] }),
+      done: await legacyRow('이미고름', 'mage', { classRemakeVersion: 1 }),
+      gone: await legacyRow('지운검사', 'swordsman', {}, { accountId: null, nicknameKey: null, deletedAt: new Date() }),
+    };
+    const pendingOf = async () => Object.fromEntries(await Promise.all(Object.entries(rows).map(async ([k, r]) => [k, (await stored(r.id)).classReselectPending])));
+    const want = { knight: false, mage: true, healer: true, sword: true, fan: false, done: false, gone: false };
+
+    await runDataMigration();
+    assert.deepEqual(await pendingOf(), want);
+    const sword = await stored(rows.sword.id);
+    assert.equal(sword.profile.classId, 'archer');
+    assert.deepEqual(sword.profile.bookmarkedOcs?.map((b) => [b.id, b.classId]), [['a', 'archer'], ['b', 'knight'], ['c', 'archer']], 'same order');
+    assert.equal(sword.profile.advancedClass, '검성', 'the choice renames an advancement, not the migration');
+    assert.equal(sword.profile.gold, 180, 'nothing else changes');
+    assert.deepEqual((await stored(rows.fan.id)).profile.bookmarkedOcs?.map((b) => b.classId), ['healer', 'archer']);
+    assert.equal((await stored(rows.gone.id)).profile.classId, 'archer', 'a deleted swordsman is mapped too, for the operator');
+    for (const r of Object.values(rows)) assert.equal((await stored(r.id)).activePlayId, null, 'every open tab has to start play again');
+
+    // Idempotent: a character that already chose is never asked again, and nothing else moves.
+    await server.db.update(characters).set({ classReselectPending: false, profile: sql`jsonb_set(${characters.profile}, '{classRemakeVersion}', '1')` }).where(eq(characters.id, rows.mage.id));
+    const before = JSON.stringify(await server.db.select().from(characters).orderBy(characters.id));
+    await runDataMigration();
+    assert.equal(JSON.stringify(await server.db.select().from(characters).orderBy(characters.id)), before);
+  });
+
+  async function pendingTab(nickname: string, classId = 'mage') {
+    const p = await newPlayer(nickname, classId);
+    const id = p.character.profile.id as string;
+    await server.db.update(characters).set({ classReselectPending: true }).where(eq(characters.id, id));
+    const started = (await call('/api/play/start', { cookie: p.cookie, body: {} })).body;
+    return { ...p, id, playId: started.playId as string, started };
+  }
+  const reselect = (t: { cookie: string; playId: string }, body: Record<string, unknown>) =>
+    call('/api/character/reselect-class', { cookie: t.cookie, body: { playId: t.playId, ...body } });
+  const saveFor = (t: { cookie: string; playId: string }, version: number, profile: CharacterProfile) =>
+    call('/api/character/save', { cookie: t.cookie, body: { playId: t.playId, version, saveId: uuid(), profile } });
+
+  it('tells the game, changes the class once and keeps every other thing', async () => {
+    const t = await pendingTab('재선택');
+    assert.equal(t.started.character.classReselectPending, true, 'told at play start');
+    assert.equal((await call('/api/me', { cookie: t.cookie })).body.character.classReselectPending, true);
+    // What the game had unsaved is stored first (the game flushes before asking).
+    const progress = { ...t.started.character.profile, gold: 777, level: 12, starShards: 9 };
+    const saved = await saveFor(t, t.started.character.version, progress);
+    assert.equal(saved.status, 200);
+
+    const r = await reselect(t, { classId: 'archer' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { profile } = r.body.character;
+    assert.equal(r.body.version, saved.body.version + 1);
+    assert.equal(r.body.character.version, r.body.version);
+    assert.equal(r.body.character.classReselectPending, false);
+    assert.deepEqual([profile.classId, profile.classRemakeVersion, profile.gold, profile.level, profile.starShards], ['archer', CLASS_REMAKE_VERSION, 777, 12, 9]);
+    assert.equal(profile.appearance.outfit, STARTER_CLASSES.archer.defaultOutfit);
+    assert.equal(profile.appearance.weapon, STARTER_CLASSES.archer.defaultWeapon);
+    assert.equal(profile.appearance.hairStyle, progress.appearance.hairStyle);
+    assert.ok(profile.unlockedWeapons.includes(STARTER_CLASSES.archer.defaultWeapon));
+    assert.ok(profile.skillLoadout.every((id: string | null) => !id || id.startsWith('archer_')), 'skills of the new class');
+    const row = await stored(t.id);
+    assert.deepEqual([row.classReselectPending, row.lastSaveId, row.version, row.profile.classId], [false, null, r.body.version, 'archer']);
+
+    // Once only, also for a repeated request whose answer got lost.
+    const again = await reselect(t, { classId: 'knight' });
+    assert.deepEqual([again.status, again.body.error], [409, 'already_reselected']);
+    assert.equal((await stored(t.id)).profile.classId, 'archer');
+    assert.equal((await call('/api/me', { cookie: t.cookie })).body.character.classReselectPending, false);
+
+    // Saves keep refusing a class change: the old class is refused, the new one saves.
+    assert.equal((await saveFor(t, r.body.version, { ...progress })).body.error, 'invalid_profile');
+    assert.equal((await saveFor(t, r.body.version, { ...profile, gold: 778 })).status, 200);
+  });
+
+  it('refuses bad requests, other tabs and characters that may not choose, without using the choice', async () => {
+    const t = await pendingTab('거절사제', 'healer');
+    for (const body of [{ classId: 'swordsman' }, { classId: 'toString' }, { classId: 'archer', applyDefaultLook: 'yes' }, {}]) {
+      const r = await reselect(t, body);
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request'], JSON.stringify(body));
+    }
+    assert.equal((await call('/api/character/reselect-class', { cookie: t.cookie, body: { classId: 'archer' } })).status, 400, 'without a playId');
+    assert.equal((await call('/api/character/reselect-class', { body: { playId: t.playId, classId: 'archer' } })).status, 401, 'signed out');
+    // Still pending, so a save cannot change the class meanwhile either.
+    assert.equal((await saveFor(t, t.started.character.version, { ...t.started.character.profile, classId: 'archer' })).body.error, 'invalid_profile');
+
+    const oldPlay = t.playId;
+    const next = (await call('/api/play/start', { cookie: t.cookie, body: {} })).body;
+    assert.equal((await reselect({ cookie: t.cookie, playId: oldPlay }, { classId: 'archer' })).body.error, 'replaced');
+    assert.equal((await stored(t.id)).classReselectPending, true, 'nothing was used up');
+    assert.equal((await reselect({ cookie: t.cookie, playId: next.playId }, { classId: 'mage' })).status, 200);
+
+    // New characters and knights are never asked.
+    const k = await newPlayer('그대로기사');
+    const kPlay = await play(k.cookie);
+    assert.equal(k.character.classReselectPending, false);
+    const refused = await reselect({ cookie: k.cookie, playId: kPlay }, { classId: 'mage' });
+    assert.deepEqual([refused.status, refused.body.error], [409, 'already_reselected']);
+    assert.equal((await stored(k.character.profile.id)).profile.classId, 'knight');
+  });
+
+  it('keeps the whole look when asked to, and first ends a hunt the server runs with the old class', async () => {
+    const a = await online('사냥사제', 'healer');
+    await server.db.update(characters).set({ classReselectPending: true }).where(eq(characters.id, a.id));
+    a.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await until(() => a.of('hunt_clock').length > 0);
+    assert.ok(a.of('hunt_clock').length > 0, 'the hunt runs');
+    const before = await stored(a.id);
+    const r = await reselect(a, { classId: 'knight', applyDefaultLook: false });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.character.profile.appearance, before.profile.appearance);
+    assert.equal(r.body.character.profile.classId, 'knight');
+    const hunt = (await stored(a.id)).activeHunt;
+    assert.ok(hunt === null || hunt.endedAt !== undefined, 'the run of the old class is over');
+    // The next run starts with the new class (another solo entry is a fresh hunt, not the ended one).
+    a.tell({ type: 'solo_dungeon', zoneId: 'zone1_forest', view: 'field' });
+    await until(() => a.of('hunt_clock').length > 1);
+    assert.notEqual(a.of('hunt_clock').at(-1).huntId, a.of('hunt_clock')[0].huntId);
+  });
+
+  it('accepts saves of a game opened before the change', () => {
+    const base = JSON.parse(JSON.stringify(sampleProfile));
+    const old = parseProfile({ ...base, classId: 'swordsman', bookmarkedOcs: [mark('x', 'swordsman')], skillLoadout: ['sword_q', null, 'sword_e', null, null] });
+    assert.ok(old.ok, JSON.stringify(old));
+    assert.equal(old.profile.classId, 'archer');
+    assert.equal(old.profile.bookmarkedOcs?.[0].classId, 'archer');
+    assert.ok(old.profile.skillLoadout?.every((id) => !id || id.startsWith('archer_')));
+    assert.equal(parseProfile({ ...base, classRemakeVersion: CLASS_REMAKE_VERSION }).ok, true);
+    for (const bad of [-1, 1.5, 'one']) assert.equal(parseProfile({ ...base, classRemakeVersion: bad }).ok, false, String(bad));
+    assert.equal(parseProfile({ ...base, classId: 'paladin' }).ok, false);
   });
 });

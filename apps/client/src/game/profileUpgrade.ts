@@ -1,11 +1,13 @@
 import {
   BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, normalizeSkillLoadout,
-  GEAR_SCHEMA_VERSION, normalizeLifeProfile, type CharacterProfile,
+  GEAR_SCHEMA_VERSION, normalizeLegacyClassProfile, normalizeLifeProfile, type CharacterProfile,
 } from '@moratorium/shared';
 
 /** Brings a saved character of any earlier version to the current one. Pure; callers keep their own backup. */
 export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
-  const p = migratePotionsV1((saved.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION ? migrateGearAndAppearance(saved) : saved);
+  // First: everything after it reads the class (a removed class has no stats or skills).
+  const classed = normalizeLegacyClassProfile(saved);
+  const p = migratePotionsV1((classed.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION ? migrateGearAndAppearance(classed) : classed);
   const level = Math.max(1, Math.min(SEASON_0_MAX_LEVEL, Math.floor(p.level || 1)));
   const maxExp = maxExpForLevel(level);
   let exp = 0;

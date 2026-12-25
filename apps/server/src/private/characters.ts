@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
-  KILL_SUMMARIES_MAX, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
-  type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark,
+  KILL_SUMMARIES_MAX, applyClassReselect, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
+  type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark, type StarterClassId,
 } from '@moratorium/shared';
 import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
@@ -101,6 +101,28 @@ export function renameCharacter(db: Database, token: string | undefined, playId:
 }
 
 const nicknameTaken = () => new ApiError(409, 'nickname_taken', '이미 사용 중인 닉네임입니다.');
+
+export const alreadyReselected = () => new ApiError(409, 'already_reselected', '이미 직업 재선택을 완료했거나 대상이 아닙니다.');
+
+/**
+ * The one free class change after the 2026-12-25 class line-up change. Only a character the migration marked may do it,
+ * and only once: the mark goes in the same write. A save can never change the class (saveCharacter).
+ * `lastSaveId` is cleared like after mail, so a save made before the change is never taken for a repeat of a newer one.
+ */
+export function reselectCharacterClass(
+  db: Database, token: string | undefined, playId: string, nextClassId: StarterClassId, applyDefaultLook: boolean,
+): Promise<Character> {
+  return withActivePlay(db, token, playId, async (tx, current) => {
+    if (!current.classReselectPending) throw alreadyReselected();
+    const profile = applyClassReselect(current.profile, nextClassId, { applyDefaultLook });
+    const [saved] = await tx
+      .update(characters)
+      .set({ profile, classReselectPending: false, version: current.version + 1, lastSaveId: null, updatedAt: sql`now()` })
+      .where(eq(characters.id, current.id))
+      .returning();
+    return saved;
+  });
+}
 
 /** Current names by character id, for lists that store only ids. Unknown ids are left out. */
 export async function nicknamesOf(db: Database, ids: string[]): Promise<Record<string, string>> {

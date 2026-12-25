@@ -80,7 +80,7 @@ interface Fighter {
 
 export type Hunt = ReturnType<typeof createHunt>;
 
-const isRanged = (classId: StarterClassId) => classId === 'mage' || classId === 'healer';
+const isRanged = (classId: StarterClassId) => classId === 'mage' || classId === 'healer' || classId === 'archer';
 const inStrike = (f: { x: number; y: number }, s: { x: number; y: number; radius: number }) =>
   Math.hypot((f.x - s.x) / s.radius, (f.y - s.y) / (s.radius * 0.52)) <= 1;
 

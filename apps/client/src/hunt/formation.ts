@@ -43,7 +43,7 @@ export const COMPANION_PRESETS: readonly CompanionPreset[] = [
     slot: 2,
     id: 'ally_kai',
     nickname: '창공 카이',
-    classId: 'swordsman',
+    classId: 'archer',
     appearance: {
       hairStyle: 'short_tousled',
       outfit: 'dawn_paladin',

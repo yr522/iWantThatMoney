@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -26,6 +26,7 @@ import { PlazaNetworkClient } from './network/plazaClient';
 import type { SaveStatus } from './network/saveQueue';
 import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
+import { ClassReselectModal } from './components/ClassReselectModal';
 import { PlazaHUD } from './components/PlazaHUD';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
@@ -122,7 +123,7 @@ interface AppProps {
 
 export function App({ online }: AppProps) {
   const session = online?.session;
-  const [savedProfile] = useState<CharacterProfile | null>(() => {
+  const [savedProfile, setSavedProfile] = useState<CharacterProfile | null>(() => {
     const saved = online ? null : loadProfile();
     return saved && addTimeAway(saved, saved.lastActiveAt ? (Date.now() - saved.lastActiveAt) / 1000 : 0);
   });
@@ -147,6 +148,8 @@ export function App({ online }: AppProps) {
   );
   const [practiceHud, setPracticeHud] = useState<PracticeHudSnapshot | null>(null);
   const [screen, setScreen] = useState<ScreenMode>(() => (online ? 'plaza' : practiceClass ? 'practice' : 'title'));
+  /** Solo demo: the free class choice of an old save is open on the title screen. */
+  const [localReselect, setLocalReselect] = useState(false);
   const [worldLight, setWorldLight] = useState<number>(() => {
     const raw = online ? null : localStorage.getItem(STORAGE_WORLD_LIGHT_KEY);
     return raw ? Number(raw) || 6240 : 6240;
@@ -643,13 +646,18 @@ export function App({ online }: AppProps) {
 
   if (screen === 'title' || (screen !== 'practice' && !profile) || (screen === 'practice' && !practiceProfile)) {
     return (
+      <>
       <TitleCreateScreen
         existingProfile={savedProfile}
         onContinue={() => {
-          if (savedProfile) {
-            setProfile(savedProfile);
-            setScreen('plaza');
+          if (!savedProfile) return;
+          // Solo demo: a save from before the class change chooses its class once more first (classMigration.ts).
+          if (needsLocalClassReselect(savedProfile)) {
+            setLocalReselect(true);
+            return;
           }
+          setProfile(savedProfile);
+          setScreen('plaza');
         }}
         onCreate={(created) => {
           setProfile(created);
@@ -665,6 +673,27 @@ export function App({ online }: AppProps) {
               }
         }
       />
+      {localReselect && savedProfile && !online && (
+        <ClassReselectModal
+          profile={savedProfile}
+          busy={false}
+          error=""
+          onConfirm={(classId, applyDefaultLook) => {
+            const next = applyClassReselect(savedProfile, classId, { applyDefaultLook });
+            // Stored at once, so closing the page now never asks again; the save effect keeps it from here on.
+            try {
+              localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ ...next, lastActiveAt: Date.now() }));
+            } catch {
+              // storage full / unavailable: the game still starts with the choice in memory
+            }
+            setSavedProfile(next);
+            setLocalReselect(false);
+            setProfile(next);
+            setScreen('plaza');
+          }}
+        />
+      )}
+      </>
     );
   }
 

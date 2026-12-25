@@ -547,42 +547,66 @@ export const PlazaHUD: React.FC<Props> = ({
       {/* ================= PC / landscape (≥ md) ================= */}
       {isDesktop ? (
         <div>
-          {/* Top-left: character frame */}
-          <section aria-label="캐릭터 정보" className="ph-profile ui-panel pointer-events-auto">
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              className="ph-profile-btn"
-              aria-label={`내 정보 열기 · Lv.${profile.level} ${profile.nickname}`}
-            >
-              <div className="ph-portrait">
-                <div>
-                  <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+          {/* Top-left: character frame, quest tracker below it */}
+          <div className="ph-left">
+            <section aria-label="캐릭터 정보" className="ph-profile ui-panel pointer-events-auto">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="ph-profile-btn"
+                aria-label={`내 정보 열기 · Lv.${profile.level} ${profile.nickname}`}
+              >
+                <div className="ph-portrait">
+                  <div>
+                    <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+                  </div>
                 </div>
+                <div className="flex-1 min-w-0">
+                  <div className="ph-name">
+                    <b>Lv.{profile.level}</b>
+                    {profile.nickname}
+                  </div>
+                  <div className="ph-class">
+                    {profile.advancedClass ?? cls.name}
+                    <span className="ph-power"> · 전투력 <b>{combatPower.toLocaleString()}</b></span>
+                  </div>
+                </div>
+              </button>
+              <div
+                className="ph-exp ui-track"
+                role="progressbar"
+                aria-label="경험치"
+                aria-valuenow={expPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span style={{ width: `${expPct}%` }} />
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="ph-name">
-                  <b>Lv.{profile.level}</b>
-                  {profile.nickname}
-                </div>
-                <div className="ph-class">
-                  {profile.advancedClass ?? cls.name}
-                  <span className="ph-power"> · 전투력 <b>{combatPower.toLocaleString()}</b></span>
-                </div>
-              </div>
-            </button>
-            <div
-              className="ph-exp ui-track"
-              role="progressbar"
-              aria-label="경험치"
-              aria-valuenow={expPct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <span style={{ width: `${expPct}%` }} />
-            </div>
-            {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
-          </section>
+              {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
+            </section>
+            {!compactHud && (
+              <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
+                <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
+                  <ScrollText />
+                  퀘스트
+                  {claimableQuests > 0 && <span className="ui-dot" />}
+                </button>
+                {trackedQuests.length > 0 ? (
+                  <ul>
+                    {trackedQuests.map((r) => (
+                      <li key={r.def.id} className={r.done ? 'is-done' : undefined}>
+                        <span className="ph-q-box" />
+                        <span className="ph-q-title">{r.def.title}</span>
+                        <span className="ph-q-count">{r.done ? '완료' : `${r.current}/${r.def.target}`}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="ph-quest-empty">진행 중인 퀘스트가 없습니다.</div>
+                )}
+              </section>
+            )}
+          </div>
 
           {/* Top-center: borrowed-day pill */}
           {inLifeField ? (
@@ -632,33 +656,11 @@ export const PlazaHUD: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Right: minimap + quest tracker + content entry, the same in every field */}
+          {/* Right: minimap + content entry, the same in every field */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
           {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
           <div className="ph-right">
             {!innRoom && <MiniMap getView={getMinimap} />}
-            {!compactHud && (
-              <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
-                <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
-                  <ScrollText />
-                  퀘스트
-                  {claimableQuests > 0 && <span className="ui-dot" />}
-                </button>
-                {trackedQuests.length > 0 ? (
-                  <ul>
-                    {trackedQuests.map((r) => (
-                      <li key={r.def.id} className={r.done ? 'is-done' : undefined}>
-                        <span className="ph-q-box" />
-                        <span className="ph-q-title">{r.def.title}</span>
-                        <span className="ph-q-count">{r.done ? '완료' : `${r.current}/${r.def.target}`}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="ph-quest-empty">진행 중인 퀘스트가 없습니다.</div>
-                )}
-              </section>
-            )}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
               <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords />} />
               {hunt ? <span>전투 중 <HuntTime hunt={hunt} /></span> : '일던 자동사냥'}

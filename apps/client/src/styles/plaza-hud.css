@@ -1,7 +1,7 @@
 /* ==========================================================================
    Plaza HUD layout (UI remake 2026-12 · mockup docs/assets/ui-remake/themes/T4-dusk-plum.png)
    - Standard PC RPG arrangement: profile TL · day pill TC · currency/system TR ·
-     quest tracker + content entry R · chat BL · quick slots BC · menu bar BR.
+     quest tracker under the profile · minimap + content entry R · chat BL · quick slots BC · menu bar BR.
    - Geometry in 1280×720 design px via --hu (stage unit, floored so short
      landscape phones stay usable). Text guarded with max(12px, …).
    - Colors come ONLY from styles/theme.css tokens.
@@ -18,12 +18,19 @@
   color: var(--ui-text);
 }
 
-/* ---- Top-left: character frame ---- */
-.ph-profile {
+/* ---- Top-left: character frame, quest tracker below it ---- */
+.ph-left {
   position: absolute;
   left: var(--ph-gap);
   top: var(--ph-gap);
   width: calc(232 * var(--hu));
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--hu));
+  pointer-events: none; /* the gap stays walkable */
+}
+.ph-left > * { pointer-events: auto; }
+.ph-profile {
   padding: calc(9 * var(--hu));
 }
 .ph-profile-btn {
@@ -132,7 +139,7 @@
 .ph-sys-btn svg { width: max(15px, calc(16 * var(--hu))); height: max(15px, calc(16 * var(--hu))); }
 .ph-sys-btn .ui-dot { position: absolute; top: calc(6 * var(--hu)); right: calc(5 * var(--hu)); width: 7px; height: 7px; }
 
-/* ---- Right: minimap + quest tracker + content entry ---- */
+/* ---- Right: minimap + content entry ---- */
 .ph-right {
   position: absolute;
   right: var(--ph-gap);

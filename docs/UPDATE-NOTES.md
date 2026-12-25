@@ -1,7 +1,16 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-25 · 전투 중 퀘스트·이벤트·우편 수령 허용. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-26 · 생활 미니게임 4종 + 채광/벌목 서버 동기화. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+
+---
+
+### 2026-12-26 · 마일스톤 점검 및 로드맵 문서 갱신 (`work/milestone-roadmap-update`)
+
+> 브랜치 반영 완료(유저 승인 전 `main` 미병합). 코드·DB 변경 없음.
+
+- [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md)의 기술 스택, 마일스톤(M0~M2 완료, M3 AI 단독 추진 가능 항목, M4 유저 아트/기획 의존 항목), 에이전트 역할 분담(`AGENTS.md` 2026-12-26 기준)을 현행화.
+- 상단 배포 기준 날짜와 내용을 최신 배포(생활 미니게임 4종 + 채광/벌목 서버 동기화) 기준으로 갱신.
 
 ---
 

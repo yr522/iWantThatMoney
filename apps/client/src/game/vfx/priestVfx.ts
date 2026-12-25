@@ -5,24 +5,25 @@ import type { VfxContext, VfxEffect } from './witchVfx';
 /**
  * 봉인 사제 (Exorcist Priest) procedural skill effects for SolarisVFX (2D overlay & 3D PerspectiveCamera).
  *
- * Strictly distinct visual identity (ZERO ribbons/spirals):
- * - Monochrome charcoal/ivory + muted antique gold + ominous spirit emerald green.
- * - Floating open scripture tomes & parchment pages, architectural octagonal cathedral floor seals
- *   with inscribed gothic crosses, vertical organ-pipe light shafts, upright runic ward pillars,
- *   jagged skeletal emerald spectral claws erupting from ground cracks, taut angular mummy bandage
- *   straps with dark-ink borders & stitches, and a shattering demonic eye rune for [악령 낙인].
+ * Strictly derived from `docs/temp-class-remake-assets/concept-3-priest.jpg`:
+ * - Deep habit black, charcoal, silver-white stole/bandage, desaturated antique bronze-gold,
+ *   and ominous dark charcoal-teal spirit smoke/claws (NO bright neon green, NO ribbons, NO X-crosses).
+ * - Heavy, reverent motion: crosses accelerate under gravity (`t²`) and impale solidly into the floor
+ *   with zero bounce; monumental layered gothic wings unfurl symmetrically in the ultimate.
  */
 export const PRIEST_COLORS = {
-  ink: 0x111217,
-  charcoal: 0x22252f,
-  slate: 0x3b4052,
-  ivory: 0xf4f1ea,
-  parchment: 0xe2d8c3,
-  goldMuted: 0xc5a96a,
-  goldPale: 0xe8d9ae,
-  spiritDark: 0x043d2d,
-  spirit: 0x16a34a,
-  spiritGlow: 0x4ade80,
+  ink: 0x0e1015,
+  charcoal: 0x1d2028,
+  slate: 0x323642,
+  silver: 0xcbd2da,
+  ivory: 0xe9edf2,
+  parchment: 0xd9d2c5,
+  goldMuted: 0xb8a174,
+  goldPale: 0xdccfae,
+  spiritAbyss: 0x0d211d,
+  spiritDark: 0x1d4037,
+  spirit: 0x346e5d,
+  spiritGlow: 0x6fb89e,
 } as const;
 
 const C = PRIEST_COLORS;
@@ -30,6 +31,7 @@ const TAU = Math.PI * 2;
 const Z_STRETCH = 1.35;
 const clamp = THREE.MathUtils.clamp;
 const ease = (t: number) => 1 - (1 - clamp(t, 0, 1)) ** 3;
+const easeIn = (t: number) => clamp(t, 0, 1) ** 2.4;
 const fadeOut = (t: number, start: number, end: number) => 1 - clamp((t - start) / Math.max(1e-4, end - start), 0, 1);
 
 function rng(seed: number) {
@@ -63,25 +65,23 @@ function mesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, color: number, 
   return m;
 }
 
-function setOp(obj: THREE.Object3D, op: number) {
-  const v = clamp(op, 0, 1);
-  obj.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
-      (child.material as THREE.MeshBasicMaterial).opacity =
-        (child.userData.baseOpacity ?? 1) * v;
-    }
-  });
-}
-
 function tagOp(m: THREE.Mesh, base: number) {
   m.userData.baseOpacity = base;
   (m.material as THREE.MeshBasicMaterial).opacity = base;
   return m;
 }
 
-// ------------------------------------------------------------------ bespoke geometric primitives
+function setOp(obj: THREE.Object3D, op: number) {
+  const v = clamp(op, 0, 1);
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      (child.material as THREE.MeshBasicMaterial).opacity = (child.userData.baseOpacity ?? 1) * v;
+    }
+  });
+}
 
-/** Sharp architectural octagonal ring. */
+// ------------------------------------------------------------------ solemn gothic primitives
+
 function octagonRingGeo(inner: number, outer: number) {
   const s = new THREE.Shape();
   for (let i = 0; i <= 8; i++) {
@@ -103,7 +103,6 @@ function octagonRingGeo(inner: number, outer: number) {
   return new THREE.ShapeGeometry(s);
 }
 
-/** Architectural octagonal disk. */
 function octagonDiskGeo(r: number) {
   const s = new THREE.Shape();
   for (let i = 0; i < 8; i++) {
@@ -115,60 +114,139 @@ function octagonDiskGeo(r: number) {
   return new THREE.ShapeGeometry(s);
 }
 
-/** Tall Gothic cross silhouette (✚). */
-function crossGeo(size: number, thickness = 0.18) {
-  const w = size * thickness;
-  const h = size;
-  const arm = size * 0.56;
-  const armY = size * 0.18;
+/**
+ * Heavy, slender Gothic Latin cross (origin at BOTTOM TIP so `y = 0` impales directly into the ground!).
+ */
+function latinCrossGeo(height: number, shaftW: number, armHalfLen: number, armYRatio = 0.68) {
+  const hw = shaftW / 2;
+  const ah = shaftW * 0.52;
+  const ay = height * armYRatio;
   const s = new THREE.Shape();
-  s.moveTo(-w, h * 0.65);
-  s.lineTo(w, h * 0.65);
-  s.lineTo(w, armY + w);
-  s.lineTo(arm, armY + w);
-  s.lineTo(arm, armY - w);
-  s.lineTo(w, armY - w);
-  s.lineTo(w, -h * 0.65);
-  s.lineTo(-w, -h * 0.65);
-  s.lineTo(-w, armY - w);
-  s.lineTo(-arm, armY - w);
-  s.lineTo(-arm, armY + w);
-  s.lineTo(-w, armY + w);
+  // Bottom sharp spike tip
+  s.moveTo(0, 0);
+  s.lineTo(hw * 0.9, height * 0.08);
+  s.lineTo(hw, ay - ah);
+  s.lineTo(armHalfLen * 0.92, ay - ah);
+  s.lineTo(armHalfLen, ay);
+  s.lineTo(armHalfLen * 0.92, ay + ah);
+  s.lineTo(hw, ay + ah);
+  s.lineTo(hw, height * 0.94);
+  s.lineTo(0, height);
+  s.lineTo(-hw, height * 0.94);
+  s.lineTo(-hw, ay + ah);
+  s.lineTo(-armHalfLen * 0.92, ay + ah);
+  s.lineTo(-armHalfLen, ay);
+  s.lineTo(-armHalfLen * 0.92, ay - ah);
+  s.lineTo(-hw, ay - ah);
+  s.lineTo(-hw * 0.9, height * 0.08);
   s.closePath();
   return new THREE.ShapeGeometry(s);
+}
+
+/** Builds a dark-ink-outlined heavy antique bronze-gold Gothic cross (bottom tip at y=0). */
+function makeSolemnCross(parent: THREE.Object3D, height: number, scale = 1, order = 4): THREE.Group {
+  const g = new THREE.Group();
+  const h = height * scale;
+  const sw = 12 * scale;
+  const arm = 36 * scale;
+  const border = tagOp(mesh(g, latinCrossGeo(h + 8 * scale, sw + 7 * scale, arm + 5 * scale), C.ink, 0.96, order), 0.96);
+  border.position.set(0, -4 * scale, -0.35);
+  const body = tagOp(mesh(g, latinCrossGeo(h, sw, arm), C.goldMuted, 0.98, order + 1), 0.98);
+  body.position.z = 0;
+  const filigree = tagOp(mesh(g, latinCrossGeo(h * 0.92, sw * 0.36, arm * 0.78), C.goldPale, 0.95, order + 2), 0.95);
+  filigree.position.set(0, h * 0.05, 0.25);
+  // Subtle silver centerpiece medallion at intersection
+  const gem = tagOp(mesh(g, new THREE.OctahedronGeometry(0.1), C.ivory, 0.96, order + 3), 0.96);
+  gem.scale.setScalar(0.1);
+  const center = tagOp(mesh(g, octagonDiskGeo(8 * scale), C.silver, 0.95, order + 3), 0.95);
+  center.position.set(0, h * 0.68, 0.45);
+  const core = tagOp(mesh(g, octagonDiskGeo(4.2 * scale), C.ink, 0.95, order + 4), 0.95);
+  core.position.set(0, h * 0.68, 0.55);
+  g.remove(gem);
+  gem.geometry.dispose();
+  (gem.material as THREE.Material).dispose();
+  parent.add(g);
+  return g;
+}
+
+/** Single sculpted wing feather shape pointing right-up (+X, +Y). */
+function featherBladeGeo(len: number, wid: number, droop = 0.14) {
+  const s = new THREE.Shape();
+  s.moveTo(0, -wid * 0.25);
+  s.quadraticCurveTo(len * 0.45, wid * 0.68, len, len * droop);
+  s.quadraticCurveTo(len * 0.58, -wid * 0.52, 0, -wid * 0.25);
+  return new THREE.ShapeGeometry(s, 6);
+}
+
+/**
+ * Builds one side of a monumental layered Gothic wing (deep habit black outer, silver-white inner,
+ * bronze-gold trim). Pass `side = 1` for right wing, `-1` for left wing.
+ */
+function makeGothicWing(parent: THREE.Object3D, side: 1 | -1, scale = 1, order = 2): THREE.Group {
+  const pivot = new THREE.Group();
+  pivot.scale.x = side;
+
+  const layers = [
+    { len: 162, wid: 34, angle: 0.58, y: 20, col: C.ink, droop: 0.08 },
+    { len: 148, wid: 30, angle: 0.40, y: 12, col: C.charcoal, droop: 0.02 },
+    { len: 128, wid: 26, angle: 0.22, y: 4, col: C.silver, droop: -0.06 },
+    { len: 108, wid: 23, angle: 0.04, y: -4, col: C.ivory, droop: -0.14 },
+    { len: 86, wid: 20, angle: -0.16, y: -12, col: C.charcoal, droop: -0.2 },
+    { len: 64, wid: 16, angle: -0.34, y: -18, col: C.goldMuted, droop: -0.25 },
+  ];
+
+  // Outer wing-bone gold ridge
+  const bone = tagOp(mesh(pivot, featherBladeGeo(142 * scale, 10 * scale, 0.28), C.goldMuted, 0.94, order + 2), 0.94);
+  bone.position.set(0, 26 * scale, 0.5);
+  bone.rotation.z = 0.62;
+
+  layers.forEach((l, i) => {
+    const outer = tagOp(mesh(pivot, featherBladeGeo(l.len * scale, l.wid * scale, l.droop), C.ink, 0.96, order), 0.96);
+    outer.position.set(0, l.y * scale, -0.3 - i * 0.05);
+    outer.rotation.z = l.angle;
+
+    const inner = tagOp(
+      mesh(pivot, featherBladeGeo((l.len - 10) * scale, (l.wid - 6) * scale, l.droop), l.col, 0.95, order + 1),
+      0.95,
+    );
+    inner.position.set(2 * scale, l.y * scale, 0 - i * 0.04);
+    inner.rotation.z = l.angle;
+  });
+
+  parent.add(pivot);
+  return pivot;
 }
 
 /** Jagged curved spectral claw erupting upward (+Y). */
 function clawGeo(height: number, width: number, curve: number) {
   const s = new THREE.Shape();
   s.moveTo(-width * 0.55, 0);
-  s.lineTo(-width * 0.38, height * 0.42);
-  s.lineTo(-width * 0.2 + curve * 0.35, height * 0.72);
+  s.lineTo(-width * 0.36, height * 0.42);
+  s.lineTo(-width * 0.18 + curve * 0.35, height * 0.72);
   s.lineTo(curve, height);
   s.lineTo(width * 0.18 + curve * 0.55, height * 0.66);
-  s.lineTo(width * 0.36, height * 0.35);
-  s.lineTo(width * 0.5, 0);
+  s.lineTo(width * 0.35, height * 0.34);
+  s.lineTo(width * 0.48, 0);
   s.closePath();
   return new THREE.ShapeGeometry(s);
 }
 
-/** Rising jagged spirit flame/wisp tongue. */
+/** Rising jagged spirit smoke tongue. */
 function wispGeo(w: number, h: number) {
   const s = new THREE.Shape();
-  s.moveTo(-w * 0.4, 0);
-  s.lineTo(-w * 0.6, h * 0.35);
-  s.lineTo(-w * 0.15, h * 0.55);
-  s.lineTo(-w * 0.35, h * 0.78);
+  s.moveTo(-w * 0.42, 0);
+  s.lineTo(-w * 0.62, h * 0.35);
+  s.lineTo(-w * 0.16, h * 0.55);
+  s.lineTo(-w * 0.36, h * 0.78);
   s.lineTo(0, h);
-  s.lineTo(w * 0.32, h * 0.72);
+  s.lineTo(w * 0.3, h * 0.72);
   s.lineTo(w * 0.12, h * 0.48);
   s.lineTo(w * 0.52, h * 0.26);
-  s.lineTo(w * 0.32, 0);
+  s.lineTo(w * 0.3, 0);
   s.closePath();
   return new THREE.ShapeGeometry(s);
 }
 
-/** Crisp 4-point star sparkle (✦). */
 function sparkleGeo(size: number) {
   const s = new THREE.Shape();
   const r = size;
@@ -181,18 +259,18 @@ function sparkleGeo(size: number) {
   return new THREE.ShapeGeometry(s, 4);
 }
 
-/** Builds a floating open scripture book (ivory pages + dark charcoal cover + gold trim + ink lines). */
+/** Floating solemn white scripture tome (from concept art right hand). */
 function makeOpenBook(parent: THREE.Object3D, scale = 1, order = 5): THREE.Group {
   const g = new THREE.Group();
-  const cover = tagOp(mesh(g, new THREE.PlaneGeometry(46 * scale, 26 * scale), C.ink, 0.95, order), 0.95);
+  const cover = tagOp(mesh(g, new THREE.PlaneGeometry(46 * scale, 26 * scale), C.ink, 0.96, order), 0.96);
   const goldTrim = tagOp(mesh(g, new THREE.PlaneGeometry(42 * scale, 22 * scale), C.goldMuted, 0.92, order + 1), 0.92);
   const leftPage = tagOp(mesh(g, new THREE.PlaneGeometry(18 * scale, 20 * scale), C.ivory, 0.98, order + 2), 0.98);
   leftPage.position.set(-10.5 * scale, 1 * scale, 0.3);
-  leftPage.rotation.z = 0.08;
+  leftPage.rotation.z = 0.06;
   const rightPage = tagOp(mesh(g, new THREE.PlaneGeometry(18 * scale, 20 * scale), C.parchment, 0.98, order + 2), 0.98);
   rightPage.position.set(10.5 * scale, 1 * scale, 0.3);
-  rightPage.rotation.z = -0.08;
-  const spine = tagOp(mesh(g, new THREE.PlaneGeometry(3.2 * scale, 22 * scale), C.goldPale, 0.95, order + 3), 0.95);
+  rightPage.rotation.z = -0.06;
+  const spine = tagOp(mesh(g, new THREE.PlaneGeometry(3 * scale, 22 * scale), C.goldPale, 0.95, order + 3), 0.95);
   spine.position.z = 0.5;
   for (let i = 0; i < 3; i++) {
     const y = (6 - i * 5) * scale;
@@ -207,25 +285,7 @@ function makeOpenBook(parent: THREE.Object3D, scale = 1, order = 5): THREE.Group
   return g;
 }
 
-/** Builds a taut angular ivory mummy bandage strap with dark-ink border & green stitch marks. */
-function makeBandageStrap(parent: THREE.Object3D, length: number, width: number, order = 4): THREE.Group {
-  const g = new THREE.Group();
-  const border = tagOp(mesh(g, new THREE.PlaneGeometry(length + 4, width + 3.6), C.ink, 0.94, order), 0.94);
-  border.position.z = -0.15;
-  tagOp(mesh(g, new THREE.PlaneGeometry(length, width), C.ivory, 0.96, order + 1), 0.96);
-  const edge = tagOp(mesh(g, new THREE.PlaneGeometry(length, width * 0.22), C.spirit, 0.85, order + 2), 0.85);
-  edge.position.set(0, -width * 0.28, 0.15);
-  const stitchCount = Math.max(2, Math.floor(length / 26));
-  for (let i = 0; i < stitchCount; i++) {
-    const st = tagOp(mesh(g, new THREE.PlaneGeometry(5, 2.2), C.slate, 0.78, order + 2), 0.78);
-    st.position.set(-length / 2 + 14 + i * (length / stitchCount), width * 0.2, 0.2);
-    st.rotation.z = 0.4;
-  }
-  parent.add(g);
-  return g;
-}
-
-/** Builds a flat octagonal cathedral floor seal with inscribed gothic cross. */
+/** Flat octagonal cathedral floor seal with inscribed cross. */
 function makeFloorSeal(
   parent: THREE.Object3D,
   r: number,
@@ -236,11 +296,11 @@ function makeFloorSeal(
   order = -2,
 ): THREE.Group {
   const g = new THREE.Group();
-  const disk = tagOp(mesh(g, octagonDiskGeo(r), diskColor, 0.24, order - 1), 0.24);
+  const disk = tagOp(mesh(g, octagonDiskGeo(r), diskColor, 0.3, order - 1), 0.3);
   const outer = tagOp(mesh(g, octagonRingGeo(r - 9, r), outerColor, 0.94, order), 0.94);
-  const mid = tagOp(mesh(g, octagonRingGeo(r * 0.62, r * 0.69), innerColor, 0.84, order), 0.84);
-  const crossV = tagOp(mesh(g, new THREE.PlaneGeometry(Math.max(4, r * 0.08), r * 1.72), innerColor, 0.72, order), 0.72);
-  const crossH = tagOp(mesh(g, new THREE.PlaneGeometry(r * 1.72, Math.max(4, r * 0.08)), innerColor, 0.72, order), 0.72);
+  const mid = tagOp(mesh(g, octagonRingGeo(r * 0.62, r * 0.69), innerColor, 0.82, order), 0.82);
+  const crossV = tagOp(mesh(g, new THREE.PlaneGeometry(Math.max(4, r * 0.07), r * 1.72), innerColor, 0.68, order), 0.68);
+  const crossH = tagOp(mesh(g, new THREE.PlaneGeometry(r * 1.72, Math.max(4, r * 0.07)), innerColor, 0.68, order), 0.68);
   disk.position.z = -0.3;
   outer.position.z = 0;
   mid.position.z = 0.1;
@@ -256,93 +316,106 @@ function makeFloorSeal(
   return g;
 }
 
-/** Floating page & cross dust. */
-function makePageParticles(parent: THREE.Object3D, count: number, seed: number, r: number, is3D: boolean, spiritTint = false) {
+function makeDriftDust(parent: THREE.Object3D, count: number, seed: number, r: number, is3D: boolean, spiritTint = false) {
   const rand = rng(seed);
   return Array.from({ length: count }, (_, i) => {
     const a = (i / count) * TAU + rand() * 0.3;
-    const rad = r * (0.25 + rand() * 0.7);
-    const kind = i % 3 === 0 ? 'page' : i % 3 === 1 ? 'cross' : 'sparkle';
+    const rad = r * (0.25 + rand() * 0.72);
+    const kind = i % 3 === 0 ? 'page' : i % 3 === 1 ? 'sparkle' : 'shard';
     const geo =
       kind === 'page'
-        ? new THREE.PlaneGeometry(8 + rand() * 4, 11 + rand() * 4)
-        : kind === 'cross'
-          ? crossGeo(10 + rand() * 4)
-          : sparkleGeo(7 + rand() * 4);
+        ? new THREE.PlaneGeometry(7 + rand() * 3, 10 + rand() * 3)
+        : kind === 'sparkle'
+          ? sparkleGeo(6 + rand() * 3.5)
+          : new THREE.PlaneGeometry(5 + rand() * 2, 5 + rand() * 2);
     const col = spiritTint
-      ? i % 2 === 0 ? C.spiritGlow : C.ivory
+      ? i % 2 === 0 ? C.spiritGlow : C.silver
       : kind === 'page' ? C.ivory : i % 2 === 0 ? C.goldPale : C.goldMuted;
-    const m = tagOp(mesh(parent, geo, col, 0.9, 5), 0.9);
+    const m = tagOp(mesh(parent, geo, col, 0.86, 5), 0.86);
     const x0 = Math.cos(a) * rad;
-    const y0 = 14 + rand() * 58;
+    const y0 = 12 + rand() * 64;
     const z0 = is3D ? Math.sin(a) * rad * Z_STRETCH * 0.75 : 0;
     m.position.set(x0, y0, z0);
-    return { m, x0, y0, z0, vy: 20 + rand() * 34, phase: rand() * TAU, kind };
+    return { m, x0, y0, z0, vy: 10 + rand() * 18, phase: rand() * TAU, kind };
   });
 }
 
-// ------------------------------------------------------------------ Z: 성서의 구절 (TARGETED ENEMY STRIKE)
+// ------------------------------------------------------------------ Z: 성서의 구절 (HEAVY IMPALING GOTHIC CROSS)
 
 function scriptureVerse(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const is3D = !!ctx.is3D;
-  const r = ev.hitbox.rangeX || 70;
-  const beat = Math.max(0.12, ev.intervalSec);
+  const r = ev.hitbox.rangeX || 72;
+  const beat = Math.max(0.14, ev.intervalSec);
 
-  // Flat XZ octagonal sigil directly beneath the targeted enemy
-  const seal = makeFloorSeal(root, r, C.goldMuted, C.ivory, C.charcoal, is3D, -2);
+  // Flat XZ solemn charcoal & antique bronze-gold octagonal seal beneath enemy
+  const seal = makeFloorSeal(root, r, C.goldMuted, C.silver, C.charcoal, is3D, -2);
+  // Crisp impact shockwave ring on the XZ floor
+  const shockRing = tagOp(mesh(root, octagonRingGeo(r * 0.78, r * 0.96), C.goldPale, 0.95, -1), 0.95);
+  if (is3D) {
+    shockRing.rotation.x = -Math.PI / 2;
+    shockRing.position.y = 3;
+  } else {
+    shockRing.scale.y = 1 / Z_STRETCH;
+  }
 
-  // Floating open scripture tome snapping open directly overhead
-  const book = makeOpenBook(root, 0.95, 5);
-  book.position.set(0, 116, 0);
+  // Solemn vertical light shaft fading slowly
+  const shaft = tagOp(mesh(root, new THREE.PlaneGeometry(42, 230), C.goldPale, 0.24, 1), 0.24);
+  shaft.position.set(0, 115, 0);
 
-  // Two vertical judgment light pillars slamming down directly onto the enemy
-  const beamOuter = tagOp(mesh(root, new THREE.PlaneGeometry(54, 138), C.goldMuted, 0.34, 1), 0.34);
-  beamOuter.position.set(0, 69, 0);
-  const beamCore = tagOp(mesh(root, new THREE.PlaneGeometry(20, 138), C.ivory, 0.94, 3), 0.94);
-  beamCore.position.set(0, 69, 0);
-  const crossFlash = tagOp(mesh(root, crossGeo(44, 0.16), C.goldPale, 0.95, 4), 0.95);
-  crossFlash.position.set(0, 56, is3D ? 4 : 0);
+  // Heavy Gothic Judgment Cross slamming down under gravity and locking dead-still in the floor!
+  const cross = makeSolemnCross(root, 128, 1.0, 4);
+  cross.position.set(0, 235, is3D ? 4 : 0);
 
-  const pages = makePageParticles(root, 10, ev.x + ev.y, r * 0.9, is3D, false);
+  // Calm hovering white Scripture Tome above the impaled cross
+  const book = makeOpenBook(root, 0.85, 5);
+  book.position.set(0, 152, 0);
 
-  const dur = 0.85;
+  const dust = makeDriftDust(root, 10, ev.x + ev.y, r * 0.85, is3D, false);
+
+  const slamAt = 0.14;
+  const dur = 1.05;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.44, dur);
-      const strike1 = ease(clamp(t / 0.12, 0, 1));
-      const beat2 = clamp((t - beat) / 0.18, 0, 1);
-      const pulse = 1 + (beat2 > 0 ? Math.sin(beat2 * Math.PI) * 0.45 : 0);
+      const op = fadeOut(t, 0.62, dur);
+      const drop = easeIn(clamp(t / slamAt, 0, 1));
+      const impacted = t >= slamAt;
+      const postT = Math.max(0, t - slamAt);
+      const shockP = clamp(postT / 0.34, 0, 1);
 
-      seal.scale.setScalar(0.65 + ease(clamp(t / 0.25, 0, 1)) * 0.42);
+      // Gravity slam straight into the ground — ZERO bounce!
+      cross.position.y = impacted ? 0 : 235 * (1 - drop);
+      setOp(cross, op);
+
+      // Floor seal expands solidly on slam
+      seal.scale.setScalar(impacted ? 0.96 + ease(shockP) * 0.12 : 0.72 + drop * 0.24);
       setOp(seal, op);
 
-      book.position.y = 126 - strike1 * 12 + Math.sin(t * 6) * 3;
-      book.scale.set(0.55 + strike1 * 0.55, 0.95, 1);
-      setOp(book, fadeOut(t, 0.52, dur));
+      // Shockwave expands sharply once the cross impales
+      shockRing.scale.setScalar(impacted ? 0.45 + ease(shockP) * 1.35 : 0.01);
+      setOp(shockRing, impacted ? (1 - shockP) * 0.92 : 0);
 
-      beamOuter.scale.set(pulse * (0.7 + (1 - clamp(t / dur, 0, 1)) * 0.35), strike1, 1);
-      beamCore.scale.set(pulse * (0.95 - clamp(t / dur, 0, 1) * 0.5), strike1, 1);
-      setOp(beamOuter, op * 0.9);
-      setOp(beamCore, fadeOut(t, 0.28, 0.72));
+      // 2nd hit pulse on the light shaft only (no bouncy cross!)
+      const beat2 = clamp((t - beat) / 0.18, 0, 1);
+      const shaftPulse = 1 + (beat2 > 0 ? Math.sin(beat2 * Math.PI) * 0.35 : 0);
+      shaft.scale.set(shaftPulse, 1, 1);
+      setOp(shaft, fadeOut(t, 0.42, 0.95) * (impacted ? 1 : 0.5));
 
-      crossFlash.scale.setScalar((0.5 + strike1 * 0.75) * pulse);
-      setOp(crossFlash, fadeOut(t, 0.22, 0.65));
+      book.scale.setScalar(0.88 + ease(clamp(t / 0.2, 0, 1)) * 0.12);
+      setOp(book, fadeOut(t, 0.56, dur));
 
-      for (const p of pages) {
-        const k = clamp(t / dur, 0, 1);
-        p.m.position.y = p.y0 + p.vy * k;
-        if (p.kind === 'page') p.m.rotation.z = Math.sin(t * 5 + p.phase) * 0.5;
-        setOp(p.m, op);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ X: 악령의 손아귀 (JAGGED SPECTRAL CLAWS)
+// ------------------------------------------------------------------ X: 악령의 손아귀 (DARK CHARCOAL-TEAL CLAWS)
 
 function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -353,11 +426,11 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   const halfZ = ev.hitbox.halfZ === 'ignore' ? 85 : ev.hitbox.halfZ;
   const maxR = Math.min(108, halfZ * (is3D ? Z_STRETCH * 0.76 : 1));
 
-  // Flat XZ dark-emerald cracked octagonal abyssal seal
-  const seal = makeFloorSeal(root, maxR, C.spirit, C.spiritGlow, C.spiritDark, is3D, -2);
+  // Dark charcoal-teal abyssal floor seal (concept art left-hand spirit color)
+  const seal = makeFloorSeal(root, maxR, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -2);
   seal.position.x = cx;
 
-  // 5 jagged skeletal emerald-black spectral claws erupting from the ground and clenching inward
+  // 5 jagged skeletal charcoal-teal claws erupting from the floor & gripping inward
   const claws = Array.from({ length: 5 }, (_, i) => {
     const a = (i / 5) * TAU + 0.3;
     const rad = maxR * 0.78;
@@ -366,69 +439,61 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
     const z0 = is3D ? Math.sin(a) * rad : 0;
     wrap.position.set(x0, 0, z0);
 
-    const outer = tagOp(mesh(wrap, clawGeo(96 + (i % 2) * 18, 22, -Math.cos(a) * 26), C.ink, 0.94, 2), 0.94);
-    const inner = tagOp(mesh(wrap, clawGeo(86 + (i % 2) * 16, 14, -Math.cos(a) * 22), C.spirit, 0.96, 3), 0.96);
-    const edge = tagOp(mesh(wrap, clawGeo(68 + (i % 2) * 14, 7, -Math.cos(a) * 16), C.spiritGlow, 0.92, 4), 0.92);
-    outer.position.z = -0.2;
-    inner.position.z = 0;
-    edge.position.z = 0.2;
+    tagOp(mesh(wrap, clawGeo(96 + (i % 2) * 18, 22, -Math.cos(a) * 26), C.ink, 0.96, 2), 0.96).position.z = -0.2;
+    tagOp(mesh(wrap, clawGeo(86 + (i % 2) * 16, 14, -Math.cos(a) * 22), C.spiritDark, 0.96, 3), 0.96).position.z = 0;
+    tagOp(mesh(wrap, clawGeo(68 + (i % 2) * 14, 6.5, -Math.cos(a) * 16), C.spiritGlow, 0.85, 4), 0.85).position.z = 0.2;
     root.add(wrap);
     return { wrap, x0, z0, tiltDir: Math.cos(a) >= 0 ? 1 : -1, delay: i * 0.03 };
   });
 
-  // Rising ominous emerald spirit wisps
   const rand = rng(ev.x + 71);
   const wisps = Array.from({ length: 8 }, (_, i) => {
     const a = (i / 8) * TAU;
     const rad = maxR * (0.2 + rand() * 0.65);
-    const m = tagOp(mesh(root, wispGeo(18 + rand() * 10, 46 + rand() * 28), i % 2 === 0 ? C.spirit : C.spiritGlow, 0.85, 3), 0.85);
-    const x0 = cx + Math.cos(a) * rad;
-    const z0 = is3D ? Math.sin(a) * rad : 0;
-    m.position.set(x0, 2, z0);
-    return { m, x0, z0, vy: 32 + rand() * 28, phase: rand() * TAU };
+    const m = tagOp(mesh(root, wispGeo(18 + rand() * 10, 48 + rand() * 28), i % 2 === 0 ? C.spiritDark : C.spirit, 0.84, 3), 0.84);
+    m.position.set(cx + Math.cos(a) * rad, 2, is3D ? Math.sin(a) * rad : 0);
+    return { m, vy: 26 + rand() * 24, phase: rand() * TAU };
   });
 
-  const sparks = makePageParticles(root, 10, ev.x + 19, maxR * 0.85, is3D, true);
-  sparks.forEach((sp) => {
-    sp.x0 += cx;
-    sp.m.position.x = sp.x0;
+  const dust = makeDriftDust(root, 10, ev.x + 19, maxR * 0.85, is3D, true);
+  dust.forEach((d) => {
+    d.x0 += cx;
+    d.m.position.x = d.x0;
   });
 
-  const dur = 1.15;
+  const dur = 1.2;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.62, dur);
-      seal.scale.setScalar(0.6 + ease(clamp(t / 0.25, 0, 1)) * 0.45);
+      const op = fadeOut(t, 0.68, dur);
+      seal.scale.setScalar(0.68 + ease(clamp(t / 0.24, 0, 1)) * 0.36);
       setOp(seal, op);
 
       for (const cl of claws) {
-        const local = ease(clamp((t - cl.delay) / 0.22, 0, 1));
-        const clench = ease(clamp((t - 0.16 - cl.delay) / 0.35, 0, 1));
-        cl.wrap.scale.set(1, 0.05 + local * 0.98, 1);
-        // Clench inward toward center of hitbox
-        cl.wrap.position.x = cl.x0 + (cx - cl.x0) * clench * 0.34;
-        cl.wrap.rotation.z = cl.tiltDir * clench * 0.26;
+        const up = ease(clamp((t - cl.delay) / 0.2, 0, 1));
+        const clench = ease(clamp((t - 0.16 - cl.delay) / 0.32, 0, 1));
+        cl.wrap.scale.set(1, 0.05 + up * 0.98, 1);
+        cl.wrap.position.x = cl.x0 + (cx - cl.x0) * clench * 0.32;
+        cl.wrap.rotation.z = cl.tiltDir * clench * 0.24;
         setOp(cl.wrap, op);
       }
 
       for (const w of wisps) {
         const k = clamp(t / dur, 0, 1);
         w.m.position.y = 4 + w.vy * k;
-        w.m.scale.set(0.85 + Math.sin(t * 7 + w.phase) * 0.18, 0.6 + k * 0.55, 1);
-        setOp(w.m, op * 0.86);
+        setOp(w.m, op * 0.84);
       }
 
-      for (const sp of sparks) {
-        sp.m.position.y = sp.y0 + sp.vy * clamp(t / dur, 0, 1);
-        setOp(sp.m, op);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ C 궁: 금서의 봉인식 (CATHEDRAL SEAL + X-BANDAGES)
+// ------------------------------------------------------------------ C 궁: 금서의 봉인식 (WINGED CATHEDRAL DESCENT)
 
 function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -437,96 +502,123 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
   const is3D = !!ctx.is3D;
   const reach = ev.hitbox.rangeX;
   const cx = reach * 0.48;
-  const laneR = Math.min(148, (ctx.laneBottom - ctx.laneTop) * 0.72);
+  const laneR = Math.min(150, (ctx.laneBottom - ctx.laneTop) * 0.72);
 
-  // Wide monochrome-gold octagonal cathedral floor seal
-  const seal = makeFloorSeal(root, laneR, C.goldMuted, C.ivory, C.charcoal, is3D, -2);
+  // Wide monochrome-bronze octagonal cathedral floor seal
+  const seal = makeFloorSeal(root, laneR, C.goldMuted, C.silver, C.charcoal, is3D, -2);
   seal.position.x = cx;
-  const innerSeal = makeFloorSeal(root, laneR * 0.48, C.spirit, C.goldPale, C.spiritDark, is3D, -1);
+  const innerSeal = makeFloorSeal(root, laneR * 0.48, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -1);
   innerSeal.position.x = cx;
+  const shockRing = tagOp(mesh(root, octagonRingGeo(laneR * 0.76, laneR * 0.94), C.goldPale, 0.92, -1), 0.92);
+  shockRing.position.set(cx, is3D ? 3 : 0, 0);
+  if (is3D) shockRing.rotation.x = -Math.PI / 2;
+  else shockRing.scale.y = 1 / Z_STRETCH;
 
-  // Phase 1: Erupting green spirit wisps & claws trapped inside the seal
+  // Phase 1: Dark charcoal-teal spirits surge upward before being sealed down
   const wisps = Array.from({ length: 6 }, (_, i) => {
     const a = (i / 6) * TAU;
-    const rad = laneR * 0.55;
-    const m = tagOp(mesh(root, wispGeo(24, 92), i % 2 === 0 ? C.spirit : C.spiritGlow, 0.85, 2), 0.85);
+    const rad = laneR * 0.56;
+    const m = tagOp(mesh(root, wispGeo(26, 98), i % 2 === 0 ? C.spiritAbyss : C.spiritDark, 0.9, 1), 0.9);
     m.position.set(cx + Math.cos(a) * rad, 4, is3D ? Math.sin(a) * rad : 0);
-    return { m, phase: a };
+    return { m };
   });
 
-  // Phase 2: Taut angular X-shaped ivory mummy bandage straps snapping shut across the sealing volume!
-  const xStraps = [
-    { rotZ: 0.42, rotY: 0, y: 66, z: is3D ? 36 : 0 },
-    { rotZ: -0.42, rotY: 0, y: 66, z: is3D ? 36 : 0 },
-    { rotZ: 0.42, rotY: 0, y: 66, z: is3D ? -36 : 0 },
-    { rotZ: -0.42, rotY: 0, y: 66, z: is3D ? -36 : 0 },
-  ].map((spec) => {
-    const strap = makeBandageStrap(root, laneR * 1.65, 13, 4);
-    strap.position.set(cx, spec.y, spec.z);
-    strap.rotation.z = spec.rotZ;
-    strap.rotation.y = spec.rotY;
-    return strap;
+  // Monumental Left & Right Layered Gothic Wings unfurling behind the impaled cross!
+  const leftWing = makeGothicWing(root, -1, 1.05, 2);
+  leftWing.position.set(cx - 12, 96, is3D ? -10 : -0.5);
+  const rightWing = makeGothicWing(root, 1, 1.05, 2);
+  rightWing.position.set(cx + 12, 96, is3D ? -10 : -0.5);
+
+  // Solemn wide vertical light column
+  const pillar = tagOp(mesh(root, new THREE.PlaneGeometry(66, 260), C.goldPale, 0.2, 0), 0.2);
+  pillar.position.set(cx, 130, is3D ? -6 : -0.8);
+
+  // Massive Heavy Gothic Cathedral Cross slamming down under gravity & impaling dead-still!
+  const cross = makeSolemnCross(root, 162, 1.0, 5);
+  cross.position.set(cx, 250, is3D ? 6 : 0.5);
+
+  // Calm hovering white Scripture Tome above the monument
+  const book = makeOpenBook(root, 1.25, 6);
+  book.position.set(cx, 184, is3D ? 4 : 0.6);
+
+  const dust = makeDriftDust(root, 16, ev.x + 109, laneR * 0.98, is3D, false);
+  dust.forEach((d) => {
+    d.x0 += cx;
+    d.m.position.x = d.x0;
   });
 
-  // Descending monochrome-gold cathedral cross pillar & overhead Forbidden Tome
-  const pillar = tagOp(mesh(root, new THREE.PlaneGeometry(54, 210), C.goldPale, 0.28, 1), 0.28);
-  pillar.position.set(cx, 105, 0);
-  const cross = tagOp(mesh(root, crossGeo(78, 0.16), C.ivory, 0.94, 5), 0.94);
-  cross.position.set(cx, 80, is3D ? 6 : 0);
-  const book = makeOpenBook(root, 1.35, 5);
-  book.position.set(cx, 146, 0);
-
-  const pages = makePageParticles(root, 18, ev.x + 109, laneR * 0.95, is3D, false);
-  pages.forEach((p) => {
-    p.x0 += cx;
-    p.m.position.x = p.x0;
-  });
-
-  const dur = 1.5;
+  const slamAt = 0.22;
+  const dur = 1.75;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.88, dur);
+      const op = fadeOut(t, 1.12, dur);
       const sealGrow = ease(clamp(t / 0.26, 0, 1));
-      const lockIn = ease(clamp((t - 0.18) / 0.24, 0, 1));
+      const drop = easeIn(clamp(t / slamAt, 0, 1));
+      const impacted = t >= slamAt;
+      const postT = Math.max(0, t - slamAt);
+      const shockP = clamp(postT / 0.45, 0, 1);
+      const wingUnfurl = ease(clamp((t - 0.14) / 0.42, 0, 1));
 
-      seal.scale.setScalar(0.6 + sealGrow * 0.45);
-      innerSeal.scale.setScalar(0.5 + sealGrow * 0.55);
+      seal.scale.setScalar(0.68 + sealGrow * 0.34);
+      innerSeal.scale.setScalar(0.6 + sealGrow * 0.45);
       setOp(seal, op);
       setOp(innerSeal, op * fadeOut(t, 0.55, 1.15));
 
+      // Heavy gravity slam — locks dead-still into the cathedral seal
+      cross.position.y = impacted ? 0 : 250 * (1 - drop);
+      setOp(cross, op);
+
+      shockRing.scale.setScalar(impacted ? 0.5 + ease(shockP) * 1.45 : 0.01);
+      setOp(shockRing, impacted ? (1 - shockP) * 0.92 : 0);
+
+      // Symmetrical gothic wings unfurl solemnly outward
+      leftWing.rotation.z = -0.58 * (1 - wingUnfurl);
+      rightWing.rotation.z = 0.58 * (1 - wingUnfurl);
+      leftWing.scale.set(0.25 + wingUnfurl * 0.8, 0.65 + wingUnfurl * 0.4, 1);
+      rightWing.scale.set(-(0.25 + wingUnfurl * 0.8), 0.65 + wingUnfurl * 0.4, 1);
+      setOp(leftWing, op * (impacted ? 1 : 0.45));
+      setOp(rightWing, op * (impacted ? 1 : 0.45));
+
+      // Dark-teal spirits crush downward once the cross impales
       for (const w of wisps) {
-        const up = ease(clamp(t / 0.25, 0, 1));
-        const crush = 1 - lockIn * 0.65;
-        w.m.scale.set(1, (0.2 + up * 0.95) * crush, 1);
-        setOp(w.m, fadeOut(t, 0.42, 0.92));
+        const up = ease(clamp(t / 0.2, 0, 1));
+        const crush = impacted ? Math.max(0.15, 1 - ease(clamp(postT / 0.3, 0, 1)) * 0.85) : 1;
+        w.m.scale.set(1, (0.2 + up * 0.9) * crush, 1);
+        setOp(w.m, fadeOut(t, 0.45, 0.95));
       }
 
-      xStraps.forEach((st, i) => {
-        const appear = ease(clamp((t - 0.14 - i * 0.03) / 0.16, 0, 1));
-        st.scale.set(appear, 1, 1);
-        setOp(st, op);
-      });
-
-      setOp(pillar, op * 0.9);
-      cross.position.y = 104 - lockIn * 24;
-      cross.scale.setScalar(0.65 + lockIn * 0.45);
-      setOp(cross, op);
-      book.position.y = 158 - lockIn * 14 + Math.sin(t * 5) * 2;
-      book.scale.setScalar(0.75 + lockIn * 0.3);
+      setOp(pillar, op * (impacted ? 0.95 : 0.4));
       setOp(book, op);
 
-      for (const p of pages) {
-        p.m.position.y = p.y0 + p.vy * clamp(t / dur, 0, 1);
-        if (p.kind === 'page') p.m.rotation.z = Math.sin(t * 4.5 + p.phase) * 0.5;
-        setOp(p.m, op);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ A: 붕대 결박 (TAUT ANGULAR BANDAGE STRAPS)
+// ------------------------------------------------------------------ A / F: 붕대 결박 (HORIZONTAL BANDAGE SHACKLES, NO X-CROSS!)
+
+function makeHorizontalBandageRing(parent: THREE.Object3D, rx: number, bandH: number, is3D: boolean, order = 4): THREE.Group {
+  const g = new THREE.Group();
+  if (is3D) {
+    const outer = tagOp(mesh(g, new THREE.CylinderGeometry(rx + 2, rx + 2, bandH + 3, 24, 1, true), C.ink, 0.92, order), 0.92);
+    const cloth = tagOp(mesh(g, new THREE.CylinderGeometry(rx, rx, bandH, 24, 1, true), C.ivory, 0.94, order + 1), 0.94);
+    const trim = tagOp(mesh(g, new THREE.CylinderGeometry(rx + 0.5, rx + 0.5, 2.5, 24, 1, true), C.spirit, 0.9, order + 2), 0.9);
+    trim.position.y = -bandH * 0.34;
+    outer.position.y = 0;
+    cloth.position.y = 0;
+  } else {
+    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2 + 4, bandH + 3), C.ink, 0.92, order), 0.92);
+    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2, bandH), C.ivory, 0.94, order + 1), 0.94);
+    tagOp(mesh(g, new THREE.PlaneGeometry(rx * 2, 2.5), C.spirit, 0.9, order + 2), 0.9).position.y = -bandH * 0.34;
+  }
+  parent.add(g);
+  return g;
+}
 
 function bandageBind(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -534,102 +626,117 @@ function bandageBind(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxCo
   const is3D = !!ctx.is3D;
   const distX = ev.toX - ev.x;
 
-  // Flat XZ bind seal at origin
-  const originSeal = makeFloorSeal(root, 58, C.spirit, C.ivory, C.spiritDark, is3D, -2);
+  // Flat XZ dark-teal octagonal bind seal at origin
+  const originSeal = makeFloorSeal(root, 60, C.spirit, C.silver, C.spiritAbyss, is3D, -2);
 
-  // Two taut angular ivory mummy bandage straps snapping straight from origin to retreat point
-  const len = Math.max(85, Math.abs(distX));
-  const strapMain = makeBandageStrap(root, len, 12, 4);
-  strapMain.position.set(distX / 2, 42, 0);
-  strapMain.rotation.z = distX >= 0 ? -0.1 : 0.1;
+  // 3 horizontal stacked white mummy-bandage shackle rings tightening at origin (NO X-cross!)
+  const shackles = [
+    { y: 18, rx: 46, h: 9 },
+    { y: 40, rx: 40, h: 10 },
+    { y: 62, rx: 36, h: 9 },
+  ].map((s) => {
+    const r = makeHorizontalBandageRing(root, s.rx, s.h, is3D, 4);
+    r.position.y = s.y;
+    return r;
+  });
 
-  const strapCross = makeBandageStrap(root, 118, 11, 4);
-  strapCross.position.set(0, 40, is3D ? 12 : 0);
-  strapCross.rotation.z = 0.52;
+  // Two small dark-teal spectral claws gripping from sides of the bind seal
+  const clawL = tagOp(mesh(root, clawGeo(68, 16, 20), C.spiritDark, 0.95, 3), 0.95);
+  clawL.position.set(-44, 0, is3D ? 4 : 0);
+  const clawR = tagOp(mesh(root, clawGeo(68, 16, -20), C.spiritDark, 0.95, 3), 0.95);
+  clawR.position.set(44, 0, is3D ? -4 : 0);
 
-  const strapCross2 = makeBandageStrap(root, 118, 11, 4);
-  strapCross2.position.set(0, 40, is3D ? -12 : 0);
-  strapCross2.rotation.z = -0.52;
+  // Subtle horizontal white cloth trailing back toward the Priest's retreat point
+  const trailLen = Math.max(40, Math.abs(distX));
+  const trail = tagOp(mesh(root, new THREE.PlaneGeometry(trailLen, 6), C.silver, 0.62, 2), 0.62);
+  trail.position.set(distX / 2, 34, 0);
 
-  const wisps = makePageParticles(root, 8, ev.x + ev.toX, 68, is3D, true);
+  const dust = makeDriftDust(root, 8, ev.x + ev.toX, 66, is3D, true);
 
-  const dur = 0.95;
+  const dur = 1.05;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.45, dur);
+      const op = fadeOut(t, 0.55, dur);
       const snap = ease(clamp(t / 0.16, 0, 1));
-      originSeal.scale.setScalar(0.6 + snap * 0.52);
+      const tighten = 1 - ease(clamp((t - 0.1) / 0.25, 0, 1)) * 0.22;
+
+      originSeal.scale.setScalar(0.65 + snap * 0.42);
       setOp(originSeal, op);
 
-      strapMain.scale.set(snap, 1, 1);
-      strapCross.scale.set(snap, 1, 1);
-      strapCross2.scale.set(snap, 1, 1);
-      setOp(strapMain, op);
-      setOp(strapCross, op);
-      setOp(strapCross2, op);
+      shackles.forEach((sh, i) => {
+        const s = ease(clamp((t - i * 0.03) / 0.16, 0, 1));
+        sh.scale.set(tighten * (0.6 + s * 0.45), s, tighten * (0.6 + s * 0.45));
+        setOp(sh, op);
+      });
 
-      for (const w of wisps) {
-        w.m.position.y = w.y0 + w.vy * clamp(t / dur, 0, 1);
-        setOp(w.m, op);
+      clawL.scale.y = snap;
+      clawR.scale.y = snap;
+      setOp(clawL, op);
+      setOp(clawR, op);
+
+      trail.scale.x = snap;
+      setOp(trail, fadeOut(t, 0.22, 0.72));
+
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ B: 성서의 기도 (ORGAN-PIPE CATHEDRAL SUNBEAMS)
+// ------------------------------------------------------------------ B: 성서의 기도 (SOLEMN CATHEDRAL SUNBEAMS)
 
 function scripturePrayer(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const is3D = !!ctx.is3D;
-  const r = 98;
+  const r = 100;
 
   const seal = makeFloorSeal(root, r, C.goldMuted, C.goldPale, C.charcoal, is3D, -2);
-  const book = makeOpenBook(root, 1.05, 5);
-  book.position.set(0, 128, 0);
+  const book = makeOpenBook(root, 1.0, 5);
+  book.position.set(0, 134, 0);
 
-  // 6 vertical organ-pipe cathedral sunbeam shafts descending around the Priest
+  // 6 calm vertical organ-pipe cathedral sunbeam shafts
   const shafts = Array.from({ length: 6 }, (_, i) => {
     const a = (i / 6) * TAU + Math.PI / 6;
     const rad = r * 0.72;
-    const h = 155 + (i % 2) * 32;
-    const m = tagOp(mesh(root, new THREE.PlaneGeometry(18 + (i % 2) * 8, h), i % 2 === 0 ? C.goldPale : C.ivory, 0.36, 2), 0.36);
+    const h = 165 + (i % 2) * 32;
+    const m = tagOp(mesh(root, new THREE.PlaneGeometry(18 + (i % 2) * 8, h), i % 2 === 0 ? C.goldPale : C.ivory, 0.28, 2), 0.28);
     m.position.set(Math.cos(a) * rad, h / 2, is3D ? Math.sin(a) * rad * Z_STRETCH * 0.72 : 0);
     return m;
   });
 
-  const particles = makePageParticles(root, 14, ev.x + 151, r * 0.85, is3D, false);
+  const dust = makeDriftDust(root, 12, ev.x + 151, r * 0.85, is3D, false);
 
-  const dur = 1.2;
+  const dur = 1.25;
   return {
     root,
     duration: dur,
     update(t) {
-      const op = fadeOut(t, 0.65, dur);
-      const grow = ease(clamp(t / 0.28, 0, 1));
-      seal.scale.setScalar(0.6 + grow * 0.45);
+      const op = fadeOut(t, 0.72, dur);
+      const grow = ease(clamp(t / 0.3, 0, 1));
+      seal.scale.setScalar(0.75 + grow * 0.28);
       setOp(seal, op);
-      book.position.y = 136 - grow * 10 + Math.sin(t * 4) * 3;
-      book.scale.setScalar(0.75 + grow * 0.3);
+      book.scale.setScalar(0.85 + grow * 0.18);
       setOp(book, op);
 
-      shafts.forEach((sh, i) => {
-        const s = ease(clamp((t - i * 0.03) / 0.26, 0, 1));
-        sh.scale.set(1, s, 1);
-        setOp(sh, op * (0.78 + Math.sin(t * 4 + i) * 0.18));
+      shafts.forEach((sh) => {
+        sh.scale.set(1, grow, 1);
+        setOp(sh, op);
       });
 
-      for (const p of particles) {
-        p.m.position.y = p.y0 + p.vy * clamp(t / dur, 0, 1);
-        setOp(p.m, op);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * clamp(t / dur, 0, 1);
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ D: 침묵의 성역 (OCTAGONAL SEAL + 8 WARD PILLARS)
+// ------------------------------------------------------------------ D: 침묵의 성역 (OCTAGONAL SEAL + 8 WARD CROSS PILLARS)
 
 function silentSanctuary(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -637,46 +744,36 @@ function silentSanctuary(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxC
   const is3D = !!ctx.is3D;
   const r = ev.radius;
 
-  // Flat XZ monochrome-gold octagonal sanctuary floor seal
-  const seal = makeFloorSeal(root, r, C.goldMuted, C.ivory, C.charcoal, is3D, -2);
+  const seal = makeFloorSeal(root, r, C.goldMuted, C.silver, C.charcoal, is3D, -2);
 
-  // 8 upright runic muted-gold ward pillars standing on the vertices (true 3D depth occlusion!)
+  // 8 solemn standing antique bronze-gold ward crosses around the perimeter (NO bobbing!)
   const pillars = Array.from({ length: 8 }, (_, i) => {
     const a = (i / 8) * TAU + Math.PI / 8;
-    const x = Math.cos(a) * r;
-    const z = is3D ? Math.sin(a) * r : 0;
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    const body = tagOp(mesh(g, new THREE.PlaneGeometry(8, 38), C.goldMuted, 0.85, 2), 0.85);
-    body.position.y = 19;
-    const topCross = tagOp(mesh(g, crossGeo(14, 0.22), C.goldPale, 0.92, 3), 0.92);
-    topCross.position.y = 44;
+    g.position.set(Math.cos(a) * r, 0, is3D ? Math.sin(a) * r : 0);
+    makeSolemnCross(g, 52, 0.85, 3);
     root.add(g);
-    return { g, topCross, phase: i * 0.8 };
+    return g;
   });
 
-  const particles = makePageParticles(root, 12, ev.x + 199, r * 0.88, is3D, false);
+  const dust = makeDriftDust(root, 12, ev.x + 199, r * 0.88, is3D, false);
 
   const dur = ev.sec;
   return {
     root,
     duration: dur,
     update(t) {
-      const fadeIn = ease(clamp(t / 0.3, 0, 1));
-      const endFade = fadeOut(t, dur - 0.55, dur);
+      const fadeIn = ease(clamp(t / 0.35, 0, 1));
+      const endFade = fadeOut(t, dur - 0.6, dur);
       const op = fadeIn * endFade;
-      seal.scale.setScalar(1 + Math.sin(t * 2.2) * 0.02);
       setOp(seal, op);
-
       for (const pl of pillars) {
-        pl.topCross.position.y = 44 + Math.sin(t * 3 + pl.phase) * 3;
-        setOp(pl.g, op);
+        pl.scale.y = fadeIn;
+        setOp(pl, op);
       }
-
-      for (const p of particles) {
-        p.m.position.y = p.y0 + Math.sin(t * 1.8 + p.phase) * 12;
-        if (p.kind === 'page') p.m.rotation.z = Math.sin(t * 2.4 + p.phase) * 0.35;
-        setOp(p.m, op * 0.85);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + (t * 6) % 28;
+        setOp(d.m, op * 0.78);
       }
     },
   };
@@ -684,64 +781,67 @@ function silentSanctuary(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxC
 
 function sanctuaryExpiry(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  root.position.set(ev.x, ctx.is3D ? 44 : -ev.y + 44, 0);
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   const is3D = !!ctx.is3D;
-  const ring = tagOp(mesh(root, octagonRingGeo(26, 42), C.goldPale, 0.95, 3), 0.95);
-  const cross = tagOp(mesh(root, crossGeo(68, 0.16), C.ivory, 0.95, 4), 0.95);
+  const ring = tagOp(mesh(root, octagonRingGeo(28, 44), C.goldPale, 0.95, 3), 0.95);
   if (is3D) {
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = -38;
+    ring.position.y = 3;
+  } else {
+    ring.scale.y = 1 / Z_STRETCH;
   }
-  const pages = makePageParticles(root, 14, ev.x * 1.7 + ev.y, 130, is3D, false);
-  const dur = 0.85;
+  const cross = makeSolemnCross(root, 120, 1.0, 4);
+  cross.position.y = 140;
+  const dust = makeDriftDust(root, 12, ev.x * 1.7 + ev.y, 130, is3D, false);
+  const dur = 0.9;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = fadeOut(t, 0.25, dur);
+      const op = fadeOut(t, 0.35, dur);
+      const drop = easeIn(clamp(t / 0.14, 0, 1));
+      cross.position.y = t >= 0.14 ? 0 : 140 * (1 - drop);
       ring.scale.setScalar(0.5 + ease(p) * 3.8);
-      cross.scale.setScalar(0.6 + ease(p) * 1.25);
       setOp(ring, op);
       setOp(cross, op);
-      for (const pg of pages) {
-        pg.m.position.y = pg.y0 + pg.vy * ease(p) * 1.4;
-        setOp(pg.m, op);
+      for (const d of dust) {
+        d.m.position.y = d.y0 + d.vy * ease(p) * 1.5;
+        setOp(d.m, op);
       }
     },
   };
 }
 
-// ------------------------------------------------------------------ bloom: 악령 낙인 폭발 (DEMONIC EYE RUNE)
+// ------------------------------------------------------------------ bloom: 악령 낙인 폭발 (DARK-TEAL DEMONIC RUNE)
 
 function spiritBrandBurst(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 52 : -ev.y + 52, 0);
   const is3D = !!ctx.is3D;
 
-  // Sharp demonic diamond eye snapping open & shattering
   const seal = tagOp(mesh(root, octagonRingGeo(18, 28), C.goldMuted, 0.92, 2), 0.92);
-  const iris = tagOp(mesh(root, sparkleGeo(26), C.spiritGlow, 0.96, 4), 0.96);
-  const pupil = tagOp(mesh(root, new THREE.PlaneGeometry(6, 26), C.ink, 0.98, 5), 0.98);
+  const iris = tagOp(mesh(root, sparkleGeo(24), C.spiritGlow, 0.95, 4), 0.95);
+  const pupil = tagOp(mesh(root, new THREE.PlaneGeometry(5.5, 24), C.ink, 0.98, 5), 0.98);
 
   const shards = Array.from({ length: 8 }, (_, i) => {
     const a = (i / 8) * TAU;
-    const m = tagOp(mesh(root, clawGeo(26, 9, 4), i % 2 === 0 ? C.spirit : C.ink, 0.94, 3), 0.94);
+    const m = tagOp(mesh(root, clawGeo(24, 9, 4), i % 2 === 0 ? C.spiritDark : C.ink, 0.94, 3), 0.94);
     m.rotation.z = a - Math.PI / 2;
-    return { m, vx: Math.cos(a) * 95, vy: Math.sin(a) * 95, vz: is3D ? Math.sin(a * 2) * 48 : 0 };
+    return { m, vx: Math.cos(a) * 90, vy: Math.sin(a) * 90, vz: is3D ? Math.sin(a * 2) * 44 : 0 };
   });
 
-  const dur = 0.8;
+  const dur = 0.82;
   return {
     root,
     duration: dur,
     update(t) {
       const p = clamp(t / dur, 0, 1);
-      const op = fadeOut(t, 0.3, dur);
+      const op = fadeOut(t, 0.34, dur);
       const burst = ease(p);
-      seal.scale.setScalar(0.6 + burst * 2.1);
-      iris.scale.setScalar(0.6 + burst * 1.45);
-      pupil.scale.set(1 - burst * 0.6, 0.8 + burst * 0.8, 1);
+      seal.scale.setScalar(0.6 + burst * 2.0);
+      iris.scale.setScalar(0.6 + burst * 1.4);
+      pupil.scale.set(1 - burst * 0.55, 0.85 + burst * 0.7, 1);
       setOp(seal, op);
       setOp(iris, op);
       setOp(pupil, fadeOut(t, 0.16, 0.52));

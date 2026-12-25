@@ -417,28 +417,30 @@ check('validateFieldMap rejects invalid camera configs', () => {
   }
 });
 
-check('camera angle override toggles opposite view and resets only when crossing pivot', () => {
+check('camera angle override toggles opposite view and clears seamlessly at transition band edge', () => {
   const cam = map.camera;
+  const lo = cam.pitchPivotDist - cam.pitchBandHalfWidth;
+  const hi = cam.pitchPivotDist + cam.pitchBandHalfWidth;
   const closeDist = cam.minDist;
-  const stillCloseDist = cam.pitchPivotDist - 0.2;
   const farDist = cam.defaultDist;
-  const stillFarDist = cam.pitchPivotDist + 0.2;
 
-  // Close side -> toggle to 'far' -> stays 'far' while < pivot -> resets to null when >= pivot
+  // Close side -> toggle to 'far' -> stays 'far' through pivot & band -> clears at >= hi (where blend === 1)
   let ov = toggleFieldCameraAngleOverride(cam, closeDist, null);
   assert.equal(ov, 'far');
-  ov = resolveFieldCameraAngleOverride(cam, stillCloseDist, ov);
-  assert.equal(ov, 'far');
-  ov = resolveFieldCameraAngleOverride(cam, farDist, ov);
+  assert.equal(resolveFieldCameraAngleOverride(cam, cam.pitchPivotDist, ov), 'far');
+  assert.equal(resolveFieldCameraAngleOverride(cam, hi - 0.1, ov), 'far');
+  ov = resolveFieldCameraAngleOverride(cam, hi, ov);
   assert.equal(ov, null);
+  assert.equal(evaluateFieldCameraPose(cam, hi).blend, 1);
 
-  // Far side -> toggle to 'close' -> stays 'close' while >= pivot -> resets to null when < pivot
+  // Far side -> toggle to 'close' -> stays 'close' through pivot & band -> clears at <= lo (where blend === 0)
   ov = toggleFieldCameraAngleOverride(cam, farDist, null);
   assert.equal(ov, 'close');
-  ov = resolveFieldCameraAngleOverride(cam, stillFarDist, ov);
-  assert.equal(ov, 'close');
-  ov = resolveFieldCameraAngleOverride(cam, closeDist, ov);
+  assert.equal(resolveFieldCameraAngleOverride(cam, cam.pitchPivotDist, ov), 'close');
+  assert.equal(resolveFieldCameraAngleOverride(cam, lo + 0.1, ov), 'close');
+  ov = resolveFieldCameraAngleOverride(cam, lo, ov);
   assert.equal(ov, null);
+  assert.equal(evaluateFieldCameraPose(cam, lo).blend, 0);
 
   // Double toggle on same side returns to natural (null)
   ov = toggleFieldCameraAngleOverride(cam, closeDist, null);

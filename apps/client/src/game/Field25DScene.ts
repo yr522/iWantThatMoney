@@ -1982,7 +1982,7 @@ export class Field25DScene implements PlazaSceneController {
     this.camDist += (this.camTargetDist - this.camDist) * zt;
     this.camAngleOverride = resolveFieldCameraAngleOverride(
       this.map.camera,
-      this.camTargetDist,
+      this.camDist,
       this.camAngleOverride,
     );
     const pose = evaluateFieldCameraPose(this.map.camera, this.camDist);

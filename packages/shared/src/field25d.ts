@@ -200,14 +200,17 @@ export function toggleFieldCameraAngleOverride(
   return getFieldCameraNaturalSide(cam, dist) === 'close' ? 'far' : 'close';
 }
 
-/** Clears the angle override once zoom crosses back onto the overridden side of the pivot. */
+/** Clears the angle override only at the outer plateau edge of the transition band (`blend` 0 or 1) for a seamless handoff. */
 export function resolveFieldCameraAngleOverride(
   cam: FieldCameraDef,
   dist: number,
   current: FieldCameraAngleOverride,
 ): FieldCameraAngleOverride {
   if (current === null) return null;
-  return getFieldCameraNaturalSide(cam, dist) === current ? null : current;
+  const lo = cam.pitchPivotDist - cam.pitchBandHalfWidth;
+  const hi = cam.pitchPivotDist + cam.pitchBandHalfWidth;
+  if (current === 'far') return dist >= hi ? null : 'far';
+  return dist <= lo ? null : 'close';
 }
 
 export interface FieldLightingPalette {

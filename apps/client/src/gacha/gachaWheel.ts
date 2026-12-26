@@ -69,20 +69,35 @@ export interface RevealBeat {
 }
 
 const BEATS: Record<ItemRarity, RevealBeat> = {
-  common: { hold: 0, turn: 0.2, after: 0.1, lit: 0.8 },
-  uncommon: { hold: 0, turn: 0.2, after: 0.16, lit: 0.8 },
-  rare: { hold: 0.08, turn: 0.24, after: 0.34, lit: 0.8 },
-  epic: { hold: 0.42, turn: 0.34, after: 0.85, lit: 0.8 },
+  common: { hold: 0, turn: 0.18, after: 0.085, lit: 0.57 },
+  uncommon: { hold: 0, turn: 0.19, after: 0.105, lit: 0.57 },
+  rare: { hold: 0.14, turn: 0.21, after: 0.33, lit: 0.57 },
+  epic: { hold: 0.4, turn: 0.24, after: 0.68, lit: 0.57 },
 };
 
 /** The clicks begin while the ring still slows down, at this many degrees a second. Higher = sooner. */
 export const REVEAL_SPEED = 420;
 const OVERSHOOT = 1.4;
 
-/** The first click catches the ring in motion: no wait, and just as long as it takes to start at the ring's own speed.
- *  Its light comes as the socket reaches the top, before the ring has settled, so less waiting is left afterwards. */
-export const revealBeat = (rarity: ItemRarity, first: boolean): RevealBeat =>
-  first ? { ...BEATS[rarity], hold: 0, turn: ((3 + OVERSHOOT) * SOCKET_STEP) / REVEAL_SPEED, after: Math.max(0, BEATS[rarity].after - 0.15), lit: 0.35 } : BEATS[rarity];
+// Match the incoming speed. The first socket must light before the first rebound.
+const FIRST_TURN = ((3 + OVERSHOOT) * SOCKET_STEP) / REVEAL_SPEED;
+export const revealBeat = (rarity: ItemRarity, first: boolean): RevealBeat => {
+  const beat = BEATS[rarity];
+  if (!first) return beat;
+  return { hold: 0, turn: FIRST_TURN, lit: 0.34, after: Math.max(0.045, beat.after - 0.12) };
+};
+
+// Later clicks start against a spring instead of inheriting the spin's momentum.
+export const clickTravel = (u: number, first: boolean) => {
+  const t = Math.max(0, Math.min(1, u));
+  return ratchet(first ? t : t * t * (1.65 - 0.65 * t));
+};
+
+// Keep the trigger in finger space as the spring stiffens.
+export const pullAngle = (turned: number) => {
+  const t = Math.min(1, Math.abs(turned) / LAUNCH_DEG);
+  return Math.sign(turned) * LAUNCH_DEG * t * (1 - 0.35 * t);
+};
 
 /** Runs a little past the notch and settles, like a ratchet. */
 export function ratchet(u: number): number {

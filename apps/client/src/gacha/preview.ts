@@ -1,6 +1,7 @@
 /** Stand-alone page for trying the draw scene (gacha-preview.html). Not part of the game's build. */
 import type { ItemRarity } from '@moratorium/shared';
 import { CENTER_RATES, RING_RATES, RING_SOCKETS, rarityColor, rarityLabel, rollGacha, type GachaResult } from './gachaRules';
+import { drawBead } from './gachaLights';
 import { GachaStage, type GachaPhase, type MachineArt } from './gachaStage';
 import shapes from './art/machines.json';
 import world from './art/backdrop.webp';
@@ -45,7 +46,6 @@ let theme: Theme = 'seal';
 let luck = 0;
 let stage: GachaStage | null = null;
 let starting = false;
-let showTimer = 0;
 
 $('world').style.backgroundImage = `url(${world})`;
 
@@ -94,7 +94,6 @@ const list = (rates: Record<ItemRarity, number>) =>
 $('rates').textContent = `확률은 시험용 임시 숫자예요. 10칸: ${list(RING_RATES)}. 가운데: ${list(CENTER_RATES)}.`;
 
 function close() {
-  clearTimeout(showTimer);
   stage?.dispose();
   stage = null;
   canvas.getContext('2d')!.clearRect(0, 0, canvas.width, canvas.height);
@@ -107,13 +106,17 @@ function show(result: GachaResult) {
   const card = (rarity: ItemRarity, i: number, last = false) => {
     const el = document.createElement('div');
     el.className = last ? 'prize last' : 'prize';
+    el.dataset.rarity = rarity;
     el.style.setProperty('--c', rarityColor(rarity));
     el.style.setProperty('--i', String(i));
-    el.append(document.createElement('i'), rarityLabel(rarity));
+    const bead = document.createElement('canvas');
+    drawBead(bead, rarity);
+    el.append(bead, rarityLabel(rarity));
     return el;
   };
-  $('prizes').replaceChildren(card(result.center, 0, true), ...result.ring.map((r, i) => card(r, i + 1)));
+  $('prizes').replaceChildren(card(result.center, RING_SOCKETS, true), ...result.ring.map((r, i) => card(r, i)));
   results.hidden = false;
+  $('again').focus({ preventScroll: true });
 }
 
 async function start() {
@@ -136,7 +139,7 @@ async function start() {
         hint.classList.toggle('off', !text);
         if (phase !== 'done') return;
         skip.hidden = true;
-        showTimer = window.setTimeout(() => show(result), 150);
+        show(result);
       },
     });
     canvas.focus({ preventScroll: true });
@@ -151,6 +154,7 @@ $('again').onclick = start;
 $('back').onclick = () => {
   close();
   sheet.hidden = false;
+  $('start').focus({ preventScroll: true });
 };
 skip.onclick = () => stage?.skip();
 canvas.onkeydown = (e) => {

@@ -30,18 +30,55 @@ button[aria-pressed='true'] { border-color: var(--red) !important; box-shadow: i
 .go { width: 100%; min-height: 52px; margin-top: 20px; border: 0; border-radius: 4px; background: var(--red); color: #fbf5ee; font: 400 19px 'Esamanru', sans-serif; }
 .note { font-size: 13px; }
 
-#results { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 16px; background: #0908129e; color: #fff; animation: in .4s both; overflow-y: auto; }
+#results { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 14px; background: #090812b8; color: #fff; animation: veil .22s both; overflow-y: auto; }
 #prizes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; width: min(620px, calc(100vw - 28px)); }
-.prize { display: grid; justify-items: center; gap: 7px; padding: 12px 4px 9px; border: 1px solid color-mix(in srgb, var(--c) 65%, transparent); border-radius: 4px; background: linear-gradient(#17142af2, color-mix(in srgb, var(--c) 24%, #17142a)); font-size: 14px; animation: in .35s both; animation-delay: calc(var(--i) * 45ms + .15s); }
-.prize i { width: min(46px, 11vw); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 50% 28%, #fff, var(--c) 42%, color-mix(in srgb, var(--c) 45%, #000)); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 60%, transparent); }
-.prize.last { grid-column: 1 / -1; justify-self: center; width: min(230px, 60vw); padding: 16px; font: 400 18px 'Esamanru', sans-serif; }
-.prize.last i { width: 84px; }
+.prize {
+  --edge: color-mix(in srgb, var(--c) 54%, #2b2434);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px 4px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  /* Flat on purpose: gradients and inset shadows here stall the first frame of the results. */
+  background: color-mix(in srgb, var(--c) 9%, #161423);
+  font-size: 14px;
+  animation: deal .28s cubic-bezier(.16,.85,.25,1.16) both;
+  animation-delay: calc(var(--i) * 32ms + 55ms);
+}
+.prize canvas { width: min(52px, 12vw); aspect-ratio: 1; }
+.prize:is([data-rarity="rare"], [data-rarity="epic"]) {
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 20%, #161423);
+}
+.prize.last {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(230px, 60vw);
+  padding: 16px;
+  font: 400 18px 'Esamanru', sans-serif;
+  outline: 1px solid var(--edge);
+  outline-offset: -5px;
+  animation: seal .4s .42s both;
+}
+.prize.last canvas { width: 96px; }
 #results nav { display: flex; gap: 10px; }
 #results nav button { min-width: 132px; min-height: 48px; margin: 0; border: 1px solid #ffffff73; border-radius: 4px; background: #0c0a16b3; }
 #results nav .go { width: auto; border-color: var(--red); background: var(--red); font-size: 17px; }
-@keyframes in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes veil { from { opacity: 0; } }
+@keyframes deal { from { opacity: 0; transform: translateY(14px) scale(.9); } }
+@keyframes seal {
+  from { opacity: 0; transform: scale(1.14); }
+  62% { opacity: 1; transform: scale(.98); }
+  to { transform: scale(1); }
+}
 /* Beside the machine where there is room, so its foot stays in view. */
-@media (min-aspect-ratio: 16/10) { #hint { left: calc(50% + 42vh); right: auto; bottom: auto; top: 50%; transform: translateY(-50%); } }
+@media (min-aspect-ratio: 16/10) {
+  #hint { left: calc(50% + 41vh); right: 2%; width: fit-content; margin: auto; bottom: auto; top: 56%; transform: translateY(-50%); white-space: normal; word-break: keep-all; text-align: center; }
+}
 @media (max-width: 480px) { #themes { grid-template-columns: repeat(3, minmax(0, 1fr)); } #sheet { padding: 18px; } }
-@media (max-height: 480px) { #results { gap: 10px; } .prize { padding: 7px 4px 5px; } #prizes { grid-template-columns: repeat(10, minmax(0, 1fr)); width: calc(100vw - 32px); } .prize.last i { width: 60px; } #themes img { height: 50px; margin-bottom: 2px; } #themes button { padding: 5px 4px; } #sheet { padding: 14px 20px; } #sheet > p:not(.note) { display: none; } fieldset { margin-top: 10px; } legend { padding-bottom: 4px; } #start { margin-top: 12px; min-height: 46px; } #hint { font-size: 15px; padding: 8px 14px; } }
-@media (prefers-reduced-motion: reduce) { #results, .prize { animation: none; } }
+@media (max-height: 480px) { #results { gap: 10px; } .prize { padding: 7px 4px 5px; } #prizes { grid-template-columns: repeat(10, minmax(0, 1fr)); width: calc(100vw - 32px); } .prize.last canvas { width: 66px; } #themes img { height: 50px; margin-bottom: 2px; } #themes button { padding: 5px 4px; } #sheet { padding: 14px 20px; } #sheet > p:not(.note) { display: none; } fieldset { margin-top: 10px; } legend { padding-bottom: 4px; } #start { margin-top: 12px; min-height: 46px; } #hint { font-size: 15px; padding: 8px 14px; } }
+@media (prefers-reduced-motion: reduce) {
+  #results, #results .prize { animation: none; }
+  #hint { transition: none; }
+}

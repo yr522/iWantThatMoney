@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CENTER_RATES, RING_RATES, RING_SOCKETS, rollGacha, rollRarity } from '../src/gacha/gachaRules';
-import { REVEAL_SPEED, SOCKET_STEP, angleDelta, planSpin, ratchet, revealBeat, socketAtTop, spinAngle } from '../src/gacha/gachaWheel';
+import { LAUNCH_DEG, REVEAL_SPEED, SOCKET_STEP, angleDelta, clickTravel, planSpin, pullAngle, ratchet, revealBeat, socketAtTop, spinAngle } from '../src/gacha/gachaWheel';
 
 test('a spin from any angle ends with a socket exactly at twelve o\'clock and never turns back', () => {
   for (const direction of [1, -1] as const) {
@@ -38,13 +38,39 @@ test('the first click takes over at the speed the slowing ring has, whatever it 
   for (const direction of [1, -1] as const) {
     const spin = planSpin(17, direction, REVEAL_SPEED);
     const speed = Math.abs(spinAngle(spin, spin.seconds) - spinAngle(spin, spin.seconds - 0.002)) / 0.002;
-    for (const rarity of ['common', 'rare', 'epic'] as const) {
+    for (const rarity of ['common', 'uncommon', 'rare', 'epic'] as const) {
       const beat = revealBeat(rarity, true);
-      const click = (ratchet(0.002 / beat.turn) * SOCKET_STEP) / 0.002;
+      const click = (clickTravel(0.002 / beat.turn, true) * SOCKET_STEP) / 0.002;
       assert.equal(beat.hold, 0);
       assert.ok(Math.abs(speed - click) < 12, `${speed} vs ${click}`);
+      const at = clickTravel(beat.lit, true);
+      assert.ok(at > 0.9 && at < 1);
+      assert.ok(clickTravel(beat.lit + 0.04, true) > at);
     }
   }
+});
+
+test('resistance increases in either direction without reversing or jumping at launch', () => {
+  const half = pullAngle(LAUNCH_DEG / 2);
+  const full = pullAngle(LAUNCH_DEG);
+  assert.ok(half < full && full < 2 * half && full < LAUNCH_DEG);
+  assert.equal(pullAngle(-LAUNCH_DEG), -full);
+  assert.equal(pullAngle(180), full);
+});
+
+test('later clicks start at rest, hit the notch, rebound once and hold it', () => {
+  for (const rarity of ['common', 'uncommon', 'rare', 'epic'] as const) {
+    const beat = revealBeat(rarity, false);
+    assert.ok(clickTravel(0.001, false) < 0.00001);
+    assert.ok(Math.abs(clickTravel(beat.lit, false) - 1) < 0.02);
+    const peak = clickTravel(0.73, false);
+    assert.ok(peak > 1.02 && peak < 1.08);
+    assert.equal(clickTravel(1, false), 1);
+    assert.ok(beat.after >= 0.08);
+    assert.equal(beat.hold > 0, rarity === 'rare' || rarity === 'epic');
+  }
+  const rare = revealBeat('rare', false), epic = revealBeat('epic', false);
+  assert.ok(rare.hold < epic.hold && rare.after < epic.after);
 });
 
 test('turning a finger past the left side does not jump', () => {

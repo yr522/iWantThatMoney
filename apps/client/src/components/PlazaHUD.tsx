@@ -39,12 +39,15 @@ import {
   Sprout,
   Fish,
   BookMarked,
+  PawPrint,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
 import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, getLifeLicenses, lifeLicenseGrade, LIFE_SKILLS, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
-import type { FieldMapDef, GatherActivity, LifeSkillId } from '@moratorium/shared';
+import type { FieldMapDef, GatherActivity, LifeSkillId, RanchFeedId } from '@moratorium/shared';
 import type { MiningHudSnapshot } from '../game/mineController';
 import type { FishingHudSnapshot } from '../game/fishingController';
+import type { RanchHudSnapshot } from '../game/ranchTypes';
+import { RanchDock, RanchPanel } from './RanchHud';
 import { MiniMap } from './MiniMap';
 import type { MinimapView } from '../game/minimap';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -67,6 +70,7 @@ const LIFE_FIELDS: { id: LifeFieldId; label: string; short?: string; icon: React
   { id: 'solaris_lumber', label: '벌목장', icon: <Trees /> },
   { id: 'solaris_farm', label: '농장', icon: <Sprout /> },
   { id: 'solaris_fishing', label: '낚시터', icon: <Fish /> },
+  { id: 'solaris_ranch', label: '목장', icon: <PawPrint /> },
 ];
 
 interface Props {
@@ -114,6 +118,8 @@ interface Props {
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
   fishingHud: FishingHudSnapshot | null;
+  /** Only on the ranch. */
+  ranch: { hud: RanchHudSnapshot | null; onDeed: () => void; onGather: () => void; onDropSack: () => void; onTakeSack: (feed: RanchFeedId) => void };
   getMinimap: () => MinimapView | null;
   onEnterLifeField: (fieldId: LifeFieldId) => void;
   onLeaveMine: () => void;
@@ -330,6 +336,7 @@ export const PlazaHUD: React.FC<Props> = ({
   activeFieldId,
   miningHud,
   fishingHud,
+  ranch,
   getMinimap,
   onEnterLifeField,
   onLeaveMine,
@@ -343,7 +350,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
-  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : null);
+  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : inLifeField && activeFieldId === 'solaris_ranch' ? 'ranching' : null);
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
   /** The licence the 생활 면허 button opens on: the field's own, or mining in the plaza. */
   const licenseSkill: LifeSkillId = lifeSkill ?? 'mining';
@@ -594,6 +601,7 @@ export const PlazaHUD: React.FC<Props> = ({
               </div>
               {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
             </section>
+            <RanchPanel hud={ranch.hud} />
             {!compactHud && (
               <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
                 <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
@@ -669,6 +677,7 @@ export const PlazaHUD: React.FC<Props> = ({
           {/* Right: minimap + content entry, the same in every field */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
           {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
+          <RanchDock {...ranch} className="is-pc" />
           <div className="ph-right">
             {!innRoom && <MiniMap getView={getMinimap} />}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
@@ -905,10 +914,12 @@ export const PlazaHUD: React.FC<Props> = ({
               </button>
             )}
             {!innRoom && <MiniMap getView={getMinimap} className="col-start-2" />}
+            <RanchPanel hud={ranch.hud} className="is-mobile" />
             <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
           </div>
 
           {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
+          {!mobileChatOpen && <RanchDock {...ranch} className="is-mobile" />}
           {lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
 
           {/* Chat preview or expanded chat */}

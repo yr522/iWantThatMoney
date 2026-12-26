@@ -8,8 +8,12 @@ import { prepareTown } from './game/preload';
 import { ONLINE } from './network/online';
 import './index.css';
 
+// The bought music is not in the public repository (assets/sounds/ is ignored), so a build made
+// without the file, such as the public demo, plays the old tune.
+const bought = import.meta.glob<string>('../../../assets/sounds/BGM/*.ogg', { eager: true, query: '?url', import: 'default' });
+
 installCursors();
-audioManager.startBgm();
+audioManager.startBgm(Object.values(bought)[0]);
 void prepareTown();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

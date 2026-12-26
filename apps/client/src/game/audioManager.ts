@@ -10,11 +10,6 @@ function readStoredSfx(): boolean {
   }
 }
 
-// The bought music is not in the public repository (assets/sounds/ is ignored), so a build made
-// without the file, such as the public demo, plays the old tune.
-const LICENSED_BGM = Object.values(
-  import.meta.glob<string>('../../../../assets/sounds/BGM/*.ogg', { eager: true, query: '?url', import: 'default' }),
-)[0];
 const FALLBACK_BGM = './assets/audio/village-bgm.mp3';
 
 const BGM_VOLUME_KEY = 'moratorium_bgm_volume';
@@ -70,10 +65,10 @@ class AudioManager {
    * touches the page, so every touch or key press tries again. That also brings it back after the
    * system interrupts it, such as for a phone call.
    */
-  public startBgm() {
+  public startBgm(licensedUrl?: string) {
     if (this.bgm) return;
     const oggPlays = new Audio().canPlayType('audio/ogg; codecs=vorbis') !== '';
-    const bgm = new Audio(LICENSED_BGM && oggPlays ? LICENSED_BGM : FALLBACK_BGM);
+    const bgm = new Audio(licensedUrl && oggPlays ? licensedUrl : FALLBACK_BGM);
     bgm.loop = true;
     this.bgm = bgm;
     const play = () => {

@@ -12,7 +12,7 @@ const check = (name, fn) => {
   console.log(`PASS ${name}`);
 };
 const STEP = 50;
-const fields = ['solaris_mine', 'solaris_lumber', 'solaris_fishing', 'solaris_farm'].map((id) => FIELD_MAPS[id]);
+const fields = ['solaris_mine', 'solaris_lumber', 'solaris_fishing', 'solaris_farm', 'solaris_ranch'].map((id) => FIELD_MAPS[id]);
 
 /** Everything a player can reach on foot from the spawn, using passages once either end is reached. */
 function explore(map) {

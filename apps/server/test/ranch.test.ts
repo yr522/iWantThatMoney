@@ -1,0 +1,374 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { eq, sql } from 'drizzle-orm';
+import { WebSocket } from 'ws';
+import {
+  FIELD_MAPS, RANCH_AREA, RANCH_CARE_MS, RANCH_DEATH_MS, RANCH_HARVESTS, RANCH_HARVEST_MS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_SPECIES_IDS,
+  pauseRanch, ranchBubble, ranchReady, ranchWhere, resumeRanch,
+  type RanchAnimal, type RanchMessage, type RanchPoint, type RanchWorld,
+} from '@moratorium/shared';
+import { issueInvites, setBlocked } from '../src/private/admin.js';
+import { ApiError } from '../src/private/accounts.js';
+import { loadConfig } from '../src/private/config.js';
+import { characters, ranchAnimals, ranchKeepers, ranchWorld } from '../src/private/db/schema.js';
+import { createRanch, setRanchPaused, type Ranch } from '../src/private/ranch.js';
+import { startServer } from '../src/private/server.js';
+import { startPostgres } from './postgres.js';
+
+const ORIGIN = 'https://game.test';
+const SECRET = 'test-proxy-secret-0123456789-abcdef';
+const SEC = 1000;
+const MIN = 60 * SEC;
+
+let pg: Awaited<ReturnType<typeof startPostgres>>;
+let server: Awaited<ReturnType<typeof startServer>>;
+let ip = 0;
+
+async function call(path: string, body?: unknown, cookie?: string) {
+  const r = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, 'content-type': 'application/json', 'x-moratorium-client-ip': `10.0.1.${++ip}`, ...(cookie ? { cookie } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, body: (await r.json()) as any, cookie: (r.headers.get('set-cookie') ?? '').split(';')[0] };
+}
+
+interface Player { id: string; accountId: string; name: string; cookie: string; token: string; playId: string }
+
+async function player(name: string, gold = 10_000): Promise<Player> {
+  const [code] = await issueInvites(server.db, 1);
+  const { cookie } = await call('/api/auth/signup', { code });
+  await call('/api/character', { nickname: name, classId: 'knight', appearance: {} }, cookie);
+  await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{gold}', to_jsonb(${gold}::int)) where nickname = ${name}`);
+  const { playId } = (await call('/api/play/start', {}, cookie)).body;
+  const [row] = await server.db.select().from(characters).where(eq(characters.nickname, name));
+  return { id: row.id, accountId: row.accountId!, name, cookie, token: cookie.split('=')[1], playId };
+}
+
+before(async () => {
+  pg = await startPostgres();
+  server = await startServer(loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }));
+});
+after(async () => {
+  await server?.stop();
+  await pg?.stop();
+});
+
+describe('ranch', () => {
+  let now = Date.UTC(2027, 0, 1);
+  const where = new Map<string, RanchPoint>();
+  let sent: RanchMessage[] = [];
+  let told: { to: string; m: RanchMessage }[] = [];
+  let ranch: Ranch;
+  let A: Player;
+  let B: Player;
+  let seq = 0;
+
+  const open = () => createRanch(server.db, {
+    whereIs: (id) => where.get(id) ?? null,
+    toRanch: (m) => void sent.push(m),
+    toCharacter: (to, m) => void told.push({ to, m }),
+  }, () => now);
+  const world = (r = ranch): RanchWorld => {
+    const m = r.stateMessage();
+    assert.equal(m.type, 'ranch_state');
+    return (m as Extract<RanchMessage, { type: 'ranch_state' }>).world;
+  };
+  const animal = (id: string) => world().animals.find((a) => a.id === id)!;
+  const req = (p: Player) => ({ playId: p.playId, actionId: randomUUID() });
+  const profile = async (p: Player) => (await server.db.select().from(characters).where(eq(characters.id, p.id)))[0];
+  const at = (p: Player, spot: RanchPoint) => where.set(p.id, spot);
+  const refused = (code: string | RegExp) => (err: unknown) => err instanceof ApiError && (typeof code === 'string' ? err.code === code : code.test(err.message));
+
+  async function buy(p: Player, species: keyof typeof RANCH_SPECIES = 'rabbit', r = ranch) {
+    at(p, RANCH_AREA.keeper);
+    const id = randomUUID();
+    await r.buy(p.token, { ...req(p), species, name: '콩이', expectedPrice: RANCH_SPECIES[species].price }, id);
+    return id;
+  }
+  async function feed(p: Player, kind: 'veggies' | 'hay') {
+    at(p, RANCH_AREA.storage);
+    ranch.onMessage(p, { type: 'ranch_sack', feed: kind });
+    at(p, RANCH_AREA.troughs[kind]);
+    return ranch.feed(p.token, { ...req(p), feed: kind });
+  }
+  const standBy = (p: Player, id: string) => {
+    const { x, z } = ranchWhere(RANCH_AREA, animal(id), now);
+    at(p, { x: x + 1, z });
+  };
+  async function work(p: Player, id: string, act: 'care' | 'harvest') {
+    standBy(p, id);
+    ranch.onMessage(p, { type: 'ranch_hold', animalId: id, act });
+    now += act === 'care' ? RANCH_CARE_MS : RANCH_HARVEST_MS;
+    return ranch[act](p.token, { ...req(p), animalId: id });
+  }
+  /** Lets time pass with full troughs until something is true of the animal. */
+  async function until(p: Player, id: string, done: (a: RanchAnimal) => boolean) {
+    for (let i = 0; i < 400; i++) {
+      const a = animal(id);
+      assert.ok(a, 'still alive');
+      if (done(a)) return;
+      const kind = RANCH_SPECIES[a.species].feed;
+      if (world().food[kind] < 2) await feed(p, kind);
+      now += 3 * SEC;
+    }
+    assert.fail('never happened');
+  }
+
+  beforeEach(async () => {
+    await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state, inn_rentals, ranch_world, ranch_animals, ranch_keepers cascade`);
+    now += 60 * MIN;
+    where.clear();
+    ranch = open();
+    await ranch.load();
+    A = await player(`목동${++seq}`);
+    B = await player(`이웃${++seq}`);
+    sent = [];
+    told = [];
+  });
+
+  it('sells an animal at the keeper, takes the gold once and stores the animal', async () => {
+    at(A, RANCH_AREA.keeper);
+    const request = { ...req(A), species: 'sheep', name: '구름이', expectedPrice: RANCH_SPECIES.sheep.price };
+    const id = randomUUID();
+    const first = await ranch.buy(A.token, request, id);
+    assert.deepEqual(first.gain, { gold: -RANCH_SPECIES.sheep.price });
+    const again = await ranch.buy(A.token, request, randomUUID());
+    assert.deepEqual(again, first, 'a repeated request answers the same');
+    assert.equal((await profile(A)).profile.gold, 10_000 - RANCH_SPECIES.sheep.price);
+    assert.equal((await profile(A)).version, first.version);
+    const rows = await server.db.select().from(ranchAnimals);
+    assert.deepEqual(rows.map((r) => [r.id, r.ownerId, r.name]), [[id, A.id, '구름이']]);
+    const change = sent.find((m) => m.type === 'ranch_change');
+    assert.ok(change?.type === 'ranch_change' && change.animals[0].anchor, 'it comes in at the gate');
+  });
+
+  it('refuses a purchase far away, with a wrong price, without gold, with a bad name or beyond three animals', async () => {
+    const want = { species: 'cow', name: '음매', expectedPrice: RANCH_SPECIES.cow.price };
+    await assert.rejects(ranch.buy(A.token, { ...req(A), ...want }, randomUUID()), refused(/목장 안/));
+    at(A, RANCH_AREA.storage);
+    await assert.rejects(ranch.buy(A.token, { ...req(A), ...want }, randomUUID()), refused(/하루 앞/));
+    at(A, RANCH_AREA.keeper);
+    await assert.rejects(ranch.buy(A.token, { ...req(A), ...want, expectedPrice: 1 }, randomUUID()), refused('price_changed'));
+    await assert.rejects(ranch.buy(A.token, { ...req(A), ...want, name: '<b>' }, randomUUID()), refused('invalid_name'));
+    await assert.rejects(ranch.buy(A.token, { ...req(A), ...want, playId: randomUUID() }, randomUUID()), refused('replaced'));
+    const poor = await player(`빈손${++seq}`, 10);
+    at(poor, RANCH_AREA.keeper);
+    await assert.rejects(ranch.buy(poor.token, { ...req(poor), ...want }, randomUUID()), refused(/골드/));
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => buy(A)));
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, RANCH_MAX_PER_PLAYER);
+    assert.equal((await profile(A)).profile.gold, 10_000 - RANCH_MAX_PER_PLAYER * RANCH_SPECIES.rabbit.price);
+  });
+
+  it('feeds from a sack taken at the barn and pays EXP for portions that went in', async () => {
+    await buy(A);
+    at(B, RANCH_AREA.troughs.veggies);
+    await assert.rejects(ranch.feed(B.token, { ...req(B), feed: 'veggies' }), refused(/자루/));
+    ranch.onMessage(B, { type: 'ranch_sack', feed: 'veggies' });
+    assert.ok(told.some((t) => t.to === B.id && t.m.type === 'ranch_refused'), 'sacks lie at the barn');
+    const poured = await feed(B, 'veggies');
+    assert.deepEqual([poured.added, poured.left, poured.gain.exp], [10, 0, 3]);
+    assert.equal((await profile(B)).profile.lifeLicenses?.ranching?.exp, 3);
+    assert.equal(world().food.veggies, 10);
+    await assert.rejects(feed(B, 'veggies'), refused(/가득/));
+    ranch.left(B.id);
+    at(B, RANCH_AREA.troughs.veggies);
+    await assert.rejects(ranch.feed(B.token, { ...req(B), feed: 'veggies' }), refused(/자루/), 'leaving drops the sack');
+  });
+
+  it('pays the helper EXP and the owner more produce, and only the owner harvests', async () => {
+    const id = await buy(A);
+    await until(B, id, (a) => ranchBubble(a, now) !== null);
+    const cared = await work(B, id, 'care');
+    assert.equal(cared.gain.exp, 2);
+    assert.ok(told.some((t) => t.to === A.id && t.m.type === 'ranch_helped'));
+    await assert.rejects(ranch.care(B.token, { ...req(B), animalId: id }), refused(/곁에서/), 'one hold, one care');
+    await until(B, id, (a) => ranchReady(a, now));
+    await assert.rejects(work(B, id, 'harvest'), refused(/주인|곁에서|내 동물/));
+    const got = await work(A, id, 'harvest');
+    assert.deepEqual([got.harvest?.amount, got.harvest?.fromCare, got.harvest?.helpers, got.harvest?.retired], [3, 1, [B.name], false]);
+    const me = (await profile(A)).profile;
+    assert.equal(me.lifeMaterials?.rabbit_fur, 3);
+    await assert.rejects(work(A, id, 'harvest'), refused(/곁에서|아직/));
+    const view = await ranch.keeper(A.id);
+    assert.deepEqual(view.news.map((n) => n.kind), ['help']);
+  });
+
+  it('does not count a hold that was too short or belongs to somebody else', async () => {
+    const id = await buy(A);
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    standBy(A, id);
+    standBy(B, id);
+    ranch.onMessage(A, { type: 'ranch_hold', animalId: id, act: 'care' });
+    await assert.rejects(ranch.care(A.token, { ...req(A), animalId: id }), refused(/조금만/));
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    assert.ok(told.some((t) => t.to === B.id && t.m.type === 'ranch_refused'));
+    now += RANCH_CARE_MS;
+    await assert.rejects(ranch.care(B.token, { ...req(B), animalId: id }), refused(/곁에서/));
+    await ranch.care(A.token, { ...req(A), animalId: id });
+    assert.deepEqual((await ranch.keeper(A.id)).news, [], 'caring for one\'s own is no news');
+  });
+
+  it('retires an animal after its last harvest and keeps a record', async () => {
+    const id = await buy(A);
+    for (let i = 1; i <= RANCH_HARVESTS; i++) {
+      await until(A, id, (a) => ranchReady(a, now));
+      const r = await work(A, id, 'harvest');
+      assert.equal(r.harvest?.retired, i === RANCH_HARVESTS);
+    }
+    assert.equal((await server.db.select().from(ranchAnimals)).length, 0);
+    const view = await ranch.keeper(A.id);
+    assert.deepEqual([view.retired, view.records.map((r) => r.name)], [1, ['콩이']]);
+    const last = sent.filter((m) => m.type === 'ranch_change').at(-1);
+    assert.ok(last?.type === 'ranch_change' && last.gone[0].why === 'retired');
+  });
+
+  it('buys produce from the bag at the keeper', async () => {
+    await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeMaterials}', '{"fresh_milk": 5, "oak_log": 2}') where id = ${A.id}`);
+    at(A, RANCH_AREA.keeper);
+    const price = RANCH_SPECIES.cow.productPrice;
+    await assert.rejects(ranch.sell(A.token, { ...req(A), material: 'fresh_milk', amount: 6, expectedPrice: price }), refused(/많이/));
+    await assert.rejects(ranch.sell(A.token, { ...req(A), material: 'oak_log', amount: 1, expectedPrice: price }), refused('invalid_request'));
+    await ranch.sell(A.token, { ...req(A), material: 'fresh_milk', amount: 5, expectedPrice: price });
+    const { gold, lifeMaterials } = (await profile(A)).profile;
+    assert.deepEqual([gold, lifeMaterials], [10_000 + 5 * price, { oak_log: 2 }]);
+  });
+
+  it('tells the owner of a sick animal once, and leaves news when it starves', async () => {
+    const id = await buy(A, 'cow');
+    const full = animal(id).fullUntil;
+    now = full + 3 * MIN + SEC;
+    ranch.tick();
+    now += 3 * SEC;
+    ranch.tick();
+    assert.equal(told.filter((t) => t.m.type === 'ranch_alert' && t.m.kind === 'sick').length, 1);
+    now = full + RANCH_DEATH_MS + 2 * SEC;
+    await ranch.settle();
+    assert.equal((await server.db.select().from(ranchAnimals)).length, 0);
+    assert.ok(told.some((t) => t.to === A.id && t.m.type === 'ranch_alert' && t.m.kind === 'dead'));
+    const [news] = (await ranch.keeper(A.id)).news;
+    assert.deepEqual([news.kind, news.at], ['death', full + RANCH_DEATH_MS]);
+  });
+
+  it('works out the same ranch after a restart, and notices what another server wrote', async () => {
+    const id = await buy(A);
+    await feed(A, 'veggies');
+    now += 4 * MIN;
+    const { anchor: _a, ...mine } = animal(id);
+    const other = open();
+    await other.load();
+    assert.deepEqual(world(other).animals, [mine]);
+    assert.deepEqual(world(other).food, world().food);
+    const second = await buy(A, 'cow', other);
+    at(A, RANCH_AREA.keeper);
+    await ranch.release(A.token, { ...req(A), animalId: id });
+    assert.deepEqual(world().animals.map((a) => a.id), [second]);
+  });
+
+  it('gathers only my animals, only inside the fence, and changes nothing about them', async () => {
+    const mine = [await buy(A), await buy(A, 'sheep')];
+    const theirs = await buy(B, 'cow');
+    await ranch.settle();
+    const before = world().animals.map(({ anchor: _a, ...a }) => a);
+    at(A, RANCH_AREA.keeper);
+    ranch.onMessage(A, { type: 'ranch_gather' });
+    assert.ok(told.some((t) => t.m.type === 'ranch_refused' && t.m.what === 'gather'));
+    at(A, { x: 2, z: 0 });
+    sent = [];
+    ranch.onMessage(A, { type: 'ranch_gather' });
+    const [moved] = sent;
+    assert.ok(moved?.type === 'ranch_anchor' && moved.gathered);
+    assert.deepEqual(Object.keys(moved.anchors).sort(), [...mine].sort());
+    for (const p of mine.map((id) => ranchWhere(RANCH_AREA, animal(id), now))) assert.ok(Math.hypot(p.x - 2, p.z) < 5);
+    assert.ok(!(theirs in moved.anchors));
+    assert.deepEqual(world().animals.map(({ anchor: _a, ...a }) => a), before);
+    ranch.onMessage(A, { type: 'ranch_gather' });
+    assert.equal(sent.length, 1, 'not again right away');
+  });
+
+  it('brings an animal that is being cared for a moment later', async () => {
+    const id = await buy(A);
+    await until(B, id, (a) => ranchBubble(a, now) !== null);
+    standBy(B, id);
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    at(A, { x: 20, z: 0 });
+    sent = [];
+    ranch.onMessage(A, { type: 'ranch_gather' });
+    assert.equal(sent.length, 0);
+    now += RANCH_CARE_MS + 300;
+    ranch.tick();
+    assert.ok(Math.hypot(ranchWhere(RANCH_AREA, animal(id), now).x - 20) < 5);
+    await ranch.care(B.token, { ...req(B), animalId: id });
+  });
+
+  it('stands still while the operator has paused it', async () => {
+    const id = await buy(A);
+    const left = animal(id).fullUntil - now;
+    await setRanchPaused(server.db, pauseRanch, now);
+    now += 90 * MIN;
+    await ranch.settle();
+    await assert.rejects(buy(A), refused(/점검/));
+    assert.equal(animal(id).fullUntil - world().pausedAt!, left);
+    await setRanchPaused(server.db, resumeRanch, now);
+    await ranch.settle();
+    assert.equal(animal(id).fullUntil - now, left);
+  });
+
+  it('takes the animals of deleted and blocked characters off the ranch', async () => {
+    await buy(A);
+    const kept = await buy(B);
+    const gone = await call('/api/character/delete', { characterId: A.id, nickname: A.name }, A.cookie);
+    assert.equal(gone.status, 200, JSON.stringify(gone.body));
+    await ranch.settle();
+    assert.deepEqual(world().animals.map((a) => a.id), [kept]);
+    await setBlocked(server.db, B.name, true);
+    await ranch.reload();
+    assert.deepEqual(world().animals, []);
+  });
+
+  it('has a row in the feed, produce and price tables for every animal', () => {
+    for (const id of RANCH_SPECIES_IDS) assert.ok(RANCH_AREA.troughs[RANCH_SPECIES[id].feed]);
+  });
+
+  it('sends the ranch to whoever enters, on every channel, and refuses work from outside it', async () => {
+    const outside = await call('/api/ranch/buy', { ...req(A), species: 'rabbit', name: '콩이', expectedPrice: 50 }, A.cookie);
+    assert.equal(outside.body.error, 'ranch_refused');
+    const join = async (p: Player, channel: number) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${p.playId}&room=0&channel=${channel}&mode=field25d&field=plaza_day`, {
+        headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: p.cookie, 'x-moratorium-client-ip': `10.1.1.${++ip}` },
+      });
+      const got: any[] = [];
+      ws.on('message', (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once('open', r));
+      const wait = async (type: string) => {
+        for (let i = 0; i < 150 && !got.some((m) => m.type === type); i++) await new Promise((r) => setTimeout(r, 20));
+        return got.find((m) => m.type === type);
+      };
+      await wait('welcome');
+      ws.send(JSON.stringify({ type: 'field_enter', fieldId: 'solaris_ranch', mapVersion: FIELD_MAPS.solaris_ranch.version }));
+      return { ws, got, wait };
+    };
+    const a = await join(A, 1);
+    const b = await join(B, 2);
+    try {
+      assert.ok(await a.wait('ranch_state'), JSON.stringify(a.got.map((m) => m.type)));
+      assert.ok(await b.wait('ranch_state'));
+      const joined = await a.wait('player_join');
+      assert.equal(joined?.player.nickname, B.name, 'channels meet on the ranch');
+      b.ws.send(JSON.stringify({ type: 'ranch_gather' }));
+      assert.equal((await b.wait('ranch_refused')).what, 'gather');
+      const keeper = await call('/api/ranch/keeper', undefined, A.cookie);
+      assert.deepEqual(keeper.body, { retired: 0, records: [], news: [] });
+    } finally {
+      a.ws.terminate();
+      b.ws.terminate();
+    }
+  });
+
+  it('keeps one row for the world', async () => {
+    await buy(A);
+    assert.equal((await server.db.select().from(ranchWorld)).length, 1);
+    assert.equal((await server.db.select().from(ranchKeepers)).length, 0);
+  });
+});

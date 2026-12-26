@@ -14,7 +14,7 @@
  */
 
 import type { CompiledFieldLayout } from './fieldLayout.js';
-import { SOLARIS_FARM, SOLARIS_FISHING, SOLARIS_LUMBER, SOLARIS_MINE } from './fieldMaps/index.js';
+import { SOLARIS_FARM, SOLARIS_FISHING, SOLARIS_RANCH, SOLARIS_LUMBER, SOLARIS_MINE } from './fieldMaps/index.js';
 import type { FieldFishingConfig, FieldMiningConfig } from './life.js';
 
 export type FieldMode = 'legacy2d' | 'field25d';
@@ -534,6 +534,7 @@ export const FIELD_MAPS = {
   solaris_lumber: SOLARIS_LUMBER,
   solaris_farm: SOLARIS_FARM,
   solaris_fishing: SOLARIS_FISHING,
+  solaris_ranch: SOLARIS_RANCH,
 } as const satisfies Record<string, FieldMapDef>;
 
 export type FieldMapId = keyof typeof FIELD_MAPS;

@@ -1,6 +1,7 @@
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, CharacterProfile, EmoteId, PlazaPlayerSnapshot } from '@moratorium/shared';
-import { FIELD_MAPS } from '@moratorium/shared';
+import { FIELD_MAPS, FIELD_RUN_SPEED_MULT } from '@moratorium/shared';
+import { DoubleTapRunController, moveDirFromKey } from './runInput';
 import { computeClampedCameraX } from './viewport';
 import { streetMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { bakeAvatarCanvas } from './avatarRenderer';
@@ -122,6 +123,7 @@ export class PlazaScene implements PlazaSceneController {
   private overlayEl: HTMLDivElement | null = null;
   private selfActor!: AvatarActor;
   private keys = new Set<string>();
+  private readonly runInput = new DoubleTapRunController();
   private clickTarget: { x: number; y: number } | null = null;
   private inputPaused = false;
   /** Unset until the first frame, so the view starts at the player. */
@@ -775,6 +777,7 @@ export class PlazaScene implements PlazaSceneController {
     this.inputPaused = paused;
     if (paused) {
       this.keys.clear();
+      this.runInput.reset();
       this.clickTarget = null;
     }
   }
@@ -783,11 +786,16 @@ export class PlazaScene implements PlazaSceneController {
     if (this.inputPaused) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    this.keys.add(e.key.toLowerCase());
+    const key = e.key.toLowerCase();
+    this.keys.add(key);
+    const dir = moveDirFromKey(key);
+    if (dir) this.runInput.onKeyDown(key, dir, e.repeat);
   }
 
   private handleKeyUp(e: KeyboardEvent) {
-    this.keys.delete(e.key.toLowerCase());
+    const key = e.key.toLowerCase();
+    this.keys.delete(key);
+    this.runInput.onKeyUp(key);
   }
 
   private drawSky(t: number) {
@@ -849,7 +857,7 @@ export class PlazaScene implements PlazaSceneController {
       this.clickTarget = null;
       this.selfActor.emote = null;
       const len = Math.hypot(dx, dy);
-      const speed = 235;
+      const speed = 235 * (this.runInput.syncVelocity(dx, dy) ? FIELD_RUN_SPEED_MULT : 1);
       Object.assign(this.selfActor, this.walkable(
         this.selfActor.x + (dx / len) * speed * dt,
         this.selfActor.y + (dy / len) * (speed * 0.72) * dt,
@@ -857,6 +865,7 @@ export class PlazaScene implements PlazaSceneController {
       if (dx !== 0) this.selfActor.facing = dx > 0 ? 1 : -1;
       this.selfActor.moving = true;
     } else if (this.clickTarget) {
+      this.runInput.stopRunning();
       const tx = this.clickTarget.x - this.selfActor.x;
       const ty = this.clickTarget.y - this.selfActor.y;
       const dist = Math.hypot(tx, ty);
@@ -872,6 +881,7 @@ export class PlazaScene implements PlazaSceneController {
         this.selfActor.emote = null;
       }
     } else {
+      this.runInput.stopRunning();
       this.selfActor.moving = false;
     }
 
@@ -912,7 +922,8 @@ export class PlazaScene implements PlazaSceneController {
         }
       }
 
-      actor.animTimer += dt * (actor.moving ? (actor.isCustomSprite ? 7.5 : 8) : 2.6);
+      const isSelfRunning = actor.id === this.selfActor.id && actor.moving && this.runInput.isRunning();
+      actor.animTimer += dt * (actor.moving ? (isSelfRunning ? 12.5 : actor.isCustomSprite ? 7.5 : 8) : 2.6);
       actor.frame = Math.floor(actor.animTimer);
       let texKey = `idle_${actor.frame % 2}`;
       if (actor.moving) texKey = `walk_${actor.frame % 4}`;

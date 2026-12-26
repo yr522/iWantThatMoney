@@ -1,6 +1,7 @@
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import { REPORT_REASONS } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from './admin.js';
+import { MAX_PLAYERS } from './config.js';
 import { openDatabase } from './db/client.js';
 import { accounts, invites } from './db/schema.js';
 import { listReports } from './reports.js';
@@ -21,7 +22,7 @@ async function main([command, arg]: string[]) {
       console.log((await issueInvites(db, amount)).join('\n'));
     } else if (command === 'recovery' && arg) console.log(await resetRecovery(db, arg));
     else if ((command === 'block' || command === 'unblock') && arg) {
-      await setBlocked(db, arg, command === 'block', Number(process.env.MAX_PLAYERS ?? 5));
+      await setBlocked(db, arg, command === 'block', MAX_PLAYERS);
       console.log('done (an open plaza connection ends within about 30 seconds)');
     } else if (command === 'accounts') {
       for (const a of await listAccounts(db)) console.log(`${a.id}  ${a.status}  ${a.nickname ?? '(no character)'}`);

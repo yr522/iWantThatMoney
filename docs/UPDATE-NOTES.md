@@ -5,6 +5,13 @@
 
 ---
 
+### 2026-12-26 · 비공개 서버 정원 5명 → 20명 (`work/player-limit-20`)
+
+- 계정 5개가 차서 새 초대 코드로 가입할 수 없었다. 가입 계정 수와 동시 접속 한도를 20명으로 올렸다.
+- 정원을 Render 환경 변수 대신 `apps/server/src/private/config.ts`의 `MAX_PLAYERS`로 정한다. DB 변경 없음.
+
+---
+
 ### 2026-12-26 · 생활 미니게임 4종 + 채광/벌목 서버 멀티플레이 동기화 (`work/life-minigames-sync` · `work/gather-bar-ui`)
 
 > `main` 및 비공개 실서버 반영 완료(2026-12-26). DB·마이그레이션 변경 없음.

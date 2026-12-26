@@ -119,6 +119,7 @@ BACKUP_KEY=~/.moratorium/backup-key.pem bash backup.sh restore database.cms
 
 ## 5. 유료로 옮기기
 
+- **정원 바꾸기:** `apps/server/src/private/config.ts`의 `MAX_PLAYERS`를 고치고 배포한다. 가입할 수 있는 계정 수(차단한 계정 제외)와 동시 접속 한도를 함께 정한다. Render의 `MAX_PLAYERS` 환경 변수는 더 이상 읽지 않는다.
 - **서버 항상 켜 두기:** Render에서 요금제만 바꾸고 `render.yaml`의 `plan`도 맞춘다. 주소와 데이터는 그대로다.
 - **다른 회사로 옮기기:** `Dockerfile`을 그대로 쓴다. 새 서버에 같은 환경 변수를 넣고 `production.env`의 `BACKEND_ORIGIN`을 바꾼다. `scripts/private-deploy.mjs`의 Render 호출 부분은 새 회사 방식으로 고친다. 접속 주소는 바뀌지 않는다.
 - **개인 도메인:** Cloudflare에서 Worker에 도메인을 연결하고 `PUBLIC_ORIGIN`을 양쪽에서 바꾼다. 로그인은 주소별이라 모두 복구 코드로 다시 로그인해야 한다.

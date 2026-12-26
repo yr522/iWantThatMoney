@@ -7,7 +7,7 @@ import {
   BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
-import { loadConfig } from '../src/private/config.js';
+import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
 import { ensureFarmPlotsInitialized, forgetOldFarmActions, sweepFarm } from '../src/private/farm.js';
 import { accounts, characterArt, characters, farmActions, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
 import { listReports } from '../src/private/reports.js';
@@ -148,11 +148,18 @@ describe('accounts', () => {
     assert.equal((await call('/api/auth/signup', { body: { code: ` ${other.toLowerCase().replaceAll('-', ' ')} ` } })).status, 201);
   });
 
-  it('never exceeds five accounts under simultaneous signups', async () => {
-    const codes = await issueInvites(server.db, 5);
+  it('never exceeds the player limit under simultaneous signups', async () => {
+    const taken = (await server.db.select().from(accounts)).length;
+    const codes = await issueInvites(server.db, MAX_PLAYERS);
     const results = await Promise.all(codes.map((code) => call('/api/auth/signup', { body: { code } })));
-    assert.deepEqual(results.map((r) => r.status).sort(), [201, 201, 409, 409, 409]);
-    assert.equal((await server.db.select().from(accounts)).length, 5);
+    const free = MAX_PLAYERS - taken;
+    assert.ok(taken > 0 && free > 0);
+    assert.deepEqual(results.map((r) => r.status).sort(), [...Array(free).fill(201), ...Array(taken).fill(409)]);
+    assert.equal((await server.db.select().from(accounts)).length, MAX_PLAYERS);
+    // A code turned away by a full server still works once there is room.
+    const refused = codes[results.findIndex((r) => r.status === 409)];
+    await server.db.update(accounts).set({ status: 'blocked' }).where(sql`id = (select id from accounts limit 1)`);
+    assert.equal((await call('/api/auth/signup', { body: { code: refused } })).status, 201);
   });
 });
 

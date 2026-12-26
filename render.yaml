@@ -19,7 +19,5 @@ services:
       # The Cloudflare Worker needs the same value.
       - key: PROXY_SECRET
         generateValue: true
-      - key: MAX_PLAYERS
-        value: "5"
       - key: MAIL_ATTACHMENTS
         value: "on"

@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { FARM_DEFAULT_ABANDON_DAYS } from '@moratorium/shared';
 
+/**
+ * Active accounts allowed, and also how many can be online at once.
+ * Kept here instead of the host's settings so `npm run deploy:private` is all it takes to change it.
+ */
+export const MAX_PLAYERS = 20;
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -10,7 +16,6 @@ const schema = z
     PUBLIC_ORIGIN: z.url({ protocol: /^https?$/ }).transform((v) => new URL(v).origin),
     /** Shared with the Cloudflare Worker so the hosting address can't be used directly. */
     PROXY_SECRET: z.string().min(32).optional(),
-    MAX_PLAYERS: z.coerce.number().int().min(1).max(40).default(5),
     /** Set by the host. Lets the deploy script see which version is running. */
     RENDER_GIT_COMMIT: z.string().default('unknown'),
     MAIL_ATTACHMENTS: z.enum(['on', 'off']).default('on'),
@@ -48,7 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicOrigin: e.PUBLIC_ORIGIN,
     secureCookie: e.PUBLIC_ORIGIN.startsWith('https://'),
     proxySecret: e.PROXY_SECRET,
-    maxPlayers: e.MAX_PLAYERS,
+    maxPlayers: MAX_PLAYERS,
     mailAttachments: e.MAIL_ATTACHMENTS === 'on',
     farmAbandonDays: e.FARM_ABANDON_DAYS,
     version: e.RENDER_GIT_COMMIT,

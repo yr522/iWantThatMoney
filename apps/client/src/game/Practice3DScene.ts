@@ -7,6 +7,7 @@ import {
   STARTER_CLASSES,
   computeCharacterStats,
   evaluateFieldCameraPose,
+  FIELD_RUN_SPEED_MULT,
   isTargetInHitbox25D,
   type CharacterProfile,
   type ClassSkillDef,
@@ -17,6 +18,7 @@ import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
 import type { PracticeHudSnapshot } from './PracticeScene';
 import {
@@ -304,6 +306,7 @@ export class Practice3DScene implements PracticeSceneController {
   private cutInSeq = 0;
 
   private keys = new Set<string>();
+  private readonly runInput = new DoubleTapRunController();
   private virtualDir = { x: 0, y: 0 };
   private hudEmitTimer = 0;
   private rafId = 0;
@@ -1027,6 +1030,8 @@ export class Practice3DScene implements PracticeSceneController {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
+    const runDir = moveDirFromCode(e.code);
+    if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
 
     const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
     if (skillIdx >= 0) {
@@ -1045,10 +1050,12 @@ export class Practice3DScene implements PracticeSceneController {
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    this.runInput.onKeyUp(e.code);
   };
 
   private readonly releaseKeys = () => {
     this.keys.clear();
+    this.runInput.reset();
     this.virtualDir.x = 0;
     this.virtualDir.y = 0;
     this.activePointers.clear();
@@ -1133,15 +1140,16 @@ export class Practice3DScene implements PracticeSceneController {
       my /= mlen;
     }
     const moving = mlen > 0.08;
+    const isRunning = this.runInput.syncVelocity(moving ? mx : 0, moving ? my : 0);
     if (moving) {
-      const spdMult = this.skillRt.moveSpeedMult();
+      const spdMult = this.skillRt.moveSpeedMult() * (isRunning ? FIELD_RUN_SPEED_MULT : 1);
       this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
       this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
       if (Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
     }
 
     // Player visual
-    this.animTimer += dt * (moving ? 8 : 3);
+    this.animTimer += dt * (moving ? (isRunning ? 12.5 : 8) : 3);
     const frame = Math.floor(this.animTimer);
     if (this.attackAnim > 0) this.playerMat.map = this.playerTextures[`attack_${frame % 2}`];
     else if (moving) this.playerMat.map = this.playerTextures[`walk_${frame % 4}`];

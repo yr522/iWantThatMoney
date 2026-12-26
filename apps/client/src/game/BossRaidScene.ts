@@ -3,6 +3,7 @@ import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem, PotionId }
 import {
   BOSS_ROSTER,
   CrowdControl,
+  FIELD_RUN_SPEED_MULT,
   MP_REGEN_PER_SEC,
   POTION_COOLDOWN_SEC,
   POTION_DEFS,
@@ -22,6 +23,7 @@ import { audioManager } from './audioManager';
 import { CUSTOM_ART_SPECS } from './customArt';
 import { COMBAT_KEYS, drawOverheadBars, isAnyCodePressed, skillSlotForCode } from './combatKeys';
 import { PotionController } from './potionController';
+import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import {
   castCounterStrike,
   castSkill,
@@ -214,6 +216,7 @@ export class BossRaidScene {
   private particles: ParticleEntity[] = [];
   private floatingTexts: FloatingText[] = [];
   private keys = new Set<string>();
+  private readonly runInput = new DoubleTapRunController();
   private virtualDir = { x: 0, y: 0 };
 
   private elapsedSec = 0;
@@ -981,6 +984,7 @@ export class BossRaidScene {
     this.inputLocked = locked;
     if (locked) {
       this.keys.clear();
+      this.runInput.reset();
       this.virtualDir = { x: 0, y: 0 };
     }
   }
@@ -991,6 +995,8 @@ export class BossRaidScene {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const code = e.code;
     this.keys.add(code);
+    const runDir = moveDirFromCode(code);
+    if (runDir) this.runInput.onKeyDown(code, runDir, e.repeat);
     if (e.repeat) return;
     const skillSlot = skillSlotForCode(code);
     if (skillSlot !== null) this.triggerSkill(skillSlot);
@@ -1005,6 +1011,7 @@ export class BossRaidScene {
 
   private handleKeyUp(e: KeyboardEvent) {
     this.keys.delete(e.code);
+    this.runInput.onKeyUp(e.code);
   }
 
   private update(ticker: PIXI.Ticker) {
@@ -1064,16 +1071,17 @@ export class BossRaidScene {
         dy = 0;
       }
       const moving = dx !== 0 || dy !== 0;
+      const isRunning = this.runInput.syncVelocity(dx, dy);
       if (moving) {
         const len = Math.hypot(dx, dy);
-        const speed = 265 * this.skillRt.moveSpeedMult();
+        const speed = 265 * (isRunning ? FIELD_RUN_SPEED_MULT : 1) * this.skillRt.moveSpeedMult();
         this.px = Math.max(55, Math.min(ARENA_W - 55, this.px + (dx / len) * speed * dt));
         this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (dy / len) * (speed * 0.8) * dt));
         if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
       }
 
       // Player animation
-      this.animTimer += dt * (moving ? 10 : 3);
+      this.animTimer += dt * (moving ? (isRunning ? 15 : 10) : 3);
       this.frame = Math.floor(this.animTimer);
       if (this.attackAnimTimer > 0) this.playerSprite.texture = this.playerTextures[`attack_${this.frame % 2}`];
       else if (moving) this.playerSprite.texture = this.playerTextures[`walk_${this.frame % 4}`];

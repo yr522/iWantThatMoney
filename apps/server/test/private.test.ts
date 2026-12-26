@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
@@ -2076,6 +2076,33 @@ describe('plaza 2.5d', () => {
     c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: 4, x: 10.5, y: 445, facing: 1, moving: true }));
     await wait(80);
     assert.equal(c.of('pos_correct').at(-1).reason, 'coord');
+
+    c.ws.close();
+    await wait(50);
+  });
+
+  it('allows double-tap run speed at 10Hz without correction, but still rejects faster movement', async () => {
+    const map = FIELD_MAPS.solaris_plaza;
+    const stepWire = Math.round(map.walkSpeed * FIELD_RUN_SPEED_MULT * map.units * 0.1); // one 100 ms tick at run speed
+    const p = await newPlayer('달리기');
+    const c = await connect25D(p.cookie, await play(p.cookie));
+    const placeSeq = c.of('welcome')[0].placeSeq;
+    let seq = 0;
+    let x = 0;
+    let dir = 1;
+    const step = async (len: number) => {
+      x += dir * len;
+      if (x < 0 || x > len * 2) { dir = -dir; x += dir * len * 2; }
+      c.ws.send(JSON.stringify({ type: 'move', placeSeq, seq: ++seq, x, y: 400, facing: dir, moving: true }));
+      await wait(100);
+    };
+
+    for (let i = 0; i < 10; i++) await step(stepWire);
+    assert.equal(c.of('pos_correct').length, 0, 'run speed must not be pulled back');
+
+    // 2.5x the run speed, sustained: the budget runs out and the server refuses.
+    for (let i = 0; i < 12; i++) await step(Math.round(stepWire * 2.5));
+    assert.ok(c.of('pos_correct').some((m: any) => m.reason === 'speed'), 'much faster than running is a speed violation');
 
     c.ws.close();
     await wait(50);

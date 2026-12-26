@@ -20,6 +20,7 @@ import {
   findStandingPointForNodeWorld,
   getFieldGroundSample,
   getFieldGroundY,
+  getFieldMaxMoveSpeed,
   getLifeLicenses,
   type LifeSkillId,
   resolveFieldCameraAngleOverride,
@@ -36,6 +37,8 @@ import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { HeartWaveFx3D } from './heartWaveFx3D';
 import { MineFieldController } from './mineController';
+import { DoubleTapRunController, moveDirFromCode } from './runInput';
+import { RunDust } from './runDust';
 import { pictureUrl, TIMEOUT_MS } from './pictures';
 // Handed out together: whoever builds a field fetches its pictures first.
 export { fieldPictures } from './fieldPictures';
@@ -229,6 +232,9 @@ export class Field25DScene implements PlazaSceneController {
 
   private overlayEl: HTMLDivElement | null = null;
   private keys = new Set<string>();
+  private readonly runInput = new DoubleTapRunController();
+  private runLean = 0;
+  private runDust: RunDust | null = null;
   private clickTarget: { x: number; z: number } | null = null;
   /** Corners still to walk after `clickTarget`. */
   private route: { x: number; z: number }[] = [];
@@ -998,6 +1004,7 @@ export class Field25DScene implements PlazaSceneController {
       this.clickTarget = null;
       for (const k of this.keys) this.heldThrough.add(k);
       this.keys.clear();
+      this.runInput.reset();
       self.moving = false;
       this.mineCtrl?.cancelMining();
       this.fishingCtrl?.cancel(true);
@@ -1325,6 +1332,7 @@ export class Field25DScene implements PlazaSceneController {
 
   private clearHeldInput() {
     this.keys.clear();
+    this.runInput.reset();
     this.fishingCtrl?.setReelHeld(false);
     this.fishingCtrl?.setReelHeld(false, 'pointer');
     this.activePointers.clear();
@@ -1395,6 +1403,8 @@ export class Field25DScene implements PlazaSceneController {
       if (MOVE_KEYS.includes(e.code)) this.ranchCtrl.cancel();
     }
     this.keys.add(e.code);
+    const runDir = moveDirFromCode(e.code);
+    if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
   }
 
   private canUseMineKey(e: KeyboardEvent, target: HTMLElement | null): boolean {
@@ -1443,6 +1453,7 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.clickTarget = null;
     this.keys.clear();
+    this.runInput.reset();
     if (typeof res.faceX === 'number' && Math.abs(res.faceX - self.x) > 0.05) self.facing = res.faceX >= self.x ? 1 : -1;
     if (self.moving) {
       self.moving = false;
@@ -1492,6 +1503,7 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.clickTarget = null;
     this.keys.clear();
+    this.runInput.reset();
     if (self.moving) {
       self.moving = false;
       this.emitMoveSync(false);
@@ -1568,6 +1580,7 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.clickTarget = null;
     this.keys.clear();
+    this.runInput.reset();
     if (!self.moving) return;
     self.moving = false;
     this.emitMoveSync(false);
@@ -1576,6 +1589,7 @@ export class Field25DScene implements PlazaSceneController {
   private handleKeyUp(e: KeyboardEvent) {
     if (e.code === 'KeyZ') this.fishingCtrl?.setReelHeld(false);
     this.keys.delete(e.code);
+    this.runInput.onKeyUp(e.code);
     this.heldThrough.delete(e.code);
   }
 
@@ -2052,8 +2066,10 @@ export class Field25DScene implements PlazaSceneController {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dz -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dz += 1;
 
-    const speed = this.map.walkSpeed;
+    const walkSpeed = this.map.walkSpeed;
+    let speed = walkSpeed;
     if (dx !== 0 || dz !== 0) {
+      if (this.runInput.syncVelocity(dx, dz)) speed = getFieldMaxMoveSpeed(this.map);
       this.clickTarget = null;
       self.emote = null;
       const len = Math.hypot(dx, dz);
@@ -2063,6 +2079,7 @@ export class Field25DScene implements PlazaSceneController {
       if (dx !== 0) self.facing = dx > 0 ? 1 : -1;
       self.moving = true;
     } else if (this.clickTarget) {
+      this.runInput.stopRunning();
       const tx = this.clickTarget.x - self.x;
       const tz = this.clickTarget.z - self.z;
       const dist = Math.hypot(tx, tz);
@@ -2088,6 +2105,7 @@ export class Field25DScene implements PlazaSceneController {
         }
       }
     } else {
+      this.runInput.stopRunning();
       self.moving = false;
     }
 
@@ -2131,7 +2149,8 @@ export class Field25DScene implements PlazaSceneController {
         if (actor.bubbleTimer <= 0) actor.bubbleEl.style.display = 'none';
       }
 
-      actor.animTimer += dt * (actor.moving ? (actor.isCustomSprite ? 7.5 : 8) : 2.6);
+      const isSelfRunning = actor === this.selfActor && actor.moving && this.runInput.isRunning();
+      actor.animTimer += dt * (actor.moving ? (isSelfRunning ? 12.5 : actor.isCustomSprite ? 7.5 : 8) : 2.6);
       actor.frame = Math.floor(actor.animTimer);
 
       if (actor.isCustomSprite && this.customTextures) {
@@ -2172,6 +2191,13 @@ export class Field25DScene implements PlazaSceneController {
       const g = getFieldGroundSample(this.map, actor.x, actor.z);
       actor.groundY = g.y;
       actor.mesh.position.set(actor.x, g.y - (g.onRamp ? 0.05 : 0), actor.z);
+      if (actor === this.selfActor) {
+        const leanGoal = isSelfRunning ? -actor.facing * 0.065 : 0;
+        this.runLean += (leanGoal - this.runLean) * Math.min(1, dt * 12);
+        actor.mesh.rotation.z = Math.abs(this.runLean) < 0.0005 ? 0 : this.runLean;
+        if (isSelfRunning && !this.runDust) this.runDust = new RunDust(this.scene);
+        this.runDust?.update(dt, isSelfRunning, actor.x, g.y, actor.z, actor.facing);
+      }
       if (actor.heartFx) {
         actor.heartFx.group.visible = actor.visible;
         actor.heartFx.group.position.set(actor.x, g.y + actor.charHeight * 0.56, actor.z);
@@ -2379,6 +2405,8 @@ export class Field25DScene implements PlazaSceneController {
   private disposeResources() {
     if (this.disposed) return;
     this.disposed = true;
+    this.runDust?.dispose();
+    this.runDust = null;
     window.clearTimeout(this.contextLostTimer);
     this.contextLostTimer = 0;
     for (const actor of this.actors.values()) {

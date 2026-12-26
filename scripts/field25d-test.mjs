@@ -4,6 +4,7 @@ import {
   FIELD_MAPS,
   FIELD_MAX_BUDGET_SEC,
   FIELD_SPEED_SLACK,
+  getFieldMaxMoveSpeed,
   createFieldMoveState,
   decodeFieldCoord,
   encodeFieldCoord,
@@ -25,7 +26,8 @@ import {
 } from '../packages/shared/dist/index.js';
 
 const map = FIELD_MAPS.solaris_plaza;
-const MAX_RATE = map.walkSpeed * map.units * FIELD_SPEED_SLACK;
+// The server lets players run, so cheating starts above the running speed.
+const MAX_RATE = getFieldMaxMoveSpeed(map) * map.units * FIELD_SPEED_SLACK;
 
 let passed = 0;
 function check(name, fn) {
@@ -217,7 +219,7 @@ check('S02 sustained speed hack rejected', () => {
   let state = createFieldMoveState(map, -1500, 400, 0);
   let rejected = 0;
   for (let i = 1; i <= 20; i++) {
-    const targetX = state.x + 80; // 800 wire units/s > 450 * 1.2 = 540
+    const targetX = state.x + Math.round(MAX_RATE * 0.15); // half again as fast as allowed
     const res = validateFieldMoveStep(map, state, targetX, 400, i * 100);
     if (!res.ok && res.reason === 'speed') rejected++;
     else if (res.ok) state = res.next;

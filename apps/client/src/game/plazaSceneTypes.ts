@@ -6,7 +6,10 @@ import type { FishingHudSnapshot } from './fishingController';
 import type { FarmHost } from './farmTypes';
 import type { MinimapView } from './minimap';
 
-export type LightingMode = 'day' | 'sunset' | 'twilight';
+/** `auto` follows the clock of the game (dayCycle.ts); the others are held for photos. */
+export type LightingMode = 'auto' | 'day' | 'sunset' | 'twilight';
+/** The hour each held light stands for. */
+export const LIGHTING_HOURS: Record<Exclude<LightingMode, 'auto'>, number> = { day: 13, sunset: 20.9, twilight: 23.5 };
 
 /** A shared-gathering message in the order the server sent it. */
 export type GatherEvent =

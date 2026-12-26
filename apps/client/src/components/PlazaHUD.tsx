@@ -3,7 +3,6 @@ import { ChatLog } from './ChatLog';
 import { EventBanner } from './EventBanner';
 import type { PlazaEventId } from './plazaEvents';
 import {
-  Sun,
   Zap,
   Shirt,
   ShoppingBag,
@@ -46,6 +45,7 @@ import type { FieldMapDef, GatherActivity, LifeSkillId } from '@moratorium/share
 import type { MiningHudSnapshot } from '../game/mineController';
 import type { FishingHudSnapshot } from '../game/fishingController';
 import { MiniMap } from './MiniMap';
+import { PlazaDial } from './PlazaDial';
 import type { MinimapView } from '../game/minimap';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { UiIcon } from './GameIcon';
@@ -71,7 +71,6 @@ const LIFE_FIELDS: { id: LifeFieldId; label: string; short?: string; icon: React
 
 interface Props {
   profile: CharacterProfile;
-  worldLight: number;
   onlineCount: number;
   /** Missing in the public demo, which has no other players. */
   currentChannel?: number;
@@ -295,7 +294,6 @@ function isTypingTarget(el: Element | null): boolean {
 
 export const PlazaHUD: React.FC<Props> = ({
   profile,
-  worldLight,
   currentChannel,
   sunsetActive,
   innRoom,
@@ -387,11 +385,6 @@ export const PlazaHUD: React.FC<Props> = ({
   const cls = STARTER_CLASSES[profile.classId];
   const combatPower = useMemo(() => computeCombatPower(profile), [profile]);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, profile.maxExp)) * 100));
-
-  const extraMinutes = Math.floor(worldLight / 250);
-  const totalMins = 161 + extraMinutes;
-  const hrs = String(Math.floor(totalMins / 60)).padStart(2, '0');
-  const mins = String(totalMins % 60).padStart(2, '0');
 
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
   const menuHasAlert = claimableQuests > 0 || skillAlert || eventNotification || mailNotification;
@@ -552,6 +545,20 @@ export const PlazaHUD: React.FC<Props> = ({
     </form>
   );
 
+  const dial = (
+    <PlazaDial
+      gold={profile.gold}
+      starShards={profile.starShards}
+      sunsetActive={sunsetActive}
+      onTriggerSunset={inLifeField || innRoom ? undefined : onTriggerSunset}
+      currentChannel={currentChannel}
+      onOpenServer={onOpenServer}
+      mailNotification={mailNotification}
+      onOpenMail={onOpenMail}
+      onOpenSettings={onOpenSettings}
+    />
+  );
+
   return (
     <div ref={hudRootRef} className="ph-root pointer-events-none absolute inset-0 z-20 select-none">
       {/* ================= PC / landscape (≥ md) ================= */}
@@ -618,53 +625,21 @@ export const PlazaHUD: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Top-center: borrowed-day pill */}
+          {/* Top-center: only away from the town square, where you are and the way out */}
           {inLifeField ? (
-            <div className="ph-time ph-room-left ui-panel pointer-events-auto">
+            <div className="ph-place ui-panel pointer-events-auto">
               <span>{lifeFieldName}</span>
               <button type="button" onClick={onLeaveMine} style={{ minHeight: 44, minWidth: 44 }}>광장으로</button>
             </div>
           ) : innRoom ? (
-            <div className="ph-time ph-room-left ui-panel pointer-events-auto">
+            <div className="ph-place ui-panel pointer-events-auto">
               <span>{innRoom.room}호실 · <RoomLeft stay={innRoom} /></span>
               <button type="button" onClick={onLeaveInn}>나가기</button>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onTriggerSunset}
-              disabled={sunsetActive}
-              title="클릭하여 일몰 연출 보기"
-              className={`ph-time ui-panel pointer-events-auto ${sunsetActive ? 'is-sunset' : ''}`}
-            >
-              <Sun className="w-[15px] h-[15px]" />
-              <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
-            </button>
-          )}
+          ) : null}
 
-          {/* Top-right: currency + system */}
-          <div className="ph-sysbar ui-panel pointer-events-auto" role="toolbar" aria-label="재화와 시스템">
-            <span className="ph-sys-item" title="골드">
-              <Coins />
-              {profile.gold.toLocaleString()}G
-            </span>
-            <span className="ph-sys-item" title="별조각">
-              <Gem />
-              별조각 {profile.starShards.toLocaleString()}
-            </span>
-            {currentChannel && (
-              <button type="button" className="ph-sys-btn" onClick={onOpenServer} aria-label={`채널 CH.${currentChannel}, 채널 이동`}>
-                CH.{currentChannel}
-              </button>
-            )}
-            <button type="button" className="ph-sys-btn" onClick={onOpenMail} aria-label="우편" title="우편">
-              <Mail />
-              {mailNotification && <span className="ui-dot" />}
-            </button>
-            <button type="button" className="ph-sys-btn" onClick={onOpenSettings} aria-label="설정" title="설정">
-              <Settings />
-            </button>
-          </div>
+          {/* Top-right: sky, time, currency and system */}
+          <div className="ph-dial-spot">{dial}</div>
 
           {/* Right: minimap + content entry, the same in every field */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
@@ -829,83 +804,54 @@ export const PlazaHUD: React.FC<Props> = ({
       ) : (
         /* ================= MOBILE PORTRAIT (< md) ================= */
         <div className="text-ui-text">
-          {/* Top row: profile + time / channel */}
-          <div className="ph-mobile-top absolute inset-x-3 top-3 grid grid-cols-[1fr_92px] items-start gap-1.5">
-            <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto row-span-2 p-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-12 h-12 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
-                  <div className="scale-[0.95] translate-y-1">
+          {/* Top row: profile + dial, with the map and the event button under the dial */}
+          <div className="ph-mobile-top">
+            <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
+                  <div className="scale-[0.75] translate-y-1">
                     <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
                   </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-extrabold truncate leading-tight">
-                    <span className="mr-1">Lv.{profile.level}</span>
-                    {profile.nickname}
-                  </div>
-                  <div className="text-[12px] text-ui-text-2 truncate leading-tight mt-0.5">
-                    {profile.advancedClass ?? cls.name} · 전투력 <b className="text-ui-text tabular-nums">{combatPower.toLocaleString()}</b>
-                  </div>
-                  <div className="ui-track h-1 my-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct}>
-                    <span style={{ width: `${expPct}%` }} />
-                  </div>
-                  <div className="flex items-center gap-3 text-[12px] font-bold tabular-nums">
-                    <span className="flex items-center gap-1">
-                      <Coins className="w-3.5 h-3.5 text-ui-text-2" />
-                      {profile.gold.toLocaleString()}G
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Gem className="w-3.5 h-3.5 text-ui-text-2" />
-                      {profile.starShards}
-                    </span>
-                  </div>
-                  {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-mobile" />}
+                <div className="flex-1 min-w-0 text-[13px] font-extrabold leading-tight">
+                  <div>Lv.{profile.level}</div>
+                  <div className="truncate">{profile.nickname}</div>
                 </div>
               </div>
+              <div className="text-[12px] text-ui-text-2 leading-tight mt-1.5">
+                <div className="truncate">{profile.advancedClass ?? cls.name}</div>
+                <div className="truncate">전투력 <b className="text-ui-text tabular-nums">{combatPower.toLocaleString()}</b></div>
+              </div>
+              <div className="ui-track h-1 mt-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct} aria-valuemin={0} aria-valuemax={100}>
+                <span style={{ width: `${expPct}%` }} />
+              </div>
+              {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-mobile" />}
             </section>
-            {inLifeField ? (
-              <button
-                type="button"
-                onClick={onLeaveMine}
-                className="ui-panel pointer-events-auto min-h-[44px] px-2 rounded-full! text-[12px] font-extrabold leading-tight flex flex-col items-center justify-center cursor-pointer"
-                aria-label="광장으로 돌아가기"
-              >
-                <span className="text-[10.5px] font-semibold text-ui-text-2">{lifeFieldName}</span>
-                광장으로
-              </button>
-            ) : innRoom ? (
-              <button
-                type="button"
-                onClick={onLeaveInn}
-                className="pointer-events-auto h-[38px] rounded-full bg-ui-point text-ui-point-ink text-[12px] font-extrabold leading-tight whitespace-nowrap tabular-nums cursor-pointer"
-              >
-                나가기
-                <span className="block text-[10.5px] font-semibold"><RoomLeft stay={innRoom} /></span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onTriggerSunset}
-                disabled={sunsetActive}
-                className={`ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${
-                  sunsetActive ? 'border-ui-point! text-ui-point' : ''
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5 shrink-0" />
-                <span>{sunsetActive ? '일몰 임박' : `낮 ${hrs}:${mins}`}</span>
-              </button>
-            )}
-            {currentChannel && (
-              <button
-                type="button"
-                onClick={onOpenServer}
-                className="ui-panel pointer-events-auto h-[38px] px-3 rounded-full! text-[12px] font-bold flex items-center justify-center tabular-nums cursor-pointer"
-              >
-                CH.{currentChannel}
-              </button>
-            )}
-            {!innRoom && <MiniMap getView={getMinimap} className="col-start-2" />}
-            <EventBanner profile={profile} onOpen={onOpenEvents} compact className="col-start-2 ph-event-banner is-compact" />
+            <div className="ph-mobile-side">
+              {dial}
+              {inLifeField ? (
+                <button
+                  type="button"
+                  onClick={onLeaveMine}
+                  className="ui-panel pointer-events-auto min-h-[44px] px-2 rounded-full! text-[12px] font-extrabold leading-tight flex flex-col items-center justify-center cursor-pointer"
+                  aria-label="광장으로 돌아가기"
+                >
+                  <span className="text-[10.5px] font-semibold text-ui-text-2">{lifeFieldName}</span>
+                  광장으로
+                </button>
+              ) : innRoom ? (
+                <button
+                  type="button"
+                  onClick={onLeaveInn}
+                  className="pointer-events-auto h-[38px] rounded-full bg-ui-point text-ui-point-ink text-[12px] font-extrabold leading-tight whitespace-nowrap tabular-nums cursor-pointer"
+                >
+                  나가기
+                  <span className="block text-[10.5px] font-semibold"><RoomLeft stay={innRoom} /></span>
+                </button>
+              ) : null}
+              {!innRoom && <MiniMap getView={getMinimap} className="is-compact" />}
+              <EventBanner profile={profile} onOpen={onOpenEvents} compact className="ph-event-banner is-compact pointer-events-auto" />
+            </div>
           </div>
 
           {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}

@@ -40,6 +40,7 @@ export const ONCE_PER_PIXEL = {
 
 export class FieldShadows {
   private readonly materials = new Map<THREE.Texture, THREE.MeshBasicMaterial>();
+  private strength = 1;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -70,8 +71,22 @@ export class FieldShadows {
         );
       };
       this.materials.set(picture, mat);
+      this.fade(mat);
     }
     return mat;
+  }
+
+  private fade(mat: THREE.MeshBasicMaterial) {
+    mat.opacity = OPACITY * this.strength;
+    mat.alphaTest = mat.opacity * 0.5; // the cutoff is on picture times opacity
+  }
+
+  /** How dark the shadows are, 0..1: fainter when the sun is low or gone. */
+  setStrength(strength: number) {
+    const next = Math.max(0.05, strength);
+    if (Math.abs(next - this.strength) < 0.004) return;
+    this.strength = next;
+    for (const mat of this.materials.values()) this.fade(mat);
   }
 
   cast(picture: THREE.Texture, width: number, height: number, x: number, z: number, ground: ShadowGround): THREE.Mesh {

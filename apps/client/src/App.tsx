@@ -833,7 +833,6 @@ export function App({ online }: AppProps) {
           >
           <PlazaHUD
             profile={profile}
-            worldLight={worldLight}
             onlineCount={onlineCount}
             currentChannel={session ? currentChannel : undefined}
             wsConnected={wsConnected}

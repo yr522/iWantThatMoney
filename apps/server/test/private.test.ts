@@ -247,6 +247,7 @@ describe('character deletion', () => {
     assert.equal((await call('/api/me', { cookie: p.cookie })).body.character.profile.id, fresh.id);
     const joined = await connect(p.cookie, await play(p.cookie));
     assert.equal(joined.of('welcome').length, 1);
+    assert.ok(Math.abs(joined.of('welcome')[0].serverTime - Date.now()) < 60_000, 'the clock everyone shares the hour of the day by');
     await setBlocked(server.db, id, true, 5);
     assert.equal((await call('/api/me', { cookie: p.cookie })).status, 401, 'a reported character still leads to its account');
   });

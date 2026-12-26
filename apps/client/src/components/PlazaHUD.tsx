@@ -71,7 +71,6 @@ const LIFE_FIELDS: { id: LifeFieldId; label: string; short?: string; icon: React
 
 interface Props {
   profile: CharacterProfile;
-  worldLight: number;
   onlineCount: number;
   /** Missing in the public demo, which has no other players. */
   currentChannel?: number;
@@ -295,7 +294,6 @@ function isTypingTarget(el: Element | null): boolean {
 
 export const PlazaHUD: React.FC<Props> = ({
   profile,
-  worldLight,
   currentChannel,
   sunsetActive,
   innRoom,
@@ -551,7 +549,6 @@ export const PlazaHUD: React.FC<Props> = ({
     <PlazaDial
       gold={profile.gold}
       starShards={profile.starShards}
-      worldLight={worldLight}
       sunsetActive={sunsetActive}
       onTriggerSunset={inLifeField || innRoom ? undefined : onTriggerSunset}
       currentChannel={currentChannel}

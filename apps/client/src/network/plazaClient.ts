@@ -5,6 +5,7 @@ import type {
 import {
   DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
+import { setServerTime } from '../game/dayCycle';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
 import type { EndCode } from './online';
 
@@ -278,6 +279,7 @@ export class PlazaNetworkClient {
       this.welcomed = true;
       this.failures = 0;
       if (typeof data.worldResidualLight === 'number') this.cb.onWorldLightChange(data.worldResidualLight);
+      if (typeof data.serverTime === 'number') setServerTime(data.serverTime);
       const meta = this.readPlaceMeta(data);
       const roomNow = (data.room as InnRental | undefined)?.room ?? 0;
       this.applyPlaceMeta(meta, roomNow > 0);

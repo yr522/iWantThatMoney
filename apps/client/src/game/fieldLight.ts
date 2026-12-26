@@ -46,6 +46,28 @@ export interface PatchOptions {
   glow?: number;
   /** The sun catches the edge that faces it (see setRim). For upright pictures. */
   rim?: boolean;
+  /** Keeps the exact colours of the picture in full light, without the soft roll-off. */
+  plain?: boolean;
+  /** Warm bright parts of the picture (windows, lanterns, fire) shine by themselves as far as `shine` says. */
+  windows?: boolean;
+  /** Far scenery: takes the colour of `haze` and keeps only its shades. */
+  far?: boolean;
+}
+
+/** What the hour changes in `update`. */
+export interface LightHour {
+  /** On the main light, where it is not the same as on the rest. */
+  key?: THREE.Color;
+  /** Strength of the lamps. */
+  lamps?: number;
+  /** Added to the glow around the player. */
+  lantern?: number;
+  /** On the least light of things with `glow`. */
+  glow?: number;
+  /** Colour of the air before far scenery, and how much it covers, 0..1. */
+  haze?: { color: THREE.Color; cover: number };
+  /** How far painted windows and lanterns shine, 0..1. */
+  shine?: number;
 }
 
 const DEFAULT_ATMOSPHERE: FloorAtmosphere = { canopy: 0, clouds: 0, caustics: 0, causticColor: '#6fd0ff', lantern: 0.5, lanternColor: '#ffd9a0' };
@@ -103,9 +125,17 @@ uniform vec4 uRoom;
 uniform vec2 uShift;
 #ifdef FIELD_GLOW
 uniform float uGlow;
+uniform float uGlowPower;
 #endif
 #ifdef FIELD_CAP
 uniform float uCap;
+#endif
+#ifdef FIELD_FAR
+uniform vec3 uHaze;
+uniform float uHazeCover;
+#endif
+#ifdef FIELD_WINDOWS
+uniform float uShine;
 #endif
 #ifdef FIELD_RIM
 uniform vec2 uRimWay;
@@ -167,15 +197,30 @@ if (vFieldPos.x < uRoom.x || vFieldPos.z < uRoom.y || vFieldPos.x > uRoom.z || v
 #endif
 vec3 fieldLit = fieldLight(vFieldPos);
 #ifdef FIELD_GLOW
-fieldLit = max(fieldLit, vec3(uGlow));
+fieldLit = max(fieldLit, vec3(uGlow * uGlowPower));
 #endif
 #ifdef FIELD_CAP
 fieldLit = mix(fieldLit, vec3(dot(fieldLit, vec3(0.333))), 0.35);
 fieldLit *= min(1.0, uCap / max(fieldLit.r, max(fieldLit.g, fieldLit.b)));
 #endif
+#ifdef FIELD_WINDOWS
+{
+  vec3 own = diffuseColor.rgb;
+  float warm = smoothstep(0.42, 0.72, own.r) * smoothstep(0.1, 0.3, own.g) * smoothstep(0.3, 0.55, own.r - own.b);
+  fieldLit = max(fieldLit, vec3(1.0, 0.94, 0.82) * warm * uShine);
+}
+#endif
+#ifdef FIELD_FAR
+vec3 hazed = uHaze * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 2.4;
+#endif
 diffuseColor.rgb *= fieldLit;
+#ifdef FIELD_FAR
+diffuseColor.rgb = mix(diffuseColor.rgb, hazed, uHazeCover);
+#endif
+#ifndef FIELD_PLAIN
 // Bright spots roll off softly instead of clipping to flat white.
 diffuseColor.rgb = mix(diffuseColor.rgb, 1.0 - exp(-diffuseColor.rgb * 1.35), 0.55);
+#endif
 #ifdef FIELD_RIM
 {
   // Where a step towards the sun leaves the picture, its light catches the edge.
@@ -259,6 +304,10 @@ const fieldUniforms = (lamps: number, noise: THREE.DataTexture) => ({
   uShift: { value: new THREE.Vector2() },
   uRimWay: { value: new THREE.Vector2(0, 0.03) },
   uRimColor: { value: new THREE.Color(0, 0, 0) },
+  uShine: { value: 0 },
+  uHaze: { value: new THREE.Color(0, 0, 0) },
+  uHazeCover: { value: 0 },
+  uGlowPower: { value: 1 },
 });
 
 const AIM = new THREE.Vector3();
@@ -282,6 +331,7 @@ export class FieldLight {
   /** Where x = 0 of the lamps lies now, when they move with the ground. */
   private lampsX = 0;
   private keyBase = new THREE.Color();
+  private lanternBase = 0;
   private ambientBase = new THREE.Color();
 
   /** Lights a basic material. Call once per material, before its first use. */
@@ -303,6 +353,9 @@ export class FieldLight {
     if (o.glow) defines.FIELD_GLOW = '';
     if (o.cap) defines.FIELD_CAP = '';
     if (o.rim) defines.FIELD_RIM = '';
+    if (o.plain) defines.FIELD_PLAIN = '';
+    if (o.far) defines.FIELD_FAR = '';
+    if (o.windows) defines.FIELD_WINDOWS = '';
     mat.defines = { ...mat.defines, ...defines };
     const own = { uSway: { value: o.sway ?? 0 }, uGlow: { value: o.glow ?? 0 }, uCap: { value: o.cap ?? 0 } };
     mat.onBeforeCompile = (shader) => {
@@ -421,6 +474,7 @@ export class FieldLight {
     this.ambientBase.set(mood.ambient);
     this.keyBase.set(mood.key).multiplyScalar(mood.keyStrength);
     this.uniforms.uAir.value.set(a.canopy, a.clouds, a.caustics, a.lantern);
+    this.lanternBase = a.lantern;
     this.uniforms.uCausticColor.value.set(a.causticColor);
     this.uniforms.uLanternColor.value.set(a.lanternColor);
   }
@@ -458,12 +512,22 @@ export class FieldLight {
     this.lastSortZ = Infinity;
   }
 
-  update(time: number, player: { x: number; y: number; z: number }, tint: THREE.Color) {
+  update(time: number, player: { x: number; y: number; z: number }, tint: THREE.Color, hour: LightHour = {}) {
     const u = this.uniforms;
+    const lampPower = hour.lamps ?? 1;
     u.uTime.value = time;
     u.uPlayer.value.set(player.x, player.y, player.z);
     u.uAmbient.value.copy(this.ambientBase).multiply(tint);
-    u.uKey.value.copy(this.keyBase).multiply(tint);
+    u.uKey.value.copy(this.keyBase).multiply(hour.key ?? tint);
+    u.uAir.value.w = this.lanternBase + (hour.lantern ?? 0);
+    u.uShine.value = hour.shine ?? 0;
+    u.uHazeCover.value = hour.haze?.cover ?? 0;
+    if (hour.haze) u.uHaze.value.copy(hour.haze.color);
+    u.uGlowPower.value = hour.glow ?? 1;
+    if (lampPower < 0.005) {
+      u.uLampsLit.value = 0;
+      return;
+    }
     let near: Lamp[];
     if (this.lamps.length <= this.lampCount) {
       near = this.lamps;
@@ -483,7 +547,7 @@ export class FieldLight {
       const l = near[i];
       const wave = l.def.flicker ? 0.88 + 0.08 * Math.sin(time * 9 + l.phase) + 0.06 * Math.sin(time * 23.7 + l.phase * 3) : 0.95 + 0.05 * Math.sin(time * 1.4 + l.phase);
       u.uLampPos.value[i].set(l.x + this.lampsX, l.y, l.z, l.def.r);
-      u.uLampColor.value[i].copy(l.color).multiplyScalar((l.def.i ?? 1) * wave * 1.25);
+      u.uLampColor.value[i].copy(l.color).multiplyScalar((l.def.i ?? 1) * wave * 1.25 * lampPower);
     }
   }
 

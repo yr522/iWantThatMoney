@@ -97,14 +97,21 @@
 .pd-dusk-1 { fill: var(--sky-dusk-1); }
 .pd-dusk-2 { fill: var(--sky-dusk-2); }
 .pd-dusk-3 { fill: var(--sky-dusk-3); }
+.pd-night-1 { fill: var(--sky-night-1); }
+.pd-night-2 { fill: var(--sky-night-2); }
+.pd-night-3 { fill: var(--sky-night-3); }
 .pd-star, .pd-sun-disc { fill: var(--sky-sun); }
+.pd-moon { fill: var(--sky-moon); }
 .pd-sun-halo { fill: var(--sky-sun); opacity: 0.35; }
 .pd-cloud-far { fill: var(--sky-cloud-2); }
 .pd-cloud-near { fill: var(--sky-cloud-1); }
-.pd-dusk { opacity: 0; }
+.pd-cloud-night { fill: var(--sky-night-2); }
+.pd-warm, .pd-night, .pd-cloud-night, .pd-orb { transition: opacity 2s linear, transform 2s linear; }
 /* Same beats as the sunset over the plaza (Field25DScene.updateLightingAndSunset): the sun is pulled
    down from 3.0s to 6.2s, it stays dark until 9.5s, and the day is back at 11.5s. */
-.is-sunset .pd-dusk { animation: pd-dusk 11.5s linear both; }
+.is-sunset .pd-warm { animation: pd-warm 11.5s linear both; }
+.is-sunset .pd-night { animation: pd-night 11.5s linear both; }
 .is-sunset .pd-sun { animation: pd-sun 11.5s linear both; }
-@keyframes pd-dusk { 0% { opacity: 0; } 26% { opacity: 0.45; } 54%, 83% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes pd-sun { 0%, 26% { transform: none; } 54%, 83% { transform: translateY(66px); } 100% { transform: none; } }
+@keyframes pd-warm { 0% { opacity: 0; } 26%, 90% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pd-night { 0%, 26% { opacity: 0; } 54%, 83% { opacity: 1; } 95%, 100% { opacity: 0; } }
+@keyframes pd-sun { 0%, 26% { transform: none; } 54%, 83% { transform: translateY(80px); } 100% { transform: none; } }

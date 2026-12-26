@@ -822,7 +822,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (running) snapshot.fighting = true;
     const party = running && { ...running.view, ...(running.self && { self: running.self }) };
     send(player, JSON.stringify({
-      type: 'welcome', worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
+      type: 'welcome', serverTime: Date.now(), worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
     }));
     sendGatherSync(player);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Camera, Download, Sun, Sunset, Moon } from 'lucide-react';
+import { X, Camera, Download, Sun, Sunset, Moon, Clock } from 'lucide-react';
 import type { CharacterProfile, EmoteId } from '@moratorium/shared';
 import type { LightingMode } from '../game/PlazaScene';
 import { renderShareCardPng } from '../game/avatarRenderer';
@@ -21,7 +21,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
   onEmote,
   onCaptureCanvas,
 }) => {
-  const [lighting, setLighting] = useState<LightingMode>('day');
+  const [lighting, setLighting] = useState<LightingMode>('auto');
   const [zoom, setZoom] = useState(1.25);
 
   const handleLight = (m: LightingMode) => {
@@ -59,7 +59,7 @@ export const PhotoModeOverlay: React.FC<Props> = ({
         <button
           onClick={() => {
             onZoomChange(1);
-            onLightingChange('day');
+            onLightingChange('auto');
             onClose();
           }}
           className="pointer-events-auto fantasy-hud-pill px-3.5 py-2 rounded-xl text-xs font-extrabold text-[#2A231D] flex items-center gap-1 cursor-pointer"
@@ -72,9 +72,10 @@ export const PhotoModeOverlay: React.FC<Props> = ({
         {/* Lighting */}
         <div className="flex items-center gap-1">
           {[
+            { id: 'auto' as LightingMode, label: '지금', icon: <Clock className="w-3.5 h-3.5" /> },
             { id: 'day' as LightingMode, label: '낮', icon: <Sun className="w-3.5 h-3.5" /> },
             { id: 'sunset' as LightingMode, label: '노을', icon: <Sunset className="w-3.5 h-3.5" /> },
-            { id: 'twilight' as LightingMode, label: '황혼', icon: <Moon className="w-3.5 h-3.5" /> },
+            { id: 'twilight' as LightingMode, label: '밤', icon: <Moon className="w-3.5 h-3.5" /> },
           ].map((l) => (
             <button
               key={l.id}

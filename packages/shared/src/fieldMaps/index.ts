@@ -37,7 +37,7 @@ function lifeField(o: LifeFieldOptions): { map: FieldMapDef; parts: ReturnType<t
   const mood = o.layout.floors[0].mood;
   const base = { sky: hexNumber(mood.sky), fog: hexNumber(mood.fog) };
   const lighting: FieldLightingDef = {
-    day: { ...base, tint: 0xffffff }, sunset: { ...base, tint: 0xffe0c0 }, twilight: { ...base, tint: 0xb6c6dc },
+    day: base,
     fogNear: o.fog[0], fogFar: o.fog[1], hasSunsetHand: false,
   };
   const { minX, maxX, minZ, maxZ } = parts.bounds;

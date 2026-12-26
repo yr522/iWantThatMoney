@@ -6,6 +6,7 @@ import {
   CELL_WALK, WARP_RANGE, floorIndexAt, warpNear, WARP_STEP_IN, type CompiledFieldLayout, type CompiledFloor,
 } from '@moratorium/shared';
 import { FLOOR_LOOKS, type FloorLook } from './fieldAtmosphere';
+import { NO_SKY, type DayLook } from './dayLook';
 import { FieldLight, type PatchOptions } from './fieldLight';
 import { FieldParticles } from './fieldParticles';
 import { buildFloor, type BuiltFloor } from './fieldTerrain';
@@ -101,7 +102,8 @@ export class FieldFloors {
   private readonly plantMats = new Map<string, THREE.MeshBasicMaterial>();
   private readonly textureLoader = new THREE.TextureLoader();
   private readonly labels: { el: HTMLDivElement; x: number; y: number; z: number; floor: number; vis?: boolean; tx?: string }[] = [];
-  private pulsing: { mat: THREE.MeshBasicMaterial; base: number; phase: number }[] = [];
+  /** `by`: what the hour does to it under the open sky. */
+  private pulsing: { mat: THREE.MeshBasicMaterial; base: number; phase: number; by?: 'sun' | 'lamp' }[] = [];
   private armed = false;
   private askedAt = 0;
   private newcomerDirty = true;
@@ -150,6 +152,11 @@ export class FieldFloors {
 
   get mood() {
     return this.layout.floors[Math.max(0, this.index)].def.mood;
+  }
+
+  /** The light of the hour on this floor. */
+  hourOf(look: DayLook): DayLook {
+    return this.floors[this.index]?.look.openSky ? look : NO_SKY;
   }
 
   floorAt(x: number, z: number): number {
@@ -235,16 +242,16 @@ export class FieldFloors {
     };
     this.plant(built, add);
 
-    const glow = (map: THREE.Texture, color: THREE.ColorRepresentation, opacity: number, pulse = true) => {
+    const glow = (map: THREE.Texture, color: THREE.ColorRepresentation, opacity: number, by?: 'sun' | 'lamp') => {
       const mat = this.own(new THREE.MeshBasicMaterial({ map, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
-      if (pulse) this.pulsing.push({ mat, base: opacity, phase: this.pulsing.length * 1.7 });
+      this.pulsing.push({ mat, base: opacity, phase: this.pulsing.length * 1.7, by });
       return mat;
     };
     for (const l of f.def.lights ?? []) {
       const x = l.x + f.def.originX;
       const z = l.z + f.def.originZ;
       const size = Math.min(5, l.r * 0.62);
-      const m = add(new THREE.Mesh(this.plane, glow(this.halo, l.color, 0.26 * Math.min(1.3, l.i ?? 1))));
+      const m = add(new THREE.Mesh(this.plane, glow(this.halo, l.color, 0.26 * Math.min(1.3, l.i ?? 1), 'lamp')));
       m.position.set(x, l.y ?? this.heightAt(x, z) + 1.6, z + 0.12);
       m.scale.set(size, size, 1);
       m.renderOrder = 4;
@@ -262,7 +269,7 @@ export class FieldFloors {
         if (spots.every(([a, b]) => Math.hypot(a - x, b - z) > 5)) spots.push([x, z]);
       }
       spots.forEach(([x, z], n) => {
-        const m = add(new THREE.Mesh(this.standing, glow(this.shaft, look.beamColor ?? '#fff0c0', 0.17)));
+        const m = add(new THREE.Mesh(this.standing, glow(this.shaft, look.beamColor ?? '#fff0c0', 0.17, 'sun')));
         m.position.set(x, this.heightAt(x, z), z);
         m.rotation.z = -0.32;
         m.scale.set(1.6 + hash2(n, 3, 77) * 1.8, 9.5, 1);
@@ -352,13 +359,16 @@ export class FieldFloors {
     return warpNear(this.layout, x, z, id)?.to ?? null;
   }
 
-  update(time: number, player: { x: number; y: number; z: number }, tint: THREE.Color) {
+  update(time: number, player: { x: number; y: number; z: number }, dayLook: DayLook) {
     this.lightNewcomers();
-    this.light.update(time, player, tint);
+    const look = this.hourOf(dayLook);
+    // Lamps burn all day in the fields, set to be seen in sunlight: at full strength they would undo the night.
+    this.light.update(time, player, look.ambient, { key: look.key, lamps: 1 - look.night * 0.4, lantern: look.night * 0.3, glow: 1 - look.night * 0.4 });
     const mood = this.mood;
-    this.air.set(mood.key).multiplyScalar(0.35 + mood.keyStrength * 0.65).multiply(tint);
+    this.air.set(mood.key).multiplyScalar(0.35 + mood.keyStrength * 0.65).multiply(look.key);
     this.particles.update(time, player, this.air);
-    for (const p of this.pulsing) p.mat.opacity = p.base * (0.86 + 0.14 * Math.sin(time * 1.6 + p.phase));
+    const by = { sun: 1 - look.night, lamp: 1 + look.night * 0.8 };
+    for (const p of this.pulsing) p.mat.opacity = p.base * (p.by ? by[p.by] : 1) * (0.86 + 0.14 * Math.sin(time * 1.6 + p.phase));
   }
 
   projectOverlay(project: ProjectFn, cssW: number, cssH: number, player: { x: number; z: number }) {

@@ -4,6 +4,7 @@ import type { Database } from './db/client.js';
 import { characterArt, characters } from './db/schema.js';
 import { releasePlots } from './farm.js';
 import { endRentals } from './inn.js';
+import { removeAnimalsOf } from './ranch.js';
 
 /** An account may delete once in this time. Counted from the stored deletions, so a server restart changes nothing. */
 const DELETE_AGAIN_MIN = 60;
@@ -11,7 +12,7 @@ const DELETE_AGAIN_MIN = 60;
 /**
  * Takes the character away from its account, which can then make a new one. The row stays: letters it sent still wait
  * in other inboxes and reports name it. Without an account and a nickname key no sign-in, letter or name check finds
- * it any more. What it held of the shared world (farm plots, inn room) is free again.
+ * it any more. What it held of the shared world (farm plots, ranch animals, inn room) is free again.
  *
  * `characterId` is the one the player was looking at, so a repeated request can never delete the next character.
  */
@@ -35,6 +36,7 @@ export function deleteCharacter(
     }
     // Plots before the character: the farm sweep locks a plot and then writes its owner a letter, which needs the character.
     await releasePlots(tx, current.id);
+    await removeAnimalsOf(tx, current.id);
     await endRentals(tx, current.id);
     await tx.delete(characterArt).where(eq(characterArt.characterId, current.id));
     // Changing the key locks out letters: one being sent here either landed before or finds nobody.

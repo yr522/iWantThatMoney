@@ -29,6 +29,7 @@ import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { ClassReselectModal } from './components/ClassReselectModal';
 import { PlazaHUD } from './components/PlazaHUD';
+import { RanchKeeperModal } from './components/RanchKeeperModal';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
@@ -63,6 +64,7 @@ import type { GameCore, ScreenMode } from './app/core';
 import { useCombatUiHidden } from './app/useCombatUiHidden';
 import { useGameScenes } from './app/useGameScenes';
 import { useHunting } from './app/useHunting';
+import { useRanch } from './app/useRanch';
 import { usePlazaPlace } from './app/usePlazaPlace';
 import { STORAGE_PROFILE_KEY, STORAGE_QUESTS_KEY, STORAGE_WORLD_LIGHT_KEY, loadProfile, masterPreview } from './app/localSave';
 import { useCharacterActions } from './app/useCharacterActions';
@@ -82,6 +84,7 @@ const NPC_ACTION_LABEL: Record<string, string> = {
   mail: '우편 확인',
   bossRaid: '보스 레이드',
   inn: '방 빌리기',
+  ranch: '목장 일 보기',
 };
 
 const STORAGE_CHANNEL_KEY = 'moratorium_channel';
@@ -295,6 +298,8 @@ export function App({ online }: AppProps) {
   const place = usePlazaPlace(core, { netRef, plazaSceneRef, plazaReadyRef, setChats, setInnOpen, setSelectedPlayer, setPhotoMode });
   const { innRoom, activeFieldId } = place;
 
+  const ranch = useRanch(core, { activeFieldId, netRef, plazaSceneRef, handleLifeExp });
+
   /** After a farm write on the private server: the server's character replaces the local one (letters stay local). */
   const applyFarmOutcome = (r: FarmOutcome) => {
     setProfile((prev) => (prev ? { ...prev, ...r.profile, letters: prev.letters } : prev));
@@ -399,6 +404,7 @@ export function App({ online }: AppProps) {
         setInn({ rooms: list.map((r) => ({ ...r, endsAt: now + r.msLeft })), rentAt: waitMs > 0 ? now + waitMs : 0 });
       },
       onInnRefused: setInnRefusal,
+      onRanch: ranch.receive,
       onFieldRefused: place.handleFieldRefused,
       onPlace: place.handlePlace,
       onPosCorrect: (correction) => plazaSceneRef.current?.applyServerPosition(correction),
@@ -509,13 +515,14 @@ export function App({ online }: AppProps) {
       getProfile: () => profile!,
       patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
     },
+    ranch: ranch.host,
     onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
     onEmoteClear: () => netRef.current?.sendEmote(null),
     onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {
       setPhotoMode(false);
       setNpcTalk({ ...npc, actionLabel: NPC_ACTION_LABEL[npc.action] ?? '열기' });
     },
-    onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn' | 'leave_mine') => {
+    onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn' | 'ranch' | 'leave_mine') => {
       setPhotoMode(false);
       switch (action) {
         case 'quest':
@@ -548,6 +555,9 @@ export function App({ online }: AppProps) {
           break;
         case 'inn':
           setInnOpen(true);
+          break;
+        case 'ranch':
+          ranch.setKeeperOpen(true);
           break;
         case 'leave_mine':
           place.handleLeaveLifeField();
@@ -596,6 +606,7 @@ export function App({ online }: AppProps) {
     bossLobbyOpen ||
     dungeonSelectOpen ||
     innOpen ||
+    ranch.keeperOpen ||
     eventOpen !== null ||
     Boolean(selectedPlayer);
   plazaModalOpenRef.current = plazaModalOpen;
@@ -617,6 +628,7 @@ export function App({ online }: AppProps) {
         setBossLobbyOpen(false);
         setDungeonSelectOpen(false);
         setInnOpen(false);
+        ranch.setKeeperOpen(false);
         setEventOpen(null);
         setSelectedPlayer(null);
       }
@@ -888,6 +900,13 @@ export function App({ online }: AppProps) {
             activeFieldId={activeFieldId}
             miningHud={place.miningHud}
             fishingHud={place.fishingHud}
+            ranch={{
+              hud: ranch.hud,
+              onDeed: () => plazaSceneRef.current?.triggerRanchDeed?.(),
+              onGather: () => plazaSceneRef.current?.gatherAnimals?.(),
+              onDropSack: () => plazaSceneRef.current?.dropSack?.(),
+              onTakeSack: (feed) => plazaSceneRef.current?.takeSack?.(feed),
+            }}
             getMinimap={() => plazaSceneRef.current?.getMinimap() ?? null}
             onEnterLifeField={place.handleEnterLifeField}
             onLeaveMine={place.handleLeaveLifeField}
@@ -981,6 +1000,17 @@ export function App({ online }: AppProps) {
           onStartRoom={() => netRef.current?.startRoom()}
           onCancelMatch={hunting.cancelMatch}
           onClose={() => setDungeonSelectOpen(false)}
+        />
+      )}
+
+      {ranch.alert && <div key={ranch.alert.id} className="rn-alert" role="alert">{ranch.alert.text}</div>}
+      {ranch.keeperOpen && (
+        <RanchKeeperModal
+          profile={profile}
+          mirror={ranch.mirror}
+          backend={ranch.backend}
+          mayAct={() => mayDo('ranch')}
+          onClose={() => ranch.setKeeperOpen(false)}
         />
       )}
 

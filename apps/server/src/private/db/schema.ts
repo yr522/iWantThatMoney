@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import type { ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, ReportReason } from '@moratorium/shared';
+import type {
+  ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, RanchFeedId, RanchHelper, RanchNews, RanchRecord, RanchSpeciesId, ReportReason,
+} from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
 export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt' | 'huntPaid'> & {
@@ -158,7 +160,7 @@ export const worldState = pgTable(
   (t) => [check('world_state_value_check', sql`${t.value} between 0 and 9007199254740991`)],
 );
 
-/** Answers to farm writes by client-chosen `actionId`, so a retried request never runs twice. */
+/** Answers to farm and ranch writes by client-chosen `actionId`, so a retried request never runs twice. */
 export const farmActions = pgTable(
   'farm_actions',
   {
@@ -211,6 +213,59 @@ export const farmTiles = pgTable(
     check('farm_tiles_counts_check', sql`${t.failCount} >= 0 and ${t.waterCount} >= 0`),
   ],
 );
+
+/**
+ * The one shared ranch (docs/35). Its row is the lock of everything in it, and `version` tells a server whether what it
+ * keeps in memory is still what is stored. Nothing ticks: `at` is the moment up to which it has been worked out.
+ */
+export const ranchWorld = pgTable(
+  'ranch_world',
+  {
+    id: integer('id').primaryKey(),
+    version: integer('version').notNull().default(1),
+    at: at('at').notNull(),
+    /** Set while the operator has stopped the ranch (`admin ranch pause`). */
+    pausedAt: at('paused_at'),
+    /** Portions in each trough. */
+    food: jsonb('food').$type<Record<RanchFeedId, number>>().notNull(),
+  },
+  (t) => [check('ranch_world_one_check', sql`${t.id} = 1`)],
+);
+
+/** Everybody's animals. The columns are the fields of shared `RanchAnimal`; where an animal stands is never stored. */
+export const ranchAnimals = pgTable(
+  'ranch_animals',
+  {
+    id: uuid('id').primaryKey(),
+    ownerId: uuid('owner_id').notNull().references(() => characters.id),
+    species: text('species').$type<RanchSpeciesId>().notNull(),
+    name: text('name').notNull(),
+    fullUntil: at('full_until').notNull(),
+    meals: integer('meals').notNull(),
+    grown: integer('grown').notNull(),
+    grownAt: at('grown_at').notNull(),
+    need: integer('need').notNull(),
+    harvests: integer('harvests').notNull(),
+    /** Bit 0 and 1: the first and second wish of this harvest were answered. */
+    cared: integer('cared').notNull(),
+    helpers: jsonb('helpers').$type<RanchHelper[]>().notNull(),
+    boughtAt: at('bought_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('ranch_animals_owner_idx').on(t.ownerId),
+    check('ranch_animals_counts_check', sql`${t.meals} >= 0 and ${t.grown} >= 0 and ${t.need} > 0 and ${t.harvests} >= 0 and ${t.cared} between 0 and 3`),
+  ],
+);
+
+/** What a character's ranch days left behind: retired animals, and what happened while away. */
+export const ranchKeepers = pgTable('ranch_keepers', {
+  characterId: uuid('character_id').primaryKey().references(() => characters.id),
+  retired: integer('retired').notNull().default(0),
+  /** Portions poured that have not made up a whole reward yet. */
+  poured: integer('poured').notNull().default(0),
+  records: jsonb('records').$type<RanchRecord[]>().notNull().default([]),
+  news: jsonb('news').$type<RanchNews[]>().notNull().default([]),
+});
 
 /** Every time someone rented a room of the inn. A room is taken while `endsAt` lies ahead. */
 export const innRentals = pgTable(

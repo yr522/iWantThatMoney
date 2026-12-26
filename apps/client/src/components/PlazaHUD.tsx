@@ -38,12 +38,15 @@ import {
   Sprout,
   Fish,
   BookMarked,
+  PawPrint,
 } from 'lucide-react';
 import type { CharacterProfile, ChatMessage, EmoteId, FieldMapId, QuestState } from '@moratorium/shared';
 import { STARTER_CLASSES, FIELD_MAPS, computeCombatPower, maxLifeExpForLevel, gatherPowerForLifeLevel, getLifeLicenses, lifeLicenseGrade, LIFE_SKILLS, questsOfPeriod, LIFE_MAX_LEVEL } from '@moratorium/shared';
-import type { FieldMapDef, GatherActivity, LifeSkillId } from '@moratorium/shared';
+import type { FieldMapDef, GatherActivity, LifeSkillId, RanchFeedId } from '@moratorium/shared';
 import type { MiningHudSnapshot } from '../game/mineController';
 import type { FishingHudSnapshot } from '../game/fishingController';
+import type { RanchHudSnapshot } from '../game/ranchTypes';
+import { RanchDock, RanchPanel } from './RanchHud';
 import { MiniMap } from './MiniMap';
 import { PlazaDial } from './PlazaDial';
 import type { MinimapView } from '../game/minimap';
@@ -64,9 +67,10 @@ const RoomLeft: React.FC<{ stay: InnStay }> = ({ stay }) => <>{formatLeft(Math.m
 type LifeFieldId = Exclude<FieldMapId, 'solaris_plaza'>;
 const LIFE_FIELDS: { id: LifeFieldId; label: string; short?: string; icon: React.ReactNode }[] = [
   { id: 'solaris_mine', label: '채굴 광산', short: '광산', icon: <Pickaxe /> },
-  { id: 'solaris_lumber', label: '벌목장', icon: <Trees /> },
+  { id: 'solaris_lumber', label: '벌목장', short: '벌목', icon: <Trees /> },
   { id: 'solaris_farm', label: '농장', icon: <Sprout /> },
-  { id: 'solaris_fishing', label: '낚시터', icon: <Fish /> },
+  { id: 'solaris_fishing', label: '낚시터', short: '낚시', icon: <Fish /> },
+  { id: 'solaris_ranch', label: '목장', icon: <PawPrint /> },
 ];
 
 interface Props {
@@ -113,6 +117,8 @@ interface Props {
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
   fishingHud: FishingHudSnapshot | null;
+  /** Only on the ranch. */
+  ranch: { hud: RanchHudSnapshot | null; onDeed: () => void; onGather: () => void; onDropSack: () => void; onTakeSack: (feed: RanchFeedId) => void };
   getMinimap: () => MinimapView | null;
   onEnterLifeField: (fieldId: LifeFieldId) => void;
   onLeaveMine: () => void;
@@ -328,6 +334,7 @@ export const PlazaHUD: React.FC<Props> = ({
   activeFieldId,
   miningHud,
   fishingHud,
+  ranch,
   getMinimap,
   onEnterLifeField,
   onLeaveMine,
@@ -341,7 +348,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
-  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : null);
+  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : inLifeField && activeFieldId === 'solaris_ranch' ? 'ranching' : null);
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
   /** The licence the 생활 면허 button opens on: the field's own, or mining in the plaza. */
   const licenseSkill: LifeSkillId = lifeSkill ?? 'mining';
@@ -601,6 +608,7 @@ export const PlazaHUD: React.FC<Props> = ({
               </div>
               {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-pc" />}
             </section>
+            <RanchPanel hud={ranch.hud} />
             {!compactHud && (
               <section className="ph-quest ui-panel" aria-label="퀘스트 트래커">
                 <button type="button" className="ph-quest-head" onClick={onOpenQuests} aria-label="퀘스트 창 열기">
@@ -644,6 +652,7 @@ export const PlazaHUD: React.FC<Props> = ({
           {/* Right: minimap + content entry, the same in every field */}
           {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
           {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
+          <RanchDock {...ranch} className="is-pc" />
           <div className="ph-right">
             {!innRoom && <MiniMap getView={getMinimap} />}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
@@ -806,27 +815,30 @@ export const PlazaHUD: React.FC<Props> = ({
         <div className="text-ui-text">
           {/* Top row: profile + dial, with the map and the event button under the dial */}
           <div className="ph-mobile-top">
-            <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
-                  <div className="scale-[0.75] translate-y-1">
-                    <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+            <div className="ph-mobile-left">
+              <section aria-label="캐릭터 정보" className="ph-mobile-profile ui-panel pointer-events-auto">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 shrink-0 rounded-[9px] bg-ui-sunken border border-ui-line overflow-hidden flex items-center justify-center">
+                    <div className="scale-[0.75] translate-y-1">
+                      <AvatarPreviewCanvas appearance={profile.appearance} scale={1.2} state="idle" />
+                    </div>
+                  </div>
+                  <div className="flex-1 min-w-0 text-[13px] font-extrabold leading-tight">
+                    <div>Lv.{profile.level}</div>
+                    <div className="truncate">{profile.nickname}</div>
                   </div>
                 </div>
-                <div className="flex-1 min-w-0 text-[13px] font-extrabold leading-tight">
-                  <div>Lv.{profile.level}</div>
-                  <div className="truncate">{profile.nickname}</div>
+                <div className="text-[12px] text-ui-text-2 leading-tight mt-1.5">
+                  <div className="truncate">{profile.advancedClass ?? cls.name}</div>
+                  <div className="truncate">전투력 <b className="text-ui-text tabular-nums">{combatPower.toLocaleString()}</b></div>
                 </div>
-              </div>
-              <div className="text-[12px] text-ui-text-2 leading-tight mt-1.5">
-                <div className="truncate">{profile.advancedClass ?? cls.name}</div>
-                <div className="truncate">전투력 <b className="text-ui-text tabular-nums">{combatPower.toLocaleString()}</b></div>
-              </div>
-              <div className="ui-track h-1 mt-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct} aria-valuemin={0} aria-valuemax={100}>
-                <span style={{ width: `${expPct}%` }} />
-              </div>
-              {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-mobile" />}
-            </section>
+                <div className="ui-track h-1 mt-1.5" role="progressbar" aria-label="경험치" aria-valuenow={expPct} aria-valuemin={0} aria-valuemax={100}>
+                  <span style={{ width: `${expPct}%` }} />
+                </div>
+                {lifeSkill && <LifeBar profile={profile} activity={lifeSkill} className="ph-life-mobile" />}
+              </section>
+              <RanchPanel hud={ranch.hud} className="is-mobile" />
+            </div>
             <div className="ph-mobile-side">
               {dial}
               {inLifeField ? (
@@ -855,6 +867,7 @@ export const PlazaHUD: React.FC<Props> = ({
           </div>
 
           {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
+          {!mobileChatOpen && <RanchDock {...ranch} className="is-mobile" />}
           {lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
 
           {/* Chat preview or expanded chat */}

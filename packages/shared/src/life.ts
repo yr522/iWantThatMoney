@@ -33,8 +33,10 @@ export function maxLifeExpForLevel(lv: number): number {
 
 // ───────────────────────── Licences (one level per life skill) ─────────────────────────
 
-export const LIFE_SKILL_IDS = ['mining', 'logging', 'farming', 'fishing'] as const;
+export const LIFE_SKILL_IDS = ['mining', 'logging', 'farming', 'fishing', 'ranching'] as const;
 export type LifeSkillId = (typeof LIFE_SKILL_IDS)[number];
+/** The licences that grew out of the one shared life level. Later ones start at Lv.1 for everybody. */
+const SHARED_LEVEL_SKILLS: readonly LifeSkillId[] = ['mining', 'logging', 'farming', 'fishing'];
 
 export interface LifeLicense {
   level: number;
@@ -47,6 +49,7 @@ export const LIFE_SKILLS: Record<LifeSkillId, { id: LifeSkillId; name: string; l
   logging: { id: 'logging', name: '벌목', license: '벌목 면허' },
   farming: { id: 'farming', name: '농사', license: '농사 면허' },
   fishing: { id: 'fishing', name: '낚시', license: '낚시 면허' },
+  ranching: { id: 'ranching', name: '목축', license: '목축 면허' },
 };
 
 /** Licence grades are a name for a level range; they change no number. Highest first. */
@@ -101,7 +104,7 @@ export interface LifeMaterialDef {
   name: string;
   rarity: ItemRarity;
   color: string;
-  kind: '채광' | '벌목' | '농사' | '낚시';
+  kind: '채광' | '벌목' | '농사' | '낚시' | '목축';
   desc: string;
 }
 
@@ -121,6 +124,9 @@ export const LIFE_MATERIALS = {
   golden_carp: { id: 'golden_carp', name: '황금 잉어', rarity: 'uncommon', color: '#F4A261', kind: '낚시', desc: '햇살을 받아 비늘이 금빛으로 반짝이는 묵직한 잉어입니다.' },
   amber_trout: { id: 'amber_trout', name: '잔광 송어', rarity: 'rare', color: '#E9C46A', kind: '낚시', desc: '호수 깊은 물목에서 힘차게 입질하는 희귀한 송어입니다.' },
   sun_koi: { id: 'sun_koi', name: '태양 비단잉어', rarity: 'epic', color: '#E76F51', kind: '낚시', desc: '전설적인 붉은빛 지느러미를 지닌 진귀한 비단잉어입니다.' },
+  rabbit_fur: { id: 'rabbit_fur', name: '토끼털', rarity: 'common', color: '#E9DCC9', kind: '목축', desc: '목장 토끼를 빗겨 모은 보드라운 털입니다. 목장지기가 사 갑니다.' },
+  sheep_wool: { id: 'sheep_wool', name: '양털', rarity: 'common', color: '#F3EFE4', kind: '목축', desc: '구름마루 목장의 양에게서 깎은 폭신한 털입니다. 목장지기가 사 갑니다.' },
+  fresh_milk: { id: 'fresh_milk', name: '신선한 우유', rarity: 'uncommon', color: '#FFFDF6', kind: '목축', desc: '목장 소에게서 갓 짠 고소한 우유입니다. 목장지기가 사 갑니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;
@@ -143,17 +149,21 @@ function normalizeLicense(level: unknown, exp: unknown): LifeLicense {
 }
 
 /**
- * The four licences of a character. One saved before licences existed had a single shared life level: every
- * licence starts from it, so nobody loses gathering power. A skill added later starts at Lv.1.
+ * The licences of a character. One saved before licences existed had a single shared life level: the four licences of
+ * that time start from it, so nobody loses gathering power. A skill added later starts at Lv.1.
  */
 export function getLifeLicenses(profile: LifeProfileFields): LifeLicenses {
   const saved = profile.lifeLicenses && typeof profile.lifeLicenses === 'object' ? profile.lifeLicenses : null;
   return Object.fromEntries(
-    LIFE_SKILL_IDS.map((id) => [id, saved ? normalizeLicense(saved[id]?.level, saved[id]?.exp) : normalizeLicense(profile.lifeLevel, profile.lifeExp)]),
+    LIFE_SKILL_IDS.map((id) => [
+      id,
+      saved ? normalizeLicense(saved[id]?.level, saved[id]?.exp)
+        : SHARED_LEVEL_SKILLS.includes(id) ? normalizeLicense(profile.lifeLevel, profile.lifeExp) : { level: 1, exp: 0 },
+    ]),
   ) as LifeLicenses;
 }
 
-/** Adds EXP to one licence only; the other three stay as they are. */
+/** Adds EXP to one licence only; the others stay as they are. */
 export function gainLicenseExp(licenses: LifeLicenses, skill: LifeSkillId, gainExp: number): { licenses: LifeLicenses; result: LifeExpResult } {
   const result = applyLifeExpGain(licenses[skill].level, licenses[skill].exp, gainExp);
   return { licenses: { ...licenses, [skill]: { level: result.lifeLevel, exp: result.lifeExp } }, result };
@@ -163,7 +173,7 @@ const totalLifeExp = (level: number, exp: number) => LIFE_EXP_TABLE.slice(0, lev
 
 /**
  * A page opened before licences existed still raises the old shared level and sends the licences back untouched.
- * What it earned goes to all four, like the shared level itself did. Pages that know licences never raise the old
+ * What it earned goes to the four of that time, like the shared level itself did. Pages that know licences never raise the old
  * level, so nothing happens for them.
  */
 export function carrySharedLifeExp<T extends LifeProfileFields>(stored: LifeProfileFields, incoming: T): T {
@@ -172,7 +182,7 @@ export function carrySharedLifeExp<T extends LifeProfileFields>(stored: LifeProf
   const earned = totalLifeExp(now.level, now.exp) - totalLifeExp(was.level, was.exp);
   let licenses = getLifeLicenses(incoming);
   if (earned <= 0 || JSON.stringify(licenses) !== JSON.stringify(getLifeLicenses(stored))) return incoming;
-  for (const id of LIFE_SKILL_IDS) licenses = gainLicenseExp(licenses, id, earned).licenses;
+  for (const id of SHARED_LEVEL_SKILLS) licenses = gainLicenseExp(licenses, id, earned).licenses;
   return { ...incoming, lifeLicenses: licenses };
 }
 
@@ -657,6 +667,9 @@ export function lifeLicenseEffectText(skill: LifeSkillId, level: number): string
     }
     case 'fishing':
       return `희귀 이상 ${pct1(rareCatchChance(level))} · 비단잉어 ${pct1(bestCatchChance(level))}`;
+    case 'ranching':
+      // Levels are kept but change nothing yet (docs/35 §6).
+      return '레벨 효과 준비 중';
   }
 }
 
@@ -683,6 +696,7 @@ const MILESTONE_TITLES: Record<LifeSkillId, readonly string[]> = {
   logging: ['숲길 견습생', '나뭇결을 읽는 이', '햇살톱니의 벌목꾼', '잔광 숲의 길잡이', '거목의 장인', '태양의 심재를 찾는 자', '솔라리스 벌목 명장'],
   farming: ['볕나루의 새내기 농부', '흙결을 읽는 이', '볕나루의 정식 농부', '황금 이랑의 경작자', '옥토를 일구는 장인', '풍년을 부르는 손', '솔라리스의 들녘 명장'],
   fishing: ['강가의 초보꾼', '물결을 읽는 이', '강나루의 낚시꾼', '깊은 물목의 낚시꾼', '물길의 장인', '비단잉어를 좇는 자', '솔라리스 낚시 명장'],
+  ranching: ['목장의 새 일손', '울음소리를 듣는 이', '구름마루의 목동', '초원의 길잡이', '무리를 이끄는 손', '바람과 걷는 목자', '솔라리스 목축 명장'],
 };
 
 /** Farming rows pick the numbers that moved most at that step (docs/31 §2-2). */
@@ -713,6 +727,7 @@ export const LIFE_LICENSE_MILESTONES: Record<LifeSkillId, readonly LifeLicenseMi
   logging: milestonesOf('logging'),
   farming: milestonesOf('farming'),
   fishing: milestonesOf('fishing'),
+  ranching: milestonesOf('ranching'),
 };
 
 export const LIFE_LICENSE_MASTER_NOTES: Record<LifeSkillId, { title: string; ledgerTitle: string; motto: string; masterNote: string }> = {
@@ -731,6 +746,10 @@ export const LIFE_LICENSE_MASTER_NOTES: Record<LifeSkillId, { title: string; led
   fishing: {
     title: '솔라리스 낚시 명장', ledgerTitle: '어로 인가 기록', motto: '물결이 잔잔할 때 찌가 먼저 말한다.',
     masterNote: '햇살물결 계곡의 물고기들이 그대의 찌 그림자만 보아도 먼저 수면으로 오른다.',
+  },
+  ranching: {
+    title: '솔라리스 목축 명장', ledgerTitle: '목축 인가 기록', motto: '먼저 배부른 것은 언제나 짐승이다.',
+    masterNote: '구름마루의 짐승들은 그대의 발소리를 알아듣고 울타리 끝까지 마중을 나온다.',
   },
 };
 

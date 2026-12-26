@@ -5,7 +5,7 @@
  * `claimMail` safely merges server-claimed items onto the live hunting profile (`mergeClaimedMail`).
  * Before allowing the entries marked (sync): they change the character on the server or its fighting strength. The hunt
  * reads gear, skills, food and potion settings from the character at once, but a reward earned while the server replaces
- * the character (farm, sendMail) would be lost, so `SaveQueue.exclusive` has to merge it first.
+ * the character (farm, ranch, sendMail) would be lost, so `SaveQueue.exclusive` has to merge it first.
  */
 export const ALLOWED_WHILE_HUNTING = {
   move: true,
@@ -32,6 +32,8 @@ export const ALLOWED_WHILE_HUNTING = {
   gather: false,
   /** (sync) */
   farm: false,
+  /** (sync) */
+  ranch: false,
   claimMail: true,
   /** (sync) */
   sendMail: false,

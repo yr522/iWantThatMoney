@@ -50,6 +50,7 @@ const LICENSE_EFFECT: Record<LifeSkillId, (level: number) => string> = {
   logging: (lv) => `벌목력 ${gatherPowerForLifeLevel(lv)} · 고목 ${percent(bestGatherNodeChance('logging', lv))}`,
   farming: (lv) => `풍작 ${percent(farmingBonusHarvestChance(lv))} · 씨앗 -${Math.round(farmingSeedDiscountRate(lv) * 100)}%`,
   fishing: (lv) => `희귀 이상 ${percent(rareCatchChance(lv))}`,
+  ranching: () => '레벨 효과 준비 중',
 };
 
 const statText = (key: StatKey, value: number) => `${value.toLocaleString()}${STAT_META[key].percent ? '%' : ''}`;

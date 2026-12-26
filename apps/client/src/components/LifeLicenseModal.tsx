@@ -61,6 +61,8 @@ function getSkillPerks(skill: LifeSkillId, level: number): PerkItem[] {
         { label: '희귀 이상', value: pct1(rareCatchChance(level)) },
         { label: '비단잉어', value: pct1(bestCatchChance(level)) },
       ];
+    case 'ranching':
+      return [{ label: '레벨 효과', value: '준비 중' }];
   }
 }
 

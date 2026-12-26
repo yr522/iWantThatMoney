@@ -2249,7 +2249,7 @@ describe('life profile fields', () => {
 
   it('keeps the four licences apart and starts them from the old shared level', async () => {
     const t = await newTab('면허저장');
-    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 9, exp: 2 }, fishing: { level: 30, exp: 0 } };
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 9, exp: 2 }, fishing: { level: 30, exp: 0 }, ranching: { level: 2, exp: 4 } };
     assert.equal((await t.save({ lifeLicenses: licenses })).status, 200);
     assert.deepEqual((await stored(t.id)).profile.lifeLicenses, licenses);
     assert.deepEqual((await t.restart()).character.profile.lifeLicenses, licenses);
@@ -2260,22 +2260,25 @@ describe('life profile fields', () => {
     delete old.lifeLicenses;
     const result = parseProfile({ ...old, lifeLevel: 4, lifeExp: 7 });
     assert.ok(result.ok);
-    for (const l of Object.values(result.profile.lifeLicenses!)) assert.deepEqual(l, { level: 4, exp: 7 });
+    const { ranching, ...shared } = result.profile.lifeLicenses!;
+    for (const l of Object.values(shared)) assert.deepEqual(l, { level: 4, exp: 7 });
+    assert.deepEqual(ranching, { level: 1, exp: 0 }, 'newer than the shared level');
   });
 
   it('gives EXP earned on a page from before licences to all four', async () => {
     const t = await newTab('옛화면');
-    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 20 }, fishing: { level: 30, exp: 0 } };
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 20 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 } };
     await t.save({ lifeLicenses: licenses });
     // It knows only the shared level: Lv.1 0/60 -> Lv.2 15/110 is 75 EXP.
     await t.save({ lifeLicenses: licenses, lifeLevel: 2, lifeExp: 15 });
-    const want = { mining: { level: 3, exp: 85 }, logging: { level: 2, exp: 15 }, farming: { level: 2, exp: 35 }, fishing: { level: 30, exp: 0 } };
+    const want = { mining: { level: 3, exp: 85 }, logging: { level: 2, exp: 15 }, farming: { level: 2, exp: 35 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 } };
     assert.deepEqual((await stored(t.id)).profile.lifeLicenses, want);
     // A page that never received licences: they simply follow the shared level, without counting twice.
     const u = await newTab('더옛화면');
     await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 15 });
     await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 40 });
-    for (const l of Object.values((await stored(u.id)).profile.lifeLicenses!)) assert.deepEqual(l, { level: 2, exp: 40 });
+    const { ranching: _ranching, ...shared } = (await stored(u.id)).profile.lifeLicenses!;
+    for (const l of Object.values(shared)) assert.deepEqual(l, { level: 2, exp: 40 });
   });
 
   it('saves and loads logging materials', async () => {

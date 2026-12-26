@@ -21,4 +21,6 @@ export const FLOOR_LOOKS: Record<string, FloorLook> = {
   'solaris_fishing/f2': { lantern: 0.3, lanternColor: '#bcd8ff', caustics: 0.75, causticColor: '#5fb4ff', beams: 9, beamColor: '#cfe4ff' },
   'solaris_farm/f1': { openSky: true, lantern: 0, clouds: 0.45 },
   'solaris_farm/f2': { lantern: 0.45, lanternColor: '#ffc987', beams: 5, beamColor: '#ffdf9a' },
+  // Clouds pass close over a high meadow: more of them than on the farm, and a few beams between.
+  'solaris_ranch/f1': { openSky: true, lantern: 0, clouds: 0.6, beams: 7, beamColor: '#fff4cf', sources: { mist: [[-35, -20], [-34.5, 4], [-35, 22]] } },
 };

@@ -145,7 +145,8 @@
 .ph-life-links .is-wide { grid-column: 1 / -1; }
 /* Phones: profile on the left, the dial and its column on the right. */
 .ph-mobile-top { position: absolute; inset: 12px 12px auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.ph-mobile-profile { flex: 1; min-width: 0; max-width: 220px; padding: 8px; }
+.ph-mobile-left { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ph-mobile-profile { width: 100%; max-width: 220px; padding: 8px; }
 .ph-mobile-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .ph-mobile-side > button { width: 92px; }
 /* Small phones held sideways: lower pills and map, so the column ends above the chat line. */
@@ -155,17 +156,18 @@
   .ph-map.is-compact canvas { height: clamp(36px, calc(100vh - 284px), 76px); }
   .ph-mobile-side > button:not(.ph-map) + .ph-map canvas { height: clamp(24px, calc(100vh - 326px), 76px); } /* the way out sits above it */
 }
-/* Short screens keep the same column under a smaller dial: a lower map, the four fields in one row without
+/* Short screens keep the same column under a smaller dial: a lower map, the five fields in one row without
    pictures, and 생활 면허 and 이벤트 share a row. */
 @media (min-width: 768px) and (max-height: 560px) {
   .ph-root { --dial: 68px; }
-  .ph-right { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; top: calc(var(--ph-gap) + var(--dial) + 4px); width: max(192px, calc(204 * var(--hu))); }
+  .ph-right { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; top: calc(var(--ph-gap) + var(--dial) + 4px); width: max(204px, calc(204 * var(--hu))); }
   .ph-right > .ph-map, .ph-right > .ph-cta-main, .ph-right > .ph-cta-main + .ph-cta-sub { grid-column: 1 / -1; }
   .ph-right .ph-map canvas { height: clamp(40px, calc(100vh - 322px), 118px); }
   .ph-right .ph-life-links { display: contents; }
+  .ph-right .ph-life-links button:not(.is-wide) { grid-column: span 2; }
   .ph-right .ph-life-links button:not(.is-wide) svg { display: none; }
-  .ph-right .ph-life-links .is-wide, .ph-right > .ph-event-banner { grid-column: span 2; }
-  .ph-right > button:not(.ph-map), .ph-right .ph-life-links button { height: 34px; min-height: 34px; padding-inline: 4px; white-space: nowrap; }
+  .ph-right .ph-life-links .is-wide, .ph-right > .ph-event-banner { grid-column: span 5; }
+  .ph-right > button:not(.ph-map), .ph-right .ph-life-links button { height: 34px; min-height: 34px; padding-inline: 2px; white-space: nowrap; }
 }
 .ph-life-links [aria-current], .ph-life-go[aria-current] { background: var(--ui-raised-2); }
 .ph-life-go { min-height: 48px; gap: 6px; font-size: 14px; }

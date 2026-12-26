@@ -1,0 +1,93 @@
+/* The shared ranch: what floats over the field, the HUD parts and the keeper's window (docs/35-ranch-design.md). */
+.rn-tag, .rn-sign, .rn-hold { position: absolute; left: 0; top: 0; pointer-events: none; visibility: hidden; will-change: transform; white-space: nowrap; font-family: Pretendard, sans-serif; }
+.rn-tag { padding: 0 6px; border-radius: 3px; font-size: 12px; line-height: 17px; font-weight: 600; background: var(--ui-panel); color: var(--ui-text-2); }
+.rn-tag.is-mine { background: var(--ui-text); color: var(--ui-panel-solid); font-weight: 700; }
+.rn-sign { display: flex; flex-direction: column; align-items: center; padding: 3px 9px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); background: var(--ui-panel); color: var(--ui-text); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.rn-sign b { font-weight: 800; }
+.rn-sign[data-level='low'] { background: #F6DE93; }
+.rn-sign[data-level='urgent'] { background: #F0AE62; }
+.rn-sign[data-level='starving'] { background: var(--ui-danger); color: var(--ui-point-ink); }
+.rn-hold { width: 54px; height: 7px; padding: 1px; border-radius: 4px; background: var(--ui-text); }
+.rn-hold i { display: block; height: 100%; border-radius: 3px; background: #FFE08A; transform-origin: left; }
+
+.rn-face { --k: 1; display: inline-block; flex: none; image-rendering: pixelated; background-repeat: no-repeat; width: calc(var(--fw) * var(--k) * 1px); height: calc(var(--fh) * var(--k) * 1px); background-size: calc(var(--fw) * 7px * var(--k)) calc(var(--fh) * 3px * var(--k)); background-position: 0 calc(var(--coat, 0) * var(--fh) * var(--k) * -1px); }
+.rn-face.is-rabbit { --fw: 34; --fh: 32; }
+.rn-face.is-sheep { --fw: 56; --fh: 44; }
+.rn-face.is-cow { --fw: 76; --fh: 56; }
+
+.rn-panel { width: max-content; min-width: 100%; max-width: min(300px, 60vw); padding: calc(8 * var(--hu, 1px)) calc(12 * var(--hu, 1px)); font-size: max(12px, calc(12 * var(--hu, 1px))); font-variant-numeric: tabular-nums; pointer-events: none; display: grid; gap: 6px; }
+.rn-panel.is-mobile { min-width: 0; }
+.rn-panel li { display: flex; align-items: center; gap: 6px; line-height: 1.5; white-space: nowrap; }
+.rn-panel b { font-weight: 800; }
+.rn-panel svg { width: 14px; height: 14px; flex: none; }
+.rn-troughs em { margin-left: auto; font-style: normal; color: var(--ui-text-2); }
+.rn-troughs li[data-level='low'] em { color: #7A5200; font-weight: 700; }
+.rn-troughs li[data-level='urgent'] em { color: #94410B; font-weight: 800; }
+.rn-troughs li[data-level='starving'] em { color: var(--ui-danger); font-weight: 800; }
+.rn-mine { padding-top: 5px; border-top: 1px solid var(--ui-line); }
+.rn-mine b { overflow: hidden; text-overflow: ellipsis; }
+.rn-mine span { margin-left: auto; color: var(--ui-text-2); }
+.rn-mine li[data-state='ready'] span, .rn-mine li[data-state='wash'] span, .rn-mine li[data-state='pet'] span { color: var(--ui-text); font-weight: 700; }
+.rn-mine li[data-state='sick'] span, .rn-mine li[data-state='hungry'] span { color: var(--ui-danger); font-weight: 800; }
+.rn-mine li.is-empty { width: 0; min-width: 100%; white-space: normal; color: var(--ui-text-2); }
+.rn-paused { font-weight: 700; color: var(--ui-danger); }
+
+.rn-dock { width: max-content; max-width: calc(100vw - 24px); }
+.rn-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.rn-actions button { pointer-events: auto; padding: 0 12px; }
+.rn-deed[aria-busy='true'] { filter: brightness(0.86); }
+.rn-actions svg { width: 16px; height: 16px; flex: none; }
+.rn-actions kbd { min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; text-align: center; opacity: 0.75; }
+.rn-dock.is-mobile kbd { display: none; }
+.rn-actions .ph-mine-hint { display: flex; align-items: center; }
+.rn-gather[aria-disabled='true'] { color: var(--ui-text-3); }
+.rn-target { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; padding: 3px 12px; font-size: max(12px, calc(12 * var(--hu, 1px))); font-variant-numeric: tabular-nums; }
+.rn-target b { font-weight: 800; }
+.rn-target span { color: var(--ui-text-2); }
+.rn-toast { white-space: normal; text-align: center; border-radius: var(--ui-radius); }
+.rn-alert { position: fixed; left: 50%; top: max(76px, env(safe-area-inset-top)); z-index: 90; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 9px 16px; background: var(--ui-danger); color: var(--ui-point-ink); border-radius: var(--ui-radius); font-size: 14px; font-weight: 700; text-align: center; pointer-events: none; }
+
+.rk { display: grid; gap: 12px; font-size: 14px; }
+.rk-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rk-tabs { display: flex; gap: 4px; }
+.rk-tabs button { min-height: 40px; padding: 0 12px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); font-weight: 700; color: var(--ui-text-2); cursor: var(--cursor-pointer, pointer); }
+.rk-tabs button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); color: var(--ui-text); }
+.rk-gold { font-weight: 800; font-variant-numeric: tabular-nums; }
+.rk-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.rk-kinds li { display: grid; }
+.rk-kinds button { width: 100%; display: grid; justify-items: center; align-content: end; gap: 3px; min-height: 124px; padding: 10px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); cursor: var(--cursor-pointer, pointer); }
+.rk-kinds button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); }
+.rk-kinds b { font-weight: 800; margin-top: 4px; }
+.rk-kinds span { color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.rk-facts { display: grid; gap: 3px; }
+.rk-facts div { display: grid; grid-template-columns: 60px 1fr; }
+.rk-facts dt { color: var(--ui-text-2); }
+.rk-facts dd { font-weight: 600; }
+.rk-warn { padding: 8px 12px; border-left: 3px solid var(--ui-danger); background: var(--ui-sunken); font-size: 13px; line-height: 1.5; }
+.rk-buy { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.rk-buy label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ui-text-2); }
+.rk-buy input { height: 44px; min-width: 0; width: 100%; padding: 0 12px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); background: var(--ui-panel-solid); color: var(--ui-text); font-size: 16px; }
+.rk-buy button { height: 44px; padding: 0 16px; }
+.rk-count, .rk-note { font-size: 12.5px; line-height: 1.5; color: var(--ui-text-2); }
+.rk-note { font-size: 13.5px; font-weight: 600; color: var(--ui-text); }
+.rk-note.is-danger { color: var(--ui-danger); }
+.rk-list, .rk-news { display: grid; gap: 6px; }
+.rk-list li { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 60px; padding: 6px 10px; border-radius: var(--ui-radius); background: var(--ui-raised); }
+.rk-list .rn-face, .rk-retired .rn-face { --k: 0.75; justify-self: center; }
+.rk-list strong { display: block; overflow: hidden; text-overflow: ellipsis; }
+.rk-list span { font-size: 12.5px; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.rk-list button { min-height: 40px; padding: 0 12px; font-size: 13px; }
+.rk-list .is-last { grid-column: 3 / -1; }
+.rk .is-empty { display: block; padding: 18px; text-align: center; color: var(--ui-text-2); background: none; }
+.rk-news { max-height: 250px; overflow-y: auto; }
+.rk-news li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 8px 10px; border-radius: var(--ui-radius); background: var(--ui-raised); line-height: 1.45; }
+.rk-news time { grid-column: 1 / -1; font-size: 12px; color: var(--ui-text-2); }
+.rk-news button { min-height: 40px; padding: 0 12px; font-size: 13px; }
+.rk-h { font-weight: 800; }
+.rk-retired { display: flex; flex-wrap: wrap; gap: 6px; }
+.rk-retired li { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--ui-radius); background: var(--ui-sunken); font-size: 13px; }
+.rk-retired time { font-size: 12px; color: var(--ui-text-2); }
+@media (max-width: 480px) {
+  .rk-list li { grid-template-columns: 48px minmax(0, 1fr) auto auto; padding: 6px 8px; }
+  .rk-tabs button { padding: 0 9px; }
+}

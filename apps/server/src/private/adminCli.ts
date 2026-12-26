@@ -1,9 +1,10 @@
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
-import { REPORT_REASONS } from '@moratorium/shared';
+import { REPORT_REASONS, pauseRanch, resumeRanch } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from './admin.js';
 import { MAX_PLAYERS } from './config.js';
 import { openDatabase } from './db/client.js';
 import { accounts, invites } from './db/schema.js';
+import { setRanchPaused } from './ranch.js';
 import { listReports } from './reports.js';
 
 /** Control and direction characters become visible escapes. */
@@ -24,6 +25,9 @@ async function main([command, arg]: string[]) {
     else if ((command === 'block' || command === 'unblock') && arg) {
       await setBlocked(db, arg, command === 'block', MAX_PLAYERS);
       console.log('done (an open plaza connection ends within about 30 seconds)');
+    } else if (command === 'ranch' && (arg === 'pause' || arg === 'resume')) {
+      await setRanchPaused(db, arg === 'pause' ? pauseRanch : resumeRanch);
+      console.log(arg === 'pause' ? 'ranch paused: animals neither get hungry nor grow until "ranch resume"' : 'ranch goes on');
     } else if (command === 'accounts') {
       for (const a of await listAccounts(db)) console.log(`${a.id}  ${a.status}  ${a.nickname ?? '(no character)'}`);
     } else if (command === 'reports') {
@@ -38,7 +42,7 @@ async function main([command, arg]: string[]) {
       const [a] = await db.select({ n: count() }).from(accounts).where(eq(accounts.status, 'active'));
       const [i] = await db.select({ n: count() }).from(invites).where(and(isNull(invites.usedBy), sql`${invites.expiresAt} > now()`));
       console.log(`accounts ${a.n}, unused invites ${i.n}`);
-    } else throw new Error('usage: admin invite [n] | accounts | status | reports [n] | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id>');
+    } else throw new Error('usage: admin invite [n] | accounts | status | reports [n] | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id> | ranch pause|resume');
   } finally {
     await close();
   }

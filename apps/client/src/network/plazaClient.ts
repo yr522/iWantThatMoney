@@ -1,12 +1,13 @@
 import type {
   AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
-  PartyWorldState, PlazaPlayerSnapshot, RoomRefusal, Seat,
+  PartyWorldState, PlazaPlayerSnapshot, RanchMessage, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
   DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import { setServerTime } from '../game/dayCycle';
 import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
+import type { RanchAsk } from '../game/ranchTypes';
 import type { EndCode } from './online';
 
 export interface PlaceTransitionMeta {
@@ -87,6 +88,7 @@ export interface PlazaClientCallbacks {
   onGatherNodeBreak?: (fieldId: string, info: GatherBreakMessage) => void;
   onGatherNodeSpawn?: (fieldId: string, node: GatherNodeState) => void;
   /** Only the one who dealt the most damage gets this. */
+  onRanch?: (message: RanchMessage) => void;
   onGatherReward?: (fieldId: string, reward: GatherRewardMessage) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
@@ -404,6 +406,8 @@ export class PlazaNetworkClient {
       });
     } else if (data.type === 'gather_reward' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string' && Array.isArray(data.drops) && isNum(data.lifeExp)) {
       this.cb.onGatherReward?.(data.fieldId, { nodeId: data.nodeId, tier: data.tier as GatherNodeTier, drops: data.drops as MineDropItem[], lifeExp: data.lifeExp });
+    } else if (typeof data.type === 'string' && data.type.startsWith('ranch_')) {
+      this.cb.onRanch?.(data as unknown as RanchMessage);
     } else if (data.type === 'player_emote') {
       const existing = this.remoteMap.get(String(data.id ?? ''));
       if (existing) {
@@ -647,6 +651,10 @@ export class PlazaNetworkClient {
   /** One timing hit on a node of the mine or lumber yard. The server decides the damage from the grade. */
   public sendGatherHit(fieldId: string, nodeId: string, grade: GatherTimingGrade): boolean {
     return this.send({ type: 'gather_hit', fieldId, nodeId, grade });
+  }
+
+  public sendRanch(ask: RanchAsk): boolean {
+    return this.send(ask);
   }
 
   /** Asks to go through a passage to another floor of the current field. The answer is a `place` message. */

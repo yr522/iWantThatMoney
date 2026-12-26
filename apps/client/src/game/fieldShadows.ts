@@ -8,6 +8,7 @@ import * as THREE from 'three';
 const REACH_X = 0.52;
 const REACH_Z = 0.62;
 const OPACITY = 0.4;
+const SHADOW_PROGRAM_KEY = 'field-shadow-flat-v1';
 /** Just over the ground, so the two do not flicker through each other. */
 const LIFT = 0.02;
 
@@ -54,12 +55,20 @@ export class FieldShadows {
         color: 0x000000,
         transparent: true,
         opacity: OPACITY,
-        alphaTest: OPACITY * 0.4,
+        alphaTest: OPACITY * 0.5,
         depthWrite: false,
         side: THREE.DoubleSide, // mirrored pictures show their back
         forceSinglePass: true, // otherwise three.js draws back and front one after the other
         ...ONCE_PER_PIXEL,
       });
+      // Every pixel that passes the cutoff gets the same opacity (and the stencil mark), so overlaps merge without seams.
+      mat.customProgramCacheKey = () => SHADOW_PROGRAM_KEY;
+      mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <alphatest_fragment>',
+          '#include <alphatest_fragment>\n\tdiffuseColor.a = opacity;',
+        );
+      };
       this.materials.set(picture, mat);
     }
     return mat;

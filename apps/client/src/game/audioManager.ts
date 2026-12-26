@@ -158,6 +158,40 @@ class AudioManager {
     osc.stop(ctx.currentTime + 0.18);
   }
 
+  /** One rub of a pat: a soft note that rises with every rub (`step` of `of`). */
+  public playPetStroke(step: number, of: number) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520 * 2 ** (Math.min(step, of) / Math.max(1, of)), t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.07, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.21);
+  }
+
+  /** A turn of the spoon in a pot of warm milk. */
+  public playStir() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, t);
+    osc.frequency.exponentialRampToValueAtTime(170, t + 0.14);
+    gain.gain.setValueAtTime(0.05, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.17);
+  }
+
   public playHeal() {
     const ctx = this.ensureCtx();
     if (!ctx) return;

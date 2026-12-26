@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { FIELD_MAPS, RANCH_SPECIES, type FieldMapId, type LifeSkillId, type RanchGain, type RanchKeeperView, type RanchMessage, type RanchSpeciesId } from '@moratorium/shared';
+import { FIELD_MAPS, RANCH_SPECIES, ranchGainMaterials, type FieldMapId, type LifeMaterialId, type LifeSkillId, type RanchGain, type RanchKeeperView, type RanchMessage, type RanchSpeciesId } from '@moratorium/shared';
 import { createDemoRanch, type RanchDemo } from '../game/ranchDemo';
 import { RanchMirror } from '../game/ranchMirror';
 import type { RanchBackend, RanchHost, RanchHudSnapshot } from '../game/ranchTypes';
@@ -28,6 +28,7 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
   const mirror = useMemo(() => new RanchMirror(), []);
   const [hud, setHud] = useState<RanchHudSnapshot | null>(null);
   const [keeperOpen, setKeeperOpen] = useState(false);
+  const [dairyOpen, setDairyOpen] = useState(false);
   /** Shown over everything, also over a fight: two minutes are left to act. */
   const [alert, setAlert] = useState<{ id: number; text: string } | null>(null);
   useEffect(() => {
@@ -38,15 +39,17 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
   const selfId = profile?.id ?? '';
 
   /** Numbers to add rather than a new character, so nothing earned elsewhere meanwhile is lost. */
-  const credit = ({ gold = 0, exp = 0, material, amount = 0 }: RanchGain) => {
-    if (gold || (material && amount)) {
+  const credit = (gain: RanchGain) => {
+    const { gold = 0, exp = 0 } = gain;
+    const materials = Object.entries(ranchGainMaterials(gain)).filter(([, n]) => n) as [LifeMaterialId, number][];
+    if (gold || materials.length) {
       setProfile((p) => {
         if (!p) return p;
         const lifeMaterials = { ...p.lifeMaterials };
-        if (material && amount) {
-          const left = (lifeMaterials[material] ?? 0) + amount;
-          if (left > 0) lifeMaterials[material] = left;
-          else delete lifeMaterials[material];
+        for (const [id, n] of materials) {
+          const left = (lifeMaterials[id] ?? 0) + n;
+          if (left > 0) lifeMaterials[id] = left;
+          else delete lifeMaterials[id];
         }
         return { ...p, gold: p.gold + gold, lifeMaterials };
       });
@@ -120,11 +123,14 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
     return () => {
       left = true;
       setKeeperOpen(false);
+      setDairyOpen(false);
       mirror.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [here, backend]);
 
-  const host: RanchHost | undefined = selfId ? { selfId, mirror, backend, mayAct: () => mayDo('ranch'), onHudChange: setHud } : undefined;
-  return { mirror, backend, host, hud, alert, receive: (m: RanchMessage) => receiveRef.current(m), keeperOpen, setKeeperOpen };
+  const host: RanchHost | undefined = selfId
+    ? { selfId, mirror, backend, mayAct: () => mayDo('ranch'), onHudChange: setHud, openDairy: () => setDairyOpen(true) }
+    : undefined;
+  return { mirror, backend, host, hud, alert, receive: (m: RanchMessage) => receiveRef.current(m), keeperOpen, setKeeperOpen, dairyOpen, setDairyOpen };
 }

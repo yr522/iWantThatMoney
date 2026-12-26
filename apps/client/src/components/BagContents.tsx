@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Droplets, Fish, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Sprout, Star, Sword, Wheat, Rabbit, Cloud, Milk } from 'lucide-react';
+import { Droplets, Fish, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Sprout, Star, Sword, Wheat, Rabbit, Cloud, Milk, Egg, CookingPot } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
@@ -36,6 +36,9 @@ const LIFE_MATERIAL_ICONS: Record<LifeMaterialId, (p: { color: string }) => Reac
   rabbit_fur: (p) => <Rabbit color={p.color} />,
   sheep_wool: (p) => <Cloud color={p.color} />,
   fresh_milk: (p) => <Milk color={p.color} />,
+  fresh_egg: (p) => <Egg color={p.color} />,
+  artisan_cheese: (p) => <CookingPot color={p.color} />,
+  golden_butter: (p) => <Sparkles color={p.color} />,
   silver_crucian: (p) => <Fish color={p.color} />,
   golden_carp: (p) => <Fish color={p.color} />,
   amber_trout: (p) => <Fish color={p.color} />,

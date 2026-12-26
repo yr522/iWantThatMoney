@@ -197,7 +197,7 @@ check('the chances shown on the card match what the rolls really give', () => {
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'copper_ore', 'fresh_milk', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -376,8 +376,9 @@ const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 const ORE_TIER_IDS = ['copper_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming + 4 fishing materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 18);
+check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 21);
+  assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '목축').length, 6);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
   assert.equal(byKind('채광').length, 4);

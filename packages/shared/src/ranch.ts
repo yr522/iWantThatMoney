@@ -35,42 +35,106 @@ export interface RanchSpeciesDef {
   names: readonly string[];
 }
 
-/** To add an animal: a row here, its product in LIFE_MATERIALS and its sprite sheet in the client. */
+/**
+ * To add an animal: a row here, its product in LIFE_MATERIALS and its sprite sheets (grown and young) in the client.
+ * The first harvest takes `(1 + RANCH_MATURE_RATIO)` times `growMs` because the animal grows up meanwhile; every later
+ * one takes `growMs`. Chickens are the cheap one to start with.
+ */
 export const RANCH_SPECIES = {
-  rabbit: { id: 'rabbit', name: '토끼', feed: 'veggies', product: 'rabbit_fur', price: 50, growMs: 4 * MIN, harvestExp: 12, productPrice: 5, speed: 1.7, names: ['콩이', '솜이', '당근', '깡총이'] },
-  sheep: { id: 'sheep', name: '양', feed: 'hay', product: 'sheep_wool', price: 120, growMs: 5 * MIN, harvestExp: 15, productPrice: 12, speed: 1.1, names: ['구름이', '몽실이', '보리', '뭉치'] },
-  cow: { id: 'cow', name: '소', feed: 'hay', product: 'fresh_milk', price: 200, growMs: 6 * MIN, harvestExp: 18, productPrice: 20, speed: 1, names: ['얼룩이', '음매', '초코', '우유'] },
+  chicken: { id: 'chicken', name: '닭', feed: 'veggies', product: 'fresh_egg', price: 30, growMs: 2.5 * MIN, harvestExp: 10, productPrice: 10, speed: 1.6, names: ['꼬꼬', '삐약이', '노랑이', '알순이'] },
+  rabbit: { id: 'rabbit', name: '토끼', feed: 'veggies', product: 'rabbit_fur', price: 60, growMs: 3 * MIN, harvestExp: 14, productPrice: 16, speed: 1.7, names: ['콩이', '솜이', '당근', '깡총이'] },
+  sheep: { id: 'sheep', name: '양', feed: 'hay', product: 'sheep_wool', price: 120, growMs: 3.8 * MIN, harvestExp: 18, productPrice: 30, speed: 1.1, names: ['구름이', '몽실이', '보리', '뭉치'] },
+  cow: { id: 'cow', name: '소', feed: 'hay', product: 'fresh_milk', price: 200, growMs: 4.5 * MIN, harvestExp: 22, productPrice: 48, speed: 1, names: ['얼룩이', '음매', '초코', '우유'] },
 } as const satisfies Record<string, RanchSpeciesDef>;
 export type RanchSpeciesId = keyof typeof RANCH_SPECIES;
 export const RANCH_SPECIES_IDS = Object.keys(RANCH_SPECIES) as RanchSpeciesId[];
 export const isRanchSpeciesId = (v: unknown): v is RanchSpeciesId => typeof v === 'string' && Object.hasOwn(RANCH_SPECIES, v);
 
-export const RANCH_MAX_PER_PLAYER = 3;
-export const RANCH_MAX_TOTAL = 60;
+export const RANCH_MAX_PER_PLAYER = 5;
+export const RANCH_MAX_TOTAL = 80;
 /** Harvests until an animal retires. */
-export const RANCH_HARVESTS = 5;
+export const RANCH_HARVESTS = 3;
 export const RANCH_SICK_MS = 3 * MIN;
 export const RANCH_DEATH_MS = 5 * MIN;
-export const RANCH_SACK_PORTIONS = 10;
+export const RANCH_SACK_PORTIONS = 5;
+/** A trough holds at least this many portions, ten more for every ten animals beyond that. */
+export const RANCH_TROUGH_MIN_CAPACITY = 30;
 export const RANCH_CARE_MAX = 2;
 /** Products of one harvest by how often the animal was cared for. */
 export const RANCH_YIELD = [2, 3, 4] as const;
 export const RANCH_BUBBLE_MS = MIN;
 export const RANCH_CARE_EXP = 2;
 /** Life EXP per `RANCH_SACK_PORTIONS` portions that really went into a trough. */
-export const RANCH_FEED_EXP = 3;
+export const RANCH_FEED_EXP = 2;
 export const RANCH_GATHER_COOLDOWN_MS = 10 * SEC;
 export const RANCH_GATHER_STAY_MS = 10 * SEC;
 /** How long washing, petting and harvesting take. The animal stands still meanwhile. */
 export const RANCH_CARE_MS = 2 * SEC;
 export const RANCH_HARVEST_MS = 1.2 * SEC;
+/** Back-and-forth rubs that make up a pat. */
+export const RANCH_PET_STROKES = 6;
+/** The longest a pat keeps an animal standing; it ends as soon as the rubbing is done. */
+export const RANCH_PET_HOLD_MS = 20 * SEC;
+/** How long a petted animal looks happy, on every page. */
+export const RANCH_HAPPY_EFFECT_MS = 8 * SEC;
 /** "Someone is bringing a sack" is shown at most this long. */
 export const RANCH_CARRY_SHOWN_MS = 30 * SEC;
 export const RANCH_RECORDS_MAX = 10;
 export const RANCH_NEWS_MAX = 20;
 export const RANCH_NAME_MAX = 8;
 /** How close (metres) a player must be. The server allows a little more, because positions arrive late. */
-export const RANCH_REACH = { animal: 2.2, trough: 2.9, storage: 3.2, keeper: 3.2, serverSlack: 1.6 } as const;
+export const RANCH_REACH = { animal: 2.2, trough: 2.9, storage: 3.2, keeper: 3.2, dairy: 3.2, serverSlack: 1.6 } as const;
+
+// ───────────────────────── Growing up ─────────────────────────
+
+export type RanchStage = 'baby' | 'teen' | 'adult';
+/** Growing up, in shares of `growMs` at the start of the first harvest: this long a baby, then this long half grown. */
+export const RANCH_BABY_RATIO = 0.6;
+export const RANCH_TEEN_RATIO = 0.6;
+/** What growing up adds to the first harvest, in `growMs`: baby and half grown together. */
+export const RANCH_MATURE_RATIO = 1.2;
+export const RANCH_STAGE_NAMES: Record<RanchStage, string> = { baby: '아기', teen: '자라는 중', adult: '성체' };
+
+// ───────────────────────── Dairy ─────────────────────────
+
+export interface RanchCraftRecipe {
+  id: LifeMaterialId;
+  input: LifeMaterialId;
+  inputAmount: number;
+  output: LifeMaterialId;
+  /** Gold the ranch hand pays for one. */
+  price: number;
+  exp: number;
+  /** Stirs the page asks for; the server only checks the time. */
+  minStirs: number;
+  minCraftMs: number;
+}
+
+/** What the dairy bench makes from milk. To add one: a row here and its material in LIFE_MATERIALS. */
+export const RANCH_CRAFT_RECIPES = {
+  artisan_cheese: { id: 'artisan_cheese', input: 'fresh_milk', inputAmount: 1, output: 'artisan_cheese', price: 88, exp: 10, minStirs: 22, minCraftMs: 8 * SEC },
+  golden_butter: { id: 'golden_butter', input: 'fresh_milk', inputAmount: 1, output: 'golden_butter', price: 112, exp: 14, minStirs: 38, minCraftMs: 12 * SEC },
+} as const satisfies Record<string, RanchCraftRecipe>;
+export type RanchCraftId = keyof typeof RANCH_CRAFT_RECIPES;
+export const RANCH_CRAFT_IDS = Object.keys(RANCH_CRAFT_RECIPES) as RanchCraftId[];
+export const isRanchCraftId = (v: unknown): v is RanchCraftId => typeof v === 'string' && Object.hasOwn(RANCH_CRAFT_RECIPES, v);
+/** The server lets a craft finish a little early, for clocks and messages that are late. */
+export const RANCH_CRAFT_SLACK = 0.75;
+
+/** One thing the ranch hand buys. */
+export interface RanchGood {
+  material: LifeMaterialId;
+  price: number;
+  /** The animal it comes from, or the recipe that makes it. */
+  from: { species: RanchSpeciesId } | { craft: RanchCraftId };
+}
+
+/** Everything the ranch hand buys: every animal's product, then everything the dairy makes. */
+export const RANCH_GOODS: readonly RanchGood[] = [
+  ...RANCH_SPECIES_IDS.map((species) => ({ material: RANCH_SPECIES[species].product, price: RANCH_SPECIES[species].productPrice, from: { species } })),
+  ...RANCH_CRAFT_IDS.map((craft) => ({ material: RANCH_CRAFT_RECIPES[craft].output, price: RANCH_CRAFT_RECIPES[craft].price, from: { craft } })),
+];
+export const ranchGood = (material: unknown): RanchGood | null => RANCH_GOODS.find((g) => g.material === material) ?? null;
 
 const FIRST_MEAL_MS = [MIN, 3 * MIN] as const;
 const MEAL_MS = [150 * SEC, 210 * SEC] as const;
@@ -177,7 +241,7 @@ export type RanchMessage =
   | { type: 'ranch_anchor'; now: number; anchors: Record<string, RanchAnchor>; gathered?: boolean }
   | { type: 'ranch_hold'; now: number; hold: RanchHold }
   | { type: 'ranch_sack'; now: number; by: string; sack: RanchSack | null }
-  | { type: 'ranch_refused'; what: 'hold' | 'sack' | 'gather'; message: string }
+  | { type: 'ranch_refused'; what: 'hold' | 'sack' | 'gather' | 'craft'; message: string }
   /** Also reaches owners who are somewhere else. */
   | { type: 'ranch_alert'; kind: 'sick'; name: string; species: RanchSpeciesId; /** Seconds until it dies. */ leftSec: number }
   | { type: 'ranch_alert'; kind: 'dead'; name: string; species: RanchSpeciesId }
@@ -191,8 +255,18 @@ export type RanchGone = 'dead' | 'retired' | 'released';
 export interface RanchGain {
   gold?: number;
   exp?: number;
+  /** One material; kept for the actions that change only one. */
   material?: LifeMaterialId;
   amount?: number;
+  /** Several materials at once (a craft takes milk and gives cheese). Added on top of `material`. */
+  materials?: Partial<Record<LifeMaterialId, number>>;
+}
+
+/** Every material a gain changes, `material` and `materials` together. */
+export function ranchGainMaterials(g: RanchGain): Partial<Record<LifeMaterialId, number>> {
+  const out: Partial<Record<LifeMaterialId, number>> = { ...g.materials };
+  if (g.material && g.amount) out[g.material] = (out[g.material] ?? 0) + g.amount;
+  return out;
 }
 
 export interface RanchHarvestResult {
@@ -226,8 +300,9 @@ const feedOf = (a: RanchAnimal): RanchFeedId => RANCH_SPECIES[a.species].feed;
 const mealMs = (a: RanchAnimal) => between(MEAL_MS, ranchRoll(a.id, 'meal', a.meals));
 /** When it last ate. Only meaningful once `meals` is above 0. */
 const lastMeal = (a: RanchAnimal) => a.fullUntil - mealMs(a);
+/** The first harvest also has the animal grow up. */
 const growNeed = (id: string, species: RanchSpeciesId, harvests: number) =>
-  Math.round(RANCH_SPECIES[species].growMs * (1 - GROW_SPREAD + 2 * GROW_SPREAD * ranchRoll(id, 'grow', harvests)));
+  Math.round(RANCH_SPECIES[species].growMs * (harvests === 0 ? 1 + RANCH_MATURE_RATIO : 1) * (1 - GROW_SPREAD + 2 * GROW_SPREAD * ranchRoll(id, 'grow', harvests)));
 
 // ───────────────────────── Time ─────────────────────────
 
@@ -236,9 +311,13 @@ export function ranchGrowth(a: RanchAnimal, now: number): number {
   return Math.min(a.need, a.grown + Math.max(0, Math.min(now, a.fullUntil) - a.grownAt));
 }
 
-const eat = (a: RanchAnimal, at: number): RanchAnimal => {
-  const fed = { ...a, grown: ranchGrowth(a, at), grownAt: at, meals: a.meals + 1 };
-  return { ...fed, fullUntil: at + mealMs(fed) };
+/**
+ * A meal that starts at `arriveAt`: the animal grows again from then on. `at` is when it was decided, at least as early;
+ * the animal walks to its trough in between and does not grow.
+ */
+const eat = (a: RanchAnimal, arriveAt: number, at = arriveAt): RanchAnimal => {
+  const fed = { ...a, grown: ranchGrowth(a, at), grownAt: arriveAt, meals: a.meals + 1 };
+  return { ...fed, fullUntil: arriveAt + mealMs(fed) };
 };
 
 /** First hungry, first fed. Equal moments are settled by a roll that changes with every meal. */
@@ -295,11 +374,26 @@ export function resumeRanch(w: RanchWorld, now: number): RanchWorld {
 export type RanchMood = 'full' | 'hungry' | 'sick';
 
 export function ranchMood(a: RanchAnimal, now: number): RanchMood {
+  // Fed, but still on its way to the trough.
+  if (a.meals > 0 && now < lastMeal(a)) return 'hungry';
   const waited = now - a.fullUntil;
   return waited < 0 ? 'full' : waited < RANCH_SICK_MS ? 'hungry' : 'sick';
 }
 
 export const ranchReady = (a: RanchAnimal, now: number) => ranchGrowth(a, now) >= a.need;
+/** Harvests still to come; never below zero, also for animals stored before there were fewer. */
+export const ranchHarvestsLeft = (a: Pick<RanchAnimal, 'harvests'>) => Math.max(0, RANCH_HARVESTS - a.harvests);
+
+/** How grown up an animal is. Only the first harvest has it grow; after that it is grown. */
+export function ranchStage(a: RanchAnimal, now: number): RanchStage {
+  if (a.harvests > 0) return 'adult';
+  const ratio = ranchGrowth(a, now) / Math.max(1, a.need);
+  if (ratio < RANCH_BABY_RATIO / (1 + RANCH_MATURE_RATIO)) return 'baby';
+  if (ratio < RANCH_MATURE_RATIO / (1 + RANCH_MATURE_RATIO)) return 'teen';
+  return 'adult';
+}
+/** Size against the grown picture. Babies have their own pictures. */
+export const ranchStageScale = (stage: RanchStage): number => (stage === 'teen' ? 0.72 : 1);
 export const ranchCare = (a: RanchAnimal) => Number(a.cared[0]) + Number(a.cared[1]);
 export const ranchYield = (a: RanchAnimal) => RANCH_YIELD[ranchCare(a)];
 
@@ -332,7 +426,7 @@ export function ranchBubble(a: RanchAnimal, now: number): RanchBubble | null {
 // ───────────────────────── Troughs ─────────────────────────
 
 export const ranchEaters = (w: RanchWorld, feed: RanchFeedId) => w.animals.filter((a) => feedOf(a) === feed);
-export const ranchCapacity = (w: RanchWorld, feed: RanchFeedId) => Math.max(10, Math.ceil(ranchEaters(w, feed).length / 10) * 10);
+export const ranchCapacity = (w: RanchWorld, feed: RanchFeedId) => Math.max(RANCH_TROUGH_MIN_CAPACITY, Math.ceil(ranchEaters(w, feed).length / 10) * 10);
 
 export type TroughLevel = 'ok' | 'low' | 'urgent' | 'starving';
 
@@ -366,16 +460,32 @@ export function troughOutlook(w: RanchWorld, feed: RanchFeedId, now: number): Tr
   return { ...base, level: shortInMs <= MIN ? 'urgent' : 'low', shortInMs, missing };
 }
 
-/** Pours up to `portions`. Waiting animals eat at once; the rest is kept up to the capacity. `at` must be worked out. */
-export function pourFeed(w: RanchWorld, feed: RanchFeedId, portions: number): { world: RanchWorld; added: number } {
+/** Closer than this to its place at the trough, a fed animal eats at once. */
+const EATS_AT_ONCE_M = 2.2;
+const ARRIVE_MS = [1200, 8000] as const;
+
+/**
+ * Pours up to `portions`. Waiting animals get theirs at once; the rest is kept up to the capacity. `at` must be worked
+ * out. With `area` an animal that is away from its trough (called somewhere) first walks there and starts eating on
+ * arrival; it starts from where it stands, which is what its new anchor says.
+ */
+export function pourFeed(w: RanchWorld, feed: RanchFeedId, portions: number, area?: RanchArea): { world: RanchWorld; added: number } {
   const waiting = ranchEaters(w, feed).filter((a) => a.fullUntil <= w.at).sort(eatsBefore);
   const eatNow = new Set(waiting.slice(0, portions).map((a) => a.id));
   const stored = Math.max(0, Math.min(portions - eatNow.size, ranchCapacity(w, feed) - w.food[feed]));
   const added = eatNow.size + stored;
   if (!added) return { world: w, added };
+  const fed = (a: RanchAnimal): RanchAnimal => {
+    if (!area) return eat(a, w.at);
+    const pos = ranchWhere(area, a, w.at);
+    const seat = eatingSpot(area, a);
+    const d = Math.hypot(seat.x - pos.x, seat.z - pos.z);
+    const travel = d <= EATS_AT_ONCE_M ? 0 : clamp(Math.round((d / RANCH_SPECIES[a.species].speed) * SEC), ARRIVE_MS[0], ARRIVE_MS[1]);
+    return { ...eat(a, w.at + travel, w.at), anchor: { x: pos.x, z: pos.z, at: w.at, until: w.at } };
+  };
   return {
     added,
-    world: { ...w, food: { ...w.food, [feed]: w.food[feed] + stored }, animals: w.animals.map((a) => (eatNow.has(a.id) ? eat(a, w.at) : a)) },
+    world: { ...w, food: { ...w.food, [feed]: w.food[feed] + stored }, animals: w.animals.map((a) => (eatNow.has(a.id) ? fed(a) : a)) },
   };
 }
 
@@ -580,16 +690,21 @@ function spotAt(area: RanchArea, a: RanchAnimal, at: number): RanchPoint & { atT
   const goes = a.fullUntil - TO_TROUGH_MS;
   const ate = a.meals ? lastMeal(a) : -Infinity;
   const leaves = ate + AT_TROUGH_MS;
+  // Fed away from the trough (`pourFeed` with an area): a start without a stay, and the meal begins on arrival.
+  const walkedIn = put !== undefined && put.at === put.until && put.until < ate;
   let from: RanchPoint;
   let atTrough = 0;
-  if (at > goes) {
+  if (walkedIn && at < ate) {
+    from = put;
+    atTrough = smooth((at - put.until) / (ate - put.until));
+  } else if (at > goes) {
     const there = a.fullUntil - 1.5 * SEC;
     const called = put !== undefined && put.until > goes;
     from = called ? put : roundAt(area, a, goes);
     atTrough = called ? smooth((at - put.until) / Math.max(AT_TROUGH_MS, there - put.until)) : smooth((at - goes) / (there - goes));
   } else if (at < leaves + TO_TROUGH_MS && !(put && put.until > ate)) {
     // Still hurrying when it was fed. It arrives before it leaves again.
-    const late = put !== undefined && at < put.until + AT_TROUGH_MS;
+    const late = put !== undefined && !walkedIn && at < put.until + AT_TROUGH_MS;
     from = late ? put : roundAt(area, a, leaves + TO_TROUGH_MS);
     atTrough = late ? smooth((at - put.until) / AT_TROUGH_MS) : 1 - smooth((at - leaves) / TO_TROUGH_MS);
   } else from = roundAt(area, a, at);
@@ -618,6 +733,18 @@ export function ranchWhere(area: RanchArea, a: RanchAnimal, at: number): RanchWh
 export function holdAnimal(area: RanchArea, a: RanchAnimal, at: number, ms: number): RanchAnimal {
   const { x, z } = ranchWhere(area, a, at);
   return { ...a, anchor: { x, z, at, until: at + ms } };
+}
+
+/** Lets a held animal go at once, from where it stands: it walks on, to its trough or to whoever called it. */
+export function releaseAnimal(area: RanchArea, a: RanchAnimal, at: number): RanchAnimal {
+  const { x, z } = ranchWhere(area, a, at);
+  return { ...a, anchor: { x, z, at, until: at } };
+}
+
+/** How long a hold keeps an animal standing. A pat, wished for or not, lasts until the rubbing is done. */
+export function ranchHoldMs(hold: Pick<RanchHold, 'act' | 'care'>): number {
+  if (hold.act === 'harvest') return RANCH_HARVEST_MS;
+  return hold.act === 'pet' || hold.care === 'pet' ? RANCH_PET_HOLD_MS : RANCH_CARE_MS;
 }
 
 export const inRanchPen = (area: Pick<RanchArea, 'pen'>, p: RanchPoint) =>

@@ -127,6 +127,9 @@ export const LIFE_MATERIALS = {
   rabbit_fur: { id: 'rabbit_fur', name: '토끼털', rarity: 'common', color: '#E9DCC9', kind: '목축', desc: '목장 토끼를 빗겨 모은 보드라운 털입니다. 목장지기가 사 갑니다.' },
   sheep_wool: { id: 'sheep_wool', name: '양털', rarity: 'common', color: '#F3EFE4', kind: '목축', desc: '구름마루 목장의 양에게서 깎은 폭신한 털입니다. 목장지기가 사 갑니다.' },
   fresh_milk: { id: 'fresh_milk', name: '신선한 우유', rarity: 'uncommon', color: '#FFFDF6', kind: '목축', desc: '목장 소에게서 갓 짠 고소한 우유입니다. 목장지기가 사 갑니다.' },
+  fresh_egg: { id: 'fresh_egg', name: '달걀', rarity: 'common', color: '#FFF6E0', kind: '목축', desc: '목장의 닭이 낳은 따끈하고 신선한 달걀입니다. 목장지기가 사 갑니다.' },
+  artisan_cheese: { id: 'artisan_cheese', name: '수제 치즈', rarity: 'rare', color: '#F2C14E', kind: '목축', desc: '신선한 우유를 정성껏 데우고 저어 만든 고소한 수제 치즈입니다.' },
+  golden_butter: { id: 'golden_butter', name: '황금 버터', rarity: 'epic', color: '#FFD95A', kind: '목축', desc: '치즈 단계를 넘어 오래 저어 완성한 진하고 부드러운 황금빛 버터입니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;

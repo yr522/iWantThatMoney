@@ -1,15 +1,19 @@
 import React from 'react';
-import { Carrot, Droplets, Hand, Heart, MessageCircle, PackageOpen, Sparkles, Users, Wheat, X } from 'lucide-react';
-import { RANCH_CARE_MAX, RANCH_FEEDS, RANCH_HARVESTS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, type RanchFeedId, type RanchSpeciesId } from '@moratorium/shared';
+import { Carrot, CookingPot, Droplets, Hand, Heart, MessageCircle, PackageOpen, Sparkles, Users, Wheat, X } from 'lucide-react';
+import { RANCH_CARE_MAX, RANCH_FEEDS, RANCH_HARVESTS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_STAGE_NAMES, type RanchFeedId, type RanchSpeciesId, type RanchStage } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
 import { animalSheet } from '../game/ranchSprites';
 import type { RanchDeed, RanchHudSnapshot, RanchMineState } from '../game/ranchTypes';
 
 export const FeedIcon: React.FC<{ feed: RanchFeedId }> = ({ feed }) => (feed === 'hay' ? <Wheat /> : <Carrot />);
 
-/** The standing picture of an animal, cut from its sheet. */
-export const AnimalFace: React.FC<{ species: RanchSpeciesId; coat?: number }> = ({ species, coat = 0 }) => (
-  <i className={`rn-face is-${species}`} style={{ '--coat': coat, backgroundImage: `url("${pictureUrl(animalSheet(species))}")` } as React.CSSProperties} aria-hidden />
+/** The standing picture of an animal, cut from its sheet. Babies have their own sheet; half-grown ones look grown here. */
+export const AnimalFace: React.FC<{ species: RanchSpeciesId; coat?: number; stage?: RanchStage }> = ({ species, coat = 0, stage = 'adult' }) => (
+  <i
+    className={`rn-face is-${species}${stage === 'baby' ? ' is-baby' : ''}`}
+    style={{ '--coat': coat, backgroundImage: `url("${pictureUrl(animalSheet(species, stage))}")` } as React.CSSProperties}
+    aria-hidden
+  />
 );
 
 const clockText = (sec: number) => (sec < 60 ? `${sec}초` : sec % 60 ? `${Math.floor(sec / 60)}분 ${sec % 60}초` : `${sec / 60}분`);
@@ -49,6 +53,7 @@ export const RanchPanel: React.FC<PanelProps> = ({ hud, className = '' }) => {
         {hud.mine.map((a) => (
           <li key={a.id} data-state={a.state}>
             <b>{a.name}</b>
+            {a.stage !== 'adult' && <i className="rn-stage">{RANCH_STAGE_NAMES[a.stage]}</i>}
             <span>{STATE_TEXT[a.state](a.sec)}</span>
           </li>
         ))}
@@ -59,7 +64,7 @@ export const RanchPanel: React.FC<PanelProps> = ({ hud, className = '' }) => {
 };
 
 const DEED_ICON: Record<RanchDeed['kind'], React.ReactNode> = {
-  harvest: <Sparkles />, care: <Heart />, pet: <Hand />, pour: <PackageOpen />, sack: <PackageOpen />, keeper: <MessageCircle />,
+  harvest: <Sparkles />, care: <Heart />, pet: <Hand />, pour: <PackageOpen />, sack: <PackageOpen />, keeper: <MessageCircle />, dairy: <CookingPot />,
 };
 
 interface DockProps {
@@ -73,7 +78,8 @@ interface DockProps {
 
 /** What can be done right here, and the button that calls one's own animals. */
 export const RanchDock: React.FC<DockProps> = ({ hud, onDeed, onGather, onDropSack, onTakeSack, className }) => {
-  if (!hud) return null;
+  // During a pat the pat overlay has the bottom of the screen.
+  if (!hud || hud.petting) return null;
   const { target, sack, deed } = hud;
   const wash = hud.deedLabel.endsWith('씻겨 주기');
   const why = !hud.mine.length ? '내 가축이 있어야 쓸 수 있어요' : !hud.inPen ? '울타리 안에서만 쓸 수 있어요' : hud.gatherWait > 0 ? `${hud.gatherWait}초 뒤에 다시` : '';
@@ -83,7 +89,7 @@ export const RanchDock: React.FC<DockProps> = ({ hud, onDeed, onGather, onDropSa
       {target && (
         <div className="rn-target ui-panel">
           <b>{target.name}</b>
-          <span>{RANCH_SPECIES[target.species].name}{target.owner ? ` · ${target.owner}` : ' · 내 가축'}</span>
+          <span>{RANCH_SPECIES[target.species].name} {RANCH_STAGE_NAMES[target.stage]}{target.owner ? ` · ${target.owner}` : ' · 내 가축'}</span>
           <span>남은 수확 {target.harvestsLeft}/{RANCH_HARVESTS}</span>
           <span>정성 {target.care}/{RANCH_CARE_MAX}</span>
         </div>

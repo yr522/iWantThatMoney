@@ -1,10 +1,10 @@
 import type {
-  RanchAct, RanchFeedId, RanchGain, RanchHarvestResult, RanchKeeperView, RanchSpeciesId, TroughLevel,
+  RanchAct, RanchCraftId, RanchFeedId, RanchGain, RanchHarvestResult, RanchKeeperView, RanchSpeciesId, RanchStage, TroughLevel,
 } from '@moratorium/shared';
 import type { RanchMirror } from './ranchMirror';
 
 /** Shapes of /api/ranch/* and of the ranch messages a page sends (mirrors apps/server/src/private/ranch.ts). */
-export type RanchActionName = 'buy' | 'feed' | 'care' | 'harvest' | 'sell' | 'release';
+export type RanchActionName = 'buy' | 'feed' | 'care' | 'harvest' | 'sell' | 'release' | 'craft';
 
 export interface RanchActionBody {
   animalId?: string;
@@ -15,6 +15,8 @@ export interface RanchActionBody {
   amount?: number;
   /** The price the player saw; the server refuses with `price_changed` if it moved. */
   expectedPrice?: number;
+  /** What the dairy bench makes. */
+  output?: RanchCraftId;
 }
 
 export interface RanchReply {
@@ -33,7 +35,9 @@ export type RanchAsk =
   /** Stopped before it was done. */
   | { type: 'ranch_hold'; animalId: null }
   | { type: 'ranch_gather' }
-  | { type: 'ranch_thank'; to: string };
+  | { type: 'ranch_thank'; to: string }
+  /** Started cheese or butter at the dairy bench; `craft` finishes it. */
+  | { type: 'ranch_craft_start'; output: RanchCraftId };
 
 /** The private server and the local demo both implement it. What happens on the ranch arrives in the `RanchMirror`. */
 export interface RanchBackend {
@@ -50,13 +54,16 @@ export interface RanchHost {
   /** Asked before anything is done here; says why when it is not allowed. */
   mayAct: () => boolean;
   onHudChange: (hud: RanchHudSnapshot | null) => void;
+  /** Opens the dairy bench. */
+  openDairy: () => void;
 }
 
 export type RanchDeed =
   | { kind: 'harvest' | 'care' | 'pet'; animalId: string }
   | { kind: 'pour'; feed: RanchFeedId }
   | { kind: 'sack'; feed: RanchFeedId }
-  | { kind: 'keeper' };
+  | { kind: 'keeper' }
+  | { kind: 'dairy' };
 
 export type RanchMineState = 'sick' | 'hungry' | 'ready' | 'wash' | 'pet' | 'growing';
 
@@ -68,15 +75,28 @@ export interface RanchHudSnapshot {
   gatherWait: number;
   total: number;
   troughs: { feed: RanchFeedId; food: number; capacity: number; level: TroughLevel; shortInSec: number | null; missing: number; carried: number }[];
-  mine: { id: string; name: string; species: RanchSpeciesId; state: RanchMineState; /** Seconds: until it dies when sick, until ready when growing. */ sec: number }[];
+  mine: { id: string; name: string; species: RanchSpeciesId; stage: RanchStage; state: RanchMineState; /** Seconds: until it dies when sick, until ready when growing. */ sec: number }[];
   sack: { feed: RanchFeedId; left: number } | null;
   /** What Z does right now. */
   deed: RanchDeed | null;
   deedLabel: string;
   /** The animal Z is about. */
-  target: { name: string; owner: string | null; species: RanchSpeciesId; harvestsLeft: number; care: number } | null;
+  target: { name: string; owner: string | null; species: RanchSpeciesId; stage: RanchStage; harvestsLeft: number; care: number } | null;
+  /** Rubbing an animal right now: the screen catches the pointer until it is done. */
+  petting: RanchPetting | null;
   /** The other sack at the storage. */
   otherSack: RanchFeedId | null;
   busy: boolean;
   recent: { id: number; text: string } | null;
+}
+
+export interface RanchPetting {
+  name: string;
+  species: RanchSpeciesId;
+  strokes: number;
+  need: number;
+  /** Answers a wish: done, it counts as care. */
+  wished: boolean;
+  /** Seconds until it stops by itself. */
+  leftSec: number;
 }

@@ -70,15 +70,16 @@ check('the longest hungry eats first, and nobody eats the other feed', () => {
   assert.equal(S.pourFeed(w, 'veggies', 4).world.animals.filter((a) => a.meals).length, 0);
 });
 
-check('capacity follows the eaters; what does not fit is not taken', () => {
-  assert.equal(S.ranchCapacity(world(0), 'hay'), 10);
-  assert.equal(S.ranchCapacity(world(10), 'hay'), 10);
-  assert.equal(S.ranchCapacity(world(11), 'hay'), 20);
-  assert.equal(S.ranchCapacity(world(60), 'hay'), 60);
-  const w = { ...world(3), food: { veggies: 0, hay: 6 } };
-  const r = S.pourFeed(w, 'hay', 10);
+check('capacity follows the eaters from thirty up; what does not fit is not taken', () => {
+  assert.equal(S.RANCH_TROUGH_MIN_CAPACITY, 30);
+  assert.equal(S.ranchCapacity(world(0), 'hay'), 30);
+  assert.equal(S.ranchCapacity(world(30), 'hay'), 30);
+  assert.equal(S.ranchCapacity(world(31), 'hay'), 40);
+  assert.equal(S.ranchCapacity(world(80), 'hay'), 80);
+  const w = { ...world(3), food: { veggies: 0, hay: 26 } };
+  const r = S.pourFeed(w, 'hay', S.RANCH_SACK_PORTIONS);
   assert.equal(r.added, 4);
-  assert.equal(S.pourFeed(r.world, 'hay', 10).added, 0);
+  assert.equal(S.pourFeed(r.world, 'hay', S.RANCH_SACK_PORTIONS).added, 0);
   assert.equal(S.pourFeed({ ...w, food: { veggies: 0, hay: 40 } }, 'hay', 10).world.food.hay, 40);
 });
 
@@ -124,14 +125,16 @@ check('two wishes per harvest, each open for a minute; answering them raises the
   }
 });
 
-check('a harvest starts over, waits to be taken, and the fifth retires the animal', () => {
+check('a harvest starts over, waits to be taken, and the third retires the animal', () => {
+  assert.equal(S.RANCH_HARVESTS, 3);
   let a = { ...buy(S.emptyRanch(T0), 'h').animals[0], fullUntil: T0 + 999 * MIN };
   let now = T0;
   for (let n = 1; n <= S.RANCH_HARVESTS; n++) {
     assert.ok(!S.ranchReady(a, now + a.need - 1));
     now += a.need + MIN;
     assert.ok(S.ranchReady(a, now));
-    const base = S.RANCH_SPECIES.sheep.growMs;
+    // The first harvest also has it grow up.
+    const base = S.RANCH_SPECIES.sheep.growMs * (n === 1 ? 1 + S.RANCH_MATURE_RATIO : 1);
     assert.ok(a.need >= base * 0.63 && a.need <= base * 1.151);
     const next = S.harvestAnimal(S.careFor(a, 0, { id: 'x', name: 'x' }), now);
     if (n === S.RANCH_HARVESTS) assert.equal(next, null);
@@ -178,11 +181,71 @@ check('stopping the ranch stops hunger and growth', () => {
 });
 
 check('limits and names', () => {
-  assert.equal(S.ranchBuyRefusal(world(2), 'p0'), null);
-  assert.match(S.ranchBuyRefusal(world(3), 'p0'), /3마리/);
-  assert.match(S.ranchBuyRefusal(world(60), 'new'), /가득/);
+  const own = (n) => {
+    let w = S.emptyRanch(T0);
+    for (let i = 0; i < n; i++) w = buy(w, `o${i}`, 'chicken', 'p0');
+    return w;
+  };
+  assert.equal(S.ranchBuyRefusal(own(4), 'p0'), null);
+  assert.match(S.ranchBuyRefusal(own(5), 'p0'), /5마리/);
+  assert.equal(S.ranchBuyRefusal(world(79), 'new'), null);
+  assert.match(S.ranchBuyRefusal(world(80), 'new'), /가득/);
   assert.equal(S.normalizeRanchName(' 몽실이 '), '몽실이');
   for (const bad of ['', '아홉글자가넘는이름', '<b>', 'a b', null]) assert.equal(S.normalizeRanchName(bad), null);
+});
+
+check('four kinds; the dearer the kind, the longer it takes and the more it pays', () => {
+  assert.deepEqual(S.RANCH_SPECIES_IDS, ['chicken', 'rabbit', 'sheep', 'cow']);
+  const life = (s) => S.RANCH_SPECIES[s].growMs * (1 + S.RANCH_MATURE_RATIO + (S.RANCH_HARVESTS - 1));
+  const pay = (s) => S.RANCH_HARVESTS * S.RANCH_YIELD[0] * S.RANCH_SPECIES[s].productPrice;
+  assert.deepEqual(S.RANCH_SPECIES_IDS.map((s) => Math.round(life(s) / 6000) / 10), [10.5, 12.6, 16, 18.9]);
+  assert.deepEqual(S.RANCH_SPECIES_IDS.map(pay), [60, 96, 180, 288]);
+  assert.deepEqual(S.RANCH_SPECIES_IDS.map((s) => S.RANCH_HARVESTS * S.RANCH_YIELD[2] * S.RANCH_SPECIES[s].productPrice), [120, 192, 360, 576]);
+  for (const s of S.RANCH_SPECIES_IDS) assert.ok(S.LIFE_MATERIALS[S.RANCH_SPECIES[s].product]);
+});
+
+check('young animals grow up during their first harvest: baby, half grown, grown', () => {
+  for (const species of S.RANCH_SPECIES_IDS) for (let i = 0; i < 10; i++) {
+    const a = { ...buy(S.emptyRanch(T0), `st${species}${i}`, species).animals[0], fullUntil: T0 + 999 * MIN };
+    const at = (share) => T0 + Math.floor(a.need * share);
+    assert.equal(S.ranchStage(a, T0), 'baby');
+    assert.equal(S.ranchStage(a, at(0.27)), 'baby');
+    assert.equal(S.ranchStage(a, at(0.28)), 'teen');
+    assert.equal(S.ranchStage(a, at(0.54)), 'teen');
+    assert.equal(S.ranchStage(a, at(0.55)), 'adult');
+    const next = S.harvestAnimal(a, T0 + a.need);
+    assert.equal(S.ranchStage(next, T0 + a.need), 'adult', 'grown for good after the first harvest');
+  }
+  assert.deepEqual(['baby', 'teen', 'adult'].map(S.ranchStageScale), [1, 0.72, 1]);
+});
+
+check('harvests left never go below zero, also for animals stored when there were five', () => {
+  assert.equal(S.ranchHarvestsLeft({ harvests: 0 }), 3);
+  assert.equal(S.ranchHarvestsLeft({ harvests: 4 }), 0);
+  const old = { ...buy(S.emptyRanch(T0), 'old').animals[0], harvests: 4 };
+  assert.equal(S.harvestAnimal(old, T0), null, 'its next harvest is its last');
+});
+
+check('the ranch hand buys every product and everything the dairy makes', () => {
+  assert.deepEqual(S.RANCH_GOODS.map((g) => [g.material, g.price]), [
+    ['fresh_egg', 10], ['rabbit_fur', 16], ['sheep_wool', 30], ['fresh_milk', 48], ['artisan_cheese', 88], ['golden_butter', 112],
+  ]);
+  assert.equal(S.ranchGood('oak_log'), null);
+  assert.equal(S.ranchGood('toString'), null);
+  for (const id of S.RANCH_CRAFT_IDS) {
+    const r = S.RANCH_CRAFT_RECIPES[id];
+    assert.ok(S.LIFE_MATERIALS[r.input] && S.LIFE_MATERIALS[r.output]);
+    assert.ok(r.price > r.inputAmount * S.RANCH_SPECIES.cow.productPrice, `${id} is worth the milk`);
+  }
+  assert.ok(S.RANCH_CRAFT_RECIPES.golden_butter.minStirs > S.RANCH_CRAFT_RECIPES.artisan_cheese.minStirs);
+  assert.deepEqual(S.ranchGainMaterials({ material: 'fresh_milk', amount: -1, materials: { fresh_milk: -1, artisan_cheese: 1 } }), { fresh_milk: -2, artisan_cheese: 1 });
+});
+
+check('a pat lasts until the rubbing is done; washing and harvesting keep their time', () => {
+  assert.equal(S.ranchHoldMs({ act: 'pet' }), S.RANCH_PET_HOLD_MS);
+  assert.equal(S.ranchHoldMs({ act: 'care', care: 'pet' }), S.RANCH_PET_HOLD_MS);
+  assert.equal(S.ranchHoldMs({ act: 'care', care: 'wash' }), S.RANCH_CARE_MS);
+  assert.equal(S.ranchHoldMs({ act: 'harvest' }), S.RANCH_HARVEST_MS);
 });
 
 // ── Where they walk ──
@@ -277,6 +340,62 @@ check('gathered animals get their own free place around the owner, inside the fe
       assert.ok(Math.hypot(p.x - o.x, p.z - o.z) < 9);
       for (const q of spots.slice(i + 1)) assert.ok(Math.hypot(p.x - q.x, p.z - q.z) >= 1.4);
     });
+  }
+});
+
+check('fed far from its trough, an animal walks there first and starts eating on arrival', () => {
+  for (const base of herd) {
+    const h = homeOf(base);
+    // Called to the far corner, hungry while it still stands there.
+    const far = { x: h.x > 0 ? -26 : 26, z: 20 };
+    const called = S.gatherAnimal({ ...base, fullUntil: T0 + 2 * SEC }, far, T0);
+    const pourAt = T0 + 4 * SEC;
+    const waiting = S.advanceRanch({ ...S.emptyRanch(T0), animals: [called] }, pourAt).world;
+    const fed = S.pourFeed(waiting, S.RANCH_SPECIES[base.species].feed, 1, AREA).world.animals[0];
+    const ate = fed.grownAt;
+    const travel = ate - pourAt;
+    assert.ok(travel >= 1200 && travel <= 8000, `${base.id} walks ${travel} ms`);
+    assert.deepEqual([fed.anchor.at, fed.anchor.until], [pourAt, pourAt]);
+    assert.equal(S.ranchMood(fed, pourAt + 100), 'hungry', 'still on its way');
+    assert.equal(S.ranchBubble(fed, pourAt + 100), null);
+    assert.equal(S.ranchGrowth(fed, ate - 1), S.ranchGrowth(fed, pourAt), 'no growing on the way');
+    assert.equal(S.ranchMood(fed, ate), 'full');
+    let last = S.ranchWhere(AREA, fed, pourAt);
+    assert.ok(Math.hypot(last.x - called.anchor.x, last.z - called.anchor.z) < 0.01, 'it starts where it stood');
+    for (let t = pourAt + 100; t < ate + 20 * SEC; t += 100) {
+      const p = S.ranchWhere(AREA, fed, t);
+      // Across the whole pen in at most eight seconds is a run; the page only jumps beyond 1.6 m a step.
+      assert.ok(Math.hypot(p.x - last.x, p.z - last.z) < 1.5, `${base.id} jumped at ${t - pourAt}`);
+      if (t < ate - 800) assert.equal(p.pose, 'walk', `${base.id} at ${t - pourAt} of ${travel}`);
+      last = p;
+    }
+    const there = S.ranchWhere(AREA, fed, ate + 500);
+    assert.ok(Math.hypot(there.x - h.x, there.z - h.z) < 6.2);
+    assert.equal(there.pose, 'eat');
+  }
+});
+
+check('fed close to its trough, an animal eats at once', () => {
+  for (const base of herd.slice(0, 20)) {
+    const a = { ...base, fullUntil: T0 + 2 * MIN };
+    const w = S.advanceRanch({ ...S.emptyRanch(T0), animals: [a] }, a.fullUntil + SEC).world;
+    const fed = S.pourFeed(w, S.RANCH_SPECIES[a.species].feed, 1, AREA).world.animals[0];
+    assert.equal(fed.grownAt, w.at);
+    assert.equal(S.ranchMood(fed, w.at), 'full');
+  }
+});
+
+check('letting go of a held animal: it walks on from where it stands, without a jump', () => {
+  for (const base of herd) {
+    const held = S.holdAnimal(AREA, base, T0, S.RANCH_PET_HOLD_MS);
+    const freed = S.releaseAnimal(AREA, held, T0 + 3 * SEC);
+    assert.deepEqual([freed.anchor.x, freed.anchor.z], [held.anchor.x, held.anchor.z]);
+    let last = S.ranchWhere(AREA, freed, T0 + 3 * SEC);
+    for (let t = T0 + 3 * SEC; t < T0 + 2 * MIN; t += 100) {
+      const p = S.ranchWhere(AREA, freed, t);
+      assert.ok(Math.hypot(p.x - last.x, p.z - last.z) < 0.75);
+      last = p;
+    }
   }
 });
 

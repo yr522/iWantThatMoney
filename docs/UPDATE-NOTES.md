@@ -5,6 +5,15 @@
 
 ---
 
+### 2026-12-26 · 방향키 더블탭 달리기 (`work/double-tap-run`)
+
+- 방향키/WASD를 **빠르게 두 번 누르고 두 번째를 계속 누르면** 달리기. 모든 방향 키를 놓는 순간, 또는 반대 방향 동시 입력·클릭 이동·채집/낚시 시작·입력 잠금·창 포커스 이탈 시 달리기가 풀린다.
+- 속도는 걷기의 **1.65배**(`FIELD_RUN_SPEED_MULT`, 맵별 `runSpeed`로 덮어쓰기 가능). 서버 이동 검증(`createFieldMoveState`·`validateFieldMoveStep`)의 허용 속도를 달리기 기준으로 올려 고무줄 현상을 막았고, 그 이상은 계속 `speed`로 거부한다.
+- 공용 `apps/client/src/game/runInput.ts`를 광장/채굴·벌목·농장·낚시(`Field25DScene`), `PlazaScene`, `BossRaidScene`, `Practice3DScene`, `PracticeScene`에 적용. 달리기 중 걷기 애니메이션 가속, 2.5D에서는 앞 기울기와 발밑 먼지(`runDust.ts`, 6개 풀링).
+- 서버 테스트: 달리기 속도 10Hz 이동은 `pos_correct` 없음, 과속은 `speed` 거부.
+
+---
+
 ### 2026-12-26 · 핵심 에이전트 스킬 3종 설치 (`work/install-core-skills`)
 
 - 웹 코드 기반 개발 스택(Three.js 0.171 + PixiJS v8 + Neon PostgreSQL/Drizzle ORM)에 맞춰 GitHub 공개 에이전트 스킬 3종(총 11개 스킬)을 `.agents/skills/`(Antigravity · Codex) 및 `.claude/skills/`(Claude Code)에 복사 설치(`skills-lock.json` 포함, 게임 코드·DB 변경 없음).

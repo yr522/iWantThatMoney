@@ -237,6 +237,8 @@ export interface FieldMapDef {
   bounds: FieldBounds;
   /** Maximum normal walk speed in world units per second. */
   walkSpeed: number;
+  /** Optional max run speed (world units/s). Defaults to walkSpeed * FIELD_RUN_SPEED_MULT. */
+  runSpeed?: number;
   /** Character collision half-extents in wire units (applied once during expansion). */
   actorRadius: { halfX: number; halfZ: number };
   spawns: {
@@ -320,6 +322,13 @@ export interface FieldMoveBudgetState {
 }
 
 export const FIELD_SPEED_SLACK = 1.2;
+/** Default run speed multiplier over walkSpeed (double-tap run). */
+export const FIELD_RUN_SPEED_MULT = 1.65;
+
+/** Highest legitimate move speed on a map (run speed), used by server validation. */
+export function getFieldMaxMoveSpeed(map: FieldMapDef): number {
+  return map.runSpeed ?? map.walkSpeed * FIELD_RUN_SPEED_MULT;
+}
 export const FIELD_MAX_BUDGET_SEC = 0.65;
 export const FIELD_INITIAL_BUDGET_SEC = 0.25;
 export const FIELD_QUANTIZE_GRACE = 8;
@@ -545,6 +554,9 @@ export function validateFieldMap(map: FieldMapDef): void {
   }
   if (!(map.walkSpeed > 0) || !Number.isFinite(map.walkSpeed)) {
     throw new Error(`[field25d] invalid walkSpeed in map "${map.id}"`);
+  }
+  if (map.runSpeed !== undefined && !(Number.isFinite(map.runSpeed) && map.runSpeed >= map.walkSpeed)) {
+    throw new Error(`[field25d] invalid runSpeed in map "${map.id}"`);
   }
   if (map.bounds.minX >= map.bounds.maxX || map.bounds.minZ >= map.bounds.maxZ) {
     throw new Error(`[field25d] invalid bounds in map "${map.id}"`);
@@ -976,7 +988,7 @@ export function findSafeSpawn(map: FieldMapDef, preferred?: FieldPoint): FieldPo
 }
 
 export function createFieldMoveState(map: FieldMapDef, x: number, z: number, nowMs: number): FieldMoveBudgetState {
-  const maxRate = map.walkSpeed * map.units * FIELD_SPEED_SLACK;
+  const maxRate = getFieldMaxMoveSpeed(map) * map.units * FIELD_SPEED_SLACK;
   return { x, z, budget: Math.round(maxRate * FIELD_INITIAL_BUDGET_SEC), lastAtMs: nowMs };
 }
 
@@ -998,7 +1010,7 @@ export function validateFieldMoveStep(
     return { ok: false, reason: 'bounds' };
   }
   const dtSec = Math.max(0, Math.min(1.0, (nowMs - state.lastAtMs) / 1000));
-  const maxRate = map.walkSpeed * map.units * FIELD_SPEED_SLACK;
+  const maxRate = getFieldMaxMoveSpeed(map) * map.units * FIELD_SPEED_SLACK;
   const maxBudget = maxRate * FIELD_MAX_BUDGET_SEC;
   const candidateBudget = Math.min(maxBudget, state.budget + dtSec * maxRate);
 

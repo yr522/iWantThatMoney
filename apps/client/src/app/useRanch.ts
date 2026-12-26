@@ -8,6 +8,7 @@ import { particle, withParticle } from '../korean';
 import type { PlazaNetworkClient } from '../network/plazaClient';
 import type { GameCore } from './core';
 
+const leftText = (sec: number) => (sec < 60 ? `${sec}초` : `${Math.floor(sec / 60)}분${sec % 60 ? ` ${sec % 60}초` : ''}`);
 const SEEN_KEY = 'moratorium_ranch_seen_';
 const ALERT_MS = 7000;
 /** `콩이(토끼)가`. */
@@ -57,7 +58,7 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
   const receive = (m: RanchMessage) => {
     mirror.apply(m);
     if (m.type === 'ranch_alert') {
-      const text = m.kind === 'sick' ? `목장의 ${called(m.name, m.species)} 배고파서 쓰러졌어요! 2분 안에 먹이를 채워 주세요.` : `목장의 ${called(m.name, m.species)} 먹이를 먹지 못해 세상을 떠났어요.`;
+      const text = m.kind === 'sick' ? `목장의 ${called(m.name, m.species)} 배고파서 쓰러졌어요! ${leftText(m.leftSec)} 안에 먹이를 채워 주세요.` : `목장의 ${called(m.name, m.species)} 먹이를 먹지 못해 세상을 떠났어요.`;
       addNotice(text);
       setAlert({ id: Date.now(), text });
     } else if (m.type === 'ranch_helped') {

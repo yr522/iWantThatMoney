@@ -8,7 +8,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   LIFE_MATERIAL_MAX_STACK, RANCH_AREA, RANCH_CARE_EXP, RANCH_CARE_MS, RANCH_CARRY_SHOWN_MS, RANCH_FEEDS, RANCH_FEED_EXP, RANCH_FEED_IDS, RANCH_GATHER_COOLDOWN_MS,
-  RANCH_HARVEST_MS, RANCH_NEWS_MAX, RANCH_REACH, RANCH_RECORDS_MAX, RANCH_SACK_PORTIONS, RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_YIELD,
+  RANCH_DEATH_MS, RANCH_HARVEST_MS, RANCH_NEWS_MAX, RANCH_REACH, RANCH_RECORDS_MAX, RANCH_SACK_PORTIONS, RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_YIELD,
   advanceRanch, careFor, emptyRanch, gainLicenseExp, gatherAnimal, gatherSpots, getLifeLicenses, harvestAnimal, holdAnimal, inRanchPen, isRanchFeedId, isRanchSpeciesId,
   newRanchAnimal, normalizeLifeProfile, normalizeRanchName, pourFeed, ranchBubble, ranchBuyRefusal, ranchClock, ranchMood, ranchReady, ranchWhere, ranchYield,
   withAnimal, withoutAnimal,
@@ -24,6 +24,8 @@ const WORLD_ROW = 1;
 /** A page finishes its request this long after the animal could be let go. */
 const HOLD_GRACE_MS = 4_000;
 const TICK_MS = 2_000;
+/** How often a ranch with players online is compared with what is stored: the operator's commands run in another process. */
+const WATCH_MS = 15_000;
 
 interface Stored {
   version: number;
@@ -108,6 +110,16 @@ const deathNews = (deaths: readonly RanchDeath[]) => {
   return news;
 };
 
+/** Counts portions towards the next reward and returns the EXP that became due. Runs under the ranch lock. */
+async function countPoured(tx: Tx, characterId: string, added: number): Promise<number> {
+  const [{ poured }] = await tx.insert(ranchKeepers).values({ characterId, poured: added })
+    .onConflictDoUpdate({ target: ranchKeepers.characterId, set: { poured: sql`${ranchKeepers.poured} + ${added}` } })
+    .returning({ poured: ranchKeepers.poured });
+  const whole = Math.floor(poured / RANCH_SACK_PORTIONS);
+  if (whole) await tx.update(ranchKeepers).set({ poured: poured % RANCH_SACK_PORTIONS }).where(eq(ranchKeepers.characterId, characterId));
+  return whole * RANCH_FEED_EXP;
+}
+
 /** Takes every animal of a deleted or blocked character off the ranch. What they ate until now is worked out first. */
 export async function removeAnimalsOf(tx: Tx, ownerId: string, now = Date.now()): Promise<void> {
   const before = await lockRanch(tx, now);
@@ -134,7 +146,9 @@ export interface RanchCrowd {
   /** Where a character stands on the ranch in metres; null anywhere else. */
   whereIs(characterId: string): RanchPoint | null;
   toRanch(message: RanchMessage): void;
-  toCharacter(characterId: string, message: RanchMessage): void;
+  /** False when that character is not connected. */
+  toCharacter(characterId: string, message: RanchMessage): boolean;
+  anyone(): boolean;
 }
 
 export interface RanchRequest {
@@ -165,6 +179,8 @@ interface Outcome {
   gone?: Record<string, RanchGone>;
   news?: Map<string, RanchNews[]>;
   retired?: RanchAnimal;
+  /** Portions poured; they earn EXP by the sack. */
+  poured?: number;
 }
 
 export function createRanch(db: Database, crowd: RanchCrowd, now: () => number = Date.now) {
@@ -173,12 +189,11 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
   const holds = new Map<string, RanchHold & { startedAt: number; harvests: number; wish?: 0 | 1 }>();
   const sacks = new Map<string, RanchSack>();
   const gatheredAt = new Map<string, number>();
-  /** Portions poured by each player that have not made up a whole reward yet. */
-  const pouredRest = new Map<string, number>();
   /** Animals called while someone was busy with them. */
   const calledLater: { at: number; animalId: string; spot: RanchPoint }[] = [];
   const alerted = new Set<string>();
   let lastTick = 0;
+  let lastWatch = now();
   let queue: Promise<unknown> = Promise.resolve();
 
   /** One write at a time, so what is in memory is never older than what the next write starts from. */
@@ -193,9 +208,15 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
   /** The ranch as it is right now; not stored. */
   const present = () => (stored ? advanceRanch(stored.world, now()).world : emptyRanch(now()));
   const publicHold = ({ startedAt: _s, harvests: _h, wish: _w, ...hold }: RanchHold & { startedAt: number; harvests: number; wish?: 0 | 1 }): RanchHold => hold;
+  /** Still taken a moment after it is over: the page's request that finishes it is on its way. A pat has none. */
   const holdOf = (animalId: string) => {
     const hold = holds.get(animalId);
-    return hold && hold.until + HOLD_GRACE_MS > now() ? hold : undefined;
+    return hold && hold.until + (hold.act === 'pet' ? 0 : HOLD_GRACE_MS) > now() ? hold : undefined;
+  };
+  type Held = NonNullable<ReturnType<typeof holdOf>>;
+  /** Only the hold that was used up: a repeated request must not take the animal out of somebody else's hands. */
+  const letGo = (used: Held | undefined) => {
+    if (used && holds.get(used.animalId) === used) holds.delete(used.animalId);
   };
 
   function stateMessage(): RanchMessage {
@@ -265,7 +286,8 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         for (const [id, list] of out.news ?? []) news.set(id, [...(news.get(id) ?? []), ...list]);
         await leaveNews(tx, news);
         if (out.retired) await keepRecord(tx, me.id, out.retired);
-        const { gold = 0, exp = 0, material, amount = 0 } = out.gain;
+        const gain: RanchGain = out.poured ? { ...out.gain, exp: await countPoured(tx, me.id, out.poured) } : out.gain;
+        const { gold = 0, exp = 0, material, amount = 0 } = gain;
         let version = me.version;
         if (gold || exp || amount) {
           const life = normalizeLifeProfile(me.life);
@@ -275,7 +297,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
             ...(material && amount && { lifeMaterials: withMaterial(life.lifeMaterials ?? {}, material, amount) }),
           });
         }
-        const reply: RanchReply = { version, gain: out.gain, ...out.reply };
+        const reply: RanchReply = { version, gain, ...out.reply };
         await tx.insert(farmActions).values({ characterId: me.id, actionId: req.actionId, response: reply });
         return { reply, done: { next, reread: before.reread, out, deaths } };
       });
@@ -335,7 +357,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
 
     /** Empties the sack on the player's shoulder into its trough. */
     async feed(token: string | undefined, req: RanchRequest & { feed: string }) {
-      let counted: { id: string; rest: number; left: number } | undefined;
+      let used: { by: string; left: number } | undefined;
       const reply = await act(token, req, (world, me, at) => {
         if (!isRanchFeedId(req.feed)) throw invalid();
         const sack = sacks.get(me.id);
@@ -343,22 +365,19 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         if (!near(at, RANCH_AREA.troughs[req.feed], RANCH_REACH.trough)) throw refuse('먹이통에 더 가까이 가 주세요.');
         const { world: fed, added } = pourFeed(world, req.feed, sack.left);
         if (!added) throw refuse('먹이통이 가득 찼어요.');
-        const poured = (pouredRest.get(me.id) ?? 0) + added;
-        counted = { id: me.id, rest: poured % RANCH_SACK_PORTIONS, left: sack.left - added };
-        return { world: fed, gain: { exp: Math.floor(poured / RANCH_SACK_PORTIONS) * RANCH_FEED_EXP }, reply: { added, left: sack.left - added } };
+        used = { by: me.id, left: sack.left - added };
+        return { world: fed, gain: {}, poured: added, reply: { added, left: sack.left - added } };
       });
-      if (counted) {
-        pouredRest.set(counted.id, counted.rest);
-        const sack = sacks.get(counted.id);
-        if (sack) setSack(counted.id, counted.left > 0 ? { ...sack, left: counted.left } : null);
-      }
+      const sack = used && sacks.get(used.by);
+      if (used && sack) setSack(used.by, used.left > 0 ? { ...sack, left: used.left } : null);
       return reply;
     },
 
     async care(token: string | undefined, req: RanchRequest & { animalId: string }) {
+      let used: Held | undefined;
       let helped: { ownerId: string; name: string; care: 'wash' | 'pet'; by: RanchHelper } | undefined;
       const reply = await act(token, req, (world, me) => {
-        const hold = finished(me, req.animalId, 'care', RANCH_CARE_MS);
+        const hold = (used = finished(me, req.animalId, 'care', RANCH_CARE_MS));
         const a = world.animals.find((o) => o.id === req.animalId);
         if (!a) throw refuse('그 동물은 이제 목장에 없어요.');
         if (hold.wish === undefined || !hold.care || a.harvests !== hold.harvests || a.cared[hold.wish]) throw refuse('이미 다른 분이 돌봐 줬어요.');
@@ -370,15 +389,16 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         }
         return { world: withAnimal(world, careFor(a, hold.wish, by)), gain: { exp: RANCH_CARE_EXP }, news };
       });
-      holds.delete(req.animalId);
+      letGo(used);
       if (helped) crowd.toCharacter(helped.ownerId, { type: 'ranch_helped', name: helped.name, care: helped.care, by: helped.by });
       return reply;
     },
 
     async harvest(token: string | undefined, req: RanchRequest & { animalId: string }) {
+      let used: Held | undefined;
       const reply = await act(token, req, (world, me) => {
         const a = own(world, me, req.animalId);
-        finished(me, req.animalId, 'harvest', RANCH_HARVEST_MS);
+        used = finished(me, req.animalId, 'harvest', RANCH_HARVEST_MS);
         if (!ranchReady(a, world.at)) throw refuse('아직 수확할 수 없어요.');
         const kind = RANCH_SPECIES[a.species];
         const amount = ranchYield(a);
@@ -391,7 +411,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
           ...(!next && { gone: { [a.id]: 'retired' as const }, retired: a }),
         };
       });
-      holds.delete(req.animalId);
+      letGo(used);
       return reply;
     },
 
@@ -431,18 +451,20 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         if (!near(at, RANCH_AREA.storage, RANCH_REACH.storage)) return no('sack', '창고 앞에서 들 수 있어요.');
         setSack(me.id, { by: me.id, feed: msg.feed, left: RANCH_SACK_PORTIONS, at: now() });
       } else if (msg.type === 'ranch_hold') {
-        hold(me, at, msg, (message) => no('hold', message));
+        // Nothing named: the player stopped before it was done.
+        if (msg.animalId === null) dropHolds(me.id);
+        else hold(me, at, msg, (message) => no('hold', message));
       } else if (msg.type === 'ranch_gather') {
         gather(me, at, (message) => no('gather', message));
       } else if (msg.type === 'ranch_thank' && typeof msg.to === 'string' && msg.to !== me.id) {
-        crowd.toCharacter(msg.to, { type: 'ranch_thanked', by: me.name });
+        void thank(me, msg.to).catch((err: unknown) => console.error('[ranch] thanks not sent:', (err as Error)?.name));
       }
     },
 
     /** The player left the ranch or the game: the sack stays behind and the animal is let go. */
     left(characterId: string) {
       setSack(characterId, null);
-      for (const [id, h] of holds) if (h.by === characterId) holds.delete(id);
+      dropHolds(characterId);
     },
 
     renamed(characterId: string, ownerName: string) {
@@ -462,6 +484,11 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
       }
       if (t - lastTick < TICK_MS || !stored) return;
       lastTick = t;
+      for (const [id, at] of gatheredAt) if (t - at >= RANCH_GATHER_COOLDOWN_MS) gatheredAt.delete(id);
+      if (t - lastWatch >= WATCH_MS && crowd.anyone()) {
+        lastWatch = t;
+        void watch().catch((err: unknown) => console.error('[ranch] not compared:', (err as Error)?.name));
+      }
       const { world, deaths } = advanceRanch(stored.world, t);
       if (deaths.length) void settle().catch((err: unknown) => console.error('[ranch] not stored:', (err as Error)?.name));
       const sick = world.animals.filter((a) => ranchMood(a, world.at) === 'sick');
@@ -470,11 +497,29 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
       for (const a of sick) {
         const key = `${a.id}:${a.meals}`;
         if (alerted.has(key)) continue;
-        alerted.add(key);
-        crowd.toCharacter(a.ownerId, { type: 'ranch_alert', kind: 'sick', name: a.name, species: a.species });
+        // Somebody who is away is told as soon as they are back.
+        const leftSec = Math.ceil((a.fullUntil + RANCH_DEATH_MS - world.at) / 1000);
+        if (crowd.toCharacter(a.ownerId, { type: 'ranch_alert', kind: 'sick', name: a.name, species: a.species, leftSec })) alerted.add(key);
       }
     },
   };
+
+  /** Takes over what another process wrote: a blocked player's animals, or the ranch stopped by the operator. */
+  async function watch() {
+    const [row] = await db.select({ version: ranchWorld.version }).from(ranchWorld).where(eq(ranchWorld.id, WORLD_ROW));
+    if (row && row.version !== stored?.version) await settle();
+  }
+
+  /** Only to somebody who really helped, and the sender hears whether it arrived. */
+  async function thank(me: RanchHelper, to: string) {
+    const [row] = await db.select({ news: ranchKeepers.news }).from(ranchKeepers).where(eq(ranchKeepers.characterId, me.id));
+    const ok = (row?.news.some((n) => n.kind === 'help' && n.by.id === to) ?? false) && crowd.toCharacter(to, { type: 'ranch_thanked', by: me.name });
+    crowd.toCharacter(me.id, { type: 'ranch_thank_result', to, ok });
+  }
+
+  function dropHolds(characterId: string) {
+    for (const [id, h] of holds) if (h.by === characterId) holds.delete(id);
+  }
 
   function setSack(characterId: string, sack: RanchSack | null) {
     if (!sack && !sacks.has(characterId)) return;
@@ -497,13 +542,13 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
     const a = dressed(found);
     const t = clock();
     const other = holdOf(animalId);
-    if (other && other.by !== me.id && other.until > now()) return no('다른 분이 돌보고 있어요.');
+    if (other && other.by !== me.id) return no('다른 분이 돌보고 있어요.');
     if (!near(at, ranchWhere(RANCH_AREA, a, t), RANCH_REACH.animal)) return no('동물에게 더 가까이 가 주세요.');
     const wish = ranchBubble(a, t);
     if (act === 'care' && !wish) return no('지금은 바라는 게 없어요.');
     if (act === 'harvest' && (a.ownerId !== me.id || !ranchReady(a, t))) return no(a.ownerId === me.id ? '아직 수확할 수 없어요.' : '수확은 주인만 할 수 있어요.');
     // One animal at a time, so nobody can keep the whole herd standing.
-    for (const [id, h] of holds) if (h.by === me.id) holds.delete(id);
+    dropHolds(me.id);
     const ms = act === 'harvest' ? RANCH_HARVEST_MS : RANCH_CARE_MS;
     const held = { animalId, by: me.id, act, ...(act === 'care' && wish && { care: wish.kind, wish: wish.n }), until: now() + ms, startedAt: now(), harvests: a.harvests } as const;
     holds.set(animalId, held);

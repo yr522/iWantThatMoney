@@ -248,6 +248,26 @@ check('when hungry they stand at their trough, and sit there when sick', () => {
   }
 });
 
+check('called around a meal, an animal stays where it was put, then walks on without jumping', () => {
+  for (const base of herd) {
+    const ate = T0 + MIN;
+    const w = { ...S.emptyRanch(T0), animals: [{ ...base, fullUntil: ate }], food: { veggies: 9, hay: 9 } };
+    for (const calledAt of [-9, -6, -3, -1, 0.5, 2, 5, 8, 12].map((s) => ate + s * SEC)) {
+      const spot = { x: 2, z: 0 };
+      const at = (t) => S.advanceRanch(w, t).world.animals[0];
+      let last = spot;
+      for (let t = calledAt; t < calledAt + MIN; t += 100) {
+        const p = S.ranchWhere(AREA, S.gatherAnimal(at(t), spot, calledAt), t);
+        const moved = Math.hypot(p.x - last.x, p.z - last.z);
+        if (t <= calledAt + 10 * SEC) assert.ok(Math.hypot(p.x - spot.x, p.z - spot.z) < 0.01, `${base.id} left its place at ${(t - calledAt) / SEC}`);
+        // Fifteen metres to the trough in a few seconds is a run, not a jump.
+        assert.ok(moved < 1.2, `${base.id} jumped ${moved} m at ${(t - calledAt) / SEC}, called ${(calledAt - ate) / SEC} from its meal`);
+        last = p;
+      }
+    }
+  }
+});
+
 check('gathered animals get their own free place around the owner, inside the fence', () => {
   for (const o of [{ x: 0, z: 0 }, { x: -27.5, z: 21.5 }, { x: 27.5, z: -7.5 }, { x: 0, z: 19 }, { x: -14, z: 7.5 }]) {
     const spots = S.gatherSpots(AREA, o, 3);

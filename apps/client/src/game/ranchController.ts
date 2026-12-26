@@ -216,7 +216,7 @@ export class RanchController {
 
   /** Walks to something and does it on arrival. */
   want(deed: RanchDeed) {
-    if (this.doing) this.doing = null;
+    this.stopDoing();
     if (this.inReach(deed)) {
       this.wanted = null;
       this.perform(deed);
@@ -229,7 +229,13 @@ export class RanchController {
   /** The player moves on: whatever was started or walked to is dropped. */
   cancel() {
     this.wanted = null;
+    this.stopDoing();
+  }
+
+  private stopDoing() {
+    if (!this.doing) return;
     this.doing = null;
+    this.o.host.backend.ask({ type: 'ranch_hold', animalId: null });
   }
 
   /** The animal, trough or sack heap under the pointer. */
@@ -505,9 +511,10 @@ export class RanchController {
       v.leaving = 0;
       this.setMark(v, null);
       const why = mirror.gone.get(v.id);
-      mirror.gone.delete(v.id);
       if (why === 'retired') for (let i = 0; i < 6; i++) this.float(i % 2 ? 'heart' : 'spark', v.x + (Math.random() - 0.5), 0.6, v.z + 0.1, 0.42);
     }
+    // Also what had already left by this page's own reckoning.
+    mirror.gone.clear();
     const next = this.doing || this.busy ? this.deed : this.findDeed();
     if (keyOf(next) !== keyOf(this.deed)) this.sinceHud = HUD_MS;
     this.deed = next;

@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  FIELD_MAPS, RANCH_AREA, RANCH_CARE_MS, RANCH_DEATH_MS, RANCH_HARVESTS, RANCH_HARVEST_MS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_SPECIES_IDS,
+  FIELD_MAPS, RANCH_AREA, RANCH_CARE_MS, RANCH_DEATH_MS, RANCH_FEED_EXP, RANCH_HARVESTS, RANCH_HARVEST_MS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_SPECIES_IDS,
   pauseRanch, ranchBubble, ranchReady, ranchWhere, resumeRanch,
   type RanchAnimal, type RanchMessage, type RanchPoint, type RanchWorld,
 } from '@moratorium/shared';
@@ -60,6 +60,8 @@ describe('ranch', () => {
   const where = new Map<string, RanchPoint>();
   let sent: RanchMessage[] = [];
   let told: { to: string; m: RanchMessage }[] = [];
+  /** Characters that are not connected. */
+  const away = new Set<string>();
   let ranch: Ranch;
   let A: Player;
   let B: Player;
@@ -68,7 +70,8 @@ describe('ranch', () => {
   const open = () => createRanch(server.db, {
     whereIs: (id) => where.get(id) ?? null,
     toRanch: (m) => void sent.push(m),
-    toCharacter: (to, m) => void told.push({ to, m }),
+    toCharacter: (to, m) => !away.has(to) && told.push({ to, m }) > 0,
+    anyone: () => true,
   }, () => now);
   const world = (r = ranch): RanchWorld => {
     const m = r.stateMessage();
@@ -120,6 +123,7 @@ describe('ranch', () => {
     await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state, inn_rentals, ranch_world, ranch_animals, ranch_keepers cascade`);
     now += 60 * MIN;
     where.clear();
+    away.clear();
     ranch = open();
     await ranch.load();
     A = await player(`목동${++seq}`);
@@ -364,6 +368,109 @@ describe('ranch', () => {
       a.ws.terminate();
       b.ws.terminate();
     }
+  });
+
+  it('leaves the next helper alone when a finished request is sent again', async () => {
+    const id = await buy(A);
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    standBy(A, id);
+    ranch.onMessage(A, { type: 'ranch_hold', animalId: id, act: 'care' });
+    now += RANCH_CARE_MS;
+    const again = { ...req(A), animalId: id };
+    const first = await ranch.care(A.token, again);
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    standBy(B, id);
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    now += RANCH_CARE_MS;
+    assert.deepEqual(await ranch.care(A.token, again), first);
+    await ranch.care(B.token, { ...req(B), animalId: id });
+  });
+
+  it('keeps an animal for the one who is just finishing, and frees it when they stop', async () => {
+    const id = await buy(A);
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    standBy(A, id);
+    standBy(B, id);
+    ranch.onMessage(A, { type: 'ranch_hold', animalId: id, act: 'care' });
+    now += RANCH_CARE_MS + 300;
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    assert.ok(told.some((t) => t.to === B.id && t.m.type === 'ranch_refused'));
+    await ranch.care(A.token, { ...req(A), animalId: id });
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    standBy(A, id);
+    standBy(B, id);
+    ranch.onMessage(A, { type: 'ranch_hold', animalId: id, act: 'care' });
+    ranch.onMessage(A, { type: 'ranch_hold', animalId: null });
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    now += RANCH_CARE_MS;
+    await ranch.care(B.token, { ...req(B), animalId: id });
+  });
+
+  it('counts poured portions on after a restart', async () => {
+    await buy(A);
+    const first = await feed(A, 'veggies');
+    assert.ok(first.added);
+    let poured = first.added;
+    let exp = first.gain.exp ?? 0;
+    for (let i = 0; i < 8; i++) {
+      now += 4 * MIN;
+      ranch = open();
+      await ranch.load();
+      const r = await feed(A, 'veggies');
+      poured += r.added!;
+      exp += r.gain.exp ?? 0;
+    }
+    assert.ok(poured % 10 !== 0 || poured > 10);
+    assert.equal(exp, Math.floor(poured / 10) * RANCH_FEED_EXP);
+  });
+
+  it('takes over the operator stopping the ranch and a blocked player by itself', async () => {
+    await buy(A);
+    const kept = await buy(B);
+    const soon = async (done: () => boolean) => {
+      now += 16 * SEC;
+      ranch.tick();
+      for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(done());
+    };
+    await setRanchPaused(server.db, pauseRanch, now);
+    await soon(() => world().pausedAt !== null);
+    await setRanchPaused(server.db, resumeRanch, now);
+    await soon(() => world().pausedAt === null);
+    await setBlocked(server.db, A.name, true, 20);
+    // Blocking works with the real clock, this ranch with its own.
+    await soon(() => world().animals.every((a) => a.id === kept));
+  });
+
+  it('tells an owner who was away about a sick animal when they are back', async () => {
+    const id = await buy(A, 'cow');
+    away.add(A.id);
+    now = animal(id).fullUntil + 3 * MIN + SEC;
+    ranch.tick();
+    away.clear();
+    now += 60 * SEC;
+    ranch.tick();
+    const alert = told.map((t) => t.m).find((m) => m.type === 'ranch_alert');
+    assert.ok(alert?.type === 'ranch_alert' && alert.kind === 'sick' && alert.leftSec === 59, JSON.stringify(alert));
+  });
+
+  it('thanks only neighbours who helped, and says whether it arrived', async () => {
+    const id = await buy(A);
+    const answer = async (to: string) => {
+      told = [];
+      ranch.onMessage(A, { type: 'ranch_thank', to });
+      for (let i = 0; i < 100 && !told.some((t) => t.m.type === 'ranch_thank_result'); i++) await new Promise((r) => setTimeout(r, 10));
+      const m = told.map((t) => t.m).find((x) => x.type === 'ranch_thank_result');
+      return m?.type === 'ranch_thank_result' && m.ok;
+    };
+    at(A, RANCH_AREA.keeper);
+    assert.equal(await answer(B.id), false);
+    await until(A, id, (a) => ranchBubble(a, now) !== null);
+    await work(B, id, 'care');
+    assert.equal(await answer(B.id), true);
+    assert.ok(told.some((t) => t.to === B.id && t.m.type === 'ranch_thanked'));
+    away.add(B.id);
+    assert.equal(await answer(B.id), false);
   });
 
   it('keeps one row for the world', async () => {

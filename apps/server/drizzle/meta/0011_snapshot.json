@@ -1,5 +1,5 @@
 {
-  "id": "6bfeaa1b-7271-495b-b14e-796752df2e7a",
+  "id": "a4b1b9b4-a720-453d-8711-3121713b9b75",
   "prevId": "d04bc7d9-ed71-4ba4-9808-d60e568ad5d0",
   "version": "7",
   "dialect": "postgresql",
@@ -1112,6 +1112,13 @@
         },
         "retired": {
           "name": "retired",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "poured": {
+          "name": "poured",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

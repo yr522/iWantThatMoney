@@ -179,9 +179,12 @@ export type RanchMessage =
   | { type: 'ranch_sack'; now: number; by: string; sack: RanchSack | null }
   | { type: 'ranch_refused'; what: 'hold' | 'sack' | 'gather'; message: string }
   /** Also reaches owners who are somewhere else. */
-  | { type: 'ranch_alert'; kind: 'sick' | 'dead'; name: string; species: RanchSpeciesId }
+  | { type: 'ranch_alert'; kind: 'sick'; name: string; species: RanchSpeciesId; /** Seconds until it dies. */ leftSec: number }
+  | { type: 'ranch_alert'; kind: 'dead'; name: string; species: RanchSpeciesId }
   | { type: 'ranch_helped'; name: string; care: RanchCareKind; by: RanchHelper }
-  | { type: 'ranch_thanked'; by: string };
+  | { type: 'ranch_thanked'; by: string }
+  /** Whether thanks reached the neighbour. */
+  | { type: 'ranch_thank_result'; to: string; ok: boolean };
 export type RanchGone = 'dead' | 'retired' | 'released';
 
 /** What an action changed on the character; the page adds it to the character it has. */
@@ -567,17 +570,30 @@ function roundAt(area: RanchArea, a: RanchAnimal, at: number): RanchPoint {
   return walkPoint(area, from, to, walkMs > 0 ? clamp((into - wait) / walkMs, 0, 1) : 1);
 }
 
+/**
+ * Shortly before it gets hungry an animal goes to its trough, waits there while there is nothing, and leaves after
+ * eating. Every trip is one line between two fixed points. Put somewhere meanwhile, it stays until its time there is
+ * over and hurries to the trough from there; fed where it was put, it has no reason to go.
+ */
 function spotAt(area: RanchArea, a: RanchAnimal, at: number): RanchPoint & { atTrough: number } {
-  // Shortly before it gets hungry it goes to its trough, waits there while there is nothing, and leaves after eating.
+  const put = a.anchor;
   const goes = a.fullUntil - TO_TROUGH_MS;
-  const leaves = a.meals ? lastMeal(a) + AT_TROUGH_MS : -Infinity;
-  const coming = smooth((at - goes) / (TO_TROUGH_MS - 1.5 * SEC));
-  const leaving = 1 - smooth((at - leaves) / TO_TROUGH_MS);
-  const called = a.anchor ? smooth((at - a.anchor.until) / (5 * SEC)) : 1;
-  const atTrough = Math.max(coming, leaving) * called;
-  // Leaves its round where it is and takes it up again where it will be, so it walks one straight way.
-  const p = roundAt(area, a, coming > 0 ? goes : leaving > 0 ? leaves + TO_TROUGH_MS : at);
-  return { ...(atTrough > 0 ? clearOf(area, walkPoint(area, p, eatingSpot(area, a), atTrough)) : clearOf(area, p)), atTrough };
+  const ate = a.meals ? lastMeal(a) : -Infinity;
+  const leaves = ate + AT_TROUGH_MS;
+  let from: RanchPoint;
+  let atTrough = 0;
+  if (at > goes) {
+    const there = a.fullUntil - 1.5 * SEC;
+    const called = put !== undefined && put.until > goes;
+    from = called ? put : roundAt(area, a, goes);
+    atTrough = called ? smooth((at - put.until) / Math.max(AT_TROUGH_MS, there - put.until)) : smooth((at - goes) / (there - goes));
+  } else if (at < leaves + TO_TROUGH_MS && !(put && put.until > ate)) {
+    // Still hurrying when it was fed. It arrives before it leaves again.
+    const late = put !== undefined && at < put.until + AT_TROUGH_MS;
+    from = late ? put : roundAt(area, a, leaves + TO_TROUGH_MS);
+    atTrough = late ? smooth((at - put.until) / AT_TROUGH_MS) : 1 - smooth((at - leaves) / TO_TROUGH_MS);
+  } else from = roundAt(area, a, at);
+  return { ...clearOf(area, atTrough > 0 ? walkPoint(area, from, eatingSpot(area, a), atTrough) : from), atTrough };
 }
 
 /** Where an animal is and what it does, from its state and the time alone. */

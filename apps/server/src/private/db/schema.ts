@@ -261,6 +261,8 @@ export const ranchAnimals = pgTable(
 export const ranchKeepers = pgTable('ranch_keepers', {
   characterId: uuid('character_id').primaryKey().references(() => characters.id),
   retired: integer('retired').notNull().default(0),
+  /** Portions poured that have not made up a whole reward yet. */
+  poured: integer('poured').notNull().default(0),
   records: jsonb('records').$type<RanchRecord[]>().notNull().default([]),
   news: jsonb('news').$type<RanchNews[]>().notNull().default([]),
 });

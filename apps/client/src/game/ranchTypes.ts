@@ -30,6 +30,8 @@ export interface RanchReply {
 export type RanchAsk =
   | { type: 'ranch_sack'; feed: RanchFeedId | null }
   | { type: 'ranch_hold'; animalId: string; act: RanchAct }
+  /** Stopped before it was done. */
+  | { type: 'ranch_hold'; animalId: null }
   | { type: 'ranch_gather' }
   | { type: 'ranch_thank'; to: string };
 

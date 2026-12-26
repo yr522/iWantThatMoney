@@ -17,6 +17,8 @@ const NEIGHBOUR_ANIMALS = [['sheep', '몽실이'], ['cow', '얼룩이'], ['rabbi
 interface Stored {
   world: RanchWorld;
   keeper: RanchKeeperView;
+  /** Portions poured that have not made up a whole reward yet. */
+  poured?: number;
 }
 
 export interface RanchDemoHost {
@@ -49,14 +51,13 @@ export interface RanchDemo extends RanchBackend {
 }
 
 export function createDemoRanch(host: RanchDemoHost): RanchDemo {
-  let { world, keeper } = load();
+  let { world, keeper, poured = 0 } = load();
   let sack: RanchSack | null = null;
-  let poured = 0;
   const refuse = (message: string) => new Error(message);
 
   const save = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ world: { ...world, animals: world.animals.map(({ anchor: _anchor, ...a }) => a) }, keeper }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ world: { ...world, animals: world.animals.map(({ anchor: _anchor, ...a }) => a) }, keeper, poured }));
     } catch {
       // Storage full or disabled: the session still plays, it just will not survive a refresh.
     }
@@ -172,6 +173,7 @@ export function createDemoRanch(host: RanchDemoHost): RanchDemo {
     if (m.type === 'ranch_sack') return setSack(m.feed && { by: host.selfId, feed: m.feed, left: RANCH_SACK_PORTIONS, at: now });
     settle();
     if (m.type === 'ranch_hold') {
+      if (m.animalId === null) return;
       const a = world.animals.find((o) => o.id === m.animalId);
       if (!a) return;
       const ms = m.act === 'harvest' ? RANCH_HARVEST_MS : RANCH_CARE_MS;

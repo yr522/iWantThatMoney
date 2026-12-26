@@ -43,7 +43,13 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
     alive.current = true;
     backend.keeper().then((v) => { if (alive.current) setView(v); }).catch(() => { if (alive.current) setNote({ text: '소식을 불러오지 못했어요.', bad: true }); });
     return () => { alive.current = false; };
-  }, [backend]);
+  }, [backend, tab === '소식']);
+
+  useEffect(() => mirror.listen((m) => {
+    if (m.type !== 'ranch_thank_result') return;
+    if (m.ok) setThanked((t) => new Set(t).add(m.to));
+    setNote(m.ok ? { text: '고마운 마음을 전했어요.' } : { text: '지금 접속해 있지 않아서 전하지 못했어요.', bad: true });
+  }), [mirror]);
 
   const world = mirror.world();
   const mine = world.animals.filter((a) => a.ownerId === profile.id);
@@ -178,7 +184,7 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
                       <p>{n.by.name}님이 {withParticle(n.name, '을')} {n.care === 'wash' ? '씻겨' : '쓰다듬어'} 주셨어요.</p>
                       <button
                         type="button" className="ui-btn-sub" disabled={thanked.has(n.by.id)}
-                        onClick={() => { backend.ask({ type: 'ranch_thank', to: n.by.id }); setThanked((t) => new Set(t).add(n.by.id)); }}
+                        onClick={() => backend.ask({ type: 'ranch_thank', to: n.by.id })}
                       >
                         {thanked.has(n.by.id) ? '전했어요' : '고맙다고 하기'}
                       </button>

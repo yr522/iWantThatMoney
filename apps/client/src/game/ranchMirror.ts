@@ -14,9 +14,12 @@ export class RanchMirror {
   ready = false;
   readonly holds = new Map<string, RanchHold>();
   readonly sacks = new Map<string, RanchSack>();
-  /** Why animals that are no longer there left. The scene takes entries out as it shows them. */
+  /** Why animals that are no longer there left. The scene empties it as it shows them. */
   readonly gone = new Map<string, RanchGone>();
-  private world_: RanchWorld = emptyRanch(0);
+  /** What the server last stored. Changes are told against this, never against what this page worked out since. */
+  private told: RanchWorld = emptyRanch(0);
+  /** `told`, worked out up to now. */
+  private shown: RanchWorld = this.told;
   /** Server time minus this page's own clock. */
   private offset = 0;
   private readonly listeners = new Set<(m: RanchMessage) => void>();
@@ -30,14 +33,13 @@ export class RanchMirror {
 
   /** The moment to show the ranch at. */
   at(): number {
-    return ranchClock(this.world_, this.now());
+    return ranchClock(this.told, this.now());
   }
 
   world(): RanchWorld {
     const at = this.at();
-    // The result is a starting point as good as what the server sent, so work never piles up.
-    if (at - this.world_.at >= REWORK_MS) this.world_ = advanceRanch(this.world_, at).world;
-    return this.world_;
+    if (at - this.shown.at >= REWORK_MS) this.shown = advanceRanch(this.shown, at).world;
+    return this.shown;
   }
 
   listen(on: (m: RanchMessage) => void): () => void {
@@ -48,10 +50,15 @@ export class RanchMirror {
   /** The ranch was left. Until it is told again, nothing old may be shown. */
   clear() {
     this.ready = false;
-    this.world_ = emptyRanch(0);
+    this.tell(emptyRanch(0));
     this.holds.clear();
     this.sacks.clear();
     this.gone.clear();
+  }
+
+  private tell(world: RanchWorld) {
+    this.told = world;
+    this.shown = world;
   }
 
   apply(m: RanchMessage) {
@@ -62,7 +69,7 @@ export class RanchMirror {
     }
     if (m.type === 'ranch_state') {
       this.ready = true;
-      this.world_ = m.world;
+      this.tell(m.world);
       this.holds.clear();
       for (const h of m.holds) this.holds.set(h.animalId, h);
       this.sacks.clear();
@@ -73,14 +80,16 @@ export class RanchMirror {
       const changed = new Map(m.animals.map((a) => [a.id, a]));
       const gone = new Set(m.gone.map((g) => g.id));
       for (const g of m.gone) this.gone.set(g.id, g.why);
-      const kept = this.world_.animals.filter((a) => !gone.has(a.id)).map((a) => {
+      const kept = this.told.animals.filter((a) => !gone.has(a.id)).map((a) => {
         const next = changed.get(a.id);
         changed.delete(a.id);
         return next ?? a;
       });
-      this.world_ = { at: m.at, pausedAt: m.pausedAt, food: m.food, animals: [...kept, ...changed.values()] };
+      this.tell({ at: m.at, pausedAt: m.pausedAt, food: m.food, animals: [...kept, ...changed.values()] });
     } else if (m.type === 'ranch_anchor') {
-      this.world_ = { ...this.world_, animals: this.world_.animals.map((a) => (m.anchors[a.id] ? { ...a, anchor: m.anchors[a.id] } : a)) };
+      const put = (w: RanchWorld): RanchWorld => ({ ...w, animals: w.animals.map((a) => (m.anchors[a.id] ? { ...a, anchor: m.anchors[a.id] } : a)) });
+      this.told = put(this.told);
+      this.shown = put(this.shown);
     } else if (m.type === 'ranch_hold') {
       for (const [id, h] of this.holds) if (h.by === m.hold.by) this.holds.delete(id);
       this.holds.set(m.hold.animalId, m.hold);

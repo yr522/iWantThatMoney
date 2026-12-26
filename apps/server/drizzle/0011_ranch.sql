@@ -18,6 +18,7 @@ CREATE TABLE "ranch_animals" (
 CREATE TABLE "ranch_keepers" (
 	"character_id" uuid PRIMARY KEY NOT NULL,
 	"retired" integer DEFAULT 0 NOT NULL,
+	"poured" integer DEFAULT 0 NOT NULL,
 	"records" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"news" jsonb DEFAULT '[]'::jsonb NOT NULL
 );

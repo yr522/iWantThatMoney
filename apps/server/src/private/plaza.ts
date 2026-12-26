@@ -258,8 +258,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     },
     toCharacter(id, message) {
       const p = players.get(id);
-      if (p && !(message.type === 'ranch_thanked' && !inRanch(p))) tell(p, message);
+      if (!p) return false;
+      tell(p, message);
+      return true;
     },
+    anyone: () => players.size > 0,
   }, ranchNow);
   /** Tells a player who just came to the ranch everything about it. */
   function sendRanchSync(p: Player) {

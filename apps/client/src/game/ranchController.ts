@@ -383,7 +383,8 @@ export class RanchController {
       return;
     }
     const done = await this.send(() => this.o.host.backend.act('care', { animalId: id }));
-    if (!done) return;
+    // Refused: the server keeps nothing for it, so the animal must not stay held.
+    if (!done) return this.letGoAfterRefusal();
     this.cheer(id);
     this.burst(id, 'heart', 6);
     audioManager.playHeal();
@@ -569,7 +570,7 @@ export class RanchController {
     const a = this.world.animals.find((o) => o.id === d.animalId);
     if (!a || d.kind === 'pet') return;
     const done = await this.send(() => backend.act(d.kind as 'care' | 'harvest', { animalId: a.id }));
-    if (!done) return;
+    if (!done) return this.letGoAfterRefusal();
     if (d.kind === 'care') {
       this.cheer(a.id);
       this.burst(a.id, 'bubble', 6);
@@ -586,6 +587,12 @@ export class RanchController {
     const helped = h.helpers.length ? ` 이웃의 도움으로 +${h.fromCare}개 (${h.helpers.join(', ')})` : h.fromCare ? ` 돌봐 준 덕분에 +${h.fromCare}개` : '';
     this.toast(`${product} ${h.amount}개를 얻었어요.${helped}`);
     if (h.retired) this.o.onNotice(`${withParticle(a.name, '이')} ${RANCH_HARVESTS}번의 수확을 마치고 은퇴했어요. 그동안 고마웠어!`);
+  }
+
+  /** A care or harvest the server refused: let the animal go now instead of when the hold runs out. */
+  private letGoAfterRefusal() {
+    if (this.disposed || this.doing) return;
+    this.o.host.backend.ask({ type: 'ranch_hold', animalId: null });
   }
 
   private async send<T>(run: () => Promise<T>): Promise<T | null> {
@@ -770,7 +777,9 @@ export class RanchController {
       v.z = z;
     }
     const petted = this.petting?.animalId === v.id;
-    const happy = petted || (v.happyUntil > performance.now() && v.pose !== 'walk' && v.pose !== 'sick');
+    // Glad for a while after its wish came true: hearts go on while it walks, the smiling picture shows whenever it stops.
+    const glad = v.happyUntil > performance.now() && v.pose !== 'sick';
+    const happy = petted || (glad && v.pose !== 'walk');
     let col: number = POSE_COLS.stand;
     if (happy) col = POSE_COLS.happy;
     else if (v.pose === 'walk') col = POSE_COLS.walk + (Math.floor((v.walked / (def.stride * scale)) * 4) % 4);
@@ -785,9 +794,11 @@ export class RanchController {
     v.bounce = Math.max(0, v.bounce - dt);
     const hop = v.bounce > 0 ? Math.sin((1 - v.bounce / BOUNCE_S) * Math.PI) : 0;
     const [w, h] = [def.w * def.dot * scale * left * v.facing * (1 - hop * 0.05), def.h * def.dot * scale * left * chew * (1 + hop * 0.08)];
-    if (happy && !petted && v.leaving === null && (v.nextHeart -= dt) <= 0) {
+    if (glad && !petted && v.leaving === null && (v.nextHeart -= dt) <= 0) {
       v.nextHeart = HAPPY_HEART_S;
       this.burst(v.id, 'heart', 1, 0.26);
+      // A little skip in its step with every heart.
+      if (v.pose === 'walk') v.bounce = BOUNCE_S;
     }
     const ground = this.o.ground(v.x, v.z);
     v.mesh.position.set(v.x, ground.y, v.z);

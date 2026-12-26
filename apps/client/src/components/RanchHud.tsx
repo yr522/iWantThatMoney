@@ -1,6 +1,6 @@
 import React from 'react';
 import { Carrot, CookingPot, Droplets, Hand, Heart, MessageCircle, PackageOpen, Sparkles, Users, Wheat, X } from 'lucide-react';
-import { RANCH_CARE_MAX, RANCH_FEEDS, RANCH_HARVESTS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_STAGE_NAMES, type RanchFeedId, type RanchSpeciesId, type RanchStage } from '@moratorium/shared';
+import { RANCH_CARE_MAX, RANCH_FEEDS, RANCH_MAX_PER_PLAYER, RANCH_SPECIES, RANCH_STAGE_NAMES, ranchHarvestsText as harvestsText, type RanchFeedId, type RanchSpeciesId, type RanchStage } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
 import { animalSheet } from '../game/ranchSprites';
 import type { RanchDeed, RanchHudSnapshot, RanchMineState } from '../game/ranchTypes';
@@ -90,7 +90,7 @@ export const RanchDock: React.FC<DockProps> = ({ hud, onDeed, onGather, onDropSa
         <div className="rn-target ui-panel">
           <b>{target.name}</b>
           <span>{RANCH_SPECIES[target.species].name} {RANCH_STAGE_NAMES[target.stage]}{target.owner ? ` · ${target.owner}` : ' · 내 가축'}</span>
-          <span>남은 수확 {target.harvestsLeft}/{RANCH_HARVESTS}</span>
+          <span>{harvestsText(target.harvestsLeft)}</span>
           <span>정성 {target.care}/{RANCH_CARE_MAX}</span>
         </div>
       )}

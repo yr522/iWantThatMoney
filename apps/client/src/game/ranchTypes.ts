@@ -15,8 +15,9 @@ export interface RanchActionBody {
   amount?: number;
   /** The price the player saw; the server refuses with `price_changed` if it moved. */
   expectedPrice?: number;
-  /** What the dairy bench makes. */
+  /** What the dairy bench makes, and how often the pot was stirred for it. */
   output?: RanchCraftId;
+  stirs?: number;
 }
 
 export interface RanchReply {
@@ -36,8 +37,8 @@ export type RanchAsk =
   | { type: 'ranch_hold'; animalId: null }
   | { type: 'ranch_gather' }
   | { type: 'ranch_thank'; to: string }
-  /** Started cheese or butter at the dairy bench; `craft` finishes it. */
-  | { type: 'ranch_craft_start'; output: RanchCraftId };
+  /** Put milk in the pot at the dairy bench; `craft` hands in cheese or butter from it. */
+  | { type: 'ranch_craft_start' };
 
 /** The private server and the local demo both implement it. What happens on the ranch arrives in the `RanchMirror`. */
 export interface RanchBackend {

@@ -7,7 +7,7 @@ import {
   RANCH_SACK_PORTIONS, RANCH_SPECIES, RANCH_YIELD, advanceRanch, careFor, emptyRanch, gatherAnimal, gatherSpots, harvestAnimal, holdAnimal, inRanchPen, isRanchCraftId,
   isRanchSpeciesId, newRanchAnimal, normalizeRanchName, pourFeed, ranchBubble, ranchBuyRefusal, ranchGood, ranchHoldMs, ranchReady, ranchYield, releaseAnimal, withAnimal,
   withoutAnimal,
-  type CharacterProfile, type RanchAnimal, type RanchCraftId, type RanchGone, type RanchHold, type RanchKeeperView, type RanchMessage, type RanchPoint, type RanchSack,
+  type CharacterProfile, type RanchAnimal, type RanchGone, type RanchHold, type RanchKeeperView, type RanchMessage, type RanchPoint, type RanchSack,
   type RanchWorld,
 } from '@moratorium/shared';
 import type { RanchActionBody, RanchActionName, RanchAsk, RanchBackend, RanchReply } from './ranchTypes';
@@ -57,7 +57,8 @@ export function createDemoRanch(host: RanchDemoHost): RanchDemo {
   let sack: RanchSack | null = null;
   /** The animal this player holds still right now. */
   let held: RanchHold | null = null;
-  let crafting: { output: RanchCraftId; startedAt: number } | null = null;
+  /** When milk went into the pot; cheese or butter is chosen when it is handed in. */
+  let crafting: { startedAt: number } | null = null;
   const refuse = (message: string) => new Error(message);
 
   const save = () => {
@@ -119,7 +120,8 @@ export function createDemoRanch(host: RanchDemoHost): RanchDemo {
       }
       case 'feed': {
         if (!sack || sack.feed !== body.feed) throw refuse('창고에서 자루를 먼저 들어 주세요.');
-        const { world: fed, added } = pourFeed(world, sack.feed, sack.left, RANCH_AREA);
+        const holding = held && held.until > Date.now() ? new Set([held.animalId]) : undefined;
+        const { world: fed, added } = pourFeed(world, sack.feed, sack.left, RANCH_AREA, holding);
         if (!added) throw refuse('먹이통이 가득 찼어요.');
         poured += added;
         const exp = Math.floor(poured / RANCH_SACK_PORTIONS) * RANCH_FEED_EXP;
@@ -162,8 +164,10 @@ export function createDemoRanch(host: RanchDemoHost): RanchDemo {
         if (!isRanchCraftId(body.output)) throw refuse('만들 것을 골라 주세요.');
         const recipe = RANCH_CRAFT_RECIPES[body.output];
         if (!atDairy()) throw refuse('유제품 작업대 앞에서 해 주세요.');
-        if (crafting?.output !== recipe.output) throw refuse('작업대에서 처음부터 다시 해 주세요.');
-        if (Date.now() - crafting.startedAt < recipe.minCraftMs * RANCH_CRAFT_SLACK) throw refuse('조금만 더 저어 주세요.');
+        if (!crafting) throw refuse('작업대에서 처음부터 다시 해 주세요.');
+        const wait = recipe.minCraftMs * RANCH_CRAFT_SLACK - (Date.now() - crafting.startedAt);
+        if (wait > 0) throw refuse(`조금만 더 저어 주세요. ${Math.ceil(wait / 1000)}초 남았어요.`);
+        if (body.stirs !== undefined && body.stirs < recipe.minStirs) throw refuse(`${recipe.minStirs}번은 저어야 해요.`);
         if (have(recipe.input) < recipe.inputAmount) throw refuse(`재료(${LIFE_MATERIALS[recipe.input].name})가 부족해요.`);
         if (have(recipe.output) + 1 > LIFE_MATERIAL_MAX_STACK) throw refuse('가방에 자리가 없어요. 목장지기에게 팔고 다시 와 주세요.');
         crafting = null;
@@ -215,9 +219,8 @@ export function createDemoRanch(host: RanchDemoHost): RanchDemo {
       held = { animalId: a.id, by: host.selfId, act: m.act, ...(care && { care }), until: now + ms };
       host.emit({ type: 'ranch_hold', now, hold: held });
     } else if (m.type === 'ranch_craft_start') {
-      if (!isRanchCraftId(m.output)) return;
       if (!atDairy()) return host.emit({ type: 'ranch_refused', what: 'craft', message: '유제품 작업대 앞에서 할 수 있어요.' });
-      crafting = { output: m.output, startedAt: now };
+      crafting = { startedAt: now };
     } else if (m.type === 'ranch_gather') {
       const at = host.where();
       if (!at || !inRanchPen(RANCH_AREA, at)) return;

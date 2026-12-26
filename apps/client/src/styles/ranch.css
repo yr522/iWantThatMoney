@@ -124,19 +124,30 @@
 .rn-pet-stop kbd { min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; opacity: 0.75; }
 @media (pointer: coarse) { .rn-pet-stop kbd { display: none; } }
 
-/* The dairy bench. */
-.rc-recipes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.rc-recipes button { width: 100%; display: grid; justify-items: center; gap: 3px; padding: 12px 8px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); cursor: var(--cursor-pointer, pointer); text-align: center; }
-.rc-recipes button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); }
-.rc-recipes b { font-weight: 800; margin-top: 2px; }
-.rc-recipes span { font-size: 12.5px; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
-.rc-swatch { width: 40px; height: 40px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFFFFF 0 18%, var(--rc) 60%); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.12); }
-.rc-start { min-height: 44px; }
-.rc-pot { position: relative; justify-self: center; width: min(220px, 60vw); aspect-ratio: 1; border-radius: 50%; background: #5B4A3F; box-shadow: inset 0 0 0 10px #3E322B, 0 6px 0 #2E2520; touch-action: none; cursor: grab; }
-.rc-pot:active { cursor: grabbing; }
-.rc-milk { position: absolute; inset: 16px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFFFFF 0 10%, color-mix(in srgb, var(--rc) var(--rc-mix), #FFFDF6) 70%); transition: background 300ms; }
-.rc-spoon { position: absolute; left: 50%; top: 50%; width: 46%; height: 10px; margin-top: -5px; border-radius: 5px; background: linear-gradient(90deg, transparent 0 18%, #C49A6C 18% 100%); transform-origin: 0 50%; transform: rotate(var(--spoon)); pointer-events: none; }
-.rc-bars { display: grid; gap: 6px; }
-.rc-bars label { display: grid; gap: 3px; font-size: 12.5px; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
-.rc-bars i { display: block; height: 8px; border-radius: 4px; background: var(--ui-sunken); overflow: hidden; }
-.rc-bars b { display: block; height: 100%; background: var(--ui-point); transform-origin: left; transition: transform 160ms linear; }
+/* The dairy bench: a canvas for the pot, the steps underneath. */
+.rc { gap: 10px; }
+.rc-intro { display: grid; gap: 6px; font-size: 13.5px; line-height: 1.55; }
+.rc-intro ol { margin: 0; padding-left: 20px; display: grid; gap: 2px; font-size: 12.5px; color: var(--ui-text-2); }
+.rc-start, .rc-fire { min-height: 44px; }
+.rc-canvas { display: block; justify-self: center; width: min(100%, 400px); aspect-ratio: 320 / 260; border-radius: var(--ui-radius); box-shadow: inset 0 0 0 1px var(--ui-line); touch-action: none; user-select: none; -webkit-user-select: none; }
+.rc-canvas.is-curd, .rc-canvas.is-stir { cursor: grab; }
+.rc-canvas.is-curd:active, .rc-canvas.is-stir:active { cursor: grabbing; }
+.rc-phase { margin: 0; font-size: max(14px, calc(15 * var(--hu, 1px))); font-weight: 800; text-align: center; }
+.rc-hint { margin: 0; text-align: center; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.rc-hint b { font-weight: 800; }
+.rc-hint b.is-gold { color: #B87A0B; }
+.rc kbd { margin-left: 6px; min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; opacity: 0.75; }
+@media (pointer: coarse) { .rc kbd { display: none; } }
+.rc-fire { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rc-fire.is-on { filter: brightness(1.08); box-shadow: 0 0 0 3px rgba(255, 150, 50, 0.35); }
+.rc-stirbar { position: relative; height: 10px; border-radius: 5px; background: var(--ui-sunken); overflow: hidden; }
+.rc-stirbar b { position: absolute; inset: 0; background: linear-gradient(90deg, #F3E3B6, #F2C65A 58%, #F4B91F); transform-origin: left; transition: transform 160ms linear; }
+.rc-stirbar i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(120, 80, 20, 0.55); }
+.rc-badge { justify-self: center; margin: 0; padding: 4px 12px; border-radius: 999px; background: #FBE3A6; color: #6B4A0E; font-size: 13px; font-weight: 800; text-align: center; animation: rc-pop 240ms ease-out; }
+.rc-badge.is-butter { background: linear-gradient(90deg, #FFE27A, #F6C33A); color: #5A3B05; }
+@keyframes rc-pop { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rc-badge { animation: none; } }
+.rc-finish { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rc-finish button { min-height: 44px; display: grid; place-items: center; gap: 0; line-height: 1.25; }
+.rc-finish small { font-size: 11.5px; font-weight: 600; opacity: 0.8; }
+.rc-quit { justify-self: center; }

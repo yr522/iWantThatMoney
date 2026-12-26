@@ -77,7 +77,7 @@ const ranchBodies = {
   harvest: z.object({ ...ranchAction, animalId: z.uuid() }),
   sell: z.object({ ...ranchAction, material: z.string().max(40), amount: z.number().int().min(1).max(LIFE_MATERIAL_MAX_STACK), expectedPrice: z.number().int().min(0) }),
   release: z.object({ ...ranchAction, animalId: z.uuid() }),
-  craft: z.object({ ...ranchAction, output: z.enum(RANCH_CRAFT_IDS as [RanchCraftId, ...RanchCraftId[]]) }),
+  craft: z.object({ ...ranchAction, output: z.enum(RANCH_CRAFT_IDS as [RanchCraftId, ...RanchCraftId[]]), stirs: z.number().int().min(0).max(10_000).optional() }),
 };
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {

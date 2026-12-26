@@ -5,7 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
   FIELD_MAPS, RANCH_AREA, RANCH_CARE_MS, RANCH_CRAFT_RECIPES, RANCH_DEATH_MS, RANCH_FEED_EXP, RANCH_HARVESTS, RANCH_HARVEST_MS, RANCH_MAX_PER_PLAYER, RANCH_SACK_PORTIONS,
-  RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_TROUGH_MIN_CAPACITY, pauseRanch, ranchBubble, ranchReady, ranchWhere, resumeRanch,
+  RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_TROUGH_CAPACITY, pauseRanch, ranchBubble, ranchReady, ranchRoll, ranchWhere, resumeRanch,
   type RanchAnimal, type RanchMessage, type RanchPoint, type RanchWorld,
 } from '@moratorium/shared';
 import { issueInvites, setBlocked } from '../src/private/admin.js';
@@ -176,8 +176,8 @@ describe('ranch', () => {
     assert.deepEqual([RANCH_SACK_PORTIONS, RANCH_FEED_EXP], [5, 2]);
     assert.equal((await profile(B)).profile.lifeLicenses?.ranching?.exp, RANCH_FEED_EXP);
     assert.equal(world().food.veggies, RANCH_SACK_PORTIONS);
-    while (world().food.veggies < RANCH_TROUGH_MIN_CAPACITY) await feed(B, 'veggies');
-    assert.equal(world().food.veggies, RANCH_TROUGH_MIN_CAPACITY);
+    while (world().food.veggies < RANCH_TROUGH_CAPACITY) await feed(B, 'veggies');
+    assert.equal(world().food.veggies, RANCH_TROUGH_CAPACITY);
     await assert.rejects(feed(B, 'veggies'), refused(/가득/));
     ranch.left(B.id);
     at(B, RANCH_AREA.troughs.veggies);
@@ -479,38 +479,76 @@ describe('ranch', () => {
     assert.equal(await answer(B.id), false);
   });
 
-  it('makes cheese and butter at the dairy bench from milk, after stirring long enough', async () => {
+  it('makes cheese or butter from one start at the dairy bench, by how long it was stirred', async () => {
     await server.db.execute(sql`update characters set profile = jsonb_set(profile, '{lifeMaterials}', '{"fresh_milk": 2}') where id = ${A.id}`);
     const cheese = RANCH_CRAFT_RECIPES.artisan_cheese;
-    const craft = (r = req(A)) => ranch.craft(A.token, { ...r, output: 'artisan_cheese' });
+    const butter = RANCH_CRAFT_RECIPES.golden_butter;
+    const craft = (output: 'artisan_cheese' | 'golden_butter', stirs?: number, r = req(A)) => ranch.craft(A.token, { ...r, output, stirs });
     at(A, RANCH_AREA.keeper);
-    ranch.onMessage(A, { type: 'ranch_craft_start', output: 'artisan_cheese' });
+    ranch.onMessage(A, { type: 'ranch_craft_start' });
     assert.ok(told.some((t) => t.to === A.id && t.m.type === 'ranch_refused' && t.m.what === 'craft'), 'only at the bench');
     at(A, RANCH_AREA.dairy);
-    await assert.rejects(craft(), refused(/처음부터/), 'nothing was started');
-    ranch.onMessage(A, { type: 'ranch_craft_start', output: 'artisan_cheese' });
+    await assert.rejects(craft('artisan_cheese'), refused(/처음부터/), 'nothing was started');
+    // No output: one start becomes whatever is handed in.
+    ranch.onMessage(A, { type: 'ranch_craft_start' });
     now += cheese.minCraftMs * 0.5;
-    await assert.rejects(craft(), refused(/조금만/));
-    now += cheese.minCraftMs * 0.5;
+    await assert.rejects(craft('artisan_cheese', cheese.minStirs), refused(/[0-9]+초 남았어요/), 'tells how long is left');
+    now += cheese.minCraftMs * 0.3;
+    await assert.rejects(craft('artisan_cheese', cheese.minStirs - 1), refused(new RegExp(`${cheese.minStirs}번`)), 'too few stirs');
+    await assert.rejects(craft('golden_butter', butter.minStirs), refused(/초 남았어요/), 'butter takes longer from the same start');
     const once = req(A);
-    const made = await craft(once);
+    const made = await craft('artisan_cheese', cheese.minStirs, once);
     assert.deepEqual(made.gain, { exp: cheese.exp, materials: { fresh_milk: -1, artisan_cheese: 1 } });
-    assert.deepEqual(await craft(once), made, 'a repeated request answers the same');
+    assert.deepEqual(await craft('artisan_cheese', cheese.minStirs, once), made, 'a repeated request answers the same');
     const me = (await profile(A)).profile;
     assert.deepEqual(me.lifeMaterials, { fresh_milk: 1, artisan_cheese: 1 });
     assert.equal(me.lifeLicenses?.ranching?.exp, cheese.exp);
-    await assert.rejects(craft(), refused(/처음부터/), 'one start, one cheese');
+    await assert.rejects(craft('artisan_cheese'), refused(/처음부터/), 'one start, one cheese');
     at(A, RANCH_AREA.keeper);
     await ranch.sell(A.token, { ...req(A), material: 'artisan_cheese', amount: 1, expectedPrice: cheese.price });
     assert.equal((await profile(A)).profile.gold, 10_000 + cheese.price);
-    // No milk left after the last bottle.
+    // A page from before still sends what it makes; it is ignored. Stirred on, the same start becomes butter.
     at(A, RANCH_AREA.dairy);
-    ranch.onMessage(A, { type: 'ranch_craft_start', output: 'golden_butter' });
-    now += RANCH_CRAFT_RECIPES.golden_butter.minCraftMs;
-    await ranch.craft(A.token, { ...req(A), output: 'golden_butter' });
-    ranch.onMessage(A, { type: 'ranch_craft_start', output: 'golden_butter' });
-    now += RANCH_CRAFT_RECIPES.golden_butter.minCraftMs;
-    await assert.rejects(ranch.craft(A.token, { ...req(A), output: 'golden_butter' }), refused(/부족/));
+    ranch.onMessage(A, { type: 'ranch_craft_start', output: 'artisan_cheese' });
+    now += butter.minCraftMs * 0.76;
+    const gold = await craft('golden_butter', butter.minStirs);
+    assert.deepEqual(gold.gain, { exp: butter.exp, materials: { fresh_milk: -1, golden_butter: 1 } });
+    // No milk left after the last bottle.
+    ranch.onMessage(A, { type: 'ranch_craft_start' });
+    now += butter.minCraftMs;
+    await assert.rejects(craft('golden_butter'), refused(/부족/));
+  });
+
+  it('lets a hungry animal that somebody is petting eat where it stands when food comes', async () => {
+    const id = await buy(A);
+    // Hungry, with nothing in the trough yet.
+    now = animal(id).fullUntil + SEC;
+    standBy(B, id);
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'pet' });
+    const anchor = sent.filter((m) => m.type === 'ranch_anchor').at(-1);
+    assert.ok(anchor?.type === 'ranch_anchor');
+    const held = anchor.anchors[id];
+    await feed(A, RANCH_SPECIES.rabbit.feed);
+    const fed = animal(id);
+    assert.ok(fed.fullUntil > now && fed.grownAt === now, 'it ate at once');
+    assert.deepEqual(fed.anchor, held, 'and stays in the hands that hold it');
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: null });
+  });
+
+  it('takes a wished pat that was rubbed through quickly', async () => {
+    // An animal whose first wish is a pat.
+    let id = randomUUID();
+    while (ranchRoll(id, 'wish', 0) < 0.5) id = randomUUID();
+    at(A, RANCH_AREA.keeper);
+    await ranch.buy(A.token, { ...req(A), species: 'rabbit', name: '콩이', expectedPrice: RANCH_SPECIES.rabbit.price }, id);
+    await until(A, id, (a) => ranchBubble(a, now)?.kind === 'pet');
+    standBy(B, id);
+    ranch.onMessage(B, { type: 'ranch_hold', animalId: id, act: 'care' });
+    now += 100;
+    await assert.rejects(ranch.care(B.token, { ...req(B), animalId: id }), refused(/조금만/));
+    now += 250;
+    const done = await ranch.care(B.token, { ...req(B), animalId: id });
+    assert.equal(done.gain.exp, 2);
   });
 
   it('lets a pat for its own sake give way to a wish, and lets go of the animal at once', async () => {

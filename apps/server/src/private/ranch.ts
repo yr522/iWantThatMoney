@@ -12,7 +12,7 @@ import {
   advanceRanch, careFor, emptyRanch, gainLicenseExp, gatherAnimal, gatherSpots, getLifeLicenses, harvestAnimal, holdAnimal, inRanchPen, isRanchCraftId, isRanchFeedId,
   isRanchSpeciesId, newRanchAnimal, normalizeLifeProfile, normalizeRanchName, pourFeed, ranchBubble, ranchBuyRefusal, ranchClock, ranchGainMaterials, ranchGood,
   ranchHoldMs, ranchMood, ranchReady, ranchWhere, ranchYield, releaseAnimal, withAnimal, withoutAnimal,
-  type LifeMaterialId, type RanchAnchor, type RanchAnimal, type RanchCraftId, type RanchDeath, type RanchGain, type RanchGone, type RanchHarvestResult, type RanchHelper,
+  type LifeMaterialId, type RanchAnchor, type RanchAnimal, type RanchDeath, type RanchGain, type RanchGone, type RanchHarvestResult, type RanchHelper,
   type RanchHold, type RanchKeeperView, type RanchMessage, type RanchNews, type RanchPoint, type RanchSack, type RanchWorld,
 } from '@moratorium/shared';
 import { ApiError, type Tx } from './accounts.js';
@@ -23,8 +23,8 @@ import { characters, farmActions, ranchAnimals, ranchKeepers, ranchWorld } from 
 const WORLD_ROW = 1;
 /** A page finishes its request this long after the animal could be let go. */
 const HOLD_GRACE_MS = 4_000;
-/** A pat that was wished for is sent as soon as the rubbing is done, which can be quick. */
-const WISHED_PAT_MIN_MS = 1_000;
+/** A pat that was wished for is sent as soon as the rubbing is done: six quick rubs can take under a second. */
+const WISHED_PAT_MIN_MS = 300;
 const TICK_MS = 2_000;
 /** How often a ranch with players online is compared with what is stored: the operator's commands run in another process. */
 const WATCH_MS = 15_000;
@@ -34,8 +34,8 @@ interface Stored {
   world: RanchWorld;
 }
 
+/** When somebody put milk in the pot. What it becomes is decided when it is handed in, by how long that took. */
 interface Crafting {
-  output: RanchCraftId;
   startedAt: number;
 }
 
@@ -379,7 +379,9 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         if (!near(at, RANCH_AREA.troughs[req.feed], RANCH_REACH.trough)) throw refuse('먹이통에 더 가까이 가 주세요.');
         // Where the animals were put decides how far they walk to eat. Those that do not eat stay the stored objects.
         const seen = world.animals.map(dressed);
-        const { world: fed, added } = pourFeed({ ...world, animals: seen }, req.feed, sack.left, RANCH_AREA);
+        // Animals in somebody's hands eat where they stand instead of walking off.
+        const held = new Set([...holds.values()].filter((h) => h.until > now()).map((h) => h.animalId));
+        const { world: fed, added } = pourFeed({ ...world, animals: seen }, req.feed, sack.left, RANCH_AREA, held);
         if (!added) throw refuse('먹이통이 가득 찼어요.');
         const plain = new Map(seen.map((a, i) => [a, world.animals[i]]));
         used = { by: me.id, left: sack.left - added };
@@ -443,16 +445,21 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         return { world, gain: { gold: good.price * req.amount, material: good.material, amount: -req.amount } };
       }),
 
-    /** Finishes cheese or butter at the dairy bench, started there by a `ranch_craft_start` message long enough ago. */
-    async craft(token: string | undefined, req: RanchRequest & { output: string }) {
+    /**
+     * Finishes cheese or butter at the dairy bench, started there by a `ranch_craft_start` message. One start becomes
+     * either: cheese once its time has passed, butter once the longer one has. `stirs` is what the page counted.
+     */
+    async craft(token: string | undefined, req: RanchRequest & { output: string; stirs?: number }) {
       let done: { by: string; started: Crafting } | undefined;
       const reply = await act(token, req, (world, me, at) => {
         if (!isRanchCraftId(req.output)) throw invalid();
         const recipe = RANCH_CRAFT_RECIPES[req.output];
         if (!near(at, RANCH_AREA.dairy, RANCH_REACH.dairy)) throw refuse('유제품 작업대 앞에서 해 주세요.');
         const started = crafting.get(me.id);
-        if (!started || started.output !== recipe.output) throw refuse('작업대에서 처음부터 다시 해 주세요.');
-        if (now() - started.startedAt < recipe.minCraftMs * RANCH_CRAFT_SLACK) throw refuse('조금만 더 저어 주세요.');
+        if (!started) throw refuse('작업대에서 처음부터 다시 해 주세요.');
+        const wait = recipe.minCraftMs * RANCH_CRAFT_SLACK - (now() - started.startedAt);
+        if (wait > 0) throw refuse(`조금만 더 저어 주세요. ${Math.ceil(wait / 1000)}초 남았어요.`);
+        if (req.stirs !== undefined && req.stirs < recipe.minStirs) throw refuse(`${recipe.minStirs}번은 저어야 해요.`);
         if (have(me, recipe.input) < recipe.inputAmount) throw refuse(`재료(${LIFE_MATERIALS[recipe.input].name})가 부족해요.`);
         if (have(me, recipe.output) + 1 > LIFE_MATERIAL_MAX_STACK) throw new ApiError(409, 'inventory_full', '가방에 자리가 없어요. 목장지기에게 팔고 다시 와 주세요.');
         done = { by: me.id, started };
@@ -494,9 +501,9 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
       } else if (msg.type === 'ranch_gather') {
         gather(me, at, (message) => no('gather', message));
       } else if (msg.type === 'ranch_craft_start') {
-        if (!isRanchCraftId(msg.output)) return;
+        // An `output` sent by an older page is ignored: what the milk becomes is chosen when it is handed in.
         if (!near(at, RANCH_AREA.dairy, RANCH_REACH.dairy)) return no('craft', '유제품 작업대 앞에서 할 수 있어요.');
-        crafting.set(me.id, { output: msg.output, startedAt: now() });
+        crafting.set(me.id, { startedAt: now() });
       } else if (msg.type === 'ranch_thank' && typeof msg.to === 'string' && msg.to !== me.id) {
         void thank(me, msg.to).catch((err: unknown) => console.error('[ranch] thanks not sent:', (err as Error)?.name));
       }

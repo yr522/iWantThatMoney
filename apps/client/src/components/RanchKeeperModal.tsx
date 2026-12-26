@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CookingPot, Sparkles } from 'lucide-react';
 import {
   LIFE_MATERIALS, LIFE_MATERIAL_MAX_STACK, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_GOODS, RANCH_HARVESTS, RANCH_MATURE_RATIO, RANCH_MAX_PER_PLAYER, RANCH_MAX_TOTAL, RANCH_NAME_MAX,
-  RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_STAGE_NAMES, normalizeRanchName, ranchBuyRefusal, ranchHarvestsLeft, ranchStage,
+  RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_STAGE_NAMES, normalizeRanchName, ranchBuyRefusal, ranchHarvestsLeft, ranchHarvestsText, ranchStage,
   type CharacterProfile, type RanchGood, type RanchKeeperView, type RanchSpeciesId,
 } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
@@ -167,7 +167,7 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
                 return (
                 <li key={a.id}>
                   <AnimalFace species={a.species} coat={coatOf(a.id)} stage={stage} />
-                  <div><strong>{a.name}</strong><span>{RANCH_SPECIES[a.species].name} {RANCH_STAGE_NAMES[stage]} · 남은 수확 {ranchHarvestsLeft(a)}/{RANCH_HARVESTS}</span></div>
+                  <div><strong>{a.name}</strong><span>{RANCH_SPECIES[a.species].name} {RANCH_STAGE_NAMES[stage]} · {ranchHarvestsText(ranchHarvestsLeft(a))}</span></div>
                   {releasing === a.id ? (
                     <>
                       <button type="button" className="ui-btn-sub" onClick={() => setReleasing(null)}>취소</button>

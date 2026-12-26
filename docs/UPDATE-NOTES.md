@@ -11,6 +11,7 @@
   - **Three.js (`CloudAI-X/threejs-skills`) 9종**: `threejs-fundamentals`, `threejs-geometry`, `threejs-materials`, `threejs-lighting`, `threejs-shaders`, `threejs-animation`, `threejs-textures`, `threejs-interaction`, `threejs-performance` *(R3F·WebXR 등 비사용 파트 제외)*
   - **PixiJS (`pixijs/pixijs-skills`) 1종**: `pixijs` *(v8 기준, `pixijs-3d`·`pixijs-sound` 제외)*
   - **Neon Postgres (`neondatabase/agent-skills`) 1종**: `neon-postgres` *(DB/Drizzle 작업용, Auth·AI Gateway 등 비사용 파트 제외)*
+- `AGENTS.md`에 해당 영역 작업 전 설치된 스킬을 먼저 읽고 따르도록 필수 지침 추가 및 `main` 병합 완료(2026-12-26, 코드·DB 변경 없음으로 실서버 재배포 생략).
 
 ---
 

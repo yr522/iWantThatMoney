@@ -1,4 +1,4 @@
-/** The four life fields, built from their floor layouts. To change a map, edit its layout file and raise `version`. */
+/** The life fields, built from their floor layouts. To change a map, edit its layout file and raise `version`. */
 
 import type { FieldLightingDef, FieldMapDef, FieldPropDef } from '../field25d.js';
 import { compileFieldLayout, type FieldLayoutDef, type FieldShape } from '../fieldLayout.js';
@@ -7,6 +7,7 @@ import { FARM_LAYOUT } from './farm.js';
 import { FISHING_LAYOUT } from './fishing.js';
 import { LUMBER_LAYOUT } from './lumber.js';
 import { MINE_LAYOUT } from './mine.js';
+import { RANCH_AREA, RANCH_LAYOUT } from './ranch.js';
 
 const UNITS = 100;
 
@@ -37,7 +38,7 @@ function lifeField(o: LifeFieldOptions): { map: FieldMapDef; parts: ReturnType<t
   const mood = o.layout.floors[0].mood;
   const base = { sky: hexNumber(mood.sky), fog: hexNumber(mood.fog) };
   const lighting: FieldLightingDef = {
-    day: { ...base, tint: 0xffffff }, sunset: { ...base, tint: 0xffe0c0 }, twilight: { ...base, tint: 0xb6c6dc },
+    day: base,
     fogNear: o.fog[0], fogFar: o.fog[1], hasSunsetHand: false,
   };
   const { minX, maxX, minZ, maxZ } = parts.bounds;
@@ -84,10 +85,19 @@ const farm = lifeField({
 });
 const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });
 
+const ranch = lifeField({
+  id: 'solaris_ranch', name: '구름마루 목장', version: 1, layout: RANCH_LAYOUT, exit: { id: 'ranch-exit-gate', tex: './assets/maps/life-common/gate_ranch.webp' }, fog: [34, 88],
+  camera: { maxDist: 26, defaultDist: 16.5, pitchDeg: 37 },
+});
+
 export const SOLARIS_MINE: FieldMapDef = { ...mine.map, mining: gathering('mining', mine.parts) };
 export const SOLARIS_LUMBER: FieldMapDef = { ...lumber.map, mining: gathering('logging', lumber.parts) };
 export const SOLARIS_FARM: FieldMapDef = farm.map;
 export const FARM_PLOT_SPOTS = farm.parts.plots;
+export const SOLARIS_RANCH: FieldMapDef = {
+  ...ranch.map,
+  npcs: [{ id: 'npc_haru', x: RANCH_AREA.keeper.x, z: RANCH_AREA.keeper.z, facing: 1 }],
+};
 export const SOLARIS_FISHING: FieldMapDef = {
   ...fishing.map,
   fishing: {

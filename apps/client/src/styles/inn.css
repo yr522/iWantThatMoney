@@ -15,8 +15,3 @@
 .inn-rooms button { height: 38px; font-size: 13.5px; }
 .inn-note { min-height: 34px; margin-top: 12px; font-size: 12.5px; line-height: 17px; color: var(--ui-text-2); }
 .inn-note.is-danger { color: var(--ui-danger); }
-
-/* Where the town shows the time of day, a room shows how long it stays rented. */
-.ph-room-left { display: flex; align-items: center; gap: 0.5em; cursor: var(--cursor-default, default); }
-.ph-room-left button { margin-right: calc(-8 * var(--hu)); padding: 0.25em 0.8em; border-radius: 9999px; background: var(--ui-point); color: var(--ui-point-ink); font-weight: 800; cursor: var(--cursor-pointer, pointer); }
-.ph-room-left button:hover { background: var(--ui-point-hover); }

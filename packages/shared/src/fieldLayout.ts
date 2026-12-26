@@ -58,6 +58,13 @@ export interface FieldGatherZone {
   max: number;
 }
 
+export interface FieldFenceDef {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
 export interface FieldFloorLayout {
   id: string;
   name: string;
@@ -78,6 +85,8 @@ export interface FieldFloorLayout {
   ramps?: readonly { id: string; x0: number; z0: number; x1: number; z1: number; fromY: number; toY: number; axis: 'x' | 'z' }[];
   bridges?: readonly { id: string; x0: number; z0: number; x1: number; z1: number; axis: 'x' | 'z' }[];
   waterfalls?: readonly { x0: number; x1: number; z: number; topY: number; bottomY: number }[];
+  /** Low wooden fences along straight lines; a gap between two of them is a gate. */
+  fences?: readonly FieldFenceDef[];
   gatherZones?: readonly FieldGatherZone[];
   plots?: readonly FieldPoint[];
   props?: readonly { k: string; x: number; z: number; flip?: boolean }[];
@@ -167,6 +176,7 @@ export const WARP_RANGE = 2.6;
 /** Tallest step a character walks over without a ramp. */
 const STEP_HEIGHT = 0.35;
 const EDGE_HALF = 4;
+const FENCE_HALF = 10;
 
 function inShape(s: FieldShape, x: number, z: number): boolean {
   if (s.t === 'rect') return x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1;
@@ -382,6 +392,11 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
   const kinds = new Map(def.propKinds.map((k) => [k.k, k]));
   for (const f of floors) {
     colliders.push(...solidColliders(f, units), ...ledgeColliders(f, units));
+    (f.def.fences ?? []).forEach((r, n) => colliders.push({
+      id: `${f.def.id}_fence_${n + 1}`,
+      x: Math.round(((r.x0 + r.x1) / 2 + f.def.originX) * units), z: Math.round(((r.z0 + r.z1) / 2 + f.def.originZ) * units),
+      halfX: Math.round(((r.x1 - r.x0) / 2) * units) + FENCE_HALF, halfZ: Math.round(((r.z1 - r.z0) / 2) * units) + FENCE_HALF,
+    }));
     (f.def.props ?? []).forEach((p, n) => {
       const kind = kinds.get(p.k);
       if (!kind) throw new Error(`[fieldLayout] unknown prop kind "${p.k}" on floor "${f.def.id}"`);

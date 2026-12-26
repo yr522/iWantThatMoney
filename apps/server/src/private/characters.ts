@@ -25,6 +25,51 @@ export function withActivePlay<T>(
   });
 }
 
+/** What life work on the server reads and changes of a character. */
+export interface LifeCharacter {
+  id: string;
+  nickname: string;
+  version: number;
+  gold: number;
+  life: Pick<StoredProfile, 'lifeLevel' | 'lifeExp' | 'lifeLicenses' | 'lifeMaterials'>;
+}
+
+/**
+ * Like `withActivePlay`, but reads only the fields life work needs: it runs every few seconds per player, and the hosted
+ * database bills what is read. `change` replaces those fields and returns the new version. Clearing `lastSaveId` makes
+ * an older client save a conflict, as mail does.
+ */
+export function withActiveLife<T>(
+  db: Database, token: string | undefined, playId: string,
+  fn: (tx: Tx, me: LifeCharacter, change: (patch: Partial<LifeCharacter['life'] & { gold: number }>) => Promise<number>) => Promise<T>,
+): Promise<T> {
+  return withLockedSession(db, token, async (tx, accountId) => {
+    const [row] = await tx
+      .select({
+        id: characters.id, nickname: characters.nickname, version: characters.version, activePlayId: characters.activePlayId, gold: field('gold'),
+        lifeLevel: field('lifeLevel'), lifeExp: field('lifeExp'), lifeLicenses: field('lifeLicenses'), lifeMaterials: field('lifeMaterials'),
+      })
+      .from(characters)
+      .where(eq(characters.accountId, accountId))
+      .for('no key update');
+    if (!row) throw noCharacter();
+    if (row.activePlayId !== playId) throw replaced();
+    const { id, nickname, version, gold, lifeLevel, lifeExp, lifeLicenses, lifeMaterials } = row;
+    const life = { lifeLevel: lifeLevel ?? undefined, lifeExp: lifeExp ?? undefined, lifeLicenses: lifeLicenses ?? undefined, lifeMaterials: lifeMaterials ?? undefined };
+    return fn(tx, { id, nickname, version, gold: gold ?? 0, life }, async (patch) => {
+      const [saved] = await tx
+        .update(characters)
+        .set({
+          profile: sql`${characters.profile} || ${JSON.stringify(patch)}::jsonb`, version: version + 1, lastSaveId: null,
+          updatedAt: sql`now()`, lastSeenAt: sql`now()`,
+        })
+        .where(eq(characters.id, id))
+        .returning({ version: characters.version });
+      return saved.version;
+    });
+  });
+}
+
 export interface SaveRequest {
   playId: string;
   version: number;

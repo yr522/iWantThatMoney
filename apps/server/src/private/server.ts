@@ -26,6 +26,7 @@ export async function startServer(config: Config, options: PlazaOptions = {}) {
       const failed = (err: unknown) => console.error('[farm] sweep failed:', (err as Error)?.name);
       void sweepFarm(db, Date.now(), config.farmAbandonDays).catch(failed);
       void forgetOldFarmActions(db, Date.now()).catch(failed);
+      void opened.ranch.settle().catch((err: unknown) => console.error('[ranch] sweep failed:', (err as Error)?.name));
     };
     sweep();
     const sweepTimer = setInterval(sweep, FARM_SWEEP_MS);

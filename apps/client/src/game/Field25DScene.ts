@@ -29,6 +29,8 @@ import {
   toggleFieldCameraAngleOverride,
   followRoute,
   warmFieldPath,
+  RANCH_FEED_IDS,
+  type RanchFeedId,
 } from '@moratorium/shared';
 import { CURSORS } from '../cursors';
 import { drawPixelAvatar, type AvatarAnimState } from './avatarRenderer';
@@ -43,16 +45,22 @@ export { fieldPictures } from './fieldPictures';
 import { CUSTOM_SPRITES, customSpriteSrc, type CustomSpriteId } from './scenePictures';
 import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
+import { gameHour, moonWay, phaseAt, sunsetHour, sunWay } from './dayCycle';
+import { DayLook } from './dayLook';
 import { FieldFloors } from './fieldFloors';
 import { FieldShadows, ONCE_PER_PIXEL } from './fieldShadows';
 import type { FarmHost } from './farmTypes';
 import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
+import { RanchController, type RanchTrough } from './ranchController';
+import { animalSheet, sackPicture, troughPicture } from './ranchSprites';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
   AMBIENT_NPCS,
+  FIELD_NPCS,
   DIALOG_NPC_IDS,
+  LIGHTING_HOURS,
   playerLabel,
   type LightingMode,
   type PlazaSceneController,
@@ -63,6 +71,7 @@ import type { TownAction } from './plazaTownLayout';
 import { markFrame } from './frameRate';
 import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
 import { MIRROR_LAYER } from './planarMirror';
+import { TownLight } from './townLight';
 
 /** Plants among the layout props that move with the wind. */
 const SWAYING_PROPS = new Set(['reed', 'fern', 'flowers', 'sun', 'apple']);
@@ -206,11 +215,12 @@ export class Field25DScene implements PlazaSceneController {
   private mineAlphaTextures: THREE.Texture[] = [];
   private fishingCtrl: FishingController | null = null;
   private farmCtrl: FarmController | null = null;
+  private ranchCtrl: RanchController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
   /** The licence this field works with. */
   private get lifeSkill(): LifeSkillId {
-    return this.map.mining ? (this.map.mining.activity ?? 'mining') : this.map.fishing ? 'fishing' : 'farming';
+    return this.map.mining ? (this.map.mining.activity ?? 'mining') : this.map.fishing ? 'fishing' : this.map.id === 'solaris_ranch' ? 'ranching' : 'farming';
   }
 
   private portalGlowMesh: THREE.Mesh | null = null;
@@ -219,8 +229,10 @@ export class Field25DScene implements PlazaSceneController {
   private handGroup: THREE.Group | null = null;
   private sunsetActive = false;
   private sunsetElapsed = 0;
-  private manualLighting: LightingMode = 'day';
-  private activeTint = new THREE.Color(0xffffff);
+  private manualLighting: LightingMode = 'auto';
+  private readonly dayLook = new DayLook();
+  /** Light of the town square, which has no layout and so no `floors`. */
+  private town: TownLight | null = null;
   private skyColor = new THREE.Color(0x74b3ee);
   private fog!: THREE.Fog;
 
@@ -421,9 +433,12 @@ export class Field25DScene implements PlazaSceneController {
         if (this.inputPaused) return;
         this.mineCtrl?.cancelMining();
         this.fishingCtrl?.cancel();
+        this.ranchCtrl?.cancel();
         this.walkTo(x, z);
       });
       this.floors.resize(Math.round(width * dpr), Math.round(height * dpr));
+    } else {
+      this.town = new TownLight(this.scene, this.preset.lamps);
     }
 
     // Build sky elements, floor, backdrop, props, and character sprites in parallel
@@ -520,8 +535,11 @@ export class Field25DScene implements PlazaSceneController {
       });
     }
 
+    if (this.map.id === 'solaris_ranch') await this.buildRanch();
+    if (this.destroyed) return;
+
     for (const anchor of this.map.npcs) {
-      const def = AMBIENT_NPCS.find((n) => n.id === anchor.id);
+      const def = [...AMBIENT_NPCS, ...FIELD_NPCS].find((n) => n.id === anchor.id);
       if (!def) continue;
       this.upsertActor({
         ...def,
@@ -698,6 +716,7 @@ export class Field25DScene implements PlazaSceneController {
       map: floorTex ?? undefined,
       color: floorTex ? 0xffffff : 0xe7dcc6,
     });
+    this.town?.patch(floorMat);
     this.ownedMaterials.push(floorMat);
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     this.scene.add(floorMesh);
@@ -712,6 +731,7 @@ export class Field25DScene implements PlazaSceneController {
         alphaTest: 0.05,
         depthWrite: false,
       });
+      this.town?.patch(bgMat, { far: true });
       this.ownedMaterials.push(bgMat);
       const bgMesh = new THREE.Mesh(this.unitPlane, bgMat);
       bgMesh.scale.set(backdrop.width, backdrop.height, 1);
@@ -765,6 +785,7 @@ export class Field25DScene implements PlazaSceneController {
         const kind = this.map.layout?.def.propKinds.find((k) => def.tex.endsWith(`/${k.k}.webp`));
         this.floors.patch(mat, { glow: kind?.glow ? 0.9 : def.action ? 0.7 : 0, sway: SWAYING_PROPS.has(kind?.k ?? '') ? 0.09 : 0 });
       }
+      this.town?.patch(mat, { windows: def.litWindows });
       const gy = getFieldGroundY(this.map, px, pz);
       const mesh = new THREE.Mesh(this.unitPlane, mat);
       mesh.scale.set(def.flip ? -width : width, def.height, 1);
@@ -867,6 +888,7 @@ export class Field25DScene implements PlazaSceneController {
       side: THREE.DoubleSide,
     });
     this.floors?.markMaterialsDirty();
+    this.town?.patch(material, { glow: 0.3, cap: 1.05 });
     const mesh = new THREE.Mesh(this.unitPlane, material);
     const x = worldPos?.x ?? snapshot.x;
     const z = worldPos?.z ?? snapshot.y;
@@ -1216,7 +1238,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   public triggerGiantHandSunset() {
-    if (this.sunsetActive || !this.map.lighting.hasSunsetHand) return;
+    if (this.sunsetActive || !this.map.lighting.hasSunsetHand || phaseAt(gameHour()) !== 'day') return;
     this.sunsetActive = true;
     this.sunsetElapsed = 0;
     this.opts.onSunsetStateChange(true);
@@ -1334,6 +1356,7 @@ export class Field25DScene implements PlazaSceneController {
     this.suppressNextTap = false;
     this.mineCtrl?.cancelMining();
     this.fishingCtrl?.cancel(true);
+    this.ranchCtrl?.cancel();
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
       this.selfActor.moving = false;
@@ -1385,14 +1408,24 @@ export class Field25DScene implements PlazaSceneController {
       if (e.code === 'KeyZ') return;
       if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
     }
+    if (this.ranchCtrl) {
+      if (this.isPlainPress(e, target, 'KeyZ')) return this.ranchCtrl.trigger();
+      if (this.isPlainPress(e, target, 'KeyX')) return this.ranchCtrl.gather();
+      if (e.code === 'KeyZ' || e.code === 'KeyX') return;
+      if (MOVE_KEYS.includes(e.code)) this.ranchCtrl.cancel();
+    }
     this.keys.add(e.code);
     const runDir = moveDirFromCode(e.code);
     if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
   }
 
-  /** Z only mines for a plain, non-repeated press outside text fields and IME composition. */
   private canUseMineKey(e: KeyboardEvent, target: HTMLElement | null): boolean {
-    if (e.code !== 'KeyZ' || this.inputPaused) return false;
+    return this.isPlainPress(e, target, 'KeyZ');
+  }
+
+  /** An action key only counts for a plain, non-repeated press outside text fields and IME composition. */
+  private isPlainPress(e: KeyboardEvent, target: HTMLElement | null, code: string): boolean {
+    if (e.code !== code || this.inputPaused) return false;
     if (e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
     const tag = target?.tagName;
     return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable);
@@ -1492,6 +1525,77 @@ export class Field25DScene implements PlazaSceneController {
 
   public cancelFishing() {
     this.fishingCtrl?.cancel();
+  }
+
+  public triggerRanchDeed() {
+    if (!this.inputPaused) this.ranchCtrl?.trigger();
+  }
+  public gatherAnimals() {
+    if (!this.inputPaused) this.ranchCtrl?.gather();
+  }
+  public dropSack() {
+    this.ranchCtrl?.dropSack();
+  }
+  public takeSack(feed: RanchFeedId) {
+    if (!this.inputPaused) this.ranchCtrl?.takeSack(feed);
+  }
+
+  /** Animals, troughs and sacks. The troughs and heaps themselves are props of the map; the ranch only fills them. */
+  private async buildRanch() {
+    const host = this.opts.ranch;
+    if (!host || !this.overlayEl) return;
+    const load = async <K extends string>(keys: readonly K[], src: (k: K) => string) =>
+      Object.fromEntries(await Promise.all(keys.map(async (k) => [k, await this.loadTexture(src(k), false)] as const))) as Record<K, THREE.Texture | null>;
+    const [sheets, sacks, half, full] = await Promise.all([
+      load(['rabbit', 'sheep', 'cow'], animalSheet),
+      load(RANCH_FEED_IDS, sackPicture),
+      load(RANCH_FEED_IDS, (f) => troughPicture(f, 'half')),
+      load(RANCH_FEED_IDS, (f) => troughPicture(f, 'full')),
+    ]);
+    if (this.destroyed || !this.overlayEl) return;
+    const troughs: Partial<Record<RanchFeedId, RanchTrough>> = {};
+    const piles: Partial<Record<RanchFeedId, THREE.Mesh>> = {};
+    for (const f of RANCH_FEED_IDS) {
+      const trough = this.props.find((p) => p.def.tex === troughPicture(f, 'empty'));
+      if (trough) troughs[f] = { mesh: trough.mesh, material: trough.material, pictures: { empty: trough.material.map, half: half[f], full: full[f] } };
+      const pile = this.props.find((p) => p.def.tex === sackPicture(f));
+      if (pile) piles[f] = pile.mesh;
+    }
+    this.ranchCtrl = new RanchController({
+      scene: this.scene, overlayEl: this.overlayEl, unitPlane: this.unitPlane, shadows: this.preset.shadows ? this.shadows : null,
+      sheets, sacks, troughs, piles, host,
+      ground: (x, z) => getFieldGroundSample(this.map, x, z),
+      person: (id) => {
+        const a = this.actors.get(id);
+        return a?.visible ? { x: a.x, z: a.z, groundY: a.groundY, facing: a.facing, height: a.charHeight } : null;
+      },
+      walkTo: (x, z) => this.walkTo(x, z),
+      halt: () => this.halt(),
+      face: (x) => {
+        const self = this.selfActor;
+        if (Math.abs(x - self.x) > 0.05) self.facing = x > self.x ? 1 : -1;
+        this.emitMoveSync(false);
+      },
+      onNotice: (t) => this.opts.onFieldNotice?.(t),
+      onNewMaterial: () => this.floors?.markMaterialsDirty(),
+      unlit: (mat) => { this.floors?.patch(mat, { unlit: true }); },
+      openKeeper: () => this.runTownAction('ranch'),
+    });
+  }
+
+  /** Stops walking and gets up, for something done standing still. */
+  private halt() {
+    const self = this.selfActor;
+    if (self.emote === 'sit') {
+      this.setEmote(self, null);
+      this.opts.onEmoteClear?.();
+    }
+    this.clickTarget = null;
+    this.keys.clear();
+    this.runInput.reset();
+    if (!self.moving) return;
+    self.moving = false;
+    this.emitMoveSync(false);
   }
 
   private handleKeyUp(e: KeyboardEvent) {
@@ -1650,7 +1754,7 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.setPointerFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() ? CURSORS.pointer : CURSORS.default;
+    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() || this.pickRanch() ? CURSORS.pointer : CURSORS.default;
   }
 
   /** Farm tile under the pointer, unless a closer prop/NPC/player blocks it. */
@@ -1659,6 +1763,14 @@ export class Field25DScene implements PlazaSceneController {
     if (!ctrl) return null;
     const hit = ctrl.pick(this.raycaster);
     if (!hit || (this.floors && this.floors.index !== 0)) return null; // Plots are on the first floor.
+    const front = this.pickVisibleHitEntry();
+    return Math.min(front?.distance ?? Infinity, this.wallDistance()) < hit.distance ? null : hit;
+  }
+
+  /** Animal, trough or sack heap under the pointer, unless something closer blocks it. */
+  private pickRanch() {
+    const hit = this.ranchCtrl?.pick(this.raycaster);
+    if (!hit) return null;
     const front = this.pickVisibleHitEntry();
     return Math.min(front?.distance ?? Infinity, this.wallDistance()) < hit.distance ? null : hit;
   }
@@ -1735,6 +1847,12 @@ export class Field25DScene implements PlazaSceneController {
         return;
       }
       if (!target) this.farmCtrl.closePanel();
+    }
+    if (this.ranchCtrl) {
+      const hit = this.pickRanch();
+      if (hit) return this.ranchCtrl.want(hit.deed);
+      this.ranchCtrl.cancel();
+      if (target?.action === 'ranch') return this.ranchCtrl.want({ kind: 'keeper' });
     }
     if (this.mineCtrl) {
       const nodeId = this.pickMineNode();
@@ -1879,11 +1997,12 @@ export class Field25DScene implements PlazaSceneController {
     this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
     this.fishingCtrl?.update(dt, this.selfActor.x, this.selfActor.z, getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z));
     this.farmCtrl?.update(dt);
-    if (this.floors) {
-      this.fieldTime += dt;
-      const { x, z } = this.selfActor;
-      this.floors.update(this.fieldTime, { x, y: getFieldGroundY(this.map, x, z), z }, this.activeTint);
-    }
+    this.ranchCtrl?.update(dt, this.selfActor);
+    this.fieldTime += dt;
+    const { x, z } = this.selfActor;
+    const player = { x, y: getFieldGroundY(this.map, x, z), z };
+    this.floors?.update(this.fieldTime, player, this.dayLook);
+    this.town?.update(this.fieldTime, player, this.dayLook);
 
     if (this.portalGlowMesh) {
       this.portalPulse += dt * 3;
@@ -1896,7 +2015,7 @@ export class Field25DScene implements PlazaSceneController {
   private updateLightingAndSunset(dt: number) {
     const { lighting } = this.map;
     const sunPos = lighting.sunPos ?? { x: 1.5, y: 22, z: -46 };
-    let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.52 : 0.94;
+    let hour = this.manualLighting === 'auto' ? gameHour() : LIGHTING_HOURS[this.manualLighting];
     if (this.sunsetActive && lighting.hasSunsetHand) {
       this.sunsetElapsed += dt;
       if (this.sunsetElapsed < 3.0) {
@@ -1907,19 +2026,19 @@ export class Field25DScene implements PlazaSceneController {
           this.handGroup.position.set(sunPos.x, sunPos.y + 20 - ease * 19, sunPos.z + 1);
         }
         if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y, sunPos.z);
-        skyProgress = p * 0.45;
+        hour = sunsetHour(p * 0.45);
       } else if (this.sunsetElapsed < 6.2) {
         const p = (this.sunsetElapsed - 3.0) / 3.2;
         if (this.handGroup) this.handGroup.position.set(sunPos.x, sunPos.y + 1 - p * 16, sunPos.z + 1);
         if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y - p * 16, sunPos.z);
-        skyProgress = 0.45 + p * 0.55;
+        hour = sunsetHour(0.45 + p * 0.55);
       } else if (this.sunsetElapsed < 9.5) {
         if (this.handGroup) this.handGroup.visible = false;
-        skyProgress = 0.95;
+        hour = sunsetHour(0.95);
       } else if (this.sunsetElapsed < 11.5) {
         const p = (this.sunsetElapsed - 9.5) / 2.0;
         if (this.sunMesh) this.sunMesh.position.set(sunPos.x, sunPos.y - 16 + p * 16, sunPos.z);
-        skyProgress = 0.95 * (1 - p);
+        hour = sunsetHour(0.95 * (1 - p));
       } else {
         this.sunsetActive = false;
         if (this.handGroup) this.handGroup.visible = false;
@@ -1929,23 +2048,22 @@ export class Field25DScene implements PlazaSceneController {
     } else {
       if (this.handGroup) this.handGroup.visible = false;
       if (this.sunMesh) {
-        const yOff = skyProgress > 0.72 ? -16 : skyProgress > 0.25 ? -8 : 0;
-        this.sunMesh.position.set(sunPos.x, sunPos.y + yOff, sunPos.z);
+        // The sun goes behind the mountains at dusk; the moon takes its place for the night.
+        const way = sunWay(hour) ?? moonWay(hour) ?? 0;
+        const low = Math.max(0, 1 - Math.min(way, 1 - way) * (sunWay(hour) === null ? 6 : 9));
+        this.sunMesh.position.set(sunPos.x, sunPos.y - 20 * low, sunPos.z);
       }
     }
+    if (this.sunMesh) (this.sunMesh.material as THREE.MeshBasicMaterial).color.setHex(sunWay(hour) === null ? 0xdfe6f7 : 0xfff3c4);
 
-    const palette = skyProgress > 0.72 ? lighting.twilight : skyProgress > 0.25 ? lighting.sunset : lighting.day;
-    this.skyColor.setHex(palette.sky);
-    this.fog.color.setHex(palette.fog);
-    this.activeTint.setHex(palette.tint);
+    this.dayLook.set(hour);
+    const mood = this.floors?.mood ?? lighting.day;
+    const look = this.floors?.hourOf(this.dayLook) ?? this.dayLook;
+    this.skyColor.set(mood.sky);
+    this.fog.color.set(mood.fog);
+    look.paint(this.skyColor, this.fog.color);
     this.scene.background = this.skyColor;
-    if (this.floors) {
-      // Every material takes the tint from the light instead.
-      this.skyColor.set(this.floors.mood.sky).multiply(this.activeTint);
-      this.fog.color.set(this.floors.mood.fog).multiply(this.activeTint);
-      return;
-    }
-    for (const p of this.props) p.material.color.copy(this.activeTint);
+    this.shadows.setStrength(look.shadow);
   }
 
   private updateSelfMovement(dt: number) {
@@ -2074,7 +2192,6 @@ export class Field25DScene implements PlazaSceneController {
         }
       }
 
-      if (!this.floors) actor.material.color.copy(this.activeTint);
       const breath = actor.isCustomSprite && !actor.moving ? Math.sin(actor.animTimer * 1.4) * 0.018 : 0;
       actor.mesh.scale.set(
         actor.facing * actor.charWidth * (1 - breath * 0.45),
@@ -2178,6 +2295,7 @@ export class Field25DScene implements PlazaSceneController {
     this.mineCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.fishingCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.ranchCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.floors?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH, this.selfActor);
 
     for (const actor of this.actors.values()) {
@@ -2273,7 +2391,7 @@ export class Field25DScene implements PlazaSceneController {
     const add = (mark: MinimapSpot['mark'], list: Iterable<{ x: number; z: number }>) => {
       for (const { x, z } of list) if (this.onThisFloor(x, z)) spots.push({ x, z, mark });
     };
-    add('plot', this.farmCtrl?.ownPlots() ?? []);
+    add('plot', this.farmCtrl?.ownPlots() ?? this.ranchCtrl?.ownSpots() ?? []);
     add('resource', this.mineCtrl?.spots() ?? []);
     for (const actor of this.actors.values()) if (actor !== self && actor.visible) add(actor.isNpc ? 'npc' : 'player', [actor]);
     return { base: this.minimapBase, self, spots };
@@ -2318,6 +2436,7 @@ export class Field25DScene implements PlazaSceneController {
     this.props = [];
     this.shadows?.dispose();
     this.floors?.dispose();
+    this.town?.dispose();
     this.floors = null;
     this.interactiveMeshes = [];
     this.hitTargets.clear();
@@ -2386,6 +2505,8 @@ export class Field25DScene implements PlazaSceneController {
       this.farmCtrl.dispose();
       this.farmCtrl = null;
     }
+    this.ranchCtrl?.dispose();
+    this.ranchCtrl = null;
     this.disposeResources();
   }
 }

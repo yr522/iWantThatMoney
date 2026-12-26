@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type GameAction, type QuestState, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -67,6 +68,16 @@ const farmBody = z.object({
   actionId: z.string().uuid(),
   expectedPrice: z.number().int().min(0).optional(),
 });
+
+const ranchAction = { ...playing, actionId: z.uuid() };
+const ranchBodies = {
+  buy: z.object({ ...ranchAction, species: z.string().max(20), name: z.string().max(40), expectedPrice: z.number().int().min(0) }),
+  feed: z.object({ ...ranchAction, feed: z.string().max(20) }),
+  care: z.object({ ...ranchAction, animalId: z.uuid() }),
+  harvest: z.object({ ...ranchAction, animalId: z.uuid() }),
+  sell: z.object({ ...ranchAction, material: z.string().max(40), amount: z.number().int().min(1).max(LIFE_MATERIAL_MAX_STACK), expectedPrice: z.number().int().min(0) }),
+  release: z.object({ ...ranchAction, animalId: z.uuid() }),
+};
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
@@ -295,6 +306,28 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
       res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
     }));
   }
+
+  // Ranch (docs/35-ranch-design.md). The ranch itself comes over the plaza connection; these are the writes that are stored.
+  const { ranch } = plaza;
+  app.get('/api/ranch/keeper', route(async (req, res) => {
+    const { accountId } = await requireSession(req);
+    const id = await characterIdOf(db, accountId);
+    if (!id) throw new ApiError(404, 'no_character', '캐릭터를 먼저 만들어 주세요.');
+    res.json(await ranch.keeper(id));
+  }));
+  const ranchRoute = <A extends keyof typeof ranchBodies>(
+    action: A, run: (token: string | undefined, body: z.infer<(typeof ranchBodies)[A]>) => ReturnType<typeof ranch.feed>,
+  ) => app.post(`/api/ranch/${action}`, route(async (req, res) => {
+    const body = parse(ranchBodies[action] as unknown as z.ZodType<z.infer<(typeof ranchBodies)[A]>>, req.body);
+    refuseWhileHunting(body.playId, 'ranch');
+    res.json(await run(readSessionCookie(config, req), body));
+  }));
+  ranchRoute('buy', (token, body) => ranch.buy(token, body, randomUUID()));
+  ranchRoute('feed', ranch.feed);
+  ranchRoute('care', ranch.care);
+  ranchRoute('harvest', ranch.harvest);
+  ranchRoute('sell', ranch.sell);
+  ranchRoute('release', ranch.release);
 
   app.use((_req, _res) => {
     throw new ApiError(404, 'not_found', '찾을 수 없습니다.');

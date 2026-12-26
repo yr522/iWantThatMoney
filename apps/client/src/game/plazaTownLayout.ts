@@ -42,6 +42,7 @@ export type TownAction =
   | 'mail'
   | 'bossRaid'
   | 'inn'
+  | 'ranch'
   | 'dungeon'
   | 'leave_mine';
 

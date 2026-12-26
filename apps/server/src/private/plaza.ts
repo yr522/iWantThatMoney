@@ -21,10 +21,12 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
+import { createRanch } from './ranch.js';
 import { KeyedLimiter, TokenBucket } from './rateLimit.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from './request.js';
 import { hashSecret } from './secrets.js';
 
+const RANCH_FIELD: FieldMapId = 'solaris_ranch';
 const TICK_MS = 100;
 export const HEARTBEAT_MS = 30_000;
 const MAX_BUFFERED_BYTES = 512 * 1024;
@@ -129,6 +131,8 @@ export interface PlazaOptions {
   reviveMs?: number;
   /** Optional monotonic clock override (ms) for deterministic testing. */
   now?: () => number;
+  /** Wall clock of the ranch, whose times are stored. */
+  ranchNow?: () => number;
 }
 
 /** What the plaza needs of a character. */
@@ -161,7 +165,7 @@ function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now() }: PlazaOptions = {}) {
+export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow }: PlazaOptions = {}) {
   for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
@@ -201,12 +205,15 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     p.ws.send(data);
   };
   const tell = (p: Player, payload: unknown) => send(p, JSON.stringify(payload));
-  /** Who can see each other: inn rooms share across modes; outdoor separates legacy2d, fieldId, mapVersion, and channel. */
+  /**
+   * Who can see each other: inn rooms share across modes; outdoor separates legacy2d, fieldId, mapVersion, and channel.
+   * There is only one ranch, so everybody in it meets whatever their channel.
+   */
   const spotOf = (p: Pick<Entrant, 'place' | 'channel' | 'fieldMode' | 'fieldId' | 'mapVersion'>): string =>
     p.place > 0
       ? `inn:${p.place}`
       : p.fieldMode === 'field25d'
-        ? `field:${p.fieldId}:v${p.mapVersion}:ch:${p.channel}`
+        ? `field:${p.fieldId}:v${p.mapVersion}:ch:${p.fieldId === RANCH_FIELD ? 'all' : p.channel}`
         : `legacy:ch:${p.channel}`;
   const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !parties.inCombatView(p.snapshot.id));
   const gatherSpot = (channel: number, fieldId: GatherFieldId) =>
@@ -236,6 +243,30 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     toSpot(spot, { type: 'gather_node_break', fieldId, nodeId: done.nodeId, winnerId: done.winnerId, winnerName: done.winnerName, xWorld: done.xWorld, zWorld: done.zWorld });
     const winner = done.winnerId ? players.get(done.winnerId) : undefined;
     if (winner) tell(winner, { type: 'gather_reward', fieldId, nodeId: done.nodeId, activity: done.activity, tier: done.tier, drops: done.drops, lifeExp: done.lifeExp });
+  }
+  const inRanch = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && p.fieldId === RANCH_FIELD;
+  const ranch = createRanch(db, {
+    whereIs(id) {
+      const p = players.get(id);
+      if (!p || !inRanch(p) || parties.inCombatView(id)) return null;
+      const { units } = FIELD_MAPS[RANCH_FIELD];
+      return { x: p.snapshot.x / units, z: p.snapshot.y / units };
+    },
+    toRanch(message) {
+      const data = JSON.stringify(message);
+      for (const p of players.values()) if (inRanch(p)) send(p, data);
+    },
+    toCharacter(id, message) {
+      const p = players.get(id);
+      if (!p) return false;
+      tell(p, message);
+      return true;
+    },
+    anyone: () => players.size > 0,
+  }, ranchNow);
+  /** Tells a player who just came to the ranch everything about it. */
+  function sendRanchSync(p: Player) {
+    if (inRanch(p)) tell(p, ranch.stateMessage());
   }
   const mayNot = (p: Player, action: GameAction) => parties.hunting(p.snapshot.id) && !isAllowedWhileHunting(action);
   const broadcast = (payload: unknown) => {
@@ -330,7 +361,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function changeChannel(p: Player, channel: number) {
     const { id } = p.snapshot;
     if (p.channel === channel || parties.inCombatView(id)) return;
-    const outside = p.place === 0;
+    // On the ranch it changes nothing visible either: every channel meets there.
+    const outside = p.place === 0 && !inRanch(p);
     if (outside) toSpot(spotOf(p), { type: 'player_leave', id }, id);
     p.channel = channel;
     if (outside && isOutdoor25D(p)) {
@@ -490,10 +522,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       return tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
     }
     toSpot(spotOf(p), { type: 'player_leave', id }, id);
+    if (inRanch(p)) ranch.left(id);
     Object.assign(p, target);
     resetMotionForPlace(p, 'default');
     tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
     sendGatherSync(p);
+    sendRanchSync(p);
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
   }
 
@@ -569,6 +603,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       enterField(p, msg);
     } else if (msg.type === 'gather_hit') {
       gatherHit(p, msg);
+    } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank') {
+      if (mayNot(p, 'ranch') || !p.limits.other.take()) return;
+      ranch.onMessage({ id: s.id, name: s.nickname }, msg);
     } else if (msg.type === 'field_warp') {
       warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
@@ -788,6 +825,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       // A replaced socket closing late must not remove the new connection.
       if (!isCurrent()) return;
       players.delete(id);
+      ranch.left(id);
       if (!parties.inCombatView(id)) {
         recentPositions.delete(id);
         if (recentPositions.size >= RECONNECT_POS_MAX) {
@@ -822,10 +860,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (running) snapshot.fighting = true;
     const party = running && { ...running.view, ...(running.self && { self: running.self }) };
     send(player, JSON.stringify({
-      type: 'welcome', worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
+      type: 'welcome', serverTime: Date.now(), worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
     }));
     sendGatherSync(player);
+    sendRanchSync(player);
     if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
     if (place) tellWatchers('inn');
@@ -876,6 +915,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (p.accountId !== accountId || p.playId === keepPlayId) continue;
       players.delete(id);
       recentPositions.delete(id);
+      ranch.left(id);
       p.ws.close(CLOSE_CODES[reason], reason);
       parties.cancel(id);
       toSpot(spotOf(p), { type: 'player_leave', id });
@@ -951,6 +991,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   }
 
   const tick = setInterval(() => {
+    ranch.tick();
     for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
     const movedIn = new Map<string, Player[]>();
     for (const p of players.values()) {
@@ -1019,6 +1060,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
     inn.renamed(character.id, character.nickname);
+    ranch.renamed(character.id, character.nickname);
     // Not as text: the database returns the same look with its fields in another order.
     if (!isDeepStrictEqual(asSent(p.snapshot), asSent(before)) && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
   }
@@ -1037,7 +1079,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       disconnect(accountId, 'no_character');
       if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
       inn.release(characterId);
+      void ranch.reload().catch(() => console.warn('[ranch] not read again'));
     },
+    ranch,
     /**
      * Ends the character's run and any waiting place (before its class changes). Resolves once everything its hunt
      * wrote is stored; unpaid kills stay in the stored record and are paid by the next save that includes them.
@@ -1064,6 +1108,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const [row] = await db.select().from(worldState).where(eq(worldState.key, WORLD_LIGHT_KEY));
       if (row) worldLight = row.value;
       await inn.load();
+      await ranch.load();
     },
     /** Stores every hunt as it stands before the connections close. */
     async close() {

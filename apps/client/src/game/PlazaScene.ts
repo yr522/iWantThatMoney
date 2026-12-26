@@ -29,6 +29,7 @@ import {
 import {
   AMBIENT_NPCS,
   DIALOG_NPC_IDS,
+  LIGHTING_HOURS,
   playerLabel,
   type LightingMode,
   type PlazaSceneController,
@@ -37,6 +38,7 @@ import {
 } from './plazaSceneTypes';
 export type { LightingMode, PlazaSceneOptions } from './plazaSceneTypes';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
+import { daylightAt, gameHour, phaseAt } from './dayCycle';
 import { markFrame } from './frameRate';
 
 interface AvatarActor {
@@ -136,7 +138,7 @@ export class PlazaScene implements PlazaSceneController {
   // Giant Hand Sunset Event state
   private sunsetActive = false;
   private sunsetElapsed = 0;
-  private manualLighting: LightingMode = 'day';
+  private manualLighting: LightingMode = 'auto';
   private zoomLevel = 1;
 
   private userTempTextures: Record<CustomSpriteId, PIXI.Texture> | null = null;
@@ -730,7 +732,7 @@ export class PlazaScene implements PlazaSceneController {
   }
 
   public triggerGiantHandSunset() {
-    if (this.sunsetActive || this.opts.inRoom) return;
+    if (this.sunsetActive || this.opts.inRoom || phaseAt(gameHour()) !== 'day') return;
     this.sunsetActive = true;
     this.sunsetElapsed = 0;
     this.opts.onSunsetStateChange(true);
@@ -1022,7 +1024,10 @@ export class PlazaScene implements PlazaSceneController {
   /** Sky, sun and portal. Returns how far the day has gone (0 noon, 1 twilight). */
   private updateSky(dt: number): number {
     const sw = this.app.screen.width;
-    let skyProgress = this.manualLighting === 'day' ? 0 : this.manualLighting === 'sunset' ? 0.5 : 0.92;
+    // Rooms keep their own lamplight unless a photo asks for something else.
+    const hour = this.manualLighting !== 'auto' ? LIGHTING_HOURS[this.manualLighting] : this.opts.inRoom ? LIGHTING_HOURS.day : gameHour();
+    const { warm, night } = daylightAt(hour);
+    let skyProgress = night > 0.5 ? 0.92 : warm > 0.5 ? 0.5 : 0;
     if (this.opts.inRoom) {
       this.drawTint(skyProgress);
       return skyProgress;
@@ -1066,8 +1071,8 @@ export class PlazaScene implements PlazaSceneController {
         this.opts.onSunsetStateChange(false);
       }
     } else {
-      this.sunContainer.position.set(sw * 0.52, this.manualLighting === 'twilight' ? 320 : this.manualLighting === 'sunset' ? 190 : 115);
-      this.sunContainer.alpha = this.manualLighting === 'twilight' ? 0.2 : 1;
+      this.sunContainer.position.set(sw * 0.52, skyProgress > 0.72 ? 320 : skyProgress > 0.25 ? 190 : 115);
+      this.sunContainer.alpha = skyProgress > 0.72 ? 0.2 : 1;
       this.giantHand.alpha = 0;
     }
     this.drawSky(skyProgress);

@@ -2,10 +2,12 @@
 @import "./styles/fonts.css";
 @import "./styles/theme.css";
 @import "./styles/plaza-hud.css";
+@import "./styles/plaza-dial.css";
 @import "./styles/loading.css";
 @import "./styles/fps-meter.css";
 @import "./styles/dungeon-select.css";
 @import "./styles/inn.css";
+@import "./styles/ranch.css";
 @import "./styles/quest-ledger.css";
 @import "./styles/life-license.css";
 @import "./styles/shop-parchment.css";

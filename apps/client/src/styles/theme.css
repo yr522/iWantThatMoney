@@ -64,6 +64,20 @@
   --map-passage: var(--theme-success);
   --map-plot: #D9A514;
   --map-halo: var(--theme-main);
+  /* Sky in the plaza dial: flat printed colours. */
+  --sky-day-1: #7FA9C4;
+  --sky-day-2: #9DC0D2;
+  --sky-day-3: #C2D8DD;
+  --sky-dusk-1: #3B3A5C;
+  --sky-dusk-2: #8A5468;
+  --sky-dusk-3: #D98A5B;
+  --sky-night-1: #141B38;
+  --sky-night-2: #222D55;
+  --sky-night-3: #3A4775;
+  --sky-sun: #F6E3A6;
+  --sky-moon: #E9EDF7;
+  --sky-cloud-1: var(--theme-main);
+  --sky-cloud-2: color-mix(in srgb, var(--theme-main) 72%, var(--sky-day-1));
   /* Ledger rule: a hairline drawn inside the border, like a printed form. */
   --ui-inner-rule: inset 0 0 0 3px var(--theme-main), inset 0 0 0 4px var(--ui-line);
   --ui-radius: 4px;

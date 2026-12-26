@@ -14,7 +14,7 @@
  */
 
 import type { CompiledFieldLayout } from './fieldLayout.js';
-import { SOLARIS_FARM, SOLARIS_FISHING, SOLARIS_LUMBER, SOLARIS_MINE } from './fieldMaps/index.js';
+import { SOLARIS_FARM, SOLARIS_FISHING, SOLARIS_RANCH, SOLARIS_LUMBER, SOLARIS_MINE } from './fieldMaps/index.js';
 import type { FieldFishingConfig, FieldMiningConfig } from './life.js';
 
 export type FieldMode = 'legacy2d' | 'field25d';
@@ -52,6 +52,8 @@ export interface FieldUvRect {
 export interface FieldPropDef {
   id: string;
   tex: string;
+  /** Its painted windows and lanterns shine at night. */
+  litWindows?: boolean;
   /** World-space anchor X/Z. */
   x: number;
   z: number;
@@ -216,13 +218,11 @@ export function resolveFieldCameraAngleOverride(
 export interface FieldLightingPalette {
   sky: number;
   fog: number;
-  tint: number;
 }
 
 export interface FieldLightingDef {
+  /** Colours at noon. The other hours are laid over them (client: game/dayLook.ts). */
   day: FieldLightingPalette;
-  sunset: FieldLightingPalette;
-  twilight: FieldLightingPalette;
   fogNear: number;
   fogFar: number;
   hasSunsetHand: boolean;
@@ -382,7 +382,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-guild-hall',
-    tex: `${TOWN_ART}bld-guild-hall.webp`,
+    tex: `${TOWN_ART}bld-guild-hall.webp`, litWindows: true,
     x: -8, z: -9, height: 8.2, aspect: 0.825,
     shadowRx: 3.6, shadowRz: 1.35,
     action: 'quest', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -390,7 +390,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-forge',
-    tex: `${TOWN_ART}bld-forge.webp`,
+    tex: `${TOWN_ART}bld-forge.webp`, litWindows: true,
     x: -15, z: -3, height: 6.8, aspect: 0.7679,
     shadowRx: 2.8, shadowRz: 1.25,
     action: 'enhance', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -398,7 +398,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-general-store',
-    tex: `${TOWN_ART}bld-general-store.webp`,
+    tex: `${TOWN_ART}bld-general-store.webp`, litWindows: true,
     x: -13, z: 6.5, height: 6.6, aspect: 0.7446,
     shadowRx: 2.6, shadowRz: 1.2,
     action: 'shop', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -406,7 +406,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-tailor',
-    tex: `${TOWN_ART}bld-tailor.webp`,
+    tex: `${TOWN_ART}bld-tailor.webp`, litWindows: true,
     x: 8, z: -9, height: 7.0, aspect: 0.8536,
     shadowRx: 3.1, shadowRz: 1.25,
     action: 'wardrobe', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -414,7 +414,7 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
   },
   {
     id: 'bld-inn',
-    tex: `${TOWN_ART}bld-inn.webp`,
+    tex: `${TOWN_ART}bld-inn.webp`, litWindows: true,
     x: 15, z: -3, height: 7.8, aspect: 0.8071,
     shadowRx: 3.3, shadowRz: 1.3,
     action: 'inn', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
@@ -446,10 +446,10 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
     label: '✉ 우체통',
   },
   // Street lamps
-  { id: 'lamp-nw', tex: `${TOWN_ART}rep-lamp.webp`, x: -4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_nw' },
-  { id: 'lamp-ne', tex: `${TOWN_ART}rep-lamp.webp`, x: 4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_ne' },
-  { id: 'lamp-sw', tex: `${TOWN_ART}rep-lamp.webp`, x: -9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_sw' },
-  { id: 'lamp-se', tex: `${TOWN_ART}rep-lamp.webp`, x: 9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_se' },
+  { id: 'lamp-nw', tex: `${TOWN_ART}rep-lamp.webp`, litWindows: true, x: -4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_nw' },
+  { id: 'lamp-ne', tex: `${TOWN_ART}rep-lamp.webp`, litWindows: true, x: 4.2, z: -5.5, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_ne' },
+  { id: 'lamp-sw', tex: `${TOWN_ART}rep-lamp.webp`, litWindows: true, x: -9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_sw' },
+  { id: 'lamp-se', tex: `${TOWN_ART}rep-lamp.webp`, litWindows: true, x: 9.2, z: 2.2, height: 3.6, aspect: 0.1839, shadowRx: 0.35, shadowRz: 0.25, occludePlayer: true, colliderId: 'lamp_se' },
   // Planters flanking the fountain
   { id: 'planter-w', tex: `${TOWN_ART}rep-planter.webp`, x: -3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, colliderId: 'planter_w' },
   { id: 'planter-e', tex: `${TOWN_ART}rep-planter.webp`, x: 3.6, z: 0.2, height: 1.0, aspect: 2.55, shadowRx: 1.15, shadowRz: 0.45, flip: true, colliderId: 'planter_e' },
@@ -527,9 +527,7 @@ export const FIELD_MAPS = {
       followRate: 9,
     },
     lighting: {
-      day: { sky: 0x74b3ee, fog: 0xd8ebff, tint: 0xffffff },
-      sunset: { sky: 0xc96b5c, fog: 0xffb982, tint: 0xffdcb8 },
-      twilight: { sky: 0x1b2244, fog: 0x28305a, tint: 0x9ea8cc },
+      day: { sky: 0x74b3ee, fog: 0xd8ebff },
       fogNear: 34,
       fogFar: 92,
       hasSunsetHand: true,
@@ -543,6 +541,7 @@ export const FIELD_MAPS = {
   solaris_lumber: SOLARIS_LUMBER,
   solaris_farm: SOLARIS_FARM,
   solaris_fishing: SOLARIS_FISHING,
+  solaris_ranch: SOLARIS_RANCH,
 } as const satisfies Record<string, FieldMapDef>;
 
 export type FieldMapId = keyof typeof FIELD_MAPS;

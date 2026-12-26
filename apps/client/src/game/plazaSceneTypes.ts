@@ -4,9 +4,14 @@ import { NPC_POSTS, type TownAction } from './plazaTownLayout';
 import type { MineLootReward, MiningHudSnapshot } from './mineController';
 import type { FishingHudSnapshot } from './fishingController';
 import type { FarmHost } from './farmTypes';
+import type { RanchHost } from './ranchTypes';
+import type { RanchFeedId } from '@moratorium/shared';
 import type { MinimapView } from './minimap';
 
-export type LightingMode = 'day' | 'sunset' | 'twilight';
+/** `auto` follows the clock of the game (dayCycle.ts); the others are held for photos. */
+export type LightingMode = 'auto' | 'day' | 'sunset' | 'twilight';
+/** The hour each held light stands for. */
+export const LIGHTING_HOURS: Record<Exclude<LightingMode, 'auto'>, number> = { day: 13, sunset: 20.9, twilight: 23.5 };
 
 /** A shared-gathering message in the order the server sent it. */
 export type GatherEvent =
@@ -83,6 +88,8 @@ export interface PlazaSceneOptions {
   };
   /** Farm wiring for `solaris_farm`: the private-server backend, or (absent) the local demo. */
   farm?: FarmHost;
+  /** Ranch wiring for `solaris_ranch`. */
+  ranch?: RanchHost;
 }
 
 export interface PlazaSceneController {
@@ -115,6 +122,11 @@ export interface PlazaSceneController {
   cancelMining?(): void;
   triggerFishingAction?(): void;
   cancelFishing?(): void;
+  /** Does what the button on the ranch says. */
+  triggerRanchDeed?(): void;
+  gatherAnimals?(): void;
+  dropSack?(): void;
+  takeSack?(feed: RanchFeedId): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }
@@ -200,4 +212,14 @@ export const AMBIENT_NPCS: NpcDef[] = [
     lines: ['저 거대한 손이 또 해를 앗아가려 하고 있군...', '독촉관 루브릭을 쓰러뜨리고 세계의 낮을 되찾아주게!'],
   },
 ];
-for (const npc of AMBIENT_NPCS) npc.combatPower = computeCombatPower(npc);
+/** People who live in one of the life fields; the field's map says where they stand. */
+export const FIELD_NPCS: NpcDef[] = [
+  {
+    id: 'npc_haru', nickname: '목장지기 하루', title: '구름마루 목장 · 가축/생산물', classId: 'archer', level: 17,
+    x: 0, y: 0, facing: 1, moving: false, isNpc: true, action: 'ranch',
+    appearance: npcLook('layered_bob', 'knight_tunic', 'star_grimoire', 'dawn_scarf', ['#F3CDAE', '#8A5A34', '#4F7A4A', '#6F8F5A', '#F2E6CC', '#C9803A']),
+    greet: '어서 와! 오늘도 다들 배가 고프대.',
+    lines: ['먹이통은 누가 채워도 모두가 먹어.', '말풍선이 뜬 아이는 남의 동물이라도 한번 봐 줘.', '흩어진 동물은 울타리 안에서 부르면 와.'],
+  },
+];
+for (const npc of [...AMBIENT_NPCS, ...FIELD_NPCS]) npc.combatPower = computeCombatPower(npc);

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CELL_SOLID, CELL_WALK, CELL_WATER, floorEdges, floorHeightAt, type CompiledFloor } from '@moratorium/shared';
 import { TILE_M, bakeGround, hash2, pixelTexture, wallStyle, wallTexture } from './fieldTiles';
+import { buildFences } from './fieldFences';
 import type { FieldLight } from './fieldLight';
 import { MIRROR_LAYER, PlanarMirror } from './planarMirror';
 
@@ -418,6 +419,13 @@ export function buildFloor(
       rails.forEach(([x, z, alongX], n) => mesh.setMatrixAt(n, (alongX ? m.identity() : m.makeRotationY(Math.PI / 2)).setPosition(x, y, z)));
       mesh.computeBoundingSphere();
       mesh.layers.enable(MIRROR_LAYER);
+      group.add(mesh);
+      solid.push(mesh);
+    }
+  }
+
+  if (def.fences?.length) {
+    for (const mesh of buildFences(def, light, own)) {
       group.add(mesh);
       solid.push(mesh);
     }

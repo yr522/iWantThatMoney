@@ -3,6 +3,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from './db/client.js';
 import { accounts, characters, invites, sessions } from './db/schema.js';
 import { assertFreeSeat, normalizeNickname } from './accounts.js';
+import { removeAnimalsOf } from './ranch.js';
 import { hashSecret, newCode } from './secrets.js';
 
 export const INVITE_DAYS = 14;
@@ -50,12 +51,15 @@ export async function resetRecovery(db: Database, player: string): Promise<strin
   return code;
 }
 
-/** Blocking frees the seat, so unblocking needs a free one again. */
+/** Blocking frees the seat, so unblocking needs a free one again. It also takes the player's animals off the ranch. */
 export async function setBlocked(db: Database, player: string, blocked: boolean, maxPlayers: number): Promise<void> {
   const id = await accountOf(db, player);
   await db.transaction(async (tx) => {
     const [current] = await tx.select({ status: accounts.status }).from(accounts).where(eq(accounts.id, id));
     if (!blocked && current.status === 'blocked') await assertFreeSeat(tx, maxPlayers);
     await tx.update(accounts).set({ status: blocked ? 'blocked' : 'active' }).where(eq(accounts.id, id));
+    if (!blocked) return;
+    const [character] = await tx.select({ id: characters.id }).from(characters).where(eq(characters.accountId, id));
+    if (character) await removeAnimalsOf(tx, character.id);
   });
 }

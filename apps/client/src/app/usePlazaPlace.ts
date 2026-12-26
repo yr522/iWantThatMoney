@@ -13,6 +13,7 @@ const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
   solaris_mine: '잔광 채굴 광산에 입장했어요! 광맥 앞에서 Z 키를 눌러 채굴해 보세요.',
   solaris_lumber: '잔광 벌목장에 입장했어요! 나무 앞에서 Z 키를 눌러 벌목해 보세요.',
   solaris_farm: '잔광 소셜 농장에 입장했어요!',
+  solaris_ranch: '구름마루 목장에 도착했어요! 목장지기 하루에게 가축을 살 수 있고, 먹이통은 누가 채워도 모두가 먹어요.',
   solaris_fishing: '잔광 낚시터에 입장했어요! 호수 물가에서 Z 키나 물 클릭으로 낚시해 보세요.',
 };
 
@@ -114,7 +115,7 @@ export function usePlazaPlace(
     else addNotice(asked ? '광장으로 나왔어요.' : '방을 쓸 수 있는 시간이 끝나서 광장으로 나왔어요.');
   };
 
-  const handleEnterLifeField = (fieldId: 'solaris_mine' | 'solaris_lumber' | 'solaris_farm' | 'solaris_fishing') => {
+  const handleEnterLifeField = (fieldId: Exclude<FieldMapId, 'solaris_plaza'>) => {
     if (plazaFallback2D || !probeWebGLSupport()) {
       addNotice('이 기기에서는 3D 가속이 꺼져 있거나 연결이 끊겨 생활 필드에 입장할 수 없어요.');
       return;

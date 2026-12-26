@@ -86,6 +86,7 @@ npm run admin:private -- invite 5
 | `npm run admin:private -- recovery <이름>` | 복구 코드 재발급 |
 | `npm run admin:private -- block <이름>` | 차단. `unblock`으로 해제. 캐릭터를 지운 유저는 이름 대신 `reports`에 나오는 캐릭터 id를 쓴다 |
 | `npm run admin:private -- reports [개수]` | 최근 신고와 신고당한 사람의 채팅 |
+| `npm run admin:private -- ranch pause` | 목장 시간을 멈춘다. 배고픔·성장·죽음이 모두 멈춘다. 긴 점검 전에 쓰고, 끝나면 `ranch resume` |
 
 급하게 닫으려면 Render에서 서비스를 Suspend한다. 데이터는 Neon에 남는다.
 

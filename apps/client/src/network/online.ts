@@ -4,11 +4,12 @@
  */
 import {
   classReselectedElsewhereNotice,
-  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type Parcel, type QuestState, type RaidRanking, type ReportReason,
+  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
 import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView } from '../game/farmTypes';
+import type { RanchActionBody, RanchActionName, RanchReply } from '../game/ranchTypes';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQueue';
 
@@ -339,29 +340,43 @@ export class OnlineSession implements ArtServer {
   raidRanking = (bossId: BossId) => api<RaidRanking>(`/api/raid/${bossId}`, undefined, 20_000);
   recordRaidClear = (bossId: BossId, seconds: number) => api<RaidRanking>('/api/raid/clear', { playId: this.playId, bossId, seconds }, 20_000);
 
+  /** Runs through the save queue, so saves finish first and nothing older is saved after the action. */
+  private exclusive<R>(run: () => Promise<{ version: number; result: R }>): Promise<R> {
+    return this.queue.exclusive(run).catch((err: unknown) => {
+      // Only "this tab is outdated" ends the session; a rule that says no (409 farm_changed, ranch_refused) does not.
+      if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'conflict' || err.code === 'signed_out')) this.queue.stop(err);
+      throw err;
+    });
+  }
+
+  ranchKeeper = () => api<RanchKeeperView>('/api/ranch/keeper', undefined, 20_000);
+
+  /** Like a farm action, but the answer says what to add to the character instead of replacing it. */
+  ranchAction(action: RanchActionName, body: RanchActionBody): Promise<RanchReply> {
+    const actionId = crypto.randomUUID();
+    return this.exclusive(async () => {
+      const { version, ...reply } = await api<RanchReply & { version: number }>(`/api/ranch/${action}`, { playId: this.playId, ...body, actionId }, 20_000);
+      return { version, result: reply };
+    });
+  }
+
   farmState = () => api<FarmStateView>('/api/farm/state', undefined, 20_000);
 
   /** Runs through the save queue like mail: saves finish first, and the answer replaces the local character. */
   farmAction(action: FarmActionName, body: FarmActionBody): Promise<FarmOutcome> {
     // One id per call, made before the queue: a queue retry resends the same id and the server answers it only once.
     const actionId = crypto.randomUUID();
-    return this.queue
-      .exclusive(async () => {
-        const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; harvest?: FarmHarvestResult; myPlotCount?: number; nextPlotPrice?: number | null }>(
-          `/api/farm/${action}`,
-          { playId: this.playId, ...body, actionId },
-          20_000,
-        );
-        return {
-          version: r.version,
-          result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
-        };
-      })
-      .catch((err: unknown) => {
-        // Only "this tab is outdated" ends the session; farm rule refusals (409 farm_changed, plot_taken) do not.
-        if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'conflict' || err.code === 'signed_out')) this.queue.stop(err);
-        throw err;
-      });
+    return this.exclusive(async () => {
+      const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; harvest?: FarmHarvestResult; myPlotCount?: number; nextPlotPrice?: number | null }>(
+        `/api/farm/${action}`,
+        { playId: this.playId, ...body, actionId },
+        20_000,
+      );
+      return {
+        version: r.version,
+        result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
+      };
+    });
   }
 
   /**

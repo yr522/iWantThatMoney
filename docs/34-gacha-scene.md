@@ -20,11 +20,26 @@
 - 원본: `assets/gacha-drafts/<sun|moon|window|garden|seal>.png` (코덱스, 프롬프트는 `codex-prompts-log.txt`).
 - `node scripts/gacha-layers.mjs [이름]`: 배경을 지우고 고정된 틀과 도는 판으로 나눈다. 칸 간격이 정확히 36도가 되게 판을 다듬는다.
 
+### 채택: 제국의 봉인고 (`seal`, 유저 결정 2026-12-26)
+코덱스 내장 이미지 생성, 1장, 다시 뽑기 없음, 1254×1254. 원본 `assets/gacha-drafts/seal.png`. 프롬프트 전문:
+
+```text
+Hero prop illustration for a premium fantasy RPG summoning screen: one single ornate magical machine, original design, square 1:1 image. High-end hand-painted game concept art, NOT pixel art, NOT a photo; elegant, luxurious, clean readable shapes, delicate fine ornament, polished materials with crisp highlights.
+STRICT GEOMETRY (the picture will be cut up and animated): seen exactly straight from the front, orthographic, zero perspective, zero tilt, all rings are mathematically perfect concentric circles centred on the middle of the image. From outside to inside: (1) a fixed ornate outer frame whose circular rim has a diameter of about 80 percent of the image width; (2) a broad flat rotating ring plate; on it EXACTLY TEN identical round empty sockets, equal in size, evenly spaced every 36 degrees, the first one precisely at 12 o'clock, each socket a shallow dark glass bowl with a thin decorated metal rim, generous even gaps between them, no socket touching either edge of the ring; (3) a thin separating trim ring; (4) in the centre ONE much larger empty round socket, about 34 percent of the image width, a deep dark glass lens with a rich double rim, clearly the most important part. At the very top of the outer frame sits a small crest with a vertical coin slot opening for inserting a glowing orb. At the bottom a compact pedestal foot joins the frame. All eleven sockets are empty, unlit and very dark, with nothing inside them. Light is soft, even and frontal so the ring still looks right when rotated.
+Whole machine fully visible with a small margin. Background: one perfectly flat solid pure green #00FF00, no gradient, no shadow, no glow or particles on it, and none of that hue anywhere on the machine. No text, no letters, no numerals, no people, no hands, no guns or weapon shapes, no UI, no watermark.
+THEME: "Imperial Seal Vault". Near-black blued steel and aged gold with crimson lacquer accents, the look of a royal treasury door crossed with a wax-seal press. The outer frame is a heavy yet refined vault rim with fine guilloche engraving like the borders of a treasury bond, gold corner clasps and two folded crimson lacquer ribbons at the sides. The ring plate is dark steel with sunburst guilloche lines and gold rivets; each of the ten sockets has a scalloped gold rim like the edge of a wax seal. The central lens has a wide crimson-lacquer and gold rim shaped as a great scalloped seal, still perfectly round. The crest is a small gold crown-like clasp with the slot in it, the foot is a stepped steel plinth with a gold plate left blank. Powerful, secretive, prestigious.
+```
+
+같은 틀의 새 기계는 위 프롬프트에서 `THEME:` 뒤와 배경색만 바꿔서 만든다(배경색은 기계에 없는 색). 나머지 네 장도 이렇게 만들었고 전문은 `codex-prompts-log.txt`에 있다.
+
+### 뽑기마다 다른 기계 (유저 아이디어, 미정)
+나머지 네 기계는 다른 뽑기용 후보로 남겨 둔다. 연출 코드는 이미 기계 그림만 바꿔 끼울 수 있다.
+
 ## 보는 법
 - 개발 서버: `npm run dev -w @moratorium/client` 후 `/gacha-preview.html`.
 - 파일 하나로 묶기: `node scripts/gacha-preview.mjs <만들 파일.html>`.
 
 ## 정해야 할 것
-- 기계 테마, 무엇을 뽑는지, 재화와 가격, 확률과 천장.
+- 무엇을 뽑는지, 뽑기마다 어떤 기계를 쓸지, 재화와 가격, 확률과 천장.
 - 기획서(GDD-v2/01)의 수익 모델은 "뽑기/가챠 없음"이다. 유료로 할지 게임 재화로만 할지 정해지면 기획서도 고친다.
 - 소리(유저가 무료 에셋으로 준비하기로 함).

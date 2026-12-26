@@ -41,7 +41,7 @@ const HINTS: Partial<Record<GachaPhase, string>> = {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const sheet = $('sheet'), results = $('results'), hint = $('hint'), skip = $<HTMLButtonElement>('skip'), canvas = $<HTMLCanvasElement>('stage');
-let theme: Theme = 'sun';
+let theme: Theme = 'seal';
 let luck = 0;
 let stage: GachaStage | null = null;
 let starting = false;

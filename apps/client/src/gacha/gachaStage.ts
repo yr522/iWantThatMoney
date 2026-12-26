@@ -49,7 +49,6 @@ interface Particle {
   life: number;
   size: number;
   color: string;
-  pull: number;
   /** Falls at this speed-up, px/s². */
   fall: number;
   star: boolean;
@@ -72,6 +71,7 @@ const DESCEND_S = 1.7;
 const SWALLOW_S = 1.0;
 const CHARGE_S = 1.9;
 const AFTERGLOW_S = 1.7;
+const STREAM_STEPS = 28;
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -106,6 +106,23 @@ const makeGlow = (color: string) =>
     r.addColorStop(1, rgba(color, 0));
     g.fillStyle = r;
     g.fillRect(0, 0, s, s);
+  });
+
+/** Light falling from the sky: a wide cone and a brighter narrow one, stretched to the slot when drawn. */
+const makeShaft = (color: string) =>
+  picture(256, (g, s) => {
+    const down = g.createLinearGradient(0, 0, 0, s);
+    down.addColorStop(0, rgba(color, 0.32));
+    down.addColorStop(1, rgba(color, 0));
+    g.fillStyle = down;
+    for (const k of [1, 0.45]) {
+      g.beginPath();
+      g.moveTo(s * (0.5 - 0.15 * k), 0);
+      g.lineTo(s * (0.5 + 0.15 * k), 0);
+      g.lineTo(s * (0.5 + 0.5 * k), s);
+      g.lineTo(s * (0.5 - 0.5 * k), s);
+      g.fill();
+    }
   });
 
 /** Lit glass that fills a socket: bright heart, coloured body, darker edge, a reflection on top. */
@@ -170,6 +187,7 @@ export class GachaStage {
   private readonly result: GachaResult;
   private readonly calm: boolean;
   private readonly blurRing: HTMLCanvasElement;
+  private readonly shaft: HTMLCanvasElement;
   private readonly glows = new Map<string, HTMLCanvasElement>();
   private readonly gems = new Map<string, HTMLCanvasElement>();
   private readonly stars = new Map<string, HTMLCanvasElement>();
@@ -201,6 +219,8 @@ export class GachaStage {
   private flash = 0;
   private flashColor = '#ffffff';
   private shake = 0;
+  /** 0–1: how firmly the orb is held. The light closes in on it. */
+  private grip = 0;
 
   private orb = { x: 0, y: 0 };
   private hover = { x: 0, y: 0 };
@@ -213,6 +233,7 @@ export class GachaStage {
     this.result = options.result;
     this.calm = options.reducedMotion ?? false;
     this.blurRing = this.smearRing();
+    this.shaft = makeShaft(this.art.light);
     this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(options.canvas);
     this.layout();
@@ -285,6 +306,7 @@ export class GachaStage {
       if (this.t < DESCEND_S) this.trail(dt, 60);
       else this.enter('insert');
     } else if (this.phase === 'insert') {
+      this.grip = lerp(this.grip, this.pointer?.mode === 'orb' ? 1 : 0, 1 - Math.exp(-dt * 22));
       if (this.pointer?.mode !== 'orb') {
         const ease = 1 - Math.exp(-dt * 9);
         this.orb.x = lerp(this.orb.x, this.hover.x, ease);
@@ -307,7 +329,7 @@ export class GachaStage {
     } else if (this.phase === 'reveal') {
       this.reveal();
     } else if (this.phase === 'center') {
-      this.center(dt);
+      this.center();
     }
     this.twinkle(dt);
     if (dt > 0) this.speed = this.phase === 'spin' || this.phase === 'reveal' ? Math.abs(this.angle - before) / dt : 0;
@@ -320,11 +342,6 @@ export class GachaStage {
         this.particles[i] = this.particles[this.particles.length - 1];
         this.particles.pop();
         continue;
-      }
-      if (p.pull) {
-        const lens = this.lens();
-        p.vx += (lens.x - p.x) * p.pull * dt;
-        p.vy += (lens.y - p.y) * p.pull * dt;
       }
       p.vy += p.fall * dt;
       p.vx *= 1 - 1.6 * dt;
@@ -384,7 +401,8 @@ export class GachaStage {
 
   /** Good sockets keep giving off little stars, wherever the ring carries them. */
   private twinkle(dt: number) {
-    if (this.calm) return;
+    // Little stars would clutter the beams while the lens gathers.
+    if (this.calm || (this.phase === 'center' && this.centerAt < 0)) return;
     const r = this.art.shape.socket * this.S;
     this.lit.forEach((lit, i) => {
       const rank = lit ? rarityRank(lit.rarity) : 0;
@@ -394,24 +412,14 @@ export class GachaStage {
       const far = r * (0.7 + Math.random() * 0.8);
       this.particles.push({
         x: p.x + Math.cos(a) * far, y: p.y + Math.sin(a) * far, vx: Math.cos(a) * r * 0.4, vy: Math.sin(a) * r * 0.4 - r * 0.5,
-        age: 0, life: 0.6 + Math.random() * 0.6, size: r * (0.16 + Math.random() * 0.2), color: lightOf(lit.rarity), pull: 0, fall: 0, star: true,
+        age: 0, life: 0.6 + Math.random() * 0.6, size: r * (0.16 + Math.random() * 0.2), color: lightOf(lit.rarity), fall: 0, star: true,
       });
     });
   }
 
-  private center(dt: number) {
+  private center() {
     const charge = this.calm ? CHARGE_S * 0.6 : CHARGE_S;
     if (this.centerAt < 0) {
-      if (this.particles.length < MAX_PARTICLES && Math.random() < dt * 90) {
-        const i = Math.floor(Math.random() * RING_SOCKETS);
-        const p = this.socketAt(i);
-        const swirl = 0.5 * this.S;
-        const a = (i * SOCKET_STEP + this.angle) * RAD;
-        this.particles.push({
-          x: p.x, y: p.y, vx: Math.cos(a) * swirl, vy: Math.sin(a) * swirl, age: 0, life: 0.75,
-          size: this.S * 0.014, color: lightOf(this.lit[i]?.rarity ?? 'common'), pull: 26, fall: 0, star: false,
-        });
-      }
       this.shake = Math.max(this.shake, clamp01(this.t / charge) * 0.4);
       if (this.t < charge) return;
       this.centerAt = this.clock;
@@ -549,7 +557,7 @@ export class GachaStage {
     this.particles.push({
       x: this.orb.x + (Math.random() - 0.5) * r * 1.4, y: this.orb.y + (Math.random() - 0.5) * r,
       vx: (Math.random() - 0.5) * r, vy: -Math.random() * r * 1.5,
-      age: 0, life: 0.5 + Math.random() * 0.7, size: r * (0.15 + Math.random() * 0.2), color: this.art.light, pull: 0, fall: 0, star: false,
+      age: 0, life: 0.5 + Math.random() * 0.7, size: r * (0.15 + Math.random() * 0.2), color: this.art.light, fall: 0, star: false,
     });
   }
 
@@ -559,7 +567,7 @@ export class GachaStage {
       const v = (0.2 + Math.random() * 0.8) * power * this.S * 0.8;
       this.particles.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.4 + Math.random() * 0.8 * Math.max(0.6, power),
-        size: this.S * (0.006 + Math.random() * 0.012), color: Math.random() < 0.3 ? '#ffffff' : color, pull: 0, fall: 0, star: false,
+        size: this.S * (0.006 + Math.random() * 0.012), color: Math.random() < 0.3 ? '#ffffff' : color, fall: 0, star: false,
       });
     }
   }
@@ -572,7 +580,7 @@ export class GachaStage {
       const v = (0.35 + Math.random() * 0.65) * power * S;
       this.particles.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.7 + Math.random() * 0.7,
-        size: S * (0.015 + Math.random() * 0.02), color: Math.random() < 0.25 ? '#ffffff' : color, pull: 0, fall: S * 1.9, star: true,
+        size: S * (0.015 + Math.random() * 0.02), color: Math.random() < 0.25 ? '#ffffff' : color, fall: S * 1.9, star: true,
       });
     }
   }
@@ -703,24 +711,11 @@ export class GachaStage {
 
   /** Light from the sky while the orb is on its way. */
   private drawShaft(entered: number) {
-    const on = this.phase === 'descend' ? entered : this.phase === 'insert' ? 1 : this.phase === 'swallow' ? 1 - clamp01(this.t / 0.7) : 0;
+    const on = this.phase === 'descend' ? entered : this.phase === 'insert' ? 1 : this.phase === 'swallow' ? 1 - clamp01(this.t / 0.42) : 0;
     if (on <= 0) return;
-    const { g } = this;
-    const bottom = this.slot().y;
-    const wide = this.S * 0.2;
-    const light = g.createLinearGradient(0, 0, 0, bottom);
-    light.addColorStop(0, rgba(this.art.light, 0.34));
-    light.addColorStop(1, rgba(this.art.light, 0));
-    g.globalAlpha = on * (0.85 + Math.sin(this.clock * 1.7) * 0.15);
-    g.fillStyle = light;
-    for (const k of [1, 0.45]) {
-      g.beginPath();
-      g.moveTo(this.hover.x - wide * 0.3 * k, 0);
-      g.lineTo(this.hover.x + wide * 0.3 * k, 0);
-      g.lineTo(this.hover.x + wide * k, bottom);
-      g.lineTo(this.hover.x - wide * k, bottom);
-      g.fill();
-    }
+    const wide = this.S * (0.2 - this.grip * 0.09);
+    this.g.globalAlpha = on * (this.calm ? 0.85 : 0.85 + Math.sin(this.clock * 1.7) * 0.15);
+    this.g.drawImage(this.shaft, this.hover.x - wide, 0, wide * 2, this.slot().y);
   }
 
   /** What to touch next: a pulse on the slot, then arrows running round the ring. */
@@ -730,7 +725,9 @@ export class GachaStage {
     if (this.phase === 'insert') {
       const s = this.slot();
       g.globalCompositeOperation = 'lighter';
-      this.stamp(this.glow(art.light), s.x, s.y, S * (0.2 + pulse * 0.06), 0.55 + pulse * 0.4);
+      const near = this.grip * (1 - easeInOut(Math.hypot(this.orb.x - s.x, this.orb.y - s.y) / (0.26 * S)));
+      this.stamp(this.glow(art.light), s.x, s.y, S * (0.2 + pulse * 0.06 + near * 0.12), 0.55 + pulse * 0.35 + near);
+      if (!this.calm && this.grip > 0.01) this.halo(s.x, s.y, S * (0.081 - near * 0.04), S * 0.004, this.grip * 0.8);
     } else if (this.phase === 'swallow' && this.t > 0.42) {
       // The light runs from the slot down both sides of the ring.
       const u = (this.t - 0.42) / (SWALLOW_S - 0.42);
@@ -778,6 +775,19 @@ export class GachaStage {
       g.lineWidth = w;
       g.beginPath();
       g.arc(this.mx, this.my, r * this.S, from, to);
+      g.stroke();
+    }
+  }
+
+  /** A thin circle of the machine's own light. */
+  private halo(x: number, y: number, radius: number, width: number, alpha: number) {
+    const { g } = this;
+    g.strokeStyle = this.art.light;
+    g.beginPath();
+    g.arc(x, y, radius, 0, TAU);
+    for (const [w, a] of [[width * 3.5, alpha * 0.32], [width, alpha]] as const) {
+      g.lineWidth = w;
+      g.globalAlpha = a;
       g.stroke();
     }
   }
@@ -866,8 +876,11 @@ export class GachaStage {
       for (let i = 0; i < RING_SOCKETS; i++) {
         const lit = this.lit[i];
         if (!lit || this.calm) continue;
-        // Arrive in pairs, so the last ones leave a short still beat before the lens opens.
-        this.stream(this.socketAt(i), lens, (k - (i % 5) * 0.077) / 0.43, lightOf(lit.rarity), this.S * 0.006 * (1 + k));
+        // Every other socket sends a heavy beam, the rest a hair-thin one that takes the longer way round.
+        // The last are in a little before the lens opens, for a short still beat.
+        const main = i % 2 === 0;
+        const start = main ? (i / 2) * 0.055 : 0.1 + ((i * 3) % 10) * 0.035;
+        this.stream(this.socketAt(i), lens, (k - start) / (main ? 0.7 : 0.52), lightOf(lit.rarity), main);
       }
     } else {
       const age = this.clock - this.centerAt;
@@ -887,35 +900,41 @@ export class GachaStage {
     g.globalCompositeOperation = 'source-over';
   }
 
-  /** A streak that bends its way to the middle: both ends travel, and it fades in and out on the way. */
-  private stream(from: { x: number; y: number }, to: { x: number; y: number }, t: number, color: string, width: number) {
+  /** A long ribbon that winds into the lens: thin at the tail, full at the head. Heavy beams and thin ones, nothing between. */
+  private stream(from: { x: number; y: number }, lens: { x: number; y: number }, t: number, color: string, main: boolean) {
     if (t <= 0 || t >= 1) return;
-    const { g } = this;
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const bend = this.direction * 1.18;
-    const head = Math.min(1, t * 1.38);
-    const tail = Math.max(0, t * 1.38 - 0.38);
-    const at = (k: number) => ({ x: from.x + dx * k - dy * bend * k * (1 - k), y: from.y + dy * k + dx * bend * k * (1 - k) });
-    const a = at(tail);
-    const b = at(head);
-    // Control point of that stretch of the curve.
-    const half = (head - tail) / 2;
-    const cx = a.x + half * (dx - dy * bend * (1 - 2 * tail));
-    const cy = a.y + half * (dy + dx * bend * (1 - 2 * tail));
-    const alpha = Math.sin(t * Math.PI);
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(a.x, a.y);
-    g.quadraticCurveTo(cx, cy, b.x, b.y);
-    for (const [w, c, on] of [[width * 3.2, color, 0.35], [width, '#ffffff', 0.63]] as const) {
-      g.lineWidth = w;
-      g.strokeStyle = c;
+    const { g, S } = this;
+    const radius = Math.hypot(from.x - lens.x, from.y - lens.y);
+    const start = Math.atan2(from.y - lens.y, from.x - lens.x);
+    const swirl = this.direction * (main ? 3.3 : 4.6);
+    // The tail leaves late, so the ribbon spans most of the way before it is drawn in.
+    const head = easeInOut(Math.min(1, t * 2));
+    const tail = easeInOut(Math.max(0, t * 2 - 1));
+    const width = S * (main ? 0.025 : 0.0036);
+    const alpha = easeInOut(t / 0.16) * easeInOut((1 - t) / 0.16);
+    const at = (k: number) => {
+      const a = start + swirl * k * k;
+      return { x: lens.x + Math.cos(a) * radius * (1 - k), y: lens.y + Math.sin(a) * radius * (1 - k) };
+    };
+    const spine = Array.from({ length: STREAM_STEPS + 1 }, (_, n) => at(lerp(tail, head, n / STREAM_STEPS)));
+    for (const [grow, paint, on] of [[2.8, color, 0.2], [1.5, color, 0.5], [0.6, '#ffffff', 0.95]] as const) {
+      g.fillStyle = paint;
       g.globalAlpha = alpha * on;
-      g.stroke();
+      g.beginPath();
+      // Out along one edge and back along the other.
+      for (const side of [1, -1]) {
+        for (let n = 0; n <= STREAM_STEPS; n++) {
+          const i = side > 0 ? n : STREAM_STEPS - n;
+          const u = i / STREAM_STEPS;
+          const a = spine[Math.max(0, i - 1)];
+          const b = spine[Math.min(STREAM_STEPS, i + 1)];
+          const long = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const half = (side * width * grow * u * (1 - u ** 7)) / 2;
+          g.lineTo(spine[i].x - ((b.y - a.y) / long) * half, spine[i].y + ((b.x - a.x) / long) * half);
+        }
+      }
+      g.fill();
     }
-    this.stamp(this.glow(color), b.x, b.y, width * 14, alpha * 0.64);
-    this.stamp(this.star('#ffffff'), b.x, b.y, width * 13, alpha);
   }
 
   private drawOrb() {

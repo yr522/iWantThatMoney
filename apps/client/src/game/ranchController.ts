@@ -20,7 +20,9 @@ import type { RanchDeed, RanchHost, RanchHudSnapshot, RanchMineState } from './r
 const STEP_MS = 100;
 const HUD_MS = 250;
 /** Other people's names show up only this close, so sixty of them do not cover the pasture. */
-const NAME_NEAR_M = 6.5;
+/** Only the closest few are named, or a herd at the trough disappears behind its names. */
+const NAME_NEAR_M = 5;
+const NAMES_NEAR = 4;
 const MARK_M = 0.72;
 /** Farther than this in one step is no walk: it was called over. */
 const JUMP_M = 1.6;
@@ -688,11 +690,13 @@ export class RanchController {
       el.style.zIndex = String(Math.round((1 - p.depth) * 1000));
     };
     const chosen = this.wanted ?? this.deed;
+    const close = [...this.animals.values()].map((v) => dist(v, this.self)).filter((d) => d < NAME_NEAR_M).sort((p, q) => p - q);
+    const nearest = close[Math.min(NAMES_NEAR, close.length) - 1] ?? -1;
     for (const a of this.world.animals) {
       const v = this.animals.get(a.id);
       if (!v) continue;
       const mine = this.isMine(a);
-      const named = v.leaving === null && (mine || (chosen !== null && 'animalId' in chosen && chosen.animalId === a.id) || dist(v, this.self) < NAME_NEAR_M);
+      const named = v.leaving === null && (mine || (chosen !== null && 'animalId' in chosen && chosen.animalId === a.id) || dist(v, this.self) <= nearest);
       if (!named) {
         if (v.tag) v.tag.style.visibility = 'hidden';
         continue;

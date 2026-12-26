@@ -28,7 +28,7 @@
 .rn-mine span { margin-left: auto; color: var(--ui-text-2); }
 .rn-mine li[data-state='ready'] span, .rn-mine li[data-state='wash'] span, .rn-mine li[data-state='pet'] span { color: var(--ui-text); font-weight: 700; }
 .rn-mine li[data-state='sick'] span, .rn-mine li[data-state='hungry'] span { color: var(--ui-danger); font-weight: 800; }
-.rn-mine li.is-empty { white-space: normal; color: var(--ui-text-2); }
+.rn-mine li.is-empty { width: 0; min-width: 100%; white-space: normal; color: var(--ui-text-2); }
 .rn-paused { font-weight: 700; color: var(--ui-danger); }
 
 .rn-dock { width: max-content; max-width: calc(100vw - 24px); }

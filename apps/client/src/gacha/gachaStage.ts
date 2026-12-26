@@ -77,6 +77,8 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeOut = (t: number) => 1 - (1 - clamp01(t)) ** 3;
 const easeIn = (t: number) => clamp01(t) ** 3;
+/** Light leaves fast at first and lingers at the end: how much is left. */
+const fade = (t: number) => (1 - clamp01(t)) ** 2;
 const easeInOut = (t: number) => {
   const x = clamp01(t);
   return x * x * (3 - 2 * x);
@@ -731,9 +733,15 @@ export class GachaStage {
       this.stamp(this.glow(art.light), s.x, s.y, S * (0.2 + pulse * 0.06), 0.55 + pulse * 0.4);
     } else if (this.phase === 'swallow' && this.t > 0.42) {
       // The light runs from the slot down both sides of the ring.
-      const k = easeInOut((this.t - 0.42) / (SWALLOW_S - 0.42));
+      const u = (this.t - 0.42) / (SWALLOW_S - 0.42);
+      const r = (art.shape.inner + art.shape.outer) / 2;
+      const front = Math.PI * easeInOut(u);
+      const back = Math.PI * easeInOut((u - 0.23) / 0.77);
       g.globalCompositeOperation = 'lighter';
-      this.arc((art.shape.inner + art.shape.outer) / 2, -Math.PI / 2 - Math.PI * k, -Math.PI / 2 + Math.PI * k, (1 - k) * 0.9 + 0.1, S * 0.012);
+      for (const side of [1, -1]) {
+        const [from, to] = side > 0 ? [back, front] : [-front, -back];
+        this.arc(r, from - Math.PI / 2, to - Math.PI / 2, 1 - 0.8 * easeInOut(u), S * 0.012);
+      }
     } else if (this.phase === 'turn' && !this.pointer) {
       const r = art.shape.outer - (art.shape.outer - art.shape.orbit - art.shape.socket) * 0.5;
       g.globalCompositeOperation = 'lighter';
@@ -807,11 +815,13 @@ export class GachaStage {
       const color = lightOf(lit.rarity);
       const rank = rarityRank(lit.rarity);
       const breath = 0.88 + 0.12 * Math.sin(this.clock * 2.6 + i);
+      const left = fade(age / (rank === 3 ? 0.62 : 0.4));
       g.globalCompositeOperation = 'source-over';
       this.stamp(this.gem(color), p.x, p.y, size * swell, on);
       g.globalCompositeOperation = 'lighter';
       this.stamp(this.glow(color), p.x, p.y, size * (1.7 + rank * 0.35) * pop, on * (0.35 + rank * 0.14) * breath);
-      if (RAY_POINTS[lit.rarity]) this.stamp(this.ray(lit.rarity), p.x, p.y, size * (rank === 3 ? 2.9 : 1.9) * pop * swell * swell, on * 0.85 * breath, this.clock * (this.calm ? 0 : 0.35));
+      if (RAY_POINTS[lit.rarity]) this.stamp(this.ray(lit.rarity), p.x, p.y, size * (rank === 3 ? 2.9 : 1.9) * pop * swell * swell, on * (0.65 + 0.3 * left), this.calm ? 0 : age * 0.25);
+      if (RAY_POINTS[lit.rarity] && !this.calm) this.stamp(this.star('#ffffff'), p.x, p.y, size * (1 + 2.2 * left) * swell, left);
     }
     g.globalCompositeOperation = 'source-over';
   }
@@ -826,10 +836,11 @@ export class GachaStage {
       if (k <= 0 || k >= 1) continue;
       const p = this.socketAt(w.socket);
       const r = this.art.shape.socket * this.S;
-      for (const [width, color, alpha] of [[0.34, w.color, 0.5], [0.1, '#ffffff', 0.9]] as const) {
-        g.globalAlpha = alpha * (1 - k);
-        g.strokeStyle = color;
-        g.lineWidth = r * width * (1 - k * 0.7);
+      const left = fade(k);
+      g.strokeStyle = w.color;
+      for (const [width, alpha] of [[0.34, 0.28], [0.1, 0.88]] as const) {
+        g.globalAlpha = alpha * left;
+        g.lineWidth = r * width * (1 - k * 0.35);
         g.beginPath();
         g.arc(p.x, p.y, r * lerp(1, w.reach, easeOut(k)), 0, TAU);
         g.stroke();
@@ -854,34 +865,57 @@ export class GachaStage {
       this.stamp(this.glow('#ffffff'), lens.x, lens.y, size * easeIn(k) * 1.1, k);
       for (let i = 0; i < RING_SOCKETS; i++) {
         const lit = this.lit[i];
-        if (!lit) continue;
-        const p = this.socketAt(i);
-        const run = clamp01(this.t / 0.7 - i * 0.05);
-        if (run <= 0) continue;
-        g.strokeStyle = lightOf(lit.rarity);
-        g.lineCap = 'round';
-        g.lineWidth = this.S * 0.006 * (1 + k);
-        g.globalAlpha = 0.55;
-        g.beginPath();
-        g.moveTo(p.x, p.y);
-        g.lineTo(lerp(p.x, lens.x, run * 0.86), lerp(p.y, lens.y, run * 0.86));
-        g.stroke();
+        if (!lit || this.calm) continue;
+        // Arrive in pairs, so the last ones leave a short still beat before the lens opens.
+        this.stream(this.socketAt(i), lens, (k - (i % 5) * 0.077) / 0.43, lightOf(lit.rarity), this.S * 0.006 * (1 + k));
       }
     } else {
       const age = this.clock - this.centerAt;
       const pop = 1 + 0.5 * (1 - easeOut(age / 0.7));
       const breath = 0.9 + 0.1 * Math.sin(this.clock * 2.2);
-      g.globalCompositeOperation = 'lighter';
-      const turn = this.calm ? 0 : this.clock * 0.22;
-      const reach = rarity === 'epic' ? 3.4 : 2.5;
-      this.stamp(this.ray(rarity), lens.x, lens.y, size * reach * pop, 0.9 * breath, turn);
-      if (rarity === 'epic') this.stamp(this.ray(rarity), lens.x, lens.y, size * 2.5 * pop, 0.7 * breath, -turn * 1.4);
       g.globalCompositeOperation = 'source-over';
       this.stamp(this.gem(color), lens.x, lens.y, size, 1);
       g.globalCompositeOperation = 'lighter';
+      const turn = this.calm ? 0 : age * 0.25;
+      const left = fade(age / 0.82);
+      const reach = rarity === 'epic' ? 3.4 : 2.5;
+      this.stamp(this.ray(rarity), lens.x, lens.y, size * reach * pop, 0.65 + 0.3 * left, turn);
+      if (rarity === 'epic') this.stamp(this.ray(rarity), lens.x, lens.y, size * 2.5 * pop, 0.49, -turn);
+      if (!this.calm) this.stamp(this.star('#ffffff'), lens.x, lens.y, size * (1 + 2.2 * left), left);
       this.stamp(this.glow(color), lens.x, lens.y, size * 2.3 * pop, 0.6 * breath);
     }
     g.globalCompositeOperation = 'source-over';
+  }
+
+  /** A streak that bends its way to the middle: both ends travel, and it fades in and out on the way. */
+  private stream(from: { x: number; y: number }, to: { x: number; y: number }, t: number, color: string, width: number) {
+    if (t <= 0 || t >= 1) return;
+    const { g } = this;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const bend = this.direction * 1.18;
+    const head = Math.min(1, t * 1.38);
+    const tail = Math.max(0, t * 1.38 - 0.38);
+    const at = (k: number) => ({ x: from.x + dx * k - dy * bend * k * (1 - k), y: from.y + dy * k + dx * bend * k * (1 - k) });
+    const a = at(tail);
+    const b = at(head);
+    // Control point of that stretch of the curve.
+    const half = (head - tail) / 2;
+    const cx = a.x + half * (dx - dy * bend * (1 - 2 * tail));
+    const cy = a.y + half * (dy + dx * bend * (1 - 2 * tail));
+    const alpha = Math.sin(t * Math.PI);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(a.x, a.y);
+    g.quadraticCurveTo(cx, cy, b.x, b.y);
+    for (const [w, c, on] of [[width * 3.2, color, 0.35], [width, '#ffffff', 0.63]] as const) {
+      g.lineWidth = w;
+      g.strokeStyle = c;
+      g.globalAlpha = alpha * on;
+      g.stroke();
+    }
+    this.stamp(this.glow(color), b.x, b.y, width * 14, alpha * 0.64);
+    this.stamp(this.star('#ffffff'), b.x, b.y, width * 13, alpha);
   }
 
   private drawOrb() {

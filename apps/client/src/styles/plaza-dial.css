@@ -1,0 +1,110 @@
+/* ==========================================================================
+   Plaza dial: the round sky window at the top right with its plates and buttons (components/PlazaDial.tsx).
+   - Everything follows --dial, the width of the round window, set on .ph-root in plaza-hud.css
+     (the column below starts under it). --du is one design px of a 104px window.
+   - Colors come ONLY from styles/theme.css tokens.
+   ========================================================================== */
+.pd-root {
+  --du: calc(var(--dial) / 104);
+  --pd-out: max(25px, calc(25 * var(--du))); /* how far the buttons stand out on the right */
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  padding-right: var(--pd-out);
+  font-size: max(12px, calc(13 * var(--du)));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none; /* the corners around the circle stay walkable */
+}
+.pd-root.has-channel { --pd-out: max(36px, calc(36 * var(--du))); }
+
+/* ---- Left: plates, tucked behind the window. They grow to the left with the number. ---- */
+.pd-plates {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(4 * var(--du));
+  margin-right: calc(-34 * var(--du));
+}
+.pd-plate {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  height: calc(29 * var(--du));
+  min-width: calc(136 * var(--du));
+  padding: 0 calc(34 * var(--du)) 0 calc(11 * var(--du));
+  white-space: nowrap;
+  pointer-events: auto;
+}
+/* The circle curves away from the middle plate, so that one needs more room and stands out more. */
+.pd-plate.is-gold { min-width: calc(152 * var(--du)); padding-right: calc(41 * var(--du)); }
+.pd-plate > svg { flex: none; width: max(13px, calc(15 * var(--du))); height: max(13px, calc(15 * var(--du))); color: var(--ui-text-2); }
+.pd-plate > span { flex: 1; text-align: right; }
+.pd-plate.is-time { justify-content: center; font-weight: 800; }
+.is-sunset .pd-plate.is-time { color: var(--ui-point); }
+
+/* ---- The round window ---- */
+.pd-window { position: relative; flex: none; width: var(--dial); height: var(--dial); }
+.pd-dial {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: calc(7 * var(--du));
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 50%;
+  background: var(--ui-panel-solid);
+  box-shadow: inset 0 0 0 calc(3 * var(--du)) var(--theme-main), inset 0 0 0 calc(3 * var(--du) + 1px) var(--ui-line), var(--ui-shadow);
+  pointer-events: auto;
+}
+.pd-dial:disabled { cursor: var(--cursor-default, default); }
+.pd-sky { display: block; width: 100%; height: 100%; border-radius: 50%; outline: 1px solid var(--ui-line-strong); }
+
+/* ---- Right: floating over the window, along its curve ---- */
+.pd-float {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: max(24px, calc(28 * var(--du)));
+  height: max(24px, calc(28 * var(--du)));
+  pointer-events: auto;
+  transition: background-color 140ms var(--ui-ease-soft);
+}
+.pd-float::after { content: ''; position: absolute; inset: -1px -9px -1px -2px; } /* a wider place to press */
+.pd-float:hover { background: var(--ui-raised-2); }
+.pd-float svg { width: max(14px, calc(16 * var(--du))); height: max(14px, calc(16 * var(--du))); }
+.pd-float.is-channel {
+  left: 74%;
+  right: calc(-1 * var(--pd-out));
+  top: 0;
+  width: auto;
+  height: max(21px, calc(26 * var(--du)));
+  gap: 0.35em;
+  font-weight: 800;
+}
+.pd-float.is-channel::after { inset: -4px -4px 0 0; }
+.pd-float.is-channel svg { width: max(11px, calc(12 * var(--du))); height: max(11px, calc(12 * var(--du))); color: var(--ui-text-2); }
+.pd-float.is-mail { left: 92%; top: 50%; transform: translateY(-50%); }
+.pd-float.is-settings { left: 84%; bottom: 0; }
+.pd-float .ui-dot { position: absolute; top: -2px; right: -2px; }
+:is(.pd-dial, .pd-float):focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
+
+/* ---- Sky ---- */
+.pd-day-1 { fill: var(--sky-day-1); }
+.pd-day-2 { fill: var(--sky-day-2); }
+.pd-day-3 { fill: var(--sky-day-3); }
+.pd-dusk-1 { fill: var(--sky-dusk-1); }
+.pd-dusk-2 { fill: var(--sky-dusk-2); }
+.pd-dusk-3 { fill: var(--sky-dusk-3); }
+.pd-star, .pd-sun-disc { fill: var(--sky-sun); }
+.pd-sun-halo { fill: var(--sky-sun); opacity: 0.35; }
+.pd-cloud-far { fill: var(--sky-cloud-2); }
+.pd-cloud-near { fill: var(--sky-cloud-1); }
+.pd-dusk { opacity: 0; }
+/* Same beats as the sunset over the plaza (Field25DScene.updateLightingAndSunset): the sun is pulled
+   down from 3.0s to 6.2s, it stays dark until 9.5s, and the day is back at 11.5s. */
+.is-sunset .pd-dusk { animation: pd-dusk 11.5s linear both; }
+.is-sunset .pd-sun { animation: pd-sun 11.5s linear both; }
+@keyframes pd-dusk { 0% { opacity: 0; } 26% { opacity: 0.45; } 54%, 83% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pd-sun { 0%, 26% { transform: none; } 54%, 83% { transform: translateY(66px); } 100% { transform: none; } }

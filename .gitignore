@@ -9,4 +9,7 @@ dist-private/
 Thumbs.db
 
 apps/server/data/
+
+# Bought music. The repository is public, so it stays on the owner's PC.
+assets/sounds/
 docs/assets/references-local/

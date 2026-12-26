@@ -10,20 +10,45 @@ function readStoredSfx(): boolean {
   }
 }
 
+// The bought music is not in the public repository (assets/sounds/ is ignored), so a build made
+// without the file, such as the public demo, plays the old tune.
+const LICENSED_BGM = Object.values(
+  import.meta.glob<string>('../../../../assets/sounds/BGM/*.ogg', { eager: true, query: '?url', import: 'default' }),
+)[0];
+const FALLBACK_BGM = './assets/audio/village-bgm.mp3';
+
+const BGM_VOLUME_KEY = 'moratorium_bgm_volume';
+export const DEFAULT_BGM_VOLUME = 30;
+
+function readStoredBgmVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(BGM_VOLUME_KEY);
+    const value = raw === null ? NaN : Number(raw);
+    return value >= 0 && value <= 100 ? value : DEFAULT_BGM_VOLUME;
+  } catch {
+    return DEFAULT_BGM_VOLUME;
+  }
+}
+
 class AudioManager {
   private ctx: AudioContext | null = null;
   private bgm: HTMLAudioElement | null = null;
-  private bgmEnabled = false;
+  private bgmGain: GainNode | null = null;
+  private bgmVolume = readStoredBgmVolume();
   private sfxEnabled = readStoredSfx();
   private silent = false;
 
   private ensureCtx(): AudioContext | null {
     if (!this.sfxEnabled || this.silent) return null;
+    return this.openCtx();
+  }
+
+  private openCtx(): AudioContext | null {
     if (!this.ctx && typeof window !== 'undefined') {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (Ctx) this.ctx = new Ctx();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -40,25 +65,52 @@ class AudioManager {
     }
   }
 
-  public toggleBgm(): boolean {
-    if (typeof window === 'undefined') return false;
-    if (!this.bgm) {
-      this.bgm = new Audio('./assets/audio/village-bgm.mp3');
-      this.bgm.loop = true;
-      this.bgm.volume = 0.28;
-    }
-    if (this.bgmEnabled) {
-      this.bgm.pause();
-      this.bgmEnabled = false;
-    } else {
-      this.bgm.play().catch(() => {});
-      this.bgmEnabled = true;
-    }
-    return this.bgmEnabled;
+  /**
+   * Starts the background music, which is always on. Browsers hold sound back until the player
+   * touches the page, so every touch or key press tries again. That also brings it back after the
+   * system interrupts it, such as for a phone call.
+   */
+  public startBgm() {
+    if (this.bgm) return;
+    const oggPlays = new Audio().canPlayType('audio/ogg; codecs=vorbis') !== '';
+    const bgm = new Audio(LICENSED_BGM && oggPlays ? LICENSED_BGM : FALLBACK_BGM);
+    bgm.loop = true;
+    this.bgm = bgm;
+    const play = () => {
+      // iPhones ignore the element's own volume, so the music goes through a gain node.
+      const ctx = this.openCtx();
+      if (ctx && !this.bgmGain) {
+        this.bgmGain = ctx.createGain();
+        ctx.createMediaElementSource(bgm).connect(this.bgmGain).connect(ctx.destination);
+        this.applyBgmVolume();
+      }
+      if (bgm.paused) bgm.play().catch(() => {});
+    };
+    this.applyBgmVolume();
+    window.addEventListener('pointerdown', play, true);
+    window.addEventListener('keydown', play, true);
+    play();
   }
 
-  public isBgmEnabled(): boolean {
-    return this.bgmEnabled;
+  /** 0 to 100. */
+  public getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  public setBgmVolume(volume: number) {
+    this.bgmVolume = Math.min(100, Math.max(0, Math.round(volume)));
+    this.applyBgmVolume();
+    try {
+      window.localStorage.setItem(BGM_VOLUME_KEY, String(this.bgmVolume));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
+
+  private applyBgmVolume() {
+    const level = this.bgmVolume / 100;
+    if (this.bgmGain) this.bgmGain.gain.value = level;
+    if (this.bgm) this.bgm.volume = this.bgmGain ? 1 : level;
   }
 
   public isSfxEnabled(): boolean {

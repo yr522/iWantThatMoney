@@ -83,7 +83,6 @@ interface Props {
   /** The room of the inn this player is in. */
   innRoom: InnStay | null;
   onLeaveInn: () => void;
-  bgmOn: boolean;
   chats: ChatMessage[];
   questState: QuestState;
   claimableQuests: number;
@@ -113,7 +112,6 @@ interface Props {
   onEnterDungeon: () => void;
   onOpenBossRaid: () => void;
   onTriggerSunset: () => void;
-  onToggleBgm: () => void;
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
   fishingHud: FishingHudSnapshot | null;

@@ -3,7 +3,7 @@
  * The server goes first because an open page may be older than the server, but never newer.
  */
 import { execFileSync, execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { requireSettings } from './private-settings.mjs';
 
 requireSettings('PUBLIC_ORIGIN', 'BACKEND_ORIGIN', 'RENDER_DEPLOY_HOOK');
@@ -21,6 +21,10 @@ const commit = git('rev-parse', 'HEAD');
 const loose = [git('status', '--porcelain', '--untracked-files=no'), git('ls-files', '-o', '--exclude-standard', 'apps', 'packages', 'deploy'), git('ls-files', '-o', 'apps/client/public')];
 if (loose.some(Boolean)) stop(`커밋하지 않은 파일이 있어요:\n${loose.filter(Boolean).join('\n')}`);
 if (commit !== git('rev-parse', 'origin/main')) stop('main에 푸시한 커밋만 배포할 수 있어요.');
+
+// The bought music is not in git, so a deploy from a copy without it would bring back the old tune.
+const bgmFolder = new URL('../assets/sounds/BGM', import.meta.url);
+if (!existsSync(bgmFolder) || !readdirSync(bgmFolder).some((name) => name.endsWith('.ogg'))) stop('assets/sounds/BGM에 배경음악(.ogg)이 없어요. 원본이 있는 PC에서 배포하세요.');
 
 run('npm run test:private');
 run('npm --workspace=apps/client run build:private');

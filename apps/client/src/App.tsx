@@ -225,7 +225,6 @@ export function App({ online }: AppProps) {
   const [useAiCompanion, setUseAiCompanion] = useState(true);
   const [photoMode, setPhotoMode] = useState(false);
   const [sunsetActive, setSunsetActive] = useState(false);
-  const [bgmOn, setBgmOn] = useState(false);
   const [showFps, setShowFps] = useState(storedShowFps);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(storedQuality);
   const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
@@ -851,7 +850,6 @@ export function App({ online }: AppProps) {
             sunsetActive={sunsetActive}
             innRoom={innRoom}
             onLeaveInn={() => netRef.current?.leaveInn()}
-            bgmOn={bgmOn}
             chats={profile.blockedIds?.length ? chats.filter((c) => !profile.blockedIds?.includes(c.senderId)) : chats}
             questState={questProgress}
             claimableQuests={claimableQuests}
@@ -896,7 +894,6 @@ export function App({ online }: AppProps) {
             onEnterDungeon={handleEnterDungeon}
             onOpenBossRaid={() => setBossLobbyOpen(true)}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
-            onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
             activeFieldId={activeFieldId}
             miningHud={place.miningHud}
             fishingHud={place.fishingHud}
@@ -1196,7 +1193,6 @@ export function App({ online }: AppProps) {
 
       {settingsOpen && (
         <SettingsModal
-          bgmOn={bgmOn}
           sfxOn={sfxOn}
           showFps={showFps}
           onShowFps={(on) => {
@@ -1210,7 +1206,6 @@ export function App({ online }: AppProps) {
           session={session}
           blockedIds={profile.blockedIds ?? []}
           onUnblock={handleUnblockPlayer}
-          onToggleBgm={() => setBgmOn(audioManager.toggleBgm())}
           onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}
           onClose={() => setSettingsOpen(false)}
         />

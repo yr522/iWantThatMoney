@@ -90,6 +90,9 @@
 - **맵·몬스터 그림 바꾸기 (필수)**
   - `assets/game-source/`의 원본 PNG를 바꾸고 `npm run images`를 실행한다(한 장만: `npm run images -- enemies/이름`). 원본과 만들어진 webp를 함께 커밋한다. `apps/client/public/assets/maps`, `enemies`의 webp를 직접 고치지 않는다.
   - 이 그림을 불러오는 코드는 `pictureUrl()` 또는 `loadPixiPicture()`를 쓴다. 1년간 보관되므로 번호 없이 부르면 바꾼 그림이 유저에게 안 보인다.
+- **배경음악 (필수)**
+  - BGM은 항상 켜 둔다. 끄기 스위치를 만들지 않고, 크기는 설정의 볼륨 슬라이더로 조절한다.
+  - 구매한 음원은 `assets/sounds/`에 두며 **커밋하지 않는다**(저장소가 공개임). 비공개 서버는 이 파일이 있는 PC에서만 배포한다. 음원이 없는 빌드(공개 데모)는 이전 BGM을 튼다.
 - **설치된 기술 스킬 우선 참조 (필수)**
   - `.agents/skills/`(Antigravity · Codex) 및 `.claude/skills/`(Claude Code)에 설치된 스킬을 아래 영역 작업 전 먼저 읽고 따른다.
   - **Three.js 3D 맵·VFX·셰이더·최적화**: `threejs-fundamentals`, `threejs-geometry`, `threejs-materials`, `threejs-lighting`, `threejs-shaders`, `threejs-animation`, `threejs-textures`, `threejs-interaction`, `threejs-performance` 중 해당 주제

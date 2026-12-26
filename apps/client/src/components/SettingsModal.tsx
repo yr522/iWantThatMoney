@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
+import { audioManager, DEFAULT_BGM_VOLUME } from '../game/audioManager';
 import { messageOf } from '../network/api';
 import { QUALITY_LOCKED, defaultQuality, type GraphicsQuality } from '../game/graphicsQuality';
 import { signOut, type OnlineSession } from '../network/online';
@@ -9,7 +10,6 @@ import { RecoveryCode } from './RecoveryCode';
 import { SignOut } from './SignOut';
 
 interface Props {
-  bgmOn: boolean;
   sfxOn: boolean;
   showFps: boolean;
   onShowFps: (on: boolean) => void;
@@ -21,7 +21,6 @@ interface Props {
   session?: OnlineSession;
   blockedIds: string[];
   onUnblock: (id: string) => void;
-  onToggleBgm: () => void;
   onToggleSfx: () => void;
   onClose: () => void;
 }
@@ -38,9 +37,14 @@ const Toggle: React.FC<{ label: string; on: boolean; onClick: () => void }> = ({
   </button>
 );
 
-export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFps, graphicsQuality, onChangeGraphicsQuality, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleBgm, onToggleSfx, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ sfxOn, showFps, onShowFps, graphicsQuality, onChangeGraphicsQuality, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleSfx, onClose }) => {
   // A code being issued replaces the old one, so the window stays until it has been shown.
   const [busy, setBusy] = useState(false);
+  const [bgmVolume, setBgmVolume] = useState(() => audioManager.getBgmVolume());
+  const changeBgmVolume = (volume: number) => {
+    audioManager.setBgmVolume(volume);
+    setBgmVolume(volume);
+  };
   const close = () => {
     if (!busy) onClose();
   };
@@ -54,6 +58,7 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFp
           <button
             type="button"
             onClick={() => {
+              changeBgmVolume(DEFAULT_BGM_VOLUME);
               if (!sfxOn) onToggleSfx();
               onShowFps(false);
               if (!QUALITY_LOCKED) onChangeGraphicsQuality(defaultQuality());
@@ -75,8 +80,19 @@ export const SettingsModal: React.FC<Props> = ({ bgmOn, sfxOn, showFps, onShowFp
       <div className="space-y-3">
         <div className="bg-white border border-[#E3DCCD] rounded-xl px-4">
           <div className="flex items-center justify-between py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
-            <span>배경음악 (BGM)</span>
-            <Toggle label="배경음악" on={bgmOn} onClick={onToggleBgm} />
+            <span className="shrink-0">배경음악 (BGM)</span>
+            <span className="flex flex-1 items-center justify-end gap-2.5 pl-4">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={bgmVolume}
+                onChange={(e) => changeBgmVolume(Number(e.target.value))}
+                aria-label="배경음악 볼륨"
+                className="w-full max-w-[200px] min-w-0 accent-[#B3262E] cursor-pointer"
+              />
+              <span className="w-[34px] shrink-0 text-right text-[13px] tabular-nums text-[#4A453D]">{bgmVolume}</span>
+            </span>
           </div>
           <div className="flex items-center justify-between py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
             <span>효과음</span>

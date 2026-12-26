@@ -6,7 +6,7 @@
 import type { ItemRarity } from '@moratorium/shared';
 import { markFrame } from '../game/frameRate';
 import { RING_SOCKETS, rarityColor, rarityRank, type GachaResult } from './gachaRules';
-import { LAUNCH_DEG, REVEAL_SPEED, SOCKET_STEP, angleDelta, planSpin, ratchet, revealBeat, socketAtTop, spinAngle, type SpinPlan } from './gachaWheel';
+import { CRUISE_SPEED, LAUNCH_DEG, REVEAL_SPEED, RISE_SECONDS, SOCKET_STEP, angleDelta, cruiseTurn, planStop, ratchet, revealBeat, socketAtTop, stopAngle, type StopPlan } from './gachaWheel';
 
 /** Lengths are shares of the picture's width, measured from the middle of the ring. Made by scripts/gacha-layers.mjs. */
 export interface MachineShape {
@@ -30,7 +30,8 @@ export interface MachineArt {
   light: string;
 }
 
-export type GachaPhase = 'descend' | 'insert' | 'swallow' | 'turn' | 'spin' | 'reveal' | 'center' | 'done';
+/** `cruise`, `reveal` and `ready` wait for a tap: stop the ring, open the next socket, open the lens. `spin` is the run-out. */
+export type GachaPhase = 'descend' | 'insert' | 'swallow' | 'turn' | 'cruise' | 'spin' | 'reveal' | 'ready' | 'center' | 'done';
 
 export interface GachaStageOptions {
   canvas: HTMLCanvasElement;
@@ -72,6 +73,10 @@ const SWALLOW_S = 1.0;
 const CHARGE_S = 1.9;
 const AFTERGLOW_S = 1.7;
 const STREAM_STEPS = 28;
+/** Tapping fast through the ring must not run on into the lens. */
+const READY_GUARD_S = 0.4;
+/** Full speed for players who asked for less motion. */
+const CALM_CRUISE = 480;
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -207,7 +212,12 @@ export class GachaStage {
 
   private angle = 0;
   private speed = 0;
-  private spin: SpinPlan | null = null;
+  private spin: StopPlan | null = null;
+  private launchFrom = 0;
+  /** A tap that came while the machine was still busy. */
+  private tapped = false;
+  /** The last socket is open and the next waits for a tap. */
+  private waiting = false;
   private direction: 1 | -1 = 1;
   private step = 0;
   private stepFrom = 0;
@@ -261,6 +271,7 @@ export class GachaStage {
   act() {
     if (this.phase === 'insert') this.swallow();
     else if (this.phase === 'turn') this.launch(1);
+    else this.tap();
   }
 
   /** Straight to the end, with everything lit. */
@@ -287,8 +298,30 @@ export class GachaStage {
   private launch(direction: 1 | -1) {
     this.pointer = null;
     this.direction = direction;
-    this.spin = planSpin(this.angle, direction, REVEAL_SPEED, this.calm ? 0.9 : 1.75, this.calm ? 1 : 4);
+    this.launchFrom = this.angle;
+    this.tapped = false;
     this.buzz(18);
+    this.enter('cruise');
+  }
+
+  /** One tap, one thing. During the run-out it does nothing, so a double tap can't open two. */
+  private tap() {
+    if (this.phase === 'cruise') this.tapped = true;
+    else if (this.phase === 'reveal') {
+      if (this.waiting) {
+        this.waiting = false;
+        this.t = 0;
+      } else if (this.stepLit) this.tapped = true;
+    } else if (this.phase === 'ready' && this.t > READY_GUARD_S) this.enter('center');
+  }
+
+  private cruise() {
+    const top = this.calm ? CALM_CRUISE : CRUISE_SPEED;
+    this.angle = this.launchFrom + this.direction * cruiseTurn(this.t, top);
+    if (!this.tapped || this.t < RISE_SECONDS) return;
+    this.tapped = false;
+    this.spin = planStop(this.angle, this.direction, top, REVEAL_SPEED);
+    this.buzz(12);
     this.enter('spin');
   }
 
@@ -323,8 +356,10 @@ export class GachaStage {
         this.burst(slot.x, slot.y, this.art.light, 26, 0.5);
       }
       if (this.t >= SWALLOW_S) this.enter('turn');
+    } else if (this.phase === 'cruise') {
+      this.cruise();
     } else if (this.phase === 'spin' && this.spin) {
-      this.angle = spinAngle(this.spin, this.t);
+      this.angle = stopAngle(this.spin, this.t);
       if (this.t >= this.spin.seconds) this.beginReveal(this.t - this.spin.seconds);
     } else if (this.phase === 'reveal') {
       this.reveal();
@@ -332,7 +367,7 @@ export class GachaStage {
       this.center();
     }
     this.twinkle(dt);
-    if (dt > 0) this.speed = this.phase === 'spin' || this.phase === 'reveal' ? Math.abs(this.angle - before) / dt : 0;
+    if (dt > 0) this.speed = this.phase === 'cruise' || this.phase === 'spin' || this.phase === 'reveal' ? Math.abs(this.angle - before) / dt : 0;
     this.shake = Math.max(0, this.shake - dt * 2.2);
     this.flash = Math.max(0, this.flash - dt * 1.7);
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -356,12 +391,14 @@ export class GachaStage {
     this.step = 0;
     this.stepFrom = this.spin!.from + this.spin!.turn;
     this.stepLit = false;
+    this.waiting = false;
     this.enter('reveal');
     this.t = late;
     this.reveal();
   }
 
   private reveal() {
+    if (this.waiting) return;
     const rarity = this.result.ring[this.step];
     const beat = revealBeat(rarity, this.step === 0);
     const end = this.stepFrom + this.direction * SOCKET_STEP;
@@ -370,13 +407,15 @@ export class GachaStage {
       this.stepLit = true;
       this.light(socketAtTop(end), rarity);
     }
-    if (this.t < beat.hold + beat.turn + beat.after) return;
+    if (this.t < beat.hold + beat.turn) return;
     this.angle = end;
     this.stepFrom = end;
     this.stepLit = false;
     this.step++;
     this.t = 0;
-    if (this.step >= RING_SOCKETS) this.enter('center');
+    this.waiting = !this.tapped;
+    this.tapped = false;
+    if (this.step >= RING_SOCKETS) this.enter('ready');
   }
 
   private light(socket: number, rarity: ItemRarity) {
@@ -454,7 +493,10 @@ export class GachaStage {
       const r = Math.hypot(p.x - this.mx, p.y - this.my);
       if (r > this.S * 0.5 || r < this.art.shape.lens.r * this.S * 0.8) return;
       this.pointer = { ...base, mode: 'ring', lastAngle: Math.atan2(p.y - this.my, p.x - this.mx) / RAD };
-    } else return;
+    } else {
+      this.tap();
+      return;
+    }
     try {
       this.options.canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -739,6 +781,14 @@ export class GachaStage {
         const [from, to] = side > 0 ? [back, front] : [-front, -back];
         this.arc(r, from - Math.PI / 2, to - Math.PI / 2, 1 - 0.8 * easeInOut(u), S * 0.012);
       }
+    } else if (this.phase === 'ready') {
+      const lens = this.lens();
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(art.light), lens.x, lens.y, lens.r * (2.2 + pulse * 0.5), 0.3 + pulse * 0.35);
+    } else if (this.phase === 'cruise' || (this.phase === 'reveal' && this.waiting)) {
+      const s = this.slot();
+      g.globalCompositeOperation = 'lighter';
+      this.stamp(this.glow(art.light), s.x, s.y, S * (0.16 + pulse * 0.05), 0.25 + pulse * 0.4);
     } else if (this.phase === 'turn' && !this.pointer) {
       const r = art.shape.outer - (art.shape.outer - art.shape.orbit - art.shape.socket) * 0.5;
       g.globalCompositeOperation = 'lighter';
@@ -805,7 +855,7 @@ export class GachaStage {
       }
     }
     // An epic flickers before the ring moves on to it.
-    if (this.phase === 'reveal' && !this.stepLit) {
+    if (this.phase === 'reveal' && !this.stepLit && !this.waiting) {
       const { hold } = revealBeat(this.result.ring[this.step], this.step === 0);
       if (hold > 0.2 && this.t < hold) {
         const p = this.socketAt(socketAtTop(this.stepFrom + this.direction * SOCKET_STEP));

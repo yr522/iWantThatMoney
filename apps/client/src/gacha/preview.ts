@@ -36,6 +36,9 @@ const LUCK: { name: string; roll: () => GachaResult }[] = [
 const HINTS: Partial<Record<GachaPhase, string>> = {
   insert: '빛의 구슬을 홈에 넣어 주세요',
   turn: '판을 살짝 돌려 주세요',
+  cruise: '터치하면 멈춰요',
+  reveal: '터치해서 하나씩 열기',
+  ready: '마지막 한 칸! 터치해서 열기',
   center: '마지막 한 칸! 희귀 이상 확정',
 };
 
@@ -156,5 +159,5 @@ skip.onclick = () => stage?.skip();
 canvas.onkeydown = (e) => {
   if (e.key !== ' ' && e.key !== 'Enter') return;
   e.preventDefault();
-  stage?.act();
+  if (!e.repeat) stage?.act();
 };

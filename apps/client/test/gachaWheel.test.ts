@@ -1,22 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CENTER_RATES, RING_RATES, RING_SOCKETS, rollGacha, rollRarity } from '../src/gacha/gachaRules';
-import { REVEAL_SPEED, SOCKET_STEP, angleDelta, planSpin, ratchet, revealBeat, socketAtTop, spinAngle } from '../src/gacha/gachaWheel';
+import { CRUISE_SPEED, REVEAL_SPEED, RISE_SECONDS, SOCKET_STEP, angleDelta, cruiseTurn, planStop, ratchet, revealBeat, socketAtTop, stopAngle } from '../src/gacha/gachaWheel';
 
-test('a spin from any angle ends with a socket exactly at twelve o\'clock and never turns back', () => {
+test('stopped at any angle, the ring slows onto a notch without a jump in speed and never turns back', () => {
   for (const direction of [1, -1] as const) {
-    for (let from = -370; from < 370; from += 13.7) {
-      const plan = planSpin(from, direction, REVEAL_SPEED);
+    for (let from = -370; from < 9000; from += 13.7) {
+      const plan = planStop(from, direction, CRUISE_SPEED, REVEAL_SPEED);
       let last = from;
       for (let t = 0; t <= plan.seconds + 0.1; t += 1 / 60) {
-        const angle = spinAngle(plan, t);
+        const angle = stopAngle(plan, t);
         assert.ok((angle - last) * direction >= -1e-9);
         last = angle;
       }
       assert.ok(Math.abs(last / SOCKET_STEP - Math.round(last / SOCKET_STEP)) < 1e-9);
-      assert.ok(Math.abs(last - from) > 3 * 360);
+      assert.ok(Math.abs(plan.seconds - 1.02) < 0.05);
+      assert.ok(Math.abs(Math.abs(stopAngle(plan, 0.001) - from) / 0.001 - CRUISE_SPEED) < 5);
     }
   }
+});
+
+test('the race builds from the hand to full speed and then holds it', () => {
+  const speed = (t: number) => (cruiseTurn(t + 0.001, CRUISE_SPEED) - cruiseTurn(t, CRUISE_SPEED)) / 0.001;
+  assert.equal(cruiseTurn(0, CRUISE_SPEED), 0);
+  assert.ok(speed(0) < CRUISE_SPEED / 2);
+  for (const t of [RISE_SECONDS, 1, 60]) assert.ok(Math.abs(speed(t) - CRUISE_SPEED) < 1);
 });
 
 test('ten clicks bring every socket to the top once, either way round', () => {
@@ -36,8 +44,8 @@ test('a click starts and ends exactly on its notch', () => {
 
 test('the first click takes over at the speed the slowing ring has, whatever it shows', () => {
   for (const direction of [1, -1] as const) {
-    const spin = planSpin(17, direction, REVEAL_SPEED);
-    const speed = Math.abs(spinAngle(spin, spin.seconds) - spinAngle(spin, spin.seconds - 0.002)) / 0.002;
+    const spin = planStop(17, direction, CRUISE_SPEED, REVEAL_SPEED);
+    const speed = Math.abs(stopAngle(spin, spin.seconds) - stopAngle(spin, spin.seconds - 0.002)) / 0.002;
     for (const rarity of ['common', 'rare', 'epic'] as const) {
       const beat = revealBeat(rarity, true);
       const click = (ratchet(0.002 / beat.turn) * SOCKET_STEP) / 0.002;

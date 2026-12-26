@@ -29,7 +29,9 @@ import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { ClassReselectModal } from './components/ClassReselectModal';
 import { PlazaHUD } from './components/PlazaHUD';
+import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
+import { RanchPetOverlay } from './components/RanchPetOverlay';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
@@ -606,6 +608,7 @@ export function App({ online }: AppProps) {
     dungeonSelectOpen ||
     innOpen ||
     ranch.keeperOpen ||
+    ranch.dairyOpen ||
     eventOpen !== null ||
     Boolean(selectedPlayer);
   plazaModalOpenRef.current = plazaModalOpen;
@@ -628,6 +631,7 @@ export function App({ online }: AppProps) {
         setDungeonSelectOpen(false);
         setInnOpen(false);
         ranch.setKeeperOpen(false);
+        ranch.setDairyOpen(false);
         setEventOpen(null);
         setSelectedPlayer(null);
       }
@@ -1001,6 +1005,23 @@ export function App({ online }: AppProps) {
       )}
 
       {ranch.alert && <div key={ranch.alert.id} className="rn-alert" role="alert">{ranch.alert.text}</div>}
+      {ranch.hud?.petting && !plazaModalOpen && (
+        <RanchPetOverlay
+          petting={ranch.hud.petting}
+          onRub={(x, w) => plazaSceneRef.current?.rubRanchPet?.(x, w)}
+          onLift={() => plazaSceneRef.current?.liftRanchPet?.()}
+          onCancel={() => plazaSceneRef.current?.cancelRanchPet?.()}
+        />
+      )}
+      {ranch.dairyOpen && (
+        <RanchCheeseModal
+          profile={profile}
+          mirror={ranch.mirror}
+          backend={ranch.backend}
+          mayAct={() => mayDo('ranch')}
+          onClose={() => ranch.setDairyOpen(false)}
+        />
+      )}
       {ranch.keeperOpen && (
         <RanchKeeperModal
           profile={profile}

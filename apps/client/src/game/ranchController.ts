@@ -5,16 +5,17 @@
  */
 import * as THREE from 'three';
 import {
-  LIFE_MATERIALS, RANCH_AREA, RANCH_CARE_MS, RANCH_CARRY_SHOWN_MS, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_FEED_IDS, RANCH_GATHER_COOLDOWN_MS, RANCH_HARVESTS, RANCH_HARVEST_MS, RANCH_REACH,
-  RANCH_SPECIES, RANCH_SPECIES_IDS, inRanchPen, ranchBubble, ranchCapacity, ranchCare, ranchEaters, ranchGrowth, ranchMood, ranchReady, ranchRoll, ranchWhere, troughOutlook,
-  type RanchAnimal, type RanchFeedId, type RanchHold, type RanchMessage, type RanchPose, type RanchSpeciesId, type RanchWorld,
+  LIFE_MATERIALS, RANCH_AREA, RANCH_CARRY_SHOWN_MS, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_FEED_IDS, RANCH_GATHER_COOLDOWN_MS, RANCH_HAPPY_EFFECT_MS, RANCH_HARVESTS,
+  RANCH_PET_HOLD_MS, RANCH_PET_STROKES, RANCH_REACH, RANCH_SACK_PORTIONS, RANCH_SPECIES, RANCH_SPECIES_IDS, inRanchPen, ranchBubble, ranchCapacity,
+  ranchCare, ranchEaters, ranchGrowth, ranchHarvestsLeft, ranchHoldMs, ranchMood, ranchReady, ranchRoll, ranchStage, ranchStageScale, ranchWhere, troughOutlook,
+  type RanchAnimal, type RanchFeedId, type RanchHold, type RanchMessage, type RanchPose, type RanchSpeciesId, type RanchStage, type RanchWorld,
 } from '@moratorium/shared';
 import { withParticle } from '../korean';
 import { audioManager } from './audioManager';
 import type { FieldShadows, ShadowGround } from './fieldShadows';
 import { MIRROR_LAYER } from './planarMirror';
-import { POSE_COLS, RANCH_SPRITES, RanchFrames, RanchMarks, animalHeight, coatOf, type RanchMark } from './ranchSprites';
-import type { RanchDeed, RanchHost, RanchHudSnapshot, RanchMineState } from './ranchTypes';
+import { POSE_COLS, RanchFrames, RanchMarks, animalHeight, animalWidth, coatOf, spriteDefFor, type RanchMark } from './ranchSprites';
+import type { RanchDeed, RanchHost, RanchHudSnapshot, RanchMineState, RanchPetting } from './ranchTypes';
 
 /** Animals are placed this often and glide in between. */
 const STEP_MS = 100;
@@ -28,6 +29,60 @@ const MARK_M = 0.72;
 const JUMP_M = 1.6;
 const FADE_S = 0.7;
 const TOAST_MS = 3200;
+/** How far the camera comes in for a pat, in metres. */
+const PET_CAMERA_DIST = 5.6;
+/** A turn back shorter than this many pixels is a wobble of the hand, not a new rub. */
+const RUB_WOBBLE_PX = 6;
+const BOUNCE_S = 0.32;
+/** A happy animal sends up a little heart this often. */
+const HAPPY_HEART_S = 0.85;
+
+/** Pixels the pointer must travel one way before turning back counts as a rub. */
+export const rubDistance = (cssW: number) => Math.max(24, Math.min(52, cssW * 0.035));
+
+/** Counts rubs from pointer positions along the screen: one way far enough, then back. */
+export class RubCounter {
+  private lastX: number | null = null;
+  private dir = 0;
+  private run = 0;
+  private back = 0;
+
+  /** True when this move finished one rub. */
+  move(x: number, need: number): boolean {
+    const last = this.lastX;
+    this.lastX = x;
+    if (last === null || x === last) return false;
+    const d = Math.sign(x - last);
+    const step = Math.abs(x - last);
+    if (this.dir === 0 || d === this.dir) {
+      this.dir = d;
+      this.run += step + this.back;
+      this.back = 0;
+      return false;
+    }
+    this.back += step;
+    if (this.back < RUB_WOBBLE_PX) return false;
+    const counted = this.run >= need;
+    this.dir = d;
+    this.run = this.back;
+    this.back = 0;
+    return counted;
+  }
+
+  /** The finger was lifted: the next touch starts fresh. */
+  lift() {
+    this.lastX = null;
+    this.dir = 0;
+    this.run = 0;
+    this.back = 0;
+  }
+}
+
+export interface RanchCameraFocus {
+  x: number;
+  z: number;
+  dist: number;
+}
 
 export interface RanchTrough {
   mesh: THREE.Mesh;
@@ -50,6 +105,9 @@ export interface RanchControllerOptions {
   unitPlane: THREE.PlaneGeometry;
   shadows: FieldShadows | null;
   sheets: Record<RanchSpeciesId, THREE.Texture | null>;
+  babySheets: Record<RanchSpeciesId, THREE.Texture | null>;
+  /** The milk cans of the dairy bench, to click. */
+  dairy: THREE.Mesh | null;
   sacks: Record<RanchFeedId, THREE.Texture | null>;
   troughs: Partial<Record<RanchFeedId, RanchTrough>>;
   /** The heaps at the barn, to click. */
@@ -67,6 +125,8 @@ export interface RanchControllerOptions {
   /** Keeps a material in its own colours, whatever the light. */
   unlit: (mat: THREE.MeshBasicMaterial) => void;
   openKeeper: () => void;
+  /** Brings the camera in on a point and holds it there; null gives it back to the player. */
+  focusCamera: (focus: RanchCameraFocus | null) => void;
 }
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
@@ -74,6 +134,7 @@ type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) =
 interface AnimalView {
   id: string;
   species: RanchSpeciesId;
+  stage: RanchStage;
   coat: number;
   mesh: THREE.Mesh;
   shadow: THREE.Mesh | null;
@@ -93,6 +154,20 @@ interface AnimalView {
   leaving: number | null;
   tag: HTMLDivElement | null;
   tagText: string;
+  /** Looks happy until then (performance.now()). */
+  happyUntil: number;
+  /** Seconds left of the little jump a rub gives. */
+  bounce: number;
+  /** Seconds until the next heart of a happy animal. */
+  nextHeart: number;
+}
+
+interface Petting {
+  animalId: string;
+  wished: boolean;
+  strokes: number;
+  rubs: RubCounter;
+  endsAt: number;
 }
 
 interface Doing {
@@ -113,6 +188,8 @@ interface Floater {
 }
 
 const keyOf = (d: RanchDeed | null) => (d ? ('animalId' in d ? `${d.kind}/${d.animalId}` : 'feed' in d ? `${d.kind}/${d.feed}` : d.kind) : '');
+/** A pat, wished for or not: the rubbing game rather than a bar. */
+const isPat = (h: Pick<RanchHold, 'act' | 'care'>) => ranchHoldMs(h) === RANCH_PET_HOLD_MS;
 const secs = (ms: number) => Math.max(0, Math.ceil(ms / 1000));
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -122,6 +199,7 @@ export class RanchController {
   private readonly marks = new RanchMarks();
   private readonly markMat: THREE.MeshBasicMaterial;
   private readonly coatMats = new Map<RanchSpeciesId, THREE.MeshBasicMaterial>();
+  private readonly babyMats = new Map<RanchSpeciesId, THREE.MeshBasicMaterial>();
   private readonly sackMats = new Map<RanchFeedId, THREE.MeshBasicMaterial>();
   private readonly ringGeo = new THREE.RingGeometry(0.86, 1, 40);
   private readonly ringMat: THREE.MeshBasicMaterial;
@@ -144,6 +222,7 @@ export class RanchController {
   private wantedAt = { x: 0, z: 0 };
   private sinceWalk = 0;
   private doing: Doing | null = null;
+  private petting: Petting | null = null;
   /** An answer of the server is on its way. */
   private busy = false;
   private gatherAt = -Infinity;
@@ -156,7 +235,10 @@ export class RanchController {
     this.o = opts;
     this.world = opts.host.mirror.world();
     const picture = (map: THREE.Texture | null) => new THREE.MeshBasicMaterial({ map, color: map ? 0xffffff : 0xd8c6a8, alphaTest: 0.35, side: THREE.DoubleSide });
-    for (const s of RANCH_SPECIES_IDS) this.coatMats.set(s, picture(opts.sheets[s]));
+    for (const s of RANCH_SPECIES_IDS) {
+      this.coatMats.set(s, picture(opts.sheets[s]));
+      this.babyMats.set(s, picture(opts.babySheets[s]));
+    }
     for (const f of RANCH_FEED_IDS) this.sackMats.set(f, picture(opts.sacks[f]));
     // Marks are read like signs: always in full colour and never hidden behind a neighbour.
     this.markMat = new THREE.MeshBasicMaterial({ map: this.marks.texture, transparent: true, alphaTest: 0.05, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true });
@@ -169,7 +251,14 @@ export class RanchController {
     opts.unlit(this.ringMat);
     opts.onNewMaterial();
     this.unlisten = opts.host.mirror.listen((m) => this.onMessage(m));
+    window.addEventListener('blur', this.onAway);
+    document.addEventListener('visibilitychange', this.onAway);
   }
+
+  /** Leaving the window ends a pat: nobody can rub what they do not see. */
+  private readonly onAway = () => {
+    if (this.petting && (document.visibilityState === 'hidden' || !document.hasFocus())) this.cancel();
+  };
 
   // ───────────── What the ranch tells ─────────────
 
@@ -178,11 +267,27 @@ export class RanchController {
       for (const id of Object.keys(m.anchors)) this.burst(id, 'spark', 3);
     } else if (m.type === 'ranch_refused') {
       if (m.what === 'gather') this.gatherAt = -Infinity;
-      if (m.what === 'hold') this.doing = null;
+      if (m.what === 'hold') this.endDoing();
       this.toast(m.message);
-    } else if (m.type === 'ranch_hold' && m.hold.by !== this.o.host.selfId && this.doing?.animalId === m.hold.animalId) {
-      this.doing = null;
+    } else if (m.type === 'ranch_hold' && m.hold.by !== this.o.host.selfId && m.hold.until > this.o.host.mirror.now() && this.doing?.animalId === m.hold.animalId) {
+      // Somebody came with a wish or a harvest and took over the animal.
+      if (this.petting) this.toast('다른 분이 이 동물을 돌보러 왔어요.');
+      this.endDoing();
+    } else if (m.type === 'ranch_change') {
+      // Cared for by anybody: it looks happy on every page.
+      const before = new Map(this.world.animals.map((a) => [a.id, a]));
+      for (const a of m.animals) {
+        const was = before.get(a.id);
+        if (was && was.harvests === a.harvests && ranchCare(a) > ranchCare(was)) this.cheer(a.id);
+      }
     }
+  }
+
+  private cheer(id: string) {
+    const v = this.animals.get(id);
+    if (!v) return;
+    v.happyUntil = performance.now() + RANCH_HAPPY_EFFECT_MS;
+    v.nextHeart = 0;
   }
 
   // ───────────── Input ─────────────
@@ -234,8 +339,56 @@ export class RanchController {
 
   private stopDoing() {
     if (!this.doing) return;
-    this.doing = null;
+    this.endDoing();
     this.o.host.backend.ask({ type: 'ranch_hold', animalId: null });
+  }
+
+  /** Whatever was being done is over; a pat gives the camera back. Every way out of a pat ends here. */
+  private endDoing() {
+    this.doing = null;
+    if (!this.petting) return;
+    this.petting = null;
+    this.o.focusCamera(null);
+    this.sinceHud = HUD_MS;
+  }
+
+  /** The pointer moved over the screen during a pat. `cssW` is the width of the game. */
+  rub(clientX: number, cssW: number) {
+    const p = this.petting;
+    if (!p) return;
+    if (!p.rubs.move(clientX, rubDistance(cssW))) return;
+    p.strokes++;
+    const v = this.animals.get(p.animalId);
+    if (v) {
+      v.bounce = BOUNCE_S;
+      this.burst(v.id, 'heart', 1, 0.34);
+    }
+    audioManager.playPetStroke(p.strokes, RANCH_PET_STROKES);
+    this.sinceHud = HUD_MS;
+    if (p.strokes >= RANCH_PET_STROKES) void this.petted(p);
+  }
+
+  /** The finger or button was lifted. */
+  liftRub() {
+    this.petting?.rubs.lift();
+  }
+
+  /** All rubs done: a wish counts as care, a pat for its own sake just lets go. */
+  private async petted(p: Petting) {
+    const id = p.animalId;
+    const name = this.world.animals.find((a) => a.id === id)?.name ?? '';
+    this.endDoing();
+    if (!p.wished) {
+      this.o.host.backend.ask({ type: 'ranch_hold', animalId: null });
+      return;
+    }
+    const done = await this.send(() => this.o.host.backend.act('care', { animalId: id }));
+    // Refused: the server keeps nothing for it, so the animal must not stay held.
+    if (!done) return this.letGoAfterRefusal();
+    this.cheer(id);
+    this.burst(id, 'heart', 6);
+    audioManager.playHeal();
+    this.toast(`${withParticle(name, '을')} 쓰다듬어 줬어요.`);
   }
 
   /** The animal, trough or sack heap under the pointer. */
@@ -247,8 +400,10 @@ export class RanchController {
       if (trough) targets.push(trough);
       if (pile) targets.push(pile);
     }
+    if (this.o.dairy) targets.push(this.o.dairy);
     const hit = raycaster.intersectObjects(targets, false)[0];
     if (!hit) return null;
+    if (hit.object === this.o.dairy) return { deed: { kind: 'dairy' }, distance: hit.distance };
     for (const f of RANCH_FEED_IDS) {
       if (hit.object === this.o.troughs[f]?.mesh) return { deed: { kind: 'pour', feed: f }, distance: hit.distance };
       if (hit.object === this.o.piles[f]) return { deed: { kind: 'sack', feed: f }, distance: hit.distance };
@@ -264,10 +419,11 @@ export class RanchController {
     return a.ownerId === this.o.host.selfId;
   }
 
-  private heldByOther(id: string): RanchHold | null {
+  /** Somebody else is busy with it. A pat for its own sake gives way to anything but another pat. */
+  private heldByOther(id: string, act: RanchHold['act'] = 'care'): RanchHold | null {
     const { mirror, selfId } = this.o.host;
     const h = mirror.holds.get(id);
-    return h && h.by !== selfId && h.until > mirror.now() ? h : null;
+    return h && h.by !== selfId && h.until > mirror.now() && (h.act !== 'pet' || act === 'pet') ? h : null;
   }
 
   private bestFor(a: RanchAnimal): 'harvest' | 'care' | 'pet' {
@@ -278,12 +434,13 @@ export class RanchController {
   private spotOf(deed: RanchDeed): { x: number; z: number } | null {
     if ('animalId' in deed) return this.animals.get(deed.animalId) ?? null;
     if (deed.kind === 'pour') return RANCH_AREA.troughs[deed.feed];
-    return deed.kind === 'sack' ? RANCH_AREA.storage : RANCH_AREA.keeper;
+    return deed.kind === 'sack' ? RANCH_AREA.storage : deed.kind === 'dairy' ? RANCH_AREA.dairy : RANCH_AREA.keeper;
   }
 
   private inReach(deed: RanchDeed): boolean {
     const spot = this.spotOf(deed);
-    const reach = 'animalId' in deed ? RANCH_REACH.animal : deed.kind === 'pour' ? RANCH_REACH.trough : deed.kind === 'sack' ? RANCH_REACH.storage : RANCH_REACH.keeper;
+    const reach = 'animalId' in deed ? RANCH_REACH.animal
+      : deed.kind === 'pour' ? RANCH_REACH.trough : deed.kind === 'sack' ? RANCH_REACH.storage : deed.kind === 'dairy' ? RANCH_REACH.dairy : RANCH_REACH.keeper;
     return spot !== null && dist(this.self, spot) <= reach;
   }
 
@@ -296,6 +453,7 @@ export class RanchController {
     if (kind === 'pour') this.o.walkTo(spot.x + Math.sign(this.self.x - spot.x || 1) * 0.6, spot.z + 1.5);
     else if (kind === 'sack') this.o.walkTo(spot.x, spot.z + 1);
     else if (kind === 'keeper') this.o.walkTo(spot.x + 1.2, spot.z + 1);
+    else if (kind === 'dairy') this.o.walkTo(spot.x, spot.z + 1.4);
     else this.o.walkTo(spot.x + Math.sign(this.self.x - spot.x || 1) * 1.2, spot.z + 0.2);
   }
 
@@ -315,6 +473,7 @@ export class RanchController {
     if (wish) return { kind: 'care', animalId: wish.a.id };
     if (!sack && this.inReach({ kind: 'sack', feed: 'hay' })) return { kind: 'sack', feed: this.neededFeed() };
     if (this.inReach({ kind: 'keeper' })) return { kind: 'keeper' };
+    if (this.inReach({ kind: 'dairy' })) return { kind: 'dairy' };
     // A pat needs somebody close by, not just within arm's length, so Z does not change its mind while walking past.
     return near[0] && near[0].d < RANCH_REACH.animal * 0.8 ? { kind: 'pet', animalId: near[0].a.id } : null;
   }
@@ -325,7 +484,7 @@ export class RanchController {
     const worth = (f: RanchFeedId) => {
       const t = troughOutlook(this.world, f, at);
       if (!t.eaters) return Infinity;
-      const brought = this.carried(f) * 10;
+      const brought = this.carried(f) * RANCH_SACK_PORTIONS;
       return t.missing > brought ? (t.shortInMs ?? 0) : 1e6 + (t.food + brought) / t.capacity;
     };
     return worth('veggies') < worth('hay') ? 'veggies' : 'hay';
@@ -343,6 +502,7 @@ export class RanchController {
     if (deed.kind === 'pour') return `${RANCH_FEEDS[deed.feed].name} 붓기`;
     if (deed.kind === 'sack') return `${RANCH_FEEDS[deed.feed].name} 자루 들기`;
     if (deed.kind === 'keeper') return '하루와 이야기하기';
+    if (deed.kind === 'dairy') return '치즈·버터 만들기';
     const a = this.world.animals.find((o) => o.id === deed.animalId);
     if (!a) return '';
     if (deed.kind === 'harvest') return `${a.name} ${LIFE_MATERIALS[RANCH_SPECIES[a.species].product].name} 수확`;
@@ -354,10 +514,11 @@ export class RanchController {
 
   private perform(deed: RanchDeed) {
     const { host } = this.o;
-    if (deed.kind === 'keeper') {
+    if (deed.kind === 'keeper' || deed.kind === 'dairy') {
       this.o.halt();
-      this.o.face(RANCH_AREA.keeper.x);
-      this.o.openKeeper();
+      this.o.face(RANCH_AREA[deed.kind].x);
+      if (deed.kind === 'keeper') this.o.openKeeper();
+      else host.openDairy();
       return;
     }
     if (this.busy || !host.mayAct()) return;
@@ -370,13 +531,19 @@ export class RanchController {
     const a = this.world.animals.find((o) => o.id === deed.animalId);
     const view = this.animals.get(deed.animalId);
     if (!a || !view) return;
-    if (this.heldByOther(a.id)) return this.toast('다른 분이 돌보고 있어요.');
     const kind = this.bestFor(a);
+    if (this.heldByOther(a.id, kind)) return this.toast('다른 분이 돌보고 있어요.');
     this.o.halt();
     this.o.face(view.x);
     const wish = kind === 'care' ? ranchBubble(a, host.mirror.at())?.kind : undefined;
-    this.doing = { kind, animalId: a.id, care: wish, endsAt: performance.now() + (kind === 'harvest' ? RANCH_HARVEST_MS : RANCH_CARE_MS) };
+    const ms = ranchHoldMs({ act: kind, care: wish });
+    this.doing = { kind, animalId: a.id, care: wish, endsAt: performance.now() + ms };
     host.backend.ask({ type: 'ranch_hold', animalId: a.id, act: kind });
+    if (!isPat({ act: kind, care: wish })) return;
+    // The camera comes in between the two, and the screen is rubbed instead of waiting for a bar.
+    this.petting = { animalId: a.id, wished: kind === 'care', strokes: 0, rubs: new RubCounter(), endsAt: performance.now() + ms };
+    this.o.focusCamera({ x: (this.self.x + view.x) / 2, z: (this.self.z + view.z) / 2, dist: PET_CAMERA_DIST });
+    this.sinceHud = HUD_MS;
   }
 
   private async pour(feed: RanchFeedId) {
@@ -401,17 +568,14 @@ export class RanchController {
   private async finish(d: Doing) {
     const { backend } = this.o.host;
     const a = this.world.animals.find((o) => o.id === d.animalId);
-    if (!a) return;
-    if (d.kind === 'pet') {
-      this.burst(a.id, 'heart', 3);
-      return;
-    }
+    if (!a || d.kind === 'pet') return;
     const done = await this.send(() => backend.act(d.kind as 'care' | 'harvest', { animalId: a.id }));
-    if (!done) return;
+    if (!done) return this.letGoAfterRefusal();
     if (d.kind === 'care') {
-      this.burst(a.id, d.care === 'wash' ? 'bubble' : 'heart', 6);
+      this.cheer(a.id);
+      this.burst(a.id, 'bubble', 6);
       audioManager.playHeal();
-      this.toast(`${withParticle(a.name, '을')} ${d.care === 'wash' ? '깨끗이 씻겨' : '쓰다듬어'} 줬어요.`);
+      this.toast(`${withParticle(a.name, '을')} 깨끗이 씻겨 줬어요.`);
       return;
     }
     const h = done.harvest;
@@ -423,6 +587,12 @@ export class RanchController {
     const helped = h.helpers.length ? ` 이웃의 도움으로 +${h.fromCare}개 (${h.helpers.join(', ')})` : h.fromCare ? ` 돌봐 준 덕분에 +${h.fromCare}개` : '';
     this.toast(`${product} ${h.amount}개를 얻었어요.${helped}`);
     if (h.retired) this.o.onNotice(`${withParticle(a.name, '이')} ${RANCH_HARVESTS}번의 수확을 마치고 은퇴했어요. 그동안 고마웠어!`);
+  }
+
+  /** A care or harvest the server refused: let the animal go now instead of when the hold runs out. */
+  private letGoAfterRefusal() {
+    if (this.disposed || this.doing) return;
+    this.o.host.backend.ask({ type: 'ranch_hold', animalId: null });
   }
 
   private async send<T>(run: () => Promise<T>): Promise<T | null> {
@@ -473,8 +643,13 @@ export class RanchController {
     }
     if (this.doing && performance.now() >= this.doing.endsAt) {
       const d = this.doing;
-      this.doing = null;
-      void this.finish(d);
+      if (this.petting) {
+        this.toast('조금 더 부드럽게 좌우로 쓰다듬어 주세요.');
+        this.stopDoing();
+      } else {
+        this.doing = null;
+        void this.finish(d);
+      }
     }
     this.showRing();
     if (this.sinceHud >= HUD_MS) {
@@ -504,10 +679,12 @@ export class RanchController {
       v.to = { x: goal.x, z: goal.z };
       v.pose = goal.pose;
       v.facing = goal.facing;
+      this.setStage(v, ranchStage(a, at));
       this.setMark(v, this.markOf(a, at));
     }
     for (const v of this.animals.values()) {
       if (here.has(v.id) || v.leaving !== null) continue;
+      if (this.doing?.animalId === v.id) this.endDoing();
       v.leaving = 0;
       this.setMark(v, null);
       const why = mirror.gone.get(v.id);
@@ -523,6 +700,7 @@ export class RanchController {
   private markOf(a: RanchAnimal, at: number): RanchMark | null {
     const mood = ranchMood(a, at);
     if (mood === 'sick') return 'sick';
+    if (this.petting?.animalId === a.id) return null;
     if (this.isMine(a) && ranchReady(a, at)) return a.species;
     if (this.heldByOther(a.id)) return null;
     const wish = ranchBubble(a, at);
@@ -534,20 +712,41 @@ export class RanchController {
 
   private addAnimal(a: RanchAnimal, at: { x: number; z: number }): AnimalView {
     const coat = coatOf(a.id);
-    const mesh = new THREE.Mesh(this.frames.get(a.species, coat, POSE_COLS.stand), this.coatMats.get(a.species)!);
+    const stage = ranchStage(a, this.o.host.mirror.at());
+    const mesh = new THREE.Mesh(this.frames.get(a.species, coat, POSE_COLS.stand, stage), this.matFor(a.species, stage));
     mesh.layers.enable(MIRROR_LAYER);
     this.o.scene.add(mesh);
-    const sheet = this.o.sheets[a.species];
-    const size = animalHeight(a.species);
+    const sheet = this.sheetFor(a.species, stage);
+    const size = animalHeight(a.species, stage);
     const shadow = sheet && this.o.shadows ? this.o.shadows.cast(sheet, size, size, at.x, at.z, this.o.ground(at.x, at.z)) : null;
     const mark = new THREE.Mesh(this.marks.plane('heart'), this.markMat);
     mark.renderOrder = 20;
     mark.visible = false;
     this.o.scene.add(mark);
     return {
-      id: a.id, species: a.species, coat, mesh, shadow, mark, markKind: null, x: at.x, z: at.z, from: at, to: at, t: 0, pose: 'stand', facing: 1,
-      walked: 0, seed: ranchRoll(a.id, 'look', 0) * 10, leaving: null, tag: null, tagText: '',
+      id: a.id, species: a.species, stage, coat, mesh, shadow, mark, markKind: null, x: at.x, z: at.z, from: at, to: at, t: 0, pose: 'stand', facing: 1,
+      walked: 0, seed: ranchRoll(a.id, 'look', 0) * 10, leaving: null, tag: null, tagText: '', happyUntil: 0, bounce: 0, nextHeart: 0,
     };
+  }
+
+  private matFor(species: RanchSpeciesId, stage: RanchStage) {
+    return (stage === 'baby' ? this.babyMats : this.coatMats).get(species)!;
+  }
+
+  private sheetFor(species: RanchSpeciesId, stage: RanchStage) {
+    return (stage === 'baby' ? this.o.babySheets : this.o.sheets)[species];
+  }
+
+  /** Grown a stage: another picture or size, with a little burst of sparks. */
+  private setStage(v: AnimalView, stage: RanchStage) {
+    if (v.stage === stage) return;
+    const was = v.stage;
+    v.stage = stage;
+    v.mesh.material = this.matFor(v.species, stage);
+    const sheet = this.sheetFor(v.species, stage);
+    if (v.shadow && sheet && this.o.shadows) v.shadow.material = this.o.shadows.material(sheet);
+    // Older ones only ever grow; anything else was a correction from the server.
+    if ((was === 'baby' && stage !== 'baby') || (was === 'teen' && stage === 'adult')) this.burst(v.id, 'spark', 5);
   }
 
   private removeAnimal(v: AnimalView) {
@@ -565,7 +764,8 @@ export class RanchController {
   }
 
   private show(v: AnimalView, glide: number, dt: number) {
-    const def = RANCH_SPRITES[v.species];
+    const def = spriteDefFor(v.species, v.stage);
+    const scale = ranchStageScale(v.stage);
     if (v.leaving !== null) {
       v.leaving += dt;
       if (v.leaving >= FADE_S) return this.removeAnimal(v);
@@ -576,16 +776,30 @@ export class RanchController {
       v.x = x;
       v.z = z;
     }
+    const petted = this.petting?.animalId === v.id;
+    // Glad for a while after its wish came true: hearts go on while it walks, the smiling picture shows whenever it stops.
+    const glad = v.happyUntil > performance.now() && v.pose !== 'sick';
+    const happy = petted || (glad && v.pose !== 'walk');
     let col: number = POSE_COLS.stand;
-    if (v.pose === 'walk') col = POSE_COLS.walk + (Math.floor((v.walked / def.stride) * 4) % 4);
+    if (happy) col = POSE_COLS.happy;
+    else if (v.pose === 'walk') col = POSE_COLS.walk + (Math.floor((v.walked / (def.stride * scale)) * 4) % 4);
     else if (v.pose === 'sick') col = POSE_COLS.lying;
     // Bites, with a look around now and then.
     else if (v.pose === 'eat' || v.pose === 'graze') col = (this.time * 0.35 + v.seed) % 1 < (v.pose === 'eat' ? 0.85 : 0.7) ? POSE_COLS.down : POSE_COLS.stand;
-    const geo = this.frames.get(v.species, v.coat, col);
+    const geo = this.frames.get(v.species, v.coat, col, v.stage);
     v.mesh.geometry = geo;
     const left = v.leaving === null ? 1 : 1 - v.leaving / FADE_S;
     const chew = col === POSE_COLS.down ? 1 - Math.max(0, Math.sin(this.time * 7 + v.seed)) * 0.025 : 1;
-    const [w, h] = [def.w * def.dot * left * v.facing, def.h * def.dot * left * chew];
+    // A soft squash and stretch for every rub.
+    v.bounce = Math.max(0, v.bounce - dt);
+    const hop = v.bounce > 0 ? Math.sin((1 - v.bounce / BOUNCE_S) * Math.PI) : 0;
+    const [w, h] = [def.w * def.dot * scale * left * v.facing * (1 - hop * 0.05), def.h * def.dot * scale * left * chew * (1 + hop * 0.08)];
+    if (glad && !petted && v.leaving === null && (v.nextHeart -= dt) <= 0) {
+      v.nextHeart = HAPPY_HEART_S;
+      this.burst(v.id, 'heart', 1, 0.26);
+      // A little skip in its step with every heart.
+      if (v.pose === 'walk') v.bounce = BOUNCE_S;
+    }
     const ground = this.o.ground(v.x, v.z);
     v.mesh.position.set(v.x, ground.y, v.z);
     v.mesh.scale.set(w, h, 1);
@@ -595,7 +809,7 @@ export class RanchController {
     }
     if (v.mark.visible) {
       const swing = v.markKind === 'sick' ? Math.abs(Math.sin(this.time * 5)) * 0.1 : Math.sin(this.time * 2.4 + v.seed) * 0.04;
-      v.mark.position.set(v.x + v.facing * def.w * def.dot * 0.22, ground.y + def.h * def.dot * (v.pose === 'sick' ? 0.72 : 1) + 0.06 + swing, v.z + 0.05);
+      v.mark.position.set(v.x + v.facing * animalWidth(v.species, v.stage) * 0.22, ground.y + animalHeight(v.species, v.stage) * (v.pose === 'sick' ? 0.72 : 1) + 0.06 + swing, v.z + 0.05);
       v.mark.scale.set(MARK_M, MARK_M, 1);
     }
   }
@@ -645,19 +859,19 @@ export class RanchController {
     const v = deed && 'animalId' in deed ? this.animals.get(deed.animalId) : undefined;
     this.ring.visible = Boolean(v && v.leaving === null);
     if (!v) return;
-    const def = RANCH_SPRITES[v.species];
-    const r = def.w * def.dot * 0.5 * (1 + Math.sin(this.time * 4) * 0.03);
+    const r = animalWidth(v.species, v.stage) * 0.5 * (1 + Math.sin(this.time * 4) * 0.03);
     this.ring.position.set(v.x, this.o.ground(v.x, v.z).y + 0.035, v.z);
     this.ring.scale.set(r, 1, r * 0.55);
   }
 
   // ── Little things that fly up ──
 
-  private burst(id: string, mark: RanchMark, count: number) {
+  private burst(id: string, mark: RanchMark, count: number, size?: number) {
     const v = this.animals.get(id);
     if (!v) return;
-    const h = animalHeight(v.species);
-    for (let i = 0; i < count; i++) this.float(mark, v.to.x + (Math.random() - 0.5) * (count > 1 ? 1.2 : 0), h * (0.5 + Math.random() * 0.4), v.to.z + 0.12, count > 1 ? 0.36 : 0.8);
+    const h = animalHeight(v.species, v.stage);
+    const spread = Math.min(1.2, animalWidth(v.species, v.stage));
+    for (let i = 0; i < count; i++) this.float(mark, v.to.x + (Math.random() - 0.5) * (count > 1 || size ? spread : 0), h * (0.5 + Math.random() * 0.4), v.to.z + 0.12, size ?? (count > 1 ? 0.36 : 0.8));
   }
 
   private float(mark: RanchMark, x: number, up: number, z: number, size: number) {
@@ -739,7 +953,8 @@ export class RanchController {
         mirror.holds.delete(id);
         continue;
       }
-      if (!v || (h.by === selfId && this.doing?.animalId !== id)) continue;
+      // A pat has no bar: the one rubbing sees their hearts, everybody else the happy animal.
+      if (!v || isPat(h) || (h.by === selfId && this.doing?.animalId !== id)) continue;
       shown.add(id);
       let el = this.holdEls.get(id);
       if (!el) {
@@ -749,9 +964,9 @@ export class RanchController {
         this.o.overlayEl.appendChild(el);
         this.holdEls.set(id, el);
       }
-      const ms = h.act === 'harvest' ? RANCH_HARVEST_MS : RANCH_CARE_MS;
+      const ms = ranchHoldMs(h);
       (el.firstChild as HTMLElement).style.transform = `scaleX(${Math.min(1, Math.max(0, 1 - (h.until - now) / ms)).toFixed(3)})`;
-      place(el, project(v.x, this.o.ground(v.x, v.z).y + animalHeight(v.species) + (v.mark.visible ? MARK_M + 0.12 : 0.15), v.z, cssW, cssH), '-100%');
+      place(el, project(v.x, this.o.ground(v.x, v.z).y + animalHeight(v.species, v.stage) + (v.mark.visible ? MARK_M + 0.12 : 0.15), v.z, cssW, cssH), '-100%');
     }
     for (const [id, el] of this.holdEls) {
       if (shown.has(id)) continue;
@@ -808,7 +1023,7 @@ export class RanchController {
       const mood = ranchMood(a, at);
       const ready = ranchReady(a, at);
       const state: RanchMineState = mood === 'sick' ? 'sick' : ready ? 'ready' : mood === 'hungry' ? 'hungry' : (ranchBubble(a, at)?.kind ?? 'growing');
-      return { id: a.id, name: a.name, species: a.species, state, sec: mood === 'full' ? secs(a.need - ranchGrowth(a, at)) : secs(a.fullUntil + RANCH_DEATH_MS - at) };
+      return { id: a.id, name: a.name, species: a.species, stage: ranchStage(a, at), state, sec: mood === 'full' ? secs(a.need - ranchGrowth(a, at)) : secs(a.fullUntil + RANCH_DEATH_MS - at) };
     });
     const sack = mirror.sacks.get(selfId);
     const about = this.deed && 'animalId' in this.deed ? this.deed.animalId : null;
@@ -824,7 +1039,8 @@ export class RanchController {
       sack: sack ? { feed: sack.feed, left: sack.left } : null,
       deed: this.deed,
       deedLabel: this.label(this.deed),
-      target: target ? { name: target.name, owner: this.isMine(target) ? null : target.ownerName, species: target.species, harvestsLeft: RANCH_HARVESTS - target.harvests, care: ranchCare(target) } : null,
+      target: target ? { name: target.name, owner: this.isMine(target) ? null : target.ownerName, species: target.species, stage: ranchStage(target, at), harvestsLeft: ranchHarvestsLeft(target), care: ranchCare(target) } : null,
+      petting: this.pettingView(now),
       otherSack: this.deed?.kind === 'sack' ? (this.deed.feed === 'hay' ? 'veggies' : 'hay') : null,
       busy: this.busy || this.doing !== null,
       recent: this.recent && { id: this.recent.id, text: this.recent.text },
@@ -835,6 +1051,17 @@ export class RanchController {
     onHudChange(hud);
   }
 
+  private pettingView(now: number): RanchPetting | null {
+    const p = this.petting;
+    const a = p && this.world.animals.find((o) => o.id === p.animalId);
+    if (!p || !a) return null;
+    return { name: a.name, species: a.species, strokes: Math.min(p.strokes, RANCH_PET_STROKES), need: RANCH_PET_STROKES, wished: p.wished, leftSec: secs(p.endsAt - now) };
+  }
+
+  isPetting() {
+    return this.petting !== null;
+  }
+
   /** The player's own animals, for the minimap. */
   ownSpots(): { x: number; z: number }[] {
     return this.world.animals.filter((a) => this.isMine(a)).flatMap((a) => this.animals.get(a.id) ?? []);
@@ -842,6 +1069,10 @@ export class RanchController {
 
   dispose() {
     this.disposed = true;
+    if (this.petting) this.o.focusCamera(null);
+    this.petting = null;
+    window.removeEventListener('blur', this.onAway);
+    document.removeEventListener('visibilitychange', this.onAway);
     this.unlisten();
     this.o.host.onHudChange(null);
     for (const v of [...this.animals.values()]) this.removeAnimal(v);
@@ -849,7 +1080,7 @@ export class RanchController {
     for (const f of this.floaters) this.o.scene.remove(f.mesh);
     for (const el of [...this.holdEls.values(), ...this.signs.values()]) el.remove();
     this.o.scene.remove(this.ring);
-    for (const m of [...this.coatMats.values(), ...this.sackMats.values(), this.markMat, this.ringMat]) m.dispose();
+    for (const m of [...this.coatMats.values(), ...this.babyMats.values(), ...this.sackMats.values(), this.markMat, this.ringMat]) m.dispose();
     this.ringGeo.dispose();
     this.frames.dispose();
     this.marks.dispose();

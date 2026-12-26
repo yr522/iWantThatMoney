@@ -10,10 +10,18 @@
 .rn-hold { width: 54px; height: 7px; padding: 1px; border-radius: 4px; background: var(--ui-text); }
 .rn-hold i { display: block; height: 100%; border-radius: 3px; background: #FFE08A; transform-origin: left; }
 
-.rn-face { --k: 1; display: inline-block; flex: none; image-rendering: pixelated; background-repeat: no-repeat; width: calc(var(--fw) * var(--k) * 1px); height: calc(var(--fh) * var(--k) * 1px); background-size: calc(var(--fw) * 7px * var(--k)) calc(var(--fh) * 3px * var(--k)); background-position: 0 calc(var(--coat, 0) * var(--fh) * var(--k) * -1px); }
+.rn-face { --k: 1; display: inline-block; flex: none; image-rendering: pixelated; background-repeat: no-repeat; width: calc(var(--fw) * var(--k) * 1px); height: calc(var(--fh) * var(--k) * 1px); background-size: calc(var(--fw) * 8px * var(--k)) calc(var(--fh) * 3px * var(--k)); background-position: 0 calc(var(--coat, 0) * var(--fh) * var(--k) * -1px); }
+.rn-face.is-chicken { --fw: 36; --fh: 34; }
 .rn-face.is-rabbit { --fw: 34; --fh: 32; }
 .rn-face.is-sheep { --fw: 56; --fh: 44; }
 .rn-face.is-cow { --fw: 76; --fh: 56; }
+/* Young ones: their own sheet, drawn a little larger here so the small drawings still read. */
+.rn-face.is-baby { --k: 1.35; }
+.rn-face.is-baby.is-chicken { --fw: 24; --fh: 24; }
+.rn-face.is-baby.is-rabbit { --fw: 26; --fh: 26; }
+.rn-face.is-baby.is-sheep { --fw: 38; --fh: 32; }
+.rn-face.is-baby.is-cow { --fw: 48; --fh: 38; }
+.rn-stage { flex: none; padding: 0 5px; border-radius: 3px; font-style: normal; font-size: 11px; line-height: 16px; font-weight: 700; background: var(--ui-point-soft); color: var(--ui-text); }
 
 .rn-panel { width: max-content; min-width: 100%; max-width: min(300px, 60vw); padding: calc(8 * var(--hu, 1px)) calc(12 * var(--hu, 1px)); font-size: max(12px, calc(12 * var(--hu, 1px))); font-variant-numeric: tabular-nums; pointer-events: none; display: grid; gap: 6px; }
 .rn-panel.is-mobile { min-width: 0; }
@@ -53,7 +61,7 @@
 .rk-tabs button { min-height: 40px; padding: 0 12px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); font-weight: 700; color: var(--ui-text-2); cursor: var(--cursor-pointer, pointer); }
 .rk-tabs button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); color: var(--ui-text); }
 .rk-gold { font-weight: 800; font-variant-numeric: tabular-nums; }
-.rk-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.rk-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .rk-kinds li { display: grid; }
 .rk-kinds button { width: 100%; display: grid; justify-items: center; align-content: end; gap: 3px; min-height: 124px; padding: 10px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); cursor: var(--cursor-pointer, pointer); }
 .rk-kinds button[aria-pressed='true'] { border-color: var(--ui-point); background: var(--ui-point-soft); }
@@ -74,6 +82,9 @@
 .rk-list, .rk-news { display: grid; gap: 6px; }
 .rk-list li { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 60px; padding: 6px 10px; border-radius: var(--ui-radius); background: var(--ui-raised); }
 .rk-list .rn-face, .rk-retired .rn-face { --k: 0.75; justify-self: center; }
+.rk-list .rn-face.is-baby { --k: 1; }
+.rk-good { display: grid; place-items: center; justify-self: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ui-sunken); }
+.rk-good svg { width: 24px; height: 24px; }
 .rk-list strong { display: block; overflow: hidden; text-overflow: ellipsis; }
 .rk-list span { font-size: 12.5px; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
 .rk-list button { min-height: 40px; padding: 0 12px; font-size: 13px; }
@@ -90,4 +101,53 @@
 @media (max-width: 480px) {
   .rk-list li { grid-template-columns: 48px minmax(0, 1fr) auto auto; padding: 6px 8px; }
   .rk-tabs button { padding: 0 9px; }
+  .rk-kinds { grid-template-columns: repeat(2, 1fr); }
+  .rk-kinds button { min-height: 104px; }
 }
+
+/* The pat game: the screen catches the pointer, the card at the bottom shows the hearts. */
+.rn-pet { position: fixed; inset: 0; z-index: 60; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.rn-pet:active { cursor: grabbing; }
+.rn-pet-card { position: absolute; left: 50%; bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px)); transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 18px 12px; border-radius: var(--ui-radius); font-family: Pretendard, sans-serif; text-align: center; cursor: default; }
+.rn-pet-title { display: flex; align-items: center; gap: 6px; font-size: max(14px, calc(14 * var(--hu, 1px))); }
+.rn-pet-title svg { width: 18px; height: 18px; }
+.rn-pet-title b { font-weight: 800; }
+.rn-pet-title em { padding: 0 6px; border-radius: 3px; font-style: normal; font-size: 11px; line-height: 17px; font-weight: 700; background: #FBE3A6; color: #6B4A0E; }
+.rn-pet-hearts { display: flex; gap: 6px; }
+.rn-pet-hearts li { display: grid; place-items: center; width: 30px; height: 30px; color: #C9B8B0; transition: transform 160ms ease-out, color 160ms; }
+.rn-pet-hearts li svg { width: 26px; height: 26px; }
+.rn-pet-hearts li.is-on { color: #E87A8A; transform: scale(1.12); }
+.rn-pet-hearts li.is-on svg { fill: currentColor; }
+.rn-pet-hint { font-size: max(12px, calc(12.5 * var(--hu, 1px))); color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+.rn-pet-stop { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; font-size: 13px; }
+.rn-pet-stop svg { width: 15px; height: 15px; }
+.rn-pet-stop kbd { min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; opacity: 0.75; }
+@media (pointer: coarse) { .rn-pet-stop kbd { display: none; } }
+
+/* The dairy bench: a canvas for the pot, the steps underneath. */
+.rc { gap: 10px; }
+.rc-intro { display: grid; gap: 6px; font-size: 13.5px; line-height: 1.55; }
+.rc-intro ol { margin: 0; padding-left: 20px; display: grid; gap: 2px; font-size: 12.5px; color: var(--ui-text-2); }
+.rc-start, .rc-fire { min-height: 44px; }
+.rc-canvas { display: block; justify-self: center; width: min(100%, 400px); aspect-ratio: 320 / 260; border-radius: var(--ui-radius); box-shadow: inset 0 0 0 1px var(--ui-line); touch-action: none; user-select: none; -webkit-user-select: none; }
+.rc-canvas.is-curd, .rc-canvas.is-stir { cursor: grab; }
+.rc-canvas.is-curd:active, .rc-canvas.is-stir:active { cursor: grabbing; }
+.rc-phase { margin: 0; font-size: max(14px, calc(15 * var(--hu, 1px))); font-weight: 800; text-align: center; }
+.rc-hint { margin: 0; text-align: center; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.rc-hint b { font-weight: 800; }
+.rc-hint b.is-gold { color: #B87A0B; }
+.rc kbd { margin-left: 6px; min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; opacity: 0.75; }
+@media (pointer: coarse) { .rc kbd { display: none; } }
+.rc-fire { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rc-fire.is-on { filter: brightness(1.08); box-shadow: 0 0 0 3px rgba(255, 150, 50, 0.35); }
+.rc-stirbar { position: relative; height: 10px; border-radius: 5px; background: var(--ui-sunken); overflow: hidden; }
+.rc-stirbar b { position: absolute; inset: 0; background: linear-gradient(90deg, #F3E3B6, #F2C65A 58%, #F4B91F); transform-origin: left; transition: transform 160ms linear; }
+.rc-stirbar i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(120, 80, 20, 0.55); }
+.rc-badge { justify-self: center; margin: 0; padding: 4px 12px; border-radius: 999px; background: #FBE3A6; color: #6B4A0E; font-size: 13px; font-weight: 800; text-align: center; animation: rc-pop 240ms ease-out; }
+.rc-badge.is-butter { background: linear-gradient(90deg, #FFE27A, #F6C33A); color: #5A3B05; }
+@keyframes rc-pop { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rc-badge { animation: none; } }
+.rc-finish { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rc-finish button { min-height: 44px; display: grid; place-items: center; gap: 0; line-height: 1.25; }
+.rc-finish small { font-size: 11.5px; font-weight: 600; opacity: 0.8; }
+.rc-quit { justify-self: center; }

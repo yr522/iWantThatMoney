@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, REPORT_REASON_IDS, isStarterClassId,
-  type BossId, type CharacterProfile, type GameAction, type QuestState, type ReportReason, type StarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, RANCH_CRAFT_IDS, REPORT_REASON_IDS, isStarterClassId,
+  type BossId, type CharacterProfile, type GameAction, type QuestState, type RanchCraftId, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
   ApiError, SESSION_DAYS, createCharacter, findSession, getCharacter, logout, recover, renewRecoveryCode, signedOut, signup, startPlay,
@@ -77,6 +77,7 @@ const ranchBodies = {
   harvest: z.object({ ...ranchAction, animalId: z.uuid() }),
   sell: z.object({ ...ranchAction, material: z.string().max(40), amount: z.number().int().min(1).max(LIFE_MATERIAL_MAX_STACK), expectedPrice: z.number().int().min(0) }),
   release: z.object({ ...ranchAction, animalId: z.uuid() }),
+  craft: z.object({ ...ranchAction, output: z.enum(RANCH_CRAFT_IDS as [RanchCraftId, ...RanchCraftId[]]), stirs: z.number().int().min(0).max(10_000).optional() }),
 };
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -328,6 +329,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   ranchRoute('harvest', ranch.harvest);
   ranchRoute('sell', ranch.sell);
   ranchRoute('release', ranch.release);
+  ranchRoute('craft', ranch.craft);
 
   app.use((_req, _res) => {
     throw new ApiError(404, 'not_found', '찾을 수 없습니다.');

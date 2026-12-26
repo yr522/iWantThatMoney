@@ -25,6 +25,8 @@ export const RANCH_AREA = {
   keeper: { x: -13, z: -23.4 },
   /** New animals come in through the north gate. */
   gate: { x: 0, z: -6.4 },
+  /** The milk cans beside the feed store, where cheese and butter are made. */
+  dairy: { x: 21, z: -20.5 },
 } as const;
 
 export const RANCH_LAYOUT: FieldLayoutDef = {

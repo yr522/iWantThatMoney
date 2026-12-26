@@ -127,6 +127,10 @@ export interface PlazaSceneController {
   gatherAnimals?(): void;
   dropSack?(): void;
   takeSack?(feed: RanchFeedId): void;
+  /** The pat game on the ranch: a pointer move over the overlay, the pointer lifted, and giving up. */
+  rubRanchPet?(clientX: number, cssW: number): void;
+  liftRanchPet?(): void;
+  cancelRanchPet?(): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }

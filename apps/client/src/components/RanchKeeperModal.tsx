@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CookingPot, Sparkles } from 'lucide-react';
 import {
-  LIFE_MATERIALS, LIFE_MATERIAL_MAX_STACK, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_HARVESTS, RANCH_MAX_PER_PLAYER, RANCH_MAX_TOTAL, RANCH_NAME_MAX, RANCH_SPECIES, RANCH_SPECIES_IDS, normalizeRanchName, ranchBuyRefusal,
-  type CharacterProfile, type RanchKeeperView, type RanchSpeciesId,
+  LIFE_MATERIALS, LIFE_MATERIAL_MAX_STACK, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_GOODS, RANCH_HARVESTS, RANCH_MATURE_RATIO, RANCH_MAX_PER_PLAYER, RANCH_MAX_TOTAL, RANCH_NAME_MAX,
+  RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_STAGE_NAMES, normalizeRanchName, ranchBuyRefusal, ranchHarvestsLeft, ranchHarvestsText, ranchStage,
+  type CharacterProfile, type RanchGood, type RanchKeeperView, type RanchSpeciesId,
 } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
 import type { RanchMirror } from '../game/ranchMirror';
@@ -23,13 +25,22 @@ interface Props {
 const TABS = ['가축 사기', '팔기', '내 가축', '소식'] as const;
 type Tab = (typeof TABS)[number];
 
+const minutes = (ms: number) => `${Math.round((ms / 60_000) * 10) / 10}분`;
+
+/** The animal a good comes from, or what the dairy makes it with. */
+const GoodIcon: React.FC<{ good: RanchGood }> = ({ good }) => {
+  if ('species' in good.from) return <AnimalFace species={good.from.species} />;
+  const { color } = LIFE_MATERIALS[good.material];
+  return <i className="rk-good">{good.material === 'golden_butter' ? <Sparkles color={color} /> : <CookingPot color={color} />}</i>;
+};
+
 const when = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const gold = (n: number) => `${n.toLocaleString()} G`;
 
 /** 목장지기 하루: buys produce, sells young animals and keeps the records. */
 export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, mayAct, onClose }) => {
   const [tab, setTab] = useState<Tab>('가축 사기');
-  const [species, setSpecies] = useState<RanchSpeciesId>('rabbit');
+  const [species, setSpecies] = useState<RanchSpeciesId>('chicken');
   const [names, setNames] = useState<Partial<Record<RanchSpeciesId, string>>>({});
   const [releasing, setReleasing] = useState<string | null>(null);
   const [view, setView] = useState<RanchKeeperView | null>(null);
@@ -101,7 +112,7 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
                 return (
                   <li key={id}>
                     <button type="button" aria-pressed={species === id} onClick={() => setSpecies(id)}>
-                      <AnimalFace species={id} />
+                      <AnimalFace species={id} stage="baby" />
                       <b>새끼 {s.name}</b>
                       <span>{gold(s.price)}</span>
                     </button>
@@ -112,7 +123,8 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
             <dl className="rk-facts">
               <div><dt>먹이</dt><dd>{RANCH_FEEDS[kind.feed].name}</dd></div>
               <div><dt>생산물</dt><dd>{LIFE_MATERIALS[kind.product].name} · 개당 {kind.productPrice} G</dd></div>
-              <div><dt>수확</dt><dd>약 {kind.growMs / 60_000}분마다, {RANCH_HARVESTS}번 하면 은퇴</dd></div>
+              <div><dt>자라기</dt><dd>첫 수확까지 약 {minutes(kind.growMs * (1 + RANCH_MATURE_RATIO))} (아기 → 자라는 중 → 성체)</dd></div>
+              <div><dt>수확</dt><dd>그 뒤 약 {minutes(kind.growMs)}마다, {RANCH_HARVESTS}번 하면 은퇴</dd></div>
             </dl>
             <p className="rk-warn">목장을 나가거나 접속을 끊어도 배가 고파져요. 먹이가 떨어진 채 {RANCH_DEATH_MS / 60_000}분이 지나면 죽고, 되돌릴 수 없어요.</p>
             <form className="rk-buy" onSubmit={(e) => { e.preventDefault(); void buy(); }}>
@@ -130,18 +142,17 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
 
         {tab === '팔기' && (
           <ul className="rk-list">
-            {RANCH_SPECIES_IDS.map((id) => {
-              const s = RANCH_SPECIES[id];
-              const product = LIFE_MATERIALS[s.product];
-              const have = profile.lifeMaterials?.[s.product] ?? 0;
+            {RANCH_GOODS.map((good) => {
+              const product = LIFE_MATERIALS[good.material];
+              const have = profile.lifeMaterials?.[good.material] ?? 0;
               const sell = (amount: number) =>
-                void run('sell', { material: s.product, amount, expectedPrice: s.productPrice }, `${product.name} ${amount}개를 ${gold(amount * s.productPrice)}에 팔았어요.`);
+                void run('sell', { material: good.material, amount, expectedPrice: good.price }, `${product.name} ${amount}개를 ${gold(amount * good.price)}에 팔았어요.`);
               return (
-                <li key={id}>
-                  <AnimalFace species={id} />
-                  <div><strong>{product.name}</strong><span>{have.toLocaleString()}/{LIFE_MATERIAL_MAX_STACK}개 · 개당 {s.productPrice} G</span></div>
+                <li key={good.material}>
+                  <GoodIcon good={good} />
+                  <div><strong>{product.name}</strong><span>{have.toLocaleString()}/{LIFE_MATERIAL_MAX_STACK}개 · 개당 {good.price} G</span></div>
                   <button type="button" className="ui-btn-sub" disabled={busy || have < 1} onClick={() => sell(1)}>1개</button>
-                  <button type="button" className="ui-btn-point" disabled={busy || have < 1} onClick={() => sell(have)}>{have ? `전부 ${gold(have * s.productPrice)}` : '전부'}</button>
+                  <button type="button" className="ui-btn-point" disabled={busy || have < 1} onClick={() => sell(have)}>{have ? `전부 ${gold(have * good.price)}` : '전부'}</button>
                 </li>
               );
             })}
@@ -151,10 +162,12 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
         {tab === '내 가축' && (
           <>
             <ul className="rk-list">
-              {mine.map((a) => (
+              {mine.map((a) => {
+                const stage = ranchStage(a, mirror.at());
+                return (
                 <li key={a.id}>
-                  <AnimalFace species={a.species} coat={coatOf(a.id)} />
-                  <div><strong>{a.name}</strong><span>{RANCH_SPECIES[a.species].name} · 남은 수확 {RANCH_HARVESTS - a.harvests}/{RANCH_HARVESTS}</span></div>
+                  <AnimalFace species={a.species} coat={coatOf(a.id)} stage={stage} />
+                  <div><strong>{a.name}</strong><span>{RANCH_SPECIES[a.species].name} {RANCH_STAGE_NAMES[stage]} · {ranchHarvestsText(ranchHarvestsLeft(a))}</span></div>
                   {releasing === a.id ? (
                     <>
                       <button type="button" className="ui-btn-sub" onClick={() => setReleasing(null)}>취소</button>
@@ -164,7 +177,8 @@ export const RanchKeeperModal: React.FC<Props> = ({ profile, mirror, backend, ma
                     <button type="button" className="ui-btn-sub is-last" disabled={busy} onClick={() => setReleasing(a.id)}>사육 그만두기</button>
                   )}
                 </li>
-              ))}
+                );
+              })}
               {mine.length === 0 && <li className="is-empty">아직 가축이 없어요.</li>}
             </ul>
             <p className="rk-count">사육을 그만두면 값도, 아직 수확하지 않은 생산물도 돌려받지 못해요.</p>

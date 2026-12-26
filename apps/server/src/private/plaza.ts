@@ -603,7 +603,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       enterField(p, msg);
     } else if (msg.type === 'gather_hit') {
       gatherHit(p, msg);
-    } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank') {
+    } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank' || msg.type === 'ranch_craft_start') {
       if (mayNot(p, 'ranch') || !p.limits.other.take()) return;
       ranch.onMessage({ id: s.id, name: s.nickname }, msg);
     } else if (msg.type === 'field_warp') {

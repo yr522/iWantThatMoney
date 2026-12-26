@@ -29,7 +29,9 @@ import {
   toggleFieldCameraAngleOverride,
   followRoute,
   warmFieldPath,
+  RANCH_AREA,
   RANCH_FEED_IDS,
+  RANCH_SPECIES_IDS,
   type RanchFeedId,
 } from '@moratorium/shared';
 import { CURSORS } from '../cursors';
@@ -53,7 +55,7 @@ import type { FarmHost } from './farmTypes';
 import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView } from './minimap';
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
-import { RanchController, type RanchTrough } from './ranchController';
+import { RanchController, type RanchCameraFocus, type RanchTrough } from './ranchController';
 import { animalSheet, sackPicture, troughPicture } from './ranchSprites';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
@@ -264,6 +266,8 @@ export class Field25DScene implements PlazaSceneController {
   private camPitchDeg: number;
   private camLookY: number;
   private camAngleOverride: FieldCameraAngleOverride = null;
+  /** Held on a point (a pat on the ranch): the camera stops following and zooming is locked until it is let go. */
+  private camFocus: RanchCameraFocus | null = null;
   private camAngleBlend: number;
   private syncTimer = 0;
   private lastSyncedWire = { x: 0, z: 0 };
@@ -1249,6 +1253,16 @@ export class Field25DScene implements PlazaSceneController {
     this.manualLighting = mode;
   }
 
+  /** Brings the camera in on a point, low and from the front; null gives it back to the player as it was. */
+  public setCameraFocus(focus: RanchCameraFocus | null) {
+    this.camFocus = focus;
+    if (focus) {
+      this.pinchActive = false;
+      this.pinchIds = null;
+      this.clickTarget = null;
+    }
+  }
+
   public setZoom(zoom: number) {
     const clamped = Math.max(1.0, Math.min(1.6, zoom));
     const t = (clamped - 1.0) / 0.6;
@@ -1409,6 +1423,7 @@ export class Field25DScene implements PlazaSceneController {
       if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
     }
     if (this.ranchCtrl) {
+      if (e.code === 'Escape' && this.ranchCtrl.isPetting()) return this.ranchCtrl.cancel();
       if (this.isPlainPress(e, target, 'KeyZ')) return this.ranchCtrl.trigger();
       if (this.isPlainPress(e, target, 'KeyX')) return this.ranchCtrl.gather();
       if (e.code === 'KeyZ' || e.code === 'KeyX') return;
@@ -1433,6 +1448,7 @@ export class Field25DScene implements PlazaSceneController {
 
   /** Toggles between front-level and overhead camera angles at the current zoom distance. */
   public toggleCameraViewAngle() {
+    if (this.camFocus) return;
     this.camAngleOverride = toggleFieldCameraAngleOverride(
       this.map.camera,
       this.camTargetDist,
@@ -1539,6 +1555,16 @@ export class Field25DScene implements PlazaSceneController {
   public takeSack(feed: RanchFeedId) {
     if (!this.inputPaused) this.ranchCtrl?.takeSack(feed);
   }
+  /** The pointer moved over the pat overlay. */
+  public rubRanchPet(clientX: number, cssW: number) {
+    if (!this.inputPaused) this.ranchCtrl?.rub(clientX, cssW);
+  }
+  public liftRanchPet() {
+    this.ranchCtrl?.liftRub();
+  }
+  public cancelRanchPet() {
+    this.ranchCtrl?.cancel();
+  }
 
   /** Animals, troughs and sacks. The troughs and heaps themselves are props of the map; the ranch only fills them. */
   private async buildRanch() {
@@ -1546,8 +1572,9 @@ export class Field25DScene implements PlazaSceneController {
     if (!host || !this.overlayEl) return;
     const load = async <K extends string>(keys: readonly K[], src: (k: K) => string) =>
       Object.fromEntries(await Promise.all(keys.map(async (k) => [k, await this.loadTexture(src(k), false)] as const))) as Record<K, THREE.Texture | null>;
-    const [sheets, sacks, half, full] = await Promise.all([
-      load(['rabbit', 'sheep', 'cow'], animalSheet),
+    const [sheets, babySheets, sacks, half, full] = await Promise.all([
+      load(RANCH_SPECIES_IDS, (s) => animalSheet(s)),
+      load(RANCH_SPECIES_IDS, (s) => animalSheet(s, 'baby')),
       load(RANCH_FEED_IDS, sackPicture),
       load(RANCH_FEED_IDS, (f) => troughPicture(f, 'half')),
       load(RANCH_FEED_IDS, (f) => troughPicture(f, 'full')),
@@ -1561,9 +1588,11 @@ export class Field25DScene implements PlazaSceneController {
       const pile = this.props.find((p) => p.def.tex === sackPicture(f));
       if (pile) piles[f] = pile.mesh;
     }
+    const { dairy } = RANCH_AREA;
+    const cans = this.props.find((p) => Math.hypot(p.def.x - dairy.x, p.def.z - dairy.z) < 0.5);
     this.ranchCtrl = new RanchController({
       scene: this.scene, overlayEl: this.overlayEl, unitPlane: this.unitPlane, shadows: this.preset.shadows ? this.shadows : null,
-      sheets, sacks, troughs, piles, host,
+      sheets, babySheets, sacks, troughs, piles, host, dairy: cans?.mesh ?? null,
       ground: (x, z) => getFieldGroundSample(this.map, x, z),
       person: (id) => {
         const a = this.actors.get(id);
@@ -1580,6 +1609,7 @@ export class Field25DScene implements PlazaSceneController {
       onNewMaterial: () => this.floors?.markMaterialsDirty(),
       unlit: (mat) => { this.floors?.patch(mat, { unlit: true }); },
       openKeeper: () => this.runTownAction('ranch'),
+      focusCamera: (focus) => this.setCameraFocus(focus),
     });
   }
 
@@ -1625,7 +1655,7 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private handlePointerDown(e: PointerEvent) {
-    if (this.inputPaused || e.target !== this.renderer.domElement) return;
+    if (this.inputPaused || this.camFocus || e.target !== this.renderer.domElement) return;
     // Reeling in a big fish: pressing the screen holds the bar up instead of walking or clicking.
     if (this.fishingCtrl?.isReeling()) {
       this.fishingCtrl.setReelHeld(true, 'pointer');
@@ -1727,7 +1757,7 @@ export class Field25DScene implements PlazaSceneController {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
     if (this.pinchActive && this.activePointers.size >= 2) {
-      if (this.inputPaused || this.destroyed) return;
+      if (this.inputPaused || this.destroyed || this.camFocus) return;
       this.syncPinchAnchor();
       if (this.pinchStartSpan > 0 && this.pinchIds) {
         const pA = this.activePointers.get(this.pinchIds[0]);
@@ -1945,6 +1975,7 @@ export class Field25DScene implements PlazaSceneController {
   private handleWheel(e: WheelEvent) {
     if (this.inputPaused || e.target !== this.renderer.domElement) return;
     e.preventDefault();
+    if (this.camFocus) return;
     const { minDist, maxDist } = this.map.camera;
     this.camTargetDist = Math.max(minDist, Math.min(maxDist, this.camTargetDist + Math.sign(e.deltaY) * 1.15));
   }
@@ -2220,21 +2251,26 @@ export class Field25DScene implements PlazaSceneController {
   private updateCamera(dt: number) {
     if (!this.selfActor) return;
     const t = dt >= 1 ? 1 : 1 - Math.exp(-this.map.camera.followRate * dt);
-    this.camTargetX += (this.selfActor.x - this.camTargetX) * t;
-    this.camTargetY += (getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z) - this.camTargetY) * t;
-    this.camTargetZ += (this.selfActor.z - this.camTargetZ) * t;
+    // A focus holds the camera on its point; the player's own zoom and angle are kept for when it lets go.
+    const focus = this.camFocus;
+    const goal = focus ?? this.selfActor;
+    this.camTargetX += (goal.x - this.camTargetX) * t;
+    this.camTargetY += (getFieldGroundY(this.map, goal.x, goal.z) - this.camTargetY) * t;
+    this.camTargetZ += (goal.z - this.camTargetZ) * t;
 
     // Smooth only distance and derive pitch/lookY strictly from it so the pivot transition never lags or flattens.
     const zt = dt >= 1 ? 1 : 1 - Math.exp(-12 * dt);
-    this.camDist += (this.camTargetDist - this.camDist) * zt;
-    this.camAngleOverride = resolveFieldCameraAngleOverride(
-      this.map.camera,
-      this.camDist,
-      this.camAngleOverride,
-    );
+    this.camDist += ((focus ? focus.dist : this.camTargetDist) - this.camDist) * zt;
+    if (!focus) {
+      this.camAngleOverride = resolveFieldCameraAngleOverride(
+        this.map.camera,
+        this.camDist,
+        this.camAngleOverride,
+      );
+    }
     const pose = evaluateFieldCameraPose(this.map.camera, this.camDist);
-    const targetBlend =
-      this.camAngleOverride === 'far' ? 1 : this.camAngleOverride === 'close' ? 0 : pose.blend;
+    const targetBlend = focus ? 0
+      : this.camAngleOverride === 'far' ? 1 : this.camAngleOverride === 'close' ? 0 : pose.blend;
     const at = dt >= 1 ? 1 : 1 - Math.exp(-10 * dt);
     this.camAngleBlend += (targetBlend - this.camAngleBlend) * at;
     const cam = this.map.camera;

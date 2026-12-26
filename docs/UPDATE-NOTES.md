@@ -5,6 +5,16 @@
 
 ---
 
+### 2026-12-26 · 핵심 에이전트 스킬 3종 설치 (`work/install-core-skills`)
+
+- 웹 코드 기반 개발 스택(Three.js 0.171 + PixiJS v8 + Neon PostgreSQL/Drizzle ORM)에 맞춰 GitHub 공개 에이전트 스킬 3종(총 11개 스킬)을 `.agents/skills/`(Antigravity · Codex) 및 `.claude/skills/`(Claude Code)에 복사 설치(`skills-lock.json` 포함, 게임 코드·DB 변경 없음).
+  - **Three.js (`CloudAI-X/threejs-skills`) 9종**: `threejs-fundamentals`, `threejs-geometry`, `threejs-materials`, `threejs-lighting`, `threejs-shaders`, `threejs-animation`, `threejs-textures`, `threejs-interaction`, `threejs-performance` *(R3F·WebXR 등 비사용 파트 제외)*
+  - **PixiJS (`pixijs/pixijs-skills`) 1종**: `pixijs` *(v8 기준, `pixijs-3d`·`pixijs-sound` 제외)*
+  - **Neon Postgres (`neondatabase/agent-skills`) 1종**: `neon-postgres` *(DB/Drizzle 작업용, Auth·AI Gateway 등 비사용 파트 제외)*
+- `AGENTS.md`에 해당 영역 작업 전 설치된 스킬을 먼저 읽고 따르도록 필수 지침 추가 및 `main` 병합 완료(2026-12-26, 코드·DB 변경 없음으로 실서버 재배포 생략).
+
+---
+
 ### 2026-12-26 · 비공개 서버 정원 5명 → 20명 (`work/player-limit-20`)
 
 - 계정 5개가 차서 새 초대 코드로 가입할 수 없었다. 가입 계정 수와 동시 접속 한도를 20명으로 올렸다.

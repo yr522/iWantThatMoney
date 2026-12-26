@@ -90,6 +90,11 @@
 - **맵·몬스터 그림 바꾸기 (필수)**
   - `assets/game-source/`의 원본 PNG를 바꾸고 `npm run images`를 실행한다(한 장만: `npm run images -- enemies/이름`). 원본과 만들어진 webp를 함께 커밋한다. `apps/client/public/assets/maps`, `enemies`의 webp를 직접 고치지 않는다.
   - 이 그림을 불러오는 코드는 `pictureUrl()` 또는 `loadPixiPicture()`를 쓴다. 1년간 보관되므로 번호 없이 부르면 바꾼 그림이 유저에게 안 보인다.
+- **설치된 기술 스킬 우선 참조 (필수)**
+  - `.agents/skills/`(Antigravity · Codex) 및 `.claude/skills/`(Claude Code)에 설치된 스킬을 아래 영역 작업 전 먼저 읽고 따른다.
+  - **Three.js 3D 맵·VFX·셰이더·최적화**: `threejs-fundamentals`, `threejs-geometry`, `threejs-materials`, `threejs-lighting`, `threejs-shaders`, `threejs-animation`, `threejs-textures`, `threejs-interaction`, `threejs-performance` 중 해당 주제
+  - **PixiJS v8 2D 씬·스프라이트·HUD**: `pixijs`
+  - **비공개 서버 Neon PostgreSQL · Drizzle ORM · 마이그레이션**: `neon-postgres`
 - **원격 테스트 배포**
   - `main`에 푸시하면 GitHub Actions가 공개 데모(`gh-pages`)를 자동 배포한다.
   - 테스트 URL: https://yr522.github.io/iWantThatMoney/

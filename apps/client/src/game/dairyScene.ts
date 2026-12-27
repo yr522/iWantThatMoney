@@ -1,13 +1,16 @@
 /**
- * The dairy bench in 3D (docs/35 §10), built like the fields: a real room of plain shapes under hand-drawn pixel skins, with
- * the pot, the jars and what is made as turned shapes. Only the fire, the hand tools and what hangs on the wall are flat pictures. It keeps no rules: every frame is drawn from
- * the `dairyGame` state. The stove's top is y = 0 with the pot in the middle; one unit is about the pot's radius.
+ * The dairy bench in 3D (docs/35 §10-12), built like the fields: a real room of plain shapes under hand-drawn pixel skins, with
+ * the pot, the jars, the spoon and what is made as shapes. Only the fire, the knife, the salt scoop and what hangs on the wall
+ * are flat pictures. What the milk turns into is smooth, in plain gradients: small dots and lumps look unpleasant on food.
+ * It keeps no rules: every frame is drawn from the `dairyGame` state. The stove's top is y = 0 with the pot in the middle;
+ * one unit is about the pot's radius.
  */
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RanchCraftId } from '@moratorium/shared';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, DAIRY_CUT_LINES, DAIRY_CUTS, DAIRY_HEAT, DAIRY_POUR_MS, DAIRY_RENNET_MS, DAIRY_SALT_MS, curdSet, dairyView, inGoldenRange, type DairyState,
+  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_RENNET_MS, DAIRY_SALT_MS, curdReady, curdSet, dairyView, inGoldenRange, jugPose, type DairyState,
 } from './dairyGame';
 import { hash2, pixelTexture } from './fieldTiles';
 import { pictureUrl } from './pictures';
@@ -20,18 +23,23 @@ const MILK_Y = 1.18;
 const MILK_R = 0.985;
 const LEVEL_EMPTY = 0.42;
 const HOME: Record<DairyThing, THREE.Vector3> = {
-  jug: new THREE.Vector3(-2.45, 0, 0.2), rennet: new THREE.Vector3(1.6, 0, 1.1), salt: new THREE.Vector3(2.85, 0, 0.45),
+  jug: new THREE.Vector3(DAIRY_JUG.home.x, 0, 0.2), rennet: new THREE.Vector3(1.6, 0, 1.1), salt: new THREE.Vector3(2.55, 0, 0.45),
 };
 const THING_HEIGHT: Record<DairyThing, number> = { jug: 1.5, rennet: 0.9, salt: 0.75 };
 /** How far from a thing's middle a press still counts, in screen pixels. */
 const TOUCH_PX = 74;
 
 interface Shot { pos: THREE.Vector3; look: THREE.Vector3 }
-const SHOTS: Record<'side' | 'top' | 'result', Shot> = {
-  side: { pos: new THREE.Vector3(1.7, 3.3, 9.3), look: new THREE.Vector3(0.12, 0.12, 0) },
+const SHOTS: Record<'near' | 'fire' | 'top' | 'result', Shot> = {
+  near: { pos: new THREE.Vector3(0, 5.4, 5.5), look: new THREE.Vector3(0, 1.12, 0) },
+  fire: { pos: new THREE.Vector3(0, 2.5, 8.3), look: new THREE.Vector3(0, 0.2, 0.6) },
   top: { pos: new THREE.Vector3(0, 8.2, 3), look: new THREE.Vector3(0, 0.75, 0.1) },
-  result: { pos: new THREE.Vector3(0, 3.5, 5.6), look: new THREE.Vector3(0, 0.55, 0) },
+  result: { pos: new THREE.Vector3(0, 3.5, 5.6), look: new THREE.Vector3(0, 0.45, 0) },
 };
+/** The pot's inside: height, radius. */
+const POT_INSIDE = [[0.3, 0.3], [0.42, 0.8], [0.7, 0.96], [1, 1], [1.4, 1]] as const;
+/** Dots across the picture of the cuts. */
+const CUT_DOTS = 384;
 /** Half the picture's height at distance 1, and the narrowest shape that shows the whole bench at it. */
 const HALF_TAN = Math.tan(THREE.MathUtils.degToRad(16.5));
 const FULL_ASPECT = 1.5;
@@ -43,6 +51,11 @@ const STOVE = { x: 3.75, front: 1.6, wall: 0.5 };
 const SKIN_DOTS = 40;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const potRadius = (y: number) => {
+  const i = Math.max(1, POT_INSIDE.findIndex(([h]) => h >= y));
+  const [[h0, r0], [h1, r1]] = [POT_INSIDE[i - 1], POT_INSIDE[i]];
+  return r0 + (r1 - r0) * clamp01((y - h0) / (h1 - h0));
+};
 const ramp = (v: number, from: number, to: number) => {
   const t = clamp01((v - from) / (to - from));
   return t * t * (3 - 2 * t);
@@ -70,23 +83,18 @@ const MILK_VERTEX = /* glsl */ `
     vP = vec2(position.x, -position.y);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
-/** Opaque and drawn in dots like the fields' water: a few tones of cream, crests, and whey where the curd parts. */
+/** Opaque and drawn in dots like the fields' water: a few tones of cream and crests. The set curd is plain, with a whey line where it was cut. */
 const MILK_FRAGMENT = /* glsl */ `
-  uniform float uTime, uSwirl, uWarm, uGold, uSet, uLumps, uMass, uButter, uStirring;
-  uniform vec4 uCuts[${DAIRY_CUTS}];
-  uniform float uCutAge[${DAIRY_CUTS}];
+  uniform float uTime, uSwirl, uGold, uSet, uWhey, uButter, uStirring, uRing;
+  uniform sampler2D uCuts;
   uniform vec2 uSpoon;
-  uniform vec3 uShade, uCream, uLight, uWhite, uWhey, uWheyDark, uAmber;
+  uniform vec3 uShade, uCream, uLight, uWhite, uWheyLight, uWheyDark, uAmber;
   varying vec2 vP;
   float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-  }
-  float segment(vec2 p, vec4 s) {
-    vec2 d = s.zw - s.xy;
-    return length(p - s.xy - d * clamp(dot(p - s.xy, d) / max(dot(d, d), 1e-4), 0.0, 1.0));
   }
   void main() {
     vec2 q = (floor(vP * 46.0) + 0.5) / 46.0;
@@ -109,49 +117,21 @@ const MILK_FRAGMENT = /* glsl */ `
     float whirl = uStirring * smoothstep(0.1, 0.35, r);
     col = mix(col, uWhite, step(0.8, arm) * whirl * 0.9);
     col = mix(col, uShade, step(arm, -0.84) * whirl * 0.55);
-    // Small bubbles along the wall while it warms.
-    vec2 cell = floor(q * 9.0);
-    float life = fract(uTime * 0.7 + hash(cell));
-    float bubble = length(fract(q * 9.0) - 0.5 - (vec2(hash(cell + 3.0), hash(cell + 7.0)) - 0.5) * 0.5);
-    float isBubble = step(1.0 - uWarm * 0.6, hash(cell + 11.0)) * step(0.45, r) * step(bubble, 0.28 * life) * step(0.28 * life - 0.13, bubble);
-    col = mix(col, uShade, isBubble * 0.75);
-
-    // Set curd: smooth, with a soft sheen.
-    vec3 curd = mix(uCream, uLight, floor(smoothstep(0.25, 0.75, noise(q * 2.4 + 5.0)) * 3.0) / 3.0);
-    curd = mix(curd, uWhite, step(0.8, noise(q * vec2(5.0, 9.0))) * 0.7);
+    // Set curd: one soft gradient. A cut is a plain dark line with a clear film of whey beside it.
+    vec3 curd = mix(uWhite, uCream, smoothstep(0.0, 1.15, length(vP - vec2(-0.25, -0.3))) * 0.75);
+    vec2 lines = texture2D(uCuts, vec2(vP.x * 0.5 + 0.5, 0.5 - vP.y * 0.5)).rg;
+    curd = mix(curd, uWheyLight, lines.g * 0.42);
+    curd = mix(curd, uWheyDark, lines.r);
     col = mix(col, curd, uSet);
-    for (int i = 0; i < ${DAIRY_CUTS}; i++) {
-      if (uCutAge[i] < 0.0) continue;
-      float open = 0.022 + 0.055 * uCutAge[i];
-      float d = segment(q, uCuts[i]) + (noise(q * 14.0) - 0.5) * 0.03;
-      col = mix(col, uWhite, step(d, open + 0.035));
-      col = mix(col, mix(uWhey, uWheyDark, step(d, open * 0.45)), step(d, open));
-    }
 
-    // Loose curds swimming in whey. They gather into the cheese as it grows.
-    if (uLumps > 0.0) {
-      vec3 soup = mix(uWhey, uLight, 0.18 + 0.4 * tone + 0.35 * uButter);
-      soup = mix(soup, uWhite, step(0.86, arm) * whirl * 0.7);
-      vec2 g = m * 5.2, base = floor(g);
-      float best = 9.0;
-      vec2 way = vec2(0.0);
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-        vec2 c = base + vec2(i, j);
-        if (hash(c + 21.0) < uMass) continue;
-        vec2 at = c + 0.5 + (vec2(hash(c), hash(c + 5.0)) - 0.5) * 0.55;
-        float d = length(g - at) / (0.34 + 0.2 * hash(c + 9.0));
-        if (d < best) { best = d; way = g - at; }
-      }
-      float lit = dot(way, mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * vec2(-0.6, -0.8));
-      vec3 lump = lit > 0.1 ? uWhite : lit > -0.14 ? uLight : uCream;
-      soup = mix(soup, uWheyDark, step(best, 1.22) * 0.6);
-      soup = mix(soup, lump, step(best, 1.0));
-      col = mix(col, soup, step(noise(q * 11.0) * 0.98, uLumps));
-    }
+    // Stirred: thin whey that turns, creamier as it goes on. What sets is the one mass in the middle.
+    vec3 soup = mix(uWheyLight, uLight, 0.35 + 0.35 * smoothstep(0.2, 0.8, wave) + 0.25 * uButter);
+    soup = mix(soup, uWhite, smoothstep(0.55, 1.0, arm) * whirl * 0.5);
+    col = mix(col, soup, uWhey);
 
     // Ripple round the spoon, and the shade and foam along the wall.
     float ring = abs(length(q - uSpoon) - 0.17 - 0.03 * sin(uTime * 7.0));
-    col = mix(col, uWhite, step(ring, 0.018) * uStirring * 0.9);
+    col = mix(col, uWhite, step(ring, 0.018) * uRing * 0.9);
     col = mix(col, uShade, step(0.955 + (noise(q * 9.0 + uTime * 0.3) - 0.5) * 0.05, r) * 0.6);
     col *= 1.0 - 0.1 * step(q.y, -0.55 - 0.25 * noise(q * 5.0));
     gl_FragColor = vec4(col, 1.0);
@@ -162,7 +142,7 @@ export class DairyScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(33, 1.56, 0.1, 40);
-  private readonly look = SHOTS.side.look.clone();
+  private readonly look = SHOTS.near.look.clone();
   private readonly owned: { dispose(): void }[] = [];
   private readonly ray = new THREE.Raycaster();
   private readonly resize: ResizeObserver;
@@ -172,7 +152,7 @@ export class DairyScene {
   private readonly results: Record<RanchCraftId, THREE.Group>;
   private readonly things: Record<DairyThing, THREE.Object3D>;
   private readonly milk: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
-  private readonly mass: THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
+  private readonly mass: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   private readonly stream: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private readonly grains: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly fireLight = new THREE.PointLight('#ff9a3c', 0, 6, 1.4);
@@ -181,7 +161,8 @@ export class DairyScene {
   private flameMap: THREE.Texture | null = null;
   private glows: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
   private puffs: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
-  private spoon: THREE.Mesh | null = null;
+  private readonly spoon: THREE.Group;
+  private readonly cuts: { ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture; drawn: string };
   private knife: THREE.Mesh | null = null;
   private scoop: THREE.Mesh | null = null;
   private hand: THREE.Mesh | null = null;
@@ -212,7 +193,9 @@ export class DairyScene {
     this.fireLight.position.set(0, -0.35, 2.3);
 
     this.buildPot();
+    this.cuts = this.buildCuts();
     this.milk = this.buildMilk();
+    this.spoon = this.buildSpoon();
     this.mass = this.buildMass();
     this.things = { jug: this.buildJug(), rennet: this.buildRennet(), salt: this.buildSalt() };
     for (const id of Object.keys(HOME) as DairyThing[]) {
@@ -229,7 +212,7 @@ export class DairyScene {
     this.results = { artisan_cheese: this.buildCheese(), golden_butter: this.buildButter() };
     this.scene.add(...Object.values(this.results));
     this.solid(this.scene);
-    this.milk.castShadow = this.stream.castShadow = this.gauge.mesh.castShadow = false;
+    this.mass.castShadow = this.mass.receiveShadow = this.milk.castShadow = this.stream.castShadow = this.gauge.mesh.castShadow = false;
 
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(host);
@@ -307,10 +290,10 @@ export class DairyScene {
       ear.rotation.y = Math.PI / 2;
       pot.add(ring, ear);
     }
-    const foot = this.own(new THREE.CylinderGeometry(0.11, 0.07, 0.42, 8));
+    const foot = this.own(new THREE.CylinderGeometry(0.11, 0.07, 0.34, 8));
     for (const a of [0.5, 2.64, 4.71]) {
       const mesh = new THREE.Mesh(foot, iron);
-      mesh.position.set(Math.cos(a) * 0.78, 0.2, Math.sin(a) * 0.78);
+      mesh.position.set(Math.cos(a) * 0.78, 0.17, Math.sin(a) * 0.78);
       pot.add(mesh);
     }
     this.bench.add(pot);
@@ -322,11 +305,11 @@ export class DairyScene {
       vertexShader: MILK_VERTEX,
       fragmentShader: MILK_FRAGMENT,
       uniforms: {
-        uTime: { value: 0 }, uSwirl: { value: 0 }, uWarm: { value: 0 }, uGold: { value: 0 }, uSet: { value: 0 }, uLumps: { value: 0 }, uMass: { value: 0 },
+        uTime: { value: 0 }, uSwirl: { value: 0 }, uGold: { value: 0 }, uSet: { value: 0 }, uWhey: { value: 0 }, uRing: { value: 0 },
         uButter: { value: 0 }, uStirring: { value: 0 }, uSpoon: { value: new THREE.Vector2() },
-        uCuts: { value: Array.from({ length: DAIRY_CUTS }, () => new THREE.Vector4()) }, uCutAge: { value: new Array(DAIRY_CUTS).fill(-1) },
+        uCuts: { value: this.cuts.texture },
         // Taken from the user's photos of fresh cheese and butter: ivory in the light, gold in the shade.
-        uShade: color('#d9bd84'), uCream: color('#f1e1b9'), uLight: color('#faf1d9'), uWhite: color('#fffdf5'), uWhey: color('#ecd078'), uWheyDark: color('#c99f45'), uAmber: color('#ffd27a'),
+        uShade: color('#d9bd84'), uCream: color('#f1e1b9'), uLight: color('#faf1d9'), uWhite: color('#fffdf5'), uWheyLight: color('#ecd68f'), uWheyDark: color('#c79a3e'), uAmber: color('#ffd27a'),
       },
     })));
     milk.rotation.x = -Math.PI / 2;
@@ -334,21 +317,93 @@ export class DairyScene {
     return milk;
   }
 
-  /** The dough that gathers in the pot. */
+  /** The lines cut in the curd: red is the cut, green the film of whey beside it. */
+  private buildCuts() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = CUT_DOTS;
+    return { ctx: canvas.getContext('2d')!, texture: this.own(new THREE.CanvasTexture(canvas)), drawn: '' };
+  }
+
+  private drawCuts(s: DairyState) {
+    const last = s.cuts[s.cuts.length - 1];
+    const seen = last ? clamp01((s.t - last.at) / 450) : 1;
+    const key = `${s.cuts.length}|${seen}|${s.knife?.length ?? 0}`;
+    if (this.cuts.drawn === key) return;
+    this.cuts.drawn = key;
+    const { ctx, texture } = this.cuts;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, CUT_DOTS, CUT_DOTS);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const line = (points: readonly number[], color: string, width: number, alpha: number) => {
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = (width * CUT_DOTS) / 2;
+      ctx.beginPath();
+      for (let i = 0; i < points.length; i += 2) ctx.lineTo(((points[i] + 1) / 2) * CUT_DOTS, ((points[i + 1] + 1) / 2) * CUT_DOTS);
+      ctx.stroke();
+    };
+    for (const c of s.cuts) {
+      line(c.points, '#0f0', 0.13, c === last ? seen : 1);
+      line(c.points, '#f00', 0.032, 1);
+    }
+    if (s.knife) line(s.knife, '#f00', 0.032, 1);
+    texture.needsUpdate = true;
+  }
+
+  /** Plain and smooth, shaded only by a gradient over the shape. */
+  private smooth(geo: THREE.BufferGeometry, tone: (p: THREE.Vector3) => number, from: string, to: string, side: THREE.Side = THREE.FrontSide) {
+    const at = geo.attributes.position;
+    const colors = new Float32Array(at.count * 3);
+    const [a, b, c, p] = [new THREE.Color(from), new THREE.Color(to), new THREE.Color(), new THREE.Vector3()];
+    for (let i = 0; i < at.count; i++) c.lerpColors(a, b, clamp01(tone(p.fromBufferAttribute(at, i)))).toArray(colors, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return new THREE.Mesh(this.own(geo), this.own(new THREE.MeshLambertMaterial({ vertexColors: true, side, color: new THREE.Color().setScalar(1.35), emissive: '#33260f' })));
+  }
+
+  /** The one soft lump that gathers in the middle of the pot. */
   private buildMass() {
-    const geo = this.own(new THREE.SphereGeometry(1, 40, 24));
+    const geo = new THREE.SphereGeometry(1, 48, 28);
     const at = geo.attributes.position;
     const p = new THREE.Vector3();
     for (let i = 0; i < at.count; i++) {
       p.fromBufferAttribute(at, i);
-      const fold = Math.sin(Math.atan2(p.z, p.x) * 5 + p.y * 3) * 0.05 * (1 - p.y * p.y) + Math.sin(p.x * 6 + 1) * Math.sin(p.z * 5) * 0.06;
-      p.multiplyScalar(1 + fold);
+      p.multiplyScalar(1 + (Math.sin(Math.atan2(p.z, p.x) * 2 + 0.6) * 0.05 + Math.sin(Math.atan2(p.z, p.x) * 7) * 0.02) * (1 - p.y * p.y));
       at.setXYZ(i, p.x, p.y, p.z);
     }
     geo.computeVertexNormals();
-    const mass = new THREE.Mesh(geo, this.toonMaterial({ map: this.own(dots(96, 48, mottled(['#ffffff', '#fdf8ec', '#f6eedd', '#ffffff'], 2, 51))), glow: '#1c150a' }));
+    const mass = this.smooth(geo, (v) => v.y * 1.6, '#e6cf9c', '#ffffff');
     this.bench.add(mass);
     return mass;
+  }
+
+  /** A wooden spoon, flat but solid. It runs along +y from the tip of its bowl, which opens towards +z. */
+  private buildSpoon() {
+    const spoon = new THREE.Group();
+    const wood = this.toonMaterial({ map: this.own(dots(16, 64, (x, y) => ['#9a6034', '#ab6e3e', '#b97b48', '#a4683a'][Math.floor(hash2(x >> 1, y >> 4, 141) * 4)])) });
+    const inside = this.toonMaterial({ color: '#8a532c', side: THREE.DoubleSide });
+    const bowl = this.turned([[0, 0], [0.13, 0.015], [0.22, 0.07], [0.25, 0.14], [0.215, 0.14]], wood, 28);
+    const hollow = this.turned([[0.215, 0.14], [0.18, 0.085], [0.1, 0.05], [0, 0.045]], inside, 28);
+    for (const m of [bowl, hollow]) {
+      m.rotation.x = Math.PI / 2;
+      m.scale.z = 1.3;
+      m.position.y = 0.32;
+      spoon.add(m);
+    }
+    const handle = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.06, 0.075, 1.72, 12)), wood);
+    handle.scale.z = 0.75;
+    handle.position.set(0, 1.4, 0.09);
+    const end = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.085, 14, 10)), wood);
+    end.scale.z = 0.75;
+    end.position.set(0, 2.27, 0.09);
+    const band = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.072, 0.074, 0.07, 12)), this.toonMaterial({ color: '#d98a4c' }));
+    band.scale.z = 0.8;
+    band.position.set(0, 1.95, 0.09);
+    spoon.add(handle, end, band);
+    this.bench.add(spoon);
+    return spoon;
   }
 
   private buildJug() {
@@ -457,61 +512,54 @@ export class DairyScene {
   private board() {
     const group = new THREE.Group();
     const wood = this.own(dots(96, 96, (x, y) => (y % 19 === 0 ? '#7a4524' : ['#b97842', '#c88850', '#d69a60', '#c17f49'][Math.floor(hash2((x + (y % 19) * 3) >> 3, y >> 1, 91) * 4)])));
-    const board = new THREE.Mesh(this.own(new THREE.CylinderGeometry(1.75, 1.7, 0.18, 40)), [this.toonMaterial({ color: '#96592f' }), this.toonMaterial({ map: wood }), this.toonMaterial({ color: '#7a4524' })]);
+    const board = new THREE.Mesh(this.own(new THREE.CylinderGeometry(1.95, 1.9, 0.18, 48)), [this.toonMaterial({ color: '#96592f' }), this.toonMaterial({ map: wood }), this.toonMaterial({ color: '#7a4524' })]);
     board.position.y = 0.1;
     group.add(board);
     group.visible = false;
     return group;
   }
 
-  /** A fresh round of cheese, its skin drawn together in a knot on top, with a slice beside it. */
+  /** Part of a low round of cheese with soft edges, and its two cut faces. */
+  private wheelPart(from: number, turn: number) {
+    const [r, h, round] = [1.22, 0.66, 0.12];
+    const outline: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
+    for (let i = 0; i <= 6; i++) outline.push(new THREE.Vector2(r - round + Math.sin((i / 6) * (Math.PI / 2)) * round, round - Math.cos((i / 6) * (Math.PI / 2)) * round));
+    for (let i = 0; i <= 6; i++) outline.push(new THREE.Vector2(r - round + Math.cos((i / 6) * (Math.PI / 2)) * round, h - round + Math.sin((i / 6) * (Math.PI / 2)) * round));
+    outline.push(new THREE.Vector2(0, h));
+    const part = new THREE.Group();
+    part.add(this.smooth(new THREE.LatheGeometry(outline, Math.ceil(turn * 12), from, turn), (p) => (p.y / h) * 0.75 + (1 - Math.hypot(p.x, p.z) / r) * 0.5, '#e2ad4c', '#f9dd92'));
+    for (const a of [from, from + turn]) {
+      const face = this.smooth(new THREE.ShapeGeometry(new THREE.Shape(outline)), (p) => Math.min(1, (r - p.x) / 0.3) * 0.7 + (p.y / h) * 0.3, '#f3d793', '#fff6dc', THREE.DoubleSide);
+      face.rotation.y = a - Math.PI / 2;
+      part.add(face);
+    }
+    return part;
+  }
+
+  /** A big flat wheel of cheese, one piece cut and drawn out a little. */
   private buildCheese() {
     const group = this.board();
-    const geo = this.own(new THREE.SphereGeometry(0.92, 56, 32));
-    const at = geo.attributes.position;
-    const p = new THREE.Vector3();
-    for (let i = 0; i < at.count; i++) {
-      p.fromBufferAttribute(at, i);
-      const up = p.y / 0.92;
-      const a = Math.atan2(p.z, p.x);
-      // Pleats run from the knot and fade towards the belly.
-      const pleat = Math.sin(a * 11 + Math.sin(a * 3) * 1.5) * 0.045 * ramp(up, 0.2, 0.8);
-      const dip = ramp(up, 0.86, 1) * 0.14;
-      p.multiplyScalar(1 + pleat);
-      at.setXYZ(i, p.x, (p.y - dip) * 0.78, p.z);
-    }
-    geo.computeVertexNormals();
-    const skin = this.toonMaterial({ map: this.own(dots(128, 64, mottled(['#fbf3de', '#fffaf0', '#f3e8cb', '#fdf7e8'], 2, 101))), glow: '#241c10' });
-    const ball = new THREE.Mesh(geo, skin);
-    ball.position.set(-0.25, 0.86, -0.1);
-    const knot = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.2, 16, 10)), skin);
-    knot.scale.set(1.1, 0.8, 1);
-    knot.position.set(-0.25, 1.55, -0.1);
-    const slice = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.42, 0.42, 0.15, 24)), skin);
-    slice.position.set(0.86, 0.29, 0.72);
-    slice.rotation.z = 0.05;
-    const second = slice.clone();
-    second.position.set(1.02, 0.42, 0.48);
-    second.rotation.set(-0.3, 0, 0.12);
-    group.add(ball, knot, slice, second);
+    const [middle, piece] = [0.5, 0.72];
+    const wheel = this.wheelPart(middle + piece / 2, Math.PI * 2 - piece);
+    const wedge = this.wheelPart(middle - piece / 2, piece);
+    wheel.position.set(-0.12, 0.2, -0.12);
+    wedge.position.set(-0.12 + Math.sin(middle) * 0.5, 0.2, -0.12 + Math.cos(middle) * 0.5);
+    group.add(wheel, wedge);
     return group;
   }
 
   /** A block of butter on paper, the first slices leaning over, as in the user's photo. */
   private buildButter() {
     const group = this.board();
-    const face = this.toonMaterial({ map: this.own(dots(64, 32, mottled(['#f6d774', '#f9de86', '#fbe597', '#f4d069'], 2, 111))), glow: '#2a1f08' });
-    const lit = this.toonMaterial({ map: this.own(dots(64, 32, mottled(['#fdeeb4', '#fff4c8', '#fbe8a4'], 2, 112))), glow: '#33290f' });
-    const sides = [face, face, lit, face, face, face];
-    const paper = new THREE.Mesh(this.own(new THREE.BoxGeometry(2.7, 0.03, 1.5)), this.toonMaterial({ map: this.own(dots(64, 36, mottled(['#f6efe0', '#fffaf0', '#ece2cc'], 3, 113))) }));
-    paper.position.set(0, 0.21, 0);
+    const slab = (w: number, h: number, d: number) => this.smooth(new RoundedBoxGeometry(w, h, d, 4, 0.035), (p) => 0.5 + p.y / h + (p.x / w) * 0.15, '#f4c348', '#fff0a8');
+    const paper = this.smooth(new THREE.BoxGeometry(2.7, 0.03, 1.5), (p) => 0.5 + p.x / 2.7, '#efe5cf', '#fffaf0');
+    paper.position.y = 0.21;
     paper.rotation.y = 0.12;
-    const block = new THREE.Mesh(this.own(new THREE.BoxGeometry(1.35, 0.66, 0.7)), sides);
+    const block = slab(1.35, 0.66, 0.7);
     block.position.set(-0.5, 0.56, 0);
     group.add(paper, block);
-    const slab = this.own(new THREE.BoxGeometry(0.14, 0.64, 0.68));
     [[0.34, -0.2], [0.6, -0.5], [0.9, -0.85], [1.22, -Math.PI / 2]].forEach(([x, lean], i) => {
-      const slice = new THREE.Mesh(slab, i === 3 ? [lit, lit, face, face, face, face] : sides);
+      const slice = slab(0.14, 0.64, 0.68);
       slice.position.set(x, 0.24 + Math.max(0.07, Math.cos(lean) * 0.32 + Math.abs(Math.sin(lean)) * 0.07), i * 0.03);
       slice.rotation.z = lean;
       group.add(slice);
@@ -572,7 +620,6 @@ export class DairyScene {
       this.bench.add(mesh);
       return mesh;
     };
-    this.spoon = stick('spoon', 0.56, 2.76);
     this.knife = stick('knife', 0.44, 2.36);
     this.scoop = plane('scoop', 1.08, 0.56, cut);
     this.bench.add(this.scoop);
@@ -838,11 +885,16 @@ export class DairyScene {
     return p && { x: p.x / MILK_R, y: p.z / MILK_R };
   }
 
+  /** The point under the pointer on the upright plane the jug is moved in. */
+  toJug(clientX: number, clientY: number): { x: number; y: number } | null {
+    this.aim(clientX, clientY);
+    const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), new THREE.Vector3());
+    return p && { x: p.x, y: p.y };
+  }
+
   touches(thing: DairyThing, clientX: number, clientY: number): boolean {
     const r = this.aim(clientX, clientY);
-    const p = HOME[thing].clone();
-    p.y += THING_HEIGHT[thing] / 2;
-    p.project(this.camera);
+    const p = this.things[thing].localToWorld(new THREE.Vector3(0, THING_HEIGHT[thing] / 2, 0)).project(this.camera);
     const near = Math.hypot(((p.x + 1) / 2) * r.width + r.left - clientX, ((1 - p.y) / 2) * r.height + r.top - clientY);
     return near < TOUCH_PX || this.ray.intersectObject(this.things[thing], true).length > 0;
   }
@@ -906,50 +958,59 @@ export class DairyScene {
 
   private showMilk(s: DairyState, time: number) {
     const u = this.milk.material.uniforms;
-    const poured = s.phase === 'pour' ? (s.pouredAt === null ? 0 : ramp((s.t - s.pouredAt) / DAIRY_POUR_MS, 0.36, 0.76)) : 1;
-    this.milk.visible = poured > 0;
-    this.milk.position.y = LEVEL_EMPTY + (MILK_Y - LEVEL_EMPTY) * poured;
-    this.milk.scale.setScalar(MILK_R * (0.82 + 0.18 * Math.sqrt(poured)));
+    this.milk.visible = s.poured > 0;
+    this.milk.position.y = LEVEL_EMPTY + (MILK_Y - LEVEL_EMPTY) * s.poured;
+    this.milk.scale.setScalar(MILK_R * potRadius(this.milk.position.y));
     const stirring = s.phase === 'stir';
-    const mass = ramp(this.stirs, 9, CHEESE_STIRS);
+    const mass = clamp01(this.stirs / CHEESE_STIRS);
     const butter = ramp(this.stirs, CHEESE_STIRS, BUTTER_STIRS);
     u.uTime.value = time % 1000;
     u.uSwirl.value = s.swirl % (Math.PI * 2);
-    u.uWarm.value = s.phase === 'heat' ? ramp(s.temp, 25, 38) : 0;
     u.uGold.value = s.phase === 'heat' && inGoldenRange(s.temp) ? 1 : 0;
-    u.uSet.value = stirring ? 1 - ramp(this.stirs, 0, 2) : ramp(curdSet(s), 0.4, 1);
-    u.uLumps.value = stirring ? ramp(this.stirs, 0, 2.5) : 0;
-    u.uMass.value = mass * 1.01;
+    u.uSet.value = ramp(curdSet(s), 0.4, 1);
+    u.uWhey.value = stirring ? ramp(this.stirs, 0, 2.5) : 0;
     u.uButter.value = butter;
     u.uStirring.value = stirring ? ramp(this.stirs, 0, 1.5) : 0;
-    u.uSpoon.value.copy(this.spoonAt(s));
-    for (let i = 0; i < DAIRY_CUTS; i++) {
-      const c = s.cuts[i];
-      u.uCutAge.value[i] = c ? clamp01((s.t - c.at) / 1200) : -1;
-      if (c) u.uCuts.value[i].set(c.x0, c.y0, c.x1, c.y1);
-    }
-    this.mass.visible = stirring && mass > 0.02;
-    const size = 0.2 + 0.42 * mass;
-    this.mass.scale.set(size, size * 0.58, size);
-    this.mass.position.y = MILK_Y - 0.02;
+    const jug = jugPose(s);
+    const falls = s.phase === 'pour' && jug.flow > 0;
+    u.uRing.value = falls ? 1 : u.uStirring.value;
+    if (falls) u.uSpoon.value.set(jug.x / this.milk.scale.x, 0);
+    else u.uSpoon.value.copy(this.spoonAt(s));
+    this.drawCuts(s);
+    this.mass.visible = stirring && mass > 0.03;
+    const size = 0.64 * ramp(mass, -0.35, 1);
+    this.mass.scale.set(size, size * 0.36, size);
+    this.mass.position.y = MILK_Y - 0.06 - 0.25 * (1 - ramp(mass, 0, 0.3));
     this.mass.rotation.y = -s.swirl;
-    this.mass.material.color.set('#fbf1d8').lerp(BUTTER, butter);
+    this.mass.material.color.set('#fbf1d8').lerp(BUTTER, butter).multiplyScalar(1.5);
   }
 
   /** The spoon keeps outside what gathers in the middle. */
   private spoonAt(s: DairyState) {
-    const r = Math.max(s.spoonR, 0.5 + 0.28 * ramp(this.stirs, 9, CHEESE_STIRS)) * MILK_R;
+    const r = Math.max(s.spoonR, 0.5 + 0.3 * ramp(this.stirs, 4, CHEESE_STIRS)) * MILK_R;
     return new THREE.Vector2(Math.cos(s.spoon) * r, Math.sin(s.spoon) * r);
   }
 
-  /** The jug and the flask: over the pot, tip, pour, and back to their place. */
+  /** The jug where the player holds it, and the flask: over the pot, tip, pour, and back to its place. */
   private showPouring(s: DairyState) {
-    const jug = s.phase === 'pour' && s.pouredAt !== null ? (s.t - s.pouredAt) / DAIRY_POUR_MS : null;
-    this.things.jug.getObjectByName('milk')!.visible = s.phase === 'pour' && (jug === null || jug < 0.4);
-    this.pour('jug', jug, { spout: [0.54, 1.3], over: [-0.3, 2.05], tilt: -1.45, width: 0.085, color: '#fff8e4', level: this.milk.position.y });
+    const { jug } = this.things;
+    const pose = jugPose(s);
+    const [cos, sin] = [Math.cos(pose.tilt), Math.sin(pose.tilt)];
+    jug.rotation.z = -pose.tilt;
+    jug.position.set(s.jug.x - DAIRY_JUG.home.y * sin, s.jug.y - DAIRY_JUG.home.y * cos, HOME.jug.z * clamp01((s.jug.x + 1.7) / (DAIRY_JUG.home.x + 1.7)));
+    jug.getObjectByName('milk')!.visible = s.poured < 0.97;
+    if (s.phase === 'pour' && pose.flow > 0) this.showStream(pose.x, pose.y, this.milk.position.y, 0.035 + 0.075 * pose.flow, '#fff8e4');
     const flask = s.phase === 'curd' && s.setAt !== null ? (s.t - s.setAt) / DAIRY_RENNET_MS : null;
     this.things.rennet.getObjectByName('cork')!.visible = s.phase === 'pour' || s.phase === 'heat' || (s.phase === 'curd' && (s.setAt === null || (flask ?? 0) < 0.12));
     this.pour('rennet', flask, { spout: [-0.1, 0.67], over: [0.3, 2.15], tilt: 2.1, width: 0.035, color: '#e2f0a0', level: MILK_Y });
+  }
+
+  private showStream(x: number, from: number, to: number, width: number, color: string) {
+    if (from <= to) return;
+    this.stream.visible = true;
+    this.stream.material.color.set(color);
+    this.stream.scale.set(width, from - to, width);
+    this.stream.position.set(x, (from + to) / 2, 0);
   }
 
   private pour(id: DairyThing, p: number | null, o: { spout: [number, number]; over: [number, number]; tilt: number; width: number; color: string; level: number }) {
@@ -967,11 +1028,7 @@ export class DairyScene {
     thing.position.set(HOME[id].x + (o.over[0] - full[0] - HOME[id].x) * gone, (o.over[1] - full[1]) * gone, HOME[id].z * (1 - gone));
     if (p < 0.38 || p > 0.76) return;
     const [from, to] = [o.over[1] - Math.max(0, p - 0.7) * 12, o.level + (o.over[1] - o.level) * (1 - ramp(p, 0.36, 0.43))];
-    if (from <= to) return;
-    this.stream.visible = true;
-    this.stream.material.color.set(o.color);
-    this.stream.scale.set(o.width, from - to, o.width);
-    this.stream.position.set(o.over[0], (from + to) / 2, 0);
+    this.showStream(o.over[0], from, to, o.width, o.color);
   }
 
   private showSalt(s: DairyState) {
@@ -994,11 +1051,11 @@ export class DairyScene {
     at.needsUpdate = true;
   }
 
-  /** Lays a flat picture along a line, its lower end at `tip`, turned to the camera as far as that allows. */
-  private lay(mesh: THREE.Mesh | null, tip: THREE.Vector3, way: THREE.Vector3) {
+  /** Lays a tool along a line, its lower end at `tip`, its face to the camera as far as that allows, or upwards when it lies. */
+  private lay(mesh: THREE.Object3D | null, tip: THREE.Vector3, way: THREE.Vector3, lies = false) {
     if (!mesh) return;
     const y = way.clone().normalize();
-    const x = y.clone().cross(this.camera.position.clone().sub(tip)).normalize();
+    const x = y.clone().cross(lies ? new THREE.Vector3(0, 1, 0) : this.camera.position.clone().sub(tip)).normalize();
     mesh.position.copy(tip);
     mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
@@ -1007,12 +1064,12 @@ export class DairyScene {
     if (s.phase === 'stir') {
       const at = this.spoonAt(s);
       this.lay(this.spoon, new THREE.Vector3(at.x, MILK_Y - 0.26, at.y), new THREE.Vector3(0.7, 1, -0.3));
-    } else this.lay(this.spoon, new THREE.Vector3(-1.25, 0.06, 1.28), new THREE.Vector3(-1, 0, -0.03));
+    } else this.lay(this.spoon, new THREE.Vector3(-1.05, 0.01, 1.3), new THREE.Vector3(-1, 0, -0.06), true);
     const k = s.knife;
     if (k) {
-      const [x, z] = [k.x, k.y].map((v) => v * MILK_R);
+      const [x, z] = k.slice(-2).map((v) => v * MILK_R);
       this.lay(this.knife, new THREE.Vector3(x, MILK_Y - 0.14, z), new THREE.Vector3(0.5, 1, 0.42));
-    } else this.lay(this.knife, new THREE.Vector3(1.75, 0.06, -0.35), new THREE.Vector3(1, 0, 0.16));
+    } else this.lay(this.knife, new THREE.Vector3(1.75, 0.05, -0.35), new THREE.Vector3(1, 0, 0.16), true);
   }
 
   private showSteam(s: DairyState, time: number) {
@@ -1036,13 +1093,17 @@ export class DairyScene {
     const bob = Math.abs(Math.sin(time * 3.4)) * 0.16;
     const over = (id: DairyThing) => at.set(HOME[id].x, THING_HEIGHT[id] - 0.12 + bob, HOME[id].z);
     let show = true;
-    if (s.phase === 'pour' && s.pouredAt === null) over('jug');
+    if (s.phase === 'pour' && !s.hold && !s.autoPour && s.poured < 1) {
+      // From the jug to where it pours.
+      const t = ramp((time * 0.5) % 1, 0.2, 0.85);
+      const { home, best } = DAIRY_JUG;
+      at.set(home.x + (best.x - home.x) * t, home.y + (best.y - home.y) * Math.sqrt(t), 0.8);
+    }
     else if (s.phase === 'heat' && !s.flame && s.temp < DAIRY_HEAT.low) at.set(0.1, -0.75 + bob, 1.8);
     else if (s.phase === 'curd' && s.setAt === null) over('rennet');
-    else if (s.phase === 'curd' && curdSet(s) >= 1 && s.cuts.length < DAIRY_CUTS && !s.knife) {
-      const [x0, y0, x1, y1] = DAIRY_CUT_LINES[s.cuts.length];
+    else if (s.phase === 'curd' && curdReady(s) && !s.cuts.length && !s.knife) {
       const t = ramp((time * 0.75) % 1, 0.12, 0.85);
-      at.set((x0 + (x1 - x0) * t) * MILK_R, MILK_Y, (y0 + (y1 - y0) * t) * MILK_R);
+      at.set(-0.2, MILK_Y, -0.8 + 1.6 * t);
     } else if (s.phase === 'salt' && s.saltAt === null) over('salt');
     else if (s.phase === 'stir' && s.stirs < 2 && s.lastAngle === null) at.set(Math.cos(time * 3) * 0.62, MILK_Y, Math.sin(time * 3) * 0.62);
     else show = false;

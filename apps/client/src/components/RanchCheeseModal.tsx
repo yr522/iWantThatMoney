@@ -5,7 +5,7 @@ import {
 } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, addRennet, addSalt, cutByKey, dairyMade, knifeDown, knifeMove, knifeUp, newDairy, pourMilk, stepDairy, stirByKey, stirLift, stirTo,
+  BUTTER_STIRS, CHEESE_STIRS, addRennet, addSalt, curdReady, cutByKey, dairyMade, dropJug, endCutting, holdJug, knifeDown, knifeMove, knifeUp, newDairy, pourByKey, stepDairy, stirByKey, stirLift, stirTo,
   type DairyPhase, type DairyState,
 } from '../game/dairyGame';
 import { DairyScene, type DairyThing } from '../game/dairyScene';
@@ -30,14 +30,14 @@ const NOTE_MS = 4500;
 
 /** Nothing is written on the picture, so screen readers get the step here. */
 const PHASE_LABEL: Record<DairyPhase, string> = {
-  pour: '우유 단지를 눌러 솥에 우유를 부으세요. 스페이스 키로도 할 수 있어요.',
+  pour: '우유 단지를 솥 위로 끌어다 부으세요. 스페이스 키로도 할 수 있어요.',
   heat: '화덕을 누르고 있으면 불이 커져요. 눈금이 황금색 칸에 머물게 해 주세요. 스페이스 키로도 할 수 있어요.',
-  curd: '초록 병을 눌러 응고제를 넣고, 굳으면 커드를 세 번 길게 자르세요. 스페이스 키로도 할 수 있어요.',
+  curd: '초록 병을 눌러 응고제를 넣고, 굳으면 커드를 원하는 만큼 자른 뒤 다음 버튼을 누르세요. 스페이스 키로도 자를 수 있어요.',
   salt: '소금 단지를 눌러 소금을 넣으세요. 스페이스 키로도 할 수 있어요.',
   stir: '솥을 한 방향으로 빙글빙글 저으세요. 스페이스나 Z 키로도 할 수 있어요.',
 };
 /** What is picked up in a phase. */
-const THING: Partial<Record<DairyPhase, DairyThing>> = { pour: 'jug', curd: 'rennet', salt: 'salt' };
+const THING: Partial<Record<DairyPhase, DairyThing>> = { curd: 'rennet', salt: 'salt' };
 
 /**
  * The dairy bench beside the feed store. The whole window is one kitchen: pour the milk, fan the fire, set and cut the
@@ -48,6 +48,7 @@ const THING: Partial<Record<DairyPhase, DairyThing>> = { pour: 'jug', curd: 'ren
 export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, mayAct, onClose }) => {
   const [phase, setPhase] = useState<DairyPhase>('pour');
   const [stirs, setStirs] = useState(0);
+  const [curd, setCurd] = useState<'soft' | 'ready' | 'cut'>('soft');
   const [made, setMade] = useState<RanchCraftId | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,7 +60,10 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   /** Null once something was made. */
   const game = useRef<DairyState | null>(newDairy());
   const madeRef = useRef<RanchCraftId | null>(null);
+  /** 0 until the jug was first taken. */
   const startedAt = useRef(0);
+  /** From the pointer to the middle of the jug it holds. */
+  const grip = useRef({ x: 0, y: 0 });
   const pointer = useRef<number | null>(null);
   const alive = useRef(true);
 
@@ -77,9 +81,11 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   function reset() {
     game.current = newDairy();
     madeRef.current = null;
+    startedAt.current = 0;
     setMade(null);
     setPhase('pour');
     setStirs(0);
+    setCurd('soft');
     setNote(null);
   }
 
@@ -92,18 +98,20 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
 
   const have = (id: LifeMaterialId) => profile.lifeMaterials?.[id] ?? 0;
 
-  function pour() {
+  /** May the milk be used? The first time the jug is taken, the server's clock starts. */
+  function takeMilk(): boolean {
     const s = game.current;
-    if (!s || s.phase !== 'pour' || s.pouredAt !== null || busy) return;
+    if (!s || s.phase !== 'pour' || busy) return false;
+    if (startedAt.current) return true;
     if (have(MILK) < RANCH_CRAFT_RECIPES.artisan_cheese.inputAmount) {
       setNote({ text: `${withParticle(LIFE_MATERIALS[MILK].name, '이')} 있어야 만들 수 있어요. 소에게서 얻을 수 있어요.`, bad: true });
-      return;
+      return false;
     }
-    if (!mayAct() || !pourMilk(s)) return;
+    if (!mayAct()) return false;
     setNote(null);
     backend.ask({ type: 'ranch_craft_start' });
     startedAt.current = Date.now();
-    audioManager.playStir();
+    return true;
   }
 
   function setFlame(on: boolean) {
@@ -115,12 +123,20 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   function pickUp() {
     const s = game.current;
     if (!s) return;
-    if (s.phase === 'pour') pour();
-    else if ((s.phase === 'curd' && addRennet(s)) || (s.phase === 'salt' && addSalt(s))) audioManager.playMagic();
+    if (s.phase === 'pour') {
+      if (takeMilk() && pourByKey(s)) audioManager.playStir();
+    } else if ((s.phase === 'curd' && addRennet(s)) || (s.phase === 'salt' && addSalt(s))) audioManager.playMagic();
   }
 
   function cutDone(cut: boolean) {
-    if (cut) audioManager.playChopHit();
+    if (!cut) return;
+    audioManager.playChopHit();
+    setCurd('cut');
+  }
+
+  function toSalt() {
+    const s = game.current;
+    if (s && endCutting(s)) setPhase('salt');
   }
 
   function stirred(added: number) {
@@ -134,7 +150,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   const output = dairyMade(stirs);
   const next = RANCH_CRAFT_RECIPES[output ?? 'artisan_cheese'];
   const full = have(next.output) >= LIFE_MATERIAL_MAX_STACK;
-  const ready = output !== null && now - startedAt.current >= next.minCraftMs;
+  const ready = output !== null && startedAt.current > 0 && now - startedAt.current >= next.minCraftMs;
 
   function finish() {
     const s = game.current;
@@ -218,6 +234,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
         setPhase(moved);
         if (moved === 'curd') audioManager.playHeal();
       }
+      if (s && curdReady(s)) setCurd((c) => (c === 'soft' ? 'ready' : c));
       view.render(s, madeRef.current, t, dt);
     });
     return () => {
@@ -235,6 +252,12 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     view.canvas.setPointerCapture?.(e.pointerId);
     const thing = THING[s.phase];
     if (s.phase === 'heat') setFlame(true);
+    else if (s.phase === 'pour') {
+      const p = view.touches('jug', e.clientX, e.clientY) && takeMilk() && view.toJug(e.clientX, e.clientY);
+      if (!p) return;
+      grip.current = { x: s.jug.x - p.x, y: s.jug.y - p.y };
+      if (holdJug(s, s.jug.x, s.jug.y)) audioManager.playStir();
+    }
     else if (thing && !(s.phase === 'curd' && s.setAt !== null)) {
       if (view.touches(thing, e.clientX, e.clientY)) pickUp();
     } else {
@@ -251,7 +274,12 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     if (pointer.current !== e.pointerId) {
       if (e.pointerType !== 'mouse') return;
       const thing = THING[s.phase];
-      setCursor(s.phase === 'heat' ? 'pointer' : s.phase === 'stir' || (s.phase === 'curd' && s.setAt !== null) ? 'grab' : thing && view.touches(thing, e.clientX, e.clientY) ? 'pointer' : 'default');
+      setCursor(s.phase === 'pour' ? (view.touches('jug', e.clientX, e.clientY) ? 'grab' : 'default') : s.phase === 'heat' ? 'pointer' : s.phase === 'stir' || (s.phase === 'curd' && s.setAt !== null) ? 'grab' : thing && view.touches(thing, e.clientX, e.clientY) ? 'pointer' : 'default');
+      return;
+    }
+    if (s.phase === 'pour') {
+      const j = s.hold && view.toJug(e.clientX, e.clientY);
+      if (j) holdJug(s, j.x + grip.current.x, j.y + grip.current.y);
       return;
     }
     const p = s.phase === 'curd' || s.phase === 'stir' ? view.toPot(e.clientX, e.clientY) : null;
@@ -265,7 +293,8 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     const s = game.current;
     if (!s) return;
     setFlame(false);
-    if (s.phase === 'curd') cutDone(knifeUp(s));
+    if (s.phase === 'pour') dropJug(s);
+    else if (s.phase === 'curd') cutDone(knifeUp(s));
     else stirLift(s);
   };
 
@@ -288,6 +317,10 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
         {made ? (
           <button type="button" className="ui-btn-point rc-finish is-ready" onClick={reset}>
             <span>한 번 더</span>
+          </button>
+        ) : phase === 'curd' && curd !== 'soft' ? (
+          <button type="button" className={`ui-btn-point rc-finish${curd === 'cut' ? ' is-ready' : ''}`} disabled={curd !== 'cut'} onClick={toSalt}>
+            <span>다음</span>
           </button>
         ) : phase === 'stir' && (
           <button

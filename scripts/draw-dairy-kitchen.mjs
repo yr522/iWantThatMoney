@@ -227,15 +227,6 @@ function flames() {
 }
 
 /** Upright, the end that goes into the milk at the bottom. */
-function spoon() {
-  const s = new Sprite(26, 128);
-  s.limb(WOOD, 13, 5, 13, 106, 2.6, 3.2);
-  s.oval(WOOD, 13, 5, 3.6, 3.6);
-  s.oval(WOOD, 13, 113, 10, 12.5);
-  s.oval(WOOD, 13, 114, 7, 9, { shade: 0.26 });
-  s.fill(COPPER, 10, 20, 7, 3, (x) => 0.9 - (x - 10) * 0.1);
-  return s;
-}
 function knife() {
   const s = new Sprite(22, 118);
   s.fill(['#6d7480', '#97a1ad', '#c3ccd6', '#e9eff4', '#ffffff'], 6, 40, 11, 76, (x, y) => (x > 16 - Math.max(0, y - 98) * 0.5 ? null : x < 8 ? 0.95 : x > 13 ? 0.18 : 0.62 - (x - 8) * 0.05 + ((x + y) % 17 < 2 ? 0.25 : 0)));
@@ -273,10 +264,15 @@ function puff() {
 }
 /** What the finish button would hand over now. */
 function cheeseIcon() {
-  const s = new Sprite(24, 22);
-  s.oval(CREAM, 12, 12.5, 10, 8);
-  s.oval(CREAM, 12, 5.5, 3.6, 3);
-  s.dot(CREAM[1], [9, 9], [10, 10], [14, 9], [13, 10], [12, 11]);
+  const s = new Sprite(28, 22);
+  const rind = ['#a8701f', '#d99f3a', '#efbf5c', '#f9dd92'];
+  // The wheel, and the piece drawn out of it.
+  const wheel = (x, y) => ((x - 13) / 12) ** 2 + ((y - 7.5) / 5.6) ** 2 <= 1;
+  const gap = (x, y) => y > 7 && x > 13 && x - 13 < (y - 6) * 1.7;
+  s.fill(rind, 1, 2, 25, 18, (x, y) => (gap(x, y) ? null : wheel(x, y) ? 0.98 - (y - 2) * 0.02 : wheel(x, y - 6) || wheel(x, y - 3) ? 0.5 - (x - 1) * 0.008 : null));
+  s.fill(CREAM, 12, 8, 3, 12, (x, y) => (x > 13 || y > 19 ? null : 0.95));
+  s.fill(CREAM, 16, 10, 11, 5, (x, y) => (x - 16 <= (y - 9) * 2.4 ? 0.98 : null));
+  s.fill(rind, 16, 15, 11, 5, () => 0.55);
   return s;
 }
 function butterIcon() {
@@ -295,6 +291,6 @@ const save = (name, s, outline = INK) => {
 };
 await Promise.all([
   save('plaster', plaster()), save('stone', stone()), save('floor', floor()), save('beam', beam()), save('view', view()), save('top', top()),
-  save('herbs', herbBundle()), save('garlic', garlic()), save('daisies', daisies()), save('ladle', ladle()), save('flames', flames()), save('spoon', spoon()),
+  save('herbs', herbBundle()), save('garlic', garlic()), save('daisies', daisies()), save('ladle', ladle()), save('flames', flames()),
   save('knife', knife()), save('scoop', scoop()), save('hand', hand()), save('puff', puff(), '#d9d0c6'), save('cheese', cheeseIcon()), save('butter', butterIcon()),
 ]);

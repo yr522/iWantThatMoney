@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, DAIRY_CUTS, DAIRY_HEAT, DAIRY_KEY_STIR_MS, DAIRY_POUR_MS, DAIRY_SALT_MS, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addRennet, addSalt, cutByKey,
-  dairyMade, dairyView, knifeDown, knifeMove, knifeUp, newDairy, pourMilk, stepDairy, stirByKey, stirTo, type DairyState,
+  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_KEY_STIR_MS, DAIRY_POUR_MS, DAIRY_SALT_MS, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addRennet, addSalt, cutByKey,
+  dairyMade, dairyView, dropJug, endCutting, holdJug, jugPose, knifeDown, knifeMove, knifeUp, newDairy, pourByKey, stepDairy, stirByKey, stirTo, type DairyState,
 } from '../src/game/dairyGame.ts';
 
 const run = (s: DairyState, ms: number, every = 16) => {
@@ -28,14 +28,38 @@ function toStir(): DairyState {
   return s;
 }
 
-test('nothing happens until the jug is poured out, once', () => {
+test('the jug pours only over the pot, faster the better it is held, and keeps what was poured', () => {
   const s = newDairy();
   assert.equal(run(s, 5000), null);
   assert.equal(stirByKey(s), false);
-  assert.equal(pourMilk(s), true);
-  assert.equal(pourMilk(s), false);
-  assert.equal(run(s, DAIRY_POUR_MS + 50), 'heat');
-  assert.equal(pourMilk(s), false);
+  assert.equal(jugPose(s).tilt, 0);
+  const { home, best } = DAIRY_JUG;
+  let last = -1;
+  for (let i = 0; i <= 10; i++) {
+    const { tilt } = jugPose({ jug: { x: home.x + ((best.x - home.x) * i) / 10, y: best.y }, poured: 0 });
+    assert.ok(tilt >= last, 'it leans further on the way to the pot');
+    last = tilt;
+  }
+  // Wherever milk comes out, it falls into the pot.
+  for (let x = -2.9; x <= 0.4; x += 0.05) for (let y = 0.6; y <= 3; y += 0.1) {
+    const pose = jugPose({ jug: { x, y }, poured: 0 });
+    if (pose.flow > 0) assert.ok(Math.abs(pose.x) < 0.95, `spout at ${pose.x}`);
+  }
+  // Pushed at the pot it is held above the rim.
+  holdJug(s, best.x, 0);
+  assert.ok(s.hold!.y > 1.9);
+  run(s, 900);
+  const half = s.poured;
+  assert.ok(half > 0.1 && half < 1);
+  dropJug(s);
+  run(s, 3000);
+  assert.ok(s.poured >= half && s.poured < 1 && s.phase === 'pour');
+  holdJug(s, best.x, best.y);
+  assert.equal(run(s, DAIRY_POUR_MS + 1500), 'heat');
+  assert.equal(holdJug(s, 0, 0), false);
+  const t = newDairy();
+  assert.equal(pourByKey(t), true);
+  assert.equal(run(t, DAIRY_POUR_MS + 3000), 'heat');
 });
 
 test('the milk moves on after being kept in the golden range, not before', () => {
@@ -58,7 +82,7 @@ test('the milk moves on after being kept in the golden range, not before', () =>
   assert.equal(s.flame, false);
 });
 
-test('the curd is cut after it has set, by long drags or the button, then it is salted and stirring starts', () => {
+test('the curd is cut after it has set, as often as one likes, then it is salted and stirring starts', () => {
   const s = newDairy();
   s.phase = 'curd';
   const left = at(Math.PI, 0.7);
@@ -69,6 +93,7 @@ test('the curd is cut after it has set, by long drags or the button, then it is 
   assert.equal(addRennet(s), true);
   assert.equal(addRennet(s), false);
   run(s, DAIRY_SET_MS + 50);
+  assert.equal(endCutting(s), false, 'not without a cut');
   // Too short a line is no cut.
   knifeDown(s, left.x, left.y);
   knifeMove(s, left.x + 0.1, left.y);
@@ -76,13 +101,13 @@ test('the curd is cut after it has set, by long drags or the button, then it is 
   knifeDown(s, left.x, left.y);
   knifeMove(s, right.x, right.y);
   assert.equal(knifeUp(s), true);
-  assert.equal(cutByKey(s), true);
-  assert.equal(cutByKey(s), true);
-  assert.equal(s.cuts.length, DAIRY_CUTS);
-  assert.equal(cutByKey(s), false, 'three cuts and no more');
-  assert.equal(run(s, 1000), 'salt');
+  for (let i = 0; i < 30; i++) assert.equal(cutByKey(s), true);
+  assert.equal(s.cuts.length, 31);
+  assert.equal(run(s, 5000), null, 'the player says when it is enough');
+  assert.equal(endCutting(s), true);
+  assert.equal(s.phase, 'salt');
   assert.equal(run(s, 3000), null, 'it waits for the salt');
-  assert.equal(dairyView(s), 'side');
+  assert.equal(dairyView(s), 'near');
   assert.equal(addSalt(s), true);
   assert.equal(addSalt(s), false);
   assert.equal(run(s, DAIRY_SALT_MS + 50), 'stir');

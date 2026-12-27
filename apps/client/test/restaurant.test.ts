@@ -4,12 +4,12 @@ import {
   FOOD_STACK, MEAL_MS, RESTAURANT_RECIPES, computeCharacterStats, createStarterProfile,
   foodChange, mailQuote, parcels, plateDish,
 } from '@moratorium/shared';
-import { Cooking, TAU, vertical } from '../src/game/restaurantGame.ts';
+import { Cooking, SHAKER, STEPS, TAU, vertical } from '../src/game/restaurantGame.ts';
 
 const [bread, stew] = RESTAURANT_RECIPES;
 const profile = {
   ...createStarterProfile({ id:'cook', nickname:'셰프', classId:'knight', bio:'', appearance:{} }),
-  level: 30, gold: 1000, wheat: 9, lifeMaterials: { wheat_grain: 2, fresh_milk: 1, amber_carrot: 2, golden_butter: 1 },
+  level: 30, gold: 1000, wheat: 9, lifeMaterials: { wheat_grain: 2, fresh_milk: 1, amber_carrot: 2, golden_butter: 1, salt: 1 },
 };
 
 test('one serving uses farm and ranch stock, never gathered wheat, gold or quick crafting', () => {
@@ -176,6 +176,9 @@ test('two independent roots, butter, two separate bowls and stirring in either d
     work(s,1);
     assert.deepEqual(s.poured,[true,false]);
     work(s,1);
+    assert.equal(s.phase,'season');
+    s.next();
+    advance(s,0.4);
     assert.equal(s.phase,'stir');
     for(let i=0;i<50;i++) {
       s.stir(0.7,0); s.stir(0.7,0.3); s.stir(0.7,0); s.release();
@@ -187,4 +190,90 @@ test('two independent roots, butter, two separate bowls and stirring in either d
     finishHeat(s);
     assert.deepEqual(new Cooking(stew.id).cuts,[[],[],[]]);
   }
+});
+
+function seasoning() {
+  const s=new Cooking(stew.id);
+  s.index=STEPS[stew.id].indexOf('season');
+  assert.equal(s.phase,'season');
+  return s;
+}
+
+test('the shaker lets out one clump when first tipped over the pot, and none away from it',()=>{
+  const s=seasoning();
+  assert.ok(s.canNext);
+  s.holdShaker(SHAKER.home.x,SHAKER.home.y);
+  s.holdShaker(2.35,2);
+  advance(s,0.5);
+  assert.equal(s.shakerTilt<0.01,true);
+  assert.equal(s.sprinkles,0);
+  s.holdShaker(0.3,2);
+  advance(s,0.4);
+  assert.ok(s.shakerTilt>0.95);
+  assert.equal(s.sprinkles,1);
+  assert.equal(s.saltBursts.length,1);
+  const [b]=s.saltBursts;
+  assert.ok(b.y>1.18 && Math.abs(b.x)<1.15);
+  advance(s,0.5);
+  assert.equal(s.sprinkles,1,'holding still lets no more out');
+  assert.equal(s.saltBursts.length,0,'a clump is gone after it lands');
+});
+
+test('every shake back and forth is one discrete clump, at most one per 0.24s, with no upper limit',()=>{
+  const s=seasoning();
+  s.holdShaker(SHAKER.home.x,SHAKER.home.y);
+  s.holdShaker(0.3,2);
+  advance(s,0.4);
+  assert.equal(s.sprinkles,1);
+  // Slow shakes: each turn back lets out one clump.
+  for (let i=0;i<20;i++) {
+    s.holdShaker(0.3,i%2?2:2.2);
+    s.tick(0.25);
+  }
+  assert.ok(s.sprinkles>=20,'20 shakes give 20 more clumps: '+s.sprinkles);
+  const before=s.sprinkles;
+  // Frantic shaking cannot make a stream: the cooldown spaces the clumps.
+  for (let i=0;i<24;i++) {
+    s.holdShaker(0.3,i%2?2:2.2);
+    s.tick(0.05);
+  }
+  const fast=s.sprinkles-before;
+  assert.ok(fast>=3 && fast<=Math.ceil(1.2/SHAKER.cooldown)+1,'clumps from 1.2s of frantic shaking: '+fast);
+  // Small jiggles below a real stroke let nothing out.
+  s.release();
+  s.holdShaker(0.3,2);
+  advance(s,0.3);
+  const still=s.sprinkles;
+  for (let i=0;i<10;i++) {
+    s.holdShaker(0.3,2+(i%2)*0.05);
+    s.tick(0.25);
+  }
+  assert.equal(s.sprinkles,still);
+  assert.ok(s.saltBursts.length<=Math.ceil(SHAKER.life/SHAKER.cooldown)+1);
+  s.release();
+  advance(s,1.2);
+  assert.ok(Math.abs(s.shaker.x-SHAKER.home.x)<0.01 && s.shaker.y<0.01 && s.shakerTilt<0.01);
+  s.next();
+  advance(s,0.4);
+  assert.equal(s.phase,'stir');
+  assert.deepEqual(s.saltBursts,[]);
+  assert.deepEqual(s.shaker,{...SHAKER.home});
+  assert.equal(s.shakerHeld,false);
+});
+
+test('Space carries the shaker over the pot for one clump, and seasoning can be skipped',()=>{
+  const s=seasoning();
+  assert.ok(s.press());
+  advance(s,0.55);
+  assert.equal(s.sprinkles,1);
+  assert.ok(s.press(),'already tipped, another press shakes once more');
+  assert.equal(s.sprinkles,2);
+  assert.equal(s.press(),false,'too soon after the last clump');
+  advance(s,1.5);
+  assert.ok(s.shaker.x>2);
+  const skip=seasoning();
+  skip.next();
+  advance(skip,0.4);
+  assert.equal(skip.phase,'stir');
+  assert.equal(skip.sprinkles,0);
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useWindowEntry } from './windowStack';
 
 /**
  * The leather ledger book shared by the quest ledger and the life licence book (docs/23-quest-ledger.md, docs/31).
@@ -227,17 +228,17 @@ export function useLedgerBook(onClose: () => void) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') void closeBook();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [closeBook]);
+  // One of the open windows: Escape (when it is the topmost) and its hotkey close the book with its animation.
+  const win = useWindowEntry(undefined, () => void closeBook());
 
   const stageClass = ['ql-stage', stage.open && 'ql-open', stage.show && 'ql-show', stage.ready && 'ql-ready']
     .filter(Boolean)
     .join(' ');
 
-  return { stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook };
+  return {
+    stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook,
+    /** For the full-screen root (it lets presses through) and the book (a press brings it to the front). */
+    zIndex: win.zIndex,
+    focus: win.focus,
+  };
 }

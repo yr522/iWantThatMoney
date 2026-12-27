@@ -1,14 +1,14 @@
-import { DishIcon } from './DishIcon';
 import React, { useEffect, useState } from 'react';
-import { Droplets, Fish, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Sprout, Star, Sword, Wheat, Rabbit, Cloud, Milk, Egg, CookingPot } from 'lucide-react';
+import { FlaskConical, Mail, Shirt, Soup, Sparkles, Sword } from 'lucide-react';
 import {
   PAPERS, applyCosmetic, FOOD_DEFS, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
-  type AvatarAppearance, type CharacterProfile, type LifeMaterialId, type CosmeticDef, type EquipSlot, type ShopPotionId,
+  type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { DetailStrip, EmptyCell, ItemCell, gridBox, gridCols } from './BagParts';
+import { ItemIcon } from './ItemIcon';
 
 export interface BagActions {
   onEat: (id: string, qty: number, replace: boolean) => boolean;
@@ -16,36 +16,10 @@ export interface BagActions {
   onLook: (slot: EquipSlot, appearance: AvatarAppearance) => void;
 }
 
-export function FoodIcon({ id }: { id: string }) {
-  if (id === 'food_milk_bread' || id === 'food_carrot_stew') return <DishIcon id={id} size={32} />;
-  if (id === 'food_croissant') return <Croissant size={29} color="#b76b20" fill="#ffdfa3" />;
-  if (id === 'food_herbtea') return <Coffee size={29} color="#42775e" fill="#cde9dc" />;
-  return <Soup size={29} color="#a74b39" fill="#ffd3ae" />;
+/** A food in the bag, shop and craft lists; a dish added later without a picture shows the soup bowl. */
+export function FoodIcon({ id, size = 30 }: { id: string; size?: number }) {
+  return <ItemIcon id={id} size={size} fallback={<Soup size={29} color="#a74b39" fill="#ffd3ae" />} />;
 }
-
-const LIFE_MATERIAL_ICONS: Record<LifeMaterialId, (p: { color: string }) => React.ReactNode> = {
-  copper_ore: (p) => <Pickaxe color={p.color} />,
-  iron_ore: (p) => <Pickaxe color={p.color} />,
-  amber_quartz: (p) => <Gem color={p.color} />,
-  sun_crystal: (p) => <Sparkles color={p.color} />,
-  pine_log: (p) => <Trees color={p.color} />,
-  oak_log: (p) => <Trees color={p.color} />,
-  amber_sap: (p) => <Droplets color={p.color} />,
-  sun_heartwood: (p) => <Sparkles color={p.color} />,
-  wheat_grain: (p) => <Wheat color={p.color} />,
-  amber_carrot: (p) => <Sprout color={p.color} />,
-  moon_berry: (p) => <Cherry color={p.color} />,
-  rabbit_fur: (p) => <Rabbit color={p.color} />,
-  sheep_wool: (p) => <Cloud color={p.color} />,
-  fresh_milk: (p) => <Milk color={p.color} />,
-  fresh_egg: (p) => <Egg color={p.color} />,
-  artisan_cheese: (p) => <CookingPot color={p.color} />,
-  golden_butter: (p) => <Sparkles color={p.color} />,
-  silver_crucian: (p) => <Fish color={p.color} />,
-  golden_carp: (p) => <Fish color={p.color} />,
-  amber_trout: (p) => <Fish color={p.color} />,
-  sun_koi: (p) => <Sparkles color={p.color} />,
-};
 
 type Section = '소비' | '재료' | '아바타';
 interface Entry {
@@ -73,23 +47,23 @@ function contents(profile: CharacterProfile, section: Section): Entry[] {
       };
     });
     const papers = PAPERS.filter(x => x.price > 0).map(x => ({
-      key: x.id, name: x.name, icon: <Mail color="#8c6d58" fill={x.color} />, kind: '편지지',
+      key: x.id, name: x.name, icon: <ItemIcon id={x.id} fallback={<Mail color="#8c6d58" fill={x.color} />} />, kind: '편지지',
       desc: '마을 왼쪽 포코 옆 우체통에서 편지를 보낼 때 1장씩 사용합니다.', count: profile.papers?.[x.id] ?? 0,
     }));
     return [...meals, ...potions, ...papers].filter(e => e.count > 0);
   }
   if (section === '재료') return [
-    { key: 'herbs', name: '여명 허브', icon: <Leaf color="#42775e" />, count: profile.herbs ?? 0, kind: '채집', desc: '요리와 물약 제작에 쓰는 약초입니다.' },
-    { key: 'wheat', name: '황금 밀', icon: <Wheat color="#b76b20" />, count: profile.wheat ?? 0, kind: '채집', desc: '크루아상과 스튜를 만드는 재료입니다.' },
-    { key: 'berries', name: '별빛 열매', icon: <Cherry color="#9c4673" />, count: profile.starBerries ?? 0, kind: '채집', desc: '허브티와 스튜에 사용합니다.' },
-    { key: 'stones', name: '강화석', icon: <Gem color="#5069a0" />, count: profile.enhanceStones ?? 0, kind: '강화', desc: '대장간에서 장비를 강화할 때 사용합니다.' },
-    { key: 'shards', name: '별조각', icon: <Star color="#997124" />, count: profile.starShards, kind: '제작', desc: '상점과 제작에서 사용할 수 있습니다.' },
+    { key: 'herbs', name: '여명 허브', icon: <ItemIcon id="herbs" />, count: profile.herbs ?? 0, kind: '채집', desc: '요리와 물약 제작에 쓰는 약초입니다.' },
+    { key: 'wheat', name: '황금 밀', icon: <ItemIcon id="wheat" />, count: profile.wheat ?? 0, kind: '채집', desc: '크루아상과 스튜를 만드는 재료입니다.' },
+    { key: 'berries', name: '별빛 열매', icon: <ItemIcon id="berries" />, count: profile.starBerries ?? 0, kind: '채집', desc: '허브티와 스튜에 사용합니다.' },
+    { key: 'stones', name: '강화석', icon: <ItemIcon id="stones" />, count: profile.enhanceStones ?? 0, kind: '강화', desc: '대장간에서 장비를 강화할 때 사용합니다.' },
+    { key: 'shards', name: '별조각', icon: <ItemIcon id="shards" />, count: profile.starShards ?? 0, kind: '제작', desc: '상점과 제작에서 사용할 수 있습니다.' },
     ...LIFE_MATERIAL_IDS.map(id => {
       const m = LIFE_MATERIALS[id];
-      const icon = LIFE_MATERIAL_ICONS[id]({ color: m.color });
+      const icon = <ItemIcon id={id} fallback={<Sparkles color={m.color} />} />;
       return { key: id, name: m.name, icon, count: profile.lifeMaterials?.[id] ?? 0, kind: m.kind, desc: m.desc };
     }),
-  ];
+  ].filter(e => e.count > 0); // 가진 재료만 칸을 차지한다
   return COSMETIC_DEFS.filter(c => isCosmeticUnlocked(profile, c.slot, c.id)).map(c => ({
     key: c.slot + '/' + c.id, name: c.name, desc: SLOT_DEFS[c.slot].label + ' 외형', cosmetic: c,
     kind: c.slot === 'weapon' ? '무기' : ['head','neck','face'].includes(c.slot) ? '액세서리' : '의상',
@@ -154,8 +128,7 @@ export function BagContents({ section, profile, clearTick = 0, onEat, onWear, on
   }, [end]);
   const remaining = Math.max(0, end - now);
   const active = remaining > 0 ? profile.activeBuff : null;
-  const all = contents(profile, section);
-  const entries = all;
+  const entries = contents(profile, section);
   const item = entries.find(e => e.key === key); // 기본 선택 없음
   const c = item?.cosmetic;
   const layers = resolveAvatarLayers(profile.appearance);
@@ -170,6 +143,7 @@ export function BagContents({ section, profile, clearTick = 0, onEat, onWear, on
       {/* 장비 탭의 "장비 보관 (n/56)" 줄과 같은 높이를 유지한다 */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-7">
         <span className="text-[12px] font-bold text-ui-text-2 tabular-nums">{section} 보관 ({entries.length}/{BAG_MAX_SLOTS})</span>
+        {section === '재료' && !entries.length && <span className="text-[12px] text-ui-text-3">보유 중인 재료가 없어요.</span>}
       </div>
       <div className={gridBox(Boolean(item))}>
         <div className={gridCols}>

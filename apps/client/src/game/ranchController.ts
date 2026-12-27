@@ -14,6 +14,7 @@ import { withParticle } from '../korean';
 import { audioManager } from './audioManager';
 import type { FieldShadows, ShadowGround } from './fieldShadows';
 import { MIRROR_LAYER } from './planarMirror';
+import type { RanchTrough3D } from './ranchTroughs';
 import { POSE_COLS, RanchFrames, RanchMarks, animalHeight, animalWidth, coatOf, spriteDefFor, type RanchMark } from './ranchSprites';
 import type { RanchDeed, RanchHost, RanchHudSnapshot, RanchMineState, RanchPetting } from './ranchTypes';
 
@@ -84,12 +85,8 @@ export interface RanchCameraFocus {
   dist: number;
 }
 
-export interface RanchTrough {
-  mesh: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
-  /** Absent when it could not be loaded. */
-  pictures: Record<'empty' | 'half' | 'full', THREE.Texture | null>;
-}
+/** A feed trough the scene built (ranchTroughs.ts). The ranch fills it and clicks it; disposing it is the ranch's job. */
+export type RanchTrough = RanchTrough3D;
 
 export interface RanchPerson {
   x: number;
@@ -396,7 +393,7 @@ export class RanchController {
     const targets: THREE.Object3D[] = [];
     for (const v of this.animals.values()) if (v.leaving === null) targets.push(v.mesh);
     for (const f of RANCH_FEED_IDS) {
-      const [trough, pile] = [this.o.troughs[f]?.mesh, this.o.piles[f]];
+      const [trough, pile] = [this.o.troughs[f]?.pickMesh, this.o.piles[f]];
       if (trough) targets.push(trough);
       if (pile) targets.push(pile);
     }
@@ -405,7 +402,7 @@ export class RanchController {
     if (!hit) return null;
     if (hit.object === this.o.dairy) return { deed: { kind: 'dairy' }, distance: hit.distance };
     for (const f of RANCH_FEED_IDS) {
-      if (hit.object === this.o.troughs[f]?.mesh) return { deed: { kind: 'pour', feed: f }, distance: hit.distance };
+      if (hit.object === this.o.troughs[f]?.pickMesh) return { deed: { kind: 'pour', feed: f }, distance: hit.distance };
       if (hit.object === this.o.piles[f]) return { deed: { kind: 'sack', feed: f }, distance: hit.distance };
     }
     const id = [...this.animals.values()].find((v) => v.mesh === hit.object)?.id;
@@ -561,7 +558,7 @@ export class RanchController {
     if (!done) return;
     audioManager.playChopHit();
     const spot = RANCH_AREA.troughs[feed];
-    for (let i = 0; i < 5; i++) this.float('spark', spot.x + (Math.random() - 0.5) * 4, 1.8, spot.z + 0.2, 0.4);
+    for (let i = 0; i < 5; i++) this.float('spark', spot.x + (Math.random() - 0.5) * 4, 0.95, spot.z + 0.2, 0.4);
     this.toast(`${RANCH_FEEDS[feed].name} ${done.added ?? 0}인분을 부었어요.${done.left ? ` 자루에 ${done.left}인분 남았어요.` : ''}`);
   }
 
@@ -843,14 +840,9 @@ export class RanchController {
     for (const f of RANCH_FEED_IDS) {
       const t = this.o.troughs[f];
       if (!t) continue;
-      const share = this.world.food[f] / ranchCapacity(this.world, f);
-      const level = share <= 0 ? 'empty' : share <= 0.5 ? 'half' : 'full';
-      const picture = t.pictures[level] ?? t.pictures.empty;
-      if (!picture || t.material.map === picture) continue;
-      t.material.map = picture;
-      // The heap makes the picture taller, not wider.
-      const img = picture.image as { width: number; height: number };
-      t.mesh.scale.y = Math.abs(t.mesh.scale.x) * (img.height / img.width);
+      const cap = ranchCapacity(this.world, f);
+      // The trough skips work itself when the share has not changed.
+      t.setFill(cap > 0 ? this.world.food[f] / cap : 0);
     }
   }
 
@@ -939,7 +931,7 @@ export class RanchController {
     for (const key of ['veggies', 'hay', 'storage'] as const) {
       const el = this.sign(key);
       const spot = key === 'storage' ? { x: RANCH_AREA.storage.x, z: RANCH_AREA.storage.z - 0.4 } : RANCH_AREA.troughs[key];
-      place(el, project(spot.x, this.o.ground(spot.x, spot.z).y + (key === 'storage' ? 1.85 : 3.1), spot.z, cssW, cssH), '-100%');
+      place(el, project(spot.x, this.o.ground(spot.x, spot.z).y + (key === 'storage' ? 1.85 : 1.55), spot.z, cssW, cssH), '-100%');
     }
   }
 
@@ -1080,6 +1072,12 @@ export class RanchController {
     for (const f of this.floaters) this.o.scene.remove(f.mesh);
     for (const el of [...this.holdEls.values(), ...this.signs.values()]) el.remove();
     this.o.scene.remove(this.ring);
+    for (const f of RANCH_FEED_IDS) {
+      const t = this.o.troughs[f];
+      if (!t) continue;
+      this.o.scene.remove(t.group);
+      t.dispose();
+    }
     for (const m of [...this.coatMats.values(), ...this.babyMats.values(), ...this.sackMats.values(), this.markMat, this.ringMat]) m.dispose();
     this.ringGeo.dispose();
     this.frames.dispose();

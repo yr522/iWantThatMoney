@@ -15,7 +15,7 @@ export * from './life.js';
 export * from './lifeMinigame.js';
 export * from './farm.js';
 export * from './ranch.js';
-export { RANCH_AREA } from './fieldMaps/ranch.js';
+export { RANCH_AREA, RANCH_TROUGH_SIZE } from './fieldMaps/ranch.js';
 export * from './crowdControl.js';
 export * from './hitbox25d.js';
 export * from './skillMarks.js';

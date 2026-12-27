@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useWindowEntry } from './windowStack';
 
 export interface ShelfEntry {
   key: string;
@@ -125,13 +126,8 @@ export const ShopParchment: React.FC<Props> = ({ currencies, tabs, activeTab, on
   }, [onClose, reduced]);
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
+  // One of the open windows: Escape (when it is the topmost) and its hotkey close it with the door animation.
+  const win = useWindowEntry(undefined, requestClose);
 
   // Tab/page change: old goods leave left while the new ones enter from the right.
   useLayoutEffect(() => {
@@ -192,11 +188,10 @@ export const ShopParchment: React.FC<Props> = ({ currencies, tabs, activeTab, on
           '--shop-img-door': `url(${ASSET_DIR}door.webp)`,
           '--shop-img-paper': `url(${ASSET_DIR}paper.webp)`,
           '--shop-img-roll': `url(${ASSET_DIR}roll.webp)`,
+          zIndex: win.zIndex,
         } as React.CSSProperties
       }
-      onClick={(e) => {
-        if (e.target === e.currentTarget) requestClose();
-      }}
+      onPointerDownCapture={win.focus}
     >
       <section className="shop-cabinet" aria-hidden={closing ? true : undefined}>
         <div className="shop-window">

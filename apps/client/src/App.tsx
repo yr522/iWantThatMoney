@@ -28,7 +28,7 @@ import type { SaveStatus } from './network/saveQueue';
 import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { ClassReselectModal } from './components/ClassReselectModal';
-import { PlazaHUD } from './components/PlazaHUD';
+import { PlazaHUD, licenseSkillOfPlace } from './components/PlazaHUD';
 import { RestaurantModal } from './components/RestaurantModal';
 import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
@@ -82,6 +82,8 @@ import { usePlayerRelations } from './app/usePlayerRelations';
 import { useQuestLog } from './app/useQuestLog';
 import { useSkillBook } from './app/useSkillBook';
 import { useStage } from './app/useStage';
+import { WindowScope, WindowStackProvider, useWindowStack } from './components/windowStack';
+import { usePlazaMenuHotkeys, type MenuOpeners } from './components/windowHotkeys';
 
 const NPC_ACTION_LABEL: Record<string, string> = {
   quest: '의뢰 보기',
@@ -136,7 +138,16 @@ interface AppProps {
   online?: OnlineStart;
 }
 
-export function App({ online }: AppProps) {
+/** The game, inside the one window stack every plaza window registers with. */
+export function App(props: AppProps) {
+  return (
+    <WindowStackProvider>
+      <GameApp {...props} />
+    </WindowStackProvider>
+  );
+}
+
+function GameApp({ online }: AppProps) {
   const session = online?.session;
   const [savedProfile, setSavedProfile] = useState<CharacterProfile | null>(() => {
     const saved = online ? null : loadProfile();
@@ -176,13 +187,22 @@ export function App({ online }: AppProps) {
   const { questProgress, setQuestProgress, questRef, reportQuest, claimableQuests } = useQuestLog(online);
 
   // Modals & UI state
+  const windows = useWindowStack();
+  /** Opens a window, or only brings it to the front when it is open already (it keeps its place and state). */
+  const showWindow = (id: string, open: () => void) => {
+    if (windows.isOpen(id)) windows.focus(id);
+    else open();
+  };
   const [initialLook, setInitialLook] = useState<{ slot: EquipSlot; appearance: AvatarAppearance }>();
+  // Every plaza window has its own open state, so any of them can be open at once (components/windowStack.tsx).
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
-  const [inventoryOpen, setInventoryOpen] = useState(false);
-  const [inventoryInitialTab, setInventoryInitialTab] = useState<'bag' | 'enhance'>('bag');
+  /** Counts "look at this in the wardrobe" requests, so an open wardrobe starts over with the new look. */
+  const [lookSeq, setLookSeq] = useState(0);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [enhanceOpen, setEnhanceOpen] = useState(false);
   const [restaurantOpen, setRestaurantOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
-  const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
+  const [craftOpen, setCraftOpen] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   /** 생활 면허첩: the licence it opens on, or null when closed (docs/31). */
@@ -545,41 +565,43 @@ export function App({ online }: AppProps) {
       setPhotoMode(false);
       switch (action) {
         case 'quest':
-          setQuestOpen(true);
+          showWindow('quest', () => setQuestOpen(true));
           break;
         case 'enhance':
-          setInventoryInitialTab('enhance');
-          setInventoryOpen(true);
+          showWindow('enhance', () => setEnhanceOpen(true));
           break;
         case 'restaurant':
-          setRestaurantOpen(true);
+          showWindow('restaurant', () => setRestaurantOpen(true));
           break;
         case 'shop':
-          setShopInitialTab('shop');
-          setShopOpen(true);
+          showWindow('shop', () => setShopOpen(true));
           break;
         case 'wardrobe':
-          setWardrobeOpen(true);
+          showWindow('wardrobe', () => setWardrobeOpen(true));
           break;
         case 'market':
-          setMarketOpen(true);
+          showWindow('dismantle', () => setMarketOpen(true));
           break;
         case 'postbox':
-          setAtPostbox(true);
-          setMailOpen(true);
+          showWindow('mail', () => {
+            setAtPostbox(true);
+            setMailOpen(true);
+          });
           break;
         case 'mail':
-          setAtPostbox(false);
-          setMailOpen(true);
+          showWindow('mail', () => {
+            setAtPostbox(false);
+            setMailOpen(true);
+          });
           break;
         case 'bossRaid':
-          setBossLobbyOpen(true);
+          showWindow('bossLobby', () => setBossLobbyOpen(true));
           break;
         case 'inn':
-          setInnOpen(true);
+          showWindow('inn', () => setInnOpen(true));
           break;
         case 'ranch':
-          ranch.setKeeperOpen(true);
+          showWindow('ranchKeeper', () => ranch.setKeeperOpen(true));
           break;
         case 'leave_mine':
           place.handleLeaveLifeField();
@@ -611,7 +633,8 @@ export function App({ online }: AppProps) {
     },
   });
 
-  // Single source of truth: any plaza window open → pause plaza input and make the HUD inert
+  // Single source of truth: any plaza window open → pause plaza field input and show the click shield.
+  // The HUD stays usable, so a second window can be opened next to the first.
   const plazaModalOpen =
     wardrobeOpen ||
     profileOpen ||
@@ -620,9 +643,11 @@ export function App({ online }: AppProps) {
     mailOpen ||
     serverOpen ||
     settingsOpen ||
-    inventoryOpen ||
+    bagOpen ||
+    enhanceOpen ||
     restaurantOpen ||
     shopOpen ||
+    craftOpen ||
     marketOpen ||
     questOpen ||
     licenseOpen !== null ||
@@ -636,34 +661,67 @@ export function App({ online }: AppProps) {
     eventOpen !== null ||
     Boolean(selectedPlayer);
   plazaModalOpenRef.current = plazaModalOpen;
+  /** Closes every plaza window at once, without their close animations. */
+  const closeAllWindows = () => {
+    setInitialLook(undefined);
+    setWardrobeOpen(false);
+    setProfileEditing(false);
+    setProfileOpen(false);
+    setNoticeOpen(false);
+    setMegaphoneOpen(false);
+    setMailOpen(false);
+    setServerOpen(false);
+    setSettingsOpen(false);
+    setBagOpen(false);
+    setEnhanceOpen(false);
+    setRestaurantOpen(false);
+    setShopOpen(false);
+    setCraftOpen(false);
+    setMarketOpen(false);
+    setQuestOpen(false);
+    setLicenseOpen(null);
+    setNpcTalk(null);
+    setSkillOpen(false);
+    setBossLobbyOpen(false);
+    setDungeonSelectOpen(false);
+    setInnOpen(false);
+    ranch.setKeeperOpen(false);
+    ranch.setDairyOpen(false);
+    setEventOpen(null);
+    setSelectedPlayer(null);
+  };
 
-  // Pause Plaza input while any modal is open, and allow Escape to close modals
+  // Pause plaza field input while any window is open. Escape is the window stack's: it closes the topmost only.
   useEffect(() => {
-    const anyModal = plazaModalOpen;
-    plazaSceneRef.current?.setInputPaused(anyModal);
-    if (!anyModal) return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setNpcTalk(null);
-        setInitialLook(undefined);
-        setWardrobeOpen(false);
-        setInventoryOpen(false);
-        setRestaurantOpen(false);
-        setShopOpen(false);
-        setMarketOpen(false);
-        setQuestOpen(false);
-        setBossLobbyOpen(false);
-        setDungeonSelectOpen(false);
-        setInnOpen(false);
-        ranch.setKeeperOpen(false);
-        ranch.setDairyOpen(false);
-        setEventOpen(null);
-        setSelectedPlayer(null);
-      }
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
+    plazaSceneRef.current?.setInputPaused(plazaModalOpen);
   }, [plazaModalOpen]);
+
+  // Menu shortcuts (windowHotkeys.ts): closed → open, behind → front, on top → close.
+  const menuOpeners: MenuOpeners = {
+    bag: { isOpen: bagOpen, open: () => setBagOpen(true) },
+    myInfo: {
+      isOpen: profileOpen,
+      open: () => setProfileOpen(true),
+      // The key closes the whole card, also while it is being edited (Escape there only goes back to the card).
+      close: () => {
+        setProfileEditing(false);
+        setProfileOpen(false);
+      },
+    },
+    skill: { isOpen: skillOpen, open: () => { markSkillsSeen(); setSkillOpen(true); } },
+    quest: { isOpen: questOpen, open: () => setQuestOpen(true) },
+    lifeLicense: { isOpen: licenseOpen !== null, open: () => setLicenseOpen(licenseSkillOfPlace(activeFieldId, innRoom !== null)) },
+    wardrobe: { isOpen: wardrobeOpen, open: () => setWardrobeOpen(true) },
+    enhance: { isOpen: enhanceOpen, open: () => setEnhanceOpen(true) },
+    shop: { isOpen: shopOpen, open: () => setShopOpen(true) },
+    craft: { isOpen: craftOpen, open: () => setCraftOpen(true) },
+    dismantle: { isOpen: marketOpen, open: () => setMarketOpen(true) },
+    mail: { isOpen: mailOpen, open: () => { setAtPostbox(false); setMailOpen(true); } },
+    event: { isOpen: eventOpen !== null, open: () => setEventOpen(PLAZA_EVENTS[0].id) },
+    notice: { isOpen: noticeOpen, open: () => setNoticeOpen(true) },
+    settings: { isOpen: settingsOpen, open: () => setSettingsOpen(true) },
+  };
+  usePlazaMenuHotkeys(Boolean(profile) && screen === 'plaza' && !photoMode, menuOpeners);
 
   // Live-update Plaza avatar when appearance/level changes without remounting PixiJS!
   useEffect(() => {
@@ -867,10 +925,6 @@ export function App({ online }: AppProps) {
         {profile && (
           <>
         {screen === 'plaza' && !photoMode && (
-          <div
-            className="contents"
-            inert={plazaModalOpen ? true : undefined}
-          >
           <PlazaHUD
             profile={profile}
             onlineCount={onlineCount}
@@ -887,44 +941,38 @@ export function App({ online }: AppProps) {
             mailNotification={!!offlineReward || !profile.claimedMailIds?.includes(WELCOME_MAIL.id) || !!profile.letters?.some(l => !l.claimed && l.items.length)}
             onSendChat={handleSendChat}
             onEmote={handleEmote}
-            onOpenWardrobe={() => setWardrobeOpen(true)}
-            onOpenInventory={() => {
-              setInventoryInitialTab('bag');
-              setInventoryOpen(true);
+            onOpenWardrobe={() => showWindow('wardrobe', () => setWardrobeOpen(true))}
+            onOpenInventory={() => showWindow('bag', () => setBagOpen(true))}
+            onOpenEnhance={() => showWindow('enhance', () => setEnhanceOpen(true))}
+            onOpenShop={() => showWindow('shop', () => setShopOpen(true))}
+            onOpenCraft={() => showWindow('craft', () => setCraftOpen(true))}
+            onOpenMarket={() => showWindow('dismantle', () => setMarketOpen(true))}
+            onOpenQuests={() => showWindow('quest', () => setQuestOpen(true))}
+            onOpenSkills={() => showWindow('skill', () => { markSkillsSeen(); setSkillOpen(true); })}
+            onOpenEvents={(id) => {
+              // Another event than the open one opens anew on that event (EventModal is keyed by it).
+              setEventOpen(id ?? eventOpen ?? PLAZA_EVENTS[0].id);
+              windows.focus('event');
             }}
-            onOpenEnhance={() => {
-              setInventoryInitialTab('enhance');
-              setInventoryOpen(true);
-            }}
-            onOpenShop={() => {
-              setShopInitialTab('shop');
-              setShopOpen(true);
-            }}
-            onOpenCraft={() => {
-              setShopInitialTab('craft');
-              setShopOpen(true);
-            }}
-            onOpenMarket={() => setMarketOpen(true)}
-            onOpenQuests={() => setQuestOpen(true)}
-            onOpenSkills={() => { markSkillsSeen(); setSkillOpen(true); }}
-            onOpenEvents={(id) => setEventOpen(id ?? PLAZA_EVENTS[0].id)}
-            onOpenProfile={() => setProfileOpen(true)}
+            onOpenProfile={() => showWindow('myInfo', () => setProfileOpen(true))}
             noticeUnread={board.unread}
-            onOpenNotice={() => setNoticeOpen(true)}
-            onOpenMegaphone={session?.gm ? () => setMegaphoneOpen(true) : undefined}
-            onOpenMail={() => { setAtPostbox(false); setMailOpen(true); }}
-            onOpenServer={() => setServerOpen(true)}
+            onOpenNotice={() => showWindow('notice', () => setNoticeOpen(true))}
+            onOpenMegaphone={session?.gm ? () => showWindow('megaphone', () => setMegaphoneOpen(true)) : undefined}
+            onOpenMail={() => showWindow('mail', () => { setAtPostbox(false); setMailOpen(true); })}
+            onOpenServer={() => showWindow('server', () => setServerOpen(true))}
             onCheat={() => {
               if (mayStartHunt()) startDungeon('zone5_iris', undefined, masterPreview(profile));
             }}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => showWindow('settings', () => setSettingsOpen(true))}
             onOpenPhotoMode={() => {
+              // Photo mode shows the field alone: open windows close first.
+              closeAllWindows();
               setPhotoMode(true);
               plazaSceneRef.current?.setZoom(1.25);
             }}
             hunt={hunt}
             onEnterDungeon={handleEnterDungeon}
-            onOpenBossRaid={() => setBossLobbyOpen(true)}
+            onOpenBossRaid={() => showWindow('bossLobby', () => setBossLobbyOpen(true))}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             activeFieldId={activeFieldId}
             miningHud={place.miningHud}
@@ -939,13 +987,16 @@ export function App({ online }: AppProps) {
             getMinimap={() => plazaSceneRef.current?.getMinimap() ?? null}
             onEnterLifeField={place.handleEnterLifeField}
             onLeaveMine={place.handleLeaveLifeField}
-            onOpenLicense={setLicenseOpen}
+            onOpenLicense={(skill) => {
+              // Another licence than the open one opens the book anew on it (LifeLicenseModal is keyed by it).
+              setLicenseOpen(skill);
+              windows.focus('lifeLicense');
+            }}
             onTriggerMine={() => plazaSceneRef.current?.triggerMineAction?.()}
             onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
             onTriggerFishing={() => plazaSceneRef.current?.triggerFishingAction?.()}
             onCancelFishing={() => plazaSceneRef.current?.cancelFishing?.()}
           />
-          </div>
         )}
 
         {screen === 'plaza' && photoMode && (
@@ -1009,10 +1060,17 @@ export function App({ online }: AppProps) {
         )}
       </div>
 
-      {/* Boss Raid Lobby Modal */}
+      {/* One shared shield under all windows (z 50+) and the HUD (z 20), above the field: a press on the empty
+          background neither walks on the field nor closes a window. Windows close only by ×, Escape or their key. */}
+      {profile && screen === 'plaza' && plazaModalOpen && (
+        <div aria-hidden className="fixed inset-0 z-10 bg-[color-mix(in_srgb,var(--theme-sub)_18%,transparent)]" />
+      )}
+
+      {/* Plaza windows. Each one registers in the window stack under its WindowScope id (windowHotkeys.ts ids). */}
       {profile && (
         <>
       {dungeonSelectOpen && (
+        <WindowScope id="dungeonSelect">
         <DungeonSelectModal
           playerLevel={profile.level}
           combatPower={computeCombatPower(profile)}
@@ -1030,6 +1088,7 @@ export function App({ online }: AppProps) {
           onCancelMatch={hunting.cancelMatch}
           onClose={() => setDungeonSelectOpen(false)}
         />
+        </WindowScope>
       )}
 
       {ranch.alert && <div key={ranch.alert.id} className="rn-alert" role="alert">{ranch.alert.text}</div>}
@@ -1042,6 +1101,7 @@ export function App({ online }: AppProps) {
         />
       )}
       {ranch.dairyOpen && (
+        <WindowScope id="ranchDairy">
         <RanchCheeseModal
           profile={profile}
           mirror={ranch.mirror}
@@ -1049,8 +1109,10 @@ export function App({ online }: AppProps) {
           mayAct={() => mayDo('ranch')}
           onClose={() => ranch.setDairyOpen(false)}
         />
+        </WindowScope>
       )}
       {ranch.keeperOpen && (
+        <WindowScope id="ranchKeeper">
         <RanchKeeperModal
           profile={profile}
           mirror={ranch.mirror}
@@ -1058,9 +1120,11 @@ export function App({ online }: AppProps) {
           mayAct={() => mayDo('ranch')}
           onClose={() => ranch.setKeeperOpen(false)}
         />
+        </WindowScope>
       )}
 
       {innOpen && (
+        <WindowScope id="inn">
         <InnModal
           selfId={profile.id}
           online={Boolean(session)}
@@ -1078,9 +1142,11 @@ export function App({ online }: AppProps) {
           }}
           onClose={() => setInnOpen(false)}
         />
+        </WindowScope>
       )}
 
       {bossLobbyOpen && (
+        <WindowScope id="bossLobby">
         <BossLobby
           bossId={selectedBossId}
           rewardTaken={!canClaimWeeklyReward(profile.raidRewardWeeks?.[selectedBossId])}
@@ -1097,41 +1163,51 @@ export function App({ online }: AppProps) {
             setScreen('boss');
           }}
         />
+        </WindowScope>
       )}
 
-      {/* Modals */}
       {wardrobeOpen && (
+        <WindowScope id="wardrobe">
         <WardrobeModal
+          key={lookSeq}
           profile={profile}
           initialLook={initialLook}
           onClose={() => { setInitialLook(undefined); setWardrobeOpen(false); }}
           onSave={handleSaveWardrobe}
         />
+        </WindowScope>
       )}
 
-      {inventoryOpen && (
-        <InventoryModal
-          initialTab={inventoryInitialTab}
-          onEat={(id, qty, replace) => handleMeal('eat', id, qty, replace)}
-          onWear={appearance => handleSaveWardrobe(appearance, false)}
-          onLook={(slot, appearance) => {
-            setInventoryOpen(false);
-            setInitialLook({ slot, appearance });
-            setWardrobeOpen(true);
-          }}
-          profile={profile}
-          onClose={() => setInventoryOpen(false)}
-          onEquip={handleEquipItem}
-          onUnequip={handleUnequipSlot}
-          onAutoEquip={handleAutoEquip}
-          onEnhance={handleEnhanceItem}
-          onDismantleItem={handleDismantleItem}
-          onBulkDismantle={handleBulkDismantle}
-          onToggleAutoDismantle={handleToggleAutoDismantle}
-        />
+      {(['bag', 'enhance'] as const).map((tab) =>
+        (tab === 'bag' ? bagOpen : enhanceOpen) ? (
+          <WindowScope key={tab} id={tab}>
+          <InventoryModal
+            initialTab={tab}
+            onEat={(id, qty, replace) => handleMeal('eat', id, qty, replace)}
+            onWear={appearance => handleSaveWardrobe(appearance, false)}
+            onLook={(slot, appearance) => {
+              // The item is shown on the character in the wardrobe; an open wardrobe starts over with it.
+              (tab === 'bag' ? setBagOpen : setEnhanceOpen)(false);
+              setInitialLook({ slot, appearance });
+              setLookSeq((n) => n + 1);
+              setWardrobeOpen(true);
+            }}
+            profile={profile}
+            onClose={() => (tab === 'bag' ? setBagOpen : setEnhanceOpen)(false)}
+            onEquip={handleEquipItem}
+            onUnequip={handleUnequipSlot}
+            onAutoEquip={handleAutoEquip}
+            onEnhance={handleEnhanceItem}
+            onDismantleItem={handleDismantleItem}
+            onBulkDismantle={handleBulkDismantle}
+            onToggleAutoDismantle={handleToggleAutoDismantle}
+          />
+          </WindowScope>
+        ) : null,
       )}
 
       {restaurantOpen && (
+        <WindowScope id="restaurant">
         <RestaurantModal profile={profile} onClose={() => setRestaurantOpen(false)}
           mayCook={() => mayDo('craft')}
           finish={(id) => {
@@ -1140,31 +1216,39 @@ export function App({ online }: AppProps) {
             return true;
           }}
         />
+        </WindowScope>
       )}
-      {shopOpen && (
-        <ShopCraftModal
-          initialTab={shopInitialTab}
-          profile={profile}
-          onClose={() => setShopOpen(false)}
-          onBuyItem={handleBuyItem}
-          onBuyPotion={handleBuyPotion}
-          onCraftPotion={handleCraftPotion}
-          onGather={handleGatherMaterials}
-          onBuyPaper={id => mayDo('shop') && setProfile(prev => prev && buyPaper(prev, id))}
-          onCookFood={handleCookFood}
-          onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
-        />
+      {(['shop', 'craft'] as const).map((tab) =>
+        (tab === 'shop' ? shopOpen : craftOpen) ? (
+          <WindowScope key={tab} id={tab}>
+          <ShopCraftModal
+            initialTab={tab}
+            profile={profile}
+            onClose={() => (tab === 'shop' ? setShopOpen : setCraftOpen)(false)}
+            onBuyItem={handleBuyItem}
+            onBuyPotion={handleBuyPotion}
+            onCraftPotion={handleCraftPotion}
+            onGather={handleGatherMaterials}
+            onBuyPaper={id => mayDo('shop') && setProfile(prev => prev && buyPaper(prev, id))}
+            onCookFood={handleCookFood}
+            onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
+          />
+          </WindowScope>
+        ) : null,
       )}
 
       {marketOpen && (
+        <WindowScope id="dismantle">
         <SellGearModal
           profile={profile}
           onClose={() => setMarketOpen(false)}
           onSellEquipment={handleSellEquipment}
         />
+        </WindowScope>
       )}
 
-      {skillOpen && profile && (
+      {skillOpen && (
+        <WindowScope id="skill">
         <SkillModal
           profile={profile}
           newSkillIds={skillModalNewIds}
@@ -1173,9 +1257,11 @@ export function App({ online }: AppProps) {
           onEquipAuto={handleEquipAutoSkill}
           onAdvanceClass={handleAdvanceClass}
         />
+        </WindowScope>
       )}
 
       {npcTalk && (
+        <WindowScope id="npc">
         <NpcDialog
           key={npcTalk.id}
           talk={npcTalk}
@@ -1186,22 +1272,29 @@ export function App({ online }: AppProps) {
             plazaSceneRef.current?.triggerTownAction?.(act as never);
           }}
         />
+        </WindowScope>
       )}
 
-      {questOpen && (        <QuestModal
+      {questOpen && (
+        <WindowScope id="quest">
+        <QuestModal
           worldLight={worldLight}
           questState={questProgress}
-          nickname={profile?.nickname ?? ''}
+          nickname={profile.nickname}
           onClose={() => setQuestOpen(false)}
           onClaim={handleClaimQuest}
         />
+        </WindowScope>
       )}
 
-      {licenseOpen && profile && (
-        <LifeLicenseModal profile={profile} initialSkill={licenseOpen} onClose={() => setLicenseOpen(null)} />
+      {licenseOpen && (
+        <WindowScope id="lifeLicense">
+        <LifeLicenseModal key={licenseOpen} profile={profile} initialSkill={licenseOpen} onClose={() => setLicenseOpen(null)} />
+        </WindowScope>
       )}
 
       {eventOpen && (
+        <WindowScope id="event">
         <EventModal
           key={eventOpen}
           profile={profile}
@@ -1209,9 +1302,12 @@ export function App({ online }: AppProps) {
           onClose={() => setEventOpen(null)}
           onClaimAttendance={handleClaimAttendance}
         />
+        </WindowScope>
       )}
 
+      {/* The card and its edit window are one window (`myInfo`): only one of them is mounted at a time. */}
       {profileOpen && !profileEditing && (
+        <WindowScope id="myInfo">
         <MyInfoModal
           profile={profile}
           onClose={() => setProfileOpen(false)}
@@ -1219,19 +1315,30 @@ export function App({ online }: AppProps) {
           onOpenLicense={(skill) => {
             setProfileOpen(false);
             setLicenseOpen(skill);
+            windows.focus('lifeLicense');
           }}
         />
+        </WindowScope>
       )}
       {profileOpen && profileEditing && (
+        <WindowScope id="myInfo">
         <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />
+        </WindowScope>
       )}
 
       {noticeOpen && (
+        <WindowScope id="notice">
         <NoticeModal notices={board.notices} failed={board.failed} refresh={board.refresh} markRead={board.markRead} session={session} onClose={() => setNoticeOpen(false)} />
+        </WindowScope>
       )}
-      {megaphoneOpen && session && <MegaphoneModal nickname={profile.nickname} onSend={session.callOut} onClose={() => setMegaphoneOpen(false)} />}
+      {megaphoneOpen && session && (
+        <WindowScope id="megaphone">
+        <MegaphoneModal nickname={profile.nickname} onSend={session.callOut} onClose={() => setMegaphoneOpen(false)} />
+        </WindowScope>
+      )}
 
       {mailOpen && (
+        <WindowScope id="mail">
         <PostOffice
           profile={profile}
           compose={atPostbox}
@@ -1244,18 +1351,22 @@ export function App({ online }: AppProps) {
           onClaimWelcome={handleClaimWelcomeMail}
           onClose={() => setMailOpen(false)}
         />
+        </WindowScope>
       )}
 
       {serverOpen && (
+        <WindowScope id="server">
         <ServerModal
           currentChannel={currentChannel}
           counts={channelCounts}
           onChangeChannel={(ch) => netRef.current?.changeChannel(ch)}
           onClose={() => setServerOpen(false)}
         />
+        </WindowScope>
       )}
 
       {settingsOpen && (
+        <WindowScope id="settings">
         <SettingsModal
           sfxOn={sfxOn}
           showFps={showFps}
@@ -1273,9 +1384,11 @@ export function App({ online }: AppProps) {
           onToggleSfx={() => setSfxOn(audioManager.toggleSfx())}
           onClose={() => setSettingsOpen(false)}
         />
+        </WindowScope>
       )}
 
       {selectedPlayer && (
+        <WindowScope id="playerProfile">
         <PlayerProfileModal
           target={selectedPlayer}
           myCombatPower={computeCombatPower(profile)}
@@ -1286,6 +1399,7 @@ export function App({ online }: AppProps) {
           onReport={session ? (target, reason) => session.report(target.id, reason) : undefined}
           onBlock={handleBlockPlayer}
         />
+        </WindowScope>
       )}
         </>
       )}

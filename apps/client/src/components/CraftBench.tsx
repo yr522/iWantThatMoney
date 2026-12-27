@@ -14,6 +14,8 @@ export interface CraftBenchCost {
   have: number;
   need: number;
   unit?: string;
+  /** Picture of the material, before its label. */
+  icon?: React.ReactNode;
 }
 
 interface Props {
@@ -68,7 +70,7 @@ export const CraftBench: React.FC<Props> = ({ entries, selectedIndex, onSelect, 
         <div className="text-[12px] font-bold text-[#4A453D] mb-1.5">{costTitle}</div>
         {costs.map((c) => (
           <div key={c.label} className="flex items-center justify-between py-1.5 border-t border-[#E3DCCD]">
-            <span className="text-[#4A453D] font-semibold">{c.label}</span>
+            <span className="text-[#4A453D] font-semibold flex items-center gap-1.5">{c.icon}{c.label}</span>
             <span className={c.have >= c.need ? 'font-extrabold' : 'font-extrabold text-[#B5483F]'}>
               {c.have.toLocaleString()} / {c.need.toLocaleString()}
               {c.unit ? ` ${c.unit}` : ''}

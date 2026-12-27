@@ -36,7 +36,7 @@ export const QuestModal: React.FC<Props> = ({ worldLight, questState, nickname, 
   const [period, setPeriod] = useState<QuestPeriod>('daily');
   const [selected, setSelected] = useState<Record<QuestPeriod, number>>({ daily: 0, weekly: 0 });
   const [stamp, setStamp] = useState<{ id: string; phase: 'sign' | 'seal' } | null>(null);
-  const { stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook } =
+  const { stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook, zIndex, focus } =
     useLedgerBook(onClose);
   const sheetRef = useRef<HTMLDivElement>(null);
   const signRef = useRef<HTMLSpanElement>(null);
@@ -126,8 +126,8 @@ export const QuestModal: React.FC<Props> = ({ worldLight, questState, nickname, 
   const pct = Math.min(100, Math.round((worldLight / 10000) * 100));
 
   return (
-    <div className="ql-root" ref={rootRef} style={rootStyle} role="dialog" aria-modal="true" aria-label="퀘스트 장부">
-      <div className={cls} ref={stageRef} style={{ '--zoom': zoom } as React.CSSProperties}>
+    <div className="ql-root" ref={rootRef} style={{ ...rootStyle, zIndex }} role="dialog" aria-modal="true" aria-label="퀘스트 장부">
+      <div className={cls} ref={stageRef} style={{ '--zoom': zoom } as React.CSSProperties} onPointerDownCapture={focus}>
         <div className="ql-book" ref={bookRef}>
           <nav className="ql-periods" aria-label="의뢰 기간">
             {PERIODS.map((p) => (

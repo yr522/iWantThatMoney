@@ -31,6 +31,7 @@
     "images": "node scripts/optimize-images.mjs",
     "draw:ranch-animals": "node scripts/draw-ranch-animals.mjs",
     "draw:dairy-kitchen": "node scripts/draw-dairy-kitchen.mjs",
+    "draw:item-icons": "node scripts/draw-item-icons.mjs",
     "deploy:private": "node scripts/private-deploy.mjs",
     "worker": "npx --yes wrangler@4.173.1 --config deploy/cloudflare/wrangler.jsonc"
   },

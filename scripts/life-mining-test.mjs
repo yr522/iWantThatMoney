@@ -197,7 +197,7 @@ check('the chances shown on the card match what the rolls really give', () => {
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'salt', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -356,7 +356,7 @@ check('rollOreNodeDrops is deterministic and only yields valid items', () => {
 
 check('rollOreVeinTier keeps every tier reachable and shifts gently with level', () => {
   const tally = (lv) => {
-    const counts = { copper_vein: 0, iron_vein: 0, quartz_vein: 0 };
+    const counts = { copper_vein: 0, salt_vein: 0, iron_vein: 0, quartz_vein: 0 };
     const rng = seeded(99);
     for (let i = 0; i < 20000; i++) counts[rollOreVeinTier(lv, rng)]++;
     return counts;
@@ -366,7 +366,7 @@ check('rollOreVeinTier keeps every tier reachable and shifts gently with level',
   for (const c of [low, high]) for (const tier of Object.keys(c)) assert.ok(c[tier] > 0, tier);
   assert.ok(high.copper_vein < low.copper_vein);
   assert.ok(high.quartz_vein > low.quartz_vein);
-  assert.ok(Math.abs(low.copper_vein / 20000 - 0.6) < 0.03);
+  assert.ok(Math.abs(low.copper_vein / 20000 - 0.45) < 0.03);
   assert.equal(rollOreVeinTier(Number.NaN, () => 0), 'copper_vein');
   assert.equal(rollOreVeinTier(1, () => 0.999999), 'quartz_vein');
 });
@@ -374,14 +374,14 @@ check('rollOreVeinTier keeps every tier reachable and shifts gently with level',
 // ── Logging (벌목) ──
 const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
-const ORE_TIER_IDS = ['copper_vein', 'iron_vein', 'quartz_vein'];
+const ORE_TIER_IDS = ['copper_vein', 'salt_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 21);
+check('LIFE_MATERIALS holds 5 mining + 4 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 22);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '목축').length, 6);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
-  assert.equal(byKind('채광').length, 4);
+  assert.equal(byKind('채광').length, 5);
   assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'sun_heartwood']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
@@ -392,7 +392,7 @@ check('LIFE_MATERIALS holds 4 mining + 4 logging + 3 farming + 4 fishing + 6 ran
 
 check('LOGGING_TREES and GATHER_NODES are consistent', () => {
   assert.deepEqual(Object.keys(LOGGING_TREES), TREE_TIERS);
-  assert.equal(Object.keys(GATHER_NODES).length, 6);
+  assert.equal(Object.keys(GATHER_NODES).length, 7);
   for (const t of TREE_TIERS) {
     const d = GATHER_NODES[t];
     assert.equal(d.id, t);

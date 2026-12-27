@@ -90,6 +90,8 @@ export interface FieldFloorLayout {
   gatherZones?: readonly FieldGatherZone[];
   plots?: readonly FieldPoint[];
   props?: readonly { k: string; x: number; z: number; flip?: boolean }[];
+  /** Solid boxes with no picture, for things the scene builds itself (metres, local coordinates, half sizes). */
+  boxes?: readonly { id: string; x: number; z: number; halfX: number; halfZ: number }[];
   lights?: readonly FieldLightDef[];
   particles?: readonly string[];
 }
@@ -397,6 +399,13 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
       x: Math.round(((r.x0 + r.x1) / 2 + f.def.originX) * units), z: Math.round(((r.z0 + r.z1) / 2 + f.def.originZ) * units),
       halfX: Math.round(((r.x1 - r.x0) / 2) * units) + FENCE_HALF, halfZ: Math.round(((r.z1 - r.z0) / 2) * units) + FENCE_HALF,
     }));
+    for (const b of f.def.boxes ?? []) {
+      colliders.push({
+        id: `${f.def.id}_${b.id}`,
+        x: Math.round((b.x + f.def.originX) * units), z: Math.round((b.z + f.def.originZ) * units),
+        halfX: Math.round(b.halfX * units), halfZ: Math.round(b.halfZ * units),
+      });
+    }
     (f.def.props ?? []).forEach((p, n) => {
       const kind = kinds.get(p.k);
       if (!kind) throw new Error(`[fieldLayout] unknown prop kind "${p.k}" on floor "${f.def.id}"`);

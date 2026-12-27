@@ -5,23 +5,23 @@
   position:absolute; inset:0 0 0 auto; width:43%; overflow:auto;
   background: repeating-linear-gradient(0deg, transparent 0 26px, #cda8751a 26px 27px), #fff7e6;
   border-left: 4px double #bc925d; box-shadow:-6px 0 16px #35170c55;
-  padding: 22px; display:flex; flex-direction:column; gap:11px;
+  padding: 16px 20px; display:flex; flex-direction:column; gap:8px;
 }
 .rt-menu > * { flex-shrink:0; }
 .rt-heading,.rt-label,.rt-item,.rt-tabs button,.rt-item b,.rt-back,.rt-instruction { display:flex; align-items:center; gap:7px; }
 .rt-heading { font:700 21px/1.3 var(--font-kopub); }
 .rt-tabs { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
-.rt-tabs button { background:#fffaf0; border:1px solid #cfbda7; border-radius:5px; font-size:14px; font-weight:700; justify-content:center; min-height:52px; cursor:pointer; }
+.rt-tabs button { background:#fffaf0; border:1px solid #cfbda7; border-radius:5px; font-size:14px; font-weight:700; justify-content:center; min-height:46px; cursor:pointer; }
 .rt-tabs button:hover { border-color:#9e4428; }
 .rt-tabs button[aria-pressed=true] { color:#fff9e9; border-color:#70241f; background:#923027; }
 .rt-effect { color:#94402a; text-align:center; font-size:14px; font-weight:700; }
 .rt-label { justify-content:space-between; font-weight:800; font-size:15px; border-bottom:1px solid #c7ad89; padding:5px 0; }
 .rt-menu small { display:block; color:#765e48; font-size:12px; font-weight:500; }
-.rt-item { font-size:15px; font-weight:700; gap:12px; line-height:1.5; }
+.rt-item { font-size:15px; font-weight:700; gap:12px; line-height:1.3; }
 .rt-item > svg { color:#a56624; }
 .rt-item b { margin-left:auto; color:#346345; font-size:14px; font-variant-numeric:tabular-nums; }
 .rt-item b[data-short=true] { color:#af2e25; }
-.rt-method { margin:auto 0 0; border-top:1px solid #c7ad89; padding-top:12px; text-align:center; font-size:13px; font-weight:700; word-break:keep-all; }
+.rt-method { margin:auto 0 0; border-top:1px solid #c7ad89; padding-top:8px; text-align:center; font-size:13px; font-weight:700; word-break:keep-all; }
 .rt-start { width:100%; min-height:46px; font-weight:800; }
 .rt-menu .rt-help { text-align:center; line-height:1.45; word-break:keep-all; }
 .rt-back,.rt-instruction { position:absolute; color:#fff8e4; background:#392118ee; border:1px solid #e3b873; box-shadow:0 2px 6px #29160d66; border-radius:5px; }

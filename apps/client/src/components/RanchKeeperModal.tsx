@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CookingPot, Sparkles } from 'lucide-react';
 import {
   LIFE_MATERIALS, LIFE_MATERIAL_MAX_STACK, RANCH_DEATH_MS, RANCH_FEEDS, RANCH_GOODS, RANCH_HARVESTS, RANCH_MATURE_RATIO, RANCH_MAX_PER_PLAYER, RANCH_MAX_TOTAL, RANCH_NAME_MAX,
   RANCH_SPECIES, RANCH_SPECIES_IDS, RANCH_STAGE_NAMES, normalizeRanchName, ranchBuyRefusal, ranchHarvestsLeft, ranchHarvestsText, ranchStage,
@@ -11,6 +10,7 @@ import { coatOf } from '../game/ranchSprites';
 import type { RanchActionBody, RanchActionName, RanchBackend } from '../game/ranchTypes';
 import { particle, withParticle } from '../korean';
 import { DraggableModalShell } from './DraggableModalShell';
+import { hasItemIcon, ItemIcon } from './ItemIcon';
 import { AnimalFace } from './RanchHud';
 import { useNow } from './time';
 
@@ -27,11 +27,10 @@ type Tab = (typeof TABS)[number];
 
 const minutes = (ms: number) => `${Math.round((ms / 60_000) * 10) / 10}분`;
 
-/** The animal a good comes from, or what the dairy makes it with. */
+/** The good itself, so the sell list shows what is being sold; the animal it came from falls back to its face. */
 const GoodIcon: React.FC<{ good: RanchGood }> = ({ good }) => {
-  if ('species' in good.from) return <AnimalFace species={good.from.species} />;
-  const { color } = LIFE_MATERIALS[good.material];
-  return <i className="rk-good">{good.material === 'golden_butter' ? <Sparkles color={color} /> : <CookingPot color={color} />}</i>;
+  if (!hasItemIcon(good.material) && 'species' in good.from) return <AnimalFace species={good.from.species} />;
+  return <i className="rk-good"><ItemIcon id={good.material} size={26} /></i>;
 };
 
 const when = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });

@@ -1,6 +1,7 @@
 /** Pictures of the ranch animals and the marks over their heads. The sheets come from scripts/draw-ranch-animals.mjs. */
 import * as THREE from 'three';
 import { RANCH_FEED_IDS, RANCH_SPECIES_IDS, ranchRoll, ranchStageScale, type RanchFeedId, type RanchSpeciesId, type RanchStage } from '@moratorium/shared';
+import { TROUGH_PIECE_FILES } from './ranchTroughs';
 
 const DIR = './assets/maps/solaris_ranch';
 
@@ -47,7 +48,6 @@ export const animalWidth = (species: RanchSpeciesId, stage: RanchStage = 'adult'
   const def = spriteDefFor(species, stage);
   return def.w * def.dot * ranchStageScale(stage);
 };
-export const troughPicture = (feed: RanchFeedId, level: 'empty' | 'half' | 'full') => `${DIR}/trough_${feed}_${level}.webp`;
 export const sackPicture = (feed: RanchFeedId) => `${DIR}/sack_${feed}.webp`;
 
 export const DAIRY_PICTURES = ['plaster', 'stone', 'floor', 'beam', 'view', 'top', 'herbs', 'garlic', 'daisies', 'ladle', 'flames', 'knife', 'scoop', 'hand', 'puff'] as const;
@@ -58,7 +58,8 @@ export const dairyPicture = (id: DairyPictureId | 'cheese' | 'butter') => `${DIR
 /** Everything the ranch shows besides the props of its map. */
 export const ranchPictures = () => [
   ...RANCH_SPECIES_IDS.flatMap((s) => [animalSheet(s), animalSheet(s, 'baby')]),
-  ...RANCH_FEED_IDS.flatMap((f) => [sackPicture(f), troughPicture(f, 'half'), troughPicture(f, 'full')]),
+  ...RANCH_FEED_IDS.map(sackPicture),
+  ...Object.values(TROUGH_PIECE_FILES),
   ...DAIRY_PICTURES.map(dairyPicture), dairyPicture('cheese'), dairyPicture('butter'),
 ];
 

@@ -16,6 +16,8 @@ import type { RanchBackend } from '../game/ranchTypes';
 import { withParticle } from '../korean';
 import { DraggableModalShell } from './DraggableModalShell';
 import { useNow } from './time';
+import { isTypingTarget } from './windowHotkeys';
+import { useScopeTopRef } from './windowStack';
 
 interface Props {
   profile: CharacterProfile;
@@ -66,6 +68,8 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   const grip = useRef({ x: 0, y: 0 });
   const pointer = useRef<number | null>(null);
   const alive = useRef(true);
+  /** Space and Z work the bench only while this is the topmost window. */
+  const onTop = useScopeTopRef();
 
   useEffect(() => {
     alive.current = true;
@@ -181,7 +185,8 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
 
   // Space does what the step asks for; Space or Z stirs. Registered once for the window's lifetime.
   useEffect(() => {
-    const ours = (e: KeyboardEvent) => game.current !== null && (e.code === 'Space' || e.code === 'KeyZ');
+    const ours = (e: KeyboardEvent) =>
+      game.current !== null && (e.code === 'Space' || e.code === 'KeyZ') && onTop.current && !isTypingTarget(e.target);
     const onDown = (e: KeyboardEvent) => {
       if (!ours(e)) return;
       e.preventDefault();
@@ -197,7 +202,8 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
       else keys.current.pickUp();
     };
     const onUp = (e: KeyboardEvent) => {
-      if (!ours(e)) return;
+      // A release always counts, even when another window came to the front meanwhile: the flame must go out.
+      if (game.current === null || (e.code !== 'Space' && e.code !== 'KeyZ')) return;
       e.preventDefault();
       if (e.code === 'Space') letGo();
     };

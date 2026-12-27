@@ -108,7 +108,7 @@ const LadderRow: React.FC<{ m: LifeLicenseMilestoneDef; state: RowState }> = ({ 
 
 export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClose }) => {
   const [skill, setSkill] = useState<LifeSkillId>(initialSkill);
-  const { stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook } =
+  const { stage, stageClass, zoom, rootRef, stageRef, bookRef, hingeRef, strapRef, busyRef, openedRef, flipPages, closeBook, zIndex, focus } =
     useLedgerBook(onClose);
   const signRef = useRef<HTMLSpanElement>(null);
 
@@ -140,8 +140,8 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
   };
 
   return (
-    <div className="ql-root ll-root" ref={rootRef} style={ledgerRootStyle()} role="dialog" aria-modal="true" aria-label="생활 면허첩">
-      <div className={stageClass} ref={stageRef} style={{ '--zoom': zoom } as React.CSSProperties}>
+    <div className="ql-root ll-root" ref={rootRef} style={{ ...ledgerRootStyle(), zIndex }} role="dialog" aria-modal="true" aria-label="생활 면허첩">
+      <div className={stageClass} ref={stageRef} style={{ '--zoom': zoom } as React.CSSProperties} onPointerDownCapture={focus}>
         <div className="ql-book" ref={bookRef}>
           {/* ── Right page: Concept 5 — perks + 7-step vertical seal ladder ── */}
           <div className="ql-right ql-leaf" inert={!stage.ready}>

@@ -8,7 +8,8 @@
 .ql-root {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 50; /* the window stack sets the real one inline */
+  pointer-events: none; /* one of several windows: only the book takes presses */
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -18,17 +19,8 @@
 .ql-root *,
 .ql-root *::before,
 .ql-root *::after { box-sizing: border-box; }
-.ql-root::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse, #32233244, #130d1ba8);
-  backdrop-filter: blur(2px);
-  opacity: 0;
-  transition: opacity 0.23s;
-  pointer-events: none;
-}
-.ql-root.ql-visible::before { opacity: 1; }
+/* No dark blurred backdrop of its own: other windows stay readable under the book, and App's one shared
+   shield behind all windows dims the field. */
 .ql-root :where(button) { cursor: pointer; color: inherit; font: inherit; border: 0; background: none; padding: 0; }
 .ql-root button:hover { filter: brightness(1.14); }
 .ql-root button:focus-visible { outline: 3px solid #c88b43; }
@@ -37,6 +29,7 @@
 
 .ql-stage {
   position: absolute;
+  pointer-events: auto;
   width: 1000px;
   height: 622px;
   perspective: 2000px;

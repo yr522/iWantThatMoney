@@ -1,5 +1,6 @@
 import type { RaidRankEntry } from './BossRaidHUD';
 import { BOSS_ROSTER, RARITY_META, RAID_REWARD, type BossId } from '@moratorium/shared';
+import { useWindowEntry } from './windowStack';
 
 /** Choosing a weekly boss before the raid. */
 interface BossLobbyProps {
@@ -17,9 +18,11 @@ interface BossLobbyProps {
 }
 
 export function BossLobby({ bossId, rewardTaken, leaderboard, online, companion, onSelect, onCompanion, onClose, onStart }: BossLobbyProps) {
+  const win = useWindowEntry(undefined, onClose);
   return (
-    <div className="fixed inset-0 z-50 bg-[#121420]/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="fantasy-panel w-full max-w-lg p-5 space-y-4">
+    // One of several windows: the layer lets presses through; only the panel takes them.
+    <div className="pointer-events-none fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: win.zIndex }}>
+      <div className="fantasy-panel pointer-events-auto w-full max-w-lg p-5 space-y-4" onPointerDownCapture={win.focus}>
         <div className="flex items-center justify-between border-b border-[#C2B59D] pb-2.5">
           <div>
             <div className="text-[11px] font-black text-[#C2410C]">수동 액션 · 주간 보스 로테이션 (2종)</div>

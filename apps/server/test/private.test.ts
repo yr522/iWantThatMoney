@@ -2253,7 +2253,7 @@ describe('life profile fields', () => {
 
   it('keeps the restaurant serving, ingredients and meal after reconnecting', async () => {
     const t = await newTab('식당저장');
-    const materials = { wheat_grain: 3, fresh_milk: 1, amber_carrot: 2, golden_butter: 1 };
+    const materials = { wheat_grain: 3, fresh_milk: 1, amber_carrot: 2, golden_butter: 1, salt: 1 };
     const bread = plateDish({ ...t.profile, lifeMaterials: materials }, 'food_milk_bread')!;
     const stew = plateDish(bread, 'food_carrot_stew')!;
     const meal = foodChange(stew, 'eat', 'food_milk_bread', 1, Date.now())!;

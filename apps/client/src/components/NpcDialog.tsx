@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { AvatarAppearance } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+import { isTypingTarget } from './windowHotkeys';
+import { useWindowEntry } from './windowStack';
 import seraStanding from '../assets/npc/sera_standing_temp.webp';
 import pokoStanding from '../assets/npc/poko_standing_temp.webp';
 
@@ -41,6 +43,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
   const typing = shown < text.length;
   const lastPage = page >= talk.lines.length - 1;
   const art = NPC_STANDING[talk.id];
+  const win = useWindowEntry(undefined, onClose);
 
   useEffect(() => {
     setShown(0);
@@ -63,6 +66,8 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Only while this is the topmost window, and never while the player types into another window.
+      if (!win.isTop || e.defaultPrevented || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         advance();
@@ -73,8 +78,8 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
   });
 
   return (
-    <div role="dialog" aria-label={`${talk.name}와의 대화`} className="fixed inset-0 z-50 bg-[var(--ui-scrim)]">
-      {/* 어둡게 덮는 건 창 전체, 대사창은 게임 화면(레터박스 안쪽) 기준으로 놓는다 */}
+    <div role="dialog" aria-label={`${talk.name}와의 대화`} className="pointer-events-none fixed inset-0" style={{ zIndex: win.zIndex }}>
+      {/* 대사창은 게임 화면(레터박스 안쪽) 기준으로 놓는다. 대사창 밖을 눌러도 닫히지 않고 다른 창으로 지나간다 */}
       <div
         className="absolute flex items-end justify-center px-3 pb-[104px] sm:pb-[48px]"
         style={{ left: 'var(--gx)', top: 'var(--gy)', width: 'var(--gw)', height: 'var(--gh)' }}
@@ -96,7 +101,8 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
             )}
           </div>
           <section
-            className="ui-panel relative z-10 flex cursor-pointer flex-col px-7 pb-3 pt-[60px] sm:pt-[68px]"
+            className="ui-panel pointer-events-auto relative z-10 flex cursor-pointer flex-col px-7 pb-3 pt-[60px] sm:pt-[68px]"
+            onPointerDownCapture={win.focus}
             style={{
               // 살짝 비치는 창. 뒤의 스탠딩이 번지지 않게 흐림 효과는 끈다.
               background: 'color-mix(in srgb, var(--ui-panel-solid) 84%, transparent)',

@@ -1,6 +1,7 @@
 import React from 'react';
 import { clockText, daylightAt, moonWay, phaseAt, sunWay, useGameHour } from '../game/dayCycle';
 import { ArrowLeftRight, Bell, Coins, Gem, Mail, Settings } from 'lucide-react';
+import { getMenuHotkeyLabel, withHotkey } from './windowHotkeys';
 
 interface Props {
   gold: number;
@@ -111,15 +112,15 @@ export const PlazaDial: React.FC<Props> = ({
             <ArrowLeftRight />
           </button>
         )}
-        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 새 공지 있음' : '공지사항과 업데이트 노트'} title="공지사항 · 업데이트 노트">
+        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 새 공지 있음' : '공지사항과 업데이트 노트'} title={withHotkey('공지사항 · 업데이트 노트', 'notice')} aria-keyshortcuts={getMenuHotkeyLabel('notice')}>
           <Bell />
           {noticeUnread && <span className="ui-dot" />}
         </button>
-        <button type="button" className="pd-float is-mail ui-panel" onClick={onOpenMail} aria-label={mailNotification ? '우편, 받을 우편 있음' : '우편'} title="우편">
+        <button type="button" className="pd-float is-mail ui-panel" onClick={onOpenMail} aria-label={mailNotification ? '우편, 받을 우편 있음' : '우편'} title={withHotkey('우편', 'mail')} aria-keyshortcuts={getMenuHotkeyLabel('mail')}>
           <Mail />
           {mailNotification && <span className="ui-dot" />}
         </button>
-        <button type="button" className="pd-float is-settings ui-panel" onClick={onOpenSettings} aria-label="설정" title="설정">
+        <button type="button" className="pd-float is-settings ui-panel" onClick={onOpenSettings} aria-label="설정" title={withHotkey('설정', 'settings')} aria-keyshortcuts={getMenuHotkeyLabel('settings')}>
           <Settings />
         </button>
       </div>

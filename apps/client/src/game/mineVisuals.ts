@@ -90,6 +90,7 @@ export function createProceduralFieldTexture(key: string): THREE.CanvasTexture |
 
 const VEIN_STYLE: Record<OreVeinTier, { seam: string; hi: string; glow: string }> = {
   copper_vein: { seam: '#d98a54', hi: '#ffd2a0', glow: 'rgba(217,138,84,0.5)' },
+  salt_vein: { seam: '#e8eef5', hi: '#ffffff', glow: 'rgba(235,244,255,0.5)' },
   iron_vein: { seam: '#8fa3b8', hi: '#e4f0ff', glow: 'rgba(143,163,184,0.5)' },
   quartz_vein: { seam: '#e8b84b', hi: '#e6b8ff', glow: 'rgba(200,140,242,0.5)' },
 };
@@ -127,6 +128,18 @@ function drawVein(tier: OreVeinTier, seed: number): THREE.CanvasTexture | null {
     for (let i = 0; i < 5; i++) {
       ctx.fillRect(Math.floor(14 + rnd() * 34), Math.floor(14 + rnd() * 26), 2, 2);
     }
+    if (tier === 'salt_vein') {
+      // cubic halite crystals: a lit top face, a pale front and a shaded side, each block outlined
+      const cubes: [number, number, number][] = [[18, 26, 7], [33, 16, 8], [44, 30, 6], [26, 36, 5]];
+      for (const [x, y, s] of cubes) {
+        const d = Math.round(s * 0.45);
+        poly(ctx, [[x, y], [x + s, y], [x + s + d, y - d], [x + d, y - d]], '#ffffff', OUTLINE);
+        poly(ctx, [[x, y], [x + s, y], [x + s, y + s], [x, y + s]], '#e9eef6', OUTLINE);
+        poly(ctx, [[x + s, y], [x + s + d, y - d], [x + s + d, y + s - d], [x + s, y + s]], '#c9cfdc', OUTLINE);
+        ctx.fillStyle = '#f6dfe6';
+        ctx.fillRect(x + 1, y + s - 2, s - 2, 1);
+      }
+    }
     if (tier === 'quartz_vein') {
       // violet crystal spikes on top
       poly(ctx, [[30, 8], [34, -0], [38, 8]], '#b678e6', OUTLINE);
@@ -140,7 +153,7 @@ function drawVein(tier: OreVeinTier, seed: number): THREE.CanvasTexture | null {
 
 export function createOreVeinTextures(): Record<OreVeinTier, THREE.CanvasTexture> {
   const out = {} as Record<OreVeinTier, THREE.CanvasTexture>;
-  (['copper_vein', 'iron_vein', 'quartz_vein'] as OreVeinTier[]).forEach((tier, i) => {
+  (['copper_vein', 'salt_vein', 'iron_vein', 'quartz_vein'] as OreVeinTier[]).forEach((tier, i) => {
     out[tier] = drawVein(tier, 0x51ed + i * 97) ?? toTexture(document.createElement('canvas'));
   });
   return out;
@@ -238,6 +251,16 @@ function drawDrop(key: DropKey): THREE.CanvasTexture | null {
         poly(ctx, [[10, 2], [16, 7], [10, 9], [4, 7]], '#fff0a8');
         ctx.fillStyle = '#b8801c';
         ctx.fillRect(9, 11, 2, 5);
+        break;
+      case 'salt':
+        // a clean cubic halite chunk: bright top, pale front, cool shaded side, a soft pink tint at the base
+        poly(ctx, [[4, 8], [12, 8], [16, 4], [8, 4]], '#ffffff', OUTLINE);
+        poly(ctx, [[4, 8], [12, 8], [12, 17], [4, 17]], '#eef2f7', OUTLINE);
+        poly(ctx, [[12, 8], [16, 4], [16, 13], [12, 17]], '#c9d0de', OUTLINE);
+        ctx.fillStyle = '#f6dce4';
+        ctx.fillRect(5, 14, 6, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(5, 9, 2, 2);
         break;
       case 'sun_crystal':
         poly(ctx, [[10, 1], [17, 10], [10, 19], [3, 10]], '#c97cf2', OUTLINE);

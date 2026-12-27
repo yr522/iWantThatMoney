@@ -10,10 +10,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--ui-scrim);
+  pointer-events: none; /* one of several windows: presses outside the card reach what is below */
   user-select: none;
 }
 .mi-window {
+  pointer-events: auto;
   --c: calc(min(95vw, 138dvh, 1420px) / 1200);
   --mi-paper: var(--ui-panel-solid);
   --mi-red: var(--ui-point);

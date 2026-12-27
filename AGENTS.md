@@ -93,6 +93,10 @@
 - **배경음악 (필수)**
   - BGM은 항상 켜 둔다. 끄기 스위치를 만들지 않고, 크기는 설정의 볼륨 슬라이더로 조절한다.
   - 구매한 음원은 `assets/sounds/`에 두며 **커밋하지 않는다**(저장소가 공개임). 비공개 서버는 이 파일이 있는 PC에서만 배포한다. 음원이 없는 빌드(공개 데모)는 이전 BGM을 튼다.
+- **광장 창 만들기 (필수)**
+  - 새 창은 `DraggableModalShell`(또는 `useWindowEntry`)을 쓰고, `App.tsx`에서 `<WindowScope id="...">`로 감싼다. 창 순서·z-index·`Esc`는 `components/windowStack.tsx`가 맡는다.
+  - 창 밖 클릭으로 닫거나 창마다 `Esc` 리스너를 따로 두지 않는다. 창보다 먼저 닫혀야 하는 팝업은 `Esc`에서 `e.preventDefault()`를 부른다.
+  - 메뉴 단축키는 `components/windowHotkeys.ts` 한 곳에만 추가하고, 광장 예약 키(`PLAZA_RESERVED_KEYS`)와 겹치지 않게 테스트로 확인한다.
 - **설치된 기술 스킬 우선 참조 (필수)**
   - `.agents/skills/`(Antigravity · Codex) 및 `.claude/skills/`(Claude Code)에 설치된 스킬을 아래 영역 작업 전 먼저 읽고 따른다.
   - **Three.js 3D 맵·VFX·셰이더·최적화**: `threejs-fundamentals`, `threejs-geometry`, `threejs-materials`, `threejs-lighting`, `threejs-shaders`, `threejs-animation`, `threejs-textures`, `threejs-interaction`, `threejs-performance` 중 해당 주제

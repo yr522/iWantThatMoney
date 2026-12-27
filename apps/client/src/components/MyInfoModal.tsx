@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pencil, X, Swords, Shield, Heart, Droplet, Sparkle, Sparkles } from 'lucide-react';
 import type { CharacterProfile, EquipSlot, LifeSkillId, StatBreakdown, StatKey, StatSource } from '@moratorium/shared';
 import {
@@ -200,8 +200,7 @@ const LicenseStub: React.FC<{ skill: LifeSkillId; level: number; exp: number; on
 /** 내 정보: the character's licence card (docs/28-my-info.md). */
 export const MyInfoModal: React.FC<Props> = ({ profile, onClose, onEdit, onOpenLicense }) => {
   const win = useDraggableWindow(onClose);
-  const windowRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(windowRef);
+  useDialogFocus(win.panelRef);
   const art = useCustomArt();
   const [face, setFace] = useState<'photo' | 'character'>('photo');
   // Redraw once when the food buff runs out.
@@ -223,8 +222,8 @@ export const MyInfoModal: React.FC<Props> = ({ profile, onClose, onEdit, onOpenL
   const strip = `P<MORATORIUM<<${profile.nickname}<<${profile.classId.toUpperCase()}<LV${profile.level}<<POWER<${power}`.padEnd(88, '<');
 
   return (
-    <div className="mi-scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="mi-window" ref={windowRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="내 정보" style={win.style}>
+    <div className="mi-scrim" style={{ zIndex: win.zIndex }}>
+      <div className="mi-window" ref={win.panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="내 정보" style={win.style} onPointerDownCapture={win.focus}>
         <header className={`mi-ribbon ${win.dragging ? 'cursor-grabbing' : 'cursor-grab'}`} onPointerDown={win.onHeaderPointerDown}>
           <h2>내 정보</h2>
         </header>

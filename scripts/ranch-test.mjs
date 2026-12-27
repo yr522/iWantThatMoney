@@ -450,4 +450,25 @@ check('letting go of a held animal: it walks on from where it stands, without a 
   }
 });
 
+check('players cannot walk into either trough, and can stand right beside it to pour', () => {
+  const map = S.FIELD_MAPS.solaris_ranch;
+  const u = map.units;
+  const { w, d } = S.RANCH_TROUGH_SIZE;
+  const gap = Math.max(map.actorRadius.halfX, map.actorRadius.halfZ) / u + 0.15;
+  for (const feed of S.RANCH_FEED_IDS) {
+    const { x: tx, z: tz } = AREA.troughs[feed];
+    for (const [dx, dz] of [[0, 0], [-w / 2 + 0.2, 0], [w / 2 - 0.2, 0], [0, -d / 2 + 0.2], [0, d / 2 - 0.2]]) {
+      assert.ok(!S.isFieldPointClear(map, (tx + dx) * u, (tz + dz) * u), `${feed} trough is solid at ${dx},${dz}`);
+    }
+    const beside = [[0, d / 2 + gap], [0, -d / 2 - gap], [w / 2 + gap, 0], [-w / 2 - gap, 0]];
+    for (const [dx, dz] of beside) {
+      assert.ok(S.isFieldPointClear(map, (tx + dx) * u, (tz + dz) * u), `${feed} trough: free to stand at ${dx},${dz}`);
+      assert.ok(Math.hypot(dx, dz) <= S.RANCH_REACH.trough, `${feed} trough: in reach from ${dx},${dz}`);
+    }
+    // The trough fits inside what animals walk around.
+    const block = AREA.blocks.find((b) => b.x === tx && b.z === tz);
+    assert.ok(block && w / 2 < block.rx && d / 2 < block.rz, `${feed} trough fits in its block`);
+  }
+});
+
 console.log(`ranch: ${passed} checks passed`);

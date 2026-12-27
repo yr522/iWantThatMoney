@@ -3,7 +3,7 @@ import type { RestaurantRecipe } from '@moratorium/shared';
 export type DishId = RestaurantRecipe['id'];
 export const STEPS = {
   food_milk_bread: ['pour', 'knead', 'score', 'bake'],
-  food_carrot_stew: ['cut', 'second', 'butter', 'add', 'stir', 'simmer'],
+  food_carrot_stew: ['cut', 'second', 'butter', 'add', 'season', 'stir', 'simmer'],
 } as const;
 export type Step = typeof STEPS[DishId][number];
 export const directions = {
@@ -15,12 +15,36 @@ export const directions = {
   second: ['당근 ②', '두 번째 당근도 원하는 방향으로 썰어 주세요.', 0],
   butter: ['버터 썰기', '버터를 원하는 방향으로 썰어 주세요.', 0],
   add: ['재료 넣기', '양쪽 그릇을 하나씩 솥 위로 끌어 주세요.', 2],
+  season: ['소금 넣기', '소금통을 솥 위로 끌어 흔들어 톡톡 뿌려 주세요.', 0],
   stir: ['저어 주기', '솥 안을 빙글빙글 두 바퀴 저어 주세요.', 2],
   simmer: ['끓이기', '금빛 칸에 닿으면 불에서 내려 주세요.', 1],
 } as const;
 export const GOLD = [0.58, 0.88] as const;
 export const cookingHeat = (p: Step) => p === 'bake' || p === 'simmer';
 export const TAU = 2 * Math.PI;
+
+/** The salt shaker: where it stands, where it tips salt, and how far it turns when tipped. */
+export const SHAKER = {
+  home: { x: 2.35, y: 0 },
+  /** Height of the turning point above the shaker's foot, and of the holes above that point. */
+  pivot: 0.4,
+  spout: 0.42,
+  /** Fully tipped, in radians, leaning towards the pot. */
+  turn: 2.0,
+  /** Tipped this far, the shaker lets salt out. */
+  pours: 0.62,
+  /** The shortest time between two clumps. */
+  cooldown: 0.24,
+  /** A shake has to travel this far before it turns back. */
+  stroke: 0.14,
+  /** A clump is gone once it is this old. */
+  life: 0.65,
+  /** Where Space holds the shaker. */
+  over: { x: 0.45, y: 1.95 },
+} as const;
+/** True while the shaker is held above the pot. */
+export const overPot = (x: number, y: number) => Math.abs(x) < 1.15 && y > 1.55;
+export type SaltBurst = { id: number; x: number; y: number; age: number };
 
 export type Point = {x:number; z:number};
 export type Stroke = {a:Point; b:Point};
@@ -45,10 +69,99 @@ export class Cooking {
   get cutting() { return this.slicing || this.phase==='score'; }
   get part() { return this.phase==='cut'?0:this.phase==='second'?1:this.phase==='butter'?2:-1; }
   get slicing() { return this.part >= 0; }
-  get canNext() { return this.cutting && !this.transition; }
+  get canNext() { return (this.cutting || this.phase === 'season') && !this.transition; }
   next() {
     if (!this.canNext) return;
+    if (this.phase === 'season') this.releaseShaker();
     this.transition = 0.32;
+  }
+  // Seasoning: the shaker follows the pointer and lets out one clump per shake. There is no target and no limit.
+  shaker: { x: number; y: number } = { ...SHAKER.home };
+  shakerHeld = false;
+  shakerTilt = 0;
+  /** A short kick on every clump, for the shaker's little jolt. */
+  shakerKick = 0;
+  sprinkles = 0;
+  saltBursts: SaltBurst[] = [];
+  private saltCooldown = 0;
+  private shakerWasTilted = false;
+  /** Which way the last shake went: ±1 sideways, ±2 up and down, 0 at rest. */
+  private lastShakeAxis = 0;
+  private shakeAccum = 0;
+  /** Seconds left of a Space press holding the shaker over the pot. */
+  private autoShake = 0;
+  private burstId = 0;
+  get shakerOver() { return overPot(this.shaker.x, this.shaker.y); }
+  /** Where the clumps come out, from the shaker's foot and how far it is tipped. */
+  get spout() {
+    const a = this.shakerTilt * SHAKER.turn;
+    return { x: this.shaker.x - SHAKER.spout * Math.sin(a), y: this.shaker.y + SHAKER.pivot + SHAKER.spout * Math.cos(a) };
+  }
+  holdShaker(x: number, y: number) {
+    if (this.phase !== 'season' || this.locked) return;
+    x = Math.max(-2.8, Math.min(2.9, x));
+    y = Math.max(0, Math.min(3.2, y));
+    const [dx, dy] = [x - this.shaker.x, y - this.shaker.y];
+    if (this.shakerHeld && (dx || dy)) {
+      const sideways = Math.abs(dx) > Math.abs(dy);
+      const move = sideways ? dx : dy;
+      const axis = Math.sign(move) * (sideways ? 1 : 2);
+      // A shake is a stroke that turns back; a sharp flick downwards counts at once.
+      if (axis === this.lastShakeAxis) this.shakeAccum += Math.abs(move);
+      else {
+        if (this.shakeAccum >= SHAKER.stroke) this.shakeSalt();
+        this.lastShakeAxis = axis;
+        this.shakeAccum = Math.abs(move);
+      }
+      if (dy <= -SHAKER.stroke) this.shakeSalt();
+    }
+    this.shaker = { x, y };
+    this.shakerHeld = true;
+  }
+  releaseShaker() {
+    this.shakerHeld = false;
+    this.lastShakeAxis = 0;
+    this.shakeAccum = 0;
+  }
+  private shakeSalt() {
+    if (this.shakerOver && this.shakerTilt >= SHAKER.pours) this.emitSalt();
+  }
+  private emitSalt() {
+    if (this.saltCooldown > 0) return false;
+    const { x, y } = this.spout;
+    this.saltBursts.push({ id: ++this.burstId, x, y, age: 0 });
+    this.sprinkles++;
+    this.saltCooldown = SHAKER.cooldown;
+    this.shakerKick = 1;
+    return true;
+  }
+  private season(seconds: number) {
+    this.saltCooldown = Math.max(0, this.saltCooldown - seconds);
+    this.shakerKick = Math.max(0, this.shakerKick - seconds * 6);
+    for (const b of this.saltBursts) b.age += seconds;
+    this.saltBursts = this.saltBursts.filter((b) => b.age <= SHAKER.life);
+    const auto = this.autoShake > 0;
+    if (auto) this.autoShake = Math.max(0, this.autoShake - seconds);
+    if (!this.shakerHeld) {
+      const to = auto ? SHAKER.over : SHAKER.home;
+      const k = Math.min(1, seconds * (auto ? 12 : 8));
+      this.shaker = { x: this.shaker.x + (to.x - this.shaker.x) * k, y: this.shaker.y + (to.y - this.shaker.y) * k };
+    }
+    const tipping = (this.shakerHeld || auto) && this.shakerOver;
+    this.shakerTilt += ((tipping ? 1 : 0) - this.shakerTilt) * Math.min(1, seconds * 9);
+    if (this.shakerTilt < 0.3) this.shakerWasTilted = false;
+    // The first tip over the pot lets one clump out by itself.
+    if (tipping && this.shakerTilt >= SHAKER.pours && !this.shakerWasTilted) {
+      this.shakerWasTilted = true;
+      this.emitSalt();
+    }
+  }
+  private clearSalt() {
+    this.shaker = { ...SHAKER.home };
+    this.shakerTilt = this.shakerKick = this.saltCooldown = this.autoShake = 0;
+    this.shakerWasTilted = false;
+    this.saltBursts = [];
+    this.releaseShaker();
   }
   get loading() { return this.phase === 'pour' || this.phase === 'add'; }
   private inserted = 0;
@@ -87,6 +200,7 @@ export class Cooking {
   tick(seconds: number) {
     this.elapsed += seconds;
     this.pulse = Math.max(0, this.pulse - seconds * 3);
+    if (this.phase === 'season') this.season(seconds);
     if (this.phase === 'pour') {
       const flow = this.drag ? Math.max(0,1-Math.abs(this.drag.x)/1.48) : 0;
       this.tilt += (flow - this.tilt)*Math.min(1,seconds*9);
@@ -112,6 +226,7 @@ export class Cooking {
     }
     if (this.transition > 0 && (this.transition -= seconds) <= 0) {
       this.transition=0;
+      if (this.phase === 'season') this.clearSalt();
       this.index++;
       this.cursor = {x:0,z:0};
       this.elapsed = this.pulse = this.count = 0;
@@ -148,6 +263,15 @@ export class Cooking {
         this.heating=false;
         this.elapsed=0;
       } else this.missed=true;
+      return true;
+    }
+    if (this.phase === 'season') {
+      // Space carries the shaker over the pot for a moment; already tipped there, it shakes once more.
+      if (this.shakerHeld) return false;
+      const tipped = this.shakerOver && this.shakerTilt >= SHAKER.pours && this.shakerWasTilted;
+      if (tipped && !this.emitSalt()) return false;
+      if (!tipped && this.autoShake > 0) return false;
+      this.autoShake = 0.6;
       return true;
     }
     if (this.phase === 'stir') {
@@ -188,5 +312,6 @@ export class Cooking {
     this.last = null;
     this.guide = null;
     this.drag = null;
+    this.releaseShaker();
   }
 }

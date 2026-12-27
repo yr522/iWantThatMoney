@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ingredient, split, pieceGeometry } from './kitchenCuts';
 import { KitchenScene, SHOTS, clamp01, dots, mottled } from './kitchenScene';
 import { hash2 } from './fieldTiles';
-import { Cooking, GOLD, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
+import { Cooking, GOLD, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
 import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
 
 const V = THREE.Vector3;
@@ -21,6 +21,9 @@ function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
   material.emissive.setScalar(amount);
   material.userData.burn.value=burn;
 }
+/** Salt clumps: how many can fall at once, grains in each, and the broth they melt into. */
+const SALT_CLUMPS = 6, SALT_GRAINS = 12, BROTH_TOP = 1.18, SALT_FALL = 9;
+const shakerStand = new V(SHAKER.home.x, 0, 0.35);
 const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
   object.position.set(x, y, z);
   return object;
@@ -58,11 +61,14 @@ export class RestaurantScene extends KitchenScene {
   private readonly peel=this.block(3.06,0.1,2.06,this.toonMaterial({map:this.own(dots(48,48,mottled(['#a95c27','#bd7134','#d28641'],4,14)))}));
   private readonly breadPlate = this.board();
   private readonly soupPlate = this.board();
+  private readonly shaker = this.buildShaker();
+  private readonly salt = this.saltGrains();
+  private readonly grain = new THREE.Object3D();
 
   constructor(host: HTMLElement) {
     super(host);
     this.puddle.rotation.x = -Math.PI/2;
-    this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, this.peel);
+    this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, this.peel, this.shaker);
     const baked = this.platedLoaf;
     brown(baked.material, 1);
     this.breadPlate.add(this.food(0.2, baked));
@@ -80,6 +86,83 @@ export class RestaurantScene extends KitchenScene {
     this.line.frustumCulled=false;
     this.line.renderOrder=12;
     this.bench.add(this.line);
+    // Added after solid(): the falling salt throws no shadow.
+    this.bench.add(this.salt);
+  }
+
+  /** A turned cream-and-terracotta salt shaker on a cork foot, with a pierced metal cap. It turns about its middle. */
+  private buildShaker() {
+    const pivot = new THREE.Group();
+    const body = new THREE.Group();
+    body.position.y = -SHAKER.pivot;
+    const glaze = this.own(dots(64, 32, (x, y) => (y > 12 && y < 17 ? '#c2643a' : y === 11 || y === 18 ? '#e9a676' : mottled(['#f3e4c8', '#f8edd8', '#fdf6e8'], 3, 91)(x, y))));
+    body.add(this.turned([[0, 0.08], [0.22, 0.08], [0.27, 0.18], [0.285, 0.34], [0.26, 0.48], [0.2, 0.58], [0.17, 0.63], [0, 0.63]], this.toonMaterial({ map: glaze }), 32));
+    const cork = this.toonMaterial({ map: this.own(dots(32, 8, mottled(['#9a6a3e', '#ad7a49', '#c08c58'], 2, 92))) });
+    body.add(this.turned([[0, 0], [0.24, 0], [0.26, 0.025], [0.26, 0.075], [0.23, 0.095], [0, 0.095]], cork, 32));
+    const metal = this.toonMaterial({ color: '#c3c8d0' });
+    body.add(this.turned([[0, 0.6], [0.195, 0.6], [0.205, 0.66], [0.185, 0.73], [0.12, 0.79], [0.05, 0.815], [0, 0.82]], metal, 32));
+    const band = here(this.ringShape(0.2, 0.018, this.toonMaterial({ color: '#8d939e' })), 0, 0.615, 0);
+    band.rotation.x = Math.PI / 2;
+    body.add(band);
+    // The holes the salt comes out of: a ring of dark dots and one in the middle of the cap.
+    const hole = this.own(new THREE.SphereGeometry(0.019, 6, 4));
+    const dark = this.own(new THREE.MeshBasicMaterial({ color: '#3b3a42' }));
+    body.add(here(new THREE.Mesh(hole, dark), 0, 0.818, 0));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU;
+      body.add(here(new THREE.Mesh(hole, dark), Math.cos(a) * 0.085, 0.8, Math.sin(a) * 0.085));
+    }
+    pivot.add(body);
+    pivot.visible = false;
+    return here(pivot, shakerStand.x, SHAKER.pivot, shakerStand.z);
+  }
+
+  /** A pool of small cubic grains, a few clumps' worth, drawn in one call. */
+  private saltGrains() {
+    const material = this.toonMaterial({ color: '#ffffff', glow: '#3c4048' });
+    const grains = new THREE.InstancedMesh(this.own(new THREE.BoxGeometry(0.052, 0.052, 0.052)), material, SALT_CLUMPS * SALT_GRAINS);
+    const tint = new THREE.Color();
+    for (let i = 0; i < grains.count; i++) grains.setColorAt(i, tint.set(i % 5 === 0 ? '#ffe9ef' : i % 3 === 0 ? '#eef5ff' : '#ffffff'));
+    grains.frustumCulled = false;
+    grains.castShadow = grains.receiveShadow = false;
+    grains.visible = false;
+    return grains;
+  }
+
+  /** Each clump falls straight down from the holes in a loose handful and is gone the moment it reaches the broth. */
+  private showSalt(s: Cooking) {
+    const grains = this.salt, g = this.grain;
+    const clumps = s.phase === 'season' ? s.saltBursts.slice(-SALT_CLUMPS) : [];
+    if (!clumps.length && !grains.visible) return;
+    let seen = 0;
+    for (let c = 0; c < SALT_CLUMPS; c++) {
+      const b = clumps[c];
+      for (let i = 0; i < SALT_GRAINS; i++) {
+        const k = c * SALT_GRAINS + i;
+        g.scale.setScalar(0);
+        if (b) {
+          const t = b.age, h = (n: number) => hash2(b.id, i, n) - 0.5;
+          const y = b.y - (0.55 + 0.4 * (h(3) + 0.5)) * t - 0.5 * SALT_FALL * t * t;
+          if (y > BROTH_TOP) {
+            g.position.set(b.x + h(1) * 0.1 + h(4) * 0.32 * t, y + h(2) * 0.08, h(5) * 0.1 + h(6) * 0.28 * t);
+            g.rotation.set(h(7) * 3 + t * 6 * h(8), h(9) * 3, h(10) * 3 + t * 5);
+            g.scale.setScalar(0.75 + 0.5 * (h(11) + 0.5));
+            seen++;
+          }
+        }
+        g.updateMatrix();
+        grains.setMatrixAt(k, g.matrix);
+      }
+    }
+    grains.instanceMatrix.needsUpdate = true;
+    grains.visible = seen > 0;
+  }
+
+  /** The point under the pointer on the upright plane the shaker is moved in. */
+  toShaker(clientX: number, clientY: number): { x: number; y: number } | null {
+    this.aim(clientX, clientY);
+    const p = this.ray.ray.intersectPlane(new THREE.Plane(new V(0, 0, 1), 0), new V());
+    return p && { x: p.x, y: p.y };
   }
 
   private flourWell() {
@@ -320,6 +403,12 @@ export class RestaurantScene extends KitchenScene {
     if (s.phase==='bake') return this.ray.intersectObject(this.loaf,true).length || this.ray.intersectObject(this.peel).length ? 0 : -1;
     if (s.phase==='add') return this.bowls.findIndex((b,i)=>!s.poured[i] && this.ray.intersectObject(b,true).length>0);
     if (s.slicing || s.phase==='score') return 0;
+    if (s.phase==='season') {
+      // The shaker is small, so a touch near its middle also takes it.
+      const r=this.aim(x,y), c=this.shaker.getWorldPosition(this.tip).project(this.camera);
+      const near=Math.hypot(((c.x+1)/2)*r.width+r.left-x,((1-c.y)/2)*r.height+r.top-y);
+      return near<44 || this.ray.intersectObject(this.shaker,true).length ? 0 : -1;
+    }
     const target=s.phase==='pour'?this.jug:s.phase==='stir'?this.pot:this.loaf;
     return this.ray.intersectObject(target,true).length ? 0 : -1;
   }
@@ -459,7 +548,7 @@ export class RestaurantScene extends KitchenScene {
     const p = s.phase, press = Math.sin(Math.PI*s.pulse);
     const bread = s.dish === 'food_milk_bread', bake = p === 'bake';
     const adding = p==='add';
-    const stove = adding || p==='stir' || p==='simmer';
+    const stove = adding || p==='season' || p==='stir' || p==='simmer';
     const browning = bake ? clamp01(s.heat/GOLD[0]) : s.ready ? 1 : clamp01(s.cooked*1.55);
     this.heat += ((bake || stove ? 0.32 + browning*0.65 : 0) - this.heat)*Math.min(1,dt*9);
     this.showFire(t);
@@ -484,6 +573,15 @@ export class RestaurantScene extends KitchenScene {
     this.soup.children.slice(1,7).forEach(m=>m.visible=!adding);
     const surface=this.soup.children[0] as THREE.Mesh<THREE.CylinderGeometry,THREE.MeshBasicMaterial>;
     surface.material.map=adding && !s.poured[0] && !(s.pouring===0 && s.progress>0.6) ? this.stock : surface.userData.broth;
+    this.shaker.visible=p==='season';
+    if (this.shaker.visible) {
+      const lift=clamp01(s.shaker.y/1.55);
+      const kick=this.calm?0:s.shakerKick;
+      here(this.shaker,s.shaker.x,s.shaker.y+SHAKER.pivot+kick*0.05,shakerStand.z*(1-lift));
+      // Leans towards the pot as it tips, with a small jolt each time salt comes out.
+      this.shaker.rotation.set(0,0,s.shakerTilt*SHAKER.turn+kick*0.22+lift*0.08*(1-s.shakerTilt));
+    }
+    this.showSalt(s);
     this.spoon.visible=p==='stir';
     if (this.spoon.visible) this.lay(this.spoon,this.tip.set(0.62*Math.cos(s.angle),0.91,0.62*Math.sin(s.angle)),this.axis.set(0.6,1,-0.39));
     this.bowls.forEach((b,i)=>{
@@ -548,6 +646,10 @@ export class RestaurantScene extends KitchenScene {
       const wave=this.calm?0:Math.sin(t*5)*0.08;
       if (p==='pour' || adding) here(this.hand,-2.4+Math.max(0,Math.sin(t*3))*0.41,(adding?0.63:1.25)+wave,0.45);
       else if (p==='stir') here(this.hand,Math.cos(t*2.6)*0.61,1.38,Math.sin(t*2.6)*0.61);
+      else if (p==='season') {
+        this.hand.visible=!s.shakerHeld && !s.sprinkles;
+        here(this.hand,shakerStand.x-Math.max(0,Math.sin(t*3))*0.41,1.05+wave,shakerStand.z+0.2);
+      }
       else here(this.hand,0,0.92+wave,0.4);
     }
   }

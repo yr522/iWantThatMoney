@@ -16,6 +16,7 @@ function usePopover() {
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault(); // 창 스택(window)이 맨 위 창을 닫지 않게 한다
       e.stopPropagation(); // 팝업만 닫고 가방 창은 닫지 않는다
       setOpen(false);
     };

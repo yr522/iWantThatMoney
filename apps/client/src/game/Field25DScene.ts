@@ -57,7 +57,9 @@ import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView 
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
 import { RanchController, type RanchCameraFocus, type RanchTrough } from './ranchController';
-import { animalSheet, sackPicture, troughPicture } from './ranchSprites';
+import { animalSheet, sackPicture } from './ranchSprites';
+import { TROUGH_PIECE_FILES, TROUGH_PIECE_IDS, buildRanchTrough } from './ranchTroughs';
+import type { PatchOptions } from './fieldLight';
 import { createProceduralFieldTexture } from './mineVisuals';
 import {
   AMBIENT_NPCS,
@@ -1583,28 +1585,32 @@ export class Field25DScene implements PlazaSceneController {
     this.ranchCtrl?.cancel();
   }
 
-  /** Animals, troughs and sacks. The troughs and heaps themselves are props of the map; the ranch only fills them. */
+  /** Animals, troughs and sacks. The sack heaps are props of the map; the troughs are built here in 3D and the ranch fills them. */
   private async buildRanch() {
     const host = this.opts.ranch;
     if (!host || !this.overlayEl) return;
     const load = async <K extends string>(keys: readonly K[], src: (k: K) => string) =>
       Object.fromEntries(await Promise.all(keys.map(async (k) => [k, await this.loadTexture(src(k), false)] as const))) as Record<K, THREE.Texture | null>;
-    const [sheets, babySheets, sacks, half, full] = await Promise.all([
+    const [sheets, babySheets, sacks, pieceTextures] = await Promise.all([
       load(RANCH_SPECIES_IDS, (s) => animalSheet(s)),
       load(RANCH_SPECIES_IDS, (s) => animalSheet(s, 'baby')),
       load(RANCH_FEED_IDS, sackPicture),
-      load(RANCH_FEED_IDS, (f) => troughPicture(f, 'half')),
-      load(RANCH_FEED_IDS, (f) => troughPicture(f, 'full')),
+      load(TROUGH_PIECE_IDS, (id) => TROUGH_PIECE_FILES[id]),
     ]);
     if (this.destroyed || !this.overlayEl) return;
     const troughs: Partial<Record<RanchFeedId, RanchTrough>> = {};
     const piles: Partial<Record<RanchFeedId, THREE.Mesh>> = {};
+    const lightPatch = (mat: THREE.MeshBasicMaterial, o?: PatchOptions) => this.floors?.patch(mat, o) ?? mat;
     for (const f of RANCH_FEED_IDS) {
-      const trough = this.props.find((p) => p.def.tex === troughPicture(f, 'empty'));
-      if (trough) troughs[f] = { mesh: trough.mesh, material: trough.material, pictures: { empty: trough.material.map, half: half[f], full: full[f] } };
+      const trough = buildRanchTrough(f, { lightPatch, pieceTextures });
+      const { x, z } = RANCH_AREA.troughs[f];
+      trough.group.position.set(x, getFieldGroundY(this.map, x, z), z);
+      this.scene.add(trough.group);
+      troughs[f] = trough;
       const pile = this.props.find((p) => p.def.tex === sackPicture(f));
       if (pile) piles[f] = pile.mesh;
     }
+    this.floors?.markMaterialsDirty();
     const { dairy } = RANCH_AREA;
     const cans = this.props.find((p) => Math.hypot(p.def.x - dairy.x, p.def.z - dairy.z) < 0.5);
     this.ranchCtrl = new RanchController({

@@ -5,9 +5,13 @@ const PRESSABLE = 'button, a[href], [role="button"]';
 
 /**
  * Enter opens the chat input from anywhere in the plaza. It stays out of the way while the player is
- * typing, while a window is open, and on a button reached with Tab (there Enter presses the button).
+ * typing, while a window is open (`blockedRef`), and on a button reached with Tab (there Enter presses the button).
  */
-export function useChatEnter(rootRef: React.RefObject<HTMLElement | null>, openInput: () => void) {
+export function useChatEnter(
+  rootRef: React.RefObject<HTMLElement | null>,
+  openInput: () => void,
+  blockedRef?: React.RefObject<boolean>,
+) {
   const openRef = useRef(openInput);
   openRef.current = openInput;
 
@@ -21,7 +25,7 @@ export function useChatEnter(rootRef: React.RefObject<HTMLElement | null>, openI
       if (e.key === 'Tab') tabbed = true;
       if (e.key !== 'Enter' || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const root = rootRef.current;
-      if (e.defaultPrevented || !root || root.closest('[inert]') || document.querySelector('[aria-modal="true"]')) return;
+      if (e.defaultPrevented || !root || blockedRef?.current || root.closest('[inert]') || document.querySelector('[aria-modal="true"]')) return;
       const at = document.activeElement;
       if (at?.closest(TYPING) || (tabbed && at?.closest(PRESSABLE))) return;
       e.preventDefault(); // or this same press would also submit the empty input and close it again
@@ -34,5 +38,5 @@ export function useChatEnter(rootRef: React.RefObject<HTMLElement | null>, openI
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [rootRef]);
+  }, [rootRef, blockedRef]);
 }

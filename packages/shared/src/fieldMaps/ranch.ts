@@ -31,6 +31,12 @@ export const RANCH_AREA = {
   dairy: { x: 21, z: -20.5 },
 } as const;
 
+/** The two feed troughs in metres. The scene builds them in 3D; they fit inside their `blocks`, so animals never clip them. */
+export const RANCH_TROUGH_SIZE = { w: 4.2, d: 1.8, h: 0.76 } as const;
+
+const troughBox = (id: string, at: { x: number; z: number }) =>
+  ({ id, x: at.x, z: at.z, halfX: RANCH_TROUGH_SIZE.w / 2, halfZ: RANCH_TROUGH_SIZE.d / 2 });
+
 export const RANCH_LAYOUT: FieldLayoutDef = {
   floors: [
     {
@@ -108,9 +114,7 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
         { x0: 28, z0: 7.5, x1: 28, z1: 22 },
       ],
       props: [
-        // The scene shows a fuller trough by swapping these pictures.
-        { k: 'trough_veggies_empty', x: -14, z: 6 },
-        { k: 'trough_hay_empty', x: 14, z: 6 },
+        // The troughs are built in 3D by the scene (ranchTroughs.ts); `boxes` below makes them solid.
         { k: 'sack_veggies', x: 25.2, z: -20.4 },
         { k: 'sack_hay', x: 28.9, z: -20.4 },
         { k: 'barn', x: 27, z: -23 },
@@ -172,6 +176,10 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
         { k: 'flowers', x: 5.2, z: 18.4 },
         { k: 'flowers', x: -5.2, z: 13, flip: true },
       ],
+      boxes: [
+        troughBox('trough_veggies', RANCH_AREA.troughs.veggies),
+        troughBox('trough_hay', RANCH_AREA.troughs.hay),
+      ],
       lights: [
         { x: -4, z: -30, y: 3.6, color: '#FFEFC0', r: 9, i: 0.7 },
         { x: -14, z: -23, y: 2.4, color: '#FFD9A0', r: 6, i: 0.5 },
@@ -195,8 +203,6 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
   exit: { floor: 'f1', x: -4, z: -32.5 },
   warps: [],
   propKinds: [
-    { k: 'trough_veggies_empty', h: 2.4, aspect: 2.15, solid: true },
-    { k: 'trough_hay_empty', h: 2.4, aspect: 2.15, solid: true },
     { k: 'sack_veggies', h: 1.15, aspect: 0.75, solid: true },
     { k: 'sack_hay', h: 1.15, aspect: 0.75, solid: true },
     { k: 'barn', h: 6.4, aspect: 1.084, solid: true },

@@ -213,6 +213,7 @@ interface FallingTreeVis {
 /** Drawn sprites. `stumpRatio` marks the trees, which also have a falling top and a stump. */
 const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: number }> = {
   copper_vein: { base: './assets/maps/solaris_mine/vein_copper', aspect: 1.273 },
+  salt_vein: { base: './assets/maps/solaris_mine/vein_salt', aspect: 177 / 154 },
   iron_vein: { base: './assets/maps/solaris_mine/vein_iron', aspect: 1.253 },
   quartz_vein: { base: './assets/maps/solaris_mine/vein_quartz', aspect: 1.184 },
   pine_tree: { base: './assets/maps/lumber/tree-pine', aspect: 153 / 256, stumpRatio: 26 / 256 },

@@ -112,6 +112,7 @@ export const LIFE_MATERIALS = {
   copper_ore: { id: 'copper_ore', name: '구리 원석', rarity: 'common', color: '#D98A54', kind: '채광', desc: '광산의 구리 광맥에서 캐낸 기본 광석입니다.' },
   iron_ore: { id: 'iron_ore', name: '철 원석', rarity: 'uncommon', color: '#8FA3B8', kind: '채광', desc: '단단한 철 광맥에서 캐낸 제련용 광석입니다.' },
   amber_quartz: { id: 'amber_quartz', name: '잔광 석영', rarity: 'rare', color: '#E8B84B', kind: '채광', desc: '낮의 빛이 스며든 희귀 석영 원석입니다.' },
+  salt: { id: 'salt', name: '소금', rarity: 'common', color: '#F0F2F6', kind: '채광', desc: '광산의 암염 광맥에서 캐낸 천연 소금입니다. 요리에 간을 맞출 때 씁니다.' },
   sun_crystal: { id: 'sun_crystal', name: '태양 결정석', rarity: 'epic', color: '#C97CF2', kind: '채광', desc: '깊은 광맥에서 드물게 발견되는 고순도 결정입니다.' },
   pine_log: { id: 'pine_log', name: '소나무 원목', rarity: 'common', color: '#B6834D', kind: '벌목', desc: '벌목장의 소나무에서 베어낸 기본 목재입니다.' },
   oak_log: { id: 'oak_log', name: '참나무 원목', rarity: 'uncommon', color: '#8A5B36', kind: '벌목', desc: '단단한 참나무에서 얻은 튼튼한 목재입니다.' },
@@ -207,7 +208,7 @@ export function normalizeLifeProfile<T extends LifeProfileFields>(profile: T): T
 
 // ───────────────────────── Ore veins ─────────────────────────
 
-export type OreVeinTier = 'copper_vein' | 'iron_vein' | 'quartz_vein';
+export type OreVeinTier = 'copper_vein' | 'salt_vein' | 'iron_vein' | 'quartz_vein';
 
 export interface OreVeinDef {
   id: OreVeinTier;
@@ -241,11 +242,15 @@ export interface GatherNodeDef extends Omit<OreVeinDef, 'id'> {
 export const ORE_VEINS: Record<OreVeinTier, OreVeinDef> = {
   copper_vein: {
     id: 'copper_vein', name: '구리 광맥', maxHp: 30, swingIntervalSec: 0.65, lifeExp: 18, color: '#D98A54',
-    primaryMat: 'copper_ore', bonusMat: 'iron_ore', bonusChance: 0.15, enhanceStoneChance: 0, minDrops: 2, maxDrops: 3, baseWeight: 60,
+    primaryMat: 'copper_ore', bonusMat: 'iron_ore', bonusChance: 0.15, enhanceStoneChance: 0, minDrops: 2, maxDrops: 3, baseWeight: 45,
+  },
+  salt_vein: {
+    id: 'salt_vein', name: '암염 광맥', maxHp: 30, swingIntervalSec: 0.65, lifeExp: 20, color: '#EEF2F7',
+    primaryMat: 'salt', bonusMat: 'salt', bonusChance: 0.2, enhanceStoneChance: 0, minDrops: 2, maxDrops: 3, baseWeight: 20,
   },
   iron_vein: {
     id: 'iron_vein', name: '철 광맥', maxHp: 50, swingIntervalSec: 0.7, lifeExp: 32, color: '#8FA3B8',
-    primaryMat: 'iron_ore', bonusMat: 'amber_quartz', bonusChance: 0.2, enhanceStoneChance: 0.04, minDrops: 2, maxDrops: 3, baseWeight: 30,
+    primaryMat: 'iron_ore', bonusMat: 'amber_quartz', bonusChance: 0.2, enhanceStoneChance: 0.04, minDrops: 2, maxDrops: 3, baseWeight: 25,
   },
   quartz_vein: {
     id: 'quartz_vein', name: '잔광 석영맥', maxHp: 75, swingIntervalSec: 0.75, lifeExp: 55, color: '#E8B84B',
@@ -253,7 +258,8 @@ export const ORE_VEINS: Record<OreVeinTier, OreVeinDef> = {
   },
 };
 
-const ORE_TIERS: readonly OreVeinTier[] = ['copper_vein', 'iron_vein', 'quartz_vein'];
+/** The best tier stays last: bestGatherNodeChance reads the last entry. */
+const ORE_TIERS: readonly OreVeinTier[] = ['copper_vein', 'salt_vein', 'iron_vein', 'quartz_vein'];
 const LOGGING_TIERS: readonly LoggingTreeTier[] = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 
 export const LOGGING_TREES: Record<LoggingTreeTier, GatherNodeDef> = {
@@ -278,7 +284,8 @@ const miningNode = (id: OreVeinTier, levelShift: number, heightWorld: number): G
   ({ ...ORE_VEINS[id], activity: 'mining', levelShift, heightWorld });
 
 export const GATHER_NODES: Record<GatherNodeTier, GatherNodeDef> = {
-  copper_vein: miningNode('copper_vein', -20, 1.65),
+  copper_vein: miningNode('copper_vein', -15, 1.65),
+  salt_vein: miningNode('salt_vein', -5, 1.7),
   iron_vein: miningNode('iron_vein', 8, 1.8),
   quartz_vein: miningNode('quartz_vein', 12, 1.95),
   ...LOGGING_TREES,

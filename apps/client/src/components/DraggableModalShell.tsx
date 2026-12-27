@@ -27,7 +27,8 @@ interface DraggableModalShellProps {
  * - Zero gradients, flat #F4F1EA sheet + 1px #C9BFAC border
  * - Fixed unified width (720px default, 620x460 fixed for reward)
  * - 'stage': one picture fills everything under the header, edge to edge
- * - Header bar drag-to-move with automatic position reset on mount/reopen
+ * - Header bar drag-to-move; opens cascaded from the middle (window stack slot), reset on reopen
+ * - One of several open windows: no scrim, no click-outside close; × or Escape (topmost only) closes it
  */
 export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
   eyebrow,
@@ -39,7 +40,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
   tone = 'legacy',
   children,
 }) => {
-  const { dragging, onHeaderPointerDown, style } = useDraggableWindow(onClose);
+  const { dragging, onHeaderPointerDown, style, panelRef, zIndex, focus } = useDraggableWindow(onClose);
 
   const sizeClass =
     variant === 'reward'
@@ -63,7 +64,6 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
   const themed = tone === 'theme';
   const c = themed
     ? {
-        scrim: 'bg-[var(--ui-scrim)]',
         sheet: 'bg-ui-panel-solid border-ui-line-strong text-ui-text',
         headLine: 'border-ui-line',
         eyebrow: 'text-ui-text-3',
@@ -73,7 +73,6 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
         close: 'text-ui-text-2 hover:bg-ui-hover hover:text-ui-text',
       }
     : {
-        scrim: 'bg-[#141210]/60',
         sheet: 'bg-[#F4F1EA] border-[#1E1E1E]/55 text-[#1E1E1E]',
         headLine: 'border-[#E3DCCD]',
         eyebrow: 'text-[#6E685E]',
@@ -84,15 +83,13 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
       };
 
   return (
-    <div
-      className={`fixed inset-0 z-50 ${c.scrim} flex items-center justify-center p-3`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    // The full-screen layer only centres the window: presses on it fall through to the windows and field below.
+    <div className="fixed inset-0 pointer-events-none flex items-center justify-center p-3" style={{ zIndex }}>
       <div
+        ref={panelRef}
         style={style}
-        className={`${sizeClass} ${c.sheet} ledger-sheet border flex flex-col overflow-hidden`}
+        onPointerDownCapture={focus}
+        className={`${sizeClass} ${c.sheet} ledger-sheet pointer-events-auto border flex flex-col overflow-hidden`}
       >
         {/* Draggable Header Bar */}
         <div

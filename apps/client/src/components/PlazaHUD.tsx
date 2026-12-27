@@ -3,6 +3,8 @@ import { flushSync } from 'react-dom';
 import { ChatLog } from './ChatLog';
 import { ResizableChat } from './ResizableChat';
 import { useChatEnter } from './useChatEnter';
+import { getMenuHotkeyLabel, isTypingTarget, withHotkey, type PlazaMenuId } from './windowHotkeys';
+import { useWindowStack } from './windowStack';
 import { EventBanner } from './EventBanner';
 import type { PlazaEventId } from './plazaEvents';
 import {
@@ -301,10 +303,42 @@ function useMediaQuery(query: string): boolean {
   return match;
 }
 
-function isTypingTarget(el: Element | null): boolean {
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
+/** The life skill of a place: the field's own, or null in the plaza and the inn rooms. */
+function lifeSkillOfPlace(activeFieldId: string, inRoom: boolean): LifeSkillId | null {
+  if (inRoom) return null;
+  const field = (FIELD_MAPS as Record<string, FieldMapDef | undefined>)[activeFieldId];
+  if (field?.mining) return field.mining.activity ?? 'mining';
+  if (field?.fishing) return 'fishing';
+  if (activeFieldId === 'solaris_farm') return 'farming';
+  if (activeFieldId === 'solaris_ranch') return 'ranching';
+  return null;
+}
+
+/** Menu buttons (by item key) that have a keyboard shortcut (windowHotkeys.ts). */
+const ITEM_HOTKEY: Partial<Record<string, PlazaMenuId>> = {
+  wardrobe: 'wardrobe',
+  skill: 'skill',
+  profile: 'myInfo',
+  bag: 'bag',
+  enhance: 'enhance',
+  shop: 'shop',
+  craft: 'craft',
+  market: 'dismantle',
+  quest: 'quest',
+  settings: 'settings',
+  mail: 'mail',
+  event: 'event',
+};
+
+/** A quiet shortcut hint for a menu button: the hover title "가방 (I)" and the shortcut for screen readers. */
+function hotkeyHint(itemKey: string, label: string): { title?: string; 'aria-keyshortcuts'?: string } {
+  const id = ITEM_HOTKEY[itemKey];
+  return id ? { title: withHotkey(label, id), 'aria-keyshortcuts': getMenuHotkeyLabel(id) } : {};
+}
+
+/** The licence the 생활 면허 button (and its hotkey) opens on: the field's own, or mining in the plaza. */
+export function licenseSkillOfPlace(activeFieldId: string, inRoom: boolean): LifeSkillId {
+  return lifeSkillOfPlace(activeFieldId, inRoom) ?? 'mining';
 }
 
 export const PlazaHUD: React.FC<Props> = ({
@@ -360,10 +394,13 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
-  const lifeSkill: LifeSkillId | null = lifeActivity ?? (lifeFishing ? 'fishing' : inLifeField && activeFieldId === 'solaris_farm' ? 'farming' : inLifeField && activeFieldId === 'solaris_ranch' ? 'ranching' : null);
+  const lifeSkill = lifeSkillOfPlace(activeFieldId, Boolean(innRoom));
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
-  /** The licence the 생활 면허 button opens on: the field's own, or mining in the plaza. */
-  const licenseSkill: LifeSkillId = lifeSkill ?? 'mining';
+  const licenseSkill = licenseSkillOfPlace(activeFieldId, Boolean(innRoom));
+  /** Any window open: the emote keys and Enter-to-chat stay out of its way (the HUD itself stays clickable). */
+  const windows = useWindowStack();
+  const windowsOpenRef = useRef(windows.hasOpenWindows);
+  windowsOpenRef.current = windows.hasOpenWindows;
   const [chatInput, setChatInput] = useState('');
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [emoteOpen, setEmoteOpen] = useState(false);
@@ -388,7 +425,9 @@ export const PlazaHUD: React.FC<Props> = ({
       if (t && !t.closest('[data-life-popover]') && !t.closest('[data-life-toggle]')) setLifeOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        // Handled here: the window stack (on window, after document) leaves the topmost window open.
+        e.preventDefault();
         setLifeOpen(false);
         lifeToggleRef.current?.focus();
       }
@@ -455,7 +494,9 @@ export const PlazaHUD: React.FC<Props> = ({
   useEffect(() => {
     if (!mobileMenuOpen && !utilDrawerOpen && !emoteOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Handled here: the window stack (on window, after document) leaves the topmost window open.
+      e.preventDefault();
       if (utilDrawerOpen) {
         setUtilDrawerOpen(false);
         utilToggleRef.current?.focus();
@@ -467,18 +508,19 @@ export const PlazaHUD: React.FC<Props> = ({
       }
       if (emoteOpen) setEmoteOpen(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    // On document, so it runs before the window stack's Escape listener on window.
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen, utilDrawerOpen, emoteOpen]);
 
-  // Quick-slot hotkeys 1~5 (ignored while typing or while a window makes the HUD inert)
+  // Quick-slot hotkeys 1~5 (ignored while typing or while any window is open)
   const quickRef = useRef({ onEmote, onOpenPhotoMode });
   quickRef.current = { onEmote, onOpenPhotoMode };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
       if (isTypingTarget(document.activeElement)) return;
-      if (hudRootRef.current?.closest('[inert]')) return;
+      if (windowsOpenRef.current || hudRootRef.current?.closest('[inert]')) return;
       const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
       if (idx < 0) return;
       if (idx < EMOTES.length) quickRef.current.onEmote(EMOTES[idx].id);
@@ -495,7 +537,7 @@ export const PlazaHUD: React.FC<Props> = ({
       flushSync(() => setMobileChatOpen(true));
     }
     chatInputRef.current?.focus();
-  });
+  }, windowsOpenRef);
   const foldChat = () => {
     unfoldedByEnterRef.current = false;
     setMobileChatOpen(false);
@@ -719,7 +761,7 @@ export const PlazaHUD: React.FC<Props> = ({
                     {(compactHud && f.short) || f.label}
                   </button>
                 ))}
-                <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ph-cta-sub ui-btn-sub is-wide">
+                <button type="button" onClick={() => onOpenLicense(licenseSkill)} className="ph-cta-sub ui-btn-sub is-wide" title={withHotkey('생활 면허', 'lifeLicense')} aria-keyshortcuts={getMenuHotkeyLabel('lifeLicense')}>
                   <BookMarked />
                   생활 면허
                 </button>
@@ -795,7 +837,7 @@ export const PlazaHUD: React.FC<Props> = ({
             <nav aria-label="광장 메뉴" className="ph-menu ui-panel pointer-events-auto">
               {!compactHud &&
                 dockItems.map((it) => (
-                  <button key={it.key} type="button" onClick={it.onClick} className="ph-menu-btn">
+                  <button key={it.key} type="button" onClick={it.onClick} className="ph-menu-btn" {...hotkeyHint(it.key, it.label)}>
                     {it.icon}
                     <span>{it.label}</span>
                     {it.alert && <span className="ui-dot" />}
@@ -823,6 +865,7 @@ export const PlazaHUD: React.FC<Props> = ({
                           key={it.key}
                           type="button"
                           className="ph-menu-btn"
+                          {...hotkeyHint(it.key, it.label)}
                           onClick={() => {
                             setUtilDrawerOpen(false);
                             it.onClick();
@@ -837,6 +880,7 @@ export const PlazaHUD: React.FC<Props> = ({
                         <button
                           key={it.key}
                           type="button"
+                          {...hotkeyHint(it.key, it.label)}
                           onClick={() => {
                             setUtilDrawerOpen(false);
                             it.onClick();

@@ -5,7 +5,7 @@ import type { Plugin } from 'vite';
 
 const ID = 'virtual:asset-manifest';
 /** Folders whose pictures are asked for with a version, so browsers may keep them for good (public/_headers). */
-const FOLDERS = ['maps', 'enemies', 'sprites'];
+const FOLDERS = ['maps', 'enemies', 'sprites', 'icons/items'];
 
 /** Lets the game know the content version and size of every large picture in public/assets. */
 export function assetManifest(assetsDir: string): Plugin {

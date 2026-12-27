@@ -16,6 +16,7 @@ import { CraftBench } from './CraftBench';
 import { SHOP_POTION_ICONS } from '../config/iconRegistry';
 import { DraggableModalShell } from './DraggableModalShell';
 import { FoodIcon } from './BagContents';
+import { ItemIcon } from './ItemIcon';
 import { ShopItemCard } from './ShopItemCard';
 import { ShopParchment, type ShelfData } from './ShopParchment';
 
@@ -107,9 +108,9 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
     const potionBlock = getPotionCraftBlock(profile, potionRecipe, 1);
     const potionOwned = getPotionCount(profile.potionStock, potionRecipe.potionId);
     const potionCosts = [
-      { label: '허브', have: profile.herbs ?? 0, need: potionRecipe.herbCost },
-      { label: '밀', have: profile.wheat ?? 0, need: potionRecipe.wheatCost },
-      { label: '별열매', have: profile.starBerries ?? 0, need: potionRecipe.berryCost },
+      { label: '허브', have: profile.herbs ?? 0, need: potionRecipe.herbCost, icon: <ItemIcon id="herbs" size={20} /> },
+      { label: '밀', have: profile.wheat ?? 0, need: potionRecipe.wheatCost, icon: <ItemIcon id="wheat" size={20} /> },
+      { label: '별열매', have: profile.starBerries ?? 0, need: potionRecipe.berryCost, icon: <ItemIcon id="berries" size={20} /> },
     ].filter((c) => c.need > 0);
     const potionStatus =
       potionBlock === 'level'
@@ -263,7 +264,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
             costTitle="필요 재화"
             costs={[
               { label: '골드', have: profile.gold, need: selectedCraft.goldCost, unit: 'G' },
-              { label: '별조각', have: profile.starShards, need: selectedCraft.shardCost },
+              { label: '별조각', have: profile.starShards, need: selectedCraft.shardCost, icon: <ItemIcon id="shards" size={20} /> },
             ].filter((c) => c.need > 0)}
           />
         )}
@@ -319,7 +320,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
         entries: PAPERS.filter((x) => x.price).map((x) => ({
           key: x.id,
           name: x.name,
-          art: <span className="shop-good-glyph" style={{ color: x.color }}>✉</span>,
+          art: <ItemIcon id={x.id} />,
         })),
       };
     }
@@ -364,7 +365,7 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
       {shopCat === 'paper' && <div className="space-y-3 text-[#29243b]">
         <p className="text-xs">마을 왼쪽 우체통에서 사용합니다. 기본 편지지는 무료입니다.</p>
         <div data-shop-list="" className="space-y-3">{PAPERS.filter(x=>x.price).map(x=><div key={x.id} style={{background:x.color}} className="flex gap-2 items-center p-4 rounded border border-black/10">
-          <div className="flex-1 text-sm font-bold"><span className="shop-item-name">✉ {x.name}</span><div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
+          <div className="flex-1 text-sm font-bold"><span className="shop-item-name inline-flex items-center gap-1.5"><ItemIcon id={x.id} size={22} />{x.name}</span><div className="text-xs mt-1">보유 {profile.papers?.[x.id] ?? 0}장</div></div>
           <button className="bg-[#2A2622] disabled:opacity-40 text-white rounded p-2 text-xs" disabled={profile.gold<x.price || (profile.papers?.[x.id] ?? 0)>=999} onClick={()=>onBuyPaper(x.id)}>1장 구매 · {x.price}G</button>
         </div>)}</div>
       </div>}

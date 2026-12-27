@@ -22,7 +22,7 @@
   justify-content: flex-start;
   padding: 12px;
   padding-inline-start: max(24px, calc(50vw - var(--bill-width) / 2 - var(--shelf) + var(--overlap)));
-  background: color-mix(in srgb, var(--theme-sub) 28%, transparent);
+  pointer-events: none; /* one of several windows: only the shelf and the scroll take presses */
   color: var(--ui-text);
 }
 .shop-stage button { cursor: pointer; }
@@ -30,6 +30,7 @@
 
 /* ---------- shelf cabinet ---------- */
 .shop-cabinet {
+  pointer-events: auto;
   width: var(--shelf);
   aspect-ratio: 1;
   flex: none;
@@ -92,7 +93,6 @@
 }
 .shop-good-art img { width: 100%; height: 100%; image-rendering: pixelated; }
 .shop-good-art svg { width: 62%; height: 62%; }
-.shop-good-art .shop-good-glyph { font-size: calc(var(--icon) * 0.6); line-height: 1; }
 .shop-good.is-lit .shop-good-art {
   transform: translateY(-0.7cqw);
   filter: drop-shadow(0 0 0.15cqw #fff) drop-shadow(0 0 0.6cqw #ffab18);

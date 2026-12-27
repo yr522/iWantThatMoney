@@ -1073,6 +1073,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     attach,
     refresh,
     notify,
+    /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */
+    announce: broadcast,
     disconnect,
     /** The character was deleted: ends its hunt and connections and empties its inn room. */
     characterDeleted(accountId: string, characterId: string) {

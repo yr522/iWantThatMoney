@@ -1,6 +1,9 @@
 import { useCallback, useState } from 'react';
 import type { ChatMessage } from '@moratorium/shared';
 
+/** Lines that stay when the player goes somewhere else: they were not said by the people left behind. */
+export const staysOnMove = (c: ChatMessage) => Boolean(c.system || c.megaphone);
+
 /** The chat window: what players said, and lines from the game itself. */
 export function useChatLog(notices: readonly string[] = []) {
   const [chats, setChats] = useState<ChatMessage[]>([

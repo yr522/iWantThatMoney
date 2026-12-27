@@ -30,3 +30,4 @@ export * from './post.js';
 export * from './starterProfile.js';
 export * from './classMigration.js';
 export * from './characterActions.js';
+export * from './gm.js';

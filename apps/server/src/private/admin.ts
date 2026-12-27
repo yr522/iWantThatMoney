@@ -1,8 +1,9 @@
 /** Operator actions. Codes are returned once; the database keeps only their hashes. */
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Database } from './db/client.js';
-import { accounts, characters, invites, sessions } from './db/schema.js';
-import { assertFreeSeat, normalizeNickname } from './accounts.js';
+import { accounts, characters, invites } from './db/schema.js';
+import { assertFreeSeat, normalizeNickname, revokeSessions } from './accounts.js';
+import { recordOperator } from './gm.js';
 import { removeAnimalsOf } from './ranch.js';
 import { hashSecret, newCode } from './secrets.js';
 
@@ -46,19 +47,24 @@ export async function resetRecovery(db: Database, player: string): Promise<strin
   const code = newCode('SOL');
   await db.transaction(async (tx) => {
     await tx.update(accounts).set({ recoveryHash: hashSecret(code) }).where(eq(accounts.id, id));
-    await tx.update(sessions).set({ revokedAt: sql`now()` }).where(and(eq(sessions.accountId, id), isNull(sessions.revokedAt)));
+    await revokeSessions(tx, id);
   });
   return code;
 }
 
-/** Blocking frees the seat, so unblocking needs a free one again. It also takes the player's animals off the ranch. */
+/** Blocking frees the seat, so unblocking needs a free one again. It also takes the player's animals off the ranch, and a GM's role for good. */
 export async function setBlocked(db: Database, player: string, blocked: boolean, maxPlayers: number): Promise<void> {
   const id = await accountOf(db, player);
   await db.transaction(async (tx) => {
-    const [current] = await tx.select({ status: accounts.status }).from(accounts).where(eq(accounts.id, id));
+    const [current] = await tx.select({ status: accounts.status, role: accounts.role }).from(accounts).where(eq(accounts.id, id)).for('update');
     if (!blocked && current.status === 'blocked') await assertFreeSeat(tx, maxPlayers);
     await tx.update(accounts).set({ status: blocked ? 'blocked' : 'active' }).where(eq(accounts.id, id));
     if (!blocked) return;
+    if (current.role === 'gm') {
+      await tx.update(accounts).set({ role: 'player' }).where(eq(accounts.id, id));
+      await revokeSessions(tx, id);
+      await recordOperator(tx, 'gm_blocked', id);
+    }
     const [character] = await tx.select({ id: characters.id }).from(characters).where(eq(characters.accountId, id));
     if (character) await removeAnimalsOf(tx, character.id);
   });

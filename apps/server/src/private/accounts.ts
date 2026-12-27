@@ -62,6 +62,11 @@ async function openSession(tx: Tx, accountId: string): Promise<string> {
   return token;
 }
 
+/** Signs every device of an account out. */
+export async function revokeSessions(tx: Tx, accountId: string): Promise<void> {
+  await tx.update(sessions).set({ revokedAt: sql`now()` }).where(and(eq(sessions.accountId, accountId), isNull(sessions.revokedAt)));
+}
+
 /** Account creation and invite use succeed or fail together. */
 export async function signup(db: Database, inviteCode: string, maxPlayers: number): Promise<Credentials> {
   const recoveryCode = newCode('SOL');
@@ -88,7 +93,7 @@ export async function recover(db: Database, code: string): Promise<Credentials> 
       .where(and(eq(accounts.recoveryHash, hashSecret(canonicalCode(code))), eq(accounts.status, 'active')))
       .returning({ id: accounts.id });
     if (!account) throw new ApiError(403, 'invalid_recovery', '복구 코드를 확인해 주세요.');
-    await tx.update(sessions).set({ revokedAt: sql`now()` }).where(and(eq(sessions.accountId, account.id), isNull(sessions.revokedAt)));
+    await revokeSessions(tx, account.id);
     return { token: await openSession(tx, account.id), recoveryCode, accountId: account.id };
   });
 }
@@ -146,6 +151,17 @@ export function normalizeNickname(raw: string): { nickname: string; key: string 
   return { nickname, key: nickname.toLowerCase().replaceAll(' ', '') };
 }
 
+/** Names only the operators could have. "gm" counts at the start or end of a word, so "Sigma" stays possible. */
+const RESERVED_NAME_RE = /운영자|관리자|(?<![a-z])gm/;
+
+/** For making and changing a name. Looking someone up takes any name (normalizeNickname). */
+export function newNickname(raw: string): { nickname: string; key: string } {
+  const name = normalizeNickname(raw);
+  if (!name) throw new ApiError(400, 'invalid_nickname', '닉네임은 한글·영문·숫자 2~12자로 정해 주세요.');
+  if (RESERVED_NAME_RE.test(name.key) || RESERVED_NAME_RE.test(name.nickname.toLowerCase()) || /gm(?![a-z])/i.test(name.nickname)) throw new ApiError(400, 'invalid_nickname', '운영자로 보일 수 있는 이름은 쓸 수 없습니다.');
+  return name;
+}
+
 export interface NewCharacter {
   nickname: string;
   bio: string;
@@ -154,8 +170,7 @@ export interface NewCharacter {
 }
 
 export async function createCharacter(db: Database, token: string | undefined, input: NewCharacter): Promise<Character> {
-  const name = normalizeNickname(input.nickname);
-  if (!name) throw new ApiError(400, 'invalid_nickname', '닉네임은 한글·영문·숫자 2~12자로 정해 주세요.');
+  const name = newNickname(input.nickname);
   const { id: _id, nickname: _nickname, lastActiveAt: _lastActiveAt, letters: _letters, recoveryCode: _code, mailRevision: _revision, ...profile } = createStarterProfile({
     id: '',
     nickname: name.nickname,

@@ -54,7 +54,7 @@ export const ChatLog: React.FC<Props> = ({ messages, selfId }) => {
     <div className="ph-chat-scroll">
       <ul ref={listRef} className="ph-chat-log" aria-live="polite" tabIndex={0} aria-label="채팅 내역" onScroll={onScroll}>
         {messages.map((m) => (
-          <li key={m.id} className={m.system ? 'is-system' : undefined}>
+          <li key={m.id} className={m.megaphone ? 'is-megaphone' : m.system ? 'is-system' : undefined}>
             {!m.system && <b>{m.senderName}</b>}
             <span>{m.text}</span>
           </li>

@@ -1,6 +1,6 @@
 import type {
   AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
-  PartyWorldState, PlazaPlayerSnapshot, RanchMessage, RoomRefusal, Seat,
+  PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
   DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
@@ -119,6 +119,10 @@ export interface PlazaClientCallbacks {
   onHuntTimeLimit: (huntId: string | undefined) => void;
   /** A letter arrived, or may have arrived while disconnected. */
   onMail: () => void;
+  /** A GM calls out to the whole server. */
+  onMegaphone: (call: MegaphoneCall) => void;
+  /** The notices changed, or may have changed while disconnected. */
+  onNotice: () => void;
   /** The server ended this tab on purpose; there is no reconnecting. */
   onEnded: (code: EndCode) => void;
   /** Connecting failed before the server said anything. */
@@ -302,6 +306,7 @@ export class PlazaNetworkClient {
       this.askMatch();
       if (this.watching) this.watch(this.watching);
       this.cb.onMail();
+      this.cb.onNotice();
     } else if (data.type === 'place') {
       this.position = '';
       this.sentPosition = '';
@@ -466,6 +471,10 @@ export class PlazaNetworkClient {
       if (!this.dungeon) return;
       this.dungeon = null;
       this.cb.onHuntTimeLimit(typeof data.huntId === 'string' ? data.huntId : undefined);
+    } else if (data.type === 'megaphone' && typeof data.id === 'string' && typeof data.name === 'string' && typeof data.text === 'string') {
+      this.cb.onMegaphone({ id: data.id, name: data.name, text: data.text });
+    } else if (data.type === 'notice') {
+      this.cb.onNotice();
     } else if (data.type === 'mail') {
       this.cb.onMail();
     }

@@ -452,6 +452,8 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   system?: boolean;
+  /** Called out by a GM. Set by the game when the server's own message arrives, never by a player's chat. */
+  megaphone?: boolean;
 }
 
 export interface PlazaPlayerSnapshot {

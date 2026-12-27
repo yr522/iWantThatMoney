@@ -2,7 +2,8 @@ import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import { REPORT_REASONS, pauseRanch, resumeRanch } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from './admin.js';
 import { MAX_PLAYERS } from './config.js';
-import { openDatabase } from './db/client.js';
+import { openDatabase, type Database } from './db/client.js';
+import { listGmActions, listGms, setGm } from './gm.js';
 import { accounts, invites } from './db/schema.js';
 import { setRanchPaused } from './ranch.js';
 import { listReports } from './reports.js';
@@ -11,7 +12,34 @@ import { listReports } from './reports.js';
 const printable = (text: string) =>
   text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => `\\u{${ch.codePointAt(0)!.toString(16)}}`);
 
-async function main([command, arg]: string[]) {
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const GM_USAGE = 'usage: admin gm add <account id> | gm remove <account id> | gm list | gm log [1-100] (account ids are shown by "accounts")';
+
+/** By account id only: a name can have moved to someone else. */
+async function gmCommand(db: Database, [what, arg, ...rest]: string[]) {
+  if (rest.length) throw new Error(GM_USAGE);
+  if ((what === 'add' || what === 'remove') && UUID_RE.test(arg ?? '')) {
+    const code = await setGm(db, arg, what === 'add');
+    if (!code) return console.log(what === 'add' ? 'already a GM, nothing changed' : 'not a GM, nothing changed');
+    console.log(`${what === 'add' ? 'now a GM' : 'no longer a GM'}. Every device is signed out (an open connection ends within about 30 seconds).`);
+    console.log(`new recovery code, shown only once:\n${code}`);
+  } else if (what === 'list' && arg === undefined) {
+    const gms = await listGms(db);
+    if (!gms.length) console.log('no GMs');
+    for (const g of gms) console.log(`${g.id}  ${g.status}  ${g.nickname ?? '(no character)'}`);
+  } else if (what === 'log') {
+    const limit = Number(arg ?? 20);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error(GM_USAGE);
+    const done = await listGmActions(db, limit);
+    if (!done.length) console.log('nothing yet');
+    for (const a of done) {
+      console.log(`${a.createdAt.toISOString()}  ${a.actor === 'gm' ? `gm ${a.accountId}` : 'operator'}  ${a.action}${a.noticeNo ? `  notice ${a.noticeNo}` : ''}${a.targetAccountId ? `  -> ${a.targetAccountId}` : ''}${a.requestId ? `  (${a.requestId})` : ''}`);
+      if (a.request) console.log(`    ${printable(JSON.stringify(a.request))}`);
+    }
+  } else throw new Error(GM_USAGE);
+}
+
+async function main([command, arg, ...rest]: string[]) {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
   const { db, close } = openDatabase(url);
@@ -28,6 +56,8 @@ async function main([command, arg]: string[]) {
     } else if (command === 'ranch' && (arg === 'pause' || arg === 'resume')) {
       await setRanchPaused(db, arg === 'pause' ? pauseRanch : resumeRanch);
       console.log(arg === 'pause' ? 'ranch paused: animals neither get hungry nor grow until "ranch resume"' : 'ranch goes on');
+    } else if (command === 'gm') {
+      await gmCommand(db, arg === undefined ? rest : [arg, ...rest]);
     } else if (command === 'accounts') {
       for (const a of await listAccounts(db)) console.log(`${a.id}  ${a.status}  ${a.nickname ?? '(no character)'}`);
     } else if (command === 'reports') {
@@ -42,7 +72,7 @@ async function main([command, arg]: string[]) {
       const [a] = await db.select({ n: count() }).from(accounts).where(eq(accounts.status, 'active'));
       const [i] = await db.select({ n: count() }).from(invites).where(and(isNull(invites.usedBy), sql`${invites.expiresAt} > now()`));
       console.log(`accounts ${a.n}, unused invites ${i.n}`);
-    } else throw new Error('usage: admin invite [n] | accounts | status | reports [n] | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id> | ranch pause|resume');
+    } else throw new Error('usage: admin invite [n] | accounts | status | reports [n] | recovery <nickname or id> | block <nickname or id> | unblock <nickname or id> | ranch pause|resume | gm add|remove|list|log');
   } finally {
     await close();
   }

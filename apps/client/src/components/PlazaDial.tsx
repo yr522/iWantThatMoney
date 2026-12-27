@@ -11,6 +11,7 @@ interface Props {
   /** Missing in the public demo, which has no other players. */
   currentChannel?: number;
   onOpenServer: () => void;
+  noticeUnread: boolean;
   onOpenNotice: () => void;
   mailNotification: boolean;
   onOpenMail: () => void;
@@ -70,6 +71,7 @@ export const PlazaDial: React.FC<Props> = ({
   onTriggerSunset,
   currentChannel,
   onOpenServer,
+  noticeUnread,
   onOpenNotice,
   mailNotification,
   onOpenMail,
@@ -109,8 +111,9 @@ export const PlazaDial: React.FC<Props> = ({
             <ArrowLeftRight />
           </button>
         )}
-        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label="공지사항과 업데이트 노트" title="공지사항 · 업데이트 노트">
+        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 새 공지 있음' : '공지사항과 업데이트 노트'} title="공지사항 · 업데이트 노트">
           <Bell />
+          {noticeUnread && <span className="ui-dot" />}
         </button>
         <button type="button" className="pd-float is-mail ui-panel" onClick={onOpenMail} aria-label={mailNotification ? '우편, 받을 우편 있음' : '우편'} title="우편">
           <Mail />

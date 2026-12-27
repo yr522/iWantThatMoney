@@ -222,6 +222,12 @@
 
 ---
 
+### 2026-12-26 · 마일스톤 점검 및 로드맵 문서 갱신 (`work/milestone-roadmap-update`)
+
+> 문서만 바뀌었다. 코드·DB 변경 없음. 2026-12-26 새벽 기준이라 그 뒤에 배포된 목장·낮밤·농장 개편·GM은 들어 있지 않다.
+
+- [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md)의 기술 스택, 마일스톤(M0~M2 완료, M3 AI 단독 추진 가능 항목, M4 유저 아트/기획 의존 항목), 에이전트 역할 분담(`AGENTS.md` 2026-12-26 기준)을 현행화.
+
 ### 2026-12-25 · 전투 중 퀘스트·이벤트·우편 수령 허용 (`work/allow-rewards-mail-while-hunting`)
 
 > `main`과 비공개 서버에 반영(2026-12-25 · `work/allow-rewards-mail-while-hunting`). 확률·스킬·전투 밸런스 수치 변경 없음.

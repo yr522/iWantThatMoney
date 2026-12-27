@@ -27,7 +27,13 @@ async function binaries(): Promise<string> {
   if (!existsSync(target)) {
     const partial = `${target}.${process.pid}.tmp`;
     cpSync(join(packageDir, 'native'), partial, { recursive: true });
-    renameSync(partial, target);
+    try {
+      renameSync(partial, target);
+    } catch (err) {
+      // Test files run side by side: another one may have put the same copy there first.
+      rmSync(partial, { recursive: true, force: true, maxRetries: 5 });
+      if (!existsSync(target)) throw err;
+    }
   }
   return join(target, 'bin');
 }

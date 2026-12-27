@@ -26,10 +26,11 @@ const gleams = [
   [0.27, 0.38, 0.205, 0.135], [0.84, 0.27, 0.166, 0.11],
 ];
 
+const scoreScale=0.8;
 export function groove(x:number,z:number,{a,b}:Stroke) {
   const dx=b.x-a.x, dz=b.z-a.z;
   const q=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz)));
-  const thickness=0.09*Math.min(1, Math.hypot(dx,dz)*1.6);
+  const thickness=scoreScale*0.09*Math.min(1, Math.hypot(dx,dz)*1.6);
   return Math.hypot(x-a.x-dx*q,z-a.z-dz*q)-thickness*4*q*(1-q);
 }
 
@@ -49,7 +50,7 @@ export function scoreMaps(base:CanvasTexture,raw:CanvasTexture,crust:CanvasTextu
         const u=(x+0.5-w/2)/rx,v=(y+0.5-h/2)/rz,r=Math.hypot(u,v);
         if (r>=0.91) continue;
         const k=Math.sin(r*halfPi)/r;
-        const d=groove(u*k*1.42,v*k*0.9,stroke);
+        const d=groove(u*k*1.42,v*k*0.9,stroke)/scoreScale;
         if (d>0.04 || d>=distance[y*w+x]) continue;
         distance[y*w+x]=d;
         dough.fillStyle=d<-0.012?'#bd7046':d<0.018?'#92542a':'#ffe4b6';

@@ -191,12 +191,24 @@ export abstract class KitchenScene {
 
   /** Plain and smooth, shaded only by a gradient over the shape. */
   protected smooth(geo: THREE.BufferGeometry, tone: (p: THREE.Vector3) => number, from: string, to: string, side: THREE.Side = THREE.FrontSide) {
+    this.tint(geo,tone,from,to);
+    return new THREE.Mesh(this.own(geo), this.smoothMaterial(side));
+  }
+
+  protected smoothMaterial(side:THREE.Side=THREE.FrontSide) {
+    return this.own(new THREE.MeshLambertMaterial({ vertexColors:true, side, color:new THREE.Color().setScalar(1.35), emissive:'#33260f' }));
+  }
+
+  protected butterTint(geo:THREE.BufferGeometry,w:number,h:number,offset=new THREE.Vector3()) {
+    this.tint(geo,p=>0.5+(p.y+offset.y)/h+((p.x+offset.x)/w)*0.15,'#f4c348','#fff0a8');
+  }
+
+  private tint(geo:THREE.BufferGeometry,tone:(p:THREE.Vector3)=>number,from:string,to:string) {
     const at = geo.attributes.position;
     const colors = new Float32Array(at.count * 3);
     const [a, b, c, p] = [new THREE.Color(from), new THREE.Color(to), new THREE.Color(), new THREE.Vector3()];
     for (let i = 0; i < at.count; i++) c.lerpColors(a, b, clamp01(tone(p.fromBufferAttribute(at, i)))).toArray(colors, i * 3);
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return new THREE.Mesh(this.own(geo), this.own(new THREE.MeshLambertMaterial({ vertexColors: true, side, color: new THREE.Color().setScalar(1.35), emissive: '#33260f' })));
   }
 
   /** A wooden spoon, flat but solid. It runs along +y from the tip of its bowl, which opens towards +z. */
@@ -575,7 +587,7 @@ export abstract class KitchenScene {
   }
 
   /** It drops onto the board, bounces once and settles; the board and the view take the blow. */
-  protected showResult(group: THREE.Group, dt: number, rotation = 0) {
+  protected showResult(group: THREE.Group, dt: number, rotation = 0, rigid = false) {
     const food = group.getObjectByName('food')!;
     const before = this.shown;
     const t = (this.shown += this.first ? 0 : dt);
@@ -585,19 +597,19 @@ export abstract class KitchenScene {
       this.burst(0.35, 1.25);
       this.onLand?.(1);
     }
-    if (passed(rest)) this.onLand?.(2);
+    if (!rigid && passed(rest)) this.onLand?.(2);
     let up = 0;
     if (!this.calm) {
       if (t < land) up = height * (1 - clamp01((t - from) / (land - from)) ** 2);
-      else if (t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
+      else if (!rigid && t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
     }
     // Pressed flat at each landing, then swinging back to its shape.
     const spring = (at: number, much: number) => (t < at ? 0 : much * Math.exp(-(t - at) * 11) * Math.cos((t - at) * 24));
-    const press = this.calm ? 0 : spring(land, t < rest ? 0.2 : 0) + spring(rest, 0.09);
+    const press = this.calm || rigid ? 0 : spring(land, t < rest ? 0.2 : 0) + spring(rest, 0.09);
     food.visible = this.calm || t >= from;
     food.position.y = food.userData.y + up;
     food.scale.set(1 + press * 0.45, 1 - press, 1 + press * 0.45);
-    const blow = this.calm ? 0 : spring(land, 0.09) + spring(rest, 0.03);
+    const blow = this.calm || rigid ? 0 : spring(land, 0.09) + spring(rest, 0.03);
     group.position.y = -blow * 0.5;
     this.camera.position.y += blow * 0.55;
     group.rotation.y = rotation + (this.calm || t < rest ? 0 : Math.sin((t - rest) * 0.7) * 0.16);
@@ -635,14 +647,20 @@ export abstract class KitchenScene {
     mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
 
-  protected steam(time: number, amount: number, thin = 1, base=1.73, z=0, burst=0, host=this.bench as THREE.Object3D) {
+  protected steam(time: number, amount: number, thin = 1, base=1.73, z=0, burst=0, host=this.bench as THREE.Object3D, smoke=0) {
     this.puffs.forEach((p, i) => {
       const life = (time * 0.34 + i / this.puffs.length) % 1;
       p.visible = amount > 0.05 && i < this.puffs.length * (0.4 + amount * 0.6);
       p.position.set((hash2(i, 1, 3) - 0.5) * 1.5 + Math.sin(time * 1.3 + i * 2) * 0.12, base + life * (1.5+burst), z + (hash2(i, 2, 3) - 0.5) * 0.9);
       p.scale.setScalar(0.5 + life * 0.8 + burst*0.65);
       if (p.parent!==host) host.add(p);
-      p.material.opacity = amount * thin * 0.6 * Math.min(1, life * 5) * (1 - life);
+      p.material.color.setHex(smoke>0 ? 0x342e35 : 0xffffff);
+      p.material.opacity = Math.min(1,amount * thin * 0.6 * Math.min(1, life * 5) * (1 - life));
+      if (smoke>0) {
+        p.position.z+=life*1.25;
+        p.position.x+=Math.sin(i*2+time*2.2)*life*smoke;
+        p.scale.multiplyScalar(1+smoke*0.65);
+      }
       p.quaternion.copy(this.camera.quaternion);
     });
   }

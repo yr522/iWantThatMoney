@@ -113,7 +113,42 @@ test('partial pour resumes, then knead, score and retrieve the loaf',()=>{
   advance(s,1);
   assert.equal(s.marks.length,5);
   assert.equal(s.phase,'bake');
-  finishHeat(s);
+  s.drag={x:0,side:0,lift:0.8};
+  s.press();
+  s.release();
+  assert.equal(s.ovenDepth,0.8);
+  advance(s,0.2);
+  assert.equal(s.ovenDepth,1);
+  advance(s,5.8);
+  assert.ok(Math.abs(s.heat-0.6125)<1e-6);
+  assert.equal(s.burn,0);
+  assert.ok(s.press() && s.ready);
+  assert.equal(s.bakeResult,'노릇하게 잘 구워졌어요!');
+});
+
+test('oven holds at full char until removal and preserves the chosen result',()=>{
+  for (const seconds of [2,8.6,12]) {
+    const s=new Cooking(bread.id);
+    s.index=3;
+    s.drag={x:0,side:0,lift:1};
+    s.press();
+    s.release();
+    assert.equal(s.ovenDepth,1);
+    advance(s,seconds);
+    if(seconds===2) assert.ok(s.heat<0.58 && !s.burn);
+    if(seconds===8.6) assert.ok(s.burn>0 && s.burn<1);
+    if(seconds===12) {
+      advance(s,25);
+      assert.equal(s.heat,1);
+      assert.equal(s.burn,1);
+      assert.ok(s.heating && !s.ready);
+    }
+    const at=s.heat;
+    assert.ok(s.press() && s.ready);
+    advance(s,2);
+    assert.equal(s.heat,at);
+    assert.equal(s.ovenDepth,0);
+  }
 });
 
 test('there is no required count for decorative cuts or either ingredient',()=>{

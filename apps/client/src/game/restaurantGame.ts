@@ -51,6 +51,18 @@ export class Cooking {
     this.transition = 0.32;
   }
   get loading() { return this.phase === 'pour' || this.phase === 'add'; }
+  private inserted = 0;
+  get ovenDepth() {
+    if (this.ready) return Math.max(0,1-this.elapsed*1.7);
+    if (this.heating) return Math.min(1,this.inserted+this.elapsed*1.4);
+    return this.drag?.lift ?? 0;
+  }
+  get burn() { return Math.max(0,(this.heat-GOLD[1])/(1-GOLD[1])); }
+  get bakeResult() {
+    if (this.heat<GOLD[0]) return '빵이 아직 덜 익었어요.';
+    if (this.heat===1) return '빵이 새까맣게 탔어요!';
+    return this.burn>0 ? '빵이 조금 탔어요.' : '노릇하게 잘 구워졌어요!';
+  }
   get waiting() { return this.heating && this.elapsed < (this.phase === 'bake' ? 1 : 0.45); }
   get progress() { return this.pouring < 0 ? 0 : Math.min(1,this.elapsed/1.22); }
   drop() {
@@ -89,11 +101,14 @@ export class Cooking {
       if (++this.count === 2) this.transition = 0.34;
     }
     if (this.heating && !this.waiting) {
-      // Sweep back for another try. There is no penalty for missing the first pass.
-      const next = this.heat + this.direction * seconds * 0.245;
-      this.heat = Math.min(1, Math.max(0, next));
-      this.cooked = Math.max(this.cooked,this.heat);
-      if (next >= 1 || next <= 0) this.direction *= -1;
+      if (this.phase==='bake') {
+        // Ignore only the part of this frame spent sliding into the oven.
+        this.heat=Math.min(1,this.heat+Math.min(seconds,this.elapsed-1)*0.1225);
+      } else {
+        this.heat=Math.min(1,Math.max(0,this.heat+this.direction*seconds*0.245));
+        if (this.heat===1 || this.heat===0) this.direction*=-1;
+      }
+      this.cooked=Math.max(this.cooked,this.heat);
     }
     if (this.transition > 0 && (this.transition -= seconds) <= 0) {
       this.transition=0;
@@ -125,9 +140,10 @@ export class Cooking {
     if (cookingHeat(this.phase)) {
       if (this.waiting) return false;
       if (!this.heating) {
+        this.inserted = this.ovenDepth;
         this.heating = true;
         this.elapsed = 0;
-      } else if (this.heat >= GOLD[0] && this.heat <= GOLD[1]) {
+      } else if (this.phase==='bake' || (this.heat >= GOLD[0] && this.heat <= GOLD[1])) {
         this.ready=true;
         this.heating=false;
         this.elapsed=0;

@@ -22,7 +22,7 @@ const sources = {
 } as const;
 
 type Mode = 'menu' | 'cook' | 'done';
-const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20)].join('/');
+const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, s.phase==='bake' && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20)].join('/');
 
 export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const [mode, setMode] = useState<Mode>('menu');
@@ -196,12 +196,12 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         {mode === 'cook' && <>
           <button className="rt-back" onClick={()=>show('menu')} aria-label="레시피로 돌아가기"><ChevronLeft size={17}/>레시피</button>
           {s.ready ? <>
-            <p className="rc-toast" role="status">{error || (dish.id==='food_milk_bread' ? '노릇하게 잘 구워졌어요!' : '당근이 부드럽게 익었어요!')}</p>
+            <p className="rc-toast" role="status">{error || (dish.id==='food_milk_bread' ? s.bakeResult : '당근이 부드럽게 익었어요!')}</p>
             <button className="ui-btn-point rc-finish is-ready" onClick={plate}><DishIcon id={dish.id} size={31}/>완성하기</button>
           </> : <>
             <div className="rt-instruction" role="status">
               <b>{s.index+1}/{STEPS[s.dish].length}　{title}{s.cutting ? '　'+s.count+'회' : s.phase==='pour' ? '　'+Math.floor(s.milk*100)+'%' : target > 1 && '　'+Math.floor(s.count)+'/'+target}</b>
-              <span>{s.missed ? '금빛 칸이 돌아오면 다시 시도하세요.' : cookingHeat(s.phase) && !s.heating ? (s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.') : hint}</span>
+              <span>{s.phase==='bake' && s.burn>0 ? '빵이 타고 있어요! 꺼내 주세요.' : s.missed ? '금빛 칸이 돌아오면 다시 시도하세요.' : cookingHeat(s.phase) && !s.heating ? (s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.') : hint}</span>
             </div>
             {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>다음</button>}
             {cookingHeat(s.phase) && <button className="ui-btn-point rc-finish is-ready" disabled={s.waiting} onClick={()=>press()}>

@@ -341,7 +341,12 @@ export class DairyScene extends KitchenScene {
   /** A block of butter on paper, the first slices leaning over, as in the user's photo. */
   private buildButter() {
     const group = this.board();
-    const slab = (w: number, h: number, d: number) => this.smooth(new RoundedBoxGeometry(w, h, d, 4, 0.035), (p) => 0.5 + p.y / h + (p.x / w) * 0.15, '#f4c348', '#fff0a8');
+    const material=this.smoothMaterial();
+    const slab = (w: number, h: number, d: number) => {
+      const geo=this.own(new RoundedBoxGeometry(w,h,d,4,0.035));
+      this.butterTint(geo,w,h);
+      return new THREE.Mesh(geo,material);
+    };
     const paper = this.smooth(new THREE.BoxGeometry(2.7, 0.03, 1.5), (p) => 0.5 + p.x / 2.7, '#efe5cf', '#fffaf0');
     paper.position.y = 0.21;
     paper.rotation.y = 0.12;

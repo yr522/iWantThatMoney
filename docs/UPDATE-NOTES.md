@@ -7,7 +7,7 @@
 
 ### 2026-12-27 · 유제품 작업대 3D 주방 · 큰 밥통 · 서쪽 문 (`work/dairy-bench`)
 
-> 브랜치에만 있음. `main`과 실서버에는 아직 안 올렸다. 자세한 것은 [35-ranch-design.md](./35-ranch-design.md) §11, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §31-3.
+> `main` 및 비공개 실서버 반영 완료(2026-12-27, 병합 `01457d3`, 배포 버전 `45995050`). 자동 테스트(서버 194 · 클라이언트 160)와 배포 점검 5개 통과. 마지막에 줄인 반짝이 크기·개수는 화면으로 다시 확인하지 않았다. 자세한 것은 [35-ranch-design.md](./35-ranch-design.md) §11~12, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §31-3.
 
 - **유제품 작업대**: 제목과 X 말고는 전부 그림이다. 벽·바닥·화덕·선반·창문이 있는 3D 중세 주방에 도트 질감을 입혔다. 솥·우유 항아리·병·소금 단지와 완성된 치즈·버터도 3D 도형이고, 불·주걱·칼·소금 국자·손 표시는 2D 도트다. 창 폭 780px(이전의 1.5배).
 - **순서**: 항아리로 우유 붓기 → 화덕 누르고 있기 → 레닛 넣기 → 칼집 → `다음` → 소금 뿌리기 → 젓기. 소금은 응고 전에서 칼집 뒤로 옮겼다.
@@ -24,7 +24,7 @@
 
 ### 2026-12-27 · 목장 디테일 & 미니게임 (`work/ranch-detail-minigame`)
 
-> 브랜치에만 있음. `main`과 실서버에는 아직 안 올렸다. 자세한 것은 [35-ranch-design.md](./35-ranch-design.md) §10, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §31.
+> `main`에 합쳐져 있고, 2026-12-27 비공개 실서버 배포에 포함됐다. 자세한 것은 [35-ranch-design.md](./35-ranch-design.md) §10, 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §31.
 
 - **닭**: 새 가축. 채소를 먹고 달걀을 낳는다. 값 30 G, 가장 빨리 크는 초보용.
 - **성장 단계**: 새로 산 동물은 아기 → 자라는 중 → 성체로 큰다. 첫 수확에 자라는 시간이 더해진다(성장 간격의 2.2배). 아기는 전용 도트(병아리·아기 토끼·어린 양·송아지), 자라는 중은 성체 그림을 72% 크기로 보여 준다. 단계가 바뀌면 반짝인다. 목장 패널·대상 정보·목장지기 창에 단계가 나온다.

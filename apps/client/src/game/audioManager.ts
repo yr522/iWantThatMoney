@@ -224,6 +224,25 @@ class AudioManager {
     osc.stop(ctx.currentTime + 0.09);
   }
 
+  /** Something heavy set down on wood; `strength` 0..1. */
+  public playThud(strength = 1) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const [type, from, to, loud, len] of [['sine', 120, 42, 0.34, 0.32], ['triangle', 310, 90, 0.12, 0.07]] as const) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, t);
+      osc.frequency.exponentialRampToValueAtTime(to, t + len * 0.8);
+      gain.gain.setValueAtTime(loud * strength, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + len);
+    }
+  }
+
   public playCoin() {
     const ctx = this.ensureCtx();
     if (!ctx) return;

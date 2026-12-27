@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_KEY_STIR_MS, DAIRY_POUR_MS, DAIRY_SALT_MS, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addRennet, addSalt, cutByKey,
+  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_JUG_FULL, DAIRY_KEY_STIR_MS, DAIRY_POUR_MS, DAIRY_SALT_MS, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addRennet, addSalt, cutByKey,
   dairyMade, dairyView, dropJug, endCutting, holdJug, jugPose, knifeDown, knifeMove, knifeUp, newDairy, pourByKey, stepDairy, stirByKey, stirTo, type DairyState,
 } from '../src/game/dairyGame.ts';
 
@@ -54,12 +54,21 @@ test('the jug pours only over the pot, faster the better it is held, and keeps w
   dropJug(s);
   run(s, 3000);
   assert.ok(s.poured >= half && s.poured < 1 && s.phase === 'pour');
+  // Let go at the line it is just right.
   holdJug(s, best.x, best.y);
-  assert.equal(run(s, DAIRY_POUR_MS + 1500), 'heat');
+  while (s.poured < 0.98) stepDairy(s, 16);
+  assert.equal(s.phase, 'pour');
+  dropJug(s);
+  assert.equal(run(s, 1000), 'heat');
+  assert.ok(s.poured < 1.03);
+  assert.equal(s.perfects, 1);
   assert.equal(holdJug(s, 0, 0), false);
+  // Held on, the jug empties itself past the line.
   const t = newDairy();
   assert.equal(pourByKey(t), true);
   assert.equal(run(t, DAIRY_POUR_MS + 3000), 'heat');
+  assert.equal(t.poured, DAIRY_JUG_FULL);
+  assert.equal(t.perfects, 0);
 });
 
 test('the milk moves on after being kept in the golden range, not before', () => {
@@ -67,9 +76,10 @@ test('the milk moves on after being kept in the golden range, not before', () =>
   s.phase = 'heat';
   s.flame = true;
   // Straight through the range with the fire on: it overheats before the time is up.
-  run(s, 4000);
+  run(s, 3100);
   assert.equal(s.phase, 'heat');
   assert.ok(s.temp > DAIRY_HEAT.high);
+  assert.ok(s.marks.includes('red'), 'out of the range again');
   // Let it cool back into the range and hold it there with the fire off and on.
   s.flame = false;
   while (s.temp > DAIRY_HEAT.high - 1) stepDairy(s, 16);
@@ -80,6 +90,22 @@ test('the milk moves on after being kept in the golden range, not before', () =>
   }
   assert.equal(moved, 'curd');
   assert.equal(s.flame, false);
+  assert.equal(s.marks.length, DAIRY_HEAT.marks);
+  assert.equal(s.perfects, 0);
+});
+
+test('kept in the golden range from the first time it is reached, all marks are gold', () => {
+  const s = newDairy();
+  s.phase = 'heat';
+  let moved = null;
+  for (let t = 0; t < 9000 && !moved; t += 16) {
+    s.flame = s.temp < 35;
+    moved = stepDairy(s, 16);
+    if (s.temp < DAIRY_HEAT.low) assert.equal(s.marks.length, 0, 'cold milk is no mistake');
+  }
+  assert.equal(moved, 'curd');
+  assert.deepEqual(s.marks, Array(DAIRY_HEAT.marks).fill('gold'));
+  assert.equal(s.perfects, 1);
 });
 
 test('the curd is cut after it has set, as often as one likes, then it is salted and stirring starts', () => {

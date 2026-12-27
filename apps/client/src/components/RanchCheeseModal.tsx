@@ -30,8 +30,8 @@ const NOTE_MS = 4500;
 
 /** Nothing is written on the picture, so screen readers get the step here. */
 const PHASE_LABEL: Record<DairyPhase, string> = {
-  pour: '우유 단지를 솥 위로 끌어다 부으세요. 스페이스 키로도 할 수 있어요.',
-  heat: '화덕을 누르고 있으면 불이 커져요. 눈금이 황금색 칸에 머물게 해 주세요. 스페이스 키로도 할 수 있어요.',
+  pour: '우유 단지를 솥 위로 끌어다 솥 안의 선까지 붓고 놓으세요. 스페이스 키를 누르고 있어도 부어져요.',
+  heat: '화덕을 누르고 있으면 불이 커져요. 눈금이 황금색 칸에 머물게 해 주세요. 벗어나 있으면 빨간 칸이 생겨요. 스페이스 키로도 할 수 있어요.',
   curd: '초록 병을 눌러 응고제를 넣고, 굳으면 커드를 원하는 만큼 자른 뒤 다음 버튼을 누르세요. 스페이스 키로도 자를 수 있어요.',
   salt: '소금 단지를 눌러 소금을 넣으세요. 스페이스 키로도 할 수 있어요.',
   stir: '솥을 한 방향으로 빙글빙글 저으세요. 스페이스나 Z 키로도 할 수 있어요.',
@@ -164,7 +164,6 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     setNote(null);
     backend.act('craft', { output: what, stirs: s.stirs }).then(() => {
       if (!alive.current) return;
-      audioManager.playCoin();
       game.current = null;
       madeRef.current = what;
       setMade(what);
@@ -200,9 +199,13 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     const onUp = (e: KeyboardEvent) => {
       if (!ours(e)) return;
       e.preventDefault();
-      if (e.code === 'Space') keys.current.setFlame(false);
+      if (e.code === 'Space') letGo();
     };
-    const onBlur = () => keys.current.setFlame(false);
+    const letGo = () => {
+      keys.current.setFlame(false);
+      if (game.current?.autoPour) dropJug(game.current);
+    };
+    const onBlur = letGo;
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
     window.addEventListener('blur', onBlur);
@@ -223,13 +226,19 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
       return;
     }
     scene.current = view;
+    view.onLand = (time) => {
+      audioManager.playThud(time === 1 ? 1 : 0.4);
+      if (time === 1) audioManager.playHeal();
+    };
     let last = performance.now();
     let frame = requestAnimationFrame(function loop(t) {
       frame = requestAnimationFrame(loop);
       const dt = Math.max(0, t - last);
       last = t;
       const s = game.current;
+      const perfects = s?.perfects;
       const moved = s && stepDairy(s, dt);
+      if (s && s.perfects !== perfects) audioManager.playCoin();
       if (moved) {
         setPhase(moved);
         if (moved === 'curd') audioManager.playHeal();
@@ -315,7 +324,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
       >
         <p className="sr-only" role="status">{made ? `${LIFE_MATERIALS[made].name} 완성!` : PHASE_LABEL[phase]}</p>
         {made ? (
-          <button type="button" className="ui-btn-point rc-finish is-ready" onClick={reset}>
+          <button type="button" className="ui-btn-point rc-finish is-again" onClick={reset}>
             <span>한 번 더</span>
           </button>
         ) : phase === 'curd' && curd !== 'soft' ? (

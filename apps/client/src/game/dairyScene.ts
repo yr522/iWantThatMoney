@@ -10,7 +10,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RanchCraftId } from '@moratorium/shared';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_RENNET_MS, DAIRY_SALT_MS, curdReady, curdSet, dairyView, inGoldenRange, jugPose, type DairyState,
+  BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_JUG_FULL, DAIRY_LINE_SLACK, DAIRY_RENNET_MS, DAIRY_SALT_MS, atPourLine, curdReady, curdSet, dairyView, inGoldenRange, jugPose, milkFlow, type DairyState,
 } from './dairyGame';
 import { hash2, pixelTexture } from './fieldTiles';
 import { pictureUrl } from './pictures';
@@ -38,6 +38,14 @@ const SHOTS: Record<'near' | 'fire' | 'top' | 'result', Shot> = {
 };
 /** The pot's inside: height, radius. */
 const POT_INSIDE = [[0.3, 0.3], [0.42, 0.8], [0.7, 0.96], [1, 1], [1.4, 1]] as const;
+/** Fresh milk is pure white; it turns ivory as it sets (from the user's photos of fresh cheese and butter). */
+const FRESH = { uShade: '#d5d9de', uCream: '#f1f3f5', uLight: '#fbfcfd', uWhite: '#ffffff' } as const;
+const SET = { uShade: '#d9bd84', uCream: '#f1e1b9', uLight: '#faf1d9', uWhite: '#fffdf5' } as const;
+/** Stars in one burst, and how long it lasts. */
+const STARS = 17;
+const STAR_S = 1.25;
+/** What was made falls onto the board: when it lets go, lands, and lands again after one bounce, in seconds. */
+const DROP = { from: 0.45, land: 0.8, rest: 1.18, height: 3.4, bounce: 0.34 } as const;
 /** Dots across the picture of the cuts. */
 const CUT_DOTS = 384;
 /** Half the picture's height at distance 1, and the narrowest shape that shows the whole bench at it. */
@@ -109,7 +117,7 @@ const MILK_FRAGMENT = /* glsl */ `
     float tone = floor(smoothstep(0.2, 0.78, wave) * 4.0) / 4.0;
     vec3 col = mix(uCream, uLight, tone);
     col = mix(col, uWhite, step(0.99, tone) * 0.8);
-    col = mix(col, uAmber, uGold * (0.16 + 0.1 * tone));
+    col = mix(col, uAmber, uGold * (0.05 + 0.06 * tone));
     float crest = step(abs(a - b), 0.022) * step(0.4, wave) * still;
     col = mix(col, uWhite, crest * 0.85);
     // Arms of the whirl.
@@ -138,7 +146,36 @@ const MILK_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
+/** Four-pointed stars that fly outwards and go out. */
+const STAR_VERTEX = /* glsl */ `
+  attribute vec3 aWay;
+  attribute vec2 aKind;
+  uniform float uAge, uScale;
+  varying float vLight, vTone;
+  void main() {
+    float t = clamp((uAge - aKind.y * 0.12) / (1.0 - aKind.y * 0.12), 0.0, 1.0);
+    float gone = 1.0 - pow(1.0 - t, 3.0);
+    vec3 p = position + aWay * gone;
+    p.y -= 0.5 * t * t;
+    vLight = step(0.001, t) * (1.0 - t * t);
+    vTone = aKind.x;
+    vec4 at = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * at;
+    gl_PointSize = uScale * (0.12 + 0.13 * aKind.x) * (0.5 + 0.5 * sin(t * 3.14159)) * (0.8 + 0.2 * sin(t * 26.0 + aKind.x * 20.0)) / -at.z;
+  }`;
+const STAR_FRAGMENT = /* glsl */ `
+  varying float vLight, vTone;
+  void main() {
+    vec2 p = abs((floor(gl_PointCoord * 13.0) + 0.5) / 13.0 * 2.0 - 1.0);
+    float star = sqrt(p.x) + sqrt(p.y);
+    if (star > 1.02) discard;
+    gl_FragColor = vec4(mix(mix(vec3(1.0, 0.62, 0.12), vec3(1.0, 0.8, 0.3), vTone), vec3(1.0, 0.98, 0.86), step(star, 0.8)), vLight);
+    #include <colorspace_fragment>
+  }`;
+
 export class DairyScene {
+  /** What was made has landed on its board: 1, then 2 after the bounce. */
+  onLand: ((time: 1 | 2) => void) | null = null;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(33, 1.56, 0.1, 40);
@@ -154,6 +191,8 @@ export class DairyScene {
   private readonly milk: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
   private readonly mass: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   private readonly stream: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private readonly line: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly grains: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly fireLight = new THREE.PointLight('#ff9a3c', 0, 6, 1.4);
   private readonly gauge: { ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture; mesh: THREE.Mesh; drawn: string };
@@ -167,6 +206,10 @@ export class DairyScene {
   private scoop: THREE.Mesh | null = null;
   private hand: THREE.Mesh | null = null;
   private heat = 0;
+  private level = LEVEL_EMPTY;
+  private perfects = 0;
+  /** Seconds since it was made. */
+  private shown = 0;
   private stirs = 0;
   private first = true;
   private gone = false;
@@ -208,11 +251,13 @@ export class DairyScene {
     this.grains = new THREE.Points(points, this.own(new THREE.PointsMaterial({ color: '#ffffff', size: 0.055 })));
     this.grains.frustumCulled = false;
     this.gauge = this.buildGauge();
-    this.bench.add(this.stream, this.grains, this.gauge.mesh);
+    this.line = this.buildLine();
+    this.stars = this.buildStars();
+    this.bench.add(this.line, this.stream, this.grains, this.gauge.mesh);
     this.results = { artisan_cheese: this.buildCheese(), golden_butter: this.buildButter() };
-    this.scene.add(...Object.values(this.results));
+    this.scene.add(this.stars, ...Object.values(this.results));
     this.solid(this.scene);
-    this.mass.castShadow = this.mass.receiveShadow = this.milk.castShadow = this.stream.castShadow = this.gauge.mesh.castShadow = false;
+    this.line.castShadow = this.line.receiveShadow = this.mass.castShadow = this.mass.receiveShadow = this.milk.castShadow = this.stream.castShadow = this.gauge.mesh.castShadow = false;
 
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(host);
@@ -308,13 +353,59 @@ export class DairyScene {
         uTime: { value: 0 }, uSwirl: { value: 0 }, uGold: { value: 0 }, uSet: { value: 0 }, uWhey: { value: 0 }, uRing: { value: 0 },
         uButter: { value: 0 }, uStirring: { value: 0 }, uSpoon: { value: new THREE.Vector2() },
         uCuts: { value: this.cuts.texture },
-        // Taken from the user's photos of fresh cheese and butter: ivory in the light, gold in the shade.
-        uShade: color('#d9bd84'), uCream: color('#f1e1b9'), uLight: color('#faf1d9'), uWhite: color('#fffdf5'), uWheyLight: color('#ecd68f'), uWheyDark: color('#c79a3e'), uAmber: color('#ffd27a'),
+        uShade: color(FRESH.uShade), uCream: color(FRESH.uCream), uLight: color(FRESH.uLight), uWhite: color(FRESH.uWhite),
+        uWheyLight: color('#ecd68f'), uWheyDark: color('#c79a3e'), uAmber: color('#ffd27a'),
       },
     })));
     milk.rotation.x = -Math.PI / 2;
     this.bench.add(milk);
     return milk;
+  }
+
+  /** The line inside the pot to pour up to; as high as the slack it allows. */
+  private buildLine() {
+    const h = DAIRY_LINE_SLACK * 2 * (MILK_Y - LEVEL_EMPTY);
+    const line = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.985, 0.985, h, 56, 1, true)), this.own(new THREE.MeshBasicMaterial({ side: THREE.BackSide })));
+    line.position.y = MILK_Y;
+    return line;
+  }
+
+  private buildStars() {
+    const geo = this.own(new THREE.BufferGeometry());
+    const [from, way, kind] = [new Float32Array(STARS * 3), new Float32Array(STARS * 3), new Float32Array(STARS * 2)];
+    for (let i = 0; i < STARS; i++) {
+      const a = ((i + hash2(i, 1, 151) * 0.8) / STARS) * Math.PI * 2;
+      const far = 0.49 + hash2(i, 2, 151) * 0.77;
+      from.set([Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95], i * 3);
+      way.set([Math.cos(a) * far, 0.25 + hash2(i, 3, 151) * 0.67, Math.sin(a) * far], i * 3);
+      kind.set([hash2(i, 4, 151), hash2(i, 5, 151)], i * 2);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(from, 3));
+    geo.setAttribute('aWay', new THREE.BufferAttribute(way, 3));
+    geo.setAttribute('aKind', new THREE.BufferAttribute(kind, 2));
+    const stars = new THREE.Points(geo, this.own(new THREE.ShaderMaterial({
+      vertexShader: STAR_VERTEX, fragmentShader: STAR_FRAGMENT, uniforms: { uAge: { value: 1 }, uScale: { value: 1 } }, transparent: true, depthWrite: false, depthTest: false,
+    })));
+    stars.frustumCulled = false;
+    stars.renderOrder = 9;
+    stars.visible = false;
+    return stars;
+  }
+
+  /** Stars spread out from a height above the stove. */
+  private burst(y: number, size: number) {
+    this.stars.position.y = y;
+    this.stars.scale.setScalar(size);
+    this.stars.material.uniforms.uAge.value = 0;
+    this.stars.visible = true;
+  }
+
+  private showStars(dt: number) {
+    const u = this.stars.material.uniforms;
+    if (!this.stars.visible) return;
+    u.uAge.value += dt / STAR_S;
+    u.uScale.value = this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    this.stars.visible = u.uAge.value < 1;
   }
 
   /** The lines cut in the curd: red is the cut, green the film of whey beside it. */
@@ -417,7 +508,7 @@ export class DairyScene {
     const handle = this.ringShape(0.31, 0.06, this.toonMaterial({ color: '#4a89c6' }), Math.PI);
     handle.position.set(-0.42, 0.82, 0);
     handle.rotation.z = Math.PI / 2;
-    const milk = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.34, 20)), this.own(new THREE.MeshBasicMaterial({ color: '#fbf2da' })));
+    const milk = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.34, 20)), this.own(new THREE.MeshBasicMaterial({ color: '#fdfdfe' })));
     milk.name = 'milk';
     milk.rotation.x = -Math.PI / 2;
     milk.position.y = 1.16;
@@ -447,7 +538,7 @@ export class DairyScene {
     return crock;
   }
 
-  /** A crystal in a brass frame that shows how warm the milk is: gold marks the right warmth, five beads how long it was kept. */
+  /** A crystal in a brass frame that shows how warm the milk is: gold marks the right warmth, five beads how it was kept (gold in it, red out of it). */
   private buildGauge() {
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [30, 84];
@@ -461,10 +552,10 @@ export class DairyScene {
     const [top, bottom] = [12, 68];
     const rowOf = (c: number) => Math.round(bottom - ((c - DAIRY_HEAT.start) / (DAIRY_HEAT.max - DAIRY_HEAT.start)) * (bottom - top));
     const temp = s?.temp ?? DAIRY_HEAT.start;
-    const beads = !s || s.phase === 'pour' ? 0 : s.phase === 'heat' ? Math.floor((s.zoneMs / DAIRY_HEAT.holdMs) * 5) : 5;
+    const marks = s?.marks ?? [];
     const level = Math.min(bottom - 2, rowOf(temp));
     const gold = inGoldenRange(temp);
-    const key = `${level}|${beads}|${gold}`;
+    const key = `${level}|${marks.join()}|${gold}`;
     const g = this.gauge;
     if (g.drawn === key) return;
     g.drawn = key;
@@ -499,11 +590,11 @@ export class DairyScene {
       box(gold ? '#fff0a8' : '#ffc93f', x + 1, hi, 4, lo - hi + 1);
     }
     // Beads on the left, filling from below.
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < DAIRY_HEAT.marks; i++) {
       const y = 66 - i * 6;
       box('#2b1a14', 22, y, 6, 5);
-      box(i < beads ? '#ffc93f' : '#5d4a3d', 23, y + 1, 4, 3);
-      if (i < beads) box('#fff6c8', 23, y + 1, 2, 1);
+      box(marks[i] === 'gold' ? '#ffc93f' : marks[i] === 'red' ? '#e8321f' : '#5d4a3d', 23, y + 1, 4, 3);
+      if (marks[i]) box(marks[i] === 'gold' ? '#fff6c8' : '#ff9a86', 23, y + 1, 2, 1);
     }
     g.texture.needsUpdate = true;
   }
@@ -536,15 +627,24 @@ export class DairyScene {
     return part;
   }
 
+  /** What falls onto the board; it is squeezed towards its foot when it lands. */
+  private food(y: number, ...parts: THREE.Object3D[]) {
+    const food = new THREE.Group();
+    food.name = 'food';
+    food.userData.y = y;
+    food.add(...parts);
+    return food;
+  }
+
   /** A big flat wheel of cheese, one piece cut and drawn out a little. */
   private buildCheese() {
     const group = this.board();
     const [middle, piece] = [0.5, 0.72];
     const wheel = this.wheelPart(middle + piece / 2, Math.PI * 2 - piece);
     const wedge = this.wheelPart(middle - piece / 2, piece);
-    wheel.position.set(-0.12, 0.2, -0.12);
-    wedge.position.set(-0.12 + Math.sin(middle) * 0.5, 0.2, -0.12 + Math.cos(middle) * 0.5);
-    group.add(wheel, wedge);
+    wheel.position.set(-0.12, 0, -0.12);
+    wedge.position.set(-0.12 + Math.sin(middle) * 0.5, 0, -0.12 + Math.cos(middle) * 0.5);
+    group.add(this.food(0.2, wheel, wedge));
     return group;
   }
 
@@ -556,13 +656,14 @@ export class DairyScene {
     paper.position.y = 0.21;
     paper.rotation.y = 0.12;
     const block = slab(1.35, 0.66, 0.7);
-    block.position.set(-0.5, 0.56, 0);
-    group.add(paper, block);
+    block.position.set(-0.5, 0.33, 0);
+    const food = this.food(0.23, block);
+    group.add(paper, food);
     [[0.34, -0.2], [0.6, -0.5], [0.9, -0.85], [1.22, -Math.PI / 2]].forEach(([x, lean], i) => {
       const slice = slab(0.14, 0.64, 0.68);
-      slice.position.set(x, 0.24 + Math.max(0.07, Math.cos(lean) * 0.32 + Math.abs(Math.sin(lean)) * 0.07), i * 0.03);
+      slice.position.set(x, 0.01 + Math.max(0.07, Math.cos(lean) * 0.32 + Math.abs(Math.sin(lean)) * 0.07), i * 0.03);
       slice.rotation.z = lean;
-      group.add(slice);
+      food.add(slice);
     });
     group.rotation.y = 0.3;
     return group;
@@ -908,10 +1009,43 @@ export class DairyScene {
     this.bench.visible = s !== null;
     if (!s) this.fireLight.intensity = 0;
     for (const [id, group] of Object.entries(this.results)) group.visible = s === null && id === made;
-    if (s === null && made) this.results[made].rotation.y = (made === 'golden_butter' ? 0.3 : 0) + (this.calm ? 0 : Math.sin(time * 0.7) * 0.16);
-    if (s) this.showBench(s, time, dt);
-    else if (this.hand) this.hand.visible = false;
+    if (s) {
+      this.shown = 0;
+      this.showBench(s, time, dt);
+    } else if (made) this.showResult(made, dt);
+    this.showStars(dt);
+    if (!s && this.hand) this.hand.visible = false;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** It drops onto the board, bounces once and settles; the board and the view take the blow. */
+  private showResult(made: RanchCraftId, dt: number) {
+    const group = this.results[made];
+    const food = group.getObjectByName('food')!;
+    const before = this.shown;
+    const t = (this.shown += this.first ? 0 : dt);
+    const { from, land, rest, height, bounce } = DROP;
+    const passed = (at: number) => before < at && t >= at;
+    if (passed(land)) {
+      this.burst(0.35, 1.25);
+      this.onLand?.(1);
+    }
+    if (passed(rest)) this.onLand?.(2);
+    let up = 0;
+    if (!this.calm) {
+      if (t < land) up = height * (1 - clamp01((t - from) / (land - from)) ** 2);
+      else if (t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
+    }
+    // Pressed flat at each landing, then swinging back to its shape.
+    const spring = (at: number, much: number) => (t < at ? 0 : much * Math.exp(-(t - at) * 11) * Math.cos((t - at) * 24));
+    const press = this.calm ? 0 : spring(land, t < rest ? 0.2 : 0) + spring(rest, 0.09);
+    food.visible = this.calm || t >= from;
+    food.position.y = food.userData.y + up;
+    food.scale.set(1 + press * 0.45, 1 - press, 1 + press * 0.45);
+    const blow = this.calm ? 0 : spring(land, 0.09) + spring(rest, 0.03);
+    group.position.y = -blow * 0.5;
+    this.camera.position.y += blow * 0.55;
+    group.rotation.y = (made === 'golden_butter' ? 0.3 : 0) + (this.calm || t < rest ? 0 : Math.sin((t - rest) * 0.7) * 0.16);
   }
 
   private moveCamera(shot: Shot, dt: number) {
@@ -930,6 +1064,8 @@ export class DairyScene {
     this.showFire(time);
     this.showMilk(s, time);
     this.drawGauge(s);
+    if (s.perfects > this.perfects) this.burst(1.35, 1);
+    this.perfects = s.perfects;
     this.stream.visible = false;
     this.grains.visible = false;
     this.showPouring(s);
@@ -959,7 +1095,14 @@ export class DairyScene {
   private showMilk(s: DairyState, time: number) {
     const u = this.milk.material.uniforms;
     this.milk.visible = s.poured > 0;
-    this.milk.position.y = LEVEL_EMPTY + (MILK_Y - LEVEL_EMPTY) * s.poured;
+    // Too much or too little evens out afterwards, so the rest is always worked at the line.
+    if (s.phase === 'pour') this.level = LEVEL_EMPTY + (MILK_Y - LEVEL_EMPTY) * s.poured;
+    else this.level += (MILK_Y - this.level) * 0.04;
+    this.milk.position.y = this.level;
+    this.line.visible = s.phase === 'pour';
+    this.line.material.color.set(atPourLine(s.poured) ? '#ffcf3a' : '#fff1cf');
+    const ripe = curdSet(s);
+    for (const id of Object.keys(FRESH) as (keyof typeof FRESH)[]) this.milk.material.uniforms[id].value.set(FRESH[id]).lerp(TINT.set(SET[id]), ripe);
     this.milk.scale.setScalar(MILK_R * potRadius(this.milk.position.y));
     const stirring = s.phase === 'stir';
     const mass = clamp01(this.stirs / CHEESE_STIRS);
@@ -972,7 +1115,7 @@ export class DairyScene {
     u.uButter.value = butter;
     u.uStirring.value = stirring ? ramp(this.stirs, 0, 1.5) : 0;
     const jug = jugPose(s);
-    const falls = s.phase === 'pour' && jug.flow > 0;
+    const falls = milkFlow(s) > 0;
     u.uRing.value = falls ? 1 : u.uStirring.value;
     if (falls) u.uSpoon.value.set(jug.x / this.milk.scale.x, 0);
     else u.uSpoon.value.copy(this.spoonAt(s));
@@ -998,8 +1141,8 @@ export class DairyScene {
     const [cos, sin] = [Math.cos(pose.tilt), Math.sin(pose.tilt)];
     jug.rotation.z = -pose.tilt;
     jug.position.set(s.jug.x - DAIRY_JUG.home.y * sin, s.jug.y - DAIRY_JUG.home.y * cos, HOME.jug.z * clamp01((s.jug.x + 1.7) / (DAIRY_JUG.home.x + 1.7)));
-    jug.getObjectByName('milk')!.visible = s.poured < 0.97;
-    if (s.phase === 'pour' && pose.flow > 0) this.showStream(pose.x, pose.y, this.milk.position.y, 0.035 + 0.075 * pose.flow, '#fff8e4');
+    jug.getObjectByName('milk')!.visible = s.poured < DAIRY_JUG_FULL - 0.02;
+    if (milkFlow(s) > 0) this.showStream(pose.x, pose.y, this.milk.position.y, 0.035 + 0.075 * pose.flow, '#ffffff');
     const flask = s.phase === 'curd' && s.setAt !== null ? (s.t - s.setAt) / DAIRY_RENNET_MS : null;
     this.things.rennet.getObjectByName('cork')!.visible = s.phase === 'pour' || s.phase === 'heat' || (s.phase === 'curd' && (s.setAt === null || (flask ?? 0) < 0.12));
     this.pour('rennet', flask, { spout: [-0.1, 0.67], over: [0.3, 2.15], tilt: 2.1, width: 0.035, color: '#e2f0a0', level: MILK_Y });
@@ -1093,7 +1236,7 @@ export class DairyScene {
     const bob = Math.abs(Math.sin(time * 3.4)) * 0.16;
     const over = (id: DairyThing) => at.set(HOME[id].x, THING_HEIGHT[id] - 0.12 + bob, HOME[id].z);
     let show = true;
-    if (s.phase === 'pour' && !s.hold && !s.autoPour && s.poured < 1) {
+    if (s.phase === 'pour' && !s.hold && !s.autoPour && s.doneAt === null) {
       // From the jug to where it pours.
       const t = ramp((time * 0.5) % 1, 0.2, 0.85);
       const { home, best } = DAIRY_JUG;
@@ -1126,4 +1269,5 @@ export class DairyScene {
   }
 }
 
+const TINT = new THREE.Color();
 const BUTTER = new THREE.Color('#f9d566');

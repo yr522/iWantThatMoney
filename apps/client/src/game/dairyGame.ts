@@ -10,8 +10,10 @@ export const DAIRY_HEAT = {
   /** The golden range, in °C. */
   low: 32,
   high: 38,
-  /** Kept in range this long, the milk is warm enough. */
-  holdMs: 2500,
+  /** Five marks and the milk is warm enough: gold for this long inside the range, red for this long outside it once it was reached. */
+  marks: 5,
+  goldMs: 500,
+  redMs: 700,
   start: 20,
   max: 62,
   /** °C per second with the fire on, and lost with it off. */
@@ -22,14 +24,17 @@ export const DAIRY_HEAT = {
 const CUT_MIN = 0.15;
 /** The jug's middle where it stands and where it pours best, across and above the stove's top in scene units. */
 export const DAIRY_JUG = { home: { x: -2.35, y: 0.65 }, best: { x: -0.75, y: 2.2 }, spout: { x: 0.54, y: 0.65 } } as const;
-/** The jug is empty after this long at full tilt. */
+/** Milk in the pot, as a part of the line drawn in it: this close to 1 is right, and the jug holds this much. */
+export const DAIRY_LINE_SLACK = 0.05;
+export const DAIRY_JUG_FULL = 1.15;
+/** The line is reached after this long at full tilt. */
 export const DAIRY_POUR_MS = 2200;
 const JUG_TILT = 1.5;
 /** Tipped less than this, no milk comes out. */
 const JUG_DRY_TILT = 0.7;
 /** Milk only falls while the spout is this close to the pot's middle, so none lands outside. */
 const POT_MOUTH = 0.8;
-/** Pause once the jug is empty, while it goes back. */
+/** Pause once the pouring is over, while the jug goes back. */
 const AFTER_POUR_MS = 700;
 /** Strewing the salt. */
 export const DAIRY_SALT_MS = 1700;
@@ -66,12 +71,17 @@ export interface DairyState {
   jug: { x: number; y: number };
   hold: { x: number; y: number } | null;
   autoPour: boolean;
-  /** 0..1 of the milk in the pot. */
+  /** Milk in the pot: 1 is up to the line. */
   poured: number;
   temp: number;
   flame: boolean;
-  /** Time spent in the golden range; it drains when the milk leaves it. */
+  /** Time towards the next gold mark, and since the milk left the range it had reached; the marks so far. */
   zoneMs: number;
+  outMs: number;
+  reached: boolean;
+  marks: ('gold' | 'red')[];
+  /** Steps done just right so far. */
+  perfects: number;
   /** When the rennet was picked up; null before. */
   setAt: number | null;
   /** When the salt was picked up; null before. */
@@ -92,12 +102,12 @@ export interface DairyState {
   back: number;
   lastAngle: number | null;
   lastKeyStir: number;
-  /** When the jug was empty. */
+  /** When the pouring was over. */
   doneAt: number | null;
 }
 
 export const newDairy = (): DairyState => ({
-  phase: 'pour', t: 0, jug: { ...DAIRY_JUG.home }, hold: null, autoPour: false, poured: 0, temp: DAIRY_HEAT.start, flame: false, zoneMs: 0, setAt: null, saltAt: null, cuts: [], knife: null,
+  phase: 'pour', t: 0, jug: { ...DAIRY_JUG.home }, hold: null, autoPour: false, poured: 0, temp: DAIRY_HEAT.start, flame: false, zoneMs: 0, outMs: 0, reached: false, marks: [], perfects: 0, setAt: null, saltAt: null, cuts: [], knife: null,
   stirs: 0, spoon: -Math.PI / 4, spoonTo: -Math.PI / 4, spoonR: 0.62, swirl: 0, swirlTo: 0, turned: 0, back: 0, lastAngle: null, lastKeyStir: -Infinity, doneAt: null,
 });
 
@@ -128,7 +138,7 @@ export function jugPose({ jug, poured }: Pick<DairyState, 'jug' | 'poured'>) {
   const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
   const x = jug.x + spout.x * cos + spout.y * sin;
   const y = jug.y + spout.y * cos - spout.x * sin;
-  const flow = poured < 1 && Math.abs(x) < POT_MOUTH ? clamp01((tilt - JUG_DRY_TILT) / (JUG_TILT - JUG_DRY_TILT)) : 0;
+  const flow = poured < DAIRY_JUG_FULL && Math.abs(x) < POT_MOUTH ? clamp01((tilt - JUG_DRY_TILT) / (JUG_TILT - JUG_DRY_TILT)) : 0;
   return { tilt, flow, x, y };
 }
 
@@ -136,6 +146,10 @@ export function jugPose({ jug, poured }: Pick<DairyState, 'jug' | 'poured'>) {
 export const potPolar = (x: number, y: number): { angle: number; r: number } => ({ angle: Math.atan2(y, x), r: Math.hypot(x, y) });
 
 const wrap = (a: number) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
+
+/** Milk only runs while the jug is held, so letting go stops it at once. */
+export const milkFlow = (s: DairyState) => (s.phase === 'pour' && s.doneAt === null && (s.hold || s.autoPour) ? jugPose(s).flow : 0);
+export const atPourLine = (poured: number) => Math.abs(poured - 1) <= DAIRY_LINE_SLACK;
 
 /** Moves time on. Returns the phase it moved to, if it did. */
 export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
@@ -151,11 +165,16 @@ export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
   s.jug.x += (to.x - s.jug.x) * pull;
   s.jug.y = Math.max(jugFloor(s.jug.x), s.jug.y + (to.y - s.jug.y) * pull);
   if (s.phase === 'pour') {
-    s.poured = Math.min(1, s.poured + (jugPose(s).flow * dt) / DAIRY_POUR_MS);
-    if (s.poured < 1) return null;
-    s.hold = null;
-    s.autoPour = false;
-    s.doneAt ??= s.t;
+    s.poured = Math.min(DAIRY_JUG_FULL, s.poured + (milkFlow(s) * dt) / DAIRY_POUR_MS);
+    if (s.doneAt === null) {
+      // Over once the jug is let go with enough in the pot, or is empty.
+      const empty = s.poured >= DAIRY_JUG_FULL;
+      if (!empty && (s.hold || s.autoPour || s.poured < 1 - DAIRY_LINE_SLACK)) return null;
+      s.hold = null;
+      s.autoPour = false;
+      s.doneAt = s.t;
+      if (atPourLine(s.poured)) s.perfects++;
+    }
     if (s.t - s.doneAt < AFTER_POUR_MS) return null;
     s.doneAt = null;
     s.phase = 'heat';
@@ -163,8 +182,19 @@ export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
   }
   if (s.phase === 'heat') {
     s.temp = Math.max(DAIRY_HEAT.start, Math.min(DAIRY_HEAT.max, s.temp + (s.flame ? DAIRY_HEAT.rise : -DAIRY_HEAT.fall) * sec));
-    s.zoneMs = inGoldenRange(s.temp) ? s.zoneMs + dt : Math.max(0, s.zoneMs - dt * 2);
-    if (s.zoneMs >= DAIRY_HEAT.holdMs) {
+    if (inGoldenRange(s.temp)) {
+      s.reached = true;
+      s.outMs = 0;
+      if ((s.zoneMs += dt) >= DAIRY_HEAT.goldMs) {
+        s.zoneMs -= DAIRY_HEAT.goldMs;
+        s.marks.push('gold');
+      }
+    } else if (s.reached && (s.outMs += dt) >= DAIRY_HEAT.redMs) {
+      s.outMs -= DAIRY_HEAT.redMs;
+      s.marks.push('red');
+    }
+    if (s.marks.length >= DAIRY_HEAT.marks) {
+      if (!s.marks.includes('red')) s.perfects++;
       s.phase = 'curd';
       s.flame = false;
       return 'curd';
@@ -182,7 +212,7 @@ export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
 
 /** Holds the jug at a point; it cannot be pushed through the stove or the pot. */
 export function holdJug(s: DairyState, x: number, y: number): boolean {
-  if (s.phase !== 'pour' || s.poured >= 1) return false;
+  if (s.phase !== 'pour' || s.doneAt !== null) return false;
   const at = Math.max(-2.9, Math.min(0.4, x));
   s.hold = { x: at, y: Math.max(jugFloor(at), Math.min(3, y)) };
   s.autoPour = false;
@@ -191,10 +221,11 @@ export function holdJug(s: DairyState, x: number, y: number): boolean {
 /** Let go, the jug goes back; what was poured stays poured. */
 export function dropJug(s: DairyState) {
   s.hold = null;
+  s.autoPour = false;
 }
-/** The key for those who cannot drag. */
+/** The key for those who cannot drag: it pours while held. */
 export function pourByKey(s: DairyState): boolean {
-  if (s.phase !== 'pour' || s.poured >= 1) return false;
+  if (s.phase !== 'pour' || s.doneAt !== null) return false;
   s.autoPour = true;
   return true;
 }

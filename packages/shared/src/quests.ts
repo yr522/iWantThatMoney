@@ -99,7 +99,7 @@ export const QUESTS: QuestDef[] = [
     period: 'daily',
     metric: 'cook',
     title: '든든한 한 끼',
-    description: '채집 재료로 요리를 1회 만드세요.',
+    description: '제작 메뉴나 광장 레스토랑에서 요리를 1회 만드세요.',
     target: 1,
     rewards: { gold: 80, light: 30, shards: 1, stones: 0, potions: [{ id: 'mp_minor', qty: 5 }] },
   },

@@ -2418,7 +2418,7 @@ export class Field25DScene implements PlazaSceneController {
 
     for (const p of this.props) {
       if (!p.labelEl) continue;
-      const top = this.projectPoint(p.def.x, p.mesh.position.y + p.def.height + 0.35, p.def.z, cssW, cssH);
+      const top = this.projectPoint(p.def.x, p.mesh.position.y + (p.def.labelHeight ?? p.def.height + 0.35), p.def.z, cssW, cssH);
       const vis = Boolean(top);
       if (p.labelVis !== vis) {
         p.labelVis = vis;

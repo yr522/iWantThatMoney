@@ -6,13 +6,14 @@
 
 - **공용 다중 필드 엔진** ([field25d.ts](../packages/shared/src/field25d.ts))
   - `FIELD_MAPS` 레지스트리(`FieldMapId = keyof typeof FIELD_MAPS`)로 물리(경계·`walkSpeed`·고정 정수 충돌체·스폰)·바닥·배경·카메라·조명 팔레트(`lighting`, 선택적 `hasSunsetHand`)·정적 소품·NPC 앵커를 데이터로 관리한다.
-  - 1호 맵: `solaris_plaza` (`version: 1`, `units: 100`, `bounds: ±2199`, `walkSpeed: 4.5`, `actorRadius: { halfX: 29, halfZ: 25 }`, `default: (0, 400)`, `fromInn: (1180, 120)`).
+  - 1호 맵: `solaris_plaza` (`version: 2`, `units: 100`, `bounds: ±2199`, `walkSpeed: 4.5`, `actorRadius: { halfX: 29, halfZ: 25 }`, `default: (0, 400)`, `fromInn: (1180, 120)`).
   - 런타임 `validateFieldMap(def)`로 중복 ID, 누락 `colliderId`, 잘못된 `aspect`, 막힌 스폰/NPC 앵커를 서버 기동 시와 단위 테스트에서 즉시 검출한다.
   - 충돌은 실제 PNG 종횡비 기준 고정 정수 AABB + **엄격한 열린 내부(open-interior)** 정책(경계선 접촉은 통과 허용해 벽면 끼임 방지) + 부동소수점 경계 오차 보정(`eps = 1e-7`)을 사용한다.
   - `validateFieldPath`는 직선 통과 시 유클리드 거리, X→Z / Z→X L자 통과 시 맨해튼 거리를 반환한다.
   - 서버 권위 `validateFieldMoveStep`은 `performance.now()` 단조 시계 기반 **누적 상한 리키 버킷**(`FIELD_SPEED_SLACK = 1.2`, `FIELD_MAX_BUDGET_SEC = 0.65`, `FIELD_INITIAL_BUDGET_SEC = 0.25`, `FIELD_QUANTIZE_GRACE = 8` — 허용량 음수 차감으로 미세 패킷 반복 우회 차단)을 사용한다.
 - **서버 권위 격리 및 상태 전이** ([plaza.ts](../apps/server/src/private/plaza.ts))
-  - WS 협상: `?fieldMode=25d&field=solaris_plaza&mapVer=1` (미전달·미지원 필드·버전 불일치 시 `legacy2d` 폴백).
+  - v2에서 분수 동쪽 레스토랑과 충돌 영역을 추가했다. 서버와 클라이언트는 같은 맵 버전으로 반영한다.
+  - WS 협상: `?fieldMode=25d&field=solaris_plaza&mapVer=2` (미전달·미지원 필드·버전 불일치 시 `legacy2d` 폴백).
   - `spotOf` 문자열 키 격리: 여관 `inn:<room>`(구/신 모드 공용), 구 광장 `legacy:ch:<ch>`, 2.5D 야외 `field:<fieldId>:v<mapVersion>:ch:<ch>`.
   - `recentPositions` 단조 시계 캐시(TTL 5분, 최대 1,000건, `accountId`/`playId`/장소/채널/필드/버전/충돌 통과 시 복구, 로그아웃·타 탭 교체 시 제거). 동일 필드 채널 전환·재접속 시 이동 버짓과 시간을 승계한다.
   - `placeSeq` 세대 번호·`lastMoveSeq`·`pos_correct` 보정(이동 제한 소진 시에도 정지 의사 반영 및 `reason: 'rate'` 응답), 던전 입퇴장 2.5D 안전 스폰(`ENTRANCE(610,470)` 오적용 차단), 던전 중 사용자 여관 전환 차단, `rentRoom` 소켓 객체 동일성 검증, `ws.on('message')` 예외 격리(`try/catch`).

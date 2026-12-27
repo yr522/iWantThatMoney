@@ -5,6 +5,12 @@
 
 ---
 
+### 2026-12-27 · 광장 레스토랑과 첫 요리 두 가지 (`work/restaurant`)
+
+- 분수 동쪽 빨간 지붕 식당에서 우유빵과 당근 스튜를 고르고, 직접 반죽을 누르거나 당근을 썰고 국자로 저은 뒤 불을 조절한다. 유제품 작업대와 같은 3D 주방과 2D 손·도구, 완성 연출을 쓴다.
+- 완성할 때만 농장·목장 재료를 차감하고 한 접시를 지급한다. 가방 소비 탭, 단일 음식 버프, 요리 의뢰, 우편에 연결했다. 기존 상점과 즉시 제작 목록은 유지한다.
+- 광장 충돌 변경으로 지도 버전을 2로 올렸다. [요리 수첩과 화면](37-restaurant.md) · [효과와 재료 수치](11-season0-balance-and-economy-spec.md#restaurant-balance) · [개발용 연습 주방](http://localhost:5173/restaurant-preview.html)
+
 ### 2026-12-27 · 소셜 농장 대규모 개편 (`work/farm-overhaul`)
 
 > `main` 및 비공개 실서버 반영 완료(2026-12-27). 자세한 수치는 [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md) §32, 구조는 [26-farm-design.md](./26-farm-design.md) 참고.

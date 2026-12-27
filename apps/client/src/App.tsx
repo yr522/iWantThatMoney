@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
 import {
-  BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
+  plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
@@ -29,6 +29,7 @@ import { audioManager } from './game/audioManager';
 import { TitleCreateScreen } from './components/TitleCreateScreen';
 import { ClassReselectModal } from './components/ClassReselectModal';
 import { PlazaHUD } from './components/PlazaHUD';
+import { RestaurantModal } from './components/RestaurantModal';
 import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
 import { RanchPetOverlay } from './components/RanchPetOverlay';
@@ -179,6 +180,7 @@ export function App({ online }: AppProps) {
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<'bag' | 'enhance'>('bag');
+  const [restaurantOpen, setRestaurantOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'craft'>('shop');
   const [marketOpen, setMarketOpen] = useState(false);
@@ -539,7 +541,7 @@ export function App({ online }: AppProps) {
       setPhotoMode(false);
       setNpcTalk({ ...npc, actionLabel: NPC_ACTION_LABEL[npc.action] ?? '열기' });
     },
-    onTownAction: (action: 'quest' | 'enhance' | 'shop' | 'wardrobe' | 'market' | 'postbox' | 'mail' | 'bossRaid' | 'inn' | 'ranch' | 'leave_mine') => {
+    onTownAction: (action) => {
       setPhotoMode(false);
       switch (action) {
         case 'quest':
@@ -548,6 +550,9 @@ export function App({ online }: AppProps) {
         case 'enhance':
           setInventoryInitialTab('enhance');
           setInventoryOpen(true);
+          break;
+        case 'restaurant':
+          setRestaurantOpen(true);
           break;
         case 'shop':
           setShopInitialTab('shop');
@@ -616,6 +621,7 @@ export function App({ online }: AppProps) {
     serverOpen ||
     settingsOpen ||
     inventoryOpen ||
+    restaurantOpen ||
     shopOpen ||
     marketOpen ||
     questOpen ||
@@ -642,6 +648,7 @@ export function App({ online }: AppProps) {
         setInitialLook(undefined);
         setWardrobeOpen(false);
         setInventoryOpen(false);
+        setRestaurantOpen(false);
         setShopOpen(false);
         setMarketOpen(false);
         setQuestOpen(false);
@@ -1124,6 +1131,16 @@ export function App({ online }: AppProps) {
         />
       )}
 
+      {restaurantOpen && (
+        <RestaurantModal profile={profile} onClose={() => setRestaurantOpen(false)}
+          mayCook={() => mayDo('craft')}
+          finish={(id) => {
+            if (!mayDo('craft') || !act(p => plateDish(p, id))) return false;
+            reportQuest('cook');
+            return true;
+          }}
+        />
+      )}
       {shopOpen && (
         <ShopCraftModal
           initialTab={shopInitialTab}

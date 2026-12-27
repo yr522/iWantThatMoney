@@ -33,7 +33,10 @@ await Promise.all(names.map(async (name) => {
   const from = join(SOURCE, name);
   const to = join(OUT, name.replace(/\.png$/, '.webp'));
   await mkdir(dirname(to), { recursive: true });
-  const { size } = await sharp(from).webp(PAINTED.test(name) ? PAINTING : DOTS).toFile(to);
+  const image = sharp(from);
+  // Keep the artist's full-size original, trim the transparent border for the foot anchor.
+  if (name === 'maps/town/bld-restaurant.png') image.trim({ threshold: 8 }).resize({ height: 560, withoutEnlargement: true });
+  const { size } = await image.webp(PAINTED.test(name) ? PAINTING : DOTS).toFile(to);
   const original = (await stat(from)).size;
   before += original;
   after += size;

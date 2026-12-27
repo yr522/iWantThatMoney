@@ -1,7 +1,8 @@
+import { DishIcon } from './DishIcon';
 import React, { useEffect, useState } from 'react';
 import { Droplets, Fish, Trees, Mail, Cherry, Coffee, Croissant, FlaskConical, Gem, Leaf, Pickaxe, Shirt, Soup, Sparkles, Sprout, Star, Sword, Wheat, Rabbit, Cloud, Milk, Egg, CookingPot } from 'lucide-react';
 import {
-  PAPERS, applyCosmetic, COOKING_RECIPES, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
+  PAPERS, applyCosmetic, FOOD_DEFS, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type LifeMaterialId, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
@@ -16,6 +17,7 @@ export interface BagActions {
 }
 
 export function FoodIcon({ id }: { id: string }) {
+  if (id === 'food_milk_bread' || id === 'food_carrot_stew') return <DishIcon id={id} size={32} />;
   if (id === 'food_croissant') return <Croissant size={29} color="#b76b20" fill="#ffdfa3" />;
   if (id === 'food_herbtea') return <Coffee size={29} color="#42775e" fill="#cde9dc" />;
   return <Soup size={29} color="#a74b39" fill="#ffd3ae" />;
@@ -58,7 +60,7 @@ interface Entry {
 
 function contents(profile: CharacterProfile, section: Section): Entry[] {
   if (section === '소비') {
-    const meals = COOKING_RECIPES.map(r => ({
+    const meals = FOOD_DEFS.map(r => ({
       key: r.id, name: r.name, desc: r.description, kind: '요리', icon: <FoodIcon id={r.id} />,
       count: profile.foodStock?.[r.id] ?? 0,
     }));

@@ -366,8 +366,8 @@ export class PlazaScene implements PlazaSceneController {
         this.actorLayer.addChild(spr);
       }
       if (p.action) this.bindPropAction(spr, p.action);
-      if (p.action === 'postbox') {
-        const label = new PIXI.Text({ text: '✉ 우체통', style: {
+      if (p.action === 'postbox' || p.action === 'restaurant') {
+        const label = new PIXI.Text({ text: p.action === 'restaurant' ? '레스토랑' : '✉ 우체통', style: {
           fontFamily: 'Pretendard, sans-serif', fontSize: 17, fontWeight: 'bold',
           fill: 0xffebbb, stroke: { color: 0x251c34, width: 4 },
         } });

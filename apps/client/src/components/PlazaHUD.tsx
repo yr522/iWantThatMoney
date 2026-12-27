@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ChatLog } from './ChatLog';
+import { ResizableChat } from './ResizableChat';
+import { useChatEnter } from './useChatEnter';
 import { EventBanner } from './EventBanner';
 import type { PlazaEventId } from './plazaEvents';
 import {
@@ -275,6 +278,9 @@ const DESKTOP_QUERY = '(min-width: 768px)';
  */
 const COMPACT_QUERY = '(min-width: 768px) and ((max-height: 560px) or (max-width: 1023.98px))';
 
+/** A mouse: the chat box can be resized. Phones and tablets keep its default size. */
+const MOUSE_QUERY = '(hover: hover) and (pointer: fine)';
+
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false,
@@ -359,6 +365,10 @@ export const PlazaHUD: React.FC<Props> = ({
   const [lifeOpen, setLifeOpen] = useState(false);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const compactHud = useMediaQuery(COMPACT_QUERY);
+  const hasMouse = useMediaQuery(MOUSE_QUERY);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  /** The one-line chat was unfolded by Enter, so leaving the input folds it again. */
+  const unfoldedByEnterRef = useRef(false);
   const utilToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const lifeToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -470,12 +480,25 @@ export const PlazaHUD: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Enter: open the input → send (the input stays open) → on an empty input, close it.
+  useChatEnter(hudRootRef, () => {
+    if (!chatInputRef.current) {
+      unfoldedByEnterRef.current = true;
+      flushSync(() => setMobileChatOpen(true));
+    }
+    chatInputRef.current?.focus();
+  });
+  const foldChat = () => {
+    unfoldedByEnterRef.current = false;
+    setMobileChatOpen(false);
+  };
   const submitChat = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = chatInput.trim();
-    if (!clean) return;
-    onSendChat(clean);
     setChatInput('');
+    if (clean) return onSendChat(clean);
+    chatInputRef.current?.blur();
+    if (unfoldedByEnterRef.current) foldChat();
   };
 
   const ic = 'w-[18px] h-[18px]';
@@ -538,8 +561,13 @@ export const PlazaHUD: React.FC<Props> = ({
   const chatForm = (
     <form onSubmit={submitChat} className="ph-chat-form">
       <input
+        ref={chatInputRef}
         value={chatInput}
         onChange={(e) => setChatInput(e.target.value)}
+        onKeyDown={(e) => {
+          // Holding Enter down must not send and then close in one go.
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}
         maxLength={100}
         placeholder="메시지 입력"
         aria-label="채팅 메시지"
@@ -696,7 +724,7 @@ export const PlazaHUD: React.FC<Props> = ({
                 <ChevronUp />
               </button>
             ) : (
-              <section aria-label="광장 채팅" className="ph-chat ui-panel pointer-events-auto">
+              <ResizableChat resizable={hasMouse}>
                 <div className="flex items-center gap-1">
                   <div className="ph-chat-tabs flex-1" role="group" aria-label="채팅 필터">
                     {CHAT_TABS.map((t) => (
@@ -712,14 +740,14 @@ export const PlazaHUD: React.FC<Props> = ({
                     ))}
                   </div>
                   {compactHud && (
-                    <button type="button" className="ui-btn-ghost w-7 h-7" onClick={() => setMobileChatOpen(false)} aria-label="채팅 접기">
+                    <button type="button" className="ui-btn-ghost w-7 h-7" onClick={foldChat} aria-label="채팅 접기">
                       <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
                 <ChatLog key={chatFilter} messages={visibleChats} selfId={profile.id} />
                 {chatForm}
-              </section>
+              </ResizableChat>
             )}
 
             {/* Bottom-center: quick slots (emotes 1~4, photo 5) */}
@@ -884,7 +912,7 @@ export const PlazaHUD: React.FC<Props> = ({
                     >
                       <Smile className="w-4 h-4" />
                     </button>
-                    <button type="button" onClick={() => setMobileChatOpen(false)} className="ui-btn-ghost w-8 h-8" aria-label="채팅 접기">
+                    <button type="button" onClick={foldChat} className="ui-btn-ghost w-8 h-8" aria-label="채팅 접기">
                       <X className="w-4 h-4" />
                     </button>
                   </div>

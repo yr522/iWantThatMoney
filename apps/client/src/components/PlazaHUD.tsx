@@ -102,6 +102,7 @@ interface Props {
   onOpenSkills: () => void;
   onOpenEvents: (eventId?: PlazaEventId) => void;
   onOpenProfile: () => void;
+  onOpenNotice: () => void;
   onOpenMail: () => void;
   onOpenServer: () => void;
   onCheat: () => void;
@@ -320,6 +321,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenSkills,
   onOpenEvents,
   onOpenProfile,
+  onOpenNotice,
   onOpenMail,
   onOpenServer,
   onCheat,
@@ -558,6 +560,7 @@ export const PlazaHUD: React.FC<Props> = ({
       onTriggerSunset={inLifeField || innRoom ? undefined : onTriggerSunset}
       currentChannel={currentChannel}
       onOpenServer={onOpenServer}
+      onOpenNotice={onOpenNotice}
       mailNotification={mailNotification}
       onOpenMail={onOpenMail}
       onOpenSettings={onOpenSettings}

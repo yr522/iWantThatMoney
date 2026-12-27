@@ -55,6 +55,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { MyInfoModal } from './components/MyInfoModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
 import { PostOffice } from './components/PostOffice';
+import { NoticeModal } from './components/NoticeModal';
 import { ServerModal } from './components/ServerModal';
 import { OnlineStatus } from './components/OnlineStatus';
 import { BossLobby } from './components/BossLobby';
@@ -185,6 +186,7 @@ export function App({ online }: AppProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   /** The edit window stands in for the card; closing it goes back to the card. */
   const [profileEditing, setProfileEditing] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [atPostbox, setAtPostbox] = useState(false);
   const refreshLetters = useCallback(() => {
@@ -594,6 +596,7 @@ export function App({ online }: AppProps) {
   const plazaModalOpen =
     wardrobeOpen ||
     profileOpen ||
+    noticeOpen ||
     mailOpen ||
     serverOpen ||
     settingsOpen ||
@@ -884,6 +887,7 @@ export function App({ online }: AppProps) {
             onOpenSkills={() => { markSkillsSeen(); setSkillOpen(true); }}
             onOpenEvents={(id) => setEventOpen(id ?? PLAZA_EVENTS[0].id)}
             onOpenProfile={() => setProfileOpen(true)}
+            onOpenNotice={() => setNoticeOpen(true)}
             onOpenMail={() => { setAtPostbox(false); setMailOpen(true); }}
             onOpenServer={() => setServerOpen(true)}
             onCheat={() => {
@@ -1187,6 +1191,8 @@ export function App({ online }: AppProps) {
       {profileOpen && profileEditing && (
         <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />
       )}
+
+      {noticeOpen && <NoticeModal onClose={() => setNoticeOpen(false)} />}
 
       {mailOpen && (
         <PostOffice

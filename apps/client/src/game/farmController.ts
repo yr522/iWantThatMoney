@@ -15,7 +15,7 @@ import {
   gatherTimingZone, getLifeLicenses, isFarmCropId, judgeGatherTiming, normalizeLifeProfile, rollGatherTargetCenter, type FarmCropId,
 } from '@moratorium/shared';
 import type { PatchOptions } from './fieldLight';
-import { SOIL_STAGE_KEYS, createFarmFieldTexture } from './farmVisuals';
+import { SOIL_STAGE_KEYS, createFarmFieldTexture, soilRidge } from './farmVisuals';
 import { MIRROR_LAYER } from './planarMirror';
 import { StarBurstPool } from './starBurstFx';
 import {
@@ -64,17 +64,10 @@ const FRAME_D = COLS * TILE_D + (COLS - 1) * TILE_GAP + FRAME_PAD;
 /** Soil mound height: bare ground is nearly flat, a fully tilled tile is a raised bed. */
 const MOUND_MIN = 0.04;
 const MOUND_MAX = 0.13;
-const RAIL_W = 0.12;
-const RAIL_H = 0.1;
-const POST_W = 0.2;
-const POST_H = 0.17;
-const FRAME_PARTS = 8;
-const CROP_H = 1.0;
-const CROP_ASPECT = 96 / 80;
+const CROP_H = 1.05;
+const CROP_ASPECT = 128 / 112;
 const CROP_SWAY = 0.07;
 const PANEL_W = 236;
-const FRAME_COLORS = { empty: 0xd8c79b, mine: 0xf0cf74, other: 0xa7b9d8 } as const;
-type FrameKind = keyof typeof FRAME_COLORS;
 /** Tilling timing bar: how long the cursor takes to cross, the beat before the first cursor and after a hit. */
 const TILL_WINDOW_MS = 1300;
 const TILL_FIRST_DELAY_MS = 350;
@@ -92,33 +85,98 @@ const mmss = (ms: number) => {
 };
 const moundTop = (progress: number) => MOUND_MIN + ((MOUND_MAX - MOUND_MIN) * Math.max(0, Math.min(FARM_TILL_HITS_REQUIRED, progress))) / FARM_TILL_HITS_REQUIRED;
 const DUMMY = new THREE.Object3D();
-const COLOR = new THREE.Color();
+/** Heights are normalized to the cursor and crop anchor (topY) by the instance matrix. */
+function buildMoundGeometry(stage: number): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], colors: number[] = [], indices: number[] = [];
+  const nx = 12, nz = 8;
+  const t = stage / FARM_TILL_HITS_REQUIRED;
+  for (let j = 0; j <= nz; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const u = i / nx, v = j / nz;
+      const noise = Math.sin(i * 73 + j * 17 + i * j * 4);
+      const ridge = soilRidge(u, v);
+      const edge = Math.min(1, Math.min(u, 1 - u, v, 1 - v) * 10);
+      const rough = 0.64 + noise * 0.24 + 0.12 * Math.cos(i * 5 - j * 9);
+      const height = stage ? 0.59 + (ridge - 0.5) * (0.18 + 0.6 * t) + noise * (0.14 - 0.12 * t) : rough;
+      const light = (0.46 + edge * 0.54) * (0.84 + (height - 0.55) * 0.77);
+      const corner = Math.abs(2 * u - 1) * Math.abs(2 * v - 1);
+      const taper = 1 - 0.064 * corner ** 4 - (1 - edge) * 0.015 * (1 + noise);
+      pos.push((u - 0.5) * TILE_W * taper, edge * height, (v - 0.5) * TILE_D * taper);
+      uv.push(u, 1 - v);
+      colors.push(light * 1.06, light, light * 0.93);
+      if (i && j) {
+        const k = j * (nx + 1) + i;
+        indices.push(k - nx - 2, k - 1, k, k - nx - 2, k, k - nx - 1);
+      }
+    }
+  }
+  return farmGeometry(pos, uv, colors, indices);
+}
 
-/** A raised bed: wide at the ground, a little narrower on top. Height 1, scaled per instance. Top UV covers the whole soil texture. */
-function buildMoundGeometry(): THREE.BufferGeometry {
-  const [hw, hd] = [TILE_W / 2, TILE_D / 2];
-  const [iw, id] = [hw - 0.09, hd - 0.08];
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const tri = (a: readonly number[], b: readonly number[], c: readonly number[], ua: readonly number[], ub: readonly number[], uc: readonly number[]) => {
-    pos.push(...a, ...b, ...c);
-    uv.push(...ua, ...ub, ...uc);
-  };
-  const quad = (a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], ua: readonly number[], ub: readonly number[], uc: readonly number[], ud: readonly number[]) => {
-    tri(a, b, c, ua, ub, uc);
-    tri(a, c, d, ua, uc, ud);
-  };
-  quad([-iw, 1, -id], [-iw, 1, id], [iw, 1, id], [iw, 1, -id], [0, 1], [0, 0], [1, 0], [1, 1]);
-  // The sides all sample one dark texel: the texture's own edge colour.
-  const edge = [0.5, 0.008] as const;
-  quad([-hw, 0, -hd], [-iw, 1, -id], [iw, 1, -id], [hw, 0, -hd], edge, edge, edge, edge);
-  quad([hw, 0, hd], [iw, 1, id], [-iw, 1, id], [-hw, 0, hd], edge, edge, edge, edge);
-  quad([-hw, 0, hd], [-iw, 1, id], [-iw, 1, -id], [-hw, 0, -hd], edge, edge, edge, edge);
-  quad([hw, 0, -hd], [iw, 1, -id], [iw, 1, id], [hw, 0, hd], edge, edge, edge, edge);
+function farmGeometry(pos: number[], uv: number[], colors: number[], indices: number[]) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
   return geo;
+}
+
+/** Build all timbers directly into one buffer. Grain follows the long axis of each piece. */
+function buildFenceGeometry() {
+  const pos: number[] = [], uv: number[] = [], colors: number[] = [], indices: number[] = [];
+  type Point = [number, number, number];
+  function face(a: Point, b: Point, c: Point, d: Point, light: number, vertical = false) {
+    const n = pos.length / 3;
+    pos.push(...a, ...b, ...c, ...d);
+    if (vertical) uv.push(0, 0, 0, 1, 1, 1, 1, 0);
+    else uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+    for (const k of [0.72, 0.72, 1, 1]) colors.push(light * k, light * k, light * k);
+    indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  }
+  function ring(x: number, y: number, z: number, w: number, d: number): Point[] {
+    return [[x - w, y, z + d], [x + w, y, z + d], [x + w, y, z - d], [x - w, y, z - d]];
+  }
+  function sides(bottom: Point[], top: Point[], post: boolean) {
+    [1, 0.69, 0.84, 1.12].forEach((light, i) => {
+      const j = (i + 1) % 4;
+      face(bottom[i], bottom[j], top[j], top[i], light, post);
+    });
+  }
+  function cap(r: Point[], alongZ = false) {
+    face(r[0], r[1], r[2], r[3], 1.48, alongZ);
+  }
+  function post(x: number, z: number) {
+    const h = 0.43 + 0.025 * Math.sin(x * 4 + z);
+    const shoulder = ring(x, h - 0.05, z, 0.073, 0.073);
+    const crown = ring(x, h, z, 0.041, 0.041);
+    sides(ring(x, 0, z, 0.076, 0.076), shoulder, true);
+    sides(shoulder, crown, true);
+    cap(crown);
+  }
+  const hw = FRAME_W / 2 - 0.075, hd = FRAME_D / 2 - 0.075;
+  function run(stops: number[], fixed: number, alongZ: boolean, gate = false) {
+    stops.forEach((s, i) => {
+      if (!alongZ || (i && i < stops.length - 1)) post(alongZ ? fixed : s, alongZ ? s : fixed);
+      if (!i || (gate && i === 2)) return;
+      const mid = (s + stops[i - 1]) / 2, half = s - mid;
+      for (const level of [0.085, 0.245]) {
+        const variation = Math.sin(mid * 9 + fixed + level * 12);
+        const section = (y: number) => alongZ
+          ? ring(fixed, y, mid, 0.032, half)
+          : ring(mid, y, fixed, half, 0.032);
+        const y = level + variation * 0.009;
+        const top = section(y + 0.083 + variation * 0.006);
+        sides(section(y), top, false);
+        cap(top, alongZ);
+      }
+    });
+  }
+  run([-hw, -hw / 3, hw / 3, hw], -hd, false);
+  run([-hw, -0.46, 0.46, hw], hd, false, true);
+  for (const x of [-hw, hw]) run([-hd, 0, hd], x, true);
+  return farmGeometry(pos, uv, colors, indices);
 }
 
 interface TileVis {
@@ -144,7 +202,6 @@ interface PlotVis {
   cx: number;
   cz: number;
   tiles: TileVis[];
-  frameKind: FrameKind | null;
   badgeEl: HTMLDivElement;
   ownerEl: HTMLSpanElement;
   waterEl: HTMLSpanElement;
@@ -184,27 +241,26 @@ const WAVE_PERIOD = 30;
 /** The drop that fills with water while the watering button is held. `setLevel(0..1)` is all the caller needs. */
 function buildDrop(): { root: HTMLDivElement; setLevel: (level: number, time: number) => void } {
   const root = document.createElement('div');
-  root.style.cssText = 'position:absolute;left:0;top:0;width:64px;height:86px;pointer-events:none;visibility:hidden;will-change:transform;filter:drop-shadow(0 3px 5px rgba(0,0,0,0.45));';
+  root.style.cssText = 'position:absolute;left:0;top:0;width:22px;height:30px;pointer-events:none;visibility:hidden;will-change:transform;filter:drop-shadow(0 3px 5px rgba(0,0,0,0.45));';
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 60 80');
-  svg.setAttribute('width', '64');
-  svg.setAttribute('height', '86');
+  svg.setAttribute('width', '22');
+  svg.setAttribute('height', '30');
   const id = `farm-drop-${Math.random().toString(36).slice(2, 8)}`;
   svg.innerHTML = `
     <defs>
       <clipPath id="${id}"><path d="${DROP_PATH}"/></clipPath>
-      <linearGradient id="${id}-w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fe8e0"/><stop offset="1" stop-color="#2f8fe0"/></linearGradient>
+      <linearGradient id="${id}-w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ce1e6"/><stop offset="1" stop-color="#2185d5"/></linearGradient>
     </defs>
-    <path d="${DROP_PATH}" fill="#eaf6ff" fill-opacity="0.85"/>
+    <path d="${DROP_PATH}" fill="#4b535e" fill-opacity="0.78"/>
     <g clip-path="url(#${id})">
       <g data-water><path data-wave d="M-30 0 Q-22.5 -4 -15 0 T0 0 T15 0 T30 0 T45 0 T60 0 T75 0 T90 0 V90 H-30 Z" fill="url(#${id}-w)"/></g>
       <path d="M17 38 C14 46 13 52 14 58" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round" fill="none"/>
-    </g>
-    <path d="${DROP_PATH}" fill="none" stroke="#17141c" stroke-width="3" stroke-linejoin="round"/>`;
+    </g>`;
   root.appendChild(svg);
   const water = svg.querySelector('[data-water]') as SVGGElement;
   const setLevel = (level: number, time: number) => {
-    const y = 74 - Math.max(0, Math.min(1, level)) * 68;
+    const y = 80 - Math.max(0, Math.min(1, level)) * 80;
     const dx = -((time * 22) % WAVE_PERIOD);
     water.setAttribute('transform', `translate(${dx.toFixed(2)} ${y.toFixed(2)})`);
     water.style.display = level <= 0 ? 'none' : '';
@@ -285,11 +341,11 @@ export class FarmController {
     opts.scene.add(this.cursor);
 
     const total = FARM_PLOT_LAYOUT.length * FARM_TILES_PER_PLOT;
-    const moundGeo = buildMoundGeometry();
-    this.ownedGeos.push(moundGeo);
-    SOIL_STAGE_KEYS.forEach((key) => {
+    SOIL_STAGE_KEYS.forEach((key, stage) => {
+      const moundGeo = buildMoundGeometry(stage);
+      this.ownedGeos.push(moundGeo);
       const tex = this.texture(key);
-      const mat = new THREE.MeshBasicMaterial({ map: tex ?? null, color: tex ? 0xffffff : 0x6b4528, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ map: tex ?? null, color: tex ? 0xffffff : 0x6b4528, vertexColors: true, side: THREE.DoubleSide });
       this.ownedMats.push(mat);
       const mesh = new THREE.InstancedMesh(moundGeo, mat, total);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -300,11 +356,11 @@ export class FarmController {
       this.interactive.push(mesh);
     });
 
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.ownedGeos.push(boxGeo);
-    const frameMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const fenceGeo = buildFenceGeometry();
+    this.ownedGeos.push(fenceGeo);
+    const frameMat = new THREE.MeshBasicMaterial({ map: this.texture('fence_wood') ?? null, vertexColors: true });
     this.ownedMats.push(frameMat);
-    this.frames = new THREE.InstancedMesh(boxGeo, frameMat, FARM_PLOT_LAYOUT.length * FRAME_PARTS);
+    this.frames = new THREE.InstancedMesh(fenceGeo, frameMat, FARM_PLOT_LAYOUT.length);
     this.frames.frustumCulled = false;
     opts.scene.add(this.frames);
 
@@ -339,25 +395,7 @@ export class FarmController {
   }
 
   private buildPlot(plotIndex: number, cx: number, cz: number): PlotVis {
-    // Eight wooden parts per plot: four rails along the edges and a post in each corner.
-    const [hw, hd] = [FRAME_W / 2, FRAME_D / 2];
-    const parts: [number, number, number, number, number][] = [
-      [cx, cz - hd + RAIL_W / 2, FRAME_W - POST_W, RAIL_W, RAIL_H],
-      [cx, cz + hd - RAIL_W / 2, FRAME_W - POST_W, RAIL_W, RAIL_H],
-      [cx - hw + RAIL_W / 2, cz, RAIL_W, FRAME_D - POST_W, RAIL_H],
-      [cx + hw - RAIL_W / 2, cz, RAIL_W, FRAME_D - POST_W, RAIL_H],
-      [cx - hw + POST_W / 2, cz - hd + POST_W / 2, POST_W, POST_W, POST_H],
-      [cx + hw - POST_W / 2, cz - hd + POST_W / 2, POST_W, POST_W, POST_H],
-      [cx - hw + POST_W / 2, cz + hd - POST_W / 2, POST_W, POST_W, POST_H],
-      [cx + hw - POST_W / 2, cz + hd - POST_W / 2, POST_W, POST_W, POST_H],
-    ];
-    parts.forEach(([px, pz, sx, sz, sy], i) => {
-      DUMMY.position.set(px, sy / 2, pz);
-      DUMMY.scale.set(sx, sy, sz);
-      DUMMY.updateMatrix();
-      this.frames.setMatrixAt(plotIndex * FRAME_PARTS + i, DUMMY.matrix);
-      this.frames.setColorAt(plotIndex * FRAME_PARTS + i, COLOR.set(FRAME_COLORS.empty));
-    });
+    this.frames.setMatrixAt(plotIndex, new THREE.Matrix4().makeTranslation(cx, 0, cz));
 
     const tiles: TileVis[] = [];
     for (let i = 0; i < FARM_TILES_PER_PLOT; i++) {
@@ -387,7 +425,7 @@ export class FarmController {
     waterEl.textContent = '💧 물 필요';
     badgeEl.append(ownerEl, waterEl);
     this.o.overlayEl.appendChild(badgeEl);
-    return { plotIndex, cx, cz, tiles, frameKind: null, badgeEl, ownerEl, waterEl, badgeKey: '' };
+    return { plotIndex, cx, cz, tiles, badgeEl, ownerEl, waterEl, badgeKey: '' };
   }
 
   private texture(key: string): THREE.CanvasTexture | undefined {
@@ -413,17 +451,6 @@ export class FarmController {
     this.ownedMats.push(mat);
     this.o.onNewMaterial?.();
     return mat;
-  }
-
-  private setFrameKind(vis: PlotVis, kind: FrameKind) {
-    if (vis.frameKind === kind) return;
-    vis.frameKind = kind;
-    for (let i = 0; i < FRAME_PARTS; i++) {
-      // The corner posts are a shade darker than the rails.
-      COLOR.set(FRAME_COLORS[kind]).multiplyScalar(i >= 4 ? 0.78 : 1);
-      this.frames.setColorAt(vis.plotIndex * FRAME_PARTS + i, COLOR);
-    }
-    if (this.frames.instanceColor) this.frames.instanceColor.needsUpdate = true;
   }
 
   /** Moves every tile's mound to the instance list of its tilling stage. */
@@ -499,7 +526,6 @@ export class FarmController {
       this.plotJson[view.plotIndex] = json;
       this.rev++;
     }
-    this.setFrameKind(vis, view.isMine ? 'mine' : view.ownerNickname ? 'other' : 'empty');
 
     let thirsty = false;
     for (const tv of view.tiles) {

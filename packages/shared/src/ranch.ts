@@ -72,7 +72,7 @@ export const RANCH_GATHER_STAY_MS = 10 * SEC;
 export const RANCH_CARE_MS = 2 * SEC;
 export const RANCH_HARVEST_MS = 1.2 * SEC;
 /** Back-and-forth rubs that make up a pat. */
-export const RANCH_PET_STROKES = 6;
+export const RANCH_PET_STROKES = 12;
 /** The longest a pat keeps an animal standing; it ends as soon as the rubbing is done. */
 export const RANCH_PET_HOLD_MS = 20 * SEC;
 /** How long a petted animal looks happy, on every page. */
@@ -83,7 +83,7 @@ export const RANCH_RECORDS_MAX = 10;
 export const RANCH_NEWS_MAX = 20;
 export const RANCH_NAME_MAX = 8;
 /** How close (metres) a player must be. The server allows a little more, because positions arrive late. */
-export const RANCH_REACH = { animal: 2.2, trough: 2.9, storage: 3.2, keeper: 3.2, dairy: 3.2, serverSlack: 1.6 } as const;
+export const RANCH_REACH = { animal: 2.2, trough: 4.4, storage: 3.2, keeper: 3.2, dairy: 3.2, serverSlack: 1.6 } as const;
 
 // ───────────────────────── Growing up ─────────────────────────
 
@@ -573,6 +573,7 @@ export function harvestAnimal(a: RanchAnimal, now: number): RanchAnimal | null {
 export interface RanchArea {
   pen: { x0: number; z0: number; x1: number; z1: number };
   troughs: Record<RanchFeedId, RanchPoint>;
+  seats: { rx: number; rz: number };
   home: { rx: number; rz: number };
   blocks: readonly { x: number; z: number; rx: number; rz: number }[];
 }
@@ -668,7 +669,7 @@ function eatingSpot(area: RanchArea, a: RanchAnimal): RanchPoint {
   const trough = area.troughs[feedOf(a)];
   const angle = ranchRoll(a.id, 'seat', 0) * Math.PI * 2;
   const ring = 1 + ranchRoll(a.id, 'ring', 0) * 0.8;
-  return inPen(area, { x: trough.x + Math.cos(angle) * 3.3 * ring, z: trough.z + Math.sin(angle) * 1.5 * ring });
+  return inPen(area, { x: trough.x + Math.cos(angle) * area.seats.rx * ring, z: trough.z + Math.sin(angle) * area.seats.rz * ring });
 }
 
 function strideOf(area: RanchArea, a: RanchAnimal, at: number): { from: RanchPoint; to: RanchPoint; step: number; into: number } {

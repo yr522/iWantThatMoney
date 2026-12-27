@@ -334,7 +334,7 @@ check('when hungry they stand at their trough, and sit there when sick', () => {
     const a = { ...base, fullUntil: T0 + 5 * MIN };
     const h = homeOf(a);
     const p = S.ranchWhere(AREA, a, a.fullUntil);
-    assert.ok(Math.hypot(p.x - h.x, p.z - h.z) < 6.2);
+    assert.ok(Math.hypot(p.x - h.x, p.z - h.z) < AREA.seats.rx * 1.8 + 0.3);
     assert.equal(S.ranchWhere(AREA, a, a.fullUntil + 3 * MIN).pose, 'sick');
     const w = { ...S.emptyRanch(T0), animals: [a], food: { veggies: 1, hay: 1 } };
     const fed = S.advanceRanch(w, a.fullUntil + SEC).world.animals[0];
@@ -401,7 +401,7 @@ check('fed far from its trough, an animal walks there first and starts eating on
       last = p;
     }
     const there = S.ranchWhere(AREA, fed, ate + 500);
-    assert.ok(Math.hypot(there.x - h.x, there.z - h.z) < 6.2);
+    assert.ok(Math.hypot(there.x - h.x, there.z - h.z) < AREA.seats.rx * 1.8 + 0.3);
     assert.equal(there.pose, 'eat');
   }
 });

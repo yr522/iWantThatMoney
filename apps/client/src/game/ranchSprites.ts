@@ -50,10 +50,16 @@ export const animalWidth = (species: RanchSpeciesId, stage: RanchStage = 'adult'
 export const troughPicture = (feed: RanchFeedId, level: 'empty' | 'half' | 'full') => `${DIR}/trough_${feed}_${level}.webp`;
 export const sackPicture = (feed: RanchFeedId) => `${DIR}/sack_${feed}.webp`;
 
+export const DAIRY_PICTURES = ['plaster', 'stone', 'floor', 'beam', 'view', 'top', 'herbs', 'garlic', 'daisies', 'ladle', 'flames', 'spoon', 'knife', 'scoop', 'hand', 'puff'] as const;
+export type DairyPictureId = (typeof DAIRY_PICTURES)[number];
+/** The kitchen of the dairy bench (scripts/draw-dairy-kitchen.mjs). `cheese` and `butter` are on its button. */
+export const dairyPicture = (id: DairyPictureId | 'cheese' | 'butter') => `${DIR}/dairy_${id}.webp`;
+
 /** Everything the ranch shows besides the props of its map. */
 export const ranchPictures = () => [
   ...RANCH_SPECIES_IDS.flatMap((s) => [animalSheet(s), animalSheet(s, 'baby')]),
   ...RANCH_FEED_IDS.flatMap((f) => [sackPicture(f), troughPicture(f, 'half'), troughPicture(f, 'full')]),
+  ...DAIRY_PICTURES.map(dairyPicture), dairyPicture('cheese'), dairyPicture('butter'),
 ];
 
 export const coatOf = (id: string) => Math.floor(ranchRoll(id, 'coat', 0) * COATS);

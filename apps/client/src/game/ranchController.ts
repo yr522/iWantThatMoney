@@ -450,7 +450,7 @@ export class RanchController {
     this.sinceWalk = 0;
     this.wantedAt = { x: spot.x, z: spot.z };
     const kind = this.wanted!.kind;
-    if (kind === 'pour') this.o.walkTo(spot.x + Math.sign(this.self.x - spot.x || 1) * 0.6, spot.z + 1.5);
+    if (kind === 'pour') this.o.walkTo(spot.x + Math.sign(this.self.x - spot.x || 1) * 1.2, spot.z + 2.4);
     else if (kind === 'sack') this.o.walkTo(spot.x, spot.z + 1);
     else if (kind === 'keeper') this.o.walkTo(spot.x + 1.2, spot.z + 1);
     else if (kind === 'dairy') this.o.walkTo(spot.x, spot.z + 1.4);
@@ -561,7 +561,7 @@ export class RanchController {
     if (!done) return;
     audioManager.playChopHit();
     const spot = RANCH_AREA.troughs[feed];
-    for (let i = 0; i < 5; i++) this.float('spark', spot.x + (Math.random() - 0.5) * 2, 0.9, spot.z + 0.2, 0.3);
+    for (let i = 0; i < 5; i++) this.float('spark', spot.x + (Math.random() - 0.5) * 4, 1.8, spot.z + 0.2, 0.4);
     this.toast(`${RANCH_FEEDS[feed].name} ${done.added ?? 0}인분을 부었어요.${done.left ? ` 자루에 ${done.left}인분 남았어요.` : ''}`);
   }
 
@@ -939,7 +939,7 @@ export class RanchController {
     for (const key of ['veggies', 'hay', 'storage'] as const) {
       const el = this.sign(key);
       const spot = key === 'storage' ? { x: RANCH_AREA.storage.x, z: RANCH_AREA.storage.z - 0.4 } : RANCH_AREA.troughs[key];
-      place(el, project(spot.x, this.o.ground(spot.x, spot.z).y + 1.85, spot.z, cssW, cssH), '-100%');
+      place(el, project(spot.x, this.o.ground(spot.x, spot.z).y + (key === 'storage' ? 1.85 : 3.1), spot.z, cssW, cssH), '-100%');
     }
   }
 

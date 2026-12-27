@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  BUTTER_STIRS, CHEESE_STIRS, DAIRY_CUTS, DAIRY_HEAT, DAIRY_KEY_STIR_MS, DAIRY_POT, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addCoagulant, cutByButton, dairyMade,
-  knifeDown, knifeMove, knifeUp, newDairy, stepDairy, stirByKey, stirTo, type DairyState,
+  BUTTER_STIRS, CHEESE_STIRS, DAIRY_CUTS, DAIRY_HEAT, DAIRY_KEY_STIR_MS, DAIRY_POUR_MS, DAIRY_SALT_MS, DAIRY_SET_MS, DAIRY_STIR_MIN_R, addRennet, addSalt, cutByKey,
+  dairyMade, dairyView, knifeDown, knifeMove, knifeUp, newDairy, pourMilk, stepDairy, stirByKey, stirTo, type DairyState,
 } from '../src/game/dairyGame.ts';
 
 const run = (s: DairyState, ms: number, every = 16) => {
@@ -11,7 +11,7 @@ const run = (s: DairyState, ms: number, every = 16) => {
   return moved;
 };
 /** A point on the milk, `r` pot radii from the middle. */
-const at = (angle: number, r: number) => ({ x: DAIRY_POT.cx + Math.cos(angle) * DAIRY_POT.rx * r, y: DAIRY_POT.cy + Math.sin(angle) * DAIRY_POT.ry * r });
+const at = (angle: number, r: number) => ({ x: Math.cos(angle) * r, y: Math.sin(angle) * r });
 /** Turns the spoon by `turn` radians in small steps, `r` radii out. */
 function turn(s: DairyState, from: number, by: number, r: number) {
   let added = 0;
@@ -28,8 +28,19 @@ function toStir(): DairyState {
   return s;
 }
 
+test('nothing happens until the jug is poured out, once', () => {
+  const s = newDairy();
+  assert.equal(run(s, 5000), null);
+  assert.equal(stirByKey(s), false);
+  assert.equal(pourMilk(s), true);
+  assert.equal(pourMilk(s), false);
+  assert.equal(run(s, DAIRY_POUR_MS + 50), 'heat');
+  assert.equal(pourMilk(s), false);
+});
+
 test('the milk moves on after being kept in the golden range, not before', () => {
   const s = newDairy();
+  s.phase = 'heat';
   s.flame = true;
   // Straight through the range with the fire on: it overheats before the time is up.
   run(s, 4000);
@@ -47,29 +58,35 @@ test('the milk moves on after being kept in the golden range, not before', () =>
   assert.equal(s.flame, false);
 });
 
-test('the curd is cut after it has set, by long drags or the button, then stirring starts', () => {
+test('the curd is cut after it has set, by long drags or the button, then it is salted and stirring starts', () => {
   const s = newDairy();
   s.phase = 'curd';
   const left = at(Math.PI, 0.7);
   const right = at(0, 0.7);
   knifeDown(s, left.x, left.y);
   knifeMove(s, right.x, right.y);
-  assert.equal(knifeUp(s), false, 'not before the coagulant');
-  assert.equal(addCoagulant(s), true);
-  assert.equal(addCoagulant(s), false);
+  assert.equal(knifeUp(s), false, 'not before the rennet');
+  assert.equal(addRennet(s), true);
+  assert.equal(addRennet(s), false);
   run(s, DAIRY_SET_MS + 50);
   // Too short a line is no cut.
   knifeDown(s, left.x, left.y);
-  knifeMove(s, left.x + 10, left.y);
+  knifeMove(s, left.x + 0.1, left.y);
   assert.equal(knifeUp(s), false);
   knifeDown(s, left.x, left.y);
   knifeMove(s, right.x, right.y);
   assert.equal(knifeUp(s), true);
-  assert.equal(cutByButton(s), true);
-  assert.equal(cutByButton(s), true);
+  assert.equal(cutByKey(s), true);
+  assert.equal(cutByKey(s), true);
   assert.equal(s.cuts.length, DAIRY_CUTS);
-  assert.equal(cutByButton(s), false, 'three cuts and no more');
-  assert.equal(run(s, 1000), 'stir');
+  assert.equal(cutByKey(s), false, 'three cuts and no more');
+  assert.equal(run(s, 1000), 'salt');
+  assert.equal(run(s, 3000), null, 'it waits for the salt');
+  assert.equal(dairyView(s), 'side');
+  assert.equal(addSalt(s), true);
+  assert.equal(addSalt(s), false);
+  assert.equal(run(s, DAIRY_SALT_MS + 50), 'stir');
+  assert.equal(dairyView(s), 'top');
 });
 
 test('half a turn round the outside is one stir, either way round', () => {

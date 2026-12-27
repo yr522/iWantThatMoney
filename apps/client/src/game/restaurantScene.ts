@@ -393,7 +393,6 @@ export class RestaurantScene extends KitchenScene {
     const smoke = bread && work && s.heating ? s.burn : 0;
     const steam = preview?0:s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
     const z = bread && work ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : 0;
-    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:1.46,z,cloud+smoke*0.7,this.scene,smoke);
     const plate = bread ? this.breadPlate : this.soupPlate;
     this.bench.visible = work;
     this.breadPlate.visible = !work && bread;
@@ -411,10 +410,13 @@ export class RestaurantScene extends KitchenScene {
         dish.visible = true;
         dish.position.y = dish.userData.y;
         dish.scale.setScalar(1);
+        dish.rotation.set(0,0,0);
         plate.position.y = 0;
         plate.rotation.y = this.calm ? 0 : Math.sin(time*0.6)*0.21;
       } else this.showResult(plate,dt,0,!bread);
     }
+    const bowlLift = !bread && mode==='done' ? plate.getObjectByName('food')!.position.y-0.2 : 0;
+    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
     this.showStars(dt);
     this.renderer.render(this.scene,this.camera);
   }

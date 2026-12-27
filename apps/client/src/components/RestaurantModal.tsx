@@ -29,6 +29,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const [dish, setDish] = useState<typeof RESTAURANT_RECIPES[number]>(RESTAURANT_RECIPES[0]);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(false);
+  const [landed,setLanded]=useState(false);
   const [loaded, setLoaded] = useState(false);
   const [, update] = useState(0);
   const stage = useRef<HTMLDivElement>(null);
@@ -45,6 +46,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
 
   function show(next: Mode, choice = dish) {
     grip.current = null;
+    setLanded(false);
     setError('');
     if (next !== 'done') game.current = new Cooking(choice.id);
     setDish(choice);
@@ -72,7 +74,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     view.current = scene;
     scene.onLand = i => {
       audioManager.playThud(i === 1 ? 1 : 0.4);
-      if (i === 1) audioManager.playHeal();
+      if (i === 1) { setLanded(true); audioManager.playHeal(); }
     };
     let last = performance.now(), old = '', ready = false;
     let frame = requestAnimationFrame(function draw(t) {
@@ -213,7 +215,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
           </>}
         </>}
         {mode === 'done' && <>
-          <p className="rc-toast" role="status">{dish.name} 1개를 가방에 담았어요.</p>
+          {(landed || dish.id==='food_milk_bread') && <p className="rc-toast" role="status">{dish.name} 1개를 가방에 담았어요.</p>}
           <button className="ui-btn-point rc-finish is-again" onClick={()=>show('menu')}>한 번 더</button>
         </>}
       </div>

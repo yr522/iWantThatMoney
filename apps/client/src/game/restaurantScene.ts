@@ -13,9 +13,8 @@ const milk = new THREE.Color('#fff0c6');
 function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
   // Fade the lit dough into the painted glaze as the heat rises.
   material.color.copy(milk).multiplyScalar(1 - amount);
-  // Scorch the golden highlights last, keeping the cuts visible even at full char.
-  material.emissive.setRGB(amount*0.026**burn,amount*0.018**burn,amount*0.023**burn);
-  if (burn>0) material.color.setScalar(0.004*burn);
+  material.emissive.setScalar(amount);
+  material.userData.burn.value=burn;
 }
 const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
   object.position.set(x, y, z);
@@ -111,6 +110,26 @@ export class RestaurantScene extends KitchenScene {
     }
     geo.computeVertexNormals();
     const loaf = this.smooth(geo, p => p.y, '#b57745', '#fff7d7');
+    // Colour burn in approximate display space, using the existing crust sample.
+    const burn = loaf.material.userData.burn = {value:0};
+    loaf.material.onBeforeCompile = shader => {
+      shader.uniforms.uBurn = burn;
+      shader.fragmentShader = 'uniform float uBurn;\n' + shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (uBurn > 0.0) {
+          vec3 crust = sqrt(totalEmissiveRadiance);
+          float heat = smoothstep(0.0, 1.0, uBurn);
+          vec3 blend = mix(vec3(1.0), vec3(0.17, 0.05, 0.08), heat);
+          vec3 toasted = max(vec3(0.0), 1.0 - (1.0 - crust) / blend);
+          // Keep the shadows chestnut instead of clipping to saturated red.
+          toasted = mix(toasted, toasted.r * vec3(0.64, 0.31, 0.14), smoothstep(0.0, 0.58, heat)*0.82);
+          vec3 coal = vec3(0.043, 0.031, 0.037) + crust * vec3(0.105, 0.074, 0.062);
+          vec3 baked = mix(toasted, coal, smoothstep(0.26, 1.0, uBurn));
+          totalEmissiveRadiance = baked * baked;
+        }`
+      );
+    };
     loaf.material.emissiveMap = this.crust;
     loaf.material.map=this.dough;
     return loaf;
@@ -180,6 +199,12 @@ export class RestaurantScene extends KitchenScene {
   }))}));
   private butterMat = this.smoothMaterial();
   private pieces: {mesh:THREE.Mesh; part:number; center:THREE.Vector3; width:number; index:number}[]=[];
+  private readonly seams = [0,1,2].map(part=>{
+    const material=this.own(new THREE.LineBasicMaterial({color:part===2?'#ad792d':'#972e0c'}));
+    const lines=new THREE.LineSegments(this.own(new THREE.BufferGeometry()),material);
+    this.bench.add(lines);
+    return lines;
+  });
   private stamp = '';
   private solids=[ [ingredient(false)], [ingredient(false)], [ingredient(true)] ];
   private processed=[0,0,0];
@@ -207,6 +232,21 @@ export class RestaurantScene extends KitchenScene {
           const stroke=list[this.processed[part]++];
           this.solids[part]=this.solids[part].flatMap(piece=>split(piece,stroke));
         }
+        // Outline the cut faces on the board without changing the solids' dimensions.
+        const edges:number[]=[];
+        if(list.length) for(const piece of this.solids[part]) {
+          for(const {wall,inside} of piece) {
+            if(!inside || wall.every(v=>v.x===wall[0].x && Math.abs(v.x)===1.42)) continue;
+            wall.forEach((p,i)=>{
+              const q=wall[(i+1)%wall.length];
+              edges.push(p.x,p.y+0.206,p.z,q.x,q.y+0.206,q.z);
+            });
+          }
+        }
+        const geo=this.seams[part].geometry;
+        geo.dispose();
+        geo.setAttribute('position',new THREE.Float32BufferAttribute(edges,3));
+        geo.computeBoundingSphere();
         this.solids[part].forEach((piece,index)=>{
           const {geo,center,width}=pieceGeometry(piece);
           if(part===2) this.butterTint(geo,2.84,0.51,new V(center.x,center.y-0.255,0));
@@ -229,9 +269,8 @@ export class RestaurantScene extends KitchenScene {
         if(mesh.parent!==this.bench) this.bench.add(mesh);
         mesh.visible=true;
         mesh.rotation.set(0,0,0);
-        mesh.scale.setScalar(s.count?0.937:1);
-        const hop=Math.abs(mid-s.cursor.x)<=width/2+0.01?Math.sin(Math.PI*s.pulse)*0.1:0;
-        here(mesh,mid,0.2+center.y+hop,center.z+(s.count?0.046*(index%2):0));
+        mesh.scale.setScalar(1);
+        here(mesh,mid,0.2+center.y,center.z);
         return;
       }
       const adding = work && s.phase==='add';
@@ -339,6 +378,7 @@ export class RestaurantScene extends KitchenScene {
     const shot = preview ? menuView : !work ? SHOTS.result : s.phase === 'bake' ? ovenView :
       s.slicing ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
     this.moveCamera(shot,dt);
+    this.seams.forEach((lines,i)=>{lines.visible=work && s.part===i && s.count>0;});
     if (!bread) {
       this.drawn=undefined;
       this.arrange(s,preview,work,time);

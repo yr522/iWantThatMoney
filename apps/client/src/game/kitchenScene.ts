@@ -597,11 +597,11 @@ export abstract class KitchenScene {
       this.burst(0.35, 1.25);
       this.onLand?.(1);
     }
-    if (!rigid && passed(rest)) this.onLand?.(2);
+    if (passed(rest)) this.onLand?.(2);
     let up = 0;
     if (!this.calm) {
       if (t < land) up = height * (1 - clamp01((t - from) / (land - from)) ** 2);
-      else if (!rigid && t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
+      else if (t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
     }
     // Pressed flat at each landing, then swinging back to its shape.
     const spring = (at: number, much: number) => (t < at ? 0 : much * Math.exp(-(t - at) * 11) * Math.cos((t - at) * 24));

@@ -22,6 +22,7 @@
 ![우유 붓기](assets/restaurant/pouring.jpg)
 ![반죽에 다섯 줄로 무늬를 낸 모습](assets/restaurant/score.jpg)
 ![화덕](assets/restaurant/bake.jpg)
+![과열되며 가장자리부터 그을리는 빵](assets/restaurant/scorch.jpg)
 ![끝까지 타도 꺼내기 전에는 멈춰 있는 화덕](assets/restaurant/char.jpg)
 ![화덕에서 꺼낸 직후의 김](assets/restaurant/steam.jpg)
 ![완성한 우유빵](assets/restaurant/bread.jpg)

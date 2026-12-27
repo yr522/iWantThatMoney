@@ -13,7 +13,7 @@ interface DraggableModalShellProps {
   onClose: () => void;
   currencies?: CurrencyInfo;
   footer?: React.ReactNode;
-  variant?: 'default' | 'reward' | 'post' | 'compact' | 'wide' | 'narrow' | 'shop' | 'skill';
+  variant?: 'default' | 'reward' | 'post' | 'compact' | 'wide' | 'narrow' | 'shop' | 'skill' | 'stage';
   /**
    * 'legacy' = Theme D cream editorial sheet (windows not yet remade).
    * 'theme'  = UI remake palette from styles/theme.css (Dusk Plum by default).
@@ -26,6 +26,7 @@ interface DraggableModalShellProps {
  * Shared Theme D Cream Editorial draggable modal shell:
  * - Zero gradients, flat #F4F1EA sheet + 1px #C9BFAC border
  * - Fixed unified width (720px default, 620x460 fixed for reward)
+ * - 'stage': one picture fills everything under the header, edge to edge
  * - Header bar drag-to-move with automatic position reset on mount/reopen
  */
 export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
@@ -53,6 +54,8 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
           ? 'w-[440px] max-w-[95vw] max-h-[88dvh]'
         : variant === 'skill'
           ? 'w-[660px] max-w-[95vw] max-h-[88dvh]'
+        : variant === 'stage'
+          ? 'w-[min(780px,95vw,calc((92dvh_-_62px)*1.56))] max-h-[92dvh]'
         : variant === 'compact'
           ? 'w-[520px] max-w-[95vw] max-h-[86dvh]'
           : 'w-[720px] max-w-[95vw] max-h-[580px] max-md:max-h-[88dvh]';
@@ -129,7 +132,7 @@ export const DraggableModalShell: React.FC<DraggableModalShellProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto no-scrollbar px-6 py-[18px] min-h-0">{children}</div>
+        <div className={variant === 'stage' ? 'min-h-0 overflow-hidden' : 'flex-1 overflow-y-auto no-scrollbar px-6 py-[18px] min-h-0'}>{children}</div>
 
         {/* Optional Footer */}
         {footer && <div className={`shrink-0 border-t ${c.headLine} px-6 py-3.5 flex items-center justify-end gap-2.5`}>{footer}</div>}

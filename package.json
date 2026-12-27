@@ -30,6 +30,7 @@
     "admin:private": "npm --workspace=packages/shared run build && npm --workspace=apps/server run build && node scripts/private-admin.mjs",
     "images": "node scripts/optimize-images.mjs",
     "draw:ranch-animals": "node scripts/draw-ranch-animals.mjs",
+    "draw:dairy-kitchen": "node scripts/draw-dairy-kitchen.mjs",
     "deploy:private": "node scripts/private-deploy.mjs",
     "worker": "npx --yes wrangler@4.173.1 --config deploy/cloudflare/wrangler.jsonc"
   },

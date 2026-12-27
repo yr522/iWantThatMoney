@@ -11,12 +11,14 @@ export const RANCH_AREA = {
     veggies: { x: -14, z: 6 },
     hay: { x: 14, z: 6 },
   },
+  /** Where animals stand to eat: the half axes of the innermost ring around a trough, clear of its block. */
+  seats: { rx: 4.4, rz: 2.3 },
   /** How far around its own trough an animal roams (half axes). */
   home: { rx: 11, rz: 8.5 },
   /** Things standing in the pen that animals walk around. */
   blocks: [
-    { x: -14, z: 6, rx: 1.9, rz: 0.75 },
-    { x: 14, z: 6, rx: 1.9, rz: 0.75 },
+    { x: -14, z: 6, rx: 2.9, rz: 1.5 },
+    { x: 14, z: 6, rx: 2.9, rz: 1.5 },
     { x: 0, z: 15.5, rx: 4.7, rz: 3 },
   ],
   /** Where feed sacks are picked up: in front of the barn doors. */
@@ -64,8 +66,9 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
         { t: 'path', pts: [[0, -10], [0, -5], [-6, 1], [-14, 6]], w: 2.6, tile: 'dirt_road' },
         { t: 'path', pts: [[0, -5], [6, 1], [14, 6]], w: 2.6, tile: 'dirt_road' },
         { t: 'path', pts: [[28, 5], [21, 5.5], [14, 6]], w: 2.4, tile: 'dirt_road' },
-        { t: 'ellipse', x: -14, z: 6.6, rx: 4.6, rz: 2.8, tile: 'dirt' },
-        { t: 'ellipse', x: 14, z: 6.6, rx: 4.6, rz: 2.8, tile: 'dirt' },
+        { t: 'path', pts: [[-30.5, 5], [-26, 5], [-20, 5.5], [-14, 6]], w: 2.4, tile: 'dirt_road' },
+        { t: 'ellipse', x: -14, z: 6.8, rx: 7, rz: 3.8, tile: 'dirt' },
+        { t: 'ellipse', x: 14, z: 6.8, rx: 7, rz: 3.8, tile: 'dirt' },
         { t: 'ellipse', x: 0, z: 15.5, rx: 5.4, rz: 3.4, tile: 'pebble' },
         { t: 'ellipse', x: -22, z: 17, rx: 4.5, rz: 3, tile: 'flower_grass' },
         { t: 'ellipse', x: 22, z: 17.5, rx: 4, rz: 2.6, tile: 'flower_grass' },
@@ -99,7 +102,8 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
         { x0: -28, z0: -8, x1: -2.5, z1: -8 },
         { x0: 2.5, z0: -8, x1: 28, z1: -8 },
         { x0: -28, z0: 22, x1: 28, z1: 22 },
-        { x0: -28, z0: -8, x1: -28, z1: 22 },
+        { x0: -28, z0: -8, x1: -28, z1: 2.5 },
+        { x0: -28, z0: 7.5, x1: -28, z1: 22 },
         { x0: 28, z0: -8, x1: 28, z1: 2.5 },
         { x0: 28, z0: 7.5, x1: 28, z1: 22 },
       ],
@@ -191,8 +195,8 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
   exit: { floor: 'f1', x: -4, z: -32.5 },
   warps: [],
   propKinds: [
-    { k: 'trough_veggies_empty', h: 1.2, aspect: 2.15, solid: true },
-    { k: 'trough_hay_empty', h: 1.2, aspect: 2.15, solid: true },
+    { k: 'trough_veggies_empty', h: 2.4, aspect: 2.15, solid: true },
+    { k: 'trough_hay_empty', h: 2.4, aspect: 2.15, solid: true },
     { k: 'sack_veggies', h: 1.15, aspect: 0.75, solid: true },
     { k: 'sack_hay', h: 1.15, aspect: 0.75, solid: true },
     { k: 'barn', h: 6.4, aspect: 1.084, solid: true },

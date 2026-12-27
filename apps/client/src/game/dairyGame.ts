@@ -1,35 +1,46 @@
 /**
- * The dairy bench minigame (docs/35 §10): warm the milk, set and cut the curd, then stir until it is cheese or, stirred
- * on, butter. Pure state and rules, no DOM: the window feeds it time and input, `dairyArt` draws it.
- * Positions are in the canvas's own units (`DAIRY_W` × `DAIRY_H`); the pot is seen from above at a slant, so a circle
- * on its surface is an ellipse of `DAIRY_POT.rx` × `DAIRY_POT.ry`.
+ * The dairy bench minigame (docs/35 §10): pour the milk by hand, warm it, set it with rennet and cut the curd, salt it, then stir
+ * until it is cheese or, stirred on, butter. Pure state and rules, no DOM: the window feeds it time and input,
+ * `dairyScene` draws it. Positions are on the milk's surface in pot radii: the middle is 0, 0 and the wall is at 1;
+ * x runs to the right and y towards the player.
  */
 import { RANCH_CRAFT_RECIPES, type RanchCraftId } from '@moratorium/shared';
-
-export const DAIRY_W = 320;
-export const DAIRY_H = 260;
-/** The milk's surface inside the copper pot. */
-export const DAIRY_POT = { cx: 140, cy: 118, rx: 86, ry: 58 } as const;
 
 export const DAIRY_HEAT = {
   /** The golden range, in °C. */
   low: 32,
   high: 38,
-  /** Kept in range this long, the milk is warm enough. */
-  holdMs: 2500,
+  /** Five marks and the milk is warm enough: gold for this long inside the range, red for this long outside it once it was reached. */
+  marks: 5,
+  goldMs: 500,
+  redMs: 700,
   start: 20,
   max: 62,
   /** °C per second with the fire on, and lost with it off. */
   rise: 8,
   fall: 4.5,
 } as const;
-/** Cuts the curd needs, and how long a cut must be in pot radii. */
-export const DAIRY_CUTS = 3;
-const CUT_MIN = 0.9;
-/** The coagulant takes this long to set the milk. */
-export const DAIRY_SET_MS = 1200;
-/** Pause after the last cut, to see the whey come out. */
-const AFTER_CUTS_MS = 900;
+/** A cut shorter than this, in pot radii, is a slip of the hand. */
+const CUT_MIN = 0.15;
+/** The jug's middle where it stands and where it pours best, across and above the stove's top in scene units. */
+export const DAIRY_JUG = { home: { x: -2.35, y: 0.65 }, best: { x: -0.75, y: 2.2 }, spout: { x: 0.54, y: 0.65 } } as const;
+/** Milk in the pot, as a part of the line drawn in it: this close to 1 is right, and the jug holds this much. */
+export const DAIRY_LINE_SLACK = 0.05;
+export const DAIRY_JUG_FULL = 1.15;
+/** The line is reached after this long at full tilt. */
+export const DAIRY_POUR_MS = 2200;
+const JUG_TILT = 1.5;
+/** Tipped less than this, no milk comes out. */
+const JUG_DRY_TILT = 0.7;
+/** Milk only falls while the spout is this close to the pot's middle, so none lands outside. */
+const POT_MOUTH = 0.8;
+/** Pause once the pouring is over, while the jug goes back. */
+const AFTER_POUR_MS = 700;
+/** Strewing the salt. */
+export const DAIRY_SALT_MS = 1700;
+/** The rennet is poured in this long, and the milk has set this long after the bottle was picked up. */
+export const DAIRY_RENNET_MS = 1300;
+export const DAIRY_SET_MS = 2300;
 /** Stirring only counts this far out from the middle, in pot radii. */
 export const DAIRY_STIR_MIN_R = 0.22;
 /** Half a turn of the spoon is one stir. */
@@ -44,10 +55,11 @@ export const DAIRY_KEY_STIR_MS = 250;
 export const CHEESE_STIRS = RANCH_CRAFT_RECIPES.artisan_cheese.minStirs;
 export const BUTTER_STIRS = RANCH_CRAFT_RECIPES.golden_butter.minStirs;
 
-export type DairyPhase = 'heat' | 'curd' | 'stir';
+export type DairyPhase = 'pour' | 'heat' | 'curd' | 'salt' | 'stir';
 
+/** A line drawn through the curd: x, y, x, y … */
 export interface DairyCut {
-  x0: number; y0: number; x1: number; y1: number;
+  points: number[];
   at: number;
 }
 
@@ -55,15 +67,28 @@ export interface DairyState {
   phase: DairyPhase;
   /** ms since the game began; everything below is measured on it. */
   t: number;
+  /** The jug's middle, where the hand holds it (null: it goes back to its place), and whether it pours by itself. */
+  jug: { x: number; y: number };
+  hold: { x: number; y: number } | null;
+  autoPour: boolean;
+  /** Milk in the pot: 1 is up to the line. */
+  poured: number;
   temp: number;
   flame: boolean;
-  /** Time spent in the golden range; it drains when the milk leaves it. */
+  /** Time towards the next gold mark, and since the milk left the range it had reached; the marks so far. */
   zoneMs: number;
-  /** When the coagulant went in; null before. */
+  outMs: number;
+  reached: boolean;
+  marks: ('gold' | 'red')[];
+  /** Steps done just right so far. */
+  perfects: number;
+  /** When the rennet was picked up; null before. */
   setAt: number | null;
+  /** When the salt was picked up; null before. */
+  saltAt: number | null;
   cuts: DairyCut[];
   /** The cut being drawn. */
-  knife: { x0: number; y0: number; x: number; y: number } | null;
+  knife: number[] | null;
   stirs: number;
   /** Spoon angle and distance from the middle (pot radii). The spoon eases to `spoonTo` after a key stir. */
   spoon: number;
@@ -77,12 +102,12 @@ export interface DairyState {
   back: number;
   lastAngle: number | null;
   lastKeyStir: number;
-  /** When the phase ended; it moves on `AFTER_CUTS_MS` later. */
+  /** When the pouring was over. */
   doneAt: number | null;
 }
 
 export const newDairy = (): DairyState => ({
-  phase: 'heat', t: 0, temp: DAIRY_HEAT.start, flame: false, zoneMs: 0, setAt: null, cuts: [], knife: null,
+  phase: 'pour', t: 0, jug: { ...DAIRY_JUG.home }, hold: null, autoPour: false, poured: 0, temp: DAIRY_HEAT.start, flame: false, zoneMs: 0, outMs: 0, reached: false, marks: [], perfects: 0, setAt: null, saltAt: null, cuts: [], knife: null,
   stirs: 0, spoon: -Math.PI / 4, spoonTo: -Math.PI / 4, spoonR: 0.62, swirl: 0, swirlTo: 0, turned: 0, back: 0, lastAngle: null, lastKeyStir: -Infinity, doneAt: null,
 });
 
@@ -92,14 +117,39 @@ export const curdSet = (s: DairyState) => (s.setAt === null ? 0 : Math.min(1, (s
 /** What the stirring has made so far; null before it is cheese. */
 export const dairyMade = (stirs: number): RanchCraftId | null => (stirs >= BUTTER_STIRS ? 'golden_butter' : stirs >= CHEESE_STIRS ? 'artisan_cheese' : null);
 
-/** A point on the canvas in pot coordinates: angle and distance from the middle in radii. */
-export function potPolar(x: number, y: number): { angle: number; r: number } {
-  const nx = (x - DAIRY_POT.cx) / DAIRY_POT.rx;
-  const ny = (y - DAIRY_POT.cy) / DAIRY_POT.ry;
-  return { angle: Math.atan2(ny, nx), r: Math.hypot(nx, ny) };
+/** How the pot is shown: close by to add something, with the stove for the fire, from above while the milk itself is worked. */
+export const dairyView = (s: DairyState): 'near' | 'fire' | 'top' =>
+  (s.phase === 'heat' ? 'fire' : s.phase === 'stir' || (s.phase === 'curd' && s.setAt !== null && s.t - s.setAt >= DAIRY_RENNET_MS) ? 'top' : 'near');
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** The lowest the jug can be held: over the stove, and clear of the pot's rim. */
+const jugFloor = (x: number) => DAIRY_JUG.home.y + (2.05 - DAIRY_JUG.home.y) * clamp01((x + 2.2) / 0.4);
+
+/**
+ * How the jug leans where it is held, where its spout is, and how fast it pours (0..1). It leans by itself: the nearer it is
+ * to the right place over the pot, the further it tips and the faster the milk comes.
+ */
+export function jugPose({ jug, poured }: Pick<DairyState, 'jug' | 'poured'>) {
+  const { best, spout } = DAIRY_JUG;
+  const dx = Math.max(0, Math.abs(jug.x - best.x) - 0.15) / 1.3;
+  const dy = (jug.y - best.y) / (jug.y > best.y ? 1.7 : 1.2);
+  const near = clamp01(1 - Math.hypot(dx, dy));
+  const tilt = JUG_TILT * near * near * (3 - 2 * near);
+  const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
+  const x = jug.x + spout.x * cos + spout.y * sin;
+  const y = jug.y + spout.y * cos - spout.x * sin;
+  const flow = poured < DAIRY_JUG_FULL && Math.abs(x) < POT_MOUTH ? clamp01((tilt - JUG_DRY_TILT) / (JUG_TILT - JUG_DRY_TILT)) : 0;
+  return { tilt, flow, x, y };
 }
 
+/** Angle and distance from the middle of a point on the milk. */
+export const potPolar = (x: number, y: number): { angle: number; r: number } => ({ angle: Math.atan2(y, x), r: Math.hypot(x, y) });
+
 const wrap = (a: number) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
+
+/** Milk only runs while the jug is held, so letting go stops it at once. */
+export const milkFlow = (s: DairyState) => (s.phase === 'pour' && s.doneAt === null && (s.hold || s.autoPour) ? jugPose(s).flow : 0);
+export const atPourLine = (poured: number) => Math.abs(poured - 1) <= DAIRY_LINE_SLACK;
 
 /** Moves time on. Returns the phase it moved to, if it did. */
 export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
@@ -110,10 +160,41 @@ export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
   const ease = Math.min(1, sec * 9);
   s.spoon += (s.spoonTo - s.spoon) * ease;
   s.swirl += (s.swirlTo - s.swirl) * ease;
+  const to = s.hold ?? (s.autoPour ? DAIRY_JUG.best : DAIRY_JUG.home);
+  const pull = Math.min(1, sec * (s.hold ? 16 : 6));
+  s.jug.x += (to.x - s.jug.x) * pull;
+  s.jug.y = Math.max(jugFloor(s.jug.x), s.jug.y + (to.y - s.jug.y) * pull);
+  if (s.phase === 'pour') {
+    s.poured = Math.min(DAIRY_JUG_FULL, s.poured + (milkFlow(s) * dt) / DAIRY_POUR_MS);
+    if (s.doneAt === null) {
+      // Over once the jug is let go with enough in the pot, or is empty.
+      const empty = s.poured >= DAIRY_JUG_FULL;
+      if (!empty && (s.hold || s.autoPour || s.poured < 1 - DAIRY_LINE_SLACK)) return null;
+      s.hold = null;
+      s.autoPour = false;
+      s.doneAt = s.t;
+      if (atPourLine(s.poured)) s.perfects++;
+    }
+    if (s.t - s.doneAt < AFTER_POUR_MS) return null;
+    s.doneAt = null;
+    s.phase = 'heat';
+    return 'heat';
+  }
   if (s.phase === 'heat') {
     s.temp = Math.max(DAIRY_HEAT.start, Math.min(DAIRY_HEAT.max, s.temp + (s.flame ? DAIRY_HEAT.rise : -DAIRY_HEAT.fall) * sec));
-    s.zoneMs = inGoldenRange(s.temp) ? s.zoneMs + dt : Math.max(0, s.zoneMs - dt * 2);
-    if (s.zoneMs >= DAIRY_HEAT.holdMs) {
+    if (inGoldenRange(s.temp)) {
+      s.reached = true;
+      s.outMs = 0;
+      if ((s.zoneMs += dt) >= DAIRY_HEAT.goldMs) {
+        s.zoneMs -= DAIRY_HEAT.goldMs;
+        s.marks.push('gold');
+      }
+    } else if (s.reached && (s.outMs += dt) >= DAIRY_HEAT.redMs) {
+      s.outMs -= DAIRY_HEAT.redMs;
+      s.marks.push('red');
+    }
+    if (s.marks.length >= DAIRY_HEAT.marks) {
+      if (!s.marks.includes('red')) s.perfects++;
       s.phase = 'curd';
       s.flame = false;
       return 'curd';
@@ -122,49 +203,79 @@ export function stepDairy(s: DairyState, dtMs: number): DairyPhase | null {
     // Kept warm on a low fire, cooling slowly towards the golden range.
     s.temp += (35 - s.temp) * Math.min(1, sec * 0.8);
   }
-  if (s.phase === 'curd' && s.doneAt !== null && s.t - s.doneAt >= AFTER_CUTS_MS) {
+  if (s.phase === 'salt' && s.saltAt !== null && s.t - s.saltAt >= DAIRY_SALT_MS) {
     s.phase = 'stir';
-    s.doneAt = null;
     return 'stir';
   }
   return null;
 }
 
-export function addCoagulant(s: DairyState): boolean {
+/** Holds the jug at a point; it cannot be pushed through the stove or the pot. */
+export function holdJug(s: DairyState, x: number, y: number): boolean {
+  if (s.phase !== 'pour' || s.doneAt !== null) return false;
+  const at = Math.max(-2.9, Math.min(0.4, x));
+  s.hold = { x: at, y: Math.max(jugFloor(at), Math.min(3, y)) };
+  s.autoPour = false;
+  return true;
+}
+/** Let go, the jug goes back; what was poured stays poured. */
+export function dropJug(s: DairyState) {
+  s.hold = null;
+  s.autoPour = false;
+}
+/** The key for those who cannot drag: it pours while held. */
+export function pourByKey(s: DairyState): boolean {
+  if (s.phase !== 'pour' || s.doneAt !== null) return false;
+  s.autoPour = true;
+  return true;
+}
+
+export function addSalt(s: DairyState): boolean {
+  if (s.phase !== 'salt' || s.saltAt !== null) return false;
+  s.saltAt = s.t;
+  return true;
+}
+
+export function addRennet(s: DairyState): boolean {
   if (s.phase !== 'curd' || s.setAt !== null) return false;
   s.setAt = s.t;
   return true;
 }
 
-const curdReady = (s: DairyState) => s.phase === 'curd' && curdSet(s) >= 1 && s.cuts.length < DAIRY_CUTS;
-
-function addCut(s: DairyState, cut: Omit<DairyCut, 'at'>): boolean {
-  s.cuts.push({ ...cut, at: s.t });
-  if (s.cuts.length >= DAIRY_CUTS) s.doneAt = s.t;
-  return true;
-}
+export const curdReady = (s: DairyState) => s.phase === 'curd' && curdSet(s) >= 1;
 
 export function knifeDown(s: DairyState, x: number, y: number) {
-  if (curdReady(s) && potPolar(x, y).r <= 1.05) s.knife = { x0: x, y0: y, x, y };
+  if (curdReady(s) && potPolar(x, y).r <= 1.05) s.knife = [x, y];
 }
 export function knifeMove(s: DairyState, x: number, y: number) {
-  if (s.knife) Object.assign(s.knife, { x, y });
+  const k = s.knife;
+  if (k && Math.hypot(x - k[k.length - 2], y - k[k.length - 1]) > 0.02) k.push(x, y);
 }
-/** The knife is lifted: a long enough line across the curd is a cut. */
+/** The knife is lifted: its line stays in the curd. As many as the player likes. */
 export function knifeUp(s: DairyState): boolean {
   const k = s.knife;
   s.knife = null;
   if (!k || !curdReady(s)) return false;
-  const len = Math.hypot((k.x - k.x0) / DAIRY_POT.rx, (k.y - k.y0) / DAIRY_POT.ry);
-  return len >= CUT_MIN && addCut(s, { x0: k.x0, y0: k.y0, x1: k.x, y1: k.y });
+  let len = 0;
+  for (let i = 2; i < k.length; i += 2) len += Math.hypot(k[i] - k[i - 2], k[i + 1] - k[i - 1]);
+  if (len < CUT_MIN) return false;
+  s.cuts.push({ points: k, at: s.t });
+  return true;
 }
-/** The button for those who cannot drag: the next line of a grid. */
-export function cutByButton(s: DairyState): boolean {
+/** The key for those who cannot drag: straight cuts, down and across in turn. */
+export function cutByKey(s: DairyState): boolean {
   if (!curdReady(s)) return false;
-  const { cx, cy, rx, ry } = DAIRY_POT;
-  const lines = [[-0.33, -0.85, -0.33, 0.85], [0.33, -0.85, 0.33, 0.85], [-0.9, 0, 0.9, 0]];
-  const [a, b, c, d] = lines[s.cuts.length % lines.length];
-  return addCut(s, { x0: cx + a * rx, y0: cy + b * ry, x1: cx + c * rx, y1: cy + d * ry });
+  const n = s.cuts.length;
+  const off = [0, -0.4, 0.4, -0.2, 0.2, -0.6, 0.6][(n >> 1) % 7];
+  s.cuts.push({ points: n % 2 ? [-0.95, off, 0.95, off] : [off, -0.95, off, 0.95], at: s.t });
+  return true;
+}
+/** The player has cut enough. */
+export function endCutting(s: DairyState): boolean {
+  if (!curdReady(s) || !s.cuts.length) return false;
+  s.knife = null;
+  s.phase = 'salt';
+  return true;
 }
 
 /**

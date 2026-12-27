@@ -97,7 +97,15 @@ let sampleProfile: CharacterProfile;
 const play = async (cookie: string) => (await call('/api/play/start', { cookie, body: {} })).body.playId as string;
 
 async function reset() {
-  await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state, inn_rentals cascade`);
+  // A lookup the last test left running can lock the same tables the other way round. Postgres then cancels one of the two.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await server.db.execute(sql`truncate accounts, invites, sessions, characters, letters, world_state, inn_rentals cascade`);
+      return;
+    } catch (err) {
+      if (attempt >= 3 || (err as { cause?: { code?: string } }).cause?.code !== '40P01') throw err;
+    }
+  }
 }
 
 before(async () => {

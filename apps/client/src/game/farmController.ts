@@ -3,18 +3,24 @@
  * Owned by Field25DScene: it only borrows the shared unit plane and the overlay element, and disposes every mesh,
  * material, texture and DOM node it creates. Crop state is never simulated here: the server (or the local demo
  * backend) sends it, and the controller re-fetches when a tile's `nextEventAtMs` passes or every ~6 s.
+ *
+ * Drawing: 56 plots x 9 tiles. The wooden plot frames are ONE InstancedMesh, the soil mounds are six InstancedMeshes
+ * (one per tilling stage, so a tile moving to the next stage only moves between two instance lists), and the crop
+ * clumps are upright billboards that sway in the wind.
  */
 import * as THREE from 'three';
 import {
-  FARM_CROPS, FARM_CROP_IDS, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT,
-  FARM_HELPER_WATER_EXP, computeFarmHarvestExp, computeFarmHarvestYield, farmingBonusHarvestChance, farmingSeedPrice, getLifeLicenses,
-  isFarmCropId, normalizeLifeProfile, type FarmCropId,
+  FARM_CROPS, FARM_MAX_PLOTS_PER_PLAYER, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED,
+  FARM_HELPER_WATER_EXP, PLANTABLE_FARM_CROP_IDS, computeFarmHarvestExp, computeFarmHarvestYield, farmingBonusHarvestChance, farmingSeedPrice,
+  gatherTimingZone, getLifeLicenses, isFarmCropId, judgeGatherTiming, normalizeLifeProfile, rollGatherTargetCenter, type FarmCropId,
 } from '@moratorium/shared';
-import { createFarmFieldTexture } from './farmVisuals';
+import type { PatchOptions } from './fieldLight';
+import { SOIL_STAGE_KEYS, createFarmFieldTexture } from './farmVisuals';
 import { MIRROR_LAYER } from './planarMirror';
+import { StarBurstPool } from './starBurstFx';
 import {
-  FarmActionError, type FarmActionBody, type FarmActionName, type FarmBackend, type FarmHost, type FarmPlotView, type FarmStateView,
-  type FarmTileView,
+  FarmActionError, type FarmActionBody, type FarmActionName, type FarmActionResult, type FarmBackend, type FarmHost, type FarmPlotView,
+  type FarmStateView, type FarmTileView,
 } from './farmTypes';
 
 export interface FarmControllerOptions {
@@ -26,6 +32,12 @@ export interface FarmControllerOptions {
   onNotice?: (text: string) => void;
   /** Called whenever a new material is created so FieldFloors can light it without per-frame traversal. */
   onNewMaterial?: () => void;
+  /** Lights a material right away with these options (the crops use it for the wind). */
+  patchMaterial?: (mat: THREE.MeshBasicMaterial, o: PatchOptions) => THREE.MeshBasicMaterial;
+  /** Pixels per world unit at distance 1 (see `starPixelScale`); without it the star bursts are not drawn. */
+  starScale?: () => number;
+  /** The well in the middle of the field, where the watering can is filled. */
+  well?: { x: number; z: number };
   /** See FarmHost. */
   mayAct?: () => boolean;
 }
@@ -39,19 +51,38 @@ export interface FarmPick {
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
 const POLL_MS = 6000;
-/** The watering gauge: how long a full press takes, and where the line sits (share of the gauge). */
-const WATER_FILL_MS = 900;
-const WATER_TARGET = 0.65;
+/** How long a full press on the watering button takes to fill the drop. */
+const WATER_FILL_MS = 1400;
 const EVENT_REFETCH_MIN_MS = 1500;
-const TILE_W = 1.5;
-const TILE_D = 1.2;
-const TILE_GAP = 0.07;
-const FRAME_W = TILE_W * 2 + TILE_GAP + 0.3;
-const FRAME_D = TILE_D * 2 + TILE_GAP + 0.3;
-const CROP_H = 1.25;
-const CROP_ASPECT = 64 / 80;
+const COLS = 3;
+const TILE_W = 1.32;
+const TILE_D = 1.08;
+const TILE_GAP = 0.035;
+const FRAME_PAD = 0.2;
+const FRAME_W = COLS * TILE_W + (COLS - 1) * TILE_GAP + FRAME_PAD;
+const FRAME_D = COLS * TILE_D + (COLS - 1) * TILE_GAP + FRAME_PAD;
+/** Soil mound height: bare ground is nearly flat, a fully tilled tile is a raised bed. */
+const MOUND_MIN = 0.04;
+const MOUND_MAX = 0.13;
+const RAIL_W = 0.12;
+const RAIL_H = 0.1;
+const POST_W = 0.2;
+const POST_H = 0.17;
+const FRAME_PARTS = 8;
+const CROP_H = 1.0;
+const CROP_ASPECT = 96 / 80;
+const CROP_SWAY = 0.07;
 const PANEL_W = 236;
 const FRAME_COLORS = { empty: 0xd8c79b, mine: 0xf0cf74, other: 0xa7b9d8 } as const;
+type FrameKind = keyof typeof FRAME_COLORS;
+/** Tilling timing bar: how long the cursor takes to cross, the beat before the first cursor and after a hit. */
+const TILL_WINDOW_MS = 1300;
+const TILL_FIRST_DELAY_MS = 350;
+const TILL_PAUSE_MS = 450;
+/** How close (world units) the player must be to the well to draw water, and how long a click on it stays wanted. */
+const WELL_RANGE = 3.4;
+const WELL_WANT_MS = 12_000;
+const STAR_SIZE = 0.55;
 
 const gold = (n: number) => `${n.toLocaleString('ko-KR')}G`;
 const mmss = (ms: number) => {
@@ -59,27 +90,61 @@ const mmss = (ms: number) => {
   if (s >= 3600) return `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분`;
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+const moundTop = (progress: number) => MOUND_MIN + ((MOUND_MAX - MOUND_MIN) * Math.max(0, Math.min(FARM_TILL_HITS_REQUIRED, progress))) / FARM_TILL_HITS_REQUIRED;
+const DUMMY = new THREE.Object3D();
+const COLOR = new THREE.Color();
+
+/** A raised bed: wide at the ground, a little narrower on top. Height 1, scaled per instance. Top UV covers the whole soil texture. */
+function buildMoundGeometry(): THREE.BufferGeometry {
+  const [hw, hd] = [TILE_W / 2, TILE_D / 2];
+  const [iw, id] = [hw - 0.09, hd - 0.08];
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const tri = (a: readonly number[], b: readonly number[], c: readonly number[], ua: readonly number[], ub: readonly number[], uc: readonly number[]) => {
+    pos.push(...a, ...b, ...c);
+    uv.push(...ua, ...ub, ...uc);
+  };
+  const quad = (a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], ua: readonly number[], ub: readonly number[], uc: readonly number[], ud: readonly number[]) => {
+    tri(a, b, c, ua, ub, uc);
+    tri(a, c, d, ua, uc, ud);
+  };
+  quad([-iw, 1, -id], [-iw, 1, id], [iw, 1, id], [iw, 1, -id], [0, 1], [0, 0], [1, 0], [1, 1]);
+  // The sides all sample one dark texel: the texture's own edge colour.
+  const edge = [0.5, 0.008] as const;
+  quad([-hw, 0, -hd], [-iw, 1, -id], [iw, 1, -id], [hw, 0, -hd], edge, edge, edge, edge);
+  quad([hw, 0, hd], [iw, 1, id], [-iw, 1, id], [-hw, 0, hd], edge, edge, edge, edge);
+  quad([-hw, 0, hd], [-iw, 1, id], [-iw, 1, -id], [-hw, 0, -hd], edge, edge, edge, edge);
+  quad([hw, 0, -hd], [iw, 1, -id], [iw, 1, id], [hw, 0, hd], edge, edge, edge, edge);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return geo;
+}
 
 interface TileVis {
   plotIndex: number;
   tileIndex: number;
   x: number;
   z: number;
-  ground: THREE.Mesh;
   crop: THREE.Mesh;
-  groundKey: string;
   cropKey: string;
-  cropScale: number;
   phase: number;
   status: FarmTileView['status'];
+  /** Tilling hits shown (0..5): picks the soil texture and the mound height. */
+  progress: number;
+  topY: number;
+  /** What the last state said, to tell a real growth step from the first look at a tile. */
+  seenCrop: string | null;
+  seenStage: number;
+  seenStatus: FarmTileView['status'];
 }
 
 interface PlotVis {
   plotIndex: number;
   cx: number;
   cz: number;
-  frame: THREE.Mesh;
   tiles: TileVis[];
+  frameKind: FrameKind | null;
   badgeEl: HTMLDivElement;
   ownerEl: HTMLSpanElement;
   waterEl: HTMLSpanElement;
@@ -91,29 +156,95 @@ interface Selection {
   tileIndex: number;
 }
 
+/** One run of the tilling bar: the cursor crosses once per cycle and a press judges where it stands. */
+interface TillSession {
+  plotIndex: number;
+  tileIndex: number;
+  cycleStartMs: number;
+  targetCenter: number;
+  /** Judged (or ran off the end) and waiting for the next cycle; also true while the hit is being sent. */
+  resolved: boolean;
+  resolvedCursor: number | null;
+  nextCycleAtMs: number;
+}
+
+interface TillBar {
+  root: HTMLDivElement;
+  label: HTMLDivElement;
+  good: HTMLDivElement;
+  perfect: HTMLDivElement;
+  cursor: HTMLDivElement;
+  zoneKey: string;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const DROP_PATH = 'M30 4 C30 4 8 34 8 54 a22 22 0 0 0 44 0 C52 34 30 4 30 4 Z';
+const WAVE_PERIOD = 30;
+
+/** The drop that fills with water while the watering button is held. `setLevel(0..1)` is all the caller needs. */
+function buildDrop(): { root: HTMLDivElement; setLevel: (level: number, time: number) => void } {
+  const root = document.createElement('div');
+  root.style.cssText = 'position:absolute;left:0;top:0;width:64px;height:86px;pointer-events:none;visibility:hidden;will-change:transform;filter:drop-shadow(0 3px 5px rgba(0,0,0,0.45));';
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 60 80');
+  svg.setAttribute('width', '64');
+  svg.setAttribute('height', '86');
+  const id = `farm-drop-${Math.random().toString(36).slice(2, 8)}`;
+  svg.innerHTML = `
+    <defs>
+      <clipPath id="${id}"><path d="${DROP_PATH}"/></clipPath>
+      <linearGradient id="${id}-w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fe8e0"/><stop offset="1" stop-color="#2f8fe0"/></linearGradient>
+    </defs>
+    <path d="${DROP_PATH}" fill="#eaf6ff" fill-opacity="0.85"/>
+    <g clip-path="url(#${id})">
+      <g data-water><path data-wave d="M-30 0 Q-22.5 -4 -15 0 T0 0 T15 0 T30 0 T45 0 T60 0 T75 0 T90 0 V90 H-30 Z" fill="url(#${id}-w)"/></g>
+      <path d="M17 38 C14 46 13 52 14 58" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round" fill="none"/>
+    </g>
+    <path d="${DROP_PATH}" fill="none" stroke="#17141c" stroke-width="3" stroke-linejoin="round"/>`;
+  root.appendChild(svg);
+  const water = svg.querySelector('[data-water]') as SVGGElement;
+  const setLevel = (level: number, time: number) => {
+    const y = 74 - Math.max(0, Math.min(1, level)) * 68;
+    const dx = -((time * 22) % WAVE_PERIOD);
+    water.setAttribute('transform', `translate(${dx.toFixed(2)} ${y.toFixed(2)})`);
+    water.style.display = level <= 0 ? 'none' : '';
+  };
+  setLevel(0, 0);
+  return { root, setLevel };
+}
+
 export class FarmController {
   private readonly o: FarmControllerOptions;
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
   private readonly textures = new Map<string, THREE.CanvasTexture>();
   private readonly materials = new Map<string, THREE.MeshBasicMaterial>();
-  private readonly frameMats: Record<keyof typeof FRAME_COLORS, THREE.MeshBasicMaterial>;
   private readonly groundGeo: THREE.PlaneGeometry;
-  private readonly frameGeo: THREE.PlaneGeometry;
   private readonly cursor: THREE.Mesh;
   private readonly cursorMat: THREE.MeshBasicMaterial;
+  private readonly frames: THREE.InstancedMesh;
+  private readonly soilMeshes: THREE.InstancedMesh[] = [];
+  /** Per soil stage: which tile each instance is, for picking. */
+  private readonly soilSlots: TileVis[][] = SOIL_STAGE_KEYS.map(() => []);
   private readonly plots: PlotVis[] = [];
+  private readonly tiles: TileVis[] = [];
   private readonly meshToTile = new Map<THREE.Object3D, TileVis>();
   private readonly interactive: THREE.Mesh[] = [];
   private readonly panelEl: HTMLDivElement;
+  private readonly stars: StarBurstPool;
+  private readonly dropUi = buildDrop();
+  private readonly wellEl: HTMLDivElement | null = null;
 
   private state: FarmStateView | null = null;
   /** serverNow - Date.now() at the last fetch, so countdowns follow the server clock. */
   private clockOffset = 0;
   private selection: Selection | null = null;
-  private selectedCrop: FarmCropId = 'sun_wheat';
+  private selectedCrop: FarmCropId = PLANTABLE_FARM_CROP_IDS[0];
   private busy = false;
   private fetching = false;
+  /** False until the first state has been shown: crops that are already grown on arrival must not burst into stars. */
+  private initialized = false;
+  private soilDirty = true;
   /** A fetch answer is dropped if a newer fetch started or a write finished after it began. */
   private refreshSeq = 0;
   private mutationSeq = 0;
@@ -125,6 +256,13 @@ export class FarmController {
   private stopWaterGame: (() => void) | null = null;
   /** True only while a pointer is actually pressing the watering button. */
   private waterHoldActive = false;
+  /** The tile whose drop is shown, and how full it is (0..1). */
+  private dropTile: Selection | null = null;
+  private dropLevel = 0;
+  private till: TillSession | null = null;
+  private tillBar: TillBar | null = null;
+  private wellWantedUntil = 0;
+  private wellKey = '';
   private pollTimer = POLL_MS / 1000;
   private lastFetchAt = 0;
   private failedOnce = false;
@@ -136,25 +274,44 @@ export class FarmController {
 
   constructor(opts: FarmControllerOptions) {
     this.o = opts;
-    this.groundGeo = new THREE.PlaneGeometry(TILE_W, TILE_D);
+    this.groundGeo = new THREE.PlaneGeometry(TILE_W - 0.16, TILE_D - 0.14);
     this.groundGeo.rotateX(-Math.PI / 2);
-    this.frameGeo = new THREE.PlaneGeometry(FRAME_W, FRAME_D);
-    this.frameGeo.rotateX(-Math.PI / 2);
-    this.ownedGeos.push(this.groundGeo, this.frameGeo);
+    this.ownedGeos.push(this.groundGeo);
 
-    const flat = (color: number, extra: THREE.MeshBasicMaterialParameters = {}) => {
-      const m = new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, ...extra });
-      this.ownedMats.push(m);
-      return m;
-    };
-    this.frameMats = { empty: flat(FRAME_COLORS.empty), mine: flat(FRAME_COLORS.mine), other: flat(FRAME_COLORS.other) };
-    this.cursorMat = flat(0xfff2a8, { transparent: true, opacity: 0.55, depthWrite: false, polygonOffsetFactor: -3 });
+    this.cursorMat = new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    this.ownedMats.push(this.cursorMat);
     this.cursor = new THREE.Mesh(this.groundGeo, this.cursorMat);
     this.cursor.visible = false;
-    this.cursor.scale.set(1.04, 1, 1.06);
     opts.scene.add(this.cursor);
 
+    const total = FARM_PLOT_LAYOUT.length * FARM_TILES_PER_PLOT;
+    const moundGeo = buildMoundGeometry();
+    this.ownedGeos.push(moundGeo);
+    SOIL_STAGE_KEYS.forEach((key) => {
+      const tex = this.texture(key);
+      const mat = new THREE.MeshBasicMaterial({ map: tex ?? null, color: tex ? 0xffffff : 0x6b4528, side: THREE.DoubleSide });
+      this.ownedMats.push(mat);
+      const mesh = new THREE.InstancedMesh(moundGeo, mat, total);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      opts.scene.add(mesh);
+      this.soilMeshes.push(mesh);
+      this.interactive.push(mesh);
+    });
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.ownedGeos.push(boxGeo);
+    const frameMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.ownedMats.push(frameMat);
+    this.frames = new THREE.InstancedMesh(boxGeo, frameMat, FARM_PLOT_LAYOUT.length * FRAME_PARTS);
+    this.frames.frustumCulled = false;
+    opts.scene.add(this.frames);
+
     for (const anchor of FARM_PLOT_LAYOUT) this.plots.push(this.buildPlot(anchor.plotIndex, anchor.x, anchor.z));
+    this.frames.instanceMatrix.needsUpdate = true;
+
+    this.stars = new StarBurstPool(opts.scene, 10);
 
     this.panelEl = document.createElement('div');
     this.panelEl.className = 'ui-panel';
@@ -162,6 +319,14 @@ export class FarmController {
     this.panelEl.setAttribute('aria-label', '농장 장부');
     this.panelEl.style.cssText = `position:absolute;left:0;top:0;width:${PANEL_W}px;box-sizing:border-box;padding:10px 12px;pointer-events:auto;visibility:hidden;z-index:20;max-height:calc(100% - 24px);overflow-y:auto;overscroll-behavior:contain;font-family:Pretendard,sans-serif;color:var(--ui-text,#1E1E1E);display:flex;flex-direction:column;gap:8px;`;
     opts.overlayEl.appendChild(this.panelEl);
+    opts.overlayEl.appendChild(this.dropUi.root);
+
+    if (opts.well) {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;will-change:transform;padding:2px 8px;border-radius:3px;font:700 12px Pretendard,sans-serif;white-space:nowrap;border:1px solid var(--ui-line-strong,#1E1E1E);background:var(--ui-panel-solid,#F4F1EA);color:var(--ui-text,#1E1E1E);';
+      opts.overlayEl.appendChild(el);
+      this.wellEl = el;
+    }
 
     void this.refresh();
   }
@@ -174,30 +339,43 @@ export class FarmController {
   }
 
   private buildPlot(plotIndex: number, cx: number, cz: number): PlotVis {
-    const frame = new THREE.Mesh(this.frameGeo, this.frameMats.empty);
-    frame.position.set(cx, 0.015, cz);
-    this.o.scene.add(frame);
+    // Eight wooden parts per plot: four rails along the edges and a post in each corner.
+    const [hw, hd] = [FRAME_W / 2, FRAME_D / 2];
+    const parts: [number, number, number, number, number][] = [
+      [cx, cz - hd + RAIL_W / 2, FRAME_W - POST_W, RAIL_W, RAIL_H],
+      [cx, cz + hd - RAIL_W / 2, FRAME_W - POST_W, RAIL_W, RAIL_H],
+      [cx - hw + RAIL_W / 2, cz, RAIL_W, FRAME_D - POST_W, RAIL_H],
+      [cx + hw - RAIL_W / 2, cz, RAIL_W, FRAME_D - POST_W, RAIL_H],
+      [cx - hw + POST_W / 2, cz - hd + POST_W / 2, POST_W, POST_W, POST_H],
+      [cx + hw - POST_W / 2, cz - hd + POST_W / 2, POST_W, POST_W, POST_H],
+      [cx - hw + POST_W / 2, cz + hd - POST_W / 2, POST_W, POST_W, POST_H],
+      [cx + hw - POST_W / 2, cz + hd - POST_W / 2, POST_W, POST_W, POST_H],
+    ];
+    parts.forEach(([px, pz, sx, sz, sy], i) => {
+      DUMMY.position.set(px, sy / 2, pz);
+      DUMMY.scale.set(sx, sy, sz);
+      DUMMY.updateMatrix();
+      this.frames.setMatrixAt(plotIndex * FRAME_PARTS + i, DUMMY.matrix);
+      this.frames.setColorAt(plotIndex * FRAME_PARTS + i, COLOR.set(FRAME_COLORS.empty));
+    });
 
     const tiles: TileVis[] = [];
     for (let i = 0; i < FARM_TILES_PER_PLOT; i++) {
-      const col = i % 2;
-      const row = i >> 1;
-      const x = cx + (col - 0.5) * (TILE_W + TILE_GAP);
-      const z = cz + (row - 0.5) * (TILE_D + TILE_GAP);
-      const groundKey = 'soil_untilled';
-      const ground = new THREE.Mesh(this.groundGeo, this.material(groundKey));
-      ground.position.set(x, 0.03, z);
-      this.o.scene.add(ground);
-      const crop = new THREE.Mesh(this.o.unitPlane, this.material('crop_growing'));
-      crop.position.set(x, 0, z + 0.2);
+      const x = cx + ((i % COLS) - 1) * (TILE_W + TILE_GAP);
+      const z = cz + (Math.floor(i / COLS) - 1) * (TILE_D + TILE_GAP);
+      const crop = new THREE.Mesh(this.o.unitPlane, this.cropMaterial('crop_growing:sun_wheat:0'));
+      crop.position.set(x, MOUND_MIN, z + 0.12);
       crop.visible = false;
       crop.layers.enable(MIRROR_LAYER);
       this.o.scene.add(crop);
-      const tile: TileVis = { plotIndex, tileIndex: i, x, z, ground, crop, groundKey, cropKey: '', cropScale: 1, phase: (plotIndex * 7 + i * 3) % 6.28, status: 'untilled' };
+      const tile: TileVis = {
+        plotIndex, tileIndex: i, x, z, crop, cropKey: '', phase: (plotIndex * 7 + i * 3) % 6.28, status: 'untilled', progress: 0, topY: moundTop(0),
+        seenCrop: null, seenStage: -1, seenStatus: 'untilled',
+      };
       tiles.push(tile);
-      this.meshToTile.set(ground, tile);
+      this.tiles.push(tile);
       this.meshToTile.set(crop, tile);
-      this.interactive.push(ground, crop);
+      this.interactive.push(crop);
     }
 
     const badgeEl = document.createElement('div');
@@ -209,13 +387,10 @@ export class FarmController {
     waterEl.textContent = '💧 물 필요';
     badgeEl.append(ownerEl, waterEl);
     this.o.overlayEl.appendChild(badgeEl);
-    return { plotIndex, cx, cz, frame, tiles, badgeEl, ownerEl, waterEl, badgeKey: '' };
+    return { plotIndex, cx, cz, tiles, frameKind: null, badgeEl, ownerEl, waterEl, badgeKey: '' };
   }
 
-  /** One shared material per texture key (tinted crop sprites included). */
-  private material(key: string): THREE.MeshBasicMaterial {
-    const hit = this.materials.get(key);
-    if (hit) return hit;
+  private texture(key: string): THREE.CanvasTexture | undefined {
     let tex = this.textures.get(key);
     if (!tex) {
       const made = createFarmFieldTexture(key);
@@ -224,20 +399,52 @@ export class FarmController {
         tex = made;
       }
     }
-    const isSprite = key.startsWith('crop_');
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex ?? null,
-      color: tex ? 0xffffff : 0x8a6a40,
-      alphaTest: isSprite ? 0.35 : 0,
-      side: isSprite ? THREE.DoubleSide : THREE.FrontSide,
-      polygonOffset: !isSprite,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+    return tex;
+  }
+
+  /** One shared material per crop sprite key; lit at once with a little wind so the clump sways. */
+  private cropMaterial(key: string): THREE.MeshBasicMaterial {
+    const hit = this.materials.get(key);
+    if (hit) return hit;
+    const tex = this.texture(key);
+    const mat = new THREE.MeshBasicMaterial({ map: tex ?? null, color: tex ? 0xffffff : 0x8a6a40, alphaTest: 0.35, side: THREE.DoubleSide });
+    this.o.patchMaterial?.(mat, { glow: 0.58, cap: 1.12, sway: CROP_SWAY });
     this.materials.set(key, mat);
     this.ownedMats.push(mat);
     this.o.onNewMaterial?.();
     return mat;
+  }
+
+  private setFrameKind(vis: PlotVis, kind: FrameKind) {
+    if (vis.frameKind === kind) return;
+    vis.frameKind = kind;
+    for (let i = 0; i < FRAME_PARTS; i++) {
+      // The corner posts are a shade darker than the rails.
+      COLOR.set(FRAME_COLORS[kind]).multiplyScalar(i >= 4 ? 0.78 : 1);
+      this.frames.setColorAt(vis.plotIndex * FRAME_PARTS + i, COLOR);
+    }
+    if (this.frames.instanceColor) this.frames.instanceColor.needsUpdate = true;
+  }
+
+  /** Moves every tile's mound to the instance list of its tilling stage. */
+  private rebuildSoil() {
+    this.soilDirty = false;
+    const counts = SOIL_STAGE_KEYS.map(() => 0);
+    for (const t of this.tiles) {
+      const s = Math.max(0, Math.min(SOIL_STAGE_KEYS.length - 1, t.progress));
+      const i = counts[s]++;
+      DUMMY.position.set(t.x, 0, t.z);
+      DUMMY.scale.set(1, t.topY, 1);
+      DUMMY.updateMatrix();
+      this.soilMeshes[s].setMatrixAt(i, DUMMY.matrix);
+      this.soilSlots[s][i] = t;
+    }
+    this.soilMeshes.forEach((mesh, s) => {
+      mesh.count = counts[s];
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.boundingSphere = null;
+      mesh.boundingBox = null;
+    });
   }
 
   // ───────────── State ─────────────
@@ -259,6 +466,7 @@ export class FarmController {
       this.state = next;
       this.clockOffset = next.serverNow - Date.now();
       this.applyState();
+      this.initialized = true;
     } catch (err) {
       if (!this.failedOnce && !this.disposed) this.o.onNotice?.(err instanceof Error ? err.message : '농장 정보를 불러오지 못했어요.');
       this.failedOnce = true;
@@ -274,6 +482,7 @@ export class FarmController {
   private applyState() {
     if (!this.state) return;
     for (const plot of this.state.plots) this.applyPlot(plot);
+    this.rev++;
     this.renderPanel();
   }
 
@@ -290,33 +499,39 @@ export class FarmController {
       this.plotJson[view.plotIndex] = json;
       this.rev++;
     }
-    vis.frame.material = view.isMine ? this.frameMats.mine : view.ownerNickname ? this.frameMats.other : this.frameMats.empty;
+    this.setFrameKind(vis, view.isMine ? 'mine' : view.ownerNickname ? 'other' : 'empty');
 
     let thirsty = false;
     for (const tv of view.tiles) {
       const tile = vis.tiles[tv.tileIndex];
       if (!tile) continue;
       tile.status = tv.status;
-      const groundKey = tv.status === 'untilled' ? 'soil_untilled' : 'soil_tilled';
-      if (groundKey !== tile.groundKey) {
-        tile.groundKey = groundKey;
-        tile.ground.material = this.material(groundKey);
+      const progress = tv.status === 'untilled' ? tv.tillProgress : FARM_TILL_HITS_REQUIRED;
+      if (progress !== tile.progress) {
+        tile.progress = progress;
+        tile.topY = moundTop(progress);
+        this.soilDirty = true;
       }
       const hasCrop = (tv.status === 'growing' || tv.status === 'needs_water' || tv.status === 'withered' || tv.status === 'ready') && isFarmCropId(tv.cropId);
       if (hasCrop) {
-        const kind = tv.status === 'withered' ? 'crop_withered' : tv.status === 'ready' ? 'crop_ready' : tv.status === 'needs_water' ? 'crop_needs_water' : 'crop_growing';
-        const key = `${kind}:${tv.cropId}`;
+        const key = this.cropKeyOf(tv);
         if (key !== tile.cropKey) {
           tile.cropKey = key;
-          tile.crop.material = this.material(key);
+          tile.crop.material = this.cropMaterial(key);
         }
-        const progress = tv.totalStages > 1 ? tv.stage / (tv.totalStages - 1) : 1;
-        tile.cropScale = tv.status === 'ready' || tv.status === 'withered' ? 1 : 0.55 + 0.4 * progress;
+        tile.crop.position.y = tile.topY;
         tile.crop.visible = true;
       } else {
         tile.cropKey = '';
         tile.crop.visible = false;
       }
+      // Stars when a crop grows a stage or ripens, never for what was already standing there when we arrived.
+      const grew = this.initialized && hasCrop && tv.cropId === tile.seenCrop && tile.seenStatus !== 'withered'
+        && (tv.stage > tile.seenStage || (tv.status === 'ready' && tile.seenStatus !== 'ready'));
+      if (grew) this.stars.play(tile.x, tile.topY + 0.5, tile.z + 0.1, STAR_SIZE);
+      tile.seenCrop = hasCrop ? tv.cropId : null;
+      tile.seenStage = hasCrop ? tv.stage : -1;
+      tile.seenStatus = tv.status;
       if (tv.status === 'needs_water') thirsty = true;
     }
 
@@ -333,6 +548,13 @@ export class FarmController {
     }
   }
 
+  private cropKeyOf(tv: FarmTileView): string {
+    if (tv.status === 'withered') return `crop_withered:${tv.cropId}`;
+    if (tv.status === 'ready') return `crop_ready:${tv.cropId}`;
+    const stage = Math.max(0, Math.min(2, tv.stage));
+    return `${tv.status === 'needs_water' ? 'crop_needs_water' : 'crop_growing'}:${tv.cropId}:${stage}`;
+  }
+
   // ───────────── Picking & selection ─────────────
 
   getInteractiveMeshes(): THREE.Mesh[] {
@@ -343,40 +565,57 @@ export class FarmController {
     const hits = raycaster.intersectObjects(this.interactive, false);
     for (const hit of hits) {
       if (!hit.object.visible) continue;
-      const tile = this.meshToTile.get(hit.object);
+      let tile: TileVis | undefined;
+      if (hit.object instanceof THREE.InstancedMesh) {
+        tile = hit.instanceId === undefined ? undefined : this.soilSlots[this.soilMeshes.indexOf(hit.object)]?.[hit.instanceId];
+      } else {
+        tile = this.meshToTile.get(hit.object);
+      }
       if (tile) return { plotIndex: tile.plotIndex, tileIndex: tile.tileIndex, distance: hit.distance };
     }
     return null;
   }
 
-  /** Opens the ledger for a tile and returns a spot in front of it for the player to walk to. */
+  /** Opens the ledger for a tile and returns a spot beside its plot for the player to walk to. */
   select(plotIndex: number, tileIndex: number): { x: number; z: number } {
     const tile = this.plots[plotIndex]?.tiles[tileIndex];
+    if (this.till && (this.till.plotIndex !== plotIndex || this.till.tileIndex !== tileIndex)) this.endTill();
     this.selection = { plotIndex, tileIndex };
+    this.wellWantedUntil = 0;
     if (tile) {
-      this.cursor.position.set(tile.x, 0.05, tile.z);
+      this.cursor.position.set(tile.x, tile.topY + 0.012, tile.z);
       this.cursor.visible = true;
     }
     this.renderPanel(true);
-    // Beside the plot, never on someone's crops: behind it for the back row, in front of it for the front row.
+    // Beside the plot, never on someone's crops: behind it for the back row, in front of it for the rest.
     const plot = FARM_PLOT_LAYOUT[plotIndex];
-    return { x: tile?.x ?? 0, z: (plot?.z ?? 0) + (tile && plot && tile.z < plot.z ? -2 : 2) };
+    const col = tileIndex % COLS;
+    const row = Math.floor(tileIndex / COLS);
+    const side = FRAME_D / 2 + 0.45;
+    return {
+      x: (plot?.x ?? 0) + (col - 1) * (TILE_W + TILE_GAP),
+      z: (plot?.z ?? 0) + (row === 0 ? -side : side),
+    };
   }
 
   closePanel() {
     this.stopWaterGame?.();
+    this.endTill();
+    this.wellWantedUntil = 0;
     if (!this.selection) return;
     this.selection = null;
     this.cursor.visible = false;
     this.panelKey = '';
+    this.dropTile = null;
     this.panelEl.style.visibility = 'hidden';
   }
 
   // ───────────── Actions ─────────────
 
-  private async run(action: FarmActionName, body: FarmActionBody, done: (r: Awaited<ReturnType<FarmBackend['act']>>) => string) {
-    if (this.busy || this.disposed || this.o.mayAct?.() === false) return;
-    // Whatever the watering gauge was doing (timer, frame loop, hold flag) ends here, so the panel redraws on done or failure.
+  /** Runs one write. Resolves true when the server (or demo) accepted it. */
+  private async run(action: FarmActionName, body: FarmActionBody, done: (r: FarmActionResult) => string): Promise<boolean> {
+    if (this.busy || this.disposed || this.o.mayAct?.() === false) return false;
+    // Whatever the watering drop was doing (timer, frame loop, hold flag) ends here, so the panel redraws on done or failure.
     this.stopWaterGame?.();
     this.busy = true;
     this.mutationSeq++;
@@ -384,7 +623,7 @@ export class FarmController {
     try {
       const sent = action === 'buy' && this.state?.nextPlotPrice != null ? { ...body, expectedPrice: this.state.nextPlotPrice } : body;
       const result = await this.o.backend.act(action, sent);
-      if (this.disposed) return;
+      if (this.disposed) return false;
       this.mutationSeq++;
       if (this.state && result.myPlotCount !== undefined) {
         this.state.myPlotCount = result.myPlotCount;
@@ -392,17 +631,216 @@ export class FarmController {
         this.rev++;
         for (const plot of this.state.plots) this.applyPlot(plot); // Empty-plot price badges follow the new price.
       }
-      this.applyPlot(result.plot);
+      if (this.state && result.waterLeft !== undefined) {
+        this.state.waterLeft = result.waterLeft;
+        this.rev++;
+      }
+      if (result.plot) this.applyPlot(result.plot);
       this.o.onNotice?.(done(result));
+      return true;
     } catch (err) {
-      if (this.disposed) return;
+      if (this.disposed) return false;
       this.mutationSeq++;
       this.o.onNotice?.(err instanceof FarmActionError || err instanceof Error ? err.message : '농장 일을 처리하지 못했어요.');
       void this.refresh();
+      return false;
     } finally {
       this.busy = false;
       if (!this.disposed) this.renderPanel();
     }
+  }
+
+  // ───────────── Well ─────────────
+
+  private waterLeft(): number {
+    return this.state?.waterLeft ?? 0;
+  }
+
+  private waterCap(): number {
+    return this.state?.waterCap ?? 0;
+  }
+
+  /** A click on the well: fills the can now if the player is there, else as soon as they arrive. */
+  wantWell() {
+    this.wellWantedUntil = performance.now() + WELL_WANT_MS;
+  }
+
+  private nearWell(self: { x: number; z: number } | null | undefined): boolean {
+    const w = this.o.well;
+    return !!w && !!self && Math.hypot(self.x - w.x, self.z - w.z) <= WELL_RANGE;
+  }
+
+  /** Draws water at the well. */
+  refillFromWell(): Promise<boolean> {
+    if (this.waterCap() > 0 && this.waterLeft() >= this.waterCap()) {
+      this.o.onNotice?.('물뿌리개가 이미 가득 차 있어요.');
+      return Promise.resolve(false);
+    }
+    return this.run('well', {}, (r) => `우물에서 물을 길었어요. (${r.waterLeft ?? this.waterCap()}/${this.waterCap()})`);
+  }
+
+  /**
+   * The Z key. Judges the tilling bar when it is running, else draws water when the player stands at the well.
+   * Returns whether the key was used.
+   */
+  pressAction(self?: { x: number; z: number } | null): boolean {
+    if (this.disposed) return false;
+    if (this.till) {
+      this.judgeTill();
+      return true;
+    }
+    if (this.nearWell(self)) {
+      void this.refillFromWell();
+      return true;
+    }
+    return false;
+  }
+
+  // ───────────── Tilling timing bar ─────────────
+
+  private startTill(plotIndex: number, tileIndex: number) {
+    if (this.busy || this.o.mayAct?.() === false) return;
+    this.stopWaterGame?.();
+    const now = performance.now();
+    this.till = {
+      plotIndex, tileIndex, cycleStartMs: now + TILL_FIRST_DELAY_MS, targetCenter: rollGatherTargetCenter(), resolved: false, resolvedCursor: null,
+      nextCycleAtMs: Infinity,
+    };
+    this.o.onNotice?.('Z 키나 막대를 눌러 초록·금빛 구간에서 괭이질하세요.');
+    this.renderPanel(true);
+  }
+
+  private endTill() {
+    if (!this.till) return;
+    this.till = null;
+    if (this.tillBar) this.tillBar.root.style.visibility = 'hidden';
+    if (!this.disposed) this.renderPanel(true);
+  }
+
+  private farmingLevel(): number {
+    return getLifeLicenses(normalizeLifeProfile(this.o.host.getProfile())).farming.level;
+  }
+
+  /** One judgement per cycle. Only a perfect or good hit is sent; a miss costs nothing but the beat. */
+  private judgeTill() {
+    const s = this.till;
+    if (!s || this.busy || this.disposed) return;
+    const now = performance.now();
+    if (s.resolved || now < s.cycleStartMs) return;
+    const cursor = Math.min(1, Math.max(0, (now - s.cycleStartMs) / TILL_WINDOW_MS));
+    const { grade } = judgeGatherTiming(cursor, s.targetCenter, this.farmingLevel());
+    s.resolved = true;
+    s.resolvedCursor = cursor;
+    s.nextCycleAtMs = Infinity;
+    if (grade === 'ok') {
+      s.nextCycleAtMs = now + TILL_PAUSE_MS;
+      this.o.onNotice?.('빗나갔어요. 색이 칠해진 구간에서 눌러 보세요.');
+      return;
+    }
+    const { plotIndex, tileIndex } = s;
+    void this.run('till', { plotIndex, tileIndex }, (r) => {
+      const t = r.tillResult;
+      if (!t) return '땅을 갈았어요.';
+      const up = t.upgraded ? ` 밭 등급이 ${FARM_TILE_GRADES[t.newGrade]?.name ?? ''}(으)로 올랐어요!` : '';
+      return t.completed ? `밭을 다 갈았어요.${up}` : `땅을 갈았어요. (${t.tillProgress}/${FARM_TILL_HITS_REQUIRED})${up}`;
+    }).then((ok) => {
+      if (this.till !== s) return;
+      const tile = this.plotState(plotIndex)?.tiles[tileIndex];
+      if (!ok || !tile || (tile.status !== 'untilled' && tile.status !== 'withered')) this.endTill();
+      else s.nextCycleAtMs = performance.now() + TILL_PAUSE_MS;
+    });
+  }
+
+  private stepTill(now: number) {
+    const s = this.till;
+    if (!s) return;
+    const tile = this.plotState(s.plotIndex)?.tiles[s.tileIndex];
+    if (!this.selection || this.selection.plotIndex !== s.plotIndex || this.selection.tileIndex !== s.tileIndex
+      || !tile || (tile.status !== 'untilled' && tile.status !== 'withered')) {
+      this.endTill();
+      return;
+    }
+    if (s.resolved) {
+      if (now < s.nextCycleAtMs) return;
+      s.cycleStartMs = now;
+      s.targetCenter = rollGatherTargetCenter();
+      s.resolved = false;
+      s.resolvedCursor = null;
+      return;
+    }
+    if (!this.busy && now >= s.cycleStartMs + TILL_WINDOW_MS) {
+      s.resolved = true;
+      s.resolvedCursor = null;
+      s.nextCycleAtMs = now + TILL_PAUSE_MS;
+      this.o.onNotice?.('타이밍을 놓쳤어요.');
+    }
+  }
+
+  private buildTillBar(): TillBar {
+    const root = document.createElement('div');
+    // The padding makes the bar easy to hit with a thumb; a tap anywhere in it counts.
+    root.style.cssText = 'position:absolute;left:0;top:0;padding:10px 14px 14px;pointer-events:auto;touch-action:none;cursor:pointer;visibility:hidden;will-change:transform;display:flex;flex-direction:column;align-items:center;gap:6px;';
+    const label = document.createElement('div');
+    label.style.cssText = 'padding:1px 8px;border-radius:3px;font:800 12px Pretendard,sans-serif;white-space:nowrap;background:var(--ui-text,#1E1E1E);color:var(--ui-panel-solid,#F4F1EA);';
+    const track = document.createElement('div');
+    track.style.cssText = 'position:relative;width:168px;height:18px;background:var(--ui-text,#1E1E1E);border:2px solid var(--ui-panel-solid,#F4F1EA);box-shadow:0 0 0 2px var(--ui-text,#1E1E1E),0 4px 12px rgba(0,0,0,0.45);box-sizing:border-box;overflow:visible;';
+    const zones = document.createElement('div');
+    zones.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;';
+    const good = document.createElement('div');
+    good.style.cssText = 'position:absolute;top:0;bottom:0;background:color-mix(in srgb, var(--ui-success,#3E7A55) 75%, #8FF0A4);';
+    const perfect = document.createElement('div');
+    perfect.style.cssText = 'position:absolute;top:0;bottom:0;background:linear-gradient(180deg, #FFE885 0%, var(--map-plot,#D9A514) 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.75);';
+    const cursor = document.createElement('div');
+    cursor.style.cssText = 'position:absolute;top:-5px;bottom:-5px;width:4px;margin-left:-2px;background:#FFFFFF;border:1px solid var(--ui-text,#1E1E1E);box-shadow:0 0 6px rgba(255,255,255,0.95);pointer-events:none;';
+    zones.append(good, perfect);
+    track.append(zones, cursor);
+    root.append(label, track);
+    root.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      this.judgeTill();
+    });
+    this.o.overlayEl.appendChild(root);
+    return { root, label, good, perfect, cursor, zoneKey: '' };
+  }
+
+  private updateTillBar(project: ProjectFn, cssW: number, cssH: number, now: number) {
+    const s = this.till;
+    const tile = s ? this.plots[s.plotIndex]?.tiles[s.tileIndex] : null;
+    if (!s || !tile) {
+      if (this.tillBar) this.tillBar.root.style.visibility = 'hidden';
+      return;
+    }
+    const p = project(tile.x, tile.topY + 1.15, tile.z, cssW, cssH);
+    if (!p) {
+      if (this.tillBar) this.tillBar.root.style.visibility = 'hidden';
+      return;
+    }
+    const bar = (this.tillBar ??= this.buildTillBar());
+    const { perfectHalf, goodHalf } = gatherTimingZone(this.farmingLevel());
+    const zoneKey = `${s.targetCenter.toFixed(3)}|${perfectHalf.toFixed(3)}`;
+    if (zoneKey !== bar.zoneKey) {
+      bar.zoneKey = zoneKey;
+      const place = (el: HTMLDivElement, half: number) => {
+        const lo = Math.max(0, s.targetCenter - half);
+        const hi = Math.min(1, s.targetCenter + half);
+        el.style.left = `${(lo * 100).toFixed(2)}%`;
+        el.style.width = `${((hi - lo) * 100).toFixed(2)}%`;
+      };
+      place(bar.good, goodHalf);
+      place(bar.perfect, perfectHalf);
+    }
+    const done = this.plotState(s.plotIndex)?.tiles[s.tileIndex]?.tillProgress ?? 0;
+    const text = `개간 ${done}/${FARM_TILL_HITS_REQUIRED}`;
+    if (bar.label.textContent !== text) bar.label.textContent = text;
+    const cursor = s.resolved ? (s.resolvedCursor ?? 1) : now < s.cycleStartMs ? 0 : Math.min(1, (now - s.cycleStartMs) / TILL_WINDOW_MS);
+    bar.cursor.style.left = `${(cursor * 100).toFixed(2)}%`;
+    bar.cursor.style.opacity = s.resolved ? '0.65' : '1';
+    bar.root.style.visibility = 'visible';
+    const sx = Math.max(104, Math.min(cssW - 104, p.sx));
+    const sy = Math.max(76, Math.min(cssH - 96, p.sy));
+    bar.root.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    bar.root.style.zIndex = String(Math.round((1 - p.depth) * 1000) + 700);
   }
 
   // ───────────── Panel ─────────────
@@ -419,33 +857,24 @@ export class FarmController {
   }
 
   /**
-   * Watering minigame: hold the button and the gauge fills in WATER_FILL_MS. Letting go at or past the line
-   * waters the crop; letting go early only empties the gauge. No reward, no penalty.
+   * Watering: hold the button and the drop above the tile fills from the bottom with rippling water. Only a full drop
+   * waters the crop (and spends one of the can's waterings); letting go early empties it again. No penalty.
    */
   private waterGame(onWatered: () => void, label = '꾹 눌러 물주기'): HTMLElement {
     this.stopWaterGame?.();
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
-    const track = document.createElement('div');
-    track.style.cssText = 'position:relative;height:14px;border:2px solid var(--ui-text,#1E1E1E);background:var(--ui-panel-solid,#F4F1EA);box-sizing:border-box;overflow:hidden;';
-    const fill = document.createElement('div');
-    fill.style.cssText = 'position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ui-text,#1E1E1E);';
-    const line = document.createElement('div');
-    line.style.cssText = `position:absolute;top:0;bottom:0;left:${WATER_TARGET * 100}%;width:2px;background:var(--ui-accent,#8B6914);`;
-    track.append(fill, line);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ui-btn-point';
     btn.textContent = label;
-    btn.disabled = this.busy;
+    btn.disabled = this.busy || this.waterLeft() <= 0;
     btn.style.cssText = 'min-height:44px;min-width:44px;width:100%;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none;';
-    wrap.append(track, btn);
 
     let raf = 0;
     let startMs = 0;
     let holding = false;
+    let activePointerId = -1;
     const level = () => (holding ? Math.min(1, (performance.now() - startMs) / WATER_FILL_MS) : 0);
-    const draw = () => { fill.style.width = `${(level() * 100).toFixed(1)}%`; };
+    const draw = () => { this.dropLevel = level(); };
     const detach = () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('pointerup', onUp);
@@ -456,30 +885,40 @@ export class FarmController {
       detach();
       holding = false;
       this.waterHoldActive = false;
-      draw();
-      if (watered) onWatered();
-      else this.o.onNotice?.('조금 더 꾹 눌러 물을 채워 주세요.');
+      if (watered) {
+        this.dropLevel = 1;
+        onWatered();
+      } else {
+        this.dropLevel = 0;
+        this.o.onNotice?.('물방울이 가득 찰 때까지 꾹 눌러 주세요.');
+      }
     };
     const tick = () => {
       draw();
       if (level() >= 1) return finish(true);
       raf = requestAnimationFrame(tick);
     };
-    const onUp = () => {
-      if (!holding) return;
-      finish(level() >= WATER_TARGET);
+    const onUp = (ev: PointerEvent) => {
+      if (!holding || ev.pointerId !== activePointerId) return;
+      finish(level() >= 1);
     };
-    const onCancel = () => {
+    const onCancel = (ev: Event) => {
       if (!holding) return;
+      if (ev instanceof PointerEvent && ev.pointerId !== activePointerId) return;
       detach();
       holding = false;
       this.waterHoldActive = false;
-      draw();
+      this.dropLevel = 0;
     };
     btn.addEventListener('pointerdown', (ev) => {
       if (holding || this.busy || this.disposed) return;
+      if (this.waterLeft() <= 0) {
+        this.o.onNotice?.('물뿌리개가 비었어요. 농장 중앙 우물에서 물을 길어 와 주세요.');
+        return;
+      }
       ev.preventDefault();
       holding = true;
+      activePointerId = ev.pointerId;
       this.waterHoldActive = true;
       startMs = performance.now();
       try { btn.setPointerCapture(ev.pointerId); } catch { /* not every pointer can be captured */ }
@@ -493,9 +932,10 @@ export class FarmController {
       detach();
       holding = false;
       this.waterHoldActive = false;
+      this.dropLevel = 0;
       this.stopWaterGame = null;
     };
-    return wrap;
+    return btn;
   }
 
   private line(text: string, strong = false): HTMLDivElement {
@@ -514,8 +954,8 @@ export class FarmController {
     }
     const tile = plot.tiles[sel.tileIndex];
     const goldNow = this.o.host.getProfile().gold ?? 0;
-    const farmingLevel = getLifeLicenses(normalizeLifeProfile(this.o.host.getProfile())).farming.level;
-    const key = `${this.rev}|${sel.plotIndex}.${sel.tileIndex}|${goldNow}|${this.busy}|${this.selectedCrop}`;
+    const farmingLevel = this.farmingLevel();
+    const key = `${this.rev}|${sel.plotIndex}.${sel.tileIndex}|${goldNow}|${this.busy}|${this.selectedCrop}|${this.till ? 1 : 0}|${this.waterLeft()}`;
     if (!force && key === this.panelKey) return;
     // A press on the watering button must not be rebuilt under the finger by a background refresh.
     // Only a finger really holding it counts: a finished or failed press leaves the panel free to redraw.
@@ -524,6 +964,7 @@ export class FarmController {
     this.panelKey = key;
     this.liveEl = null;
     this.liveText = '';
+    this.dropTile = null;
 
     const nodes: HTMLElement[] = [];
     const title = plot.isMine ? `내 농장 ${sel.plotIndex + 1}번 · ${sel.tileIndex + 1}칸` : plot.ownerNickname ? `${plot.ownerNickname} 님의 농장` : `빈 땅 ${sel.plotIndex + 1}번`;
@@ -535,6 +976,7 @@ export class FarmController {
       nodes.push(el);
     };
     const at = (ms: number | null) => (ms === null ? 0 : ms - this.now());
+    const canLine = () => nodes.push(this.line(`💧 물뿌리개 ${this.waterLeft()}/${this.waterCap()}${this.waterLeft() <= 0 ? ' · 우물에서 채워요' : ''}`));
 
     if (!plot.isMine && !plot.ownerNickname) {
       const price = this.state.nextPlotPrice;
@@ -556,14 +998,20 @@ export class FarmController {
         case 'withered': {
           if (tile.status === 'withered') nodes.push(this.line('작물이 시들었어요. 다시 갈아 주세요.'));
           nodes.push(this.line(def.pityCap > 0 ? `${gradeText} · 실패 ${tile.failCount ?? 0}/${def.pityCap}` : `${gradeText} · 최고 등급`));
-          nodes.push(this.btn('개간하기', 'cta', () => void this.run('till', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => '밭을 갈았어요.')));
+          const progress = tile.status === 'withered' ? 0 : tile.tillProgress;
+          if (this.till) {
+            nodes.push(this.line(`개간 중 (${progress}/${FARM_TILL_HITS_REQUIRED}) · Z 키나 막대를 눌러요`));
+            nodes.push(this.btn('그만하기', 'sub', () => this.endTill()));
+          } else {
+            nodes.push(this.btn(`개간하기 (${progress}/${FARM_TILL_HITS_REQUIRED})`, 'cta', () => this.startTill(sel.plotIndex, sel.tileIndex)));
+          }
           break;
         }
         case 'tilled': {
           nodes.push(this.line(gradeText));
           const row = document.createElement('div');
           row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
-          for (const id of FARM_CROP_IDS) {
+          for (const id of PLANTABLE_FARM_CROP_IDS) {
             const c = FARM_CROPS[id];
             const b = this.btn(`${c.name} ${gold(farmingSeedPrice(id, farmingLevel))}`, 'sub', () => {
               this.selectedCrop = id;
@@ -589,6 +1037,8 @@ export class FarmController {
         case 'needs_water':
           nodes.push(this.line(`${crop?.name ?? '작물'} · 물이 필요해요`));
           live(() => `시들기까지 ${mmss(at(tile.witherAtMs))}`);
+          canLine();
+          this.dropTile = { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex };
           nodes.push(this.waterGame(() => void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, () => '물을 줬어요.')));
           break;
         case 'ready': {
@@ -615,6 +1065,8 @@ export class FarmController {
       if (tile.status === 'needs_water') {
         nodes.push(this.line(`${crop?.name ?? '작물'}이(가) 목말라요.`));
         live(() => `시들기까지 ${mmss(at(tile.witherAtMs))}`);
+        canLine();
+        this.dropTile = { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex };
         nodes.push(
           this.waterGame(() =>
             void this.run('water', { plotIndex: sel.plotIndex, tileIndex: sel.tileIndex }, (r) =>
@@ -639,7 +1091,7 @@ export class FarmController {
 
   // ───────────── Per-frame ─────────────
 
-  update(dt: number) {
+  update(dt: number, self?: { x: number; z: number } | null) {
     if (this.disposed) return;
     this.time += dt;
 
@@ -658,16 +1110,18 @@ export class FarmController {
       this.pollTimer = 1;
     }
 
-    for (const plot of this.plots) {
-      for (const t of plot.tiles) {
-        if (!t.crop.visible) continue;
-        const wobble = t.status === 'needs_water' ? Math.sin(this.time * 6 + t.phase) * 0.03 : 0;
-        const pulse = t.status === 'ready' ? 1 + Math.sin(this.time * 3 + t.phase) * 0.035 : 1;
-        const h = CROP_H * t.cropScale * pulse;
-        t.crop.scale.set(h * CROP_ASPECT * (1 + wobble), h, 1);
-      }
+    if (this.soilDirty) this.rebuildSoil();
+    for (const t of this.tiles) {
+      if (!t.crop.visible) continue;
+      const pulse = t.status === 'ready' ? 1 + Math.sin(this.time * 3 + t.phase) * 0.03 : 1;
+      const h = CROP_H * pulse;
+      t.crop.scale.set(h * CROP_ASPECT, h, 1);
     }
-    if (this.cursor.visible) this.cursorMat.opacity = 0.4 + Math.sin(this.time * 5) * 0.15;
+    const sel = this.selection ? this.plots[this.selection.plotIndex]?.tiles[this.selection.tileIndex] : null;
+    if (this.cursor.visible && sel) {
+      this.cursor.position.y = sel.topY + 0.012;
+      this.cursorMat.opacity = 0.4 + Math.sin(this.time * 5) * 0.15;
+    }
     if (this.liveEl) {
       const text = this.liveEl.text();
       if (text !== this.liveText) {
@@ -675,6 +1129,18 @@ export class FarmController {
         this.liveEl.el.textContent = text;
       }
     }
+    const scale = this.o.starScale?.() ?? 0;
+    if (scale > 0) this.stars.update(dt, scale);
+
+    this.stepTill(performance.now());
+    if (this.wellWantedUntil > 0) {
+      if (performance.now() > this.wellWantedUntil) this.wellWantedUntil = 0;
+      else if (this.nearWell(self) && !this.busy) {
+        this.wellWantedUntil = 0;
+        void this.refillFromWell();
+      }
+    }
+    this.dropUi.setLevel(this.dropLevel, this.time);
     if (this.selection) this.renderPanel();
   }
 
@@ -690,6 +1156,32 @@ export class FarmController {
       plot.badgeEl.style.transform = `translate(${p.sx.toFixed(1)}px,${p.sy.toFixed(1)}px) translate(-50%,-100%)`;
     }
 
+    if (this.wellEl && this.o.well) {
+      const p = this.state ? project(this.o.well.x, 3.3, this.o.well.z, cssW, cssH) : null;
+      if (!p) {
+        this.wellEl.style.visibility = 'hidden';
+      } else {
+        const text = `💧 우물 · 물 긷기 (${this.waterLeft()}/${this.waterCap()})`;
+        if (text !== this.wellKey) {
+          this.wellKey = text;
+          this.wellEl.textContent = text;
+        }
+        this.wellEl.style.visibility = 'visible';
+        this.wellEl.style.transform = `translate(${p.sx.toFixed(1)}px,${p.sy.toFixed(1)}px) translate(-50%,-100%)`;
+      }
+    }
+
+    this.updateTillBar(project, cssW, cssH, performance.now());
+
+    const dropTile = this.dropTile ? this.plots[this.dropTile.plotIndex]?.tiles[this.dropTile.tileIndex] : null;
+    const dp = dropTile ? project(dropTile.x, dropTile.topY + 1.15, dropTile.z, cssW, cssH) : null;
+    if (dp) {
+      this.dropUi.root.style.visibility = 'visible';
+      this.dropUi.root.style.transform = `translate(${dp.sx.toFixed(1)}px,${dp.sy.toFixed(1)}px) translate(-50%,-100%)`;
+    } else {
+      this.dropUi.root.style.visibility = 'hidden';
+    }
+
     const sel = this.selection;
     const tile = sel ? this.plots[sel.plotIndex]?.tiles[sel.tileIndex] : null;
     if (!sel || !tile || !this.panelKey) return;
@@ -700,8 +1192,13 @@ export class FarmController {
     }
     const w = this.panelEl.offsetWidth || PANEL_W;
     const h = this.panelEl.offsetHeight || this.panelSize.h || 140;
-    const left = Math.max(8, Math.min(cssW - w - 8, p.sx - w / 2));
-    const top = Math.max(8, Math.min(cssH - h - 8, p.sy - h - 10));
+    const hasFloatingFx = Boolean(this.till || dp);
+    const left = hasFloatingFx
+      ? (p.sx + 105 + w <= cssW - 175 ? p.sx + 105 : Math.max(8, p.sx - w - 105))
+      : Math.max(8, Math.min(cssW - w - 8, p.sx - w / 2));
+    const top = hasFloatingFx
+      ? Math.max(54, Math.min(cssH - h - 8, p.sy - h / 2 - 20))
+      : Math.max(54, Math.min(cssH - h - 8, p.sy - h - 10));
     this.panelEl.style.visibility = 'visible';
     this.panelEl.style.transform = `translate(${left.toFixed(0)}px,${top.toFixed(0)}px)`;
   }
@@ -712,16 +1209,19 @@ export class FarmController {
     if (this.disposed) return;
     this.disposed = true;
     this.stopWaterGame?.();
+    this.till = null;
     for (const plot of this.plots) {
-      this.o.scene.remove(plot.frame);
-      for (const t of plot.tiles) {
-        this.o.scene.remove(t.ground);
-        this.o.scene.remove(t.crop);
-      }
+      for (const t of plot.tiles) this.o.scene.remove(t.crop);
       plot.badgeEl.remove();
     }
-    this.o.scene.remove(this.cursor);
+    this.o.scene.remove(this.cursor, this.frames, ...this.soilMeshes);
+    this.frames.dispose();
+    for (const m of this.soilMeshes) m.dispose();
+    this.stars.dispose();
     this.panelEl.remove();
+    this.dropUi.root.remove();
+    this.tillBar?.root.remove();
+    this.wellEl?.remove();
     for (const g of this.ownedGeos) g.dispose();
     for (const m of this.ownedMats) m.dispose();
     for (const t of this.textures.values()) t.dispose();
@@ -730,5 +1230,6 @@ export class FarmController {
     this.meshToTile.clear();
     this.interactive.length = 0;
     this.plots.length = 0;
+    this.tiles.length = 0;
   }
 }

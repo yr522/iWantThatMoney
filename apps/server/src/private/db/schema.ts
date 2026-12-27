@@ -73,9 +73,12 @@ export const characters = pgTable(
      * migration 0010 for characters of a changed class; only the server changes it, never a save.
      */
     classReselectPending: boolean('class_reselect_pending').notNull().default(false),
+    /** Waterings left in the watering can. Filled at the farm well, spent one per watering. */
+    farmWater: integer('farm_water').notNull().default(0),
   },
   (t) => [
     check('characters_version_check', sql`${t.version} > 0`),
+    check('characters_farm_water_check', sql`${t.farmWater} >= 0 and ${t.farmWater} <= 10`),
     check('characters_deleted_check', sql`(${t.deletedAt} is null) = (${t.accountId} is not null) and (${t.deletedAt} is null) = (${t.nicknameKey} is not null)`),
   ],
 );
@@ -191,7 +194,7 @@ export const farmPlots = pgTable(
   ],
 );
 
-/** Four tiles per plot. Crop state is only timestamps; the stage is computed (see shared `evaluateFarmTileState`). */
+/** Nine tiles (3x3) per plot. Crop state is only timestamps; the stage is computed (see shared `evaluateFarmTileState`). */
 export const farmTiles = pgTable(
   'farm_tiles',
   {
@@ -205,10 +208,13 @@ export const farmTiles = pgTable(
     plantedAt: at('planted_at'),
     lastWateredAt: at('last_watered_at'),
     waterCount: integer('water_count').notNull().default(0),
+    /** Tilling hits so far; 5 = fully tilled (shared FARM_TILL_HITS_REQUIRED). */
+    tillProgress: integer('till_progress').notNull().default(0),
   },
   (t) => [
     primaryKey({ columns: [t.plotIndex, t.tileIndex] }),
-    check('farm_tiles_index_check', sql`${t.tileIndex} between 0 and 3`),
+    check('farm_tiles_index_check', sql`${t.tileIndex} between 0 and 8`),
+    check('farm_tiles_till_progress_check', sql`${t.tillProgress} between 0 and 5`),
     check('farm_tiles_grade_check', sql`${t.grade} between 0 and 4`),
     check('farm_tiles_counts_check', sql`${t.failCount} >= 0 and ${t.waterCount} >= 0`),
   ],

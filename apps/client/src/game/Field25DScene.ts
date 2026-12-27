@@ -47,6 +47,7 @@ export { fieldPictures } from './fieldPictures';
 import { CUSTOM_SPRITES, customSpriteSrc, type CustomSpriteId } from './scenePictures';
 import { FishingController } from './fishingController';
 import { FarmController } from './farmController';
+import { starPixelScale } from './starBurstFx';
 import { gameHour, moonWay, phaseAt, sunsetHour, sunWay } from './dayCycle';
 import { DayLook } from './dayLook';
 import { FieldFloors } from './fieldFloors';
@@ -217,6 +218,8 @@ export class Field25DScene implements PlazaSceneController {
   private mineAlphaTextures: THREE.Texture[] = [];
   private fishingCtrl: FishingController | null = null;
   private farmCtrl: FarmController | null = null;
+  /** The farm's well prop: where the watering can is filled. */
+  private farmWell: { x: number; z: number; propId: string } | null = null;
   private ranchCtrl: RanchController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
@@ -536,6 +539,9 @@ export class Field25DScene implements PlazaSceneController {
         mayAct: farmHost.mayAct,
         onNotice: (t) => this.opts.onFieldNotice?.(t),
         onNewMaterial: () => this.floors?.markMaterialsDirty(),
+        patchMaterial: (mat, o) => this.floors?.patch(mat, o) ?? mat,
+        starScale: () => starPixelScale(this.renderer.domElement.height, this.camera.fov),
+        well: this.map.props.find((p) => p.tex.endsWith('/well.webp')),
       });
     }
 
@@ -804,6 +810,11 @@ export class Field25DScene implements PlazaSceneController {
       if (def.action) {
         this.interactiveMeshes.push(mesh);
         this.hitTargets.set(mesh, { kind: 'prop', id: def.id, action: def.action as TownAction, prop: runtimeProp });
+      } else if (this.map.id === 'solaris_farm' && def.tex.endsWith('/well.webp')) {
+        // The farm's well has no town action: clicking it draws water for the watering can (farmController).
+        this.farmWell = { x: px, z: pz, propId: def.id };
+        this.interactiveMeshes.push(mesh);
+        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, prop: runtimeProp });
       }
 
       if (def.portalGlow) {
@@ -1422,6 +1433,11 @@ export class Field25DScene implements PlazaSceneController {
       if (e.code === 'KeyZ') return;
       if (MOVE_KEYS.includes(e.code)) this.fishingCtrl.cancel();
     }
+    if (this.farmCtrl) {
+      // Z judges the tilling bar, or draws water when the player stands at the well.
+      if (this.isPlainPress(e, target, 'KeyZ') && this.farmCtrl.pressAction(this.selfActor)) return;
+      if (e.code === 'Escape') this.farmCtrl.closePanel();
+    }
     if (this.ranchCtrl) {
       if (e.code === 'Escape' && this.ranchCtrl.isPetting()) return this.ranchCtrl.cancel();
       if (this.isPlainPress(e, target, 'KeyZ')) return this.ranchCtrl.trigger();
@@ -1870,6 +1886,13 @@ export class Field25DScene implements PlazaSceneController {
 
     const target = this.pickVisibleHit();
     if (this.farmCtrl) {
+      if (target?.kind === 'prop' && this.farmWell && target.id === this.farmWell.propId) {
+        this.farmCtrl.closePanel();
+        this.farmCtrl.wantWell();
+        // The well is solid: walk to the spot in front of it.
+        this.walkTo(this.farmWell.x, this.farmWell.z + 2);
+        return;
+      }
       const tile = this.pickFarmTile();
       if (tile) {
         const stand = this.farmCtrl.select(tile.plotIndex, tile.tileIndex);
@@ -2027,7 +2050,7 @@ export class Field25DScene implements PlazaSceneController {
     this.updateOcclusion();
     this.mineCtrl?.update(dt, this.selfActor.x, this.selfActor.z, this.selfLifeLevel);
     this.fishingCtrl?.update(dt, this.selfActor.x, this.selfActor.z, getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z));
-    this.farmCtrl?.update(dt);
+    this.farmCtrl?.update(dt, this.selfActor);
     this.ranchCtrl?.update(dt, this.selfActor);
     this.fieldTime += dt;
     const { x, z } = this.selfActor;

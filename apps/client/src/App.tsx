@@ -509,7 +509,7 @@ export function App({ online }: AppProps) {
             act: async (action: FarmActionName, body: FarmActionBody) => {
               const r = await session.farmAction(action, body);
               applyFarmOutcome(r);
-              return { plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice };
+              return { plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice, waterLeft: r.waterLeft, tillResult: r.tillResult };
             },
           }
         : undefined,

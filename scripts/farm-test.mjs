@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   FARM_CROPS, FARM_CROP_IDS, FARM_DEFAULT_ABANDON_DAYS, FARM_MAX_TILE_GRADE, FARM_PLOT_LAYOUT, FARM_PLOT_PRICES, FARM_TILE_GRADES,
-  FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, FARM_VIRTUAL_SLOTS_PER_TILE, FIELD_MAPS, LIFE_MATERIALS,
+  FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TOTAL_WORLD_PLOTS, FARM_VIRTUAL_SLOTS_PER_TILE, FARM_WATER_CAN_CAPACITY, PLANTABLE_FARM_CROP_IDS, FIELD_MAPS, LIFE_MATERIALS,
   computeFarmHarvestYield, evaluateFarmTileState, evaluatePlotAbandonment, isFieldPointClear, rollTileGradeUpgrade,
 } from '../packages/shared/dist/index.js';
 
@@ -22,7 +22,7 @@ t('plot prices rise and layout has one distinct anchor per plot', () => {
   for (let i = 1; i < FARM_PLOT_PRICES.length; i++) assert.ok(FARM_PLOT_PRICES[i] > FARM_PLOT_PRICES[i - 1]);
   assert.equal(FARM_PLOT_LAYOUT.length, FARM_TOTAL_WORLD_PLOTS);
   assert.equal(new Set(FARM_PLOT_LAYOUT.map((p) => `${p.x},${p.z}`)).size, FARM_TOTAL_WORLD_PLOTS);
-  assert.equal(FARM_TILES_PER_PLOT, 4);
+  assert.equal(FARM_TILES_PER_PLOT, 9);
 });
 
 t('yield is exact integer maths with no float overshoot', () => {
@@ -95,12 +95,52 @@ t('solaris_farm map: exit collider, bounds and walkability', () => {
   for (const p of FARM_PLOT_LAYOUT) {
     const cx = p.x * map.units;
     const cz = p.z * map.units;
-    // A plot frame is about 3.4 x 2.8 m: the centre and every corner must be inside bounds and walkable.
-    for (const [dx, dz] of [[0, 0], [-170, -140], [170, -140], [-170, 140], [170, 140]]) {
+    // A plot frame is about 4.23 x 3.51 m: the centre and every corner must be inside bounds and walkable.
+    for (const [dx, dz] of [[0, 0], [-212, -176], [212, -176], [-212, 176], [212, 176]]) {
       assert.ok(isFieldPointClear(map, cx + dx, cz + dz), `plot ${p.plotIndex} point ${dx},${dz} walkable and in bounds`);
     }
     assert.ok(Math.hypot(cx - spawn.x, cz - spawn.z) > 150, `plot ${p.plotIndex} clear of spawn`);
     assert.ok(Math.hypot(cx - exit.x, cz - exit.z) > 150, `plot ${p.plotIndex} clear of exit gate`);
+  }
+});
+
+t('3x3 plots, 5 tilling hits, crop times and the disabled moon berry', () => {
+  assert.equal(FARM_TILES_PER_PLOT, 9);
+  assert.equal(FARM_TILL_HITS_REQUIRED, 5);
+  assert.equal(FARM_WATER_CAN_CAPACITY, 3);
+  assert.equal(FARM_CROPS.sun_wheat.stages * FARM_CROPS.sun_wheat.stageMs, 300_000, 'wheat: 5:00');
+  assert.equal(FARM_CROPS.amber_carrot.stages * FARM_CROPS.amber_carrot.stageMs, 450_000, 'carrot: 7:30');
+  assert.equal(FARM_CROPS.moon_berry.disabled, true);
+  assert.equal(FARM_CROPS.moon_berry.name, '달빛 열매나무');
+  assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot']);
+});
+
+t('grade chances after the 5-rolls-per-tile change', () => {
+  const rows = FARM_TILE_GRADES.map((g) => [g.yieldPermille, g.upgradeChance, g.pityStep, g.pityCap]);
+  assert.deepEqual(rows, [[1000, 0.06, 0.01, 30], [1250, 0.035, 0.006, 50], [1500, 0.018, 0.004, 75], [2000, 0.009, 0.002, 125], [2500, 0, 0, 0]]);
+});
+
+t('tilling progress is carried by the tile state', () => {
+  const base = { tilled: false, cropId: null, plantedAt: null, lastWateredAt: null, waterCount: 0 };
+  assert.equal(evaluateFarmTileState({ ...base, tillProgress: 3 }, 0).tillProgress, 3);
+  assert.equal(evaluateFarmTileState({ ...base, tillProgress: 3 }, 0).status, 'untilled');
+  assert.equal(evaluateFarmTileState({ ...base, tilled: true }, 0).tillProgress, FARM_TILL_HITS_REQUIRED, 'legacy tilled tile is full');
+  assert.equal(evaluateFarmTileState({ ...base, tillProgress: 99 }, 0).tillProgress, FARM_TILL_HITS_REQUIRED, 'clamped');
+  assert.equal(evaluateFarmTileState(base, 0).tillProgress, 0);
+});
+
+t('56 plots of 4.23 x 3.51 do not overlap and stay inside the map', () => {
+  const [w, d] = [4.23, 3.51];
+  const map = FIELD_MAPS.solaris_farm;
+  for (let i = 0; i < FARM_PLOT_LAYOUT.length; i++) {
+    for (let j = i + 1; j < FARM_PLOT_LAYOUT.length; j++) {
+      const a = FARM_PLOT_LAYOUT[i], b = FARM_PLOT_LAYOUT[j];
+      assert.ok(Math.abs(a.x - b.x) >= w || Math.abs(a.z - b.z) >= d, `plots ${i} and ${j} overlap`);
+    }
+    const p = FARM_PLOT_LAYOUT[i];
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      assert.ok(isFieldPointClear(map, Math.round((p.x + sx * w / 2) * map.units), Math.round((p.z + sz * d / 2) * map.units)), `plot ${i} corner`);
+    }
   }
 });
 

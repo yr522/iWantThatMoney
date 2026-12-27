@@ -131,7 +131,7 @@ export async function whoAmI(): Promise<Me | null> {
 }
 
 export const signUp = (code: string) => api<{ recoveryCode: string }>('/api/auth/signup', { code });
-export const signInWithRecovery = (code: string) => api<{ recoveryCode: string }>('/api/auth/recover', { code });
+export const signInWithRecovery = (code: string) => api<{ ok: true }>('/api/auth/recover', { code });
 export const signOut = () => api('/api/auth/logout', {});
 export const createOnlineCharacter = ({ nickname, bio, classId, appearance }: CharacterProfile) =>
   api('/api/character', { nickname, bio, classId, appearance });

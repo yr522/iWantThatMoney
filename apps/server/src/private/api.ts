@@ -156,9 +156,9 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   app.post('/api/auth/recover', route(async (req, res) => {
     limitCodes(req);
-    const credentials = await recover(db, parse(codeBody, req.body).code);
-    plaza.disconnect(credentials.accountId, 'signed_out');
-    sendCredentials(res, credentials, 200);
+    const { token } = await recover(db, parse(codeBody, req.body).code);
+    res.set('Set-Cookie', sessionCookie(config, token, SESSION_DAYS * 86_400));
+    res.json({ ok: true });
   }));
 
   app.post('/api/auth/logout', route(async (req, res) => {

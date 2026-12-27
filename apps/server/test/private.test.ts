@@ -187,25 +187,34 @@ describe('characters and recovery', () => {
     assert.equal((await create('또다른이름')).body.error, 'character_exists');
   });
 
-  it('recovery rotates the code and signs out other devices', async () => {
+  it('recovery reuses the same code and keeps existing sessions across devices', async () => {
     const p = await newPlayer('복구');
     const socket = await connect(p.cookie, await play(p.cookie));
     const back = await call('/api/auth/recover', { body: { code: p.recoveryCode } });
     assert.equal(back.status, 200);
-    await wait(80);
-    assert.equal(socket.closeCode, 4002);
-    assert.equal((await call('/api/me', { cookie: p.cookie })).status, 401);
+    assert.equal(back.body.ok, true);
+    assert.equal('recoveryCode' in back.body, false);
+    assert.equal((await call('/api/me', { cookie: p.cookie })).status, 200);
     assert.equal((await call('/api/me', { cookie: back.cookie })).body.character.profile.nickname, '복구');
-    assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 403);
+    assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 200);
+
+    await play(back.cookie);
+    await wait(80);
+    assert.equal(socket.closeCode, 4001);
+
     const reissued = await resetRecovery(server.db, '복구');
+    assert.equal((await call('/api/me', { cookie: p.cookie })).status, 401);
     assert.equal((await call('/api/me', { cookie: back.cookie })).status, 401);
+    assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 403);
     assert.equal((await call('/api/auth/recover', { body: { code: reissued } })).status, 200);
   });
 
-  it('a signed-in player can replace a lost recovery code', async () => {
+  it('a signed-in player can replace a lost recovery code and sign out other devices', async () => {
     const p = await newPlayer('새코드');
+    const other = await call('/api/auth/recover', { body: { code: p.recoveryCode } });
     const { recoveryCode } = (await call('/api/auth/recovery-code', { cookie: p.cookie, body: {} })).body;
     assert.equal((await call('/api/me', { cookie: p.cookie })).status, 200);
+    assert.equal((await call('/api/me', { cookie: other.cookie })).status, 401);
     assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 403);
     assert.equal((await call('/api/auth/recover', { body: { code: recoveryCode } })).status, 200);
   });
@@ -217,10 +226,10 @@ describe('characters and recovery', () => {
     const back = await call('/api/auth/recover', { body: { code: p.recoveryCode } });
     await server.db.update(sessions).set({ expiresAt: new Date(0) });
     assert.equal((await call('/api/me', { cookie: back.cookie })).status, 401);
-    const again = await call('/api/auth/recover', { body: { code: back.body.recoveryCode } });
+    const again = await call('/api/auth/recover', { body: { code: p.recoveryCode } });
     await setBlocked(server.db, '로그아웃', true, 5);
     assert.equal((await call('/api/me', { cookie: again.cookie })).status, 401);
-    assert.equal((await call('/api/auth/recover', { body: { code: again.body.recoveryCode } })).status, 403);
+    assert.equal((await call('/api/auth/recover', { body: { code: p.recoveryCode } })).status, 403);
   });
 });
 
@@ -3255,7 +3264,7 @@ describe('GMs, notices and the megaphone', () => {
     const back = await call('/api/auth/recover', { body: { code } });
     const started = await call('/api/play/start', { cookie: back.cookie!, body: {} });
     assert.equal(started.body.gm, true);
-    return { ...p, old: p.cookie, oldCode: p.recoveryCode, cookie: back.cookie!, recoveryCode: back.body.recoveryCode as string, playId: started.body.playId as string };
+    return { ...p, old: p.cookie, oldCode: p.recoveryCode, cookie: back.cookie!, recoveryCode: code!, playId: started.body.playId as string };
   }
 
   it('gives the role only through a new sign-in and takes it away at once', async () => {

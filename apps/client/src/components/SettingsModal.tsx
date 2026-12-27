@@ -254,7 +254,7 @@ const AccountSection: React.FC<{ session: OnlineSession; busy: boolean; setBusy:
       <div>
         <h3 className="text-[14px] font-bold">복구 코드</h3>
         <p className="text-[12px] text-[#4A453D] mt-0.5">
-          {code ? '새 코드예요. 이전 코드는 이제 쓸 수 없어요.' : '다른 기기에서 이어 할 때 필요해요. 잃어버렸다면 새로 받아 주세요.'}
+          {code ? '새 코드예요. 이전 코드와 다른 기기 로그인은 이제 쓸 수 없어요.' : '다른 기기에서 이어 할 때 필요해요. 재발급을 누르기 전까지는 기존 코드가 유지돼요.'}
         </p>
       </div>
       {code ? (
@@ -266,7 +266,7 @@ const AccountSection: React.FC<{ session: OnlineSession; busy: boolean; setBusy:
           onClick={() => void run(async () => setCode(await session.renewRecoveryCode()))}
           className="px-3.5 py-2 rounded-[10px] border border-[#C9BFAC] bg-[#F4F1EA] text-[13px] font-bold cursor-pointer disabled:opacity-50"
         >
-          새 복구 코드 받기
+          복구 코드 재발급
         </button>
       )}
       {error && <p role="alert" className="text-[12px] font-bold text-[#B5483F]">{error}</p>}

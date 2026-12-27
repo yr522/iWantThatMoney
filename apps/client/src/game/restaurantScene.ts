@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { KitchenScene, SHOTS, clamp01, dots, mottled } from './kitchenScene';
 import { Cooking, TAU, cookingHeat } from './restaurantGame';
+import { crustUV, paintCrust, scores, scoreLength, scoreSlant } from './breadTexture';
 
 const V = THREE.Vector3;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
 const milk = new THREE.Color('#fff0c6');
-const crust = new THREE.Color('#ed9037');
+function brown(material: THREE.MeshLambertMaterial, amount: number) {
+  // Fade the lit dough into the painted glaze as the heat rises.
+  material.color.copy(milk).multiplyScalar(1 - amount);
+  material.emissive.setScalar(amount);
+}
 const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
   object.position.set(x, y, z);
   return object;
@@ -24,6 +29,7 @@ export class RestaurantScene extends KitchenScene {
   private readonly puddle = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.53, 32)), this.own(new THREE.MeshBasicMaterial({ color: '#fff' })));
   private readonly jug = this.buildJug();
   private readonly stream = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.082, 0.068, 1, 10)), this.own(new THREE.MeshBasicMaterial({ color: '#fffdf2' })));
+  private readonly crust = this.own(paintCrust());
   private readonly loaf = this.bread();
   private readonly oven = this.brickOven();
   private readonly pot = this.buildPot();
@@ -41,7 +47,7 @@ export class RestaurantScene extends KitchenScene {
     this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, ...this.carrots, this.dish, this.pat);
     here(this.dish, 2.42, 0.01, 0.4);
     const baked = this.bread();
-    baked.material.color.copy(crust);
+    brown(baked.material, 1);
     this.breadPlate.add(this.food(0.2, baked));
     const bowl = this.turned([[0,0],[0.56,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.toonMaterial({color:'#fff0d2'}),48);
     const stripe = this.ringShape(1.17, 0.035, this.toonMaterial({color:'#3876a8'}));
@@ -84,24 +90,32 @@ export class RestaurantScene extends KitchenScene {
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
+      crustUV(geo, i, pos.getX(i), y, pos.getZ(i));
       pos.setXYZ(i, 1.42 * pos.getX(i), 0.26 + y * (y < 0 ? 0.26 : 0.83), 0.9 * pos.getZ(i));
     }
     geo.computeVertexNormals();
     const loaf = this.smooth(geo, p => p.y, '#b57745', '#fff7d7');
-    const crumb = this.own(new THREE.MeshLambertMaterial({ color:'#ffdc90', emissive:'#542911' }));
-    for (const x of [-0.6, 0, 0.6]) {
+    loaf.material.emissiveMap = this.crust;
+    const crumb = new THREE.Color('#fff4cf');
+    const fold = new THREE.Color('#b55a23');
+    const tone = new THREE.Color();
+    for (const x of scores) {
       const strip = new THREE.PlaneGeometry(1,1,8,28);
       const a = strip.attributes.position;
+      const colors = new Float32Array(a.count * 3);
       for (let i = 0; i < a.count; i++) {
-        const t = a.getY(i) * 2, u = a.getX(i) * 2;
-        const px = x + t * 0.19 + u * 0.136 * (1 - t*t);
-        const z = t * 0.615;
-        const y = 0.26 + Math.sqrt(1 - (px/1.42)**2 - (z/0.9)**2) * 0.83;
+        const t = -a.getY(i) * 2, u = a.getX(i) * 2;
+        const px = x + t * scoreSlant + u * 0.136 * (1 - t*t);
+        const z = t * scoreLength;
+        const height = Math.sqrt(1 - (px/1.42)**2 - (z/0.9)**2);
+        crustUV(strip, i, px/1.42, height, z/0.9);
+        tone.lerpColors(crumb, fold, (u + 1) / 2).toArray(colors, i * 3);
+        const y = 0.26 + height * 0.83;
         a.setXYZ(i, px, y + 0.009 + Math.abs(u) * 0.046 * (1 - t*t), z);
       }
       strip.computeVertexNormals();
-      crumb.side = THREE.DoubleSide;
-      loaf.add(new THREE.Mesh(this.own(strip), crumb));
+      strip.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      loaf.add(new THREE.Mesh(this.own(strip), loaf.material));
     }
     return loaf;
   }
@@ -283,7 +297,7 @@ export class RestaurantScene extends KitchenScene {
     const squeeze = p==='knead' ? press*0.29 : 0;
     this.loaf.position.y = bake ? 0.29 : 0.2;
     this.loaf.scale.set(0.8+0.2*knead+squeeze, (0.54+0.46*knead-squeeze)*(bake ? 0.82+browning*0.25 : 1),1+squeeze*0.5);
-    this.loaf.material.color.copy(milk).lerp(crust,bake ? browning : 0);
+    brown(this.loaf.material, bake ? browning : 0);
     this.loaf.children.forEach((m,i) => { m.visible = bake || (p==='score' && i<s.count); });
     if (this.knife) this.knife.visible = p==='score' || p==='cut';
     const stroke = Math.max(0,s.count-(s.pulse>0 ? 1 : 0));

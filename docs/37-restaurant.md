@@ -20,6 +20,7 @@
 4. 화덕에서 화면이나 스페이스 키를 누른 채 기다리다 흰 표시가 금빛 칸에 닿으면 놓는다. **완성하기**를 누르면 빵이 도마로 떨어진다.
 
 ![우유 붓기](assets/restaurant/pouring.jpg)
+![반죽에 칼집 두 줄을 낸 모습](assets/restaurant/score.jpg)
 ![화덕](assets/restaurant/bake.jpg)
 ![완성한 우유빵](assets/restaurant/bread.jpg)
 

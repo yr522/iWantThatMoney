@@ -587,20 +587,11 @@ export abstract class KitchenScene {
   }
 
   /** It drops onto the board, bounces once and settles; the board and the view take the blow. */
-  protected showResult(group: THREE.Group, dt: number, rotation = 0, rigid = false) {
+  protected showResult(group: THREE.Group, dt: number, rotation = 0) {
     const food = group.getObjectByName('food')!;
     const before = this.shown;
     const t = (this.shown += this.first ? 0 : dt);
-    const { land, rest, bounce } = DROP;
-    const from = rigid ? 0.1 : DROP.from;
-    const height = rigid ? 2.1 : DROP.height;
-    const fall = this.calm ? 1 : clamp01((t - from) / (land - from));
-    if (rigid) {
-      // Spin the whole bowl about its own axis. Level the rim before contact.
-      const turn = THREE.MathUtils.smoothstep(fall,0.29,1);
-      const bank = -0.17 * (1 - THREE.MathUtils.smoothstep(fall,0.52,0.99));
-      food.rotation.set(0,2*Math.PI*turn,bank,'ZYX');
-    }
+    const { from, land, rest, height, bounce } = DROP;
     const passed = (at: number) => before < at && t >= at;
     if (passed(land)) {
       this.burst(0.35, 1.25);
@@ -609,17 +600,16 @@ export abstract class KitchenScene {
     if (passed(rest)) this.onLand?.(2);
     let up = 0;
     if (!this.calm) {
-      // Bring the rim into view before the spin, then drop the last stretch.
-      if (t < land) up = height * (1 - fall ** 2) * (rigid ? 1-0.63*THREE.MathUtils.smoothstep(fall,0,0.4) : 1);
+      if (t < land) up = height * (1 - clamp01((t - from) / (land - from)) ** 2);
       else if (t < rest) up = 4 * bounce * ((t - land) / (rest - land)) * (1 - (t - land) / (rest - land));
     }
     // Pressed flat at each landing, then swinging back to its shape.
     const spring = (at: number, much: number) => (t < at ? 0 : much * Math.exp(-(t - at) * 11) * Math.cos((t - at) * 24));
-    const press = this.calm || rigid ? 0 : spring(land, t < rest ? 0.2 : 0) + spring(rest, 0.09);
+    const press = this.calm ? 0 : spring(land, t < rest ? 0.2 : 0) + spring(rest, 0.09);
     food.visible = this.calm || t >= from;
     food.position.y = food.userData.y + up;
     food.scale.set(1 + press * 0.45, 1 - press, 1 + press * 0.45);
-    const blow = this.calm || rigid ? 0 : spring(land, 0.09) + spring(rest, 0.03);
+    const blow = this.calm ? 0 : spring(land, 0.09) + spring(rest, 0.03);
     group.position.y = -blow * 0.5;
     this.camera.position.y += blow * 0.55;
     group.rotation.y = rotation + (this.calm || t < rest ? 0 : Math.sin((t - rest) * 0.7) * 0.16);

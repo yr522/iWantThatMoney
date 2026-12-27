@@ -6,6 +6,7 @@ import { Cooking, GOLD, TAU, cookingHeat, vertical, type Stroke } from './restau
 import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
 
 const V = THREE.Vector3;
+const footRadius = 0.56, boardSurface = 0.19;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
@@ -61,14 +62,14 @@ export class RestaurantScene extends KitchenScene {
     const baked = this.platedLoaf;
     brown(baked.material, 1);
     this.breadPlate.add(this.food(0.2, baked));
-    const bowl = this.turned([[0,0],[0.56,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.toonMaterial({color:'#fff0d2'}),48);
+    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.toonMaterial({color:'#fff0d2'}),48);
     const stripe = this.ringShape(1.17, 0.035, this.toonMaterial({color:'#3876a8'}));
     stripe.rotation.x = Math.PI / 2;
     const rim = stripe.clone();
     rim.scale.setScalar(0.96);
     const served = this.served;
     served.scale.setScalar(1.105);
-    this.soupPlate.add(this.food(0.2, bowl, here(stripe,0,0.75,0), here(rim,0,0.62,0), here(served,0,0.86,0)));
+    this.soupPlate.add(this.food(boardSurface, bowl, here(stripe,0,0.75,0), here(rim,0,0.62,0), here(served,0,0.86,0)));
     this.scene.add(this.breadPlate, this.soupPlate);
     this.solid(this.scene);
     this.stream.castShadow = false;
@@ -373,6 +374,32 @@ export class RestaurantScene extends KitchenScene {
     return this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0), -1.18), new V());
   }
 
+  private landBowl(dt:number) {
+    const bowl=this.soupPlate.getObjectByName('food')!;
+    const before=this.shown;
+    const t=this.shown+=dt;
+    const contact=0.56, lap=0.88, last=0.42;
+    const first=clamp01((t-contact)/lap);
+    const second=clamp01((t-contact-lap)/last);
+    const fall=clamp01((t-0.12)/(contact-0.12));
+    // Rotate the direction of lean around the foot, without spinning the dish.
+    const phase=TAU*(first*(0.72+0.28*first)+second*(0.61+0.39*second));
+    const tilt=this.calm?0:(0.07+0.145*fall)*(1-0.86*first**2)*(1-second)**2;
+    const sin=Math.sin(tilt/2);
+    this.soupPlate.rotation.y=0;
+    bowl.visible=this.calm || t>=0.12;
+    bowl.quaternion.set(sin*Math.sin(phase),0,-sin*Math.cos(phase),Math.cos(tilt/2));
+    // The low point of the circular foot stays on the board throughout both laps.
+    const drop=this.calm?0:2.5*(1-fall**2);
+    bowl.position.y=boardSurface+drop+footRadius*Math.sin(tilt);
+    if (before<contact && t>=contact) this.onLand?.(1);
+    const rest=contact+lap+last;
+    if (before<rest && t>=rest) {
+      this.onLand?.(2);
+      this.burst(0.35,1.25);
+    }
+  }
+
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
     const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread';
     const shot = preview ? menuView : !work ? SHOTS.result : s.phase === 'bake' ? ovenView :
@@ -413,9 +440,10 @@ export class RestaurantScene extends KitchenScene {
         dish.rotation.set(0,0,0);
         plate.position.y = 0;
         plate.rotation.y = this.calm ? 0 : Math.sin(time*0.6)*0.21;
-      } else this.showResult(plate,dt,0,!bread);
+      } else if (bread) this.showResult(plate,dt);
+      else this.landBowl(dt);
     }
-    const bowlLift = !bread && mode==='done' ? plate.getObjectByName('food')!.position.y-0.2 : 0;
+    const bowlLift = !bread && mode==='done' ? plate.getObjectByName('food')!.position.y-boardSurface : 0;
     this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
     this.showStars(dt);
     this.renderer.render(this.scene,this.camera);

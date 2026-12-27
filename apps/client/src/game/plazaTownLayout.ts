@@ -42,6 +42,7 @@ export type TownAction =
   | 'mail'
   | 'bossRaid'
   | 'inn'
+  | 'restaurant'
   | 'ranch'
   | 'dungeon'
   | 'leave_mine';
@@ -54,6 +55,7 @@ export const TOWN_TEXTURES = {
   forge: `${BASE}bld-forge.webp`,
   generalStore: `${BASE}bld-general-store.webp`,
   tailor: `${BASE}bld-tailor.webp`,
+  restaurant: `${BASE}bld-restaurant.webp`,
   inn: `${BASE}bld-inn.webp`,
   fountain: `${BASE}obj-sun-fountain.webp`,
   portal: `${BASE}obj-afterglow-gate.webp`,
@@ -85,6 +87,7 @@ export const TOWN_PROPS: TownPropDef[] = [
   // ── 광장 안 랜드마크 (깊이 정렬) ──
   { tex: 'fountain', x: 1005, y: 452, h: 190, layer: 'depth', why: '월드 가로 중앙 근처의 태양 분수. 광장의 시선 중심이자 만남의 장소.' },
   { tex: 'noticeBoard', x: 1715, y: 404, h: 120, layer: 'depth', action: 'quest', why: '공방과 차원문 사이 게시판. 던전 가기 직전 마지막으로 의뢰를 확인하는 자리.' },
+  { tex: 'restaurant', x: 1375, y: 565, h: 176, layer: 'depth', action: 'restaurant', why: '분수 오른쪽의 빨간 지붕 식당.' },
   { tex: 'marketStall', x: 1740, y: 548, h: 150, layer: 'depth', action: 'market', why: '차원문 앞 행상 노점. 던전에서 돌아온 직후 전리품을 파는 귀환 동선.' },
   { tex: 'mailbox', x: 100, y: 410, h: 88, layer: 'depth', action: 'postbox', why: '마을 입구 우편함. 접속(입장) 직후 보상 우편을 확인하는 위치.' },
 

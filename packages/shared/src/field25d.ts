@@ -75,6 +75,8 @@ export interface FieldPropDef {
   colliderId?: string;
   /** Optional floating label above the prop. */
   label?: string;
+  /** Set on tall buildings to keep the sign at the storefront when zoomed in. */
+  labelHeight?: number;
   /** Optional pulsing portal glow effect inside arch. */
   portalGlow?: boolean;
 }
@@ -344,6 +346,7 @@ const SOLARIS_PLAZA_COLLIDERS: readonly FieldCollider[] = [
   { id: 'forge', x: -1500, z: -300, halfX: 220, halfZ: 105 },
   { id: 'general_store', x: -1300, z: 650, halfX: 206, halfZ: 100 },
   { id: 'tailor', x: 800, z: -900, halfX: 250, halfZ: 105 },
+  { id: 'restaurant', x: 595, z: 595, halfX: 192, halfZ: 96 },
   { id: 'inn', x: 1500, z: -300, halfX: 264, halfZ: 110 },
   // Interactive props
   { id: 'notice_board', x: 420, z: -1350, halfX: 95, halfZ: 45 },
@@ -411,6 +414,14 @@ const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
     shadowRx: 3.1, shadowRz: 1.25,
     action: 'wardrobe', hitRect: { minU: 0.22, maxU: 0.78, minV: 0.0, maxV: 0.42 },
     occludePlayer: true, colliderId: 'tailor',
+  },
+  {
+    id: 'bld-restaurant',
+    tex: `${TOWN_ART}bld-restaurant.webp`, litWindows: true,
+    x: 5.95, z: 5.95, height: 5.9, aspect: 0.8161,
+    shadowRx: 2.55, shadowRz: 1.14,
+    action: 'restaurant', hitRect: { minU: 0.06, maxU: 0.94, minV: 0, maxV: 0.76 },
+    occludePlayer: true, colliderId: 'restaurant', label: '레스토랑', labelHeight: 2.04,
   },
   {
     id: 'bld-inn',
@@ -488,7 +499,7 @@ export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
     name: '빌린 낮의 광장',
-    version: 1,
+    version: 2,
     units: 100,
     bounds: { minX: -2199, maxX: 2199, minZ: -2199, maxZ: 2199 },
     walkSpeed: 4.5,

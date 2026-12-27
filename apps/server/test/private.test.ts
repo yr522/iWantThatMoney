@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import {
-  BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  plateDish, foodChange, BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
@@ -2241,6 +2241,20 @@ describe('plaza 2.5d', () => {
 
 describe('life profile fields', () => {
   before(reset);
+
+  it('keeps the restaurant serving, ingredients and meal after reconnecting', async () => {
+    const t = await newTab('식당저장');
+    const materials = { wheat_grain: 3, fresh_milk: 1, amber_carrot: 2, golden_butter: 1 };
+    const bread = plateDish({ ...t.profile, lifeMaterials: materials }, 'food_milk_bread')!;
+    const stew = plateDish(bread, 'food_carrot_stew')!;
+    const meal = foodChange(stew, 'eat', 'food_milk_bread', 1, Date.now())!;
+    assert.equal((await t.save(meal)).status, 200);
+    const { character } = await t.restart();
+    assert.deepEqual(character.profile.lifeMaterials, { wheat_grain: 1 });
+    assert.equal(character.profile.foodStock.food_carrot_stew, 1);
+    assert.equal(character.profile.foodStock.food_milk_bread ?? 0, 0);
+    assert.deepEqual(character.profile.activeBuff, meal.activeBuff);
+  });
 
   it('saves and loads life level, exp and materials, stripping unknown material keys', async () => {
     const t = await newTab('생활저장');

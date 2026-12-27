@@ -1,7 +1,7 @@
 import type { CharacterProfile as Profile, EquipmentItem } from './types.js';
-import { appraiseMarketPrice, BAG_MAX_SLOTS, COOKING_RECIPES, dismantleItems } from './gameData.js';
+import { appraiseMarketPrice, BAG_MAX_SLOTS, dismantleItems } from './gameData.js';
 import { POTION_DEFS, POTION_IDS, POTION_MAX_STACK, type PotionId } from './potions.js';
-import { FOOD_STACK } from './food.js';
+import { FOOD_DEFS, FOOD_STACK } from './food.js';
 
 export const PAPERS = [
   { id:'plain', name:'기본 편지지', price:0, color:'#fffaf0' },
@@ -19,7 +19,7 @@ export type Draft = Pick<Letter,'to'|'title'|'body'|'paper'> & { items:Pick<Parc
 export function parcels(p:Profile):Parcel[] {
   return [
     ...Object.entries(resources).map(([key,name]) => ({ key,name,qty:p[key as keyof typeof resources] ?? 0 })),
-    ...COOKING_RECIPES.map(r => ({ key:r.id,name:r.name,qty:p.foodStock?.[r.id] ?? 0 })),
+    ...FOOD_DEFS.map(r => ({ key:r.id,name:r.name,qty:p.foodStock?.[r.id] ?? 0 })),
     ...POTION_IDS.map(key => ({key,name:POTION_DEFS[key].name,qty:p.potionStock?.[key] ?? 0})),
     ...(p.inventory ?? []).map(gear => ({key:'gear/'+gear.id,name:gear.name+' +'+gear.enhanceLevel,qty:1,gear})),
   ].filter(i=>i.qty>0);
@@ -30,7 +30,7 @@ export const MAIL_FEE_PERCENT = 5;
 // Only resolve prices against the sender's actual stock. Never accept client-supplied values.
 function mailUnitValue(item: Parcel): number {
   if (item.gear) return appraiseMarketPrice(item.gear);
-  const recipe = COOKING_RECIPES.find(r => r.id === item.key);
+  const recipe = FOOD_DEFS.find(r => r.id === item.key);
   if (recipe) return recipe.price;
   const potion = POTION_IDS.find(id => id === item.key);
   if (!potion) return 1; // Temporary valuation for unpriced resources.
@@ -73,7 +73,7 @@ function transfer(p:Profile,items:Parcel[],send:boolean):Profile {
       const key=k as keyof typeof resources;
       next[key]=(next[key] ?? 0)+delta;
     } else {
-      const food=COOKING_RECIPES.some(r=>r.id===k);
+      const food=FOOD_DEFS.some(r=>r.id===k);
       const field=food?'foodStock':'potionStock';
       const stock:Record<string,number>={...next[field]};
       stock[k]=(stock[k] ?? 0)+delta;
@@ -157,7 +157,7 @@ export function mergeClaimedMail(
       const key = k as keyof typeof resources;
       next = { ...next, [key]: (next[key] ?? 0) + item.qty };
     } else {
-      const isFood = COOKING_RECIPES.some((r) => r.id === k);
+      const isFood = FOOD_DEFS.some((r) => r.id === k);
       const field = isFood ? 'foodStock' : 'potionStock';
       const maxCap = isFood ? FOOD_STACK : POTION_MAX_STACK;
       const stock: Record<string, number> = { ...next[field] };

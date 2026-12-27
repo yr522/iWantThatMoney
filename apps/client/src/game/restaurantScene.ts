@@ -9,6 +9,8 @@ const V = THREE.Vector3;
 const footRadius = 0.56, boardSurface = 0.19;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
+// A little steeper than the dairy's result view, so the scores on the loaf and the stew itself can be seen.
+const served = { pos: new V(0, 5, 4.5), look: new V(0, 0.45, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
 const milk = new THREE.Color('#fff0c6');
 function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
@@ -392,17 +394,18 @@ export class RestaurantScene extends KitchenScene {
     // The low point of the circular foot stays on the board throughout both laps.
     const drop=this.calm?0:2.5*(1-fall**2);
     bowl.position.y=boardSurface+drop+footRadius*Math.sin(tilt);
-    if (before<contact && t>=contact) this.onLand?.(1);
-    const rest=contact+lap+last;
-    if (before<rest && t>=rest) {
-      this.onLand?.(2);
+    // The stars go off the moment the foot first touches the board, not when it has settled.
+    if (before<contact && t>=contact) {
+      this.onLand?.(1);
       this.burst(0.35,1.25);
     }
+    const rest=contact+lap+last;
+    if (before<rest && t>=rest) this.onLand?.(2);
   }
 
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
     const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread';
-    const shot = preview ? menuView : !work ? SHOTS.result : s.phase === 'bake' ? ovenView :
+    const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView :
       s.slicing ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
     this.moveCamera(shot,dt);
     this.seams.forEach((lines,i)=>{lines.visible=work && s.part===i && s.count>0;});

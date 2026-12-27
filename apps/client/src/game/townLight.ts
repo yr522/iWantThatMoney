@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import type { DayLook } from './dayLook';
+import { FieldParticles } from './fieldParticles';
 import { glowTexture } from './fieldFloors';
 import { FieldLight, type PatchOptions } from './fieldLight';
 
@@ -27,6 +28,7 @@ const LAMPS: readonly TownLamp[] = [
   { x: 4.2, z: -5.3, ...STREET },
   { x: -9.2, z: 2.4, ...STREET },
   { x: 9.2, z: 2.4, ...STREET },
+  { x: 5.95, y: 1.85, z: 7.3, ...DOOR }, // restaurant
   { x: -8, y: 2, z: -7.6, ...DOOR }, // guild hall
   { x: 8, y: 2, z: -7.6, ...DOOR }, // tailor
   { x: 15, y: 2, z: -1.6, ...DOOR }, // inn
@@ -45,9 +47,12 @@ export class TownLight {
   private readonly starMat: THREE.PointsMaterial;
   private readonly glows: THREE.Object3D[] = [];
 
-  constructor(scene: THREE.Scene, lamps: number) {
+  private readonly particles: FieldParticles;
+  constructor(scene: THREE.Scene, lamps: number, density: number) {
+    this.particles = new FieldParticles(scene, density*.74);
+    this.particles.setKinds(['petal','butterfly','firefly']);
     this.light = new FieldLight(lamps);
-    this.light.setMood({ ambient: '#ffffff', key: '#000000', keyStrength: 0 }, { lantern: 0 });
+    this.light.setMood({ ambient: '#d4d9ed', key: '#fff3be', keyStrength: 0.38 }, { lantern: 0, clouds: 0.19, canopy: 0.36 });
     this.light.setLamps(LAMPS);
 
     const map = this.own(glowTexture(32, 32, (u, v) => Math.max(0, 1 - Math.hypot(u - 0.5, v - 0.5) * 2) ** 2));
@@ -85,16 +90,25 @@ export class TownLight {
     return this.light.patch(mat, { ...o, plain: true });
   }
 
+  basin(mirror: import('./planarMirror').PlanarMirror | null) {
+    return this.light.waterMaterial({ wall: 'limestone', mood: { fog: '#d8ebff' } }, { mirror });
+  }
+
   update(time: number, player: { x: number; y: number; z: number }, look: DayLook) {
     // The lamps are lit while the sun goes down, before it is dark.
     const lit = Math.min(1, look.night * 1.2 + look.warm * 0.3);
     this.light.update(time, player, look.ambient, { key: look.key, lamps: lit, shine: lit, lantern: look.night * 0.3, haze: look.haze });
+    this.particles.setStrength('butterfly', 1-lit);
+    this.particles.setStrength('petal', .86-.55*lit);
+    this.particles.setStrength('firefly', lit);
+    this.particles.update(time, player, look.ambient);
     this.haloMat.opacity = 0.62 * lit;
     this.starMat.opacity = look.night * 0.85;
     for (const g of this.glows) g.visible = lit > 0.01;
   }
 
   dispose() {
+    this.particles.dispose();
     this.light.dispose();
     for (const o of this.owned) o.dispose();
     for (const g of this.glows) g.removeFromParent();

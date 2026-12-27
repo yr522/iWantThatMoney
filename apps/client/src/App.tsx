@@ -535,6 +535,7 @@ export function App({ online }: AppProps) {
       patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
     },
     ranch: ranch.host,
+    onEnterLifeField: place.handleEnterLifeField,
     onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
     onEmoteClear: () => netRef.current?.sendEmote(null),
     onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {

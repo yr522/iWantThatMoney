@@ -74,6 +74,11 @@ import type { TownAction } from './plazaTownLayout';
 import { markFrame } from './frameRate';
 import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
 import { MIRROR_LAYER } from './planarMirror';
+import { plazaGateAt, townProps, type LifeDestination } from './plazaPaths';
+import { plazaPaving, PAVING_SIZE } from './plazaPaving';
+import { groundTexture } from './fieldTiles';
+import { addPlazaGardens, GARDEN_ART } from './plazaGardens';
+import { PlazaFountain } from './plazaFountain';
 import { TownLight } from './townLight';
 
 /** Plants among the layout props that move with the wind. */
@@ -170,6 +175,7 @@ interface PendingMoveDelta {
 }
 
 interface HitTarget {
+  destination?: LifeDestination;
   kind: 'prop' | 'npc' | 'player';
   id: string;
   action?: TownAction;
@@ -445,7 +451,7 @@ export class Field25DScene implements PlazaSceneController {
       });
       this.floors.resize(Math.round(width * dpr), Math.round(height * dpr));
     } else {
-      this.town = new TownLight(this.scene, this.preset.lamps);
+      this.town = new TownLight(this.scene, this.preset.lamps, this.preset.particles);
     }
 
     // Build sky elements, floor, backdrop, props, and character sprites in parallel
@@ -707,6 +713,17 @@ export class Field25DScene implements PlazaSceneController {
     this.handGroup = hand;
   }
 
+  private fountain?: PlazaFountain;
+  private gardens?: ReturnType<typeof addPlazaGardens>;
+  private insideGate = false;
+
+  private enterGate(id: LifeDestination) {
+    if (this.inputPaused || !this.opts.onEnterLifeField) return;
+    this.halt();
+    audioManager.play('menu');
+    this.opts.onEnterLifeField(id);
+  }
+
   private async buildFloorAndBackdrop() {
     if (this.map.layout) return; // FieldFloors draws it, one floor at a time.
     const { floor, backdrop } = this.map;
@@ -731,6 +748,23 @@ export class Field25DScene implements PlazaSceneController {
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     this.scene.add(floorMesh);
     this.walkableMeshes.push(floorMesh);
+
+    if (this.town) {
+      if (floorTex) {
+        const outer = groundTexture('grass');
+        outer.repeat.set(floor.width/5, floor.depth/5);
+        this.ownedTextures.push(outer);
+        floorMat.map = outer;
+        const paving = plazaPaving(this.map, floorTex.image, !this.preset.shadows);
+        const geometry = new THREE.PlaneGeometry(PAVING_SIZE, PAVING_SIZE).rotateX(-Math.PI/2);
+        const material = this.town.patch(new THREE.MeshBasicMaterial({map:paving, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1}));
+        this.ownedTextures.push(paving);
+        this.ownedGeometries.push(geometry);
+        this.ownedMaterials.push(material);
+        this.scene.add(new THREE.Mesh(geometry, material));
+      }
+      this.fountain = new PlazaFountain(this.scene, this.renderer, this.town, this.preset);
+    }
 
     const bgTex = await this.loadTexture(backdrop.texture, true);
     if (this.destroyed) return;
@@ -768,7 +802,9 @@ export class Field25DScene implements PlazaSceneController {
   }
 
   private async buildProps() {
-    const uniqueUrls = Array.from(new Set(this.map.props.map((p) => p.tex)));
+    const props = townProps(this.map);
+    const uniqueUrls = Array.from(new Set(props.map((p) => p.tex)));
+    if (this.town) uniqueUrls.push(...GARDEN_ART);
     const urlTex = new Map<string, THREE.Texture>();
     await Promise.all(
       uniqueUrls.map(async (url) => {
@@ -778,7 +814,10 @@ export class Field25DScene implements PlazaSceneController {
     );
     if (this.destroyed) return;
 
-    for (const def of this.map.props) {
+    if (this.town) {
+      this.gardens = addPlazaGardens(this.scene, this.town, this.unitPlane, urlTex, this.preset.shadows ? this.shadows : null);
+    }
+    for (const def of props) {
       const tex = urlTex.get(def.tex);
       if (!tex) continue;
       const width = def.height * def.aspect;
@@ -807,9 +846,9 @@ export class Field25DScene implements PlazaSceneController {
 
       const runtimeProp: PropRuntime = { def, mesh, material: mat, width, occluded: false };
 
-      if (def.action) {
+      if (def.action || def.destination) {
         this.interactiveMeshes.push(mesh);
-        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, action: def.action as TownAction, prop: runtimeProp });
+        this.hitTargets.set(mesh, { kind: 'prop', id: def.id, destination: def.destination, action: def.action as TownAction, prop: runtimeProp });
       } else if (this.map.id === 'solaris_farm' && def.tex.endsWith('/well.webp')) {
         // The farm's well has no town action: clicking it draws water for the watering can (farmController).
         this.farmWell = { x: px, z: pz, propId: def.id };
@@ -851,12 +890,13 @@ export class Field25DScene implements PlazaSceneController {
           'will-change:transform',
           'visibility:hidden',
         ].join(';');
-        if (def.action) {
+        if (def.action || def.destination) {
           labelEl.style.pointerEvents = 'auto';
           labelEl.style.cursor = CURSORS.pointer;
           labelEl.addEventListener('pointerdown', (ev) => {
             ev.stopPropagation();
-            if (!this.inputPaused) this.runTownAction(def.action as TownAction);
+            if (def.destination) this.enterGate(def.destination);
+            else if (!this.inputPaused) this.runTownAction(def.action as TownAction);
           });
         }
         this.overlayEl.appendChild(labelEl);
@@ -1015,7 +1055,7 @@ export class Field25DScene implements PlazaSceneController {
       x: Math.max(bounds.minX / units, Math.min(bounds.maxX / units, x)),
       z: Math.max(bounds.minZ / units, Math.min(bounds.maxZ / units, z)),
     };
-    const path = this.map.layout && this.selfActor ? findFieldPath(this.map, this.selfActor, goal) : null;
+    const path = this.selfActor ? findFieldPath(this.map, this.selfActor, goal) : null;
     this.walkGoal = goal;
     this.clickTarget = path?.[0] ?? goal;
     this.route = path?.slice(1) ?? [];
@@ -1293,6 +1333,7 @@ export class Field25DScene implements PlazaSceneController {
     this.renderer.setSize(w, h, false);
     this.wiped = true;
     this.floors?.resize(Math.round(w * dpr), Math.round(h * dpr));
+    this.fountain?.resize(Math.round(w * dpr), Math.round(h * dpr));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -1307,6 +1348,7 @@ export class Field25DScene implements PlazaSceneController {
     if (this.destroyed || !this.renderer) return '';
     this.scene.updateMatrixWorld();
     this.floors?.drawMirrors(this.camera);
+    this.fountain?.reflect(this.camera);
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
   }
@@ -1927,6 +1969,10 @@ export class Field25DScene implements PlazaSceneController {
       this.mineCtrl.cancelMining();
     }
     if (target) {
+      if (target.destination) {
+        this.enterGate(target.destination);
+        return;
+      }
       if (target.kind === 'prop' && target.action) {
         this.runTownAction(target.action);
         return;
@@ -2025,6 +2071,7 @@ export class Field25DScene implements PlazaSceneController {
       this.update(dt);
       this.scene.updateMatrixWorld();
       this.floors?.drawMirrors(this.camera);
+      this.fountain?.reflect(this.camera);
       this.renderer.render(this.scene, this.camera);
       markFrame();
       this.projectOverlay();
@@ -2058,6 +2105,15 @@ export class Field25DScene implements PlazaSceneController {
     const player = { x, y: getFieldGroundY(this.map, x, z), z };
     this.floors?.update(this.fieldTime, player, this.dayLook);
     this.town?.update(this.fieldTime, player, this.dayLook);
+    if (this.town) {
+      this.fountain?.update(this.fieldTime, this.dayLook.shadow);
+      const gate = plazaGateAt(x,z);
+      if (!gate) this.insideGate = false;
+      else if (!this.insideGate && !this.inputPaused) {
+        this.insideGate = true;
+        this.enterGate(gate.destination);
+      }
+    }
 
     if (this.portalGlowMesh) {
       this.portalPulse += dt * 3;
@@ -2163,7 +2219,7 @@ export class Field25DScene implements PlazaSceneController {
         self.moving = true;
         self.emote = null;
         if (step.stuck && dt > 0) {
-          if (this.map.layout && this.replans < 2) this.walkTo(this.walkGoal.x, this.walkGoal.z, this.replans + 1);
+          if (this.replans < 2) this.walkTo(this.walkGoal.x, this.walkGoal.z, this.replans + 1);
           else {
             this.clickTarget = null;
             self.moving = false;
@@ -2496,6 +2552,8 @@ export class Field25DScene implements PlazaSceneController {
     this.props = [];
     this.shadows?.dispose();
     this.floors?.dispose();
+    this.gardens?.dispose();
+    this.fountain?.dispose();
     this.town?.dispose();
     this.floors = null;
     this.interactiveMeshes = [];

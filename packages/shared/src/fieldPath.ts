@@ -17,7 +17,12 @@ const ELBOW = 0.14;
 const grids = new WeakMap<FieldMapDef, (NavGrid | undefined)[]>();
 
 function gridOf(map: FieldMapDef, floor: number): NavGrid {
-  const f = map.layout!.floors[floor];
+  // Open plazas use the same half-metre routing grid without a multi-storey layout.
+  const {bounds:b,units:u}=map;
+  const f = map.layout?.floors[floor] ?? {
+    minX: b.minX/u, minZ: b.minZ/u,
+    cols: Math.ceil((b.maxX-b.minX)/u), rows: Math.ceil((b.maxZ-b.minZ)/u),
+  };
   const cached = grids.get(map) ?? [];
   grids.set(map, cached);
   if (cached[floor]) return cached[floor];
@@ -86,7 +91,7 @@ function nearestOpen(g: NavGrid, x: number, z: number, reach: number, accept: (p
  * lead to.
  */
 export function findFieldPath(map: FieldMapDef, from: FieldPoint, goal: FieldPoint): FieldPoint[] | null {
-  if (!map.layout) return null;
+  if (!map.layout) return map.id==='solaris_plaza' ? findRoute(map,0,from,goal,()=>true) : null;
   const floor = floorIndexAt(map.layout, from.x, from.z);
   if (floor < 0 || floor !== floorIndexAt(map.layout, goal.x, goal.z)) return null;
   const near = WARP_STEP_IN + 0.1;

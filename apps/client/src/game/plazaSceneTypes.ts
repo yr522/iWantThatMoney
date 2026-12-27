@@ -6,6 +6,7 @@ import type { FishingHudSnapshot } from './fishingController';
 import type { FarmHost } from './farmTypes';
 import type { RanchHost } from './ranchTypes';
 import type { RanchFeedId } from '@moratorium/shared';
+import type { LifeDestination } from './plazaPaths';
 import type { MinimapView } from './minimap';
 
 /** `auto` follows the clock of the game (dayCycle.ts); the others are held for photos. */
@@ -37,6 +38,7 @@ export interface ServerPositionCorrection {
 export const DIALOG_NPC_IDS = new Set<string>(['npc_poko']);
 
 export interface PlazaSceneOptions {
+  onEnterLifeField?: (id: LifeDestination) => void;
   /** 기능 NPC·건물·소품 클릭 시 호출. 던전 입장은 onEnterDungeon으로 분리. */
   onTownAction: (action: Exclude<TownAction, 'dungeon'>) => void;
   /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */

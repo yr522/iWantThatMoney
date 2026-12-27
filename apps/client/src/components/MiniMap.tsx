@@ -75,6 +75,28 @@ function draw(canvas: HTMLCanvasElement, view: MinimapView, ground: HTMLCanvasEl
     ctx.stroke();
   }
 
+  if (whole) {
+    ctx.save();
+    ctx.font='bold 10px sans-serif';
+    ctx.textBaseline='middle';
+    ctx.lineWidth=3;
+    ctx.lineJoin='round';
+    ctx.fillStyle=colours.self;
+    for (const spot of base.spots) {
+      if (!spot.label) continue;
+      const x=px(spot.x),y=py(spot.z);
+      const side=Math.abs(spot.x-base.minX-base.width*.5)>base.width*.25;
+      ctx.textAlign=side ? (x<w/2?'right':'left') : 'center';
+      const text=spot.label;
+      const inset=ctx.measureText(text).width+2;
+      const tx=side?(x<w/2?Math.max(inset,x-7):Math.min(w-inset,x+7)):x;
+      const ty=y+(side?0:y<h/2?11:-11);
+      ctx.strokeText(text,tx,ty);
+      ctx.fillText(text,tx,ty);
+    }
+    ctx.restore();
+  }
+
   // Me: an arrowhead towards where the character looks.
   const x = px(self.x);
   const y = py(self.z);

@@ -337,6 +337,29 @@ export const FIELD_QUANTIZE_GRACE = 8;
 
 const TOWN_ART = './assets/maps/town/';
 
+// Solid footprints for the promenade. Client and server share the same centres, in world metres.
+type PlazaFixture = { kind: 'bench' | 'birch' | 'oak' | 'pine' | 'rail'; x:number; z:number; width:number; height:number };
+export const PLAZA_FIXTURES: readonly PlazaFixture[] = [-1,1].flatMap(side=>{
+  const list:PlazaFixture[]=[];
+  const place=(kind:PlazaFixture['kind'],x:number,z:number,width:number,height:number)=>
+    list.push({kind,x:x*side,z,width,height});
+  place('birch',11.65,-9.22,3.92,5.75);
+  place('oak',6.25,-16.45,5.27,5.64);
+  place('pine',10.6,-19.65,3.96,6.28);
+  place('rail',6.55,-16.1,5.88,1.31);
+  if(side<0)place('bench',7.14,3.28,2.12,1.2);
+  place('oak',17.87,7.34,4.62,5.12);
+  place('pine',19.4,-5.11,3.3,5.35);
+  for(let j=0;j<3;j++){
+    const x=5.1+j*5.1;
+    place(j===0?'birch':'oak',x,17.85+j*.74,4.25,5.28+j*.47);
+    place('rail',x,18.3+j*.74,4.98,1.16);
+    place('bench',x,11.2,2.45,1.37);
+  }
+  place('birch',3.62,11.05,3.25,4.42);
+  return list;
+});
+
 const SOLARIS_PLAZA_COLLIDERS: readonly FieldCollider[] = [
   // Core landmarks (demo anchors preserved from docs/24-plaza-25d.md)
   { id: 'fountain', x: 0, z: 0, halfX: 160, halfZ: 115 },
@@ -363,6 +386,10 @@ const SOLARIS_PLAZA_COLLIDERS: readonly FieldCollider[] = [
   { id: 'tree_ne', x: 1850, z: -1550, halfX: 55, halfZ: 45 },
   { id: 'tree_sw', x: -1880, z: 1350, halfX: 55, halfZ: 45 },
   { id: 'tree_se', x: 1880, z: 1350, halfX: 55, halfZ: 45 },
+  ...PLAZA_FIXTURES.map(({kind,x,z,width},i)=>({
+    id: 'garden_'+kind+'_'+i, x:Math.round(x*100), z:Math.round(z*100),
+    halfX:kind==='rail'||kind==='bench'?Math.round(width*46):30, halfZ:kind==='rail'?12:24,
+  })),
 ];
 
 const SOLARIS_PLAZA_PROPS: readonly FieldPropDef[] = [
@@ -499,7 +526,7 @@ export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
     name: '빌린 낮의 광장',
-    version: 2,
+    version: 3,
     units: 100,
     bounds: { minX: -2199, maxX: 2199, minZ: -2199, maxZ: 2199 },
     walkSpeed: 4.5,

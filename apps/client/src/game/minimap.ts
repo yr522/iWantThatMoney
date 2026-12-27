@@ -3,6 +3,7 @@
  * comes from the same map data the server walks on, so a new field gets its minimap for free (docs/32-minimap.md).
  */
 import { CELL_SOLID, CELL_WATER, type CompiledFloor, type FieldMapDef } from '@moratorium/shared';
+import { PLAZA_GATES, paintStreets } from './plazaPaths';
 import { PLAZA_BACK_LINE_Y, PLAZA_WORLD_WIDTH, TOWN_PROPS } from './plazaTownLayout';
 
 /** Colour names; the colours themselves are the `--map-*` tokens of styles/theme.css. */
@@ -13,6 +14,7 @@ export interface MinimapSpot {
   x: number;
   z: number;
   mark: MinimapMark;
+  label?: string;
 }
 
 /** The unmoving part of one place, in the scene's own units. The same object is returned until the place changes. */
@@ -107,9 +109,10 @@ function openBase(map: FieldMapDef): MinimapBase {
     name: map.name,
     minX: minX / u, minZ: minZ / u, width: (maxX - minX) / u, depth: (maxZ - minZ) / u,
     closeWidth: 36, grain: 0.25,
-    spots: map.props.filter((p) => p.action === 'dungeon').map((p) => ({ x: p.x, z: p.z, mark: 'passage' as const })),
+    spots: [...map.props.filter((p) => p.action === 'dungeon'), ...PLAZA_GATES].map((p) => ({ x: p.x, z: p.z, mark: 'passage' as const, label:p.action==='dungeon'?'던전':p.label?.split(' ').pop() })),
     paint: (fill) => {
       fill('ground', minX / u, minZ / u, (maxX - minX) / u, (maxZ - minZ) / u);
+      paintStreets((x,z,w,h)=>fill('path',x,z,w,h));
       for (const c of map.colliders) {
         fill(c.id === 'fountain' ? 'water' : 'building', (c.x - c.halfX) / u, (c.z - c.halfZ) / u, (2 * c.halfX) / u, (2 * c.halfZ) / u);
       }

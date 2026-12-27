@@ -13,6 +13,8 @@ const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 const served = { pos: new V(0, 5, 4.5), look: new V(0, 0.45, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
 const milk = new THREE.Color('#fff0c6');
+// Seen from above, a tall dish looks set back on its board, so the finished one stands a little towards the player.
+const servedForward = 0.6;
 function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
   // Fade the lit dough into the painted glaze as the heat rises.
   material.color.copy(milk).multiplyScalar(1 - amount);
@@ -422,13 +424,14 @@ export class RestaurantScene extends KitchenScene {
     const hot = work && (s.phase==='stir'||s.phase==='simmer');
     const smoke = bread && work && s.heating ? s.burn : 0;
     const steam = preview?0:s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
-    const z = bread && work ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : 0;
+    const z = !work ? servedForward : bread ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : 0;
     const plate = bread ? this.breadPlate : this.soupPlate;
     this.bench.visible = work;
     this.breadPlate.visible = !work && bread;
     this.soupPlate.visible = !work && !bread;
     if (this.hand) this.hand.visible = false;
     if (this.scoop) this.scoop.visible = false;
+    plate.getObjectByName('food')!.position.z = preview ? 0 : servedForward;
     if (work) {
       this.shown = 0;
       this.animate(s,time,dt);

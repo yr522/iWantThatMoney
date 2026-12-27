@@ -232,7 +232,7 @@ export async function stillPlaying(db: Database, players: ReadonlyArray<{ tokenH
 /** Session and character in one snapshot, only if `playId` is the tab allowed to play right now. */
 export async function findActivePlay(db: Database, tokenHash: string, playId: string) {
   const [row] = await db
-    .select({ accountId: sessions.accountId, character: characters, expiresAt: sessions.expiresAt })
+    .select({ accountId: sessions.accountId, role: accounts.role, character: characters, expiresAt: sessions.expiresAt })
     .from(sessions)
     .innerJoin(accounts, eq(accounts.id, sessions.accountId))
     .innerJoin(characters, eq(characters.accountId, accounts.id))

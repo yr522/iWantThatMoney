@@ -917,7 +917,7 @@ export class Field25DScene implements PlazaSceneController {
     const nameEl = document.createElement('div');
     nameEl.textContent = snapshot.isNpc
       ? `${snapshot.nickname}${snapshot.title ? `\n${snapshot.title}` : ''}`
-      : playerLabel(snapshot);
+      : playerLabel(snapshot, snapshot.gm);
     nameEl.style.cssText = [
       'position:absolute',
       'left:0',
@@ -1068,6 +1068,7 @@ export class Field25DScene implements PlazaSceneController {
         id: profile.id,
         nickname: profile.nickname,
         title: profile.title,
+        gm: this.opts.gm,
         classId: profile.classId,
         level: profile.level,
         x: startWire.x,
@@ -1099,7 +1100,7 @@ export class Field25DScene implements PlazaSceneController {
       return;
     }
     if (!snapshot.isNpc) {
-      const label = playerLabel(snapshot);
+      const label = playerLabel(snapshot, snapshot.gm);
       if (existing.nameEl.textContent !== label) existing.nameEl.textContent = label;
     }
     updateFightingMark(existing, Boolean(snapshot.fighting), this.overlayEl);
@@ -1169,7 +1170,7 @@ export class Field25DScene implements PlazaSceneController {
     this.selfLifeLevel = getLifeLicenses(profile)[this.lifeSkill].level;
     this.fishingCtrl?.setLifeLevel(this.selfLifeLevel);
     if (!this.selfActor) return;
-    this.selfActor.nameEl.textContent = playerLabel(profile);
+    this.selfActor.nameEl.textContent = playerLabel(profile, this.opts.gm);
     this.blockedIds = new Set(profile.blockedIds ?? []);
     for (const [id, actor] of this.actors.entries()) {
       if (id !== this.selfActor.id) {

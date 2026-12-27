@@ -227,8 +227,13 @@
 .ph-bottom > :first-child, .ph-bottom > :last-child { flex: none; }
 
 /* ---- Bottom-left: chat ---- */
+/* --chat-dw / --chat-dh: how far the player stretched the box, in design px; --chat-step: how many times
+   its text grew by a px (ResizableChat.tsx). The input row keeps its height at every size. */
 .ph-chat {
-  width: calc(256 * var(--hu));
+  --chat-px: calc(var(--chat-step, 0) * max(1px, var(--hu)));
+  position: relative;
+  width: calc((256 + var(--chat-dw, 0)) * var(--hu));
+  margin-right: calc(var(--chat-dw, 0) * -1 * var(--hu)); /* the quick slots stay where they are */
   padding: calc(6 * var(--hu));
   display: flex;
   flex-direction: column;
@@ -243,10 +248,9 @@
 }
 .ph-chat-tab {
   flex: 1;
-  height: calc(26 * var(--hu));
-  min-height: 24px;
+  height: calc(max(24px, 26 * var(--hu)) + var(--chat-px, 0px));
   border-radius: var(--ui-radius);
-  font-size: var(--ph-fs-sm);
+  font-size: calc(var(--ph-fs-sm) + var(--chat-px, 0px) / 2);
   font-weight: 700;
   color: var(--ui-text-2);
   cursor: var(--cursor-pointer, pointer);
@@ -255,13 +259,12 @@
 .ph-chat-tab[aria-pressed='true'] { background: var(--ui-raised-2); color: var(--ui-text); }
 .ph-chat-scroll { position: relative; }
 .ph-chat-log {
-  height: calc(70 * var(--hu));
-  min-height: 52px;
+  height: calc(max(52px, 70 * var(--hu)) + var(--chat-dh, 0) * var(--hu) - var(--chat-px, 0px)); /* gives the tabs their px */
   overflow-y: scroll; /* always shown, so the lines don't rewrap when the first ones scroll away */
   overscroll-behavior: contain;
   padding: 0 calc(4 * var(--hu));
   overflow-wrap: anywhere;
-  font-size: var(--ph-fs-sm);
+  font-size: calc(var(--ph-fs-sm) + var(--chat-px, 0px));
   line-height: 1.55;
 }
 /* the global thin scrollbar-width would override the bar below */
@@ -309,12 +312,23 @@
   background: transparent;
   border: 0;
   outline: none;
-  font-size: var(--ph-fs-sm);
+  font-size: calc(var(--ph-fs-sm) + var(--chat-px, 0px));
   color: var(--ui-text);
 }
 .ph-chat-form input::placeholder { color: var(--ui-text-3); }
 .ph-chat-form button { width: calc(28 * var(--hu)); min-width: 26px; height: calc(28 * var(--hu)); min-height: 26px; border-radius: var(--ui-radius); }
 .ph-chat-form button svg { width: 14px; height: 14px; }
+
+/* Edges to drag: they straddle the border, and light up under the mouse. */
+.ph-chat-edge { position: absolute; z-index: 1; touch-action: none; }
+.ph-chat-edge.is-top { top: -5px; left: 0; right: 8px; height: 10px; cursor: ns-resize; }
+.ph-chat-edge.is-right { top: 8px; right: -5px; bottom: 0; width: 10px; cursor: ew-resize; }
+.ph-chat-edge.is-corner { top: -6px; right: -6px; width: 16px; height: 16px; cursor: nesw-resize; }
+.ph-chat-edge::after { content: ''; position: absolute; border-radius: 2px; background: var(--ui-point); opacity: 0; transition: opacity 120ms; }
+.ph-chat-edge.is-top::after { inset: 4px 0; }
+.ph-chat-edge.is-right::after { inset: 0 4px; }
+.ph-chat-edge.is-corner::after { inset: 4px; }
+.ph-chat-edge:hover::after, .ph-chat-edge:active::after { opacity: 1; }
 
 /* Collapsed one-line chat (short landscape) */
 .ph-chat-line {

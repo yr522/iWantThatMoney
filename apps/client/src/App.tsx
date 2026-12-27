@@ -491,6 +491,7 @@ export function App({ online }: AppProps) {
   }, [screen, hunt]);
   const plazaOptions = (): PlazaSceneOptions => ({
     profile: profile!,
+    gm: session?.gm === true,
     fighting: huntRef.current !== null,
     mayGather: () => mayDo('gather'),
     inRoom: innRoom !== null,

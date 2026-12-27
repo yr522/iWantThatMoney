@@ -3187,6 +3187,25 @@ describe('GMs, notices and the megaphone', () => {
     assert.equal((await server.db.select().from(gmActions).where(eq(gmActions.actor, 'gm'))).length, 0);
   });
 
+  it('shows everyone who the GM is, also after a new name, and nobody else can claim it', async () => {
+    const gm = await newGm('지기');
+    const faker = await newPlayer('손님');
+    await server.db.update(characters).set({ profile: sql`profile || '{"gm":true}'::jsonb` }).where(eq(characters.nickname, '손님'));
+    const fake = await connect(faker.cookie, await play(faker.cookie));
+    const own = await connect(gm.cookie, gm.playId);
+    const seen = (c: typeof own, id: string) => c.messages.flatMap((m) => [m.player, ...(Array.isArray(m.players) ? m.players : [])]).filter((x) => x?.id === id);
+    const [gmId, fakeId] = [gm.character.profile.id, faker.character.profile.id];
+    await until(() => seen(fake, gmId).length > 0 && seen(own, fakeId).length > 0);
+    assert.ok(seen(fake, gmId).every((x) => x.gm === true));
+    assert.ok(seen(own, fakeId).every((x) => x.gm === undefined));
+
+    const renamed = await call('/api/character/rename', { cookie: gm.cookie, body: { playId: gm.playId, nickname: '새이름' } });
+    assert.equal(renamed.status, 200);
+    await until(() => seen(fake, gmId).some((x) => x.nickname === '새이름'));
+    assert.equal(seen(fake, gmId).at(-1).gm, true);
+    assert.deepEqual((await listGms(server.db)).map((g) => g.nickname), ['새이름']);
+  });
+
   it('the megaphone reaches every channel and those who blocked the GM, once per request', async () => {
     const gm = await newGm('지기');
     const [near, far] = [await newPlayer('가까이'), await newPlayer('멀리')];

@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { before, describe, it } from 'node:test';
 import {
-  FARM_CROPS, FARM_CROP_IDS, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, FIELD_MAPS,
+  FARM_CROPS, FARM_CROP_IDS, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TOTAL_WORLD_PLOTS,
+  FARM_WATER_CAN_CAPACITY, FIELD_MAPS, PLANTABLE_FARM_CROP_IDS,
   LIFE_LICENSE_GRADES, LIFE_LICENSE_MASTER_NOTES, LIFE_LICENSE_MILESTONES, LIFE_MAX_LEVEL, LIFE_SKILL_IDS,
   computeFarmHarvestExp, createStarterProfile, farmingBonusHarvestAmount, farmingBonusHarvestChance, farmingSeedDiscountRate,
   farmingSeedPrice, farmingTillUpgradeMult, findStandingPointForNodeWorld, isFieldPointClear, lifeLicenseEffectText, lifeLicenseGrade,
-  rollTileGradeUpgrade, spawnRandomGatherNodesWorld, type CharacterProfile, type FieldMapDef,
+  rollTileGradeUpgrade, spawnRandomGatherNodesWorld, type CharacterProfile, type FarmCropDef, type FieldMapDef,
 } from '@moratorium/shared';
 
 /** docs/31 §1-3: these 24 world positions hold live crops, so they may never move. */
@@ -16,9 +17,9 @@ const ORIGINAL_PLOTS: readonly (readonly [number, number])[] = [
   [21, 13], [26, 13], [31, 13], [21, 18], [26, 18], [31, 18],
 ].map(([x, z]) => [x - 44, z - 34] as const);
 
-/** Plot frame half size (2 x 2 tiles of 1.5 x 1.2 m with gaps, see farmController FRAME_W/FRAME_D). */
-const HALF_W = (1.5 * 2 + 0.07 + 0.3) / 2;
-const HALF_D = (1.2 * 2 + 0.07 + 0.3) / 2;
+/** Plot frame half size (3 x 3 tiles of 1.32 x 1.08 m with gaps, see farmController FRAME_W/FRAME_D). */
+const HALF_W = 4.23 / 2;
+const HALF_D = 3.51 / 2;
 
 const seeded = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 const clear = (map: FieldMapDef, x: number, z: number) => isFieldPointClear(map, Math.round(x * map.units), Math.round(z * map.units));
@@ -137,13 +138,14 @@ describe('farming licence effects', () => {
   });
 
   it('multiplies only the base tilling chance and keeps the old default', () => {
-    const top = FARM_TILE_GRADES[3]; // 명당 -> 대명당, 4%
+    const top = FARM_TILE_GRADES[3]; // 명당 -> 대명당
     const just = (p: number) => () => p - 1e-9;
     assert.equal(rollTileGradeUpgrade(3, 0, just(top.upgradeChance)).upgraded, true);
     assert.equal(rollTileGradeUpgrade(3, 0, () => top.upgradeChance).upgraded, false, 'chanceMult defaults to 1');
-    assert.equal(rollTileGradeUpgrade(3, 0, just(0.06), farmingTillUpgradeMult(30)).upgraded, true, '4% x 1.5 = 6%');
-    assert.equal(rollTileGradeUpgrade(3, 0, () => 0.06, farmingTillUpgradeMult(30)).upgraded, false);
-    assert.equal(rollTileGradeUpgrade(3, 2, just(0.06 + 2 * top.pityStep), 1.5).upgraded, true, 'pity is added, not multiplied');
+    const boosted = top.upgradeChance * 1.5;
+    assert.equal(rollTileGradeUpgrade(3, 0, just(boosted), farmingTillUpgradeMult(30)).upgraded, true, 'x 1.5');
+    assert.equal(rollTileGradeUpgrade(3, 0, () => boosted, farmingTillUpgradeMult(30)).upgraded, false);
+    assert.equal(rollTileGradeUpgrade(3, 2, just(boosted + 2 * top.pityStep), 1.5).upgraded, true, 'pity is added, not multiplied');
     assert.equal(rollTileGradeUpgrade(3, top.pityCap, () => 0.999, 1.5).upgraded, true, 'the pity cap still guarantees it');
     assert.equal(rollTileGradeUpgrade(0, 0, () => 0.999, 1e9).upgraded, true, 'a huge multiplier is a sure upgrade, capped at 100%');
     assert.equal(rollTileGradeUpgrade(4, 0, () => 0, 1.5).upgraded, false, 'the top grade is never rolled');
@@ -230,13 +232,58 @@ describe('demo farm save', () => {
     const licences = { mining: { level: 1, exp: 0 }, logging: { level: 1, exp: 0 }, farming: { level: 30, exp: 0 }, fishing: { level: 1, exp: 0 } };
     const host = hostWith({ gold: 1000, lifeLicenses: licences });
     const farm = createDemoFarm(host);
-    await farm.act('plant', { plotIndex: 2, tileIndex: 0, cropId: 'moon_berry' });
-    assert.equal(host.getProfile().gold, 800, '250G - 20%');
+    await farm.act('plant', { plotIndex: 2, tileIndex: 0, cropId: 'amber_carrot' });
+    assert.equal(host.getProfile().gold, 928, '90G - 20%');
     const done = await farm.act('harvest', { plotIndex: 2, tileIndex: 1 });
     const base = 30; // 6 slots x 2 x 2.5 (대명당)
     assert.ok(done.harvest && (done.harvest.bonus === 0 || done.harvest.bonus === 8));
     assert.equal(done.harvest!.amount, base + done.harvest!.bonus);
     assert.equal(done.harvest!.exp, 50);
     assert.equal(host.getProfile().lifeMaterials?.wheat_grain, done.harvest!.amount);
+  });
+
+  it('turns a 2x2 save into a 3x3 one: old tiles stay, tilled ones count as fully tilled, five empty ones are added', async () => {
+    const old = Array.from({ length: FARM_TOTAL_WORLD_PLOTS }, () => plotOf(null, [tile(), tile(), tile(), tile()]));
+    old[3] = plotOf('me', [tile({ tilled: true, grade: 2 }), tile({ tilled: true, cropId: 'sun_wheat', plantedAt: Date.now(), grade: 1 }), tile(), tile()]);
+    store.set(KEY, JSON.stringify(old));
+    const state = await createDemoFarm(hostWith()).fetchState();
+    const tiles = state.plots[3].tiles;
+    assert.equal(tiles.length, FARM_TILES_PER_PLOT);
+    assert.deepEqual(tiles.slice(0, 2).map((t) => [t.tillProgress, t.grade]), [[FARM_TILL_HITS_REQUIRED, 2], [FARM_TILL_HITS_REQUIRED, 1]]);
+    assert.equal(tiles[1].cropId, 'sun_wheat');
+    assert.ok(tiles.slice(2).every((t) => t.status === 'untilled' && t.tillProgress === 0));
+  });
+
+  it('needs five tilling hits, refuses a disabled crop and spends the watering can', async () => {
+    const plots = Array.from({ length: FARM_TOTAL_WORLD_PLOTS }, () => plotOf(null));
+    plots[4] = plotOf('me', Array.from({ length: FARM_TILES_PER_PLOT }, () => tile()));
+    store.set(KEY, JSON.stringify(plots));
+    store.delete('moratorium_farm_water_demo_v1');
+    const host = hostWith({ gold: 5000 });
+    const farm = createDemoFarm(host);
+    for (let hit = 1; hit < FARM_TILL_HITS_REQUIRED; hit++) {
+      const r = await farm.act('till', { plotIndex: 4, tileIndex: 0 });
+      assert.deepEqual([r.tillResult!.tillProgress, r.tillResult!.completed], [hit, false]);
+      assert.equal(r.plot!.tiles[0].status, 'untilled');
+    }
+    const last = await farm.act('till', { plotIndex: 4, tileIndex: 0 });
+    assert.deepEqual([last.tillResult!.tillProgress, last.tillResult!.completed, last.plot!.tiles[0].status], [FARM_TILL_HITS_REQUIRED, true, 'tilled']);
+    await assert.rejects(farm.act('till', { plotIndex: 4, tileIndex: 0 }));
+    await assert.rejects(farm.act('plant', { plotIndex: 4, tileIndex: 0, cropId: 'moon_berry' }), /심을 수 없는/);
+    await farm.act('plant', { plotIndex: 4, tileIndex: 0, cropId: 'sun_wheat' });
+    assert.equal((await farm.fetchState()).waterLeft, 0);
+    assert.equal((await farm.fetchState()).waterCap, FARM_WATER_CAN_CAPACITY);
+    await assert.rejects(farm.act('water', { plotIndex: 4, tileIndex: 0 }), /물뿌리개가 비었/);
+    assert.equal((await farm.act('well', {})).waterLeft, FARM_WATER_CAN_CAPACITY);
+    assert.equal(store.get('moratorium_farm_water_demo_v1'), String(FARM_WATER_CAN_CAPACITY));
+  });
+});
+
+describe('farm crops', () => {
+  it('keeps the disabled moon berry data but never offers it for planting', () => {
+    assert.equal((FARM_CROPS.moon_berry as FarmCropDef).disabled, true);
+    assert.equal(FARM_CROPS.moon_berry.name, '달빛 열매나무');
+    assert.ok(FARM_CROP_IDS.includes('moon_berry'));
+    assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot']);
   });
 });

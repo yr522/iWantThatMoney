@@ -13,6 +13,7 @@ import {
   BUTTER_STIRS, CHEESE_STIRS, DAIRY_HEAT, DAIRY_JUG, DAIRY_JUG_FULL, DAIRY_LINE_SLACK, DAIRY_RENNET_MS, DAIRY_SALT_MS, atPourLine, curdReady, curdSet, dairyView, inGoldenRange, jugPose, milkFlow, type DairyState,
 } from './dairyGame';
 import { hash2, pixelTexture } from './fieldTiles';
+import { StarBurstFx, starPixelScale } from './starBurstFx';
 import { pictureUrl } from './pictures';
 import { DAIRY_PICTURES, dairyPicture, type DairyPictureId } from './ranchSprites';
 
@@ -41,9 +42,6 @@ const POT_INSIDE = [[0.3, 0.3], [0.42, 0.8], [0.7, 0.96], [1, 1], [1.4, 1]] as c
 /** Fresh milk is pure white; it turns ivory as it sets (from the user's photos of fresh cheese and butter). */
 const FRESH = { uShade: '#d5d9de', uCream: '#f1f3f5', uLight: '#fbfcfd', uWhite: '#ffffff' } as const;
 const SET = { uShade: '#d9bd84', uCream: '#f1e1b9', uLight: '#faf1d9', uWhite: '#fffdf5' } as const;
-/** Stars in one burst, and how long it lasts. */
-const STARS = 17;
-const STAR_S = 1.25;
 /** What was made falls onto the board: when it lets go, lands, and lands again after one bounce, in seconds. */
 const DROP = { from: 0.45, land: 0.8, rest: 1.18, height: 3.4, bounce: 0.34 } as const;
 /** Dots across the picture of the cuts. */
@@ -146,33 +144,6 @@ const MILK_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-/** Four-pointed stars that fly outwards and go out. */
-const STAR_VERTEX = /* glsl */ `
-  attribute vec3 aWay;
-  attribute vec2 aKind;
-  uniform float uAge, uScale;
-  varying float vLight, vTone;
-  void main() {
-    float t = clamp((uAge - aKind.y * 0.12) / (1.0 - aKind.y * 0.12), 0.0, 1.0);
-    float gone = 1.0 - pow(1.0 - t, 3.0);
-    vec3 p = position + aWay * gone;
-    p.y -= 0.5 * t * t;
-    vLight = step(0.001, t) * (1.0 - t * t);
-    vTone = aKind.x;
-    vec4 at = modelViewMatrix * vec4(p, 1.0);
-    gl_Position = projectionMatrix * at;
-    gl_PointSize = uScale * (0.12 + 0.13 * aKind.x) * (0.5 + 0.5 * sin(t * 3.14159)) * (0.8 + 0.2 * sin(t * 26.0 + aKind.x * 20.0)) / -at.z;
-  }`;
-const STAR_FRAGMENT = /* glsl */ `
-  varying float vLight, vTone;
-  void main() {
-    vec2 p = abs((floor(gl_PointCoord * 13.0) + 0.5) / 13.0 * 2.0 - 1.0);
-    float star = sqrt(p.x) + sqrt(p.y);
-    if (star > 1.02) discard;
-    gl_FragColor = vec4(mix(mix(vec3(1.0, 0.62, 0.12), vec3(1.0, 0.8, 0.3), vTone), vec3(1.0, 0.98, 0.86), step(star, 0.8)), vLight);
-    #include <colorspace_fragment>
-  }`;
-
 export class DairyScene {
   /** What was made has landed on its board: 1, then 2 after the bounce. */
   onLand: ((time: 1 | 2) => void) | null = null;
@@ -192,7 +163,7 @@ export class DairyScene {
   private readonly mass: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   private readonly stream: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private readonly line: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
-  private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly stars: StarBurstFx;
   private readonly grains: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly fireLight = new THREE.PointLight('#ff9a3c', 0, 6, 1.4);
   private readonly gauge: { ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture; mesh: THREE.Mesh; drawn: string };
@@ -252,10 +223,12 @@ export class DairyScene {
     this.grains.frustumCulled = false;
     this.gauge = this.buildGauge();
     this.line = this.buildLine();
-    this.stars = this.buildStars();
+    this.stars = new StarBurstFx();
+    this.own(this.stars.points.geometry);
+    this.own(this.stars.points.material);
     this.bench.add(this.line, this.stream, this.grains, this.gauge.mesh);
     this.results = { artisan_cheese: this.buildCheese(), golden_butter: this.buildButter() };
-    this.scene.add(this.stars, ...Object.values(this.results));
+    this.scene.add(this.stars.points, ...Object.values(this.results));
     this.solid(this.scene);
     this.line.castShadow = this.line.receiveShadow = this.mass.castShadow = this.mass.receiveShadow = this.milk.castShadow = this.stream.castShadow = this.gauge.mesh.castShadow = false;
 
@@ -370,42 +343,13 @@ export class DairyScene {
     return line;
   }
 
-  private buildStars() {
-    const geo = this.own(new THREE.BufferGeometry());
-    const [from, way, kind] = [new Float32Array(STARS * 3), new Float32Array(STARS * 3), new Float32Array(STARS * 2)];
-    for (let i = 0; i < STARS; i++) {
-      const a = ((i + hash2(i, 1, 151) * 0.8) / STARS) * Math.PI * 2;
-      const far = 0.49 + hash2(i, 2, 151) * 0.77;
-      from.set([Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95], i * 3);
-      way.set([Math.cos(a) * far, 0.25 + hash2(i, 3, 151) * 0.67, Math.sin(a) * far], i * 3);
-      kind.set([hash2(i, 4, 151), hash2(i, 5, 151)], i * 2);
-    }
-    geo.setAttribute('position', new THREE.BufferAttribute(from, 3));
-    geo.setAttribute('aWay', new THREE.BufferAttribute(way, 3));
-    geo.setAttribute('aKind', new THREE.BufferAttribute(kind, 2));
-    const stars = new THREE.Points(geo, this.own(new THREE.ShaderMaterial({
-      vertexShader: STAR_VERTEX, fragmentShader: STAR_FRAGMENT, uniforms: { uAge: { value: 1 }, uScale: { value: 1 } }, transparent: true, depthWrite: false, depthTest: false,
-    })));
-    stars.frustumCulled = false;
-    stars.renderOrder = 9;
-    stars.visible = false;
-    return stars;
-  }
-
   /** Stars spread out from a height above the stove. */
   private burst(y: number, size: number) {
-    this.stars.position.y = y;
-    this.stars.scale.setScalar(size);
-    this.stars.material.uniforms.uAge.value = 0;
-    this.stars.visible = true;
+    this.stars.play(y, size);
   }
 
   private showStars(dt: number) {
-    const u = this.stars.material.uniforms;
-    if (!this.stars.visible) return;
-    u.uAge.value += dt / STAR_S;
-    u.uScale.value = this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
-    this.stars.visible = u.uAge.value < 1;
+    this.stars.update(dt, starPixelScale(this.canvas.height, this.camera.fov));
   }
 
   /** The lines cut in the curd: red is the cut, green the film of whey beside it. */

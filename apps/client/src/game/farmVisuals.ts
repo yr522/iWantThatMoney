@@ -2,17 +2,13 @@
  * Procedural pixel-art textures for the solaris_farm field (2.5D world sprites only — never used for UI).
  * Pure factory: every call returns a fresh CanvasTexture that the CALLER owns and must dispose().
  *
- * Keys: `farm_floor`, `farm_wall`, `farm_exit_gate`, `soil_untilled`, `soil_tilled`, and crop sprites
- * `crop_growing | crop_needs_water | crop_withered | crop_ready`, optionally with a crop id (`crop_ready:sun_wheat`)
- * so the sprite is tinted with that crop's colour (a bare key uses a neutral green).
+ * Keys are listed at `createFarmFieldTexture`.
  */
 import * as THREE from 'three';
-import { FARM_CROPS, isFarmCropId } from '@moratorium/shared';
 
 type Ctx = CanvasRenderingContext2D;
 
 const OUTLINE = '#17141c';
-const NEUTRAL_CROP = '#6fae4f';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -70,16 +66,6 @@ function pixelArt(w: number, h: number, scale: number, draw: (ctx: Ctx, w: numbe
 function rect(ctx: Ctx, color: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
-}
-
-/** Moves a #rrggbb colour toward black (amount < 0) or white (amount > 0). */
-function shade(hex: string, amount: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const f = (c: number) => Math.max(0, Math.min(255, Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount)));
-  const r = f((n >> 16) & 255);
-  const g = f((n >> 8) & 255);
-  const b = f(n & 255);
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
 }
 
 // ───────────────────────── Field textures ─────────────────────────
@@ -184,94 +170,210 @@ function drawFarmGate(): THREE.CanvasTexture | null {
   return canvas ? toTexture(canvas) : null;
 }
 
-// ───────────────────────── Soil tiles (ground plane) ─────────────────────────
+// ───────────────────────── Soil tiles (ground texture of the 3D mounds) ─────────────────────────
 
-function drawSoil(tilled: boolean): THREE.CanvasTexture | null {
-  const canvas = pixelArt(64, 64, 2, (ctx, w, h) => {
-    const rnd = mulberry32(tilled ? 0x2b91 : 0x6c04);
-    const base = tilled ? '#6b4528' : '#9a7a4e';
-    rect(ctx, shade(base, -0.45), 0, 0, w, h);
-    rect(ctx, base, 1, 1, w - 2, h - 2);
-    if (tilled) {
-      // furrows
-      for (let y = 4; y < h - 3; y += 6) {
-        rect(ctx, '#4d2f18', 3, y, w - 6, 2);
-        rect(ctx, '#85603b', 3, y + 2, w - 6, 1);
-      }
-    } else {
-      // dry, patchy ground with weeds and pebbles
-      for (let i = 0; i < 22; i++) {
-        const x = 2 + Math.floor(rnd() * (w - 5));
-        const y = 2 + Math.floor(rnd() * (h - 5));
-        rect(ctx, rnd() > 0.5 ? '#b09468' : '#82663f', x, y, 2, 1);
-      }
-      for (let i = 0; i < 5; i++) {
-        const x = 3 + Math.floor(rnd() * (w - 8));
-        const y = 3 + Math.floor(rnd() * (h - 8));
-        rect(ctx, '#5f9a43', x, y, 1, 3);
-        rect(ctx, '#7fbf5c', x + 1, y + 1, 1, 2);
-      }
-    }
-  });
-  return canvas ? toTexture(canvas) : null;
+export const SOIL_STAGE_KEYS = ['soil_untilled', 'soil_till_1', 'soil_till_2', 'soil_till_3', 'soil_till_4', 'soil_tilled'] as const;
+
+function mixHex(a: string, b: string, t: number): string {
+  const [na, nb] = [parseInt(a.slice(1), 16), parseInt(b.slice(1), 16)];
+  const ch = (shift: number) => Math.round(((na >> shift) & 255) * (1 - t) + ((nb >> shift) & 255) * t);
+  return `#${((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1)}`;
 }
 
-// ───────────────────────── Crop sprites (upright billboards) ─────────────────────────
+/** Shared by the mesh and the painted highlights, measured from the back left. */
+export function soilRidge(u: number, v: number) {
+  return 0.5 - 0.5 * Math.cos(6 * Math.PI * u + 0.21 * Math.sin(v * 11 + u * 8));
+}
+
+function drawSoil(stage: number): THREE.CanvasTexture | null {
+  const c = makeCanvas(96, 96);
+  if (!c) return null;
+  const { ctx } = c;
+  const rnd = mulberry32(0x6c04);
+  const t = stage / (SOIL_STAGE_KEYS.length - 1);
+  const valley = mixHex('#a48156', '#693929', t);
+  const crest = mixHex('#a48156', '#b87546', t);
+  const tones = Array.from({ length: 21 }, (_, i) => mixHex(valley, crest, i / 20));
+  for (let y = 0; y < 96; y++) {
+    for (let x = 0; x < 96; x++) {
+      const ridge = soilRidge((x + 0.5) / 96, y / 96);
+      const tone = Math.round(18 * ridge + rnd() * 2);
+      rect(ctx, tones[tone], x, y, 1, 1);
+    }
+  }
+  // Broken clods with a dark contact edge, then small specks of damp soil.
+  for (let i = 0; i < 780; i++) {
+    const x = Math.floor(rnd() * 96), y = Math.floor(rnd() * 96);
+    const w = i < 135 ? 2 + Math.floor(rnd() * 4) : 1;
+    const lit = soilRidge(x / 96, y / 96) > 0.73 && stage > 0;
+    rect(ctx, 'rgba(54,23,18,0.35)', x, y, w, w > 1 ? 2 : 1);
+    rect(ctx, lit ? 'rgba(255,206,141,0.56)' : 'rgba(255,213,155,0.28)', x, y - 1, Math.ceil(w * 0.65), 1);
+  }
+  for (let i = 0; i < 15 - stage * 3; i++) {
+    const x = 4 + Math.floor(rnd() * 87), y = 5 + Math.floor(rnd() * 86);
+    rect(ctx, '#594338', x - 1, y + 1, 6, 2);
+    rect(ctx, '#897563', x, y, 4, 2);
+    rect(ctx, '#c4ab88', x + 1, y - 1, 2, 2);
+    if (stage > 2) continue;
+    const gx = (x + 37) % 88 + 3;
+    rect(ctx, '#555029', gx - 2, y + 2, 5, 1);
+    for (const dx of [-1, 0, 1]) {
+      rect(ctx, '#586232', gx + dx, y, 1, 2);
+      rect(ctx, dx ? '#8d9b48' : '#c1bc60', gx + dx * 2, y - 2, 1, 3);
+    }
+  }
+  return toTexture(c.canvas);
+}
+
+function drawFenceWood(): THREE.CanvasTexture | null {
+  const c = makeCanvas(96, 16);
+  if (!c) return null;
+  const { ctx } = c;
+  const rnd = mulberry32(532);
+  rect(ctx, '#b57340', 0, 0, 96, 16);
+  for (let x = 0; x < 96; x++) {
+    const knot = Math.exp(-(((x - 31) / 9) ** 2));
+    for (let y = 2; y < 16; y += 3) {
+      const line = y + Math.round(Math.sin(x / 15 + y) + Math.sign(y - 7) * knot * 2);
+      rect(ctx, rnd() < 0.32 ? '#ac663a' : '#92512e', x, line, 1, 1);
+      if (rnd() < 0.65) rect(ctx, '#d18c50', x, line - 1, 1, 1);
+    }
+  }
+  rect(ctx, '#733d27', 27, 6, 9, 2);
+  rect(ctx, '#e6ab67', 28, 8, 6, 1);
+  rect(ctx, '#edb671', 0, 0, 96, 1);
+  rect(ctx, '#683820', 0, 15, 96, 1);
+  return toTexture(c.canvas);
+}
+
+// ───────────────────────── Crop sprites (upright billboards, a whole clump per tile) ─────────────────────────
 
 type CropKind = 'crop_growing' | 'crop_needs_water' | 'crop_withered' | 'crop_ready';
+export const CROP_SPRITE = { w: 128, h: 112 } as const;
 
-function drawCrop(kind: CropKind, tint: string): THREE.CanvasTexture | null {
-  const canvas = pixelArt(64, 80, 2, (ctx, w, h) => {
-    const cx = w >> 1;
-    const ground = h - 4;
-    rect(ctx, 'rgba(60,36,18,0.55)', cx - 11, ground, 22, 3);
-    const stem = kind === 'crop_withered' ? '#8a7a4a' : kind === 'crop_needs_water' ? '#7aa04a' : '#4f9a46';
-    const leaf = kind === 'crop_withered' ? '#b59f66' : kind === 'crop_needs_water' ? '#9bbd5c' : '#7fcf62';
-    const leafDark = shade(leaf, -0.3);
-    const droop = kind === 'crop_withered' ? 5 : kind === 'crop_needs_water' ? 3 : 0;
+type Palette = readonly [string, string, string, string, string];
+const wheat: Palette = ['#514021', '#986022', '#dc9428', '#ffce50', '#fff19b'];
+const carrot: Palette = ['#692f23', '#a7411d', '#ed7021', '#ffa435', '#ffe390'];
+const berry: Palette = ['#202958', '#3945a4', '#517dfa', '#80dcff', '#e4ffff'];
+const bark: Palette = ['#412638', '#6a3d38', '#995747', '#cf8b58', '#edbe81'];
+const leaves: Palette = ['#233e26', '#306337', '#539539', '#8cc94b', '#d2ed77'];
+const coolLeaves: Palette = ['#142e40', '#1f5352', '#298373', '#55b687', '#a0e3a5'];
+const dry: Palette = ['#4a3026', '#734732', '#966437', '#ba8b53', '#d5b075'];
+const thirsty: Palette = ['#414627', '#65662d', '#89953b', '#b4b755', '#e4d377'];
 
-    // stem
-    rect(ctx, OUTLINE, cx - 2, ground - 22, 4, 22);
-    rect(ctx, stem, cx - 1, ground - 22, 2, 22);
-
-    // leaves (sag when thirsty or dead)
-    for (const side of [-1, 1]) {
-      const lx = cx + side * 5;
-      const ly = ground - 14 + droop;
-      rect(ctx, OUTLINE, lx - 4 + (side > 0 ? 0 : 0), ly - 1, 10, 7);
-      rect(ctx, leaf, lx - 3, ly, 8, 5);
-      rect(ctx, leafDark, lx - 3, ly + 3, 8, 2);
-    }
-    rect(ctx, OUTLINE, cx - 4, ground - 27 + droop, 9, 7);
-    rect(ctx, leaf, cx - 3, ground - 26 + droop, 7, 5);
-
-    if (kind === 'crop_ready') {
-      // ripe produce in the crop's own colour, bright highlight, and a sparkle
-      const hi = shade(tint, 0.45);
-      const lo = shade(tint, -0.35);
-      for (const [px, py] of [[cx - 9, ground - 20], [cx + 3, ground - 22], [cx - 3, ground - 32]] as const) {
-        rect(ctx, OUTLINE, px - 1, py - 1, 9, 9);
-        rect(ctx, tint, px, py, 7, 7);
-        rect(ctx, lo, px, py + 5, 7, 2);
-        rect(ctx, hi, px + 1, py + 1, 2, 2);
+/** Sample a quadratic arc directly on the logical grid, with no anti-aliased edges. */
+function shoot(ctx: Ctx, p: Palette, x: number, y: number, dx: number, dy: number, bend: number, width = 1) {
+  const steps = Math.ceil(Math.abs(dx) + Math.abs(dy) + Math.abs(bend) * 2);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const px = Math.round(x + dx * t * (0.55 + 0.45 * t));
+      const py = Math.round(y + dy * t - 4 * bend * t * (1 - t));
+      const r = Math.round((width - 1) * Math.sin(Math.PI * t));
+      if (!pass) rect(ctx, p[0], px - r - 1, py - 1, r * 2 + 3, 3);
+      else {
+        rect(ctx, p[t < 0.35 ? 1 : 2], px - r, py, r * 2 + 1, 1);
+        rect(ctx, p[t > 0.72 ? 4 : 3], px - r, py, 1, 1);
       }
-      rect(ctx, '#fff8c8', cx + 12, ground - 36, 1, 5);
-      rect(ctx, '#fff8c8', cx + 10, ground - 34, 5, 1);
-    } else if (kind === 'crop_growing') {
-      // a hint of the crop's colour in the buds
-      rect(ctx, tint, cx - 1, ground - 30, 3, 3);
-      rect(ctx, shade(tint, 0.4), cx - 1, ground - 30, 1, 1);
-    } else if (kind === 'crop_needs_water') {
-      // water-drop marker above the plant
-      rect(ctx, OUTLINE, cx - 4, ground - 46, 9, 11);
-      rect(ctx, '#e8f3ff', cx - 3, ground - 45, 7, 9);
-      rect(ctx, '#4a9ee8', cx - 2, ground - 42, 5, 5);
-      rect(ctx, '#4a9ee8', cx - 1, ground - 44, 3, 2);
-      rect(ctx, '#ffffff', cx - 1, ground - 41, 1, 2);
-    } else {
-      // withered: cracked pale marker
-      rect(ctx, '#6b5a36', cx - 7, ground - 3, 14, 2);
-      rect(ctx, '#d8cfae', cx - 5, ground - 31, 1, 4);
+    }
+  }
+}
+
+/** Stepped, top-left lit silhouettes for kernels, roots and fruit. */
+function oval(ctx: Ctx, p: Palette, x: number, y: number, rx: number, ry: number) {
+  for (let j = -ry; j <= ry; j++) {
+    const w = Math.round(rx * Math.sqrt(1 - (j / (ry + 0.25)) ** 2));
+    rect(ctx, p[0], x - w - 1, y + j, w * 2 + 3, 1);
+    rect(ctx, p[1], x - w, y + j, w * 2 + 1, 1);
+    if (j < ry) rect(ctx, p[j < 0 ? 3 : 2], x - w, y + j, Math.max(1, w * 2 - 1), 1);
+  }
+  rect(ctx, p[4], x - Math.floor(rx / 2), y - Math.ceil(ry / 2), Math.ceil(rx / 2), 1);
+}
+
+function drawCrop(kind: CropKind, cropId: string, stage: number): THREE.CanvasTexture | null {
+  const dead = kind === 'crop_withered', limp = kind === 'crop_needs_water', ripe = kind === 'crop_ready';
+  const sprout = kind === 'crop_growing' && stage === 0;
+  const sag = dead ? 1 : limp ? 0.65 : 0;
+  const growth = ripe ? 1 : sprout ? 0.32 : dead ? 0.58 : Math.min(0.91, 0.69 + stage * 0.11);
+  const tree = cropId === 'moon_berry', root = cropId === 'amber_carrot';
+  const green = dead ? dry : limp ? thirsty : tree ? coolLeaves : leaves;
+  const canvas = pixelArt(CROP_SPRITE.w, CROP_SPRITE.h, 2, (ctx) => {
+    const spots = tree ? [[32, 53]] : [[14, 48], [49, 49], [24, 51], [40, 52], [32, 54]];
+    for (const [x, y] of spots) {
+      const r = tree ? 11 : 6;
+      rect(ctx, '#553526', x - r, y - 1, 2 * r, 2);
+      rect(ctx, '#794929', x - r + 2, y - 2, 2 * r - 4, 1);
+    }
+    spots.forEach(([x, y], i) => {
+      const size = growth * [1, 0.93, 0.83, 0.88, 0.73][i];
+      if (tree) {
+        const wood = dead ? dry : bark;
+        const trunk = Math.round(31 * growth * (1 - sag * 0.46));
+        shoot(ctx, wood, x, y - 1, -4, -trunk, 2, sprout ? 1 : 3);
+        const branches = [[-17, 30], [13, 36], [-3, 42], [21, 23], [-20, 19], [3, 22]];
+        for (const [dx, height] of branches) {
+          const bx = x + Math.round(dx * size);
+          const by = y - Math.round(height * size * (1 - sag * 0.61));
+          const start = y - Math.round(trunk * height / 54);
+          shoot(ctx, wood, x - 2, start, bx - x + 2, by - start, 2 + sag * 5, sprout ? 1 : 2);
+          for (const dir of [-1, 1, 0]) {
+            shoot(ctx, green, bx, by, dir * (sprout ? 4 : 7) + 1, (dir ? -3 : -6) + sag * 10, 2, dead ? 1 : 3);
+            if (!sprout && !dead && dir) shoot(ctx, green, bx, by, dir * 6, 4 + sag * 4, 1, 2);
+          }
+          if (ripe) {
+            for (const [ox, oy] of [[-3, 3], [3, 4], [0, 8]]) {
+              oval(ctx, berry, bx + ox, by + oy, 3, 3);
+              rect(ctx, '#acffff', bx + ox - 1, by + oy - 2, 2, 1);
+            }
+          } else if (!sprout && !sag) oval(ctx, berry, bx, by + 2, 1, 1);
+        }
+      } else if (root) {
+        const radius = ripe ? 6 : sprout ? 0 : dead ? 2 : 3;
+        const base = y - radius * 2 - 1;
+        if (radius) {
+          oval(ctx, dead ? dry : carrot, x, y - radius - 1, radius, radius);
+          rect(ctx, dead ? dry[1] : carrot[1], x + 1, y - radius, radius - 1, 1);
+          rect(ctx, '#633a23', x - radius, y - 1, radius * 2, 2);
+        }
+        for (const dir of [-1, 1, -0.5, 0.5, 0]) {
+          const dx = Math.round(dir * size * 11);
+          const dy = -Math.round((27 - 13 * Math.abs(dir)) * size * (1 - 0.9 * sag));
+          shoot(ctx, green, x, base, dx, dy, 3 + sag * 4);
+          for (let j = 2; j <= 5; j++) {
+            const t = j / 5;
+            const px = x + Math.round(dx * t * (0.55 + 0.45 * t));
+            const py = base + Math.round(dy * t - 4 * (3 + sag * 4) * t * (1 - t));
+            for (const side of [-1, 1]) shoot(ctx, green, px, py, side * (sprout ? 2 : 4), -3 + sag * 7, 1, j % 2 + 1);
+          }
+        }
+      } else {
+        for (const dir of [-1, 1, 0]) {
+          const outward = (i === 0 && dir < 0) || (i === 1 && dir > 0);
+          const dx = dir * (sprout ? 3 : outward ? 5 : 7) + (i % 2 ? 1 : -1);
+          const dy = -Math.round((31 - Math.abs(dir) * 6) * size * (1 - sag * 0.75));
+          const stem = ripe ? wheat : green;
+          shoot(ctx, stem, x, y - 1, dx, dy, sag * 7);
+          shoot(ctx, green, x, y - 3, (dir || 1) * size * 12, -size * 14 + sag * 11, 4, 2);
+          if (sprout) continue;
+          const hx = x + dx, hy = y - 1 + dy;
+          const tilt = dir || -1;
+          shoot(ctx, stem, hx, hy, tilt * 3, -12 + sag * 18, 2);
+          for (let j = 0; j < (dead ? 3 : 5); j++) {
+            const kx = hx + Math.round(tilt * j * 0.65);
+            const ky = hy + Math.round(j * (-2 + sag * 3));
+            for (const side of [-1, 1]) oval(ctx, stem, kx + side * 2, ky + (side > 0 ? 1 : 0), 1, 1);
+          }
+        }
+      }
+    });
+    if (limp) {
+      oval(ctx, berry, 32, 13, 3, 3);
+      for (let j = 0; j < 6; j++) rect(ctx, '#80dcff', 32 - (j >> 1), 6 + j, 1 + 2 * (j >> 1), 1);
+    } else if (ripe) {
+      for (const [x, y] of [[12, 11], [46, 5]]) {
+        rect(ctx, '#fff7c9', x, y - 2, 1, 5);
+        rect(ctx, '#fff7c9', x - 2, y, 5, 1);
+      }
     }
   });
   return canvas ? toTexture(canvas) : null;
@@ -279,19 +381,22 @@ function drawCrop(kind: CropKind, tint: string): THREE.CanvasTexture | null {
 
 const CROP_KINDS: readonly string[] = ['crop_growing', 'crop_needs_water', 'crop_withered', 'crop_ready'];
 
+/**
+ * Keys: `fence_wood`, `farm_floor`, `farm_wall`, `farm_exit_gate`, `soil_untilled | soil_till_1..4 | soil_tilled`, and clump sprites
+ * `crop_growing:<cropId>:<stage>`, `crop_needs_water:<cropId>:<stage>`, `crop_ready:<cropId>`, `crop_withered:<cropId>`.
+ */
 export function createFarmFieldTexture(key: string): THREE.CanvasTexture | null {
-  const [base, cropId] = key.split(':');
+  const [base, cropId, stage] = key.split(':');
   switch (base) {
+    case 'fence_wood': return drawFenceWood();
     case 'farm_floor': return drawFarmFloor();
     case 'farm_wall': return drawFarmWall();
     case 'farm_exit_gate': return drawFarmGate();
-    case 'soil_untilled': return drawSoil(false);
-    case 'soil_tilled': return drawSoil(true);
-    default:
-      if (CROP_KINDS.includes(base)) {
-        const tint = cropId && isFarmCropId(cropId) ? FARM_CROPS[cropId].color : NEUTRAL_CROP;
-        return drawCrop(base as CropKind, tint);
-      }
+    default: {
+      const soil = SOIL_STAGE_KEYS.indexOf(base as (typeof SOIL_STAGE_KEYS)[number]);
+      if (soil >= 0) return drawSoil(soil);
+      if (CROP_KINDS.includes(base)) return drawCrop(base as CropKind, cropId ?? '', Number(stage) || 0);
       return null;
+    }
   }
 }

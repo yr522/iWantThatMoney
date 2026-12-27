@@ -80,6 +80,8 @@ const farmBody = z.object({
   expectedPrice: z.number().int().min(0).optional(),
 });
 
+const wellBody = z.object({ ...playing, actionId: z.uuid() });
+
 const ranchAction = { ...playing, actionId: z.uuid() };
 const ranchBodies = {
   buy: z.object({ ...ranchAction, species: z.string().max(20), name: z.string().max(40), expectedPrice: z.number().int().min(0) }),
@@ -337,9 +339,15 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
       const body = parse(farmBody, req.body);
       refuseWhileHunting(body.playId, 'farm');
       const out = await farm[action](db, readSessionCookie(config, req), body);
-      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice });
+      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice, waterLeft: out.waterLeft, tillResult: out.tillResult });
     }));
   }
+  app.post('/api/farm/well', route(async (req, res) => {
+    const body = parse(wellBody, req.body);
+    refuseWhileHunting(body.playId, 'farm');
+    const out = await farm.well(db, readSessionCookie(config, req), body);
+    res.json({ ...toClient(out.character), waterLeft: out.waterLeft });
+  }));
 
   // Ranch (docs/35-ranch-design.md). The ranch itself comes over the plaza connection; these are the writes that are stored.
   const { ranch } = plaza;

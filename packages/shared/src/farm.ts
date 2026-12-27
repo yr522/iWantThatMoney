@@ -7,7 +7,11 @@ import { FARM_PLOT_SPOTS } from './fieldMaps/index.js';
 import { getFarmingLevelEffects, type LifeMaterialId } from './life.js';
 
 export const FARM_MAX_PLOTS_PER_PLAYER = 4;
-export const FARM_TILES_PER_PLOT = 4;
+export const FARM_TILES_PER_PLOT = 9;
+/** Successful tilling hits that fully till one tile. */
+export const FARM_TILL_HITS_REQUIRED = 5;
+/** Waterings one trip to the well fills the can for. */
+export const FARM_WATER_CAN_CAPACITY = 3;
 /** A tile is shown as one tile but harvested as if this many seeds had been planted. */
 export const FARM_VIRTUAL_SLOTS_PER_TILE = 6;
 /** Price of the 1st, 2nd, 3rd, 4th plot a player buys (gold). Provisional. */
@@ -41,25 +45,29 @@ export interface FarmCropDef {
   baseYield: number;
   lifeExp: number;
   color: string;
+  /** Cannot be planted any more; the data stays so existing crops and records still resolve. */
+  disabled?: boolean;
 }
 
 export const FARM_CROPS = {
   sun_wheat: {
-    id: 'sun_wheat', name: '햇밀', seedPrice: 30, stages: 3, stageMs: 10 * MIN_MS, waterGraceMs: 6 * HOUR_MS,
+    id: 'sun_wheat', name: '햇밀', seedPrice: 30, stages: 3, stageMs: 100_000, waterGraceMs: 6 * HOUR_MS,
     materialId: 'wheat_grain', baseYield: 2, lifeExp: 20, color: '#E3B94E',
   },
   amber_carrot: {
-    id: 'amber_carrot', name: '호박당근', seedPrice: 90, stages: 3, stageMs: 20 * MIN_MS, waterGraceMs: 8 * HOUR_MS,
+    id: 'amber_carrot', name: '호박당근', seedPrice: 90, stages: 3, stageMs: 150_000, waterGraceMs: 8 * HOUR_MS,
     materialId: 'amber_carrot', baseYield: 2, lifeExp: 35, color: '#E57C3C',
   },
   moon_berry: {
     id: 'moon_berry', name: '달빛 열매나무', seedPrice: 250, stages: 4, stageMs: 30 * MIN_MS, waterGraceMs: 12 * HOUR_MS,
-    materialId: 'moon_berry', baseYield: 1, lifeExp: 60, color: '#7C93E8',
+    materialId: 'moon_berry', baseYield: 1, lifeExp: 60, color: '#7C93E8', disabled: true,
   },
 } as const satisfies Record<string, FarmCropDef>;
 
 export type FarmCropId = keyof typeof FARM_CROPS;
 export const FARM_CROP_IDS = Object.keys(FARM_CROPS) as FarmCropId[];
+/** Crops a player may plant now. */
+export const PLANTABLE_FARM_CROP_IDS = FARM_CROP_IDS.filter((id) => !(FARM_CROPS[id] as FarmCropDef).disabled);
 
 export function isFarmCropId(v: unknown): v is FarmCropId {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(FARM_CROPS, v);
@@ -81,10 +89,10 @@ export interface FarmTileGradeDef {
 }
 
 export const FARM_TILE_GRADES: readonly FarmTileGradeDef[] = [
-  { grade: 0, name: '보통', yieldPermille: 1000, upgradeChance: 0.25, pityStep: 0.05, pityCap: 6 },
-  { grade: 1, name: '양호', yieldPermille: 1250, upgradeChance: 0.15, pityStep: 0.03, pityCap: 10 },
-  { grade: 2, name: '우수', yieldPermille: 1500, upgradeChance: 0.08, pityStep: 0.02, pityCap: 15 },
-  { grade: 3, name: '명당', yieldPermille: 2000, upgradeChance: 0.04, pityStep: 0.01, pityCap: 25 },
+  { grade: 0, name: '보통', yieldPermille: 1000, upgradeChance: 0.06, pityStep: 0.01, pityCap: 30 },
+  { grade: 1, name: '양호', yieldPermille: 1250, upgradeChance: 0.035, pityStep: 0.006, pityCap: 50 },
+  { grade: 2, name: '우수', yieldPermille: 1500, upgradeChance: 0.018, pityStep: 0.004, pityCap: 75 },
+  { grade: 3, name: '명당', yieldPermille: 2000, upgradeChance: 0.009, pityStep: 0.002, pityCap: 125 },
   { grade: 4, name: '대명당', yieldPermille: 2500, upgradeChance: 0, pityStep: 0, pityCap: 0 },
 ];
 export const FARM_MAX_TILE_GRADE = FARM_TILE_GRADES.length - 1;
@@ -178,6 +186,8 @@ export function computeFarmHarvestExp(cropId: string, grade: number): number {
 /** Timestamps are epoch milliseconds. */
 export interface FarmTileInput {
   tilled: boolean;
+  /** Tilling hits so far (0..FARM_TILL_HITS_REQUIRED). Defaults to full when `tilled`, else 0. */
+  tillProgress?: number;
   cropId: string | null;
   plantedAt: number | null;
   lastWateredAt: number | null;
@@ -188,6 +198,8 @@ export type FarmTileStatus = 'untilled' | 'tilled' | 'growing' | 'needs_water' |
 
 export interface FarmTileState {
   status: FarmTileStatus;
+  /** Tilling hits so far, 0..FARM_TILL_HITS_REQUIRED. */
+  tillProgress: number;
   /** 0-based growth stage shown on screen. */
   stage: number;
   totalStages: number;
@@ -199,7 +211,7 @@ export interface FarmTileState {
   witherAtMs: number | null;
 }
 
-const EMPTY_STATE: FarmTileState = { status: 'untilled', stage: 0, totalStages: 0, readyAtMs: null, nextEventAtMs: null, witherAtMs: null };
+const EMPTY_STATE: FarmTileState = { status: 'untilled', tillProgress: 0, stage: 0, totalStages: 0, readyAtMs: null, nextEventAtMs: null, witherAtMs: null };
 
 /**
  * Where a crop is, computed from stored timestamps only. Stage k starts at the k-th watering (stage 0 at planting)
@@ -207,16 +219,19 @@ const EMPTY_STATE: FarmTileState = { status: 'untilled', stage: 0, totalStages: 
  * The final stage needs no water and ends in `ready`.
  */
 export function evaluateFarmTileState(tile: FarmTileInput, nowMs: number): FarmTileState {
-  if (!tile.tilled) return EMPTY_STATE;
-  if (!tile.cropId || tile.plantedAt == null) return { ...EMPTY_STATE, status: 'tilled' };
-  if (!isFarmCropId(tile.cropId)) return { ...EMPTY_STATE, status: 'withered', witherAtMs: tile.plantedAt };
+  const raw = tile.tillProgress ?? (tile.tilled ? FARM_TILL_HITS_REQUIRED : 0);
+  const tillProgress = Math.max(0, Math.min(FARM_TILL_HITS_REQUIRED, Math.floor(Number.isFinite(raw) ? raw : 0)));
+  if (!tile.tilled) return { ...EMPTY_STATE, tillProgress };
+  const done = { ...EMPTY_STATE, tillProgress: FARM_TILL_HITS_REQUIRED };
+  if (!tile.cropId || tile.plantedAt == null) return { ...done, status: 'tilled' };
+  if (!isFarmCropId(tile.cropId)) return { ...done, status: 'withered', witherAtMs: tile.plantedAt };
 
   const crop: FarmCropDef = FARM_CROPS[tile.cropId];
   const lastStage = crop.stages - 1;
   const waters = Math.max(0, Math.min(lastStage, Math.floor(tile.waterCount) || 0));
   const stageStart = waters === 0 ? tile.plantedAt : (tile.lastWateredAt ?? tile.plantedAt);
   const stageEnd = stageStart + crop.stageMs;
-  const base = { stage: waters, totalStages: crop.stages };
+  const base = { stage: waters, totalStages: crop.stages, tillProgress: FARM_TILL_HITS_REQUIRED };
 
   if (waters >= lastStage) {
     // Last stage: nothing left to water.

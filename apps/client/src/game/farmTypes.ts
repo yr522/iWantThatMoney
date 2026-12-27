@@ -1,10 +1,11 @@
 import type { CharacterProfile, FarmTileState } from '@moratorium/shared';
 
 /** Wire shapes of /api/farm/* (mirrors apps/server/src/private/farm.ts). */
-export type FarmActionName = 'buy' | 'till' | 'plant' | 'water' | 'harvest';
+export type FarmActionName = 'buy' | 'till' | 'plant' | 'water' | 'harvest' | 'well';
 
 export interface FarmActionBody {
-  plotIndex: number;
+  /** Not needed by `well`, which touches no plot. */
+  plotIndex?: number;
   tileIndex?: number;
   cropId?: string;
   /** `buy` only: the price the player saw; the server refuses with `price_changed` if it moved. */
@@ -30,6 +31,9 @@ export interface FarmStateView {
   serverNow: number;
   myPlotCount: number;
   nextPlotPrice: number | null;
+  /** Waterings left in the viewer's can, and the most it holds. */
+  waterLeft: number;
+  waterCap: number;
   plots: FarmPlotView[];
 }
 
@@ -40,8 +44,21 @@ export interface FarmHarvestResult {
   exp: number;
 }
 
+/** One tilling hit: where the tile is now and whether its grade rose. */
+export interface FarmTillResult {
+  tillProgress: number;
+  completed: boolean;
+  upgraded: boolean;
+  newGrade: number;
+}
+
 export interface FarmActionResult {
-  plot: FarmPlotView;
+  /** Absent after `well`. */
+  plot?: FarmPlotView;
+  /** Present after `water` and `well`. */
+  waterLeft?: number;
+  /** Present after `till`. */
+  tillResult?: FarmTillResult;
   /** Neighbour watering: Life EXP granted. */
   helperExp?: number;
   /** Present after `harvest`. */

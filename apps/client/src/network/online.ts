@@ -8,7 +8,7 @@ import {
   type StarterClassId,
 } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
-import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView } from '../game/farmTypes';
+import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView, FarmTillResult } from '../game/farmTypes';
 import type { RanchActionBody, RanchActionName, RanchReply } from '../game/ranchTypes';
 import { api, isTransient, RequestError } from './api';
 import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQueue';
@@ -50,11 +50,14 @@ export interface MailClaimOutcome {
 export interface FarmOutcome {
   profile: CharacterProfile;
   quests?: QuestState;
-  plot: FarmPlotView;
+  /** Absent after `well`. */
+  plot?: FarmPlotView;
   helperExp?: number;
   harvest?: FarmHarvestResult;
   myPlotCount?: number;
   nextPlotPrice?: number | null;
+  waterLeft?: number;
+  tillResult?: FarmTillResult;
 }
 
 export interface OnlineStart {
@@ -404,14 +407,14 @@ export class OnlineSession implements ArtServer {
     // One id per call, made before the queue: a queue retry resends the same id and the server answers it only once.
     const actionId = crypto.randomUUID();
     return this.exclusive(async () => {
-      const r = await api<ServerCharacter & { plot: FarmPlotView; helperExp?: number; harvest?: FarmHarvestResult; myPlotCount?: number; nextPlotPrice?: number | null }>(
+      const r = await api<ServerCharacter & { plot?: FarmPlotView; helperExp?: number; harvest?: FarmHarvestResult; myPlotCount?: number; nextPlotPrice?: number | null; waterLeft?: number; tillResult?: FarmTillResult }>(
         `/api/farm/${action}`,
         { playId: this.playId, ...body, actionId },
         20_000,
       );
       return {
         version: r.version,
-        result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice },
+        result: { profile: r.profile, quests: r.quests, plot: r.plot, helperExp: r.helperExp, harvest: r.harvest, myPlotCount: r.myPlotCount, nextPlotPrice: r.nextPlotPrice, waterLeft: r.waterLeft, tillResult: r.tillResult },
       };
     });
   }

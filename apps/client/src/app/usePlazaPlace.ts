@@ -7,6 +7,7 @@ import type { PlazaSceneController } from '../game/plazaSceneTypes';
 import { PlazaNetworkClient, type PlaceTransitionMeta } from '../network/plazaClient';
 import type { InnStay } from '../components/PlazaHUD';
 import type { GameCore } from './core';
+import { staysOnMove } from './useChatLog';
 
 const FIELD_ENTRY_NOTICE: Record<FieldMapId, string> = {
   solaris_plaza: '빌린 낮의 광장으로 돌아왔어요.',
@@ -79,7 +80,7 @@ export function usePlazaPlace(
       setActiveFieldId(incomingFieldId);
       setMiningHud(null);
       setFishingHud(null);
-      setChats((prev) => prev.filter((c) => c.system));
+      setChats((prev) => prev.filter(staysOnMove));
       setSelectedPlayer(null);
       setPhotoMode(false);
       addNotice(FIELD_ENTRY_NOTICE[incomingFieldId]);
@@ -128,7 +129,7 @@ export function usePlazaPlace(
     setActiveFieldId(fieldId);
     setMiningHud(null);
     setFishingHud(null);
-    setChats((prev) => prev.filter((c) => c.system));
+    setChats((prev) => prev.filter(staysOnMove));
     addNotice(FIELD_ENTRY_NOTICE[fieldId]);
   };
 
@@ -141,7 +142,7 @@ export function usePlazaPlace(
     setActiveFieldId('solaris_plaza');
     setMiningHud(null);
     setFishingHud(null);
-    setChats((prev) => prev.filter((c) => c.system));
+    setChats((prev) => prev.filter(staysOnMove));
     addNotice(FIELD_ENTRY_NOTICE.solaris_plaza);
   };
 

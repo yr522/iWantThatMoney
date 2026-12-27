@@ -9,7 +9,8 @@ import {
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
 import { ensureFarmPlotsInitialized, forgetOldFarmActions, sweepFarm } from '../src/private/farm.js';
-import { accounts, characterArt, characters, farmActions, farmPlots, farmTiles, innRentals, invites, letters, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { accounts, characterArt, characters, farmActions, farmPlots, farmTiles, gmActions, innRentals, invites, letters, notices, raidRecords, reports, sessions } from '../src/private/db/schema.js';
+import { listGmActions, listGms, setGm } from '../src/private/gm.js';
 import { listReports } from '../src/private/reports.js';
 import { parseProfile } from '../src/private/profileSchema.js';
 import { startServer } from '../src/private/server.js';
@@ -3118,5 +3119,164 @@ describe('class reselect (2026-12-25 class change)', () => {
     assert.equal(parseProfile({ ...base, classRemakeVersion: CLASS_REMAKE_VERSION }).ok, true);
     for (const bad of [-1, 1.5, 'one']) assert.equal(parseProfile({ ...base, classRemakeVersion: bad }).ok, false, String(bad));
     assert.equal(parseProfile({ ...base, classId: 'paladin' }).ok, false);
+  });
+});
+
+describe('GMs, notices and the megaphone', () => {
+  beforeEach(reset);
+  const key = () => crypto.randomUUID();
+  const accountOf = async (nickname: string) => (await server.db.select().from(characters).where(eq(characters.nickname, nickname)))[0].accountId!;
+  const post = (p: { cookie: string }, path: string, body: object) => call(`/api/gm/${path}`, { cookie: p.cookie, body });
+  const text = { title: '점검 안내', body: '밤 12시에\n점검해요 <script>alert(1)</script>', pinned: false };
+
+  async function newGm(nickname: string) {
+    const p = await newPlayer(nickname);
+    const code = await setGm(server.db, await accountOf(nickname), true);
+    const back = await call('/api/auth/recover', { body: { code } });
+    const started = await call('/api/play/start', { cookie: back.cookie!, body: {} });
+    assert.equal(started.body.gm, true);
+    return { ...p, old: p.cookie, oldCode: p.recoveryCode, cookie: back.cookie!, recoveryCode: back.body.recoveryCode as string, playId: started.body.playId as string };
+  }
+
+  it('gives the role only through a new sign-in and takes it away at once', async () => {
+    const gm = await newGm('지기');
+    assert.equal((await call('/api/me', { cookie: gm.old })).status, 401);
+    assert.equal((await call('/api/auth/recover', { body: { code: gm.oldCode } })).status, 403);
+    const id = await accountOf('지기');
+    assert.equal(await setGm(server.db, id, true), null);
+    assert.equal((await call('/api/me', { cookie: gm.cookie })).status, 200);
+    assert.deepEqual((await listGms(server.db)).map((g) => g.nickname), ['지기']);
+
+    const code = await setGm(server.db, id, false);
+    assert.equal((await post(gm, 'megaphone', { playId: gm.playId, requestId: key(), text: '안녕' })).status, 401);
+    const back = await call('/api/auth/recover', { body: { code } });
+    const started = await call('/api/play/start', { cookie: back.cookie!, body: {} });
+    assert.equal(started.body.gm, false);
+    assert.equal((await post({ cookie: back.cookie! }, 'megaphone', { playId: started.body.playId, requestId: key(), text: '안녕' })).status, 404);
+    const log = await listGmActions(server.db, 10);
+    assert.deepEqual(log.map((a) => a.action), ['gm_remove', 'gm_add']);
+    assert.ok(!JSON.stringify(log).includes(code!));
+    await assert.rejects(setGm(server.db, key(), true), /no such account/);
+  });
+
+  it('blocking ends the role for good', async () => {
+    const gm = await newGm('지기');
+    const id = await accountOf('지기');
+    await setBlocked(server.db, id, true, MAX_PLAYERS);
+    await assert.rejects(setGm(server.db, id, true), /blocked/);
+    await setBlocked(server.db, id, false, MAX_PLAYERS);
+    assert.equal((await call('/api/me', { cookie: gm.cookie })).status, 401);
+    assert.equal((await listGms(server.db)).length, 0);
+    assert.equal((await listGmActions(server.db, 1))[0].action, 'gm_blocked');
+  });
+
+  it('refuses everyone else on every GM route', async () => {
+    const gm = await newGm('지기');
+    const p = await newPlayer('손님');
+    const playId = await play(p.cookie);
+    const routes: Array<[string, object]> = [
+      ['megaphone', { text: '안녕' }], ['notices/create', text], ['notices/update', { ...text, no: 1, version: 1 }], ['notices/remove', { no: 1, version: 1 }],
+    ];
+    for (const [path, body] of routes) {
+      assert.equal((await post(p, path, { ...body, playId, requestId: key() })).status, 404, path);
+      assert.equal((await call(`/api/gm/${path}`, { body: { ...body, playId, requestId: key() } })).status, 401, path);
+      assert.equal((await post(gm, path, { ...body, playId: key(), requestId: key() })).body.error, 'replaced', path);
+      assert.equal((await post(gm, path, { ...body, playId: gm.playId })).status, 400, path);
+    }
+    assert.equal((await call('/api/notices')).status, 401);
+    assert.equal((await server.db.select().from(gmActions).where(eq(gmActions.actor, 'gm'))).length, 0);
+  });
+
+  it('shows everyone who the GM is, also after a new name, and nobody else can claim it', async () => {
+    const gm = await newGm('지기');
+    const faker = await newPlayer('손님');
+    await server.db.update(characters).set({ profile: sql`profile || '{"gm":true}'::jsonb` }).where(eq(characters.nickname, '손님'));
+    const fake = await connect(faker.cookie, await play(faker.cookie));
+    const own = await connect(gm.cookie, gm.playId);
+    const seen = (c: typeof own, id: string) => c.messages.flatMap((m) => [m.player, ...(Array.isArray(m.players) ? m.players : [])]).filter((x) => x?.id === id);
+    const [gmId, fakeId] = [gm.character.profile.id, faker.character.profile.id];
+    await until(() => seen(fake, gmId).length > 0 && seen(own, fakeId).length > 0);
+    assert.ok(seen(fake, gmId).every((x) => x.gm === true));
+    assert.ok(seen(own, fakeId).every((x) => x.gm === undefined));
+
+    const renamed = await call('/api/character/rename', { cookie: gm.cookie, body: { playId: gm.playId, nickname: '새이름' } });
+    assert.equal(renamed.status, 200);
+    await until(() => seen(fake, gmId).some((x) => x.nickname === '새이름'));
+    assert.equal(seen(fake, gmId).at(-1).gm, true);
+    assert.deepEqual((await listGms(server.db)).map((g) => g.nickname), ['새이름']);
+  });
+
+  it('the megaphone reaches every channel and those who blocked the GM, once per request', async () => {
+    const gm = await newGm('지기');
+    const [near, far] = [await newPlayer('가까이'), await newPlayer('멀리')];
+    await server.db.update(characters).set({ profile: sql`profile || ${JSON.stringify({ blockedIds: [gm.character.profile.id] })}::jsonb` }).where(eq(characters.nickname, '멀리'));
+    const a = await connect(near.cookie, await play(near.cookie));
+    const b = await connect(far.cookie, await play(far.cookie), {}, 0, 3);
+    const own = await connect(gm.cookie, gm.playId);
+    const body = { playId: gm.playId, requestId: key(), text: '  곧 점검해요: 5분 뒤!  ' };
+    const [one, two] = await Promise.all([post(gm, 'megaphone', body), post(gm, 'megaphone', body)]);
+    assert.equal(one.status, 200);
+    assert.deepEqual(one.body, two.body);
+    await until(() => [a, b, own].every((s) => s.of('megaphone').length > 0));
+    await wait(80);
+    for (const s of [a, b, own]) assert.deepEqual(s.of('megaphone'), [{ type: 'megaphone', id: body.requestId, name: '지기', text: '곧 점검해요: 5분 뒤!' }]);
+    assert.equal((await post(gm, 'megaphone', { ...body, text: '다른 말' })).body.error, 'request_id_reused');
+    // Nobody can set it off, or fake it, over the socket.
+    a.tell({ type: 'megaphone', text: '가짜' });
+    a.tell({ type: 'chat', text: '채팅', megaphone: true });
+    await until(() => own.of('chat').length > 0);
+    assert.equal(own.of('chat')[0].message.megaphone, undefined);
+    assert.equal(own.of('megaphone').length, 1);
+    for (const bad of ['', '   ', '두\n줄', '\u202e거꾸로', '가'.repeat(51)]) assert.equal((await post(gm, 'megaphone', { ...body, requestId: key(), text: bad })).status, 400, JSON.stringify(bad));
+  });
+
+  it('limits new calls, but still answers a repeated one', async () => {
+    const gm = await newGm('지기');
+    const say = (requestId: string) => post(gm, 'megaphone', { playId: gm.playId, requestId, text: '안녕' });
+    const first = key();
+    assert.deepEqual([(await say(first)).status, (await say(key())).status, (await say(key())).status, (await say(key())).status], [200, 200, 200, 429]);
+    assert.equal((await say(first)).status, 200);
+  });
+
+  it('notices are listed as written, pinned first, and told to everyone', async () => {
+    const gm = await newGm('지기');
+    const p = await newPlayer('손님');
+    const socket = await connect(p.cookie, await play(p.cookie));
+    const make = (over: object) => post(gm, 'notices/create', { ...text, ...over, playId: gm.playId, requestId: key() });
+    const pinned = (await make({ title: '고정', pinned: true })).body;
+    const plain = (await make({})).body;
+    await until(() => socket.of('notice').length === 2);
+    const list = async () => (await call('/api/notices', { cookie: p.cookie })).body.notices;
+    assert.deepEqual((await list()).map((n: { no: number }) => n.no), [pinned.no, plain.no]);
+    assert.equal((await list())[1].body, text.body);
+    assert.ok(!('authorId' in (await list())[0]));
+
+    const removal = { playId: gm.playId, requestId: key(), no: pinned.no, version: 1 };
+    assert.equal((await post(gm, 'notices/remove', removal)).status, 200);
+    assert.deepEqual((await post(gm, 'notices/remove', removal)).body, { no: pinned.no });
+    assert.deepEqual((await list()).map((n: { no: number }) => n.no), [plain.no]);
+    assert.equal((await post(gm, 'notices/update', { ...text, playId: gm.playId, requestId: key(), no: pinned.no, version: 2 })).body.error, 'notice_conflict');
+    assert.equal((await server.db.select().from(notices)).length, 2);
+    for (const bad of [{ title: ' ' }, { body: '' }, { title: '가'.repeat(41) }, { body: '가'.repeat(2001) }, { body: '\u202e' }]) assert.equal((await make(bad)).status, 400);
+  });
+
+  it('two GMs changing one notice at once: one wins, the other is told and plays on', async () => {
+    const [a, b] = [await newGm('지기'), await newGm('둘째')];
+    const made = (await post(a, 'notices/create', { ...text, playId: a.playId, requestId: key() })).body;
+    const change = (gm: typeof a, title: string) => post(gm, 'notices/update', { ...text, title, playId: gm.playId, requestId: key(), no: made.no, version: 1 });
+    const results = await Promise.all([change(a, '하나'), change(b, '둘')]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+    assert.equal(results.find((r) => r.status === 400)!.body.error, 'notice_conflict');
+    const won = results.find((r) => r.status === 200)!.body;
+    assert.equal(won.version, 2);
+    assert.ok(won.updatedAt);
+  });
+
+  it('keeps names that look official from everyone', async () => {
+    const p = await newPlayer('손님');
+    const playId = await play(p.cookie);
+    const rename = (nickname: string) => call('/api/character/rename', { cookie: p.cookie, body: { playId, nickname } });
+    for (const bad of ['GM', 'g m', 'GM 세라', 'ＧＭ세라', 'SuperGM', '공식운영자', '운영 자', '관리자1']) assert.equal((await rename(bad)).body.error, 'invalid_nickname', bad);
+    for (const fine of ['Sigma', 'Big M', '운영']) assert.equal((await rename(fine)).status, 200, fine);
   });
 });

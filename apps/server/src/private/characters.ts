@@ -3,7 +3,7 @@ import {
   KILL_SUMMARIES_MAX, applyClassReselect, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
   type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark, type StarterClassId,
 } from '@moratorium/shared';
-import { ApiError, normalizeNickname, withLockedSession, type Character, type Tx } from './accounts.js';
+import { ApiError, newNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
 import { characters, type StoredProfile } from './db/schema.js';
 
@@ -126,9 +126,8 @@ export function saveCharacter(db: Database, token: string | undefined, req: Save
   });
 }
 
-export function renameCharacter(db: Database, token: string | undefined, playId: string, raw: string): Promise<Character> {
-  const name = normalizeNickname(raw);
-  if (!name) throw new ApiError(400, 'invalid_nickname', '닉네임은 한글·영문·숫자 2~12자로 정해 주세요.');
+export async function renameCharacter(db: Database, token: string | undefined, playId: string, raw: string): Promise<Character> {
+  const name = newNickname(raw);
   return withActivePlay(db, token, playId, async (tx, current) => {
     const [taken] = await tx.select({ id: characters.id }).from(characters).where(eq(characters.nicknameKey, name.key));
     if (taken && taken.id !== current.id) throw nicknameTaken();

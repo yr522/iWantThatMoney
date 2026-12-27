@@ -140,9 +140,9 @@ type Visible = Pick<Character, 'id' | 'nickname' | 'profile'>;
 
 export type Plaza = ReturnType<typeof createPlaza>;
 
-function snapshotOf(c: Visible): PlazaPlayerSnapshot {
+function snapshotOf(c: Visible, gm: boolean): PlazaPlayerSnapshot {
   const profile = { ...c.profile, id: c.id, nickname: c.nickname };
-  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined })!;
+  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined, gm })!;
 }
 
 /** Without fields that are undefined, which nobody receives. */
@@ -736,11 +736,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     return limits;
   }
 
-  function admit(entrant: Entrant, character: Character) {
+  function admit(entrant: Entrant, character: Character, gm: boolean) {
     const { ws } = entrant;
     const id = character.id;
     const previous = players.get(id);
-    const snapshot = snapshotOf(character);
+    const snapshot = snapshotOf(character, gm);
     // A room whose time ran out meanwhile leads back to the plaza.
     const place = inn.get(entrant.place) ? entrant.place : 0;
     const target: PlaceTarget = { place, fieldMode: entrant.fieldMode, fieldId: entrant.fieldId, mapVersion: entrant.mapVersion };
@@ -952,7 +952,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       // plaza, so it cannot join a party or start or pick up a hunt with the old class.
       if (found.character.classReselectPending) return void ws.close(CLOSE_CODES.class_reselect, 'class_reselect');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
-      admit(entrant, found.character);
+      admit(entrant, found.character, found.role === 'gm');
     } catch {
       entering.delete(entrant);
       ws.close(1011);
@@ -1055,7 +1055,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     const before = p.snapshot;
     const { no, x, y, facing, moving, emote } = p.snapshot;
-    p.snapshot = { ...snapshotOf(character), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
+    p.snapshot = { ...snapshotOf(character, before.gm === true), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
     p.stats = statsOf(character);
     p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
@@ -1073,6 +1073,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     attach,
     refresh,
     notify,
+    /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */
+    announce: broadcast,
     disconnect,
     /** The character was deleted: ends its hunt and connections and empties its inn room. */
     characterDeleted(accountId: string, characterId: string) {

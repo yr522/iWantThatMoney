@@ -15,6 +15,7 @@ import { deleteCharacter } from './characterDeletion.js';
 import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
+import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
@@ -59,6 +60,16 @@ const sendBody = z.object({
     items: z.array(z.object({ key: z.string().max(160), qty: z.number().int().min(1) })).max(5),
   }),
 });
+
+const gmRequest = { ...playing, requestId: z.uuid() };
+const megaphoneBody = z.object({ ...gmRequest, text: z.string().max(400) });
+const noticeText = { title: z.string().max(200), body: z.string().max(4000), pinned: z.boolean() };
+const noticeTarget = { no: z.number().int().min(1).max(2_147_483_647), version: z.number().int().min(1).max(2_147_483_646) };
+const noticeBodies = {
+  create: z.object({ ...gmRequest, ...noticeText }),
+  update: z.object({ ...gmRequest, ...noticeTarget, ...noticeText }),
+  remove: z.object({ ...gmRequest, ...noticeTarget }),
+};
 
 const farmBody = z.object({
   ...playing,
@@ -183,7 +194,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { playId, accountId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
     plaza.disconnect(accountId, 'replaced', playId);
-    res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id) });
+    res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
   }));
 
   app.post('/api/character/save', route(async (req, res) => {
@@ -290,6 +301,28 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     refuseWhileHunting(body.playId, 'claimMail');
     sendMail(res, await removeLetter(db, readSessionCookie(config, req), body));
   }));
+
+  // Notices and GMs (docs/36-gm-account-plan.md). Others are told only after the change is stored, and once.
+  app.get('/api/notices', route(async (req, res) => {
+    await requireSession(req);
+    res.json({ notices: await listNotices(db) });
+  }));
+  const megaphone = createMegaphone();
+  app.post('/api/gm/megaphone', route(async (req, res) => {
+    const { answer, fresh } = await megaphone(db, readSessionCookie(config, req), parse(megaphoneBody, req.body));
+    if (fresh) plaza.announce({ type: 'megaphone', ...answer });
+    res.json(answer);
+  }));
+  const noticeRoute = <A extends keyof typeof noticeBodies>(
+    action: A, run: (token: string | undefined, body: z.infer<(typeof noticeBodies)[A]>) => Promise<{ answer: object; fresh: boolean }>,
+  ) => app.post(`/api/gm/notices/${action}`, route(async (req, res) => {
+    const { answer, fresh } = await run(readSessionCookie(config, req), parse(noticeBodies[action] as unknown as z.ZodType<z.infer<(typeof noticeBodies)[A]>>, req.body));
+    if (fresh) plaza.announce({ type: 'notice' });
+    res.json(answer);
+  }));
+  noticeRoute('create', (token, body) => createNotice(db, token, body));
+  noticeRoute('update', (token, body) => updateNotice(db, token, body));
+  noticeRoute('remove', (token, body) => removeNotice(db, token, body));
 
   // Farm (docs/26-farm-design.md). Like every other route here it lives under /api.
   const farm = createFarm();

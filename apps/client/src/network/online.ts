@@ -4,7 +4,7 @@
  */
 import {
   classReselectedElsewhereNotice,
-  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
+  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type MegaphoneCall, type Notice, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
@@ -75,6 +75,12 @@ export interface ReselectOutcome {
   /** The choice had already been made with another class (an earlier try whose answer got lost); says which. */
   notice?: string;
 }
+
+/** What a GM writes in a notice. */
+export type NoticeText = Pick<Notice, 'title' | 'body' | 'pinned'>;
+
+/** Waits before asking again whether a GM's request got through. */
+const GM_RETRY_MS = [1500, 4000];
 
 const UNSAVED_KEY = 'moratorium_online_unsaved:';
 const CONFLICT_KEY = 'moratorium_online_conflict:';
@@ -157,6 +163,8 @@ export class OnlineSession implements ArtServer {
   private readonly queue: SaveQueue<SaveData>;
   private mailChanges = 0;
   private lettersRequest = 0;
+  /** Only decides which buttons are shown; the server checks every request itself. */
+  gm = false;
 
   private constructor(
     private readonly characterId: string,
@@ -187,7 +195,7 @@ export class OnlineSession implements ArtServer {
   }
 
   private static async takeOver(upgrade: (p: CharacterProfile) => CharacterProfile): Promise<OnlineStart> {
-    const started = await api<{ playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[] }>('/api/play/start', {});
+    const started = await api<{ playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[]; gm?: boolean }>('/api/play/start', {});
     const { playId } = started;
     let { character, letters } = started;
     // Read before a resumed save may stand in for the character below; only the server changes it.
@@ -228,6 +236,7 @@ export class OnlineSession implements ArtServer {
         notices.push('이 기기에 저장하지 못한 기록은 서버 기록과 맞지 않아서, 서버 기록으로 이어가요.');
       }
     }
+    session.gm = started.gm === true;
     // quests may still hang on the profile of a resumed save
     const { quests: _quests, ...profile } = character.profile as CharacterProfile & { quests?: QuestState };
     return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices, classReselectPending };
@@ -330,6 +339,34 @@ export class OnlineSession implements ArtServer {
   async saveArt(kind: CustomArtKind, dataUrl: string | null) {
     await api('/api/art', { playId: this.playId, kind, image: dataUrl && dataUrl.slice(dataUrl.indexOf(',') + 1) }, 30_000);
   }
+
+  notices = async () => (await api<{ notices: Notice[] }>('/api/notices', undefined, 20_000)).notices;
+
+  /** Requests that got no answer, by what they asked: the same one asked again by hand keeps its id. */
+  private readonly unanswered = new Map<string, string>();
+
+  /** One id for all tries, so a request whose answer got lost is not carried out twice. */
+  private async asGm<T>(path: string, body: object): Promise<T> {
+    const asked = JSON.stringify([path, body]);
+    const requestId = this.unanswered.get(asked) ?? crypto.randomUUID();
+    this.unanswered.set(asked, requestId);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const answer = await api<T>(`/api/gm/${path}`, { playId: this.playId, requestId, ...body }, 20_000);
+        this.unanswered.delete(asked);
+        return answer;
+      } catch (err) {
+        if (!isTransient(err)) this.unanswered.delete(asked);
+        // "Too often" is an answer; only silence is worth another try.
+        if (!isTransient(err) || (err as RequestError).status === 429 || attempt >= GM_RETRY_MS.length) throw err;
+        await new Promise((r) => setTimeout(r, GM_RETRY_MS[attempt]));
+      }
+    }
+  }
+  callOut = (text: string) => this.asGm<MegaphoneCall>('megaphone', { text });
+  createNotice = ({ title, body, pinned }: NoticeText) => this.asGm<Notice>('notices/create', { title, body, pinned });
+  updateNotice = ({ no, version }: Notice, { title, body, pinned }: NoticeText) => this.asGm<Notice>('notices/update', { no, version, title, body, pinned });
+  removeNotice = ({ no, version }: Notice) => this.asGm<{ no: number }>('notices/remove', { no, version });
 
   /** Current names of characters known only by id. */
   namesOf = async (ids: string[]) => (await api<{ names: Record<string, string> }>('/api/characters/names', { ids }, 20_000)).names;

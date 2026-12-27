@@ -143,6 +143,7 @@ export function sanitizePlazaSnapshot(raw: unknown): PlazaPlayerSnapshot | null 
   const power = sanitizeCombatPower(raw.combatPower);
   if (power !== undefined) snap.combatPower = power;
   if (raw.fighting === true) snap.fighting = true;
+  if (raw.gm === true) snap.gm = true;
   if (Number.isSafeInteger(raw.no) && (raw.no as number) > 0) snap.no = raw.no as number;
   if (typeof raw.chatBubble === 'string') snap.chatBubble = raw.chatBubble.slice(0, 140);
   return snap;

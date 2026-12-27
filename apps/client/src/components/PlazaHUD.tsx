@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   ChevronUp,
   Smile,
+  Megaphone,
   MessageSquare,
   Music,
   X,
@@ -105,6 +106,10 @@ interface Props {
   onOpenSkills: () => void;
   onOpenEvents: (eventId?: PlazaEventId) => void;
   onOpenProfile: () => void;
+  noticeUnread: boolean;
+  onOpenNotice: () => void;
+  /** Only for GMs. */
+  onOpenMegaphone?: () => void;
   onOpenMail: () => void;
   onOpenServer: () => void;
   onCheat: () => void;
@@ -326,6 +331,9 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenSkills,
   onOpenEvents,
   onOpenProfile,
+  noticeUnread,
+  onOpenNotice,
+  onOpenMegaphone,
   onOpenMail,
   onOpenServer,
   onCheat,
@@ -405,7 +413,7 @@ export const PlazaHUD: React.FC<Props> = ({
   const menuHasAlert = claimableQuests > 0 || skillAlert || eventNotification || mailNotification;
 
   const visibleChats = useMemo(() => {
-    if (chatFilter === 'system') return chats.filter((m) => m.system);
+    if (chatFilter === 'system') return chats.filter((m) => m.system || m.megaphone);
     if (chatFilter === 'talk') return chats.filter((m) => !m.system);
     return chats;
   }, [chats, chatFilter]);
@@ -560,6 +568,11 @@ export const PlazaHUD: React.FC<Props> = ({
 
   const chatForm = (
     <form onSubmit={submitChat} className="ph-chat-form">
+      {onOpenMegaphone && (
+        <button type="button" onClick={onOpenMegaphone} aria-label="서버 확성기" title="서버 확성기" className="ui-btn-ghost">
+          <Megaphone />
+        </button>
+      )}
       <input
         ref={chatInputRef}
         value={chatInput}
@@ -586,6 +599,8 @@ export const PlazaHUD: React.FC<Props> = ({
       onTriggerSunset={inLifeField || innRoom ? undefined : onTriggerSunset}
       currentChannel={currentChannel}
       onOpenServer={onOpenServer}
+      noticeUnread={noticeUnread}
+      onOpenNotice={onOpenNotice}
       mailNotification={mailNotification}
       onOpenMail={onOpenMail}
       onOpenSettings={onOpenSettings}
@@ -718,7 +733,7 @@ export const PlazaHUD: React.FC<Props> = ({
             {compactHud && !mobileChatOpen ? (
               <button type="button" className="ph-chat-line ui-panel pointer-events-auto" onClick={() => setMobileChatOpen(true)}>
                 <MessageSquare />
-                <span>
+                <span className={lastChat?.megaphone ? 'is-megaphone' : undefined}>
                   {lastChat ? (lastChat.system ? lastChat.text : `${lastChat.senderName}: ${lastChat.text}`) : '광장에 말 걸기...'}
                 </span>
                 <ChevronUp />
@@ -947,8 +962,8 @@ export const PlazaHUD: React.FC<Props> = ({
                 <span className="flex-1 min-w-0 truncate">
                   {lastChat ? (
                     <>
-                      {!lastChat.system && <b className="text-ui-text-2 mr-1">{lastChat.senderName}:</b>}
-                      <span className={lastChat.system ? 'text-ui-point' : ''}>{lastChat.text}</span>
+                      {!lastChat.system && <b className={`mr-1 ${lastChat.megaphone ? 'is-megaphone' : 'text-ui-text-2'}`}>{lastChat.senderName}:</b>}
+                      <span className={lastChat.megaphone ? 'is-megaphone' : lastChat.system ? 'text-ui-point' : ''}>{lastChat.text}</span>
                     </>
                   ) : (
                     <span className="text-ui-text-3">광장에 말 걸기...</span>

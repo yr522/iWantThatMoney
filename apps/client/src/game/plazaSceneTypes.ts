@@ -42,6 +42,8 @@ export interface PlazaSceneOptions {
   /** NPC 클릭 시 대화창을 연다. 기능 창은 대화창의 버튼으로 연다. */
   onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => void;
   profile: CharacterProfile;
+  /** This player is a GM: their name says so instead of showing the level icon. */
+  gm: boolean;
   /** This player's hunt goes on in the background. */
   fighting: boolean;
   /** Asked before gathering starts; says why when it is not allowed. */
@@ -135,8 +137,8 @@ export interface PlazaSceneController {
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }
 
-export const playerLabel = ({ level, nickname }: { level: number; nickname: string }) =>
-  `${level <= 4 ? '🌱 ' : level >= 10 ? '👑 ' : ''}Lv.${level} ${nickname}`;
+export const playerLabel = ({ level, nickname }: { level: number; nickname: string }, gm = false) =>
+  `${gm ? '[GM] ' : level <= 4 ? '🌱 ' : level >= 10 ? '👑 ' : ''}Lv.${level} ${nickname}`;
 
 const npcLook = (
   hairStyle: AvatarAppearance['hairStyle'],

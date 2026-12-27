@@ -1,0 +1,24 @@
+/**
+ * What players read under 종 → 업데이트 노트, newest first. Shipped with the game, so it always matches the version being
+ * played: add an entry in the same change that goes live. In plain words; docs/UPDATE-NOTES.md is the developers' record.
+ */
+export interface UpdateNote {
+  /** YYYY-MM-DD */
+  date: string;
+  title: string;
+  items: string[];
+}
+
+export const UPDATE_NOTES: readonly UpdateNote[] = [
+  {
+    date: '2026-12-27',
+    title: '목장이 새로워졌어요',
+    items: [
+      '치즈와 버터를 직접 만드는 유제품 작업대가 생겼어요.',
+      '새 가축 닭이 들어왔어요. 채소를 먹고 달걀을 낳아요.',
+      '동물이 아기에서 어른으로 자라요.',
+      '화면을 문질러 동물을 쓰다듬을 수 있어요.',
+      '먹이통이 두 배로 커지고, 서쪽에도 문이 생겼어요.',
+    ],
+  },
+];

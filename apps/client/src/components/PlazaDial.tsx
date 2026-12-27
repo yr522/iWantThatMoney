@@ -1,6 +1,6 @@
 import React from 'react';
 import { clockText, daylightAt, moonWay, phaseAt, sunWay, useGameHour } from '../game/dayCycle';
-import { ArrowLeftRight, Coins, Gem, Mail, Settings } from 'lucide-react';
+import { ArrowLeftRight, Bell, Coins, Gem, Mail, Settings } from 'lucide-react';
 
 interface Props {
   gold: number;
@@ -11,6 +11,8 @@ interface Props {
   /** Missing in the public demo, which has no other players. */
   currentChannel?: number;
   onOpenServer: () => void;
+  noticeUnread: boolean;
+  onOpenNotice: () => void;
   mailNotification: boolean;
   onOpenMail: () => void;
   onOpenSettings: () => void;
@@ -60,7 +62,7 @@ const DialSky: React.FC<{ hour: number }> = ({ hour }) => {
 
 /**
  * Top right of the plaza: the sky as a round window, with the time, gold and star shards tucked behind
- * its left side, and the channel, mail and settings floating over its right side.
+ * its left side, and the channel, notices, mail and settings floating over its right side.
  */
 export const PlazaDial: React.FC<Props> = ({
   gold,
@@ -69,6 +71,8 @@ export const PlazaDial: React.FC<Props> = ({
   onTriggerSunset,
   currentChannel,
   onOpenServer,
+  noticeUnread,
+  onOpenNotice,
   mailNotification,
   onOpenMail,
   onOpenSettings,
@@ -107,6 +111,10 @@ export const PlazaDial: React.FC<Props> = ({
             <ArrowLeftRight />
           </button>
         )}
+        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 새 공지 있음' : '공지사항과 업데이트 노트'} title="공지사항 · 업데이트 노트">
+          <Bell />
+          {noticeUnread && <span className="ui-dot" />}
+        </button>
         <button type="button" className="pd-float is-mail ui-panel" onClick={onOpenMail} aria-label={mailNotification ? '우편, 받을 우편 있음' : '우편'} title="우편">
           <Mail />
           {mailNotification && <span className="ui-dot" />}

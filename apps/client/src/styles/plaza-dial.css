@@ -45,7 +45,20 @@
 .is-sunset .pd-plate.is-time { color: var(--ui-point); }
 
 /* ---- The round window ---- */
-.pd-window { position: relative; flex: none; width: var(--dial); height: var(--dial); }
+.pd-window {
+  /* The buttons on the right stand one under the other, from --pd-top down. */
+  --pd-top: calc(-5 * var(--du));
+  --pd-channel: max(21px, calc(26 * var(--du)));
+  --pd-button: max(24px, calc(26 * var(--du)));
+  --pd-gap: max(2px, calc(3 * var(--du)));
+  --pd-first: calc(var(--pd-top) + var(--pd-channel) + var(--pd-gap));
+  --pd-step: calc(var(--pd-button) + var(--pd-gap));
+  position: relative;
+  flex: none;
+  width: var(--dial);
+  height: var(--dial);
+  container: dial / inline-size;
+}
 .pd-dial {
   display: block;
   width: 100%;
@@ -66,8 +79,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: max(24px, calc(28 * var(--du)));
-  height: max(24px, calc(28 * var(--du)));
+  width: var(--pd-button);
+  height: var(--pd-button);
   pointer-events: auto;
   transition: background-color 140ms var(--ui-ease-soft);
 }
@@ -77,16 +90,24 @@
 .pd-float.is-channel {
   left: 74%;
   right: calc(-1 * var(--pd-out));
-  top: 0;
+  top: var(--pd-top);
   width: auto;
-  height: max(21px, calc(26 * var(--du)));
+  height: var(--pd-channel);
   gap: 0.35em;
   font-weight: 800;
 }
 .pd-float.is-channel::after { inset: -4px -4px 0 0; }
 .pd-float.is-channel svg { width: max(11px, calc(12 * var(--du))); height: max(11px, calc(12 * var(--du))); color: var(--ui-text-2); }
-.pd-float.is-mail { left: 92%; top: 50%; transform: translateY(-50%); }
-.pd-float.is-settings { left: 84%; bottom: 0; }
+.pd-float.is-notice { left: 93%; top: var(--pd-first); }
+.pd-float.is-mail { left: 93.5%; top: calc(var(--pd-first) + var(--pd-step)); }
+.pd-float.is-settings { left: 78%; top: calc(var(--pd-first) + 2 * var(--pd-step)); }
+/* On a small window the buttons keep their smallest size and no longer fit in one column above the map:
+   the settings go beside the mail, on the lower edge of the circle. */
+@container dial (max-width: 90px) {
+  .pd-float.is-notice, .pd-float.is-mail { left: calc(100% - 6px); }
+  .pd-float.is-settings { left: calc(100% - 8px - var(--pd-button)); top: calc(100% + 2px - var(--pd-button)); }
+  .pd-float.is-settings::after { inset: -1px -1px -1px -9px; }
+}
 .pd-float .ui-dot { position: absolute; top: -2px; right: -2px; }
 :is(.pd-dial, .pd-float):focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
 

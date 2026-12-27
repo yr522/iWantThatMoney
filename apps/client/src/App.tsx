@@ -55,6 +55,9 @@ import { SettingsModal } from './components/SettingsModal';
 import { MyInfoModal } from './components/MyInfoModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
 import { PostOffice } from './components/PostOffice';
+import { MegaphoneBand } from './components/MegaphoneBand';
+import { MegaphoneModal } from './components/MegaphoneModal';
+import { NoticeModal } from './components/NoticeModal';
 import { ServerModal } from './components/ServerModal';
 import { OnlineStatus } from './components/OnlineStatus';
 import { BossLobby } from './components/BossLobby';
@@ -70,7 +73,9 @@ import { useRanch } from './app/useRanch';
 import { usePlazaPlace } from './app/usePlazaPlace';
 import { STORAGE_PROFILE_KEY, STORAGE_QUESTS_KEY, STORAGE_WORLD_LIGHT_KEY, loadProfile, masterPreview } from './app/localSave';
 import { useCharacterActions } from './app/useCharacterActions';
-import { useChatLog } from './app/useChatLog';
+import { staysOnMove, useChatLog } from './app/useChatLog';
+import { useMegaphone } from './app/useMegaphone';
+import { useNotices } from './app/useNotices';
 import { useLifeSkills } from './app/useLifeSkills';
 import { usePlayerRelations } from './app/usePlayerRelations';
 import { useQuestLog } from './app/useQuestLog';
@@ -165,6 +170,8 @@ export function App({ online }: AppProps) {
   });
   // Kept in this order: everything below uses the notices and the quest list.
   const { chats, setChats, addNotice } = useChatLog(online?.notices);
+  const megaphone = useMegaphone();
+  const board = useNotices(session);
   const { questProgress, setQuestProgress, questRef, reportQuest, claimableQuests } = useQuestLog(online);
 
   // Modals & UI state
@@ -185,6 +192,8 @@ export function App({ online }: AppProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   /** The edit window stands in for the card; closing it goes back to the card. */
   const [profileEditing, setProfileEditing] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [megaphoneOpen, setMegaphoneOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [atPostbox, setAtPostbox] = useState(false);
   const refreshLetters = useCallback(() => {
@@ -396,7 +405,7 @@ export function App({ online }: AppProps) {
           netRef.current?.activateScene(meta.placeSeq);
         }
         // What was said in the channel left behind doesn't belong to this one. A room's chat stays.
-        if (asked && !place.innRoomRef.current) setChats((prev) => prev.filter((c) => c.system));
+        if (asked && !place.innRoomRef.current) setChats((prev) => prev.filter(staysOnMove));
         if (asked) addNotice(`CH.${channel}(으)로 옮겼어요. 같은 채널 사람만 광장에서 보여요.`);
       },
       onChannels: setChannelCounts,
@@ -440,6 +449,12 @@ export function App({ online }: AppProps) {
         refreshLetters();
         contributeLight(0);
       },
+      onMegaphone: (call) => {
+        megaphone.receive(call);
+        const line: ChatMessage = { id: `mega_${call.id}`, senderId: 'megaphone', senderName: call.name, senderClass: 'knight', text: call.text, timestamp: Date.now(), megaphone: true };
+        setChats((prev) => [...prev.slice(-39), line]);
+      },
+      onNotice: () => void board.refresh(),
       onEnded: (code) => session.stop(code),
       onRefused: () => void session.checkStillPlaying(),
     }, currentChannel, { enabled: isPlaza25DRequested() && !place.plazaFallback2D, fieldId: place.plazaFieldIdRef.current });
@@ -476,6 +491,7 @@ export function App({ online }: AppProps) {
   }, [screen, hunt]);
   const plazaOptions = (): PlazaSceneOptions => ({
     profile: profile!,
+    gm: session?.gm === true,
     fighting: huntRef.current !== null,
     mayGather: () => mayDo('gather'),
     inRoom: innRoom !== null,
@@ -594,6 +610,8 @@ export function App({ online }: AppProps) {
   const plazaModalOpen =
     wardrobeOpen ||
     profileOpen ||
+    noticeOpen ||
+    megaphoneOpen ||
     mailOpen ||
     serverOpen ||
     settingsOpen ||
@@ -884,6 +902,9 @@ export function App({ online }: AppProps) {
             onOpenSkills={() => { markSkillsSeen(); setSkillOpen(true); }}
             onOpenEvents={(id) => setEventOpen(id ?? PLAZA_EVENTS[0].id)}
             onOpenProfile={() => setProfileOpen(true)}
+            noticeUnread={board.unread}
+            onOpenNotice={() => setNoticeOpen(true)}
+            onOpenMegaphone={session?.gm ? () => setMegaphoneOpen(true) : undefined}
             onOpenMail={() => { setAtPostbox(false); setMailOpen(true); }}
             onOpenServer={() => setServerOpen(true)}
             onCheat={() => {
@@ -1188,6 +1209,11 @@ export function App({ online }: AppProps) {
         <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />
       )}
 
+      {noticeOpen && (
+        <NoticeModal notices={board.notices} failed={board.failed} refresh={board.refresh} markRead={board.markRead} session={session} onClose={() => setNoticeOpen(false)} />
+      )}
+      {megaphoneOpen && session && <MegaphoneModal nickname={profile.nickname} onSend={session.callOut} onClose={() => setMegaphoneOpen(false)} />}
+
       {mailOpen && (
         <PostOffice
           profile={profile}
@@ -1248,6 +1274,7 @@ export function App({ online }: AppProps) {
       )}
 
       <HuntRefusal notice={refusal} />
+      {megaphone.call && <MegaphoneBand key={megaphone.call.id} call={megaphone.call} />}
 
       {session && (
         <OnlineStatus save={saveStatus[0]} error={saveStatus[1] instanceof RequestError ? saveStatus[1] : undefined}

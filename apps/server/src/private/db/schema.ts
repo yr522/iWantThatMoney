@@ -17,9 +17,11 @@ export const accounts = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     recoveryHash: text('recovery_hash').notNull().unique(),
     status: text('status', { enum: ['active', 'blocked'] }).notNull().default('active'),
+    /** Changed only from the operator's computer (gm.ts). */
+    role: text('role', { enum: ['player', 'gm'] }).notNull().default('player'),
     createdAt: at('created_at').notNull().defaultNow(),
   },
-  (t) => [check('accounts_status_check', sql`${t.status} in ('active', 'blocked')`)],
+  (t) => [check('accounts_status_check', sql`${t.status} in ('active', 'blocked')`), check('accounts_role_check', sql`${t.role} in ('player', 'gm')`)],
 );
 
 export const invites = pgTable('invites', {
@@ -170,6 +172,44 @@ export const farmActions = pgTable(
     createdAt: at('created_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.characterId, t.actionId] }), index('farm_actions_created_idx').on(t.createdAt)],
+);
+
+/** Written by GMs in the game. A removed one is only hidden. */
+export const notices = pgTable(
+  'notices',
+  {
+    no: integer('no').primaryKey().generatedAlwaysAsIdentity(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    pinned: boolean('pinned').notNull().default(false),
+    version: integer('version').notNull().default(1),
+    authorId: uuid('author_id').notNull().references(() => accounts.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at'),
+    removedAt: at('removed_at'),
+  },
+);
+
+/** Everything done with or to a GM account. `response` answers a repeated `requestId`. Never holds a code or a cookie. */
+export const gmActions = pgTable(
+  'gm_actions',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    actor: text('actor', { enum: ['gm', 'operator'] }).notNull(),
+    action: text('action').notNull(),
+    /** The GM; empty for the operator's computer. */
+    accountId: uuid('account_id').references(() => accounts.id),
+    targetAccountId: uuid('target_account_id').references(() => accounts.id),
+    noticeNo: integer('notice_no').references(() => notices.no),
+    request: jsonb('request'),
+    response: jsonb('response'),
+    requestId: uuid('request_id'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('gm_actions_request_unique').on(t.accountId, t.requestId),
+    check('gm_actions_actor_check', sql`(${t.actor} = 'gm' and ${t.accountId} is not null and ${t.requestId} is not null) or (${t.actor} = 'operator' and ${t.targetAccountId} is not null)`),
+  ],
 );
 
 /** The world's farm plots (FARM_TOTAL_WORLD_PLOTS: 24 village + 32 meadow, docs/31), created on start. `ownerId` is null while a plot is for sale. */

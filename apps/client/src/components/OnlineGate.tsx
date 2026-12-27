@@ -150,8 +150,13 @@ export function OnlineGate() {
             error={error}
             onSubmit={(kind, code) =>
               void run(async () => {
-                const { recoveryCode } = await (kind === 'invite' ? signUp(code) : signInWithRecovery(code));
-                setStep({ name: 'recoveryCode', code: recoveryCode });
+                if (kind === 'invite') {
+                  const { recoveryCode } = await signUp(code);
+                  setStep({ name: 'recoveryCode', code: recoveryCode });
+                } else {
+                  await signInWithRecovery(code);
+                  await check();
+                }
               })
             }
           />
@@ -162,7 +167,7 @@ export function OnlineGate() {
         <Frame>
           <div className="space-y-1.5">
             <h2 className={heading}>복구 코드를 보관해 주세요</h2>
-            <p className={body}>다른 기기에서 이어 하거나 로그인이 풀렸을 때 필요해요. 지금 한 번만 보여 드려요.</p>
+            <p className={body}>다른 기기에서 이어 하거나 로그인이 풀렸을 때 필요해요. 설정에서 재발급하기 전까지 이 코드를 계속 쓸 수 있어요.</p>
           </div>
           <RecoveryCode code={step.code} />
           <button className={primary} onClick={() => void check()}>보관했어요</button>

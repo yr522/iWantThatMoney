@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { createStarterProfile, normalizeAppearance, type StarterClassId } from '@moratorium/shared';
 import type { Database } from './db/client.js';
 import { accounts, characters, invites, sessions, type StoredProfile } from './db/schema.js';
@@ -52,6 +52,11 @@ export interface Credentials {
   accountId: string;
 }
 
+export interface SessionStart {
+  token: string;
+  accountId: string;
+}
+
 async function openSession(tx: Tx, accountId: string): Promise<string> {
   const token = newSessionToken();
   await tx.insert(sessions).values({
@@ -83,18 +88,16 @@ export async function signup(db: Database, inviteCode: string, maxPlayers: numbe
   });
 }
 
-/** Swaps the recovery code and every session, so a leaked old code or cookie stops working. */
-export async function recover(db: Database, code: string): Promise<Credentials> {
-  const recoveryCode = newCode('SOL');
+/** Signs in on a device using the existing recovery code without rotating it or revoking other sessions. */
+export async function recover(db: Database, code: string): Promise<SessionStart> {
   return db.transaction(async (tx) => {
     const [account] = await tx
-      .update(accounts)
-      .set({ recoveryHash: hashSecret(recoveryCode) })
+      .select({ id: accounts.id })
+      .from(accounts)
       .where(and(eq(accounts.recoveryHash, hashSecret(canonicalCode(code))), eq(accounts.status, 'active')))
-      .returning({ id: accounts.id });
+      .for('update');
     if (!account) throw new ApiError(403, 'invalid_recovery', '복구 코드를 확인해 주세요.');
-    await revokeSessions(tx, account.id);
-    return { token: await openSession(tx, account.id), recoveryCode, accountId: account.id };
+    return { token: await openSession(tx, account.id), accountId: account.id };
   });
 }
 
@@ -115,11 +118,15 @@ export async function findSession(db: Database | Tx, token: string | undefined):
   return row ?? null;
 }
 
-/** Codes are shown once, so a signed-in player can replace a lost one. */
+/** Codes are shown once, so a signed-in player can replace a lost one (revoking other devices). */
 export async function renewRecoveryCode(db: Database, token: string | undefined): Promise<string> {
   const recoveryCode = newCode('SOL');
   return withLockedSession(db, token, async (tx, accountId) => {
     await tx.update(accounts).set({ recoveryHash: hashSecret(recoveryCode) }).where(eq(accounts.id, accountId));
+    await tx
+      .update(sessions)
+      .set({ revokedAt: sql`now()` })
+      .where(and(eq(sessions.accountId, accountId), ne(sessions.tokenHash, hashSecret(token!)), isNull(sessions.revokedAt)));
     return recoveryCode;
   });
 }

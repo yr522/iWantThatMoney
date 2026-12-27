@@ -130,7 +130,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
 
   function cutDone(cut: boolean) {
     if (!cut) return;
-    audioManager.playChopHit();
+    audioManager.play('knife');
     setCurd('cut');
   }
 
@@ -228,7 +228,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
     scene.current = view;
     view.onLand = (time) => {
       audioManager.playThud(time === 1 ? 1 : 0.4);
-      if (time === 1) audioManager.playHeal();
+      if (time === 1) audioManager.play('reward');
     };
     let last = performance.now();
     let frame = requestAnimationFrame(function loop(t) {
@@ -237,8 +237,10 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
       last = t;
       const s = game.current;
       const perfects = s?.perfects;
+      const milk=s?.poured;
       const moved = s && stepDairy(s, dt);
-      if (s && s.perfects !== perfects) audioManager.playCoin();
+      if(milk===0 && s && s.poured>0) audioManager.play('pour');
+      if (s && s.perfects !== perfects) audioManager.play('notify');
       if (moved) {
         setPhase(moved);
         if (moved === 'curd') audioManager.playHeal();

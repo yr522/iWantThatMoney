@@ -1,3 +1,4 @@
+import { audioManager } from '../game/audioManager';
 import React, { useEffect, useState } from 'react';
 import type { AvatarAppearance } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
@@ -55,6 +56,10 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
     }, TYPE_MS);
     return () => window.clearInterval(timer);
   }, [text]);
+
+  useEffect(()=>{
+    if (shown>0 && typing && shown%3===1 && text[shown-1]?.trim()) audioManager.play('talk');
+  },[shown,typing,text]);
 
   const advance = () => {
     if (typing) setShown(text.length);

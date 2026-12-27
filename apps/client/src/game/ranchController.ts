@@ -524,7 +524,7 @@ export class RanchController {
     if (this.busy || !host.mayAct()) return;
     if (deed.kind === 'sack') {
       host.backend.ask({ type: 'ranch_sack', feed: deed.feed });
-      audioManager.playMineHit();
+      audioManager.play('harvest');
       return;
     }
     if (deed.kind === 'pour') return void this.pour(deed.feed);
@@ -559,7 +559,7 @@ export class RanchController {
     this.o.face(RANCH_AREA.troughs[feed].x);
     const done = await this.send(() => this.o.host.backend.act('feed', { feed }));
     if (!done) return;
-    audioManager.playChopHit();
+    audioManager.play('feed');
     const spot = RANCH_AREA.troughs[feed];
     for (let i = 0; i < 5; i++) this.float('spark', spot.x + (Math.random() - 0.5) * 4, 1.8, spot.z + 0.2, 0.4);
     this.toast(`${RANCH_FEEDS[feed].name} ${done.added ?? 0}인분을 부었어요.${done.left ? ` 자루에 ${done.left}인분 남았어요.` : ''}`);

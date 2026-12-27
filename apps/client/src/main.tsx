@@ -1,3 +1,4 @@
+import { installUiSounds } from './game/uiSounds';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -13,6 +14,8 @@ import './index.css';
 const bought = import.meta.glob<string>('../../../assets/sounds/BGM/*.ogg', { eager: true, query: '?url', import: 'default' });
 
 installCursors();
+const removeSounds=installUiSounds();
+if(import.meta.hot) import.meta.hot.dispose(removeSounds);
 audioManager.startBgm(Object.values(bought)[0]);
 void prepareTown();
 

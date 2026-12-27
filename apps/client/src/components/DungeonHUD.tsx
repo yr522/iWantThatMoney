@@ -1,3 +1,4 @@
+import { audioManager } from '../game/audioManager';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -118,6 +119,7 @@ export const DungeonHUD: React.FC<Props> = ({
     const text = chat.trim();
     if (!text) return;
     onSendPartyChat(text);
+    audioManager.play('send');
     setChat('');
   };
 

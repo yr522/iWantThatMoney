@@ -688,6 +688,7 @@ export function App({ online }: AppProps) {
       setChats((prev) => [...prev.slice(-39), msg]);
       plazaSceneRef.current?.showChatBubble(profile.id, text);
     }
+    audioManager.play('send');
     reportQuest('chat');
   };
 
@@ -708,7 +709,7 @@ export function App({ online }: AppProps) {
       }
     }
     setProfile((prev) => (prev ? { ...prev, nickname, bio: nextBio } : prev));
-    audioManager.playCoin();
+    audioManager.play('notify');
     return null;
   };
 

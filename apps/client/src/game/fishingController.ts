@@ -350,7 +350,7 @@ export class FishingController {
     this.bobberMesh.visible = true;
     this.lineMesh.visible = true;
     this.triggerRing(this.bobberX, this.bobberZ);
-    audioManager.playMagic();
+    audioManager.play('cast');
     this.hudDirty = true;
   }
 
@@ -395,7 +395,7 @@ export class FishingController {
       });
     }
     this.o.onExpGain?.(roll.lifeExp, roll.name);
-    audioManager.playCoin();
+    audioManager.play('splash');
 
     const suffix = res && res.capped ? ' (가득 참)' : '';
     const extra = roll.enhanceStone ? ' + 강화석 1' : '';
@@ -519,7 +519,7 @@ export class FishingController {
     if (this.state === 'waiting' && now >= this.biteAtMs) {
       this.state = 'biting';
       this.triggerRing(this.bobberX, this.bobberZ);
-      audioManager.playMagic();
+      audioManager.play('bite');
       this.hudDirty = true;
     } else if (this.state === 'biting' && now >= this.biteExpireMs) {
       this.state = 'idle';

@@ -17,6 +17,8 @@
     <div id="root"></div>
     <script type="module">
       // Standalone Vite development entry. The production build has only index.html.
+      import { installUiSounds } from './src/game/uiSounds';
+      installUiSounds();
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { createStarterProfile, RESTAURANT_RECIPES, plateDish } from '@moratorium/shared';

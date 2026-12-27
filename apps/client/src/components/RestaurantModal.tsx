@@ -57,10 +57,11 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   function press(at?:Stroke) {
     const state = game.current;
     if (!state.press(at)) return;
-    if (state.ready) audioManager.playCoin();
-    else if (state.slicing || state.phase === 'score') audioManager.playChopHit();
-    else if (state.phase === 'knead') audioManager.playThud(0.5);
-    else audioManager.playStir();
+    if (state.ready) audioManager.play('notify');
+    else if (state.cutting) audioManager.play('knife');
+    else if (state.phase==='knead') audioManager.play('knead');
+    else if (state.heating) audioManager.play(state.missed?'reject':state.phase==='bake'?'oven':'boil');
+    else if (state.phase==='stir') audioManager.playStir();
   }
   function letGo() {
     grip.current = null;
@@ -73,8 +74,10 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     catch { setFailed(true); return; }
     view.current = scene;
     scene.onLand = i => {
-      audioManager.playThud(i === 1 ? 1 : 0.4);
-      if (i === 1) { setLanded(true); audioManager.playHeal(); }
+      const stew=game.current.dish==='food_carrot_stew';
+      audioManager.play(stew?'bowl':'thud',i===1?1:0.42);
+      if (i === 1) { setLanded(true); }
+      if (i===2) audioManager.play('reward');
     };
     let last = performance.now(), old = '', ready = false;
     let frame = requestAnimationFrame(function draw(t) {
@@ -88,8 +91,11 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       const state = game.current;
       if (current.current === 'cook') {
         const before = state.phase;
+        const milk=state.milk, progress=state.progress;
         state.tick(dt);
-        if (before !== state.phase) audioManager.playCoin();
+        if (milk===0 && state.milk>0) audioManager.play('pour');
+        if (progress<0.55 && state.progress>=0.55) audioManager.play('splash');
+        if (before !== state.phase) audioManager.play('notify',0.55);
         if (meter.current) meter.current.style.left = state.heat*100+'%';
         const text = snapshot(state);
         if (old !== text) { old = text; update(n=>n+1); }
@@ -206,7 +212,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
               <span>{s.phase==='bake' && s.burn>0 ? '빵이 타고 있어요! 꺼내 주세요.' : s.missed ? '금빛 칸이 돌아오면 다시 시도하세요.' : cookingHeat(s.phase) && !s.heating ? (s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.') : hint}</span>
             </div>
             {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>다음</button>}
-            {cookingHeat(s.phase) && <button className="ui-btn-point rc-finish is-ready" disabled={s.waiting} onClick={()=>press()}>
+            {cookingHeat(s.phase) && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
               {s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
             </button>}
             {s.heating && <div className="rt-meter">

@@ -1,3 +1,4 @@
+import { audioManager } from '../game/audioManager';
 import { useState } from 'react';
 import { mailQuote, MAIL_FEE_PERCENT, PAPERS, parcels, postLetter, collectLetter, mergeClaimedMail, type CharacterProfile, type Draft } from '@moratorium/shared';
 import { DraggableModalShell } from './DraggableModalShell';
@@ -66,9 +67,11 @@ export function PostOffice({profile:p,compose,save,session,mayTransact,onClose,.
       } else {
         save((prev)=>collectLetter(prev,letter.id,action==='remove'));
       }
+      audioManager.play(action==='send'?'send':action==='claim'?'reward':'close');
       setNotice(action==='send'?'편지를 보냈습니다.':action==='claim'?'첨부를 가방에 담았습니다.':'편지를 삭제했습니다.');
       if(action==='send') {setDraft(blank);setView('read');setSelected('');}
     } catch(e) {
+      audioManager.play('reject');
       setNotice(e instanceof RequestError ? messageOf(e) : e instanceof Error ? e.message : '편지를 처리하지 못했어요.');
     } finally {setBusy(false);setConfirm(false);}
   };

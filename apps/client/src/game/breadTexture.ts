@@ -1,4 +1,5 @@
-import type { BufferGeometry } from 'three';
+import type { Stroke } from "./restaurantGame";
+import type { BufferGeometry, CanvasTexture } from 'three';
 import { hash2 } from './fieldTiles';
 import { dots } from './kitchenScene';
 
@@ -8,7 +9,7 @@ const palette = [
 ];
 const w = 128, h = 88, rx = 48, rz = 32;
 const halfPi = Math.PI / 2;
-export const scores = [-0.6, 0, 0.6];
+export const sample:Stroke[]=[-0.6,0,0.6].map(x=>({a:{x:x-0.19,z:-0.615},b:{x:x+0.19,z:0.615}}));
 export const scoreLength = 0.615, scoreSlant = 0.19;
 
 /** Unroll the dome from the crown so the pixels never pinch at the top.
@@ -24,6 +25,42 @@ const gleams = [
   [-0.94, 0.29, 0.21, 0.135], [-0.33, 0.37, 0.21, 0.155],
   [0.27, 0.38, 0.205, 0.135], [0.84, 0.27, 0.166, 0.11],
 ];
+
+export function groove(x:number,z:number,{a,b}:Stroke) {
+  const dx=b.x-a.x, dz=b.z-a.z;
+  const q=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz)));
+  const thickness=0.09*Math.min(1, Math.hypot(dx,dz)*1.6);
+  return Math.hypot(x-a.x-dx*q,z-a.z-dz*q)-thickness*4*q*(1-q);
+}
+
+// Cache the nearest groove per texel. Each new stroke costs one fixed-size pass.
+export function scoreMaps(base:CanvasTexture,raw:CanvasTexture,crust:CanvasTexture) {
+  const ctx=(tex:CanvasTexture)=>(tex.image as HTMLCanvasElement).getContext('2d')!;
+  const distance=new Float32Array(w*h);
+  const dough=ctx(raw), toast=ctx(crust);
+  return (stroke?:Stroke)=>{
+    if (!stroke) {
+      distance.fill(Infinity);
+      dough.fillStyle='#ffffff';
+      dough.fillRect(0,0,w,h);
+      toast.drawImage(base.image as HTMLCanvasElement,0,0);
+    } else {
+      for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+        const u=(x+0.5-w/2)/rx,v=(y+0.5-h/2)/rz,r=Math.hypot(u,v);
+        if (r>=0.91) continue;
+        const k=Math.sin(r*halfPi)/r;
+        const d=groove(u*k*1.42,v*k*0.9,stroke);
+        if (d>0.04 || d>=distance[y*w+x]) continue;
+        distance[y*w+x]=d;
+        dough.fillStyle=d<-0.012?'#bd7046':d<0.018?'#92542a':'#ffe4b6';
+        toast.fillStyle=d<-0.012?palette[hash2(x,y,4)>0.55?9:8]:d<0.02?palette[2]:palette[5];
+        dough.fillRect(x,y,1,1);
+        toast.fillRect(x,y,1,1);
+      }
+    }
+    raw.needsUpdate=crust.needsUpdate=true;
+  };
+}
 
 export function paintCrust() {
   return dots(w, h, (x, y) => {
@@ -45,16 +82,6 @@ export function paintCrust() {
         const shine = Math.max(0, 1 - (dx * dx + dz * dz) * 0.52);
         shade += shine * 2.85;
         if (shine > 0.54 && grain > 0.84) shade = 11;
-      }
-      for (const center of scores) {
-        const dx = across - center;
-        const edge = Math.abs(dx) - 0.138 * (1 - t*t);
-        if (edge < 0.085 && Math.abs(t) < 1.08) {
-          // Toasted lip, darker inner fold, pale crumb with a ragged edge.
-          if (edge < -0.043 + fleck * 0.032) shade = 8.7 - dx * 11 + fleck;
-          else if (edge < 0.012) shade = (dx > 0 ? 2.6 : 4.8) + fleck;
-          else shade -= (1 - edge / 0.085) * 2.5;
-        }
       }
     }
     if (grain < 0.021) shade -= 1.15;

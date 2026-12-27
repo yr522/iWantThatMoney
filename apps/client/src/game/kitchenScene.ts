@@ -635,12 +635,13 @@ export abstract class KitchenScene {
     mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
 
-  protected steam(time: number, amount: number, thin = 1) {
+  protected steam(time: number, amount: number, thin = 1, base=1.73, z=0, burst=0, host=this.bench as THREE.Object3D) {
     this.puffs.forEach((p, i) => {
       const life = (time * 0.34 + i / this.puffs.length) % 1;
       p.visible = amount > 0.05 && i < this.puffs.length * (0.4 + amount * 0.6);
-      p.position.set((hash2(i, 1, 3) - 0.5) * 1.5 + Math.sin(time * 1.3 + i * 2) * 0.12, 1.73 + life * 1.5, (hash2(i, 2, 3) - 0.5) * 0.9);
-      p.scale.setScalar(0.5 + life * 0.8);
+      p.position.set((hash2(i, 1, 3) - 0.5) * 1.5 + Math.sin(time * 1.3 + i * 2) * 0.12, base + life * (1.5+burst), z + (hash2(i, 2, 3) - 0.5) * 0.9);
+      p.scale.setScalar(0.5 + life * 0.8 + burst*0.65);
+      if (p.parent!==host) host.add(p);
       p.material.opacity = amount * thin * 0.6 * Math.min(1, life * 5) * (1 - life);
       p.quaternion.copy(this.camera.quaternion);
     });

@@ -4,7 +4,7 @@ import {
   FOOD_STACK, MEAL_MS, RESTAURANT_RECIPES, computeCharacterStats, createStarterProfile,
   foodChange, mailQuote, parcels, plateDish,
 } from '@moratorium/shared';
-import { Cooking, TAU } from '../src/game/restaurantGame.ts';
+import { Cooking, TAU, vertical } from '../src/game/restaurantGame.ts';
 
 const [bread, stew] = RESTAURANT_RECIPES;
 const profile = {
@@ -50,6 +50,22 @@ test('restaurant food shares the single buff slot, expiry and replacement rules'
   assert.deepEqual(computeCharacterStats(replaced,{includeBuff:true,now:101+MEAL_MS}),base);
 });
 
+import { ingredient, split, pieceGeometry } from '../src/game/kitchenCuts.ts';
+
+test('finite diagonal strokes only split touched pieces, with closed cut faces',()=>{
+  for (const butter of [true,false]) {
+    const halves=split(ingredient(butter),{a:{x:-0.28,z:-0.6},b:{x:0.26,z:0.6}});
+    assert.equal(halves.length,2);
+    assert.equal(halves.flatMap(piece=>split(piece,{a:{x:0.51,z:0},b:{x:1.1,z:0}})).length,3);
+    for (const piece of halves) {
+      const {geo}=pieceGeometry(piece);
+      assert.ok(geo.groups[1].count>0);
+      assert.ok(geo.attributes.uv.array.every(Number.isFinite));
+      geo.dispose();
+    }
+  }
+});
+
 function work(s: Cooking, times: number) {
   for (let i=0;i<times;i++) {
     assert.ok(s.press());
@@ -58,38 +74,82 @@ function work(s: Cooking, times: number) {
   for (let i=0;i<16;i++) s.tick(0.1);
 }
 
-test('bread requires the milk, five presses, three scores and a release in the gold band', () => {
-  const s = new Cooking(bread.id);
-  work(s,1);
+function advance(s:Cooking, seconds:number) {
+  for(let i=0;i<Math.round(seconds*50);i++) s.tick(0.02);
+}
+
+function finishHeat(s:Cooking) {
+  assert.ok(s.press());
+  advance(s,1.4);
+  s.press();
+  assert.ok(s.missed && s.heating && !s.ready);
+  advance(s,2.38);
+  assert.ok(s.press());
+  assert.ok(s.ready && !s.heating);
+  assert.equal(s.press(),false);
+}
+
+test('partial pour resumes, then knead, score and retrieve the loaf',()=>{
+  const s=new Cooking(bread.id);
+  s.press();
+  advance(s,0.8);
+  s.release();
+  const partial=s.milk;
+  advance(s,1);
+  assert.ok(partial>0 && partial<1);
+  assert.equal(s.milk,partial);
+  s.press();
+  advance(s,2.4);
   assert.equal(s.phase,'knead');
   work(s,5);
   assert.equal(s.phase,'score');
-  work(s,3);
-  assert.equal(s.phase,'bake');
-  for (const [seconds,cancel] of [[0.1,false],[1.12,true],[1.6,false]] as const) {
-    s.press(); s.tick(seconds); s.release(cancel);
-    assert.equal(s.ready,false);
+  for(const x of [0.53,-0.7,0.02,0.21,-0.22]) {
+    assert.ok(s.press(vertical(x)));
+    advance(s,0.28);
+    assert.equal(s.press({a:{x,z:0},b:{x,z:0}}),false);
   }
-  s.press(); s.tick(1.15); s.release();
-  assert.ok(s.ready);
-  assert.equal(s.press(),false);
+  assert.equal(s.phase,'score');
+  s.next();
+  advance(s,1);
+  assert.equal(s.marks.length,5);
+  assert.equal(s.phase,'bake');
+  finishHeat(s);
 });
 
-test('stew counts two turns in either direction, ignoring lifts and backtracking', () => {
+test('there is no required count for decorative cuts or either ingredient',()=>{
+  const s=new Cooking(stew.id);
+  for(const phase of ['cut','second','butter']) {
+    assert.equal(s.phase,phase);
+    s.next();
+    advance(s,0.45);
+  }
+  assert.equal(s.phase,'add');
+});
+
+test('two independent roots, butter, two separate bowls and stirring in either direction',()=>{
   for (const sign of [-1,1]) {
-    const s = new Cooking(stew.id);
-    work(s,6);
-    assert.equal(s.phase,'butter');
+    const s=new Cooking(stew.id);
+    for (const count of [10,4,3]) {
+      assert.ok(s.slicing && s.canNext);
+      work(s,count);
+      assert.ok(s.canNext);
+      s.next();
+      advance(s,0.41);
+    }
+    assert.deepEqual(s.cuts.map(row=>row.length),[10,4,3]);
+    assert.equal(s.phase,'add');
+    work(s,1);
+    assert.deepEqual(s.poured,[true,false]);
     work(s,1);
     assert.equal(s.phase,'stir');
-    for (let i=0;i<50;i++) {
+    for(let i=0;i<50;i++) {
       s.stir(0.7,0); s.stir(0.7,0.3); s.stir(0.7,0); s.release();
     }
     assert.ok(s.count<0.001);
-    for (let i=0;i<=64;i++) s.stir(Math.cos(i*TAU/32)*0.7,sign*Math.sin(i*TAU/32)*0.7);
-    s.tick(0.5);
+    for(let i=0;i<=64;i++) s.stir(Math.cos(i*TAU/32)*0.7,sign*Math.sin(i*TAU/32)*0.7);
+    advance(s,0.5);
     assert.equal(s.phase,'simmer');
-    s.press(); s.tick(1.12); s.release();
-    assert.ok(s.ready);
+    finishHeat(s);
+    assert.deepEqual(new Cooking(stew.id).cuts,[[],[],[]]);
   }
 });

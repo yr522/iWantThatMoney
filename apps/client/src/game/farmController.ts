@@ -1,3 +1,4 @@
+import { audioManager } from './audioManager';
 /**
  * Self-contained social-farm subsystem for the 2.5D `solaris_farm` field (docs/26-farm-design.md).
  * Owned by Field25DScene: it only borrows the shared unit plane and the overlay element, and disposes every mesh,
@@ -662,6 +663,11 @@ export class FarmController {
         this.rev++;
       }
       if (result.plot) this.applyPlot(result.plot);
+      if(action==='water') audioManager.play('splash');
+      else if(action==='plant') audioManager.play('plant');
+      else if(action==='harvest') audioManager.play('harvest');
+      else if(action==='buy') audioManager.playCoin();
+      else audioManager.play('notify');
       this.o.onNotice?.(done(result));
       return true;
     } catch (err) {

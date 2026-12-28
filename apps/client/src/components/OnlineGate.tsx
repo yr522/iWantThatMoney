@@ -272,6 +272,7 @@ function CodeForm({ busy, error, onSubmit }: { busy: boolean; error: string; onS
       <label className="block text-[13px] font-bold text-[#4A453D]">
         {CODE_KINDS[kind].label}
         <input
+          data-silent
           value={code}
           onChange={(e) => setCode(e.target.value)}
           maxLength={80}

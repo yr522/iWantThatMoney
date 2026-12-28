@@ -555,6 +555,7 @@ function GameApp({ online }: AppProps) {
       patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
     },
     ranch: ranch.host,
+    onEnterLifeField: place.handleEnterLifeField,
     onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
     onEmoteClear: () => netRef.current?.sendEmote(null),
     onNpcTalk: (npc: { id: string; name: string; lines: string[]; appearance: AvatarAppearance; action: Exclude<TownAction, 'dungeon'> }) => {
@@ -746,6 +747,7 @@ function GameApp({ online }: AppProps) {
       setChats((prev) => [...prev.slice(-39), msg]);
       plazaSceneRef.current?.showChatBubble(profile.id, text);
     }
+    audioManager.play('send');
     reportQuest('chat');
   };
 
@@ -766,7 +768,7 @@ function GameApp({ online }: AppProps) {
       }
     }
     setProfile((prev) => (prev ? { ...prev, nickname, bio: nextBio } : prev));
-    audioManager.playCoin();
+    audioManager.play('notify');
     return null;
   };
 

@@ -1,3 +1,4 @@
+import { audioManager } from '../game/audioManager';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { QuestDef, QuestPeriod, QuestState } from '@moratorium/shared';
 import { POTION_DEFS, isQuestClaimable, questsOfPeriod } from '@moratorium/shared';
@@ -99,6 +100,7 @@ export const QuestModal: React.FC<Props> = ({ worldLight, questState, nickname, 
         'ease-in',
       );
     }
+    if (sealRef.current) audioManager.play('stamp');
     setStamp(null);
     await nextFrame();
     await Promise.all([

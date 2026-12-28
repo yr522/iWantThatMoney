@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>모라토리엄 · 효과음 보관함</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;color:#37241d;background:#f3ead7;font:15px system-ui,sans-serif;word-break:keep-all}
+header{background:linear-gradient(115deg,#301d1d,#552a23);color:#fff5de;border-bottom:4px double #d9b16c}
+main,.top{width:min(1110px,92%);margin:auto}
+.top,.tools,nav,label,.card{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top,.tools{justify-content:space-between;padding:24px 0}
+small{font:12px Georgia;letter-spacing:3px;color:#f1cd8e}
+h1{font:700 30px Georgia,serif;margin:6px 0}
+p{font-size:13px;margin:6px 0;color:#6c5041}
+header p{color:#efdabe}
+input,button{font:inherit;color:inherit;accent-color:#ca8e47}
+button{cursor:pointer}
+button,input[type=search]{border:1px solid #cebc9e;background:#fffaf0;padding:9px 14px;border-radius:5px}
+button:hover,button:focus-visible{border-color:#924634;box-shadow:0 2px 7px #522d2122}
+button[aria-pressed=true]{background:#80332a;border-color:#692319;color:#fff4d9}
+nav{gap:6px}
+.tools{padding-bottom:16px}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,198px),1fr));gap:10px;margin:12px 0 40px}
+.card{text-align:left;gap:11px;padding:15px 12px;box-shadow:0 2px 0 #49221910}
+.card b{display:block;font-weight:600}
+.card code{display:block;font-size:12px;margin-top:4px;opacity:.7}
+svg{width:30px;height:30px;fill:currentColor;border:1px solid #c99461;border-radius:50%;padding:7px}
+.card[aria-pressed=true] svg{animation:pulse .52s infinite alternate}
+@keyframes pulse{to{background:#ffce893b;transform:scale(1.08)}}
+#status{color:#783724;font-weight:600;margin-left:auto}
+.info{display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid #b7a07f;padding-bottom:14px}
+#all{background:#4b3024;color:#fff9ed}
+label{font-size:14px;gap:6px}
+output{width:3ch;text-align:right}
+@media(max-width:600px){#grid{grid-template-columns:1fr 1fr;gap:6px}.card{gap:6px;padding:12px 6px;font-size:13px}.card code{font-size:11px}nav button{font-size:13px;padding:8px}input[type=search]{width:100%}}
+</style>
+<header><div class="top"><div><small>MORATORIUM &nbsp; / &nbsp; SOUND ARCHIVE</small>
+<h1>효과음 보관함</h1><p>게임에 쓰이는 음량 비율로 들어보세요. 여기서 바꾼 음량은 게임 설정에 영향을 주지 않아요.</p></div>
+<label>미리듣기 음량 <input type="range" id="vol" value="65" min="0" max="100"><output>65</output></label></div></header>
+<main><div class="tools"><nav aria-label="분류"></nav><input type="search" placeholder="이름 또는 파일명 검색" aria-label="효과음 검색"></div>
+<div class="info"><button id="all">순서대로 듣기</button><p id="count"></p><p id="status" role="status"></p></div>
+<div id="grid"></div></main>
+<script type="module">
+import {sounds,soundPath} from './src/game/sounds';
+const $=s=>document.querySelector(s);
+const groups={click:'메뉴 · 대화',coin:'거래 · 보상',slash:'전투',pick:'생활',knife:'요리'};
+const player=new Audio();
+let category='전체', queue=[], current=null, timer, group;
+const cards=Object.entries(sounds).map(([id,[label,gain]])=>{
+  group=groups[id]??group;
+  const button=document.createElement('button');
+  button.className='card';
+  button.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8L3 15Z"/></svg><span><b>'+label+'</b><code>'+id+'.mp3</code></span>';
+  button.onclick=()=>{stop();play({id,label,gain,button})};
+  $('#grid').append(button);
+  return {button,id,label,gain,group};
+});
+function volume(){
+  $('output').value=$('#vol').value;
+  player.volume=Math.min(1,Number($('#vol').value)/100*(current?.gain??1));
+}
+function stop(){
+  clearTimeout(timer);
+  player.pause();
+  current?.button.setAttribute('aria-pressed','false');
+  current=null;
+  queue=[];
+  $('#all').textContent='순서대로 듣기';
+  $('#status').textContent='';
+}
+function play(item){
+  current=item;
+  volume();
+  item.button.setAttribute('aria-pressed','true');
+  $('#status').textContent='재생 중 · '+item.label;
+  player.src=soundPath(item.id);
+  player.play().catch(()=>{
+    if(current===item){stop();$('#status').textContent=item.id+'.mp3 재생 실패'}
+  });
+}
+player.onended=()=>{
+  current?.button.setAttribute('aria-pressed','false');
+  if(queue.length) timer=setTimeout(()=>play(queue.shift()),250);
+  else stop();
+};
+$('#vol').oninput=volume;
+$('#all').onclick=()=>{
+  if(current){stop();return}
+  queue=cards.filter(card=>!card.button.hidden);
+  if(queue.length){$('#all').textContent='정지';play(queue.shift())}
+};
+function filter(){
+  stop();
+  const q=$('input[type=search]').value.toLowerCase().trim();
+  for(const b of $('nav').children)b.setAttribute('aria-pressed',String(b.textContent===category));
+  for(const card of cards)card.button.hidden=(category!=='전체'&&category!==card.group)||!(card.label+' '+card.id+'.mp3').toLowerCase().includes(q);
+  const count=cards.filter(card=>!card.button.hidden).length;
+  $('#count').textContent=count+'개 / 전체 '+cards.length+'개';
+  $('#all').disabled=!count;
+}
+for(const name of ['전체',...Object.values(groups)]){
+  const b=document.createElement('button');
+  b.textContent=name;
+  b.onclick=()=>{category=name;filter()};
+  $('nav').append(b);
+}
+$('input[type=search]').oninput=filter;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+filter();
+</script>
+</html>

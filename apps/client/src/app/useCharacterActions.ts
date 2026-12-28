@@ -30,7 +30,7 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
     if (!mayDo('craft')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!profile || craftPotion(profile, id, qty) === profile) return { ok: false, msg: '제작할 수 없습니다.' };
     setProfile((prev) => (prev ? craftPotion(prev, id, qty) : prev));
-    audioManager.playHeal();
+    audioManager.play('forge');
     return { ok: true, msg: `「${POTION_DEFS[id].name}」 ×${qty} 제작 완료!` };
   };
 
@@ -43,8 +43,8 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
 
   const handleEquipItem = (item: EquipmentItem) => {
     if (!mayDo('equip')) return;
-    if (act((p) => equipItem(p, item.id))) audioManager.playCoin();
-    else audioManager.playHit();
+    if (act((p) => equipItem(p, item.id))) audioManager.play('equip');
+    else audioManager.play('reject');
   };
 
   /** Equip the highest combat-power loadout from equipped + bag (pure search in shared/combatPower.ts). null: refused, and already said so. */
@@ -60,14 +60,18 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
         if (latest.changedSlots.length === 0) return prev;
         return { ...prev, equippedGear: latest.gear, inventory: latest.inventory };
       });
-      audioManager.playCoin();
+      audioManager.play('equip');
     }
     return { changed: r.changedSlots.length, before: r.powerBefore, after: r.powerAfter };
   };
 
   const handleUnequipSlot = (slot: EquipSlot) => {
     if (!mayDo('equip')) return;
-    if (!act((p) => unequipSlot(p, slot))) addNotice('가방이 가득 차서 해제할 수 없어요.');
+    if (act((p) => unequipSlot(p, slot))) audioManager.play('equip',0.85,0.88);
+    else {
+      addNotice('가방이 가득 차서 해제할 수 없어요.');
+      audioManager.play('reject');
+    }
   };
 
   const handleEnhanceItem = (itemId: string): { ok: boolean; success?: boolean; msg: string } => {
@@ -78,19 +82,19 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
     setProfile(tried.profile);
     reportQuest('enhance_attempt');
     if (tried.success) {
-      audioManager.playHeal();
+      audioManager.play('forge');
       return { ok: true, success: true, msg: `✨ 강화 성공! ${tried.item.name} (+${tried.item.enhanceLevel})` };
     }
-    audioManager.playHit();
+    audioManager.play('reject');
     return { ok: true, success: false, msg: `강화에 실패했지만 장비는 안전합니다. (다음 시도 성공률 +${ENHANCE_FAIL_PITY_STEP}% 보정 누적)` };
   };
 
   const handleDismantleItem = (itemId: string) => {
-    if (mayDo('dismantle') && act((p) => dismantleItem(p, itemId))) audioManager.playCoin();
+    if (mayDo('dismantle') && act((p) => dismantleItem(p, itemId))) audioManager.play('stone',0.7);
   };
 
   const handleBulkDismantle = (maxRarity: ItemRarity) => {
-    if (mayDo('dismantle') && act((p) => dismantleUpTo(p, maxRarity))) audioManager.playCoin();
+    if (mayDo('dismantle') && act((p) => dismantleUpTo(p, maxRarity))) audioManager.play('stone',0.7);
   };
 
   const handleToggleAutoDismantle = (enabled: boolean) => {
@@ -122,7 +126,7 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
           }
         : prev,
     );
-    audioManager.playCoin();
+    audioManager.play('harvest');
     return { msg: `🌿 여명 허브 +${gHerb}, 🌾 황금 밀 +${gWheat}${gBerry ? `, 🫐 별빛 열매 +${gBerry}` : ''} 채집!` };
   };
 
@@ -161,17 +165,17 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
         : prev,
     );
     if (didDye) reportQuest('dye');
-    audioManager.playCoin();
+    audioManager.play('equip');
   };
 
   const handleClaimAttendance = () => {
     if (!mayDo('claimReward') || !act((p) => claimAttendance(p))) return;
     reportQuest('attendance');
-    audioManager.playCoin();
+    audioManager.play('reward');
   };
 
   const handleClaimOfflineReward = () => {
-    if (mayDo('claimReward') && act(claimOfflineReward)) audioManager.playHeal();
+    if (mayDo('claimReward') && act(claimOfflineReward)) audioManager.play('reward');
   };
 
   const handleClaimWelcomeMail = () => {

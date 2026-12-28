@@ -1,4 +1,6 @@
 import type { FieldMapDef } from '@moratorium/shared';
+import { GARDEN_ART } from './plazaGardens';
+import { townProps } from './plazaPaths';
 import { plantPictures } from './fieldFloors';
 import { gatherPictures } from './mineController';
 import { ranchPictures } from './ranchSprites';
@@ -10,7 +12,8 @@ export function fieldPictures(map: FieldMapDef): string[] {
     ...customSpritePictures(),
     map.floor.texture,
     map.backdrop.texture,
-    ...map.props.map((p) => p.tex),
+    ...townProps(map).map((p) => p.tex),
+    ...(map.id === 'solaris_plaza' ? GARDEN_ART : []),
     ...(map.mining ? gatherPictures(map.mining.activity) : []),
     ...(map.layout ? plantPictures(map.layout) : []),
     ...(map.id === 'solaris_ranch' ? ranchPictures() : []),

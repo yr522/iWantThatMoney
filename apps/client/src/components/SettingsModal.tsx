@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { PotionSettings } from '@moratorium/shared';
 import { HP_THRESHOLD_OPTIONS, MP_THRESHOLD_OPTIONS } from '@moratorium/shared';
-import { audioManager, DEFAULT_BGM_VOLUME } from '../game/audioManager';
+import { audioManager, DEFAULT_SFX_VOLUME, DEFAULT_BGM_VOLUME } from '../game/audioManager';
 import { messageOf } from '../network/api';
 import { QUALITY_LOCKED, defaultQuality, type GraphicsQuality } from '../game/graphicsQuality';
 import { signOut, type OnlineSession } from '../network/online';
@@ -40,6 +40,11 @@ const Toggle: React.FC<{ label: string; on: boolean; onClick: () => void }> = ({
 export const SettingsModal: React.FC<Props> = ({ sfxOn, showFps, onShowFps, graphicsQuality, onChangeGraphicsQuality, potionSettings, onChangePotionSettings, session, blockedIds, onUnblock, onToggleSfx, onClose }) => {
   // A code being issued replaces the old one, so the window stays until it has been shown.
   const [busy, setBusy] = useState(false);
+  const [sfxVolume,setSfxVolume]=useState(()=>audioManager.getSfxVolume());
+  const changeSfx=(value:number)=>{
+    setSfxVolume(value);
+    audioManager.setSfxVolume(value);
+  };
   const [bgmVolume, setBgmVolume] = useState(() => audioManager.getBgmVolume());
   const changeBgmVolume = (volume: number) => {
     audioManager.setBgmVolume(volume);
@@ -59,6 +64,7 @@ export const SettingsModal: React.FC<Props> = ({ sfxOn, showFps, onShowFps, grap
             type="button"
             onClick={() => {
               changeBgmVolume(DEFAULT_BGM_VOLUME);
+              changeSfx(DEFAULT_SFX_VOLUME);
               if (!sfxOn) onToggleSfx();
               onShowFps(false);
               if (!QUALITY_LOCKED) onChangeGraphicsQuality(defaultQuality());
@@ -95,7 +101,14 @@ export const SettingsModal: React.FC<Props> = ({ sfxOn, showFps, onShowFps, grap
             </span>
           </div>
           <div className="flex items-center justify-between py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">
-            <span>효과음</span>
+            <span className="shrink-0">효과음</span>
+            <span className="flex flex-1 items-center justify-end gap-2.5 px-4">
+              <input type="range" min={0} max={100} value={sfxVolume} aria-label="효과음 볼륨"
+                disabled={!sfxOn} onChange={e=>changeSfx(Number(e.target.value))}
+                onPointerUp={()=>audioManager.play('menu')} onKeyUp={()=>audioManager.play('menu')}
+                className="w-full max-w-[160px] min-w-0 accent-[#B3262E] cursor-pointer"/>
+              <span className="w-[32px] text-right tabular-nums">{sfxVolume}</span>
+            </span>
             <Toggle label="효과음" on={sfxOn} onClick={onToggleSfx} />
           </div>
           <div className="flex items-center justify-between gap-3 py-3.5 border-b border-[#E3DCCD] text-[14px] font-bold">

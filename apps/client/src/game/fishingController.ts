@@ -15,6 +15,7 @@ import {
   createBobberTexture,
   createFoamTexture,
   createSplashRingTexture,
+  createWaterfallStreakTexture,
   createWaterfallTexture,
 } from './fishingVisuals';
 import { buildWaterfallGeometry } from './fishingTerrain';
@@ -52,6 +53,10 @@ type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) =
 const TOAST_TTL_MS = 2600;
 const FLOATER_TTL_SEC = 0.85;
 const WATERFALL_SCROLL_PER_SEC = 1.9;
+/** The highlight threads fall faster than the body so the two layers never line up. */
+const WATERFALL_STREAK_SCROLL_PER_SEC = 2.75;
+/** How far the highlight layer sits in front of the main sheet, in metres. */
+const WATERFALL_STREAK_FORWARD = 0.025;
 
 interface Floater {
   el: HTMLDivElement;
@@ -63,6 +68,7 @@ interface Floater {
 
 interface WaterfallRuntime {
   sheetTex: THREE.Texture | null;
+  streakTex: THREE.Texture | null;
   foamFlatTex: THREE.Texture | null;
   foamWallTex: THREE.Texture | null;
   foamFlat: THREE.Mesh;
@@ -205,14 +211,33 @@ export class FishingController {
       map: sheetTex ?? undefined,
       color: sheetTex ? 0xffffff : 0x6fbde3,
       transparent: true,
-      opacity: 0.94,
+      opacity: sheetTex ? 1 : 0.6,
       side: THREE.DoubleSide,
+      // A thin sheet has no back to sort against: one pass is enough and halves the fill cost.
+      forceSinglePass: true,
       depthWrite: false,
     }));
     const sheet = this.add(new THREE.Mesh(this.ownGeo(buildWaterfallGeometry(wf)), sheetMat));
     sheet.renderOrder = 1;
     sheet.layers.enable(MIRROR_LAYER);
     this.solidMeshes.push(sheet);
+
+    // Second, faster layer of bright threads just in front of the body, at a different UV scale.
+    const streakTex = this.ownTex(createWaterfallStreakTexture());
+    if (streakTex) {
+      streakTex.repeat.set(0.7, 1.35);
+      const streakMat = this.ownMat(new THREE.MeshBasicMaterial({
+        map: streakTex,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        forceSinglePass: true,
+        depthWrite: false,
+      }));
+      const streaks = this.add(new THREE.Mesh(this.ownGeo(buildWaterfallGeometry(wf, WATERFALL_STREAK_FORWARD)), streakMat));
+      streaks.renderOrder = 1;
+      streaks.layers.enable(MIRROR_LAYER);
+    }
 
     const width = wf.maxX - wf.minX;
     const cx = (wf.minX + wf.maxX) / 2;
@@ -228,7 +253,6 @@ export class FishingController {
       color: tex ? 0xffffff : 0xf4fbff,
       transparent: true,
       opacity: 0.9,
-      alphaTest: 0.05,
       depthWrite: false,
       side: THREE.DoubleSide,
     }));
@@ -250,7 +274,7 @@ export class FishingController {
     foamWall.renderOrder = 2;
     foamWall.layers.enable(MIRROR_LAYER);
 
-    this.waterfalls.push({ sheetTex, foamFlatTex, foamWallTex, foamFlat, foamWall, foamFlatMat, foamWallMat, phase: 0 });
+    this.waterfalls.push({ sheetTex, streakTex, foamFlatTex, foamWallTex, foamFlat, foamWall, foamFlatMat, foamWallMat, phase: 0 });
   }
 
   public setLifeLevel(lv: number) {
@@ -533,6 +557,10 @@ export class FishingController {
     for (const wf of this.waterfalls) {
       wf.phase += dt;
       if (wf.sheetTex) wf.sheetTex.offset.y = (wf.sheetTex.offset.y + dt * WATERFALL_SCROLL_PER_SEC) % 1;
+      if (wf.streakTex) {
+        wf.streakTex.offset.y = (wf.streakTex.offset.y + dt * WATERFALL_STREAK_SCROLL_PER_SEC) % 1;
+        wf.streakTex.offset.x = 0.04 * Math.sin(wf.phase * 0.6);
+      }
       if (wf.foamFlatTex) wf.foamFlatTex.offset.x = (wf.foamFlatTex.offset.x + dt * 0.35) % 1;
       if (wf.foamWallTex) wf.foamWallTex.offset.x = (wf.foamWallTex.offset.x - dt * 0.55 + 1) % 1;
       const pulse = Math.sin(wf.phase * 7.5);

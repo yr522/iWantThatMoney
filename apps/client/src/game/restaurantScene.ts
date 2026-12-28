@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ingredient, split, pieceGeometry } from './kitchenCuts';
-import { KitchenScene, SHOTS, clamp01, dots, mottled } from './kitchenScene';
+import {
+  KitchenScene, SHOTS, clamp01, mixInto, rampInto, rgb, smoothDataTexture, smoothFbm2D, smoothNoise2D, smoothTexture, smoothstep,
+} from './kitchenScene';
 import { hash2 } from './fieldTiles';
 import { Cooking, GOLD, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
 import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
@@ -24,6 +26,8 @@ function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
 /** Salt clumps: how many can fall at once, grains in each, and the broth they melt into. */
 const SALT_CLUMPS = 6, SALT_GRAINS = 12, BROTH_TOP = 1.18, SALT_FALL = 9;
 const shakerStand = new V(SHAKER.home.x, 0, 0.35);
+const BOWL_TONES = ['#9e4823','#b0552a','#bf642e','#da8340'].map(rgb);
+const BROTH_TONES = ['#cc4913','#e86513','#f7881e','#ffab35','#ffcb56'].map(rgb);
 const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
   object.position.set(x, y, z);
   return object;
@@ -33,10 +37,17 @@ const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
 export class RestaurantScene extends KitchenScene {
   private readonly tip = new V();
   private readonly axis = new V();
+  // Shared textures, declared before the fields that fill them (class fields are defined in order).
+  private brothMap: THREE.CanvasTexture | null = null;
+  private bowlGlaze: THREE.CanvasTexture | null = null;
   private readonly boardTop = this.board();
   private readonly stacked = window.matchMedia('(max-width:640px) and (orientation:portrait)');
   private readonly flour = this.flourWell();
-  private readonly puddle = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.53, 32)), this.own(new THREE.MeshBasicMaterial({ color: '#fff' })));
+  // Glossy milk whose edge feathers into the flour wall instead of ending in a hard disc.
+  private readonly puddle = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.53, 48)), this.pbrMaterial({
+    color: '#fffdf8', roughness: 0.14, metalness: 0.02, transparent: true, reflect: 0.45,
+    alphaMap: this.own(smoothDataTexture(128, 128, (x, y) => 1 - smoothstep(0.74, 1, Math.hypot(x + 0.5 - 64, y + 0.5 - 64) / 64))),
+  }));
   private readonly jug = this.buildJug();
   private readonly stream = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.082, 0.068, 1, 10)), this.own(new THREE.MeshBasicMaterial({ color: '#fffdf2' })));
   private readonly baseCrust=this.own(paintCrust());
@@ -48,17 +59,19 @@ export class RestaurantScene extends KitchenScene {
   private readonly oven = this.brickOven();
   private readonly pot = this.buildPot();
   private readonly spoon = this.buildSpoon();
-  private readonly stock = this.own(dots(64,64,(x,y)=>{
-    const r=Math.hypot(x-32,y-32);
-    if (r>30) return '#b97536';
-    if (hash2(x,y,444)>0.985 || Math.abs(r+Math.sin(x*0.32)-23)<0.48) return '#fff4bd';
-    return hash2(x>>2,y>>2,445)>0.55?'#e7b667':'#edbf72';
+  // Plain stock before the vegetables go in: one soft gloss ring, no specks.
+  private readonly stock = this.own(smoothTexture(256,256,(x,y,o)=>{
+    const r=Math.hypot(x+0.5-128,y+0.5-128)/4;
+    mixInto(o,rgb('#e7b667'),rgb('#edbf72'),smoothFbm2D(x/40,y/40,445,3)*1.4-0.2);
+    const ring=1-smoothstep(0.25,1.1,Math.abs(r+Math.sin(x/4*0.32)-23));
+    mixInto(o,[o.r,o.g,o.b],rgb('#fff4bd'),ring*0.85);
+    mixInto(o,[o.r,o.g,o.b],rgb('#b97536'),smoothstep(29,31,r));
   }));
   private readonly soup = this.broth();
   private readonly bowls=[this.bowl(-1),this.bowl(1)];
   private readonly served=this.broth();
   private readonly platedLoaf=this.bread();
-  private readonly peel=this.block(3.06,0.1,2.06,this.toonMaterial({map:this.own(dots(48,48,mottled(['#a95c27','#bd7134','#d28641'],4,14)))}));
+  private readonly peel=this.block(3.06,0.1,2.06,this.pbrMaterial({map:this.woodTile(['#a95c27','#bd7134','#d28641'],14),roughness:0.66}));
   private readonly breadPlate = this.board();
   private readonly soupPlate = this.board();
   private readonly shaker = this.buildShaker();
@@ -72,8 +85,8 @@ export class RestaurantScene extends KitchenScene {
     const baked = this.platedLoaf;
     brown(baked.material, 1);
     this.breadPlate.add(this.food(0.2, baked));
-    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.toonMaterial({color:'#fff0d2'}),48);
-    const stripe = this.ringShape(1.17, 0.035, this.toonMaterial({color:'#3876a8'}));
+    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#fff0d2',roughness:0.3,reflect:0.45}),48);
+    const stripe = this.ringShape(1.17, 0.035, this.pbrMaterial({color:'#3876a8',roughness:0.28,reflect:0.45}));
     stripe.rotation.x = Math.PI / 2;
     const rim = stripe.clone();
     rim.scale.setScalar(0.96);
@@ -95,13 +108,24 @@ export class RestaurantScene extends KitchenScene {
     const pivot = new THREE.Group();
     const body = new THREE.Group();
     body.position.y = -SHAKER.pivot;
-    const glaze = this.own(dots(64, 32, (x, y) => (y > 12 && y < 17 ? '#c2643a' : y === 11 || y === 18 ? '#e9a676' : mottled(['#f3e4c8', '#f8edd8', '#fdf6e8'], 3, 91)(x, y))));
-    body.add(this.turned([[0, 0.08], [0.22, 0.08], [0.27, 0.18], [0.285, 0.34], [0.26, 0.48], [0.2, 0.58], [0.17, 0.63], [0, 0.63]], this.toonMaterial({ map: glaze }), 32));
-    const cork = this.toonMaterial({ map: this.own(dots(32, 8, mottled(['#9a6a3e', '#ad7a49', '#c08c58'], 2, 92))) });
+    const cream = ['#f3e4c8', '#f8edd8', '#fdf6e8'].map(rgb), terracotta = rgb('#c2643a'), peach = rgb('#e9a676');
+    const glaze = this.own(smoothTexture(256, 128, (x, y, o) => {
+      const v = (y + 0.5) / 128;
+      rampInto(o, cream, smoothFbm2D((x / 256) * 8, v * 4, 91, 3, 8) * 2);
+      const lines = Math.max(1 - smoothstep(0.008, 0.018, Math.abs(v - 0.36)), 1 - smoothstep(0.008, 0.018, Math.abs(v - 0.578)));
+      mixInto(o, [o.r, o.g, o.b], peach, lines);
+      mixInto(o, [o.r, o.g, o.b], terracotta, smoothstep(0.38, 0.395, v) * (1 - smoothstep(0.54, 0.555, v)));
+    }));
+    glaze.wrapS = THREE.RepeatWrapping;
+    body.add(this.turned([[0, 0.08], [0.22, 0.08], [0.27, 0.18], [0.285, 0.34], [0.26, 0.48], [0.2, 0.58], [0.17, 0.63], [0, 0.63]], this.pbrMaterial({ map: glaze, roughness: 0.3, reflect: 0.45 }), 32));
+    const corkTones = ['#9a6a3e', '#ad7a49', '#c08c58'].map(rgb);
+    const corkMap = this.own(smoothTexture(128, 32, (x, y, o) => rampInto(o, corkTones, smoothFbm2D((x / 128) * 12, (y / 32) * 3, 92, 3, 12) * 2.4)));
+    corkMap.wrapS = THREE.RepeatWrapping;
+    const cork = this.pbrMaterial({ map: corkMap, roughness: 0.85 });
     body.add(this.turned([[0, 0], [0.24, 0], [0.26, 0.025], [0.26, 0.075], [0.23, 0.095], [0, 0.095]], cork, 32));
-    const metal = this.toonMaterial({ color: '#c3c8d0' });
+    const metal = this.pbrMaterial({ color: '#c3c8d0', metalness: 0.6, roughness: 0.32, reflect: 0.7 });
     body.add(this.turned([[0, 0.6], [0.195, 0.6], [0.205, 0.66], [0.185, 0.73], [0.12, 0.79], [0.05, 0.815], [0, 0.82]], metal, 32));
-    const band = here(this.ringShape(0.2, 0.018, this.toonMaterial({ color: '#8d939e' })), 0, 0.615, 0);
+    const band = here(this.ringShape(0.2, 0.018, this.pbrMaterial({ color: '#8d939e', metalness: 0.6, roughness: 0.38, reflect: 0.7 })), 0, 0.615, 0);
     band.rotation.x = Math.PI / 2;
     body.add(band);
     // The holes the salt comes out of: a ring of dark dots and one in the middle of the cap.
@@ -166,9 +190,15 @@ export class RestaurantScene extends KitchenScene {
   }
 
   private flourWell() {
-    const flour = this.own(dots(96,48,mottled(['#f1debe','#fff6e0','#fffaee'],2,12)));
+    // Fine cream-ivory flour: continuous, very low-contrast noise and a soft powdery bump, never square blocks.
+    const tones = ['#f1debe','#f8ebd0','#fff6e0','#fffaee'].map(rgb);
+    const fine = (x:number,y:number) => smoothFbm2D(x/256*24, y/256*24, 12, 4, 24, 24);
+    const flour = this.own(smoothTexture(256,256,(x,y,o)=>rampInto(o,tones,1.4+(fine(x,y)-0.5)*2.4+(smoothNoise2D(x/256*6,y/256*6,13,6,6)-0.5)*0.8),true));
+    const powder = this.own(smoothDataTexture(256,256,(x,y)=>0.5+(fine(x,y)-0.5)*0.9+(smoothNoise2D(x/256*64,y/256*64,14,64,64)-0.5)*0.25,true));
     const heap = this.turned([[0,0],[1.3,0],[1.08,0.095],[0.75,0.39],[0.62,0.43],[0.54,0.41],[0.32,0.11],[0,0.08]],
-      this.toonMaterial({ map:flour, glow:'#433933' }));
+      this.pbrMaterial({ map:flour, bumpMap:powder, bumpScale:0.018, roughness:0.94, metalness:0, reflect:0.2 }), 48);
+    flour.repeat.set(3,1);
+    powder.repeat.set(3,1);
     // Flour dust and a few loose flecks on the board.
     const pos = heap.geometry.attributes.position;
     for (let i=0;i<pos.count;i++) {
@@ -183,7 +213,23 @@ export class RestaurantScene extends KitchenScene {
       return new V(Math.cos(i*41)*r,0.014,Math.sin(i*41)*r);
     });
     scatter.setFromPoints(points);
-    heap.add(new THREE.Points(this.own(scatter),this.own(new THREE.PointsMaterial({size:0.037,color:'#fff3d1'}))));
+    const dust = this.own(smoothTexture(32,32,(x,y,o)=>{
+      const d = clamp01(1-Math.hypot(x+0.5-16,y+0.5-16)/16);
+      o.r=o.g=o.b=255;
+      o.a=255*d*d*(3-2*d);
+    }));
+    heap.add(new THREE.Points(this.own(scatter),this.own(new THREE.PointsMaterial({size:0.045,color:'#fff3d1',map:dust,transparent:true,depthWrite:false}))));
+    // A soft contact shadow so the heap sits on the board rather than floating over it.
+    const shade = this.own(smoothTexture(128,128,(x,y,o)=>{
+      const r = Math.hypot(x+0.5-64,y+0.5-64)/64*1.62;
+      o.r=o.g=o.b=40;
+      o.a=255*0.42*smoothstep(0.9,1.22,r)*(1-smoothstep(1.26,1.62,r));
+    }));
+    const contact = new THREE.Mesh(this.own(new THREE.PlaneGeometry(3.24,3.24).rotateX(-Math.PI/2)),
+      this.own(new THREE.MeshBasicMaterial({map:shade,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})));
+    contact.position.y=0.003;
+    contact.renderOrder=1;
+    heap.add(contact);
     return here(heap,0,0.2,0);
   }
 
@@ -225,11 +271,22 @@ export class RestaurantScene extends KitchenScene {
 
   private brickOven() {
     const body = new THREE.Group();
-    const clay = mottled(['#944527','#b05633','#c56c41'],4,45);
-    const brick = this.toonMaterial({ map: this.own(dots(64,64,(x,y) =>
-      y%16 === 0 || (x + (y>>4)%2 * 16)%32 === 0 ? '#683322' : clay(x,y),true)) });
-    const stone = this.toonMaterial({color:'#e6b27c'});
-    const iron = this.toonMaterial({ color:'#40353b' });
+    // One tile per metre: four courses of two bricks, running bond, soft recessed mortar. Everything wraps.
+    const size = 256, course = size/4, long = size/2;
+    const clay = ['#944527','#a24d2d','#b05633','#c56c41'].map(rgb), mortar = rgb('#683322');
+    const joint = (x:number,y:number) => {
+      const row = Math.floor(y/course), across = (x + (row%2)*long/2) % long, up = y % course;
+      return { row, col: Math.floor((x + (row%2)*long/2)/long) % 2, gap: Math.min(up, course-up, across, long-across) };
+    };
+    const map = this.own(smoothTexture(size,size,(x,y,o)=>{
+      const { row, col, gap } = joint(x+0.5,y+0.5);
+      rampInto(o,clay,hash2(row,col,46)*1.6+smoothFbm2D(x/size*8,y/size*8,45,3,8,8)*1.6);
+      mixInto(o,[o.r,o.g,o.b],mortar,1-smoothstep(1.5,4.5,gap));
+    },true));
+    const bump = this.own(smoothDataTexture(size,size,(x,y)=>0.35+0.5*smoothstep(1.5,5,joint(x+0.5,y+0.5).gap)+(smoothFbm2D(x/size*16,y/size*16,47,2,16,16)-0.5)*0.15,true));
+    const brick = this.pbrMaterial({ map, bumpMap: bump, bumpScale: 0.03, roughness: 0.86, reflect: 0.15 });
+    const stone = this.pbrMaterial({color:'#e6b27c', roughness: 0.8, reflect: 0.2});
+    const iron = this.pbrMaterial({ color:'#40353b', metalness: 0.5, roughness: 0.6 });
     const wall = this.pierced(-2.28,0,2.28,2.64,[this.arch(0,0.17,1.74,0.34)],0.54,brick);
     body.add(here(wall,0,0,0.69), this.archStones(0,0.17,1.24,1.74,0.34,stone));
     body.add(here(this.block(4.8,0.18,2.85,stone),0,2.72,-0.06));
@@ -242,11 +299,22 @@ export class RestaurantScene extends KitchenScene {
     return body;
   }
 
+  /** Wood that tiles every metre on surfaces whose texture coordinates are in metres (block()). */
+  private woodTile(colors: readonly string[], seed: number) {
+    const tones = colors.map(rgb);
+    return this.own(smoothTexture(256,256,(x,y,o)=>{
+      const u=x/256, v=y/256;
+      const warp=smoothFbm2D(u*4,v*2,seed+1,2,4,2)*2;
+      rampInto(o,tones,(0.5+0.5*Math.sin(v*TAU*7+warp*2.5))*1.1+smoothFbm2D(u*2,v*24,seed,3,2,24)*1.1);
+    },true));
+  }
+
   private bowl(side:number) {
     const tray = new THREE.Group();
-    const glaze = this.own(dots(96,32,mottled(['#9e4823','#bf642e','#da8340'],3,32)));
-    tray.add(this.turned([[0,0],[0.44,0],[0.69,0.29],[0.69,0.36],[0.61,0.36],[0.54,0.16],[0,0.12]],this.toonMaterial({map:glaze})));
-    const rim = this.ringShape(0.66,0.038,this.toonMaterial({color:'#ffcf86'}));
+    const glaze = this.bowlGlaze ??= this.own(smoothTexture(256,96,(x,y,o)=>
+      rampInto(o,BOWL_TONES,smoothFbm2D(x/256*10,y/96*4,32,4,10)*2.6),true));
+    tray.add(this.turned([[0,0],[0.44,0],[0.69,0.29],[0.69,0.36],[0.61,0.36],[0.54,0.16],[0,0.12]],this.pbrMaterial({map:glaze,roughness:0.34,reflect:0.45})));
+    const rim = this.ringShape(0.66,0.038,this.pbrMaterial({color:'#ffcf86',roughness:0.3,reflect:0.45}));
     rim.rotation.x = Math.PI/2;
     tray.add(here(rim,0,0.36,0));
     this.bench.add(tray);
@@ -255,21 +323,22 @@ export class RestaurantScene extends KitchenScene {
 
   private broth() {
     const group = new THREE.Group();
-    const broth = this.own(dots(80,80,(x,y)=>{
-      const r = Math.hypot(x-40,y-40)/40;
-      const a = Math.atan2(y-40,x-40);
+    // A slow swirl of richer and paler stew with soft oily gloss lines; no specks. Painted once, shared by both pots.
+    const broth = this.brothMap ??= this.own(smoothTexture(256,256,(x,y,o)=>{
+      const r = Math.hypot(x+0.5-128,y+0.5-128)/128;
+      const a = Math.atan2(y+0.5-128,x+0.5-128);
       const curl = Math.sin(r*24+a*3+Math.sin(a*5+r*9));
-      const oil = hash2(x>>1,y>>1,19);
-      if (hash2(x,y,88)>0.981 || (curl>0.95 && oil>0.54)) return '#ffe39a';
-      if (r>0.93) return '#a83810';
-      return ['#cc4913','#e86513','#f7881e','#ffab35','#ffcb56'][Math.round(1.8+curl+oil-r*0.65)];
+      const oil = smoothFbm2D(x/256*14,y/256*14,19,3);
+      rampInto(o,BROTH_TONES,1.8+curl*0.8+(oil-0.5)*1.6-r*0.65);
+      mixInto(o,[o.r,o.g,o.b],rgb('#ffe39a'),smoothstep(0.86,0.99,curl)*smoothstep(0.48,0.62,oil)*0.85);
+      mixInto(o,[o.r,o.g,o.b],rgb('#a83810'),smoothstep(0.9,0.96,r));
     }));
-    const surface = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.991,0.94,0.16,44)),this.own(new THREE.MeshBasicMaterial({map:broth})));
+    const surface = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.991,0.94,0.16,44)),this.pbrMaterial({map:broth,glowMap:broth,glowStrength:0.4,roughness:0.32,reflect:0.4}));
     group.add(here(surface,0,-0.08,0));
     surface.userData.broth=broth;
     const leafGeo = this.own(new THREE.SphereGeometry(1,12,8));
     for (let i=0;i<6;i++) {
-      const leaf = new THREE.Mesh(leafGeo,this.toonMaterial({color:i%2?'#52942a':'#96bf38'}));
+      const leaf = new THREE.Mesh(leafGeo,this.pbrMaterial({color:i%2?'#52942a':'#96bf38',roughness:0.45}));
       leaf.scale.set(0.09,0.056,0.17);
       leaf.rotation.set(0.28,i*2.4,0.38);
       group.add(here(leaf,Math.sin(i*2.4)*0.14,0.18,Math.cos(i*2.4)*0.14));
@@ -277,15 +346,28 @@ export class RestaurantScene extends KitchenScene {
     return group;
   }
 
-  private carrotSkin = this.toonMaterial({map:this.own(dots(52,44,(x,y)=>{
-    const seed=hash2(x>>1,y>>2,8);
-    return seed<0.08 ? '#bf390f' : seed>0.85 ? '#ff9a22' : y%7===0 ? '#ee5911' : '#ff7114';
+  // Carrot skin: soft growth rings around the root and gentle tone drift; u wraps around it.
+  private carrotSkin = this.pbrMaterial({roughness:0.55,map:this.own(smoothTexture(256,192,(x,y,o)=>{
+    const u=x/256*8, v=y/192*6;
+    const tone=smoothFbm2D(u,v,8,3,8);
+    mixInto(o,rgb('#ff7114'),tone<0.5?rgb('#bf390f'):rgb('#ff9a22'),Math.abs(tone-0.5)*1.3);
+    const ridge=1-smoothstep(0.05,0.22,Math.abs(((y+smoothFbm2D(u,0,9,2,8)*14)/192*6.3)%1-0.5)*2-0.78);
+    mixInto(o,[o.r,o.g,o.b],rgb('#ee5911'),ridge*0.6);
   }))});
-  private flesh = this.own(new THREE.MeshBasicMaterial({map:this.own(dots(32,32,(x,y)=>{
-    const r=Math.hypot(x-15.5,y-15.5)+hash2(x,y,32)*1.6;
-    return r>14?'#ce390e':r>12?'#ff7414':r>8?'#ffac26':r>6?'#f9700c':'#ffcd4a';
-  }))}));
+  // The cut face: core, cambium ring and rim blended into each other.
+  private flesh = (core => this.pbrMaterial({map:core,glowMap:core,glowStrength:0.25,roughness:0.4,reflect:0.3}))(this.carrotCore());
   private butterMat = this.smoothMaterial();
+  private carrotCore() {
+    const stops:[number,string][] = [[0,'#ffcd4a'],[5,'#ffcd4a'],[7,'#f9700c'],[8.6,'#ffac26'],[11.4,'#ffac26'],[12.8,'#ff7414'],[14.4,'#ce390e'],[99,'#ce390e']];
+    const tex = this.own(smoothTexture(128,128,(x,y,o)=>{
+      const r=Math.hypot(x+0.5-64,y+0.5-64)/4+(smoothFbm2D(x/16,y/16,32,2)-0.5)*1.2;
+      let i=0;
+      while (i<stops.length-2 && r>stops[i+1][0]) i++;
+      const [a,ca]=stops[i], [b,cb]=stops[i+1];
+      mixInto(o,rgb(ca),rgb(cb),smoothstep(a,b,r));
+    }));
+    return tex;
+  }
   private pieces: {mesh:THREE.Mesh; part:number; center:THREE.Vector3; width:number; index:number}[]=[];
   private readonly seams = [0,1,2].map(part=>{
     const material=this.own(new THREE.LineBasicMaterial({color:part===2?'#ad792d':'#972e0c'}));
@@ -571,8 +653,8 @@ export class RestaurantScene extends KitchenScene {
     this.soup.position.y=1.16+this.pot.position.y;
     this.soup.rotation.y=s.angle*0.85+t*0.15;
     this.soup.children.slice(1,7).forEach(m=>m.visible=!adding);
-    const surface=this.soup.children[0] as THREE.Mesh<THREE.CylinderGeometry,THREE.MeshBasicMaterial>;
-    surface.material.map=adding && !s.poured[0] && !(s.pouring===0 && s.progress>0.6) ? this.stock : surface.userData.broth;
+    const surface=this.soup.children[0] as THREE.Mesh<THREE.CylinderGeometry,THREE.MeshStandardMaterial>;
+    surface.material.map=surface.material.emissiveMap=adding && !s.poured[0] && !(s.pouring===0 && s.progress>0.6) ? this.stock : surface.userData.broth;
     this.shaker.visible=p==='season';
     if (this.shaker.visible) {
       const lift=clamp01(s.shaker.y/1.55);

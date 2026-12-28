@@ -15,11 +15,12 @@ export const WATERFALL_UV_LENGTH = 1.6;
 /**
  * South-facing waterfall sheet: a short lip curling over the cliff edge, then a vertical drop that ends on the
  * lower water surface. v runs along the arc length so a downward UV scroll reads as falling water.
+ * `forward` pushes the drop toward the viewer (south) for a highlight layer drawn just in front of the main sheet.
  */
-export function buildWaterfallGeometry(w: WaterfallSpec): THREE.BufferGeometry {
-  const lipOut = 0.2;
+export function buildWaterfallGeometry(w: WaterfallSpec, forward = 0): THREE.BufferGeometry {
+  const lipOut = 0.2 + forward;
   const rows = [
-    { y: w.topY + 0.012, z: w.z - 0.06 },
+    { y: w.topY + 0.012, z: w.z - 0.06 + forward * 0.5 },
     { y: w.topY - 0.1, z: w.z + lipOut },
     { y: w.bottomY + 0.01, z: w.z + lipOut },
   ];

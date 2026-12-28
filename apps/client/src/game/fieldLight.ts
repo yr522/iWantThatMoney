@@ -424,12 +424,12 @@ export class FieldLight {
         ${FIELD_LIGHT_GLSL}
         #include <fog_pars_fragment>
         void main() {
-          vec2 q = floor((vFieldPos.xz + uShift) * 16.0) / 16.0;
+          vec2 q = vFieldPos.xz + uShift;
           float a = texture2D(uNoise, q * 0.07 + uTime * vec2(0.012, 0.02)).r;
           float b = texture2D(uNoise, q * vec2(0.13, 0.2) - uTime * vec2(0.018, 0.011)).g;
           float wave = a * 0.6 + b * 0.4;
           vec3 lit = fieldLight(vFieldPos);
-          vec3 col = mix(uDeep, uShallow, floor(smoothstep(0.3, 0.72, wave) * 4.0) / 4.0) * (lit * 0.9 + 0.12);
+          vec3 col = mix(uDeep, uShallow, smoothstep(0.24, 0.78, wave)) * (lit * 0.9 + 0.12);
 
           #ifdef WATER_MIRROR
           vec3 eye = cameraPosition - vFieldPos;
@@ -440,16 +440,22 @@ export class FieldLight {
           col = mix(col, seen * uReflectTint, mix(0.32, 0.92, flat2 * flat2) * (0.82 + 0.36 * wave));
           #endif
 
-          float crest = step(0.0, 0.016 - abs(a - b)) * step(0.46, wave);
-          col += crest * (lit * 0.45 + 0.08);
+          // Two soft, slowly drifting ripple lines instead of a hard on/off crest.
+          float c2 = texture2D(uNoise, q * vec2(0.19, 0.15) + uTime * vec2(0.009, -0.016)).b;
+          // GLSL ES leaves smoothstep undefined for edge0 >= edge1, so falling edges are written as 1 - smoothstep.
+          float crest = (1.0 - smoothstep(0.0, 0.048, abs(a - b))) * smoothstep(0.40, 0.66, wave)
+                      + 0.45 * (1.0 - smoothstep(0.0, 0.04, abs(c2 - a))) * smoothstep(0.46, 0.72, wave);
+          col += crest * (lit * 0.38 + 0.07);
 
           #ifdef WATER_SHORE
           vec2 shoreUv = clamp((vFieldPos.xz - uFloorOrigin) / uFloorSize, 0.001, 0.999);
           float off = texture2D(uShore, shoreUv).r * 6.0;
           float rag = texture2D(uNoise, q * vec2(0.23, 0.17) + uTime * 0.008).g;
           float run = fract(uTime * 0.16 + texture2D(uNoise, q * vec2(0.02, 0.0)).r * 3.0);
-          float line = step(abs(off - (1.0 - run) * 2.8 - (rag - 0.5) * 0.7), 0.06) * smoothstep(0.0, 0.3, run);
-          float foam = max(step(off, 0.12 + rag * 0.34), line * step(0.42, rag));
+          float line = (1.0 - smoothstep(0.02, 0.11, abs(off - (1.0 - run) * 2.8 - (rag - 0.5) * 0.7)))
+                     * smoothstep(0.0, 0.3, run) * (1.0 - smoothstep(0.75, 1.0, run));
+          float edge = 0.12 + rag * 0.34;
+          float foam = max(1.0 - smoothstep(edge - 0.04, edge + 0.1, off), line * smoothstep(0.34, 0.5, rag));
           col = mix(col, vec3(0.93, 0.99, 1.0) * (lit * 0.85 + 0.12), foam * 0.68);
           #endif
 

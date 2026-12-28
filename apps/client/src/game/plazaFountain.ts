@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glowTexture } from './fieldFloors';
-import { createWaterfallTexture } from './fishingVisuals';
+import { createFountainVeilTexture, createLandingFoamTexture, createSoftDropTexture, createSplashRingTexture } from './fishingVisuals';
 import type { GraphicsPreset } from './graphicsQuality';
 import { MIRROR_LAYER, PlanarMirror } from './planarMirror';
 import { ONCE_PER_PIXEL } from './fieldShadows';
@@ -12,6 +11,14 @@ const TAU=Math.PI*2;
 const IVORY=0xffe9c6, STONE=0xe6c49a, RECESS=0x906248, BRASS=0xf5a731, GOLD=0xffd663, BLUE=0x244b89;
 const WATER_Y=.59;
 const Z_SCALE=.78; // The original collision footprint measures 3.2 × 2.3 metres.
+/** Radius at which the veil meets the lower pool. */
+const LANDING_R=1.05;
+/** The veil texture repeats this many times around the basin and once per VEIL_V_LEN metres of fall. */
+const VEIL_AROUND=6, VEIL_V_LEN=.9;
+const FOAM_OUTER=1.36;
+const RIPPLES=3;
+/** Size of the ripple plane per metre of ripple radius: the ring sits at 0.72 of the splash texture's half-width. */
+const RIPPLE_PLANE=2/.72;
 
 function masonry(){
   const stone=new PlazaStone();
@@ -90,30 +97,52 @@ function sunDial(){
   return dial.geometry();
 }
 
-function falls() {
-  const flows:THREE.BufferGeometry[]=[];
-  for(let i=0;i<8;i++){
-    const a=(i+.5)*TAU/8;
-    const path=new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(0,1.62,.72),new THREE.Vector3(0,2.05,1.21),new THREE.Vector3(0,.58,1.26));
-    const tube=new THREE.TubeGeometry(path,18,.089,8);
-    const {uv}=tube.attributes;
-    for(let j=0;j<uv.count;j++) uv.setXY(j,uv.getY(j)*.32+i*.13,1-uv.getX(j)*.83+i*.43);
-    flows.push(tube.scale(1.42,1,1).rotateY(a));
-  }
-  const g=mergeGeometries(flows).scale(1,1,Z_SCALE);
-  flows.forEach(f=>f.dispose());
-  return g;
+function smoothstep(e0:number,e1:number,v:number){
+  const t=Math.min(1,Math.max(0,(v-e0)/(e1-e0)));
+  return t*t*(3-2*t);
 }
+
+/**
+ * Thin water veil spilling over the whole rim of the upper basin: it rises over the ivory rim torus, curves outward
+ * and falls straight into the lower pool at LANDING_R. `inset` pulls the falling part inward for the second layer.
+ * UVs: u wraps VEIL_AROUND times around, v follows the arc length so a downward scroll reads as falling water.
+ * RGBA vertex colours tint the body sky blue, keep the lip and the landing white and fade both ends.
+ */
+function veil(inset:number){
+  const lip=[[.79,1.69],[.84,1.705],[.9,1.672],[.94,1.585]] as const;
+  const drop=[[.99,1.43],[1.03,1.2],[LANDING_R,.96],[LANDING_R,.75],[LANDING_R,WATER_Y]] as const;
+  const control=[...lip.map(([r,y])=>new THREE.Vector2(r,y)),...drop.map(([r,y],k)=>new THREE.Vector2(r-inset*(k+1)/drop.length,y))];
+  const profile=new THREE.SplineCurve(control).getSpacedPoints(30);
+  profile[profile.length-1].y=WATER_Y; // land exactly on the pool surface
+  const n=profile.length;
+  const arc=[0];
+  for(let j=1;j<n;j++)arc.push(arc[j-1]+profile[j].distanceTo(profile[j-1]));
+  const total=arc[n-1];
+  const segments=64;
+  const g=new THREE.LatheGeometry(profile,segments);
+  const uv=g.attributes.uv;
+  const colors=new Float32Array(uv.count*4);
+  for(let k=0;k<uv.count;k++){
+    const i=Math.floor(k/n), j=k%n; // LatheGeometry writes one profile per segment column
+    const t=arc[j]/total;
+    uv.setXY(k,i/segments*VEIL_AROUND,(total-arc[j])/VEIL_V_LEN);
+    const tint=smoothstep(.1,.3,t)*(1-smoothstep(.8,.97,t));
+    colors.set([1-.33*tint,1-.1*tint,1,smoothstep(0,.05,t)*(1-.3*smoothstep(.9,1,t))],k*4);
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(colors,4));
+  return g.scale(1,1,Z_SCALE);
+}
+
+interface VeilLayer {tex:THREE.Texture;speed:number;drift:number}
 
 export class PlazaFountain {
   private readonly root=new THREE.Group();
   private readonly dial:THREE.Mesh;
-  private readonly sheet=createWaterfallTexture();
+  private readonly veils:VeilLayer[]=[];
   private readonly halo:THREE.Sprite;
   private readonly spray:THREE.BufferAttribute;
-  private readonly ripples:THREE.InstancedMesh;
-  private readonly wave=new THREE.Matrix4();
+  private readonly ripples:THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>[]=[];
+  private readonly foamTex:THREE.Texture|null;
   private readonly shadow?:THREE.MeshBasicMaterial;
   private dialShadow?:THREE.Mesh;
   private readonly projection=new THREE.Matrix4().set(1,.52,0,0, 0,0,0,.019, 0,-.62,1,0, 0,0,0,1);
@@ -160,21 +189,50 @@ export class PlazaFountain {
     const upper=town.basin(null);
     upper.side=THREE.FrontSide;
     mesh(pool(.805,1.627),upper,false);
-    const flow=town.patch(new THREE.MeshBasicMaterial({map:this.sheet,transparent:true,opacity:.9}),{glow:.17,cutaway:true});
-    mesh(falls(),flow).renderOrder=2;
-    const ring=new THREE.RingGeometry(.85,1,16).rotateX(-Math.PI/2);
-    const foam=new THREE.MeshBasicMaterial({color:0xe1ffff,opacity:.76,transparent:true,depthWrite:false});
-    this.ripples=new THREE.InstancedMesh(ring,foam,16);
-    this.ripples.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.ripples.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,WATER_Y,0),1.7);
-    this.ripples.renderOrder=1;
-    this.owned.add(this.ripples);this.owned.add(foam);this.owned.add(ring);
-    root.add(this.ripples);
+    // Two veils: a faint inner one behind, the main one in front, scrolling at different speeds and offsets.
+    // repeatU × VEIL_AROUND must stay a whole number, or the lathe seam shows.
+    const veilTex=createFountainVeilTexture();
+    for(const [inset,opacity,repeatU,repeatV,speed,offsetU,order] of [[.035,.55,5/VEIL_AROUND,1.3,.68,.37,2],[0,1,1,1,.95,0,2.1]] as const){
+      const tex=veilTex&&(inset?veilTex.clone():veilTex);
+      if(tex){
+        tex.repeat.set(repeatU,repeatV);
+        tex.offset.x=offsetU;
+        this.owned.add(tex);
+        this.veils.push({tex,speed,drift:offsetU});
+      }
+      const sheet=town.patch(new THREE.MeshBasicMaterial({
+        map:tex??null,color:tex?0xffffff:0xa6dcff,vertexColors:true,transparent:true,opacity:tex?opacity:opacity*.5,
+        // A thin veil needs no back-to-front pass split; one pass halves its fill cost.
+        side:THREE.DoubleSide,forceSinglePass:true,depthWrite:false,
+      }),{glow:.22,cutaway:true});
+      mesh(veil(inset),sheet).renderOrder=order;
+    }
+    // Foam where the veil lands, slowly churning, plus soft ripples running outward.
+    this.foamTex=createLandingFoamTexture(LANDING_R,FOAM_OUTER);
+    if(this.foamTex){
+      this.foamTex.center.set(.5,.5);
+      this.owned.add(this.foamTex);
+    }
+    const foam=new THREE.MeshBasicMaterial({map:this.foamTex,color:this.foamTex?0xffffff:0xe1ffff,transparent:true,opacity:this.foamTex?.92:0,depthWrite:false});
+    mesh(new THREE.RingGeometry(.92,FOAM_OUTER,64,1).rotateX(-Math.PI/2).scale(1,1,Z_SCALE).translate(0,WATER_Y+.013,0),foam,false).renderOrder=1;
+    const ringTex=createSplashRingTexture();
+    if(ringTex)this.owned.add(ringTex);
+    const plane=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
+    this.owned.add(plane);
+    for(let k=0;k<RIPPLES;k++){
+      const ripple=new THREE.MeshBasicMaterial({map:ringTex,color:0xe8fbff,transparent:true,opacity:0,depthWrite:false,visible:!!ringTex});
+      const m=mesh(plane,ripple,false) as THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>;
+      m.position.y=WATER_Y+.016;
+      m.renderOrder=1;
+      this.ripples.push(m);
+    }
     const spray=new THREE.BufferGeometry();
     this.spray=new THREE.BufferAttribute(new Float32Array(Math.round(16*preset.particles)*8*3),3).setUsage(THREE.DynamicDrawUsage);
     spray.setAttribute('position',this.spray);
     spray.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.77,0),1.7);
-    const mist=new THREE.PointsMaterial({color:0xdeffff,size:.065,transparent:true,opacity:.88,depthWrite:false});
+    const drop=createSoftDropTexture();
+    if(drop)this.owned.add(drop);
+    const mist=new THREE.PointsMaterial({map:drop,color:0xeaffff,size:drop?.09:.05,transparent:true,opacity:.8,depthWrite:false});
     const drops=new THREE.Points(spray,mist);
     drops.renderOrder=3;
     root.add(drops);this.owned.add(mist);this.owned.add(spray);
@@ -197,22 +255,26 @@ export class PlazaFountain {
       this.dialShadow.matrix.multiplyMatrices(this.projection,this.dial.matrix);
       this.dialShadow.matrixWorldNeedsUpdate=true;
     }
-    for(let i=0;i<16;i++){
-      const a=(i+.5)*TAU/8;
-      const t=(time*1.65+(i%8)*.31+Math.floor(i/8)*.5)%1;
-      const radius=.085+t*.164;
-      this.wave.makeScale(radius,1,radius*Z_SCALE);
-      this.wave.setPosition(1.26*Math.sin(a),WATER_Y+.016,Z_SCALE*1.26*Math.cos(a));
-      this.ripples.setMatrixAt(i,this.wave);
+    for(let k=0;k<this.ripples.length;k++){
+      const t=(time*.42+k/this.ripples.length)%1;
+      const radius=LANDING_R+.06+t*.36;
+      const r=this.ripples[k];
+      r.scale.set(radius*RIPPLE_PLANE,1,radius*RIPPLE_PLANE*Z_SCALE);
+      r.material.opacity=.5*smoothstep(0,.18,t)*(1-t);
     }
-    this.ripples.instanceMatrix.needsUpdate=true;
-    if(this.sheet)this.sheet.offset.y=time*.92%1;
+    if(this.foamTex)this.foamTex.rotation=time*.045;
+    for(const v of this.veils){
+      v.tex.offset.y=time*v.speed%1;
+      v.tex.offset.x=v.drift+.012*Math.sin(time*.5+v.drift*9);
+    }
+    // Fine droplets kicked up along the whole landing circle, mostly outward of the veil.
     for(let i=0;i<this.spray.count;i++){
       const t=(time*(1.8+(i%5)*.24)+i*.618)%1;
-      const angle=(i%8+.5)*TAU/8;
-      const r=1.26+(.07+t*.2)*Math.cos(i*2.21);
-      const a=angle+(.045+t*.108)*Math.sin(i*2.21);
-      this.spray.setXYZ(i,r*Math.sin(a),WATER_Y+.02+4*t*(1-t)*(.053+(i%7)*.034),Z_SCALE*r*Math.cos(a));
+      const angle=(i*2.399963)%TAU;
+      const out=(.025+t*.17)*(.35+.65*Math.abs(Math.cos(i*2.21)));
+      const a=angle+.05*t*Math.sin(i*1.73);
+      const r=LANDING_R+out;
+      this.spray.setXYZ(i,r*Math.sin(a),WATER_Y+.02+4*t*(1-t)*(.045+(i%7)*.028),Z_SCALE*r*Math.cos(a));
     }
     this.spray.needsUpdate=true;
   }
@@ -220,7 +282,6 @@ export class PlazaFountain {
   dispose(){
     this.root.removeFromParent();
     this.mirror?.dispose();
-    this.sheet?.dispose();
     for(const resource of this.owned)resource.dispose();
   }
 }

@@ -1,6 +1,7 @@
 /** The same room, camera, tools and landing animation serve both the dairy and the plaza kitchen. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { hash2, pixelTexture } from './fieldTiles';
 import { StarBurstFx, starPixelScale } from './starBurstFx';
 import { pictureUrl } from './pictures';
@@ -42,6 +43,111 @@ export function dots(w: number, h: number, color: (x: number, y: number) => stri
 export const mottled = (tones: readonly string[], cell: number, seed: number) => (x: number, y: number) =>
   tones[Math.floor((hash2(Math.floor(x / cell), Math.floor(y / cell), seed) * 0.6 + hash2(Math.floor((x + 2) / (cell * 2)), Math.floor((y + 1) / (cell * 2)), seed + 1) * 0.4) * tones.length)];
 
+// ───────────────────────── Smooth textures ─────────────────────────
+// Food, wood, copper and glaze are painted with continuous noise and filtered linearly with mipmaps, so they never
+// show square blocks. `dots()` stays for the dairy's own small pixel pieces.
+
+/** sRGB colour, 0–255 per channel. */
+export type Rgb = readonly [number, number, number];
+/** One texel being painted: sRGB 0–255 and straight alpha 0–255. Starts as opaque black. */
+export interface Texel { r: number; g: number; b: number; a: number }
+export type Painter = (x: number, y: number, out: Texel) => void;
+
+export const rgb = (hex: string): Rgb => {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+/** Writes the mix of two colours into `out` (alpha untouched). */
+export function mixInto(out: Texel, a: Rgb, b: Rgb, t: number) {
+  const k = clamp01(t);
+  out.r = a[0] + (b[0] - a[0]) * k;
+  out.g = a[1] + (b[1] - a[1]) * k;
+  out.b = a[2] + (b[2] - a[2]) * k;
+}
+/** Reads a colour ramp at a fractional index, blending between neighbouring stops. */
+export function rampInto(out: Texel, stops: readonly Rgb[], at: number) {
+  const i = Math.max(0, Math.min(stops.length - 1, at));
+  const lo = Math.floor(i);
+  mixInto(out, stops[lo], stops[Math.min(stops.length - 1, lo + 1)], i - lo);
+}
+export const smoothstep = (e0: number, e1: number, v: number) => {
+  const t = clamp01((v - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+
+const wrap = (i: number, period: number) => (period > 0 ? ((i % period) + period) % period : i);
+/**
+ * Continuous value noise in 0..1 with a smooth (quintic) blend between lattice points one unit apart.
+ * With `periodX`/`periodY` (in lattice units) it repeats exactly, for textures that wrap around a turned shape.
+ */
+export function smoothNoise2D(x: number, y: number, seed = 0, periodX = 0, periodY = 0): number {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+  const x0 = wrap(ix, periodX), x1 = wrap(ix + 1, periodX), y0 = wrap(iy, periodY), y1 = wrap(iy + 1, periodY);
+  const a = hash2(x0, y0, seed), b = hash2(x1, y0, seed), c = hash2(x0, y1, seed), d = hash2(x1, y1, seed);
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+}
+/** A few octaves of smoothNoise2D, normalised to 0..1. Periods double with each octave so tiling survives. */
+export function smoothFbm2D(x: number, y: number, seed = 0, octaves = 4, periodX = 0, periodY = 0): number {
+  let sum = 0, amp = 0.5, total = 0, f = 1;
+  for (let o = 0; o < octaves; o++) {
+    sum += smoothNoise2D(x * f, y * f, seed + o * 31, periodX * f, periodY * f) * amp;
+    total += amp;
+    amp *= 0.5;
+    f *= 2;
+  }
+  return sum / total;
+}
+
+function paint(w: number, h: number, draw: Painter): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [w, h];
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  const out: Texel = { r: 0, g: 0, b: 0, a: 255 };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    out.r = out.g = out.b = 0;
+    out.a = 255;
+    draw(x, y, out);
+    const i = (y * w + x) * 4;
+    d[i] = out.r; d[i + 1] = out.g; d[i + 2] = out.b; d[i + 3] = out.a; // Uint8ClampedArray rounds and clamps
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function filtered(tex: THREE.CanvasTexture, repeat: boolean) {
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.wrapS = tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** A colour map (sRGB) painted texel by texel; smooth at every distance. The caller owns and disposes it. */
+export function smoothTexture(w: number, h: number, draw: Painter, repeat = false): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(paint(w, h, draw));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return filtered(tex, repeat);
+}
+
+/**
+ * A scalar map (bump, roughness, alpha) from `value` in 0..1, kept in NoColorSpace. Painted through a canvas like
+ * smoothTexture, so both have the same orientation on the same UVs.
+ */
+export function smoothDataTexture(w: number, h: number, value: (x: number, y: number) => number, repeat = false): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(paint(w, h, (x, y, o) => {
+    o.r = o.g = o.b = clamp01(value(x, y)) * 255;
+  }));
+  tex.colorSpace = THREE.NoColorSpace;
+  return filtered(tex, repeat);
+}
+
 export abstract class KitchenScene {
   /** What was made has landed on its board: 1, then 2 after the bounce. */
   onLand: ((time: 1 | 2) => void) | null = null;
@@ -54,6 +160,9 @@ export abstract class KitchenScene {
   private readonly resize: ResizeObserver;
   protected readonly calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   private readonly toon: THREE.DataTexture;
+  /** Soft studio reflections for the PBR pieces only; scene.environment stays empty so toon and Lambert look as before. */
+  private readonly env: THREE.Texture;
+  private boardSkin: { map: THREE.Texture; bump: THREE.Texture } | null = null;
   protected readonly bench = new THREE.Group();
   private readonly stars: StarBurstFx;
   protected readonly fireLight = new THREE.PointLight('#ff9a3c', 0, 6, 1.4);
@@ -89,7 +198,16 @@ export abstract class KitchenScene {
     sun.shadow.bias = -0.002;
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
+    // A warm light from behind picks out the outline of the food against the room.
+    const rim = new THREE.DirectionalLight('#ffe4bc', 0.85);
+    rim.position.set(2.8, 5.5, -4.5);
+    this.scene.add(rim);
     this.fireLight.position.set(0, -0.35, 2.3);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const studio = new RoomEnvironment();
+    this.env = this.own(pmrem.fromScene(studio, 0.04).texture);
+    studio.dispose();
+    pmrem.dispose();
 
     this.stars = new StarBurstFx();
     this.own(this.stars.points.geometry);
@@ -127,6 +245,23 @@ export abstract class KitchenScene {
     return m;
   }
 
+  /** Physically based: for wood, copper, glaze and food that should catch soft highlights. */
+  protected pbrMaterial(o: {
+    color?: string; map?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number;
+    roughness?: number; metalness?: number; side?: THREE.Side; glow?: string; reflect?: number;
+    transparent?: boolean; alphaMap?: THREE.Texture | null; opacity?: number; depthWrite?: boolean;
+    /** Lets a colour map shine a little by itself, so food keeps its vivid colour in the shade. */
+    glowMap?: THREE.Texture | null; glowStrength?: number;
+  }) {
+    return this.own(new THREE.MeshStandardMaterial({
+      color: o.color ?? '#ffffff', map: o.map ?? null, bumpMap: o.bumpMap ?? null, bumpScale: o.bumpScale ?? 0.02,
+      roughness: o.roughness ?? 0.6, metalness: o.metalness ?? 0, side: o.side ?? THREE.FrontSide,
+      emissive: o.glowMap ? '#ffffff' : o.glow ?? '#000000', emissiveMap: o.glowMap ?? null, emissiveIntensity: o.glowMap ? o.glowStrength ?? 0.3 : 1,
+      envMap: this.env, envMapIntensity: o.reflect ?? 0.35,
+      transparent: o.transparent ?? false, alphaMap: o.alphaMap ?? null, opacity: o.opacity ?? 1, depthWrite: o.depthWrite ?? true,
+    }));
+  }
+
   /** A turned shape from its outline: distance from the middle, height. */
   protected turned(outline: readonly (readonly [number, number])[], material: THREE.Material, parts = 36) {
     return new THREE.Mesh(this.own(new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), parts)), material);
@@ -147,13 +282,27 @@ export abstract class KitchenScene {
   /** A round-bellied copper cauldron on three feet, sooty below, with a riveted band and iron rings. */
   protected buildPot() {
     const pot = new THREE.Group();
-    const hammered = mottled(['#a94f26', '#bd5f2f', '#cc6d38', '#d97c44', '#c4662f'], 3, 31);
-    const copper = this.own(dots(144, 48, (x, y) => (y > 32 + hash2(x >> 2, y >> 2, 33) * 9 ? ['#3a2420', '#4c2c22', '#5f3424'][Math.floor(hash2(x >> 1, y >> 1, 34) * 3)] : hammered(x, y))));
-    pot.add(this.turned([[0, 0.17], [0.42, 0.18], [0.76, 0.28], [1.0, 0.5], [1.12, 0.78], [1.1, 1.02], [1.03, 1.2], [1.04, 1.3]], this.toonMaterial({ map: copper }), 44));
-    const bright = this.toonMaterial({ color: '#e58c4e' });
+    // Burnished copper with soft hammer-worn tones, darkening into soot towards the fire. u wraps around the pot.
+    const copperTones = ['#a94f26', '#bd5f2f', '#cc6d38', '#d97c44'].map(rgb), sootTones = ['#3a2420', '#4c2c22', '#5f3424'].map(rgb);
+    const W = 512, H = 192, around = 16;
+    const copper = this.own(smoothTexture(W, H, (x, y, o) => {
+      const u = (x / W) * around, v = (y / H) * 6;
+      const tone = smoothFbm2D(u, v, 31, 4, around);
+      const sheen = 0.5 + 0.5 * Math.sin((y / H) * 38 + smoothFbm2D(u * 0.5, v, 32, 2, around / 2) * 5);
+      rampInto(o, copperTones, tone * 3.3 + sheen * 0.35);
+      const soot = smoothstep(0.62, 0.84, y / H + (smoothFbm2D(u * 0.6, 0, 33, 3, around * 0.6) - 0.5) * 0.18);
+      if (soot > 0) {
+        const s = { r: 0, g: 0, b: 0, a: 255 };
+        rampInto(s, sootTones, smoothFbm2D(u * 1.5, v * 1.5, 34, 3, around * 1.5) * 2);
+        o.r += (s.r - o.r) * soot; o.g += (s.g - o.g) * soot; o.b += (s.b - o.b) * soot;
+      }
+    }, false));
+    copper.wrapS = THREE.RepeatWrapping;
+    pot.add(this.turned([[0, 0.17], [0.42, 0.18], [0.76, 0.28], [1.0, 0.5], [1.12, 0.78], [1.1, 1.02], [1.03, 1.2], [1.04, 1.3]], this.pbrMaterial({ map: copper, metalness: 0.45, roughness: 0.38, reflect: 0.6 }), 44));
+    const bright = this.pbrMaterial({ color: '#e58c4e', metalness: 0.5, roughness: 0.32, reflect: 0.6 });
     pot.add(this.turned([[1.03, 1.26], [1.15, 1.31], [1.17, 1.37], [1.12, 1.42], [1.03, 1.41], [1.0, 1.36]], bright, 44));
-    pot.add(this.turned([[1.02, 1.4], [0.995, 1.2], [1.0, 1.0], [0.96, 0.7], [0.8, 0.42], [0, 0.3]], this.toonMaterial({ color: '#a5532b', side: THREE.DoubleSide }), 44));
-    const iron = this.toonMaterial({ color: '#55525d' });
+    pot.add(this.turned([[1.02, 1.4], [0.995, 1.2], [1.0, 1.0], [0.96, 0.7], [0.8, 0.42], [0, 0.3]], this.pbrMaterial({ color: '#a5532b', side: THREE.DoubleSide, metalness: 0.35, roughness: 0.5 }), 44));
+    const iron = this.pbrMaterial({ color: '#55525d', metalness: 0.55, roughness: 0.5 });
     pot.add(this.turned([[1.1, 0.95], [1.135, 0.96], [1.12, 1.06], [1.075, 1.07]], iron, 44));
     const rivet = this.own(new THREE.SphereGeometry(0.035, 8, 6));
     for (let i = 0; i < 16; i++) {
@@ -214,8 +363,16 @@ export abstract class KitchenScene {
   /** A wooden spoon, flat but solid. It runs along +y from the tip of its bowl, which opens towards +z. */
   protected buildSpoon() {
     const spoon = new THREE.Group();
-    const wood = this.toonMaterial({ map: this.own(dots(16, 64, (x, y) => ['#9a6034', '#ab6e3e', '#b97b48', '#a4683a'][Math.floor(hash2(x >> 1, y >> 4, 141) * 4)])) });
-    const inside = this.toonMaterial({ color: '#8a532c', side: THREE.DoubleSide });
+    // Grain runs along the handle; u wraps around it.
+    const tones = ['#9a6034', '#a4683a', '#ab6e3e', '#b97b48'].map(rgb);
+    const grain = this.own(smoothTexture(64, 256, (x, y, o) => {
+      const u = (x / 64) * 6, v = (y / 256) * 3;
+      const warp = smoothFbm2D(u, v * 0.5, 142, 2, 6) * 2.5;
+      rampInto(o, tones, (0.5 + 0.5 * Math.sin(u * 2.1 + warp * 3)) * 2.2 + smoothFbm2D(u, v * 4, 141, 3, 6) * 1.2);
+    }));
+    grain.wrapS = THREE.RepeatWrapping;
+    const wood = this.pbrMaterial({ map: grain, roughness: 0.62 });
+    const inside = this.pbrMaterial({ color: '#8a532c', side: THREE.DoubleSide, roughness: 0.66 });
     const bowl = this.turned([[0, 0], [0.13, 0.015], [0.22, 0.07], [0.25, 0.14], [0.215, 0.14]], wood, 28);
     const hollow = this.turned([[0.215, 0.14], [0.18, 0.085], [0.1, 0.05], [0, 0.045]], inside, 28);
     for (const m of [bowl, hollow]) {
@@ -230,7 +387,7 @@ export abstract class KitchenScene {
     const end = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.085, 14, 10)), wood);
     end.scale.z = 0.75;
     end.position.set(0, 2.27, 0.09);
-    const band = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.072, 0.074, 0.07, 12)), this.toonMaterial({ color: '#d98a4c' }));
+    const band = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.072, 0.074, 0.07, 12)), this.pbrMaterial({ color: '#d98a4c', metalness: 0.5, roughness: 0.35, reflect: 0.6 }));
     band.scale.z = 0.8;
     band.position.set(0, 1.95, 0.09);
     spoon.add(handle, end, band);
@@ -240,16 +397,26 @@ export abstract class KitchenScene {
 
   protected buildJug() {
     const jug = new THREE.Group();
-    const glaze = this.own(dots(72, 48, (x, y) => (y > 19 && y < 23 ? '#3f7dbb' : y === 17 || y === 25 ? '#6fa9da' : mottled(['#f0e2c4', '#f7ecd4', '#fdf6e4'], 3, 61)(x, y))));
-    const skin = this.toonMaterial({ map: glaze, side: THREE.DoubleSide });
+    // Cream glaze with a blue band between two pale lines, edges blended rather than stepped.
+    const cream = ['#f0e2c4', '#f7ecd4', '#fdf6e4'].map(rgb), blue = rgb('#3f7dbb'), pale = rgb('#6fa9da');
+    const glaze = this.own(smoothTexture(256, 128, (x, y, o) => {
+      const v = (y + 0.5) / 128;
+      rampInto(o, cream, smoothFbm2D((x / 256) * 8, v * 4, 61, 3, 8) * 2);
+      const band = smoothstep(0.392, 0.405, v) * (1 - smoothstep(0.47, 0.483, v));
+      const lines = Math.max(1 - smoothstep(0.006, 0.014, Math.abs(v - 0.365)), 1 - smoothstep(0.006, 0.014, Math.abs(v - 0.53)));
+      mixInto(o, [o.r, o.g, o.b], pale, lines);
+      mixInto(o, [o.r, o.g, o.b], blue, band);
+    }));
+    glaze.wrapS = THREE.RepeatWrapping;
+    const skin = this.pbrMaterial({ map: glaze, side: THREE.DoubleSide, roughness: 0.28, reflect: 0.5 });
     jug.add(this.turned([[0, 0], [0.36, 0], [0.42, 0.05], [0.56, 0.35], [0.55, 0.6], [0.4, 0.92], [0.34, 1.08], [0.42, 1.28], [0.38, 1.28], [0.3, 1.08]], skin, 28));
     const lip = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.17, 0.34, 10, 1, true)), skin);
     lip.position.set(0.4, 1.17, 0);
     lip.rotation.set(Math.PI, 0, 0.35);
-    const handle = this.ringShape(0.31, 0.06, this.toonMaterial({ color: '#4a89c6' }), Math.PI);
+    const handle = this.ringShape(0.31, 0.06, this.pbrMaterial({ color: '#4a89c6', roughness: 0.28, reflect: 0.5 }), Math.PI);
     handle.position.set(-0.42, 0.82, 0);
     handle.rotation.z = Math.PI / 2;
-    const milk = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.34, 20)), this.own(new THREE.MeshBasicMaterial({ color: '#fdfdfe' })));
+    const milk = new THREE.Mesh(this.own(new THREE.CircleGeometry(0.34, 20)), this.own(new THREE.MeshStandardMaterial({ color: '#fffdf7', roughness: 0.14, envMap: this.env, envMapIntensity: 0.4 })));
     milk.name = 'milk';
     milk.rotation.x = -Math.PI / 2;
     milk.position.y = 1.16;
@@ -260,12 +427,42 @@ export abstract class KitchenScene {
   /** A round of wood under what was made. */
   protected board() {
     const group = new THREE.Group();
-    const wood = this.own(dots(96, 96, (x, y) => (y % 19 === 0 ? '#7a4524' : ['#b97842', '#c88850', '#d69a60', '#c17f49'][Math.floor(hash2((x + (y % 19) * 3) >> 3, y >> 1, 91) * 4)])));
-    const board = new THREE.Mesh(this.own(new THREE.CylinderGeometry(1.95, 1.9, 0.18, 48)), [this.toonMaterial({ color: '#96592f' }), this.toonMaterial({ map: wood }), this.toonMaterial({ color: '#7a4524' })]);
+    const { map, bump } = (this.boardSkin ??= this.paintBoard());
+    const board = new THREE.Mesh(this.own(new THREE.CylinderGeometry(1.95, 1.9, 0.18, 48)), [
+      this.pbrMaterial({ color: '#96592f', roughness: 0.7 }),
+      this.pbrMaterial({ map, bumpMap: bump, bumpScale: 0.02, roughness: 0.64, metalness: 0.02 }),
+      this.pbrMaterial({ color: '#7a4524', roughness: 0.75 }),
+    ]);
     board.position.y = 0.1;
     group.add(board);
     group.visible = false;
     return group;
+  }
+
+  /**
+   * Five planks of straight-grained wood with soft seams, and a matching bump map. Painted once per scene and shared by
+   * every board in it.
+   */
+  private paintBoard() {
+    const size = 512, planks = 5;
+    const tones = ['#b97842', '#c17f49', '#c88850', '#d69a60'].map(rgb), seamTone = rgb('#7a4524');
+    const grainAt = (x: number, y: number) => {
+      const u = x / size, v = y / size;
+      const warp = smoothFbm2D(u * 2, v * 6, 92, 3) * 3;
+      const rings = 0.5 + 0.5 * Math.sin(v * 150 + warp * 4 + smoothFbm2D(u * 1.5, v * 3, 93, 2) * 6);
+      return rings * 0.55 + smoothFbm2D(u * 3, v * 60, 91, 3) * 0.45;
+    };
+    const seamAt = (y: number) => {
+      const p = (y / size) * planks, local = p - Math.floor(p);
+      return 1 - smoothstep(0.004, 0.028, Math.min(local, 1 - local));
+    };
+    const map = this.own(smoothTexture(size, size, (x, y, o) => {
+      const plank = Math.floor((y / size) * planks);
+      rampInto(o, tones, grainAt(x, y) * 2.6 + hash2(plank, 0, 95) * 0.9);
+      mixInto(o, [o.r, o.g, o.b], seamTone, seamAt(y) * 0.85);
+    }));
+    const bump = this.own(smoothDataTexture(size, size, (x, y) => 0.55 + grainAt(x, y) * 0.35 - seamAt(y) * 0.5));
+    return { map, bump };
   }
 
   /** What falls onto the board; it is squeezed towards its foot when it lands. */
@@ -310,9 +507,10 @@ export abstract class KitchenScene {
       this.flames.push(flame);
       this.bench.add(flame);
     }
-    const glow = this.own(dots(32, 32, (x, y) => {
-      const d = Math.floor((1 - Math.hypot(x - 15.5, y - 15.5) / 16) * 6) / 6;
-      return d > 0 ? `rgba(255, 150, 50, ${d * 0.8})` : null;
+    const glow = this.own(smoothTexture(64, 64, (x, y, o) => {
+      const d = clamp01(1 - Math.hypot(x + 0.5 - 32, y + 0.5 - 32) / 32);
+      o.r = 255; o.g = 150; o.b = 50;
+      o.a = 204 * d * d * (3 - 2 * d);
     }));
     for (const [w, h, flat] of [[4.4, 2.9, false], [4.6, 3.1, true]] as const) {
       const mesh = new THREE.Mesh(this.own(new THREE.PlaneGeometry(w, h)), this.own(new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));

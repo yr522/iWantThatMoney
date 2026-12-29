@@ -5,7 +5,7 @@ import { dairyPicture } from '../game/ranchSprites';
 /** Pixel icons drawn by scripts/draw-item-icons.mjs into public/assets/icons/items/<id>.webp. */
 const DRAWN = [
   'copper_ore', 'iron_ore', 'salt', 'amber_quartz', 'sun_crystal',
-  'pine_log', 'oak_log', 'amber_sap', 'sun_heartwood',
+  'pine_log', 'oak_log', 'amber_sap', 'acorn', 'sun_heartwood',
   'wheat_grain', 'amber_carrot', 'moon_berry',
   'silver_crucian', 'golden_carp', 'amber_trout', 'sun_koi',
   'rabbit_fur', 'sheep_wool', 'fresh_milk', 'fresh_egg',

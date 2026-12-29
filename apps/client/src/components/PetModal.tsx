@@ -2,8 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
 import { messageOf } from '../network/api';
 import {
-  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
-  evaluatePetFullness, maxPetBondExp, sanitizePetName,
+  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FAVORITE_BOND_MULTIPLIER, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
+  evaluatePetFullness, isPetFavoriteFood, maxPetBondExp, sanitizePetName,
   type OwnedPet, type PetFoodDef,
 } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
@@ -221,10 +221,12 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
       const out = await onFeed(pet.id, food.id);
       setNowMs(Date.now());
       setFedSeq((n) => n + 1);
+      const wasMaxBond = pet.bondLevel >= PET_BOND_MAX_LEVEL;
       const bits = [`포만도 +${out.gained}`];
-      if (out.bondGained > 0) bits.push(`친밀도 +${out.bondGained}`);
+      if (!wasMaxBond && out.bondGained > 0) bits.push(`친밀도 +${out.bondGained}`);
       if (out.leveledUp) bits.push(`레벨 업! Lv.${out.bondLevel}`);
-      setFedNote(`${food.name} 냠냠! ${bits.join(' · ')}`);
+      const loved = !wasMaxBond && isPetFavoriteFood(pet.species, food.id) ? ` (좋아하는 먹이 ×${PET_FAVORITE_BOND_MULTIPLIER})` : '';
+      setFedNote(`${food.name} 냠냠!${loved} ${bits.join(' · ')}`);
       // Full now: nothing more to choose.
       if (out.gained > 0 && evaluatePetFullness(pet, Date.now()).fullness + out.gained >= PET_FULLNESS_MAX) setFoodsOpen(false);
     } catch (err) {
@@ -404,20 +406,23 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
             <p className="pm-foods-empty">먹일 음식이 없어요.</p>
           ) : (
             <ul className="pm-foods-grid">
-              {foods.map(({ food, qty }) => (
-                <li key={food.id}>
-                  <button
-                    type="button"
-                    className="pm-food-tile"
-                    disabled={mutating}
-                    title={`${food.name} (${qty}개 · 포만도 +${food.fullness})`}
-                    aria-label={`${food.name} ${qty}개, 포만도 +${food.fullness}`}
-                    onClick={() => void feed(food)}
-                  >
-                    <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
-                  </button>
-                </li>
-              ))}
+              {foods.map(({ food, qty }) => {
+                const loved = pet && isPetFavoriteFood(pet.species, food.id) ? ` · 좋아하는 먹이 (친밀도 ×${PET_FAVORITE_BOND_MULTIPLIER})` : '';
+                return (
+                  <li key={food.id}>
+                    <button
+                      type="button"
+                      className="pm-food-tile"
+                      disabled={mutating}
+                      title={`${food.name} (${qty}개 · 포만도 +${food.fullness})${loved}`}
+                      aria-label={`${food.name} ${qty}개, 포만도 +${food.fullness}${loved}`}
+                      onClick={() => void feed(food)}
+                    >
+                      <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

@@ -28,6 +28,9 @@ const PINE_BARK = ['#2c1810', '#43261a', '#5e3823', '#7a4c2f', '#96633d'];
 const PINE_END = ['#a8723c', '#c9904f', '#e0ad6a', '#f0cb8e', '#fbe6be'];
 const OAK_BARK = ['#1a0f0a', '#2a1a11', '#3c2618', '#503421', '#66442b'];
 const OAK_END = ['#7a4c26', '#946034', '#b07a46', '#c99560', '#ddb07c'];
+const NUT = ['#4f2810', '#76401a', '#9c5a26', '#c27a38', '#e09c56', '#f4c286'];
+const CAP = ['#2e1a0c', '#452814', '#5e381e', '#7a4c2a', '#966339'];
+const CAP_RING = ['#24140a', '#382010', '#4c2e18', '#623e22'];
 const HEART = ['#4a140a', '#7a2410', '#b13e18', '#de6526', '#fb9a44', '#ffd27a'];
 const WHEAT = ['#7a4f12', '#a8741e', '#d29e32', '#ecc457', '#fbe592', '#fff6cf'];
 const CARROT = ['#7a2a08', '#b4470f', '#e06a1c', '#f6903a', '#ffbb6e'];
@@ -476,6 +479,36 @@ function freshEgg() {
   return s;
 }
 
+function acorn() {
+  const s = new Sprite(SIZE, SIZE);
+  // The nut: round at the shoulder, narrowing to a small point at the bottom.
+  const [cx, cy, rx] = [14, 17, 6.6];
+  s.stamp(NUT, (x, y) => {
+    const ry = y < cy ? 6 : 8.6;
+    const [u, v] = [(x - cx) / rx, (y - cy) / ry];
+    const w = v > 0 ? 1 - v * v * 0.55 : 1;
+    if ((u / w) ** 2 + v * v > 1) return null;
+    return [u / w, v];
+  });
+  s.dot(NUT[5], [10.5, 15.5], [10.5, 16.5], [11.5, 14.5]);
+  // The cap: a low dome over the shoulder, lapping a little past the nut, with two smooth rings of scales.
+  const [kx, ky, krx] = [14, 12.5, 8.4];
+  const cap = s.stamp(CAP, (x, y) => {
+    const kry = y < ky ? 5.6 : 2.2;
+    const [u, v] = [(x - kx) / krx, (y - ky) / kry];
+    if (u * u + v * v > 1) return null;
+    return [u, v * 0.8];
+  });
+  s.patch(cap, CAP_RING, (x, y) => {
+    if (y > ky + 0.6) return false;
+    const d = Math.hypot((x - kx) / krx, (y - ky) / 5.6);
+    return [0.42, 0.74].some((g) => Math.abs(d - g) < 0.07);
+  });
+  // A short stem leaning right.
+  s.limb(WOOD, 14, 7.5, 16, 3.5, 0.9, 0.7, { shade: 0.1 });
+  return s;
+}
+
 // ——— General ———
 
 function herbs() {
@@ -680,7 +713,7 @@ const ICONS = {
   copper_ore: copperOre, iron_ore: ironOre, salt, amber_quartz: amberQuartz, sun_crystal: sunCrystal,
   pine_log: () => log(PINE_BARK, PINE_END, { cy: 14, ry: 7.5, x0: 7, x1: 20.5, rings: 6, pith: 0.12 }),
   oak_log: () => log(OAK_BARK, OAK_END, { cy: 14, ry: 9.5, x0: 8.5, x1: 19, rings: 8, pith: 0.1 }),
-  amber_sap: amberSap, sun_heartwood: sunHeartwood,
+  amber_sap: amberSap, acorn, sun_heartwood: sunHeartwood,
   wheat_grain: wheatGrain, amber_carrot: amberCarrot, moon_berry: moonBerry,
   silver_crucian: silverCrucian, golden_carp: goldenCarp, amber_trout: amberTrout, sun_koi: sunKoi,
   rabbit_fur: rabbitFur, sheep_wool: sheepWool, fresh_milk: freshMilk, fresh_egg: freshEgg,

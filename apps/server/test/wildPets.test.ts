@@ -505,6 +505,31 @@ describe('stored pets', () => {
     assert.deepEqual([r.body.gained, r.body.bondGained, r.body.leveledUp, r.body.pet.bondLevel, r.body.pet.bondExp], [50, 18, true, PET_BOND_MAX_LEVEL, 0]);
   });
 
+  it('gives a squirrel twice the bond EXP for an acorn, its favorite food', async () => {
+    const a = await player('도토리먹보');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;
+    await server.db.update(characterPets).set({ fullness: 50, bondLevel: 1, bondExp: 0 }).where(eq(characterPets.id, pet.id));
+    await giveFood(a.id, { lifeMaterials: { acorn: 2, fresh_egg: 1 } });
+    const feed = (foodId: string) => call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId, actionId: randomUUID() }, a.cookie);
+    const acorn = await feed('acorn');
+    assert.equal(acorn.status, 200, JSON.stringify(acorn.body));
+    assert.deepEqual([acorn.body.gained, acorn.body.bondGained, acorn.body.pet.bondExp], [8, 6, 6]);
+    assert.equal(acorn.body.profile.lifeMaterials.acorn, 1);
+    // The same fullness from an egg gives the plain amount.
+    const egg = await feed('fresh_egg');
+    assert.equal(egg.status, 200, JSON.stringify(egg.body));
+    assert.deepEqual([egg.body.gained, egg.body.bondGained, egg.body.pet.bondExp], [8, 3, 9]);
+    assert.equal(egg.body.profile.lifeMaterials.fresh_egg, undefined);
+    // The cap cuts first, then the favorite doubles what went in: +4 is 1, so 2.
+    await server.db.update(characterPets).set({ fullness: 96 }).where(eq(characterPets.id, pet.id));
+    const capped = await feed('acorn');
+    assert.equal(capped.status, 200, JSON.stringify(capped.body));
+    assert.deepEqual([capped.body.gained, capped.body.bondGained, capped.body.pet.bondExp], [4, 2, 11]);
+    assert.equal(capped.body.profile.lifeMaterials.acorn, undefined);
+    const [stored] = await getPetsOf(server.db, a.id);
+    assert.deepEqual([stored.fullness, stored.bondExp], [PET_FULLNESS_MAX, 11]);
+  });
+
   it('drains fullness in one statement by the same whole-step rule as the shared code, never touching the character', async () => {
     const a = await player('배고픈다람');
     const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;

@@ -106,7 +106,12 @@ export interface PetSpeciesDef {
   /** How fast a wild one hops between its waypoints (metres per second). */
   roamSpeed: number;
   colors: Record<PetColorId, PetColorDef>;
+  /** Food ids (PET_FOODS) it loves: those give PET_FAVORITE_BOND_MULTIPLIER times the bond EXP. */
+  favoriteFoodIds: readonly string[];
 }
+
+/** Bond EXP times this for a species' favorite food. */
+export const PET_FAVORITE_BOND_MULTIPLIER = 2;
 
 export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
   squirrel: {
@@ -121,8 +126,14 @@ export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
       cream: { name: '크림', hex: '#E8C58E' },
       gray: { name: '회색', hex: '#8E93A0' },
     },
+    favoriteFoodIds: ['acorn'],
   },
 };
+
+/** Whether `species` loves `foodId`. False for an unknown species or food. */
+export function isPetFavoriteFood(species: PetSpeciesId, foodId: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PET_SPECIES, species) && PET_SPECIES[species].favoriteFoodIds.includes(foodId);
+}
 
 /**
  * A pet someone keeps. `tamedAt` is epoch milliseconds.
@@ -349,6 +360,7 @@ export const PET_FOODS: readonly PetFoodDef[] = [
   rawFood('lifeMaterial', 'wheat_grain', '황금 밀알', 6),
   rawFood('legacy', 'wheat', '황금 밀', 6),
   rawFood('lifeMaterial', 'fresh_egg', '달걀', 8),
+  rawFood('lifeMaterial', 'acorn', '도토리', 8),
   rawFood('lifeMaterial', 'silver_crucian', '은빛 붕어', 8),
   rawFood('lifeMaterial', 'amber_carrot', '호박빛 당근', 10),
   rawFood('lifeMaterial', 'fresh_milk', '신선한 우유', 12),
@@ -484,6 +496,8 @@ export interface PetFeedOutcome {
   bondGained: number;
   leveledUp: boolean;
   food: PetFoodDef;
+  /** The species loves this food (bond EXP × PET_FAVORITE_BOND_MULTIPLIER). */
+  favorite: boolean;
 }
 
 /**
@@ -496,7 +510,9 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
   const cur = evaluatePetFullness(pet, nowMs);
   if (cur.fullness >= PET_FULLNESS_MAX) return null;
   const gained = Math.min(PET_FULLNESS_MAX, cur.fullness + food.fullness) - cur.fullness;
-  const bondGained = bondExpForFullnessGain(gained);
+  const favorite = isPetFavoriteFood(pet.species, food.id);
+  const baseBond = bondExpForFullnessGain(gained);
+  const bondGained = favorite ? baseBond * PET_FAVORITE_BOND_MULTIPLIER : baseBond;
   const bond = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
   return {
     pet: { ...pet, fullness: cur.fullness + gained, fullnessAt: nowMs, bondLevel: bond.bondLevel, bondExp: bond.bondExp, rev: pet.rev + 1 },
@@ -504,6 +520,7 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
     bondGained,
     leveledUp: bond.leveledUp,
     food,
+    favorite,
   };
 }
 

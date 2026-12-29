@@ -117,6 +117,7 @@ export const LIFE_MATERIALS = {
   pine_log: { id: 'pine_log', name: '소나무 원목', rarity: 'common', color: '#B6834D', kind: '벌목', desc: '벌목장의 소나무에서 베어낸 기본 목재입니다.' },
   oak_log: { id: 'oak_log', name: '참나무 원목', rarity: 'uncommon', color: '#8A5B36', kind: '벌목', desc: '단단한 참나무에서 얻은 튼튼한 목재입니다.' },
   amber_sap: { id: 'amber_sap', name: '잔광 수액', rarity: 'rare', color: '#E3A43B', kind: '벌목', desc: '고목의 수피에서 채취한 황금빛 수액입니다.' },
+  acorn: { id: 'acorn', name: '도토리', rarity: 'common', color: '#8C5A2B', kind: '벌목', desc: '벌목장의 참나무에서 떨어지는 통통한 도토리입니다. 다람쥐가 무척 좋아합니다.' },
   sun_heartwood: { id: 'sun_heartwood', name: '태양 심재', rarity: 'epic', color: '#D96B52', kind: '벌목', desc: '오래된 잔광 고목 깊은 곳에서 드물게 나오는 심재입니다.' },
   wheat_grain: { id: 'wheat_grain', name: '황금 밀알', rarity: 'common', color: '#E3B94E', kind: '농사', desc: '농장에서 키운 햇밀에서 털어 낸 황금빛 낟알입니다.' },
   amber_carrot: { id: 'amber_carrot', name: '호박빛 당근', rarity: 'uncommon', color: '#E57C3C', kind: '농사', desc: '농장 흙에서 뽑아낸 호박빛으로 익은 당근입니다.' },
@@ -224,6 +225,16 @@ export interface OreVeinDef {
   minDrops: number;
   maxDrops: number;
   baseWeight: number;
+  /** Side drops, each rolled on its own after the primary, bonus and enhance stone. */
+  extraDrops?: readonly GatherExtraDrop[];
+}
+
+/** One side drop: `chance` to drop `min`..`max` (both default 1). */
+export interface GatherExtraDrop {
+  mat: LifeMaterialId;
+  chance: number;
+  min?: number;
+  max?: number;
 }
 
 export type LoggingTreeTier = 'pine_tree' | 'oak_tree' | 'sunwood_tree';
@@ -271,6 +282,7 @@ export const LOGGING_TREES: Record<LoggingTreeTier, GatherNodeDef> = {
   oak_tree: {
     id: 'oak_tree', name: '참나무', activity: 'logging', maxHp: 50, swingIntervalSec: 0.7, lifeExp: 32, color: '#4E7D4A',
     primaryMat: 'oak_log', bonusMat: 'amber_sap', bonusChance: 0.2, enhanceStoneChance: 0.04, minDrops: 2, maxDrops: 3,
+    extraDrops: [{ mat: 'acorn', chance: 0.6, min: 1, max: 1 }],
     baseWeight: 30, levelShift: 8, heightWorld: 5.3,
   },
   sunwood_tree: {
@@ -517,6 +529,16 @@ export function rollGatherNodeDrops(tier: GatherNodeTier, lifeLevel: number, rng
   const bonusChance = def.bonusChance + Math.min(BONUS_CHANCE_CAP, (lv - 1) * BONUS_CHANCE_PER_LEVEL);
   if (def.bonusMat && rng() < bonusChance) drops.push(material(def.bonusMat, 1));
   if (def.enhanceStoneChance > 0 && rng() < def.enhanceStoneChance) drops.push({ kind: 'enhance_stone', ...ENHANCE_STONE_DROP, amount: 1 });
+  for (const extra of def.extraDrops ?? []) {
+    if (!(rng() < extra.chance)) continue;
+    const rawMin = typeof extra.min === 'number' && Number.isFinite(extra.min) ? extra.min : 1;
+    const rawMax = typeof extra.max === 'number' && Number.isFinite(extra.max) ? extra.max : rawMin;
+    const min = Math.max(1, Math.floor(rawMin));
+    const max = Math.max(min, Math.floor(rawMax));
+    // A fixed amount draws nothing more, so one extra entry costs exactly one roll.
+    const amount = max === min ? min : min + Math.min(max - min, Math.floor(rng() * (max - min + 1)));
+    drops.push(material(extra.mat, amount));
+  }
   return { drops, lifeExp: def.lifeExp };
 }
 

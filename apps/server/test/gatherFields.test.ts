@@ -243,3 +243,34 @@ test('clearActiveGather ends pet help at once, before PET_GATHER_OWNER_ACTIVE_SE
   assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', later).ok);
   assert.ok(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, later + 100).ok);
 });
+
+test('felled oak trees drop acorns on the server too, beside the oak log; pine and sunwood never do', () => {
+  const LUMBER: GatherFieldId = 'solaris_lumber';
+  const seen: Record<string, { breaks: number; acorns: number }> = {};
+  for (let seed = 1; seed <= 40; seed++) {
+    const fields = createGatherFields({ rng: seeded(seed) });
+    let t = 0;
+    for (const node of fields.getSnapshot(1, LUMBER, 0)) {
+      const near = { x: node.xWorld, z: node.zWorld };
+      let broken = null as null | { tier: string; drops: Array<{ kind: string; materialId?: string; amount: number }> };
+      for (let i = 0; i < 200 && !broken; i++, t += 2000) {
+        const r = fields.hitNode(1, LUMBER, 'p1', 'A', 1, near, node.id, 'perfect', t);
+        assert.ok(r.ok, JSON.stringify(r));
+        if (r.ok && r.broken) broken = r.broken;
+      }
+      assert.ok(broken, 'never broke');
+      const tally = (seen[broken.tier] ??= { breaks: 0, acorns: 0 });
+      tally.breaks++;
+      const acorns = broken.drops.filter((d) => d.materialId === 'acorn');
+      assert.ok(acorns.every((d) => d.kind === 'life_material' && d.amount === 1));
+      tally.acorns += acorns.length;
+      assert.equal(broken.drops[0].materialId, GATHER_NODES[broken.tier as keyof typeof GATHER_NODES].primaryMat);
+      if (broken.tier !== 'oak_tree') assert.equal(acorns.length, 0, broken.tier);
+    }
+  }
+  const oak = seen.oak_tree;
+  assert.ok(oak && oak.breaks >= 30, JSON.stringify(seen));
+  const rate = oak.acorns / oak.breaks;
+  assert.ok(rate > 0.4 && rate < 0.8, `acorn rate ${rate} over ${oak.breaks}`);
+  assert.ok((seen.pine_tree?.breaks ?? 0) > 0, JSON.stringify(seen));
+});

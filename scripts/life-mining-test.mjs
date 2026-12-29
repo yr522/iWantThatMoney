@@ -197,7 +197,7 @@ check('the chances shown on the card match what the rolls really give', () => {
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'salt', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['acorn', 'amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'salt', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -376,13 +376,13 @@ const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 const ORE_TIER_IDS = ['copper_vein', 'salt_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 5 mining + 4 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 22);
+check('LIFE_MATERIALS holds 5 mining + 5 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 23);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '목축').length, 6);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
   assert.equal(byKind('채광').length, 5);
-  assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'sun_heartwood']);
+  assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'acorn', 'sun_heartwood']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -449,14 +449,65 @@ check('rollGatherNodeDrops works for all tree tiers', () => {
       assert.equal(lifeExp, def.lifeExp);
       assert.equal(drops[0].materialId, def.primaryMat);
       assert.ok(drops[0].amount >= def.minDrops && drops[0].amount <= def.maxDrops);
+      const extraMats = (def.extraDrops ?? []).map((e) => e.mat);
       for (const d of drops.slice(1)) {
-        if (d.kind === 'life_material') assert.equal(d.materialId, def.bonusMat);
+        if (d.kind === 'life_material') assert.ok(d.materialId === def.bonusMat || extraMats.includes(d.materialId), d.materialId);
         else assert.equal(def.enhanceStoneChance > 0, true);
       }
     }
   }
   assert.deepEqual(rollGatherNodeDrops('pine_tree', 1, () => 0.999).drops.map((d) => d.materialId), ['pine_log']);
   assert.equal(rollGatherNodeDrops('sunwood_tree', 1, () => 0).drops.at(-1).kind, 'enhance_stone');
+});
+
+check('oak trees drop an acorn 60% of the time on top of their usual loot; other trees never do', () => {
+  const oak = LOGGING_TREES.oak_tree;
+  assert.deepEqual(oak.extraDrops, [{ mat: 'acorn', chance: 0.6, min: 1, max: 1 }]);
+  assert.deepEqual([oak.primaryMat, oak.bonusMat, oak.bonusChance, oak.enhanceStoneChance], ['oak_log', 'amber_sap', 0.2, 0.04]);
+  assert.equal(LIFE_MATERIALS.acorn.rarity, 'common');
+  // Every roll lands: the log, amber sap, the enhance stone, and the acorn after them.
+  assert.deepEqual(rollGatherNodeDrops('oak_tree', 1, () => 0).drops.map((d) => d.materialId ?? d.kind), ['oak_log', 'amber_sap', 'enhance_stone', 'acorn']);
+  assert.deepEqual(rollGatherNodeDrops('oak_tree', 1, () => 0.999).drops.map((d) => d.materialId), ['oak_log']);
+  // The acorn is the fourth draw: just under and at 0.6.
+  const seq = (...v) => { let i = 0; return () => v[i++] ?? 0.999; };
+  assert.deepEqual(rollGatherNodeDrops('oak_tree', 1, seq(0.999, 0.999, 0.999, 0.599)).drops.map((d) => d.materialId), ['oak_log', 'acorn']);
+  assert.deepEqual(rollGatherNodeDrops('oak_tree', 1, seq(0.999, 0.999, 0.999, 0.6)).drops.map((d) => d.materialId), ['oak_log']);
+  const rng = seeded(77);
+  const N = 20000;
+  let acorns = 0;
+  let sap = 0;
+  for (let i = 0; i < N; i++) {
+    const { drops } = rollGatherNodeDrops('oak_tree', 1, rng);
+    assert.equal(drops[0].materialId, 'oak_log');
+    const a = drops.filter((d) => d.materialId === 'acorn');
+    assert.ok(a.length <= 1 && (a[0]?.amount ?? 1) === 1);
+    acorns += a.length;
+    if (drops.some((d) => d.materialId === 'amber_sap')) sap++;
+  }
+  assert.ok(Math.abs(acorns / N - 0.6) < 0.02, `acorn rate ${acorns / N}`);
+  assert.ok(Math.abs(sap / N - 0.2) < 0.02, `sap rate ${sap / N}`);
+  for (const t of ['pine_tree', 'sunwood_tree']) {
+    assert.equal(LOGGING_TREES[t].extraDrops, undefined);
+    const r = seeded(9);
+    for (let i = 0; i < 2000; i++) assert.ok(!rollGatherNodeDrops(t, 1 + (i % 30), r).drops.some((d) => d.materialId === 'acorn'), t);
+    assert.ok(!rollGatherNodeDrops(t, 1, () => 0).drops.some((d) => d.materialId === 'acorn'), t);
+  }
+  for (const t of ORE_TIER_IDS) assert.equal(GATHER_NODES[t].extraDrops, undefined);
+  // Variable-quantity extraDrops: omitted/reversed/non-finite bounds and rng === 1 clamp safely.
+  const oakExtra = LOGGING_TREES.oak_tree.extraDrops;
+  try {
+    LOGGING_TREES.oak_tree.extraDrops = [
+      { mat: 'acorn', chance: 1 },
+      { mat: 'acorn', chance: 1, min: 4, max: 2 },
+      { mat: 'acorn', chance: 1, min: Number.NaN, max: 3 },
+      { mat: 'acorn', chance: 1, min: 2, max: 5 },
+    ];
+    const r = seq(0.999, 0.999, 0.999, 0.5, 0.5, 0.5, 1, 0.5, 1);
+    const got = rollGatherNodeDrops('oak_tree', 1, r).drops.filter((d) => d.materialId === 'acorn').map((d) => d.amount);
+    assert.deepEqual(got, [1, 4, 3, 5]);
+  } finally {
+    LOGGING_TREES.oak_tree.extraDrops = oakExtra;
+  }
 });
 
 check('solaris_mine stays backward compatible and deterministic', () => {

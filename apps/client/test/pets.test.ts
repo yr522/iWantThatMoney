@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
+  FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FAVORITE_BOND_MULTIPLIER, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
   PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_HUNGRY_THRESHOLD,
   PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf, adoptServerPet, applyPetBondExp, applyPetUpdate, createStarterProfile, bondExpForFullnessGain,
-  drainPetFullness, evaluatePetFullness, feedPetState, isPetHungry, maxPetBondExp, ownedPetFoods, petFoodCount, petFoodOf, petFoodSpendPatch, petHungryAtOf,
+  drainPetFullness, evaluatePetFullness, feedPetState, isPetFavoriteFood, isPetHungry, maxPetBondExp, ownedPetFoods, petFoodCount, petFoodOf, petFoodSpendPatch, petHungryAtOf,
   petFollowTargetSpeed, stepPetFollowSpeed, getFieldGroundSample, isFieldPointClear, sampleWildPetPosition, sanitizeOwnedPets, sanitizePetName,
   sanitizePlazaSnapshot, sanitizeWildPetState, validateWildPetZones, wildPetHops,
   type CharacterProfile, type FieldMapDef, type FieldWildPetConfig, type OwnedPet, type WildPetState,
@@ -165,6 +165,24 @@ test('feeding adds fullness up to the cap, bond by what was really added, and re
   assert.equal(feedPetState(owned(), 'nope', T0), null);
 });
 
+test('acorns are a squirrel favorite: twice the bond EXP, after the cap', () => {
+  assert.equal(PET_FAVORITE_BOND_MULTIPLIER, 2);
+  assert.equal(isPetFavoriteFood('squirrel', 'acorn'), true);
+  assert.equal(isPetFavoriteFood('squirrel', 'fresh_egg'), false);
+  assert.equal(isPetFavoriteFood('squirrel', 'nope'), false);
+  assert.equal(isPetFavoriteFood('nope' as never, 'acorn'), false);
+  const egg = feedPetState(owned({ fullness: 50, fullnessAt: T0 }), 'fresh_egg', T0)!;
+  const acorn = feedPetState(owned({ fullness: 50, fullnessAt: T0 }), 'acorn', T0)!;
+  assert.deepEqual([egg.gained, egg.bondGained, egg.favorite], [8, 3, false]);
+  assert.deepEqual([acorn.gained, acorn.bondGained, acorn.favorite], [8, 6, true]);
+  assert.equal(acorn.pet.bondExp, 6);
+  // The cap cuts first; the favorite doubles what is left.
+  const eggCapped = feedPetState(owned({ fullness: 96, fullnessAt: T0 }), 'fresh_egg', T0)!;
+  const acornCapped = feedPetState(owned({ fullness: 96, fullnessAt: T0 }), 'acorn', T0)!;
+  assert.deepEqual([eggCapped.gained, eggCapped.bondGained], [4, 1]);
+  assert.deepEqual([acornCapped.gained, acornCapped.bondGained], [4, 2]);
+});
+
 test('bond EXP tiers by the fullness really added', () => {
   assert.equal(bondExpForFullnessGain(0), 0);
   assert.equal(bondExpForFullnessGain(-3), 0);
@@ -194,7 +212,7 @@ test('pet foods: only edible things, one fullness per made stage, and they come 
     assert.equal(petFoodOf(banned), null, banned);
   }
   const raw: Record<string, number> = {
-    salt: 3, herbs: 4, wheat_grain: 6, wheat: 6, fresh_egg: 8, silver_crucian: 8, amber_carrot: 10, fresh_milk: 12, golden_carp: 12, moon_berry: 14,
+    salt: 3, herbs: 4, wheat_grain: 6, wheat: 6, fresh_egg: 8, acorn: 8, silver_crucian: 8, amber_carrot: 10, fresh_milk: 12, golden_carp: 12, moon_berry: 14,
     starBerries: 14, amber_trout: 16, sun_koi: 20,
   };
   for (const [id, n] of Object.entries(raw)) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [0, n], id);

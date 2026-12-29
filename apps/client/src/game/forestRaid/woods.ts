@@ -369,7 +369,18 @@ export async function woods(scene: T.Scene) {
       depthWrite: false,
     }),
   );
-  const positions = new T.BufferAttribute(new Float32Array(360 * 3), 3);
+  // Seed the entire trail once. Camera tracking and boss close-ups must not move the motes.
+  const motes = Array.from({ length: 1080 }, () => {
+    const x = -15 + rand() * 138;
+    return {
+      x,
+      y: elevation(x) + 0.55 + rand() * 7.6,
+      z: centre(x) - 12 + rand() * 17,
+      phase: rand() * 2 * PI,
+      speed: 0.35 + rand() * 0.5,
+    };
+  });
+  const positions = new T.BufferAttribute(new Float32Array(motes.length * 3), 3).setUsage(T.DynamicDrawUsage);
   dust.geometry.setAttribute('position', positions);
   dust.frustumCulled = false;
   scene.add(dust);
@@ -406,8 +417,9 @@ export async function woods(scene: T.Scene) {
       foam.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < positions.count; i++) {
-      const x = focus - 23 + ((i * 17.53 + t * 0.38) % 46);
-      positions.setXYZ(i, x, elevation(x) + 0.3 + ((i * 13.125) % 8) + sin(t + i) * 0.42, ((i * 3.48) % 17) - 12);
+      const m = motes[i];
+      const a = t * m.speed + m.phase;
+      positions.setXYZ(i, m.x + sin(a) * 0.72, m.y + sin(a * 1.43) * 0.38, m.z + cos(a) * 0.34);
     }
     positions.needsUpdate = true;
   };

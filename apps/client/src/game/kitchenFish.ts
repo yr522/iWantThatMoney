@@ -208,7 +208,7 @@ function paintSkin(look: Look, scaly: boolean) {
   });
 }
 
-/** What has been done to the skin: R scales gone, G salt, B scores, A a fixed drift of tone for the browning. */
+/** What has been done to the skin: R scales gone, B scores, A a fixed drift of tone for the browning. */
 const MASK = { w: 512, h: 256 } as const;
 
 /** How the skin cooks: R fine creases, G the prints the scales left, B where it browns first, A how unevenly a bar marks it. */
@@ -232,6 +232,9 @@ function paintGrain() {
   return grain;
 }
 
+/** Salt on the fish: the crystals one clump leaves, and the most that are drawn. They are one draw call. */
+const CRYSTALS = { each: 42, most: 1200 } as const;
+
 const VERTEX = `attribute float fin;
 varying vec3 vFishP;
 varying vec3 vFishN;
@@ -248,7 +251,7 @@ varying float vFin;
 float fishRelief(vec2 at, float cooked) {
   vec4 m = texture2D(uMask, at);
   vec4 g = texture2D(uGrain, at);
-  return -0.06 * smoothstep(0.3, 0.95, m.b) + 0.012 * m.g + 0.018 * cooked * g.r;
+  return -0.026 * smoothstep(0.3, 0.95, m.b) + 0.018 * cooked * g.r;
 }
 `;
 const COLOR = `#include <map_fragment>
@@ -273,7 +276,7 @@ const COLOR = `#include <map_fragment>
   // It browns unevenly: golden where the fat runs, deep brown where it is hottest.
   float roast = smoothstep(0.2, 0.8, heat);
   float patchy = grain.b * 0.7 + tone * 0.3 + rim * 0.12;
-  vec3 golden = vec3(0.42, 0.18, 0.026) * (0.55 + 1.5 * grey), umber = vec3(0.105, 0.038, 0.009) * (0.7 + 0.6 * grain.r);
+  vec3 golden = vec3(0.42, 0.18, 0.026) * (0.55 + 1.5 * grey), umber = vec3(0.12, 0.036, 0.009) * (0.7 + 0.6 * grain.r);
   skin = mix(skin, golden, smoothstep(0.28, 0.62, patchy) * roast * 0.85);
   skin = mix(skin, umber, smoothstep(0.56, 0.86, patchy) * roast * 0.75);
   skin = mix(skin, umber, vFin * roast * (0.3 + 0.6 * grain.b));
@@ -286,14 +289,13 @@ const COLOR = `#include <map_fragment>
   skin = mix(skin, vec3(0.014, 0.007, 0.004), seared * 0.94);
   // A score shows raw flesh at first; its thin edges take the most heat, so it chars before the skin does.
   float open = 0.68 - 0.1 * cooked;
-  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.3, 0.13, 0.035), vec3(0.03, 0.012, 0.006), smoothstep(0.25, 0.62, heat + (grain.a - 0.5) * 0.12)), cooked);
+  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.3, 0.13, 0.035), vec3(0.005, 0.003, 0.002), smoothstep(0.14, 0.5, heat + (grain.a - 0.5) * 0.08)), cooked);
   skin = mix(skin, umber, smoothstep(0.02, 0.3, score) * roast * 0.7);
   skin = mix(skin, skin * vec3(0.3, 0.2, 0.17), smoothstep(0.1, 0.42, score) * 0.88);
-  skin = mix(skin, flesh, smoothstep(open, open + 0.16, score));
+  float cut = smoothstep(open, open + 0.16, score);
+  skin = mix(skin, flesh, cut);
   vec3 coal = vec3(0.009, 0.006, 0.005) + skin * 0.035;
   skin = mix(skin, coal, charred * (0.88 + 0.12 * tone));
-  float salt = fishMask.g * (1.0 - vFin);
-  skin = mix(skin, vec3(0.88, 0.87, 0.85), salt * 0.7 * (1.0 - 0.7 * charred));
   diffuseColor.rgb = skin;
 `;
 const BUMP = `#include <normal_fragment_maps>
@@ -325,21 +327,31 @@ export class KitchenFish {
     uToast: { value: new THREE.Vector2() },
     uBar: { value: 1 },
   };
+  private readonly crystal = new THREE.BoxGeometry(0.024, 0.02, 0.024);
+  /** When each crystal browns and burns, 0 first to 1 last. */
+  private readonly turns = new THREE.InstancedBufferAttribute(new Float32Array(CRYSTALS.most), 1);
+  private readonly salt: THREE.InstancedMesh;
+  private readonly seat = new THREE.Object3D();
   private id: FishId | null = null;
   private shown: object | null = null;
   private done = { scrapes: 0, scaled: false, marks: 0, salted: 0 };
 
-  /** `skin` and `eye` are the scene's own PBR materials; `bar` is the distance between the bars of its grill. */
-  constructor(skin: THREE.MeshStandardMaterial, private readonly eye: THREE.MeshStandardMaterial, bar: number) {
+  /** `skin`, `eye` and `crystal` are the scene's own PBR materials; `bar` is the distance between the bars of its grill. */
+  constructor(skin: THREE.MeshStandardMaterial, private readonly eye: THREE.MeshStandardMaterial, bar: number, crystal: THREE.MeshStandardMaterial) {
     this.uniforms.uBar.value = bar;
     skin.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
       shader.vertexShader = VERTEX + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFishP = position;\n  vFishN = normal;\n  vFin = fin;');
       shader.fragmentShader = FRAGMENT + shader.fragmentShader
         .replace('#include <map_fragment>', COLOR)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(mix(0.32, 0.24 + 0.2 * grain.b, cooked) + salt * 0.35 + charred * 0.4 + seared * 0.2, 0.0, 1.0);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(mix(0.32, 0.24 + 0.2 * grain.b, cooked) + charred * 0.4 + seared * 0.2, 0.0, 1.0);')
         .replace('#include <normal_fragment_maps>', BUMP)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.12;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.12;')
+        // No light glints off the inside of a cut or its charred lips, so it reads as open and deep, never as a ridge.
+        .replace('#include <opaque_fragment>', `
+  outgoingLight *= 1.0 - 0.7 * cooked * smoothstep(0.08, 0.5, score);
+  outgoingLight = mix(outgoingLight, flesh * (0.6 + 0.4 * smoothstep(open, 1.0, score)) * mix(1.45, 1.0, cooked), cut * 0.94);
+  #include <opaque_fragment>`);
     };
     this.body = new THREE.Mesh(new THREE.BufferGeometry(), skin);
     this.group.add(this.body);
@@ -348,6 +360,23 @@ export class KitchenFish {
       this.eyes.push(eye);
       this.group.add(eye);
     }
+    this.crystal.setAttribute('turn', this.turns);
+    crystal.onBeforeCompile = (shader) => {
+      shader.uniforms.uToast = this.uniforms.uToast;
+      shader.vertexShader = 'attribute float turn;\nvarying float vTurn;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTurn = turn;');
+      shader.fragmentShader = 'uniform vec2 uToast;\nvarying float vTurn;\n' + shader.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+  float heat = max(uToast.x, uToast.y * 0.3), late = vTurn * 0.42;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.22, 0.05), smoothstep(0.3 + late, 0.56 + late, heat));
+  float burnt = smoothstep(0.46 + late, 0.62 + late * 0.9, heat);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.006), burnt);`)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.3;');
+    };
+    this.salt = new THREE.InstancedMesh(this.crystal, crystal, CRYSTALS.most);
+    this.salt.count = 0;
+    this.salt.frustumCulled = false;
+    this.salt.castShadow = false;
+    this.group.add(this.salt);
     this.mask.minFilter = this.mask.magFilter = THREE.LinearFilter;
     for (let i = 0; i < MASK.w * MASK.h; i++) {
       const { x, z } = this.spot(i);
@@ -404,6 +433,7 @@ export class KitchenFish {
       this.data[i] = bare;
       this.data[i + 1] = this.data[i + 2] = 0;
     }
+    this.salt.count = 0;
     this.mask.needsUpdate = true;
   }
   private score(line: Stroke) {
@@ -414,18 +444,33 @@ export class KitchenFish {
       if (!h || Math.abs(z) > h) return;
       const q = clamp01(((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / (long * long || 1));
       const wide = half * Math.sqrt(4 * q * (1 - q));
-      const depth = clamp01(0.5 + (wide - distanceTo({ x, z }, line)) / 0.09) * smoothstep(-0.84, -0.7, x) * (1 - smoothstep(0.8, 0.97, Math.abs(z / h)));
+      const depth = clamp01(0.5 + (wide - distanceTo({ x, z }, line)) / 0.09) * smoothstep(SNOUT + 0.03, SNOUT + 0.12, x) * (1 - smoothstep(0.8, 0.97, Math.abs(z / h)));
       this.data[i + 2] = Math.max(this.data[i + 2], 255 * depth * (wide > 0.004 ? 1 : 0));
     });
   }
-  /** Salt lies as one soft white veil that grows denser, never as separate dots. */
-  private dust(x: number, n: number, much = 0.4) {
-    const at = { x: x + (hash2(n, 1, 7) - 0.5) * 0.22, z: (hash2(n, 2, 7) - 0.5) * 0.34 };
-    this.brush({ a: at, b: at }, 0.46, (i, px, pz) => {
-      const d = Math.hypot((px - at.x) / 0.44, (pz - at.z) / 0.34) + (smoothFbm2D(px * 5, pz * 5, 231, 2) - 0.5) * 0.5;
-      const have = this.data[i + 1] / 255;
-      this.data[i + 1] = 255 * (have + (1 - have) * much * (1 - smoothstep(0.1, 1, d)));
-    });
+  /** One clump of salt: loose crystals scattered over the upper side. What misses the fish or falls in a cut is gone. */
+  private strew(x: number, n: number, much: number = CRYSTALS.each) {
+    const { salt, seat } = this, look = this.look;
+    for (let i = 0; i < much && salt.count < CRYSTALS.most; i++) {
+      const r = (k: number) => hash2(n * 97 + i, k, 7);
+      // Thickest under the holes, thinning out all round.
+      const a = r(1) * Math.PI * 2, far = r(2) ** 0.7;
+      const px = x + Math.cos(a) * far * 0.46, pz = Math.sin(a) * far * 0.42, h = heightAt(look, px);
+      if (!h || Math.abs(pz) > h * 0.9 || px > ROOT - 0.04) continue;
+      const cell = Math.floor((0.5 - pz / SPAN.z) * MASK.h) * MASK.w + Math.floor((px / SPAN.x + 0.5) * MASK.w);
+      if (this.data[cell * 4 + 2] > 90) continue;
+      const size = 0.55 + 0.75 * r(3) ** 2;
+      seat.position.set(px, surfaceAt(look, px, pz) + 0.005 * size, pz);
+      seat.rotation.set(r(4) * 6, r(5) * 6, r(6) * 6);
+      seat.scale.set(size, size * (0.7 + 0.5 * r(7)), size);
+      seat.updateMatrix();
+      salt.setMatrixAt(salt.count, seat.matrix);
+      // Over a hot bar a crystal turns sooner; the rest go each in its own time.
+      const bar = Math.abs(((px / this.uniforms.uBar.value + 50.5) % 1) - 0.5) * this.uniforms.uBar.value;
+      this.turns.setX(salt.count, clamp01(r(8) - (bar < 0.045 ? 0.3 : 0)));
+      salt.count++;
+    }
+    salt.instanceMatrix.needsUpdate = this.turns.needsUpdate = true;
   }
 
   /** Follows the work of one cook; `job` tells a fresh fish from the last one. */
@@ -450,7 +495,7 @@ export class KitchenFish {
       this.mask.needsUpdate = true;
     }
     for (; done.marks < job.marks.length; done.marks++) this.score(job.marks[done.marks]);
-    for (; done.salted < job.salted.length; done.salted++) this.dust(job.salted[done.salted], done.salted);
+    for (; done.salted < job.salted.length; done.salted++) this.strew(job.salted[done.salted], done.salted);
   }
 
   /** The finished dish on the recipe page. */
@@ -459,7 +504,7 @@ export class KitchenFish {
       this.shown = LOOKS;
       this.clear(255);
       for (const x of [-0.42, -0.02, 0.38]) this.score({ a: { x: x - 0.13, z: -0.34 }, b: { x: x + 0.13, z: 0.34 } });
-      [-0.55, 0, 0.5].forEach((x, i) => this.dust(x, i, 0.24));
+      [-0.55, 0, 0.5].forEach((x, i) => this.strew(x, i));
     }
     this.toast(0.76, 0.76);
   }
@@ -468,12 +513,14 @@ export class KitchenFish {
   touches({ a, b }: Stroke) {
     return steps(24).some((t) => {
       const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
-      return x > -0.74 && Math.abs(z) < heightAt(this.look, x) * 0.85;
+      return x > SNOUT + 0.06 && Math.abs(z) < heightAt(this.look, x) * 0.85;
     });
   }
 
   dispose() {
     for (const { geometry, scaly, bare } of this.kinds.values()) for (const o of [geometry, scaly, bare]) o.dispose();
+    this.salt.dispose();
+    this.crystal.dispose();
     this.ball.dispose();
     this.mask.dispose();
     this.uniforms.uGrain.value.dispose();

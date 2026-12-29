@@ -85,7 +85,8 @@ export class RestaurantScene extends KitchenScene {
     own: (o) => this.own(o), pbr: (o) => this.pbrMaterial(o),
     turned: (outline, material, parts) => this.turned(outline, material, parts), ring: (...o) => this.ringShape(...o),
   };
-  private readonly fish = this.own(new KitchenFish(this.pbrMaterial({ reflect: 0.32 }), this.pbrMaterial({ color: '#17151a', roughness: 0.16, reflect: 0.7 }), GRATE.bar));
+  private readonly fish = this.own(new KitchenFish(this.pbrMaterial({ reflect: 0.32 }), this.pbrMaterial({ color: '#17151a', roughness: 0.16, reflect: 0.7 }), GRATE.bar,
+    this.pbrMaterial({ color: '#ffffff', roughness: 0.28, reflect: 0.6 })));
   private readonly basket = new FireBasket(this.kit);
   private readonly slice = fishSlice(this.kit, this.basket.grip(0.95));
   private readonly platter = fishPlatter(this.kit);

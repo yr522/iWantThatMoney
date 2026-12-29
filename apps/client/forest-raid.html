@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>솔라리스 외곽 숲길 · 보스 레이드</title>
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+    <div id="hud">
+      <div id="inspect" hidden></div>
+      <header>
+        <small>SOLARIS &nbsp; / &nbsp; 보스 레이드</small>
+        <h1>솔라리스 외곽 숲길</h1>
+        <div id="location"></div>
+      </header>
+      <nav aria-label="구역 바로가기"></nav>
+      <aside>
+        <button id="party"></button><button id="restart" title="처음부터" aria-label="처음부터">↻</button>
+      </aside>
+      <div id="boss">
+        <small>거목의 수호자</small>
+        <h2>이끼 뿔 멧돼지</h2>
+        <div></div>
+      </div>
+      <footer>
+        <div id="guide">WASD · 방향키 · 바닥 클릭으로 이동</div>
+        <button id="action"></button>
+        <div id="stats"></div>
+      </footer>
+    </div>
+    <section id="film">
+      <small></small>
+      <h2></h2>
+    </section>
+    <div id="load">솔라리스 외곽 숲길</div>
+    <script type="module" src="./src/game/forestRaid/main.ts"></script>
+  </body>
+</html>

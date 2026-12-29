@@ -1,9 +1,17 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-30 · 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-30 · 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
+
+### 2026-12-30 · 공지·업데이트 노트 마크다운 (`work/notice-markdown` → `main` · 실서버 배포)
+
+- 종 → `공지사항` 본문과 `업데이트 노트`를 마크다운으로 보여 준다. 제목, 굵게, 기울임, 취소선(`~~`), 목록, 체크 목록, 인용, 코드, 표, 구분선. 공지 제목은 글자 그대로다.
+- 줄바꿈 한 번도 그대로 보인다. `1~2시간` 같은 물결표 하나는 취소선이 되지 않고, `**"점검"**을`처럼 조사가 바로 붙어도 굵게 나온다.
+- HTML은 글자로만 보인다. 링크는 눌리지 않고 주소가 글자로 보이며, 그림은 불러오지 않는다([36번 문서](./36-gm-account-plan.md) 5절 규칙 유지).
+- `updateNotes.ts`의 `items` 목록을 마크다운 `body`로 바꿨다. 서버·DB 변경 없음.
+- 추가한 패키지: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`. 테스트: 클라이언트 `markdown.test.ts` 4개.
 
 ### 2026-12-30 · 펫 성향 4종 · 펫 쓰다듬기 (`work/pet-temperament` → `main` · 실서버 배포)
 

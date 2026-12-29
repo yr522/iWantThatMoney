@@ -5,6 +5,7 @@ import { UPDATE_NOTES } from '../config/updateNotes';
 import { messageOf } from '../network/api';
 import type { NoticeText, OnlineSession } from '../network/online';
 import { DraggableModalShell } from './DraggableModalShell';
+import { Markdown } from './Markdown';
 
 type Tab = 'notice' | 'update';
 const TABS: ReadonlyArray<{ id: Tab; label: string }> = [{ id: 'notice', label: '공지사항' }, { id: 'update', label: '업데이트 노트' }];
@@ -73,7 +74,7 @@ export const NoticeModal: React.FC<Props> = ({ notices, failed, refresh, markRea
               </button>
               {open && (
                 <div className="border-t border-ui-line px-3 py-3 space-y-3">
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed select-text">{n.body}</p>
+                  <Markdown text={n.body} />
                   {n.updatedAt && <p className="text-[12px] text-ui-text-3">{dayOf(n.updatedAt)}에 고침</p>}
                   {gm && session && (
                     <div className="flex items-center justify-end gap-2">
@@ -136,7 +137,7 @@ export const NoticeModal: React.FC<Props> = ({ notices, failed, refresh, markRea
                 <section key={u.date + u.title}>
                   <h3 className="text-[15px] font-extrabold">{u.title}</h3>
                   <p className="text-[12px] text-ui-text-3">{dayOf(`${u.date}T00:00:00`)}</p>
-                  <ul className="mt-2 pl-4 list-disc space-y-1 leading-relaxed">{u.items.map((item) => <li key={item}>{item}</li>)}</ul>
+                  <div className="mt-2"><Markdown text={u.body} /></div>
                 </section>
               ))}
             </div>
@@ -175,7 +176,7 @@ const NoticeForm: React.FC<{
   return (
     <form className="h-full flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (ready) onSubmit(); }}>
       <input autoFocus className={field} value={title} onChange={(e) => onChange({ ...text, title: e.target.value })} maxLength={NOTICE_TITLE_MAX} disabled={busy} placeholder="제목" aria-label="공지 제목" />
-      <textarea className={`${field} flex-1 min-h-[160px] resize-none leading-relaxed`} value={body} onChange={(e) => onChange({ ...text, body: e.target.value })} maxLength={NOTICE_BODY_MAX} disabled={busy} placeholder="내용" aria-label="공지 내용" />
+      <textarea className={`${field} flex-1 min-h-[160px] resize-none leading-relaxed`} value={body} onChange={(e) => onChange({ ...text, body: e.target.value })} maxLength={NOTICE_BODY_MAX} disabled={busy} placeholder="내용 (마크다운을 쓸 수 있어요)" aria-label="공지 내용" />
       <div className="flex items-center gap-2">
         <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pinned} onChange={(e) => onChange({ ...text, pinned: e.target.checked })} disabled={busy} /> 맨 위에 고정</label>
         <span className="mr-auto text-[12px] text-ui-text-3 tabular-nums">{body.length.toLocaleString()} / {NOTICE_BODY_MAX.toLocaleString()}</span>

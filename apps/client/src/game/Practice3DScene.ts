@@ -77,7 +77,9 @@ const SWAP_SLOT = 4;
 /** Every skill is open in the practice room. */
 const PRACTICE_LEVEL = 99;
 const SLASH_SEC = 0.16;
-const BASIC_COOLDOWN_SEC = 0.36;
+const BASIC_COOLDOWN_SEC = 0.72;
+/** 성서의 구절 lands at once with no flight time, so the priest waits a little longer. */
+const PRIEST_BASIC_COOLDOWN_SEC = 0.9;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 const SHOT_AHEAD = 30;
@@ -1084,7 +1086,7 @@ export class Practice3DScene implements PracticeSceneController {
   public triggerBasicAttack() {
     if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
     this.updateAim();
-    this.basicCd = BASIC_COOLDOWN_SEC;
+    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
     const dir = this.aimDirection();

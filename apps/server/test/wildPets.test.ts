@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  FIELD_MAPS, PET_GATHER_DAMAGE, PET_HOLD_TTL_MS, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, findFieldPath,
+  FIELD_MAPS, PET_BOND_MAX_LEVEL, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC, PET_HOLD_TTL_MS,
+  PET_HUNGRY_THRESHOLD, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, findFieldPath,
   floorIndexAt, getFieldMaxMoveSpeed, sampleWildPetPosition,
   type FieldMapDef, type GatherNodeState, type WildPetState,
 } from '@moratorium/shared';
 import { issueInvites } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
-import { characterPets, characters } from '../src/private/db/schema.js';
-import { getPetsOf, insertTamedPet } from '../src/private/pets.js';
+import { characterPets, characters, farmActions } from '../src/private/db/schema.js';
+import { drainOwnedPetFullness, getPetsOf, insertTamedPet } from '../src/private/pets.js';
 import { startServer } from '../src/private/server.js';
 import { WILD_PET_RANGE_SLACK, createWildPets, wildPetRoomKey } from '../src/private/wildPets.js';
 import { startPostgres } from './postgres.js';
@@ -230,10 +233,12 @@ describe('stored pets', () => {
   let pg: Awaited<ReturnType<typeof startPostgres>>;
   let server: Awaited<ReturnType<typeof startServer>>;
   let ip = 0;
+  /** A new client address each call (the API limits requests per address); never past a valid last byte. */
+  const nextIp = (net: string) => `${net}.${Math.floor(++ip / 250)}.${(ip % 250) + 1}`;
   const call = async (path: string, body?: unknown, cookie?: string) => {
     const r = await fetch(`http://127.0.0.1:${server.port}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, 'content-type': 'application/json', 'x-moratorium-client-ip': `10.0.2.${++ip}`, ...(cookie ? { cookie } : {}) },
+      headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, 'content-type': 'application/json', 'x-moratorium-client-ip': nextIp('10.2'), ...(cookie ? { cookie } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: r.status, body: (await r.json()) as any, cookie: (r.headers.get('set-cookie') ?? '').split(';')[0] };
@@ -241,7 +246,8 @@ describe('stored pets', () => {
   const player = async (name: string) => {
     const [code] = await issueInvites(server.db, 1);
     const { cookie } = await call('/api/auth/signup', { code });
-    await call('/api/character', { nickname: name, classId: 'knight', appearance: {} }, cookie);
+    const made = await call('/api/character', { nickname: name, classId: 'knight', appearance: {} }, cookie);
+    assert.equal(made.status, 201, `${name}: ${JSON.stringify(made.body)}`);
     const { playId } = (await call('/api/play/start', {}, cookie)).body;
     const [row] = await server.db.select().from(characters).where(eq(characters.nickname, name));
     return { id: row.id, name, cookie, playId };
@@ -249,7 +255,8 @@ describe('stored pets', () => {
 
   before(async () => {
     pg = await startPostgres();
-    server = await startServer(loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }));
+    // More players than the real server takes (MAX_PLAYERS): every test signs up its own.
+    server = await startServer({ ...loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }), maxPlayers: 1000 });
   });
   after(async () => {
     await server?.stop();
@@ -323,7 +330,7 @@ describe('stored pets', () => {
     const mine = FIELD_MAPS.solaris_mine as FieldMapDef;
     const ws = new WebSocket(
       `ws://127.0.0.1:${server.port}/plaza?play=${who.playId}&room=0&channel=${channel}&fieldMode=25d&field=solaris_mine&mapVer=${mine.version}`,
-      { headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: who.cookie, 'x-moratorium-client-ip': `10.1.3.${++ip}` } },
+      { headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: who.cookie, 'x-moratorium-client-ip': nextIp('10.3') } },
     );
     const got: any[] = [];
     ws.on('message', (d) => got.push(JSON.parse(String(d))));
@@ -404,7 +411,7 @@ describe('stored pets', () => {
   it('shows the wild squirrels of the lumber yard and refuses a hold from too far away', async () => {
     const a = await player('숲손님');
     const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${a.playId}&room=0&channel=1`, {
-      headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: a.cookie, 'x-moratorium-client-ip': `10.1.2.${++ip}` },
+      headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: a.cookie, 'x-moratorium-client-ip': nextIp('10.4') },
     });
     const got: any[] = [];
     ws.on('message', (d) => got.push(JSON.parse(String(d))));
@@ -429,6 +436,279 @@ describe('stored pets', () => {
       assert.equal(got.filter((m) => m.type === 'wild_pet_refused')[1]?.reason, 'not_held');
     } finally {
       ws.terminate();
+    }
+  });
+  /** Gives a character something to feed, straight into the stored character. */
+  const giveFood = (id: string, patch: object) =>
+    server.db.update(characters).set({ profile: sql`${characters.profile} || ${JSON.stringify(patch)}::jsonb` }).where(eq(characters.id, id));
+  const versionOf = async (id: string) => (await server.db.select({ v: characters.version }).from(characters).where(eq(characters.id, id)))[0].v;
+
+  it('feeds the pet one food: fullness and bond up, the food gone, once per action even when asked again', async () => {
+    const a = await player('먹이주기');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'cream' }))!;
+    assert.deepEqual([pet.fullness, pet.bondLevel, pet.bondExp, pet.rev], [PET_FULLNESS_INITIAL, 1, 0, 0]);
+    await giveFood(a.id, { lifeMaterials: { amber_carrot: 2 }, foodStock: { food_stew: 1 }, herbs: 1 });
+    const before = await versionOf(a.id);
+    const actionId = randomUUID();
+    const feed = (foodId: string, id = randomUUID()) => call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId, actionId: id }, a.cookie);
+
+    const fed = await call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId: 'amber_carrot', actionId }, a.cookie);
+    assert.equal(fed.status, 200, JSON.stringify(fed.body));
+    assert.equal(fed.body.gained, 10);
+    assert.equal(fed.body.bondGained, 3);
+    assert.equal(fed.body.leveledUp, false);
+    assert.equal(fed.body.pet.fullness, 90);
+    assert.equal(fed.body.pet.bondExp, 3);
+    assert.equal(fed.body.pet.rev, 1);
+    assert.equal(fed.body.version, before + 1);
+    assert.equal(fed.body.profile.lifeMaterials.amber_carrot, 1);
+    assert.deepEqual(fed.body.profile.pets.map((p: any) => p.id), [pet.id]);
+
+    // The answer got lost and the tab asks again: the same answer, nothing fed or taken twice.
+    const again = await call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId: 'amber_carrot', actionId }, a.cookie);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.deepEqual([again.body.gained, again.body.bondGained, again.body.version, again.body.pet.fullness, again.body.pet.rev], [10, 3, before + 1, 90, 1]);
+    assert.equal(again.body.profile.lifeMaterials.amber_carrot, 1);
+    assert.equal((await getPetsOf(server.db, a.id))[0].fullness, 90);
+
+    // Up to the cap: only what fits counts, for the bond too. Then it is full.
+    const stew = await feed('food_stew');
+    assert.equal(stew.status, 200, JSON.stringify(stew.body));
+    assert.deepEqual([stew.body.gained, stew.body.bondGained, stew.body.pet.fullness, stew.body.pet.rev], [10, 3, PET_FULLNESS_MAX, 2]);
+    assert.equal(stew.body.profile.foodStock.food_stew, 0);
+    const full = await feed('herbs');
+    assert.deepEqual([full.status, full.body.error], [409, 'pet_full']);
+    assert.equal((await server.db.select().from(characters).where(eq(characters.id, a.id)))[0].profile.herbs, 1, 'nothing taken from a full pet');
+
+    // Hungry again; what is not in the bag cannot be fed, and what is not food is not even asked.
+    await server.db.update(characterPets).set({ fullness: 40 }).where(eq(characterPets.id, pet.id));
+    const none = await feed('sun_koi');
+    assert.deepEqual([none.status, none.body.error], [409, 'no_food']);
+    assert.deepEqual([(await feed('copper_ore')).status, (await feed('copper_ore')).body.error], [400, 'invalid_request']);
+    const legacy = await feed('herbs');
+    assert.equal(legacy.status, 200, JSON.stringify(legacy.body));
+    assert.equal(legacy.body.profile.herbs, 0);
+    // Only the tab that plays, and only its own pet.
+    assert.equal((await call('/api/pet/feed', { playId: randomUUID(), petId: pet.id, foodId: 'amber_carrot', actionId: randomUUID() }, a.cookie)).body.error, 'replaced');
+    const b = await player('남의펫먹이');
+    await giveFood(b.id, { lifeMaterials: { amber_carrot: 1 } });
+    assert.equal((await call('/api/pet/feed', { playId: b.playId, petId: pet.id, foodId: 'amber_carrot', actionId: randomUUID() }, b.cookie)).body.error, 'no_pet');
+  });
+
+  it('levels the bond over several thresholds and clamps it at the top', async () => {
+    const a = await player('친밀왕');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'gray' }))!;
+    await server.db.update(characterPets).set({ fullness: 0, bondLevel: 9, bondExp: 380 }).where(eq(characterPets.id, pet.id));
+    await giveFood(a.id, { foodStock: { food_carrot_stew: 1 } });
+    const r = await call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId: 'food_carrot_stew', actionId: randomUUID() }, a.cookie);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.gained, r.body.bondGained, r.body.leveledUp, r.body.pet.bondLevel, r.body.pet.bondExp], [50, 18, true, PET_BOND_MAX_LEVEL, 0]);
+  });
+
+  it('drains fullness in one statement by the same whole-step rule as the shared code, never touching the character', async () => {
+    const a = await player('배고픈다람');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;
+    const D = PET_FULLNESS_DECAY_MS_PER_POINT;
+    const t0 = Date.now() - 5.5 * D;
+    await server.db.update(characterPets).set({ fullness: 50, fullnessAt: new Date(t0) }).where(eq(characterPets.id, pet.id));
+    const version = await versionOf(a.id);
+    const now = t0 + 5.5 * D;
+    const drained = (await drainOwnedPetFullness(server.db, a.id, pet.id, 1, now))!;
+    const shared = drainPetFullness({ ...pet, fullness: 50, fullnessAt: t0 }, 1, now);
+    assert.deepEqual([drained.fullness, drained.fullnessAt, drained.rev], [shared.fullness, shared.fullnessAt, 1]);
+    assert.equal(drained.fullness, 44);
+    assert.equal(drained.fullnessAt, t0 + 5 * D, 'the half step gone by is kept');
+    // Ten headbutts at once lose none of them.
+    await Promise.all(Array.from({ length: 10 }, () => drainOwnedPetFullness(server.db, a.id, pet.id, 1, now)));
+    const after = (await getPetsOf(server.db, a.id))[0];
+    assert.deepEqual([after.fullness, after.rev], [34, 11]);
+    // Empty: zero, with the clock at that moment.
+    const empty = (await drainOwnedPetFullness(server.db, a.id, pet.id, 999, now + 7))!;
+    assert.deepEqual([empty.fullness, empty.fullnessAt], [0, now + 7]);
+    assert.equal(await versionOf(a.id), version, 'the character version is untouched');
+    await call('/api/pet/release', { playId: a.playId, petId: pet.id }, a.cookie);
+    assert.equal(await drainOwnedPetFullness(server.db, a.id, pet.id, 1), null);
+  });
+
+  it('keeps the checks of the stored pet in step with the shared numbers', () => {
+    const migration = readFileSync(new URL('../drizzle/0015_solid_turbo.sql', import.meta.url), 'utf8');
+    assert.match(migration, new RegExp(`"fullness" integer DEFAULT ${PET_FULLNESS_INITIAL} NOT NULL`));
+    assert.match(migration, new RegExp(`"fullness" between 0 and ${PET_FULLNESS_MAX}\\)`));
+    assert.match(migration, new RegExp(`"bond_level" between 1 and ${PET_BOND_MAX_LEVEL}\\)`));
+    assert.match(migration, /"bond_level" integer DEFAULT 1 NOT NULL/);
+    assert.match(migration, /"bond_exp" >= 0/);
+    assert.match(migration, /"rev" >= 0/);
+  });
+
+  it('tells the owner every headbutt, others only when the pet turns hungry, and everybody when it is fed', async () => {
+    const owner = await player('펫먹보');
+    const pet = (await insertTamedPet(server.db, owner.id, owner.playId, { species: 'squirrel', color: 'gray' }))!;
+    const watcher = await player('구경꾼');
+    const [a, b] = await Promise.all([walkToNode(owner, 3), walkToNode(watcher, 3)]);
+    try {
+      const updatesOfOwner = () => b.got.filter((m) => m.type === 'player_update' && m.player?.id === owner.id);
+      const headbutt = async () => {
+        a.ws.send(JSON.stringify({ type: 'gather_hit', fieldId: 'solaris_mine', nodeId: a.node.id, grade: 'ok' }));
+        await a.sleep(120);
+        a.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: a.node.id }));
+      };
+      // An ordinary headbutt: the owner hears the new fullness, the others nothing.
+      const seen = updatesOfOwner().length;
+      await headbutt();
+      const sync = await a.waitFor((m) => m.type === 'pet_sync');
+      assert.ok(sync, 'the owner gets the pet back');
+      assert.deepEqual([sync.pet.id, sync.pet.fullness, sync.pet.rev], [pet.id, PET_FULLNESS_INITIAL - 1, 1]);
+      await b.sleep(300);
+      assert.equal(updatesOfOwner().length, seen, 'no player update for a headbutt that changes nothing others see');
+
+      // One point above hungry: the next headbutt makes it hungry, and the others are told when.
+      await server.db.update(characterPets).set({ fullness: PET_HUNGRY_THRESHOLD, fullnessAt: new Date() }).where(eq(characterPets.id, pet.id));
+      await a.sleep(PET_GATHER_INTERVAL_SEC * 1000);
+      await headbutt();
+      const hungry = await b.waitFor((m) => m.type === 'player_update' && m.player?.id === owner.id && m.player.pet?.hungryAt > 0 && m.player.pet.hungryAt <= Date.now());
+      assert.ok(hungry, 'others see it hungry');
+      assert.equal('fullness' in hungry.player.pet, false, 'never the fullness itself');
+      const lastSync = a.got.filter((m) => m.type === 'pet_sync').at(-1);
+      assert.deepEqual([lastSync.pet.fullness, lastSync.pet.rev], [PET_HUNGRY_THRESHOLD - 1, 2]);
+
+      // Fed through the API: the owner gets the pet, everybody around the joy and the new look.
+      await giveFood(owner.id, { lifeMaterials: { salt: 1 } });
+      const feedId = randomUUID();
+      const fed = await call('/api/pet/feed', { playId: owner.playId, petId: pet.id, foodId: 'salt', actionId: feedId }, owner.cookie);
+      assert.equal(fed.status, 200, JSON.stringify(fed.body));
+      const cheer = await b.waitFor((m) => m.type === 'pet_fed' && m.playerId === owner.id);
+      assert.ok(cheer, 'others see the pet fed');
+      assert.ok(cheer.pet.hungryAt > Date.now(), 'and no longer hungry');
+      assert.equal('bondLevel' in cheer.pet, false);
+      assert.ok(await a.waitFor((m) => m.type === 'pet_sync' && m.pet.rev === 3), 'the owner gets the fed pet');
+      assert.equal(a.got.some((m) => m.type === 'pet_fed'), false, 'the owner cheers from its own answer');
+      // The answer got lost and the tab asks again: the same answer, but nobody cheers twice.
+      const again = await call('/api/pet/feed', { playId: owner.playId, petId: pet.id, foodId: 'salt', actionId: feedId }, owner.cookie);
+      assert.equal(again.status, 200, JSON.stringify(again.body));
+      await b.sleep(400);
+      assert.equal(b.got.filter((m) => m.type === 'pet_fed' && m.playerId === owner.id).length, 1, 'one cheer for one feeding');
+    } finally {
+      a.ws.terminate();
+      b.ws.terminate();
+    }
+  });
+
+  it('repeats a feeding only for the same pet and food, refuses an id used for anything else, and never brings a pet let go back', async () => {
+    const a = await player('재요청먹이');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'cream' }))!;
+    await giveFood(a.id, { lifeMaterials: { amber_carrot: 3, salt: 1 } });
+    const feed = (over: object) => call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId: 'amber_carrot', actionId: randomUUID(), ...over }, a.cookie);
+    const carrots = async () => (await server.db.select().from(characters).where(eq(characters.id, a.id)))[0].profile.lifeMaterials?.amber_carrot;
+
+    // farm_actions is shared: an id the farm or the ranch already used is refused, without ending the session.
+    const farmId = randomUUID();
+    await server.db.insert(farmActions).values({ characterId: a.id, actionId: farmId, response: { version: 3, waterLeft: 2 } });
+    const reused = await feed({ actionId: farmId });
+    assert.deepEqual([reused.status, reused.body.error], [409, 'action_conflict']);
+    // A feeding stored before records said what they are is no feeding of this pet either.
+    const oldId = randomUUID();
+    await server.db.insert(farmActions).values({ characterId: a.id, actionId: oldId, response: { foodId: 'amber_carrot', version: 1, pet, gained: 1, bondGained: 1, leveledUp: false } });
+    assert.equal((await feed({ actionId: oldId })).body.error, 'action_conflict');
+    assert.equal(await carrots(), 3, 'nothing taken');
+    assert.equal((await getPetsOf(server.db, a.id))[0].rev, 0, 'nothing fed');
+
+    const actionId = randomUUID();
+    const first = await feed({ actionId });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    // The same id for another food or another pet is not a repeat of it.
+    assert.deepEqual([(await feed({ actionId, foodId: 'salt' })).body.error, (await feed({ actionId, petId: randomUUID() })).body.error], ['action_conflict', 'action_conflict']);
+    assert.equal(await carrots(), 2);
+
+    // Let go, then the lost answer is asked again: the same answer, but no pet comes back.
+    assert.equal((await call('/api/pet/release', { playId: a.playId, petId: pet.id }, a.cookie)).status, 200);
+    const replay = await feed({ actionId });
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.deepEqual([replay.body.pet, replay.body.profile.pets, replay.body.gained, replay.body.version], [null, [], first.body.gained, first.body.version]);
+    assert.deepEqual(await getPetsOf(server.db, a.id), []);
+    assert.equal(await carrots(), 2, 'nothing taken twice');
+  });
+
+  it('writes a drain only to the pet it was for, never to one tamed after it', async () => {
+    const a = await player('새다람쥐');
+    const old = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'gray' }))!;
+    assert.equal((await call('/api/pet/release', { playId: a.playId, petId: old.id }, a.cookie)).status, 200);
+    const next = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'cream' }))!;
+    // A headbutt of the old pet written late.
+    assert.equal(await drainOwnedPetFullness(server.db, a.id, old.id, 5), null);
+    const kept = (await getPetsOf(server.db, a.id))[0];
+    assert.deepEqual([kept.id, kept.fullness, kept.rev], [next.id, PET_FULLNESS_INITIAL, 0]);
+    // Its own still count, and nobody else's pet can be drained by id.
+    assert.equal((await drainOwnedPetFullness(server.db, a.id, next.id, 1))?.fullness, PET_FULLNESS_INITIAL - 1);
+    const b = await player('남의다람쥐');
+    assert.equal(await drainOwnedPetFullness(server.db, b.id, next.id, 1), null);
+  });
+
+  it('tells a connecting owner its stored pet, so a reconnect catches up, and says so when there is none', async () => {
+    const a = await player('다시접속');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;
+    const welcomeOf = async () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${a.playId}&room=0&channel=1`, {
+        headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: a.cookie, 'x-moratorium-client-ip': nextIp('10.5') },
+      });
+      const got: any[] = [];
+      ws.on('message', (d) => got.push(JSON.parse(String(d))));
+      try {
+        await new Promise((r) => ws.once('open', r));
+        for (let i = 0; i < 150 && !got.some((m) => m.type === 'welcome'); i++) await new Promise((r) => setTimeout(r, 20));
+        const welcome = got.find((m) => m.type === 'welcome');
+        assert.ok(welcome, 'let in');
+        return welcome;
+      } finally {
+        ws.terminate();
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+    const first = await welcomeOf();
+    assert.deepEqual([first.ownPet?.id, first.ownPet?.fullness, first.ownPet?.rev], [pet.id, PET_FULLNESS_INITIAL, 0]);
+    // Changed while away (another tab fed it, headbutts were written late): the next welcome has it.
+    await drainOwnedPetFullness(server.db, a.id, pet.id, 7);
+    const second = await welcomeOf();
+    assert.deepEqual([second.ownPet?.fullness, second.ownPet?.rev], [PET_FULLNESS_INITIAL - 7, 1]);
+    assert.equal(second.ownPet.bondLevel, 1, 'the whole pet, for the owner only');
+    // Let go while away: the welcome says there is none.
+    assert.equal((await call('/api/pet/release', { playId: a.playId, petId: pet.id }, a.cookie)).status, 200);
+    const third = await welcomeOf();
+    assert.equal('ownPet' in third, true);
+    assert.equal(third.ownPet, null);
+  });
+
+  it('tells others a new hungryAt after headbutts only once it moved ten points, not nine', async () => {
+    const owner = await player('열번박치기');
+    const pet = (await insertTamedPet(server.db, owner.id, owner.playId, { species: 'squirrel', color: 'cream' }))!;
+    const watcher = await player('열번구경');
+    const [a, b] = await Promise.all([walkToNode(owner, 4), walkToNode(watcher, 4)]);
+    try {
+      const updatesOfOwner = () => b.got.filter((m) => m.type === 'player_update' && m.player?.id === owner.id);
+      const headbutt = async () => {
+        a.ws.send(JSON.stringify({ type: 'gather_hit', fieldId: 'solaris_mine', nodeId: a.node.id, grade: 'ok' }));
+        await a.sleep(120);
+        a.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: a.node.id }));
+      };
+      const syncAt = (fullness: number) => a.waitFor((m) => m.type === 'pet_sync' && m.pet.fullness === fullness);
+      // Eight points gone already (unseen by the plaza), then a headbutt: nine in all since others were told.
+      await server.db.update(characterPets).set({ fullness: PET_FULLNESS_INITIAL - 8 }).where(eq(characterPets.id, pet.id));
+      const seen = updatesOfOwner().length;
+      await headbutt();
+      assert.ok(await syncAt(PET_FULLNESS_INITIAL - 9), 'the owner hears the ninth');
+      await b.sleep(300);
+      assert.equal(updatesOfOwner().length, seen, 'nine points: others are not told');
+      // The tenth: hungryAt moved ten steps, others get it.
+      await a.sleep(PET_GATHER_INTERVAL_SEC * 1000);
+      await headbutt();
+      assert.ok(await syncAt(PET_FULLNESS_INITIAL - 10), 'the owner hears the tenth');
+      const update = await b.waitFor((m) => m.type === 'player_update' && m.player?.id === owner.id);
+      assert.ok(update, 'ten points: others are told');
+      const D = PET_FULLNESS_DECAY_MS_PER_POINT;
+      const expected = pet.fullnessAt + (PET_FULLNESS_INITIAL - 10 - (PET_HUNGRY_THRESHOLD - 1)) * D;
+      assert.equal(update.player.pet.hungryAt, expected);
+    } finally {
+      a.ws.terminate();
+      b.ws.terminate();
     }
   });
 });

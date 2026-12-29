@@ -1,9 +1,9 @@
 import type {
-  AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
-  PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
+  ActivePetSnapshot, AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
+  OwnedPet, PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
-  DUNGEON_ZONES, FIELD_MAPS, sanitizeOwnedPets, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  DUNGEON_ZONES, FIELD_MAPS, sanitizeActivePet, sanitizeOwnedPets, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import { setServerTime } from '../game/dayCycle';
 import type { ServerPositionCorrection, WildPetEvent } from '../game/plazaSceneTypes';
@@ -92,6 +92,15 @@ export interface PlazaClientCallbacks {
   onGatherReward?: (fieldId: string, reward: GatherRewardMessage) => void;
   /** Wild pets of the field (docs/40-pets.md). The pets in it are checked by the scene. */
   onWildPet?: (event: WildPetEvent) => void;
+  /** Our own pet as the server stored it now (fed, or its headbutts cost fullness). Older ones (`rev`) are for the page to drop. */
+  onPetSync?: (pet: OwnedPet) => void;
+  /**
+   * Our own pet as stored when the server let us in (welcome): the whole truth after a reconnect, null when there is
+   * none. Not called by a server that does not send it.
+   */
+  onOwnPet?: (pet: OwnedPet | null) => void;
+  /** Someone around fed their pet: it hops for joy. */
+  onPetFed?: (playerId: string, pet: ActivePetSnapshot) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
@@ -294,6 +303,7 @@ export class PlazaNetworkClient {
       this.arrive(data, meta);
       this.enterChannel(data, false, meta);
       for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
+      if ('ownPet' in data) this.cb.onOwnPet?.(sanitizeOwnedPets(data.ownPet ? [data.ownPet] : [])[0] ?? null);
       if (meta.fieldMode === 'field25d') {
         // In 2.5D mode never resend cached coords after welcome; adopt server `self`.
         this.position = '';
@@ -423,6 +433,18 @@ export class PlazaNetworkClient {
     } else if (data.type === 'wild_pet_tame_ok' && typeof data.fieldId === 'string' && typeof data.wildId === 'string') {
       const pet = sanitizeOwnedPets([data.pet])[0];
       if (pet) this.cb.onWildPet?.({ type: 'tame_ok', fieldId: data.fieldId, wildId: data.wildId, pet });
+    } else if (data.type === 'pet_sync') {
+      const pet = sanitizeOwnedPets([data.pet])[0];
+      if (pet) this.cb.onPetSync?.(pet);
+    } else if (data.type === 'pet_fed' && typeof data.playerId === 'string') {
+      const pet = sanitizeActivePet(data.pet);
+      if (!pet) return;
+      const known = this.remoteMap.get(data.playerId);
+      if (known) {
+        known.pet = pet;
+        this.emitRemote();
+      }
+      this.cb.onPetFed?.(data.playerId, pet);
     } else if (data.type === 'wild_pet_refused') {
       this.cb.onWildPet?.({ type: 'refused', petId: typeof data.petId === 'string' ? data.petId : null, reason: typeof data.reason === 'string' ? data.reason : '' });
     } else if (typeof data.type === 'string' && data.type.startsWith('ranch_')) {

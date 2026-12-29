@@ -1674,6 +1674,9 @@ export class Field25DScene implements PlazaSceneController {
   public cancelWildPet() {
     this.wildPetCtrl?.cancel();
   }
+  public playPetFed(ownerId: string) {
+    this.petFollowerCtrl?.playFeedCelebration(ownerId);
+  }
   public triggerWildPet() {
     if (!this.inputPaused && !this.mineCtrl?.getActiveNodeId()) this.wildPetCtrl?.trigger();
   }
@@ -1694,7 +1697,13 @@ export class Field25DScene implements PlazaSceneController {
       unlit: (mat) => { this.floors?.patch(mat, { unlit: true }); },
       ground: (x, z) => getFieldGroundY(this.map, x, z),
     };
-    this.petFollowerCtrl = new PetFollowerController({ ...hooks, onAssistImpact: (nodeId) => { this.mineCtrl?.applyPetAssistHit(nodeId); } });
+    this.petFollowerCtrl = new PetFollowerController({
+      ...hooks,
+      onAssistImpact: (nodeId) => {
+        // Online the server counts the headbutt and its fullness; the demo counts both here.
+        if (this.mineCtrl?.applyPetAssistHit(nodeId) && !this.opts.gather) this.opts.onPetGatherDrain?.();
+      },
+    });
     this.petFollowerCtrl.selfIdHint = this.selfActor.id;
     const cfg = this.map.wildPets;
     if (!cfg) return;
@@ -1723,7 +1732,7 @@ export class Field25DScene implements PlazaSceneController {
         this.emitMoveSync(false);
       },
       focusCamera: (focus) => this.setCameraFocus(focus),
-      hasPet: () => activePetOf(this.latestProfile.pets ?? []) !== null,
+      hasPet: () => (this.latestProfile.pets?.length ?? 0) > 0,
       mayTame: () => this.opts.mayTamePet?.() ?? true,
       onNotice: (t) => this.opts.onFieldNotice?.(t),
       onHudChange: (h) => this.opts.onWildPetHudChange?.(h),
@@ -1740,7 +1749,7 @@ export class Field25DScene implements PlazaSceneController {
     const self = this.selfActor;
     const owners: PetOwner[] = [{
       id: self.id, x: self.x, z: self.z, visible: self.mesh.visible && this.onThisFloor(self.x, self.z),
-      pet: activePetOf(this.latestProfile.pets ?? []), emote: self.emote, self: true,
+      pet: activePetOf(this.latestProfile.pets ?? [], Date.now()), emote: self.emote, self: true,
       // Gathering help: only in the mine and the lumber yard (the fields with nodes), only while we gather one.
       assist: this.mineCtrl?.getPetAssistTarget() ?? null,
     }];

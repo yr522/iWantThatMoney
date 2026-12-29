@@ -6,6 +6,7 @@
  * server, the client and the tests share one picture of where a wild pet is at any moment.
  */
 import { floorIndexAt, type CompiledFieldLayout } from './fieldLayout.js';
+import type { CharacterProfile } from './types.js';
 
 export const PET_SPECIES_IDS = ['squirrel'] as const;
 export type PetSpeciesId = (typeof PET_SPECIES_IDS)[number];
@@ -123,20 +124,35 @@ export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
   },
 };
 
-/** A pet someone keeps. `tamedAt` is epoch milliseconds. */
+/**
+ * A pet someone keeps. `tamedAt` is epoch milliseconds.
+ *
+ * Fullness is `fullness` as of `fullnessAt` (epoch ms) and falls by one whole point every
+ * PET_FULLNESS_DECAY_MS_PER_POINT after that (evaluatePetFullness). `rev` grows with every stored change, so an older
+ * message about the pet never overwrites a newer one.
+ */
 export interface OwnedPet {
   id: string;
   species: PetSpeciesId;
   color: PetColorId;
   name: string;
   tamedAt: number;
+  fullness: number;
+  fullnessAt: number;
+  bondLevel: number;
+  bondExp: number;
+  rev: number;
 }
 
-/** What others see of the pet that follows a player. */
+/**
+ * What others see of the pet that follows a player. Never its fullness or bond: only `hungryAt`, the epoch ms from
+ * which it looks hungry (0: not known, never hungry), so every screen darkens it at the same moment without news.
+ */
 export interface ActivePetSnapshot {
   species: PetSpeciesId;
   color: PetColorId;
   name: string;
+  hungryAt: number;
 }
 
 /** A rectangle (world metres) a wild pet is born in and never leaves. */
@@ -210,7 +226,13 @@ export function sanitizePetName(raw: unknown, fallback: string | null = null): s
   return length >= 1 && length <= PET_NAME_MAX_LEN ? name : fallback;
 }
 
-/** Owned pets as stored or received; anything broken is dropped, and never more than MAX_OWNED_PETS. */
+const finiteInt = (v: unknown, min: number, max: number, fallback: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.floor(v))) : fallback;
+
+/**
+ * Owned pets as stored or received; anything broken is dropped, and never more than MAX_OWNED_PETS. Pets from before
+ * fullness and bond existed get the starting values (fullness PET_FULLNESS_INITIAL, its clock not started yet).
+ */
 export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
   if (!Array.isArray(raw)) return [];
   const out: OwnedPet[] = [];
@@ -219,27 +241,271 @@ export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
     if (!isRecord(p) || typeof p.id !== 'string' || !p.id || p.id.length > 64) continue;
     if (!isPetSpeciesId(p.species) || !isPetColorId(p.color)) continue;
     if (out.some((o) => o.id === p.id)) continue;
+    const bondLevel = finiteInt(p.bondLevel, 1, PET_BOND_MAX_LEVEL, 1);
     out.push({
       id: p.id,
       species: p.species,
       color: p.color,
       name: sanitizePetName(p.name, PET_SPECIES[p.species].defaultName),
       tamedAt: typeof p.tamedAt === 'number' && Number.isFinite(p.tamedAt) && p.tamedAt > 0 ? p.tamedAt : 0,
+      fullness: finiteInt(p.fullness, 0, PET_FULLNESS_MAX, PET_FULLNESS_INITIAL),
+      fullnessAt: typeof p.fullnessAt === 'number' && Number.isFinite(p.fullnessAt) && p.fullnessAt > 0 ? p.fullnessAt : 0,
+      bondLevel,
+      bondExp: bondLevel >= PET_BOND_MAX_LEVEL ? 0 : finiteInt(p.bondExp, 0, maxPetBondExp(bondLevel) - 1, 0),
+      rev: finiteInt(p.rev, 0, Number.MAX_SAFE_INTEGER, 0),
     });
   }
   return out;
 }
 
+/**
+ * The kept pet after news of it that may come late or out of order (a feeding or renaming answered, `pet_sync`): only
+ * a newer or equal `rev` of the pet still kept counts. News never brings back a pet already let go (`cur` none), never
+ * replaces another pet, and `next` null (the pet of that news is gone) keeps what is known. Taming and the server's
+ * snapshot on connecting are the whole truth and replace the pet directly instead.
+ */
+export function applyPetUpdate(cur: OwnedPet | null | undefined, next: OwnedPet | null | undefined): OwnedPet | null {
+  if (!cur) return null;
+  if (!next || next.id !== cur.id || next.rev < cur.rev) return cur;
+  return next;
+}
+
+/**
+ * The kept pet after the server's snapshot on connecting: it decides whether there is a pet and which, so a pet let go
+ * or tamed elsewhere shows at once. Only the same pet already known at a higher `rev` (an answer that overtook the
+ * snapshot) stays as it is.
+ */
+export function adoptServerPet(cur: OwnedPet | null | undefined, snapshot: OwnedPet | null | undefined): OwnedPet | null {
+  if (!snapshot) return null;
+  return cur && cur.id === snapshot.id && cur.rev > snapshot.rev ? cur : snapshot;
+}
+
 /** The pet of a remote player's snapshot; null when there is none or it cannot be drawn. */
 export function sanitizeActivePet(raw: unknown): ActivePetSnapshot | null {
   if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color)) return null;
-  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName) };
+  const hungryAt = typeof raw.hungryAt === 'number' && Number.isFinite(raw.hungryAt) && raw.hungryAt > 0 ? raw.hungryAt : 0;
+  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt };
 }
 
-export const activePetOf = (pets: readonly OwnedPet[] | undefined): ActivePetSnapshot | null => {
+/** What others see of the first pet, at `nowMs` (epoch ms). */
+export const activePetOf = (pets: readonly OwnedPet[] | undefined, nowMs: number): ActivePetSnapshot | null => {
   const p = pets?.[0];
-  return p ? { species: p.species, color: p.color, name: p.name } : null;
+  return p ? { species: p.species, color: p.color, name: p.name, hungryAt: petHungryAtOf(p, nowMs) } : null;
 };
+
+// ─── Fullness and bond (docs/40-pets.md) ─────────────────────────────────────────────────────────────────────────
+
+export const PET_FULLNESS_MAX = 100;
+/** A newly tamed pet. */
+export const PET_FULLNESS_INITIAL = 80;
+/** Below this the pet is hungry and drawn darker. */
+export const PET_HUNGRY_THRESHOLD = 30;
+/** One point every two minutes: 30 an hour. */
+export const PET_FULLNESS_DECAY_MS_PER_POINT = 120_000;
+/** Each headbutt that lands while gathering. */
+export const PET_GATHER_FULLNESS_COST = 1;
+export const PET_BOND_MAX_LEVEL = 10;
+/** EXP from level N to N+1, for N = 1..9. */
+export const PET_BOND_EXP_TABLE: readonly number[] = [20, 40, 65, 95, 130, 175, 230, 300, 390];
+/** Bond EXP for the fullness one feeding really added: the first tier whose `upTo` holds it. */
+export const PET_BOND_GAIN_TIERS: readonly { upTo: number; exp: number }[] = [
+  { upTo: 5, exp: 1 },
+  { upTo: 10, exp: 3 },
+  { upTo: 20, exp: 6 },
+  { upTo: 35, exp: 11 },
+  { upTo: 55, exp: 18 },
+  { upTo: 80, exp: 26 },
+  { upTo: 100, exp: 35 },
+];
+
+export type PetFoodKind = 'lifeMaterial' | 'foodStock' | 'legacy';
+export type PetFoodStage = 0 | 1 | 2;
+/** Old gathering stock kept as plain profile fields. */
+export type PetLegacyFoodField = 'herbs' | 'wheat' | 'starBerries';
+
+export interface PetFoodDef {
+  /** Sent as `foodId`; the key in its bucket (a life material, a dish, or the legacy field's name). */
+  id: string;
+  name: string;
+  kind: PetFoodKind;
+  /** 0: raw (0차), 1: made once (1차), 2: made from something made (2차). */
+  stage: PetFoodStage;
+  fullness: number;
+  /** For ItemIcon. */
+  iconId: string;
+}
+
+export const PET_FOOD_STAGE_NAMES: Record<PetFoodStage, string> = { 0: '0차', 1: '1차', 2: '2차' };
+/** Every 1차 dish fills the same, and every 2차 one: what counts is the work in it, not which dish. */
+export const PET_FOOD_STAGE_FULLNESS = { 1: 28, 2: 50 } as const;
+
+const rawFood = (kind: 'lifeMaterial' | 'legacy', id: string, name: string, fullness: number, iconId = id): PetFoodDef => ({ id, name, kind, stage: 0, fullness, iconId });
+const madeFood = (kind: 'lifeMaterial' | 'foodStock', stage: 1 | 2, id: string, name: string): PetFoodDef => ({ id, name, kind, stage, fullness: PET_FOOD_STAGE_FULLNESS[stage], iconId: id });
+
+/** What a pet eats. Ores, logs, sap, heartwood, fur and wool are not food and never here. */
+export const PET_FOODS: readonly PetFoodDef[] = [
+  rawFood('lifeMaterial', 'salt', '소금', 3),
+  rawFood('legacy', 'herbs', '여명 허브', 4),
+  rawFood('lifeMaterial', 'wheat_grain', '황금 밀알', 6),
+  rawFood('legacy', 'wheat', '황금 밀', 6),
+  rawFood('lifeMaterial', 'fresh_egg', '달걀', 8),
+  rawFood('lifeMaterial', 'silver_crucian', '은빛 붕어', 8),
+  rawFood('lifeMaterial', 'amber_carrot', '호박빛 당근', 10),
+  rawFood('lifeMaterial', 'fresh_milk', '신선한 우유', 12),
+  rawFood('lifeMaterial', 'golden_carp', '황금 잉어', 12),
+  rawFood('lifeMaterial', 'moon_berry', '달빛 열매', 14),
+  rawFood('legacy', 'starBerries', '별빛 열매', 14, 'berries'),
+  rawFood('lifeMaterial', 'amber_trout', '잔광 송어', 16),
+  rawFood('lifeMaterial', 'sun_koi', '태양 비단잉어', 20),
+  madeFood('lifeMaterial', 1, 'artisan_cheese', '수제 치즈'),
+  madeFood('lifeMaterial', 1, 'golden_butter', '황금 버터'),
+  madeFood('foodStock', 1, 'food_milk_bread', '우유빵'),
+  madeFood('foodStock', 1, 'food_croissant', '황금 크루아상'),
+  madeFood('foodStock', 1, 'food_herbtea', '별빛 허브티'),
+  madeFood('foodStock', 1, 'food_stew', '기사단 특제 스튜'),
+  madeFood('foodStock', 2, 'food_carrot_stew', '당근 스튜'),
+];
+
+const PET_FOOD_BY_ID = new Map(PET_FOODS.map((f) => [f.id, f]));
+export const petFoodOf = (id: unknown): PetFoodDef | null => (typeof id === 'string' && PET_FOOD_BY_ID.get(id)) || null;
+
+/** The parts of a character that hold pet food. */
+export type PetFoodHolder = Pick<CharacterProfile, 'lifeMaterials' | 'foodStock' | PetLegacyFoodField>;
+
+/** How many of `food` the character has. */
+export function petFoodCount(p: Partial<PetFoodHolder>, food: PetFoodDef): number {
+  const n = food.kind === 'lifeMaterial' ? p.lifeMaterials?.[food.id]
+    : food.kind === 'foodStock' ? p.foodStock?.[food.id]
+      : p[food.id as PetLegacyFoodField];
+  return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+/**
+ * The fields that change when one `food` is eaten, to merge into the character (`{ ...p, ...patch }` here, jsonb `||`
+ * on the server). null when there is none. A material used up leaves its bucket, as on the ranch.
+ */
+export function petFoodSpendPatch(p: Partial<PetFoodHolder>, food: PetFoodDef): Partial<PetFoodHolder> | null {
+  const have = petFoodCount(p, food);
+  if (have < 1) return null;
+  const left = have - 1;
+  if (food.kind === 'lifeMaterial') {
+    const lifeMaterials = { ...p.lifeMaterials };
+    if (left > 0) lifeMaterials[food.id] = left;
+    else delete lifeMaterials[food.id];
+    return { lifeMaterials };
+  }
+  if (food.kind === 'foodStock') return { foodStock: { ...p.foodStock, [food.id]: left } };
+  return { [food.id as PetLegacyFoodField]: left };
+}
+
+/** Foods the character has: raw first, then made once, then twice; inside a stage by how much they fill. */
+export function ownedPetFoods(p: Partial<PetFoodHolder>): Array<{ food: PetFoodDef; qty: number }> {
+  return PET_FOODS.map((food) => ({ food, qty: petFoodCount(p, food) }))
+    .filter((f) => f.qty > 0)
+    .sort((a, b) => a.food.stage - b.food.stage || a.food.fullness - b.food.fullness);
+}
+
+export interface PetFullnessNow {
+  fullness: number;
+  /** The new starting point: `fullnessAt` moved on by the whole points that fell, never by part of one. */
+  fullnessAt: number;
+  hungry: boolean;
+  /** Epoch ms from which the pet is hungry; at or before `nowMs` when it already is. */
+  hungryAt: number;
+}
+
+/**
+ * Fullness at `nowMs`. Only whole points fall, and the clock moves on by exactly that many steps, so asking again and
+ * again never loses the part of a step already gone by. At zero the clock is `nowMs`. A pet whose clock has not
+ * started (`fullnessAt` 0, kept from before fullness existed) starts it now. The server's SQL
+ * (drainOwnedPetFullness) follows the same rule.
+ */
+export function evaluatePetFullness(pet: Pick<OwnedPet, 'fullness' | 'fullnessAt'>, nowMs: number): PetFullnessNow {
+  const D = PET_FULLNESS_DECAY_MS_PER_POINT;
+  const now = Number.isFinite(nowMs) ? nowMs : 0;
+  const start = Number.isFinite(pet.fullnessAt) && pet.fullnessAt > 0 ? pet.fullnessAt : now;
+  const fullness = Number.isFinite(pet.fullness) ? Math.floor(pet.fullness) : PET_FULLNESS_INITIAL;
+  const steps = Math.floor(Math.max(0, now - start) / D);
+  if (fullness - steps <= 0) return { fullness: 0, fullnessAt: now, hungry: true, hungryAt: Math.max(1, now) };
+  const next = Math.min(PET_FULLNESS_MAX, fullness - steps);
+  const at = start + steps * D;
+  const hungry = next < PET_HUNGRY_THRESHOLD;
+  // The point that takes it under the threshold falls `next - (threshold - 1)` steps after `at`.
+  // Already hungry: never later than now, even when `fullnessAt` lies in the future (another clock, a skewed save).
+  const hungryAt = hungry ? Math.max(1, Math.min(at, now)) : at + (next - (PET_HUNGRY_THRESHOLD - 1)) * D;
+  return { fullness: next, fullnessAt: at, hungry, hungryAt };
+}
+
+/** Hungry at `nowMs`: from its own fullness for a kept pet, from `hungryAt` for someone else's. */
+export function isPetHungry(pet: Pick<OwnedPet, 'fullness' | 'fullnessAt'> | Pick<ActivePetSnapshot, 'hungryAt'>, nowMs: number): boolean {
+  if ('fullness' in pet) return evaluatePetFullness(pet, nowMs).hungry;
+  return pet.hungryAt > 0 && nowMs >= pet.hungryAt;
+}
+
+/** Epoch ms from which the pet is hungry (> 0). */
+export const petHungryAtOf = (pet: Pick<OwnedPet, 'fullness' | 'fullnessAt'>, nowMs: number): number => evaluatePetFullness(pet, nowMs).hungryAt;
+
+/** EXP from `level` to the next; 0 at PET_BOND_MAX_LEVEL. */
+export function maxPetBondExp(level: number): number {
+  const l = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
+  return l >= PET_BOND_MAX_LEVEL ? 0 : PET_BOND_EXP_TABLE[l - 1] ?? 0;
+}
+
+/** Adds `gain` bond EXP, over as many levels as it reaches. At the top level the bar stays empty. */
+export function applyPetBondExp(level: number, exp: number, gain: number): { bondLevel: number; bondExp: number; leveledUp: boolean } {
+  let bondLevel = Math.max(1, Math.min(PET_BOND_MAX_LEVEL, Math.floor(Number.isFinite(level) ? level : 1)));
+  const start = bondLevel;
+  let bondExp = Math.max(0, Math.floor(Number.isFinite(exp) ? exp : 0)) + Math.max(0, Math.floor(Number.isFinite(gain) ? gain : 0));
+  while (bondLevel < PET_BOND_MAX_LEVEL && bondExp >= maxPetBondExp(bondLevel)) {
+    bondExp -= maxPetBondExp(bondLevel);
+    bondLevel++;
+  }
+  if (bondLevel >= PET_BOND_MAX_LEVEL) bondExp = 0;
+  return { bondLevel, bondExp, leveledUp: bondLevel > start };
+}
+
+/** Bond EXP for the fullness one feeding really added (after the cap); nothing for nothing. */
+export function bondExpForFullnessGain(gained: number): number {
+  if (!(gained > 0)) return 0;
+  return PET_BOND_GAIN_TIERS.find((t) => gained <= t.upTo)?.exp ?? PET_BOND_GAIN_TIERS[PET_BOND_GAIN_TIERS.length - 1].exp;
+}
+
+/** `amount` points less (a headbutt), never under zero. The clock keeps the part of a step gone by, unless it is empty. */
+export function drainPetFullness(pet: OwnedPet, amount: number, nowMs: number): OwnedPet {
+  const cur = evaluatePetFullness(pet, nowMs);
+  const fullness = Math.max(0, cur.fullness - Math.max(0, Math.floor(amount)));
+  return { ...pet, fullness, fullnessAt: fullness === 0 ? nowMs : cur.fullnessAt, rev: pet.rev + 1 };
+}
+
+export interface PetFeedOutcome {
+  pet: OwnedPet;
+  /** Fullness really added (the cap cuts the rest). */
+  gained: number;
+  bondGained: number;
+  leveledUp: boolean;
+  food: PetFoodDef;
+}
+
+/**
+ * One `foodId` fed at `nowMs`. null for an unknown food or a full pet. The fullness clock starts over at `nowMs`: a
+ * fed pet counts as this full from now on, so the part of a step gone by before is forgiven.
+ */
+export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetFeedOutcome | null {
+  const food = petFoodOf(foodId);
+  if (!food) return null;
+  const cur = evaluatePetFullness(pet, nowMs);
+  if (cur.fullness >= PET_FULLNESS_MAX) return null;
+  const gained = Math.min(PET_FULLNESS_MAX, cur.fullness + food.fullness) - cur.fullness;
+  const bondGained = bondExpForFullnessGain(gained);
+  const bond = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
+  return {
+    pet: { ...pet, fullness: cur.fullness + gained, fullnessAt: nowMs, bondLevel: bond.bondLevel, bondExp: bond.bondExp, rev: pet.rev + 1 },
+    gained,
+    bondGained,
+    leveledUp: bond.leveledUp,
+    food,
+  };
+}
 
 /** A random point at least `margin` metres inside the zone. */
 export function pickPointInZone(zone: Pick<WildPetZoneDef, 'x0' | 'z0' | 'x1' | 'z1'>, rng: () => number, margin = 0.25): { x: number; z: number } {

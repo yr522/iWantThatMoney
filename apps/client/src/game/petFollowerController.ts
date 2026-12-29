@@ -11,15 +11,17 @@
  * While its owner mines or chops (mine and lumber yard only) the pet stands by the node and headbutts it every
  * PET_GATHER_INTERVAL_SEC; the scene turns the impact into a hit. Other players' pets act out the headbutts the
  * server tells about.
+ *
+ * A hungry pet (shared/pets.ts isPetHungry, from `hungryAt`) is drawn with a dark purple shade; a fed one hops for joy.
  */
 import * as THREE from 'three';
 import {
   PET_FOLLOW_DELAY_SEC, PET_FOLLOW_STOP_DIST, PET_FOLLOW_TRIGGER_DIST, PET_GATHER_FIRST_DELAY_SEC, PET_GATHER_INTERVAL_SEC,
-  petFollowTargetSpeed, stepPetFollowSpeed,
+  isPetHungry, petFollowTargetSpeed, stepPetFollowSpeed,
   type ActivePetSnapshot, type EmoteId,
 } from '@moratorium/shared';
 import { MIRROR_LAYER } from './planarMirror';
-import { PetFrames, PetHearts, petHeight, petWidth } from './petSprites';
+import { PetFrames, PetHearts, createHungryPetTexture, petHeight, petWidth } from './petSprites';
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
@@ -62,6 +64,13 @@ const SNAP_DIST = 14;
 const HAPPY_SEC = 2.4;
 const TAMED_HAPPY_SEC = 3.2;
 const HEART_EVERY_SEC = 0.7;
+/** Fed: this many quick hops of this height (metres), each this long (seconds), and a smile a little longer. */
+const FEED_HOPS = 3;
+const FEED_HOP_HEIGHT = 0.4;
+const FEED_HOP_SEC = 0.3;
+const FEED_HAPPY_SEC = FEED_HOPS * FEED_HOP_SEC + 1.2;
+/** Tint of the hungry look when the shaded sheet could not be made (no picture yet, no canvas). */
+const HUNGRY_TINT = 0x8f76b4;
 /** Other players' pets are named only this close. */
 const TAG_NEAR_M = 6;
 
@@ -131,6 +140,10 @@ interface Follower {
   assist: Assist | null;
   /** Set while a headbutt is drawn: height off the ground (m), squash (0..), lean (radians, + leans back). */
   pose: { lift: number; squash: number; lean: number } | null;
+  /** Drawn with the hungry material. */
+  hungry: boolean;
+  /** Seconds into the joy hops after being fed; null when not celebrating. Only lifts the sprite, never moves it. */
+  fed: number | null;
 }
 
 const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
@@ -141,6 +154,8 @@ export class PetFollowerController {
   private readonly frames = new PetFrames();
   private readonly hearts: PetHearts;
   private readonly material: THREE.MeshBasicMaterial;
+  private readonly hungryTexture: THREE.CanvasTexture | null;
+  private readonly hungryMaterial: THREE.MeshBasicMaterial;
   private readonly followers = new Map<string, Follower>();
   /** Players seen here without a pet: a pet that shows up by them later was just tamed and smiles. */
   private readonly petless = new Set<string>();
@@ -149,12 +164,21 @@ export class PetFollowerController {
   constructor(private readonly o: PetSceneHooks) {
     this.material = new THREE.MeshBasicMaterial({ map: o.sheet, color: o.sheet ? 0xffffff : 0xb46936, alphaTest: 0.35, side: THREE.DoubleSide });
     o.light(this.material);
+    this.hungryTexture = o.sheet ? createHungryPetTexture(o.sheet) : null;
+    this.hungryMaterial = new THREE.MeshBasicMaterial({
+      map: this.hungryTexture ?? o.sheet,
+      color: this.hungryTexture ? 0xffffff : o.sheet ? HUNGRY_TINT : 0x5b3a78,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+    });
+    o.light(this.hungryMaterial);
     this.hearts = new PetHearts(o.scene, o.unlit);
   }
 
   /** Every frame: the players there are now. Pets of players who left or let their pet go disappear. */
   update(dt: number, owners: readonly PetOwner[]) {
     const step = Math.min(0.1, Math.max(0, dt));
+    const nowMs = Date.now();
     const present = new Set<string>();
     for (const owner of owners) {
       if (owner.self) this.self = { x: owner.x, z: owner.z };
@@ -173,6 +197,11 @@ export class PetFollowerController {
         if (this.petless.delete(owner.id)) f.happy = TAMED_HAPPY_SEC;
       }
       f.pet = owner.pet;
+      const hungry = isPetHungry(f.pet, nowMs);
+      if (hungry !== f.hungry) {
+        f.hungry = hungry;
+        f.mesh.material = hungry ? this.hungryMaterial : this.material;
+      }
       this.follow(f, owner, step);
       this.draw(f, owner.visible, step);
     }
@@ -185,6 +214,19 @@ export class PetFollowerController {
     const f = this.followers.get(ownerId);
     if (!f) return;
     f.happy = Math.max(f.happy, sec);
+    this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.9, f.z, 4, 0.32);
+  }
+
+  /**
+   * Fed (by its owner, here or on another screen): three quick hops for joy where it stands, a smile and hearts. The
+   * hops only lift the sprite, so following and gathering go on undisturbed.
+   */
+  playFeedCelebration(ownerId: string) {
+    const f = this.followers.get(ownerId);
+    if (!f) return;
+    f.fed = 0;
+    f.happy = Math.max(f.happy, FEED_HAPPY_SEC);
+    f.nextHeart = HEART_EVERY_SEC;
     this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.9, f.z, 4, 0.32);
   }
 
@@ -229,7 +271,7 @@ export class PetFollowerController {
     const f: Follower = {
       ownerId: owner.id, pet, mesh, shadow, tag, tagText: '',
       x: owner.x - side, z: owner.z + 0.25, facing: 1, state: 'idle', wait: 0, phase: 0, speed: 0, happy: 0, nextHeart: 0,
-      lastEmote: owner.emote, ownerAt: { x: owner.x, z: owner.z }, height, assist: null, pose: null,
+      lastEmote: owner.emote, ownerAt: { x: owner.x, z: owner.z }, height, assist: null, pose: null, hungry: false, fed: null,
     };
     this.followers.set(owner.id, f);
     return f;
@@ -450,7 +492,20 @@ export class PetFollowerController {
     a.rest = BUMP_REST_SEC;
   }
 
+  /** Height of the joy hops now (metres), moving their clock on. */
+  private feedLift(f: Follower, dt: number): number {
+    if (f.fed === null) return 0;
+    f.fed += dt;
+    const k = f.fed / FEED_HOP_SEC;
+    if (k >= FEED_HOPS) {
+      f.fed = null;
+      return 0;
+    }
+    return Math.abs(Math.sin(k * Math.PI)) * FEED_HOP_HEIGHT;
+  }
+
   private draw(f: Follower, visible: boolean, dt: number) {
+    const joy = this.feedLift(f, dt);
     f.mesh.visible = visible;
     f.shadow.visible = visible;
     if (!visible) {
@@ -484,10 +539,11 @@ export class PetFollowerController {
     }
     const w = petWidth(f.pet.species) * f.facing * (1 + squash * 0.7);
     const h = f.height * (1 - squash + stretch);
+    liftM += joy;
     const y = this.o.ground(f.x, f.z);
     f.mesh.position.set(f.x, y + liftM, f.z);
     f.mesh.scale.set(w, h, 1);
-    const s = petWidth(f.pet.species) * 0.42 * (1 - Math.min(1, liftM / HOP_HEIGHT) * 0.35);
+    const s = petWidth(f.pet.species) * 0.42 * (1 - Math.min(1, liftM / Math.max(HOP_HEIGHT, FEED_HOP_HEIGHT)) * 0.35);
     f.shadow.position.set(f.x, y + 0.015, f.z + 0.02);
     f.shadow.scale.set(s, 1, s * 0.5);
   }
@@ -514,10 +570,11 @@ export class PetFollowerController {
   selfIdHint = '';
 
   /** Where pets stand (y as last drawn, lift above the ground), for the minimap or tests. */
-  positions(): Array<{ ownerId: string; x: number; y: number; z: number; lift: number; hopping: boolean; assisting: boolean }> {
+  positions(): Array<{ ownerId: string; x: number; y: number; z: number; lift: number; hopping: boolean; assisting: boolean; hungry: boolean; celebrating: boolean }> {
     return [...this.followers.values()].map((f) => ({
       ownerId: f.ownerId, x: f.x, y: f.mesh.position.y, z: f.z, lift: f.mesh.position.y - this.o.ground(f.x, f.z),
       hopping: f.state === 'hopping' || f.assist?.phase === 'approach', assisting: f.assist !== null,
+      hungry: f.hungry && f.mesh.material === this.hungryMaterial, celebrating: f.fed !== null,
     }));
   }
 
@@ -525,6 +582,8 @@ export class PetFollowerController {
     for (const f of [...this.followers.values()]) this.remove(f);
     this.hearts.dispose();
     this.material.dispose();
+    this.hungryMaterial.dispose();
+    this.hungryTexture?.dispose();
     this.frames.dispose();
   }
 }

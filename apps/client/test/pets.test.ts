@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  FIELD_MAPS, PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf,
+  FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
+  PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_HUNGRY_THRESHOLD,
+  PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf, adoptServerPet, applyPetBondExp, applyPetUpdate, createStarterProfile, bondExpForFullnessGain,
+  drainPetFullness, evaluatePetFullness, feedPetState, isPetHungry, maxPetBondExp, ownedPetFoods, petFoodCount, petFoodOf, petFoodSpendPatch, petHungryAtOf,
   petFollowTargetSpeed, stepPetFollowSpeed, getFieldGroundSample, isFieldPointClear, sampleWildPetPosition, sanitizeOwnedPets, sanitizePetName,
   sanitizePlazaSnapshot, sanitizeWildPetState, validateWildPetZones, wildPetHops,
-  type FieldMapDef, type FieldWildPetConfig, type WildPetState,
+  type CharacterProfile, type FieldMapDef, type FieldWildPetConfig, type OwnedPet, type WildPetState,
 } from '@moratorium/shared';
+import { upgradeProfile } from '../src/game/profileUpgrade.ts';
 
 const pet = (over: Partial<WildPetState> = {}): WildPetState => ({
   id: 'w1', species: 'squirrel', color: 'chestnut', zoneId: 'z',
@@ -48,21 +52,172 @@ test('pet names are cleaned, trimmed and kept short', () => {
   assert.equal(sanitizePetName(42), null);
 });
 
+const D = PET_FULLNESS_DECAY_MS_PER_POINT;
+const T0 = 1_800_000_000_000;
+const owned = (over: Partial<OwnedPet> = {}): OwnedPet => ({
+  id: 'p1', species: 'squirrel', color: 'gray', name: '회색이', tamedAt: 5, fullness: 80, fullnessAt: T0, bondLevel: 1, bondExp: 0, rev: 0, ...over,
+});
+
 test('owned pets: only known kinds, one at most, no duplicates', () => {
-  const ok = { id: 'p1', species: 'squirrel', color: 'gray', name: '회색이', tamedAt: 5 };
+  const ok = owned();
   assert.deepEqual(sanitizeOwnedPets([ok, { ...ok, id: 'p2' }]), [ok]);
   assert.deepEqual(sanitizeOwnedPets([{ ...ok, color: 'pink' }, ok]), [ok]);
   assert.equal(sanitizeOwnedPets([{ ...ok, name: '' }])[0].name, '다람이');
   assert.deepEqual(sanitizeOwnedPets('nope'), []);
-  assert.deepEqual(activePetOf([ok]), { species: 'squirrel', color: 'gray', name: '회색이' });
-  assert.equal(activePetOf([]), null);
+  assert.deepEqual(activePetOf([ok], T0), { species: 'squirrel', color: 'gray', name: '회색이', hungryAt: petHungryAtOf(ok, T0) });
+  assert.equal(activePetOf([], T0), null);
 });
 
-test('a player snapshot keeps a drawable pet and drops a broken one', () => {
+test('a pet kept from before fullness and bond gets their starting values, and broken numbers are clamped', () => {
+  const [old] = sanitizeOwnedPets([{ id: 'p1', species: 'squirrel', color: 'gray', name: '회색이', tamedAt: 5 }]);
+  assert.deepEqual(old, owned({ fullness: PET_FULLNESS_INITIAL, fullnessAt: 0 }));
+  // A clock that never started starts now: nothing has fallen yet.
+  assert.equal(evaluatePetFullness(old, T0).fullness, PET_FULLNESS_INITIAL);
+  const [odd] = sanitizeOwnedPets([{ ...owned(), fullness: 400, bondLevel: 99, bondExp: 50, rev: -3, fullnessAt: Number.NaN }]);
+  assert.equal(odd.fullness, PET_FULLNESS_MAX);
+  assert.equal(odd.bondLevel, PET_BOND_MAX_LEVEL);
+  assert.equal(odd.bondExp, 0);
+  assert.equal(odd.rev, 0);
+  assert.equal(odd.fullnessAt, 0);
+  const [mid] = sanitizeOwnedPets([{ ...owned(), bondLevel: 2, bondExp: 999 }]);
+  assert.equal(mid.bondExp, maxPetBondExp(2) - 1);
+});
+
+test('a player snapshot keeps a drawable pet and drops a broken one; it carries only hungryAt, never fullness or bond', () => {
   const base = { id: 'p1', classId: 'archer', appearance: {} };
-  assert.deepEqual(sanitizePlazaSnapshot({ ...base, pet: { species: 'squirrel', color: 'cream', name: '크림이' } })?.pet, { species: 'squirrel', color: 'cream', name: '크림이' });
+  assert.deepEqual(sanitizePlazaSnapshot({ ...base, pet: { species: 'squirrel', color: 'cream', name: '크림이' } })?.pet, { species: 'squirrel', color: 'cream', name: '크림이', hungryAt: 0 });
+  assert.deepEqual(
+    sanitizePlazaSnapshot({ ...base, pet: { species: 'squirrel', color: 'cream', name: '크림이', hungryAt: T0, fullness: 5, bondLevel: 3 } })?.pet,
+    { species: 'squirrel', color: 'cream', name: '크림이', hungryAt: T0 },
+  );
+  assert.equal(sanitizePlazaSnapshot({ ...base, pet: { species: 'squirrel', color: 'cream', name: 'x', hungryAt: -5 } })?.pet?.hungryAt, 0);
   assert.equal(sanitizePlazaSnapshot({ ...base, pet: { species: 'cat', color: 'cream', name: 'x' } })?.pet, undefined);
   assert.equal(sanitizePlazaSnapshot(base)?.pet, undefined);
+  const active = activePetOf([owned()], T0)!;
+  assert.deepEqual(Object.keys(active).sort(), ['color', 'hungryAt', 'name', 'species']);
+});
+
+test('fullness falls a whole point every two minutes and never loses the part of a step gone by', () => {
+  const pet = owned({ fullness: 80, fullnessAt: T0 });
+  assert.equal(evaluatePetFullness(pet, T0 + D - 1).fullness, 80);
+  assert.equal(evaluatePetFullness(pet, T0 + D).fullness, 79);
+  // Asking every 70 s (less than a step) and keeping the answer each time: the clock only moves by whole steps.
+  let cur = pet;
+  for (let t = T0; t <= T0 + 3600_000; t += 70_000) {
+    const now = evaluatePetFullness(cur, t);
+    cur = { ...cur, fullness: now.fullness, fullnessAt: now.fullnessAt };
+    assert.equal(cur.fullness, evaluatePetFullness(pet, t).fullness, `at +${t - T0} ms`);
+    assert.equal((cur.fullnessAt - T0) % D, 0);
+  }
+  // 30 an hour.
+  assert.equal(evaluatePetFullness(pet, T0 + 3600_000).fullness, 50);
+  // Empty: zero, and the clock is now.
+  assert.deepEqual(evaluatePetFullness(pet, T0 + 200 * D + 5), { fullness: 0, fullnessAt: T0 + 200 * D + 5, hungry: true, hungryAt: T0 + 200 * D + 5 });
+  // A clock in the future (another machine's) takes nothing.
+  assert.equal(evaluatePetFullness(pet, T0 - 10 * D).fullness, 80);
+});
+
+test('hungryAt says exactly when the pet turns hungry', () => {
+  for (const fullness of [100, 80, 31, 30, 29, 5, 1, 0]) {
+    const pet = owned({ fullness, fullnessAt: T0 });
+    const at = petHungryAtOf(pet, T0);
+    assert.ok(at > 0);
+    for (let t = T0; t <= T0 + 120 * D; t += D / 4) {
+      const hungry = evaluatePetFullness(pet, t).hungry;
+      assert.equal(hungry, t >= at, `fullness ${fullness} at +${(t - T0) / D} steps`);
+      // Someone else's screen, from hungryAt only, agrees.
+      assert.equal(isPetHungry({ hungryAt: at }, t), hungry);
+      assert.equal(isPetHungry(pet, t), hungry);
+      assert.equal(evaluatePetFullness(pet, t).fullness < PET_HUNGRY_THRESHOLD, hungry);
+    }
+  }
+  assert.equal(petHungryAtOf(owned({ fullness: 30 }), T0), T0 + D);
+  assert.equal(isPetHungry({ hungryAt: 0 }, T0), false);
+});
+
+test('a headbutt costs fullness, keeps the part of a step, and never goes under zero', () => {
+  const pet = owned({ fullness: 50, fullnessAt: T0, rev: 4 });
+  const after = drainPetFullness(pet, 1, T0 + D + 30_000);
+  assert.equal(after.fullness, 48);
+  assert.equal(after.fullnessAt, T0 + D);
+  assert.equal(after.rev, 5);
+  const empty = drainPetFullness(owned({ fullness: 2 }), 5, T0 + 10);
+  assert.equal(empty.fullness, 0);
+  assert.equal(empty.fullnessAt, T0 + 10);
+});
+
+test('feeding adds fullness up to the cap, bond by what was really added, and restarts the clock', () => {
+  const pet = owned({ fullness: 60, fullnessAt: T0, rev: 2 });
+  const out = feedPetState(pet, 'sun_koi', T0 + D + 1)!;
+  assert.equal(out.gained, 20);
+  assert.equal(out.pet.fullness, 79);
+  assert.equal(out.pet.fullnessAt, T0 + D + 1);
+  assert.equal(out.bondGained, bondExpForFullnessGain(20));
+  assert.equal(out.pet.bondExp, 6);
+  assert.equal(out.pet.rev, 3);
+  // The cap cuts the rest, and the bond counts only what went in.
+  const capped = feedPetState(owned({ fullness: 97 }), 'food_carrot_stew', T0)!;
+  assert.equal(capped.gained, 3);
+  assert.equal(capped.pet.fullness, PET_FULLNESS_MAX);
+  assert.equal(capped.bondGained, 1);
+  assert.equal(feedPetState(owned({ fullness: 100 }), 'salt', T0), null);
+  assert.equal(feedPetState(owned(), 'copper_ore', T0), null);
+  assert.equal(feedPetState(owned(), 'nope', T0), null);
+});
+
+test('bond EXP tiers by the fullness really added', () => {
+  assert.equal(bondExpForFullnessGain(0), 0);
+  assert.equal(bondExpForFullnessGain(-3), 0);
+  const want: Array<[number, number]> = [[1, 1], [5, 1], [6, 3], [10, 3], [11, 6], [20, 6], [21, 11], [35, 11], [36, 18], [55, 18], [56, 26], [80, 26], [81, 35], [100, 35]];
+  for (const [g, e] of want) assert.equal(bondExpForFullnessGain(g), e, `gain ${g}`);
+  assert.equal(PET_BOND_GAIN_TIERS.at(-1)!.upTo, PET_FULLNESS_MAX);
+});
+
+test('bond levels up over several thresholds at once and stops at the top with an empty bar', () => {
+  assert.equal(PET_BOND_EXP_TABLE.length, PET_BOND_MAX_LEVEL - 1);
+  assert.deepEqual(applyPetBondExp(1, 0, 19), { bondLevel: 1, bondExp: 19, leveledUp: false });
+  assert.deepEqual(applyPetBondExp(1, 19, 1), { bondLevel: 2, bondExp: 0, leveledUp: true });
+  // 20 + 40 + 65 = 125 takes level 1 to 4, with 5 over.
+  assert.deepEqual(applyPetBondExp(1, 0, 130), { bondLevel: 4, bondExp: 5, leveledUp: true });
+  assert.deepEqual(applyPetBondExp(9, 389, 1000), { bondLevel: 10, bondExp: 0, leveledUp: true });
+  assert.deepEqual(applyPetBondExp(10, 0, 35), { bondLevel: 10, bondExp: 0, leveledUp: false });
+  assert.equal(maxPetBondExp(1), 20);
+  assert.equal(maxPetBondExp(9), 390);
+  assert.equal(maxPetBondExp(10), 0);
+  assert.equal(maxPetBondExp(50), 0);
+});
+
+test('pet foods: only edible things, one fullness per made stage, and they come out of the right bucket', () => {
+  const ids = PET_FOODS.map((f) => f.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const banned of ['copper_ore', 'iron_ore', 'amber_quartz', 'sun_crystal', 'pine_log', 'oak_log', 'amber_sap', 'sun_heartwood', 'rabbit_fur', 'sheep_wool']) {
+    assert.equal(petFoodOf(banned), null, banned);
+  }
+  const raw: Record<string, number> = {
+    salt: 3, herbs: 4, wheat_grain: 6, wheat: 6, fresh_egg: 8, silver_crucian: 8, amber_carrot: 10, fresh_milk: 12, golden_carp: 12, moon_berry: 14,
+    starBerries: 14, amber_trout: 16, sun_koi: 20,
+  };
+  for (const [id, n] of Object.entries(raw)) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [0, n], id);
+  for (const id of ['artisan_cheese', 'golden_butter', 'food_milk_bread', 'food_croissant', 'food_herbtea', 'food_stew']) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [1, 28], id);
+  assert.deepEqual([petFoodOf('food_carrot_stew')?.stage, petFoodOf('food_carrot_stew')?.fullness], [2, 50]);
+  // Every life material or dish named is one the game has, and every dish of the game is food.
+  for (const f of PET_FOODS) {
+    if (f.kind === 'lifeMaterial') assert.ok((LIFE_MATERIAL_IDS as readonly string[]).includes(f.id), f.id);
+    if (f.kind === 'foodStock') assert.ok(FOOD_DEFS.some((d) => d.id === f.id), f.id);
+  }
+  for (const d of FOOD_DEFS) assert.ok(petFoodOf(d.id), d.id);
+
+  const p = { lifeMaterials: { sun_koi: 1, salt: 4 }, foodStock: { food_stew: 2 }, starBerries: 3 };
+  assert.deepEqual(petFoodSpendPatch(p, petFoodOf('sun_koi')!), { lifeMaterials: { salt: 4 } });
+  assert.deepEqual(petFoodSpendPatch(p, petFoodOf('salt')!), { lifeMaterials: { sun_koi: 1, salt: 3 } });
+  assert.deepEqual(petFoodSpendPatch(p, petFoodOf('food_stew')!), { foodStock: { food_stew: 1 } });
+  assert.deepEqual(petFoodSpendPatch(p, petFoodOf('starBerries')!), { starBerries: 2 });
+  assert.equal(petFoodSpendPatch(p, petFoodOf('golden_carp')!), null);
+  assert.equal(petFoodCount(p, petFoodOf('herbs')!), 0);
+  // Raw first, then made once, then twice; inside a stage by how much they fill.
+  assert.deepEqual(ownedPetFoods({ ...p, foodStock: { food_stew: 2, food_carrot_stew: 1 }, lifeMaterials: { ...p.lifeMaterials, artisan_cheese: 1 } }).map((f) => f.food.id),
+    // Ties keep the list's order.
+    ['salt', 'starBerries', 'sun_koi', 'artisan_cheese', 'food_stew', 'food_carrot_stew']);
 });
 
 test('wild pet zones of the lumber yard are clear and flat; broken ones are refused', () => {
@@ -113,4 +268,63 @@ test('the pet speed eases up and down at its own rates and never overshoots', ()
   assert.equal(stepPetFollowSpeed(2, 2.1, 1), 2.1);
   assert.equal(stepPetFollowSpeed(2.1, 2, 1), 2);
   assert.equal(stepPetFollowSpeed(3, 5, -1), 3);
+});
+
+test('a pet already hungry stays hungry even when its clock lies in the future', () => {
+  const future = owned({ fullness: PET_HUNGRY_THRESHOLD - 5, fullnessAt: T0 + 10 * D });
+  const now = evaluatePetFullness(future, T0);
+  assert.equal(now.hungry, true);
+  assert.ok(now.hungryAt <= T0, `hungryAt ${now.hungryAt} is not after now`);
+  assert.equal(isPetHungry({ hungryAt: now.hungryAt }, T0), true, 'others see it hungry at the same moment');
+  // Not hungry: hungryAt still lies ahead, from the future clock.
+  assert.ok(evaluatePetFullness(owned({ fullness: 60, fullnessAt: T0 + 10 * D }), T0).hungryAt > T0);
+});
+
+test('a demo pet saved before fullness existed starts its clock once on loading, and then gets hungry', () => {
+  const look = {
+    hairStyle: 'high_ponytail', outfit: 'mage_cloak', weapon: 'star_grimoire', accessory: 'blue_ribbon',
+    skinColor: '#FFE5D4', hairColor: '#E58A54', eyeColor: '#10B981', outfitPrimary: '#111111', outfitSecondary: '#222222', accentColor: '#333333',
+  } as CharacterProfile['appearance'];
+  const base = createStarterProfile({ id: 'demo', nickname: '데모', bio: '', classId: 'mage', appearance: look });
+  const { fullness: _f, fullnessAt: _a, bondLevel: _l, bondExp: _e, rev: _r, ...legacy } = owned();
+  const saved = { ...base, pets: [legacy as unknown as OwnedPet] };
+  // Pure on its own: the missing clock is told as 0.
+  assert.equal(sanitizeOwnedPets(saved.pets)[0].fullnessAt, 0);
+  const loaded = upgradeProfile(saved, T0);
+  assert.deepEqual([loaded.pets![0].fullness, loaded.pets![0].fullnessAt], [PET_FULLNESS_INITIAL, T0]);
+  // Loading again keeps the clock that was started, so time really passes for the pet.
+  const later = upgradeProfile(loaded, T0 + 60 * D);
+  assert.equal(later.pets![0].fullnessAt, T0);
+  assert.equal(evaluatePetFullness(later.pets![0], T0 + 60 * D).fullness, PET_FULLNESS_INITIAL - 60);
+  assert.equal(isPetHungry(later.pets![0], T0 + (PET_FULLNESS_INITIAL - PET_HUNGRY_THRESHOLD + 1) * D), true);
+  // A pet with its clock is left alone.
+  assert.equal(upgradeProfile({ ...base, pets: [owned({ fullnessAt: T0 - 5 })] }, T0).pets![0].fullnessAt, T0 - 5);
+});
+
+test('late news of the kept pet never brings back one let go, replaces another, or undoes a newer change', () => {
+  const cur = owned({ rev: 4 });
+  // Fed or renamed answers that come late.
+  assert.equal(applyPetUpdate(null, owned({ rev: 9 })), null, 'let go: a late answer does not bring it back');
+  assert.equal(applyPetUpdate(undefined, owned({ rev: 9 })), null);
+  assert.equal(applyPetUpdate(cur, owned({ id: 'p2', rev: 9 })), cur, 'another pet: not ours any more');
+  assert.equal(applyPetUpdate(cur, owned({ rev: 3, name: '옛이름' })), cur, 'older: dropped');
+  assert.equal(applyPetUpdate(cur, null), cur, 'gone in a late answer: what is known stays');
+  const same = owned({ rev: 4, name: '같은판' });
+  assert.equal(applyPetUpdate(cur, same), same, 'the same rev counts (a rename answered with the stored pet)');
+  const newer = owned({ rev: 5, fullness: 70 });
+  assert.equal(applyPetUpdate(cur, newer), newer);
+  // Out of order: feed (rev 6) lands, then the rename (rev 5) answered late.
+  const fed = owned({ rev: 6, fullness: 90 });
+  assert.equal(applyPetUpdate(applyPetUpdate(cur, fed), owned({ rev: 5, name: '늦은이름' })), fed);
+});
+
+test('the server snapshot on connecting decides which pet there is, and keeps only a newer copy of the same one', () => {
+  const cur = owned({ rev: 4 });
+  assert.equal(adoptServerPet(cur, null), null, 'let go while away');
+  const other = owned({ id: 'p2', rev: 0 });
+  assert.equal(adoptServerPet(cur, other), other, 'tamed elsewhere');
+  assert.equal(adoptServerPet(null, other), other);
+  const stored = owned({ rev: 7, fullness: 40 });
+  assert.equal(adoptServerPet(cur, stored), stored, 'catches up on headbutts and feedings it missed');
+  assert.equal(adoptServerPet(cur, owned({ rev: 2 })), cur, 'an answer that overtook the snapshot stays');
 });

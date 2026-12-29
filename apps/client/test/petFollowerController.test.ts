@@ -27,7 +27,7 @@ g.Path2D ??= class { moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo
 const { PetFollowerController } = await import('../src/game/petFollowerController.ts');
 type Owner = Parameters<InstanceType<typeof PetFollowerController>['update']>[1][number];
 
-const PET: ActivePetSnapshot = { species: 'squirrel', color: 'chestnut', name: '다람이' };
+const PET: ActivePetSnapshot = { species: 'squirrel', color: 'chestnut', name: '다람이', hungryAt: 0 };
 const DT = 1 / 60;
 /** A sloped ground, so "on the ground" means more than y === 0. */
 const GROUND_Y = (x: number, z: number) => 0.4 + x * 0.05 + z * 0.02;
@@ -190,5 +190,64 @@ describe('pet follower', () => {
     run(PET_GATHER_INTERVAL_SEC, list);
     assert.equal(of('a').assisting, false);
     assert.equal(of('a').lift, 0);
+  });
+
+  it('draws a pet hungry from its hungryAt on, and back to normal once fed, swapping the material only then', () => {
+    const { ctrl, owners, run } = make();
+    const meshOf = () => (ctrl as unknown as { followers: Map<string, { mesh: THREE.Mesh }> }).followers.get('me')!.mesh;
+    let pet: ActivePetSnapshot = { ...PET, hungryAt: Date.now() + 60_000 };
+    run(0.2, () => owners({ pet }));
+    const fedMaterial = meshOf().material;
+    assert.equal(ctrl.positions()[0].hungry, false);
+    pet = { ...PET, hungryAt: Date.now() - 1 };
+    run(0.1, () => owners({ pet }));
+    assert.equal(ctrl.positions()[0].hungry, true);
+    const hungryMaterial = meshOf().material;
+    assert.notEqual(hungryMaterial, fedMaterial);
+    run(0.5, () => owners({ pet }));
+    assert.equal(meshOf().material, hungryMaterial, 'kept, not made again');
+    pet = { ...PET, hungryAt: Date.now() + 3_600_000 };
+    run(0.1, () => owners({ pet }));
+    assert.equal(ctrl.positions()[0].hungry, false);
+    assert.equal(meshOf().material, fedMaterial);
+    ctrl.dispose();
+  });
+
+  it('hops three times for joy when fed, only up and down: following and gathering go on undisturbed', () => {
+    const { ctrl, owners, run, mine, impacts } = make();
+    run(0.3, () => owners({}));
+    const before = mine();
+    ctrl.playFeedCelebration('me');
+    let top = 0;
+    let landings = 0;
+    let wasUp = false;
+    for (let i = 0; i < 70; i++) {
+      run(1 / 60, () => owners({}));
+      const m = mine();
+      assert.equal(m.x, before.x);
+      assert.equal(m.z, before.z);
+      top = Math.max(top, m.lift);
+      // Up past 0.1 m, then back near the ground: one hop.
+      if (m.lift > 0.1) wasUp = true;
+      else if (wasUp && m.lift < 0.05) {
+        landings++;
+        wasUp = false;
+      }
+    }
+    assert.ok(top > 0.3, `hops high enough (${top})`);
+    assert.equal(landings, 3);
+    run(0.5, () => owners({}));
+    assert.equal(mine().celebrating, false);
+    assert.equal(mine().lift, 0);
+    // Fed while helping at a node: it keeps its spot and its headbutt rhythm.
+    const node = { nodeId: 'n1', x: 2, z: 0 };
+    run(PET_GATHER_FIRST_DELAY_SEC + 1, () => owners({ assist: node }));
+    const n = impacts.length;
+    const spot = mine();
+    ctrl.playFeedCelebration('me');
+    run(PET_GATHER_INTERVAL_SEC * 2, () => owners({ assist: node }));
+    assert.equal(mine().assisting, true);
+    assert.ok(impacts.length >= n + 1, 'still headbutts');
+    assert.ok(Math.hypot(mine().x - spot.x, mine().z - spot.z) < 0.6, 'still at its spot');
   });
 });

@@ -17,7 +17,7 @@ import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
 import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
-import { getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
+import { feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
 import { raidRanking, recordClear } from './raid.js';
@@ -43,6 +43,7 @@ const saveBody = z.object({
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
 const petRenameBody = z.object({ ...playing, petId: z.uuid(), name: z.string().max(PET_NAME_MAX_LEN * 4) });
 const petReleaseBody = z.object({ ...playing, petId: z.uuid() });
+const petFeedBody = z.object({ ...playing, petId: z.uuid(), foodId: z.string().min(1).max(64), actionId: z.uuid() });
 const reselectBody = z.object({ ...playing, classId: z.custom<StarterClassId>(isStarterClassId), applyDefaultLook: z.boolean().default(true) });
 const deleteBody = z.object({ characterId: z.uuid(), nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
@@ -251,7 +252,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     refuseWhileHunting(body.playId, 'pet');
     const { characterId, pet } = await renameOwnedPet(db, readSessionCookie(config, req), body);
     plaza.setPet(characterId, pet);
-    res.json({ pet, active: activePetOf([pet]) });
+    res.json({ pet, active: activePetOf([pet], Date.now()) });
   }));
   app.post('/api/pet/release', route(async (req, res) => {
     const body = parse(petReleaseBody, req.body);
@@ -259,6 +260,19 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { characterId } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
     plaza.setPet(characterId, null);
     res.json({ ok: true });
+  }));
+  /** One food from the bag to the pet: fullness and bond up (docs/40-pets.md). A full pet or no such food is a 409. */
+  app.post('/api/pet/feed', route(async (req, res) => {
+    const body = parse(petFeedBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const out = await feedOwnedPet(db, readSessionCookie(config, req), body);
+    // A repeat (its first answer got lost) changed nothing: no second cheer for everybody around.
+    if (out.fresh && out.pet) plaza.petFed(out.characterId, out.pet);
+    const client = toClient(out.character);
+    res.json({
+      pet: out.pet, gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, foodId: out.foodId,
+      version: out.version, profile: { ...client.profile, pets: out.pet ? [out.pet] : [] },
+    });
   }));
 
   app.post('/api/art', route(async (req, res) => {

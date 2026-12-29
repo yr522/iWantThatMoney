@@ -1,14 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
+import { Check, ChevronDown, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
 import { messageOf } from '../network/api';
-import { MAX_OWNED_PETS, PET_COLOR_IDS, PET_NAME_MAX_LEN, PET_SPECIES, sanitizePetName, type OwnedPet } from '@moratorium/shared';
+import {
+  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FOOD_STAGE_NAMES, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
+  evaluatePetFullness, maxPetBondExp, sanitizePetName,
+  type OwnedPet, type PetFoodDef,
+} from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
 import { PET_COLS, PET_SHEETS } from '../game/petSprites';
+import { ItemIcon } from './ItemIcon';
 import { useDialogFocus } from './useDialogFocus';
+import { useScopeIsTop } from './windowStack';
 import { useDraggableWindow } from './useDraggableWindow';
+
+/** What one feeding did, for the little cheer in the window. */
+export interface PetFeedShown {
+  gained: number;
+  bondGained: number;
+  leveledUp: boolean;
+  bondLevel: number;
+}
 
 interface Props {
   pets: readonly OwnedPet[];
+  /** Foods the character has (shared ownedPetFoods), in the order to show. */
+  foods: ReadonlyArray<{ food: PetFoodDef; qty: number }>;
+  onFeed: (petId: string, foodId: string) => Promise<PetFeedShown>;
   onRename: (petId: string, name: string) => Promise<void>;
   onRelease: (petId: string) => Promise<void>;
   onClose: () => void;
@@ -16,14 +33,26 @@ interface Props {
 
 /** A click keeps the smile this long, whatever the pointer does. */
 const PET_SMILE_MS = 1200;
+/** Fullness is shown again this often; only the display, the pet is never changed by it. */
+const PET_VIEW_TICK_MS = 5000;
+/** The joy after feeding (three hops and hearts), and how long its line stays. */
+const PET_FED_MS = 1500;
+const PET_FED_NOTE_MS = 2600;
 
 /**
  * The pet in dots, straight from its sheet: the ribboned frame. It smiles while pointed at; a click (or a tap) is a
  * pat: a little hop and a heart, and the smile stays for a moment even if the pointer leaves. Clicking again pats
  * again, it never turns the smile off.
  */
-const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
+const PetPicture: React.FC<{ pet: OwnedPet; hungry: boolean; fed: number }> = ({ pet, hungry, fed }) => {
   const [hover, setHover] = useState(false);
+  const [joy, setJoy] = useState(false);
+  useEffect(() => {
+    if (!fed) return;
+    setJoy(true);
+    const t = window.setTimeout(() => setJoy(false), PET_FED_MS);
+    return () => window.clearTimeout(t);
+  }, [fed]);
   const [pats, setPats] = useState(0);
   const [patted, setPatted] = useState(false);
   useEffect(() => {
@@ -32,11 +61,14 @@ const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
     const t = window.setTimeout(() => setPatted(false), PET_SMILE_MS);
     return () => window.clearTimeout(t);
   }, [pats]);
-  const smile = hover || patted;
+  const smile = hover || patted || joy;
   const sheet = PET_SHEETS[pet.species];
   const col = smile ? PET_COLS.ribbonHappy : PET_COLS.ribbonIdle;
   const row = Math.max(0, PET_COLOR_IDS.indexOf(pet.color));
   const rows = PET_COLOR_IDS.length;
+  const image = `url("${pictureUrl(sheet.src)}")`;
+  const size = `${sheet.cols * 100}% ${rows * 100}%`;
+  const position = `${(col / (sheet.cols - 1)) * 100}% ${(row / Math.max(1, rows - 1)) * 100}%`;
   return (
     <button
       type="button"
@@ -47,22 +79,38 @@ const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
       onClick={() => setPats((n) => n + 1)}
     >
       <span
-        key={pats}
-        className={`pm-sprite${pats ? ' is-patted' : ''}`}
+        key={`${pats}/${fed}`}
+        className={`pm-sprite${joy ? ' is-fed' : pats ? ' is-patted' : ''}${hungry ? ' is-hungry' : ''}`}
         style={{
           aspectRatio: `${sheet.w} / ${sheet.h}`,
-          backgroundImage: `url("${pictureUrl(sheet.src)}")`,
-          backgroundSize: `${sheet.cols * 100}% ${rows * 100}%`,
-          backgroundPosition: `${(col / (sheet.cols - 1)) * 100}% ${(row / Math.max(1, rows - 1)) * 100}%`,
+          backgroundImage: image,
+          backgroundSize: size,
+          backgroundPosition: position,
+          // The hungry shade (::after) is cut to the pet's own outline with the same frame as a mask.
+          ['--pm-sheet' as string]: image,
+          ['--pm-sheet-size' as string]: size,
+          ['--pm-sheet-pos' as string]: position,
         }}
       />
-      {patted && <Heart key={`h${pats}`} className="pm-heart" aria-hidden />}
+      {patted && !joy && <Heart key={`h${pats}`} className="pm-heart" aria-hidden />}
+      {joy && [0, 1, 2, 3].map((i) => <Heart key={`f${fed}/${i}`} className={`pm-heart pm-fed-heart is-${i}`} aria-hidden />)}
     </button>
   );
 };
 
 /** 펫 (F): the pet that follows the player (docs/40-pets.md). Rename it, or let it go. */
-export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }) => {
+/** A bar with its label and value. `ratio` 0..1. */
+const PetBar: React.FC<{ kind: 'bond' | 'full'; label: React.ReactNode; value: React.ReactNode; ratio: number; low?: boolean }> = ({ kind, label, value, ratio, low }) => (
+  <div className={`pm-stat pm-stat-${kind}${low ? ' is-low' : ''}`}>
+    <div className="pm-stat-row">
+      <span className="pm-stat-label">{label}</span>
+      <span className="pm-stat-value">{value}</span>
+    </div>
+    <div className="pm-bar" role="presentation"><i style={{ width: `${Math.max(0, Math.min(1, ratio)) * 100}%` }} /></div>
+  </div>
+);
+
+export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRelease, onClose }) => {
   const win = useDraggableWindow(onClose);
   useDialogFocus(win.panelRef);
   const pet = pets[0] ?? null;
@@ -72,19 +120,52 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [foodsOpen, setFoodsOpen] = useState(false);
+  const [feeding, setFeeding] = useState(false);
+  /** Counts feedings, so the joy starts over with each. */
+  const [fedSeq, setFedSeq] = useState(0);
+  const [fedNote, setFedNote] = useState<string | null>(null);
+  /** One change at a time: feeding, renaming and letting go never overlap. */
+  const mutating = busy || feeding;
+  const isTop = useScopeIsTop();
 
+  // Display only: fullness falls on its own, so it is worked out again now and then. The pet itself never changes here.
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), PET_VIEW_TICK_MS);
+    return () => window.clearInterval(t);
+  }, []);
   // Another pet (or none): start over.
   useEffect(() => {
     setEditing(false);
     setConfirming(false);
+    setFoodsOpen(false);
     setMessage('');
   }, [pet?.id]);
+  // An open food list closes first on Escape, before the window does (windowStack.tsx leaves a handled key alone).
+  // Only while this window is on top: an Escape meant for a window above is not ours.
+  useEffect(() => {
+    if (!foodsOpen || !isTop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFoodsOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [foodsOpen, isTop]);
+  useEffect(() => {
+    if (!fedNote) return;
+    const t = window.setTimeout(() => setFedNote(null), PET_FED_NOTE_MS);
+    return () => window.clearTimeout(t);
+  }, [fedNote, fedSeq]);
   useEffect(() => {
     if (editing) inputRef.current?.select();
   }, [editing]);
 
   const run = async (work: () => Promise<void>, done: string) => {
-    if (busy) return;
+    if (busy || feeding) return;
     setBusy(true);
     setMessage('');
     try {
@@ -107,8 +188,32 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
     }, '이름을 바꿨어요.');
   };
 
+  const feed = async (food: PetFoodDef) => {
+    if (!pet || mutating) return;
+    setFeeding(true);
+    setMessage('');
+    try {
+      const out = await onFeed(pet.id, food.id);
+      setNowMs(Date.now());
+      setFedSeq((n) => n + 1);
+      const bits = [`포만도 +${out.gained}`];
+      if (out.bondGained > 0) bits.push(`친밀도 +${out.bondGained}`);
+      if (out.leveledUp) bits.push(`레벨 업! Lv.${out.bondLevel}`);
+      setFedNote(`${food.name} 냠냠! ${bits.join(' · ')}`);
+      // Full now: nothing more to choose.
+      if (out.gained > 0 && evaluatePetFullness(pet, Date.now()).fullness + out.gained >= PET_FULLNESS_MAX) setFoodsOpen(false);
+    } catch (err) {
+      setMessage(err instanceof Error && err.message === 'busy' ? '저장하는 중이에요. 잠시 후 다시 먹여 주세요.' : messageOf(err));
+    }
+    setFeeding(false);
+  };
+
   const species = pet ? PET_SPECIES[pet.species] : null;
   const color = pet && species ? species.colors[pet.color] : null;
+  const full = pet ? evaluatePetFullness(pet, nowMs) : null;
+  const isFull = !!full && full.fullness >= PET_FULLNESS_MAX;
+  const bondMax = pet ? maxPetBondExp(pet.bondLevel) : 0;
+  const atTopBond = !!pet && pet.bondLevel >= PET_BOND_MAX_LEVEL;
   return (
     <div className="pm-scrim" style={{ zIndex: win.zIndex }}>
       <div className="pm-window ui-panel" ref={win.panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="펫" style={win.style} onPointerDownCapture={win.focus}>
@@ -119,7 +224,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
           <button type="button" className="pm-close" onClick={onClose} aria-label="닫기"><X /></button>
         </header>
 
-        {!pet || !species || !color ? (
+        {!pet || !species || !color || !full ? (
           <div className="pm-empty">
             <div className="pm-empty-mark" aria-hidden><PawPrint /></div>
             <p className="pm-empty-title">아직 함께하는 펫이 없어요</p>
@@ -127,7 +232,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
           </div>
         ) : (
           <div className="pm-body">
-            <PetPicture pet={pet} />
+            <PetPicture pet={pet} hungry={full.hungry} fed={fedSeq} />
             <section className="pm-info">
               {editing ? (
                 <form
@@ -142,7 +247,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
                     value={draft}
                     maxLength={PET_NAME_MAX_LEN * 2}
                     aria-label="펫 이름"
-                    disabled={busy}
+                    disabled={mutating}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key !== 'Escape') return;
@@ -151,7 +256,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
                       setEditing(false);
                     }}
                   />
-                  <button type="submit" className="ui-btn-main pm-btn" disabled={busy}><Check aria-hidden />저장</button>
+                  <button type="submit" className="ui-btn-main pm-btn" disabled={mutating}><Check aria-hidden />저장</button>
                 </form>
               ) : (
                 <div className="pm-name">
@@ -160,6 +265,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
                     type="button"
                     className="pm-icon-btn"
                     aria-label="이름 바꾸기"
+                    disabled={mutating}
                     onClick={() => {
                       setDraft(pet.name);
                       setConfirming(false);
@@ -175,24 +281,84 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
                 <span className="pm-badge">{species.name}</span>
                 <span className="pm-badge"><i style={{ background: color.hex }} aria-hidden />{color.name}</span>
               </p>
+              <div className="pm-stats">
+                <PetBar
+                  kind="bond"
+                  label={<>친밀도 <b>Lv.{pet.bondLevel}</b></>}
+                  value={atTopBond ? 'MAX' : `${pet.bondExp} / ${bondMax}`}
+                  ratio={atTopBond ? 1 : pet.bondExp / Math.max(1, bondMax)}
+                />
+                <PetBar
+                  kind="full"
+                  label={<>포만도{full.hungry && <span className="pm-hungry-badge">배고픔</span>}</>}
+                  value={`${full.fullness} / ${PET_FULLNESS_MAX}`}
+                  ratio={full.fullness / PET_FULLNESS_MAX}
+                  low={full.hungry}
+                />
+              </div>
               <p className="pm-since">{new Date(pet.tamedAt).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}부터 함께해요</p>
-              <p className="pm-note">곁에서 따라다녀요. 광산·벌목장에서 채집할 때 곁에서 몸통 박치기로 조금씩 도와줘요.</p>
+              <p className="pm-note">곁에서 따라다녀요. 광산·벌목장에서 채집할 때 곁에서 몸통 박치기로 조금씩 도와줘요. 박치기 한 번에 포만도가 1 줄어요.</p>
               <div className="pm-actions">
+                {!confirming && (
+                  <button
+                    type="button"
+                    className="ui-btn-main pm-btn pm-feed-btn"
+                    aria-expanded={foodsOpen}
+                    aria-controls="pm-foods"
+                    disabled={isFull || mutating}
+                    title={isFull ? '배가 불러서 더 먹지 않아요.' : undefined}
+                    onClick={() => setFoodsOpen((o) => !o)}
+                  >
+                    <Cookie aria-hidden />{isFull ? '배불러요' : '먹이주기'}
+                    {!isFull && <ChevronDown aria-hidden className={`pm-chevron${foodsOpen ? ' is-open' : ''}`} />}
+                  </button>
+                )}
                 {confirming ? (
                   <>
                     <span className="pm-ask">정말 {pet.name}{'을(를)'} 보내줄까요? 다시 데려올 수 없어요.</span>
-                    <button type="button" className="ui-btn-sub pm-btn" disabled={busy} onClick={() => setConfirming(false)}>취소</button>
-                    <button type="button" className="ui-btn-main pm-btn pm-danger" disabled={busy} onClick={() => void run(() => onRelease(pet.id), '')}>보내주기</button>
+                    <button type="button" className="ui-btn-sub pm-btn" disabled={mutating} onClick={() => setConfirming(false)}>취소</button>
+                    <button type="button" className="ui-btn-main pm-btn pm-danger" disabled={mutating} onClick={() => void run(() => onRelease(pet.id), '')}>보내주기</button>
                   </>
                 ) : (
-                  <button type="button" className="ui-btn-sub pm-btn" disabled={busy || editing} onClick={() => setConfirming(true)}>
+                  <button
+                    type="button"
+                    className="ui-btn-sub pm-btn"
+                    disabled={mutating || editing}
+                    onClick={() => {
+                      // The food list goes away with the question: nothing to feed a pet about to leave.
+                      setFoodsOpen(false);
+                      setConfirming(true);
+                    }}
+                  >
                     <HeartHandshake aria-hidden />보내주기
                   </button>
                 )}
               </div>
             </section>
+            {foodsOpen && !isFull && !confirming && (
+              <section id="pm-foods" className="pm-foods" aria-label="먹이 고르기">
+                {foods.length === 0 ? (
+                  <p className="pm-foods-empty">먹일 수 있는 재료나 요리가 없어요. 농사·낚시·목장 재료나 요리를 모아 오세요.</p>
+                ) : (
+                  <ul>
+                    {foods.map(({ food, qty }) => (
+                      <li key={food.id}>
+                        <button type="button" className="pm-food" disabled={mutating} onClick={() => void feed(food)}>
+                          <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
+                          <span className="pm-food-name">{food.name}</span>
+                          <span className={`pm-food-stage is-${food.stage}`}>{PET_FOOD_STAGE_NAMES[food.stage]}</span>
+                          <span className="pm-food-qty">×{qty}</span>
+                          <span className="pm-food-gain">+{food.fullness}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
           </div>
         )}
+        {fedNote && <p key={fedSeq} className="pm-fed-note" role="status">{fedNote}</p>}
         {message && <p className="pm-message" role="status">{message}</p>}
       </div>
     </div>

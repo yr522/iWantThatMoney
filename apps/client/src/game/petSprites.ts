@@ -13,6 +13,51 @@ export const PET_SHEETS: Record<PetSpeciesId, { src: string; w: number; h: numbe
 /** Columns: idle, happy, and the same two with the ribbon a tamed pet wears. Rows follow PET_COLOR_IDS. */
 export const PET_COLS = { idle: 0, happy: 1, ribbonIdle: 2, ribbonHappy: 3 } as const;
 
+/**
+ * The hungry look, the same in the field and in the pet window (pet-modal.css): a dark purple shade from the head down,
+ * fading out toward the feet, only on the pet's own pixels.
+ */
+export const PET_HUNGRY_SHADE: readonly (readonly [number, string])[] = [
+  [0, 'rgba(52, 18, 88, 0.74)'],
+  [0.55, 'rgba(74, 28, 118, 0.34)'],
+  [1, 'rgba(88, 36, 132, 0.03)'],
+];
+
+/**
+ * A copy of a pet sheet with PET_HUNGRY_SHADE laid over every frame, row by row. null when the sheet has no picture
+ * yet or there is no 2D canvas (tests).
+ */
+export function createHungryPetTexture(baseTex: THREE.Texture): THREE.CanvasTexture | null {
+  const img = baseTex.image as (CanvasImageSource & { width: number; height: number }) | null | undefined;
+  if (!img || !img.width || !img.height || typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0);
+  ctx.globalCompositeOperation = 'source-atop';
+  const rows = PET_COLOR_IDS.length;
+  const rowH = img.height / rows;
+  // Each row is one frame (PET_SHEETS h) tall: the shade starts at the top of every frame, not of the sheet.
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * rowH;
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + rowH);
+    for (const [at, c] of PET_HUNGRY_SHADE) g.addColorStop(at, c);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y0, img.width, rowH);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = baseTex.flipY;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Everything the pets show, for the loading screen of every 2.5D field (fieldPictures.ts). */
 export const petPictures = (): string[] => Object.values(PET_SHEETS).map((s) => s.src);
 

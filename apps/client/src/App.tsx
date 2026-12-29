@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_SPECIES, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -34,7 +34,7 @@ import { RestaurantModal } from './components/RestaurantModal';
 import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
 import { RanchPetOverlay } from './components/RanchPetOverlay';
-import { PetModal } from './components/PetModal';
+import { PetModal, type PetFeedShown } from './components/PetModal';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
@@ -316,10 +316,58 @@ function GameApp({ online }: AppProps) {
     wildPetPendingRef.current.push(ev);
     if (wildPetPendingRef.current.length > 200) wildPetPendingRef.current.splice(0, wildPetPendingRef.current.length - 200);
   };
+  /**
+   * News of our pet that may come late (pet_sync, a rename or feeding answered): kept only for the pet still kept and
+   * not older than ours (applyPetUpdate), so it never brings back a pet let go or undoes a newer change.
+   */
+  const keepNewerPet = (pet: OwnedPet | null) =>
+    setProfile((prev) => {
+      const cur = prev?.pets?.[0];
+      const next = applyPetUpdate(cur, pet);
+      return !prev || next === (cur ?? null) ? prev : { ...prev, pets: next ? [next] : [] };
+    });
   const handleRenamePet = async (petId: string, name: string) => {
-    if (session) return keepPet(await session.renamePet(petId, name));
+    if (session) return keepNewerPet(await session.renamePet(petId, name));
     setProfile((prev) => (prev ? { ...prev, pets: (prev.pets ?? []).map((p) => (p.id === petId ? { ...p, name } : p)) } : prev));
   };
+  /**
+   * One food to the pet. Online the server stores it and the page takes the food off its own character, as after a
+   * ranch action; the demo does both here by the same shared rules. Throws when it is not possible (full, no food).
+   */
+  const handleFeedPet = async (petId: string, foodId: string): Promise<PetFeedShown> => {
+    const food = petFoodOf(foodId);
+    if (!food) throw new Error('알 수 없는 먹이예요.');
+    let shown: PetFeedShown;
+    if (session) {
+      const r = await session.feedPet(petId, foodId);
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const next = applyPetUpdate(prev.pets?.[0], r.pet);
+        return { ...prev, ...(petFoodSpendPatch(prev, food) ?? {}), pets: next ? [next] : [] };
+      });
+      // A repeat of a feeding whose pet was let go since: the food went to it, but there is nobody to cheer.
+      if (!r.pet) throw new Error('이 펫은 이미 곁에 없어요.');
+      shown = { gained: r.gained, bondGained: r.bondGained, leveledUp: r.leveledUp, bondLevel: r.pet.bondLevel };
+    } else {
+      const prev = profileRef.current;
+      const pet = prev?.pets?.find((p) => p.id === petId);
+      if (!prev || !pet) throw new Error('이 펫은 이미 곁에 없어요.');
+      const patch = petFoodSpendPatch(prev, food);
+      if (!patch) throw new Error('선택한 먹이가 없어요.');
+      const out = feedPetState(pet, foodId, Date.now());
+      if (!out) throw new Error('펫이 이미 배불러요.');
+      setProfile({ ...prev, ...patch, pets: [out.pet] });
+      shown = { gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, bondLevel: out.pet.bondLevel };
+    }
+    if (profileRef.current) plazaSceneRef.current?.playPetFed?.(profileRef.current.id);
+    return shown;
+  };
+  /** The demo's pet landed a headbutt while gathering (online the server counts it). */
+  const drainDemoPet = () =>
+    setProfile((prev) => {
+      const pet = prev?.pets?.[0];
+      return prev && pet ? { ...prev, pets: [drainPetFullness(pet, PET_GATHER_FULLNESS_COST, Date.now())] } : prev;
+    });
   const handleReleasePet = async (petId: string) => {
     if (session) await session.releasePet(petId);
     setProfile((prev) => (prev ? { ...prev, pets: (prev.pets ?? []).filter((p) => p.id !== petId) } : prev));
@@ -478,6 +526,17 @@ function GameApp({ online }: AppProps) {
         plazaSceneRef.current?.applyGatherSync?.(fieldId, nodes);
       },
       onWildPet: deliverWildPet,
+      onPetSync: keepNewerPet,
+      // Let in (again): the server's stored pet is the whole truth, including that there is none any more.
+      onOwnPet: (pet) =>
+        setProfile((prev) => {
+          if (!prev) return prev;
+          const cur = prev.pets?.[0] ?? null;
+          const next = adoptServerPet(cur, pet);
+          return next === cur ? prev : { ...prev, pets: next ? [next] : [] };
+        }),
+      // Our own feeding shows from its answer; this is everybody else's (and ours, should another screen do it).
+      onPetFed: (playerId) => plazaSceneRef.current?.playPetFed?.(playerId),
       onGatherNodeSpawn: (fieldId, node) => deliverGatherEvent({ type: 'spawn', fieldId, node }),
       onGatherNodeHit: (fieldId, hit) => deliverGatherEvent({ type: 'hit', fieldId, hit }),
       onGatherNodeBreak: (fieldId, info) => deliverGatherEvent({ type: 'break', fieldId, info }),
@@ -603,10 +662,12 @@ function GameApp({ online }: AppProps) {
       : undefined,
     mayTamePet: () => mayDo('pet'),
     onWildPetHudChange: setWildPetHud,
+    onPetGatherDrain: session ? undefined : drainDemoPet,
     onDemoPetTamed: session
       ? undefined
       : ({ species, color }) => {
-          keepPet({ id: crypto.randomUUID(), species, color, name: PET_SPECIES[species].defaultName, tamedAt: Date.now() });
+          const now = Date.now();
+          keepPet({ id: crypto.randomUUID(), species, color, name: PET_SPECIES[species].defaultName, tamedAt: now, fullness: PET_FULLNESS_INITIAL, fullnessAt: now, bondLevel: 1, bondExp: 0, rev: 0 });
           setPetOpen(true);
         },
     onEnterLifeField: place.handleEnterLifeField,
@@ -1399,7 +1460,14 @@ function GameApp({ online }: AppProps) {
 
       {petOpen && (
         <WindowScope id="pet">
-        <PetModal pets={profile.pets ?? []} onRename={handleRenamePet} onRelease={handleReleasePet} onClose={() => setPetOpen(false)} />
+        <PetModal
+          pets={profile.pets ?? []}
+          foods={ownedPetFoods(profile)}
+          onFeed={handleFeedPet}
+          onRename={handleRenamePet}
+          onRelease={handleReleasePet}
+          onClose={() => setPetOpen(false)}
+        />
         </WindowScope>
       )}
 

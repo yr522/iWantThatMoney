@@ -121,6 +121,8 @@ export interface PlazaSceneOptions {
   mayTamePet?: () => boolean;
   /** The demo tamed a wild pet; online the page hears `wild_pet_tame_ok` itself. */
   onDemoPetTamed?: (pet: { species: PetSpeciesId; color: PetColorId }) => void;
+  /** The demo's own pet landed a headbutt; it costs fullness. Online the server takes it and sends `pet_sync`. */
+  onPetGatherDrain?: () => void;
 }
 
 export interface PlazaSceneController {
@@ -170,6 +172,8 @@ export interface PlazaSceneController {
   cancelWildPet?(): void;
   /** The dock's taming button: same as Z. */
   triggerWildPet?(): void;
+  /** A player's pet was fed (ours or someone else's): it hops for joy. */
+  playPetFed?(ownerId: string): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }

@@ -1,10 +1,13 @@
 import {
   BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, normalizeSkillLoadout,
-  GEAR_SCHEMA_VERSION, normalizeLegacyClassProfile, normalizeLifeProfile, type CharacterProfile,
+  GEAR_SCHEMA_VERSION, normalizeLegacyClassProfile, normalizeLifeProfile, sanitizeOwnedPets, type CharacterProfile,
 } from '@moratorium/shared';
 
-/** Brings a saved character of any earlier version to the current one. Pure; callers keep their own backup. */
-export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
+/**
+ * Brings a saved character of any earlier version to the current one. Pure but for `nowMs`; callers keep their own
+ * backup.
+ */
+export function upgradeProfile(saved: CharacterProfile, nowMs = Date.now()): CharacterProfile {
   // First: everything after it reads the class (a removed class has no stats or skills).
   const classed = normalizeLegacyClassProfile(saved);
   const p = migratePotionsV1((classed.gearSchemaVersion ?? 1) < GEAR_SCHEMA_VERSION ? migrateGearAndAppearance(classed) : classed);
@@ -28,6 +31,9 @@ export function upgradeProfile(saved: CharacterProfile): CharacterProfile {
     balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
     honorPoints: Math.max(0, Math.floor(p.honorPoints ?? 0)),
     bossEpicPityCount: Math.max(0, Math.floor(p.bossEpicPityCount ?? 0)),
-    lastActiveAt: p.lastActiveAt ?? Date.now(),
+    lastActiveAt: p.lastActiveAt ?? nowMs,
+    // The demo keeps its pet in the save; one from before fullness and bond gets their starting values, and its
+    // fullness clock starts now (once: the save keeps it), or it would never get hungry.
+    ...(p.pets ? { pets: sanitizeOwnedPets(p.pets).map((pet) => (pet.fullnessAt > 0 ? pet : { ...pet, fullnessAt: nowMs })) } : {}),
   }));
 }

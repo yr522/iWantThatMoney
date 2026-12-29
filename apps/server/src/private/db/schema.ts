@@ -326,11 +326,22 @@ export const characterPets = pgTable(
     color: text('color').$type<PetColorId>().notNull(),
     name: text('name').notNull(),
     tamedAt: at('tamed_at').notNull().defaultNow(),
+    /** Fullness as of `fullnessAt`; one point falls every PET_FULLNESS_DECAY_MS_PER_POINT after it (shared/pets.ts). */
+    fullness: integer('fullness').notNull().default(80),
+    fullnessAt: at('fullness_at').notNull().defaultNow(),
+    bondLevel: integer('bond_level').notNull().default(1),
+    bondExp: integer('bond_exp').notNull().default(0),
+    /** Grows with every change of the row, so the client keeps only the newest news about the pet. */
+    rev: integer('rev').notNull().default(0),
   },
   (t) => [
     check('character_pets_species_check', sql`${t.species} in ('squirrel')`),
     check('character_pets_color_check', sql`${t.color} in ('chestnut', 'cream', 'gray')`),
     check('character_pets_name_check', sql`char_length(${t.name}) between 1 and 12`),
+    check('character_pets_fullness_check', sql`${t.fullness} between 0 and 100`),
+    check('character_pets_bond_level_check', sql`${t.bondLevel} between 1 and 10`),
+    check('character_pets_bond_exp_check', sql`${t.bondExp} >= 0`),
+    check('character_pets_rev_check', sql`${t.rev} >= 0`),
   ],
 );
 

@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
-  activePetOf, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
+  PET_FULLNESS_DECAY_MS_PER_POINT, PET_GATHER_FULLNESS_COST, activePetOf, isPetHungry, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -21,7 +21,7 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
-import { getPetsOf, insertTamedPet } from './pets.js';
+import { drainOwnedPetFullness, getPetsOf, insertTamedPet } from './pets.js';
 import { createWildPets, wildPetRoomKey, type WildPetEvent } from './wildPets.js';
 import { createRanch } from './ranch.js';
 import { KeyedLimiter, TokenBucket } from './rateLimit.js';
@@ -141,6 +141,8 @@ export interface PlazaOptions {
   now?: () => number;
   /** Wall clock of the ranch, whose times are stored. */
   ranchNow?: () => number;
+  /** Wall clock of pet fullness (epoch ms), whose times are stored. */
+  petNow?: () => number;
 }
 
 /** What the plaza needs of a character. */
@@ -148,10 +150,16 @@ type Visible = Pick<Character, 'id' | 'nickname' | 'profile'>;
 
 export type Plaza = ReturnType<typeof createPlaza>;
 
-function snapshotOf(c: Visible, gm: boolean, pet: OwnedPet | null): PlazaPlayerSnapshot {
+function snapshotOf(c: Visible, gm: boolean, pet: OwnedPet | null, nowMs: number): PlazaPlayerSnapshot {
   const profile = { ...c.profile, id: c.id, nickname: c.nickname };
-  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined, gm, pet: activePetOf(pet ? [pet] : []) })!;
+  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined, gm, pet: activePetOf(pet ? [pet] : [], nowMs) })!;
 }
+
+/**
+ * Others are told a pet's new `hungryAt` after headbutts only when it turned hungry or not, or once it is this far off
+ * what they were told (10 points): gathering costs a point a headbutt, and a whole player update for each is too much.
+ */
+const PET_HUNGRY_AT_RESEND_MS = 10 * PET_FULLNESS_DECAY_MS_PER_POINT;
 
 /** Without fields that are undefined, which nobody receives. */
 const asSent = (s: PlazaPlayerSnapshot): unknown => JSON.parse(JSON.stringify(s));
@@ -173,7 +181,7 @@ function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow }: PlazaOptions = {}) {
+export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow, petNow = Date.now }: PlazaOptions = {}) {
   for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
@@ -249,6 +257,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       ? gather.hitNodeByPet(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, now(), isPresent)
       : gather.hitNode(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(), isPresent);
     if (!res.ok) return;
+    if (byPet && p.pet) drainPet(p.snapshot.id, p.pet.id);
     const spot = gatherSpot(p.channel, fieldId);
     toSpot(spot, { type: 'gather_node_hit', fieldId, ...res.hit });
     const done = res.broken;
@@ -330,13 +339,76 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const current = players.get(id);
     if (current) tell(current, { type: 'wild_pet_tame_ok', fieldId, wildId: res.pet.id, pet: stored });
   }
-  /** The pet that follows a character changed (tamed, renamed, let go): others see it at once. */
+  /**
+   * The pet that follows a character changed (tamed, renamed, let go): others see it at once. News of the same pet older
+   * than what is known (a lower `rev`, e.g. a rename answered after a headbutt was stored) is dropped; another pet or
+   * none always counts.
+   */
   function setPet(characterId: string, pet: OwnedPet | null) {
     const p = players.get(characterId);
     if (!p) return;
+    const was = p.pet;
+    if (pet && was && was.id === pet.id && pet.rev < was.rev) return;
+    // Headbutts still waiting for a pet that is gone are never written to the next one.
+    if (was && was.id !== pet?.id) petDrains.delete(drainKey(characterId, was.id));
     p.pet = pet;
-    p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : []) };
+    p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : [], petNow()) };
     if (!parties.inCombatView(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
+  }
+
+  /**
+   * The stored pet changed its fullness (fed, or headbutts). The owner gets it whole (`pet_sync`); others get only
+   * `hungryAt`, and after headbutts only when that matters (PET_HUNGRY_AT_RESEND_MS). Older news (a lower `rev`)
+   * than what is known is dropped.
+   */
+  function petChanged(characterId: string, pet: OwnedPet, fed: boolean) {
+    const p = players.get(characterId);
+    if (!p || !p.pet || p.pet.id !== pet.id || pet.rev < p.pet.rev) return;
+    const nowMs = petNow();
+    const wasHungry = isPetHungry(p.pet, nowMs);
+    p.pet = pet;
+    tell(p, { type: 'pet_sync', pet });
+    const active = activePetOf([pet], nowMs)!;
+    const told = p.snapshot.pet;
+    const tell2others = fed || !told || wasHungry !== isPetHungry(pet, nowMs) || Math.abs(told.hungryAt - active.hungryAt) >= PET_HUNGRY_AT_RESEND_MS;
+    if (!tell2others) return;
+    p.snapshot = { ...p.snapshot, pet: active };
+    if (parties.inCombatView(characterId)) return;
+    const spot = spotOf(p);
+    if (fed) toSpot(spot, { type: 'pet_fed', playerId: characterId, pet: active }, characterId);
+    toSpot(spot, { type: 'player_update', player: p.snapshot }, characterId);
+  }
+
+  /**
+   * Fullness each landed headbutt costs, written one request at a time per character: what lands meanwhile is added up
+   * and written next, so a burst never piles up requests. Kept only while a write is under way, and finished even if
+   * the player left meanwhile (the points were spent).
+   */
+  // Keyed by character and pet: what a pet earned is only ever written to that pet, never to one tamed after it.
+  const petDrains = new Map<string, number>();
+  const drainKey = (characterId: string, petId: string) => `${characterId}:${petId}`;
+  function drainPet(characterId: string, petId: string) {
+    const key = drainKey(characterId, petId);
+    const waiting = petDrains.get(key);
+    if (waiting !== undefined) return void petDrains.set(key, waiting + PET_GATHER_FULLNESS_COST);
+    petDrains.set(key, 0);
+    void (async () => {
+      try {
+        for (let amount = PET_GATHER_FULLNESS_COST; amount > 0; ) {
+          try {
+            const pet = await drainOwnedPetFullness(db, characterId, petId, amount, petNow());
+            if (pet) petChanged(characterId, pet, false);
+          } catch {
+            console.warn('[plaza] pet fullness was not saved');
+          }
+          // Gone when the pet was let go or replaced meanwhile (setPet): nothing more to write.
+          amount = petDrains.get(key) ?? 0;
+          if (petDrains.has(key)) petDrains.set(key, 0);
+        }
+      } finally {
+        petDrains.delete(key);
+      }
+    })();
   }
   const inRanch = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && p.fieldId === RANCH_FIELD;
   const ranch = createRanch(db, {
@@ -853,7 +925,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const { ws } = entrant;
     const id = character.id;
     const previous = players.get(id);
-    const snapshot = snapshotOf(character, gm, pet);
+    const snapshot = snapshotOf(character, gm, pet, petNow());
     // A room whose time ran out meanwhile leads back to the plaza.
     const place = inn.get(entrant.place) ? entrant.place : 0;
     const target: PlaceTarget = { place, fieldMode: entrant.fieldMode, fieldId: entrant.fieldId, mapVersion: entrant.mapVersion };
@@ -979,6 +1051,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     send(player, JSON.stringify({
       type: 'welcome', serverTime: Date.now(), worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
+      // The owner's own pet as stored (null: none), so a reconnect catches up on what changed while it was away.
+      ownPet: player.pet,
     }));
     sendGatherSync(player);
     sendWildPetsSync(player);
@@ -1181,8 +1255,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     const before = p.snapshot;
     const { no, x, y, facing, moving, emote } = p.snapshot;
-    // The pet is not part of the character: it stays as the plaza knows it (setPet).
-    p.snapshot = { ...snapshotOf(character, before.gm === true, p.pet), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
+    // The pet is not part of the character: it stays as others were last told (setPet, petChanged).
+    p.snapshot = { ...snapshotOf(character, before.gm === true, p.pet, petNow()), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting, pet: before.pet };
     p.stats = statsOf(character);
     p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
@@ -1202,6 +1276,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     notify,
     /** After a pet was renamed or let go through the API. */
     setPet,
+    /** After the pet was fed through the API: the owner, and everybody around, see it at once. */
+    petFed: (characterId: string, pet: OwnedPet) => petChanged(characterId, pet, true),
     /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */
     announce: broadcast,
     disconnect,

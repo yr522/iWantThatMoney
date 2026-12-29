@@ -152,9 +152,45 @@
   25% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -90%) scale(1); }
 }
+/* Hungry: a dark purple shade from the head down, only on the pet's own pixels (the frame itself is the mask).
+   The same colours as the field (petSprites.ts PET_HUNGRY_SHADE). */
+.pm-sprite { position: relative; }
+.pm-sprite.is-hungry::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(52, 18, 88, 0.74) 0%, rgba(74, 28, 118, 0.34) 55%, rgba(88, 36, 132, 0.03) 100%);
+  -webkit-mask-image: var(--pm-sheet);
+  mask-image: var(--pm-sheet);
+  -webkit-mask-size: var(--pm-sheet-size);
+  mask-size: var(--pm-sheet-size);
+  -webkit-mask-position: var(--pm-sheet-pos);
+  mask-position: var(--pm-sheet-pos);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  mask-mode: alpha;
+  pointer-events: none;
+}
+/* Fed: three quick hops for joy, and four hearts popping up (뿅뿅). */
+.pm-sprite.is-fed { animation: pm-fed-hops 1050ms ease-out; }
+.pm-fed-heart { width: 14%; animation: pm-fed-heart 1300ms ease-out forwards; opacity: 0; }
+.pm-fed-heart.is-0 { left: 30%; top: 22%; animation-delay: 0ms; }
+.pm-fed-heart.is-1 { left: 68%; top: 16%; animation-delay: 180ms; }
+.pm-fed-heart.is-2 { left: 42%; top: 8%; animation-delay: 360ms; }
+.pm-fed-heart.is-3 { left: 58%; top: 26%; animation-delay: 540ms; }
+@keyframes pm-fed-hops {
+  0%, 33.3%, 66.6%, 100% { transform: translateY(0) scale(1.05, 0.95); }
+  16.6%, 50%, 83.3% { transform: translateY(-16%) scale(0.96, 1.05); }
+}
+@keyframes pm-fed-heart {
+  0% { opacity: 0; transform: translate(-50%, 30%) scale(0.4); }
+  20% { opacity: 1; transform: translate(-50%, 0) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -120%) scale(0.9); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .pm-sprite.is-patted, .pm-heart { animation: none; }
+  .pm-sprite.is-patted, .pm-sprite.is-fed, .pm-heart { animation: none; }
   .pm-heart { transform: translate(-50%, 0); }
+  .pm-fed-heart { opacity: 1; }
 }
 
 .pm-info { display: flex; flex-direction: column; gap: calc(8 * var(--u)); min-width: 0; }
@@ -198,6 +234,33 @@
   line-height: 1.9;
 }
 .pm-badge i { width: 0.75em; height: 0.75em; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-text) 30%, transparent); }
+/* ---- Bond and fullness ---- */
+.pm-stats { display: grid; gap: calc(8 * var(--u)); margin: calc(2 * var(--u)) 0; }
+.pm-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6em; font-size: max(12px, calc(16 * var(--u))); }
+.pm-stat-label { display: inline-flex; align-items: center; gap: 0.45em; color: var(--ui-text-2); font-weight: 700; }
+.pm-stat-label b { color: var(--ui-text); font-weight: 800; }
+.pm-stat-value { color: var(--ui-text); font-weight: 800; font-variant-numeric: tabular-nums; }
+.pm-bar {
+  height: max(7px, calc(10 * var(--u)));
+  margin-top: calc(3 * var(--u));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-text) 12%, transparent);
+  overflow: hidden;
+}
+.pm-bar i { display: block; height: 100%; border-radius: inherit; transition: width 400ms ease-out; }
+.pm-stat-bond .pm-bar i { background: linear-gradient(90deg, #E68AA6, #C9506F); }
+.pm-stat-full .pm-bar i { background: linear-gradient(90deg, #E8B657, #D98B2B); }
+.pm-stat-full.is-low .pm-bar i { background: linear-gradient(90deg, #8E6BBF, #5E3A8C); }
+.pm-hungry-badge {
+  padding: 0 0.55em;
+  border-radius: 999px;
+  background: #5E3A8C;
+  color: #fff;
+  font-size: 0.85em;
+  font-weight: 800;
+  line-height: 1.6;
+}
+
 .pm-since { color: var(--ui-text-2); font-size: max(11px, calc(16 * var(--u))); }
 .pm-note { color: var(--ui-text-3); font-size: max(11px, calc(15 * var(--u))); }
 .pm-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: calc(8 * var(--u)); margin-top: calc(4 * var(--u)); }
@@ -214,6 +277,82 @@
   white-space: nowrap;
 }
 .pm-btn svg { width: 1.1em; height: 1.1em; }
+.pm-feed-btn { margin-right: auto; }
+.pm-chevron { transition: transform 160ms ease-out; }
+.pm-chevron.is-open { transform: rotate(180deg); }
+
+/* ---- Food list: inline under the pet, so it never hangs outside a scrolling window ---- */
+.pm-foods {
+  grid-column: 1 / -1;
+  align-self: stretch;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-raised);
+}
+.pm-foods ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(4 * var(--u));
+  max-height: calc(232 * var(--u));
+  min-height: 0;
+  padding: calc(6 * var(--u));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.pm-food {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'icon name stage gain' 'icon qty qty qty';
+  align-items: center;
+  column-gap: calc(8 * var(--u));
+  width: 100%;
+  min-height: max(44px, calc(56 * var(--u)));
+  padding: calc(4 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--ui-radius);
+  background: var(--ui-panel-solid);
+  border: 1px solid transparent;
+  color: var(--ui-text);
+  text-align: left;
+}
+.pm-food:hover:not(:disabled) { border-color: var(--ui-line-strong); background: var(--ui-hover); }
+.pm-food:disabled { opacity: 0.55; cursor: default; }
+.pm-food-icon { grid-area: icon; width: max(26px, calc(34 * var(--u))); height: auto; image-rendering: pixelated; }
+.pm-food > svg { grid-area: icon; width: max(22px, calc(28 * var(--u))); height: auto; color: var(--ui-text-2); }
+.pm-food-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: max(12px, calc(16 * var(--u))); }
+.pm-food-qty { grid-area: qty; color: var(--ui-text-3); font-size: max(11px, calc(14 * var(--u))); font-variant-numeric: tabular-nums; }
+.pm-food-stage {
+  grid-area: stage;
+  padding: 0 0.5em;
+  border-radius: 999px;
+  font-size: max(10px, calc(13 * var(--u)));
+  font-weight: 800;
+  line-height: 1.6;
+  background: color-mix(in srgb, var(--ui-text) 10%, transparent);
+  color: var(--ui-text-2);
+}
+.pm-food-stage.is-1 { background: #F3E3C0; color: #7A5418; }
+.pm-food-stage.is-2 { background: #F5D2DA; color: #8C2E46; }
+.pm-food-gain { grid-area: gain; color: #B8711C; font-weight: 800; font-size: max(12px, calc(16 * var(--u))); font-variant-numeric: tabular-nums; }
+.pm-foods-empty { padding: calc(14 * var(--u)); color: var(--ui-text-2); font-size: max(12px, calc(15 * var(--u))); text-align: center; }
+
+.pm-fed-note {
+  margin: 0 calc(24 * var(--u)) calc(10 * var(--u));
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: 999px;
+  background: color-mix(in srgb, #E68AA6 18%, var(--ui-panel-solid));
+  color: #8C2E46;
+  font-size: max(12px, calc(16 * var(--u)));
+  font-weight: 800;
+  text-align: center;
+  animation: pm-fed-note 2600ms ease-out forwards;
+}
+@keyframes pm-fed-note {
+  0% { opacity: 0; transform: translateY(6px); }
+  10%, 80% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; }
+}
+
 .pm-danger { background: var(--ui-danger, #B5473A); border-color: var(--ui-danger, #B5473A); color: #fff; }
 .pm-message {
   padding: 0 calc(24 * var(--u)) calc(14 * var(--u));
@@ -230,6 +369,8 @@
   .pm-body { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pm-empty { padding: 24px 16px; }
   .pm-btn { min-height: 40px; }
+  .pm-foods ul { grid-template-columns: minmax(0, 1fr); max-height: 240px; }
+  .pm-fed-note { margin: 0 18px 10px; }
 }
 /* Low but wide (a phone on its side): a little wider, nearly the full height. */
 @media (max-height: 539px) and (min-width: 640px) {

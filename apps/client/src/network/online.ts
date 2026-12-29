@@ -3,7 +3,7 @@
  * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
  */
 import {
-  classReselectedElsewhereNotice,
+  classReselectedElsewhereNotice, sanitizeOwnedPets,
   type BossId, type CharacterProfile, type CustomArtKind, type OwnedPet, type Draft, type Letter, type MegaphoneCall, type Notice, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
@@ -21,6 +21,16 @@ export type EndCode = 'replaced' | 'signed_out' | 'no_character' | 'class_resele
 /** Which mail was opened or cleared away on this device, by nickname. */
 export const MAIL_READ_KEY = 'moratorium_mail_read_v1:';
 export const MAIL_HIDDEN_KEY = 'moratorium_mail_hidden_v1:';
+
+/** What feeding the pet changed (POST /api/pet/feed). The page takes one `foodId` off its own character. */
+export interface PetFeedReply {
+  /** null only when a repeat answers for a pet let go since (the food went to it before). */
+  pet: OwnedPet | null;
+  gained: number;
+  bondGained: number;
+  leveledUp: boolean;
+  foodId: string;
+}
 
 interface ServerCharacter {
   version: number;
@@ -502,6 +512,22 @@ export class OnlineSession implements ArtServer {
   /** Gives the kept pet a new name; the server cleans it and answers with the stored pet. */
   async renamePet(petId: string, name: string): Promise<OwnedPet> {
     return (await api<{ pet: OwnedPet }>('/api/pet/rename', { playId: this.playId, petId, name }, 20_000)).pet;
+  }
+
+  /**
+   * Feeds the kept pet one food. Runs through the save queue like a ranch action: saves finish first, and the answer
+   * says what changed (one `foodId` less, the pet) rather than replacing the character. One id per call, made before
+   * the queue, so a retry whose answer got lost is fed only once. A full pet or a missing food (409 pet_full, no_food)
+   * is only a refusal; a full queue throws `busy`.
+   */
+  feedPet(petId: string, foodId: string): Promise<PetFeedReply> {
+    const actionId = crypto.randomUUID();
+    return this.exclusive(async () => {
+      const r = await api<PetFeedReply & { version: number; profile: unknown }>('/api/pet/feed', { playId: this.playId, petId, foodId, actionId }, 20_000);
+      const pet = r.pet === null ? null : sanitizeOwnedPets([r.pet])[0];
+      if (pet === undefined) throw new Error('invalid pet');
+      return { version: r.version, result: { pet, gained: r.gained, bondGained: r.bondGained, leveledUp: r.leveledUp, foodId: r.foodId } };
+    });
   }
 
   /** Lets the kept pet go for good. */

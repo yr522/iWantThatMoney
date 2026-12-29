@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
-  MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_BOND_MAX_LEVEL, PET_GATHER_FULLNESS_COST, PET_TIMID_METRES_PER_BOND, activePetOf, isPetHungry, petGatherDamage, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
+  MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_BOND_MAX_LEVEL, PET_GATHER_FULLNESS_COST, PET_TIMID_METRES_PER_BOND, activePetOf, getFieldMaxMoveSpeed, isPetHungry, petGatherDamage, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -21,6 +21,7 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
+import { createPetWalks } from './petWalks.js';
 import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet } from './pets.js';
 import { createWildPets, wildPetRoomKey, type WildPetEvent } from './wildPets.js';
 import { createRanch } from './ranch.js';
@@ -371,6 +372,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     tell(p, { type: 'pet_roster', pets: p.pets });
     // Headbutts still waiting for a pet that is gone are never written to the next one.
     if (was && !pets.some((p) => p.id === was.id)) petDrains.delete(drainKey(characterId, was.id));
+    petWalks.keep(characterId, p.pets.filter(growsByWalking).map((it) => it.id));
     p.pet = pet;
     p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : [], petNow()) };
     if (!parties.inCombatView(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
@@ -436,32 +438,26 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       }
     })();
   }
-  /**
-   * Metres a timid pet walked with its owner that are not worth a bond EXP yet, by character. Written only once a whole
-   * EXP is reached (PET_TIMID_METRES_PER_BOND), so walking costs the database next to nothing. Kept over a reconnect;
-   * what is left at a restart of the server is lost.
-   */
-  const petWalks = new Map<string, { petId: string; metres: number; saving: boolean }>();
-  function walkPet(p: Player, metres: number) {
+  /** Metres timid pets walked with their owner (petWalks.ts); written only per whole bond EXP. */
+  const petWalks = createPetWalks(petWalkMetres, now);
+  const growsByWalking = (pet: OwnedPet) => pet.temperament === 'timid' && pet.bondLevel < PET_BOND_MAX_LEVEL;
+  function walkPet(p: Player, metres: number, maxSpeed: number) {
     const { pet } = p;
-    if (pet?.temperament !== 'timid' || pet.bondLevel >= PET_BOND_MAX_LEVEL) return;
+    if (!pet || !growsByWalking(pet)) return;
     const id = p.snapshot.id;
-    let walk = petWalks.get(id);
-    if (walk?.petId !== pet.id) petWalks.set(id, (walk = { petId: pet.id, metres: 0, saving: false }));
-    walk.metres += metres;
-    const gain = Math.floor(walk.metres / petWalkMetres);
-    if (gain < 1 || walk.saving) return;
-    const counted = walk;
-    counted.metres -= gain * petWalkMetres;
-    counted.saving = true;
+    const gain = petWalks.add(id, pet.id, metres, maxSpeed);
+    if (!gain) return;
     addWalkedPetBond(db, id, pet.id, gain)
-      .then((saved) => { if (saved) petChanged(id, saved, null); })
-      .catch(() => {
-        // Not stored: the metres count again with the next step.
-        counted.metres += gain * petWalkMetres;
-        console.warn('[plaza] pet bond was not saved');
+      .then((saved) => {
+        petWalks.stored(id, pet.id, gain, true);
+        if (saved) petChanged(id, saved, null);
+        const owner = players.get(id);
+        if (owner) petWalks.keep(id, owner.pets.filter(growsByWalking).map((it) => it.id));
       })
-      .finally(() => { counted.saving = false; });
+      .catch(() => {
+        petWalks.stored(id, pet.id, gain, false);
+        console.warn('[plaza] pet bond was not saved');
+      });
   }
   const inRanch = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && p.fieldId === RANCH_FIELD;
   const ranch = createRanch(db, {
@@ -912,7 +908,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         // Walking off ends the gathering: the pet stops helping at once, not up to PET_GATHER_OWNER_ACTIVE_SEC later.
         if (s.x !== nx || s.y !== nz) {
           gather.clearActiveGather(s.id);
-          walkPet(p, Math.hypot(nx - s.x, nz - s.y) / map.units);
+          walkPet(p, res.distance / map.units, getFieldMaxMoveSpeed(map));
         }
         s.x = nx;
         s.y = nz;
@@ -1343,7 +1339,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       disconnect(accountId, 'no_character');
       if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
       inn.release(characterId);
-      petWalks.delete(characterId);
+      petWalks.keep(characterId, []);
       void ranch.reload().catch(() => console.warn('[ranch] not read again'));
     },
     ranch,

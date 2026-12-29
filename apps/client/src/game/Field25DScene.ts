@@ -1114,6 +1114,7 @@ export class Field25DScene implements PlazaSceneController {
     const before = floors.index;
     floors.enterAt(self.x, self.z);
     if (floors.index === before) return;
+    this.petStrokeCtrl?.cancel();
     this.clickTarget = null;
     this.camTargetX = self.x;
     this.camTargetY = getFieldGroundY(this.map, self.x, self.z);
@@ -1399,6 +1400,7 @@ export class Field25DScene implements PlazaSceneController {
 
     const hardPlaceReset = correction.reason === 'welcome' || correction.reason === 'place';
     if (hardPlaceReset) {
+      this.petStrokeCtrl?.cancel();
       self.x = serverWorld.x;
       self.z = serverWorld.z;
       this.pendingMoves = [];
@@ -2159,6 +2161,9 @@ export class Field25DScene implements PlazaSceneController {
     const target = this.pickVisibleHit();
     const own = this.latestProfile.pets?.[0];
     if (own && this.pickOwnPet()) {
+      // Also what we were walking up to: it would start, or pull us away, in the middle of the stroking.
+      this.wildPetCtrl?.cancel();
+      this.ranchCtrl?.cancel();
       this.petStrokeCtrl?.start(own);
       return;
     }

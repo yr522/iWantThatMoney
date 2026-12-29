@@ -339,8 +339,8 @@ export const characterPets = pgTable(
      */
     temperament: text('temperament').$type<PetTemperamentId>().notNull()
       .default(sql`(array['cuddly','foodie','timid','genius'])[1 + floor(random() * 4)::int]`),
-    /** Last stroking; null: never. */
-    strokedAt: at('stroked_at'),
+    /** Last stroking, first the taming itself. Null only for pets from before stroking: at once (migration 0017). */
+    strokedAt: at('stroked_at').defaultNow(),
     /** Grows with every change of the row, so the client keeps only the newest news about the pet. */
     rev: integer('rev').notNull().default(0),
   },

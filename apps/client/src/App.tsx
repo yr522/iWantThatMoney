@@ -399,14 +399,15 @@ function GameApp({ online }: AppProps) {
       addNotice(messageOf(err));
     }
   };
-  /** The demo's timid pet: metres walked that are not worth an EXP yet (online the server counts). */
-  const demoWalkRef = useRef(0);
+  /** The demo's timid pets, by id: metres walked that are not worth an EXP yet (online the server counts). */
+  const demoWalkRef = useRef<Record<string, number>>({});
   const walkDemoPet = (metres: number) => {
-    if (profileRef.current?.pets?.[0]?.temperament !== 'timid') return;
-    demoWalkRef.current += metres;
-    if (demoWalkRef.current < PET_TIMID_METRES_PER_BOND) return;
-    demoWalkRef.current -= PET_TIMID_METRES_PER_BOND;
-    setProfile((prev) => (prev?.pets?.[0] ? { ...prev, pets: [walkPetState(prev.pets[0], 1), ...prev.pets.slice(1)] } : prev));
+    const pet = profileRef.current?.pets?.[0];
+    if (pet?.temperament !== 'timid') return;
+    const total = (demoWalkRef.current[pet.id] ?? 0) + metres;
+    const gained = total >= PET_TIMID_METRES_PER_BOND;
+    demoWalkRef.current[pet.id] = gained ? total - PET_TIMID_METRES_PER_BOND : total;
+    if (gained) setProfile((prev) => (prev?.pets ? { ...prev, pets: prev.pets.map((p) => (p.id === pet.id ? walkPetState(p, 1) : p)) } : prev));
   };
   /** The demo's pet landed a headbutt while gathering (online the server counts it). */
   const drainDemoPet = () =>

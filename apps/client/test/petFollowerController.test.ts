@@ -298,6 +298,15 @@ describe('temperaments', () => {
     run(0.1, () => owners({ pet: withT('timid') }));
   });
 
+  it('another pet that looks the same does not go on hiding', () => {
+    const { ctrl, owners, mine } = make();
+    const people = [{ id: 'me', x: 0, z: 0 }, { id: 'you', x: -3, z: 0 }];
+    for (let i = 0; i < 2 / DT; i++) ctrl.update(DT, owners({ pet: withT('timid') }), people);
+    assert.equal(mine().hiding, true);
+    ctrl.update(DT, owners({ pet: withT('genius') }), people);
+    assert.equal(mine().hiding, false);
+  });
+
   it('a foodie runs up while the food list is open and hops longer when fed; it also visits a pet that is eating', () => {
     const { ctrl, owners, run, mine } = make();
     const list = () => owners({ pet: withT('foodie') }, [{ id: 'you', x: 4, z: 0, visible: true, pet: PET, emote: null, self: false }]);
@@ -333,6 +342,11 @@ describe('temperaments', () => {
     run(3, () => owners({ pet: withT('genius'), x: 3.8, assist: node }));
     assert.equal(mine().ahead, null);
     assert.ok(impacts.length >= 1);
+    // They stop but stay close: it waits again, and hits nothing.
+    const hits = impacts.length;
+    run(5, () => owners({ pet: withT('genius'), x: 3.8, assist: { ...node, ahead: true } }));
+    assert.equal(mine().ahead, 'g1');
+    assert.equal(impacts.length, hits);
     run(0.1, () => owners({ pet: withT('genius'), x: 3.8 }));
     assert.equal(mine().assisting, false);
   });

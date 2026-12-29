@@ -13,6 +13,7 @@ import {
 import { issueInvites } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
 import { characterPets, characters, farmActions } from '../src/private/db/schema.js';
+import { createPetWalks } from '../src/private/petWalks.js';
 import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet as storeTamedPet } from '../src/private/pets.js';
 import { startServer } from '../src/private/server.js';
 import { WILD_PET_RANGE_SLACK, createWildPets, wildPetRoomKey } from '../src/private/wildPets.js';
@@ -670,7 +671,8 @@ describe('stored pets', () => {
     // A row written without one (a pet from before, or the old server during a deploy).
     const seen = new Set<string>();
     for (let i = 0; i < 40; i++) {
-      const r = await server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${a.id}, 'cat', 'ginger', 'x') returning temperament`);
+      const r = await server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${a.id}, 'cat', 'ginger', 'x') returning temperament, stroked_at`);
+      assert.ok((r.rows[0] as { stroked_at: unknown }).stroked_at, 'tamed by the old server: two hours from now too');
       seen.add(String((r.rows[0] as { temperament: string }).temperament));
       await server.db.delete(characterPets).where(eq(characterPets.characterId, a.id));
     }
@@ -736,6 +738,38 @@ describe('stored pets', () => {
     } finally {
       for (const x of [t, c, g]) x.ws.terminate();
     }
+  });
+
+  it('counts walked metres per pet, no faster than running, and forgets pets that are gone', () => {
+    let t = 0;
+    const walks = createPetWalks(100, () => t);
+    const run = (petId: string, metres: number) => {
+      let gain = 0;
+      for (let m = 0; m < metres; m++) {
+        t += 200;
+        const g = walks.add('a', petId, 1, 5);
+        if (g) walks.stored('a', petId, g, true);
+        gain += g;
+      }
+      return gain;
+    };
+    assert.equal(run('p1', 90), 0);
+    assert.equal(run('p2', 50), 0);
+    assert.equal(run('p1', 10), 1, 'the first pet kept its 90 m');
+    // Jumping about without time passing (changing fields over and over) earns no more than two seconds of running.
+    for (let i = 0; i < 1000; i++) assert.equal(walks.add('a', 'p3', 2, 5), 0);
+    // A failed write counts again.
+    t += 1000;
+    assert.equal(run('p4', 99), 0);
+    t += 200;
+    assert.equal(walks.add('a', 'p4', 1, 5), 1);
+    walks.stored('a', 'p4', 1, false);
+    t += 200;
+    assert.equal(walks.add('a', 'p4', 1, 5), 1);
+    walks.keep('a', ['p1']);
+    assert.equal(walks.size(), 1);
+    walks.keep('a', []);
+    assert.equal(walks.size(), 0);
   });
 
   it('keeps the checks of the stored pet in step with the shared numbers', () => {

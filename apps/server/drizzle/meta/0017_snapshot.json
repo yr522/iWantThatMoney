@@ -228,7 +228,8 @@
           "name": "stroked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": false,
+          "default": "now()"
         },
         "rev": {
           "name": "rev",

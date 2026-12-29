@@ -244,6 +244,11 @@ export class PetFollowerController {
         f = this.add(owner, owner.pet);
         if (this.petless.delete(owner.id)) f.happy = TAMED_HAPPY_SEC;
       }
+      if (f.pet.temperament !== owner.pet.temperament) {
+        // Another pet that looks the same: it does not go on with what the last one was up to.
+        f.hiding = false;
+        this.endAntic(f);
+      }
       f.pet = owner.pet;
       const hungry = isPetHungry(f.pet, nowMs);
       if (hungry !== f.hungry) {
@@ -398,6 +403,10 @@ export class PetFollowerController {
         f.assist.ahead = null;
         f.assist.phase = 'approach';
         f.pose = null;
+      } else if (!f.assist.ahead && want.ahead) {
+        // They stopped at the node: no more headbutts, it waits there for the next swing.
+        this.stopAssist(f);
+        this.startAssist(f, want, false);
       }
     } else if (f.assist && (!f.assist.remote || (f.assist.hold -= dt) <= 0
       || Math.hypot(owner.x - f.assist.nodeX, owner.z - f.assist.nodeZ) > REMOTE_ASSIST_LEAVE_DIST)) {

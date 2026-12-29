@@ -497,7 +497,7 @@ export class MineFieldController {
     if (this.disposed) return false;
     const s = this.session;
     const node = s && s.nodeId === nodeId ? this.nodes.get(nodeId) : undefined;
-    if (!s || !node) return false;
+    if (!s?.swung || !node) return false;
     const logging = this.activity === 'logging';
     this.petBumpFx(node, logging);
     if (this.online) {

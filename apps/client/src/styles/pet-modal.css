@@ -18,7 +18,7 @@
   position: relative;
   outline: none;
   width: calc(600 * var(--u));
-  min-height: calc(400 * var(--u));
+  min-height: calc(320 * var(--u));
   display: flex;
   flex-direction: column;
   border-radius: var(--ui-radius);
@@ -262,7 +262,6 @@
 }
 
 .pm-since { color: var(--ui-text-2); font-size: max(11px, calc(16 * var(--u))); }
-.pm-note { color: var(--ui-text-3); font-size: max(11px, calc(15 * var(--u))); }
 .pm-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: calc(8 * var(--u)); margin-top: calc(4 * var(--u)); }
 .pm-ask { flex-basis: 100%; text-align: right; font-size: max(11px, calc(15 * var(--u))); color: var(--ui-text-2); }
 .pm-btn {
@@ -279,62 +278,46 @@
 .pm-btn svg { width: 1.1em; height: 1.1em; }
 .pm-feed-btn { margin-right: auto; }
 .pm-chevron { transition: transform 160ms ease-out; }
-.pm-chevron.is-open { transform: rotate(180deg); }
+.pm-chevron.is-open { transform: rotate(90deg); }
 
-/* ---- Food list: inline under the pet, so it never hangs outside a scrolling window ---- */
-.pm-foods {
-  grid-column: 1 / -1;
-  align-self: stretch;
-  border: 1px solid var(--ui-line);
+/* ---- Floating 5xn food icon grid anchored beside 먹이주기 ---- */
+.pm-foods-pop {
+  position: fixed;
+  pointer-events: auto;
+  padding: 8px;
   border-radius: var(--ui-radius);
-  background: var(--ui-raised);
+  background: var(--ui-panel-solid);
+  border: 1px solid var(--ui-line-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
-.pm-foods ul {
+.pm-foods-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: calc(4 * var(--u));
-  max-height: calc(232 * var(--u));
-  min-height: 0;
-  padding: calc(6 * var(--u));
+  grid-template-columns: repeat(5, 42px);
+  gap: 5px;
+  max-height: 196px;
   overflow-y: auto;
   overscroll-behavior: contain;
   list-style: none;
+  padding: 0;
+  margin: 0;
 }
-.pm-food {
+.pm-food-tile {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: 'icon name stage gain' 'icon qty qty qty';
-  align-items: center;
-  column-gap: calc(8 * var(--u));
-  width: 100%;
-  min-height: max(44px, calc(56 * var(--u)));
-  padding: calc(4 * var(--u)) calc(10 * var(--u));
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
   border-radius: var(--ui-radius);
-  background: var(--ui-panel-solid);
-  border: 1px solid transparent;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
   color: var(--ui-text);
-  text-align: left;
+  cursor: pointer;
 }
-.pm-food:hover:not(:disabled) { border-color: var(--ui-line-strong); background: var(--ui-hover); }
-.pm-food:disabled { opacity: 0.55; cursor: default; }
-.pm-food-icon { grid-area: icon; width: max(26px, calc(34 * var(--u))); height: auto; image-rendering: pixelated; }
-.pm-food > svg { grid-area: icon; width: max(22px, calc(28 * var(--u))); height: auto; color: var(--ui-text-2); }
-.pm-food-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: max(12px, calc(16 * var(--u))); }
-.pm-food-qty { grid-area: qty; color: var(--ui-text-3); font-size: max(11px, calc(14 * var(--u))); font-variant-numeric: tabular-nums; }
-.pm-food-stage {
-  grid-area: stage;
-  padding: 0 0.5em;
-  border-radius: 999px;
-  font-size: max(10px, calc(13 * var(--u)));
-  font-weight: 800;
-  line-height: 1.6;
-  background: color-mix(in srgb, var(--ui-text) 10%, transparent);
-  color: var(--ui-text-2);
-}
-.pm-food-stage.is-1 { background: #F3E3C0; color: #7A5418; }
-.pm-food-stage.is-2 { background: #F5D2DA; color: #8C2E46; }
-.pm-food-gain { grid-area: gain; color: #B8711C; font-weight: 800; font-size: max(12px, calc(16 * var(--u))); font-variant-numeric: tabular-nums; }
-.pm-foods-empty { padding: calc(14 * var(--u)); color: var(--ui-text-2); font-size: max(12px, calc(15 * var(--u))); text-align: center; }
+.pm-food-tile:hover:not(:disabled) { border-color: var(--ui-line-strong); background: var(--ui-hover); }
+.pm-food-tile:disabled { opacity: 0.55; cursor: default; }
+.pm-food-icon { width: 30px; height: 30px; object-fit: contain; image-rendering: pixelated; }
+.pm-food-tile > svg { width: 24px; height: 24px; color: var(--ui-text-2); }
+.pm-foods-empty { padding: 8px 10px; font-size: 12px; color: var(--ui-text-2); white-space: nowrap; }
 
 .pm-fed-note {
   margin: 0 calc(24 * var(--u)) calc(10 * var(--u));
@@ -369,7 +352,6 @@
   .pm-body { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pm-empty { padding: 24px 16px; }
   .pm-btn { min-height: 40px; }
-  .pm-foods ul { grid-template-columns: minmax(0, 1fr); max-height: 240px; }
   .pm-fed-note { margin: 0 18px 10px; }
 }
 /* Low but wide (a phone on its side): a little wider, nearly the full height. */

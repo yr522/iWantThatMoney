@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, ChevronRight, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
 import { messageOf } from '../network/api';
 import {
-  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FOOD_STAGE_NAMES, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
+  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
   evaluatePetFullness, maxPetBondExp, sanitizePetName,
   type OwnedPet, type PetFoodDef,
 } from '@moratorium/shared';
@@ -38,6 +38,16 @@ const PET_VIEW_TICK_MS = 5000;
 /** The joy after feeding (three hops and hearts), and how long its line stays. */
 const PET_FED_MS = 1500;
 const PET_FED_NOTE_MS = 2600;
+
+/** Local calendar days together (1 on the day the pet was tamed). */
+function daysTogether(tamedAt: number, nowMs: number): number {
+  if (!(tamedAt > 0)) return 1;
+  const s = new Date(tamedAt);
+  const c = new Date(nowMs);
+  const startMidnight = new Date(s.getFullYear(), s.getMonth(), s.getDate()).getTime();
+  const curMidnight = new Date(c.getFullYear(), c.getMonth(), c.getDate()).getTime();
+  return Math.max(1, Math.round((curMidnight - startMidnight) / 86_400_000) + 1);
+}
 
 /**
  * The pet in dots, straight from its sheet: the ribboned frame. It smiles while pointed at; a click (or a tap) is a
@@ -120,6 +130,9 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const feedBtnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLElement | null>(null);
+  const [popPos, setPopPos] = useState<{ left: number; top: number } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [foodsOpen, setFoodsOpen] = useState(false);
   const [feeding, setFeeding] = useState(false);
@@ -155,6 +168,18 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [foodsOpen, isTop]);
+  // Close only the floating food popover when pressing outside it or the feed button (never closes the modal).
+  useEffect(() => {
+    if (!foodsOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (popRef.current?.contains(target) || feedBtnRef.current?.contains(target)) return;
+      setFoodsOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [foodsOpen]);
   useEffect(() => {
     if (!fedNote) return;
     const t = window.setTimeout(() => setFedNote(null), PET_FED_NOTE_MS);
@@ -214,6 +239,32 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
   const isFull = !!full && full.fullness >= PET_FULLNESS_MAX;
   const bondMax = pet ? maxPetBondExp(pet.bondLevel) : 0;
   const atTopBond = !!pet && pet.bondLevel >= PET_BOND_MAX_LEVEL;
+  const popOpen = Boolean(pet && foodsOpen && !isFull && !confirming);
+
+  useLayoutEffect(() => {
+    if (!popOpen) {
+      setPopPos(null);
+      return;
+    }
+    const update = () => {
+      const btn = feedBtnRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const popW = popRef.current?.offsetWidth ?? 248;
+      const popH = popRef.current?.offsetHeight ?? 120;
+      const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - popW - 8));
+      const top = Math.max(8, Math.min(rect.top, window.innerHeight - popH - 8));
+      setPopPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    update();
+    const panelEl = win.panelRef.current;
+    window.addEventListener('resize', update);
+    panelEl?.addEventListener('scroll', update, { passive: true });
+    return () => {
+      window.removeEventListener('resize', update);
+      panelEl?.removeEventListener('scroll', update);
+    };
+  }, [popOpen, foods.length, win.style.transform, win.panelRef]);
   return (
     <div className="pm-scrim" style={{ zIndex: win.zIndex }}>
       <div className="pm-window ui-panel" ref={win.panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="펫" style={win.style} onPointerDownCapture={win.focus}>
@@ -296,11 +347,11 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
                   low={full.hungry}
                 />
               </div>
-              <p className="pm-since">{new Date(pet.tamedAt).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}부터 함께해요</p>
-              <p className="pm-note">곁에서 따라다녀요. 광산·벌목장에서 채집할 때 곁에서 몸통 박치기로 조금씩 도와줘요. 박치기 한 번에 포만도가 1 줄어요.</p>
+              <p className="pm-since">함께한지 {daysTogether(pet.tamedAt, nowMs)}일 째</p>
               <div className="pm-actions">
                 {!confirming && (
                   <button
+                    ref={feedBtnRef}
                     type="button"
                     className="ui-btn-main pm-btn pm-feed-btn"
                     aria-expanded={foodsOpen}
@@ -310,7 +361,7 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
                     onClick={() => setFoodsOpen((o) => !o)}
                   >
                     <Cookie aria-hidden />{isFull ? '배불러요' : '먹이주기'}
-                    {!isFull && <ChevronDown aria-hidden className={`pm-chevron${foodsOpen ? ' is-open' : ''}`} />}
+                    {!isFull && <ChevronRight aria-hidden className={`pm-chevron${foodsOpen ? ' is-open' : ''}`} />}
                   </button>
                 )}
                 {confirming ? (
@@ -335,32 +386,42 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
                 )}
               </div>
             </section>
-            {foodsOpen && !isFull && !confirming && (
-              <section id="pm-foods" className="pm-foods" aria-label="먹이 고르기">
-                {foods.length === 0 ? (
-                  <p className="pm-foods-empty">먹일 수 있는 재료나 요리가 없어요. 농사·낚시·목장 재료나 요리를 모아 오세요.</p>
-                ) : (
-                  <ul>
-                    {foods.map(({ food, qty }) => (
-                      <li key={food.id}>
-                        <button type="button" className="pm-food" disabled={mutating} onClick={() => void feed(food)}>
-                          <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
-                          <span className="pm-food-name">{food.name}</span>
-                          <span className={`pm-food-stage is-${food.stage}`}>{PET_FOOD_STAGE_NAMES[food.stage]}</span>
-                          <span className="pm-food-qty">×{qty}</span>
-                          <span className="pm-food-gain">+{food.fullness}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            )}
           </div>
         )}
         {fedNote && <p key={fedSeq} className="pm-fed-note" role="status">{fedNote}</p>}
         {message && <p className="pm-message" role="status">{message}</p>}
       </div>
+      {popOpen && (
+        <section
+          id="pm-foods"
+          ref={popRef}
+          className="pm-foods-pop ui-panel"
+          aria-label="먹이 고르기"
+          style={popPos ? { left: `${popPos.left}px`, top: `${popPos.top}px` } : { visibility: 'hidden' }}
+          onPointerDownCapture={win.focus}
+        >
+          {foods.length === 0 ? (
+            <p className="pm-foods-empty">먹일 음식이 없어요.</p>
+          ) : (
+            <ul className="pm-foods-grid">
+              {foods.map(({ food, qty }) => (
+                <li key={food.id}>
+                  <button
+                    type="button"
+                    className="pm-food-tile"
+                    disabled={mutating}
+                    title={`${food.name} (${qty}개 · 포만도 +${food.fullness})`}
+                    aria-label={`${food.name} ${qty}개, 포만도 +${food.fullness}`}
+                    onClick={() => void feed(food)}
+                  >
+                    <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 };

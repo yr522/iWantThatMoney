@@ -21,7 +21,6 @@ interface Props {
   onFlipFacing: () => void;
   onSkill: (index: number) => void;
   onBasicAttack: () => void;
-  onDash: () => void;
   onSwapBench: () => void;
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
@@ -63,7 +62,6 @@ export const PracticeHUD: React.FC<Props> = ({
   onFlipFacing,
   onSkill,
   onBasicAttack,
-  onDash,
   onSwapBench,
   onToggleNoCooldown,
   onToggleShowHitboxes,
@@ -185,7 +183,7 @@ export const PracticeHUD: React.FC<Props> = ({
         {hud.keyLabels && (
           <div className="hidden md:flex justify-center">
             <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#EADFC6] whitespace-nowrap">
-              WASD 이동 · 마우스 조준 · 좌클릭 공격(꾹) · Space 대시 · 스킬 Q E R F · 궁극기 C
+              WASD 이동 · 마우스 조준 · 좌클릭 공격(꾹) · Space 이동기 · 스킬 Q E F · 궁극기 C
             </div>
           </div>
         )}
@@ -250,9 +248,6 @@ export const PracticeHUD: React.FC<Props> = ({
                 F칸에 {shortSkillName(hud.benchName)} 넣기
               </button>
             )}
-            <button type="button" onClick={onDash} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
-              대시
-            </button>
             <button type="button" onClick={onBasicAttack} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
               공격
             </button>
@@ -269,7 +264,7 @@ export const PracticeHUD: React.FC<Props> = ({
             const keyLabel = (hud.keyLabels ?? KEY_LABELS)[idx] ?? String(idx + 1);
             return (
               <div key={sk.id} className="relative flex flex-col items-center">
-                <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 w-4 h-4 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">
+                <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 h-4 min-w-4 px-0.5 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">
                   {keyLabel}
                 </span>
                 <button

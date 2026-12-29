@@ -66,13 +66,13 @@ const SPAWN_X = 340;
 const SPAWN_Y = 428;
 const MOVE_SPEED_X = 240;
 const MOVE_SPEED_Y = 140;
-const DASH_DIST = 140;
 const CUT_IN_SEC = 1.65;
 const HITBOX_FADE_SEC = 0.85;
 
-// Index = loadout slot (slot 2 is the ultimate), so the room follows the skill window's order.
-const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'KeyR', 'KeyF'];
-const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'R', 'F'];
+// Index = loadout slot (slot 2 is the ultimate). Slot 3 always holds the class's movement skill, on Space; R is free.
+const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'Space', 'KeyF'];
+const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F'];
+const MOVE_SLOT = 3;
 const SWAP_SLOT = 4;
 /** Every skill is open in the practice room. */
 const PRACTICE_LEVEL = 99;
@@ -294,7 +294,6 @@ export class Practice3DScene implements PracticeSceneController {
   private attackAnim = 0;
   private invulnTimer = 0;
   private basicCd = 0;
-  private dashCd = 0;
 
   private camDist = CAM_DEF.defaultDist;
   private camFocusX = 0;
@@ -351,8 +350,15 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly profile: CharacterProfile,
     private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
   ) {
+    const all = STARTER_CLASSES[profile.classId].skills;
     this.skills = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
-    this.benched = STARTER_CLASSES[profile.classId].skills.find((d) => !this.skills.some((s) => s?.id === d.id)) ?? null;
+    const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun');
+    if (mover) {
+      const at = this.skills.findIndex((s) => s?.id === mover.id);
+      if (at >= 0) this.skills[at] = this.skills[MOVE_SLOT];
+      this.skills[MOVE_SLOT] = mover;
+    }
+    this.benched = all.find((d) => !this.skills.some((s) => s?.id === d.id)) ?? null;
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
     this.atk = Math.max(120, stats.atk);
@@ -1021,6 +1027,7 @@ export class Practice3DScene implements PracticeSceneController {
 
     const frontZone = def.kind === 'zone' && def.fx?.zone?.at === 'front' ? def.fx.zone : null;
     if (frontZone && this.mouse) this.castAtAim(def, frontZone.frontOffset ?? 120);
+    else if (index === MOVE_SLOT) this.castMovement(def);
     else castSkill(def, this.host, this.skillRt);
     this.emitHud();
   }
@@ -1083,17 +1090,34 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  /** Dashes the way you are walking; standing still, the way you face. */
   public triggerDash() {
-    if (this.dashCd > 0) return;
-    this.dashCd = 0.8;
+    this.triggerSkill(MOVE_SLOT);
+  }
+
+  /** The movement skill goes the way you are walking (up and down too); standing still, its own direction. */
+  private castMovement(def: ClassSkillDef) {
     const move = this.movementInput();
     const len = Math.hypot(move.x, move.y);
-    const ux = len > 0.08 ? move.x / len : this.facing;
-    const uy = len > 0.08 ? move.y / len : 0;
-    this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + ux * DASH_DIST));
-    this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + (uy * DASH_DIST) / Z_STRETCH));
-    this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+    if (len <= 0.08) {
+      castSkill(def, this.host, this.skillRt);
+      return;
+    }
+    const dist = def.fx?.move?.dist ?? this.host.tuning.dashDist;
+    const x = Math.max(60, Math.min(ARENA_W - 60, this.playerX + (move.x / len) * dist));
+    const y = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + ((move.y / len) * dist) / Z_STRETCH));
+    const { setPlayerX, hitInRadius } = this.host;
+    this.host.setPlayerX = () => {
+      this.playerX = x;
+      this.playerY = y;
+    };
+    // 방패 돌진 strikes where it lands.
+    if (def.kind === 'dash_stun') this.host.hitInRadius = (_cx, _cy, r, dmg, heavy) => hitInRadius(x, y, r, dmg, heavy);
+    try {
+      castSkill(def, this.host, this.skillRt);
+    } finally {
+      this.host.setPlayerX = setPlayerX;
+      this.host.hitInRadius = hitInRadius;
+    }
   }
 
   public toggleNoCooldown() {
@@ -1179,8 +1203,7 @@ export class Practice3DScene implements PracticeSceneController {
     if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
 
     const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
-    if (skillIdx >= 0) this.triggerSkill(skillIdx);
-    else if ((COMBAT_KEYS.DASH_CODES as readonly string[]).includes(e.code) && !e.repeat) this.triggerDash();
+    if (skillIdx >= 0 && !e.repeat) this.triggerSkill(skillIdx);
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
@@ -1275,7 +1298,6 @@ export class Practice3DScene implements PracticeSceneController {
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     this.benchCooldown = Math.max(0, this.benchCooldown - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
-    this.dashCd = Math.max(0, this.dashCd - dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);

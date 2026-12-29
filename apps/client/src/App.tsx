@@ -917,7 +917,6 @@ function GameApp({ online }: AppProps) {
             onFlipFacing={() => practiceSceneRef.current?.flipFacing()}
             onSkill={(idx) => practiceSceneRef.current?.triggerSkill(idx)}
             onBasicAttack={() => practiceSceneRef.current?.triggerBasicAttack()}
-            onDash={() => practiceSceneRef.current?.triggerDash()}
             onSwapBench={() => practiceSceneRef.current?.swapBenchSkill?.()}
             onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}
             onToggleShowHitboxes={() => practiceSceneRef.current?.toggleShowHitboxes()}

@@ -13,6 +13,10 @@ import './index.css';
 // without the file, such as the public demo, plays the old tune.
 const bought = import.meta.glob<string>('../../../assets/sounds/BGM/*.ogg', { eager: true, query: '?url', import: 'default' });
 
+// 음성도 같은 이유로 저장소에 없다.
+const voices = import.meta.glob<string>('../../../assets/sounds/voice/*.wav', { eager: true, query: '?url', import: 'default' });
+audioManager.setVoices(Object.fromEntries(Object.entries(voices).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -4).normalize('NFC'), url])));
+
 installCursors();
 const removeSounds=installUiSounds();
 if(import.meta.hot) import.meta.hot.dispose(removeSounds);

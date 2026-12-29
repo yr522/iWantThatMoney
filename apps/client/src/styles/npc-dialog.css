@@ -1,3 +1,6 @@
+/* 휴대폰의 아래 여백은 하단 HUD(메뉴·채팅 줄)를 가리지 않는 높이다 */
+.npc-anchor { padding: 0 12px 48px; }
+@media (max-width: 639px) { .npc-anchor { padding-bottom: 136px; } }
 .npc-dialog {
   position: relative;
   width: min(100%, calc(var(--gh) * 1.45), 1520px);
@@ -8,10 +11,10 @@
 }
 .npc-standing {
   position: absolute;
-  left: 0;
+  left: 8cqw;
   bottom: -6cqw;
   transform-origin: bottom left;
-  scale: .9;
+  scale: .68;
 }
 .npc-standing img {
   height: 69cqw;
@@ -24,6 +27,8 @@
   position: relative;
   pointer-events: auto;
   cursor: pointer;
+  scale: .9;
+  transform-origin: bottom center;
   margin-left: 28.4%;
   width: 58.3333%;
   padding: 3.4cqw 3.55cqw 1.5cqw 4.75cqw;
@@ -107,11 +112,26 @@
 @container (width < 760px) {
   .npc-standing { bottom: 36cqw; left: 8%; }
   .npc-standing img { height: min(90cqw, 48vh); }
-  .npc-speech { width: 100%; margin: 0; padding: 7cqw 6cqw 4cqw; }
+  .npc-speech { width: 100%; margin: 0; scale: 1; padding: 7cqw 6cqw 4cqw; }
   .npc-speech strong { font-size: 5.6cqw; }
   .npc-speech small, .npc-speech button { font-size: 3.4cqw; }
   .npc-speech p { font-size: 3.9cqw; margin: 3cqw 0 3cqw 2cqw; }
   .npc-speech button { padding: 2.5cqw 5cqw; }
   .npc-pages { top: 4cqw; right: 6cqw; gap: 1.6cqw; }
   .npc-pages i { width: 1.2cqw; height: 1.2cqw; }
+}
+/* 가로로 든 휴대폰: 위아래 HUD와 오른쪽 메뉴 사이에 들어가는 작은 창 */
+@media (max-height: 500px) and (max-width: 950px) and (orientation: landscape) {
+  .npc-anchor { padding-bottom: 52px; }
+  .npc-dialog { width: min(384px, 48vw); }
+  .npc-standing { left: -150px; bottom: 0; }
+  .npc-standing img { height: 62vh; mask-image: linear-gradient(#000 88%, transparent); }
+  .npc-speech { width: 100%; margin: 0; scale: 1; padding: 14px 18px 10px 22px; --cut: 9px; --edge: 9px; }
+  .npc-speech strong { font-size: 17px; }
+  .npc-speech small { font-size: 12px; }
+  .npc-speech p { font-size: 13px; margin: 6px 0 8px 4px; min-height: 0; }
+  .npc-speech button { font-size: 12px; padding: 7px 16px; min-width: 76px; }
+  .npc-speech footer { gap: 8px; }
+  .npc-pages { top: 12px; right: 18px; gap: 6px; }
+  .npc-pages i { width: 5px; height: 5px; }
 }

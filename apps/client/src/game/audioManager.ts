@@ -28,6 +28,9 @@ function readVolume(key:string,fallback:number): number {
   }
 }
 
+/** 음성 파일은 효과음보다 크게 녹음되어 있어 낮춰 튼다. */
+const VOICE_LEVEL = 0.3;
+
 class AudioManager {
   private ctx: AudioContext | null = null;
   private bgm: HTMLAudioElement | null = null;
@@ -180,11 +183,6 @@ class AudioManager {
     void this.load(ctx,id).then(buffer=>{
       if (!buffer || generation!==this.generation || !this.sfxEnabled || document.hidden ||
           this.last.get(id)!==now || performance.now()-now>450 || ctx.state==='closed') return;
-      if (!this.master) {
-        this.master=ctx.createGain();
-        this.master.gain.value=this.sfxVolume/100;
-        this.master.connect(ctx.destination);
-      }
       if (this.active.size>=12) {
         const oldest=this.active.values().next().value;
         if (oldest) {
@@ -196,15 +194,62 @@ class AudioManager {
       source.buffer=buffer;
       source.playbackRate.value=speed*(1+spread*(Math.random()*2-1));
       gain.gain.value=level*strength;
-      source.connect(gain).connect(this.master);
+      source.connect(gain).connect(this.output(ctx));
       this.active.add(source);
       source.onended=()=>{this.active.delete(source); source.disconnect(); gain.disconnect();};
       source.start();
     });
   }
 
+  private voiceUrls: Record<string, string> = {};
+  private voiceBuffers = new Map<string, Promise<AudioBuffer>>();
+  private voice: AudioBufferSourceNode | null = null;
+  private voiceTurn = 0;
+
+  /** 파일 이름(확장자 제외)별 음성 주소. 음원이 없는 빌드는 비어 있다. */
+  public setVoices(urls: Record<string, string>) { this.voiceUrls = urls; }
+
+  /** 효과음 설정을 따른다. 새 음성은 재생 중이던 음성을 끊는다. */
+  public playVoice(name: string) {
+    const turn = ++this.voiceTurn;
+    this.voice?.stop();
+    this.voice = null;
+    const url = this.voiceUrls[name];
+    if (!url || !this.sfxVolume || typeof document === 'undefined' || document.hidden) return;
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    let pending = this.voiceBuffers.get(name);
+    if (!pending) {
+      pending = fetch(url).then((r) => r.arrayBuffer()).then((bytes) => ctx.decodeAudioData(bytes));
+      this.voiceBuffers.set(name, pending);
+    }
+    void pending.then((buffer) => {
+      if (turn !== this.voiceTurn || !this.sfxEnabled || ctx.state === 'closed') return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const gain = ctx.createGain();
+      gain.gain.value = VOICE_LEVEL;
+      source.connect(gain).connect(this.output(ctx));
+      this.voice = source;
+      source.onended = () => { source.disconnect(); gain.disconnect(); if (this.voice === source) this.voice = null; };
+      source.start();
+    }).catch(() => { this.voiceBuffers.delete(name); });
+  }
+
+  private output(ctx: AudioContext): GainNode {
+    if (!this.master) {
+      this.master = ctx.createGain();
+      this.master.gain.value = this.sfxVolume / 100;
+      this.master.connect(ctx.destination);
+    }
+    return this.master;
+  }
+
   public stopEffects() {
     this.generation++;
+    this.voiceTurn++;
+    this.voice?.stop();
+    this.voice = null;
     for (const source of this.active) source.stop();
     this.active.clear();
     this.last.clear();

@@ -196,6 +196,9 @@ interface HitTarget {
  * Floor is a perspective XZ plane; buildings, props, NPCs, and players are
  * bottom-center-anchored upright flat billboards with no camera rotation.
  */
+/** 펫 쓰다듬기와 같은 거리 (petStrokeController.ts) */
+const NPC_CAMERA_DIST = 5.2;
+
 export class Field25DScene implements PlazaSceneController {
   private readonly host: HTMLElement;
   private readonly opts: PlazaSceneOptions;
@@ -1339,6 +1342,11 @@ export class Field25DScene implements PlazaSceneController {
       this.pinchIds = null;
       this.clickTarget = null;
     }
+  }
+
+  public focusNpc(npcId: string | null) {
+    const npc = npcId ? this.actors.get(npcId) : undefined;
+    this.setCameraFocus(npc ? { x: npc.x, z: npc.z, dist: NPC_CAMERA_DIST } : null);
   }
 
   public setZoom(zoom: number) {

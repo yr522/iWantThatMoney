@@ -68,15 +68,18 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
   const advance = () => {
     if (typing) setShown(text.length);
     else if (!lastPage) setPage((p) => p + 1);
+    else onClose(); // 마지막 대사에서 한 번 더 누르면 닫힌다
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Only while this is the topmost window, and never while the player types into another window.
       if (!win.isTop || e.defaultPrevented || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      // 버튼에 초점이 있으면 그 버튼이 눌리게 두고, 키를 누르고 있어 생기는 반복 입력으로는 넘기지 않는다
+      if (e.target instanceof HTMLButtonElement) return;
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
-        advance();
+        if (!e.repeat) advance();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -87,7 +90,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
     <div role="dialog" aria-label={`${talk.name}와의 대화`} className="pointer-events-none fixed inset-0" style={{ zIndex: win.zIndex }}>
       {/* 대사창은 게임 화면(레터박스 안쪽) 기준으로 놓는다. 대사창 밖을 눌러도 닫히지 않고 다른 창으로 지나간다 */}
       <div
-        className="absolute flex items-end justify-center px-3 pb-[104px] sm:pb-[48px]"
+        className="npc-anchor absolute flex items-end justify-center"
         style={{ left: 'var(--gx)', top: 'var(--gy)', width: 'var(--gw)', height: 'var(--gh)' }}
       >
         <div className="npc-dialog">

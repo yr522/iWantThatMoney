@@ -46,6 +46,7 @@ import { ShopCraftModal } from './components/ShopCraftModal';
 import { QuestModal } from './components/QuestModal';
 import { LifeLicenseModal } from './components/LifeLicenseModal';
 import { NpcDialog, type NpcTalk } from './components/NpcDialog';
+import { NPC_VOICES } from './config/npcVoices';
 import { SkillModal } from './components/SkillModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { EventModal } from './components/EventModal';
@@ -825,6 +826,19 @@ function GameApp({ online }: AppProps) {
     eventOpen !== null ||
     Boolean(selectedPlayer);
   plazaModalOpenRef.current = plazaModalOpen;
+  // 대화를 시작하고 끝낼 때: NPC를 비추는 카메라와 음성. 어떤 방법으로 닫아도 여기서 한 번에 처리한다
+  const talkingNpcId = npcTalk?.id;
+  useEffect(() => {
+    if (!talkingNpcId) return;
+    const voice = NPC_VOICES[talkingNpcId];
+    const scene = plazaSceneRef.current;
+    scene?.focusNpc?.(talkingNpcId);
+    if (voice) audioManager.playVoice(voice.greet);
+    return () => {
+      scene?.focusNpc?.(null);
+      if (voice) audioManager.playVoice(voice.bye);
+    };
+  }, [talkingNpcId]);
   /** Closes every plaza window at once, without their close animations. */
   const closeAllWindows = () => {
     setInitialLook(undefined);

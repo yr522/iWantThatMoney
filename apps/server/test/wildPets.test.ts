@@ -67,7 +67,7 @@ describe('wild pets in memory', () => {
     assert.equal(wild.getSnapshot(1, FIELD, 5).length, CFG.initialCount, 'same room on the second call');
     assert.equal(wild.getSnapshot(2, FIELD, 0).length, CFG.initialCount);
     assert.equal(wild.roomCount(), 2);
-    assert.deepEqual(wild.getSnapshot(1, 'solaris_farm', 0), []);
+    assert.deepEqual(wild.getSnapshot(1, 'solaris_farm', 0).map(p => p.species), ['hamster','hamster','hamster']);
   });
 
   it('roams only inside its zone, waypoint after waypoint, and is told as moves', () => {
@@ -124,16 +124,18 @@ describe('wild pets in memory', () => {
     const fields = (Object.values(FIELD_MAPS) as FieldMapDef[]).filter((m) => m.wildPets);
     assert.equal(wild.roomCount(), (fields.length - 1) * PLAZA_CHANNELS + 1, 'the ranch is one for every channel');
     const first = new Set(wild.getSnapshot(3, FIELD, 0).map((p) => p.id));
-    let collie = 0;
+    let collie = 0, corgi = 0;
     const end = 10 * 60 * 60_000;
     for (let t = 1000; t <= end; t += 1000) {
       assert.deepEqual(wild.tick(t, nobody), []);
-      collie += wild.getSnapshot(1, 'solaris_ranch', t).length;
+      const dog = wild.getSnapshot(1, 'solaris_ranch', t)[0]?.species;
+      if (dog === 'collie') collie++;
+      if (dog === 'corgi') corgi++;
     }
     const later = wild.getSnapshot(3, FIELD, end);
     assert.ok(later.length > 0 && !later.some((p) => first.has(p.id)), 'others by now');
     const share = collie / (end / 1000);
-    assert.ok(share > 0.25 && share < 0.5, `a collie is there ${share} of the time`);
+    assert.ok(corgi > 0 && corgi < collie && share > 0.45 && share < 0.8, `a collie is there ${share} of the time`);
     // Whoever comes in does not see them all set off at once.
     const seen = new Set([wildPetRoomKey(3, FIELD)]);
     assert.ok(wild.tick(end + 100, seen).filter((e) => e.kind === 'move').length < later.length);
@@ -337,6 +339,14 @@ describe('stored pets', () => {
   after(async () => {
     await server?.stop();
     await pg?.stop();
+  });
+
+  it('persists each new species with its correct coat', async () => {
+    const a = await player('새친구');
+    const pets = [{ species: 'hamster', color: 'pearl' }, { species: 'tanuki', color: 'ash' }, { species: 'corgi', color: 'fawn' }] as const;
+    for (const pet of pets) assert.ok(await insertTamedPet(server.db, a.id, a.playId, pet));
+    const saved = await getPetsOf(server.db, a.id);
+    for (const p of pets) assert.ok(saved.some(s => s.species === p.species && s.color === p.color));
   });
 
   it('keeps three pets, switches companions and reuses a released slot', async () => {

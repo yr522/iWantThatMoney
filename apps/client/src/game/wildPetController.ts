@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import {
-  pickPetColor, PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  pickPetColor, pickWildSpecies, PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
   gatherTimingZone, judgeGatherTiming, pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, rollGatherTargetCenter,
   WILD_PET_LEAVE_GRACE_MS, sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs, wildPetStayMs,
   type FieldWildPetConfig, type PetColorId, type PetSpeciesId, type WildPetState, type WildPetZoneDef,
@@ -526,7 +526,7 @@ export class WildPetController {
       if (!visible) continue;
       const mine = this.session?.petId === v.state.id;
       const happy = mine && (this.session?.step === 'petting' || this.session?.step === 'taming');
-      v.mesh.geometry = this.frames.get(v.state.species, v.state.color, happy, false);
+      v.mesh.geometry = this.frames.get(v.state.species, v.state.color, happy, false, v.lift > 0.5);
       const y = this.o.ground(v.x, v.z);
       const jump = v.bounce > 0 ? Math.sin((1 - v.bounce / BOUNCE_S) * Math.PI) * 0.08 : 0;
       const h = petHeight(v.state.species);
@@ -673,7 +673,7 @@ export class WildPetController {
   }
 
   private demoSpawn(zone: WildPetZoneDef) {
-    const species = zone.species[Math.floor(Math.random() * zone.species.length)] ?? 'squirrel';
+    const species = pickWildSpecies(zone, Math.random);
     const at = pickPointInZone(zone, Math.random, WILD_PET_PICK_MARGIN);
     const now = performance.now();
     const id = `demo-${++this.demoSeq}`;

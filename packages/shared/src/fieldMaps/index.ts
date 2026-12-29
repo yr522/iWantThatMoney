@@ -97,7 +97,8 @@ export const SOLARIS_LUMBER: FieldMapDef = {
   mining: gathering('logging', lumber.parts),
   wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, staySec: [240, 480], zones: lumber.parts.wildPetZones },
 };
-export const SOLARIS_FARM: FieldMapDef = farm.map;
+export const SOLARIS_FARM: FieldMapDef = { ...farm.map,
+  wildPets: { maxTotal: 4, initialCount: 3, respawnCheckSec: 15, staySec: [240, 480], zones: farm.parts.wildPetZones } };
 export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_RANCH: FieldMapDef = {
   ...ranch.map,

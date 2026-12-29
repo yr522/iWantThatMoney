@@ -8,10 +8,10 @@
 import { floorIndexAt, type CompiledFieldLayout } from './fieldLayout.js';
 import type { CharacterProfile } from './types.js';
 
-export const PET_SPECIES_IDS = ['squirrel', 'fox', 'gecko', 'collie', 'frog', 'cat'] as const;
+export const PET_SPECIES_IDS = ['squirrel', 'fox', 'gecko', 'collie', 'frog', 'cat', 'hamster', 'corgi', 'tanuki'] as const;
 export type PetSpeciesId = (typeof PET_SPECIES_IDS)[number];
 
-export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray', 'red', 'brown', 'silver', 'black', 'amber', 'panda', 'leaf', 'ginger'] as const;
+export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray', 'red', 'brown', 'silver', 'black', 'amber', 'panda', 'leaf', 'ginger', 'honey', 'pearl', 'smoke', 'fawn', 'walnut', 'ash', 'snow'] as const;
 export type PetColorId = (typeof PET_COLOR_IDS)[number];
 
 /** Pets one character may keep. */
@@ -159,6 +159,23 @@ export const petGatherDamage = (temperament: PetTemperamentId | null | undefined
 export const PET_FAVORITE_BOND_MULTIPLIER = 2;
 
 export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
+  hamster: {
+    id: 'hamster', name: '햄스터', defaultName: '콩떡이', heightWorld: 0.72, aspect: 36 / 34, roamSpeed: 1.65,
+    colors: {
+      honey: { name: '꿀빛', hex: '#EFA84E' }, pearl: { name: '진주빛', hex: '#FFF5DD' },
+      smoke: { name: '잿빛', hex: '#9091AA' },
+    },
+    favoriteFoodIds: [],
+  },
+  corgi: single('corgi', '웰시코기', '식빵이', 0.95, 2, 'fawn', '황갈색 · 희귀', '#E89544'),
+  tanuki: {
+    id: 'tanuki', name: '너구리', defaultName: '구름이', heightWorld: 0.98, aspect: 36 / 34, roamSpeed: 1.55,
+    colors: {
+      walnut: { name: '호두색', hex: '#996547' }, ash: { name: '회갈색', hex: '#807882' },
+      snow: { name: '눈꽃색', hex: '#E9D9C8' },
+    },
+    favoriteFoodIds: [],
+  },
   fox: {
     id: 'fox', name: '여우', defaultName: '여울이', heightWorld: 0.94, aspect: 36 / 34, roamSpeed: 1.9,
     colors: {
@@ -168,7 +185,7 @@ export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
     favoriteFoodIds: [],
   },
   gecko: single('gecko', '동굴 게코', '꼬미', 0.76, 1.6, 'amber', '호박색', '#DC9C43'),
-  collie: single('collie', '보더콜리', '보리', 1.02, 2.1, 'panda', '흑백 · 희귀', '#363442'),
+  collie: single('collie', '보더콜리', '보리', 1.02, 2.1, 'panda', '흑백', '#363442'),
   frog: single('frog', '청개구리', '초록이', 0.64, 1.4, 'leaf', '연두색', '#82B751'),
   cat: single('cat', '고양이', '나비', 0.83, 1.7, 'ginger', '치즈태비', '#E99D4B'),
   squirrel: {
@@ -246,6 +263,8 @@ export interface WildPetZoneDef {
   x1: number;
   z1: number;
   species: readonly PetSpeciesId[];
+  /** For a pair, probability of the second species once this zone is selected. */
+  secondChance?: number;
   /** Wild pets this zone holds at most at once. */
   maxCount: number;
   /** Chance (0..1) per respawn check that a free zone gets a new one. */
@@ -622,6 +641,13 @@ export function walkPetState(pet: OwnedPet, gain: number): OwnedPet {
   return { ...pet, bondLevel, bondExp, rev: pet.rev + 1 };
 }
 
+/** The same species roll for the demo and the server, including initial spawns. */
+export function pickWildSpecies(zone: WildPetZoneDef, rng: () => number): PetSpeciesId {
+  const roll = rng();
+  if (zone.secondChance !== undefined) return zone.species[roll < zone.secondChance ? 1 : 0];
+  return zone.species[Math.min(zone.species.length - 1, Math.floor(roll * zone.species.length))];
+}
+
 /** A random point at least `margin` metres inside the zone. */
 export function pickPointInZone(zone: Pick<WildPetZoneDef, 'x0' | 'z0' | 'x1' | 'z1'>, rng: () => number, margin = 0.25): { x: number; z: number } {
   const m = Math.max(0, Math.min(margin, (zone.x1 - zone.x0) / 2, (zone.z1 - zone.z0) / 2));
@@ -793,6 +819,7 @@ export function validateWildPetZones(
     if (![z.x0, z.z0, z.x1, z.z1].every(Number.isFinite) || !(z.x1 - z.x0 >= 1) || !(z.z1 - z.z0 >= 1)) fail(`${where} (rectangle)`);
     if (!z.species.length || !z.species.every(isPetSpeciesId)) fail(`${where}.species`);
     if (!count(z.maxCount, 1)) fail(`${where}.maxCount`);
+    if (z.secondChance !== undefined && (z.species.length !== 2 || !(z.secondChance > 0 && z.secondChance < 1))) fail(where + '.secondChance');
     if (!(z.spawnChance > 0 && z.spawnChance <= 1)) fail(`${where}.spawnChance`);
     const height = groundSample((z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2).y;
     for (let x = z.x0; x <= z.x1 + 1e-9; x += ZONE_CHECK_STEP) {

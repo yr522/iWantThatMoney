@@ -349,6 +349,9 @@ export const characterPets = pgTable(
     check('character_pets_slot_check', sql`${t.slot} between 0 and 2`),
     check('character_pets_coat_check', sql`(
       (${t.species} = 'squirrel' and ${t.color} in ('chestnut','cream','gray')) or
+      (${t.species} = 'hamster' and ${t.color} in ('honey','pearl','smoke')) or
+      (${t.species} = 'tanuki' and ${t.color} in ('walnut','ash','snow')) or
+      (${t.species} = 'corgi' and ${t.color} = 'fawn') or
       (${t.species} = 'fox' and ${t.color} in ('red','brown','silver','black')) or
       (${t.species}, ${t.color}) in (('gecko','amber'),('collie','panda'),('frog','leaf'),('cat','ginger'))
     )`),

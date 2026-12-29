@@ -733,8 +733,8 @@ export class PetFollowerController {
       f.nextHeart = HEART_EVERY_SEC;
       this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.95, f.z, 1, 0.24);
     }
-    f.mesh.geometry = this.frames.get(f.pet.species, f.pet.color, happy, true);
     const moving = f.state === 'hopping' || f.assist?.phase === 'approach';
+    f.mesh.geometry = this.frames.get(f.pet.species, f.pet.color, happy, true, moving && Math.abs(Math.sin(f.phase * Math.PI)) > 0.5);
     let liftM: number;
     let squash: number;
     let stretch: number;

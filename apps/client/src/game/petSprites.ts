@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { PET_COLOR_IDS, PET_SPECIES, type PetColorId, type PetSpeciesId } from '@moratorium/shared';
 import { RanchMarks } from './ranchSprites';
 
-export const PET_SPRITE_SHEET = './assets/pets/companions.webp';
+export const PET_SPRITE_SHEET = './assets/pets/companions-v2.webp';
 
 /** Layout of a sheet: one frame in dots, its columns, and the empty rows under the feet. */
-const frame = { src: PET_SPRITE_SHEET, w: 36, h: 34, cols: 4, pad: 1 };
+const frame = { src: PET_SPRITE_SHEET, w: 36, h: 34, cols: 6, pad: 1 };
 export const PET_SHEETS = {
   squirrel: frame, fox: frame, gecko: frame, collie: frame, frog: frame, cat: frame,
+  hamster: frame, corgi: frame, tanuki: frame,
 } satisfies Record<PetSpeciesId, typeof frame>;
 
 // Every coat occupies one unique row in the atlas, shared by the HUD and the field.
@@ -18,7 +19,7 @@ export function petRow(species: PetSpeciesId, color: PetColorId) {
 }
 
 /** Columns: idle, happy, and the same two with the ribbon a tamed pet wears. Rows follow PET_COLOR_IDS. */
-export const PET_COLS = { idle: 0, happy: 1, ribbonIdle: 2, ribbonHappy: 3 } as const;
+export const PET_COLS = { idle: 0, happy: 1, ribbonIdle: 2, ribbonHappy: 3, step: 4, ribbonStep: 5 } as const;
 
 /**
  * The hungry look, the same in the field and in the pet window (pet-modal.css): a dark purple shade from the head down,
@@ -76,12 +77,14 @@ export const petWidth = (species: PetSpeciesId) => PET_SPECIES[species].heightWo
 export class PetFrames {
   private readonly made = new Map<string, THREE.PlaneGeometry>();
 
-  get(species: PetSpeciesId, color: PetColorId, happy: boolean, ribbon: boolean): THREE.PlaneGeometry {
-    const key = `${species}/${color}/${happy ? 1 : 0}/${ribbon ? 1 : 0}`;
+  get(species: PetSpeciesId, color: PetColorId, happy: boolean, ribbon: boolean, step = false): THREE.PlaneGeometry {
+    const col = happy ? (ribbon ? PET_COLS.ribbonHappy : PET_COLS.happy)
+      : step ? (ribbon ? PET_COLS.ribbonStep : PET_COLS.step)
+      : ribbon ? PET_COLS.ribbonIdle : PET_COLS.idle;
+    const key = `${species}/${color}/${col}`;
     let geo = this.made.get(key);
     if (!geo) {
       const sheet = PET_SHEETS[species];
-      const col = ribbon ? (happy ? PET_COLS.ribbonHappy : PET_COLS.ribbonIdle) : happy ? PET_COLS.happy : PET_COLS.idle;
       const row = petRow(species, color);
       geo = new THREE.PlaneGeometry(1, 1);
       const uv = geo.attributes.uv as THREE.BufferAttribute;

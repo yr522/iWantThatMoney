@@ -10,7 +10,7 @@
  */
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, pickPetColor, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  FIELD_MAPS, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, pickPetColor, pickWildSpecies, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
   pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, sampleWildPetPosition, wildPetHomeZoneTest, wildPetRestMs, wildPetStayMs,
   type FieldMapDef, type FieldMapId, type FieldWildPetConfig, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
@@ -70,11 +70,10 @@ export function createWildPets({ rng = Math.random, maps, fields = everyField(),
   let seq = 0;
   const mapOf = (fieldId: FieldMapId): FieldMapDef => maps?.[fieldId] ?? FIELD_MAPS[fieldId];
   const configOf = (fieldId: FieldMapId): FieldWildPetConfig | undefined => mapOf(fieldId).wildPets;
-  const pickOf = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rng() * list.length))];
 
   function spawn(room: Room, cfg: FieldWildPetConfig, zone: WildPetZoneDef, nowMs: number): ServerPet {
     const at = pickPointInZone(zone, rng, WILD_PET_PICK_MARGIN);
-    const species = pickOf(zone.species);
+    const species = pickWildSpecies(zone, rng);
     const pet: ServerPet = {
       id: `wp${++seq}`,
       species,

@@ -126,9 +126,13 @@ const coats = [
   ['fox', ['#48262a','#6e3825','#9a5432','#bf7950','#d99c69']],
   ['fox', ['#41435f','#697087','#99abc2','#cad6e3','#e8eef4']],
   ['fox', ink], ['gecko', tabby], ['collie', ink], ['frog', leaf], ['cat', tabby],
+  ['hamster', tabby], ['hamster', ivory], ['hamster', COATS[2].fur],
+  ['corgi', tabby],
+  ['tanuki', COATS[0].tail], ['tanuki', ['#403239','#594c53','#786b70','#a59995','#cbbdb1']],
+  ['tanuki', ['#907572','#ae9486','#d3bfae','#f1e1d3','#fffbec']],
 ];
 
-function companion([kind, fur], { happy, ribbon }) {
+function companion([kind, fur], { happy, ribbon, step = false }) {
   const s = new Sprite(36, 34);
   const eye = (x, y, size = 1) => {
     if (happy) {
@@ -140,7 +144,75 @@ function companion([kind, fur], { happy, ribbon }) {
     }
   };
   let bowX = 22, bowY = 23;
-  if (kind === 'frog') {
+  if (kind === 'hamster') {
+    bowX = 19; bowY = 25;
+    s.oval(ivory, 7, 26, 2.2, 2);
+    s.oval(fur, 17, 24, 9.5, 7.5);
+    s.oval(ivory, 20, 25, 6.4, 6);
+    for (const side of [-1, 1]) {
+      const x = 20 + side * 7;
+      s.oval(fur, x, 11, 3.6, 3.8);
+      s.oval(INNER_EAR, x, 11, 2, 2);
+      s.oval(INNER_EAR, 18 + side * (step ? 8 : 5), step ? 29 : 31, 2.5, 1.4);
+      s.oval(fur, 19 + side * 5, step ? 23 : 26, 1.9, 2.2);
+    }
+    const head = s.oval(fur, 20, 18, 10, 8);
+    s.patch(head, ivory, (x,y) => y > 20 || Math.abs(x-22) < (y-11)*.31);
+    for (const x of [14,27]) {
+      s.oval(ivory, x, 21, 4.4, 3.6);
+      s.dot(BLUSH,[x-1,21],[x,21],[x+1,21]);
+    }
+    eye(17,17); eye(26,17);
+    s.dot(NOSE,[21,20],[22,20],[21,21],[20,22],[22,22],[23,22]);
+  } else if (kind === 'corgi') {
+    bowX = 20; bowY = 24;
+    s.oval(ivory,5,19,3,3);
+    s.oval(fur,14,23,11.5,6.5);
+    s.oval(ivory,20,24,6,5.5);
+    for (const x of [7,12,20,25]) {
+      const toe = x + (step ? (x === 7 || x === 20 ? -3 : 3) : 0);
+      s.limb(fur,x,26,toe,30,2.3,1.7);
+      s.oval(ivory,toe+.5,step ? 30 : 31,2.3,1.45);
+    }
+    for (const x of [16,28]) {
+      const tip = x + (x===16 ? -3 : 3);
+      s.limb(fur,x,12,tip,4,4.6,1.7);
+      s.limb(INNER_EAR,x,11,tip,6,2.6,.85);
+    }
+    const head = s.oval(fur,22,15,10,8.6);
+    s.patch(head,ivory,(x,y)=>Math.abs(x-24)<1+(y-9)*.22 || y>17+Math.cos(x*.6));
+    s.oval(ivory,26,19,6.5,3.3);
+    s.oval([NOSE],25,21,2.6,1.5);
+    s.oval([BLUSH],25,22,1.6,1.7);
+    eye(19,14); eye(28,14);
+    s.oval([EYE],26,18,2,1.4);
+  } else if (kind === 'tanuki') {
+    bowX = 21; bowY = 24;
+    const mask = ['#201922','#36252c','#503b3c','#644749'];
+    const tail = s.oval(fur,8,step ? 19 : 23,5,8,{turn:-.62});
+    s.patch(tail,mask,(x,y)=>x+y<(step ? 22 : 26));
+    s.oval(fur,17,24,10,7.5);
+    s.oval(ivory,21,25,5.6,5.5);
+    for (const x of [13,22,26]) {
+      const toe = x + (step ? (x===26 ? 3 : -3) : 0);
+      s.limb(mask,x,27,toe,31,2.2,1.6);
+      s.oval(mask,toe+1,31,2.2,1.25);
+    }
+    for (const x of [15,29]) {
+      s.oval(mask,x,9,3.8,4.3);
+      s.oval(INNER_EAR,x,9,1.9,2);
+    }
+    const head = s.oval(fur,22,16,11.2,8.5);
+    s.patch(head,ivory,(x,y)=>y>17+Math.cos(x*.5));
+    for (const x of [18,28]) {
+      s.oval(mask,x,16,5.1,3.8,{turn:x===18?-.38:.38});
+      s.dot(ivory[3],[x-1,12],[x,12]);
+      eye(x,15);
+    }
+    s.oval(ivory,24,20,4.6,3);
+    s.oval([EYE],25,19,1.9,1.4);
+    s.dot(NOSE,[24,21],[25,21]);
+  } else if (kind === 'frog') {
     bowX = 19; bowY = 26;
     s.oval(fur,19,25,9,7);
     s.oval(ivory,21,26,6,5);
@@ -224,14 +296,16 @@ function companion([kind, fur], { happy, ribbon }) {
   return s.pixels('#2f2226');
 }
 
-const POSES = [{ happy: false, ribbon: false }, { happy: true, ribbon: false }, { happy: false, ribbon: true }, { happy: true, ribbon: true }];
+const IDLE_POSES = [{ happy: false, ribbon: false }, { happy: true, ribbon: false }, { happy: false, ribbon: true }, { happy: true, ribbon: true }];
+// New species stride on the upward hop. Older rows repeat the standing sprite.
+const POSES = [...IDLE_POSES, { step: true, happy: false, ribbon: false }, { step: true, happy: false, ribbon: true }];
 const [W, H] = [36, 34];
 mkdirSync(OUT, { recursive: true });
 const layers = COATS.flatMap((coat, row) => POSES.map((pose, col) => ({ input: squirrel(coat, pose), raw: { width: W, height: H, channels: 4 }, left: col * W, top: row * H })));
-await sharp({ create: { width: W * POSES.length, height: H * COATS.length, channels: 4, background: '#00000000' } }).composite(layers).png().toFile(path.join(OUT, 'squirrel.png'));
+await sharp({ create: { width: W * 4, height: H * COATS.length, channels: 4, background: '#00000000' } }).composite(layers.filter(l => l.left < W*4)).png().toFile(path.join(OUT, 'squirrel.png'));
 const extra = coats.flatMap((coat, i) => POSES.map((pose, col) => ({
   input: companion(coat, pose), raw: { width: W, height: H, channels: 4 }, left: col*W, top: (COATS.length+i)*H,
 })));
 await sharp({ create: { width: W*POSES.length, height: H*(COATS.length+coats.length), channels: 4, background: '#00000000' } })
-  .composite([...layers, ...extra]).png().toFile(path.join(OUT, 'companions.png'));
-console.log('pets/companions.png written');
+  .composite([...layers, ...extra]).png().toFile(path.join(OUT, 'companions-v2.png'));
+console.log('pets/companions-v2.png written');

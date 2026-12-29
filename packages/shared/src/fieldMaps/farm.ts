@@ -7,6 +7,12 @@ export const FARM_LAYOUT: FieldLayoutDef = {
       // 서북쪽에서 비스듬히 들어오는 금빛 햇살. 큰 구름 그림자가 개울을 가로질러 천천히 흐른다. 그늘은 시원한 청록색으로 유지하고 풍차 날개와 밀짚, 온실 유리에는 밝은 금색 테두리광을 준다. 개울의 반사광은 인접한 풀밭까지 번진다.
       id: 'f1', name: '볕나루 농장 마을', originX: -44, originZ: -34, w: 92, d: 88, wall: 'hedge', ground: 'grass',
       mood: { sky: '#A9D9F2', fog: '#FFEAC1', ambient: '#AEC4C5', key: '#FFE19A', keyStrength: 0.92 },
+      wildPetZones: [
+        { id: 'farm_west', x0: -21, z0: -4, x1: -17, z1: -1, species: ['hamster'], maxCount: 1, spawnChance: 0.8 },
+        { id: 'farm_south', x0: -7, z0: 18, x1: -3, z1: 21, species: ['hamster'], maxCount: 1, spawnChance: 0.8 },
+        { id: 'farm_north', x0: 3, z0: -24, x1: 7, z1: -21, species: ['hamster'], maxCount: 1, spawnChance: 0.8 },
+        { id: 'farm_green', x0: -32, z0: 17, x1: -29, z1: 20, species: ['hamster'], maxCount: 1, spawnChance: 0.8 },
+      ],
       carve: [
         { t: 'rect', x0: -13, z0: -29, x1: -1, z1: -17, tile: 'cobble' },
         { t: 'rect', x0: -21, z0: -25, x1: -10, z1: -20, tile: 'dirt_road' },

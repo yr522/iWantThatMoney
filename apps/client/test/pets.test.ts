@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
-  PET_SPECIES, PET_COLOR_IDS, pickPetColor, floorIndexAt, FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FAVORITE_BOND_MULTIPLIER, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
+  PET_SPECIES, PET_COLOR_IDS, pickPetColor, pickWildSpecies, floorIndexAt, FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FAVORITE_BOND_MULTIPLIER, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
   PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_HUNGRY_THRESHOLD,
   PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf, adoptServerPet, applyPetBondExp, applyPetUpdate, createStarterProfile, bondExpForFullnessGain,
   drainPetFullness, evaluatePetFullness, feedPetState, isPetFavoriteFood, isPetHungry, maxPetBondExp, ownedPetFoods, petFoodCount, petFoodOf, petFoodSpendPatch, petHungryAtOf,
@@ -245,9 +245,9 @@ test('pet foods: only edible things, one fullness per made stage, and they come 
     ['salt', 'starBerries', 'sun_koi', 'artisan_cheese', 'food_stew', 'food_carrot_stew']);
 });
 
-test('the pet atlas has a unique row per coat and four frames, with black foxes in the last 5%', () => {
-  const png = readFileSync(new URL('../../../assets/game-source/pets/companions.png', import.meta.url));
-  assert.equal(png.readUInt32BE(16), 36 * 4);
+test('the pet atlas has a unique row per coat and six frames, with black foxes in the last 5%', () => {
+  const png = readFileSync(new URL('../../../assets/game-source/pets/companions-v2.png', import.meta.url));
+  assert.equal(png.readUInt32BE(16), 36 * 6);
   assert.equal(png.readUInt32BE(20), 34 * PET_COLOR_IDS.length);
   assert.deepEqual(Object.values(PET_SPECIES).flatMap((p) => Object.keys(p.colors)).sort(), [...PET_COLOR_IDS].sort());
   assert.deepEqual([0, .4, .75, .94999, .95].map((n) => pickPetColor('fox', () => n)), ['red','brown','silver','silver','black']);
@@ -268,6 +268,16 @@ test('each pet has several zones, geckos stay on the first floor and only one co
   const ranch = (FIELD_MAPS.solaris_ranch as FieldMapDef).wildPets!;
   assert.equal(ranch.maxTotal, 1);
   assert.equal(ranch.initialCount, 0);
+  for (const zone of ranch.zones) {
+    assert.equal(pickWildSpecies(zone, () => 0.149), 'corgi');
+    assert.equal(pickWildSpecies(zone, () => 0.15), 'collie');
+  }
+  const dens = (FIELD_MAPS.solaris_lumber as FieldMapDef).wildPets!.zones.filter(z => z.species.includes('fox'));
+  assert.equal(dens.length, 3);
+  for (const zone of dens) {
+    assert.equal(pickWildSpecies(zone, () => 0.079), 'fox');
+    assert.equal(pickWildSpecies(zone, () => 0.08), 'tanuki');
+  }
 });
 
 test('wild pet zones of the lumber yard are clear and flat; broken ones are refused', () => {

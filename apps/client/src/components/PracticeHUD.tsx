@@ -20,6 +20,9 @@ interface Props {
   onMoveDir: (dx: number, dy: number) => void;
   onFlipFacing: () => void;
   onSkill: (index: number) => void;
+  onBasicAttack: () => void;
+  onDash: () => void;
+  onSwapBench: () => void;
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
   onReset: () => void;
@@ -59,6 +62,9 @@ export const PracticeHUD: React.FC<Props> = ({
   onMoveDir,
   onFlipFacing,
   onSkill,
+  onBasicAttack,
+  onDash,
+  onSwapBench,
   onToggleNoCooldown,
   onToggleShowHitboxes,
   onReset,
@@ -176,6 +182,14 @@ export const PracticeHUD: React.FC<Props> = ({
           </div>
         </div>
 
+        {hud.keyLabels && (
+          <div className="hidden md:flex justify-center">
+            <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#EADFC6] whitespace-nowrap">
+              WASD 이동 · 마우스 조준 · 좌클릭 공격(꾹) · Space 대시 · 스킬 Q E R F · 궁극기 C
+            </div>
+          </div>
+        )}
+
         {hud.lastSkillName && (
           <div className="flex justify-center">
             <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#E9D5FF] whitespace-nowrap">
@@ -229,6 +243,21 @@ export const PracticeHUD: React.FC<Props> = ({
 
       {/* ================= BOTTOM-RIGHT: 6-SKILL MOBILE PAD (3x2) ================= */}
       <div className="pointer-events-auto absolute right-3 md:right-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 z-30">
+        {hud.keyLabels && (
+          <div className="flex justify-end gap-1.5 mb-1.5">
+            {hud.benchName && (
+              <button type="button" onClick={onSwapBench} className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-[#EADFC6] cursor-pointer whitespace-nowrap">
+                F칸에 {shortSkillName(hud.benchName)} 넣기
+              </button>
+            )}
+            <button type="button" onClick={onDash} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
+              대시
+            </button>
+            <button type="button" onClick={onBasicAttack} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
+              공격
+            </button>
+          </div>
+        )}
         <div className="glass rounded-3xl p-2.5 grid grid-cols-3 gap-x-2.5 gap-y-3.5">
           {skills.map((sk, idx) => {
             if (!sk) return null;
@@ -237,7 +266,7 @@ export const PracticeHUD: React.FC<Props> = ({
             const ratio = cd > 0 ? Math.min(1, cd / maxCd) : 0;
             const isReady = cd <= 0;
             const isUlt = sk.slotType === 'ultimate';
-            const keyLabel = KEY_LABELS[idx] ?? String(idx + 1);
+            const keyLabel = (hud.keyLabels ?? KEY_LABELS)[idx] ?? String(idx + 1);
             return (
               <div key={sk.id} className="relative flex flex-col items-center">
                 <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 w-4 h-4 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">

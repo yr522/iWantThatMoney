@@ -57,6 +57,10 @@ export interface PracticeHudSnapshot {
   lastSkillName: string | null;
   activeCutIn: SkillCutInData | null;
   facing: 1 | -1;
+  /** key shown on each skill button; absent = the 2D room's Z X C F G H */
+  keyLabels?: readonly string[];
+  /** 3D room: the skill that has no key right now */
+  benchName?: string | null;
 }
 
 interface PracticeDummy {

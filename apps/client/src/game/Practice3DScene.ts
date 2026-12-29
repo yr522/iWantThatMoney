@@ -6,6 +6,7 @@ import {
   ROAD_TOP_Y,
   STARTER_CLASSES,
   computeCharacterStats,
+  resolveLoadoutDefs,
   evaluateFieldCameraPose,
   FIELD_RUN_SPEED_MULT,
   isTargetInHitbox25D,
@@ -20,6 +21,7 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
+import { isRangedClass } from '../hunt/huntEngine';
 import type { PracticeHudSnapshot } from './PracticeScene';
 import {
   castSkill,
@@ -42,6 +44,8 @@ export interface PracticeSceneController {
   triggerSkill(index: number): void;
   triggerBasicAttack(): void;
   triggerDash(): void;
+  /** 3D room only: trade the last key slot with the skill that has no key. */
+  swapBenchSkill?(): void;
   toggleNoCooldown(): void;
   toggleShowHitboxes(): void;
   resetArena(): void;
@@ -66,8 +70,17 @@ const DASH_DIST = 140;
 const CUT_IN_SEC = 1.65;
 const HITBOX_FADE_SEC = 0.85;
 
-const PRACTICE_SKILL_CODES: readonly string[] = ['KeyZ', 'KeyX', 'KeyC', 'KeyF', 'KeyG', 'KeyH'];
-const PRACTICE_DIGIT_CODES: readonly string[] = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'];
+// Index = loadout slot (slot 2 is the ultimate), so the room follows the skill window's order.
+const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'KeyR', 'KeyF'];
+const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'R', 'F'];
+const SWAP_SLOT = 4;
+/** Every skill is open in the practice room. */
+const PRACTICE_LEVEL = 99;
+const BASIC_MELEE_OFFSET = 56;
+const BASIC_MELEE_RADIUS = 64;
+const BASIC_SHOT_SPEED = 620;
+const BASIC_SHOT_LIFE = 0.6;
+const SLASH_SEC = 0.16;
 
 const CAM_DEF: FieldCameraDef = {
   fov: 42,
@@ -220,6 +233,8 @@ interface Dummy3D {
 }
 
 interface Projectile3D {
+  /** ground-depth speed, for shots aimed up or down the floor */
+  groundVy: number;
   x: number;
   y: number;
   groundY: number;
@@ -252,7 +267,6 @@ interface FloatingDomText {
 }
 
 export class Practice3DScene implements PracticeSceneController {
-  private readonly skills: ClassSkillDef[];
   private readonly atk: number;
   private readonly maxHp: number;
   private readonly crowd = new CrowdControl();
@@ -296,6 +310,9 @@ export class Practice3DScene implements PracticeSceneController {
   private floatingTexts: FloatingDomText[] = [];
   private lanterns: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number }> = [];
 
+  private skills: (ClassSkillDef | null)[];
+  private benched: ClassSkillDef | null;
+  private benchCooldown = 0;
   private cooldowns: number[];
   private noCooldown = false;
   private showHitboxes = false;
@@ -306,6 +323,17 @@ export class Practice3DScene implements PracticeSceneController {
   private cutInSeq = 0;
 
   private keys = new Set<string>();
+  /** last mouse position over the canvas (css px); null until a mouse is used, so touch keeps facing the way it walks */
+  private mouse: { x: number; y: number } | null = null;
+  private attackHeld = false;
+  private aim = { x: SPAWN_X + 200, y: SPAWN_Y };
+  private reticle!: THREE.Mesh;
+  private slash!: THREE.Mesh;
+  private slashTimer = 0;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly groundHit = new THREE.Vector3();
   private readonly runInput = new DoubleTapRunController();
   private virtualDir = { x: 0, y: 0 };
   private hudEmitTimer = 0;
@@ -323,7 +351,8 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly profile: CharacterProfile,
     private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
   ) {
-    this.skills = [...STARTER_CLASSES[profile.classId].skills];
+    this.skills = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
+    this.benched = STARTER_CLASSES[profile.classId].skills.find((d) => !this.skills.some((s) => s?.id === d.id)) ?? null;
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
     this.atk = Math.max(120, stats.atk);
@@ -454,12 +483,15 @@ export class Practice3DScene implements PracticeSceneController {
     this.buildEnvironment();
     this.buildPlayer();
     this.buildDummies();
+    this.buildAimMarks();
     this.updateCamera(true);
     this.emitHud();
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.releaseKeys);
+    window.addEventListener('pointerup', this.handleMouseUp);
+    this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
@@ -696,6 +728,55 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
+  private buildAimMarks() {
+    const flat = (geo: THREE.BufferGeometry, color: number, opacity: number) => {
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+      );
+      mesh.visible = false;
+      mesh.userData.noVfxDepth = true;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.reticle = flat(new THREE.RingGeometry(0.2, 0.27, 24), 0xf4f1ea, 0.7);
+    this.slash = flat(new THREE.RingGeometry(1.5, 2.5, 24, 1, -Math.PI / 3, (Math.PI * 2) / 3), 0xfff1c4, 0.8);
+  }
+
+  /** Where the mouse ray meets the floor, in combat coordinates. Redone each frame because the camera follows. */
+  private updateAim() {
+    if (!this.mouse) return;
+    this.pointerNdc.set((this.mouse.x / this.cssW) * 2 - 1, 1 - (this.mouse.y / this.cssH) * 2);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.groundHit)) return;
+    this.aim.x = this.groundHit.x / WORLD_SCALE + ORIGIN_X;
+    this.aim.y = this.groundHit.z / (WORLD_SCALE * Z_STRETCH) + ORIGIN_Z;
+    if (Math.abs(this.aim.x - this.playerX) > 6) this.facing = this.aim.x > this.playerX ? 1 : -1;
+  }
+
+  /** Unit vector from the player to the mouse on the floor (depth weighted like the hit tests); facing without a mouse. */
+  private aimDirection(): { x: number; y: number } {
+    if (this.mouse) {
+      const dx = this.aim.x - this.playerX;
+      const dy = (this.aim.y - this.playerY) * Z_STRETCH;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) return { x: dx / len, y: dy / len };
+    }
+    return { x: this.facing, y: 0 };
+  }
+
+  private movementInput(): { x: number; y: number } {
+    let x = this.virtualDir.x;
+    let y = this.virtualDir.y;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) x -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) x += 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) y -= 1;
+    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) y += 1;
+    const len = Math.hypot(x, y);
+    return len > 1 ? { x: x / len, y: y / len } : { x, y };
+  }
+
   private renderMarkPipsDom(el: HTMLDivElement, markId: string, stacks: number) {
     el.innerHTML = '';
     const n = Math.max(0, Math.min(3, stacks));
@@ -746,7 +827,7 @@ export class Practice3DScene implements PracticeSceneController {
     audioManager.playHit();
   }
 
-  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts) {
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { groundVy?: number }) {
     let mesh: THREE.Mesh | undefined;
     if (!opts?.vfxId) {
       mesh = new THREE.Mesh(
@@ -761,6 +842,7 @@ export class Practice3DScene implements PracticeSceneController {
       x,
       y,
       groundY: opts?.groundY ?? this.playerY,
+      groundVy: opts?.groundVy ?? 0,
       vx,
       vy,
       dmg,
@@ -917,6 +999,7 @@ export class Practice3DScene implements PracticeSceneController {
     if ((this.cooldowns[index] ?? 0) > 0) return;
     if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
 
+    this.updateAim();
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
     this.lastSkillName = def.name;
@@ -936,29 +1019,89 @@ export class Practice3DScene implements PracticeSceneController {
       };
     }
 
-    castSkill(def, this.host, this.skillRt);
+    const frontZone = def.kind === 'zone' && def.fx?.zone?.at === 'front' ? def.fx.zone : null;
+    if (frontZone && this.mouse) this.castAtAim(def, frontZone.frontOffset ?? 120);
+    else castSkill(def, this.host, this.skillRt);
+    this.emitHud();
+  }
+
+  /** A placed skill lands under the mouse, no farther than the skill's range. */
+  private castAtAim(def: ClassSkillDef, frontOffset: number) {
+    const dx = this.aim.x - this.playerX;
+    const dy = (this.aim.y - this.playerY) * Z_STRETCH;
+    const scale = Math.min(1, def.range / Math.max(1, Math.hypot(dx, dy)));
+    const x = this.playerX + dx * scale;
+    const y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.playerY + (dy * scale) / Z_STRETCH));
+    const player = this.host.player;
+    this.host.player = () => ({ x: x - this.facing * frontOffset, y, facing: this.facing });
+    try {
+      castSkill(def, this.host, this.skillRt);
+    } finally {
+      this.host.player = player;
+    }
+  }
+
+  public swapBenchSkill() {
+    if (!this.benched) return;
+    const out = this.skills[SWAP_SLOT];
+    this.skills[SWAP_SLOT] = this.benched;
+    this.benched = out;
+    [this.cooldowns[SWAP_SLOT], this.benchCooldown] = [this.benchCooldown, this.cooldowns[SWAP_SLOT]];
     this.emitHud();
   }
 
   public triggerBasicAttack() {
-    if (this.basicCd > 0) return;
+    if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
+    this.updateAim();
     this.basicCd = 0.36;
     this.attackAnim = 0.18;
-    const ox = this.playerX + this.facing * 56;
-    this.host.hitInRadius(ox, this.playerY, 64, Math.round(this.atk * 0.7), false);
-    audioManager.playSlash();
+    const dir = this.aimDirection();
+    const dmg = Math.round(this.atk * 0.7);
+    if (isRangedClass(this.profile.classId)) {
+      const vy = (dir.y * BASIC_SHOT_SPEED) / Z_STRETCH;
+      this.spawnProjectile(this.playerX + dir.x * 28, this.playerY, dir.x * BASIC_SHOT_SPEED, 0, dmg, 0x7cc6fe, {
+        groundY: this.playerY,
+        groundVy: vy,
+        life: BASIC_SHOT_LIFE,
+        halfZ: 20,
+      });
+      audioManager.playMagic();
+    } else {
+      this.host.hitInRadius(
+        this.playerX + dir.x * BASIC_MELEE_OFFSET,
+        this.playerY + (dir.y * BASIC_MELEE_OFFSET) / Z_STRETCH,
+        BASIC_MELEE_RADIUS,
+        dmg,
+        false,
+      );
+      const pos = combatToWorld(this.playerX, this.playerY, 0.08);
+      this.slash.position.copy(pos);
+      this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
+      this.slash.visible = true;
+      this.slashTimer = SLASH_SEC;
+      audioManager.playSlash();
+    }
   }
 
+  /** Dashes the way you are walking; standing still, the way you face. */
   public triggerDash() {
     if (this.dashCd > 0) return;
     this.dashCd = 0.8;
-    this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + this.facing * DASH_DIST));
+    const move = this.movementInput();
+    const len = Math.hypot(move.x, move.y);
+    const ux = len > 0.08 ? move.x / len : this.facing;
+    const uy = len > 0.08 ? move.y / len : 0;
+    this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + ux * DASH_DIST));
+    this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + (uy * DASH_DIST) / Z_STRETCH));
     this.invulnTimer = Math.max(this.invulnTimer, 0.25);
   }
 
   public toggleNoCooldown() {
     this.noCooldown = !this.noCooldown;
-    if (this.noCooldown) this.cooldowns = this.skills.map(() => 0);
+    if (this.noCooldown) {
+      this.cooldowns = this.skills.map(() => 0);
+      this.benchCooldown = 0;
+    }
     this.emitHud();
   }
 
@@ -975,6 +1118,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.totalDamage = 0;
     this.lastSkillName = null;
     this.cooldowns = this.skills.map(() => 0);
+    this.benchCooldown = 0;
+    this.attackHeld = false;
     this.activeCutIn = null;
     this.cutInTimer = 0;
     this.skillRt.clear();
@@ -1034,18 +1179,8 @@ export class Practice3DScene implements PracticeSceneController {
     if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
 
     const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
-    if (skillIdx >= 0) {
-      this.triggerSkill(skillIdx);
-      return;
-    }
-    const digitIdx = PRACTICE_DIGIT_CODES.indexOf(e.code);
-    if (digitIdx >= 0) {
-      this.triggerSkill(digitIdx);
-      return;
-    }
-    if (e.code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
-    else if ((COMBAT_KEYS.DASH_CODES as readonly string[]).includes(e.code)) this.triggerDash();
-    else if (e.code === 'KeyR') this.resetArena();
+    if (skillIdx >= 0) this.triggerSkill(skillIdx);
+    else if ((COMBAT_KEYS.DASH_CODES as readonly string[]).includes(e.code) && !e.repeat) this.triggerDash();
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
@@ -1058,6 +1193,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.runInput.reset();
     this.virtualDir.x = 0;
     this.virtualDir.y = 0;
+    this.attackHeld = false;
     this.activePointers.clear();
   };
 
@@ -1066,7 +1202,27 @@ export class Practice3DScene implements PracticeSceneController {
     this.camDist = Math.max(CAM_DEF.minDist, Math.min(CAM_DEF.maxDist, this.camDist + e.deltaY * 0.01));
   };
 
+  private readonly handleContextMenu = (e: Event) => e.preventDefault();
+
+  private readonly handleMouseUp = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button === 0) this.attackHeld = false;
+  };
+
+  private trackMouse(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
   private readonly handlePointerDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') {
+      this.trackMouse(e);
+      if (e.button === 0) {
+        this.attackHeld = true;
+        this.triggerBasicAttack();
+      }
+      return;
+    }
+    this.mouse = null;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.activePointers.size === 2) {
       const [a, b] = Array.from(this.activePointers.values());
@@ -1076,6 +1232,10 @@ export class Practice3DScene implements PracticeSceneController {
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') {
+      this.trackMouse(e);
+      return;
+    }
     if (!this.activePointers.has(e.pointerId)) return;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.activePointers.size === 2 && this.pinchStartDist > 10) {
@@ -1113,6 +1273,7 @@ export class Practice3DScene implements PracticeSceneController {
   private step(dt: number) {
     const cdStep = dt * this.skillRt.cdHasteMult();
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
+    this.benchCooldown = Math.max(0, this.benchCooldown - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
@@ -1124,12 +1285,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     // Movement (rooted while channeling 피루엣 사격)
-    let mx = this.virtualDir.x;
-    let my = this.virtualDir.y;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) mx -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) mx += 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) my -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) my += 1;
+    let { x: mx, y: my } = this.movementInput();
     if (this.skillRt.isChanneling()) {
       mx = 0;
       my = 0;
@@ -1145,7 +1301,15 @@ export class Practice3DScene implements PracticeSceneController {
       const spdMult = this.skillRt.moveSpeedMult() * (isRunning ? FIELD_RUN_SPEED_MULT : 1);
       this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
       this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
-      if (Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
+      if (!this.mouse && Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
+    }
+    this.updateAim();
+    if (this.attackHeld) this.triggerBasicAttack();
+    this.reticle.visible = this.mouse !== null;
+    if (this.mouse) this.reticle.position.copy(combatToWorld(this.aim.x, this.aim.y, 0.07));
+    if (this.slashTimer > 0) {
+      this.slashTimer = Math.max(0, this.slashTimer - dt);
+      this.slash.visible = this.slashTimer > 0;
     }
 
     // Player visual
@@ -1176,6 +1340,7 @@ export class Practice3DScene implements PracticeSceneController {
       p.life -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      p.groundY += p.groundVy * dt;
       if (p.mesh) {
         const wp = combatToWorld(p.x, p.groundY, 1.0);
         p.mesh.position.copy(wp);
@@ -1344,7 +1509,9 @@ export class Practice3DScene implements PracticeSceneController {
   private emitHud() {
     this.onHudUpdate({
       className: STARTER_CLASSES[this.profile.classId].name,
-      skillIds: this.skills.map((s) => s.id),
+      skillIds: this.skills.map((s) => s?.id ?? ''),
+      keyLabels: PRACTICE_KEY_LABELS,
+      benchName: this.benched?.name ?? null,
       cooldowns: [...this.cooldowns],
       noCooldown: this.noCooldown,
       showHitboxes: this.showHitboxes,
@@ -1358,9 +1525,12 @@ export class Practice3DScene implements PracticeSceneController {
   public destroy() {
     this.destroyed = true;
     cancelAnimationFrame(this.rafId);
+    if (!this.renderer) return; // left before init(): nothing was built
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.releaseKeys);
+    window.removeEventListener('pointerup', this.handleMouseUp);
+    this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);

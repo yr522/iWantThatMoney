@@ -2,7 +2,7 @@
  * Stored pets (docs/40-pets.md). Taming happens over the plaza connection (wildPets.ts decides whether it counts);
  * renaming and letting a pet go are API writes of the tab that is playing.
  */
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_SPECIES, feedPetState, petFoodOf,
   petFoodSpendPatch, sanitizePetName,
@@ -29,15 +29,14 @@ export async function getPetsOf(db: Reader, characterId: string): Promise<OwnedP
     .select()
     .from(characterPets)
     .where(eq(characterPets.characterId, characterId))
-    .orderBy(characterPets.tamedAt)
+    .orderBy(desc(characterPets.following), characterPets.tamedAt, characterPets.id)
     .limit(MAX_OWNED_PETS);
   return rows.map(toPet);
 }
 
 /**
  * Stores a newly tamed pet for the character playing in `playId`. null when that is no longer so (deleted, replaced
- * by another tab) or the character already keeps one: the row is locked first, and the unique key decides between
- * two tames racing on two sockets, so neither a late tame nor a double one can ever be stored.
+ * by another tab) or all slots are full. The character lock serializes slot selection.
  */
 export function insertTamedPet(
   db: Database, characterId: string, playId: string, pet: { species: PetSpeciesId; color: PetColorId; name?: string },
@@ -51,13 +50,29 @@ export function insertTamedPet(
       .where(and(eq(characters.id, characterId), isNotNull(characters.accountId), eq(characters.activePlayId, playId)))
       .for('no key update');
     if (!owner) return null;
+    const occupied = await tx.select({ slot: characterPets.slot }).from(characterPets)
+      .where(eq(characterPets.characterId, characterId));
+    let slot = 0;
+    while (occupied.some((p) => p.slot === slot)) slot++;
+    if (slot >= MAX_OWNED_PETS) return null;
     const [row] = await tx
       .insert(characterPets)
       // Set here, not left to the column defaults, so a new pet always starts the same way as shared/pets.ts says.
-      .values({ characterId, species: pet.species, color: pet.color, name, fullness: PET_FULLNESS_INITIAL, fullnessAt: new Date(), bondLevel: 1, bondExp: 0, rev: 0 })
-      .onConflictDoNothing({ target: characterPets.characterId })
+      .values({ characterId, slot, following: occupied.length === 0, species: pet.species, color: pet.color, name, fullness: PET_FULLNESS_INITIAL, fullnessAt: new Date(), bondLevel: 1, bondExp: 0, rev: 0 })
+      .onConflictDoNothing()
       .returning();
     return row ? toPet(row) : null;
+  });
+}
+
+export function followOwnedPet(db: Database, token: string | undefined, req: { playId: string; petId: string }) {
+  return withActivePlay(db, token, req.playId, async (tx, character) => {
+    const rows = await tx.update(characterPets)
+      .set({ following: sql`${characterPets.id} = ${req.petId}::uuid`, rev: sql`${characterPets.rev} + 1` })
+      .where(eq(characterPets.characterId, character.id))
+      .returning({ id: characterPets.id });
+    if (!rows.some((p) => p.id === req.petId)) throw noPet();
+    return { characterId: character.id, pets: await getPetsOf(tx, character.id) };
   });
 }
 
@@ -80,14 +95,16 @@ export function renameOwnedPet(
 /** Lets the pet go back to the woods. Gone for good; the slot is free for a new one. */
 export function releaseOwnedPet(
   db: Database, token: string | undefined, req: { playId: string; petId: string },
-): Promise<{ characterId: string }> {
+): Promise<{ characterId: string; pets: OwnedPet[] }> {
   return withActivePlay(db, token, req.playId, async (tx, character) => {
     const gone = await tx
       .delete(characterPets)
       .where(and(eq(characterPets.id, req.petId), eq(characterPets.characterId, character.id)))
       .returning({ id: characterPets.id });
     if (!gone.length) throw noPet();
-    return { characterId: character.id };
+    const pets = await getPetsOf(tx, character.id);
+    if (pets.length) await tx.update(characterPets).set({ following: true }).where(eq(characterPets.id, pets[0].id));
+    return { characterId: character.id, pets };
   });
 }
 

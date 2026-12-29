@@ -98,7 +98,7 @@ export interface PlazaClientCallbacks {
    * Our own pet as stored when the server let us in (welcome): the whole truth after a reconnect, null when there is
    * none. Not called by a server that does not send it.
    */
-  onOwnPet?: (pet: OwnedPet | null) => void;
+  onOwnPets?: (pets: OwnedPet[]) => void;
   /** Someone around fed their pet: it hops for joy. */
   onPetFed?: (playerId: string, pet: ActivePetSnapshot) => void;
   /** How many people are in each channel, while watching. */
@@ -303,7 +303,7 @@ export class PlazaNetworkClient {
       this.arrive(data, meta);
       this.enterChannel(data, false, meta);
       for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
-      if ('ownPet' in data) this.cb.onOwnPet?.(sanitizeOwnedPets(data.ownPet ? [data.ownPet] : [])[0] ?? null);
+      if ('ownPets' in data || 'ownPet' in data) this.cb.onOwnPets?.(sanitizeOwnedPets(data.ownPets ?? [data.ownPet]));
       if (meta.fieldMode === 'field25d') {
         // In 2.5D mode never resend cached coords after welcome; adopt server `self`.
         this.position = '';
@@ -433,6 +433,8 @@ export class PlazaNetworkClient {
     } else if (data.type === 'wild_pet_tame_ok' && typeof data.fieldId === 'string' && typeof data.wildId === 'string') {
       const pet = sanitizeOwnedPets([data.pet])[0];
       if (pet) this.cb.onWildPet?.({ type: 'tame_ok', fieldId: data.fieldId, wildId: data.wildId, pet });
+    } else if (data.type === 'pet_roster' && Array.isArray(data.pets)) {
+      this.cb.onOwnPets?.(sanitizeOwnedPets(data.pets));
     } else if (data.type === 'pet_sync') {
       const pet = sanitizeOwnedPets([data.pet])[0];
       if (pet) this.cb.onPetSync?.(pet);

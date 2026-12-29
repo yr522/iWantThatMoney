@@ -47,7 +47,7 @@ describe('wild pets in memory', () => {
         return floorIndexAt(MAP.layout!, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2) === home;
       }), 'one on the floor people arrive on');
       for (const p of pets) {
-        assert.equal(p.species, 'squirrel');
+        assert.ok(zoneOf(p).species.includes(p.species));
         assert.ok(insideZone(p, p.toX, p.toZ));
         assert.equal(p.heldBy, null);
       }
@@ -60,7 +60,7 @@ describe('wild pets in memory', () => {
     assert.equal(wild.getSnapshot(1, FIELD, 5).length, CFG.initialCount, 'same room on the second call');
     assert.equal(wild.getSnapshot(2, FIELD, 0).length, CFG.initialCount);
     assert.equal(wild.roomCount(), 2);
-    assert.deepEqual(wild.getSnapshot(1, 'solaris_mine', 0), []);
+    assert.deepEqual(wild.getSnapshot(1, 'solaris_farm', 0), []);
   });
 
   it('roams only inside its zone, waypoint after waypoint, and is told as moves', () => {
@@ -263,7 +263,7 @@ describe('stored pets', () => {
     await pg?.stop();
   });
 
-  it('keeps one pet per character: a second tame is refused by the database', async () => {
+  it('keeps three pets, switches companions and reuses a released slot', async () => {
     const a = await player('펫주인');
     const first = await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'cream' });
     assert.equal(first?.name, '다람이');
@@ -271,9 +271,23 @@ describe('stored pets', () => {
       insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'gray' }),
       insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }),
     ]);
-    assert.equal(second, null);
-    assert.equal(third, null);
-    assert.deepEqual((await getPetsOf(server.db, a.id)).map((p) => p.color), ['cream']);
+    assert.ok(first && second && third);
+    const fourth = { species: 'fox', color: 'black' } as const;
+    assert.equal(await insertTamedPet(server.db, a.id, a.playId, fourth), null);
+    const body = { playId: a.playId, petId: second.id };
+    assert.equal((await call('/api/pet/follow', body, a.cookie)).status, 200);
+    assert.equal((await getPetsOf(server.db, a.id))[0].id, second.id);
+    const stranger = await player('옆집손님');
+    assert.equal((await call('/api/pet/follow', { ...body, playId: stranger.playId }, stranger.cookie)).body.error, 'no_pet');
+    const rename = await call('/api/pet/rename', { ...body, petId: third.id, name: '별이' }, a.cookie);
+    assert.equal(rename.status, 200);
+    const list = await getPetsOf(server.db, a.id);
+    assert.equal(list[0].id, second.id);
+    assert.equal(list.find((p) => p.id === third.id)?.name, '별이');
+    assert.equal((await call('/api/pet/release', body, a.cookie)).status, 200);
+    const race = await Promise.all([1,2].map(() => insertTamedPet(server.db, a.id, a.playId, fourth)));
+    assert.equal(race.filter(Boolean).length, 1);
+    assert.deepEqual((await getPetsOf(server.db, a.id)).map((p) => p.color), ['cream','chestnut','black']);
     await assert.rejects(server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${(await player('둘째')).id}, 'cat', 'cream', 'x')`));
   });
 

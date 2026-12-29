@@ -117,10 +117,10 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
       // Flat, open ground away from walls, water and slopes (docs/40-pets.md).
       wildPetZones: [
         { id: 'lumber_f1_village', x0: -26, z0: -23, x1: -19, z1: -18, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
-        { id: 'lumber_f1_sw_meadow', x0: -27, z0: 16, x1: -22, z1: 21, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
+        { id: 'lumber_f1_sw_meadow', x0: -27, z0: 16, x1: -22, z1: 21, species: ['fox'], maxCount: 1, spawnChance: 0.6 },
         { id: 'lumber_f1_mid_path', x0: -10, z0: -9, x1: -6, z1: -2, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
         { id: 'lumber_f1_east_north', x0: 15, z0: -19, x1: 19, z1: -15, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
-        { id: 'lumber_f1_east_south', x0: 15, z0: 15, x1: 19, z1: 21, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
+        { id: 'lumber_f1_east_south', x0: 15, z0: 15, x1: 19, z1: 21, species: ['fox'], maxCount: 1, spawnChance: 0.6 },
         { id: 'lumber_f1_se_glade', x0: 30, z0: 19, x1: 34, z1: 22, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
       ],
       props: [
@@ -287,7 +287,7 @@ export const LUMBER_LAYOUT: FieldLayoutDef = {
         { x0: 15, z0: -14, x1: 21, z1: -9, max: 2 },
       ],
       wildPetZones: [
-        { id: 'lumber_f2_north', x0: -3, z0: -18, x1: 3, z1: -14, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
+        { id: 'lumber_f2_north', x0: -3, z0: -18, x1: 3, z1: -14, species: ['fox'], maxCount: 1, spawnChance: 0.6 },
         { id: 'lumber_f2_east', x0: 18, z0: 11, x1: 22, z1: 16, species: ['squirrel'], maxCount: 1, spawnChance: 0.6 },
       ],
       props: [

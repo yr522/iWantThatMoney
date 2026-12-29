@@ -90,7 +90,8 @@ const ranch = lifeField({
   camera: { maxDist: 26, defaultDist: 16.5, pitchDeg: 37 },
 });
 
-export const SOLARIS_MINE: FieldMapDef = { ...mine.map, mining: gathering('mining', mine.parts) };
+export const SOLARIS_MINE: FieldMapDef = { ...mine.map,
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, zones: mine.parts.wildPetZones }, mining: gathering('mining', mine.parts) };
 export const SOLARIS_LUMBER: FieldMapDef = {
   ...lumber.map,
   mining: gathering('logging', lumber.parts),
@@ -100,10 +101,12 @@ export const SOLARIS_FARM: FieldMapDef = farm.map;
 export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_RANCH: FieldMapDef = {
   ...ranch.map,
+  wildPets: { maxTotal: 1, initialCount: 0, respawnCheckSec: 30, zones: ranch.parts.wildPetZones },
   npcs: [{ id: 'npc_haru', x: RANCH_AREA.keeper.x, z: RANCH_AREA.keeper.z, facing: 1 }],
 };
 export const SOLARIS_FISHING: FieldMapDef = {
   ...fishing.map,
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, zones: fishing.parts.wildPetZones },
   fishing: {
     waterfalls: FISHING_LAYOUT.floors.flatMap((f) => (f.waterfalls ?? []).map((w, n) => ({
       id: `${f.id}_falls_${n + 1}`, minX: w.x0 + f.originX, maxX: w.x1 + f.originX, z: w.z + f.originZ, topY: w.topY, bottomY: w.bottomY,

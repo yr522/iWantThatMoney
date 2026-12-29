@@ -1,5 +1,5 @@
 /**
- * Draws the pets as pixel art and writes one sheet per kind to assets/game-source/pets/.
+ * Draws the pets as pixel art and writes a shared atlas to assets/game-source/pets/.
  * Run `npm run draw:pets`, then `npm run images -- pets`.
  *
  * The squirrel sheet (36×34 frames, facing right) has one row per coat (chestnut, cream, gray) and four columns:
@@ -115,9 +115,123 @@ function squirrel(coat, { happy, ribbon }) {
   return s.pixels('#2f2226');
 }
 
+// The atlas follows PET_COLOR_IDS. Each coat has two expressions, with and without the bow.
+const ivory = ['#bd9176','#e6c4a1','#fff0d1','#fff9ee'];
+const ink = ['#161524','#292638','#434158','#66657b'];
+const rust = ['#763228','#ac4524','#df6125','#ff9639','#ffc164'];
+const tabby = ['#96451d','#c36925','#e69539','#ffc363','#ffdb89'];
+const leaf = ['#2c6343','#478b42','#7fbc40','#afde59','#daef90'];
+const coats = [
+  ['fox', rust],
+  ['fox', ['#48262a','#6e3825','#9a5432','#bf7950','#d99c69']],
+  ['fox', ['#41435f','#697087','#99abc2','#cad6e3','#e8eef4']],
+  ['fox', ink], ['gecko', tabby], ['collie', ink], ['frog', leaf], ['cat', tabby],
+];
+
+function companion([kind, fur], { happy, ribbon }) {
+  const s = new Sprite(36, 34);
+  const eye = (x, y, size = 1) => {
+    if (happy) {
+      smile(s, x, y);
+      s.dot(BLUSH, [x-2,y+3], [x-1,y+3]);
+    } else {
+      s.oval([EYE], x+.5,y+.5,1.45*size,1.9*size);
+      s.dot('#ffffff',[x,y-1]);
+    }
+  };
+  let bowX = 22, bowY = 23;
+  if (kind === 'frog') {
+    bowX = 19; bowY = 26;
+    s.oval(fur,19,25,9,7);
+    s.oval(ivory,21,26,6,5);
+    for (const x of [10,28]) {
+      s.oval(fur,x,27,4,4);
+      s.oval(leaf,x,31,5,1.3);
+    }
+    for (const x of [16,23]) s.limb(leaf,x,26,x-1,31,1.4,1.6);
+    s.oval(fur,19,19,12,6.5);
+    for (const x of [13,26]) {
+      s.oval(fur,x,14,4.7,5.4);
+      s.oval(ivory,x,14,3.5,3.8);
+      eye(x,14,1.4);
+    }
+    s.dot('#375530',[15,20],[16,21],[17,21],[18,21],[19,21],[20,21],[21,21],[22,21],[23,21],[24,20]);
+    s.dot(BLUSH,[10,20],[11,20],[27,20],[28,20]);
+  } else if (kind === 'gecko') {
+    bowX = 21; bowY = 25;
+    const spots = ['#653044','#884331','#b55a2a'];
+    const tail = s.limb(fur,4,18,12,28,1,3.6);
+    s.patch(tail,spots,(x,y) => Math.floor((x+y)/4)%2===0);
+    const body = s.oval(fur,17,26,9,5);
+    s.patch(body,spots,(x,y) => (x-14)**2+(y-23)**2<4 || (x-18)**2+(y-26)**2<3);
+    for (const x of [13,24]) {
+      s.limb(fur,x,27,x-3,30,2,1);
+      s.limb(ivory,x-3,30,x+1,31,1,1.4);
+    }
+    const head = s.oval(fur,24,18,9.5,7.5);
+    s.patch(head,ivory,(x,y)=>y>21);
+    s.oval(ivory,31,20,3.4,3);
+    for(const [x,y] of [[17,16],[20,13],[23,12],[19,20]]) s.oval(spots,x,y,1.2,1.1);
+    s.oval(['#da7628','#ffcf42','#fff597'],26,17,4,4.5);
+    eye(26,17,1.65);
+    s.dot(NOSE,[30,21],[31,22],[32,22],[33,21],[32,19]);
+  } else {
+    const cat = kind === 'cat', dog = kind === 'collie';
+    if (cat) {
+      s.limb(fur,13,27,6,23,2.8,2.2);
+      const t = s.limb(fur,6,23,5,12,2.2,2.3);
+      s.patch(t,rust,(_,y)=>y<13 || (y>16 && y<19));
+      s.oval(fur,7,12,2.3,2);
+    } else {
+      const t = s.limb(fur,5,dog?17:11,13,26,dog?2:1,4.2);
+      s.patch(t,ivory,(_,y)=>y<(dog?20:16));
+      const tail = s.oval(fur,9,22,dog?3.4:5.1,8,{turn:-.48});
+      s.patch(tail,ivory,(x,y)=>y<17+Math.sin(x*2));
+    }
+    s.oval(fur,18,24,8.5,6.9);
+    s.oval(ivory,23,24,4.7,6.3);
+    s.oval(fur,14,27,4.9,4.5);
+    for(const x of [15,21,26]) {
+      s.limb(cat?fur:ink,x-1,26,x,31,1.8,1.4);
+      s.oval(ivory,x+1,31,2.4,1.45);
+    }
+    const y = cat?16:15;
+    for (const x of [17,28]) {
+      const tip = x+(x<20?-2:2);
+      s.limb(fur,x,y-3,tip,cat?6:3,4,0.9);
+      s.limb(dog?ink:INNER_EAR,x,y-4,tip,cat?8:6,2.1,.55);
+    }
+    const head = s.oval(fur,23,y,9,7.8);
+    s.patch(head,ivory,(x,v)=>v>y+1+Math.cos(x*.7)*1.5 || (dog && Math.abs(x-25)<1.7));
+    if (dog) {
+      s.limb(ink,16,7,13,15,2,2.8);
+      s.limb(ink,29,6,32,11,1.6,1.8);
+      s.oval(INNER_EAR,26,21,1.5,2);
+    }
+    if (cat) for(const x of [19,22,25]) s.limb(rust,x,10,x+1,13,1,.6);
+    if (!cat) s.limb(ivory,25,19,31,18,3,1.7);
+    eye(21,y); eye(29,y);
+    s.oval([cat?'#b45753':EYE],cat?25:28,y+3,1.6,1.2);
+    if (cat) s.dot(NOSE,[16,19],[15,19],[17,21],[14,22],[31,20],[33,20]);
+  }
+  if (ribbon) {
+    for(const d of [-1,1]) {
+      s.limb(RIBBON,bowX,bowY,bowX+d*2,bowY+3,1,.75);
+      s.oval(RIBBON,bowX+d*2.4,bowY,2,1.8,{turn:-d*.35});
+    }
+    s.oval(RIBBON,bowX,bowY,1.4,1.4);
+  }
+  return s.pixels('#2f2226');
+}
+
 const POSES = [{ happy: false, ribbon: false }, { happy: true, ribbon: false }, { happy: false, ribbon: true }, { happy: true, ribbon: true }];
 const [W, H] = [36, 34];
 mkdirSync(OUT, { recursive: true });
 const layers = COATS.flatMap((coat, row) => POSES.map((pose, col) => ({ input: squirrel(coat, pose), raw: { width: W, height: H, channels: 4 }, left: col * W, top: row * H })));
 await sharp({ create: { width: W * POSES.length, height: H * COATS.length, channels: 4, background: '#00000000' } }).composite(layers).png().toFile(path.join(OUT, 'squirrel.png'));
-console.log('pets/squirrel.png written');
+const extra = coats.flatMap((coat, i) => POSES.map((pose, col) => ({
+  input: companion(coat, pose), raw: { width: W, height: H, channels: 4 }, left: col*W, top: (COATS.length+i)*H,
+})));
+await sharp({ create: { width: W*POSES.length, height: H*(COATS.length+coats.length), channels: 4, background: '#00000000' } })
+  .composite([...layers, ...extra]).png().toFile(path.join(OUT, 'companions.png'));
+console.log('pets/companions.png written');

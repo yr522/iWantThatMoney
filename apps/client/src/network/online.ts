@@ -530,6 +530,11 @@ export class OnlineSession implements ArtServer {
     });
   }
 
+  async followPet(petId: string): Promise<OwnedPet[]> {
+    const result = await api<{ pets: OwnedPet[] }>('/api/pet/follow', { playId: this.playId, petId }, 20_000);
+    return sanitizeOwnedPets(result.pets);
+  }
+
   /** Lets the kept pet go for good. */
   async releasePet(petId: string): Promise<void> {
     await api<{ ok: true }>('/api/pet/release', { playId: this.playId, petId }, 20_000);

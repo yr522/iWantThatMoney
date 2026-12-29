@@ -30,7 +30,7 @@ import {
   followRoute,
   warmFieldPath,
   activePetOf,
-  wildPetHomeZoneTest,
+  MAX_OWNED_PETS, wildPetHomeZoneTest,
   RANCH_AREA,
   RANCH_FEED_IDS,
   RANCH_SPECIES_IDS,
@@ -1477,7 +1477,7 @@ export class Field25DScene implements PlazaSceneController {
     if (this.wildPetCtrl) {
       // A wild pet in reach comes before the trees; while taming, Z only hits the timing bar and never reaches them.
       if (e.code === 'Escape' && this.wildPetCtrl.isBusy()) return this.wildPetCtrl.cancel();
-      if (this.isPlainPress(e, target, 'KeyZ') && this.wildPetCtrl.pressZ(!!this.mineCtrl?.getActiveNodeId())) return;
+      if (this.isPlainPress(e, target, 'KeyZ') && this.wildPetCtrl.pressZ(this.petActionBlocked())) return;
       // A held or repeated Z while taming does nothing either.
       if (e.code === 'KeyZ' && this.wildPetCtrl.isBusy()) return;
       if (MOVE_KEYS.includes(e.code)) this.wildPetCtrl.cancel();
@@ -1677,8 +1677,12 @@ export class Field25DScene implements PlazaSceneController {
   public playPetFed(ownerId: string) {
     this.petFollowerCtrl?.playFeedCelebration(ownerId);
   }
+  private petActionBlocked() {
+    return !!(this.mineCtrl?.getActiveNodeId() || this.fishingCtrl?.isActive() || this.ranchCtrl?.isWorking());
+  }
+
   public triggerWildPet() {
-    if (!this.inputPaused && !this.mineCtrl?.getActiveNodeId()) this.wildPetCtrl?.trigger();
+    if (!this.inputPaused && !this.petActionBlocked()) this.wildPetCtrl?.trigger();
   }
 
   /** Followers in every field; wild pets where the map has them. */
@@ -1732,7 +1736,7 @@ export class Field25DScene implements PlazaSceneController {
         this.emitMoveSync(false);
       },
       focusCamera: (focus) => this.setCameraFocus(focus),
-      hasPet: () => (this.latestProfile.pets?.length ?? 0) > 0,
+      hasPet: () => (this.latestProfile.pets?.length ?? 0) >= MAX_OWNED_PETS,
       mayTame: () => this.opts.mayTamePet?.() ?? true,
       onNotice: (t) => this.opts.onFieldNotice?.(t),
       onHudChange: (h) => this.opts.onWildPetHudChange?.(h),
@@ -2083,7 +2087,11 @@ export class Field25DScene implements PlazaSceneController {
       const petId = this.pickWildPet();
       if (petId) {
         // Logging stops only when the taming really starts (or the walk to it); a refused click changes nothing.
-        this.wildPetCtrl.want(petId, () => this.mineCtrl?.cancelMining());
+        if (this.fishingCtrl?.isActive() || this.ranchCtrl?.isWorking()) return;
+        this.wildPetCtrl.want(petId, () => {
+          this.mineCtrl?.cancelMining();
+          this.ranchCtrl?.cancel();
+        });
         return;
       }
       this.wildPetCtrl.cancel();

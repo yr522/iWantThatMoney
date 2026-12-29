@@ -3,12 +3,19 @@ import * as THREE from 'three';
 import { PET_COLOR_IDS, PET_SPECIES, type PetColorId, type PetSpeciesId } from '@moratorium/shared';
 import { RanchMarks } from './ranchSprites';
 
-export const PET_SPRITE_SHEET = './assets/pets/squirrel.webp';
+export const PET_SPRITE_SHEET = './assets/pets/companions.webp';
 
 /** Layout of a sheet: one frame in dots, its columns, and the empty rows under the feet. */
-export const PET_SHEETS: Record<PetSpeciesId, { src: string; w: number; h: number; cols: number; pad: number }> = {
-  squirrel: { src: PET_SPRITE_SHEET, w: 36, h: 34, cols: 4, pad: 1 },
-};
+const frame = { src: PET_SPRITE_SHEET, w: 36, h: 34, cols: 4, pad: 1 };
+export const PET_SHEETS = {
+  squirrel: frame, fox: frame, gecko: frame, collie: frame, frog: frame, cat: frame,
+} satisfies Record<PetSpeciesId, typeof frame>;
+
+// Every coat occupies one unique row in the atlas, shared by the HUD and the field.
+export function petRow(species: PetSpeciesId, color: PetColorId) {
+  if (!PET_SPECIES[species].colors[color]) throw new Error(`Invalid pet coat: ${species}/${color}`);
+  return PET_COLOR_IDS.indexOf(color);
+}
 
 /** Columns: idle, happy, and the same two with the ribbon a tamed pet wears. Rows follow PET_COLOR_IDS. */
 export const PET_COLS = { idle: 0, happy: 1, ribbonIdle: 2, ribbonHappy: 3 } as const;
@@ -59,7 +66,7 @@ export function createHungryPetTexture(baseTex: THREE.Texture): THREE.CanvasText
 }
 
 /** Everything the pets show, for the loading screen of every 2.5D field (fieldPictures.ts). */
-export const petPictures = (): string[] => Object.values(PET_SHEETS).map((s) => s.src);
+export const petPictures = (): string[] => [PET_SPRITE_SHEET];
 
 /** Metres tall and wide. */
 export const petHeight = (species: PetSpeciesId) => PET_SPECIES[species].heightWorld;
@@ -75,7 +82,7 @@ export class PetFrames {
     if (!geo) {
       const sheet = PET_SHEETS[species];
       const col = ribbon ? (happy ? PET_COLS.ribbonHappy : PET_COLS.ribbonIdle) : happy ? PET_COLS.happy : PET_COLS.idle;
-      const row = Math.max(0, PET_COLOR_IDS.indexOf(color));
+      const row = petRow(species, color);
       geo = new THREE.PlaneGeometry(1, 1);
       const uv = geo.attributes.uv as THREE.BufferAttribute;
       const inset = 0.002;

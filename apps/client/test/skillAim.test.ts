@@ -11,6 +11,7 @@ import {
   type SkillHitbox25D,
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
+import { basicAttackDef } from '../src/game/basicAttack.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -133,6 +134,23 @@ describe('Skills with free aim', () => {
     castSkill(skill('archer', 'archer_a'), host, rt);
     castSkill(skill('archer', 'archer_q'), host, rt);
     assert.equal(rt.takePrimedBoost(), null);
+  });
+
+  it('witch and cupid basic attacks are one shot worth the whole volley, with one mark stack', () => {
+    for (const [classId, id, mark] of [['mage', 'mage_q', 'fragrance'], ['archer', 'archer_q', 'red_knot']] as const) {
+      const volley = skill(classId, id);
+      const { host } = makeHost(UP, []);
+      const shots: Array<{ dmg: number; opts?: SkillProjectileOpts }> = [];
+      host.spawnProjectile = (_x, _y, _vx, _vy, dmg, _color, opts) => shots.push({ dmg, opts });
+      const rt = new SkillRuntime(new CrowdControl());
+      castSkill(basicAttackDef(classId), host, rt, { keepPrimed: true });
+      for (let i = 0; i < 20; i++) rt.tick(0.05, host);
+      assert.deepEqual(shots.map((s) => s.dmg), [Math.round(host.atk * volley.powerMultiplier)], id);
+      const enemy: SkillTarget = { id: 'e', isBoss: false, ...ORIGIN };
+      rt.marks.add('e', { id: mark, delta: 1, max: 3, durationSec: 8 });
+      shots[0].opts!.onHit!(enemy);
+      assert.equal(rt.marks.get('e', mark), 2, id);
+    }
   });
 
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {

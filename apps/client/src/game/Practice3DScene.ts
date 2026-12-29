@@ -19,6 +19,7 @@ import {
 import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
+import { basicAttackDef } from './basicAttack';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
@@ -83,8 +84,6 @@ const SLASH_SEC = 0.16;
 const BASIC_COOLDOWN_SEC = 0.72;
 /** 성서의 구절 lands at once with no flight time, so the priest waits a little longer. */
 const PRIEST_BASIC_COOLDOWN_SEC = 0.9;
-/** How far the left click reaches here, in place of the skill's own range: the priest farthest, witch and cupid alike. */
-const BASIC_RANGE: Partial<Record<CharacterProfile['classId'], number>> = { healer: 440, mage: 400, archer: 400 };
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 /** An aimed shot touches whatever comes this close on the floor, the same from every side. */
@@ -110,10 +109,6 @@ const CAM_DEF: FieldCameraDef = {
 };
 
 const colorNum = (hex: string) => parseInt(hex.replace('#', ''), 16);
-
-function withRange(def: ClassSkillDef, range = def.range): ClassSkillDef {
-  return { ...def, range, hitbox: def.hitbox && { ...def.hitbox, rangeX: range } };
-}
 
 function combatToWorld(x: number, groundY: number, elev = 0): THREE.Vector3 {
   return new THREE.Vector3(
@@ -396,7 +391,7 @@ export class Practice3DScene implements PracticeSceneController {
   ) {
     const all = STARTER_CLASSES[profile.classId].skills;
     const loadout = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
-    this.basic = withRange(all[0], BASIC_RANGE[profile.classId]);
+    this.basic = basicAttackDef(profile.classId);
     const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
     const free = all.filter((d) => d.slotType === 'normal' && d !== all[0] && d !== mover);
     const take = (slot: number) => {

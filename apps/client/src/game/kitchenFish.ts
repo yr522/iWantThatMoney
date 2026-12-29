@@ -33,20 +33,20 @@ const over = (out: Texel, color: Rgb, t: number) => mixInto(out, [out.r, out.g, 
 const koiRed = rgb('#dd4a24'), blush = rgb('#e08a66');
 const LOOKS: Record<FishId, Look> = {
   silver_crucian: {
-    deep: 0.6, thick: 0.3, fin: 0.2, tail: 0.46, notch: 0.2,
+    deep: 0.54, thick: 0.185, fin: 0.2, tail: 0.46, notch: 0.2,
     body: ramp('#4c6177', '#7890a5', '#a9bac8', '#d3dde5', '#f3f3ee'), fins: ramp('#5d7a92', '#8fabbf', '#bccfdb'), gill: rgb('#54687c'),
   },
   golden_carp: {
-    deep: 0.55, thick: 0.31, fin: 0.21, tail: 0.5, notch: 0.24, whiskers: true,
+    deep: 0.5, thick: 0.19, fin: 0.21, tail: 0.5, notch: 0.24, whiskers: true,
     body: ramp('#a2561a', '#d0822a', '#efab41', '#fbd074', '#fff0c4'), fins: ramp('#b4551c', '#df8130', '#f6ad5a'), gill: rgb('#a35a1c'),
   },
   amber_trout: {
-    deep: 0.44, thick: 0.28, fin: 0.17, tail: 0.42, notch: 0.13,
+    deep: 0.42, thick: 0.175, fin: 0.17, tail: 0.42, notch: 0.13,
     body: ramp('#6b5122', '#a07c33', '#d2ab52', '#efd58e', '#fdf3d3'), fins: ramp('#8b6526', '#bb8f3e', '#e2bf74'), gill: rgb('#7d5c28'),
     mark: (o, x, v) => over(o, blush, 0.72 * (1 - smoothstep(0.08, 0.3, Math.abs(v - 0.06))) * smoothstep(-0.95, -0.6, x)),
   },
   sun_koi: {
-    deep: 0.52, thick: 0.31, fin: 0.23, tail: 0.54, notch: 0.27, whiskers: true,
+    deep: 0.48, thick: 0.19, fin: 0.23, tail: 0.54, notch: 0.27, whiskers: true,
     body: ramp('#e6e0d6', '#f2eee7', '#faf8f4', '#fffefb', '#fffdf6'), fins: ramp('#e9875c', '#f6b797', '#fde3d5'), gill: rgb('#cbbdae'),
     // Three broad saddles of red over the back, as on the koi in the bag.
     mark: (o, x, v) => {
@@ -60,17 +60,17 @@ const LOOKS: Record<FishId, Look> = {
 function heightAt(look: Look, x: number) {
   const t = (x - SNOUT) / (ROOT - SNOUT);
   if (t <= 0 || t > 1) return 0;
-  return look.deep * Math.sin(Math.PI * t ** 0.66) ** 0.72 + 0.125 * smoothstep(0.55, 1, t);
+  return look.deep * Math.sin(Math.PI * t ** 0.68) ** 0.8 + 0.115 * smoothstep(0.55, 1, t);
 }
 function thicknessAt(look: Look, x: number) {
   const t = (x - SNOUT) / (ROOT - SNOUT);
   if (t <= 0 || t > 1) return 0;
-  return look.thick * Math.sin(Math.PI * t ** 0.58) ** 0.66 + 0.035 * smoothstep(0.55, 1, t);
+  return look.thick * Math.sin(Math.PI * t ** 0.56) ** 0.6 + 0.03 * smoothstep(0.55, 1, t);
 }
 /** Height of the skin over the middle of the body at a point on it. */
 const surfaceAt = (look: Look, x: number, z: number) => {
   const h = heightAt(look, x);
-  return h ? thicknessAt(look, x) * Math.max(0, 1 - (z / h) ** 2) ** 0.45 : 0;
+  return h ? thicknessAt(look, x) * Math.max(0, 1 - (z / h) ** 2) ** 0.4 : 0;
 };
 const COOKED_EYE = new THREE.Color('#a4967c');
 const EYE = { x: -1.13, z: -0.075, r: 0.066 } as const;
@@ -106,7 +106,7 @@ function fishGeometry(look: Look) {
     const h = heightAt(look, x), w = thicknessAt(look, x), end = i === along ? 0 : 1;
     for (let j = 0; j < around; j++) {
       const a = (j / around) * Math.PI * 2, s = Math.sin(a);
-      pos.push(x, w * Math.sign(s) * Math.abs(s) ** 0.9 * end, -h * Math.cos(a) * end);
+      pos.push(x, w * Math.sign(s) * Math.abs(s) ** 0.8 * end, -h * Math.cos(a) * end);
       if (i < along) {
         const a0 = i * around + j, b0 = i * around + ((j + 1) % around);
         index.push(a0, b0, a0 + around, b0, b0 + around, a0 + around);
@@ -155,6 +155,19 @@ function fishGeometry(look: Look) {
   return whole;
 }
 
+/** Rows of overlapping scales at a point: their curved edges, and the soft swell inside each. */
+function scalesAt(x: number, z: number, wide: number, tall: number) {
+  const row = Math.floor(z / (tall / 2));
+  let line = 0, shade = 0;
+  for (let r = row - 1; r <= row + 2; r++) {
+    const cz = r * (tall / 2), cx = (Math.floor(x / wide + (r & 1 ? 0.5 : 0)) + (r & 1 ? 0 : 0.5)) * wide;
+    const d = Math.hypot((x - cx) / (wide * 0.5), (z - cz) / (tall * 0.5));
+    line = Math.max(line, (1 - smoothstep(0.02, 0.15, Math.abs(d - 0.96))) * (x > cx - wide * 0.1 ? 1 : 0));
+    if (d < 1) shade = Math.max(shade, 1 - d);
+  }
+  return { line, shade };
+}
+
 const PICTURE = { w: 640, h: 320 } as const;
 /** The skin of a species, with its scales or without. */
 function paintSkin(look: Look, scaly: boolean) {
@@ -179,14 +192,7 @@ function paintSkin(look: Look, scaly: boolean) {
     const gill = -0.8 + 0.15 * (1 - (v - 0.05) ** 2);
     if (scaly && x > gill) {
       // Rows of overlapping scales as a fine net of curved lines, fading out towards head, tail and edges.
-      const wide = 0.15, tall = 0.115, row = Math.floor(z / (tall / 2));
-      let line = 0, shade = 0;
-      for (let r = row - 1; r <= row + 2; r++) {
-        const cz = r * (tall / 2), cx = (Math.floor(x / wide + (r & 1 ? 0.5 : 0)) + (r & 1 ? 0 : 0.5)) * wide;
-        const d = Math.hypot((x - cx) / (wide * 0.5), (z - cz) / (tall * 0.5));
-        line = Math.max(line, (1 - smoothstep(0.02, 0.15, Math.abs(d - 0.96))) * (x > cx - wide * 0.1 ? 1 : 0));
-        if (d < 1) shade = Math.max(shade, 1 - d);
-      }
+      const { line, shade } = scalesAt(x, z, 0.15, 0.115);
       const fade = smoothstep(gill, gill + 0.16, x) * (1 - smoothstep(0.62, 0.95, x)) * (1 - smoothstep(0.72, 0.98, Math.abs(v)));
       over(o, look.gill, line * 0.4 * fade);
       over(o, pale, shade * 0.16 * fade);
@@ -205,6 +211,27 @@ function paintSkin(look: Look, scaly: boolean) {
 /** What has been done to the skin: R scales gone, G salt, B scores, A a fixed drift of tone for the browning. */
 const MASK = { w: 512, h: 256 } as const;
 
+/** How the skin cooks: R fine creases, G the prints the scales left, B where it browns first, A how unevenly a bar marks it. */
+const GRAIN = { w: 1024, h: 512 } as const;
+function paintGrain() {
+  const data = new Uint8Array(GRAIN.w * GRAIN.h * 4);
+  const spread = (n: number, k: number) => 255 * clamp01((n - 0.5) * k + 0.5);
+  for (let i = 0; i < GRAIN.w * GRAIN.h; i++) {
+    const x = (((i % GRAIN.w) + 0.5) / GRAIN.w - 0.5) * SPAN.x, z = (0.5 - (Math.floor(i / GRAIN.w) + 0.5) / GRAIN.h) * SPAN.z;
+    data[i * 4] = spread(smoothFbm2D(x * 9 + 7, z * 8 + 7, 241, 3), 1.8);
+    data[i * 4 + 1] = 255 * scalesAt(x, z, 0.082, 0.064).line * smoothstep(-0.8, -0.6, x) * (1 - smoothstep(0.7, 0.98, x));
+    data[i * 4 + 2] = spread(smoothFbm2D(x * 5.5 + 11, z * 3 + 11, 257, 4), 2.3);
+    data[i * 4 + 3] = spread(smoothFbm2D(x * 9 + 2, z * 6 + 2, 263, 4), 2);
+  }
+  const grain = new THREE.DataTexture(data, GRAIN.w, GRAIN.h);
+  grain.magFilter = THREE.LinearFilter;
+  grain.minFilter = THREE.LinearMipmapLinearFilter;
+  grain.generateMipmaps = true;
+  grain.anisotropy = 4;
+  grain.needsUpdate = true;
+  return grain;
+}
+
 const VERTEX = `attribute float fin;
 varying vec3 vFishP;
 varying vec3 vFishN;
@@ -212,6 +239,7 @@ varying float vFin;
 `;
 const FRAGMENT = `uniform sampler2D uMask;
 uniform sampler2D uBare;
+uniform sampler2D uGrain;
 uniform vec2 uToast;
 uniform float uBar;
 varying vec3 vFishP;
@@ -219,7 +247,8 @@ varying vec3 vFishN;
 varying float vFin;
 float fishRelief(vec2 at, float cooked) {
   vec4 m = texture2D(uMask, at);
-  return -0.07 * smoothstep(0.3, 0.95, m.b) + 0.012 * m.g + 0.02 * cooked * m.a;
+  vec4 g = texture2D(uGrain, at);
+  return -0.06 * smoothstep(0.3, 0.95, m.b) + 0.012 * m.g + 0.018 * cooked * g.r;
 }
 `;
 const COLOR = `#include <map_fragment>
@@ -236,21 +265,33 @@ const COLOR = `#include <map_fragment>
   // The kitchen is brightly lit: keep the skin below white so its shape can be seen.
   skin *= 0.58;
   float grey = dot(skin, vec3(0.3, 0.59, 0.11));
-  vec3 done = mix(vec3(grey), skin, 0.6) * vec3(1.16, 0.78, 0.38) + vec3(0.05, 0.018, 0.0);
-  vec3 crisp = mix(vec3(0.6, 0.235, 0.04), vec3(0.2, 0.052, 0.01), smoothstep(0.3, 0.8, tone + rim * 0.3 - 0.08)) * (0.66 + 0.84 * grey);
+  // Cooked skin keeps its own silver or gold, tightens over the prints of the scales and turns oily.
+  vec4 grain = texture2D(uGrain, vMapUv);
+  vec3 done = mix(vec3(grey), skin, 0.72) * vec3(0.94, 0.72, 0.4) + vec3(0.016, 0.007, 0.0);
+  done *= (0.78 + 0.4 * grain.r) * (1.0 - 0.2 * grain.g);
   skin = mix(skin, done, cooked);
-  skin = mix(skin, crisp, smoothstep(0.16, 0.8, heat) * (0.76 + 0.24 * tone));
+  // It browns unevenly: golden where the fat runs, deep brown where it is hottest.
+  float roast = smoothstep(0.2, 0.8, heat);
+  float patchy = grain.b * 0.7 + tone * 0.3 + rim * 0.12;
+  vec3 golden = vec3(0.42, 0.18, 0.026) * (0.55 + 1.5 * grey), umber = vec3(0.105, 0.038, 0.009) * (0.7 + 0.6 * grain.r);
+  skin = mix(skin, golden, smoothstep(0.28, 0.62, patchy) * roast * 0.85);
+  skin = mix(skin, umber, smoothstep(0.56, 0.86, patchy) * roast * 0.75);
+  skin = mix(skin, umber, vFin * roast * (0.3 + 0.6 * grain.b));
   // Where the bars of the grill touched it.
-  float bar = abs(fract(vFishP.x / uBar + 0.5) - 0.5) * uBar;
-  float seared = (1.0 - smoothstep(0.016, 0.042, bar)) * smoothstep(0.7, 0.93, abs(vFishN.y)) * smoothstep(0.3, 0.72, mine) * (1.0 - vFin);
-  skin = mix(skin, vec3(0.04, 0.012, 0.005), seared * 0.86);
-  // A score opens onto pale flesh and spreads as it cooks.
-  float open = 0.68 - 0.2 * cooked;
-  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.76, 0.56, 0.32), vec3(0.62, 0.3, 0.08), smoothstep(0.5, 0.95, heat)), cooked);
+  float bar = abs(fract((vFishP.x + (grain.a - 0.5) * 0.03) / uBar + 0.5) - 0.5) * uBar;
+  float touched = smoothstep(0.5, 0.86, abs(vFishN.y)) * smoothstep(0.24, 0.6, mine) * (1.0 - vFin);
+  float wide = 0.022 + 0.026 * grain.a;
+  float seared = (1.0 - smoothstep(wide * 0.55, wide + 0.014, bar)) * touched * (0.72 + 0.28 * grain.r);
+  skin = mix(skin, umber * 1.5, (1.0 - smoothstep(wide * 0.8, wide + 0.05, bar)) * touched * 0.72);
+  skin = mix(skin, vec3(0.014, 0.007, 0.004), seared * 0.94);
+  // A score shows raw flesh at first; its thin edges take the most heat, so it chars before the skin does.
+  float open = 0.68 - 0.1 * cooked;
+  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.3, 0.13, 0.035), vec3(0.03, 0.012, 0.006), smoothstep(0.25, 0.62, heat + (grain.a - 0.5) * 0.12)), cooked);
+  skin = mix(skin, umber, smoothstep(0.02, 0.3, score) * roast * 0.7);
   skin = mix(skin, skin * vec3(0.3, 0.2, 0.17), smoothstep(0.1, 0.42, score) * 0.88);
   skin = mix(skin, flesh, smoothstep(open, open + 0.16, score));
-  vec3 coal = vec3(0.022, 0.015, 0.014) + skin * 0.07;
-  skin = mix(skin, coal, charred * (0.8 + 0.2 * tone));
+  vec3 coal = vec3(0.009, 0.006, 0.005) + skin * 0.035;
+  skin = mix(skin, coal, charred * (0.88 + 0.12 * tone));
   float salt = fishMask.g * (1.0 - vFin);
   skin = mix(skin, vec3(0.88, 0.87, 0.85), salt * 0.7 * (1.0 - 0.7 * charred));
   diffuseColor.rgb = skin;
@@ -280,6 +321,7 @@ export class KitchenFish {
   private readonly uniforms = {
     uMask: { value: this.mask as THREE.Texture },
     uBare: { value: null as THREE.Texture | null },
+    uGrain: { value: paintGrain() },
     uToast: { value: new THREE.Vector2() },
     uBar: { value: 1 },
   };
@@ -295,7 +337,7 @@ export class KitchenFish {
       shader.vertexShader = VERTEX + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFishP = position;\n  vFishN = normal;\n  vFin = fin;');
       shader.fragmentShader = FRAGMENT + shader.fragmentShader
         .replace('#include <map_fragment>', COLOR)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(mix(0.32, 0.44, cooked) + salt * 0.35 + charred * 0.4 + seared * 0.2, 0.0, 1.0);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(mix(0.32, 0.24 + 0.2 * grain.b, cooked) + salt * 0.35 + charred * 0.4 + seared * 0.2, 0.0, 1.0);')
         .replace('#include <normal_fragment_maps>', BUMP)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.12;');
     };
@@ -434,5 +476,6 @@ export class KitchenFish {
     for (const { geometry, scaly, bare } of this.kinds.values()) for (const o of [geometry, scaly, bare]) o.dispose();
     this.ball.dispose();
     this.mask.dispose();
+    this.uniforms.uGrain.value.dispose();
   }
 }

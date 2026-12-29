@@ -58,7 +58,7 @@ const SAPPHIRE = ['#0f2350', '#1c3a80', '#2b5bb5', '#4a86dc', '#86b8f2', '#d6ecf
 const SHARD = ['#6e4208', '#a8680e', '#d9981e', '#f5c63c', '#ffe680', '#fffbe0'];
 const BREAD = ['#6b300f', '#9a4a18', '#c86e26', '#e8953a', '#f7bd62', '#ffe0a0'];
 const CRUMB = ['#e2bf7e', '#f2d9a4', '#fff0cc'];
-const BROILED = ['#5e2a0e', '#8e4716', '#c07428', '#e39c44', '#f6c678', '#ffe6b0'];
+const BROILED = ['#3c2008', '#6e4218', '#a8722e', '#d49c4a', '#ecc882', '#f8ecca'];
 const CHAR = ['#33170b', '#47210f', '#5c2d14'];
 const STEW = ['#8a3a0c', '#c45a16', '#e8822a', '#f9a94a', '#ffcf7a'];
 const CERAMIC_GREEN = ['#5f8a72', '#86b096', '#b0d4bc', '#d6eedd', '#f2fbf5'];
@@ -717,7 +717,7 @@ function grilledFish() {
   const s = new Sprite(SIZE, SIZE);
   join(s, [s.oval(BLUE, 14, 18.6, 13.2, 7.8), s.oval(MILK, 14, 18, 11.6, 6.2)]);
   s.limb(LEAF, 15, 23, 21, 21.8, 0.8, 0.5);
-  return fish(BROILED, ['#7a3812', '#a8541c', '#cf7a2c', '#eba048'], {
+  return fish(BROILED, ['#54300e', '#7e4e1e', '#a87434', '#cc9a50'], {
     on: s, cx: 11, cy: 13, len: 9.6, deep: 6.2, tailLen: 6.5, finTall: 2.4, tail: 0.12, eye: '#fff6dc', belly: false,
     paint: (cx, cy, len, deep) => [[CHAR, (x, y) => [-2, 1.5, 5].some((at) => Math.round(cx + at - (y - cy) * 0.25) === Math.floor(x)) && Math.abs(y - cy) < deep - 2]],
   });

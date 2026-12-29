@@ -11,7 +11,7 @@ import { DetailStrip, EmptyCell, ItemCell, gridBox, gridCols } from './BagParts'
 import { ItemIcon } from './ItemIcon';
 
 export interface BagActions {
-  onEat: (id: string, qty: number, replace: boolean) => boolean;
+  onEat: (id: string, qty: number, replace: boolean) => boolean | Promise<boolean>;
   onWear: (appearance: AvatarAppearance) => void;
   onLook: (slot: EquipSlot, appearance: AvatarAppearance) => void;
 }
@@ -92,8 +92,8 @@ function MealControls({ entry, active, remaining, onEat }: {
     <p className="text-sm break-keep">{active.name}의 남은 시간이 사라집니다. {entry.name} {amount}개로 바꿀까요?</p>
     <div className="flex gap-2">
       <button className="ui-btn-sub h-10 flex-1" onClick={() => setConfirm(false)}>취소</button>
-      <button className="ui-btn-point ui-btn-square h-10 flex-1" onClick={() => {
-        onEat(entry.key, amount, true); setConfirm(false); setQty(1);
+      <button className="ui-btn-point ui-btn-square h-10 flex-1" onClick={async () => {
+        if (!await onEat(entry.key, amount, true)) return; setConfirm(false); setQty(1);
       }}>교체하기</button>
     </div>
   </div>;
@@ -104,9 +104,9 @@ function MealControls({ entry, active, remaining, onEat }: {
       <button aria-label="수량 증가" disabled={amount >= max} className="ui-btn-sub w-9 h-9" onClick={() => setQty(amount + 1)}>+</button>
       <button className="ui-btn-sub h-9 px-2" onClick={() => setQty(max)}>최대</button>
     </div>
-    <button className="ui-btn-point ui-btn-square w-full h-10 text-sm" onClick={() => {
+    <button className="ui-btn-point ui-btn-square w-full h-10 text-sm" onClick={async () => {
       if (active && !same) return setConfirm(true);
-      if (onEat(entry.key, amount, false)) setQty(1);
+      if (await onEat(entry.key, amount, false)) setQty(1);
     }}>{amount * MEAL_MS / 60000}분 {same ? '연장하기' : '먹기'}</button>
   </div>;
 }

@@ -1,3 +1,4 @@
+import type { FishReply, FishTransport } from '@moratorium/shared';
 import type {
   ActivePetSnapshot, AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
   OwnedPet, PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
@@ -66,6 +67,8 @@ export interface PlazaClientCallbacks {
   onChatMessage: (msg: ChatMessage) => void;
   onEmote: (playerId: string, emote: EmoteId | null) => void;
   onChatRefused: () => void;
+  onRaid?: (state: import('@moratorium/shared').RaidWire | null) => void;
+  onEarned?: () => void;
   onWorldLightChange: (amount: number) => void;
   onMatchWait: (match: MatchInfo) => void;
   onRoomRefused: (reason: RoomRefusal) => void;
@@ -271,6 +274,8 @@ export class PlazaNetworkClient {
       }
     };
     ws.onclose = (ev) => {
+      if (this.ws === ws) this.cb.onRaid?.(null);
+      if (this.ws === ws) { this.catchReply?.({ state: 'escaped' }); this.catchReply = undefined; }
       if (this.ws !== ws) return;
       const hadWelcome = this.welcomed;
       this.ws = null;
@@ -422,6 +427,17 @@ export class PlazaNetworkClient {
         nodeId: data.nodeId, winnerId: typeof data.winnerId === 'string' ? data.winnerId : null,
         winnerName: typeof data.winnerName === 'string' ? data.winnerName : null, xWorld: Number(data.xWorld) || 0, zWorld: Number(data.zWorld) || 0,
       });
+    } else if (data.type === 'fish' && data.key === this.castKey) {
+      const message = data.message as FishReply;
+      this.catchReply?.(message);
+      if (message.state === 'caught' || message.state === 'escaped') this.catchReply = undefined;
+    } else if (data.type === 'gather_target' && data.key === this.swing?.key && isNum(data.center)) {
+      this.swing?.show(data.center);
+      this.swing = undefined;
+    } else if (data.type === 'raid') {
+      this.cb.onRaid?.(data.state as import('@moratorium/shared').RaidWire | null);
+    } else if (data.type === 'earned') {
+      this.cb.onEarned?.();
     } else if (data.type === 'gather_reward' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string' && Array.isArray(data.drops) && isNum(data.lifeExp)) {
       this.cb.onGatherReward?.(data.fieldId, { nodeId: data.nodeId, tier: data.tier as GatherNodeTier, drops: data.drops as MineDropItem[], lifeExp: data.lifeExp });
     } else if (data.type === 'wild_pets_sync' && typeof data.fieldId === 'string' && Array.isArray(data.pets)) {
@@ -497,7 +513,7 @@ export class PlazaNetworkClient {
     } else if (data.type === 'party_chat' && typeof data.text === 'string') {
       this.cb.onPartyChat(String(data.id ?? ''), data.text);
     } else if (data.type === 'party_world') {
-      if (this.dungeon && !this.alone) this.cb.onPartyWorld(decodeWorld(data));
+      if (this.dungeon) this.cb.onPartyWorld(decodeWorld(data));
     } else if (data.type === 'party_kills') {
       this.cb.onPartyKills(decodeOwedKills(data));
     } else if (data.type === 'party_art') {
@@ -695,9 +711,23 @@ export class PlazaNetworkClient {
     this.send({ type: 'watch', list });
   }
 
-  /** One timing hit on a node of the mine or lumber yard. The server decides the damage from the grade. */
-  public sendGatherHit(fieldId: string, nodeId: string, grade: GatherTimingGrade): boolean {
-    return this.send({ type: 'gather_hit', fieldId, nodeId, grade });
+  private castKey = '';
+  private catchReply?: (reply: FishReply) => void;
+  public fish: FishTransport = (input, receive) => {
+    if (input.op === 'cast') { this.castKey = crypto.randomUUID(); this.catchReply = receive; }
+    if (input.op === 'cancel') this.catchReply = undefined;
+    return this.send({ type: 'fish', key: this.castKey, ...input });
+  };
+
+  private swing?: { key: string; show: (center: number) => void };
+  public beginSwing(fieldId: string, nodeId: string, first: boolean, show: (center: number) => void) {
+    const key = crypto.randomUUID();
+    this.swing = { key, show };
+    this.send({ type: 'gather_begin', key, fieldId, nodeId, first });
+  }
+
+  public sendGatherHit(fieldId: string, nodeId: string, tapped: boolean): boolean {
+    return this.send({ type: 'gather_hit', fieldId, nodeId, tapped });
   }
 
   /** Our pet's headbutt on the node we gather; the server checks the pet and the timing. */
@@ -807,6 +837,8 @@ export class PlazaNetworkClient {
     this.sentPosition = '';
     this.send({ type: 'party_leave' });
   }
+
+  public sendRaid = (input: import('@moratorium/shared').RaidInput) => this.send({ type: 'raid', ...input });
 
   public sendPartyChat = (text: string): boolean => this.send({ type: 'party_chat', text });
   /** What this player does in the party's dungeon; see partyWire.ts. */

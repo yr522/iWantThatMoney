@@ -1,3 +1,4 @@
+import type { RaidWire, RaidInput } from '@moratorium/shared';
 import * as PIXI from 'pixi.js';
 import type { BossId, CharacterProfile, ClassSkillDef, EquipmentItem, PotionId } from '@moratorium/shared';
 import {
@@ -257,6 +258,7 @@ export class BossRaidScene {
     withAiCompanion: boolean,
     onHudUpdate: (snap: BossRaidHudSnapshot) => void,
     onConsumePotion: (id: PotionId) => void,
+    private readonly sendRaid?: (input: RaidInput) => boolean,
   ) {
     this.app = app;
     this.profile = profile;
@@ -308,6 +310,7 @@ export class BossRaidScene {
     this.buildPlayer();
     if (this.withAiCompanion) this.buildAiCompanion();
     this.buildBoss();
+    if (this.sendRaid && !this.sendRaid({ op: 'start', bossId: this.bossId, companion: this.withAiCompanion })) this.receiveRaid(null);
 
     audioManager.playSunsetBell();
     this.showAlert(`⚔️ 주간 보스 「${BOSS_ROSTER[this.bossId].name}」 전투 시작! 주황 장판을 회피하세요!`, 3.2);
@@ -530,9 +533,70 @@ export class BossRaidScene {
     this.virtualDir.y = dy;
   }
 
+  private run = '';
+  private moveIn = 0;
+
+  /** Online the scene interpolates and draws. Only a server victory can end the fight with loot. */
+  public receiveRaid(state: RaidWire | null) {
+    if (!this.sendRaid || this.destroyed || this.status !== 'fighting') return;
+    if (!state) {
+      this.status = 'defeat';
+      this.showAlert('서버 연결을 확인한 뒤 다시 도전해 주세요.');
+      this.emitHud();
+      return;
+    }
+    if (this.run && this.run !== state.run) return;
+    this.run = state.run;
+    if (Math.hypot(state.x - this.px, state.y - this.py) > 125) { this.px = state.x; this.py = state.y; }
+    if (state.hp < this.hp) this.spawnFloatingText(this.px, this.py - 108, '-' + Math.round(this.hp - state.hp), '#FB7185');
+    this.hp = state.hp;
+    this.mp = state.mp;
+    this.bossX = state.bossX;
+    this.bossY = state.bossY;
+    if (state.bossHp < this.bossHp) {
+      const damage = this.bossHp - state.bossHp;
+      this.spawnFloatingText(this.bossX, this.bossY - 140, String(damage), '#FFFFFF');
+      this.bossHurtFlash = 0.12;
+      this.bossSquash = 0.14;
+      this.comboCount++;
+      this.comboTimer = 2.8;
+      this.drawBossSprite(true);
+      this.spawnSparkBurst(this.bossX, this.bossY - 82, 0xffffff, 8);
+      audioManager.playHit();
+    }
+    this.bossHp = state.bossHp;
+    if (state.seals.length && !this.sealsSpawned) {
+      this.bossPhase = 2;
+      this.spawnPhase2Seals();
+      this.showAlert('2페이즈! 황금 수호석을 파괴하세요.');
+    }
+    this.seals.forEach((seal, i) => {
+      if (seal.hp && !state.seals[i]) this.spawnSparkBurst(seal.x, seal.y - 24, 0xfacc15, 14);
+      seal.hp = state.seals[i] ?? 0;
+      seal.container.visible = seal.hp > 0;
+    });
+    if (state.zones.length && !this.telegraphs.length) {
+      this.showAlert({ cone: '전방 강타!', circle: '추적 낙뢰!', cross: '십자 심판!' }[state.zones[0].kind], 1.2);
+    }
+    this.telegraphs = state.zones;
+    this.elapsedSec = state.elapsed;
+    if (!state.hp) this.status = 'defeat';
+    if (state.victory) {
+      this.status = 'victory';
+      this.rewardData = { ...RAID_REWARD, epicDrop: state.victory.drop };
+      this.telegraphs = [];
+      this.telegraphLayer.clear();
+      this.bossContainer.visible = false;
+      this.spawnSparkBurst(this.bossX, this.bossY - 70, 0xfde047, 36);
+      audioManager.playCoin();
+    }
+    this.emitHud();
+  }
+
   public triggerBasicAttack() {
     if (this.inputLocked || this.status !== 'fighting' || this.basicAtkCd > 0) return;
     if (this.skillRt.isChanneling()) return;
+    this.sendRaid?.({ op: 'attack', run: this.run, facing: this.pFacing });
     this.basicAtkCd = 0.28;
     this.attackAnimTimer = 0.22;
     const isRanged = this.profile.classId === 'mage' || this.profile.classId === 'healer' || this.profile.classId === 'archer';
@@ -554,6 +618,7 @@ export class BossRaidScene {
     // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
     if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
 
+    this.sendRaid?.({ op: 'skill', run: this.run, slot, facing: this.pFacing });
     this.mp -= skill.mpCost;
     this.skillTimers.start(slot, skill.cooldownSec);
     this.attackAnimTimer = 0.34;
@@ -679,6 +744,7 @@ export class BossRaidScene {
     const len = Math.hypot(moveDirX, moveDirY) || 1;
     this.px = Math.max(60, Math.min(ARENA_W - 60, this.px + (moveDirX / len) * 155));
     this.py = Math.max(ARENA_MIN_Y, Math.min(ARENA_MAX_Y, this.py + (moveDirY / len) * 110));
+    this.sendRaid?.({ op: 'dash', run: this.run, x: this.px, y: this.py, facing: this.pFacing });
     audioManager.playSlash();
   }
 
@@ -741,6 +807,7 @@ export class BossRaidScene {
   }
 
   private damageSeal(s: SealEntity, baseDmg: number) {
+    if (this.sendRaid) return;
     const dmg = Math.round(baseDmg * 1.15 * this.skillRt.playerAtkMult(this.px, this.py));
     s.hp = Math.max(0, s.hp - dmg);
     audioManager.playHit();
@@ -755,6 +822,7 @@ export class BossRaidScene {
   }
 
   private damageBoss(baseDmg: number, heavy: boolean) {
+    if (this.sendRaid) return;
     const sealsAlive = this.seals.filter((s) => s.hp > 0).length;
     const sealReduction = sealsAlive > 0 ? 0.55 : 1.0;
     const isCrit =
@@ -864,7 +932,7 @@ export class BossRaidScene {
     this.screenShake = Math.max(this.screenShake, 0.22);
     this.spawnRingVfx(tg.x, tg.y, tg.kind === 'cross' ? 140 : tg.radius * 0.7, 0xf97316);
 
-    if (this.invulnTimer > 0) return;
+    if (this.sendRaid || this.invulnTimer > 0) return;
 
     let hit = false;
     const resolveHit = () => {
@@ -1080,6 +1148,11 @@ export class BossRaidScene {
         if (dx !== 0) this.pFacing = dx > 0 ? 1 : -1;
       }
 
+      if (this.sendRaid && this.run && (this.moveIn -= dt) <= 0) {
+        this.moveIn = 0.1;
+        this.sendRaid({ op: 'move', run: this.run, x: this.px, y: this.py, facing: this.pFacing });
+      }
+
       // Player animation
       this.animTimer += dt * (moving ? (isRunning ? 15 : 10) : 3);
       this.frame = Math.floor(this.animTimer);
@@ -1138,7 +1211,7 @@ export class BossRaidScene {
       const dyb = this.py - this.bossY;
       const distB = Math.hypot(dxb, dyb);
       // Boss CC (resisted: stun/freeze ×0.3, slow ≥60% speed). Already-cast telegraphs still land.
-      const bossCanAct = this.crowd.canAct(BOSS_TARGET_ID);
+      const bossCanAct = !this.sendRaid && this.crowd.canAct(BOSS_TARGET_ID);
       if (this.telegraphs.length === 0 && bossCanAct) {
         this.bossFacing = dxb >= 0 ? 1 : -1;
         if (distB > 135) {
@@ -1151,7 +1224,7 @@ export class BossRaidScene {
       this.bossContainer.zIndex = Math.round(this.bossY);
 
       if (bossCanAct) this.bossPatternCd -= dt;
-      if (this.bossPatternCd <= 0) {
+      if (!this.sendRaid && this.bossPatternCd <= 0) {
         this.triggerNextBossPattern();
         this.bossPatternCd = this.bossPhase === 2 ? 2.6 : 3.4;
       }
@@ -1355,6 +1428,7 @@ export class BossRaidScene {
   }
 
   public destroy() {
+    this.sendRaid?.({ op: 'leave', run: this.run });
     this.destroyed = true;
     this.vfx?.dispose();
     this.vfx = null;

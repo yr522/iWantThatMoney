@@ -1,7 +1,7 @@
 /**
  * Shared gather nodes (mining / logging) per channel and field, kept in memory only (no database).
  * Everyone in the same channel sees the same nodes. Damage is derived here from the player's licence level and the
- * reported timing grade; whoever dealt the most damage to a node earns its loot. A player's pet adds small
+ * timing grade computed by the server; whoever dealt the most damage to a node earns its loot. A player's pet adds small
  * headbutts to the node its owner is gathering (docs/40-pets.md), credited to the owner.
  */
 import {
@@ -173,6 +173,10 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
       return room ? [...room.nodes.values()].map(toWire) : [];
     },
 
+    swingWindow(channel: number, fieldId: GatherFieldId, pos: { x: number; z: number }, nodeId: string, nowMs: number) {
+      const found = reachableNode(channel, fieldId, pos, nodeId, nowMs);
+      return found.ok ? Math.min(1150, GATHER_NODES[found.node.tier].swingIntervalSec * 780) : 0;
+    },
     hitNode(
       channel: number, fieldId: GatherFieldId, playerId: string, playerName: string, lifeLevel: number,
       playerPosWorld: { x: number; z: number }, nodeId: string, grade: unknown, nowMs: number,

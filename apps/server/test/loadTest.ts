@@ -42,7 +42,7 @@ const child = fork(new URL('./loadServer.ts', import.meta.url), {
   env: {
     ...process.env,
     LOAD_SERVER: JSON.stringify({
-      config: { port: 0, databaseUrl: pg.url, publicOrigin: ORIGIN, secureCookie: false, proxySecret: SECRET, maxPlayers: 10_000, mailAttachments: true, farmAbandonDays: 14, version: 'load' },
+      config: { port: 0, databaseUrl: pg.url, publicOrigin: ORIGIN, secureCookie: false, proxySecret: SECRET, maxPlayers: 10_000, economyMode: 'private', mailAttachments: true, farmAbandonDays: 14, version: 'load' },
       options: { heartbeatMs: HEARTBEAT_MS, matchMs: 500 },
     }),
   },
@@ -60,7 +60,7 @@ const usage = () => {
 };
 const { db, close } = openDatabase(pg.url);
 
-/** A character with a full bag: about the largest save a player sends. */
+/** A character with a full bag: measure preference saves on a large server-owned profile. */
 async function seed(n: number) {
   const list = Array.from({ length: n }, (_, i) => {
     const starter = createStarterProfile({ id: 'x', nickname: 'x', bio: '', classId: 'knight', appearance: normalizeAppearance({}, 'knight') });
@@ -91,7 +91,8 @@ async function player(p: Seed, i: number, role: Role, channel: number) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/plaza?play=${p.playId}&channel=${channel}&ticks=short&fieldMode=25d&field=${map.id}&mapVer=${map.version}`, { headers, perMessageDeflate: false });
   let self: { x: number; y: number } | undefined;
   let placeSeq = 0;
-  let enemies: string[] = [];
+  let enemy: { x: number; y: number } | undefined;
+  let earned = false;
   let version = 1;
   let step = 0;
   let pingedAt = 0;
@@ -102,7 +103,8 @@ async function player(p: Seed, i: number, role: Role, channel: number) {
     // Reading everything would make the fake players the slow part.
     const head = raw.subarray(0, 24).toString();
     if (head.includes('"welcome"') || head.includes('"place"')) ({ self, placeSeq } = JSON.parse(String(raw)));
-    else if (role === 'party' && i % PARTY === 0 && step % 5 === 0 && head.includes('"party_world"')) enemies = decodeWorld(JSON.parse(String(raw)))?.enemies.map((e) => e.id) ?? [];
+    else if (head.includes('"earned"')) earned = true;
+    else if (role !== 'plaza' && step % 3 === 0 && head.includes('"party_world"')) enemy = decodeWorld(JSON.parse(String(raw)))?.enemies[0];
   });
   ws.on('pong', () => pingMs.push(performance.now() - pingedAt));
   ws.on('error', () => fail('connection'));
@@ -111,9 +113,8 @@ async function player(p: Seed, i: number, role: Role, channel: number) {
   const timers = [
     setInterval(() => {
       step++;
-      if (role === 'party') {
-        const hits = i % PARTY === 0 && step % 5 === 0 ? enemies.slice(0, 3).map((id) => ({ id, damage: 60, heavy: false, crit: false, fromX: 400 })) : [];
-        tell(encodeAct({ seq: step, x: 400 + (step % 40), y: 430, facing: 1, moving: true, hp: 1, down: false, hits, ccs: [], moves: [], casts: [], attacks: +(step % 5 === 0), heal: 0, paid: 0 }));
+      if (role !== 'plaza') {
+        tell(encodeAct({ seq: step, x: enemy?.x ?? 440, y: enemy?.y ?? 430, facing: 1, moving: true, hp: 1, down: false, hits: [], ccs: [], moves: [], casts: [], attacks: +(step % 5 === 0), heal: 0, paid: 0 }));
       } else if (role === 'plaza' && self && Math.floor(step / 50 + i) % 2 === 0) {
         totals.moves++;
         tell({ type: 'move', placeSeq, seq: step, x: self.x + (step % 2 ? 3 : 0), y: self.y, facing: 1, moving: true });
@@ -128,11 +129,14 @@ async function player(p: Seed, i: number, role: Role, channel: number) {
   ];
   const save = async () => {
     const at = performance.now();
-    p.profile.gold++;
-    const body = JSON.stringify({ playId: p.playId, version, saveId: randomUUID(), profile: { ...p.profile, id: p.id, nickname: p.nickname } });
-    const r = await fetch(`http://127.0.0.1:${port}/api/character/save`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }).catch(() => null);
+    const collect = earned;
+    earned = false;
+    const body = JSON.stringify(collect ? { playId: p.playId, version, key: randomUUID(), action: { type: 'collect' } }
+      : { playId: p.playId, version, saveId: randomUUID(), profile: { bio: p.nickname } });
+    const r = await fetch(`http://127.0.0.1:${port}/api/${collect ? 'economy' : 'character/save'}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }).catch(() => null);
     if (!r?.ok) return fail(`save ${r?.status ?? 'lost'}`);
-    ({ version } = (await r.json()) as { version: number });
+    const data = await r.json() as { version: number; character?: { version: number } };
+    version = data.character?.version ?? data.version;
     saveMs.push(performance.now() - at);
   };
   const every = role === 'plaza' ? SAVE_MS.plaza : SAVE_MS.hunting;

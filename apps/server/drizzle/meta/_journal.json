@@ -127,6 +127,27 @@
       "when": 1798557948983,
       "tag": "0017_clumsy_lionheart",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798572458692,
+      "tag": "0018_economy",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798572466666,
+      "tag": "0019_economy_journal",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798575107476,
+      "tag": "0020_hunt_remainder",
+      "breakpoints": true
     }
   ]
 }

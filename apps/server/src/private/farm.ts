@@ -1,3 +1,4 @@
+import { lifeCommand } from './economy.js';
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, gte, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import {
@@ -81,16 +82,19 @@ export interface FarmRequest {
 
 /** Runs a write once per (character, actionId); a repeat returns the stored answer untouched. */
 function playOnce(
-  db: Database, token: string | undefined, req: FarmRequest, run: (tx: Tx, me: Character) => Promise<FarmActionResult>,
+  db: Database, token: string | undefined, req: FarmRequest, action: string, run: (tx: Tx, me: Character) => Promise<FarmActionResult>,
 ): Promise<FarmActionResult> {
   return withActivePlay(db, token, req.playId, async (tx, me) => {
     const [seen] = await tx
       .select({ response: farmActions.response })
       .from(farmActions)
       .where(and(eq(farmActions.characterId, me.id), eq(farmActions.actionId, req.actionId)));
-    if (seen) return seen.response as FarmActionResult;
+    const replay = await lifeCommand(tx, me.id, action, req);
+    if (seen && replay) return { ...(seen.response as FarmActionResult), character: me };
+    if (seen || replay) throw new ApiError(409, 'action_conflict', '요청을 다시 시작해 주세요.');
     const out = await run(tx, me);
-    await tx.insert(farmActions).values({ characterId: me.id, actionId: req.actionId, response: JSON.parse(JSON.stringify(out)) });
+    const { character: _character, ...response } = out;
+    await tx.insert(farmActions).values({ characterId: me.id, actionId: req.actionId, response });
     return out;
   });
 }
@@ -221,7 +225,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
 
   return {
     async buy(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
-      return playOnce(db, token, req, async (tx, me) => {
+      return playOnce(db, token, req, 'farm/buy', async (tx, me) => {
         // The character row is locked: a second buy by the same player waits here and then sees the new count.
         const [{ owned }] = await tx.select({ owned: count() }).from(farmPlots).where(eq(farmPlots.ownerId, me.id));
         if (owned >= FARM_MAX_PLOTS_PER_PLAYER) throw badState(`농장 부지는 최대 ${FARM_MAX_PLOTS_PER_PLAYER}곳까지 살 수 있어요.`);
@@ -250,7 +254,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
     },
 
     async till(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
-      return playOnce(db, token, req, async (tx, me) => {
+      return playOnce(db, token, req, 'farm/till', async (tx, me) => {
         await touchOwnPlot(tx, req.plotIndex, me.id, now);
         const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
         const status = evaluateFarmTileState(tileInput(tile), now).status;
@@ -276,7 +280,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
     },
 
     async plant(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
-      return playOnce(db, token, req, async (tx, me) => {
+      return playOnce(db, token, req, 'farm/plant', async (tx, me) => {
         if (!isFarmCropId(req.cropId)) throw new ApiError(400, 'invalid_request', '심을 수 없는 작물입니다.');
         const crop = FARM_CROPS[req.cropId as FarmCropId];
         if ((crop as FarmCropDef).disabled) throw badState('지금은 심을 수 없는 작물이에요.');
@@ -298,7 +302,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
 
     /** The owner or any neighbour may water a crop, but only while it is thirsty. A neighbour never counts as owner activity. */
     async water(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
-      return playOnce(db, token, req, async (tx, me) => {
+      return playOnce(db, token, req, 'farm/water', async (tx, me) => {
         if (me.farmWater <= 0) throw badState('물뿌리개가 비었어요. 농장 중앙 우물에서 물을 길어 와 주세요.');
         const [plot] = await tx.select().from(farmPlots).where(eq(farmPlots.plotIndex, req.plotIndex));
         if (!plot) throw new ApiError(404, 'no_plot', '그런 농장 부지는 없습니다.');
@@ -334,7 +338,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
 
     /** Fills the watering can at the well. Touches no plot, so it needs no plot index; repeating it is harmless. */
     async well(db: Database, token: string | undefined, req: Pick<FarmRequest, 'playId' | 'actionId'>): Promise<FarmActionResult> {
-      return playOnce(db, token, { ...req, plotIndex: 0 }, async (tx, me) => {
+      return playOnce(db, token, { ...req, plotIndex: 0 }, 'farm/well', async (tx, me) => {
         const [character] = await tx.update(characters).set({ farmWater: FARM_WATER_CAN_CAPACITY }).where(eq(characters.id, me.id)).returning();
         return { character, waterLeft: FARM_WATER_CAN_CAPACITY };
       });
@@ -342,7 +346,7 @@ export function createFarm(options: { rng?: () => number } = {}) {
 
     /** Owner only: a neighbour can never take somebody else's crop. */
     async harvest(db: Database, token: string | undefined, req: FarmRequest, now = Date.now()): Promise<FarmActionResult> {
-      return playOnce(db, token, req, async (tx, me) => {
+      return playOnce(db, token, req, 'farm/harvest', async (tx, me) => {
         await touchOwnPlot(tx, req.plotIndex, me.id, now);
         const tile = await loadTile(tx, req.plotIndex, req.tileIndex);
         if (evaluateFarmTileState(tileInput(tile), now).status !== 'ready' || !isFarmCropId(tile.cropId)) throw badState('아직 수확할 수 없어요.');
@@ -390,7 +394,8 @@ const WARNING_TEXT: Record<FarmWarning, { title: string; days: number }> = {
 const FARM_ACTION_KEEP_MS = 3 * 86_400_000;
 
 export async function forgetOldFarmActions(db: Database, nowMs: number): Promise<void> {
-  await db.delete(farmActions).where(lt(farmActions.createdAt, new Date(nowMs - FARM_ACTION_KEEP_MS)));
+  await db.delete(farmActions).where(and(lt(farmActions.createdAt, new Date(nowMs - FARM_ACTION_KEEP_MS)),
+    sql`not exists (select from economy_commands e where e.character_id = ${farmActions.characterId} and e.command_key = ${farmActions.actionId})`));
 }
 
 export interface FarmSweepResult {

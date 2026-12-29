@@ -42,9 +42,9 @@ export function useRaidRanking(session: OnlineSession | undefined, bossId: BossI
     if (!(clearSec >= RAID_TIME_MIN_SEC && clearSec <= RAID_TIME_MAX_SEC)) return;
     if (session) {
       const ticket = ++asked.current;
-      session.recordRaidClear(bossId, clearSec).then(
+      session.raidRanking(bossId).then(
         (r) => void (ticket === asked.current && setBoard({ bossId, entries: fromServer(r) })),
-        () => onFailed('보스 기록을 랭킹에 올리지 못했어요.'),
+        () => onFailed('최신 보스 순위를 불러오지 못했어요.'),
       );
       return;
     }

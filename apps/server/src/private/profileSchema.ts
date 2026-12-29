@@ -1,6 +1,6 @@
 /**
- * Shape and range checks for a character the client wants to save. During the friends-only test the client
- * still decides combat, crafting and purchases, so this keeps saves loadable; it does not stop a cheater.
+ * Validates stored profiles, including the server fields retained during a preference update.
+ * saveCharacter separately limits both the incoming patch and the fields copied back.
  */
 import { z } from 'zod';
 import {

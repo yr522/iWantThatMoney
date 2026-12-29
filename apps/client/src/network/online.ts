@@ -3,7 +3,7 @@
  * safe around it (docs/15-private-server-plan.md §4). The public demo never creates a session.
  */
 import {
-  classReselectedElsewhereNotice, sanitizeOwnedPets,
+  classReselectedElsewhereNotice, sanitizeOwnedPets, preferencesOf, type Preferences, type EconomyAction, type EconomyOutcome,
   type BossId, type CharacterProfile, type CustomArtKind, type OwnedPet, type Draft, type Letter, type MegaphoneCall, type Notice, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
@@ -11,7 +11,7 @@ import type { ArtServer, CustomArt } from '../game/customArt';
 import type { FarmActionBody, FarmActionName, FarmHarvestResult, FarmPlotView, FarmStateView, FarmTillResult } from '../game/farmTypes';
 import type { RanchActionBody, RanchActionName, RanchReply } from '../game/ranchTypes';
 import { api, isTransient, RequestError } from './api';
-import { SaveQueue, timeAwaySince, type SaveStatus, type Unsaved } from './saveQueue';
+import { SaveQueue, type SaveStatus, type Unsaved } from './saveQueue';
 
 export const ONLINE = import.meta.env.MODE === 'private';
 
@@ -41,7 +41,7 @@ interface ServerCharacter {
 }
 
 /** What is stored per character. Letters and identity belong to the server. */
-type SaveData = Omit<CharacterProfile, 'letters' | 'lastActiveAt'> & { quests: QuestState };
+type SaveData = Preferences;
 
 /** Everything after the server moved items: replaces the local character. */
 export interface MailOutcome {
@@ -97,10 +97,12 @@ const GM_RETRY_MS = [1500, 4000];
 
 const UNSAVED_KEY = 'moratorium_online_unsaved:';
 const CONFLICT_KEY = 'moratorium_online_conflict:';
+const COMMAND_KEY = 'moratorium_command:';
 const LETTER_KEY = 'moratorium_online_letter:';
 const TAB_KEY = 'moratorium_online_tab:';
 
 interface PendingLetter {
+  recipientId: string;
   sendKey: string;
   version: number;
   draft: Draft;
@@ -122,12 +124,6 @@ function write(key: string, value: unknown) {
     // Storage full or disabled: saving to the server still works, only the refresh safety net is missing.
   }
 }
-
-const toSave = (p: CharacterProfile, quests: QuestState): SaveData => {
-  // Pets live in their own table and change only through /api/pet (docs/40-pets.md).
-  const { letters: _letters, lastActiveAt: _lastActiveAt, pets: _pets, ...rest } = p;
-  return { ...rest, quests };
-};
 
 export type Me = { character: ServerCharacter | null; playing: boolean };
 
@@ -153,7 +149,7 @@ export async function deleteOnlineCharacter({ id, nickname: name }: CharacterPro
     // Already gone: an earlier answer got lost, or another tab did it.
     if (!(err instanceof RequestError && err.code === 'no_character')) throw err;
   });
-  for (const key of [UNSAVED_KEY, CONFLICT_KEY, LETTER_KEY, TAB_KEY]) write(key + id, null);
+  for (const key of [UNSAVED_KEY, CONFLICT_KEY, LETTER_KEY, COMMAND_KEY, TAB_KEY]) write(key + id, null);
   // The next character may get the same name.
   for (const key of [MAIL_READ_KEY, MAIL_HIDDEN_KEY]) write(key + name, null);
 }
@@ -196,10 +192,8 @@ export class OnlineSession implements ArtServer {
         this.status = [status, err];
         this.statusListener(status, err);
       },
-      // The marks of paid hunt kills go with the state that includes them, and are kept apart from the stored character.
-      // Only this save tells the server they were paid: it forgets them in the same write that stores the rewards.
-      send: async ({ saveId, version: v, data: { huntPaid, ...data } }) =>
-        (await api<{ version: number }>('/api/character/save', { playId, version: v, saveId, profile: data, hunts: Array.isArray(huntPaid) && huntPaid.length ? huntPaid : undefined }, 20_000)).version,
+      send: async ({ saveId, version: v, data }) =>
+        (await api<{ version: number }>('/api/character/save', { playId, version: v, saveId, profile: data }, 20_000)).version,
     });
   }
 
@@ -220,6 +214,17 @@ export class OnlineSession implements ArtServer {
     const pending = read<PendingLetter>(LETTER_KEY + id);
     write(TAB_KEY + id, playId);
 
+    const command = read<{ key: string; version: number; action: EconomyAction }>(COMMAND_KEY + id);
+    if (command) {
+      try {
+        const reply = await api<{ character: ServerCharacter }>('/api/economy', { ...command, playId });
+        character = { ...reply.character, profile: { ...reply.character.profile, pets: character.profile.pets } };
+      } catch (err) {
+        if (!isFinalRefusal(err)) throw err;
+        notices.push('이전 작업의 결과를 서버 기록으로 확인해 주세요.');
+      }
+      write(COMMAND_KEY + id, null);
+    }
     if (pending) {
       try {
         const sent = await api<{ character: ServerCharacter; letters: Letter[] }>('/api/mail/send', { playId, ...pending });
@@ -232,7 +237,8 @@ export class OnlineSession implements ArtServer {
       write(LETTER_KEY + id, null);
     }
 
-    let { offlineSec } = started;
+    // The server has already banked the offline interval at the start of play.
+    const offlineSec = 0;
     // A resumed save never carries pets: the server's are the only ones.
     const serverPets = character.profile.pets;
     let session = new OnlineSession(id, playId, character.version);
@@ -242,8 +248,7 @@ export class OnlineSession implements ArtServer {
       try {
         await resumed.queue.flush();
         session = resumed;
-        offlineSec = timeAwaySince(offlineSec, unsaved.at);
-        if (newest) character = { version: 0, profile: { ...newest, id, nickname: character.profile.nickname, pets: serverPets }, quests: newest.quests };
+        if (newest) character.profile = { ...character.profile, ...preferencesOf(newest as CharacterProfile), pets: serverPets };
       } catch (err) {
         if (!isFinalRefusal(err)) throw err;
         // Never merged or overwritten automatically; kept on the device so an operator can look at it.
@@ -279,8 +284,8 @@ export class OnlineSession implements ArtServer {
     };
   }
 
-  save(profile: CharacterProfile, quests: QuestState) {
-    this.queue.schedule(toSave(profile, quests));
+  save(profile: CharacterProfile, _quests: QuestState) {
+    this.queue.schedule(preferencesOf(profile));
   }
 
   flush = () => this.queue.flush();
@@ -331,14 +336,15 @@ export class OnlineSession implements ArtServer {
   }
 
   async sendLetter(draft: Draft): Promise<MailOutcome> {
+    const { recipientId } = await api<{ recipientId: string }>('/api/mail/recipient', { playId: this.playId, to: draft.to });
     const sendKey = crypto.randomUUID();
     let noted = false;
     try {
       const outcome = await this.mail('send', (version) => {
         // Noted before the first request: after a refresh the same key finds out whether the letter went out.
-        if (!noted) this.note(LETTER_KEY, { sendKey, version, draft } satisfies PendingLetter);
+        if (!noted) this.note(LETTER_KEY, { sendKey, version, draft, recipientId } satisfies PendingLetter);
         noted = true;
-        return { version, sendKey, draft };
+        return { version, sendKey, draft, recipientId };
       });
       this.note(LETTER_KEY, null);
       return outcome;
@@ -391,7 +397,6 @@ export class OnlineSession implements ArtServer {
 
   /** This week's fastest clears of a boss. */
   raidRanking = (bossId: BossId) => api<RaidRanking>(`/api/raid/${bossId}`, undefined, 20_000);
-  recordRaidClear = (bossId: BossId, seconds: number) => api<RaidRanking>('/api/raid/clear', { playId: this.playId, bossId, seconds }, 20_000);
 
   /** Runs through the save queue, so saves finish first and nothing older is saved after the action. */
   private exclusive<R>(run: () => Promise<{ version: number; result: R }>): Promise<R> {
@@ -400,6 +405,32 @@ export class OnlineSession implements ArtServer {
       if (err instanceof RequestError && (err.code === 'replaced' || err.code === 'conflict' || err.code === 'signed_out')) this.queue.stop(err);
       throw err;
     });
+  }
+
+  private commands: Promise<void> = Promise.resolve();
+
+  command(action: EconomyAction, apply: (state: ServerCharacter, result: EconomyOutcome) => void) {
+    const key = crypto.randomUUID();
+    const run = this.commands.then(async () => {
+      // A field reward can arrive while mail, ranch or a pet action owns the save queue.
+      while (this.queue.isBusy) await new Promise(resolve => setTimeout(resolve, 50));
+      const reply = await this.queue.exclusive(async version => {
+        const request = { version, key, action };
+        this.note(COMMAND_KEY, request);
+        const data = await api<{ character: ServerCharacter; result: EconomyOutcome }>('/api/economy',
+          { ...request, playId: this.playId }, 20_000);
+        return { version: data.character.version, result: data };
+      }).catch((err: unknown) => {
+        if (isFinalRefusal(err)) this.note(COMMAND_KEY, null);
+        if (err instanceof RequestError && (err.status === 409 || err.code === 'signed_out')) this.queue.stop(err);
+        throw err;
+      });
+      this.note(COMMAND_KEY, null);
+      apply(reply.character, reply.result);
+      return reply.result;
+    });
+    this.commands = run.then(() => {}, () => {});
+    return run;
   }
 
   ranchKeeper = () => api<RanchKeeperView>('/api/ranch/keeper', undefined, 20_000);

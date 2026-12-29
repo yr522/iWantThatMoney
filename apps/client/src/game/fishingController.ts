@@ -34,6 +34,7 @@ export interface FishingHudSnapshot {
 }
 
 export interface FishingControllerOptions {
+  fish?: import('@moratorium/shared').FishTransport;
   scene: THREE.Scene;
   unitPlane: THREE.PlaneGeometry;
   overlayEl: HTMLElement;
@@ -295,7 +296,9 @@ export class FishingController {
 
   /** Z key (default) or a press on the screen/bar: while held the bar rises, otherwise it sinks. */
   public setReelHeld(held: boolean, source: 'key' | 'pointer' = 'key'): void {
+    if (this.reelHeld[source] === held) return;
     this.reelHeld[source] = held;
+    if (this.reel) this.o.fish?.({ op: 'hold', held: this.reelHeld.key || this.reelHeld.pointer });
     if (this.reel) this.reel.holding = this.reelHeld.key || this.reelHeld.pointer;
   }
 
@@ -342,6 +345,7 @@ export class FishingController {
 
   public cancel(quiet = false): void {
     if (this.state === 'idle') return;
+    this.o.fish?.({ op: 'cancel' });
     this.state = 'idle';
     this.bobberMesh.visible = false;
     this.lineMesh.visible = false;
@@ -371,6 +375,21 @@ export class FishingController {
     this.biteAtMs = now + waitSec * 1000;
     this.biteExpireMs = this.biteAtMs + this.o.cfg.biteWindowSec * 1000;
     this.state = 'waiting';
+    if (this.o.fish) {
+      this.biteAtMs = Infinity;
+      if (!this.o.fish({ op: 'cast' }, reply => {
+        if (this.disposed || this.state === 'idle') return;
+        if (reply.state === 'waiting') {
+          this.biteAtMs = performance.now() + reply.waitMs;
+          this.biteExpireMs = this.biteAtMs + this.o.cfg.biteWindowSec * 1000;
+        } else if (reply.state === 'caught') this.landCatch(reply.roll);
+        else if (reply.state === 'reeling') {
+          this.reel = reply.reel;
+          if (this.state !== 'reeling') { this.state = 'reeling'; this.showReel(); this.hudDirty = true; }
+          this.drawReel();
+        } else this.cancel();
+      })) return this.cancel();
+    }
     this.bobberMesh.visible = true;
     this.lineMesh.visible = true;
     this.triggerRing(this.bobberX, this.bobberZ);
@@ -381,6 +400,13 @@ export class FishingController {
   private reelIn(): void {
     if (this.state !== 'biting') return;
     if (this.o.mayFish && !this.o.mayFish()) return this.cancel(true);
+    if (this.o.fish) {
+      this.biteBadgeEl.style.display = 'none';
+      this.state = 'waiting';
+      this.biteAtMs = Infinity;
+      if (!this.o.fish({ op: 'hook', held: this.reelHeld.key || this.reelHeld.pointer })) this.cancel();
+      return;
+    }
     const roll = rollFishingCatch(this.lifeLevel, this.o.cfg.enhanceStoneChance);
     this.biteBadgeEl.style.display = 'none';
     this.triggerRing(this.bobberX, this.bobberZ);
@@ -665,6 +691,7 @@ export class FishingController {
     this.geometries.length = 0;
     this.materials.length = 0;
     this.textures.length = 0;
+    if (this.state !== 'idle') this.o.fish?.({ op: 'cancel' });
     this.biteBadgeEl.remove();
     this.reelEl?.root.remove();
     this.reelEl = null;

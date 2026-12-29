@@ -35,7 +35,7 @@ interface HuntingParts {
 
 /** The hunt going on, and looking for others to hunt with (docs/17-auto-match.md, docs/27-background-hunt.md). */
 export function useHunting(
-  { session, profileRef, setProfile, mayDo, addNotice, reportQuest }: GameCore,
+  { session, command, profileRef, setProfile, mayDo, addNotice, reportQuest }: GameCore,
   { huntRef, netRef, dungeonSceneRef, saveStatus, dungeonSelectOpen, setDungeonSelectOpen, setScreen, setPhotoMode, setRefusal, gainLight }: HuntingParts,
 ) {
   // The hunt belongs to the app, not to a screen: it goes on in the plaza and behind other tabs (docs/27-background-hunt.md).
@@ -68,6 +68,7 @@ export function useHunting(
     const next = new HuntSession({
       zoneId,
       party,
+      potionCommand: session && !cheat ? (id, autoBuy) => { void command({ type: 'potion', id, autoBuy }); } : undefined,
       getProfile: () => borrowed ?? profileRef.current!,
       setProfile: (change) => {
         if (borrowed) borrowed = change(borrowed);
@@ -113,6 +114,7 @@ export function useHunting(
    * marks skip what was paid.
    */
   const payKillSummary = (summary: AutoKillSummary) => {
+    if (session) return;
     const running = huntRef.current;
     if (running && running.engine.huntId === summary.huntId) return running.applyKillSummary(summary);
     if (!profileRef.current) return;

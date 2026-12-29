@@ -32,3 +32,4 @@ export * from './starterProfile.js';
 export * from './classMigration.js';
 export * from './characterActions.js';
 export * from './gm.js';
+export * from './economy.js';

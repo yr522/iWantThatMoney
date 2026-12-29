@@ -5,7 +5,7 @@ import { audioManager } from '../game/audioManager';
 import type { GameCore } from './core';
 
 /** What gathering earns: materials, enhancement stones and licence EXP. */
-export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
+export function useLifeSkills({ session, profile, setProfile, addNotice }: GameCore) {
   // Latest life progress, mutated synchronously so rapid EXP gains never read a stale render.
   const lifeRef = useRef<LifeLicenses>(getLifeLicenses({}));
   const lifeMatsRef = useRef<Record<string, number>>({});
@@ -19,6 +19,7 @@ export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
 
   /** Called when a vein breaks. Returns what was really credited so the pickup toast can be honest. */
   const handleMiningLoot = (reward: MineLootReward): { credited: number; capped: boolean } => {
+    if (session) return { credited: reward.amount, capped: false };
     if (reward.kind === 'enhance_stone') {
       setProfile((prev) => (prev ? { ...prev, enhanceStones: (prev.enhanceStones ?? 0) + reward.amount } : prev));
       return { credited: reward.amount, capped: false };
@@ -41,6 +42,7 @@ export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
   };
 
   const handleLifeExp = (skill: LifeSkillId, gainExp: number) => {
+    if (session) return;
     const { licenses, result } = gainLicenseExp(lifeRef.current, skill, gainExp);
     lifeRef.current = licenses;
     if (result.leveledUp) {

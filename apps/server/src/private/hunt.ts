@@ -1,5 +1,5 @@
 import {
-  DUNGEON_ZONES, DungeonWorld, PARTY_SEND_MS, REVIVE_SEC, addAutoKill, computeEnemyHitDamage, decodeAct, encodeOwedKills, encodeWorld, trimKillSummaries,
+  DUNGEON_ZONES, DungeonWorld, getSkillDef, MP_REGEN_PER_SEC, PARTY_SEND_MS, REVIVE_SEC, addAutoKill, computeEnemyHitDamage, decodeAct, encodeOwedKills, encodeWorld, trimKillSummaries,
   type AutoKillSummary, type DungeonZoneId, type OwedKill, type PartyEvent, type PartySize, type Seat, type SeatState, type StarterClassId, type WorldEvent,
 } from '@moratorium/shared';
 
@@ -29,9 +29,13 @@ export interface FighterStats {
   atk: number;
   def: number;
   maxHp: number;
+  level: number;
+  maxMp: number;
+  skillIds: string[];
 }
 
 export interface HuntMember {
+  previous?: { paidKillN: number; unpaidSummaries: AutoKillSummary[] };
   id: string;
   seat: Seat;
   classId: StarterClassId;
@@ -41,6 +45,8 @@ export interface HuntMember {
 }
 
 interface Fighter {
+  mp: number;
+  cooldowns: Map<string, number>;
   seat: Seat;
   classId: StarterClassId;
   huntId: string;
@@ -86,7 +92,7 @@ const inStrike = (f: { x: number; y: number }, s: { x: number; y: number; radius
 
 /**
  * One party's shared dungeon (docs/18-party-combat.md): runs the enemies, takes in what the players do and tells
- * everyone the result. Players compute their own character, damage and loot; for one whose connection is lost the
+ * everyone the result. Only actions are accepted from the client. For one whose connection is lost the
  * server fights on with basic attacks, and their kills wait in a summary until they come back.
  */
 export function createHunt(
@@ -95,9 +101,11 @@ export function createHunt(
   { reviveMs = REVIVE_MS }: { reviveMs?: number } = {},
 ) {
   const fighters = new Map<string, Fighter>(
-    members.map(({ id, seat, classId, stats, huntId }) => [id, {
+    members.map(({ id, seat, classId, stats, huntId, previous }) => [id, {
       seat, classId, huntId, stats, heardAt: 0, ...AUTO_HOME[seat], facing: 1, moving: false, hp: 1, down: false, reviveLeftMs: undefined, seq: 0,
-      owed: [], acked: 0, kills: 0, paidKillN: 0, summaries: [], toldAt: 0, autoPilot: false, life: stats.maxHp, downUntil: 0, invulnUntil: 0, attackCd: 0,
+      mp: stats.maxMp, cooldowns: new Map(), owed: [], acked: previous?.paidKillN ?? 0,
+      kills: previous?.unpaidSummaries.at(-1)?.toN ?? previous?.paidKillN ?? 0,
+      paidKillN: previous?.paidKillN ?? 0, summaries: structuredClone(previous?.unpaidSummaries ?? []), toldAt: 0, autoPilot: false, life: stats.maxHp, downUntil: 0, invulnUntil: 0, attackCd: 0,
     }]),
   );
   const world = new DungeonWorld(DUNGEON_ZONES[zoneId], 1);
@@ -119,7 +127,7 @@ export function createHunt(
     for (const k of f.owed.splice(0, count)) addAutoKill(f.summaries, f.huntId, zoneId, k.n, k);
   }
 
-  /** Their game paid every kill up to `n`. Until a save includes them they are kept, only not told again. */
+  /** Their game saw the animation. The server still owes these kills until the transaction commits. */
   function ack(f: Fighter, n: number) {
     if (n > f.acked && n <= f.kills) f.acked = n;
   }
@@ -161,10 +169,10 @@ export function createHunt(
     }
   }
 
-  /** An enemy's strike lands on those the server fights for; everyone else's game decides it for them. */
+  /** The server decides damage and revival for every participant. */
   function strike(e: Extract<WorldEvent, { type: 'strike' }>, now: number) {
     for (const f of fighters.values()) {
-      if (!f.autoPilot || f.down || now < f.invulnUntil || !inStrike(f, e)) continue;
+      if (stateOf(f) !== 'fighting' || now < f.invulnUntil || !inStrike(f, e)) continue;
       f.life = Math.max(0, f.life - computeEnemyHitDamage(e.atk, f.stats.def));
       f.invulnUntil = now + AUTO_HIT_INVULN_MS;
       f.hp = f.life / f.stats.maxHp;
@@ -208,7 +216,14 @@ export function createHunt(
     // A busy host must not make enemies jump.
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
-    if (started) for (const f of fighters.values()) if (f.autoPilot) autoFight(f, dt * world.speed, now);
+    if (started) for (const f of fighters.values()) {
+      if (stateOf(f) === 'away') continue;
+      if (f.autoPilot) autoFight(f, dt * world.speed, now);
+      else {
+        f.mp = Math.min(f.stats.maxMp, f.mp + MP_REGEN_PER_SEC * dt * world.speed);
+        if (f.down && now >= f.downUntil) Object.assign(f, { down: false, life: f.stats.maxHp, hp: 1, invulnUntil: now + AUTO_REVIVE_INVULN_MS });
+      }
+    }
     const active = fighting();
     started ||= active.length > 0 && ([...fighters.values()].every((f) => f.heardAt || f.autoPilot) || now - openedAt > START_WAIT_MS);
     if (started && active.length) {
@@ -258,27 +273,49 @@ export function createHunt(
       const act = f && !f.autoPilot ? decodeAct(raw, f.classId) : null;
       if (!f || !act) return;
       const { seat } = f;
+      // Stop resending the animation only. The durable cursor advances through saved(), never this packet.
       if (act.paid) ack(f, act.paid);
-      const { x, y, facing, moving, hp, down, seq } = act;
-      const wasDown = f.down;
-      f.reviveLeftMs = down ? Math.min(reviveMs, act.reviveMs ?? reviveMs) : undefined;
-      Object.assign(f, { x, y, facing, moving, hp, down: false, seq, heardAt: Date.now() });
-      // What they still did before falling counts.
-      if (down && wasDown) {
-        f.down = true;
-        return;
+      const { x, y, facing, moving, seq } = act;
+      const now = Date.now();
+      const reach = Math.min(0.5, (now - (f.heardAt || openedAt)) / 1000) * 640 * world.speed + 6;
+      const distance = Math.hypot(x - f.x, y - f.y);
+      const step = Math.min(1, reach / (distance || 1));
+      Object.assign(f, { x: f.x + (x - f.x) * step, y: f.y + (y - f.y) * step, facing, moving, seq, heardAt: now });
+      if (f.down || !started) return;
+      // A packet describes intent. Targets, damage, range, cost and cooldown are decided here.
+      const strikeTargets = (range: number, power: number, area: boolean) => {
+        const targets = world.enemies.filter(e => Math.hypot(e.x - f.x, (e.y - f.y) * 1.35) <= range + 40)
+          .sort((a, b) => Math.abs(a.x - f.x) - Math.abs(b.x - f.x));
+        for (const enemy of area ? targets : targets.slice(0, 1)) {
+          const damage = Math.max(1, Math.round(f.stats.atk * power * (0.92 + Math.random() * 0.16)));
+          world.hit(enemy.id, damage, area, false, f.x);
+          events.push({ type: 'hit', seat, id: enemy.id, damage, crit: false });
+        }
+      };
+      if (act.attacks && now >= (f.cooldowns.get('basic') ?? 0)) {
+        f.cooldowns.set('basic', now + AUTO_ATTACK_SEC * 1000 / world.speed);
+        events.push({ type: 'attack', seat });
+        strikeTargets(isRanged(f.classId) ? AUTO_REACH_RANGED : AUTO_REACH_MELEE, isRanged(f.classId) ? 1.05 : 1.15, false);
       }
-      for (const h of act.hits) {
-        world.hit(h.id, h.damage, h.heavy, h.crit, h.fromX);
-        events.push({ type: 'hit', seat, id: h.id, damage: h.damage, crit: h.crit });
+      for (const cast of act.casts) {
+        const skill = getSkillDef(f.classId, cast.skillId);
+        if (!skill || !f.stats.skillIds.includes(skill.id) || skill.unlockLevel > f.stats.level ||
+            skill.mpCost > f.mp || now < (f.cooldowns.get(skill.id) ?? 0)) continue;
+        f.cooldowns.set(skill.id, now + skill.cooldownSec * 1000 / world.speed);
+        f.mp -= skill.mpCost;
+        events.push({ type: 'cast', seat, skillId: skill.id, x: f.x, y: f.y, facing });
+        if (skill.powerMultiplier > 0) strikeTargets(skill.range, skill.powerMultiplier, true);
       }
-      for (const { id: enemy, cc } of act.ccs) world.applyCc(enemy, cc);
-      for (const m of act.moves) world.moveEnemy(m.id, m.x, m.y);
-      for (const c of act.casts) events.push({ type: 'cast', seat, ...c });
-      for (let i = 0; i < act.attacks; i++) events.push({ type: 'attack', seat });
-      if (act.heal) events.push({ type: 'heal', seat, share: act.heal });
       record(world.takeEvents());
-      f.down = down;
+    },
+    restore(id: string, kind: 'hp' | 'mp', amount: number) {
+      const f = fighters.get(id);
+      if (!f || f.down) return;
+      if (kind === 'mp') f.mp = Math.min(f.stats.maxMp, f.mp + amount);
+      else {
+        f.life = Math.min(f.stats.maxHp, f.life + amount);
+        f.hp = f.life / f.stats.maxHp;
+      }
     },
     setSpeed(speed: 1 | 2) {
       world.setSpeed(speed);

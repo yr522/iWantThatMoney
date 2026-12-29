@@ -146,6 +146,7 @@ export const RanchCheeseModal: React.FC<Props> = ({ profile, mirror, backend, ma
   function stirred(added: number) {
     const s = game.current;
     if (!added || !s) return;
+    for (let i = 0; i < added; i++) backend.ask({ type: 'ranch_stir' });
     audioManager.playStir();
     if (dairyMade(s.stirs) !== dairyMade(s.stirs - added)) audioManager.playHeal();
     setStirs(s.stirs);

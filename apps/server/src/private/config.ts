@@ -18,6 +18,7 @@ const schema = z
     PROXY_SECRET: z.string().min(32).optional(),
     /** Set by the host. Lets the deploy script see which version is running. */
     RENDER_GIT_COMMIT: z.string().default('unknown'),
+    ECONOMY_MODE: z.enum(['private', 'public']).default('private'),
     MAIL_ATTACHMENTS: z.enum(['on', 'off']).default('on'),
     /** Days without the owner acting before a farm plot is taken back (docs/26-farm-design.md). */
     FARM_ABANDON_DAYS: z.coerce.number().int().min(1).max(365).default(FARM_DEFAULT_ABANDON_DAYS),
@@ -35,6 +36,7 @@ export interface Config {
   secureCookie: boolean;
   proxySecret?: string;
   maxPlayers: number;
+  economyMode: 'private' | 'public';
   mailAttachments: boolean;
   farmAbandonDays: number;
   version: string;
@@ -54,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookie: e.PUBLIC_ORIGIN.startsWith('https://'),
     proxySecret: e.PROXY_SECRET,
     maxPlayers: MAX_PLAYERS,
+    economyMode: e.ECONOMY_MODE,
     mailAttachments: e.MAIL_ATTACHMENTS === 'on',
     farmAbandonDays: e.FARM_ABANDON_DAYS,
     version: e.RENDER_GIT_COMMIT,

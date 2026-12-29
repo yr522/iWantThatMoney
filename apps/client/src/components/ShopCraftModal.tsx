@@ -40,11 +40,11 @@ interface Props {
   onClose: () => void;
   onBuyItem: (item: ShopItemDef) => void;
   onBuyPotion: (id: PotionId, qty: number) => void;
-  onCraftPotion: (id: CraftedPotionId, qty: number) => { ok: boolean; msg: string };
-  onGather: () => { msg: string };
+  onCraftPotion: (id: CraftedPotionId, qty: number) => { ok: boolean; msg: string } | Promise<{ ok: boolean; msg: string }>;
+  onGather: () => { msg: string } | Promise<{ msg: string }>;
   onBuyPaper: (id: string) => void;
-  onBuyFood: (id: string, qty: number) => boolean;
-  onCookFood: (recipeId: string) => { ok: boolean; msg: string };
+  onBuyFood: (id: string, qty: number) => boolean | Promise<boolean>;
+  onCookFood: (recipeId: string) => { ok: boolean; msg: string } | Promise<{ ok: boolean; msg: string }>;
 }
 
 const PAGE_SIZE = 8;
@@ -150,8 +150,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   key={qty}
                   type="button"
                   disabled={getPotionCraftBlock(profile, potionRecipe, qty) !== null}
-                  onClick={() => {
-                    const res = onCraftPotion(potionRecipe.potionId, qty);
+                  onClick={async () => {
+                    const res = await onCraftPotion(potionRecipe.potionId, qty);
                     setToast({ text: res.msg, ok: res.ok });
                   }}
                   className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] disabled:bg-[#ECE6DA] disabled:text-[#6E685E] text-[13px] font-bold text-[#FBF5EE] hover:bg-[#9A2129] cursor-pointer disabled:cursor-not-allowed"
@@ -212,8 +212,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  const res = onGather();
+                onClick={async () => {
+                  const res = await onGather();
                   setToast({ text: res.msg, ok: true });
                 }}
                 className="px-4 py-2 rounded-[10px] bg-[#B3262E] text-[#FBF5EE] text-[13px] font-bold hover:bg-[#9A2129] cursor-pointer shrink-0"
@@ -235,8 +235,8 @@ export const ShopCraftModal: React.FC<Props> = ({ initialTab = 'shop', profile, 
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const res = onCookFood(rec.id);
+                    onClick={async () => {
+                      const res = await onCookFood(rec.id);
                       setToast({ text: res.msg, ok: res.ok });
                     }}
                     className="px-3 py-1.5 rounded-lg bg-[#B3262E] text-[#FBF5EE] text-[12px] font-bold hover:bg-[#9A2129] cursor-pointer shrink-0"

@@ -15,6 +15,7 @@ export const OFFLINE_HOLD_MS = 30_000;
 const ART_RETRY_MAX_MS = 30_000;
 
 export interface HuntSessionOptions {
+  potionCommand?: (id: PotionId, autoBuy: boolean) => void;
   zoneId: DungeonZoneId;
   party: PartyView;
   /** The character that hunts. Changed at once, so a reward is never computed on an old state. */
@@ -64,9 +65,10 @@ export class HuntSession {
       opts.zoneId,
       {
         profile: opts.getProfile,
+        authoritative: !!opts.potionCommand,
         gain: this.gain,
-        usePotion: (id: PotionId) => opts.setProfile((p) => adjustPotionStock(p, id, -1)),
-        buyPotions: (id: PotionId, qty: number, cost: number) => opts.setProfile((p) => ({ ...adjustPotionStock(p, id, qty), gold: Math.max(0, p.gold - cost) })),
+        usePotion: (id: PotionId) => opts.potionCommand ? opts.potionCommand(id, false) : opts.setProfile((p) => adjustPotionStock(p, id, -1)),
+        buyPotions: (id: PotionId, qty: number, cost: number) => opts.potionCommand ? opts.potionCommand(id, true) : opts.setProfile((p) => ({ ...adjustPotionStock(p, id, qty), gold: Math.max(0, p.gold - cost) })),
         send: opts.send,
         onPartyLost: () => {
           opts.leaveParty();

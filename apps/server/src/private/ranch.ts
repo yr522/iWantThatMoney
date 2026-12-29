@@ -1,3 +1,4 @@
+import { lifeCommand } from './economy.js';
 /**
  * The one shared ranch (docs/35-ranch-design.md §5). What is stored: the animals, the troughs and what each keeper is
  * told later. What only lives in memory: where animals were last put, who holds one still, and who carries a sack.
@@ -36,6 +37,7 @@ interface Stored {
 
 /** When somebody put milk in the pot. What it becomes is decided when it is handed in, by how long that took. */
 interface Crafting {
+  stirs: number;
   startedAt: number;
 }
 
@@ -280,12 +282,14 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
    * One stored action: the character first, then the ranch, worked out up to this moment before the action counts.
    * Gold, EXP, material and the ranch are written together.
    */
-  function act(token: string | undefined, req: RanchRequest, run: (world: RanchWorld, me: LifeCharacter, at: RanchPoint) => Outcome): Promise<RanchReply> {
+  function act(token: string | undefined, req: RanchRequest, action: string, run: (world: RanchWorld, me: LifeCharacter, at: RanchPoint) => Outcome): Promise<RanchReply> {
     return serial(async () => {
       const result = await withActiveLife(db, token, req.playId, async (tx, me, change) => {
         const [seen] = await tx.select({ response: farmActions.response }).from(farmActions)
           .where(and(eq(farmActions.characterId, me.id), eq(farmActions.actionId, req.actionId)));
-        if (seen) return { reply: seen.response as RanchReply };
+        const replay = await lifeCommand(tx, me.id, action, req);
+        if (seen && replay) return { reply: { ...(seen.response as RanchReply), version: me.version } };
+        if (seen || replay) throw refuse('요청을 다시 시작해 주세요.');
         const spot = crowd.whereIs(me.id);
         if (!spot) throw refuse('목장 안에서만 할 수 있어요.');
         const before = await lockRanch(tx, now(), stored);
@@ -355,7 +359,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
     stateMessage,
 
     buy: (token: string | undefined, req: RanchRequest & { species: string; name: string; expectedPrice: number }, id: string) =>
-      act(token, req, (world, me, at) => {
+      act(token, req, 'ranch/buy', (world, me, at) => {
         atKeeper(at);
         if (!isRanchSpeciesId(req.species)) throw invalid();
         const name = normalizeRanchName(req.name);
@@ -372,7 +376,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
     /** Empties the sack on the player's shoulder into its trough. */
     async feed(token: string | undefined, req: RanchRequest & { feed: string }) {
       let used: { by: string; left: number } | undefined;
-      const reply = await act(token, req, (world, me, at) => {
+      const reply = await act(token, req, 'ranch/feed', (world, me, at) => {
         if (!isRanchFeedId(req.feed)) throw invalid();
         const sack = sacks.get(me.id);
         if (!sack || sack.feed !== req.feed) throw refuse(`창고에서 ${RANCH_FEEDS[req.feed].name} 자루를 먼저 들어 주세요.`);
@@ -395,7 +399,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
     async care(token: string | undefined, req: RanchRequest & { animalId: string }) {
       let used: Held | undefined;
       let helped: { ownerId: string; name: string; care: 'wash' | 'pet'; by: RanchHelper } | undefined;
-      const reply = await act(token, req, (world, me) => {
+      const reply = await act(token, req, 'ranch/care', (world, me) => {
         const hold = (used = finished(me, req.animalId, 'care'));
         const a = world.animals.find((o) => o.id === req.animalId);
         if (!a) throw refuse('그 동물은 이제 목장에 없어요.');
@@ -415,7 +419,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
 
     async harvest(token: string | undefined, req: RanchRequest & { animalId: string }) {
       let used: Held | undefined;
-      const reply = await act(token, req, (world, me) => {
+      const reply = await act(token, req, 'ranch/harvest', (world, me) => {
         const a = own(world, me, req.animalId);
         used = finished(me, req.animalId, 'harvest');
         if (!ranchReady(a, world.at)) throw refuse('아직 수확할 수 없어요.');
@@ -436,7 +440,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
 
     /** Produce and everything the dairy makes (`RANCH_GOODS`). */
     sell: (token: string | undefined, req: RanchRequest & { material: string; amount: number; expectedPrice: number }) =>
-      act(token, req, (world, me, at) => {
+      act(token, req, 'ranch/sell', (world, me, at) => {
         atKeeper(at);
         const good = ranchGood(req.material);
         if (!good) throw invalid();
@@ -447,11 +451,11 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
 
     /**
      * Finishes cheese or butter at the dairy bench, started there by a `ranch_craft_start` message. One start becomes
-     * either: cheese once its time has passed, butter once the longer one has. `stirs` is what the page counted.
+     * either: cheese once its time has passed, butter once the longer one has. The server counts turns received at the bench.
      */
     async craft(token: string | undefined, req: RanchRequest & { output: string; stirs?: number }) {
       let done: { by: string; started: Crafting } | undefined;
-      const reply = await act(token, req, (world, me, at) => {
+      const reply = await act(token, req, 'ranch/craft', (world, me, at) => {
         if (!isRanchCraftId(req.output)) throw invalid();
         const recipe = RANCH_CRAFT_RECIPES[req.output];
         if (!near(at, RANCH_AREA.dairy, RANCH_REACH.dairy)) throw refuse('유제품 작업대 앞에서 해 주세요.');
@@ -459,7 +463,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
         if (!started) throw refuse('작업대에서 처음부터 다시 해 주세요.');
         const wait = recipe.minCraftMs * RANCH_CRAFT_SLACK - (now() - started.startedAt);
         if (wait > 0) throw refuse(`조금만 더 저어 주세요. ${Math.ceil(wait / 1000)}초 남았어요.`);
-        if (req.stirs !== undefined && req.stirs < recipe.minStirs) throw refuse(`${recipe.minStirs}번은 저어야 해요.`);
+        if (started.stirs < recipe.minStirs) throw refuse(`${recipe.minStirs}번은 저어야 해요.`);
         if (have(me, recipe.input) < recipe.inputAmount) throw refuse(`재료(${LIFE_MATERIALS[recipe.input].name})가 부족해요.`);
         if (have(me, recipe.output) + 1 > LIFE_MATERIAL_MAX_STACK) throw new ApiError(409, 'inventory_full', '가방에 자리가 없어요. 목장지기에게 팔고 다시 와 주세요.');
         done = { by: me.id, started };
@@ -471,7 +475,7 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
 
     /** Gives up an animal: no refund, no reward. */
     release: (token: string | undefined, req: RanchRequest & { animalId: string }) =>
-      act(token, req, (world, me, at) => {
+      act(token, req, 'ranch/release', (world, me, at) => {
         atKeeper(at);
         const a = own(world, me, req.animalId);
         return { world: withoutAnimal(world, a.id), gain: {}, gone: { [a.id]: 'released' } };
@@ -503,7 +507,10 @@ export function createRanch(db: Database, crowd: RanchCrowd, now: () => number =
       } else if (msg.type === 'ranch_craft_start') {
         // An `output` sent by an older page is ignored: what the milk becomes is chosen when it is handed in.
         if (!near(at, RANCH_AREA.dairy, RANCH_REACH.dairy)) return no('craft', '유제품 작업대 앞에서 할 수 있어요.');
-        crafting.set(me.id, { startedAt: now() });
+        crafting.set(me.id, { startedAt: now(), stirs: 0 });
+      } else if (msg.type === 'ranch_stir') {
+        const started = crafting.get(me.id);
+        if (started && near(at, RANCH_AREA.dairy, RANCH_REACH.dairy)) started.stirs++;
       } else if (msg.type === 'ranch_thank' && typeof msg.to === 'string' && msg.to !== me.id) {
         void thank(me, msg.to).catch((err: unknown) => console.error('[ranch] thanks not sent:', (err as Error)?.name));
       }

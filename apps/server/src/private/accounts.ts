@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
-import { createStarterProfile, normalizeAppearance, type StarterClassId } from '@moratorium/shared';
+import { addTimeAway, createStarterProfile, normalizeAppearance, type StarterClassId } from '@moratorium/shared';
 import type { Database } from './db/client.js';
 import { accounts, characters, invites, sessions, type StoredProfile } from './db/schema.js';
 import { canonicalCode, hashSecret, newCode, newSessionToken } from './secrets.js';
@@ -201,7 +201,7 @@ export async function createCharacter(db: Database, token: string | undefined, i
 export async function startPlay(db: Database, token: string | undefined): Promise<{ playId: string; accountId: string; character: Character; offlineSec: number }> {
   return withLockedSession(db, token, async (tx, accountId) => {
     const [before] = await tx
-      .select({ offlineSec: sql<number>`greatest(0, extract(epoch from now() - ${characters.lastSeenAt}))::int` })
+      .select({ profile: characters.profile, offlineSec: sql<number>`greatest(0, extract(epoch from now() - ${characters.lastSeenAt}))::int` })
       .from(characters)
       .where(eq(characters.accountId, accountId))
       .for('update');
@@ -209,8 +209,10 @@ export async function startPlay(db: Database, token: string | undefined): Promis
     const playId = randomUUID();
     const [character] = await tx
       .update(characters)
-      // lastSeenAt moves with the first save, so a lost answer does not cost the offline reward.
-      .set({ activePlayId: playId })
+      // Persist the accrued time and advance the boundary together, even if this reply is lost.
+      .set({ activePlayId: playId, lastSeenAt: sql`now()`, profile: {
+        ...before.profile, offlinePendingSec: addTimeAway({ ...before.profile, id: '', nickname: '' }, before.offlineSec).offlinePendingSec ?? 0,
+      } })
       .where(eq(characters.accountId, accountId))
       .returning();
     return { playId, accountId, character, offlineSec: before.offlineSec };

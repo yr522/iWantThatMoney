@@ -90,7 +90,8 @@ export interface MineControllerOptions {
    * (applyServer*) and only reports its own timing hits through `onServerHit`.
    */
   onlineMode?: boolean;
-  onServerHit?: (nodeId: string, grade: GatherTimingGrade) => void;
+  beginSwing?: (nodeId: string, first: boolean, show: (center: number) => void) => void;
+  onServerHit?: (nodeId: string, tapped: boolean) => void;
   /** Demo: damage of our pet's headbutt. */
   petDamage?: () => number;
   /** Online: our pet's headbutt landed on the node we gather; the server decides its damage. */
@@ -582,8 +583,17 @@ export class MineFieldController {
       nextCycleAtMs: firstAt + swingIntervalMs,
       swung: false,
     };
+    this.requestCenter(this.session, true);
     this.emitHud();
     return { started: true, faceX: node.state.xWorld };
+  }
+
+  private requestCenter(s: MiningSession, first: boolean) {
+    if (!this.online) return;
+    s.targetCenter = 0.5;
+    this.o.beginSwing?.(s.nodeId, first, center => {
+      if (this.session === s && !s.resolved) s.targetCenter = center;
+    });
   }
 
   cancelMining() {
@@ -618,6 +628,7 @@ export class MineFieldController {
       if (now < s.nextCycleAtMs) return;
       s.cycleStartMs = now;
       s.targetCenter = rollGatherTargetCenter();
+      this.requestCenter(s, false);
       s.resolved = false;
       s.resolvedCursor = null;
       s.nextCycleAtMs = now + s.swingIntervalMs;
@@ -664,9 +675,7 @@ export class MineFieldController {
     if (this.online) {
       // The server decides damage and breaking; only the swing itself is shown and reported.
       this.playSwingFx(node, selfX, selfZ, logging);
-      const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
-      this.spawnFloater(GRADE_LABEL[grade], node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, GRADE_COLOR[grade]);
-      this.o.onServerHit?.(node.state.id, grade);
+      this.o.onServerHit?.(node.state.id, session.resolvedCursor !== null);
       this.emitHud();
       return;
     }
@@ -767,6 +776,7 @@ export class MineFieldController {
       this.emitHud();
       return;
     }
+    if (mine) this.spawnFloater(GRADE_LABEL[hit.grade], node.state.xWorld, gy + GATHER_NODES[node.state.tier].heightWorld + 0.2, node.state.zWorld, GRADE_COLOR[hit.grade]);
     if (!mine) {
       // Others' swings: the same shake and sparks, without our own arc.
       node.shakeT = SHAKE_SEC;

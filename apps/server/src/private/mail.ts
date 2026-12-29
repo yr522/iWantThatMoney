@@ -55,7 +55,17 @@ async function storeItems(tx: Tx, current: Character, next: CharacterProfile): P
   return saved;
 }
 
+export async function resolveRecipient(db: Database, token: string | undefined, playId: string, to: string) {
+  return withActivePlay(db, token, playId, async tx => {
+    const key = normalizeNickname(to)?.key;
+    const [target] = key ? await tx.select({ recipientId: characters.id }).from(characters).where(eq(characters.nicknameKey, key)) : [];
+    if (!target) throw new ApiError(400, 'no_recipient', '받는 분을 찾을 수 없습니다.');
+    return target;
+  });
+}
+
 export interface SendRequest {
+  recipientId: string;
   playId: string;
   version: number;
   sendKey: string;
@@ -64,20 +74,29 @@ export interface SendRequest {
 
 export async function sendLetter(db: Database, token: string | undefined, req: SendRequest, attachmentsEnabled: boolean): Promise<MailResult> {
   const key = normalizeNickname(req.draft.to)?.key;
-  const [target] = key ? await db.select({ id: characters.id }).from(characters).where(eq(characters.nicknameKey, key)) : [];
 
   return withActivePlay(db, token, req.playId, async (tx, sender) => {
     const [already] = await tx
       .select({ id: letters.id })
       .from(letters)
       .where(and(eq(letters.senderId, sender.id), eq(letters.sendKey, req.sendKey)));
-    if (already) return { character: sender, letters: await listLetters(tx, sender.id) };
+    if (already) {
+      const [sent] = await tx.select().from(letters).where(eq(letters.id, already.id));
+      if (sent.recipientId !== req.recipientId || sent.title !== req.draft.title.trim() ||
+          sent.body !== req.draft.body.trim() || sent.paper !== req.draft.paper ||
+          sent.items.length !== req.draft.items.length || sent.items.some((item, i) =>
+            item.key !== req.draft.items[i].key || item.qty !== req.draft.items[i].qty)) {
+        throw new ApiError(400, 'key_reused', '기존 편지와 내용이 다릅니다.');
+      }
+      return { character: sender, letters: await listLetters(tx, sender.id) };
+    }
 
     if (sender.version !== req.version) throw conflict();
     if (!attachmentsEnabled && req.draft.items.length) throw new ApiError(400, 'attachments_off', '지금은 아이템을 첨부할 수 없습니다.');
-    const recipient = target && (target.id === sender.id ? sender : (await tx.select().from(characters).where(eq(characters.id, target.id)).for('key share'))[0]);
+    const recipient = req.recipientId === sender.id ? sender :
+      (await tx.select().from(characters).where(eq(characters.id, req.recipientId)).for('key share'))[0];
     // Locked above, so a recipient renamed or deleted at this moment is seen here instead of swallowing the items.
-    if (!recipient || recipient.nicknameKey !== key) throw new ApiError(400, 'no_recipient', '받는 분을 찾을 수 없습니다. 닉네임을 확인해 주세요.');
+    if (!recipient || recipient.deletedAt || recipient.nicknameKey !== key) throw new ApiError(400, 'no_recipient', '받는 분을 찾을 수 없습니다. 닉네임을 확인해 주세요.');
 
     // One letter at a time per inbox, so simultaneous senders can't overfill it.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inbox:${recipient.id}`}, 0))`);
@@ -91,8 +110,9 @@ export async function sendLetter(db: Database, token: string | undefined, req: S
       composeLetter(playerProfile(sender), playerProfile(recipient), { ...req.draft, to: recipient.nickname }, '', 0),
     );
     const { title, body, paper, items } = composed.letter;
-    await tx.insert(letters).values({ senderId: sender.id, recipientId: recipient.id, sendKey: req.sendKey, title, body, paper, items });
+    await tx.execute(sql`select set_config('game.reason','mail_send',true), set_config('game.reference',${req.sendKey},true)`);
     const character = await storeItems(tx, sender, composed.sender);
+    await tx.insert(letters).values({ senderId: sender.id, recipientId: recipient.id, sendKey: req.sendKey, title, body, paper, items });
     return { character, letters: await listLetters(tx, sender.id), recipientAccountId: recipient.accountId ?? undefined };
   });
 }
@@ -112,6 +132,7 @@ export function claimLetter(db: Database, token: string | undefined, req: Letter
     if (letter.deletedAt || !letter.items.length) throw new ApiError(400, 'mail_rejected', '첨부 상태를 확인해 주세요.');
     const next = applyRule(() => receiveItems(playerProfile(current), letter.items));
     await tx.update(letters).set({ claimedAt: sql`now()` }).where(eq(letters.id, letter.id));
+    await tx.execute(sql`select set_config('game.reason','mail_claim',true), set_config('game.reference',${letter.id},true)`);
     const character = await storeItems(tx, current, next);
     return { character, letters: await listLetters(tx, current.id) };
   });

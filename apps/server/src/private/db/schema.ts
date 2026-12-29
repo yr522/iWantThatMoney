@@ -62,6 +62,8 @@ export const characters = pgTable(
     updatedAt: at('updated_at').notNull().defaultNow(),
     /** Last save, play start or plaza exit. Offline rewards count from here. */
     lastSeenAt: at('last_seen_at').notNull().defaultNow(),
+    /** Millionths carried over instead of rounding away each small server payment. */
+    huntGoldMicros: integer('hunt_gold_micros').notNull().default(0),
     /**
      * The hunt going on, or one that ended with kills still to be paid (docs/27-background-hunt.md §3-7). One value per
      * character, overwritten in place and set back to null when it is over, so it never grows.
@@ -79,6 +81,7 @@ export const characters = pgTable(
     farmWater: integer('farm_water').notNull().default(0),
   },
   (t) => [
+    check('hunt_gold_fraction', sql`${t.huntGoldMicros} between 0 and 999999`),
     check('characters_version_check', sql`${t.version} > 0`),
     check('characters_farm_water_check', sql`${t.farmWater} >= 0 and ${t.farmWater} <= 10`),
     check('characters_deleted_check', sql`(${t.deletedAt} is null) = (${t.accountId} is not null) and (${t.deletedAt} is null) = (${t.nicknameKey} is not null)`),
@@ -380,3 +383,54 @@ export const innRentals = pgTable(
     check('inn_rentals_time_check', sql`${t.endsAt} > ${t.startsAt}`),
   ],
 );
+
+/** Only the outcome belongs to a receipt. A replay reads the current profile under the same character lock. */
+export const economyCommands = pgTable('economy_commands', {
+  characterId: uuid('character_id').notNull().references(() => characters.id),
+  key: uuid('command_key').notNull(),
+  input: jsonb('input').notNull(),
+  result: jsonb('result').$type<import('@moratorium/shared').EconomyOutcome>().notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+}, t => [primaryKey({ columns: [t.characterId, t.key] }),
+  index('economy_recent_idx').on(t.characterId, t.createdAt),
+]);
+
+/** A grant has a business identity even if two clients use different request keys. */
+export const settlements = pgTable('settlements', {
+  characterId: uuid('character_id').notNull().references(() => characters.id),
+  source: text('source').notNull(),
+  through: integer('through').notNull().default(1),
+  createdAt: at('created_at').notNull().defaultNow(),
+}, t => [primaryKey({ columns: [t.characterId, t.source] }), check('positive_cursor', sql`${t.through} > 0`)]);
+
+/** Append-only resource movements, including letter escrow. Written by the database with the source row. */
+export const ledger = pgTable('ledger', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  characterId: uuid('character_id').notNull().references(() => characters.id),
+  letterId: uuid('letter_id').references(() => letters.id),
+  reason: text('reason').notNull(),
+  reference: text('reference').notNull(),
+  delta: jsonb('delta').$type<Record<string, number>>().notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+}, t => [index('ledger_character_idx').on(t.characterId, t.createdAt)]);
+
+/** Unique custody index derived from the server profile and unclaimed letters. */
+export const gearCustody = pgTable('gear_custody', {
+  itemId: text('item_id').primaryKey(),
+  characterId: uuid('character_id').notNull().references(() => characters.id),
+  letterId: uuid('letter_id').references(() => letters.id),
+  slot: text('slot').notNull(),
+}, t => [index('gear_owner_idx').on(t.characterId)]);
+
+/** Server-issued events waiting for the next synchronised character update. */
+export const earnedEvents = pgTable('earned_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  characterId: uuid('character_id').notNull().references(() => characters.id),
+  payload: jsonb('payload').notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+}, t => [index('earned_owner_idx').on(t.characterId, t.createdAt)]);
+
+export const economyOrigin = pgTable('economy_origin', {
+  id: integer('id').primaryKey(),
+  inherited: boolean('inherited').notNull(),
+});

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
 import {
-  plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
+  preferencesOf, plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
   isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, PET_TIMID_METRES_PER_BOND, pickPetTemperament, strokePetState, walkPetState, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
@@ -152,6 +152,7 @@ export function App(props: AppProps) {
 
 function GameApp({ online }: AppProps) {
   const session = online?.session;
+  const [wsConnected, setWsConnected] = useState(false);
   const [savedProfile, setSavedProfile] = useState<CharacterProfile | null>(() => {
     const saved = online ? null : loadProfile();
     return saved && addTimeAway(saved, saved.lastActiveAt ? (Date.now() - saved.lastActiveAt) / 1000 : 0);
@@ -252,7 +253,27 @@ function GameApp({ online }: AppProps) {
     setRefusal({ text: HUNTING_REFUSAL });
     return false;
   }, []);
-  const core: GameCore = { session, profile, profileRef, setProfile, act, mayDo, addNotice, reportQuest };
+  const command: GameCore['command'] = useCallback(async action => {
+    if (!session) return null;
+    try {
+      return await session.command(action, (state, outcome) => {
+        setProfile(prev => prev && {
+          ...state.profile, ...preferencesOf(prev), letters: prev.letters, pets: prev.pets,
+        });
+        const quests = parseQuestState(state.quests);
+        questRef.current = quests;
+        setQuestProgress(quests);
+        if (outcome.gain?.kills) huntRef.current?.engine.confirmGain(outcome.gain);
+      });
+    } catch (err) {
+      addNotice(messageOf(err));
+      return null;
+    }
+  }, [session, addNotice, setProfile, setQuestProgress, questRef]);
+  useEffect(() => {
+    if (session && wsConnected) void command({ type: 'collect' });
+  }, [session, wsConnected, command]);
+  const core: GameCore = { session, command, profile, profileRef, setProfile, act, mayDo, addNotice, reportQuest };
   const { newSkills, skillModalNewIds, markSkillsSeen, handleEquipSkill, handleEquipAutoSkill } = useSkillBook(core, setChats);
   const { handleMiningLoot, handleLifeExp } = useLifeSkills(core);
   const {
@@ -268,7 +289,7 @@ function GameApp({ online }: AppProps) {
   const [showFps, setShowFps] = useState(storedShowFps);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(storedQuality);
   const [sfxOn, setSfxOn] = useState(() => audioManager.isSfxEnabled());
-  const [wsConnected, setWsConnected] = useState(false);
+
   const [onlineCount, setOnlineCount] = useState(1);
   const [raidRunId, setRaidRunId] = useState(0);
   const [bossHud, setBossHud] = useState<BossRaidHudSnapshot | null>(null);
@@ -509,7 +530,7 @@ function GameApp({ online }: AppProps) {
   }, [session, worldLight]);
 
   // One connection for the plaza and dungeons, so a matched party stays together.
-  const wantsConnection = Boolean(session && profile) && (screen === 'plaza' || screen === 'dungeon');
+  const wantsConnection = Boolean(session && profile) && (screen === 'plaza' || screen === 'dungeon' || screen === 'boss');
   useEffect(() => {
     if (!wantsConnection || !session || !profile) return;
     const net = new PlazaNetworkClient(session.plazaUrl, profile.id, {
@@ -528,6 +549,14 @@ function GameApp({ online }: AppProps) {
       },
       onEmote: (id, emote) => plazaSceneRef.current?.playRemoteEmote(id, emote),
       onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
+      onRaid: state => {
+        if (state?.victory) {
+          setRaidPaid(state.victory.paid);
+          setRaidDropDismantled(state.victory.dismantled);
+        }
+        bossSceneRef.current?.receiveRaid(state);
+      },
+      onEarned: () => { void command({ type: 'collect' }); },
       onWorldLightChange: (amount) => setWorldLight(amount),
       onMatchWait: hunting.waitForMatch,
       onRoomRefused: hunting.roomRefused,
@@ -666,7 +695,9 @@ function GameApp({ online }: AppProps) {
     gather: session && profile
       ? {
           selfId: profile.id,
-          sendHit: (fieldId, nodeId, grade) => { netRef.current?.sendGatherHit(fieldId, nodeId, grade); },
+          fish: (input, receive) => netRef.current?.fish(input, receive) ?? false,
+          beginSwing: (fieldId, nodeId, first, show) => netRef.current?.beginSwing(fieldId, nodeId, first, show),
+          sendHit: (fieldId, nodeId, tapped) => { netRef.current?.sendGatherHit(fieldId, nodeId, tapped); },
           sendPetHit: (fieldId, nodeId) => { netRef.current?.sendGatherPetHit(fieldId, nodeId); },
           initialNodes: (fieldId) => (gatherSyncRef.current?.fieldId === fieldId ? gatherSyncRef.current.nodes : null),
           takePendingEvents: (fieldId) => {
@@ -788,7 +819,10 @@ function GameApp({ online }: AppProps) {
       return () => new HuntRoadScene(host, current.engine, preview ?? profile!, { onHud: hunting.setDungeonHud, onFailure });
     },
     bossScene: (app) =>
-      new BossRaidScene(app, profile!, selectedBossId, useAiCompanion, setBossHud, (id) => setProfile((prev) => prev && adjustPotionStock(prev, id, -1))),
+      new BossRaidScene(app, profile!, selectedBossId, useAiCompanion, setBossHud,
+        id => { if (session) void command({ type: 'potion', id, autoBuy: false });
+          else setProfile(prev => prev && adjustPotionStock(prev, id, -1)); },
+        session ? input => netRef.current?.sendRaid(input) ?? false : undefined),
     practiceScene: (app) =>
       new PracticeScene(app, sceneProfile!, setPracticeHud),
     practice3DScene: async (host) => {
@@ -952,10 +986,15 @@ function GameApp({ online }: AppProps) {
   };
 
   /** Returns true only when the reward was actually paid (the ledger plays its signature/seal on true). */
-  const handleClaimQuest = (questId: string): boolean => {
+  const handleClaimQuest = async (questId: string): Promise<boolean> => {
     if (!mayDo('claimReward')) return false;
     const def = getQuestDef(questId);
     if (!def) return false;
+    if (session) {
+      if (!await command({ type: 'quest', id: questId })) return false;
+      audioManager.playCoin();
+      return true;
+    }
     // Roll over first (expired quests cannot pay) and use the ref so double invocations cannot both pass
     const claimed = claimQuestEntry(rolloverQuestState(questRef.current), questId);
     if (!claimed) return false;
@@ -977,6 +1016,7 @@ function GameApp({ online }: AppProps) {
     const drop = bossHud?.reward?.epicDrop;
     if (clearedSec === null || !profile || !drop) return;
     recordClear(profile, clearedSec);
+    if (session) return;
     // Ranking and quest progress count on every clear; loot only once per boss per week.
     reportQuest('boss_raid_clear');
     setRaidDropDismantled((profileRef.current?.inventory ?? []).length >= BAG_MAX_SLOTS);
@@ -1411,7 +1451,8 @@ function GameApp({ online }: AppProps) {
         <WindowScope id="restaurant">
         <RestaurantModal profile={profile} onClose={() => setRestaurantOpen(false)}
           mayCook={() => mayDo('craft')}
-          finish={(id) => {
+          finish={async (id) => {
+            if (session) return mayDo('craft') && !!await command({ type: 'plate', id });
             if (!mayDo('craft') || !act(p => plateDish(p, id))) return false;
             reportQuest('cook');
             return true;
@@ -1430,7 +1471,11 @@ function GameApp({ online }: AppProps) {
             onBuyPotion={handleBuyPotion}
             onCraftPotion={handleCraftPotion}
             onGather={handleGatherMaterials}
-            onBuyPaper={id => mayDo('shop') && setProfile(prev => prev && buyPaper(prev, id))}
+            onBuyPaper={id => {
+              if (!mayDo('shop')) return;
+              if (session) void command({ type: 'buyPaper', id });
+              else setProfile(prev => prev && buyPaper(prev, id));
+            }}
             onCookFood={handleCookFood}
             onBuyFood={(id, qty) => handleMeal('buy', id, qty)}
           />

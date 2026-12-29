@@ -15,7 +15,7 @@ interface Props {
   nickname: string;
   onClose: () => void;
   /** 수령 성공 여부를 돌려준다. 성공했을 때만 서명·인장 연출을 한다. */
-  onClaim: (questId: string) => boolean;
+  onClaim: (questId: string) => boolean | Promise<boolean>;
 }
 
 const PERIODS: Array<{ id: QuestPeriod; label: string }> = [
@@ -79,7 +79,7 @@ export const QuestModal: React.FC<Props> = ({ worldLight, questState, nickname, 
     if (busyRef.current || !openedRef.current || !q || !qProg) return;
     if (qProg.claimed || !isQuestClaimable(questState, q)) return;
     busyRef.current = true;
-    if (!onClaim(q.id)) {
+    if (!await onClaim(q.id)) {
       busyRef.current = false;
       return;
     }

@@ -224,6 +224,7 @@ export interface HuntHost {
   /** To the server that runs a matched party's dungeon. False when there is no connection. */
   send: (message: object) => boolean;
   /** No news of the party for so long that this player goes on alone. */
+  authoritative?: boolean;
   onPartyLost: () => void;
   /** The hunt reached its 12 hours and has stopped; everything earned is paid. */
   onTimeLimit?: () => void;
@@ -438,7 +439,7 @@ export class HuntEngine implements Fighter {
     this.hp = this.maxHp;
     this.mp = this.maxMp;
     this.world = new DungeonWorld(this.zone, DEFAULT_PARTY_SIZE);
-    if (party?.members.length) this.setMembers(party.seat, party.members);
+    if (party && (party.members.length || host.authoritative)) this.setMembers(party.seat, party.members);
     else this.rebuildCompanions();
     this.sendPartyChat('좋은 하루 보내!');
   }
@@ -684,7 +685,10 @@ export class HuntEngine implements Fighter {
 
   /** News from the server about the party's dungeon. */
   receiveWorld(state: PartyWorldState) {
-    if (this.world instanceof SharedWorld) this.world.receive(state);
+    if (!(this.world instanceof SharedWorld)) return;
+    this.world.receive(state);
+    const self = this.host.authoritative && state.seats.find(seat => seat.seat === this.seat);
+    if (self) this.syncSelf({ hp: self.hp, reviveInMs: self.hp <= 0 ? Math.max(100, (this.reviveIn ?? REVIVE_SEC) * 1000) : 0 });
   }
 
   /** Also what comes after the party or the hunt has ended: it was earned before. */
@@ -707,7 +711,7 @@ export class HuntEngine implements Fighter {
   /** The matched players changed: someone left or came back, or their pictures arrived. */
   setMembers(seat: Seat, members: PartyMember[]) {
     if (this.stopped) return;
-    const ended = !members.length && this.world instanceof SharedWorld ? this.world : null;
+    const ended = !this.host.authoritative && !members.length && this.world instanceof SharedWorld ? this.world : null;
     const last = ended?.finish();
     // While the others are still known: their last heal may be among it.
     if (last) {
@@ -719,7 +723,7 @@ export class HuntEngine implements Fighter {
       this.view?.text(this.x, this.y - 170, `${gone.member.nickname} 님이 던전을 나갔어요`, '#FFFDF8');
       this.removeMate(gone);
     }
-    if (members.length) this.joinParty(seat, members);
+    if (members.length || this.host.authoritative) this.joinParty(seat, members);
     else if (ended) this.continueAlone(ended, last?.start);
   }
 
@@ -1229,6 +1233,7 @@ export class HuntEngine implements Fighter {
   // ---------- rewards ----------
 
   private useBlessing(realDt: number) {
+    if (this.host.authoritative) return;
     if ((this.blessingTimer -= realDt) <= 0) this.checkBlessing();
     const used = Math.min(this.blessingLeft, realDt);
     this.blessingLeft -= used;
@@ -1251,6 +1256,7 @@ export class HuntEngine implements Fighter {
 
   /** Everything a kill brings is decided and earned here; loot on the ground is only shown. */
   private rewardKill({ x, y, isBoss, size, rewardScale: scale }: Omit<Extract<WorldEvent, { type: 'kill' }>, 'type'>) {
+    if (this.host.authoritative) return;
     const { killRewards, zone, gain } = this;
     const blessing = this.blessingLeft > 0 ? DAYLIGHT_BLESSING_MULT : 1;
     gain.exp += Math.round((isBoss ? killRewards.bossExp : killRewards.mobExp) * (1 + PARTY_EXP_BONUS[size] / 100) * blessing * scale);
@@ -1310,11 +1316,19 @@ export class HuntEngine implements Fighter {
 
   /** Hands over what was earned since the last time. */
   private payOut(all = false) {
-    const { gain, totals } = this;
+    const { gain } = this;
     // The blessing alone is worth noting only now and then.
     if (!gain.kills && gain.blessingSec < BLESSING_CHECK_SEC && !(all && gain.blessingSec)) return;
     this.gain = emptyHuntGain();
     const { dismantled } = this.host.gain(gain);
+    this.confirmGain(gain, dismantled);
+  }
+
+  confirmGain(gain: HuntGain, dismantled = { gold: 0, stones: 0 }) {
+    const totals = this.totals;
+    if (this.host.authoritative) for (const item of gain.items) {
+      this.view?.loot({ name: item.name, rarity: shownRarity(item), color: RARITY_META[item.rarity].color, x: this.x, y: this.y });
+    }
     totals.kills += gain.kills;
     totals.bossKills += gain.bossKills;
     totals.gold += gain.gold + dismantled.gold;

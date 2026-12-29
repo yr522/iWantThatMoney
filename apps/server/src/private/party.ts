@@ -225,8 +225,8 @@ export function createParties({
       member.limit = setTimeout(() => timeUp(id), Math.max(0, member.startedAt + maxHuntMs - now));
       party.members.set(id, member);
     }
-    if (party.members.size > 1) {
-      party.hunt = createHunt(zoneId, [...party.members].map(([id, m]) => ({ id, seat: m.seat, classId: m.info.classId, stats: m.stats, huntId: m.huntId })), sendRaw, { reviveMs });
+    if (party.members.size) {
+      party.hunt = createHunt(zoneId, [...party.members].map(([id, m]) => ({ id, seat: m.seat, classId: m.info.classId, stats: m.stats, previous: m, huntId: m.huntId })), sendRaw, { reviveMs });
     }
     for (const [id, m] of party.members) {
       partyOf.set(id, party);
@@ -327,17 +327,11 @@ export function createParties({
     party.members.delete(id);
     partyOf.delete(id);
     party.hunt?.remove(id);
-    if (party.members.size < 2 && party.hunt) {
+    if (party.members.size < 2 && party.hunt && ![...party.members].some(([id, m]) => isHere(id, m))) {
       const { hunt } = party;
       hunt.stop();
       for (const [memberId, m] of [...party.members]) {
-        if (isHere(memberId, m)) {
-          // Goes on alone with the same run. The kills told last are also kept, in case the connection drops now.
-          m.missed = hunt.lastWords(memberId);
-          Object.assign(m, hunt.stored(memberId));
-          save(memberId, recordOf(party, memberId, m));
-          continue;
-        }
+
         // Nobody is left to fight with: the server stops fighting for them.
         clearTimeout(m.away);
         clearTimeout(m.limit);
@@ -361,7 +355,7 @@ export function createParties({
     if (!party || !member) return;
     clearTimeout(member.away);
     member.away = undefined;
-    if (party.hunt) {
+    if (party.hunt && party.members.size > 1) {
       party.hunt.autoPilot(id, true);
       save(id, recordOf(party, id, member));
     } else {
@@ -374,11 +368,19 @@ export function createParties({
     return m && party.hunt?.isAuto(id) ? [{ id, party, m }] : [];
   });
   /** While the server fights for someone: keep what they earned, and that they are not away. */
+  const checkpoint = setInterval(() => {
+    for (const [id, party] of partyOf) {
+      const m = party.members.get(id);
+      if (!m || !isHere(id, m)) continue;
+      const record = recordOf(party, id, m);
+      if (record.unpaidSummaries?.length) save(id, record);
+    }
+  }, 3000);
   const autoSave = setInterval(() => {
     for (const { id, party, m } of foughtFor()) save(id, recordOf(party, id, m));
   }, autoSaveMs);
   const autoTouch = setInterval(() => {
-    for (const { id } of foughtFor()) touch(id);
+    for (const id of partyOf.keys()) touch(id);
   }, autoTouchMs);
 
   return {
@@ -448,6 +450,7 @@ export function createParties({
       // Before the news that nobody is left. Told twice does no harm.
       for (const data of member.missed ?? []) sendRaw(id, data);
       const own = party.hunt?.autoPilot(id, false);
+      if (own?.unpaidSummaries.length) save(id, recordOf(party, id, member));
       return {
         view: viewOf(party, id),
         huntId: member.huntId,
@@ -467,6 +470,9 @@ export function createParties({
         member.unpaidSummaries = trimKillSummaries(member.unpaidSummaries, member.huntId, n);
       }
       save(id, recordOf(party, id, member));
+    },
+    restore(id: string, kind: 'hp' | 'mp', amount: number) {
+      partyOf.get(id)?.hunt?.restore(id, kind, amount);
     },
     setStats(id: string, stats: FighterStats) {
       const member = memberOf(id);
@@ -491,6 +497,7 @@ export function createParties({
     /** Stores every run as it stands, for a restart. */
     async close() {
       closed = true;
+      clearInterval(checkpoint);
       clearInterval(autoSave);
       clearInterval(autoTouch);
       for (const room of rooms.values()) room.timers.forEach(clearTimeout);

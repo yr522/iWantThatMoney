@@ -1,5 +1,5 @@
 import type { RefObject, SetStateAction } from 'react';
-import type { CharacterProfile, GameAction, QuestMetric } from '@moratorium/shared';
+import type { CharacterProfile, EconomyAction, EconomyOutcome, GameAction, QuestMetric } from '@moratorium/shared';
 import type { OnlineSession } from '../network/online';
 
 export type SetProfile = (change: SetStateAction<CharacterProfile | null>) => void;
@@ -10,6 +10,7 @@ export interface GameCore {
   session: OnlineSession | undefined;
   /** As last drawn. For a decision, read `profileRef`. */
   profile: CharacterProfile | null;
+  command: (action: EconomyAction) => Promise<EconomyOutcome | null>;
   /** As it is right now. */
   profileRef: RefObject<CharacterProfile | null>;
   setProfile: SetProfile;

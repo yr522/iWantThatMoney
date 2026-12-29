@@ -38,6 +38,7 @@ export type RanchAsk =
   | { type: 'ranch_gather' }
   | { type: 'ranch_thank'; to: string }
   /** Put milk in the pot at the dairy bench; `craft` hands in cheese or butter from it. */
+  | { type: 'ranch_stir' }
   | { type: 'ranch_craft_start' };
 
 /** The private server and the local demo both implement it. What happens on the ranch arrives in the `RanchMirror`. */

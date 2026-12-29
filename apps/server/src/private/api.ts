@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, PET_NAME_MAX_LEN, activePetOf, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, RANCH_CRAFT_IDS, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, PET_NAME_MAX_LEN, activePetOf, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, POTION_DEFS, RANCH_CRAFT_IDS, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type GameAction, type QuestState, type RanchCraftId, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -19,8 +19,9 @@ import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateN
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
 import { followOwnedPet, feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet, strokeOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
-import { parseProfile } from './profileSchema.js';
-import { raidRanking, recordClear } from './raid.js';
+import { commandBody, executeCommand } from './economy.js';
+import { resolveRecipient } from './mail.js';
+import { raidRanking } from './raid.js';
 import { KeyedLimiter } from './rateLimit.js';
 import { fileReport } from './reports.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie, sessionCookie } from './request.js';
@@ -35,11 +36,7 @@ const characterBody = z.object({
 
 const playing = { playId: z.uuid() };
 const versioned = { ...playing, version: z.number().int().min(1) };
-const saveBody = z.object({
-  ...versioned, saveId: z.uuid(), profile: z.unknown(),
-  /** Per server-run hunt, the last kill whose reward `profile` includes. */
-  hunts: z.array(z.object({ huntId: z.string().min(1).max(64), n: z.number().int().min(1) })).max(HUNT_PAID_MARKS_MAX).optional(),
-});
+const saveBody = z.strictObject({ ...versioned, saveId: z.uuid(), profile: z.unknown() });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
 const petRenameBody = z.object({ ...playing, petId: z.uuid(), name: z.string().max(PET_NAME_MAX_LEN * 4) });
 const petReleaseBody = z.object({ ...playing, petId: z.uuid() });
@@ -48,14 +45,13 @@ const reselectBody = z.object({ ...playing, classId: z.custom<StarterClassId>(is
 const deleteBody = z.object({ characterId: z.uuid(), nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
 const bossId = z.enum(Object.keys(BOSS_ROSTER) as [BossId, ...BossId[]]);
-const clearBody = z.object({ ...playing, bossId, seconds: z.number().min(RAID_TIME_MIN_SEC).max(RAID_TIME_MAX_SEC) });
 const reportBody = z.object({ ...playing, targetId: z.uuid(), reason: z.enum(REPORT_REASON_IDS as [ReportReason, ...ReportReason[]]) });
 const namesBody = z.object({ ids: z.array(z.uuid()).max(BLOCKED_MAX) });
 const removeBody = z.object({ ...playing, letterId: z.uuid() });
 const claimBody = z.object({ ...versioned, letterId: z.uuid() });
 const sendBody = z.object({
   ...versioned,
-  sendKey: z.uuid(),
+  sendKey: z.uuid(), recipientId: z.uuid(),
   draft: z.object({
     to: z.string().max(40),
     title: z.string().max(40),
@@ -211,16 +207,26 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
 
   app.post('/api/character/save', route(async (req, res) => {
     const body = parse(saveBody, req.body);
-    const checked = parseProfile(body.profile);
-    if (!checked.ok) {
-      console.warn('[api] save refused, invalid fields:', checked.fields.join(', '));
-      throw new ApiError(400, 'invalid_profile', '저장할 수 없는 값이 있습니다.');
-    }
-    const saved = await saveCharacter(db, readSessionCookie(config, req), { ...body, profile: checked.profile });
+    const saved = await saveCharacter(db, readSessionCookie(config, req), body);
     if (saved.saved) plaza.refresh(saved.saved);
-    // Only now, with the rewards stored, may the server forget the kills they pay for.
-    if (body.hunts?.length) plaza.huntPaid(saved.id, body.hunts);
     res.json({ version: saved.version });
+  }));
+
+  app.post('/api/economy', route(async (req, res) => {
+    const body = parse(commandBody, req.body);
+    const reply = await executeCommand(db, readSessionCookie(config, req), body,
+      action => plaza.mayNot(body.playId, action));
+    const { character, result } = reply;
+    if ('committed' in reply && reply.committed) {
+      if (reply.worldLight !== undefined) plaza.publishLight(reply.worldLight);
+      if (body.action.type === 'potion' && !body.action.autoBuy) {
+        const { kind, amount } = POTION_DEFS[body.action.id];
+        plaza.restore(character.id, kind, amount);
+      }
+    }
+    if ('marks' in result && result.marks) plaza.huntPaid(character.id, result.marks);
+    plaza.refresh(character);
+    res.json({ character: toClient(character), result });
   }));
 
   // The one free class change (2026-12-25 class line-up change), asked for before the game is entered.
@@ -325,7 +331,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   }));
   app.post('/api/raid/clear', route(async (req, res) => {
     await requireSession(req);
-    res.json(await recordClear(db, readSessionCookie(config, req), parse(clearBody, req.body)));
+    throw new ApiError(400, 'server_only', '클라이언트 측정 기록은 등록할 수 없습니다.');
   }));
 
   /** 400 rather than 409, which tells the game that this tab is outdated. */
@@ -341,6 +347,10 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { accountId } = await requireSession(req);
     const id = await characterIdOf(db, accountId);
     res.json({ letters: id ? await listLetters(db, id) : [] });
+  }));
+  app.post('/api/mail/recipient', route(async (req, res) => {
+    const body = parse(z.strictObject({ ...playing, to: z.string().max(40) }), req.body);
+    res.json(await resolveRecipient(db, readSessionCookie(config, req), body.playId, body.to));
   }));
   app.post('/api/mail/send', route(async (req, res) => {
     const body = parse(sendBody, req.body);

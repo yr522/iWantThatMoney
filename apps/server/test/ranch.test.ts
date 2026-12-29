@@ -496,6 +496,9 @@ describe('ranch', () => {
     now += cheese.minCraftMs * 0.3;
     await assert.rejects(craft('artisan_cheese', cheese.minStirs - 1), refused(new RegExp(`${cheese.minStirs}번`)), 'too few stirs');
     await assert.rejects(craft('golden_butter', butter.minStirs), refused(/초 남았어요/), 'butter takes longer from the same start');
+    const stir = (n: number) => { for (let i = 0; i < n; i++) ranch.onMessage(A, { type: 'ranch_stir' }); };
+    await assert.rejects(craft('artisan_cheese', 100), refused(new RegExp(`${cheese.minStirs}번`)), 'counts actual inputs only');
+    stir(cheese.minStirs);
     const once = req(A);
     const made = await craft('artisan_cheese', cheese.minStirs, once);
     assert.deepEqual(made.gain, { exp: cheese.exp, materials: { fresh_milk: -1, artisan_cheese: 1 } });
@@ -511,11 +514,13 @@ describe('ranch', () => {
     at(A, RANCH_AREA.dairy);
     ranch.onMessage(A, { type: 'ranch_craft_start', output: 'artisan_cheese' });
     now += butter.minCraftMs * 0.76;
+    stir(butter.minStirs);
     const gold = await craft('golden_butter', butter.minStirs);
     assert.deepEqual(gold.gain, { exp: butter.exp, materials: { fresh_milk: -1, golden_butter: 1 } });
     // No milk left after the last bottle.
     ranch.onMessage(A, { type: 'ranch_craft_start' });
     now += butter.minCraftMs;
+    stir(butter.minStirs);
     await assert.rejects(craft('golden_butter'), refused(/부족/));
   });
 

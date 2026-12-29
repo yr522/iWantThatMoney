@@ -7,7 +7,7 @@ import { DraggableModalShell } from './DraggableModalShell';
 interface Props {
   profile: CharacterProfile;
   onClose: () => void;
-  onSellEquipment: (item: EquipmentItem) => { ok: boolean; msg: string };
+  onSellEquipment: (item: EquipmentItem) => { ok: boolean; msg: string } | Promise<{ ok: boolean; msg: string }>;
 }
 
 export const SellGearModal: React.FC<Props> = ({ profile, onClose, onSellEquipment }) => {
@@ -52,13 +52,13 @@ export const SellGearModal: React.FC<Props> = ({ profile, onClose, onSellEquipme
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (isPreciousGear(item) && confirmSellId !== item.id) {
                       setConfirmSellId(item.id);
                       return;
                     }
                     setConfirmSellId(null);
-                    const res = onSellEquipment(item);
+                    const res = await onSellEquipment(item);
                     setToast({ text: res.msg, ok: res.ok });
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-[#B3262E] text-[#FBF5EE] text-[12px] font-bold hover:bg-[#9A2129] cursor-pointer"

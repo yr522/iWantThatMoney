@@ -15,7 +15,7 @@ interface Props {
   profile: CharacterProfile;
   onClose: () => void;
   mayCook: () => boolean;
-  finish: (id: DishId) => boolean;
+  finish: (id: DishId) => boolean | Promise<boolean>;
 }
 /** Where each ingredient is gathered. */
 const sources = {
@@ -211,9 +211,9 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     }
     letGo();
   }
-  function plate() {
+  async function plate() {
     if (current.current !== 'cook' || !game.current.ready) return;
-    if (finish(dish.id)) show('done');
+    if (await finish(dish.id)) show('done');
     else setError('재료와 가방을 확인한 뒤 다시 시도해 주세요.');
   }
 

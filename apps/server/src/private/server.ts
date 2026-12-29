@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm';
+import { economyOrigin } from './db/schema.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApi } from './api.js';
@@ -14,6 +16,15 @@ export async function startServer(config: Config, options: PlazaOptions = {}) {
   let plaza: ReturnType<typeof createPlaza> | undefined;
   try {
     await runMigrations(db);
+    await db.transaction(async tx => {
+      const [origin] = await tx.select().from(economyOrigin).where(eq(economyOrigin.id, 1)).for('update');
+      if (!origin || (origin.inherited && config.economyMode === 'public')) {
+        throw new Error('Public economy requires a separate clean database');
+      }
+      if (!origin.inherited && config.economyMode === 'private') {
+        await tx.update(economyOrigin).set({ inherited: true }).where(eq(economyOrigin.id, 1));
+      }
+    });
     await ensureFarmPlotsInitialized(db);
     plaza = createPlaza(config, db, options);
     const opened = plaza;

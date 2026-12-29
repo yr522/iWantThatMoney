@@ -95,7 +95,9 @@ export interface PlazaSceneOptions {
    */
   gather?: {
     selfId: string;
-    sendHit: (fieldId: string, nodeId: string, grade: GatherTimingGrade) => void;
+    fish: import('@moratorium/shared').FishTransport;
+    beginSwing: (fieldId: string, nodeId: string, first: boolean, show: (center: number) => void) => void;
+    sendHit: (fieldId: string, nodeId: string, tapped: boolean) => void;
     /** Our pet's headbutt on the node we gather (docs/40-pets.md). */
     sendPetHit: (fieldId: string, nodeId: string) => void;
     /** The nodes the server told last, for a scene that was built after the message came. */

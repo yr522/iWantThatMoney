@@ -33,8 +33,8 @@ interface Props extends BagActions {
   onEquip: (item: EquipmentItem) => void;
   onUnequip: (slot: EquipSlot) => void;
   /** Equip the highest combat-power loadout; returns how many slots changed and the power before/after. */
-  onAutoEquip: () => { changed: number; before: number; after: number } | null;
-  onEnhance: (itemId: string) => { ok: boolean; success?: boolean; msg: string };
+  onAutoEquip: () => { changed: number; before: number; after: number } | null | Promise<{ changed: number; before: number; after: number } | null>;
+  onEnhance: (itemId: string) => { ok: boolean; success?: boolean; msg: string } | Promise<{ ok: boolean; success?: boolean; msg: string }>;
   onDismantleItem: (itemId: string) => void;
   onBulkDismantle: (maxRarity: ItemRarity) => void;
   onToggleAutoDismantle: (enabled: boolean) => void;
@@ -111,8 +111,8 @@ export const InventoryModal: React.FC<Props> = ({
   }, [profile, inventory]);
   const [bagNotice, setBagNotice] = useState<{ text: string; good: boolean; id: number } | null>(null);
 
-  const handleAutoEquip = () => {
-    const r = onAutoEquip();
+  const handleAutoEquip = async () => {
+    const r = await onAutoEquip();
     if (!r) return;
     setBagNotice(
       r.changed > 0
@@ -164,9 +164,9 @@ export const InventoryModal: React.FC<Props> = ({
       ? getEffectiveItemStats({ ...activeSelected.item, enhanceLevel: activeSelected.item.enhanceLevel + 1 })
       : null;
 
-  const handleDoEnhance = () => {
+  const handleDoEnhance = async () => {
     if (!activeSelected) return;
-    const res = onEnhance(activeSelected.item.id);
+    const res = await onEnhance(activeSelected.item.id);
     setFeedback({ text: res.msg, good: Boolean(res.ok && res.success) });
   };
 
@@ -399,7 +399,7 @@ export const InventoryModal: React.FC<Props> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (isPreciousGear(sel.item) && confirmDismantleId !== sel.item.id) return setConfirmDismantleId(sel.item.id);
                       onDismantleItem(sel.item.id);
                     }}

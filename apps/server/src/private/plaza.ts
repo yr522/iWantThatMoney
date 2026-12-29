@@ -1,12 +1,15 @@
+import { createRaid, finishRaid } from './raid.js';
+import { judgeGatherTiming, rollGatherTargetCenter, castSpot, rollFishingCatch, createFishingReelState, stepFishingReel, type FishReply, type FishingReelState, type FishingCatchRoll } from '@moratorium/shared';
+import { earn } from './earnedEvents.js';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
+  resolveLoadoutDefs, resolveAutoLoadoutDefs, FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_BOND_MAX_LEVEL, PET_GATHER_FULLNESS_COST, PET_TIMID_METRES_PER_BOND, activePetOf, getFieldMaxMoveSpeed, isPetHungry, petGatherDamage, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
@@ -57,8 +60,8 @@ interface Limits {
   chat: TokenBucket;
   other: TokenBucket;
   view: TokenBucket;
-  light: TokenBucket;
   /** Pet headbutts while gathering: their own bucket, so they never eat the owner's swings out of `other`. */
+  swing: TokenBucket;
   petGather: TokenBucket;
 }
 
@@ -96,6 +99,9 @@ interface Entrant extends PlaceTarget {
 }
 
 interface Player extends Entrant {
+  raid?: ReturnType<typeof createRaid>;
+  raidProfile: Visible;
+  settlingRaid?: boolean;
   snapshot: PlazaPlayerSnapshot;
   /** What the server fights with when it fights for this player (docs/27-background-hunt.md §3-7). */
   stats: FighterStats;
@@ -107,7 +113,9 @@ interface Player extends Entrant {
   placeSeq: number;
   lastMoveSeq: number;
   /** Licence levels the gathering damage and loot are rolled with. */
-  lifeLevels: { mining: number; logging: number };
+  lifeLevels: { mining: number; logging: number; fishing: number };
+  swing?: { fieldId: string; channel: number; node: string; start: number; center: number; duration: number };
+  fishing?: { key: string; bite: number; last: number; hook?: { roll: FishingCatchRoll; reel: FishingReelState } };
   /** Non-null only while standing outdoors in a 2.5D field. */
   moveState: FieldMoveBudgetState | null;
   /** The list this player has open and gets updates for. */
@@ -172,13 +180,15 @@ const blockedBy = (c: Visible): ReadonlySet<string> => new Set(c.profile.blocked
 
 const lifeLevelsOf = (c: Visible) => {
   const licenses = getLifeLicenses(c.profile);
-  return { mining: licenses.mining.level, logging: licenses.logging.level };
+  return { mining: licenses.mining.level, logging: licenses.logging.level, fishing: licenses.fishing.level };
 };
 
 /** Without the meal: it may wear off while the server fights for them. */
 function statsOf(c: Visible): FighterStats {
-  const { atk, def, maxHp } = computeCharacterStats(c.profile);
-  return { atk, def, maxHp };
+  const { atk, def, maxHp, maxMp } = computeCharacterStats(c.profile);
+  const profile = { ...c.profile, id: c.id, nickname: c.nickname };
+  const skills = [...resolveLoadoutDefs(profile), ...resolveAutoLoadoutDefs(profile)];
+  return { atk, def, maxHp, maxMp, level: profile.level, skillIds: skills.flatMap(skill => skill ? [skill.id] : []) };
 }
 
 function reject(socket: Duplex, status: string) {
@@ -247,19 +257,82 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
    * A swing of the player (`gather_hit`) or a headbutt of their pet (`gather_pet_hit`, docs/40-pets.md). Pets are
    * checked here, from the stored pet, never from what the client says.
    */
+  // The browser controls only the rod. Use the field clock even if it sends no frames.
+  function fish(p: Player, input?: Record<string, unknown>) {
+    const key = input ? input.key : p.fishing?.key;
+    if (typeof key !== 'string' || key.length > 48) return;
+    const reply = (message: FishReply) => tell(p, { type: 'fish', key, message });
+    const stop = () => { p.fishing = undefined; reply({ state: 'escaped' }); };
+    const map = FIELD_MAPS.solaris_fishing;
+    const cfg = map.fishing!;
+    const { id, x, y } = p.snapshot;
+    if (p.fieldId !== map.id || !isOutdoor25D(p) || parties.inCombatView(id) || mayNot(p, 'gather')
+        || !castSpot(map, x / map.units, y / map.units)) return stop();
+    const time = now();
+    if (input?.op === 'cast') {
+      const waitMs = 1000 * (cfg.minWaitSec + Math.random() * (cfg.maxWaitSec - cfg.minWaitSec));
+      p.fishing = { key, bite: time + waitMs, last: time };
+      return reply({ state: 'waiting', waitMs });
+    }
+    const cast = p.fishing;
+    if (!cast || cast.key !== key) return;
+    if (input?.op === 'cancel') return stop();
+    function land(roll: FishingCatchRoll) {
+      p.fishing = undefined;
+      void earn(db, id, { kind: 'life', activity: 'fishing', lifeExp: roll.lifeExp,
+        drops: [{ kind: 'life_material', materialId: roll.materialId, name: roll.name, rarity: roll.rarity, color: roll.color, amount: 1 },
+          ...(roll.enhanceStone ? [{ kind: 'enhance_stone' as const, name: '강화석', rarity: 'common' as const, color: '#7FD6C2', amount: 1 }] : [])] })
+        .then(() => { reply({ state: 'caught', roll }); tell(p, { type: 'earned' }); })
+        .catch(() => { reply({ state: 'escaped' }); console.error('[plaza] fishing credit failed'); });
+    }
+    if (!cast.hook) {
+      if (time > cast.bite + cfg.biteWindowSec * 1000) return stop();
+      if (input?.op !== 'hook') return;
+      if (time < cast.bite) return stop();
+      const roll = rollFishingCatch(p.lifeLevels.fishing, cfg.enhanceStoneChance);
+      if (roll.rarity !== 'rare' && roll.rarity !== 'epic') return land(roll);
+      cast.hook = { roll, reel: createFishingReelState(roll.rarity, p.lifeLevels.fishing) };
+      cast.last = time;
+    }
+    const { reel, roll } = cast.hook;
+    if (time - cast.last > 3000) return stop();
+    while (cast.last < time) {
+      const dt = Math.min(25, time - cast.last);
+      cast.last += dt;
+      const state = stepFishingReel(reel, dt / 1000);
+      if (state === 'caught') return land(roll);
+      if (state === 'escaped') return stop();
+    }
+    if (input) reel.holding = input.held === true;
+    reply({ state: 'reeling', reel });
+  }
+
   function gatherHit(p: Player, msg: Record<string, unknown>, byPet = false) {
     const fieldId = p.fieldId;
     if (!isOutdoor25D(p) || !isGatherFieldId(fieldId) || msg.fieldId !== fieldId || typeof msg.nodeId !== 'string' || msg.nodeId.length > 32) return;
     if (byPet && !p.pet) return;
     // Same rule as the rest of the game: a background hunt blocks gathering (see ALLOWED_WHILE_HUNTING.gather).
-    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !(byPet ? p.limits.petGather : p.limits.other).take()) return;
+    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') ||
+        !(byPet ? p.limits.petGather : msg.type === 'gather_begin' ? p.limits.swing : p.limits.other).take()) return;
     const map = FIELD_MAPS[fieldId];
     const pos = { x: p.snapshot.x / map.units, z: p.snapshot.y / map.units };
     const activity = map.mining?.activity ?? 'mining';
     const isPresent = (id: string) => { const o = players.get(id); return !!o && o.channel === p.channel && o.fieldId === fieldId && isOutdoor25D(o); };
+    if (msg.type === 'gather_begin') {
+      const duration = gather.swingWindow(p.channel, fieldId, pos, msg.nodeId, now());
+      if (!duration || typeof msg.key !== 'string' || msg.key.length > 48) return;
+      const center = rollGatherTargetCenter();
+      const delay = msg.first === true ? (map.mining?.firstSwingDelaySec ?? 0) * 1000 : 0;
+      p.swing = { fieldId, channel: p.channel, node: msg.nodeId, center, duration, start: now() + delay };
+      return tell(p, { type: 'gather_target', key: msg.key, center });
+    }
+    const swing = p.swing;
+    if (!byPet) p.swing = undefined;
+    const grade = swing && swing.fieldId === fieldId && swing.channel === p.channel && swing.node === msg.nodeId && msg.tapped === true
+      ? judgeGatherTiming((now() - swing.start) / swing.duration, swing.center, p.lifeLevels[activity]).grade : 'ok';
     const res = byPet
       ? gather.hitNodeByPet(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, now(), isPresent, petGatherDamage(p.pet?.temperament))
-      : gather.hitNode(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(), isPresent);
+      : gather.hitNode(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, grade, now(), isPresent);
     if (!res.ok) return;
     if (byPet && p.pet) drainPet(p.snapshot.id, p.pet.id);
     const spot = gatherSpot(p.channel, fieldId);
@@ -268,7 +341,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (!done) return;
     toSpot(spot, { type: 'gather_node_break', fieldId, nodeId: done.nodeId, winnerId: done.winnerId, winnerName: done.winnerName, xWorld: done.xWorld, zWorld: done.zWorld });
     const winner = done.winnerId ? players.get(done.winnerId) : undefined;
-    if (winner) tell(winner, { type: 'gather_reward', fieldId, nodeId: done.nodeId, activity: done.activity, tier: done.tier, drops: done.drops, lifeExp: done.lifeExp });
+    if (winner) void earn(db, winner.snapshot.id, { kind: 'life', activity: done.activity, drops: done.drops, lifeExp: done.lifeExp })
+      .then(() => {
+        tell(winner, { type: 'gather_reward', fieldId, nodeId: done.nodeId, activity: done.activity, tier: done.tier, drops: done.drops, lifeExp: done.lifeExp });
+        tell(winner, { type: 'earned' });
+      }).catch(() => console.error('[plaza] gathering credit failed'));
   }
   const wildPets = createWildPets({ now });
   const hasWildPets = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && !!(FIELD_MAPS[p.fieldId] as FieldMapDef).wildPets;
@@ -663,7 +740,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
     },
     onRooms: () => tellWatchers('rooms'),
-    persist: (id, record) => writeHunt(id, () => setActiveHunt(db, id, record)),
+    persist: (id, record) => writeHunt(id, async () => {
+      await setActiveHunt(db, id, record);
+      const player = players.get(id);
+      if (player && record?.unpaidSummaries?.length) tell(player, { type: 'earned' });
+    }),
     touch: (id) => void touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved')),
   });
 
@@ -710,16 +791,6 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     positions: list.map(({ snapshot: s }) => ({ id: s.id, x: Math.round(s.x), y: Math.round(s.y), facing: s.facing, moving: s.moving })),
   });
 
-  async function contributeLight(amount: number) {
-    const [row] = await db
-      .insert(worldState)
-      .values({ key: WORLD_LIGHT_KEY, value: WORLD_LIGHT_START + amount })
-      .onConflictDoUpdate({ target: worldState.key, set: { value: sql`${worldState.value} + ${amount}` } })
-      .returning({ value: worldState.value });
-    // Concurrent contributions may return out of order; the total only grows.
-    worldLight = Math.max(worldLight, row.value);
-    broadcast({ type: 'world_light', worldResidualLight: worldLight });
-  }
 
   /** Switches an outdoor player between 2.5D fields (or back to the legacy plaza). Never partially applies. */
   function enterField(p: Player, msg: Record<string, unknown>) {
@@ -791,6 +862,25 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       return;
     }
     const s = p.snapshot;
+    if (msg.type === 'raid') {
+      if (msg.op === 'start') {
+        if (!p.limits.other.take() || p.settlingRaid || parties.hunting(s.id) ||
+            (msg.bossId !== 'rubric' && msg.bossId !== 'selene') || typeof msg.companion !== 'boolean') {
+          return tell(p, { type: 'raid', state: null });
+        }
+        parties.cancel(s.id);
+        p.fishing = undefined;
+        p.raid = createRaid({ ...p.raidProfile.profile, id: s.id, nickname: s.nickname }, msg.bossId, msg.companion, performance.now());
+        tell(p, { type: 'raid', state: p.raid.state });
+      } else if (msg.op === 'leave' && msg.run === p.raid?.state.run) p.raid = undefined;
+      else if (p.raid) {
+        if (p.raid.state.elapsed <= 0) p.raid.tick(performance.now());
+        p.raid.input(msg);
+        if (p.raid.state.bossHp === 0) resolveRaid(p, p.raid);
+      }
+      return;
+    }
+    if (p.raid || p.settlingRaid) return;
     if (msg.type === 'match_join') {
       if (!isZoneId(msg.zoneId) || !Number.isSafeInteger(msg.request) || !p.limits.other.take()) return;
       if (!freeToHunt(p, msg.request)) return;
@@ -825,10 +915,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       else tell(p, { type: 'inn_refused', reason: 'ended' });
     } else if (msg.type === 'field_enter') {
       enterField(p, msg);
-    } else if (msg.type === 'gather_hit') {
+    } else if (msg.type === 'fish' && p.limits.other.take()) {
+      fish(p, msg);
+    } else if (msg.type === 'gather_hit' || msg.type === 'gather_begin') {
       gatherHit(p, msg);
     } else if (msg.type === 'gather_pet_hit') {
       gatherHit(p, msg, true);
+    } else if (msg.type === 'ranch_stir') {
+      if (!mayNot(p, 'ranch')) ranch.onMessage({ id: s.id, name: s.nickname }, msg);
     } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank' || msg.type === 'ranch_craft_start') {
       if (mayNot(p, 'ranch') || !p.limits.other.take()) return;
       ranch.onMessage({ id: s.id, name: s.nickname }, msg);
@@ -943,6 +1037,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         id: randomUUID(), senderId: s.id, senderName: s.nickname, senderClass: s.classId, text, timestamp: Date.now(),
       };
       said(s.id, text);
+      if (p.place === 0 && p.fieldId === 'solaris_plaza') {
+        void earn(db, s.id, { kind: 'chat' }).then(() => tell(p, { type: 'earned' }))
+          .catch(() => console.error('[plaza] chat quest failed'));
+      }
       // What is said in a room stays there.
       if (p.place === 0) {
         const spot = spotOf(p);
@@ -958,16 +1056,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (msg.placeSeq !== undefined && msg.placeSeq !== p.placeSeq) return;
       s.emote = sanitizeEmote(msg.emote);
       toSpot(spotOf(p), { type: 'player_emote', id: s.id, emote: s.emote });
-    } else if (msg.type === 'contribute_light' && p.limits.light.take()) {
-      const amount = typeof msg.amount === 'number' && Number.isFinite(msg.amount) ? Math.min(500, Math.floor(msg.amount)) : 0;
-      if (amount > 0) contributeLight(amount).catch(() => console.error('[plaza] world light was not saved'));
     }
   }
 
   function limitsFor(accountId: string): Limits {
     let limits = limitsByAccount.get(accountId);
     if (!limits) {
-      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20), light: new TokenBucket(2, 10), petGather: new TokenBucket(1, 3) };
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20), swing: new TokenBucket(2, 4), petGather: new TokenBucket(1, 3) };
       limitsByAccount.set(accountId, limits);
     }
     return limits;
@@ -1031,6 +1126,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
 
     const player: Player = {
       ...entrant,
+      raidProfile: character,
       place,
       snapshot,
       stats: statsOf(character),
@@ -1239,6 +1335,18 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     });
   }
 
+  function resolveRaid(p: Player, raid: ReturnType<typeof createRaid>) {
+    p.raid = undefined;
+    p.settlingRaid = true;
+    void finishRaid(db, p.playId, raid).then(victory => {
+      tell(p, { type: 'raid', state: victory ? { ...raid.state, victory } : null });
+      if (victory) tell(p, { type: 'earned' });
+    }).catch(() => {
+      console.error('[plaza] raid settlement failed');
+      tell(p, { type: 'raid', state: null });
+    }).finally(() => { p.settlingRaid = false; });
+  }
+
   const tick = setInterval(() => {
     ranch.tick();
     for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
@@ -1248,6 +1356,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     for (const ev of wildPets.tick(now(), petRooms)) tellWildPet(ev);
     const movedIn = new Map<string, Player[]>();
     for (const p of players.values()) {
+      if (p.raid) {
+        const state = p.raid.tick(performance.now());
+        tell(p, { type: 'raid', state });
+        if (!state.hp) p.raid = undefined;
+      }
+      if (p.fishing) fish(p);
       if (!p.moved) continue;
       p.moved = false;
       const spot = spotOf(p);
@@ -1283,6 +1397,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         p.ws.terminate();
         continue;
       }
+      void touchLastSeen(db, p.snapshot.id).catch(() => console.warn('[plaza] heartbeat not saved'));
       p.alive = false;
       p.ws.ping();
     }
@@ -1310,6 +1425,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const { no, x, y, facing, moving, emote } = p.snapshot;
     // The pet is not part of the character: it stays as others were last told (setPet, petChanged).
     p.snapshot = { ...snapshotOf(character, before.gm === true, p.pet, petNow()), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting, pet: before.pet };
+    p.raidProfile = character;
     p.stats = statsOf(character);
     p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
@@ -1354,13 +1470,22 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
     together: parties.together,
     /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */
+    restore(id: string, kind: 'hp' | 'mp', amount: number) {
+      players.get(id)?.raid?.restore(kind, amount);
+      parties.restore(id, kind, amount);
+    },
+    publishLight(value: number) {
+      worldLight = Math.max(value, worldLight);
+      broadcast({ type: 'world_light', worldResidualLight: worldLight });
+    },
     huntPaid(characterId: string, marks: readonly HuntPaidMark[]) {
       parties.paid(characterId, marks);
       const p = players.get(characterId);
       if (p?.storedHunt) p.storedHunt = markHuntPaid(p.storedHunt, marks) ?? undefined;
     },
     /** This tab hunts and the action has to wait until that is over. */
-    mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && parties.huntingInTab(playId),
+    mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && (parties.huntingInTab(playId) ||
+      [...players.values()].some(p => p.playId === playId && (p.raid || p.settlingRaid))),
     /** A character's pictures changed: those who can see them load them again. */
     artChanged: (characterId: string) => parties.toOthers(characterId, { type: 'party_art', id: characterId }),
     online: () => players.size,

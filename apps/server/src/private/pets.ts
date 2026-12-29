@@ -1,3 +1,4 @@
+import { lifeCommand } from './economy.js';
 /**
  * Stored pets (docs/40-pets.md). Taming happens over the plaza connection (wildPets.ts decides whether it counts);
  * renaming and letting a pet go are API writes of the tab that is playing.
@@ -250,6 +251,8 @@ export function feedOwnedPet(db: Database, token: string | undefined, req: PetFe
       .from(characterPets)
       .where(and(eq(characterPets.id, req.petId), eq(characterPets.characterId, me.id)))
       .for('update');
+    const replay = await lifeCommand(tx, me.id, 'pet/feed', req);
+    if (Boolean(seen) !== replay) throw actionConflict();
     if (seen) {
       const done = storedFeedFor(seen.response, req);
       if (!done) throw actionConflict();

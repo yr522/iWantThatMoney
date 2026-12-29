@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
+import { Check, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
 import { messageOf } from '../network/api';
 import { MAX_OWNED_PETS, PET_COLOR_IDS, PET_NAME_MAX_LEN, PET_SPECIES, sanitizePetName, type OwnedPet } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
@@ -14,11 +14,25 @@ interface Props {
   onClose: () => void;
 }
 
+/** A click keeps the smile this long, whatever the pointer does. */
+const PET_SMILE_MS = 1200;
 
-
-/** The pet in dots, straight from its sheet: the ribboned frame, smiling while pointed at or clicked. */
+/**
+ * The pet in dots, straight from its sheet: the ribboned frame. It smiles while pointed at; a click (or a tap) is a
+ * pat: a little hop and a heart, and the smile stays for a moment even if the pointer leaves. Clicking again pats
+ * again, it never turns the smile off.
+ */
 const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
-  const [smile, setSmile] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [pats, setPats] = useState(0);
+  const [patted, setPatted] = useState(false);
+  useEffect(() => {
+    if (!pats) return;
+    setPatted(true);
+    const t = window.setTimeout(() => setPatted(false), PET_SMILE_MS);
+    return () => window.clearTimeout(t);
+  }, [pats]);
+  const smile = hover || patted;
   const sheet = PET_SHEETS[pet.species];
   const col = smile ? PET_COLS.ribbonHappy : PET_COLS.ribbonIdle;
   const row = Math.max(0, PET_COLOR_IDS.indexOf(pet.color));
@@ -28,12 +42,13 @@ const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
       type="button"
       className="pm-picture"
       aria-label={`${pet.name} 쓰다듬기`}
-      onPointerEnter={(e) => e.pointerType === 'mouse' && setSmile(true)}
-      onPointerLeave={(e) => e.pointerType === 'mouse' && setSmile(false)}
-      onClick={() => setSmile((s) => !s)}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(true)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && setHover(false)}
+      onClick={() => setPats((n) => n + 1)}
     >
       <span
-        className="pm-sprite"
+        key={pats}
+        className={`pm-sprite${pats ? ' is-patted' : ''}`}
         style={{
           aspectRatio: `${sheet.w} / ${sheet.h}`,
           backgroundImage: `url("${pictureUrl(sheet.src)}")`,
@@ -41,6 +56,7 @@ const PetPicture: React.FC<{ pet: OwnedPet }> = ({ pet }) => {
           backgroundPosition: `${(col / (sheet.cols - 1)) * 100}% ${(row / Math.max(1, rows - 1)) * 100}%`,
         }}
       />
+      {patted && <Heart key={`h${pats}`} className="pm-heart" aria-hidden />}
     </button>
   );
 };

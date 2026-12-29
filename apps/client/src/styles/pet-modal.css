@@ -126,8 +126,36 @@
   image-rendering: pixelated;
   transition: transform 140ms ease-out;
 }
-.pm-picture:hover .pm-sprite,
-.pm-picture:active .pm-sprite { transform: translateY(-3%) scale(1.03); }
+.pm-picture { position: relative; }
+.pm-picture:hover .pm-sprite { transform: translateY(-3%) scale(1.03); }
+/* A pat: one hop, and a heart that floats off. Restarted per pat (the sprite is keyed by it). */
+.pm-sprite.is-patted { animation: pm-pat 420ms ease-out; }
+.pm-heart {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  width: 18%;
+  height: auto;
+  color: var(--ui-point);
+  fill: currentColor;
+  pointer-events: none;
+  animation: pm-heart 900ms ease-out forwards;
+}
+@keyframes pm-pat {
+  0% { transform: translateY(0) scale(1, 1); }
+  30% { transform: translateY(-9%) scale(0.97, 1.04); }
+  60% { transform: translateY(0) scale(1.05, 0.95); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes pm-heart {
+  0% { opacity: 0; transform: translate(-50%, 20%) scale(0.6); }
+  25% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -90%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-sprite.is-patted, .pm-heart { animation: none; }
+  .pm-heart { transform: translate(-50%, 0); }
+}
 
 .pm-info { display: flex; flex-direction: column; gap: calc(8 * var(--u)); min-width: 0; }
 .pm-name { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; }
@@ -195,11 +223,18 @@
 }
 
 /* ---- Phones and low screens: a plain column ---- */
-@media (max-width: 639px), (max-height: 479px) {
-  .pm-window { --u: 1px; width: min(94vw, 420px); min-height: 0; max-height: 90dvh; overflow-y: auto; font-size: 14px; }
-  .pm-body { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; padding: 16px; }
+/* The same steps as 내 정보 (my-info.css): below 900 px wide or 540 px high the window stops scaling down with the
+   screen and keeps readable pixel sizes, so tablets and phones on their side get a comfortable card, not a shrunk one. */
+@media (max-width: 899px), (max-height: 539px) {
+  .pm-window { --u: 1px; width: min(94vw, 440px); min-height: 0; max-height: 90dvh; overflow-y: auto; font-size: 14px; }
+  .pm-body { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pm-empty { padding: 24px 16px; }
   .pm-btn { min-height: 40px; }
+}
+/* Low but wide (a phone on its side): a little wider, nearly the full height. */
+@media (max-height: 539px) and (min-width: 640px) {
+  .pm-window { width: min(94vw, 500px); max-height: 94dvh; }
+  .pm-body { grid-template-columns: 112px minmax(0, 1fr); padding: 14px 18px; }
 }
 @media (max-width: 359px) {
   .pm-body { grid-template-columns: 1fr; justify-items: center; }

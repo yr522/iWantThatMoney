@@ -30,6 +30,7 @@ import {
   followRoute,
   warmFieldPath,
   activePetOf,
+  wildPetHomeZoneTest,
   RANCH_AREA,
   RANCH_FEED_IDS,
   RANCH_SPECIES_IDS,
@@ -1471,9 +1472,11 @@ export class Field25DScene implements PlazaSceneController {
       return;
     }
     if (this.wildPetCtrl) {
-      // A wild pet in reach comes before the trees; while taming, Z only hits the timing bar.
+      // A wild pet in reach comes before the trees; while taming, Z only hits the timing bar and never reaches them.
       if (e.code === 'Escape' && this.wildPetCtrl.isBusy()) return this.wildPetCtrl.cancel();
-      if (this.isPlainPress(e, target, 'KeyZ') && (this.wildPetCtrl.isBusy() || (!this.mineCtrl?.getActiveNodeId() && this.wildPetCtrl.trigger()))) return;
+      if (this.isPlainPress(e, target, 'KeyZ') && this.wildPetCtrl.pressZ(!!this.mineCtrl?.getActiveNodeId())) return;
+      // A held or repeated Z while taming does nothing either.
+      if (e.code === 'KeyZ' && this.wildPetCtrl.isBusy()) return;
       if (MOVE_KEYS.includes(e.code)) this.wildPetCtrl.cancel();
     }
     if (this.mineCtrl) {
@@ -1541,6 +1544,8 @@ export class Field25DScene implements PlazaSceneController {
     const ctrl = this.mineCtrl;
     const self = this.selfActor;
     if (!ctrl || !self || this.inputPaused) return;
+    // A taming under way keeps the axe down (the HUD hides its button too).
+    if (this.wildPetCtrl?.isBusy()) return;
     // Already gathering: Z is the timing hit.
     if (ctrl.isMining()) {
       ctrl.triggerTimingHit();
@@ -1705,6 +1710,7 @@ export class Field25DScene implements PlazaSceneController {
           }
         : null,
       onThisFloor: (x, z) => this.onThisFloor(x, z),
+      isHomeZone: wildPetHomeZoneTest(this.map),
       self: () => ({ x: this.selfActor.x, z: this.selfActor.z }),
       walkTo: (x, z) => this.walkTo(x, z),
       halt: () => this.halt(),
@@ -2062,8 +2068,9 @@ export class Field25DScene implements PlazaSceneController {
     if (this.wildPetCtrl) {
       const petId = this.pickWildPet();
       if (petId) {
-        this.mineCtrl?.cancelMining();
-        return this.wildPetCtrl.want(petId);
+        // Logging stops only when the taming really starts (or the walk to it); a refused click changes nothing.
+        this.wildPetCtrl.want(petId, () => this.mineCtrl?.cancelMining());
+        return;
       }
       this.wildPetCtrl.cancel();
     }

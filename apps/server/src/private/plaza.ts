@@ -276,37 +276,46 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
     if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
     const res = wildPets.hold(p.channel, p.fieldId, p.snapshot.id, wildPetPos(p), msg.petId, now());
-    if (!res.ok) return refuseWildPet(p, msg.petId, res.reason);
     res.released.forEach(tellWildPet);
+    if (!res.ok) return refuseWildPet(p, msg.petId, res.reason);
     tellWildPet({ channel: p.channel, fieldId: p.fieldId, kind: 'update', pet: res.pet });
   }
-  /** Stores the tamed pet first; only then does the field lose it and the player gain it. */
+  /**
+   * The pet is reserved while it is stored, so nobody else holds it and nothing respawns in its place; only once it
+   * is stored does the field lose it and the player gain it. Storing checks the character still plays in this tab.
+   */
   async function wildPetTame(p: Player, msg: Record<string, unknown>) {
     if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
     if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
     if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
-    const { channel, fieldId } = p;
-    const res = wildPets.completeTame(channel, fieldId, p.snapshot.id, wildPetPos(p), msg.petId, now());
-    if (!res.ok) return refuseWildPet(p, msg.petId, res.reason);
+    const { channel, fieldId, playId } = p;
+    const id = p.snapshot.id;
+    const res = wildPets.completeTame(channel, fieldId, id, wildPetPos(p), msg.petId, now());
+    if (!res.ok) {
+      res.released.forEach(tellWildPet);
+      return refuseWildPet(p, msg.petId, res.reason);
+    }
     p.tamingBusy = true;
     let stored: OwnedPet | null = null;
     try {
-      stored = await insertTamedPet(db, p.snapshot.id, { species: res.pet.species, color: res.pet.color });
+      stored = await insertTamedPet(db, id, playId, { species: res.pet.species, color: res.pet.color });
     } catch {
       console.error('[plaza] tamed pet was not saved');
     } finally {
       p.tamingBusy = false;
     }
     if (!stored) {
-      // Already keeps one (another tab tamed meanwhile) or the write failed: the squirrel goes back to its spot.
-      const back = wildPets.putBack(channel, fieldId, res.pet, now());
-      if (back) tellWildPet({ channel, fieldId, kind: 'update', pet: back });
-      if (players.get(p.snapshot.id) === p) refuseWildPet(p, res.pet.id, 'failed');
+      // Already keeps one (another tab tamed meanwhile), no longer plays here, or the write failed: the squirrel stays.
+      const back = wildPets.cancelTame(channel, fieldId, res.pet.id, id, now());
+      if (back) tellWildPet(back);
+      if (players.get(id) === p) refuseWildPet(p, res.pet.id, 'failed');
       return;
     }
-    toSpot(wildSpot(channel, fieldId), { type: 'wild_pet_tamed', fieldId, petId: res.pet.id, by: p.snapshot.id });
-    setPet(p.snapshot.id, stored);
-    const current = players.get(p.snapshot.id);
+    if (wildPets.finishTame(channel, fieldId, res.pet.id, id)) {
+      toSpot(wildSpot(channel, fieldId), { type: 'wild_pet_tamed', fieldId, petId: res.pet.id, by: id });
+    }
+    setPet(id, stored);
+    const current = players.get(id);
     if (current) tell(current, { type: 'wild_pet_tame_ok', fieldId, wildId: res.pet.id, pet: stored });
   }
   /** The pet that follows a character changed (tamed, renamed, let go): others see it at once. */
@@ -1040,14 +1049,15 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         await writing;
         found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
       }
+      // Every read is done before the entrant leaves `entering`: until then disconnect() still finds this socket.
+      const [pet] = found && !found.character.classReselectPending ? await getPetsOf(db, found.character.id) : [];
+      // Nothing awaits from here to admit(), so what is checked below still holds when the player is let in.
       if (!entering.delete(entrant) || ws.readyState !== WebSocket.OPEN) return;
       if (!found) return void ws.close(CLOSE_CODES.signed_out, 'signed_out');
       // A page from before the class change skips the choice. It may still save what it had, but never enters the
       // plaza, so it cannot join a party or start or pick up a hunt with the old class.
       if (found.character.classReselectPending) return void ws.close(CLOSE_CODES.class_reselect, 'class_reselect');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
-      const [pet] = await getPetsOf(db, found.character.id);
-      if (ws.readyState !== WebSocket.OPEN) return;
       admit(entrant, found.character, found.role === 'gm', pet ?? null);
     } catch {
       entering.delete(entrant);

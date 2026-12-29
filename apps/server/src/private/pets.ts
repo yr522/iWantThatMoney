@@ -2,14 +2,14 @@
  * Stored pets (docs/40-pets.md). Taming happens over the plaza connection (wildPets.ts decides whether it counts);
  * renaming and letting a pet go are API writes of the tab that is playing.
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import {
   MAX_OWNED_PETS, PET_SPECIES, sanitizePetName, type OwnedPet, type PetColorId, type PetSpeciesId,
 } from '@moratorium/shared';
 import { ApiError, type Tx } from './accounts.js';
 import { withActivePlay } from './characters.js';
 import type { Database } from './db/client.js';
-import { characterPets } from './db/schema.js';
+import { characterPets, characters } from './db/schema.js';
 
 type Reader = Database | Tx;
 type Row = typeof characterPets.$inferSelect;
@@ -30,19 +30,29 @@ export async function getPetsOf(db: Reader, characterId: string): Promise<OwnedP
 }
 
 /**
- * Stores a newly tamed pet. null when the character already keeps one: the unique key decides, so two tames racing
- * on two sockets can never both succeed.
+ * Stores a newly tamed pet for the character playing in `playId`. null when that is no longer so (deleted, replaced
+ * by another tab) or the character already keeps one: the row is locked first, and the unique key decides between
+ * two tames racing on two sockets, so neither a late tame nor a double one can ever be stored.
  */
-export async function insertTamedPet(
-  db: Reader, characterId: string, pet: { species: PetSpeciesId; color: PetColorId; name?: string },
+export function insertTamedPet(
+  db: Database, characterId: string, playId: string, pet: { species: PetSpeciesId; color: PetColorId; name?: string },
 ): Promise<OwnedPet | null> {
   const name = sanitizePetName(pet.name, PET_SPECIES[pet.species].defaultName);
-  const [row] = await db
-    .insert(characterPets)
-    .values({ characterId, species: pet.species, color: pet.color, name })
-    .onConflictDoNothing({ target: characterPets.characterId })
-    .returning();
-  return row ? toPet(row) : null;
+  return db.transaction(async (tx) => {
+    // Not a plain FOR UPDATE, as in withActivePlay: letters reference the row.
+    const [owner] = await tx
+      .select({ id: characters.id })
+      .from(characters)
+      .where(and(eq(characters.id, characterId), isNotNull(characters.accountId), eq(characters.activePlayId, playId)))
+      .for('no key update');
+    if (!owner) return null;
+    const [row] = await tx
+      .insert(characterPets)
+      .values({ characterId, species: pet.species, color: pet.color, name })
+      .onConflictDoNothing({ target: characterPets.characterId })
+      .returning();
+    return row ? toPet(row) : null;
+  });
 }
 
 export function renameOwnedPet(

@@ -139,6 +139,8 @@ interface Props {
   onOpenPet: () => void;
   /** A wild pet in reach (docs/40-pets.md): the dock offers taming it. */
   wildPetPrompt: boolean;
+  /** A taming is under way: the dock offers no logging until it ends. */
+  wildPetBusy: boolean;
   onTameWildPet: () => void;
 }
 
@@ -228,8 +230,8 @@ const MineDock: React.FC<{
   onTrigger: () => void;
   onCancel: () => void;
   className: string;
-  /** A wild pet in reach: Z tames it before any tree. */
-  wildPet?: { prompt: boolean; onTame: () => void };
+  /** A wild pet in reach: Z tames it before any tree. While taming, no tree is offered. */
+  wildPet?: { prompt: boolean; busy: boolean; onTame: () => void };
 }> = ({ activity, hud, onTrigger, onCancel, className, wildPet }) => {
   const logging = activity === 'logging';
   return (
@@ -256,6 +258,10 @@ const MineDock: React.FC<{
         <PawPrint className="w-4 h-4" />
         [Z] 야생 다람쥐 테이밍
       </button>
+    ) : wildPet?.busy ? (
+      <div className="ph-mine-hint ui-panel pointer-events-none" role="status">
+        야생 다람쥐를 달래는 중 · 이동하면 중단
+      </div>
     ) : hud?.nearbyNode ? (
       <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={onTrigger}>
         {logging ? <Trees className="w-4 h-4" /> : <Pickaxe className="w-4 h-4" />}
@@ -403,9 +409,10 @@ export const PlazaHUD: React.FC<Props> = ({
   onCancelFishing,
   onOpenPet,
   wildPetPrompt,
+  wildPetBusy,
   onTameWildPet,
 }) => {
-  const wildPet = { prompt: wildPetPrompt, onTame: onTameWildPet };
+  const wildPet = { prompt: wildPetPrompt, busy: wildPetBusy, onTame: onTameWildPet };
   const lifeMining = !innRoom ? (FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.mining : undefined;
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;

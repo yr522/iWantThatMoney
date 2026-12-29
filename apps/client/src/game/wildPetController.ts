@@ -9,9 +9,10 @@
  */
 import * as THREE from 'three';
 import {
-  PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD,
-  gatherTimingZone, judgeGatherTiming, pickPointInZone, rollGatherTargetCenter, sampleWildPetPosition, sanitizeWildPetState,
-  type FieldWildPetConfig, type PetColorId, type PetSpeciesId, type WildPetState,
+  PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  gatherTimingZone, judgeGatherTiming, pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, rollGatherTargetCenter,
+  sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs,
+  type FieldWildPetConfig, type PetColorId, type PetSpeciesId, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
 import { MIRROR_LAYER } from './planarMirror';
@@ -33,6 +34,8 @@ export interface WildPetNet {
 export interface WildPetHud {
   /** A wild pet is in reach and nothing is going on. */
   prompt: boolean;
+  /** A taming is under way (asking, timing bar, rubbing or being stored): other field actions wait. */
+  busy: boolean;
   petting: { name: string; strokes: number; need: number; leftSec: number; title: string; hint: string } | null;
 }
 
@@ -42,6 +45,8 @@ export interface WildPetControllerOptions extends PetSceneHooks {
   net: WildPetNet | null;
   /** False for spots on another floor. */
   onThisFloor: (x: number, z: number) => boolean;
+  /** Demo: zones on the floor people arrive on, where the first pet always goes (wildPetHomeZoneTest). */
+  isHomeZone: (zone: WildPetZoneDef) => boolean;
   self: () => { x: number; z: number };
   walkTo: (x: number, z: number) => void;
   halt: () => void;
@@ -77,9 +82,8 @@ const PET_CAMERA_DIST = 5.2;
 const BOUNCE_S = 0.22;
 const HUD_MS = 120;
 
-/** Roaming of the demo copy (the server uses the same ranges). */
-const REST_MS: [number, number] = [1800, 5500];
-const STEP_M: [number, number] = [0.8, 3.6];
+/** The demo copy lets go of a pet like the server does. */
+const DEMO_RELEASE_REST_MS = 900;
 
 const REFUSALS: Record<string, string> = {
   has_pet: '펫은 한 마리만 데리고 다닐 수 있어요.',
@@ -89,6 +93,7 @@ const REFUSALS: Record<string, string> = {
   busy: '잠시 후에 다시 해 주세요.',
   too_fast: '조금 더 천천히 달래 주세요.',
   not_held: '다람쥐가 달아났어요.',
+  expired: '다람쥐가 기다리다 달아났어요.',
   failed: '다람쥐를 데려오지 못했어요. 잠시 후 다시 해 주세요.',
 };
 
@@ -118,8 +123,6 @@ interface TimingBar {
   cursor: HTMLDivElement;
   zoneKey: string;
 }
-
-const between = (r: [number, number], rng: () => number) => r[0] + (r[1] - r[0]) * rng();
 
 export class WildPetController {
   private readonly frames = new PetFrames();
@@ -276,6 +279,11 @@ export class WildPetController {
     return this.session?.step === 'petting';
   }
 
+  /** The timing bar is up: Z (or a tap on it) is the hit. */
+  isTiming() {
+    return this.session?.step === 'timing';
+  }
+
   /** A pet in reach that nobody holds, nearest first. */
   private nearest(): PetView | null {
     const self = this.o.self();
@@ -289,31 +297,58 @@ export class WildPetController {
     return best;
   }
 
-  /** Z: hits the timing bar, or starts on the nearest pet. True when the key was used. */
+  /**
+   * Z: hits the timing bar, or starts on the nearest pet. True when the key was used. Someone who keeps a pet
+   * already is never stopped by one in reach: their Z goes on to the trees (clicking the squirrel still says why).
+   */
   trigger(): boolean {
     const s = this.session;
     if (s) {
       if (s.step === 'timing') this.hitTiming();
       return true;
     }
+    if (this.o.hasPet()) return false;
     const v = this.nearest();
     if (!v) return false;
     this.begin(v);
     return true;
   }
 
-  /** The pet was clicked: start, or walk up to it first. */
-  want(petId: string) {
+  /**
+   * The field's Z key, asked before the trees. While taming it only ever hits the timing bar and is used up (never
+   * starts logging); otherwise it starts on a pet in reach unless the player is already logging. True when used.
+   */
+  pressZ(gathering: boolean): boolean {
+    if (this.session) {
+      if (this.session.step === 'timing') this.hitTiming();
+      return true;
+    }
+    return !gathering && this.trigger();
+  }
+
+  /**
+   * The pet was clicked: start, or walk up to it first. `beforeStart` runs only when one of those really happens
+   * (so whatever the player was doing is given up then, not for a squirrel they may not take). True when it did.
+   */
+  want(petId: string, beforeStart?: () => void): boolean {
     const v = this.pets.get(petId);
-    if (!v || this.session) return;
-    if (!this.allowed()) return;
-    if (v.state.heldBy !== null) return this.o.onNotice(REFUSALS.held);
+    if (!v || this.session) return false;
+    if (!this.allowed()) return false;
+    if (v.state.heldBy !== null) {
+      this.o.onNotice(REFUSALS.held);
+      return false;
+    }
+    beforeStart?.();
     const self = this.o.self();
     const d = Math.hypot(v.x - self.x, v.z - self.z);
-    if (d <= PET_TAME_REACH_WORLD) return this.begin(v);
+    if (d <= PET_TAME_REACH_WORLD) {
+      this.begin(v);
+      return true;
+    }
     const k = (d - APPROACH_STOP_M) / d;
     this.o.walkTo(self.x + (v.x - self.x) * k, self.z + (v.z - self.z) * k);
     this.approach = { petId, until: performance.now() + APPROACH_MS };
+    return true;
   }
 
   private allowed(): boolean {
@@ -346,7 +381,8 @@ export class WildPetController {
     this.sinceHud = HUD_MS;
   }
 
-  private hitTiming() {
+  /** Hits the timing bar; nothing outside it. */
+  hitTiming() {
     const s = this.session;
     if (s?.step !== 'timing' || s.resolvedAt !== null) return;
     const now = performance.now();
@@ -515,11 +551,11 @@ export class WildPetController {
         hint: '다람쥐 위에서 좌우로 문질러 주세요',
       };
     }
-    const hud: WildPetHud = { prompt: !s && !this.o.hasPet() && this.nearest() !== null, petting };
+    const hud: WildPetHud = { prompt: !s && !this.o.hasPet() && this.nearest() !== null, busy: s !== null, petting };
     const json = JSON.stringify(hud);
     if (json === this.hudJson) return;
     this.hudJson = json;
-    this.o.onHudChange(hud.prompt || hud.petting ? hud : null);
+    this.o.onHudChange(hud.prompt || hud.busy || hud.petting ? hud : null);
   }
 
   projectOverlay(project: ProjectFn, cssW: number, cssH: number) {
@@ -599,51 +635,50 @@ export class WildPetController {
 
   // ───────────── Demo: the same roaming without a server ─────────────
 
+  /** The first pets, as the server places them (pickInitialWildPetZones): one is always on the arrival floor. */
   private demoStart() {
-    const zones = [...this.o.cfg.zones].sort(() => Math.random() - 0.5);
-    for (const zone of zones.slice(0, Math.min(this.o.cfg.initialCount, this.o.cfg.maxTotal))) this.demoSpawn(zone.id);
+    for (const zone of pickInitialWildPetZones(this.o.cfg, this.o.isHomeZone, Math.random)) this.demoSpawn(zone);
     this.demoNextSpawn = performance.now() + this.o.cfg.respawnCheckSec * 1000;
   }
 
-  private demoSpawn(zoneId: string) {
-    const zone = this.o.cfg.zones.find((z) => z.id === zoneId);
-    if (!zone) return;
+  private demoSpawn(zone: WildPetZoneDef) {
     const species = zone.species[Math.floor(Math.random() * zone.species.length)] ?? 'squirrel';
     const colors = Object.keys(PET_SPECIES[species].colors) as PetColorId[];
-    const at = pickPointInZone(zone, Math.random);
+    const at = pickPointInZone(zone, Math.random, WILD_PET_PICK_MARGIN);
     const now = performance.now();
+    const id = `demo-${++this.demoSeq}`;
     this.upsert({
-      id: `demo-${++this.demoSeq}`, species, color: colors[Math.floor(Math.random() * colors.length)] ?? 'chestnut', zoneId,
+      id, species, color: colors[Math.floor(Math.random() * colors.length)] ?? 'chestnut', zoneId: zone.id,
       fromX: at.x, fromZ: at.z, toX: at.x, toZ: at.z, moveStartMs: now, moveDurationMs: 0, facing: Math.random() < 0.5 ? 1 : -1, heldBy: null,
     });
-    const v = [...this.pets.values()].at(-1);
-    if (v) v.nextMoveAt = now + between(REST_MS, Math.random);
+    const v = this.pets.get(id);
+    if (v) v.nextMoveAt = now + wildPetRestMs(Math.random);
   }
 
+  /** The same steps and respawns as the server's tick (pickWildPetWaypoint, pickRespawnZone). */
   private demoTick(now: number) {
     for (const v of this.pets.values()) {
       const s = v.state;
-      if (s.heldBy !== null || now < v.nextMoveAt || now < s.moveStartMs + s.moveDurationMs) continue;
+      if (s.heldBy !== null || now < v.nextMoveAt) continue;
       const zone = this.o.cfg.zones.find((z) => z.id === s.zoneId);
       if (!zone) continue;
-      // A short step to a point of the same zone.
-      let to = pickPointInZone(zone, Math.random);
-      const d = Math.hypot(to.x - s.toX, to.z - s.toZ);
-      const want = between(STEP_M, Math.random);
-      if (d > want) to = { x: s.toX + ((to.x - s.toX) / d) * want, z: s.toZ + ((to.z - s.toZ) / d) * want };
+      const to = pickWildPetWaypoint(zone, { x: s.toX, z: s.toZ }, Math.random);
+      if (!to) {
+        v.nextMoveAt = now + wildPetRestMs(Math.random);
+        continue;
+      }
       const dist = Math.hypot(to.x - s.toX, to.z - s.toZ);
       const ms = Math.round((dist / PET_SPECIES[s.species].roamSpeed) * 1000);
-      v.state = { ...s, fromX: s.toX, fromZ: s.toZ, toX: to.x, toZ: to.z, moveStartMs: now, moveDurationMs: ms, facing: to.x >= s.toX ? 1 : -1 };
-      v.nextMoveAt = now + ms + between(REST_MS, Math.random);
+      const facing = to.x > s.toX + 0.05 ? 1 : to.x < s.toX - 0.05 ? -1 : s.facing;
+      v.state = { ...s, fromX: s.toX, fromZ: s.toZ, toX: to.x, toZ: to.z, moveStartMs: now, moveDurationMs: ms, facing };
+      v.nextMoveAt = now + ms + wildPetRestMs(Math.random);
     }
     if (now < this.demoNextSpawn) return;
     this.demoNextSpawn = now + this.o.cfg.respawnCheckSec * 1000;
-    if (this.pets.size >= this.o.cfg.maxTotal) return;
     const used = new Map<string, number>();
     for (const v of this.pets.values()) used.set(v.state.zoneId, (used.get(v.state.zoneId) ?? 0) + 1);
-    const free = this.o.cfg.zones.filter((z) => (used.get(z.id) ?? 0) < z.maxCount && Math.random() < z.spawnChance);
-    const pick = free[Math.floor(Math.random() * free.length)];
-    if (pick) this.demoSpawn(pick.id);
+    const zone = pickRespawnZone(this.o.cfg, (id) => used.get(id) ?? 0, this.pets.size, Math.random);
+    if (zone) this.demoSpawn(zone);
   }
 
   private demoHold(v: PetView) {
@@ -656,7 +691,7 @@ export class WildPetController {
     const v = this.pets.get(petId);
     if (!v) return;
     v.state = { ...v.state, heldBy: null };
-    v.nextMoveAt = performance.now() + 900;
+    v.nextMoveAt = performance.now() + DEMO_RELEASE_REST_MS;
   }
 
   dispose() {

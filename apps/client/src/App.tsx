@@ -1056,6 +1056,7 @@ function GameApp({ online }: AppProps) {
             onCancelFishing={() => plazaSceneRef.current?.cancelFishing?.()}
             onOpenPet={() => showWindow('pet', () => setPetOpen(true))}
             wildPetPrompt={wildPetHud?.prompt === true}
+            wildPetBusy={wildPetHud?.busy === true}
             onTameWildPet={() => plazaSceneRef.current?.triggerWildPet?.()}
           />
         )}

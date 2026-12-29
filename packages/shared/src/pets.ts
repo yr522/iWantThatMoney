@@ -5,6 +5,7 @@
  * Wild pets live in server memory only; an owned pet is a row of `character_pets`. Everything here is pure, so the
  * server, the client and the tests share one picture of where a wild pet is at any moment.
  */
+import { floorIndexAt, type CompiledFieldLayout } from './fieldLayout.js';
 
 export const PET_SPECIES_IDS = ['squirrel'] as const;
 export type PetSpeciesId = (typeof PET_SPECIES_IDS)[number];
@@ -124,6 +125,13 @@ export interface WildPetState {
   heldBy: string | null;
 }
 
+/** Roaming of a wild pet, the same on the server and in the offline demo. Rest between two hops (ms): shortest, longest. */
+export const WILD_PET_REST_MS: readonly [number, number] = [1800, 5500];
+/** A waypoint is at least this far from where the pet sits, and at most this far (metres). */
+export const WILD_PET_STEP_M: readonly [number, number] = [0.8, 3.6];
+/** Waypoints and spawn points keep this far inside their zone (metres). */
+export const WILD_PET_PICK_MARGIN = 0.25;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export const isPetSpeciesId = (v: unknown): v is PetSpeciesId => (PET_SPECIES_IDS as readonly unknown[]).includes(v);
@@ -184,6 +192,86 @@ export function pickPointInZone(zone: Pick<WildPetZoneDef, 'x0' | 'z0' | 'x1' | 
     x: zone.x0 + m + rng() * Math.max(0, zone.x1 - zone.x0 - 2 * m),
     z: zone.z0 + m + rng() * Math.max(0, zone.z1 - zone.z0 - 2 * m),
   };
+}
+
+/** Fisher-Yates, in place. */
+export function shuffleInPlace<T>(list: T[], rng: () => number): T[] {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rng() * (i + 1)));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+/** A random rest between two hops (ms). */
+export const wildPetRestMs = (rng: () => number) => WILD_PET_REST_MS[0] + rng() * (WILD_PET_REST_MS[1] - WILD_PET_REST_MS[0]);
+
+/**
+ * True for zones on the floor people arrive on (the floor of the default spawn). Without floors every zone is.
+ * Spawns are wire coordinates (world × units), as in FieldMapDef.
+ */
+export function wildPetHomeZoneTest(map: {
+  layout?: CompiledFieldLayout;
+  units: number;
+  spawns: { default: { x: number; z: number } };
+}): (zone: WildPetZoneDef) => boolean {
+  const layout = map.layout;
+  if (!layout) return () => true;
+  const home = floorIndexAt(layout, map.spawns.default.x / map.units, map.spawns.default.z / map.units);
+  return (z) => floorIndexAt(layout, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2) === home;
+}
+
+/**
+ * The zones the first wild pets go to: different zones in random order, the first of them on the home floor when
+ * one is there, so whoever arrives meets a pet without looking for it.
+ */
+export function pickInitialWildPetZones(
+  cfg: Pick<FieldWildPetConfig, 'initialCount' | 'maxTotal' | 'zones'>, isHome: (zone: WildPetZoneDef) => boolean, rng: () => number,
+): WildPetZoneDef[] {
+  const order = shuffleInPlace([...cfg.zones], rng);
+  const first = order.findIndex(isHome);
+  if (first > 0) order.unshift(...order.splice(first, 1));
+  return order.slice(0, Math.max(0, Math.min(cfg.initialCount, cfg.maxTotal)));
+}
+
+/**
+ * One respawn check: below `maxTotal`, the open zones (under their `maxCount`) are tried in random order and the
+ * first that rolls under its `spawnChance` gets a pet. null when none does. One at a time, so a field fills up
+ * slowly again after people tamed its pets.
+ */
+export function pickRespawnZone(
+  cfg: Pick<FieldWildPetConfig, 'maxTotal' | 'zones'>, countIn: (zoneId: string) => number, total: number, rng: () => number,
+): WildPetZoneDef | null {
+  if (total >= cfg.maxTotal) return null;
+  const open = shuffleInPlace(cfg.zones.filter((z) => countIn(z.id) < z.maxCount), rng);
+  return open.find((z) => rng() < z.spawnChance) ?? null;
+}
+
+/**
+ * The next waypoint from `from` (a point of the zone): a point of the zone, keeping `margin` inside, between
+ * WILD_PET_STEP_M[0] and [1] away. A few random points are tried first. Failing that, it heads for a random corner of
+ * the zone's inner rectangle that lies far enough, and stops at a random distance within the range; the whole line
+ * stays inside because the rectangle is convex. null when no point is far enough (a zone smaller than one step):
+ * the pet then stays put, so the rule always holds.
+ */
+export function pickWildPetWaypoint(
+  zone: Pick<WildPetZoneDef, 'x0' | 'z0' | 'x1' | 'z1'>, from: { x: number; z: number }, rng: () => number, margin = WILD_PET_PICK_MARGIN,
+): { x: number; z: number } | null {
+  const [min, max] = WILD_PET_STEP_M;
+  for (let i = 0; i < 8; i++) {
+    const to = pickPointInZone(zone, rng, margin);
+    const d = Math.hypot(to.x - from.x, to.z - from.z);
+    if (d >= min && d <= max) return to;
+  }
+  const m = Math.max(0, Math.min(margin, (zone.x1 - zone.x0) / 2, (zone.z1 - zone.z0) / 2));
+  const [x0, z0, x1, z1] = [zone.x0 + m, zone.z0 + m, zone.x1 - m, zone.z1 - m];
+  const corners = [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x0, z: z1 }, { x: x1, z: z1 }]
+    .map((c) => ({ ...c, d: Math.hypot(c.x - from.x, c.z - from.z) }))
+    .filter((c) => c.d >= min);
+  if (!corners.length) return null;
+  const c = corners[Math.min(corners.length - 1, Math.floor(rng() * corners.length))];
+  const step = min + rng() * (Math.min(max, c.d) - min);
+  return { x: from.x + ((c.x - from.x) / c.d) * step, z: from.z + ((c.z - from.z) / c.d) * step };
 }
 
 /** Whole hops a move takes, so the pet always lands at the end of one. */

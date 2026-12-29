@@ -91,22 +91,22 @@ const ranch = lifeField({
 });
 
 export const SOLARIS_MINE: FieldMapDef = { ...mine.map,
-  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, zones: mine.parts.wildPetZones }, mining: gathering('mining', mine.parts) };
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, staySec: [240, 480], zones: mine.parts.wildPetZones }, mining: gathering('mining', mine.parts) };
 export const SOLARIS_LUMBER: FieldMapDef = {
   ...lumber.map,
   mining: gathering('logging', lumber.parts),
-  wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, zones: lumber.parts.wildPetZones },
+  wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, staySec: [240, 480], zones: lumber.parts.wildPetZones },
 };
 export const SOLARIS_FARM: FieldMapDef = farm.map;
 export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_RANCH: FieldMapDef = {
   ...ranch.map,
-  wildPets: { maxTotal: 1, initialCount: 0, respawnCheckSec: 30, zones: ranch.parts.wildPetZones },
+  wildPets: { maxTotal: 1, initialCount: 0, respawnCheckSec: 30, staySec: [120, 180], zones: ranch.parts.wildPetZones },
   npcs: [{ id: 'npc_haru', x: RANCH_AREA.keeper.x, z: RANCH_AREA.keeper.z, facing: 1 }],
 };
 export const SOLARIS_FISHING: FieldMapDef = {
   ...fishing.map,
-  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, zones: fishing.parts.wildPetZones },
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, staySec: [240, 480], zones: fishing.parts.wildPetZones },
   fishing: {
     waterfalls: FISHING_LAYOUT.floors.flatMap((f) => (f.waterfalls ?? []).map((w, n) => ({
       id: `${f.id}_falls_${n + 1}`, minX: w.x0 + f.originX, maxX: w.x1 + f.originX, z: w.z + f.originZ, topY: w.topY, bottomY: w.bottomY,

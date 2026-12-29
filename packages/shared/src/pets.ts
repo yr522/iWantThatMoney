@@ -209,9 +209,11 @@ export interface WildPetZoneDef {
 export interface FieldWildPetConfig {
   /** Wild pets of the whole field (per channel) at most. */
   maxTotal: number;
-  /** Placed in different zones when someone first comes in. */
+  /** Placed in different zones when the field starts (with the server, or when the demo opens it). */
   initialCount: number;
   respawnCheckSec: number;
+  /** How long one stays before it wanders off by itself (seconds): shortest, longest. */
+  staySec: readonly [number, number];
   zones: readonly WildPetZoneDef[];
 }
 
@@ -238,6 +240,8 @@ export interface WildPetState {
 export const WILD_PET_REST_MS: readonly [number, number] = [1800, 5500];
 /** A waypoint is at least this far from where the pet sits, and at most this far (metres). */
 export const WILD_PET_STEP_M: readonly [number, number] = [0.8, 3.6];
+/** One let go when its time was already up still stays this long, so whoever missed may try once more. */
+export const WILD_PET_LEAVE_GRACE_MS = 10_000;
 /** Waypoints and spawn points keep this far inside their zone (metres). */
 export const WILD_PET_PICK_MARGIN = 0.25;
 
@@ -571,6 +575,10 @@ export function shuffleInPlace<T>(list: T[], rng: () => number): T[] {
 /** A random rest between two hops (ms). */
 export const wildPetRestMs = (rng: () => number) => WILD_PET_REST_MS[0] + rng() * (WILD_PET_REST_MS[1] - WILD_PET_REST_MS[0]);
 
+/** How long a new wild pet stays (ms). */
+export const wildPetStayMs = (cfg: Pick<FieldWildPetConfig, 'staySec'>, rng: () => number) =>
+  (cfg.staySec[0] + rng() * (cfg.staySec[1] - cfg.staySec[0])) * 1000;
+
 /**
  * True for zones on the floor people arrive on (the floor of the default spawn). Without floors every zone is.
  * Spawns are wire coordinates (world × units), as in FieldMapDef.
@@ -706,6 +714,7 @@ export function validateWildPetZones(
   if (!count(cfg.maxTotal, 1)) fail('maxTotal');
   if (!count(cfg.initialCount, 0) || cfg.initialCount > cfg.maxTotal) fail('initialCount');
   if (!(cfg.respawnCheckSec > 0) || !Number.isFinite(cfg.respawnCheckSec)) fail('respawnCheckSec');
+  if (!cfg.staySec.every(Number.isFinite) || !(cfg.staySec[0] > 0) || cfg.staySec[1] < cfg.staySec[0]) fail('staySec');
   if (!cfg.zones.length) fail('zones (empty)');
   if (cfg.initialCount > cfg.zones.length) fail('initialCount (more than zones)');
   const ids = new Set<string>();

@@ -278,6 +278,7 @@ test('wild pet zones of the lumber yard are clear and flat; broken ones are refu
   const cfg = lumber.wildPets as FieldWildPetConfig;
   const broken = (wildPets: FieldWildPetConfig) => () => validateWildPetZones({ ...lumber, wildPets }, clear(lumber), ground(lumber));
   assert.throws(broken({ ...cfg, initialCount: cfg.maxTotal + 1 }), /initialCount/);
+  assert.throws(broken({ ...cfg, staySec: [60, 30] }), /staySec/);
   const firstBroken = (over: Partial<FieldWildPetConfig['zones'][number]>) => broken({ ...cfg, zones: [{ ...cfg.zones[0], ...over }, ...cfg.zones.slice(1)] });
   assert.throws(broken({ ...cfg, zones: [...cfg.zones, { ...cfg.zones[0] }] }), /duplicate/);
   assert.throws(firstBroken({ x1: cfg.zones[0].x0 + 0.5 }), /rectangle/);

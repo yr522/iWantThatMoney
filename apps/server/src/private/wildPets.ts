@@ -1,7 +1,8 @@
 /**
  * Wild pets per channel and field, kept in memory only (docs/40-pets.md). Everyone in the same channel sees the same
- * squirrels. A field's pets are made when the first player comes in, move only while someone is there, and are
- * forgotten once it is empty; nothing about them is worth keeping across a restart.
+ * animals. Every field has its pets from the first tick on, whether or not anyone is there: they appear, stay a while
+ * (FieldWildPetConfig.staySec) and wander off, and others take their place. Only the hopping waits for someone to see
+ * it. Nothing about them is worth keeping across a restart.
  *
  * A pet hops between random waypoints strictly inside its own zone, which validateWildPetZones proved clear and flat,
  * so it never needs a path. Holding one freezes it for the player who holds it; finishing the taming reserves it
@@ -9,8 +10,8 @@
  */
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, pickPetColor, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
-  pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, sampleWildPetPosition, wildPetHomeZoneTest, wildPetRestMs,
+  FIELD_MAPS, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, pickPetColor, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, sampleWildPetPosition, wildPetHomeZoneTest, wildPetRestMs, wildPetStayMs,
   type FieldMapDef, type FieldMapId, type FieldWildPetConfig, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
 
@@ -23,6 +24,8 @@ interface ServerPet extends WildPetState {
   heldUntil: number;
   heldAtMs: number;
   nextMoveAt: number;
+  /** When it wanders off by itself, unless someone holds it then. */
+  leaveAt: number;
   /** Its taming is being stored: it stays held and in the field (so nothing respawns in its place) until settled. */
   committing: boolean;
 }
@@ -34,15 +37,19 @@ interface Room {
   nextSpawnAt: number;
 }
 
-export type WildPetEvent = { channel: number; fieldId: FieldMapId; kind: 'update' | 'move' | 'spawn'; pet: WildPetState };
+export type WildPetEvent = { channel: number; fieldId: FieldMapId; kind: 'update' | 'move' | 'spawn' | 'leave'; pet: WildPetState };
 export type WildPetHoldRefusal = 'no_field' | 'gone' | 'held' | 'range';
 export type WildPetTameRefusal = 'no_field' | 'gone' | 'not_held' | 'expired' | 'range' | 'too_fast';
 
-export const wildPetRoomKey = (channel: number, fieldId: string) => `${channel}:${fieldId}`;
+/** Every channel meets on the ranch (plaza.ts, spotOf), so its pets are one and the same for all of them. */
+const roomChannel = (channel: number, fieldId: string) => (fieldId === 'solaris_ranch' ? 1 : channel);
+export const wildPetRoomKey = (channel: number, fieldId: string) => `${roomChannel(channel, fieldId)}:${fieldId}`;
 
 export interface WildPetsOptions {
   rng?: () => number;
   maps?: Partial<Record<FieldMapId, FieldMapDef>>;
+  /** The fields kept alive. All of them, in every channel, unless a test wants fewer. */
+  fields?: readonly { channel: number; fieldId: FieldMapId }[];
   /** Clock for calls that do not pass one (release on disconnect). Same clock as every `nowMs`. */
   now?: () => number;
 }
@@ -52,18 +59,20 @@ const toWire = (p: ServerPet): WildPetState => ({
   moveStartMs: p.moveStartMs, moveDurationMs: p.moveDurationMs, facing: p.facing, heldBy: p.heldBy,
 });
 
-export function createWildPets({ rng = Math.random, maps, now: clock = () => performance.now() }: WildPetsOptions = {}) {
+const everyField = () =>
+  (Object.keys(FIELD_MAPS) as FieldMapId[])
+    .filter((id) => (FIELD_MAPS[id] as FieldMapDef).wildPets)
+    .flatMap((fieldId) => Array.from({ length: PLAZA_CHANNELS }, (_, i) => ({ channel: i + 1, fieldId })));
+
+export function createWildPets({ rng = Math.random, maps, fields = everyField(), now: clock = () => performance.now() }: WildPetsOptions = {}) {
   const rooms = new Map<string, Room>();
-  /**
-   * One counter for every room of this server, never reset: a field forgotten and made again gets new ids, so a late
-   * answer about a pet of the old room can never touch a pet of the new one.
-   */
+  /** One counter for every room of this server, never reset, so a late answer about a pet long gone touches no other. */
   let seq = 0;
   const mapOf = (fieldId: FieldMapId): FieldMapDef => maps?.[fieldId] ?? FIELD_MAPS[fieldId];
   const configOf = (fieldId: FieldMapId): FieldWildPetConfig | undefined => mapOf(fieldId).wildPets;
   const pickOf = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rng() * list.length))];
 
-  function spawn(room: Room, zone: WildPetZoneDef, nowMs: number): ServerPet {
+  function spawn(room: Room, cfg: FieldWildPetConfig, zone: WildPetZoneDef, nowMs: number): ServerPet {
     const at = pickPointInZone(zone, rng, WILD_PET_PICK_MARGIN);
     const species = pickOf(zone.species);
     const pet: ServerPet = {
@@ -76,6 +85,7 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
       facing: rng() < 0.5 ? 1 : -1,
       heldBy: null, heldUntil: 0, heldAtMs: 0,
       nextMoveAt: nowMs + wildPetRestMs(rng),
+      leaveAt: nowMs + wildPetStayMs(cfg, rng),
       committing: false,
     };
     room.pets.set(pet.id, pet);
@@ -94,9 +104,9 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
     const key = wildPetRoomKey(channel, fieldId);
     let room = rooms.get(key);
     if (!room) {
-      room = { fieldId, channel, pets: new Map(), nextSpawnAt: nowMs + cfg.respawnCheckSec * 1000 };
+      room = { fieldId, channel: roomChannel(channel, fieldId), pets: new Map(), nextSpawnAt: nowMs + cfg.respawnCheckSec * 1000 };
       rooms.set(key, room);
-      for (const zone of pickInitialWildPetZones(cfg, wildPetHomeZoneTest(mapOf(fieldId)), rng)) spawn(room, zone, nowMs);
+      for (const zone of pickInitialWildPetZones(cfg, wildPetHomeZoneTest(mapOf(fieldId)), rng)) spawn(room, cfg, zone, nowMs);
     }
     return room;
   }
@@ -148,6 +158,7 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
     pet.heldAtMs = 0;
     pet.committing = false;
     pet.nextMoveAt = nowMs + RELEASE_REST_MS;
+    pet.leaveAt = Math.max(pet.leaveAt, nowMs + WILD_PET_LEAVE_GRACE_MS);
   }
 
   const eventOf = (room: Room, kind: WildPetEvent['kind'], pet: ServerPet): WildPetEvent =>
@@ -181,35 +192,46 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
     },
 
     /**
-     * Moves the pets of the fields someone stands in and forgets the others. `active` holds `wildPetRoomKey`s.
-     * Returns what everyone in those fields should be told.
+     * One step of every field: pets whose time is up leave, new ones come, and where someone stands (`watched` holds
+     * `wildPetRoomKey`s) they hop about. Returns what everyone in the watched fields should be told.
      */
-    tick(nowMs: number, active: ReadonlySet<string>): WildPetEvent[] {
+    tick(nowMs: number, watched: ReadonlySet<string>): WildPetEvent[] {
       const events: WildPetEvent[] = [];
+      for (const { channel, fieldId } of fields) roomOf(channel, fieldId, nowMs);
       for (const [key, room] of rooms) {
-        if (!active.has(key)) {
-          rooms.delete(key);
-          continue;
-        }
         const cfg = configOf(room.fieldId);
         if (!cfg) continue;
-        const zones = new Map(cfg.zones.map((z) => [z.id, z]));
+        const seen = watched.has(key);
+        const say = (kind: WildPetEvent['kind'], pet: ServerPet) => {
+          if (seen) events.push(eventOf(room, kind, pet));
+        };
         for (const pet of room.pets.values()) {
           if (pet.committing) continue;
           if (pet.heldBy !== null) {
             if (!heldNow(pet, nowMs)) {
               release(pet, nowMs);
-              events.push(eventOf(room, 'update', pet));
+              say('update', pet);
             }
             continue;
           }
-          const zone = zones.get(pet.zoneId);
-          if (zone && nowMs >= pet.nextMoveAt && nextMove(pet, zone, nowMs)) events.push(eventOf(room, 'move', pet));
+          if (nowMs >= pet.leaveAt) {
+            room.pets.delete(pet.id);
+            say('leave', pet);
+            continue;
+          }
+          if (nowMs < pet.nextMoveAt) continue;
+          // Nobody looks: it only rests again, so they do not all set off at once when someone comes in.
+          if (!seen) {
+            pet.nextMoveAt = nowMs + wildPetRestMs(rng);
+            continue;
+          }
+          const zone = cfg.zones.find((z) => z.id === pet.zoneId);
+          if (zone && nextMove(pet, zone, nowMs)) say('move', pet);
         }
         if (nowMs >= room.nextSpawnAt) {
           room.nextSpawnAt = nowMs + cfg.respawnCheckSec * 1000;
           const zone = pickRespawnZone(cfg, (id) => countIn(room, id), room.pets.size, rng);
-          if (zone) events.push(eventOf(room, 'spawn', spawn(room, zone, nowMs)));
+          if (zone) say('spawn', spawn(room, cfg, zone, nowMs));
         }
       }
       return events;
@@ -232,6 +254,8 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
         released.push(eventOf(room, 'update', pet));
       }
       if (pet.heldBy !== null && (pet.heldBy !== playerId || pet.committing)) return { ok: false, reason: 'held', released };
+      // Its time is up and the next tick takes it away: too late to hold it.
+      if (pet.heldBy === null && nowMs >= pet.leaveAt) return { ok: false, reason: 'gone', released };
       if (!inReach(pet, playerPosWorld, nowMs)) return { ok: false, reason: 'range', released };
       released.push(...releaseHold(playerId, nowMs, pet.id));
       if (pet.heldBy !== playerId) {
@@ -268,7 +292,7 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
       return { ok: true, pet: toWire(pet) };
     },
 
-    /** The tamed pet is stored: the reserved one leaves the field. False when its field was forgotten meanwhile. */
+    /** The tamed pet is stored: the reserved one leaves the field. False when it is not reserved for this player. */
     finishTame(channel: number, fieldId: FieldMapId, petId: string, playerId: string): boolean {
       const hit = reserved(channel, fieldId, petId, playerId);
       if (!hit) return false;
@@ -276,7 +300,7 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
       return true;
     },
 
-    /** Storing failed: the reserved pet is free again where it sits. null when its field was forgotten meanwhile. */
+    /** Storing failed: the reserved pet is free again where it sits. null when it is not reserved for this player. */
     cancelTame(channel: number, fieldId: FieldMapId, petId: string, playerId: string, nowMs: number): WildPetEvent | null {
       const hit = reserved(channel, fieldId, petId, playerId);
       if (!hit) return null;

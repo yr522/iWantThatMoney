@@ -185,6 +185,8 @@ export interface PlazaSceneController {
   rubPet?(clientX: number, cssW: number): void;
   liftPet?(): void;
   cancelPetStroke?(): void;
+  /** 대화하는 동안 NPC를 정면에서 가까이 비춘다. null이면 원래 카메라로 돌아간다. */
+  focusNpc?(npcId: string | null): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }

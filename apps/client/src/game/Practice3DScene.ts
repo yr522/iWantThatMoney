@@ -9,6 +9,9 @@ import {
   resolveLoadoutDefs,
   evaluateFieldCameraPose,
   FIELD_RUN_SPEED_MULT,
+  AIMED_LANE_HALF_Z,
+  aimedGroundPoint,
+  isTargetInAimedHitbox25D,
   isTargetInHitbox25D,
   type CharacterProfile,
   type ClassSkillDef,
@@ -82,9 +85,12 @@ const BASIC_COOLDOWN_SEC = 0.72;
 const PRIEST_BASIC_COOLDOWN_SEC = 0.9;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
-const SHOT_AHEAD = 30;
 /** An aimed shot touches whatever comes this close on the floor, the same from every side. */
-const SHOT_RADIUS = 24;
+const SHOT_RADIUS = 40;
+/** The mouse grabs an enemy within this share of its height on screen. */
+const LOCK_GRAB_RATIO = 0.7;
+const LOCK_COLOR = 0xff5a5a;
+const LOCK_FAR_COLOR = 0x9ca3af;
 
 const CAM_DEF: FieldCameraDef = {
   fov: 42,
@@ -243,6 +249,8 @@ interface Projectile3D {
   groundVy: number;
   /** round floor hit instead of the skill's lane, for aimed shots */
   radius?: number;
+  /** a locked-on shot follows this enemy and passes by the others */
+  targetId?: string;
   x: number;
   y: number;
   groundY: number;
@@ -321,8 +329,13 @@ export class Practice3DScene implements PracticeSceneController {
   private benched: ClassSkillDef | null;
   /** the class's first skill, fired by the left click */
   private readonly basic: ClassSkillDef;
-  /** where the last left click aimed; its shots (also the delayed ones of a volley) fly this way */
-  private basicDir = { x: 1, y: 0 };
+  /** the enemy the left click goes for */
+  private lockedId: string | null = null;
+  /** set while a left click resolves: it aims at its target, not at the mouse */
+  private castDir: { x: number; y: number } | null = null;
+  /** keeps the character turned to the enemy it is hitting */
+  private faceTargetTimer = 0;
+  private lockRing!: THREE.Mesh;
   private benchCooldown = 0;
   private cooldowns: number[];
   private noCooldown = false;
@@ -392,7 +405,7 @@ export class Practice3DScene implements PracticeSceneController {
         burstRingMult: 1.0,
         meleeCrescent: 80,
       },
-      player: () => ({ x: this.playerX, y: this.playerY, facing: this.facing }),
+      player: () => ({ x: this.playerX, y: this.playerY, facing: this.facing, aim: this.castDir ?? this.aimDirection() }),
       setPlayerX: (x) => {
         this.playerX = Math.max(60, Math.min(ARENA_W - 60, x));
       },
@@ -422,10 +435,11 @@ export class Practice3DScene implements PracticeSceneController {
         }
         return hit;
       },
-      hitInHitbox25D: (ox, oy, f, box, dmg, heavy) => {
+      hitInHitbox25D: (ox, oy, f, box, dmg, heavy, aim) => {
         const hit: SkillTarget[] = [];
         for (const d of this.dummies) {
-          if (isTargetInHitbox25D({ x: ox, y: oy }, f, box, { x: d.x, y: d.y }, d.bodyRadius)) {
+          const origin = { x: ox, y: oy };
+          if (aim ? isTargetInAimedHitbox25D(origin, aim, box, d, d.bodyRadius) : isTargetInHitbox25D(origin, f, box, d, d.bodyRadius)) {
             this.applyDummyDamage(d, dmg, heavy);
             hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
           }
@@ -446,18 +460,12 @@ export class Practice3DScene implements PracticeSceneController {
         d.shadow.position.set(pos.x, 0.02, pos.z);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
-        if (opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId) {
-          const speed = Math.abs(vx);
-          const dir = this.basicDir;
-          this.spawnProjectile(this.playerX + dir.x * SHOT_AHEAD, y, dir.x * speed, vy, dmg, color, {
-            ...opts,
-            groundY: this.playerY + (dir.y * SHOT_AHEAD) / Z_STRETCH,
-            groundVy: (dir.y * speed) / Z_STRETCH,
-            radius: SHOT_RADIUS,
-          });
-          return;
-        }
-        this.spawnProjectile(x, y, vx, vy, dmg, color, opts);
+        const isBasic = !!opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId;
+        this.spawnProjectile(x, y, vx, vy, dmg, color, {
+          ...opts,
+          radius: opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
+          targetId: isBasic ? (this.lockedId ?? undefined) : undefined,
+        });
       },
       fx: {
         ring: () => {},
@@ -472,17 +480,7 @@ export class Practice3DScene implements PracticeSceneController {
         shake: (sec) => {
           this.screenShake = Math.max(this.screenShake, sec);
         },
-        castVfx: (ev: SkillVfxEvent) => {
-          if (ev.kind === 'projectile' && ev.vfxId === this.basic.fx?.vfxId) {
-            const dir = this.basicDir;
-            const groundY = this.playerY + (dir.y * SHOT_AHEAD) / Z_STRETCH;
-            return this.vfx3d.cast(
-              { ...ev, x: this.playerX + dir.x * SHOT_AHEAD, y: ev.y - ev.groundY + groundY, groundY, aim: dir },
-              0,
-            );
-          }
-          return this.vfx3d.cast(ev, 0);
-        },
+        castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
       },
     };
   }
@@ -783,6 +781,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.scene.add(mesh);
       return mesh;
     };
+    this.lockRing = flat(new THREE.RingGeometry(0.86, 1, 32), LOCK_COLOR, 0.95);
     this.reticle = flat(new THREE.RingGeometry(0.2, 0.27, 24), 0xf4f1ea, 0.7);
     for (const d of this.dummies) {
       const r = d.bodyRadius * WORLD_SCALE;
@@ -799,18 +798,54 @@ export class Practice3DScene implements PracticeSceneController {
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.groundHit)) return;
     this.aim.x = this.groundHit.x / WORLD_SCALE + ORIGIN_X;
     this.aim.y = this.groundHit.z / (WORLD_SCALE * Z_STRETCH) + ORIGIN_Z;
-    if (Math.abs(this.aim.x - this.playerX) > 6) this.facing = this.aim.x > this.playerX ? 1 : -1;
+    if (this.faceTargetTimer <= 0 && Math.abs(this.aim.x - this.playerX) > 6) this.facing = this.aim.x > this.playerX ? 1 : -1;
   }
 
-  /** Unit vector from the player to the mouse on the floor (depth weighted like the hit tests); facing without a mouse. */
+  /** Unit vector to a floor point, depth weighted like the hit tests; null when standing on it. */
+  private directionTo(p: { x: number; y: number }): { x: number; y: number } | null {
+    const dx = p.x - this.playerX;
+    const dy = (p.y - this.playerY) * Z_STRETCH;
+    const len = Math.hypot(dx, dy);
+    return len > 1 ? { x: dx / len, y: dy / len } : null;
+  }
+
+  /** Skills go toward the mouse; on touch, toward the enemy the attack button would hit. */
   private aimDirection(): { x: number; y: number } {
+    const at = this.mouse ? this.aim : this.pickTarget();
+    return (at && this.directionTo(at)) || { x: this.facing, y: 0 };
+  }
+
+  private inBasicRange(d: Dummy3D): boolean {
+    return this.groundDistance(d) <= this.basic.range + d.bodyRadius;
+  }
+
+  private groundDistance(d: Dummy3D): number {
+    return Math.hypot(d.x - this.playerX, (d.y - this.playerY) * Z_STRETCH);
+  }
+
+  /** Whom the left click goes for: the enemy at the mouse, else the one already locked, else the nearest in range. */
+  private pickTarget(): Dummy3D | null {
     if (this.mouse) {
-      const dx = this.aim.x - this.playerX;
-      const dy = (this.aim.y - this.playerY) * Z_STRETCH;
-      const len = Math.hypot(dx, dy);
-      if (len > 1) return { x: dx / len, y: dy / len };
+      let best: Dummy3D | null = null;
+      let bestDist = Infinity;
+      for (const d of this.dummies) {
+        const { x, z } = d.mesh.position;
+        const foot = this.projectToScreen(x, 0, z);
+        const head = this.projectToScreen(x, d.height, z);
+        const tall = Math.max(1, foot.y - head.y);
+        const nearestY = Math.max(head.y, Math.min(foot.y, this.mouse.y));
+        const dist = Math.hypot(this.mouse.x - foot.x, this.mouse.y - nearestY);
+        if (foot.visible && dist <= tall * LOCK_GRAB_RATIO && dist < bestDist) {
+          best = d;
+          bestDist = dist;
+        }
+      }
+      if (best) return best;
     }
-    return { x: this.facing, y: 0 };
+    const inRange = this.dummies.filter((d) => this.inBasicRange(d));
+    const locked = inRange.find((d) => d.id === this.lockedId);
+    if (locked) return locked;
+    return inRange.reduce<Dummy3D | null>((a, b) => (!a || this.groundDistance(b) < this.groundDistance(a) ? b : a), null);
   }
 
   private movementInput(): { x: number; y: number } {
@@ -874,7 +909,7 @@ export class Practice3DScene implements PracticeSceneController {
     audioManager.playHit();
   }
 
-  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { groundVy?: number; radius?: number }) {
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { radius?: number; targetId?: string }) {
     let mesh: THREE.Mesh | undefined;
     if (!opts?.vfxId) {
       mesh = new THREE.Mesh(
@@ -891,6 +926,7 @@ export class Practice3DScene implements PracticeSceneController {
       groundY: opts?.groundY ?? this.playerY,
       groundVy: opts?.groundVy ?? 0,
       radius: opts?.radius,
+      targetId: opts?.targetId,
       vx,
       vy,
       dmg,
@@ -925,6 +961,8 @@ export class Practice3DScene implements PracticeSceneController {
     }
     if (!box) return;
 
+    // Movement and self-centred skills keep their own shape; the rest is drawn the way it was cast.
+    const aim = def.kind === 'reposition' || box.shape === 'ellipse' ? null : this.aimDirection();
     const hex = colorNum(def.color);
     let geo: THREE.BufferGeometry;
     let outlineGeo: THREE.BufferGeometry;
@@ -953,10 +991,9 @@ export class Practice3DScene implements PracticeSceneController {
       czWorld = pos.z;
     } else {
       const minX = box.minX ?? -24;
-      const x1 = this.playerX + this.facing * minX;
-      const x2 = this.playerX + this.facing * box.rangeX;
-      const w = Math.abs(x2 - x1) * WORLD_SCALE;
-      const d = (box.halfZ === 'ignore' ? LANE_DEPTH : box.halfZ * 2) * WORLD_SCALE * Z_STRETCH;
+      const w = (box.rangeX - minX) * WORLD_SCALE;
+      const halfZ = def.kind === 'projectile' && aim ? SHOT_RADIUS / Z_STRETCH : box.halfZ;
+      const d = (halfZ === 'ignore' ? (aim ? AIMED_LANE_HALF_Z * 2 : LANE_DEPTH) : halfZ * 2) * WORLD_SCALE * Z_STRETCH;
       geo = new THREE.PlaneGeometry(w, d);
       geo.rotateX(-Math.PI / 2);
       outlineGeo = new THREE.BufferGeometry().setFromPoints([
@@ -965,11 +1002,8 @@ export class Practice3DScene implements PracticeSceneController {
         new THREE.Vector3(w / 2, 0.06, d / 2),
         new THREE.Vector3(-w / 2, 0.06, d / 2),
       ]);
-      const pos = combatToWorld(
-        (x1 + x2) / 2,
-        box.halfZ === 'ignore' ? ORIGIN_Z : this.playerY,
-        0.05,
-      );
+      const middle = aimedGroundPoint({ x: this.playerX, y: this.playerY }, aim ?? { x: this.facing, y: 0 }, (minX + box.rangeX) / 2);
+      const pos = combatToWorld(middle.x, !aim && box.halfZ === 'ignore' ? ORIGIN_Z : middle.y, 0.05);
       cxWorld = pos.x;
       czWorld = pos.z;
     }
@@ -987,6 +1021,7 @@ export class Practice3DScene implements PracticeSceneController {
       new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.9 }),
     );
     outline.position.set(cxWorld, 0.01, czWorld);
+    if (aim) mesh.rotation.y = outline.rotation.y = -Math.atan2(aim.y, aim.x);
     outline.userData.noVfxDepth = true;
     this.scene.add(outline);
 
@@ -1076,7 +1111,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** A placed skill lands under the mouse, no farther than the skill's range. */
   private castAtAim(def: ClassSkillDef, frontOffset: number) {
-    const { x, y } = this.playerStrikePoint(def);
+    const { x, y } = this.playerStrikePoint(def, this.aim);
     const player = this.host.player;
     this.host.player = () => ({ x: x - this.facing * frontOffset, y, facing: this.facing });
     try {
@@ -1095,44 +1130,41 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
-  /** The class's first skill, aimed at the mouse, on the basic attack's cooldown. */
+  /** The class's first skill, locked on to an enemy, on the basic attack's cooldown. */
   public triggerBasicAttack() {
     if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
     this.updateAim();
     this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
-    const dir = this.aimDirection();
-    this.basicDir = dir;
-    if (def.kind === 'melee_aoe') this.castSwing(def, dir);
-    else if (def.fx?.targetNearest) this.castStrike(def);
-    else castSkill(def, this.host, this.skillRt);
-  }
-
-  private castSwing(def: ClassSkillDef, dir: { x: number; y: number }) {
-    const { hitInRadius } = this.host;
-    this.host.hitInRadius = (cx, _cy, r, dmg, heavy) => {
-      const ahead = Math.abs(cx - this.playerX);
-      return hitInRadius(this.playerX + dir.x * ahead, this.playerY + (dir.y * ahead) / Z_STRETCH, r, dmg, heavy);
-    };
+    const target = this.pickTarget();
+    this.lockedId = target?.id ?? null;
+    const dir = (target && this.directionTo(target)) || this.aimDirection();
+    if (target && Math.abs(target.x - this.playerX) > 6) {
+      this.facing = target.x > this.playerX ? 1 : -1;
+      this.faceTargetTimer = this.basicCd + 0.1;
+    }
+    this.castDir = dir;
     try {
-      castSkill(def, this.host, this.skillRt);
+      if (def.fx?.targetNearest) this.castStrike(def, target);
+      else castSkill(def, this.host, this.skillRt);
     } finally {
-      this.host.hitInRadius = hitInRadius;
+      this.castDir = null;
     }
-    this.slash.position.copy(combatToWorld(this.playerX, this.playerY, 0.08));
-    this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
-    this.slash.visible = true;
-    this.slashTimer = SLASH_SEC;
+    if (def.kind === 'melee_aoe') {
+      this.slash.position.copy(combatToWorld(this.playerX, this.playerY, 0.08));
+      this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
+      this.slash.visible = true;
+      this.slashTimer = SLASH_SEC;
+    }
   }
 
-  /** A skill that drops on an enemy (성서의 구절) drops under the mouse, no farther than its range. */
-  private castStrike(def: ClassSkillDef) {
-    let { x, y } = this.playerStrikePoint(def);
-    if (!this.mouse) {
-      x = this.playerX + this.facing * (def.fx?.targetNearest?.fallbackDist ?? def.range);
-      y = this.playerY;
-    }
+  /** A skill that drops on an enemy (성서의 구절) drops on the target, or under the mouse, no farther than its range. */
+  private castStrike(def: ClassSkillDef, target: Dummy3D | null) {
+    const { x, y } =
+      target || this.mouse
+        ? this.playerStrikePoint(def, target ?? this.aim)
+        : { x: this.playerX + this.facing * (def.fx?.targetNearest?.fallbackDist ?? def.range), y: this.playerY };
     const player = this.host.player;
     const { shake, text } = this.host.fx;
     this.host.player = () => ({ x, y, facing: this.facing });
@@ -1156,10 +1188,10 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  /** The mouse's floor point, pulled in to the skill's range. */
-  private playerStrikePoint(def: ClassSkillDef): { x: number; y: number } {
-    const dx = this.aim.x - this.playerX;
-    const dy = (this.aim.y - this.playerY) * Z_STRETCH;
+  /** A floor point, pulled in to the skill's range. */
+  private playerStrikePoint(def: ClassSkillDef, at: { x: number; y: number }): { x: number; y: number } {
+    const dx = at.x - this.playerX;
+    const dy = (at.y - this.playerY) * Z_STRETCH;
     const scale = Math.min(1, def.range / Math.max(1, Math.hypot(dx, dy)));
     return {
       x: this.playerX + dx * scale,
@@ -1221,6 +1253,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.cooldowns = this.skills.map(() => 0);
     this.benchCooldown = 0;
     this.attackHeld = false;
+    this.lockedId = null;
     this.activeCutIn = null;
     this.cutInTimer = 0;
     this.skillRt.clear();
@@ -1402,10 +1435,19 @@ export class Practice3DScene implements PracticeSceneController {
       this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
       if (!this.mouse && Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
     }
+    this.faceTargetTimer = Math.max(0, this.faceTargetTimer - dt);
     this.updateAim();
     if (this.attackHeld) this.triggerBasicAttack();
     this.reticle.visible = this.mouse !== null;
     if (this.mouse) this.reticle.position.copy(combatToWorld(this.aim.x, this.aim.y, 0.07));
+    // Shown before the click too: this is whom it would hit. Grey = out of reach.
+    const target = this.pickTarget();
+    this.lockRing.visible = target !== null;
+    if (target) {
+      this.lockRing.position.copy(combatToWorld(target.x, target.y, 0.1));
+      this.lockRing.scale.setScalar(target.bodyRadius * WORLD_SCALE + 0.35);
+      (this.lockRing.material as THREE.MeshBasicMaterial).color.setHex(this.inBasicRange(target) ? LOCK_COLOR : LOCK_FAR_COLOR);
+    }
     if (this.slashTimer > 0) {
       this.slashTimer = Math.max(0, this.slashTimer - dt);
       this.slash.visible = this.slashTimer > 0;
@@ -1437,6 +1479,15 @@ export class Practice3DScene implements PracticeSceneController {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
+      const prey = p.targetId ? this.dummies.find((d) => d.id === p.targetId) : undefined;
+      if (prey) {
+        const dx = prey.x - p.x;
+        const dz = (prey.y - p.groundY) * Z_STRETCH;
+        const speed = Math.hypot(p.vx, p.groundVy * Z_STRETCH);
+        const dist = Math.max(1, Math.hypot(dx, dz));
+        p.vx = (dx / dist) * speed;
+        p.groundVy = ((dz / dist) * speed) / Z_STRETCH;
+      }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.groundY += p.groundVy * dt;
@@ -1445,7 +1496,7 @@ export class Practice3DScene implements PracticeSceneController {
         p.mesh.position.copy(wp);
       }
       for (const d of this.dummies) {
-        if (p.hitIds.has(d.id)) continue;
+        if (p.hitIds.has(d.id) || (p.targetId && d.id !== p.targetId)) continue;
         const touches =
           p.radius !== undefined
             ? Math.hypot(d.x - p.x, (d.y - p.groundY) * Z_STRETCH) <= p.radius + d.bodyRadius

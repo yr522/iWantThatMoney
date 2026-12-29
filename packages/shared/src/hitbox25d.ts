@@ -41,3 +41,42 @@ export function isTargetInHitbox25D(
   if (box.halfZ === 'ignore') return true;
   return Math.abs(target.y - origin.y) <= box.halfZ + bodyZ;
 }
+
+/** Depth px count this much more than X px on the ground, so that turning a hitbox keeps its shape in the 3D view. */
+export const GROUND_DEPTH_RATIO = 1.35;
+/** Half width of a turned hitbox whose straight form covers the whole lane depth. */
+export const AIMED_LANE_HALF_Z = 108;
+
+/** Unit ground direction, measured with depth × GROUND_DEPTH_RATIO. */
+export interface GroundAim {
+  x: number;
+  y: number;
+}
+
+/** The ground point `along` px ahead in the aimed direction and `side` px across it. */
+export function aimedGroundPoint(origin: { x: number; y: number }, aim: GroundAim, along: number, side = 0): { x: number; y: number } {
+  return {
+    x: origin.x + aim.x * along - aim.y * side,
+    y: origin.y + (aim.y * along + aim.x * side) / GROUND_DEPTH_RATIO,
+  };
+}
+
+/** How far `target` lies ahead along the aim and across it. */
+export function aimedOffset(origin: { x: number; y: number }, aim: GroundAim, target: { x: number; y: number }): { along: number; side: number } {
+  const dx = target.x - origin.x;
+  const dz = (target.y - origin.y) * GROUND_DEPTH_RATIO;
+  return { along: dx * aim.x + dz * aim.y, side: dz * aim.x - dx * aim.y };
+}
+
+/** `isTargetInHitbox25D` with the box turned to point along `aim` instead of left or right. */
+export function isTargetInAimedHitbox25D(
+  origin: { x: number; y: number },
+  aim: GroundAim,
+  box: SkillHitbox25D,
+  target: { x: number; y: number },
+  bodyRadius = 0,
+): boolean {
+  const { along, side } = aimedOffset(origin, aim, target);
+  const turned = box.halfZ === 'ignore' ? { ...box, halfZ: AIMED_LANE_HALF_Z } : box;
+  return isTargetInHitbox25D({ x: 0, y: 0 }, 1, turned, { x: along, y: side / GROUND_DEPTH_RATIO }, bodyRadius);
+}

@@ -1,7 +1,12 @@
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
+  aimedGroundPoint,
+  aimedOffset,
+  isTargetInAimedHitbox25D,
   isTargetInHitbox25D,
+  GROUND_DEPTH_RATIO,
+  type GroundAim,
   SkillMarkTracker,
   STAGGER_DMG_MULT,
   type ClassSkillDef,
@@ -54,13 +59,14 @@ export type SkillVfxEvent =
       x: number;
       y: number;
       facing: 1 | -1;
+      aim?: GroundAim;
       hitbox: SkillHitbox25D;
       hits: number;
       intervalSec: number;
       color: number;
     }
-  /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; `aim` = unit floor direction (3D rooms) */
-  | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: { x: number; y: number } }
+  /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
+  | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
   | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number }
@@ -76,6 +82,8 @@ export interface SkillProjectileOpts {
   /** true when the shot pierces through every target along its path (붉은 매듭 화살) */
   pierce?: boolean;
   vfxId?: SkillVfxId;
+  /** ground-depth speed of an aimed shot; hosts that give no aim never see it */
+  groundVy?: number;
   /** called once per target the shot damages */
   onHit?: (target: SkillTarget) => void;
 }
@@ -85,7 +93,8 @@ export interface SkillHost {
   readonly maxHp: number;
   readonly arenaW: number;
   readonly tuning: SkillHostTuning;
-  player(): { x: number; y: number; facing: 1 | -1 };
+  /** `aim`: hosts with free aiming; forward skills then point there instead of straight left or right */
+  player(): { x: number; y: number; facing: 1 | -1; aim?: GroundAim };
   setPlayerX(x: number): void;
   addInvuln(sec: number): void;
   setShield(sec: number): void;
@@ -94,7 +103,7 @@ export interface SkillHost {
   /** hit every living target near (cx, cy); returns the targets that were hit */
   hitInRadius(cx: number, cy: number, radius: number, dmg: number, heavy: boolean): SkillTarget[];
   /** hit every living target inside a 2.5D ground hitbox; hosts without it fall back to `hitInRadius` */
-  hitInHitbox25D?(originX: number, originY: number, facing: 1 | -1, box: SkillHitbox25D, dmg: number, heavy: boolean): SkillTarget[];
+  hitInHitbox25D?(originX: number, originY: number, facing: 1 | -1, box: SkillHitbox25D, dmg: number, heavy: boolean, aim?: GroundAim): SkillTarget[];
   damageTarget(id: string, dmg: number, heavy: boolean): void;
   /** reposition a (non-boss) target, e.g. pull */
   moveTarget(id: string, x: number, y: number): void;
@@ -158,6 +167,7 @@ export interface ActiveZone {
 }
 
 interface ChannelState {
+  aim?: GroundAim;
   def: ClassSkillDef;
   left: number;
   interval: number;
@@ -178,6 +188,7 @@ interface HitboxPulse {
   ox: number;
   oy: number;
   facing: 1 | -1;
+  aim?: GroundAim;
   dmg: number;
   crit: boolean;
   extraMark?: SkillMarkApply;
@@ -189,6 +200,7 @@ interface HitboxPulse {
 
 /** Shared state across every shot of a single volley cast (하트 연사 multi-hit tracking). */
 interface VolleyState {
+  aim?: GroundAim;
   hitCounts: Map<string, number>;
   extraMark?: SkillMarkApply;
   extraMarkStruck: Set<string>;
@@ -424,12 +436,13 @@ export class SkillRuntime {
   }
 
   // ---------- channel ----------
-  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean, boost?: { dmgMult: number; extraMark?: SkillMarkApply } | null) {
+  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean, boost?: { dmgMult: number; extraMark?: SkillMarkApply } | null, aim?: GroundAim) {
     const ch = def.fx?.channel;
     if (!ch || ch.hits <= 0) return;
     const mult = boost?.dmgMult ?? 1;
     this.channel = {
       def,
+      aim,
       left: ch.hits,
       interval: ch.sec / ch.hits,
       // hits land at interval, 2×interval … sec, so the root lasts the full channel time
@@ -484,16 +497,22 @@ export class SkillRuntime {
       if (bloom?.critBonusAtMax) {
         const hasMax = host
           .targets()
-          .some((t) => isTargetInHitbox25D({ x: p.ox, y: p.oy }, p.facing, p.box, t, bodyOf(t)) && this.marks.get(t.id, bloom.id) >= 3);
+          .some((t) => inHitbox({ x: p.ox, y: p.oy }, p.facing, p.box, t, p.aim) && this.marks.get(t.id, bloom.id) >= 3);
         if (hasMax) this.bonusCritPct = bloom.critBonusAtMax;
       }
-      const hits = hitHitbox(host, p.ox, p.oy, p.facing, p.box, p.dmg, true);
+      const hits = hitHitbox(host, p.ox, p.oy, p.facing, p.box, p.dmg, true, p.aim);
       const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
       for (const tg of hits) {
         if (p.struck.has(tg.id)) continue;
         p.struck.add(tg.id);
         if (fx.pull && !tg.isBoss) {
-          host.moveTarget(tg.id, clampX(p.ox + p.facing * 75), tg.y + (p.oy - tg.y) * 0.5);
+          if (p.aim) {
+            const from = { x: p.ox, y: p.oy };
+            const to = aimedGroundPoint(from, p.aim, 75, aimedOffset(from, p.aim, tg).side * 0.5);
+            host.moveTarget(tg.id, clampX(to.x), to.y);
+          } else {
+            host.moveTarget(tg.id, clampX(p.ox + p.facing * 75), tg.y + (p.oy - tg.y) * 0.5);
+          }
         }
         if (fx.cc) this.applyCc(tg, fx.cc, host);
         if (fx.markApply) this.applyMark(tg, fx.markApply, host);
@@ -647,7 +666,7 @@ export class SkillRuntime {
         const pl = host.player();
         this.forceCrit = ch.forceCrit;
         if (ch.def.hitbox) {
-          const hits = hitHitbox(host, pl.x, pl.y, pl.facing, ch.def.hitbox, ch.dmgPerHit, isFinal);
+          const hits = hitHitbox(host, pl.x, pl.y, pl.facing, ch.def.hitbox, ch.dmgPerHit, isFinal, ch.aim);
           for (const tg of hits) {
             if (ch.extraMark && !ch.extraMarkStruck.has(tg.id)) {
               ch.extraMarkStruck.add(tg.id);
@@ -675,11 +694,15 @@ export class SkillRuntime {
  * 2.5D hitbox hit through the host, or the closest radius check for hosts that don't implement it
  * (replay hosts, older mocks): a circle over the box's X span / the ellipse's X radius.
  */
-function hitHitbox(host: SkillHost, ox: number, oy: number, f: 1 | -1, box: SkillHitbox25D, dmg: number, heavy: boolean): SkillTarget[] {
-  if (host.hitInHitbox25D) return host.hitInHitbox25D(ox, oy, f, box, dmg, heavy);
+function hitHitbox(host: SkillHost, ox: number, oy: number, f: 1 | -1, box: SkillHitbox25D, dmg: number, heavy: boolean, aim?: GroundAim): SkillTarget[] {
+  if (host.hitInHitbox25D) return host.hitInHitbox25D(ox, oy, f, box, dmg, heavy, aim);
   if (box.shape === 'ellipse') return host.hitInRadius(ox + f * (box.offsetX ?? 0), oy, box.rangeX, dmg, heavy);
   const minX = box.minX ?? -24;
   return host.hitInRadius(ox + (f * (minX + box.rangeX)) / 2, oy, (box.rangeX - minX) / 2, dmg, heavy);
+}
+
+function inHitbox(origin: { x: number; y: number }, f: 1 | -1, box: SkillHitbox25D, t: SkillTarget, aim?: GroundAim): boolean {
+  return aim ? isTargetInAimedHitbox25D(origin, aim, box, t, bodyOf(t)) : isTargetInHitbox25D(origin, f, box, t, bodyOf(t));
 }
 
 /** Overlay effect for `def` (if it has one); true when it was drawn. */
@@ -704,20 +727,24 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
   const speed = pr?.speed ?? 680;
   const reach = def.hitbox?.rangeX ?? def.range;
   const { x: px, y: py, facing: f } = host.player();
-  const x = px + f * SHOT_SPAWN_OFFSET;
+  const { aim } = volley;
+  const start = aim ? aimedGroundPoint({ x: px, y: py }, aim, SHOT_SPAWN_OFFSET) : { x: px + f * SHOT_SPAWN_OFFSET, y: py };
+  const { x } = start;
+  const vx = (aim ? aim.x : f) * speed;
   // the shot starts SHOT_SPAWN_OFFSET ahead, so it flies the rest and expires at px ± reach
   const life = Math.max(0.1, (reach - SHOT_SPAWN_OFFSET) / speed);
   // alternate shots sit a little apart in height so a volley reads as distinct shots
-  const y = py - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
+  const y = start.y - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
   const markApply = def.fx?.markApply;
   const multiHitMark = pr?.markOnMultiHit;
   const gen = rt.generation;
   // the Pixi orb is hidden only when the overlay really drew this shot
-  const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: py, vx: f * speed, life, facing: f });
-  host.spawnProjectile(x, y, f * speed, 0, dmg, color, {
+  const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: start.y, vx: f * speed, life, facing: f, aim });
+  host.spawnProjectile(x, y, vx, 0, dmg, color, {
     halfZ: pr?.halfZ ?? (def.hitbox && def.hitbox.halfZ !== 'ignore' ? def.hitbox.halfZ : undefined),
-    groundY: py,
+    groundY: start.y,
+    ...(aim ? { groundVy: (aim.y * speed) / GROUND_DEPTH_RATIO } : {}),
     life,
     ...(pr?.pierce ? { pierce: true } : {}),
     ...(drawn ? { vfxId } : {}),
@@ -752,7 +779,7 @@ function castHitboxSkill(
 ) {
   const searchBox = def.hitbox!;
   const fx = def.fx ?? {};
-  const { x: px, y: py, facing: f } = host.player();
+  const { x: px, y: py, facing: f, aim } = host.player();
   const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
 
   // Targeted enemy-position strike (성서의 구절): find nearest target inside def.hitbox, or fall back forward.
@@ -780,7 +807,7 @@ function castHitboxSkill(
   const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
-  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: ox, y: oy, facing: f, hitbox: box, hits, intervalSec: interval, color });
+  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: ox, y: oy, facing: f, aim, hitbox: box, hits, intervalSec: interval, color });
   if (!shown) {
     const minX = box.shape === 'ellipse' ? -box.rangeX : (box.minX ?? -24);
     const cx = ox + f * (box.shape === 'ellipse' ? (box.offsetX ?? 0) : (minX + box.rangeX) / 2);
@@ -795,6 +822,7 @@ function castHitboxSkill(
     ox,
     oy,
     facing: f,
+    aim,
     dmg: splitDamage(total, hits, 0),
     crit,
     extraMark: boost?.extraMark,
@@ -811,7 +839,8 @@ function castHitboxSkill(
  */
 export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime) {
   const color = colorNum(def.color);
-  const { x: px, y: py, facing: f } = host.player();
+  const { x: px, y: py, facing: f, aim } = host.player();
+  const ahead = (dist: number) => (aim ? aimedGroundPoint({ x: px, y: py }, aim, dist) : { x: px + f * dist, y: py });
   // A primed crit (검사 그림자 회피) or next-skill boost (큐피드 발레 스텝) applies to the next non-reposition skill.
   const crit = def.kind !== 'reposition' && rt.takePrimedCrit();
   const boost = def.kind !== 'reposition' ? rt.takePrimedBoost() : null;
@@ -867,7 +896,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         if (pr) {
           const count = Math.max(1, Math.floor(pr.count));
           const stagger = Math.max(0, pr.staggerSec ?? 0);
-          const volley: VolleyState = { hitCounts: new Map(), extraMark: boost?.extraMark, extraMarkStruck: new Set() };
+          const volley: VolleyState = { aim, hitCounts: new Map(), extraMark: boost?.extraMark, extraMarkStruck: new Set() };
           for (let i = 0; i < count; i++) {
             const per = pr.splitTotal ? splitDamage(dmg, count, i) : dmg;
             if (i === 0 || stagger === 0) fireShot(def, host, rt, per, color, i, volley);
@@ -899,21 +928,22 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         }
         audioManager.playMagic();
         host.fx.shake(0.28);
-        const cx = px + f * 115;
-        host.fx.ring(cx, py - 20, def.range * t.burstRingMult, color);
-        host.fx.spark(cx, py - 35, color, 16);
-        host.hitInRadius(cx, py, def.range, dmg, true);
+        const { x: cx, y: cy } = ahead(115);
+        host.fx.ring(cx, cy - 20, def.range * t.burstRingMult, color);
+        host.fx.spark(cx, cy - 35, color, 16);
+        host.hitInRadius(cx, cy, def.range, dmg, true);
         break;
       }
       case 'pull': {
         audioManager.playMagic();
         host.fx.ring(px, py - 30, 70, color);
         for (const tg of host.targets()) {
-          const dx = tg.x - px;
-          if (dx * f < -20 || Math.abs(dx) > def.range || Math.abs(tg.y - py) > 95) continue;
+          const off = aim ? aimedOffset({ x: px, y: py }, aim, tg) : { along: (tg.x - px) * f, side: (tg.y - py) * GROUND_DEPTH_RATIO };
+          if (off.along < -20 || off.along > def.range || Math.abs(off.side) > 95 * GROUND_DEPTH_RATIO) continue;
           host.fx.spark(tg.x, tg.y - 40, color, 6);
           host.damageTarget(tg.id, dmg, false);
-          if (!tg.isBoss) host.moveTarget(tg.id, clampX(px + f * 70), tg.y + (py - tg.y) * 0.5);
+          const to = aim ? aimedGroundPoint({ x: px, y: py }, aim, 70, off.side * 0.5) : { x: px + f * 70, y: tg.y + (py - tg.y) * 0.5 };
+          if (!tg.isBoss) host.moveTarget(tg.id, clampX(to.x), to.y);
           if (fx.cc) rt.applyCc(tg, fx.cc, host);
         }
         break;
@@ -931,7 +961,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         audioManager.playMagic();
         // 붕대 결박: strike & stun targets at the origin before retreating.
         if (def.powerMultiplier > 0 && def.hitbox) {
-          const hits = hitHitbox(host, px, py, f, def.hitbox, dmg, true);
+          const hits = hitHitbox(host, px, py, f, def.hitbox, dmg, true, aim);
           for (const tg of hits) {
             if (fx.cc) rt.applyCc(tg, fx.cc, host);
             if (fx.priestSchool === 'spirit') rt.detonateSpiritBrand(tg, host);
@@ -1013,7 +1043,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         break;
       }
       case 'channel': {
-        rt.startChannel(def, host.atk, crit, boost);
+        rt.startChannel(def, host.atk, crit, boost, aim);
         if (fx.vfxId && def.hitbox && fx.channel) {
           showVfx(host, {
             kind: 'cast',
@@ -1021,6 +1051,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
             x: px,
             y: py,
             facing: f,
+            aim,
             hitbox: def.hitbox,
             hits: fx.channel.hits,
             intervalSec: fx.channel.sec / Math.max(1, fx.channel.hits),
@@ -1034,9 +1065,9 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime)
         // melee_aoe
         audioManager.playSlash();
         host.fx.shake(0.2);
-        const cx = px + f * 76;
-        host.fx.crescent(cx, py - 48, t.meleeCrescent, 0xffffff, color);
-        host.hitInRadius(cx, py, def.range, dmg, true);
+        const { x: cx, y: cy } = ahead(76);
+        host.fx.crescent(cx, cy - 48, t.meleeCrescent, 0xffffff, color);
+        host.hitInRadius(cx, cy, def.range, dmg, true);
       }
     }
   } finally {

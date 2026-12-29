@@ -23,6 +23,8 @@ const FULLSCREEN_VS = /* glsl */ `
 
 type ProjectileEvent = Extract<SkillVfxEvent, { kind: 'projectile' }>;
 
+const TURNED = new THREE.Quaternion();
+
 interface ActiveEffect {
   holder: THREE.Group;
   effect: VfxEffect;
@@ -212,7 +214,10 @@ export class SolarisVfx3D {
     if (this.disposed) return false;
     const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.y;
     const aim = ev.kind === 'projectile' ? ev.aim : undefined;
-    const localEv = aim ? this.aimedEvent(ev as ProjectileEvent, aim) : this.normalizeEvent(ev);
+    const castAim = ev.kind === 'cast' ? ev.aim : undefined;
+    const localEv = aim
+      ? this.aimedEvent(ev as ProjectileEvent, aim)
+      : this.normalizeEvent(castAim ? ({ ...ev, facing: castAim.x < 0 ? -1 : 1 } as SkillVfxEvent) : ev);
     let effect: VfxEffect | null = null;
     try {
       effect = createPriestEffect(localEv, this.ctx3D) ?? createCupidEffect(localEv, this.ctx3D) ?? createWitchEffect(localEv, this.ctx3D);
@@ -237,6 +242,7 @@ export class SolarisVfx3D {
       holder.position.y += (shot.groundY - shot.y) * this.worldScale;
       this.turnAlong(holder, aim);
     }
+    if (castAim) this.yawAlong(holder, effect.root, castAim);
     effect.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         const list = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -271,6 +277,34 @@ export class SolarisVfx3D {
     const face = this.towardCamera.clone().addScaledVector(along, -this.towardCamera.dot(along)).normalize();
     const up = new THREE.Vector3().crossVectors(face, along);
     holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, face));
+  }
+
+  /**
+   * Turns an area effect on the floor. Its standing flat parts would then be seen edge-on, so each is turned back:
+   * long ones (beams) roll about the aim line until they face the camera, the rest (pillars, wings) face it upright.
+   */
+  private yawAlong(holder: THREE.Group, root: THREE.Object3D, aim: { x: number; y: number }) {
+    const side = aim.x < 0 ? -1 : 1;
+    const yaw = -Math.atan2(aim.y * side, aim.x * side);
+    holder.rotation.y = yaw;
+    const seen = this.towardCamera.clone().applyQuaternion(holder.quaternion.clone().invert());
+    const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.atan2(-seen.y, seen.z));
+    // a mirrored root turns the other way
+    const upright = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw * side);
+    for (const part of root.children) {
+      if (new THREE.Vector3(0, 0, 1).applyQuaternion(part.quaternion).z < 0.8) continue; // lies on the floor or slants
+      let turn = upright;
+      if (part instanceof THREE.Mesh) {
+        const geo = part.geometry as THREE.BufferGeometry;
+        if (geo.type === 'BufferGeometry' || !isFlat(geo)) continue; // ribbons and solids already have depth
+        const size = geo.boundingBox!.getSize(new THREE.Vector3());
+        if (size.x > size.y * 3) turn = roll;
+      }
+      part.updateMatrix = function updateTurned() {
+        this.matrix.compose(this.position, TURNED.multiplyQuaternions(turn, this.quaternion), this.scale);
+        this.matrixWorldNeedsUpdate = true;
+      };
+    }
   }
 
   /** Everything on the ground moves along with it, by combat px. */

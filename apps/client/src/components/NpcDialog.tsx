@@ -1,3 +1,4 @@
+import '../styles/npc-dialog.css';
 import { audioManager } from '../game/audioManager';
 import React, { useEffect, useState } from 'react';
 import type { AvatarAppearance } from '@moratorium/shared';
@@ -36,7 +37,6 @@ interface Props {
 
 const TYPE_MS = 28;
 
-/** 광장 NPC 대화창. 아래쪽 가운데에 창을 두고, 스탠딩은 오른쪽에서 창 위로 살짝 겹쳐 나온다(채팅창이 왼쪽이라 안 가리게). */
 export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
   const [page, setPage] = useState(0);
   const [shown, setShown] = useState(0);
@@ -44,6 +44,7 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
   const typing = shown < text.length;
   const lastPage = page >= talk.lines.length - 1;
   const art = NPC_STANDING[talk.id];
+  const title = talk.name.match(/^(집배원|안내원) /)?.[1];
   const win = useWindowEntry(undefined, onClose);
 
   useEffect(() => {
@@ -89,53 +90,33 @@ export const NpcDialog: React.FC<Props> = ({ talk, onAction, onClose }) => {
         className="absolute flex items-end justify-center px-3 pb-[104px] sm:pb-[48px]"
         style={{ left: 'var(--gx)', top: 'var(--gy)', width: 'var(--gw)', height: 'var(--gh)' }}
       >
-        <div className="relative w-full max-w-[720px]">
-          {/* 스탠딩: 오른쪽, 대사창 뒤에 놓는다. 창이 살짝 비쳐서 그림이 창 위로 솟아 보인다 */}
-          <div className="pointer-events-none absolute bottom-0 -right-2 z-0 sm:-right-5">
+        <div className="npc-dialog">
+          <div className="npc-standing">
             {art ? (
-              <img
-                src={art.src}
-                alt=""
-                draggable={false}
-                className={`block h-[256px] w-auto max-w-none select-none sm:h-[400px] ${art.flip ? '-scale-x-100' : ''}`}
-              />
+              <img src={art.src} alt="" draggable={false} className={art.flip ? '-scale-x-100' : ''} />
             ) : (
-              <div className="origin-bottom scale-[0.8] sm:scale-100">
-                <AvatarPreviewCanvas appearance={talk.appearance} scale={4} state="idle" />
-              </div>
+              <AvatarPreviewCanvas appearance={talk.appearance} scale={4} state="idle" />
             )}
           </div>
-          <section
-            className="ui-panel pointer-events-auto relative z-10 flex cursor-pointer flex-col px-7 pb-3 pt-[60px] sm:pt-[68px]"
-            onPointerDownCapture={win.focus}
-            style={{
-              // 살짝 비치는 창. 뒤의 스탠딩이 번지지 않게 흐림 효과는 끈다.
-              background: 'color-mix(in srgb, var(--ui-panel-solid) 84%, transparent)',
-              WebkitBackdropFilter: 'none',
-              backdropFilter: 'none',
-            }}
-            onClick={advance}
-          >
-            {/* 이름표: 대사창 안 왼쪽 위. 모양(탭 상자)은 그대로 둔다 */}
-            <div className="absolute left-4 top-3 inline-block rounded-md border border-ui-line-strong bg-ui-panel-solid px-5 py-1.5 text-[16px] font-bold leading-tight sm:px-7 sm:py-2.5 sm:text-[20px]">
-              {talk.name}
+          <section className="npc-speech" onPointerDownCapture={win.focus} onClick={advance}>
+            <header>
+              <strong>{title ? talk.name.slice(title.length + 1) : talk.name}</strong>
+              {title && <small>{title}</small>}
+            </header>
+            <div className="npc-pages" aria-label={`대사 ${page + 1} / ${talk.lines.length}`}>
+              {talk.lines.map((_, index) => <i key={index} className={index === page ? 'active' : ''} />)}
             </div>
-            {/* 전체 대사로 높이를 미리 잡아 두고 글자만 한 자씩 보이게 한다(타이핑 중 창이 커졌다 줄지 않게) */}
-            <p className="relative text-[14px] leading-relaxed sm:text-[17px]">
-              <span aria-hidden className="invisible">{text}</span>
+            <p>
+              <span aria-hidden className="invisible">{text}{!lastPage && <span className="npc-cue" />}</span>
               <span className="absolute inset-0">
                 {text.slice(0, shown)}
-                {!typing && !lastPage && <span aria-hidden className="ml-1 text-ui-text-3">▼</span>}
+                {!typing && !lastPage && <span aria-hidden className="npc-cue" />}
               </span>
             </p>
-            <div className="mt-3 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-              <button type="button" className="ui-btn-point ui-btn-square h-8 px-4 text-[13px] sm:h-10 sm:px-6 sm:text-[15px]" onClick={onAction}>
-                {talk.actionLabel}
-              </button>
-              <button type="button" className="ui-btn-sub h-8 px-3 text-[13px] sm:h-10 sm:px-5 sm:text-[15px]" onClick={onClose}>
-                닫기
-              </button>
-            </div>
+            <footer onClick={(e) => e.stopPropagation()}>
+              <button type="button" onClick={onAction}>{talk.actionLabel}</button>
+              <button type="button" onClick={onClose}>닫기</button>
+            </footer>
           </section>
         </div>
       </div>

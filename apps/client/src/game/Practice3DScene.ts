@@ -9,8 +9,6 @@ import {
   resolveLoadoutDefs,
   evaluateFieldCameraPose,
   FIELD_RUN_SPEED_MULT,
-  AIMED_LANE_HALF_Z,
-  aimedGroundPoint,
   isTargetInAimedHitbox25D,
   isTargetInHitbox25D,
   type CharacterProfile,
@@ -33,6 +31,8 @@ import {
   type SkillTarget,
   type SkillVfxEvent,
 } from './skillRuntime';
+import { isAimedSkill, skillAimArea, type SkillAimArea } from './skillAimArea';
+import { SkillAimGuide } from './skillAimGuide';
 import { ShaderKeeper } from './shaderKeeper';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
 import { markFrame } from './frameRate';
@@ -350,6 +350,9 @@ export class Practice3DScene implements PracticeSceneController {
   /** last mouse position over the canvas (css px); null until a mouse is used, so touch keeps facing the way it walks */
   private mouse: { x: number; y: number } | null = null;
   private attackHeld = false;
+  /** key slot being held to aim; the skill goes off on release */
+  private aimingSlot: number | null = null;
+  private aimGuide!: SkillAimGuide;
   private aim = { x: SPAWN_X + 200, y: SPAWN_Y };
   private reticle!: THREE.Mesh;
   private slash!: THREE.Mesh;
@@ -781,6 +784,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.scene.add(mesh);
       return mesh;
     };
+    this.aimGuide = new SkillAimGuide(this.scene, WORLD_SCALE, combatToWorld);
     this.lockRing = flat(new THREE.RingGeometry(0.86, 1, 32), LOCK_COLOR, 0.95);
     this.reticle = flat(new THREE.RingGeometry(0.2, 0.27, 24), 0xf4f1ea, 0.7);
     for (const d of this.dummies) {
@@ -948,65 +952,69 @@ export class Practice3DScene implements PracticeSceneController {
     this.floatingTexts.push({ el, wx: p.x, wy: p.y, wz: p.z, vy: 1.4, life: 0.72, maxLife: 0.72 });
   }
 
+  /** Where an aimed skill would land right now; null for skills that need no aiming. */
+  private aimArea(def: ClassSkillDef): SkillAimArea | null {
+    return skillAimArea(def, {
+      caster: { x: this.playerX, y: this.playerY },
+      aim: this.aimDirection(),
+      place: this.placePoint(def),
+      shotRadius: SHOT_RADIUS,
+    });
+  }
+
+  /** "범위" drawing of a skill that is not aimed: around the player, or its box straight ahead. */
+  private selfArea(def: ClassSkillDef): Omit<SkillAimArea, 'hits'> | null {
+    const caster = { x: this.playerX, y: this.playerY };
+    const aim = { x: this.facing, y: 0 };
+    const round = (r: number, halfWidth = r) => ({ shape: 'circle' as const, center: caster, aim, halfLength: r, halfWidth });
+    const { hitbox } = def;
+    if (!hitbox) {
+      if (def.fx?.zone) return round(def.fx.zone.radius);
+      return def.kind === 'reposition' ? round(90) : null;
+    }
+    const halfWidth = (hitbox.halfZ === 'ignore' ? LANE_DEPTH / 2 : hitbox.halfZ) * Z_STRETCH;
+    if (hitbox.shape === 'ellipse') return round(hitbox.rangeX, halfWidth);
+    const minX = hitbox.minX ?? -24;
+    return {
+      shape: 'box',
+      center: { x: caster.x + (this.facing * (minX + hitbox.rangeX)) / 2, y: hitbox.halfZ === 'ignore' ? ORIGIN_Z : caster.y },
+      aim,
+      halfLength: (hitbox.rangeX - minX) / 2,
+      halfWidth,
+    };
+  }
+
   private recordHitboxOverlay(def: ClassSkillDef) {
     if (!this.showHitboxes) return;
-    let box: SkillHitbox25D | null = def.hitbox ?? null;
-    if (!box && def.kind === 'projectile') {
-      box = { shape: 'lane', rangeX: def.range, minX: 0, halfZ: 52 };
-    } else if (!box && def.kind === 'zone' && def.fx?.zone) {
-      const r = def.fx.zone.radius;
-      box = { shape: 'ellipse', rangeX: r, halfZ: r / 1.35, offsetX: def.range };
-    } else if (!box && def.kind === 'reposition') {
-      box = { shape: 'ellipse', rangeX: 90, halfZ: 90 / 1.35, offsetX: 0 };
-    }
-    if (!box) return;
+    const area = this.aimArea(def) ?? this.selfArea(def);
+    if (!area) return;
 
-    // Movement and self-centred skills keep their own shape; the rest is drawn the way it was cast.
-    const aim = def.kind === 'reposition' || box.shape === 'ellipse' ? null : this.aimDirection();
     const hex = colorNum(def.color);
+    const rx = area.halfLength * WORLD_SCALE;
+    const rz = area.halfWidth * WORLD_SCALE;
     let geo: THREE.BufferGeometry;
     let outlineGeo: THREE.BufferGeometry;
-    let cxWorld: number;
-    let czWorld: number;
-
-    if (box.shape === 'ellipse') {
-      const rx = box.rangeX * WORLD_SCALE;
-      const rz = (box.halfZ === 'ignore' ? LANE_DEPTH / 2 : box.halfZ) * WORLD_SCALE * Z_STRETCH;
+    if (area.shape === 'circle') {
       const segs = 32;
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i < segs; i++) {
+      const pts = Array.from({ length: segs }, (_, i) => {
         const a = (i / segs) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * rx, 0.06, Math.sin(a) * rz));
-      }
+        return new THREE.Vector3(Math.cos(a) * rx, 0.06, Math.sin(a) * rz);
+      });
       geo = new THREE.CircleGeometry(1, segs);
       geo.rotateX(-Math.PI / 2);
       geo.scale(rx, 1, rz);
       outlineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      const pos = combatToWorld(
-        this.playerX + this.facing * (box.offsetX ?? 0),
-        box.halfZ === 'ignore' ? ORIGIN_Z : this.playerY,
-        0.05,
-      );
-      cxWorld = pos.x;
-      czWorld = pos.z;
     } else {
-      const minX = box.minX ?? -24;
-      const w = (box.rangeX - minX) * WORLD_SCALE;
-      const halfZ = def.kind === 'projectile' && aim ? SHOT_RADIUS / Z_STRETCH : box.halfZ;
-      const d = (halfZ === 'ignore' ? (aim ? AIMED_LANE_HALF_Z * 2 : LANE_DEPTH) : halfZ * 2) * WORLD_SCALE * Z_STRETCH;
-      geo = new THREE.PlaneGeometry(w, d);
+      geo = new THREE.PlaneGeometry(rx * 2, rz * 2);
       geo.rotateX(-Math.PI / 2);
       outlineGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-w / 2, 0.06, -d / 2),
-        new THREE.Vector3(w / 2, 0.06, -d / 2),
-        new THREE.Vector3(w / 2, 0.06, d / 2),
-        new THREE.Vector3(-w / 2, 0.06, d / 2),
+        new THREE.Vector3(-rx, 0.06, -rz),
+        new THREE.Vector3(rx, 0.06, -rz),
+        new THREE.Vector3(rx, 0.06, rz),
+        new THREE.Vector3(-rx, 0.06, rz),
       ]);
-      const middle = aimedGroundPoint({ x: this.playerX, y: this.playerY }, aim ?? { x: this.facing, y: 0 }, (minX + box.rangeX) / 2);
-      const pos = combatToWorld(middle.x, !aim && box.halfZ === 'ignore' ? ORIGIN_Z : middle.y, 0.05);
-      cxWorld = pos.x;
-      czWorld = pos.z;
     }
+    const { x: cxWorld, z: czWorld } = combatToWorld(area.center.x, area.center.y);
 
     const mesh = new THREE.Mesh(
       geo,
@@ -1021,7 +1029,7 @@ export class Practice3DScene implements PracticeSceneController {
       new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.9 }),
     );
     outline.position.set(cxWorld, 0.01, czWorld);
-    if (aim) mesh.rotation.y = outline.rotation.y = -Math.atan2(aim.y, aim.x);
+    mesh.rotation.y = outline.rotation.y = -Math.atan2(area.aim.y, area.aim.x);
     outline.userData.noVfxDepth = true;
     this.scene.add(outline);
 
@@ -1076,6 +1084,34 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
+  /** Key down: a skill to aim shows its area until the key is let go, the others go off at once. */
+  private pressSkill(index: number) {
+    const def = this.skills[index];
+    if (!def) return;
+    if (index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
+    else this.triggerSkill(index);
+  }
+
+  private releaseSkill(index: number) {
+    if (this.aimingSlot !== index) return;
+    this.cancelAiming();
+    this.triggerSkill(index);
+  }
+
+  private cancelAiming() {
+    this.aimingSlot = null;
+    this.aimGuide.hide();
+  }
+
+  private updateAimGuide() {
+    const slot = this.aimingSlot;
+    const def = slot === null ? null : this.skills[slot];
+    const area = def && this.aimArea(def);
+    if (slot === null || !def || !area) return;
+    const ready = (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling();
+    this.aimGuide.update(area, { x: this.playerX, y: this.playerY }, this.dummies, colorNum(def.color), ready);
+  }
+
   public triggerSkill(index: number) {
     const def = this.skills[index];
     if (!def) return;
@@ -1103,15 +1139,26 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     const frontZone = def.kind === 'zone' && def.fx?.zone?.at === 'front' ? def.fx.zone : null;
-    if (frontZone && this.mouse) this.castAtAim(def, frontZone.frontOffset ?? 120);
+    if (frontZone) this.castAtAim(def, frontZone.frontOffset ?? 120);
     else if (index === MOVE_SLOT) this.castMovement(def);
     else castSkill(def, this.host, this.skillRt);
     this.emitHud();
   }
 
+  /** Where a placed skill lands: at the mouse, no farther than its range; on touch, straight toward the target. */
+  private placePoint(def: ClassSkillDef): { x: number; y: number } {
+    const zone = def.fx?.zone;
+    const at = this.mouse
+      ? this.aim
+      : (this.pickTarget() ?? { x: this.playerX + this.facing * (zone?.frontOffset ?? 120), y: this.playerY });
+    const { x, y } = this.playerStrikePoint(def, at);
+    const margin = (zone?.radius ?? 0) * 0.5;
+    return { x: Math.max(margin, Math.min(ARENA_W - margin, x)), y };
+  }
+
   /** A placed skill lands under the mouse, no farther than the skill's range. */
   private castAtAim(def: ClassSkillDef, frontOffset: number) {
-    const { x, y } = this.playerStrikePoint(def, this.aim);
+    const { x, y } = this.placePoint(def);
     const player = this.host.player;
     this.host.player = () => ({ x: x - this.facing * frontOffset, y, facing: this.facing });
     try {
@@ -1123,6 +1170,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   public swapBenchSkill() {
     if (!this.benched) return;
+    if (this.aimingSlot === SWAP_SLOT) this.cancelAiming();
     const out = this.skills[SWAP_SLOT];
     this.skills[SWAP_SLOT] = this.benched;
     this.benched = out;
@@ -1253,6 +1301,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.cooldowns = this.skills.map(() => 0);
     this.benchCooldown = 0;
     this.attackHeld = false;
+    this.cancelAiming();
     this.lockedId = null;
     this.activeCutIn = null;
     this.cutInTimer = 0;
@@ -1313,12 +1362,14 @@ export class Practice3DScene implements PracticeSceneController {
     if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
 
     const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
-    if (skillIdx >= 0 && !e.repeat) this.triggerSkill(skillIdx);
+    if (skillIdx >= 0 && !e.repeat) this.pressSkill(skillIdx);
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
     this.runInput.onKeyUp(e.code);
+    const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
+    if (skillIdx >= 0) this.releaseSkill(skillIdx);
   };
 
   private readonly releaseKeys = () => {
@@ -1327,6 +1378,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.virtualDir.x = 0;
     this.virtualDir.y = 0;
     this.attackHeld = false;
+    this.cancelAiming();
     this.activePointers.clear();
   };
 
@@ -1346,13 +1398,19 @@ export class Practice3DScene implements PracticeSceneController {
     this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
+  /** Left: basic attack while held. Right: drop the skill being aimed. */
+  private pressMouse(e: PointerEvent) {
+    const down = (e.buttons & (e.button === 0 ? 1 : 2)) !== 0;
+    if (e.button === 0) {
+      this.attackHeld = down;
+      if (down) this.triggerBasicAttack();
+    } else if (e.button === 2 && down) this.cancelAiming();
+  }
+
   private readonly handlePointerDown = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') {
       this.trackMouse(e);
-      if (e.button === 0) {
-        this.attackHeld = true;
-        this.triggerBasicAttack();
-      }
+      this.pressMouse(e);
       return;
     }
     this.mouse = null;
@@ -1367,6 +1425,8 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly handlePointerMove = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') {
       this.trackMouse(e);
+      // with one button down, the browser reports the others as moves
+      if (e.button >= 0) this.pressMouse(e);
       return;
     }
     if (!this.activePointers.has(e.pointerId)) return;
@@ -1448,6 +1508,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.lockRing.scale.setScalar(target.bodyRadius * WORLD_SCALE + 0.35);
       (this.lockRing.material as THREE.MeshBasicMaterial).color.setHex(this.inBasicRange(target) ? LOCK_COLOR : LOCK_FAR_COLOR);
     }
+    this.updateAimGuide();
     if (this.slashTimer > 0) {
       this.slashTimer = Math.max(0, this.slashTimer - dt);
       this.slash.visible = this.slashTimer > 0;
@@ -1695,6 +1756,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerUp);
 
+    this.aimGuide.dispose();
     this.skillRt.clear();
     this.vfx3d.dispose();
     this.shaders.dispose();

@@ -6,10 +6,12 @@ import {
   getSkillDef,
   isTargetInAimedHitbox25D,
   isTargetInHitbox25D,
+  STARTER_CLASSES,
   type GroundAim,
   type SkillHitbox25D,
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
+import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
 const UP: GroundAim = { x: 0, y: -1 };
@@ -30,10 +32,14 @@ function makeHost(aim: GroundAim, targets: SkillTarget[]) {
     setShield: () => {},
     healPlayer: () => {},
     targets: () => targets,
-    hitInRadius: () => [],
+    hitInRadius: (cx, cy, r) => {
+      const hit = targets.filter((t) => Math.hypot(t.x - cx, (t.y - cy) * 1.35) <= r + (t.bodyRadius ?? 0));
+      hits.push(...hit.map((t) => t.id));
+      return hit;
+    },
     hitInHitbox25D: (ox, oy, f, box, _dmg, _heavy, a) => {
       const origin = { x: ox, y: oy };
-      const hit = targets.filter((t) => (a ? isTargetInAimedHitbox25D(origin, a, box, t) : isTargetInHitbox25D(origin, f, box, t)));
+      const hit = targets.filter((t) => (a ? isTargetInAimedHitbox25D(origin, a, box, t, t.bodyRadius) : isTargetInHitbox25D(origin, f, box, t, t.bodyRadius)));
       hits.push(...hit.map((t) => t.id));
       return hit;
     },
@@ -99,5 +105,40 @@ describe('Skills with free aim', () => {
     assert.deepEqual(hits, ['e']);
     const near = aimedGroundPoint(ORIGIN, UP, 70);
     assert.ok(Math.hypot(enemy.x - near.x, enemy.y - near.y) < 1e-6);
+  });
+
+  it('the area shown while aiming holds exactly the enemies the skill hits', () => {
+    const shotRadius = 40;
+    let checked = 0;
+    for (const { skills } of Object.values(STARTER_CLASSES)) {
+      for (const def of skills) {
+        // each class's first skill is the locked-on basic attack; placed zones are a plain circle at the mouse
+        if (def === skills[0] || !isAimedSkill(def) || def.kind === 'zone') continue;
+        for (let a = 0; a < 12; a++) {
+          const aim = { x: Math.cos((a / 12) * Math.PI * 2 + 0.1), y: Math.sin((a / 12) * Math.PI * 2 + 0.1) };
+          const targets: SkillTarget[] = [];
+          for (let i = 0; i < 80; i++) {
+            targets.push({ id: `t${i}`, isBoss: true, bodyRadius: i % 2 ? 36 : 16, x: ORIGIN.x + ((i * 97) % 960) - 480, y: ORIGIN.y + ((i * 53) % 420) - 210 });
+          }
+          const area = skillAimArea(def, { caster: ORIGIN, aim, place: ORIGIN, shotRadius });
+          assert.ok(area, def.name);
+          const shown = targets.filter((t) => area.hits({ ...t, bodyRadius: t.bodyRadius ?? 0 })).map((t) => t.id);
+          const { host, hits, shots } = makeHost(aim, targets);
+          const rt = new SkillRuntime(new CrowdControl());
+          castSkill(def, host, rt);
+          for (let i = 0; i < 40; i++) rt.tick(0.05, host);
+          for (const { x, vx, opts } of shots) {
+            for (let t = 0; t <= opts!.life!; t += 0.001) {
+              for (const e of targets) {
+                if (Math.hypot(e.x - x - vx * t, (e.y - opts!.groundY! - opts!.groundVy! * t) * 1.35) <= shotRadius + (e.bodyRadius ?? 0)) hits.push(e.id);
+              }
+            }
+          }
+          assert.deepEqual([...new Set(hits)].sort(), shown.sort(), `${def.name} ${a}`);
+          checked += shown.length;
+        }
+      }
+    }
+    assert.ok(checked > 100);
   });
 });

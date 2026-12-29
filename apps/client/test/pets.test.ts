@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  FIELD_MAPS, PET_NAME_MAX_LEN, activePetOf, getFieldGroundSample, isFieldPointClear, sampleWildPetPosition, sanitizeOwnedPets, sanitizePetName,
+  FIELD_MAPS, PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf,
+  petFollowTargetSpeed, stepPetFollowSpeed, getFieldGroundSample, isFieldPointClear, sampleWildPetPosition, sanitizeOwnedPets, sanitizePetName,
   sanitizePlazaSnapshot, sanitizeWildPetState, validateWildPetZones, wildPetHops,
   type FieldMapDef, type FieldWildPetConfig, type WildPetState,
 } from '@moratorium/shared';
@@ -82,4 +83,34 @@ test('wild pet zones of the lumber yard are clear and flat; broken ones are refu
   for (const map of Object.values(FIELD_MAPS) as FieldMapDef[]) {
     assert.doesNotThrow(() => validateWildPetZones(map, clear(map), ground(map)));
   }
+});
+
+test('a following pet is slower than a walking owner close by, speeds up when far and eases into its top speed', () => {
+  const WALK = 4.5;
+  const RUN = 7.4;
+  assert.equal(petFollowTargetSpeed(PET_FOLLOW_STOP_DIST), PET_FOLLOW_SPEED.near);
+  assert.equal(petFollowTargetSpeed(0), PET_FOLLOW_SPEED.near);
+  assert.ok(Math.abs(petFollowTargetSpeed(PET_FOLLOW_SPEED.cruiseDist) - PET_FOLLOW_SPEED.cruise) < 1e-9);
+  for (let d = 0; d <= PET_FOLLOW_SPEED.cruiseDist; d += 0.1) assert.ok(petFollowTargetSpeed(d) < WALK, `slower than a walk at ${d}`);
+  assert.ok(Math.abs(petFollowTargetSpeed(PET_FOLLOW_SPEED.burstDist) - PET_FOLLOW_SPEED.burst) < 1e-9);
+  assert.ok(petFollowTargetSpeed(PET_FOLLOW_SPEED.burstDist) > RUN, 'catches a running owner before 6.5 m');
+  assert.equal(petFollowTargetSpeed(PET_FOLLOW_SPEED.maxDist), PET_FOLLOW_SPEED.max);
+  assert.equal(petFollowTargetSpeed(50), PET_FOLLOW_SPEED.max);
+  assert.equal(petFollowTargetSpeed(Number.NaN), PET_FOLLOW_SPEED.near);
+  // Never slower farther away, and no jumps anywhere.
+  let prev = petFollowTargetSpeed(0);
+  for (let d = 0.01; d <= 12; d += 0.01) {
+    const v = petFollowTargetSpeed(d);
+    assert.ok(v >= prev - 1e-9, `rises at ${d.toFixed(2)}`);
+    assert.ok(v - prev < 0.05, `continuous at ${d.toFixed(2)}`);
+    prev = v;
+  }
+});
+
+test('the pet speed eases up and down at its own rates and never overshoots', () => {
+  assert.ok(Math.abs(stepPetFollowSpeed(0, 9, 0.5) - PET_FOLLOW_ACCEL * 0.5) < 1e-9);
+  assert.ok(Math.abs(stepPetFollowSpeed(9, 0, 0.5) - (9 - PET_FOLLOW_DECEL * 0.5)) < 1e-9);
+  assert.equal(stepPetFollowSpeed(2, 2.1, 1), 2.1);
+  assert.equal(stepPetFollowSpeed(2.1, 2, 1), 2);
+  assert.equal(stepPetFollowSpeed(3, 5, -1), 3);
 });

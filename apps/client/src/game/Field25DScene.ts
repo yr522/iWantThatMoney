@@ -512,6 +512,9 @@ export class Field25DScene implements PlazaSceneController {
         onNotice: (t) => this.opts.onFieldNotice?.(t),
         onlineMode: this.opts.gather !== undefined,
         onServerHit: (nodeId, grade) => this.opts.gather?.sendHit(this.map.id, nodeId, grade),
+        onServerPetHit: (nodeId) => this.opts.gather?.sendPetHit(this.map.id, nodeId),
+        onPetAssistObserved: (playerId, nodeId, x, z) => this.petFollowerCtrl?.playRemoteBump(playerId, nodeId, x, z),
+        onNodeBroken: (nodeId) => this.petFollowerCtrl?.cancelNodeAssist(nodeId),
         selfId: this.opts.gather?.selfId,
       });
       // The nodes may have been told before this scene existed.
@@ -1691,7 +1694,7 @@ export class Field25DScene implements PlazaSceneController {
       unlit: (mat) => { this.floors?.patch(mat, { unlit: true }); },
       ground: (x, z) => getFieldGroundY(this.map, x, z),
     };
-    this.petFollowerCtrl = new PetFollowerController(hooks);
+    this.petFollowerCtrl = new PetFollowerController({ ...hooks, onAssistImpact: (nodeId) => { this.mineCtrl?.applyPetAssistHit(nodeId); } });
     this.petFollowerCtrl.selfIdHint = this.selfActor.id;
     const cfg = this.map.wildPets;
     if (!cfg) return;
@@ -1738,6 +1741,8 @@ export class Field25DScene implements PlazaSceneController {
     const owners: PetOwner[] = [{
       id: self.id, x: self.x, z: self.z, visible: self.mesh.visible && this.onThisFloor(self.x, self.z),
       pet: activePetOf(this.latestProfile.pets ?? []), emote: self.emote, self: true,
+      // Gathering help: only in the mine and the lumber yard (the fields with nodes), only while we gather one.
+      assist: this.mineCtrl?.getPetAssistTarget() ?? null,
     }];
     for (const actor of this.actors.values()) {
       if (actor === self || actor.isNpc) continue;

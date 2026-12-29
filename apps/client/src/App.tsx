@@ -563,6 +563,7 @@ function GameApp({ online }: AppProps) {
       ? {
           selfId: profile.id,
           sendHit: (fieldId, nodeId, grade) => { netRef.current?.sendGatherHit(fieldId, nodeId, grade); },
+          sendPetHit: (fieldId, nodeId) => { netRef.current?.sendGatherPetHit(fieldId, nodeId); },
           initialNodes: (fieldId) => (gatherSyncRef.current?.fieldId === fieldId ? gatherSyncRef.current.nodes : null),
           takePendingEvents: (fieldId) => {
             const mine = gatherPendingRef.current.filter((e) => e.fieldId === fieldId);

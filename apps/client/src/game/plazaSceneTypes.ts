@@ -27,7 +27,7 @@ export type WildPetEvent =
 /** A shared-gathering message in the order the server sent it. */
 export type GatherEvent =
   | { type: 'spawn'; fieldId: string; node: GatherNodeState }
-  | { type: 'hit'; fieldId: string; hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade } }
+  | { type: 'hit'; fieldId: string; hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade; petAssist?: boolean } }
   | { type: 'break'; fieldId: string; info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number } };
 
 /** What was really credited for each drop of a reward, in drop order. */
@@ -95,6 +95,8 @@ export interface PlazaSceneOptions {
   gather?: {
     selfId: string;
     sendHit: (fieldId: string, nodeId: string, grade: GatherTimingGrade) => void;
+    /** Our pet's headbutt on the node we gather (docs/40-pets.md). */
+    sendPetHit: (fieldId: string, nodeId: string) => void;
     /** The nodes the server told last, for a scene that was built after the message came. */
     initialNodes: (fieldId: string) => GatherNodeState[] | null;
     /** Hits, spawns and breaks that came after that sync but before the scene could show them; handing them over empties the queue. */

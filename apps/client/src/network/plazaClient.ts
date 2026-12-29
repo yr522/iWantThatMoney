@@ -48,7 +48,7 @@ export interface MatchInfo {
 
 type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId } | { type: 'room_join'; roomId: string };
 
-export interface GatherHitMessage { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }
+export interface GatherHitMessage { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade; petAssist?: boolean }
 export interface GatherBreakMessage { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }
 export interface GatherRewardMessage { nodeId: string; tier: GatherNodeTier; drops: MineDropItem[]; lifeExp: number }
 
@@ -405,6 +405,7 @@ export class PlazaNetworkClient {
       this.cb.onGatherNodeHit?.(data.fieldId, {
         nodeId: data.nodeId, playerId: String(data.playerId ?? ''), damage: data.damage, hp: data.hp, maxHp: data.maxHp,
         grade: data.grade === 'perfect' || data.grade === 'good' ? data.grade : 'ok',
+        ...(data.petAssist === true ? { petAssist: true } : {}),
       });
     } else if (data.type === 'gather_node_break' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string') {
       this.cb.onGatherNodeBreak?.(data.fieldId, {
@@ -673,6 +674,11 @@ export class PlazaNetworkClient {
   /** One timing hit on a node of the mine or lumber yard. The server decides the damage from the grade. */
   public sendGatherHit(fieldId: string, nodeId: string, grade: GatherTimingGrade): boolean {
     return this.send({ type: 'gather_hit', fieldId, nodeId, grade });
+  }
+
+  /** Our pet's headbutt on the node we gather; the server checks the pet and the timing. */
+  public sendGatherPetHit(fieldId: string, nodeId: string): boolean {
+    return this.send({ type: 'gather_pet_hit', fieldId, nodeId });
   }
 
   /** Asks to hold a wild pet for taming; the answer is a `wild_pet_update` or `wild_pet_refused`. */

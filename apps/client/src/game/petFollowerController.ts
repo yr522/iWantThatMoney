@@ -4,12 +4,18 @@
  * screen works out the same little hops from the owner's position.
  *
  * A pet sits until its owner is PET_FOLLOW_TRIGGER_DIST away, waits PET_FOLLOW_DELAY_SEC and then hops after them
- * in parabolic arcs until it is PET_FOLLOW_STOP_DIST behind. It keeps up with a running owner and appears at their side
- * after a floor passage or anything else that moved them far at once.
+ * in parabolic arcs until it is PET_FOLLOW_STOP_DIST behind. Close by it is slower than a walking owner and falls a
+ * little behind; the farther it is the faster it goes (petFollowTargetSpeed), easing its speed up and down. It
+ * appears at their side after a floor passage or anything else that moved them far at once.
+ *
+ * While its owner mines or chops (mine and lumber yard only) the pet stands by the node and headbutts it every
+ * PET_GATHER_INTERVAL_SEC; the scene turns the impact into a hit. Other players' pets act out the headbutts the
+ * server tells about.
  */
 import * as THREE from 'three';
 import {
-  PET_FOLLOW_DELAY_SEC, PET_FOLLOW_STOP_DIST, PET_FOLLOW_TRIGGER_DIST,
+  PET_FOLLOW_DELAY_SEC, PET_FOLLOW_STOP_DIST, PET_FOLLOW_TRIGGER_DIST, PET_GATHER_FIRST_DELAY_SEC, PET_GATHER_INTERVAL_SEC,
+  petFollowTargetSpeed, stepPetFollowSpeed,
   type ActivePetSnapshot, type EmoteId,
 } from '@moratorium/shared';
 import { MIRROR_LAYER } from './planarMirror';
@@ -31,6 +37,8 @@ export interface PetSceneHooks {
   /** Keeps a material in its own colours, whatever the light. */
   unlit: (mat: THREE.MeshBasicMaterial) => void;
   ground: (x: number, z: number) => number;
+  /** Our own pet's headbutt reached the node it helps with. */
+  onAssistImpact?: (nodeId: string) => void;
 }
 
 /** One player as the scene sees them this frame. */
@@ -42,14 +50,13 @@ export interface PetOwner {
   pet: ActivePetSnapshot | null | undefined;
   emote: EmoteId | null;
   self: boolean;
+  /** Only for our own player: the node they are gathering right now, which the pet helps with. null otherwise. */
+  assist?: { nodeId: string; x: number; z: number } | null;
 }
 
-/** Height of one hop (metres) and the ground it covers. */
+/** Height of one hop (metres) and steady hop cadence (hops per second), independent of movement speed. */
 const HOP_HEIGHT = 0.34;
-const HOP_LENGTH = 0.5;
-/** Hopping speed when the owner walks, and how much faster than a running owner it goes. */
-const BASE_SPEED = 3.1;
-const CATCH_UP = 1.08;
+const HOP_RATE = 3.6;
 /** Farther than this at once (a floor passage, a correction): the pet appears by the owner. */
 const SNAP_DIST = 14;
 const HAPPY_SEC = 2.4;
@@ -57,6 +64,46 @@ const TAMED_HAPPY_SEC = 3.2;
 const HEART_EVERY_SEC = 0.7;
 /** Other players' pets are named only this close. */
 const TAG_NEAR_M = 6;
+
+/** Gathering help: where the pet stands (metres from the node), and how far round from the owner's side (radians). */
+const PERCH_DIST = 1.05;
+const PERCH_ANGLE = 0.95;
+/** The headbutt: pull back, dash in, hop back to the spot (seconds, metres, radians). */
+const WINDUP_SEC = 0.16;
+const LUNGE_SEC = 0.11;
+const RECOIL_SEC = 0.28;
+const WINDUP_BACK = 0.18;
+const LUNGE_REACH = 0.52;
+const LUNGE_HOP = 0.16;
+const LUNGE_TILT = 0.26;
+const WINDUP_TILT = 0.12;
+const BUMP_HAPPY_SEC = 0.45;
+/** Rest between two headbutts, so impacts come every PET_GATHER_INTERVAL_SEC. */
+const BUMP_REST_SEC = Math.max(0, PET_GATHER_INTERVAL_SEC - WINDUP_SEC - LUNGE_SEC - RECOIL_SEC);
+/** Another player's pet stays by the node this long after the last headbutt the server told about. */
+const REMOTE_ASSIST_HOLD_SEC = PET_GATHER_INTERVAL_SEC * 1.6;
+/** …and gives up when its owner walked this far from the node. */
+const REMOTE_ASSIST_LEAVE_DIST = 4;
+
+type AssistPhase = 'approach' | 'ready' | 'windup' | 'lunge' | 'recoil';
+
+interface Assist {
+  nodeId: string;
+  nodeX: number;
+  nodeZ: number;
+  /** Which way round the node the spot lies from the owner (+1 / -1), fixed when the help starts. */
+  side: 1 | -1;
+  phase: AssistPhase;
+  /** Seconds into the phase (the rest counts down instead). */
+  t: number;
+  /** Rest left before the next headbutt. */
+  rest: number;
+  /** Another player's pet: it headbutts when told (`pending`), never by its own clock, and never reports. */
+  remote: boolean;
+  pending: number;
+  /** Seconds a remote pet keeps helping without news. */
+  hold: number;
+}
 
 interface Follower {
   ownerId: string;
@@ -68,18 +115,27 @@ interface Follower {
   x: number;
   z: number;
   facing: 1 | -1;
-  state: 'idle' | 'waiting' | 'hopping';
+  state: 'idle' | 'waiting' | 'hopping' | 'assisting';
   wait: number;
   /** Hops done in the current run; the arc is |sin(phase·π)|. */
   phase: number;
+  /** Current hopping speed (m/s), eased toward petFollowTargetSpeed. */
+  speed: number;
   /** Seconds left of looking happy. */
   happy: number;
   nextHeart: number;
   lastEmote: EmoteId | null;
-  ownerLast: { x: number; z: number };
-  ownerSpeed: number;
+  /** Where the owner stood last frame. */
+  ownerAt: { x: number; z: number };
   height: number;
+  assist: Assist | null;
+  /** Set while a headbutt is drawn: height off the ground (m), squash (0..), lean (radians, + leans back). */
+  pose: { lift: number; squash: number; lean: number } | null;
 }
+
+const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
+const easeIn = (t: number) => t * t;
+const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 
 export class PetFollowerController {
   private readonly frames = new PetFrames();
@@ -132,6 +188,33 @@ export class PetFollowerController {
     this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.9, f.z, 4, 0.32);
   }
 
+  /**
+   * Another player's pet headbutted node `nodeId` at (nodeX, nodeZ), as the server told: their pet goes to it (if it
+   * is not there yet) and acts the headbutt out. Our own pet keeps its own clock and ignores this.
+   */
+  playRemoteBump(ownerId: string, nodeId: string, nodeX: number, nodeZ: number) {
+    const f = this.followers.get(ownerId);
+    if (!f || ownerId === this.selfIdHint || !nodeId || !Number.isFinite(nodeX) || !Number.isFinite(nodeZ)) return;
+    const a = f.assist;
+    if (a && a.remote && a.nodeId === nodeId) {
+      a.pending = Math.min(2, a.pending + 1);
+      a.hold = REMOTE_ASSIST_HOLD_SEC;
+      return;
+    }
+    this.startAssist(f, { nodeId, x: nodeX, z: nodeZ }, true);
+    f.assist!.pending = 1;
+  }
+
+  /**
+   * The node is gone (it broke): other players' pets helping with it stop at once, a headbutt under way never lands.
+   * Our own pet stops through its owner's `assist`, which the scene clears.
+   */
+  cancelNodeAssist(nodeId: string) {
+    for (const f of this.followers.values()) {
+      if (f.assist?.remote && f.assist.nodeId === nodeId) this.stopAssist(f);
+    }
+  }
+
   private add(owner: PetOwner, pet: ActivePetSnapshot): Follower {
     const height = petHeight(pet.species);
     const mesh = new THREE.Mesh(this.frames.get(pet.species, pet.color, false, true), this.material);
@@ -145,8 +228,8 @@ export class PetFollowerController {
     const side = 0.9;
     const f: Follower = {
       ownerId: owner.id, pet, mesh, shadow, tag, tagText: '',
-      x: owner.x - side, z: owner.z + 0.25, facing: 1, state: 'idle', wait: 0, phase: 0, happy: 0, nextHeart: 0,
-      lastEmote: owner.emote, ownerLast: { x: owner.x, z: owner.z }, ownerSpeed: 0, height,
+      x: owner.x - side, z: owner.z + 0.25, facing: 1, state: 'idle', wait: 0, phase: 0, speed: 0, happy: 0, nextHeart: 0,
+      lastEmote: owner.emote, ownerAt: { x: owner.x, z: owner.z }, height, assist: null, pose: null,
     };
     this.followers.set(owner.id, f);
     return f;
@@ -159,12 +242,7 @@ export class PetFollowerController {
   }
 
   private follow(f: Follower, owner: PetOwner, dt: number) {
-    // How fast the owner goes, smoothed, so the pet keeps up with a run.
-    if (dt > 0) {
-      const moved = Math.hypot(owner.x - f.ownerLast.x, owner.z - f.ownerLast.z);
-      if (moved < SNAP_DIST) f.ownerSpeed += (moved / dt - f.ownerSpeed) * Math.min(1, dt * 6);
-    }
-    f.ownerLast = { x: owner.x, z: owner.z };
+    f.ownerAt = { x: owner.x, z: owner.z };
     // A heart or a cheer makes it glad.
     if (owner.emote !== f.lastEmote) {
       f.lastEmote = owner.emote;
@@ -174,12 +252,30 @@ export class PetFollowerController {
     const dz = owner.z - f.z;
     const dist = Math.hypot(dx, dz);
     if (dist > SNAP_DIST) {
+      this.stopAssist(f);
       f.x = owner.x - PET_FOLLOW_STOP_DIST;
       f.z = owner.z + 0.2;
       f.state = 'idle';
       f.phase = 0;
+      f.speed = 0;
       return;
     }
+    // Gathering help: our own pet follows what the scene says; another player's keeps going while news comes.
+    if (owner.self) {
+      const want = owner.assist ?? null;
+      if (!want) this.stopAssist(f);
+      else if (!f.assist || f.assist.remote || f.assist.nodeId !== want.nodeId) this.startAssist(f, want, false);
+    } else if (f.assist && (!f.assist.remote || (f.assist.hold -= dt) <= 0
+      || Math.hypot(owner.x - f.assist.nodeX, owner.z - f.assist.nodeZ) > REMOTE_ASSIST_LEAVE_DIST)) {
+      this.stopAssist(f);
+    }
+    if (f.assist) {
+      this.stepAssist(f, f.assist, owner, dt);
+      return;
+    }
+
+    // A hop cut short (help stopped mid-approach) lands first, so the pet never hangs in the air.
+    if ((f.state === 'idle' || f.state === 'waiting') && f.phase > 0) this.landHop(f, dt);
     if (f.state === 'idle') {
       if (dist > PET_FOLLOW_TRIGGER_DIST) {
         f.state = 'waiting';
@@ -197,25 +293,161 @@ export class PetFollowerController {
     // Hopping: toward the spot just behind the owner, and always to the end of the current hop.
     const goal = dist > 1e-3 ? { x: owner.x - (dx / dist) * PET_FOLLOW_STOP_DIST, z: owner.z - (dz / dist) * PET_FOLLOW_STOP_DIST } : { x: f.x, z: f.z };
     const left = Math.hypot(goal.x - f.x, goal.z - f.z);
-    const speed = Math.max(BASE_SPEED, f.ownerSpeed * CATCH_UP);
+    f.speed = stepPetFollowSpeed(f.speed, petFollowTargetSpeed(dist), dt);
     const there = dist <= PET_FOLLOW_STOP_DIST + 0.05;
     if (!there) {
-      const go = Math.min(left, speed * dt);
+      const go = Math.min(left, f.speed * dt);
       if (left > 1e-3) {
         f.x += ((goal.x - f.x) / left) * go;
         f.z += ((goal.z - f.z) / left) * go;
         if (Math.abs(goal.x - f.x) > 0.02) f.facing = goal.x > f.x ? 1 : -1;
       }
-      f.phase += go / HOP_LENGTH;
+      f.phase += dt * HOP_RATE;
       return;
     }
     // Arrived: finish the hop in the air, then sit.
+    this.finishHop(f, dt);
+  }
+
+  /** Carries the current hop on to the ground at the steady cadence; true once landed (phase 0). */
+  private landHop(f: Follower, dt: number): boolean {
     const next = Math.ceil(f.phase - 1e-6);
-    f.phase = Math.min(next, f.phase + (speed * dt) / HOP_LENGTH);
-    if (f.phase >= next - 1e-6) {
-      f.phase = 0;
-      f.state = 'idle';
+    f.phase = Math.min(next, f.phase + dt * HOP_RATE);
+    if (f.phase < next - 1e-6) return false;
+    f.phase = 0;
+    return true;
+  }
+
+  /** Lands the current hop; true once it is on the ground and sitting. */
+  private finishHop(f: Follower, dt: number): boolean {
+    if (!this.landHop(f, dt)) return false;
+    f.speed = 0;
+    f.state = 'idle';
+    return true;
+  }
+
+  private startAssist(f: Follower, node: { nodeId: string; x: number; z: number }, remote: boolean) {
+    this.stopAssist(f);
+    // Stay on the side of the owner the pet already is, so it never hops through them.
+    const ox = f.ownerAt.x - node.x;
+    const oz = f.ownerAt.z - node.z;
+    const cross = ox * (f.z - node.z) - oz * (f.x - node.x);
+    f.assist = {
+      nodeId: node.nodeId, nodeX: node.x, nodeZ: node.z, side: cross >= 0 ? 1 : -1, phase: 'approach', t: 0,
+      rest: PET_GATHER_FIRST_DELAY_SEC, remote, pending: 0, hold: REMOTE_ASSIST_HOLD_SEC,
+    };
+    f.state = 'assisting';
+  }
+
+  /** Drops any help at once (a headbutt under way never lands) and goes back to following. */
+  private stopAssist(f: Follower) {
+    if (!f.assist) return;
+    f.assist = null;
+    f.pose = null;
+    f.mesh.rotation.z = 0;
+    f.state = 'idle';
+    f.speed = 0;
+  }
+
+  /** The spot by the node: beside the owner, round the node toward the pet's side, PERCH_DIST from its centre. */
+  private perchOf(a: Assist, owner: { x: number; z: number }): { x: number; z: number } {
+    let ux = owner.x - a.nodeX;
+    let uz = owner.z - a.nodeZ;
+    const len = Math.hypot(ux, uz);
+    if (len < 1e-3) {
+      ux = 1;
+      uz = 0;
+    } else {
+      ux /= len;
+      uz /= len;
     }
+    const ang = PERCH_ANGLE * a.side;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    return { x: a.nodeX + (ux * c - uz * s) * PERCH_DIST, z: a.nodeZ + (ux * s + uz * c) * PERCH_DIST };
+  }
+
+  private stepAssist(f: Follower, a: Assist, owner: PetOwner, dt: number) {
+    const perch = this.perchOf(a, owner);
+    const toNodeX = a.nodeX - perch.x;
+    const toNodeZ = a.nodeZ - perch.z;
+    const toNodeLen = Math.hypot(toNodeX, toNodeZ) || 1;
+    const dirX = toNodeX / toNodeLen;
+    const dirZ = toNodeZ / toNodeLen;
+    const faceNode = () => {
+      if (Math.abs(a.nodeX - f.x) > 0.02) f.facing = a.nodeX > f.x ? 1 : -1;
+    };
+
+    if (a.phase === 'approach') {
+      f.pose = null;
+      const left = Math.hypot(perch.x - f.x, perch.z - f.z);
+      if (left > 0.04) {
+        f.speed = stepPetFollowSpeed(f.speed, petFollowTargetSpeed(left + PET_FOLLOW_STOP_DIST), dt);
+        const go = Math.min(left, Math.max(0.6, f.speed) * dt);
+        f.x += ((perch.x - f.x) / left) * go;
+        f.z += ((perch.z - f.z) / left) * go;
+        if (Math.abs(perch.x - f.x) > 0.02) f.facing = perch.x > f.x ? 1 : -1;
+        f.phase += dt * HOP_RATE;
+        return;
+      }
+      f.x = perch.x;
+      f.z = perch.z;
+      if (!this.finishHop(f, dt)) return;
+      f.state = 'assisting';
+      a.phase = 'ready';
+      a.t = 0;
+      faceNode();
+      return;
+    }
+
+    // At the spot: the pet keeps to it even if the owner shifts a little.
+    const at = (offset: number) => {
+      f.x = perch.x + dirX * offset;
+      f.z = perch.z + dirZ * offset;
+    };
+    a.t += dt;
+    if (a.phase === 'ready') {
+      f.pose = null;
+      at(0);
+      faceNode();
+      const go = a.remote ? a.pending > 0 : (a.rest -= dt) <= 0;
+      if (!go) return;
+      if (a.remote) a.pending--;
+      a.phase = 'windup';
+      a.t = 0;
+      return;
+    }
+    if (a.phase === 'windup') {
+      const k = clamp01(a.t / WINDUP_SEC);
+      at(-WINDUP_BACK * easeOut(k));
+      f.pose = { lift: 0, squash: 0.16 * k, lean: WINDUP_TILT * k };
+      if (a.t < WINDUP_SEC) return;
+      a.phase = 'lunge';
+      a.t = 0;
+      return;
+    }
+    if (a.phase === 'lunge') {
+      const k = clamp01(a.t / LUNGE_SEC);
+      at(-WINDUP_BACK + (WINDUP_BACK + LUNGE_REACH) * easeIn(k));
+      f.pose = { lift: Math.sin(k * Math.PI) * LUNGE_HOP, squash: -0.05, lean: -LUNGE_TILT * Math.min(1, k * 1.6) };
+      if (a.t < LUNGE_SEC) return;
+      // Impact.
+      f.happy = Math.max(f.happy, BUMP_HAPPY_SEC);
+      a.phase = 'recoil';
+      a.t = 0;
+      if (!a.remote) this.o.onAssistImpact?.(a.nodeId);
+      return;
+    }
+    // Recoil: a little hop back to the spot, straightening up.
+    const k = clamp01(a.t / RECOIL_SEC);
+    at(LUNGE_REACH * (1 - easeOut(k)));
+    f.pose = { lift: Math.sin(k * Math.PI) * HOP_HEIGHT * 0.55, squash: 0, lean: -LUNGE_TILT * (1 - k) };
+    if (a.t < RECOIL_SEC) return;
+    f.pose = null;
+    f.phase = 0;
+    a.phase = 'ready';
+    a.t = 0;
+    a.rest = BUMP_REST_SEC;
   }
 
   private draw(f: Follower, visible: boolean, dt: number) {
@@ -232,17 +464,30 @@ export class PetFollowerController {
       this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.95, f.z, 1, 0.24);
     }
     f.mesh.geometry = this.frames.get(f.pet.species, f.pet.color, happy, true);
-    const lift = f.state === 'hopping' || f.phase > 0 ? Math.abs(Math.sin(f.phase * Math.PI)) : 0;
-    // Squashed on the ground between hops, stretched in the air.
-    const moving = f.state === 'hopping';
-    const squash = moving ? (1 - lift) * 0.12 : 0;
-    const stretch = moving ? lift * 0.06 : 0;
+    const moving = f.state === 'hopping' || f.assist?.phase === 'approach';
+    let liftM: number;
+    let squash: number;
+    let stretch: number;
+    if (f.pose) {
+      liftM = f.pose.lift;
+      squash = f.pose.squash;
+      stretch = 0;
+      // + leans back from the node, - into it; the sprite's facing decides which way that is.
+      f.mesh.rotation.z = f.pose.lean * f.facing;
+    } else {
+      const lift = moving || f.phase > 0 ? Math.abs(Math.sin(f.phase * Math.PI)) : 0;
+      liftM = lift * HOP_HEIGHT;
+      // Squashed on the ground between hops, stretched in the air.
+      squash = moving ? (1 - lift) * 0.12 : 0;
+      stretch = moving ? lift * 0.06 : 0;
+      f.mesh.rotation.z = 0;
+    }
     const w = petWidth(f.pet.species) * f.facing * (1 + squash * 0.7);
     const h = f.height * (1 - squash + stretch);
     const y = this.o.ground(f.x, f.z);
-    f.mesh.position.set(f.x, y + lift * HOP_HEIGHT, f.z);
+    f.mesh.position.set(f.x, y + liftM, f.z);
     f.mesh.scale.set(w, h, 1);
-    const s = petWidth(f.pet.species) * 0.42 * (1 - lift * 0.35);
+    const s = petWidth(f.pet.species) * 0.42 * (1 - Math.min(1, liftM / HOP_HEIGHT) * 0.35);
     f.shadow.position.set(f.x, y + 0.015, f.z + 0.02);
     f.shadow.scale.set(s, 1, s * 0.5);
   }
@@ -268,9 +513,12 @@ export class PetFollowerController {
   /** The player of this page, whose pet is always named. */
   selfIdHint = '';
 
-  /** Where pets stand, for the minimap or tests. */
-  positions(): Array<{ ownerId: string; x: number; z: number; hopping: boolean }> {
-    return [...this.followers.values()].map((f) => ({ ownerId: f.ownerId, x: f.x, z: f.z, hopping: f.state === 'hopping' }));
+  /** Where pets stand (y as last drawn, lift above the ground), for the minimap or tests. */
+  positions(): Array<{ ownerId: string; x: number; y: number; z: number; lift: number; hopping: boolean; assisting: boolean }> {
+    return [...this.followers.values()].map((f) => ({
+      ownerId: f.ownerId, x: f.x, y: f.mesh.position.y, z: f.z, lift: f.mesh.position.y - this.o.ground(f.x, f.z),
+      hopping: f.state === 'hopping' || f.assist?.phase === 'approach', assisting: f.assist !== null,
+    }));
   }
 
   dispose() {

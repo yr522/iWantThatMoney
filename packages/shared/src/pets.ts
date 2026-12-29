@@ -33,6 +33,62 @@ export const PET_STROKE_NEED = 5;
 /** Ground a wild pet covers with one hop (metres). */
 export const PET_HOP_LENGTH = 0.55;
 
+/**
+ * Following speed (m/s) by distance to the owner. Slower than a walking owner (4.5 m/s) close by, so the pet falls
+ * a little behind, then it speeds up the farther it is and slows down again as it closes in. A running owner
+ * (7.4 m/s) is caught at about 6 m.
+ */
+export const PET_FOLLOW_SPEED = {
+  /** At PET_FOLLOW_STOP_DIST… */
+  near: 2.15,
+  /** …up to this at `cruiseDist`… */
+  cruise: 2.75,
+  cruiseDist: 2.4,
+  /** …then easing in up to this at `burstDist`… */
+  burst: 8.8,
+  burstDist: 6.5,
+  /** …and on to this at `maxDist` and beyond. */
+  max: 9.8,
+  maxDist: 8,
+} as const;
+/** How fast the pet's speed changes toward its target (m/s per second): up, and down. */
+export const PET_FOLLOW_ACCEL = 4.2;
+export const PET_FOLLOW_DECEL = 5.8;
+
+const smooth01 = (t: number) => {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+};
+
+/** The speed (m/s) a following pet wants at `dist` metres from its owner. Continuous and never falling with distance. */
+export function petFollowTargetSpeed(dist: number): number {
+  const s = PET_FOLLOW_SPEED;
+  const d = Number.isFinite(dist) ? Math.max(0, dist) : 0;
+  if (d <= s.cruiseDist) return s.near + (s.cruise - s.near) * smooth01((d - PET_FOLLOW_STOP_DIST) / (s.cruiseDist - PET_FOLLOW_STOP_DIST));
+  if (d <= s.burstDist) {
+    const t = (d - s.cruiseDist) / (s.burstDist - s.cruiseDist);
+    return s.cruise + (s.burst - s.cruise) * t * t;
+  }
+  return s.burst + (s.max - s.burst) * smooth01((d - s.burstDist) / (s.maxDist - s.burstDist));
+}
+
+/** One frame of the pet's speed moving toward `target`, at PET_FOLLOW_ACCEL up and PET_FOLLOW_DECEL down. */
+export function stepPetFollowSpeed(current: number, target: number, dt: number): number {
+  const step = Math.max(0, dt);
+  return target >= current ? Math.min(target, current + PET_FOLLOW_ACCEL * step) : Math.max(target, current - PET_FOLLOW_DECEL * step);
+}
+
+/** Gathering help (mine and lumber yard only): fixed damage per headbutt, credited to the owner. */
+export const PET_GATHER_DAMAGE = 3;
+/** Seconds between two headbutts; slower than any player swing (0.65–0.75 s). */
+export const PET_GATHER_INTERVAL_SEC = 1.45;
+/** Pause after the pet reaches its spot by the node before the first headbutt. */
+export const PET_GATHER_FIRST_DELAY_SEC = 0.55;
+/** Share of the interval the server makes a pet wait between two headbutts (network jitter). */
+export const PET_GATHER_COOLDOWN_SHARE = 0.85;
+/** The server takes a headbutt only while its owner hit the same node themselves this recently. */
+export const PET_GATHER_OWNER_ACTIVE_SEC = 3;
+
 export interface PetColorDef {
   name: string;
   hex: string;

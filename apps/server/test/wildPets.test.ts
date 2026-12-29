@@ -3,8 +3,9 @@ import { after, before, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
-  FIELD_MAPS, PET_HOLD_TTL_MS, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, floorIndexAt, sampleWildPetPosition,
-  type FieldMapDef, type WildPetState,
+  FIELD_MAPS, PET_GATHER_DAMAGE, PET_HOLD_TTL_MS, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, findFieldPath,
+  floorIndexAt, getFieldMaxMoveSpeed, sampleWildPetPosition,
+  type FieldMapDef, type GatherNodeState, type WildPetState,
 } from '@moratorium/shared';
 import { issueInvites } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
@@ -315,6 +316,89 @@ describe('stored pets', () => {
     const out = await call('/api/character/delete', { characterId: a.id, nickname: a.name }, a.cookie);
     assert.equal(out.status, 200, JSON.stringify(out.body));
     assert.equal((await server.db.select().from(characterPets).where(eq(characterPets.characterId, a.id))).length, 0);
+  });
+
+  /** Joins the mine on `channel`, walks to the nearest node it can reach and returns a way to talk there. */
+  const walkToNode = async (who: { cookie: string; playId: string }, channel: number) => {
+    const mine = FIELD_MAPS.solaris_mine as FieldMapDef;
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${server.port}/plaza?play=${who.playId}&room=0&channel=${channel}&fieldMode=25d&field=solaris_mine&mapVer=${mine.version}`,
+      { headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie: who.cookie, 'x-moratorium-client-ip': `10.1.3.${++ip}` } },
+    );
+    const got: any[] = [];
+    ws.on('message', (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once('open', r));
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const waitFor = async (pred: (m: any) => boolean, ms = 3000) => {
+      for (const end = Date.now() + ms; Date.now() < end && !got.some(pred); ) await sleep(20);
+      return got.find(pred);
+    };
+    const welcome = await waitFor((m) => m.type === 'welcome');
+    assert.equal(welcome?.fieldId, 'solaris_mine');
+    const sync = await waitFor((m) => m.type === 'gather_sync');
+    assert.ok(sync?.nodes.length, 'the mine has nodes');
+    const u = mine.units;
+    const from = { x: (welcome.self?.x ?? mine.spawns.default.x) / u, z: (welcome.self?.y ?? mine.spawns.default.z) / u };
+    const reach = mine.mining!.interactRangeWorld;
+    const routes = (sync.nodes as GatherNodeState[])
+      .map((node) => ({ node, path: findFieldPath(mine, from, { x: node.xWorld, z: node.zWorld }) }))
+      .filter((r): r is { node: GatherNodeState; path: { x: number; z: number }[] } => {
+        const end = r.path?.at(-1);
+        return !!end && Math.hypot(end.x - r.node.xWorld, end.z - r.node.zWorld) <= reach;
+      })
+      .map((r) => ({ ...r, len: r.path.reduce((sum, p, i, all) => sum + Math.hypot(p.x - (i ? all[i - 1].x : from.x), p.z - (i ? all[i - 1].z : from.z)), 0) }))
+      .sort((a, b) => a.len - b.len);
+    assert.ok(routes.length, 'a node can be walked to');
+    const { node, path } = routes[0];
+    // Walk the route at a safe pace, in steps the server accepts.
+    const stepM = getFieldMaxMoveSpeed(mine) * 0.8 * 0.1;
+    let seq = 0;
+    let at = from;
+    for (const corner of path) {
+      for (;;) {
+        const d = Math.hypot(corner.x - at.x, corner.z - at.z);
+        const k = d <= stepM ? 1 : stepM / d;
+        at = { x: at.x + (corner.x - at.x) * k, z: at.z + (corner.z - at.z) * k };
+        ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(at.x * u), y: Math.round(at.z * u), facing: 1, moving: true }));
+        await sleep(100);
+        if (k === 1) break;
+      }
+    }
+    ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(at.x * u), y: Math.round(at.z * u), facing: 1, moving: false }));
+    await sleep(150);
+    assert.equal(got.filter((m) => m.type === 'pos_correct').length, 0, JSON.stringify(got.filter((m) => m.type === 'pos_correct')));
+    return { ws, got, node, waitFor, sleep };
+  };
+
+  it('lets only a player who keeps a pet send its headbutts, on the node they gather', async () => {
+    const owner = await player('펫광부');
+    await insertTamedPet(server.db, owner.id, owner.playId, { species: 'squirrel', color: 'gray' });
+    const plain = await player('맨손광부');
+    const [a, b] = await Promise.all([walkToNode(owner, 1), walkToNode(plain, 2)]);
+    try {
+      const hitsBy = (c: typeof a, id: string, pet: boolean) => c.got.filter((m) => m.type === 'gather_node_hit' && m.playerId === id && !!m.petAssist === pet);
+      // A headbutt before the owner swung is refused: there is nothing it helps with.
+      a.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: a.node.id }));
+      await a.sleep(200);
+      assert.equal(hitsBy(a, owner.id, true).length, 0);
+      for (const [c, id] of [[a, owner.id], [b, plain.id]] as const) {
+        c.ws.send(JSON.stringify({ type: 'gather_hit', fieldId: 'solaris_mine', nodeId: c.node.id, grade: 'ok' }));
+        assert.ok(await c.waitFor((m) => m.type === 'gather_node_hit' && m.playerId === id), 'own swing lands');
+        c.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: c.node.id }));
+      }
+      const petHit = await a.waitFor((m) => m.type === 'gather_node_hit' && m.playerId === owner.id && m.petAssist === true);
+      assert.ok(petHit, 'the pet owner’s headbutt lands');
+      assert.equal(petHit.damage, PET_GATHER_DAMAGE);
+      await b.sleep(300);
+      assert.equal(hitsBy(b, plain.id, true).length, 0, 'a player without a pet gets no headbutt');
+      // Spamming headbutts gets no more than the cooldown allows.
+      for (let i = 0; i < 5; i++) a.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: a.node.id }));
+      await a.sleep(300);
+      assert.equal(hitsBy(a, owner.id, true).length, 1);
+    } finally {
+      a.ws.terminate();
+      b.ws.terminate();
+    }
   });
 
   it('shows the wild squirrels of the lumber yard and refuses a hold from too far away', async () => {

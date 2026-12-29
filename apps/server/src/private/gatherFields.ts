@@ -1,12 +1,15 @@
 /**
  * Shared gather nodes (mining / logging) per channel and field, kept in memory only (no database).
  * Everyone in the same channel sees the same nodes. Damage is derived here from the player's licence level and the
- * reported timing grade; whoever dealt the most damage to a node earns its loot.
+ * reported timing grade; whoever dealt the most damage to a node earns its loot. A player's pet adds small
+ * headbutts to the node its owner is gathering (docs/40-pets.md), credited to the owner.
  */
 import {
-  FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, applyOreNodeHit, decodeFieldCoord, gatherPowerForLifeLevel,
-  isGatherTimingGrade, rollGatherNodeDrops, spawnRandomGatherNodesWorld,
-  type FieldMapDef, type GatherActivity, type GatherNodeState, type GatherNodeTier, type GatherTimingGrade, type MineDropItem,
+  FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, PET_GATHER_COOLDOWN_SHARE, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC,
+  PET_GATHER_OWNER_ACTIVE_SEC, applyOreNodeHit, decodeFieldCoord, gatherPowerForLifeLevel, isGatherTimingGrade,
+  rollGatherNodeDrops, spawnRandomGatherNodesWorld,
+  type FieldMapDef, type FieldMiningConfig, type GatherActivity, type GatherNodeState, type GatherNodeTier, type GatherTimingGrade,
+  type MineDropItem,
 } from '@moratorium/shared';
 
 export type GatherFieldId = 'solaris_mine' | 'solaris_lumber';
@@ -26,6 +29,10 @@ interface Room {
   nodes: Map<string, ServerNode>;
   respawns: number[];
   lastHitAt: Map<string, number>;
+  /** The node each player's last accepted own hit landed on: their pet helps only there. */
+  lastHitNode: Map<string, string>;
+  /** Last accepted pet headbutt per owner. */
+  lastPetHitAt: Map<string, number>;
   seq: number;
 }
 
@@ -47,6 +54,8 @@ export function pickGatherWinner(
 
 export interface GatherHit {
   nodeId: string; playerId: string; playerName: string; grade: GatherTimingGrade; damage: number; hp: number; maxHp: number;
+  /** A pet's headbutt, credited to its owner. */
+  petAssist?: boolean;
 }
 export interface GatherBreak {
   nodeId: string; tier: GatherNodeTier; xWorld: number; zWorld: number;
@@ -54,13 +63,19 @@ export interface GatherBreak {
   drops: MineDropItem[]; lifeExp: number;
 }
 export type GatherHitResult =
-  | { ok: false; reason: 'no_field' | 'no_node' | 'range' | 'cooldown' }
+  | { ok: false; reason: 'no_field' | 'no_node' | 'range' | 'cooldown' | 'not_gathering' }
   | { ok: true; hit: GatherHit; broken: GatherBreak | null };
 
 export interface GatherFieldsOptions { rng?: () => number; maps?: Partial<Record<GatherFieldId, FieldMapDef>> }
 
+/** Drops hit records older than 10 s once a room holds many. */
+const STALE_HIT_MS = 10_000;
+const MAX_HIT_RECORDS = 256;
+
 export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOptions = {}) {
   const rooms = new Map<string, Room>();
+  /** The room each player's pet may help in (where their last own hit landed); one per player at most. */
+  const gatheringIn = new Map<string, Room>();
   const mapOf = (fieldId: GatherFieldId): FieldMapDef => maps?.[fieldId] ?? FIELD_MAPS[fieldId];
   const keyOf = (channel: number, fieldId: GatherFieldId) => `${channel}:${fieldId}`;
   const toWire = (n: ServerNode): GatherNodeState => ({ id: n.id, tier: n.tier, xWorld: n.xWorld, zWorld: n.zWorld, hp: n.hp, maxHp: n.maxHp });
@@ -83,12 +98,72 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
     const key = keyOf(channel, fieldId);
     let room = rooms.get(key);
     if (!room) {
-      room = { nodes: new Map(), respawns: [], lastHitAt: new Map(), seq: 0 };
+      room = { nodes: new Map(), respawns: [], lastHitAt: new Map(), lastHitNode: new Map(), lastPetHitAt: new Map(), seq: 0 };
       rooms.set(key, room);
       const placed = spawnInto(room, fieldId, cfg.maxNodes);
       for (let i = placed.length; i < cfg.maxNodes; i++) room.respawns.push(nowMs + cfg.respawnRetrySec * 1000);
     }
     return room;
+  }
+
+  type Reached = { ok: true; cfg: FieldMiningConfig; room: Room; node: ServerNode };
+  /** The node, when it is there and the player stands within reach of it. */
+  function reachableNode(
+    channel: number, fieldId: GatherFieldId, playerPosWorld: { x: number; z: number }, nodeId: string, nowMs: number,
+  ): Reached | { ok: false; reason: 'no_field' | 'no_node' | 'range' } {
+    const cfg = mapOf(fieldId).mining;
+    const room = roomOf(channel, fieldId, nowMs);
+    if (!cfg || !room) return { ok: false, reason: 'no_field' };
+    const node = room.nodes.get(nodeId);
+    if (!node) return { ok: false, reason: 'no_node' };
+    if (!Number.isFinite(playerPosWorld.x) || !Number.isFinite(playerPosWorld.z)
+      || Math.hypot(playerPosWorld.x - node.xWorld, playerPosWorld.z - node.zWorld) > cfg.interactRangeWorld + RANGE_SLACK_WORLD) {
+      return { ok: false, reason: 'range' };
+    }
+    return { ok: true, cfg, room, node };
+  }
+
+  /** Stale records go once there are many; `also` loses the same players. */
+  function prune(times: Map<string, number>, nowMs: number, also?: Map<string, unknown>) {
+    if (times.size <= MAX_HIT_RECORDS) return;
+    for (const [id, at] of times) {
+      if (nowMs - at <= STALE_HIT_MS) continue;
+      times.delete(id);
+      also?.delete(id);
+    }
+  }
+
+  /** Deals the damage, credits it to the player and, when the node breaks, picks the winner and rolls the loot. */
+  function land(
+    { cfg, room, node }: Reached, playerId: string, playerName: string, lifeLevel: number, power: number,
+    grade: GatherTimingGrade, petAssist: boolean, nowMs: number, isPresent: (id: string) => boolean,
+  ): GatherHitResult {
+    const { next, dealt, broken } = applyOreNodeHit(node, power);
+    node.hp = next.hp;
+    const prior = node.contributions.get(playerId);
+    if (prior) {
+      prior.damage += dealt;
+      prior.lifeLevel = lifeLevel;
+      prior.name = playerName;
+    } else if (node.contributions.size < MAX_CONTRIBUTORS) {
+      node.contributions.set(playerId, { damage: dealt, firstHitAt: nowMs, lifeLevel, name: playerName });
+    }
+    const hit: GatherHit = { nodeId: node.id, playerId, playerName, grade, damage: dealt, hp: node.hp, maxHp: node.maxHp };
+    if (petAssist) hit.petAssist = true;
+    if (!broken) return { ok: true, hit, broken: null };
+
+    const winner = pickGatherWinner(node.contributions, isPresent);
+    const loot = rollGatherNodeDrops(node.tier, winner?.[1].lifeLevel ?? lifeLevel, rng);
+    room.nodes.delete(node.id);
+    room.respawns.push(nowMs + cfg.respawnSec * 1000);
+    return {
+      ok: true,
+      hit,
+      broken: {
+        nodeId: node.id, tier: node.tier, xWorld: node.xWorld, zWorld: node.zWorld, activity: cfg.activity ?? 'mining',
+        winnerId: winner?.[0] ?? null, winnerName: winner?.[1].name ?? null, drops: loot.drops, lifeExp: loot.lifeExp,
+      },
+    };
   }
 
   return {
@@ -103,51 +178,56 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
       playerPosWorld: { x: number; z: number }, nodeId: string, grade: unknown, nowMs: number,
       isPresent: (id: string) => boolean = () => true,
     ): GatherHitResult {
-      const map = mapOf(fieldId);
-      const cfg = map.mining;
-      const room = roomOf(channel, fieldId, nowMs);
-      if (!cfg || !room) return { ok: false, reason: 'no_field' };
-      const node = room.nodes.get(nodeId);
-      if (!node) return { ok: false, reason: 'no_node' };
-      if (!Number.isFinite(playerPosWorld.x) || !Number.isFinite(playerPosWorld.z)
-        || Math.hypot(playerPosWorld.x - node.xWorld, playerPosWorld.z - node.zWorld) > cfg.interactRangeWorld + RANGE_SLACK_WORLD) {
-        return { ok: false, reason: 'range' };
-      }
-      const def = GATHER_NODES[node.tier];
+      const found = reachableNode(channel, fieldId, playerPosWorld, nodeId, nowMs);
+      if (!found.ok) return found;
+      const { room, node } = found;
       const last = room.lastHitAt.get(playerId);
-      if (last !== undefined && nowMs - last < def.swingIntervalSec * COOLDOWN_SHARE * 1000) return { ok: false, reason: 'cooldown' };
+      if (last !== undefined && nowMs - last < GATHER_NODES[node.tier].swingIntervalSec * COOLDOWN_SHARE * 1000) return { ok: false, reason: 'cooldown' };
       room.lastHitAt.set(playerId, nowMs);
-      if (room.lastHitAt.size > 256) {
-        for (const [id, at] of room.lastHitAt) if (nowMs - at > 10_000) room.lastHitAt.delete(id);
-      }
+      const before = gatheringIn.get(playerId);
+      if (before && before !== room) before.lastHitNode.delete(playerId);
+      room.lastHitNode.set(playerId, nodeId);
+      gatheringIn.set(playerId, room);
+      prune(room.lastHitAt, nowMs, room.lastHitNode);
 
       const safeGrade: GatherTimingGrade = isGatherTimingGrade(grade) ? grade : 'ok';
       const power = gatherPowerForLifeLevel(lifeLevel) * GATHER_TIMING_MULT[safeGrade];
-      const { next, dealt, broken } = applyOreNodeHit(node, power);
-      node.hp = next.hp;
-      const prior = node.contributions.get(playerId);
-      if (prior) {
-        prior.damage += dealt;
-        prior.lifeLevel = lifeLevel;
-        prior.name = playerName;
-      } else if (node.contributions.size < MAX_CONTRIBUTORS) {
-        node.contributions.set(playerId, { damage: dealt, firstHitAt: nowMs, lifeLevel, name: playerName });
-      }
-      const hit: GatherHit = { nodeId, playerId, playerName, grade: safeGrade, damage: dealt, hp: node.hp, maxHp: node.maxHp };
-      if (!broken) return { ok: true, hit, broken: null };
+      return land(found, playerId, playerName, lifeLevel, power, safeGrade, false, nowMs, isPresent);
+    },
 
-      const winner = pickGatherWinner(node.contributions, isPresent);
-      const loot = rollGatherNodeDrops(node.tier, winner?.[1].lifeLevel ?? lifeLevel, rng);
-      room.nodes.delete(nodeId);
-      room.respawns.push(nowMs + cfg.respawnSec * 1000);
-      return {
-        ok: true,
-        hit,
-        broken: {
-          nodeId, tier: node.tier, xWorld: node.xWorld, zWorld: node.zWorld, activity: cfg.activity ?? 'mining',
-          winnerId: winner?.[0] ?? null, winnerName: winner?.[1].name ?? null, drops: loot.drops, lifeExp: loot.lifeExp,
-        },
-      };
+    /**
+     * The owner's pet headbutts the node its owner is gathering: PET_GATHER_DAMAGE, credited to the owner. Only within
+     * the owner's reach, only on the node their own last hit landed on less than PET_GATHER_OWNER_ACTIVE_SEC ago, and
+     * at most once per PET_GATHER_INTERVAL_SEC × PET_GATHER_COOLDOWN_SHARE. The caller checks that they keep a pet.
+     */
+    hitNodeByPet(
+      channel: number, fieldId: GatherFieldId, playerId: string, playerName: string, lifeLevel: number,
+      playerPosWorld: { x: number; z: number }, nodeId: string, nowMs: number,
+      isPresent: (id: string) => boolean = () => true,
+    ): GatherHitResult {
+      const found = reachableNode(channel, fieldId, playerPosWorld, nodeId, nowMs);
+      if (!found.ok) return found;
+      const { room } = found;
+      const own = room.lastHitAt.get(playerId);
+      if (own === undefined || room.lastHitNode.get(playerId) !== nodeId || nowMs - own > PET_GATHER_OWNER_ACTIVE_SEC * 1000) {
+        return { ok: false, reason: 'not_gathering' };
+      }
+      const last = room.lastPetHitAt.get(playerId);
+      if (last !== undefined && nowMs - last < PET_GATHER_INTERVAL_SEC * PET_GATHER_COOLDOWN_SHARE * 1000) return { ok: false, reason: 'cooldown' };
+      room.lastPetHitAt.set(playerId, nowMs);
+      prune(room.lastPetHitAt, nowMs);
+      return land(found, playerId, playerName, lifeLevel, PET_GATHER_DAMAGE, 'ok', true, nowMs, isPresent);
+    },
+
+    /**
+     * The player stopped gathering (moved, changed field, channel or floor, or left): their pet gets no more help
+     * at once, instead of up to PET_GATHER_OWNER_ACTIVE_SEC later. Their swing cooldown stays.
+     */
+    clearActiveGather(playerId: string) {
+      const room = gatheringIn.get(playerId);
+      if (!room) return;
+      room.lastHitNode.delete(playerId);
+      gatheringIn.delete(playerId);
     },
 
     /** Grows the nodes whose time has come. A crowded field retries after `respawnRetrySec`. */

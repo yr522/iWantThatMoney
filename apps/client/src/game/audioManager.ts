@@ -217,6 +217,8 @@ class AudioManager {
   public playHeal() { this.play('heal'); }
   public playHit() { this.play('hit'); }
   public playThud(strength=1) { this.play('thud',strength); }
+  /** A pet's little headbutt while gathering: a soft, higher thud. */
+  public playPetBump() { this.play('thud',0.45,1.35); }
   public playCoin() { this.play('coin'); }
   public playMineHit() { this.play('pick'); }
   public playMineBreak() { this.play('stone'); }

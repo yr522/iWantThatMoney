@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, gatherPowerForLifeLevel } from '@moratorium/shared';
+import {
+  FIELD_MAPS, GATHER_NODES, GATHER_TIMING_MULT, PET_GATHER_COOLDOWN_SHARE, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC, PET_GATHER_OWNER_ACTIVE_SEC,
+  gatherPowerForLifeLevel,
+} from '@moratorium/shared';
 import { createGatherFields, pickGatherWinner, type GatherFieldId } from '../src/private/gatherFields.js';
 
 const FIELD: GatherFieldId = 'solaris_mine';
@@ -136,4 +139,107 @@ test('a broken node is told once and grows back after the respawn time, in the s
   assert.equal(fields.getSnapshot(1, FIELD, t).some((n) => n.id === born[0].node.id), true);
   // Nothing more is due, and another channel is untouched.
   assert.deepEqual(fields.tickRespawns(t + cfg.respawnSec * 1000 + 2), []);
+});
+
+test('a pet headbutt deals PET_GATHER_DAMAGE, credited to its owner, only on the node they are gathering', () => {
+  const { fields, node, near } = setup();
+  // No own hit yet: the pet has nothing to help with.
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 0), { ok: false, reason: 'not_gathering' });
+  const own = fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 0);
+  assert.ok(own.ok);
+  const r = fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 300);
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok || !own.ok) return;
+  assert.equal(r.hit.damage, PET_GATHER_DAMAGE);
+  assert.equal(r.hit.petAssist, true);
+  assert.equal(r.hit.playerId, 'p1');
+  assert.equal(r.hit.hp, own.hit.hp - PET_GATHER_DAMAGE);
+  // Someone else who never hit this node gets no pet help on it.
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p2', 'B', 1, near, node.id, 300), { ok: false, reason: 'not_gathering' });
+  // Long after the owner stopped swinging, neither.
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, PET_GATHER_OWNER_ACTIVE_SEC * 1000 + 1), { ok: false, reason: 'not_gathering' });
+});
+
+test('pet headbutts wait out their cooldown, need the owner in reach and stop on another node', () => {
+  const { fields, node, near } = setup();
+  const other = fields.getSnapshot(1, FIELD, 0).find((n) => n.id !== node.id)!;
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 0).ok);
+  assert.ok(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 100).ok);
+  const gap = PET_GATHER_INTERVAL_SEC * PET_GATHER_COOLDOWN_SHARE * 1000;
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 100 + gap - 1), { ok: false, reason: 'cooldown' });
+  assert.ok(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 100 + gap).ok);
+  const far = { x: node.xWorld + cfg.interactRangeWorld + 2, z: node.zWorld };
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, far, node.id, 5000), { ok: false, reason: 'range' });
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, 'nope', 5000), { ok: false, reason: 'no_node' });
+  // The owner moved on to another node: the old one gets no more help.
+  const nearOther = { x: other.xWorld, z: other.zWorld };
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, nearOther, other.id, 'ok', 6000).ok);
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 6100), { ok: false, reason: 'not_gathering' });
+  assert.ok(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, nearOther, other.id, 6100).ok);
+});
+
+test('pet damage counts toward its owner winning the node, and a pet headbutt can break it', () => {
+  const { fields, node, near } = setup();
+  const power = gatherPowerForLifeLevel(1);
+  let hp = node.hp;
+  let lastOwn = -Infinity;
+  let lastPet = -Infinity;
+  // A swings only while a swing cannot break the node, their pet joins in between, and the pet finishes it.
+  for (let t = 0; t < 60_000; t += 250) {
+    if (hp > power && t - lastOwn >= 2000) {
+      const a = fields.hitNode(1, FIELD, 'A', 'A', 1, near, node.id, 'ok', t);
+      assert.ok(a.ok && !a.broken);
+      if (a.ok) hp = a.hit.hp;
+      lastOwn = t;
+    }
+    if (t - lastPet < 1250 || t - lastOwn > 2900) continue;
+    const pet = fields.hitNodeByPet(1, FIELD, 'A', 'A', 1, near, node.id, t);
+    assert.ok(pet.ok, JSON.stringify(pet));
+    if (!pet.ok) return;
+    lastPet = t;
+    assert.equal(pet.hit.damage, Math.min(PET_GATHER_DAMAGE, hp));
+    hp = pet.hit.hp;
+    if (pet.broken) {
+      assert.equal(pet.hit.petAssist, true);
+      assert.equal(hp, 0);
+      assert.equal(pet.broken.winnerId, 'A');
+      assert.ok(pet.broken.lifeExp > 0);
+      assert.equal(fields.getSnapshot(1, FIELD, t).some((n) => n.id === node.id), false);
+      return;
+    }
+  }
+  assert.fail('never broke');
+});
+
+test('the owner whose pet helped wins over someone who swung as often', () => {
+  const { fields, node, near } = setup();
+  for (let t = 0; t < 400_000; t += 2000) {
+    for (const [who, at] of [['A', t], ['B', t + 700]] as const) {
+      const r = fields.hitNode(1, FIELD, who, who, 1, near, node.id, 'ok', at);
+      assert.ok(r.ok);
+      if (r.ok && r.broken) return assert.equal(r.broken.winnerId, 'A');
+    }
+    const pet = fields.hitNodeByPet(1, FIELD, 'A', 'A', 1, near, node.id, t + 1400);
+    assert.ok(pet.ok);
+    if (pet.ok && pet.broken) return assert.equal(pet.broken.winnerId, 'A');
+  }
+  assert.fail('never broke');
+});
+
+test('clearActiveGather ends pet help at once, before PET_GATHER_OWNER_ACTIVE_SEC, and keeps the swing cooldown', () => {
+  const { fields, node, near } = setup();
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 0).ok);
+  assert.ok(fields.hitNodeByPet(1, FIELD, 'p2', 'B', 1, near, node.id, 0).ok === false);
+  fields.clearActiveGather('p1');
+  // Well inside the owner-active window, the pet no longer helps.
+  assert.ok(300 < PET_GATHER_OWNER_ACTIVE_SEC * 1000);
+  assert.deepEqual(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, 300), { ok: false, reason: 'not_gathering' });
+  // Clearing is no way round the swing cooldown.
+  assert.deepEqual(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', 1), { ok: false, reason: 'cooldown' });
+  // Clearing someone who is not gathering is harmless.
+  fields.clearActiveGather('nobody');
+  // The next own hit starts the help again.
+  const later = GATHER_NODES[node.tier].swingIntervalSec * 1000;
+  assert.ok(fields.hitNode(1, FIELD, 'p1', 'A', 1, near, node.id, 'ok', later).ok);
+  assert.ok(fields.hitNodeByPet(1, FIELD, 'p1', 'A', 1, near, node.id, later + 100).ok);
 });

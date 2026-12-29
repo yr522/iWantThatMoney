@@ -10,6 +10,7 @@ import {
   LIFE_SKILLS,
   applyOreNodeHit,
   GATHER_TIMING_MULT,
+  PET_GATHER_DAMAGE,
   gatherPowerForLifeLevel,
   gatherTimingZone,
   judgeGatherTiming,
@@ -90,6 +91,12 @@ export interface MineControllerOptions {
    */
   onlineMode?: boolean;
   onServerHit?: (nodeId: string, grade: GatherTimingGrade) => void;
+  /** Online: our pet's headbutt landed on the node we gather; the server decides its damage. */
+  onServerPetHit?: (nodeId: string) => void;
+  /** Online: someone else's pet headbutted node `nodeId` at (x, z), so their pet can be drawn doing it. */
+  onPetAssistObserved?: (playerId: string, nodeId: string, xWorld: number, zWorld: number) => void;
+  /** Online: the server broke this node; anything still acting on it (other players' pets) stops. */
+  onNodeBroken?: (nodeId: string) => void;
   /** This player's character id; their own hits are told apart from others'. */
   selfId?: string;
 }
@@ -111,6 +118,9 @@ const FLOATER_TTL_SEC = 0.65;
 const SHAKE_SEC = 0.16;
 const FLASH_SEC = 0.1;
 const ARC_SEC = 0.18;
+/** A pet's headbutt: a lighter shake and fewer chips than a swing, and its own colour. */
+const PET_SHAKE_SEC = 0.1;
+const PET_HIT_COLOR = '#FFB87A';
 
 interface NodeVis {
   state: GatherNodeState;
@@ -171,6 +181,8 @@ interface MiningSession {
   resolvedCursor: number | null;
   /** When the next cycle may start. */
   nextCycleAtMs: number;
+  /** The player swung at least once; a pet only joins in after that (the server wants the owner's hit first). */
+  swung: boolean;
 }
 
 /** Longest the cursor takes to cross the bar, and the share of the swing interval it uses. */
@@ -441,6 +453,48 @@ export class MineFieldController {
     return this.session?.nodeId ?? null;
   }
 
+  /** The node our pet may help with: the one we gather, once we swung at it. null otherwise. */
+  getPetAssistTarget(): { nodeId: string; x: number; z: number } | null {
+    const s = this.session;
+    const node = s?.swung ? this.nodes.get(s.nodeId) : undefined;
+    return s && node ? { nodeId: s.nodeId, x: node.state.xWorld, z: node.state.zWorld } : null;
+  }
+
+  /**
+   * Our pet's headbutt reached the node. Ignored unless it is the node we are gathering right now. Online the server
+   * decides the damage (applyServerHit shows it); alone it is dealt here and may break the node.
+   */
+  applyPetAssistHit(nodeId: string): boolean {
+    if (this.disposed) return false;
+    const s = this.session;
+    const node = s && s.nodeId === nodeId ? this.nodes.get(nodeId) : undefined;
+    if (!s || !node) return false;
+    const logging = this.activity === 'logging';
+    this.petBumpFx(node, logging);
+    if (this.online) {
+      this.o.onServerPetHit?.(nodeId);
+      return true;
+    }
+    const { next, dealt, broken } = applyOreNodeHit(node.state, PET_GATHER_DAMAGE);
+    node.state = next;
+    this.petDamageFloater(node, dealt);
+    if (broken) this.breakLocally(node, performance.now(), this.lastSelf.x, logging);
+    this.emitHud();
+    return true;
+  }
+
+  private petBumpFx(node: NodeVis, logging: boolean) {
+    audioManager.playPetBump();
+    node.shakeT = Math.max(node.shakeT, PET_SHAKE_SEC);
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    this.burst(node.state.xWorld, gy + 0.45, node.state.zWorld, 3, logging ? 0xc49a6c : 0xd8d4c8);
+  }
+
+  private petDamageFloater(node: NodeVis, damage: number) {
+    const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
+    this.spawnFloater(`♥ -${Math.round(damage)}`, node.state.xWorld - 0.35, gy + GATHER_NODES[node.state.tier].heightWorld * 0.6, node.state.zWorld, PET_HIT_COLOR);
+  }
+
   getInteractRange(): number {
     return this.cfg.interactRangeWorld;
   }
@@ -497,6 +551,7 @@ export class MineFieldController {
       resolved: false,
       resolvedCursor: null,
       nextCycleAtMs: firstAt + swingIntervalMs,
+      swung: false,
     };
     this.emitHud();
     return { started: true, faceX: node.state.xWorld };
@@ -575,6 +630,7 @@ export class MineFieldController {
   private swing(node: NodeVis, now: number, selfX: number, selfZ: number, grade: GatherTimingGrade) {
     const session = this.session;
     if (!session) return;
+    session.swung = true;
     const logging = this.activity === 'logging';
     if (this.online) {
       // The server decides damage and breaking; only the swing itself is shown and reported.
@@ -665,13 +721,23 @@ export class MineFieldController {
   }
 
   /** Someone's hit landed: the new HP, and the damage shown over the node. */
-  applyServerHit(hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade }) {
+  applyServerHit(hit: { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade; petAssist?: boolean }) {
     if (this.disposed || !this.online) return;
     const node = this.nodes.get(hit.nodeId);
     if (!node) return;
     node.state = { ...node.state, hp: hit.hp, maxHp: hit.maxHp };
     const gy = getFieldGroundY(this.o.map, node.state.xWorld, node.state.zWorld);
     const mine = hit.playerId === this.o.selfId;
+    if (hit.petAssist) {
+      // Our own pet's bump was shown when it landed; someone else's is shown now, and their pet acts it out.
+      if (!mine) {
+        this.petBumpFx(node, this.activity === 'logging');
+        this.o.onPetAssistObserved?.(hit.playerId, hit.nodeId, node.state.xWorld, node.state.zWorld);
+      }
+      this.petDamageFloater(node, hit.damage);
+      this.emitHud();
+      return;
+    }
     if (!mine) {
       // Others' swings: the same shake and sparks, without our own arc.
       node.shakeT = SHAKE_SEC;
@@ -684,6 +750,7 @@ export class MineFieldController {
 
   applyServerBreak(info: { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }) {
     if (this.disposed || !this.online) return;
+    this.o.onNodeBroken?.(info.nodeId);
     const node = this.nodes.get(info.nodeId);
     if (!node) return;
     this.brokenAt.set(info.nodeId, { x: node.state.xWorld, z: node.state.zWorld, tier: node.state.tier });

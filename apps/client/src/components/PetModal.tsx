@@ -176,7 +176,7 @@ export const PetModal: React.FC<Props> = ({ pets, onRename, onRelease, onClose }
                 <span className="pm-badge"><i style={{ background: color.hex }} aria-hidden />{color.name}</span>
               </p>
               <p className="pm-since">{new Date(pet.tamedAt).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}부터 함께해요</p>
-              <p className="pm-note">곁에서 따라다녀요. 펫과 함께하는 기능은 곧 더 생겨요.</p>
+              <p className="pm-note">곁에서 따라다녀요. 광산·벌목장에서 채집할 때 곁에서 몸통 박치기로 조금씩 도와줘요.</p>
               <div className="pm-actions">
                 {confirming ? (
                   <>

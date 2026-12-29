@@ -57,6 +57,8 @@ interface Limits {
   other: TokenBucket;
   view: TokenBucket;
   light: TokenBucket;
+  /** Pet headbutts while gathering: their own bucket, so they never eat the owner's swings out of `other`. */
+  petGather: TokenBucket;
 }
 
 interface PlaceTarget {
@@ -229,18 +231,23 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (!isOutdoor25D(p) || !isGatherFieldId(p.fieldId)) return;
     tell(p, { type: 'gather_sync', fieldId: p.fieldId, nodes: gather.getSnapshot(p.channel, p.fieldId, now()) });
   }
-  function gatherHit(p: Player, msg: Record<string, unknown>) {
+  /**
+   * A swing of the player (`gather_hit`) or a headbutt of their pet (`gather_pet_hit`, docs/40-pets.md). Pets are
+   * checked here, from the stored pet, never from what the client says.
+   */
+  function gatherHit(p: Player, msg: Record<string, unknown>, byPet = false) {
     const fieldId = p.fieldId;
     if (!isOutdoor25D(p) || !isGatherFieldId(fieldId) || msg.fieldId !== fieldId || typeof msg.nodeId !== 'string' || msg.nodeId.length > 32) return;
+    if (byPet && !p.pet) return;
     // Same rule as the rest of the game: a background hunt blocks gathering (see ALLOWED_WHILE_HUNTING.gather).
-    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !p.limits.other.take()) return;
+    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !(byPet ? p.limits.petGather : p.limits.other).take()) return;
     const map = FIELD_MAPS[fieldId];
     const pos = { x: p.snapshot.x / map.units, z: p.snapshot.y / map.units };
     const activity = map.mining?.activity ?? 'mining';
-    const res = gather.hitNode(
-      p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(),
-      (id) => { const o = players.get(id); return !!o && o.channel === p.channel && o.fieldId === fieldId && isOutdoor25D(o); },
-    );
+    const isPresent = (id: string) => { const o = players.get(id); return !!o && o.channel === p.channel && o.fieldId === fieldId && isOutdoor25D(o); };
+    const res = byPet
+      ? gather.hitNodeByPet(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, now(), isPresent)
+      : gather.hitNode(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(), isPresent);
     if (!res.ok) return;
     const spot = gatherSpot(p.channel, fieldId);
     toSpot(spot, { type: 'gather_node_hit', fieldId, ...res.hit });
@@ -263,6 +270,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   }
   /** Lets go of whatever the player holds, telling the field it belongs to. */
   const releaseWildPet = (p: Player) => wildPets.releaseHold(p.snapshot.id, now()).forEach(tellWildPet);
+  /** Leaving the spot (field, channel, floor, room, fight, connection): what the player held there ends at once. */
+  const leaveSpotHolds = (p: Player) => {
+    releaseWildPet(p);
+    gather.clearActiveGather(p.snapshot.id);
+  };
   const wildPetPos = (p: Player) => {
     const { units } = FIELD_MAPS[p.fieldId];
     return { x: p.snapshot.x / units, z: p.snapshot.y / units };
@@ -432,7 +444,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const before = p.place;
     const standing = !parties.inCombatView(id);
     if (standing) toSpot(spotOf(p), { type: 'player_leave', id }, id);
-    releaseWildPet(p);
+    leaveSpotHolds(p);
     p.place = place;
     resetMotionForPlace(p, place === 0 && before > 0 ? 'fromInn' : 'default');
     tell(p, { type: 'place', ...placeOf(p) });
@@ -448,7 +460,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     // On the ranch it changes nothing visible either: every channel meets there.
     const outside = p.place === 0 && !inRanch(p);
     if (outside) toSpot(spotOf(p), { type: 'player_leave', id }, id);
-    releaseWildPet(p);
+    leaveSpotHolds(p);
     p.channel = channel;
     if (outside && isOutdoor25D(p)) {
       resetMotionForPlace(p, 'default', true);
@@ -536,7 +548,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
 
   /** To the fight: the others in this place no longer see the player. */
   function leavePlaza(p: Player) {
-    releaseWildPet(p);
+    leaveSpotHolds(p);
     resetMotionForPlace(p, 'default');
     toSpot(spotOf(p), { type: 'player_leave', id: p.snapshot.id }, p.snapshot.id);
     if (p.place) tellWatchers('inn');
@@ -611,7 +623,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     toSpot(spotOf(p), { type: 'player_leave', id }, id);
     if (inRanch(p)) ranch.left(id);
-    releaseWildPet(p);
+    leaveSpotHolds(p);
     Object.assign(p, target);
     resetMotionForPlace(p, 'default');
     tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
@@ -628,7 +640,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const map: FieldMapDef = FIELD_MAPS[p.fieldId];
     const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
     if (!hit || !p.limits.other.take()) return;
-    releaseWildPet(p);
+    leaveSpotHolds(p);
     const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round(hit.to.z * map.units) });
     resetMotionForPlace(p);
     Object.assign(p.snapshot, { x: to.x, y: to.z });
@@ -694,6 +706,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       enterField(p, msg);
     } else if (msg.type === 'gather_hit') {
       gatherHit(p, msg);
+    } else if (msg.type === 'gather_pet_hit') {
+      gatherHit(p, msg, true);
     } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank' || msg.type === 'ranch_craft_start') {
       if (mayNot(p, 'ranch') || !p.limits.other.take()) return;
       ranch.onMessage({ id: s.id, name: s.nickname }, msg);
@@ -770,6 +784,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         p.moveState = res.next;
         const moving = !isStop;
         const changed = s.x !== nx || s.y !== nz || s.facing !== facing || s.moving !== moving;
+        // Walking off ends the gathering: the pet stops helping at once, not up to PET_GATHER_OWNER_ACTIVE_SEC later.
+        if (s.x !== nx || s.y !== nz) gather.clearActiveGather(s.id);
         s.x = nx;
         s.y = nz;
         s.facing = facing;
@@ -827,7 +843,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function limitsFor(accountId: string): Limits {
     let limits = limitsByAccount.get(accountId);
     if (!limits) {
-      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20), light: new TokenBucket(2, 10) };
+      limits = { total: new TokenBucket(40, 80), move: new TokenBucket(15, 30), chat: new TokenBucket(1, 5), other: new TokenBucket(2, 10), view: new TokenBucket(5, 20), light: new TokenBucket(2, 10), petGather: new TokenBucket(1, 3) };
       limitsByAccount.set(accountId, limits);
     }
     return limits;
@@ -926,7 +942,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (!isCurrent()) return;
       players.delete(id);
       ranch.left(id);
-      releaseWildPet(player);
+      leaveSpotHolds(player);
       if (!parties.inCombatView(id)) {
         recentPositions.delete(id);
         if (recentPositions.size >= RECONNECT_POS_MAX) {
@@ -1018,7 +1034,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       players.delete(id);
       recentPositions.delete(id);
       ranch.left(id);
-      releaseWildPet(p);
+      leaveSpotHolds(p);
       p.ws.close(CLOSE_CODES[reason], reason);
       parties.cancel(id);
       toSpot(spotOf(p), { type: 'player_leave', id });

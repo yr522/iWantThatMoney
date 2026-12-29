@@ -9,7 +9,7 @@
  */
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, PET_COLOR_IDS, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  FIELD_MAPS, pickPetColor, PET_HOLD_TTL_MS, PET_SPECIES, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
   pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, sampleWildPetPosition, wildPetHomeZoneTest, wildPetRestMs,
   type FieldMapDef, type FieldMapId, type FieldWildPetConfig, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
@@ -65,10 +65,11 @@ export function createWildPets({ rng = Math.random, maps, now: clock = () => per
 
   function spawn(room: Room, zone: WildPetZoneDef, nowMs: number): ServerPet {
     const at = pickPointInZone(zone, rng, WILD_PET_PICK_MARGIN);
+    const species = pickOf(zone.species);
     const pet: ServerPet = {
       id: `wp${++seq}`,
-      species: pickOf(zone.species),
-      color: pickOf(PET_COLOR_IDS),
+      species,
+      color: pickPetColor(species, rng),
       zoneId: zone.id,
       fromX: at.x, fromZ: at.z, toX: at.x, toZ: at.z,
       moveStartMs: nowMs, moveDurationMs: 0,

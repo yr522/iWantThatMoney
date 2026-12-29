@@ -6,6 +6,12 @@ export const MINE_LAYOUT: FieldLayoutDef = {
     {
       // 입구에만 지상의 희미한 빛이 스며든다. 광차 레일과 작업장에는 주황색 불빛이 번지고 폐갱에서는 차가운 잔광이 새어 나온다.
       id: 'f1', name: '불씨의 갱도', originX: -44, originZ: -34, w: 72, d: 56, wall: 'rock_brown', ground: 'dirt',
+      wildPetZones: [
+        { id: 'mine_f1_1', x0: -9, z0: -18, x1: -5, z1: -14, species: ['gecko'], maxCount: 1, spawnChance: 0.45 },
+        { id: 'mine_f1_2', x0: 23, z0: -18, x1: 27, z1: -14, species: ['gecko'], maxCount: 1, spawnChance: 0.45 },
+        { id: 'mine_f1_3', x0: -5, z0: 2, x1: -1, z1: 6, species: ['gecko'], maxCount: 1, spawnChance: 0.45 },
+        { id: 'mine_f1_4', x0: 19, z0: 14, x1: 23, z1: 18, species: ['gecko'], maxCount: 1, spawnChance: 0.45 },
+      ],
       mood: { sky: '#15141D', fog: '#30252A', ambient: '#514355', key: '#FFC58B', keyStrength: 0.24 },
       carve: [
         { t: 'rect', x0: -10, z0: -25, x1: 8, z1: -13, tile: 'gravel' },

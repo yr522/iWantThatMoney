@@ -1050,6 +1050,10 @@ export class RanchController {
     return { name: a.name, species: a.species, strokes: Math.min(p.strokes, RANCH_PET_STROKES), need: RANCH_PET_STROKES, wished: p.wished, leftSec: secs(p.endsAt - now) };
   }
 
+  isWorking() {
+    return !!this.doing || this.busy || !!this.petting;
+  }
+
   isPetting() {
     return this.petting !== null;
   }

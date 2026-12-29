@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import {
-  FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FAVORITE_BOND_MULTIPLIER, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
+  PET_SPECIES, PET_COLOR_IDS, pickPetColor, floorIndexAt, FIELD_MAPS, LIFE_MATERIAL_IDS, FOOD_DEFS, PET_BOND_EXP_TABLE, PET_BOND_GAIN_TIERS, PET_BOND_MAX_LEVEL, PET_FAVORITE_BOND_MULTIPLIER, PET_FOODS, PET_FULLNESS_DECAY_MS_PER_POINT,
   PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_HUNGRY_THRESHOLD,
   PET_FOLLOW_ACCEL, PET_FOLLOW_DECEL, PET_FOLLOW_SPEED, PET_FOLLOW_STOP_DIST, PET_NAME_MAX_LEN, activePetOf, adoptServerPet, applyPetBondExp, applyPetUpdate, createStarterProfile, bondExpForFullnessGain,
   drainPetFullness, evaluatePetFullness, feedPetState, isPetFavoriteFood, isPetHungry, maxPetBondExp, ownedPetFoods, petFoodCount, petFoodOf, petFoodSpendPatch, petHungryAtOf,
@@ -58,9 +59,10 @@ const owned = (over: Partial<OwnedPet> = {}): OwnedPet => ({
   id: 'p1', species: 'squirrel', color: 'gray', name: '회색이', tamedAt: 5, fullness: 80, fullnessAt: T0, bondLevel: 1, bondExp: 0, rev: 0, ...over,
 });
 
-test('owned pets: only known kinds, one at most, no duplicates', () => {
+test('owned pets: only known kinds, three at most, no duplicates', () => {
   const ok = owned();
-  assert.deepEqual(sanitizeOwnedPets([ok, { ...ok, id: 'p2' }]), [ok]);
+  assert.deepEqual(sanitizeOwnedPets([ok, ok, ...['p2','p3','p4'].map((id) => ({ ...ok, id }))]).map((p) => p.id), ['p1','p2','p3']);
+  assert.deepEqual(sanitizeOwnedPets([{ ...ok, species: 'fox' }]), []);
   assert.deepEqual(sanitizeOwnedPets([{ ...ok, color: 'pink' }, ok]), [ok]);
   assert.equal(sanitizeOwnedPets([{ ...ok, name: '' }])[0].name, '다람이');
   assert.deepEqual(sanitizeOwnedPets('nope'), []);
@@ -181,6 +183,10 @@ test('acorns are a squirrel favorite: twice the bond EXP, after the cap', () => 
   const acornCapped = feedPetState(owned({ fullness: 96, fullnessAt: T0 }), 'acorn', T0)!;
   assert.deepEqual([eggCapped.gained, eggCapped.bondGained], [4, 1]);
   assert.deepEqual([acornCapped.gained, acornCapped.bondGained], [4, 2]);
+  // Other species (such as fox) get normal 0차 EXP for acorns.
+  assert.equal(isPetFavoriteFood('fox', 'acorn'), false);
+  const foxAcorn = feedPetState(owned({ species: 'fox', color: 'red', fullness: 50, fullnessAt: T0 }), 'acorn', T0)!;
+  assert.deepEqual([foxAcorn.gained, foxAcorn.bondGained, foxAcorn.favorite], [8, 3, false]);
 });
 
 test('bond EXP tiers by the fullness really added', () => {
@@ -236,6 +242,31 @@ test('pet foods: only edible things, one fullness per made stage, and they come 
   assert.deepEqual(ownedPetFoods({ ...p, foodStock: { food_stew: 2, food_carrot_stew: 1 }, lifeMaterials: { ...p.lifeMaterials, artisan_cheese: 1 } }).map((f) => f.food.id),
     // Ties keep the list's order.
     ['salt', 'starBerries', 'sun_koi', 'artisan_cheese', 'food_stew', 'food_carrot_stew']);
+});
+
+test('the pet atlas has a unique row per coat and four frames, with black foxes in the last 5%', () => {
+  const png = readFileSync(new URL('../../../assets/game-source/pets/companions.png', import.meta.url));
+  assert.equal(png.readUInt32BE(16), 36 * 4);
+  assert.equal(png.readUInt32BE(20), 34 * PET_COLOR_IDS.length);
+  assert.deepEqual(Object.values(PET_SPECIES).flatMap((p) => Object.keys(p.colors)).sort(), [...PET_COLOR_IDS].sort());
+  assert.deepEqual([0, .4, .75, .94999, .95].map((n) => pickPetColor('fox', () => n)), ['red','brown','silver','silver','black']);
+});
+
+test('each pet has several zones, geckos stay on the first floor and only one collie can spawn', () => {
+  const counts = new Map<string, number>();
+  for (const map of Object.values(FIELD_MAPS) as FieldMapDef[]) {
+    for (const z of map.wildPets?.zones ?? []) for (const species of z.species) {
+      counts.set(species, (counts.get(species) ?? 0) + 1);
+      if (species === 'gecko') {
+        assert.equal(map.id, 'solaris_mine');
+        assert.equal(floorIndexAt(map.layout!, z.x0, z.z0), 0);
+      }
+    }
+  }
+  for (const key of Object.keys(PET_SPECIES)) assert.ok((counts.get(key) ?? 0) >= 2);
+  const ranch = (FIELD_MAPS.solaris_ranch as FieldMapDef).wildPets!;
+  assert.equal(ranch.maxTotal, 1);
+  assert.equal(ranch.initialCount, 0);
 });
 
 test('wild pet zones of the lumber yard are clear and flat; broken ones are refused', () => {

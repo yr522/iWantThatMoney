@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
-  PET_FULLNESS_DECAY_MS_PER_POINT, PET_GATHER_FULLNESS_COST, activePetOf, isPetHungry, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
+  MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_GATHER_FULLNESS_COST, activePetOf, isPetHungry, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -117,6 +117,7 @@ interface Player extends Entrant {
   answered: boolean;
   limits: Limits;
   /** The pet that follows them, as stored (docs/40-pets.md). */
+  pets: OwnedPet[];
   pet: OwnedPet | null;
   /** A tame is being stored for this player; a second one waits for its answer. */
   tamingBusy: boolean;
@@ -294,7 +295,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     hasWildPets(p) && msg.fieldId === p.fieldId && !parties.inCombatView(p.snapshot.id) && !mayNot(p, 'pet');
   function wildPetHold(p: Player, msg: Record<string, unknown>) {
     if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
-    if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
+    if (p.pets.length >= MAX_OWNED_PETS) return refuseWildPet(p, msg.petId, 'has_pet');
     if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
     const res = wildPets.hold(p.channel, p.fieldId, p.snapshot.id, wildPetPos(p), msg.petId, now());
     res.released.forEach(tellWildPet);
@@ -307,7 +308,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
    */
   async function wildPetTame(p: Player, msg: Record<string, unknown>) {
     if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
-    if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
+    if (p.pets.length >= MAX_OWNED_PETS) return refuseWildPet(p, msg.petId, 'has_pet');
     if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
     const { channel, fieldId, playId } = p;
     const id = p.snapshot.id;
@@ -326,7 +327,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       p.tamingBusy = false;
     }
     if (!stored) {
-      // Already keeps one (another tab tamed meanwhile), no longer plays here, or the write failed: the squirrel stays.
+      // All slots full (another tab tamed meanwhile), no longer plays here, or the write failed: the squirrel stays.
       const back = wildPets.cancelTame(channel, fieldId, res.pet.id, id, now());
       if (back) tellWildPet(back);
       if (players.get(id) === p) refuseWildPet(p, res.pet.id, 'failed');
@@ -335,7 +336,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (wildPets.finishTame(channel, fieldId, res.pet.id, id)) {
       toSpot(wildSpot(channel, fieldId), { type: 'wild_pet_tamed', fieldId, petId: res.pet.id, by: id });
     }
-    setPet(id, stored);
+    const owner = players.get(id);
+    if (owner && !owner.pets.some((p) => p.id === stored.id)) setRoster(id, [...owner.pets, stored]);
     const current = players.get(id);
     if (current) tell(current, { type: 'wild_pet_tame_ok', fieldId, wildId: res.pet.id, pet: stored });
   }
@@ -344,13 +346,23 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
    * than what is known (a lower `rev`, e.g. a rename answered after a headbutt was stored) is dropped; another pet or
    * none always counts.
    */
-  function setPet(characterId: string, pet: OwnedPet | null) {
+  function setPet(characterId: string, pet: OwnedPet) {
+    const owner = players.get(characterId);
+    if (owner) setRoster(characterId, owner.pets.map((p) => p.id === pet.id ? pet : p));
+  }
+
+  function setRoster(characterId: string, pets: OwnedPet[]) {
     const p = players.get(characterId);
     if (!p) return;
     const was = p.pet;
-    if (pet && was && was.id === pet.id && pet.rev < was.rev) return;
+    p.pets = pets.map((next) => {
+      const cur = p.pets.find((it) => it.id === next.id);
+      return cur && cur.rev > next.rev ? cur : next;
+    });
+    const pet = p.pets[0] ?? null;
+    tell(p, { type: 'pet_roster', pets: p.pets });
     // Headbutts still waiting for a pet that is gone are never written to the next one.
-    if (was && was.id !== pet?.id) petDrains.delete(drainKey(characterId, was.id));
+    if (was && !pets.some((p) => p.id === was.id)) petDrains.delete(drainKey(characterId, was.id));
     p.pet = pet;
     p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : [], petNow()) };
     if (!parties.inCombatView(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
@@ -363,7 +375,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
    */
   function petChanged(characterId: string, pet: OwnedPet, fed: boolean) {
     const p = players.get(characterId);
-    if (!p || !p.pet || p.pet.id !== pet.id || pet.rev < p.pet.rev) return;
+    const cur = p?.pets.find((it) => it.id === pet.id);
+    if (!p || !cur || cur.rev > pet.rev) return;
+    p.pets = p.pets.map((it) => it.id === pet.id ? pet : it);
+    if (p.pet?.id !== pet.id) {
+      tell(p, { type: 'pet_sync', pet });
+      return;
+    }
     const nowMs = petNow();
     const wasHungry = isPetHungry(p.pet, nowMs);
     p.pet = pet;
@@ -401,7 +419,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
           } catch {
             console.warn('[plaza] pet fullness was not saved');
           }
-          // Gone when the pet was let go or replaced meanwhile (setPet): nothing more to write.
+          // Gone when the pet was let go meanwhile (setRoster): nothing more to write.
           amount = petDrains.get(key) ?? 0;
           if (petDrains.has(key)) petDrains.set(key, 0);
         }
@@ -921,7 +939,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     return limits;
   }
 
-  function admit(entrant: Entrant, character: Character, gm: boolean, pet: OwnedPet | null) {
+  function admit(entrant: Entrant, character: Character, gm: boolean, pets: OwnedPet[]) {
+    const pet = pets[0] ?? null;
     const { ws } = entrant;
     const id = character.id;
     const previous = players.get(id);
@@ -990,7 +1009,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       alive: true,
       answered: true,
       limits: limitsFor(entrant.accountId),
-      pet,
+      pet, pets,
       tamingBusy: false,
     };
     players.set(id, player);
@@ -1052,7 +1071,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       type: 'welcome', serverTime: Date.now(), worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
       // The owner's own pet as stored (null: none), so a reconnect catches up on what changed while it was away.
-      ownPet: player.pet,
+      ownPet: player.pet, ownPets: player.pets,
     }));
     sendGatherSync(player);
     sendWildPetsSync(player);
@@ -1140,7 +1159,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         found = await findActivePlay(db, entrant.tokenHash, entrant.playId);
       }
       // Every read is done before the entrant leaves `entering`: until then disconnect() still finds this socket.
-      const [pet] = found && !found.character.classReselectPending ? await getPetsOf(db, found.character.id) : [];
+      const pets = found && !found.character.classReselectPending ? await getPetsOf(db, found.character.id) : [];
       // Nothing awaits from here to admit(), so what is checked below still holds when the player is let in.
       if (!entering.delete(entrant) || ws.readyState !== WebSocket.OPEN) return;
       if (!found) return void ws.close(CLOSE_CODES.signed_out, 'signed_out');
@@ -1148,7 +1167,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       // plaza, so it cannot join a party or start or pick up a hunt with the old class.
       if (found.character.classReselectPending) return void ws.close(CLOSE_CODES.class_reselect, 'class_reselect');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
-      admit(entrant, found.character, found.role === 'gm', pet ?? null);
+      admit(entrant, found.character, found.role === 'gm', pets);
     } catch {
       entering.delete(entrant);
       ws.close(1011);
@@ -1275,7 +1294,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     refresh,
     notify,
     /** After a pet was renamed or let go through the API. */
-    setPet,
+    setPet, setRoster,
     /** After the pet was fed through the API: the owner, and everybody around, see it at once. */
     petFed: (characterId: string, pet: OwnedPet) => petChanged(characterId, pet, true),
     /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */

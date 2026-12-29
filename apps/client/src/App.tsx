@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -300,8 +300,28 @@ function GameApp({ online }: AppProps) {
   };
   /** Wild-pet messages a scene could not show yet (it is still being built), for the scene of that field. */
   const wildPetPendingRef = useRef<WildPetEvent[]>([]);
-  /** The one pet this character keeps; null lets it go. */
-  const keepPet = (pet: OwnedPet | null) => setProfile((prev) => (prev ? { ...prev, pets: pet ? [pet] : [] } : prev));
+  const keepPet = (pet: OwnedPet) => setProfile((prev) => {
+    const pets = prev?.pets ?? [];
+    if (!prev || pets.length >= MAX_OWNED_PETS || pets.some((p) => p.id === pet.id)) return prev;
+    return { ...prev, pets: [...pets, pet] };
+  });
+  const updatePet = (pets: readonly OwnedPet[] = [], pet: OwnedPet | null) =>
+    pets.map((cur) => applyPetUpdate(cur, pet) ?? cur);
+  const handleFollowPet = async (petId: string) => {
+    const roster = session ? await session.followPet(petId) : null;
+    setProfile((prev) => {
+      const active = prev?.pets?.find((p) => p.id === petId);
+      if (!prev || !active) return prev;
+      if (roster) {
+        // Apply the server order only to pets still present. A later release or tame wins.
+        const current = prev.pets ?? [];
+        if (current.some((p) => p.rev > (roster.find((it) => it.id === p.id)?.rev ?? -1))) return prev;
+        return { ...prev, pets: roster.filter((p) => current.some((it) => it.id === p.id)) };
+      }
+      const rest = (prev.pets ?? []).filter((p) => p.id !== petId).sort((a, b) => a.tamedAt - b.tamedAt);
+      return { ...prev, pets: [active, ...rest] };
+    });
+  };
   const deliverWildPet = (ev: WildPetEvent) => {
     if (ev.type === 'tame_ok') {
       // Kept whether or not the field is still open: the server stored it.
@@ -322,9 +342,7 @@ function GameApp({ online }: AppProps) {
    */
   const keepNewerPet = (pet: OwnedPet | null) =>
     setProfile((prev) => {
-      const cur = prev?.pets?.[0];
-      const next = applyPetUpdate(cur, pet);
-      return !prev || next === (cur ?? null) ? prev : { ...prev, pets: next ? [next] : [] };
+      return prev ? { ...prev, pets: updatePet(prev.pets, pet) } : prev;
     });
   const handleRenamePet = async (petId: string, name: string) => {
     if (session) return keepNewerPet(await session.renamePet(petId, name));
@@ -342,8 +360,7 @@ function GameApp({ online }: AppProps) {
       const r = await session.feedPet(petId, foodId);
       setProfile((prev) => {
         if (!prev) return prev;
-        const next = applyPetUpdate(prev.pets?.[0], r.pet);
-        return { ...prev, ...(petFoodSpendPatch(prev, food) ?? {}), pets: next ? [next] : [] };
+        return { ...prev, ...(petFoodSpendPatch(prev, food) ?? {}), pets: updatePet(prev.pets, r.pet) };
       });
       // A repeat of a feeding whose pet was let go since: the food went to it, but there is nobody to cheer.
       if (!r.pet) throw new Error('이 펫은 이미 곁에 없어요.');
@@ -356,17 +373,17 @@ function GameApp({ online }: AppProps) {
       if (!patch) throw new Error('선택한 먹이가 없어요.');
       const out = feedPetState(pet, foodId, Date.now());
       if (!out) throw new Error('펫이 이미 배불러요.');
-      setProfile({ ...prev, ...patch, pets: [out.pet] });
+      setProfile({ ...prev, ...patch, pets: updatePet(prev.pets, out.pet) });
       shown = { gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, bondLevel: out.pet.bondLevel };
     }
-    if (profileRef.current) plazaSceneRef.current?.playPetFed?.(profileRef.current.id);
+    if (profileRef.current?.pets?.[0]?.id === petId) plazaSceneRef.current?.playPetFed?.(profileRef.current.id);
     return shown;
   };
   /** The demo's pet landed a headbutt while gathering (online the server counts it). */
   const drainDemoPet = () =>
     setProfile((prev) => {
       const pet = prev?.pets?.[0];
-      return prev && pet ? { ...prev, pets: [drainPetFullness(pet, PET_GATHER_FULLNESS_COST, Date.now())] } : prev;
+      return prev && pet ? { ...prev, pets: [drainPetFullness(pet, PET_GATHER_FULLNESS_COST, Date.now()), ...(prev.pets ?? []).slice(1)] } : prev;
     });
   const handleReleasePet = async (petId: string) => {
     if (session) await session.releasePet(petId);
@@ -528,13 +545,10 @@ function GameApp({ online }: AppProps) {
       onWildPet: deliverWildPet,
       onPetSync: keepNewerPet,
       // Let in (again): the server's stored pet is the whole truth, including that there is none any more.
-      onOwnPet: (pet) =>
-        setProfile((prev) => {
-          if (!prev) return prev;
-          const cur = prev.pets?.[0] ?? null;
-          const next = adoptServerPet(cur, pet);
-          return next === cur ? prev : { ...prev, pets: next ? [next] : [] };
-        }),
+      onOwnPets: (pets) =>
+        setProfile((prev) => prev ? {
+          ...prev, pets: pets.map((pet) => adoptServerPet(prev.pets?.find((p) => p.id === pet.id), pet) ?? pet),
+        } : prev),
       // Our own feeding shows from its answer; this is everybody else's (and ours, should another screen do it).
       onPetFed: (playerId) => plazaSceneRef.current?.playPetFed?.(playerId),
       onGatherNodeSpawn: (fieldId, node) => deliverGatherEvent({ type: 'spawn', fieldId, node }),
@@ -1463,6 +1477,7 @@ function GameApp({ online }: AppProps) {
         <PetModal
           pets={profile.pets ?? []}
           foods={ownedPetFoods(profile)}
+          onFollow={handleFollowPet}
           onFeed={handleFeedPet}
           onRename={handleRenamePet}
           onRelease={handleReleasePet}

@@ -17,7 +17,7 @@ import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
 import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
-import { feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
+import { followOwnedPet, feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
 import { raidRanking, recordClear } from './raid.js';
@@ -254,11 +254,18 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     plaza.setPet(characterId, pet);
     res.json({ pet, active: activePetOf([pet], Date.now()) });
   }));
+  app.post('/api/pet/follow', route(async (req, res) => {
+    const body = parse(petReleaseBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId, pets } = await followOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setRoster(characterId, pets);
+    res.json({ pets });
+  }));
   app.post('/api/pet/release', route(async (req, res) => {
     const body = parse(petReleaseBody, req.body);
     refuseWhileHunting(body.playId, 'pet');
-    const { characterId } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
-    plaza.setPet(characterId, null);
+    const { characterId, pets } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setRoster(characterId, pets);
     res.json({ ok: true });
   }));
   /** One food from the bag to the pet: fullness and bond up (docs/40-pets.md). A full pet or no such food is a 409. */
@@ -271,7 +278,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const client = toClient(out.character);
     res.json({
       pet: out.pet, gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, foodId: out.foodId,
-      version: out.version, profile: { ...client.profile, pets: out.pet ? [out.pet] : [] },
+      version: out.version, profile: { ...client.profile, pets: await getPetsOf(db, out.characterId) },
     });
   }));
 

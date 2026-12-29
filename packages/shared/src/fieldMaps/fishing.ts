@@ -6,6 +6,12 @@ export const FISHING_LAYOUT: FieldLayoutDef = {
     {
       // 맑은 아침의 금빛 햇살이 북서쪽에서 비스듬히 들어온다. 호수 표면에는 잘게 부서지는 흰 반짝임과 청록색 반사광이 흐른다. 폭포 아래는 차가운 물안개, 야영지는 따뜻한 주황빛, 비밀 못은 연녹색 잔광으로 구분한다.
       id: 'f1', name: '햇살물결 계곡', originX: -44, originZ: -34, w: 80, d: 64, wall: 'forest', ground: 'grass',
+      wildPetZones: [
+        { id: 'fishing_f1_1', x0: -26, z0: -10, x1: -22, z1: -6, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_2', x0: -22, z0: 14, x1: -18, z1: 18, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_3', x0: 18, z0: -14, x1: 22, z1: -10, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_4', x0: 18, z0: 6, x1: 22, z1: 10, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+      ],
       mood: { sky: '#BCE5F7', fog: '#D6EFEB', ambient: '#AAC8C4', key: '#FFF0C2', keyStrength: 0.92 },
       carve: [
         { t: 'rect', x0: -26, z0: -29, x1: -13, z1: -18, tile: 'grass' },

@@ -1,6 +1,22 @@
-# 40. 펫 시스템 — 다람쥐 (2026-12-29, `work/pet-squirrel`)
+# 40. 펫 시스템 — 필드별 동물과 세 칸 (2026-12-29, `work/pet-fields`)
 
-캐릭터 하나가 펫 한 마리를 데리고 다닌다. 첫 펫은 벌목장의 **야생 다람쥐**다.
+캐릭터당 최대 세 마리. F로 세 칸을 열고 카드를 선택하면 기존 상세 정보가 보인다. 동행하기로 한 마리만 데리고 다니며 그 펫만 채집을 돕는다. 다른 두 마리도 기존 시간당 포만도 감소 규칙을 따르며 먹이·이름·친밀도는 각자 저장된다. 선호 음식은 없다.
+
+![펫 선택](assets/pets/desktop.png) ![다른 종](assets/pets/more.png)
+
+| 필드 | 종 | 구역 수 | 최초 / 채널 상한 | 재시도 간격 · 빈 구역별 확률 |
+|---|---|---:|---|---|
+| 벌목장 | 다람쥐 / 여우 | 5 / 3 | 합계 2 / 4 | 16초 · 60% |
+| 광산 1층 | 동굴 게코 | 4 | 2 / 3 | 20초 · 45% |
+| 목장 | 보더콜리 | 3 | 0 / 1 | 30초 · 4% |
+| 낚시터 1층 | 청개구리 | 4 | 2 / 3 | 20초 · 50% |
+| 광장 | 고양이 | 4 | 2 / 3 | 24초 · 50% |
+
+- 여우는 1층 2곳과 2층 1곳. 여우가 생성될 때 붉은색 40%, 갈색 35%, 은색 20%, 흑색 5%. 종과 털색은 능력에 영향을 주지 않는다.
+- 빈 구역을 섞어서 첫 성공까지만 시도한다. 목장에 보더콜리가 없을 때 한 번이라도 성공할 확률은 30초마다 1−0.96³ ≈ 11.53%. 채널에 사람이 계속 있으면 평균 약 4분 20초다. 최초 배치에는 이 확률을 쓰지 않는다.
+- 마이그레이션 0016에서 기존 펫은 0번 칸을 유지한다. 캐릭터 행 잠금 후 0~2 중 빈 번호를 배정하고 DB가 캐릭터·칸 중복을 차단한다. `POST /api/pet/follow`는 현재 플레이 세션과 소유권을 검사한다. 목록은 동행 우선, 이후 길들인 시각과 ID 순이다. 동행이 없으면 가장 오래된 펫이 첫 칸으로 온다.
+- 접속 시 소유자에게 `ownPets`, 변경 시 `pet_roster`로 목록을 알린다. 다른 사람에게는 동행 중인 한 마리만 보인다. 동행을 바꿔도 완료한 박치기 비용은 원래 펫에 부과된다.
+- [여우 색상](assets/pets/foxes.png) · [상세 창](assets/pets/detail.png) · [모바일](assets/pets/mobile.png) · [빈 칸](assets/pets/empty.png)
 
 ## 흐름
 
@@ -20,7 +36,7 @@
   - 다른 플레이어의 펫도 서버가 알려 준 박치기를 그 노드 옆에서 따라 한다(소식이 2.3초 없으면 다시 따라다님).
 - 주인이 하트·환호 감정 표현을 하거나 막 길들였을 때 잠깐 웃으며 하트를 띄운다.
 - 다른 플레이어에게도 보인다(광장 스냅샷의 `pet`). 이름표는 `♥ 이름`.
-- **펫 창 (`F`)**: 친밀도·포만도 막대, `함께한지 N일 째`, 먹이주기, 이름 바꾸기(1~12자), 보내주기(두 번 확인, 되돌릴 수 없음). 칸은 `1/1`.
+- **펫 창 (`F`)**: 친밀도·포만도 막대, `함께한지 N일 째`, 먹이주기, 이름 바꾸기(1~12자), 보내주기(두 번 확인, 되돌릴 수 없음). 칸은 최대 `3/3`.
 
 ## 포만도 · 친밀도 · 먹이주기
 
@@ -52,22 +68,22 @@
 
 | 위치 | 내용 |
 |---|---|
-| `packages/shared/src/pets.ts` | 종·색·수치, 이름 정리, 야생 다람쥐 위치 계산(`sampleWildPetPosition`), 구역 검사 |
+| `packages/shared/src/pets.ts` | 종·색·수치, 이름 정리, 야생 동물 위치 계산(`sampleWildPetPosition`), 구역 검사 |
 | `packages/shared/src/fieldMaps/lumber.ts` | 1층 6곳·2층 2곳 구역 (`wildPetZones`) |
-| `apps/server/src/private/wildPets.ts` | 채널·필드마다 야생 다람쥐 방: 생성·이동·붙잡기·길들이기 검사 |
-| `apps/server/src/private/pets.ts` | `character_pets` 테이블 읽기·쓰기 (캐릭터당 1마리, unique) |
+| `apps/server/src/private/wildPets.ts` | 채널·필드마다 야생 동물 방: 생성·이동·붙잡기·길들이기 검사 |
+| `apps/server/src/private/pets.ts` | `character_pets` 테이블 읽기·쓰기 (캐릭터당 3마리, 칸별 unique) |
 | `apps/server/src/private/plaza.ts` | `wild_pets_sync`, `wild_pet_spawn/move/update`, `wild_pet_hold/release/tame`, `wild_pet_tamed`, `wild_pet_tame_ok`, `wild_pet_refused` |
 | `apps/server/src/private/api.ts` | `POST /api/pet/rename`, `POST /api/pet/release`, `POST /api/pet/feed`; 캐릭터 응답에 `profile.pets` |
-| `apps/client/src/game/wildPetController.ts` | 야생 다람쥐 표시, 타이밍 바, 쓰다듬기. 서버가 없으면(공개 데모) 같은 규칙으로 직접 돌린다 |
+| `apps/client/src/game/wildPetController.ts` | 야생 동물 표시, 타이밍 바, 쓰다듬기. 서버가 없으면(공개 데모) 같은 규칙으로 직접 돌린다 |
 | `apps/client/src/game/petFollowerController.ts` | 따라다니는 펫 (나와 다른 플레이어) |
 | `apps/client/src/components/PetModal.tsx` | 펫 창 |
-| `scripts/draw-pets.mjs` | 다람쥐 시트 `36×34` × 4열(기본, 웃음, 리본 기본, 리본 웃음) × 3행(밤색, 크림, 회색) |
+| `scripts/draw-pets.mjs` | 통합 시트 `36×34` × 4열(기본, 웃음, 리본 기본, 리본 웃음) × 11행(PET_COLOR_IDS 순서) |
 
 - 서버가 기준이다. 붙잡기는 2.6m(+1.2m 여유) 안에서만, 길들이기는 붙잡은 지 1.5초 뒤부터 28초 안에만 된다. 같은 사람이 다시 붙잡아도 28초는 늘지 않는다.
 - 길들이기가 끝나면 다람쥐는 저장하는 동안 그 사람 몫으로 남는다(다른 사람이 못 잡고, 그 자리에 새 다람쥐도 안 생김). 저장은 캐릭터 줄을 잠그고 지금 플레이 중인 탭인지 확인한다. 실패하면 그 자리에서 풀린다.
 - 다람쥐 번호(`wp1`, `wp2`…)는 서버가 켜진 동안 모든 방에서 다시 쓰지 않는다. 빈 필드가 지워졌다 다시 생겨도 옛 번호에 대한 늦은 응답이 새 다람쥐를 건드리지 않는다.
 - 처음 배치·다시 나타나기·다음 지점 고르기(`pickInitialWildPetZones`, `pickRespawnZone`, `pickWildPetWaypoint`)는 `shared/pets.ts`에 있어 서버와 공개 데모가 같다.
-- 길들이는 동안 `Z`는 타이밍 바에만 쓰이고 벌목으로 넘어가지 않는다. 펫이 있는 사람의 `Z`는 다람쥐가 옆에 있어도 벌목이다.
+- 길들이는 동안 `Z`는 타이밍 바에만 쓰이고 벌목으로 넘어가지 않는다. 칸이 가득 차면 Z는 원래 생활 동작을 한다. 낚시 중이거나 목장 동물을 돌보고 있을 때에도 진행 중인 동작을 우선한다.
 - 펫은 저장 데이터(`/api/character/save`)로 보내지 않는다. `/api/pet/*`로만 바뀐다.
 - 사냥 중에도 펫 창·길들이기는 된다(`huntPolicy.ts`의 `pet: true`).
 - 펫 박치기(`gather_pet_hit`)는 서버가 판정한다: 서버에 저장된 펫이 있어야 하고, 주인이 그 노드 사정거리(+1.2m) 안에 있어야 하며, 주인 자신의 마지막 적중이 **같은 노드에 3초 안**이어야 하고, 그 뒤로 자리를 옮기거나 필드·채널·층을 바꾸거나 나가지 않았어야 한다. 간격은 1.45초의 85%(약 1.23초) 이상. 주인의 휘두르기와 다른 전용 요청 한도(초당 1, 최대 3)를 쓴다. 사냥 중(`gather` 금지)에는 안 된다. 결과는 `gather_node_hit`에 `petAssist: true`로 알린다.
@@ -77,11 +93,11 @@
 
 - `character_pets`에 `fullness`(0~100), `fullness_at`, `bond_level`(1~10), `bond_exp`(≥0), `rev`(≥0) — 마이그레이션 `0015`. 기존 펫은 포만도 80, 시계는 마이그레이션 시각부터.
 - **`rev`**: 펫 줄이 바뀔 때마다(먹이·박치기·이름) 1씩 오른다. 클라이언트는 자기 펫보다 `rev`가 낮은 소식을 버린다(`applyPetUpdate`: 먹이·이름 답, `pet_sync`). 늦은 소식은 보낸 펫을 되살리지 않고 다른 펫을 덮지 않는다. 광장 서버도 같은 펫의 낮은 `rev`는 버린다(길들이기·보내기는 항상 반영).
-- **박치기 포만도** (`drainOwnedPetFullness`): 서버가 박치기를 받아들인 경우에만, `UPDATE … RETURNING` 한 문장으로 지난 칸 계산(`floor(경과 ms / 120000)`)·깎기·0 아래 막기·`fullness_at` 옮기기·`rev + 1`을 한다. 캐릭터 줄과 `version`은 건드리지 않는다. (캐릭터, 펫)마다 DB 요청은 한 번에 하나: 그동안 들어온 박치기는 더해 두었다가 다음 요청 한 번에 쓴다. 끝나면 기록을 지운다(접속이 끊겨도 쓴 포만도는 저장). `WHERE`에 펫 id까지 넣어, 보내기 뒤 늦게 쓰인 박치기가 새로 길들인 펫을 깎지 않는다. 펫이 바뀌면 남은 박치기는 버린다.
+- **박치기 포만도** (`drainOwnedPetFullness`): 서버가 박치기를 받아들인 경우에만, `UPDATE … RETURNING` 한 문장으로 지난 칸 계산(`floor(경과 ms / 120000)`)·깎기·0 아래 막기·`fullness_at` 옮기기·`rev + 1`을 한다. 캐릭터 줄과 `version`은 건드리지 않는다. (캐릭터, 펫)마다 DB 요청은 한 번에 하나: 그동안 들어온 박치기는 더해 두었다가 다음 요청 한 번에 쓴다. 끝나면 기록을 지운다(접속이 끊겨도 쓴 포만도는 저장). `WHERE`에 펫 id까지 넣어, 보내기 뒤 늦게 쓰인 박치기가 새로 길들인 펫을 깎지 않는다. 보내준 펫의 남은 박치기만 버린다.
 - **`POST /api/pet/feed`** `{ playId, petId, foodId, actionId(uuid) }`: 사냥 중 규칙(`pet`)을 따른다. 캐릭터 줄 → 펫 줄 순서로 잠그고(이름·보내기와 같음) 먹이 1개를 빼고(`profile || 바뀐 칸`, `version + 1`, `lastSaveId = null`) 펫을 저장한다. `farm_actions`에 바뀐 내용만(`kind: 'pet_feed', petId, foodId, foodKind, delta: -1, version, pet, gained, bondGained, leveledUp`) 남겨, 같은 `actionId`가 다시 오면 그대로 답하고 아무것도 바꾸지 않는다(3일 뒤 지워짐, 농장·목장과 같음). 다시 온 요청은 `kind`·`petId`·`foodId`가 같아야 하고, 다르면(농장·목장·다른 펫·다른 먹이에 쓴 id) `409 action_conflict`(세션은 끝나지 않음). 다시 온 요청에는 `pet_fed`를 다시 보내지 않는다. 그사이 펫을 보냈으면 `pet: null`로 답한다. 거절: 꽉 참 `409 pet_full`, 먹이 없음 `409 no_food`, 먹이가 아닌 것 `400`, 남의·없는 펫 `404 no_pet`.
   - 답: `{ pet, gained, bondGained, leveledUp, foodId, version, profile }`. 클라이언트는 목장처럼 자기 캐릭터에서 먹이 1개만 빼고 펫을 바꾼다(다른 진행을 덮지 않음).
-- **광장 메시지**: 접속(`welcome`) 때 주인에게만 `ownPet`(저장된 펫 전체, 없으면 `null`) — 다시 접속하면 그동안 바뀐 포만도·친밀도·보내기를 그대로 따른다(`adoptServerPet`). 주인에게 `pet_sync { pet }`(먹이·박치기마다). 주변에는 먹였을 때 `pet_fed { playerId, pet: { species, color, name, hungryAt } }`와 `player_update`. 박치기 뒤에는 배고픔 여부가 바뀌었거나, 알려 준 `hungryAt`과 20분(10칸) 넘게 어긋났을 때만 `player_update`를 보낸다.
+- **광장 메시지**: 접속(`welcome`) 때 주인에게만 `ownPets`(목록), `ownPet`(동행 펫 또는 `null`) — 다시 접속하면 그동안 바뀐 포만도·친밀도·보내기를 그대로 따른다(`adoptServerPet`). 주인에게 `pet_sync { pet }`(먹이·박치기마다). 주변에는 먹였을 때 `pet_fed { playerId, pet: { species, color, name, hungryAt } }`와 `player_update`. 박치기 뒤에는 배고픔 여부가 바뀌었거나, 알려 준 `hungryAt`과 20분(10칸) 넘게 어긋났을 때만 `player_update`를 보낸다.
 
 ## 그림 바꾸기
 
-`npm run draw:pets` → `assets/game-source/pets/squirrel.png` → `npm run images -- pets` → `apps/client/public/assets/pets/squirrel.webp`. 원화로 바꿀 때는 png를 교체하고 `npm run images -- pets`만 실행한다(칸 배치는 같게).
+`npm run draw:pets` → `assets/game-source/pets/companions.png` → `npm run images -- pets` → `apps/client/public/assets/pets/companions.webp`. 원화로 바꿀 때는 png를 교체하고 `npm run images -- pets`만 실행한다(칸 배치는 같게).

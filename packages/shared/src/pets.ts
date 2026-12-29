@@ -8,14 +8,14 @@
 import { floorIndexAt, type CompiledFieldLayout } from './fieldLayout.js';
 import type { CharacterProfile } from './types.js';
 
-export const PET_SPECIES_IDS = ['squirrel'] as const;
+export const PET_SPECIES_IDS = ['squirrel', 'fox', 'gecko', 'collie', 'frog', 'cat'] as const;
 export type PetSpeciesId = (typeof PET_SPECIES_IDS)[number];
 
-export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray'] as const;
+export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray', 'red', 'brown', 'silver', 'black', 'amber', 'panda', 'leaf', 'ginger'] as const;
 export type PetColorId = (typeof PET_COLOR_IDS)[number];
 
 /** Pets one character may keep. */
-export const MAX_OWNED_PETS = 1;
+export const MAX_OWNED_PETS = 3;
 export const PET_NAME_MAX_LEN = 12;
 /** How close (metres) a player must stand to a wild pet to hold it. The server allows a little more. */
 export const PET_TAME_REACH_WORLD = 2.6;
@@ -105,15 +105,31 @@ export interface PetSpeciesDef {
   aspect: number;
   /** How fast a wild one hops between its waypoints (metres per second). */
   roamSpeed: number;
-  colors: Record<PetColorId, PetColorDef>;
+  colors: Partial<Record<PetColorId, PetColorDef>>;
   /** Food ids (PET_FOODS) it loves: those give PET_FAVORITE_BOND_MULTIPLIER times the bond EXP. */
   favoriteFoodIds: readonly string[];
+}
+
+function single(id: PetSpeciesId, name: string, defaultName: string, heightWorld: number, roamSpeed: number, color: PetColorId, label: string, hex: string): PetSpeciesDef {
+  return { id, name, defaultName, heightWorld, aspect: 36 / 34, roamSpeed, colors: { [color]: { name: label, hex } }, favoriteFoodIds: [] };
 }
 
 /** Bond EXP times this for a species' favorite food. */
 export const PET_FAVORITE_BOND_MULTIPLIER = 2;
 
 export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
+  fox: {
+    id: 'fox', name: '여우', defaultName: '여울이', heightWorld: 0.94, aspect: 36 / 34, roamSpeed: 1.9,
+    colors: {
+      red: { name: '붉은색', hex: '#DC6027' }, brown: { name: '갈색', hex: '#995735' },
+      silver: { name: '은색', hex: '#B5C0D3' }, black: { name: '흑색 · 희귀', hex: '#323044' },
+    },
+    favoriteFoodIds: [],
+  },
+  gecko: single('gecko', '동굴 게코', '꼬미', 0.76, 1.6, 'amber', '호박색', '#DC9C43'),
+  collie: single('collie', '보더콜리', '보리', 1.02, 2.1, 'panda', '흑백 · 희귀', '#363442'),
+  frog: single('frog', '청개구리', '초록이', 0.64, 1.4, 'leaf', '연두색', '#82B751'),
+  cat: single('cat', '고양이', '나비', 0.83, 1.7, 'ginger', '치즈태비', '#E99D4B'),
   squirrel: {
     id: 'squirrel',
     name: '다람쥐',
@@ -133,6 +149,16 @@ export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
 /** Whether `species` loves `foodId`. False for an unknown species or food. */
 export function isPetFavoriteFood(species: PetSpeciesId, foodId: string): boolean {
   return Object.prototype.hasOwnProperty.call(PET_SPECIES, species) && PET_SPECIES[species].favoriteFoodIds.includes(foodId);
+}
+
+/**
+ * Shared by local fields and the server. Black foxes are 5% of foxes.
+ */
+export function pickPetColor(species: PetSpeciesId, rng: () => number): PetColorId {
+  const roll = rng();
+  if (species === 'fox') return roll < 0.4 ? 'red' : roll < 0.75 ? 'brown' : roll < 0.95 ? 'silver' : 'black';
+  const colors = Object.keys(PET_SPECIES[species].colors) as PetColorId[];
+  return colors[Math.min(colors.length - 1, Math.floor(roll * colors.length))];
 }
 
 /**
@@ -250,7 +276,7 @@ export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
   for (const p of raw) {
     if (out.length >= MAX_OWNED_PETS) break;
     if (!isRecord(p) || typeof p.id !== 'string' || !p.id || p.id.length > 64) continue;
-    if (!isPetSpeciesId(p.species) || !isPetColorId(p.color)) continue;
+    if (!isPetSpeciesId(p.species) || !isPetColorId(p.color) || !PET_SPECIES[p.species].colors[p.color]) continue;
     if (out.some((o) => o.id === p.id)) continue;
     const bondLevel = finiteInt(p.bondLevel, 1, PET_BOND_MAX_LEVEL, 1);
     out.push({
@@ -293,7 +319,7 @@ export function adoptServerPet(cur: OwnedPet | null | undefined, snapshot: Owned
 
 /** The pet of a remote player's snapshot; null when there is none or it cannot be drawn. */
 export function sanitizeActivePet(raw: unknown): ActivePetSnapshot | null {
-  if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color)) return null;
+  if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color) || !PET_SPECIES[raw.species].colors[raw.color]) return null;
   const hungryAt = typeof raw.hungryAt === 'number' && Number.isFinite(raw.hungryAt) && raw.hungryAt > 0 ? raw.hungryAt : 0;
   return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt };
 }
@@ -637,7 +663,7 @@ export function sampleWildPetPosition(pet: WildPetState, nowMs: number): { x: nu
 /** A wild pet as received; null when it is broken. Only finite numbers, known kinds and a sane move. */
 export function sanitizeWildPetState(raw: unknown): WildPetState | null {
   if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id || raw.id.length > 32 || typeof raw.zoneId !== 'string') return null;
-  if (!isPetSpeciesId(raw.species) || !isPetColorId(raw.color)) return null;
+  if (!isPetSpeciesId(raw.species) || !isPetColorId(raw.color) || !PET_SPECIES[raw.species].colors[raw.color]) return null;
   const nums = [raw.fromX, raw.fromZ, raw.toX, raw.toZ, raw.moveStartMs, raw.moveDurationMs];
   if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   if ((raw.moveDurationMs as number) < 0 || (raw.moveDurationMs as number) > 60_000) return null;

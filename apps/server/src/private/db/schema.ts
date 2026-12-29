@@ -314,14 +314,16 @@ export const ranchKeepers = pgTable('ranch_keepers', {
 });
 
 /**
- * The pet a character tamed (docs/40-pets.md). One per character for now (MAX_OWNED_PETS), which the unique key keeps
+ * The pet a character tamed (docs/40-pets.md). Three slots per character. Slot range and uniqueness hold
  * true even when two tames of one character race. The character row is never deleted, so deletion removes it itself.
  */
 export const characterPets = pgTable(
   'character_pets',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    characterId: uuid('character_id').notNull().unique().references(() => characters.id, { onDelete: 'cascade' }),
+    characterId: uuid('character_id').notNull().references(() => characters.id, { onDelete: 'cascade' }),
+    slot: integer('slot').notNull().default(0),
+    following: boolean('following').notNull().default(false),
     species: text('species').$type<PetSpeciesId>().notNull(),
     color: text('color').$type<PetColorId>().notNull(),
     name: text('name').notNull(),
@@ -335,8 +337,13 @@ export const characterPets = pgTable(
     rev: integer('rev').notNull().default(0),
   },
   (t) => [
-    check('character_pets_species_check', sql`${t.species} in ('squirrel')`),
-    check('character_pets_color_check', sql`${t.color} in ('chestnut', 'cream', 'gray')`),
+    unique('character_pets_owner_slot').on(t.characterId, t.slot),
+    check('character_pets_slot_check', sql`${t.slot} between 0 and 2`),
+    check('character_pets_coat_check', sql`(
+      (${t.species} = 'squirrel' and ${t.color} in ('chestnut','cream','gray')) or
+      (${t.species} = 'fox' and ${t.color} in ('red','brown','silver','black')) or
+      (${t.species}, ${t.color}) in (('gecko','amber'),('collie','panda'),('frog','leaf'),('cat','ginger'))
+    )`),
     check('character_pets_name_check', sql`char_length(${t.name}) between 1 and 12`),
     check('character_pets_fullness_check', sql`${t.fullness} between 0 and 100`),
     check('character_pets_bond_level_check', sql`${t.bondLevel} between 1 and 10`),

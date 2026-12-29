@@ -115,20 +115,47 @@ describe('wild pets in memory', () => {
     const nobody = new Set<string>();
     assert.deepEqual(wild.tick(0, nobody), []);
     const fields = (Object.values(FIELD_MAPS) as FieldMapDef[]).filter((m) => m.wildPets);
-    assert.equal(wild.roomCount(), fields.length * PLAZA_CHANNELS);
+    assert.equal(wild.roomCount(), (fields.length - 1) * PLAZA_CHANNELS + 1, 'the ranch is one for every channel');
     const first = new Set(wild.getSnapshot(3, FIELD, 0).map((p) => p.id));
     let collie = 0;
-    for (let t = 100; t <= 60 * 60_000; t += 100) {
+    const end = 10 * 60 * 60_000;
+    for (let t = 1000; t <= end; t += 1000) {
       assert.deepEqual(wild.tick(t, nobody), []);
-      if (t % 10_000 === 0) for (let c = 1; c <= PLAZA_CHANNELS; c++) collie += wild.getSnapshot(c, 'solaris_ranch', t).length;
+      collie += wild.getSnapshot(1, 'solaris_ranch', t).length;
     }
-    const later = wild.getSnapshot(3, FIELD, 60 * 60_000);
+    const later = wild.getSnapshot(3, FIELD, end);
     assert.ok(later.length > 0 && !later.some((p) => first.has(p.id)), 'others by now');
-    const share = collie / (360 * PLAZA_CHANNELS);
-    assert.ok(share > 0.1 && share < 0.7, `a collie is there ${share} of the time`);
+    const share = collie / (end / 1000);
+    assert.ok(share > 0.25 && share < 0.5, `a collie is there ${share} of the time`);
     // Whoever comes in does not see them all set off at once.
     const seen = new Set([wildPetRoomKey(3, FIELD)]);
-    assert.ok(wild.tick(60 * 60_000 + 100, seen).filter((e) => e.kind === 'move').length < later.length);
+    assert.ok(wild.tick(end + 100, seen).filter((e) => e.kind === 'move').length < later.length);
+  });
+
+  it('the ranch has the same pets for every channel, since everyone meets there', () => {
+    const wild = createWildPets({ rng: seeded(4) });
+    const watched = new Set([wildPetRoomKey(2, 'solaris_ranch')]);
+    let t = 0;
+    while (!wild.getSnapshot(2, 'solaris_ranch', t).length) wild.tick((t += 1000), watched);
+    const [collie] = wild.getSnapshot(2, 'solaris_ranch', t);
+    assert.deepEqual(wild.getSnapshot(3, 'solaris_ranch', t), [collie]);
+    const spot = { x: collie.toX, z: collie.toZ };
+    assert.ok(wild.hold(2, 'solaris_ranch', 'a', spot, collie.id, t).ok);
+    assert.equal((wild.hold(3, 'solaris_ranch', 'b', spot, collie.id, t) as { reason?: string }).reason, 'held');
+    assert.ok(wild.completeTame(2, 'solaris_ranch', 'a', spot, collie.id, t + PET_TAME_MIN_HOLD_MS).ok);
+    assert.equal(wild.finishTame(2, 'solaris_ranch', collie.id, 'a'), true);
+    assert.deepEqual(wild.getSnapshot(3, 'solaris_ranch', t), []);
+  });
+
+  it('is no longer to be held once its time is up, even before the tick that takes it away', () => {
+    // rng 0: everything stays the shortest time.
+    const [soon, late] = [CFG.staySec[0] * 1000 - 1, CFG.staySec[0] * 1000].map((t) => {
+      const wild = createWildPets({ rng: () => 0 });
+      const [pet] = wild.getSnapshot(1, FIELD, 0);
+      return wild.hold(1, FIELD, 'a', { x: pet.toX, z: pet.toZ }, pet.id, t);
+    });
+    assert.equal(soon.ok, true);
+    assert.deepEqual(late, { ok: false, reason: 'gone', released: [] });
   });
 
   it('never leaves while held, and stays a little longer once let go', () => {

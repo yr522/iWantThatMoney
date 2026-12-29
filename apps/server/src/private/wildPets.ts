@@ -41,7 +41,9 @@ export type WildPetEvent = { channel: number; fieldId: FieldMapId; kind: 'update
 export type WildPetHoldRefusal = 'no_field' | 'gone' | 'held' | 'range';
 export type WildPetTameRefusal = 'no_field' | 'gone' | 'not_held' | 'expired' | 'range' | 'too_fast';
 
-export const wildPetRoomKey = (channel: number, fieldId: string) => `${channel}:${fieldId}`;
+/** Every channel meets on the ranch (plaza.ts, spotOf), so its pets are one and the same for all of them. */
+const roomChannel = (channel: number, fieldId: string) => (fieldId === 'solaris_ranch' ? 1 : channel);
+export const wildPetRoomKey = (channel: number, fieldId: string) => `${roomChannel(channel, fieldId)}:${fieldId}`;
 
 export interface WildPetsOptions {
   rng?: () => number;
@@ -102,7 +104,7 @@ export function createWildPets({ rng = Math.random, maps, fields = everyField(),
     const key = wildPetRoomKey(channel, fieldId);
     let room = rooms.get(key);
     if (!room) {
-      room = { fieldId, channel, pets: new Map(), nextSpawnAt: nowMs + cfg.respawnCheckSec * 1000 };
+      room = { fieldId, channel: roomChannel(channel, fieldId), pets: new Map(), nextSpawnAt: nowMs + cfg.respawnCheckSec * 1000 };
       rooms.set(key, room);
       for (const zone of pickInitialWildPetZones(cfg, wildPetHomeZoneTest(mapOf(fieldId)), rng)) spawn(room, cfg, zone, nowMs);
     }
@@ -252,6 +254,8 @@ export function createWildPets({ rng = Math.random, maps, fields = everyField(),
         released.push(eventOf(room, 'update', pet));
       }
       if (pet.heldBy !== null && (pet.heldBy !== playerId || pet.committing)) return { ok: false, reason: 'held', released };
+      // Its time is up and the next tick takes it away: too late to hold it.
+      if (pet.heldBy === null && nowMs >= pet.leaveAt) return { ok: false, reason: 'gone', released };
       if (!inReach(pet, playerPosWorld, nowMs)) return { ok: false, reason: 'range', released };
       released.push(...releaseHold(playerId, nowMs, pet.id));
       if (pet.heldBy !== playerId) {

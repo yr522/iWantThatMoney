@@ -267,7 +267,7 @@ export class WildPetController {
     if (!this.leaving.length) return;
     this.leaving = this.leaving.filter((l) => {
       l.left -= step;
-      if (l.left <= 0) {
+      if (l.left <= 0 || !this.o.onThisFloor(l.v.x, l.v.z)) {
         this.o.scene.remove(l.v.mesh, l.v.shadow);
         return false;
       }
@@ -482,7 +482,6 @@ export class WildPetController {
     const kind = v?.state;
     this.session = null;
     this.remove(petId);
-    this.demoNextSpawn = Math.max(this.demoNextSpawn, performance.now() + this.o.cfg.respawnCheckSec * 1000);
     if (kind) this.o.onDemoTamed(kind.species, kind.color);
     this.sinceHud = HUD_MS;
   }

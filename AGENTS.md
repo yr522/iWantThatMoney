@@ -78,6 +78,7 @@
   ---
   ```
 - **비공개 서버 변경 절차 (필수)**
+  - `work/economy-security`의 2차 보안 작업을 재개하거나 통합할 때 [인수인계와 전투 비교 절차](docs/41-economy-security-handoff.md)를 먼저 확인한다. 기존 전투 판정과 차이가 남아 메인 반영을 보류했다.
   - DB 구조는 `apps/server/src/private/db/schema.ts`를 고치고 `db:generate`로 마이그레이션을 만든다. 배포된 마이그레이션 파일은 수정하지 않는다.
   - 서버를 바꾸면 `npm run test:private`를 통과시킨 뒤 커밋한다.
   - 비공개 서버 배포는 `npm run deploy:private`로만 한다. 순서와 운영 명령은 `docs/16-private-server-hosting.md`를 따른다.

@@ -3,6 +3,8 @@
 > 2026-12-22 구현 (`work/background-hunt`). 파티 전투 구조는 `18-party-combat.md`, 수치는 `11-season0-balance-and-economy-spec.md`에 있다.
 
 > 2차 보안 브랜치는 혼자일 때도 서버 전투를 사용하고 처치 지급 순번을 서버 트랜잭션으로 확정한다. 아래의 클라이언트 지급·일반 저장 설명은 1차 기준이다. [2차 변경 내역](./15-private-server-plan.md#85-2차-구현과-검증)
+>
+> [병합 보류 사유와 전투 비교 절차](./41-economy-security-handoff.md)에서 접속 중 AUTO와 대리 전투를 구분해 확인한다.
 
 ## 1. 유저가 정한 것
 

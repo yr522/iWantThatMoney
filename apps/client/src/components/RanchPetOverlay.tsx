@@ -26,7 +26,7 @@ interface Props {
 
 /**
  * The pat game on the ranch (docs/35-ranch-design.md) and of taming a wild pet (docs/40-pets.md): the whole screen catches the pointer, so rubbing never walks or
- * zooms, and the bottom shows how far along it is. The scene counts the rubs.
+ * zooms, and a card at the top, over whatever the HUD has there, shows how far along it is. The scene counts the rubs.
  */
 export const RanchPetOverlay: React.FC<Props> = ({ petting, onRub, onLift, onCancel }) => {
   /** Touch and pen rub only while pressed; a mouse rubs by simply moving over the animal. */
@@ -67,10 +67,8 @@ export const RanchPetOverlay: React.FC<Props> = ({ petting, onRub, onLift, onCan
           ))}
         </ol>
         <p className="rn-pet-hint">{petting.hint ?? '동물 위에서 좌우로 문질러 주세요'} · {petting.leftSec}초</p>
-        <button type="button" className="ui-btn-sub rn-pet-stop" onClick={onCancel}>
+        <button type="button" className="rn-pet-close" onClick={onCancel} aria-label="그만두기" title="그만두기 (Esc)">
           <X aria-hidden />
-          그만두기
-          <kbd>Esc</kbd>
         </button>
       </div>
     </div>

@@ -7,12 +7,22 @@ import type { FarmHost } from './farmTypes';
 import type { RanchHost } from './ranchTypes';
 import type { RanchFeedId } from '@moratorium/shared';
 import type { LifeDestination } from './plazaPaths';
+import type { OwnedPet, PetColorId, PetSpeciesId } from '@moratorium/shared';
+import type { WildPetHud } from './wildPetController';
 import type { MinimapView } from './minimap';
 
 /** `auto` follows the clock of the game (dayCycle.ts); the others are held for photos. */
 export type LightingMode = 'auto' | 'day' | 'sunset' | 'twilight';
 /** The hour each held light stands for. */
 export const LIGHTING_HOURS: Record<Exclude<LightingMode, 'auto'>, number> = { day: 13, sunset: 20.9, twilight: 23.5 };
+
+/** A wild-pet message (docs/40-pets.md). Pets inside are still unchecked; the scene checks them. */
+export type WildPetEvent =
+  | { type: 'sync'; fieldId: string; now: unknown; pets: unknown[] }
+  | { type: 'pet'; fieldId: string; now: unknown; pet: unknown }
+  | { type: 'tamed'; fieldId: string; petId: string; by: string | null }
+  | { type: 'tame_ok'; fieldId: string; wildId: string; pet: OwnedPet }
+  | { type: 'refused'; petId: string | null; reason: string };
 
 /** A shared-gathering message in the order the server sent it. */
 export type GatherEvent =
@@ -94,6 +104,21 @@ export interface PlazaSceneOptions {
   farm?: FarmHost;
   /** Ranch wiring for `solaris_ranch`. */
   ranch?: RanchHost;
+  /** Wild pets on the private server; absent in the demo, which roams its own. */
+  wildPets?: {
+    selfId: string;
+    sendHold: (fieldId: string, petId: string) => void;
+    sendRelease: (fieldId: string) => void;
+    sendTame: (fieldId: string, petId: string) => void;
+    /** Messages of this field told before the scene was built, oldest first. */
+    takePending: (fieldId: string) => WildPetEvent[];
+  };
+  /** The Z prompt by a wild pet and the rubbing step of taming. */
+  onWildPetHudChange?: (hud: WildPetHud | null) => void;
+  /** Asked before taming starts; says why when it is not allowed. */
+  mayTamePet?: () => boolean;
+  /** The demo tamed a wild pet; online the page hears `wild_pet_tame_ok` itself. */
+  onDemoPetTamed?: (pet: { species: PetSpeciesId; color: PetColorId }) => void;
 }
 
 export interface PlazaSceneController {
@@ -135,6 +160,14 @@ export interface PlazaSceneController {
   rubRanchPet?(clientX: number, cssW: number): void;
   liftRanchPet?(): void;
   cancelRanchPet?(): void;
+  /** Wild pets: a server message, and the taming overlay's rub, lift and give-up. */
+  /** False when this scene has no wild pets of that field, so the page keeps the message for the next one. */
+  applyWildPetEvent?(event: WildPetEvent): boolean;
+  rubWildPet?(clientX: number, cssW: number): void;
+  liftWildPet?(): void;
+  cancelWildPet?(): void;
+  /** The dock's taming button: same as Z. */
+  triggerWildPet?(): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }

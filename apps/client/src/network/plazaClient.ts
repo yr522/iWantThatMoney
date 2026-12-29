@@ -3,10 +3,10 @@ import type {
   PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
-  DUNGEON_ZONES, FIELD_MAPS, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  DUNGEON_ZONES, FIELD_MAPS, sanitizeOwnedPets, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import { setServerTime } from '../game/dayCycle';
-import type { ServerPositionCorrection } from '../game/plazaSceneTypes';
+import type { ServerPositionCorrection, WildPetEvent } from '../game/plazaSceneTypes';
 import type { RanchAsk } from '../game/ranchTypes';
 import type { EndCode } from './online';
 
@@ -90,6 +90,8 @@ export interface PlazaClientCallbacks {
   /** Only the one who dealt the most damage gets this. */
   onRanch?: (message: RanchMessage) => void;
   onGatherReward?: (fieldId: string, reward: GatherRewardMessage) => void;
+  /** Wild pets of the field (docs/40-pets.md). The pets in it are checked by the scene. */
+  onWildPet?: (event: WildPetEvent) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
@@ -411,6 +413,17 @@ export class PlazaNetworkClient {
       });
     } else if (data.type === 'gather_reward' && typeof data.fieldId === 'string' && typeof data.nodeId === 'string' && Array.isArray(data.drops) && isNum(data.lifeExp)) {
       this.cb.onGatherReward?.(data.fieldId, { nodeId: data.nodeId, tier: data.tier as GatherNodeTier, drops: data.drops as MineDropItem[], lifeExp: data.lifeExp });
+    } else if (data.type === 'wild_pets_sync' && typeof data.fieldId === 'string' && Array.isArray(data.pets)) {
+      this.cb.onWildPet?.({ type: 'sync', fieldId: data.fieldId, now: data.now, pets: data.pets });
+    } else if ((data.type === 'wild_pet_spawn' || data.type === 'wild_pet_move' || data.type === 'wild_pet_update') && typeof data.fieldId === 'string') {
+      this.cb.onWildPet?.({ type: 'pet', fieldId: data.fieldId, now: data.now, pet: data.pet });
+    } else if (data.type === 'wild_pet_tamed' && typeof data.fieldId === 'string' && typeof data.petId === 'string') {
+      this.cb.onWildPet?.({ type: 'tamed', fieldId: data.fieldId, petId: data.petId, by: typeof data.by === 'string' ? data.by : null });
+    } else if (data.type === 'wild_pet_tame_ok' && typeof data.fieldId === 'string' && typeof data.wildId === 'string') {
+      const pet = sanitizeOwnedPets([data.pet])[0];
+      if (pet) this.cb.onWildPet?.({ type: 'tame_ok', fieldId: data.fieldId, wildId: data.wildId, pet });
+    } else if (data.type === 'wild_pet_refused') {
+      this.cb.onWildPet?.({ type: 'refused', petId: typeof data.petId === 'string' ? data.petId : null, reason: typeof data.reason === 'string' ? data.reason : '' });
     } else if (typeof data.type === 'string' && data.type.startsWith('ranch_')) {
       this.cb.onRanch?.(data as unknown as RanchMessage);
     } else if (data.type === 'player_emote') {
@@ -660,6 +673,20 @@ export class PlazaNetworkClient {
   /** One timing hit on a node of the mine or lumber yard. The server decides the damage from the grade. */
   public sendGatherHit(fieldId: string, nodeId: string, grade: GatherTimingGrade): boolean {
     return this.send({ type: 'gather_hit', fieldId, nodeId, grade });
+  }
+
+  /** Asks to hold a wild pet for taming; the answer is a `wild_pet_update` or `wild_pet_refused`. */
+  public sendWildPetHold(fieldId: string, petId: string): boolean {
+    return this.send({ type: 'wild_pet_hold', fieldId, petId });
+  }
+
+  public sendWildPetRelease(fieldId: string): boolean {
+    return this.send({ type: 'wild_pet_release', fieldId });
+  }
+
+  /** Taming is done on this page; the server checks the hold and stores the pet. */
+  public sendWildPetTame(fieldId: string, petId: string): boolean {
+    return this.send({ type: 'wild_pet_tame', fieldId, petId });
   }
 
   public sendRanch(ask: RanchAsk): boolean {

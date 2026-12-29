@@ -4,7 +4,7 @@
  */
 import {
   classReselectedElsewhereNotice,
-  type BossId, type CharacterProfile, type CustomArtKind, type Draft, type Letter, type MegaphoneCall, type Notice, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
+  type BossId, type CharacterProfile, type CustomArtKind, type OwnedPet, type Draft, type Letter, type MegaphoneCall, type Notice, type Parcel, type QuestState, type RaidRanking, type RanchKeeperView, type ReportReason,
   type StarterClassId,
 } from '@moratorium/shared';
 import type { ArtServer, CustomArt } from '../game/customArt';
@@ -114,7 +114,8 @@ function write(key: string, value: unknown) {
 }
 
 const toSave = (p: CharacterProfile, quests: QuestState): SaveData => {
-  const { letters: _letters, lastActiveAt: _lastActiveAt, ...rest } = p;
+  // Pets live in their own table and change only through /api/pet (docs/40-pets.md).
+  const { letters: _letters, lastActiveAt: _lastActiveAt, pets: _pets, ...rest } = p;
   return { ...rest, quests };
 };
 
@@ -222,6 +223,8 @@ export class OnlineSession implements ArtServer {
     }
 
     let { offlineSec } = started;
+    // A resumed save never carries pets: the server's are the only ones.
+    const serverPets = character.profile.pets;
     let session = new OnlineSession(id, playId, character.version);
     if (unsaved) {
       const resumed = new OnlineSession(id, playId, unsaved.version, unsaved);
@@ -230,7 +233,7 @@ export class OnlineSession implements ArtServer {
         await resumed.queue.flush();
         session = resumed;
         offlineSec = timeAwaySince(offlineSec, unsaved.at);
-        if (newest) character = { version: 0, profile: { ...newest, id, nickname: character.profile.nickname }, quests: newest.quests };
+        if (newest) character = { version: 0, profile: { ...newest, id, nickname: character.profile.nickname, pets: serverPets }, quests: newest.quests };
       } catch (err) {
         if (!isFinalRefusal(err)) throw err;
         // Never merged or overwritten automatically; kept on the device so an operator can look at it.
@@ -494,6 +497,16 @@ export class OnlineSession implements ArtServer {
 
   async rename(nickname: string): Promise<string> {
     return (await api<{ nickname: string }>('/api/character/rename', { playId: this.playId, nickname }, 20_000)).nickname;
+  }
+
+  /** Gives the kept pet a new name; the server cleans it and answers with the stored pet. */
+  async renamePet(petId: string, name: string): Promise<OwnedPet> {
+    return (await api<{ pet: OwnedPet }>('/api/pet/rename', { playId: this.playId, petId, name }, 20_000)).pet;
+  }
+
+  /** Lets the kept pet go for good. */
+  async releasePet(petId: string): Promise<void> {
+    await api<{ ok: true }>('/api/pet/release', { playId: this.playId, petId }, 20_000);
   }
 
   async renewRecoveryCode(): Promise<string> {

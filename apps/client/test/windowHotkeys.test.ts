@@ -46,7 +46,7 @@ test('the agreed key opens each menu', () => {
   const byId = Object.fromEntries(PLAZA_MENU_HOTKEYS.map((h) => [h.id, h.key]));
   assert.deepEqual(byId, {
     bag: 'I', myInfo: 'P', skill: 'K', quest: 'Q', lifeLicense: 'L', wardrobe: 'U', enhance: 'G',
-    shop: 'B', craft: 'N', dismantle: 'H', mail: 'M', event: 'Y', notice: 'T', settings: 'O',
+    shop: 'B', craft: 'N', dismantle: 'H', mail: 'M', event: 'Y', notice: 'T', settings: 'O', pet: 'F',
   });
 });
 

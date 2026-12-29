@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  BIO_LENGTH_MAX, BLOCKED_MAX, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, RANCH_CRAFT_IDS, REPORT_REASON_IDS, isStarterClassId,
+  BIO_LENGTH_MAX, BLOCKED_MAX, PET_NAME_MAX_LEN, activePetOf, BOSS_ROSTER, FARM_TILES_PER_PLOT, FARM_TOTAL_WORLD_PLOTS, CUSTOM_ART_KINDS, HUNTING_REFUSAL, LIFE_MATERIAL_MAX_STACK, HUNT_PAID_MARKS_MAX, RAID_TIME_MAX_SEC, RAID_TIME_MIN_SEC, RANCH_CRAFT_IDS, REPORT_REASON_IDS, isStarterClassId,
   type BossId, type CharacterProfile, type GameAction, type QuestState, type RanchCraftId, type ReportReason, type StarterClassId,
 } from '@moratorium/shared';
 import {
@@ -17,6 +17,7 @@ import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
 import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
+import { getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
 import { raidRanking, recordClear } from './raid.js';
@@ -40,6 +41,8 @@ const saveBody = z.object({
   hunts: z.array(z.object({ huntId: z.string().min(1).max(64), n: z.number().int().min(1) })).max(HUNT_PAID_MARKS_MAX).optional(),
 });
 const renameBody = z.object({ ...playing, nickname: z.string().max(40) });
+const petRenameBody = z.object({ ...playing, petId: z.uuid(), name: z.string().max(PET_NAME_MAX_LEN * 4) });
+const petReleaseBody = z.object({ ...playing, petId: z.uuid() });
 const reselectBody = z.object({ ...playing, classId: z.custom<StarterClassId>(isStarterClassId), applyDefaultLook: z.boolean().default(true) });
 const deleteBody = z.object({ characterId: z.uuid(), nickname: z.string().max(40) });
 const artBody = z.object({ ...playing, kind: z.enum(CUSTOM_ART_KINDS), image: z.base64().min(1).max(Math.ceil(ART_MAX_BYTES / 3) * 4).nullable() });
@@ -102,6 +105,12 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 function toClient(c: Character): { version: number; profile: CharacterProfile; quests?: QuestState; classReselectPending: boolean } {
   const { quests, ...profile } = c.profile;
   return { version: c.version, profile: { ...profile, id: c.id, nickname: c.nickname }, quests, classReselectPending: c.classReselectPending };
+}
+
+/** The character with its pets, which live in their own table (docs/40-pets.md). */
+async function withPets(db: Database, c: Character) {
+  const out = toClient(c);
+  return { ...out, profile: { ...out.profile, pets: await getPetsOf(db, c.id) } };
 }
 
 /** Express 4 ignores rejected handlers; forward them to the error handler. */
@@ -177,12 +186,12 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { accountId } = await requireSession(req);
     const character = await getCharacter(db, accountId);
     // `playing` tells a tab that lost its connection whether another tab took over.
-    res.json({ character: character && toClient(character), playing: !!character?.activePlayId && character.activePlayId === req.query.play });
+    res.json({ character: character && (await withPets(db, character)), playing: !!character?.activePlayId && character.activePlayId === req.query.play });
   }));
 
   app.post('/api/character', route(async (req, res) => {
     await requireSession(req);
-    res.status(201).json({ character: toClient(await createCharacter(db, readSessionCookie(config, req), parse(characterBody, req.body))) });
+    res.status(201).json({ character: await withPets(db, await createCharacter(db, readSessionCookie(config, req), parse(characterBody, req.body))) });
   }));
 
   // From the start screen, where no tab is playing yet, so without a playId.
@@ -196,7 +205,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { playId, accountId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
     plaza.disconnect(accountId, 'replaced', playId);
-    res.json({ playId, offlineSec, character: toClient(character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
+    res.json({ playId, offlineSec, character: await withPets(db, character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
   }));
 
   app.post('/api/character/save', route(async (req, res) => {
@@ -226,7 +235,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     await plaza.endHunt(before.id);
     const saved = await reselectCharacterClass(db, readSessionCookie(config, req), playId, classId, applyDefaultLook);
     plaza.refresh(saved);
-    res.json({ character: toClient(saved), version: saved.version });
+    res.json({ character: await withPets(db, saved), version: saved.version });
   }));
 
   app.post('/api/character/rename', route(async (req, res) => {
@@ -234,6 +243,22 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const saved = await renameCharacter(db, readSessionCookie(config, req), playId, nickname);
     plaza.refresh(saved);
     res.json({ nickname: saved.nickname });
+  }));
+
+  // Pets (docs/40-pets.md). Taming goes over the plaza connection; these change a pet already kept.
+  app.post('/api/pet/rename', route(async (req, res) => {
+    const body = parse(petRenameBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId, pet } = await renameOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setPet(characterId, pet);
+    res.json({ pet, active: activePetOf([pet]) });
+  }));
+  app.post('/api/pet/release', route(async (req, res) => {
+    const body = parse(petReleaseBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setPet(characterId, null);
+    res.json({ ok: true });
   }));
 
   app.post('/api/art', route(async (req, res) => {
@@ -278,9 +303,9 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   const refuseWhileHunting = (playId: string, action: GameAction) => {
     if (plaza.mayNot(playId, action)) throw new ApiError(400, 'hunting', HUNTING_REFUSAL);
   };
-  const sendMail = (res: Response, result: MailResult) => {
+  const sendMail = async (res: Response, result: MailResult) => {
     if (result.recipientAccountId) plaza.notify(result.recipientAccountId, { type: 'mail' });
-    res.json({ character: toClient(result.character), letters: result.letters });
+    res.json({ character: await withPets(db, result.character), letters: result.letters });
   };
 
   app.get('/api/mail', route(async (req, res) => {
@@ -291,17 +316,17 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
   app.post('/api/mail/send', route(async (req, res) => {
     const body = parse(sendBody, req.body);
     refuseWhileHunting(body.playId, 'sendMail');
-    sendMail(res, await sendLetter(db, readSessionCookie(config, req), body, config.mailAttachments));
+    await sendMail(res, await sendLetter(db, readSessionCookie(config, req), body, config.mailAttachments));
   }));
   app.post('/api/mail/claim', route(async (req, res) => {
     const body = parse(claimBody, req.body);
     refuseWhileHunting(body.playId, 'claimMail');
-    sendMail(res, await claimLetter(db, readSessionCookie(config, req), body));
+    await sendMail(res, await claimLetter(db, readSessionCookie(config, req), body));
   }));
   app.post('/api/mail/remove', route(async (req, res) => {
     const body = parse(removeBody, req.body);
     refuseWhileHunting(body.playId, 'claimMail');
-    sendMail(res, await removeLetter(db, readSessionCookie(config, req), body));
+    await sendMail(res, await removeLetter(db, readSessionCookie(config, req), body));
   }));
 
   // Notices and GMs (docs/36-gm-account-plan.md). Others are told only after the change is stored, and once.
@@ -339,14 +364,14 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
       const body = parse(farmBody, req.body);
       refuseWhileHunting(body.playId, 'farm');
       const out = await farm[action](db, readSessionCookie(config, req), body);
-      res.json({ ...toClient(out.character), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice, waterLeft: out.waterLeft, tillResult: out.tillResult });
+      res.json({ ...(await withPets(db, out.character)), plot: out.plot, helperExp: out.helperExp, harvest: out.harvest, myPlotCount: out.myPlotCount, nextPlotPrice: out.nextPlotPrice, waterLeft: out.waterLeft, tillResult: out.tillResult });
     }));
   }
   app.post('/api/farm/well', route(async (req, res) => {
     const body = parse(wellBody, req.body);
     refuseWhileHunting(body.playId, 'farm');
     const out = await farm.well(db, readSessionCookie(config, req), body);
-    res.json({ ...toClient(out.character), waterLeft: out.waterLeft });
+    res.json({ ...(await withPets(db, out.character)), waterLeft: out.waterLeft });
   }));
 
   // Ranch (docs/35-ranch-design.md). The ranch itself comes over the plaza connection; these are the writes that are stored.

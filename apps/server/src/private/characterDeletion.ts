@@ -1,7 +1,7 @@
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { ApiError, withLockedSession } from './accounts.js';
 import type { Database } from './db/client.js';
-import { characterArt, characters } from './db/schema.js';
+import { characterArt, characterPets, characters } from './db/schema.js';
 import { releasePlots } from './farm.js';
 import { endRentals } from './inn.js';
 import { removeAnimalsOf } from './ranch.js';
@@ -39,6 +39,7 @@ export function deleteCharacter(
     await removeAnimalsOf(tx, current.id);
     await endRentals(tx, current.id);
     await tx.delete(characterArt).where(eq(characterArt.characterId, current.id));
+    await tx.delete(characterPets).where(eq(characterPets.characterId, current.id));
     // Changing the key locks out letters: one being sent here either landed before or finds nobody.
     await tx
       .update(characters)

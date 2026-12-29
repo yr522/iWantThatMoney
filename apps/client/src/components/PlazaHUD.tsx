@@ -136,6 +136,10 @@ interface Props {
   onCancelMine: () => void;
   onTriggerFishing: () => void;
   onCancelFishing: () => void;
+  onOpenPet: () => void;
+  /** A wild pet in reach (docs/40-pets.md): the dock offers taming it. */
+  wildPetPrompt: boolean;
+  onTameWildPet: () => void;
 }
 
 /** Compact life-level strip (Ledger tokens only). */
@@ -224,7 +228,9 @@ const MineDock: React.FC<{
   onTrigger: () => void;
   onCancel: () => void;
   className: string;
-}> = ({ activity, hud, onTrigger, onCancel, className }) => {
+  /** A wild pet in reach: Z tames it before any tree. */
+  wildPet?: { prompt: boolean; onTame: () => void };
+}> = ({ activity, hud, onTrigger, onCancel, className, wildPet }) => {
   const logging = activity === 'logging';
   return (
   <div className={`ph-mine-dock ${className}`}>
@@ -245,6 +251,11 @@ const MineDock: React.FC<{
         </div>
         <button type="button" className="ui-btn-sub ph-mine-btn" onClick={onCancel}>중단</button>
       </div>
+    ) : wildPet?.prompt ? (
+      <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={wildPet.onTame}>
+        <PawPrint className="w-4 h-4" />
+        [Z] 야생 다람쥐 테이밍
+      </button>
     ) : hud?.nearbyNode ? (
       <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={onTrigger}>
         {logging ? <Trees className="w-4 h-4" /> : <Pickaxe className="w-4 h-4" />}
@@ -319,6 +330,7 @@ const ITEM_HOTKEY: Partial<Record<string, PlazaMenuId>> = {
   wardrobe: 'wardrobe',
   skill: 'skill',
   profile: 'myInfo',
+  pet: 'pet',
   bag: 'bag',
   enhance: 'enhance',
   shop: 'shop',
@@ -389,7 +401,11 @@ export const PlazaHUD: React.FC<Props> = ({
   onCancelMine,
   onTriggerFishing,
   onCancelFishing,
+  onOpenPet,
+  wildPetPrompt,
+  onTameWildPet,
 }) => {
+  const wildPet = { prompt: wildPetPrompt, onTame: onTameWildPet };
   const lifeMining = !innRoom ? (FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.mining : undefined;
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
@@ -562,6 +578,7 @@ export const PlazaHUD: React.FC<Props> = ({
     },
     { key: 'skill', label: '스킬', icon: <Sparkles />, onClick: onOpenSkills, alert: skillAlert },
     { key: 'profile', label: '내 정보', icon: <UserRound />, onClick: onOpenProfile, alert: false },
+    { key: 'pet', label: '펫', icon: <PawPrint />, onClick: onOpenPet, alert: false },
     { key: 'bag', label: '가방', icon: <UiIcon id="bag" className={ic} fallback={<Backpack />} />, onClick: onOpenInventory, alert: false },
     {
       key: 'enhance',
@@ -733,7 +750,7 @@ export const PlazaHUD: React.FC<Props> = ({
           <div className="ph-dial-spot">{dial}</div>
 
           {/* Right: minimap + content entry, the same in every field */}
-          {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" />}
+          {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" wildPet={wildPet} />}
           {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
           <RanchDock {...ranch} className="is-pc" />
           <div className="ph-right">
@@ -951,7 +968,7 @@ export const PlazaHUD: React.FC<Props> = ({
             </div>
           </div>
 
-          {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" />}
+          {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" wildPet={wildPet} />}
           {!mobileChatOpen && <RanchDock {...ranch} className="is-mobile" />}
           {lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
 

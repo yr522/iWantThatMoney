@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import type {
-  ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, QuestState, RanchFeedId, RanchHelper, RanchNews, RanchRecord, RanchSpeciesId, ReportReason,
+  ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, PetColorId, PetSpeciesId, QuestState, RanchFeedId, RanchHelper, RanchNews, RanchRecord, RanchSpeciesId, ReportReason,
 } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
-export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt' | 'huntPaid'> & {
+export type StoredProfile = Omit<CharacterProfile, 'id' | 'nickname' | 'recoveryCode' | 'letters' | 'mailRevision' | 'lastActiveAt' | 'huntPaid' | 'pets'> & {
   quests?: QuestState;
 };
 
@@ -312,6 +312,27 @@ export const ranchKeepers = pgTable('ranch_keepers', {
   records: jsonb('records').$type<RanchRecord[]>().notNull().default([]),
   news: jsonb('news').$type<RanchNews[]>().notNull().default([]),
 });
+
+/**
+ * The pet a character tamed (docs/40-pets.md). One per character for now (MAX_OWNED_PETS), which the unique key keeps
+ * true even when two tames of one character race. The character row is never deleted, so deletion removes it itself.
+ */
+export const characterPets = pgTable(
+  'character_pets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    characterId: uuid('character_id').notNull().unique().references(() => characters.id, { onDelete: 'cascade' }),
+    species: text('species').$type<PetSpeciesId>().notNull(),
+    color: text('color').$type<PetColorId>().notNull(),
+    name: text('name').notNull(),
+    tamedAt: at('tamed_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('character_pets_species_check', sql`${t.species} in ('squirrel')`),
+    check('character_pets_color_check', sql`${t.color} in ('chestnut', 'cream', 'gray')`),
+    check('character_pets_name_check', sql`char_length(${t.name}) between 1 and 12`),
+  ],
+);
 
 /** Every time someone rented a room of the inn. A room is taken while `endsAt` lies ahead. */
 export const innRentals = pgTable(

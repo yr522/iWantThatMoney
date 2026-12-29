@@ -16,6 +16,8 @@ export const ALLOWED_WHILE_HUNTING = {
   enterInn: true,
   bookmark: true,
   reportOrBlock: true,
+  /** Taming, renaming or letting go of a pet: its own table, never the character the hunt reads (docs/40-pets.md). */
+  pet: true,
 
   equip: false,
   enhance: false,

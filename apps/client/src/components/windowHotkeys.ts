@@ -19,7 +19,8 @@ export type PlazaMenuId =
   | 'mail'
   | 'event'
   | 'notice'
-  | 'settings';
+  | 'settings'
+  | 'pet';
 
 export interface MenuHotkey {
   readonly id: PlazaMenuId;
@@ -45,6 +46,7 @@ export const PLAZA_MENU_HOTKEYS: readonly MenuHotkey[] = [
   { id: 'event', code: 'KeyY', key: 'Y', label: '이벤트' },
   { id: 'notice', code: 'KeyT', key: 'T', label: '공지사항' },
   { id: 'settings', code: 'KeyO', key: 'O', label: '설정' },
+  { id: 'pet', code: 'KeyF', key: 'F', label: '펫' },
 ];
 
 /** Keys the plaza and the fields already use (moving, gathering, emotes, chat, closing); menus must not take them. */

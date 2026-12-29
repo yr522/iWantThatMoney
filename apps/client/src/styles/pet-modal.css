@@ -1,0 +1,226 @@
+/* ==========================================================================
+   펫 — the pet window (docs/40-pets.md), and the name tags of pets in the field.
+   Half the size of 내 정보, drawn in --u units so it scales as one picture;
+   phones get a plain column. Colors come from theme.css.
+   ========================================================================== */
+.pm-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none; /* one of several windows: presses outside reach what is below */
+}
+.pm-window {
+  --u: calc(min(95vw, 138dvh, 1420px) / 1200 * 0.7);
+  pointer-events: auto;
+  position: relative;
+  outline: none;
+  width: calc(600 * var(--u));
+  min-height: calc(400 * var(--u));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ui-radius);
+  color: var(--ui-text);
+  font-size: max(12px, calc(19 * var(--u)));
+  line-height: 1.4;
+  user-select: none;
+}
+.pm-window :is(button, input):focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+
+.pm-head {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: max(44px, calc(64 * var(--u)));
+  padding: 0 calc(12 * var(--u)) 0 calc(24 * var(--u));
+  border-bottom: 1px solid var(--ui-line);
+  cursor: grab;
+  touch-action: none;
+}
+.pm-head.is-dragging { cursor: grabbing; }
+.pm-head > svg { width: max(18px, calc(26 * var(--u))); height: auto; color: var(--ui-point); }
+.pm-head h2 { flex: 1; font-size: max(15px, calc(24 * var(--u))); font-weight: 800; }
+.pm-slots {
+  padding: 0 calc(12 * var(--u));
+  border-radius: 999px;
+  background: var(--ui-raised);
+  color: var(--ui-text-2);
+  font-size: max(11px, calc(16 * var(--u)));
+  font-weight: 700;
+  line-height: max(22px, calc(30 * var(--u)));
+  font-variant-numeric: tabular-nums;
+}
+.pm-close {
+  display: grid;
+  place-items: center;
+  width: max(32px, calc(44 * var(--u)));
+  height: max(32px, calc(44 * var(--u)));
+  border-radius: var(--ui-radius);
+  color: var(--ui-text-2);
+}
+.pm-close:hover { color: var(--ui-text); background: var(--ui-hover); }
+.pm-close svg { width: 60%; height: 60%; }
+
+/* ---- No pet yet ---- */
+.pm-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: calc(10 * var(--u));
+  padding: calc(28 * var(--u));
+  text-align: center;
+}
+.pm-empty-mark {
+  display: grid;
+  place-items: center;
+  width: calc(104 * var(--u));
+  height: calc(104 * var(--u));
+  min-width: 64px;
+  min-height: 64px;
+  border-radius: 50%;
+  border: 2px dashed var(--ui-line-strong);
+  color: var(--ui-text-3);
+}
+.pm-empty-mark svg { width: 46%; height: 46%; }
+.pm-empty-title { font-weight: 800; font-size: max(14px, calc(22 * var(--u))); }
+.pm-empty-hint { color: var(--ui-text-2); max-width: 30em; }
+.pm-empty-hint b { color: var(--ui-text); }
+.pm-window kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font: 700 0.85em/1.4 Pretendard, sans-serif;
+  text-align: center;
+}
+
+/* ---- The pet ---- */
+.pm-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr);
+  gap: calc(24 * var(--u));
+  align-items: center;
+  padding: calc(24 * var(--u));
+}
+.pm-picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: var(--ui-radius);
+  background:
+    radial-gradient(ellipse 46% 10% at 50% 80%, color-mix(in srgb, var(--ui-text) 16%, transparent), transparent 100%),
+    var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  cursor: pointer;
+}
+.pm-sprite {
+  display: block;
+  width: 78%;
+  margin-bottom: 8%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  transition: transform 140ms ease-out;
+}
+.pm-picture:hover .pm-sprite,
+.pm-picture:active .pm-sprite { transform: translateY(-3%) scale(1.03); }
+
+.pm-info { display: flex; flex-direction: column; gap: calc(8 * var(--u)); min-width: 0; }
+.pm-name { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; }
+.pm-name h3 { font-size: max(18px, calc(30 * var(--u))); font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.pm-icon-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: max(30px, calc(38 * var(--u)));
+  height: max(30px, calc(38 * var(--u)));
+  border-radius: var(--ui-radius);
+  color: var(--ui-text-2);
+}
+.pm-icon-btn:hover { background: var(--ui-hover); color: var(--ui-text); }
+.pm-icon-btn svg { width: 55%; height: 55%; }
+.pm-rename { display: flex; gap: calc(8 * var(--u)); }
+.pm-rename input {
+  flex: 1;
+  min-width: 0;
+  height: max(34px, calc(46 * var(--u)));
+  padding: 0 calc(12 * var(--u));
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius);
+  background: var(--ui-panel-solid);
+  color: var(--ui-text);
+  font: inherit;
+  font-weight: 700;
+  user-select: text;
+}
+.pm-badges { display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); }
+.pm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0 0.7em;
+  border-radius: 999px;
+  background: var(--ui-raised);
+  font-size: max(11px, calc(16 * var(--u)));
+  font-weight: 700;
+  line-height: 1.9;
+}
+.pm-badge i { width: 0.75em; height: 0.75em; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-text) 30%, transparent); }
+.pm-since { color: var(--ui-text-2); font-size: max(11px, calc(16 * var(--u))); }
+.pm-note { color: var(--ui-text-3); font-size: max(11px, calc(15 * var(--u))); }
+.pm-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: calc(8 * var(--u)); margin-top: calc(4 * var(--u)); }
+.pm-ask { flex-basis: 100%; text-align: right; font-size: max(11px, calc(15 * var(--u))); color: var(--ui-text-2); }
+.pm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  min-height: max(34px, calc(44 * var(--u)));
+  padding: 0 calc(16 * var(--u));
+  font-size: max(12px, calc(17 * var(--u)));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pm-btn svg { width: 1.1em; height: 1.1em; }
+.pm-danger { background: var(--ui-danger, #B5473A); border-color: var(--ui-danger, #B5473A); color: #fff; }
+.pm-message {
+  padding: 0 calc(24 * var(--u)) calc(14 * var(--u));
+  color: var(--ui-text-2);
+  font-size: max(12px, calc(16 * var(--u)));
+  text-align: right;
+}
+
+/* ---- Phones and low screens: a plain column ---- */
+@media (max-width: 639px), (max-height: 479px) {
+  .pm-window { --u: 1px; width: min(94vw, 420px); min-height: 0; max-height: 90dvh; overflow-y: auto; font-size: 14px; }
+  .pm-body { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; padding: 16px; }
+  .pm-empty { padding: 24px 16px; }
+  .pm-btn { min-height: 40px; }
+}
+@media (max-width: 359px) {
+  .pm-body { grid-template-columns: 1fr; justify-items: center; }
+  .pm-picture { width: 120px; }
+  .pm-info { align-self: stretch; }
+}
+
+/* ---- Name tags of pets in the field ---- */
+.pet-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-panel-solid, #F4F1EA) 88%, transparent);
+  color: var(--ui-text, #1E1E1E);
+  font: 700 11px/17px Pretendard, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+.pet-tag.is-mine { color: #B4475A; }
+.pet-tag.is-wild { background: color-mix(in srgb, #2E3B2A 78%, transparent); color: #F3EEDC; }

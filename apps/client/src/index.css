@@ -13,6 +13,7 @@
 @import "./styles/life-license.css";
 @import "./styles/shop-parchment.css";
 @import "./styles/my-info.css";
+@import "./styles/pet-modal.css";
 
 /* Short landscape screens (phones held sideways): compact combat dock. Usage: short:w-11! */
 @custom-variant short (@media (min-width: 640px) and (max-height: 480px));

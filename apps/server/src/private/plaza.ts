@@ -8,8 +8,8 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
-  sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
-  type ActiveHuntRecord, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
+  activePetOf, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
+  type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import { findActivePlay, stillPlaying, type Character } from './accounts.js';
@@ -21,6 +21,8 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
+import { getPetsOf, insertTamedPet } from './pets.js';
+import { createWildPets, wildPetRoomKey, type WildPetEvent } from './wildPets.js';
 import { createRanch } from './ranch.js';
 import { KeyedLimiter, TokenBucket } from './rateLimit.js';
 import { cameThroughProxy, clientIp, hasAllowedOrigin, readSessionCookie } from './request.js';
@@ -112,6 +114,10 @@ interface Player extends Entrant {
   /** Answered the last ping that was sent before starting a match. */
   answered: boolean;
   limits: Limits;
+  /** The pet that follows them, as stored (docs/40-pets.md). */
+  pet: OwnedPet | null;
+  /** A tame is being stored for this player; a second one waits for its answer. */
+  tamingBusy: boolean;
 }
 
 type List = 'inn' | 'rooms' | 'channels';
@@ -140,9 +146,9 @@ type Visible = Pick<Character, 'id' | 'nickname' | 'profile'>;
 
 export type Plaza = ReturnType<typeof createPlaza>;
 
-function snapshotOf(c: Visible, gm: boolean): PlazaPlayerSnapshot {
+function snapshotOf(c: Visible, gm: boolean, pet: OwnedPet | null): PlazaPlayerSnapshot {
   const profile = { ...c.profile, id: c.id, nickname: c.nickname };
-  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined, gm })!;
+  return sanitizePlazaSnapshot({ ...profile, combatPower: computeCombatPower(profile), x: undefined, y: undefined, no: undefined, gm, pet: activePetOf(pet ? [pet] : []) })!;
 }
 
 /** Without fields that are undefined, which nobody receives. */
@@ -243,6 +249,73 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     toSpot(spot, { type: 'gather_node_break', fieldId, nodeId: done.nodeId, winnerId: done.winnerId, winnerName: done.winnerName, xWorld: done.xWorld, zWorld: done.zWorld });
     const winner = done.winnerId ? players.get(done.winnerId) : undefined;
     if (winner) tell(winner, { type: 'gather_reward', fieldId, nodeId: done.nodeId, activity: done.activity, tier: done.tier, drops: done.drops, lifeExp: done.lifeExp });
+  }
+  const wildPets = createWildPets({ now });
+  const hasWildPets = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && !!(FIELD_MAPS[p.fieldId] as FieldMapDef).wildPets;
+  const wildSpot = (channel: number, fieldId: FieldMapId) =>
+    spotOf({ place: 0, channel, fieldMode: 'field25d', fieldId, mapVersion: FIELD_MAPS[fieldId].version });
+  const tellWildPet = (ev: WildPetEvent) =>
+    toSpot(wildSpot(ev.channel, ev.fieldId), { type: `wild_pet_${ev.kind}`, fieldId: ev.fieldId, now: now(), pet: ev.pet });
+  /** Tells a player the wild pets of the field they stand in. Times are on the server's clock, sent as `now`. */
+  function sendWildPetsSync(p: Player) {
+    if (!hasWildPets(p) || parties.inCombatView(p.snapshot.id)) return;
+    tell(p, { type: 'wild_pets_sync', fieldId: p.fieldId, now: now(), pets: wildPets.getSnapshot(p.channel, p.fieldId, now()) });
+  }
+  /** Lets go of whatever the player holds, telling the field it belongs to. */
+  const releaseWildPet = (p: Player) => wildPets.releaseHold(p.snapshot.id, now()).forEach(tellWildPet);
+  const wildPetPos = (p: Player) => {
+    const { units } = FIELD_MAPS[p.fieldId];
+    return { x: p.snapshot.x / units, z: p.snapshot.y / units };
+  };
+  const refuseWildPet = (p: Player, petId: unknown, reason: string) =>
+    tell(p, { type: 'wild_pet_refused', petId: typeof petId === 'string' ? petId.slice(0, 32) : null, reason });
+  const wildPetAsk = (p: Player, msg: Record<string, unknown>) =>
+    hasWildPets(p) && msg.fieldId === p.fieldId && !parties.inCombatView(p.snapshot.id) && !mayNot(p, 'pet');
+  function wildPetHold(p: Player, msg: Record<string, unknown>) {
+    if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
+    if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
+    if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
+    const res = wildPets.hold(p.channel, p.fieldId, p.snapshot.id, wildPetPos(p), msg.petId, now());
+    if (!res.ok) return refuseWildPet(p, msg.petId, res.reason);
+    res.released.forEach(tellWildPet);
+    tellWildPet({ channel: p.channel, fieldId: p.fieldId, kind: 'update', pet: res.pet });
+  }
+  /** Stores the tamed pet first; only then does the field lose it and the player gain it. */
+  async function wildPetTame(p: Player, msg: Record<string, unknown>) {
+    if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
+    if (p.pet) return refuseWildPet(p, msg.petId, 'has_pet');
+    if (p.tamingBusy) return refuseWildPet(p, msg.petId, 'busy');
+    const { channel, fieldId } = p;
+    const res = wildPets.completeTame(channel, fieldId, p.snapshot.id, wildPetPos(p), msg.petId, now());
+    if (!res.ok) return refuseWildPet(p, msg.petId, res.reason);
+    p.tamingBusy = true;
+    let stored: OwnedPet | null = null;
+    try {
+      stored = await insertTamedPet(db, p.snapshot.id, { species: res.pet.species, color: res.pet.color });
+    } catch {
+      console.error('[plaza] tamed pet was not saved');
+    } finally {
+      p.tamingBusy = false;
+    }
+    if (!stored) {
+      // Already keeps one (another tab tamed meanwhile) or the write failed: the squirrel goes back to its spot.
+      const back = wildPets.putBack(channel, fieldId, res.pet, now());
+      if (back) tellWildPet({ channel, fieldId, kind: 'update', pet: back });
+      if (players.get(p.snapshot.id) === p) refuseWildPet(p, res.pet.id, 'failed');
+      return;
+    }
+    toSpot(wildSpot(channel, fieldId), { type: 'wild_pet_tamed', fieldId, petId: res.pet.id, by: p.snapshot.id });
+    setPet(p.snapshot.id, stored);
+    const current = players.get(p.snapshot.id);
+    if (current) tell(current, { type: 'wild_pet_tame_ok', fieldId, wildId: res.pet.id, pet: stored });
+  }
+  /** The pet that follows a character changed (tamed, renamed, let go): others see it at once. */
+  function setPet(characterId: string, pet: OwnedPet | null) {
+    const p = players.get(characterId);
+    if (!p) return;
+    p.pet = pet;
+    p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : []) };
+    if (!parties.inCombatView(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
   }
   const inRanch = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && p.fieldId === RANCH_FIELD;
   const ranch = createRanch(db, {
@@ -350,10 +423,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const before = p.place;
     const standing = !parties.inCombatView(id);
     if (standing) toSpot(spotOf(p), { type: 'player_leave', id }, id);
+    releaseWildPet(p);
     p.place = place;
     resetMotionForPlace(p, place === 0 && before > 0 ? 'fromInn' : 'default');
     tell(p, { type: 'place', ...placeOf(p) });
     if (standing) toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
+    if (standing) sendWildPetsSync(p);
     tellWatchers('inn');
   }
 
@@ -364,6 +439,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     // On the ranch it changes nothing visible either: every channel meets there.
     const outside = p.place === 0 && !inRanch(p);
     if (outside) toSpot(spotOf(p), { type: 'player_leave', id }, id);
+    releaseWildPet(p);
     p.channel = channel;
     if (outside && isOutdoor25D(p)) {
       resetMotionForPlace(p, 'default', true);
@@ -374,6 +450,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     });
     if (outside) {
       sendGatherSync(p);
+      sendWildPetsSync(p);
       toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
     }
     tellWatchers('channels');
@@ -450,6 +527,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
 
   /** To the fight: the others in this place no longer see the player. */
   function leavePlaza(p: Player) {
+    releaseWildPet(p);
     resetMotionForPlace(p, 'default');
     toSpot(spotOf(p), { type: 'player_leave', id: p.snapshot.id }, p.snapshot.id);
     if (p.place) tellWatchers('inn');
@@ -479,6 +557,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       tell(p, { type: 'place', ...placeOf(p) });
     }
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, p.snapshot.id);
+    sendWildPetsSync(p);
     // Legacy clients rely on tick to restore positions missed during the dungeon.
     if (p.fieldMode !== 'field25d') tell(p, positionsOf(standingIn(spotOf(p))));
     if (p.place) tellWatchers('inn');
@@ -523,10 +602,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     toSpot(spotOf(p), { type: 'player_leave', id }, id);
     if (inRanch(p)) ranch.left(id);
+    releaseWildPet(p);
     Object.assign(p, target);
     resetMotionForPlace(p, 'default');
     tell(p, { type: 'place', ...placeOf(p), recentChats: chatsOf(p) });
     sendGatherSync(p);
+    sendWildPetsSync(p);
     sendRanchSync(p);
     toSpot(spotOf(p), { type: 'player_join', player: p.snapshot }, id);
   }
@@ -538,6 +619,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const map: FieldMapDef = FIELD_MAPS[p.fieldId];
     const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
     if (!hit || !p.limits.other.take()) return;
+    releaseWildPet(p);
     const to = findSafeSpawn(map, { x: Math.round(hit.to.x * map.units), z: Math.round(hit.to.z * map.units) });
     resetMotionForPlace(p);
     Object.assign(p.snapshot, { x: to.x, y: to.z });
@@ -606,6 +688,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'ranch_sack' || msg.type === 'ranch_hold' || msg.type === 'ranch_gather' || msg.type === 'ranch_thank' || msg.type === 'ranch_craft_start') {
       if (mayNot(p, 'ranch') || !p.limits.other.take()) return;
       ranch.onMessage({ id: s.id, name: s.nickname }, msg);
+    } else if (msg.type === 'wild_pet_hold') {
+      wildPetHold(p, msg);
+    } else if (msg.type === 'wild_pet_release') {
+      if (msg.fieldId === p.fieldId) releaseWildPet(p);
+    } else if (msg.type === 'wild_pet_tame') {
+      void wildPetTame(p, msg).catch(() => console.error('[plaza] taming failed'));
     } else if (msg.type === 'field_warp') {
       warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
@@ -736,11 +824,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     return limits;
   }
 
-  function admit(entrant: Entrant, character: Character, gm: boolean) {
+  function admit(entrant: Entrant, character: Character, gm: boolean, pet: OwnedPet | null) {
     const { ws } = entrant;
     const id = character.id;
     const previous = players.get(id);
-    const snapshot = snapshotOf(character, gm);
+    const snapshot = snapshotOf(character, gm, pet);
     // A room whose time ran out meanwhile leads back to the plaza.
     const place = inn.get(entrant.place) ? entrant.place : 0;
     const target: PlaceTarget = { place, fieldMode: entrant.fieldMode, fieldId: entrant.fieldId, mapVersion: entrant.mapVersion };
@@ -767,6 +855,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         if (previous.playId !== entrant.playId) recentPositions.delete(id);
         if (!parties.inCombatView(id)) toSpot(spotOf(previous), { type: 'player_leave', id }, id);
       }
+      wildPets.releaseHold(id, now()).forEach(tellWildPet);
       previous.ws.close(CLOSE_CODES.replaced, 'replaced');
     } else {
       const saved = recentPositions.get(id);
@@ -804,6 +893,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       alive: true,
       answered: true,
       limits: limitsFor(entrant.accountId),
+      pet,
+      tamingBusy: false,
     };
     players.set(id, player);
     const isCurrent = () => players.get(id) === player;
@@ -826,6 +917,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (!isCurrent()) return;
       players.delete(id);
       ranch.left(id);
+      releaseWildPet(player);
       if (!parties.inCombatView(id)) {
         recentPositions.delete(id);
         if (recentPositions.size >= RECONNECT_POS_MAX) {
@@ -864,6 +956,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
     }));
     sendGatherSync(player);
+    sendWildPetsSync(player);
     sendRanchSync(player);
     if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
@@ -916,6 +1009,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       players.delete(id);
       recentPositions.delete(id);
       ranch.left(id);
+      releaseWildPet(p);
       p.ws.close(CLOSE_CODES[reason], reason);
       parties.cancel(id);
       toSpot(spotOf(p), { type: 'player_leave', id });
@@ -952,7 +1046,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       // plaza, so it cannot join a party or start or pick up a hunt with the old class.
       if (found.character.classReselectPending) return void ws.close(CLOSE_CODES.class_reselect, 'class_reselect');
       if (!players.has(found.character.id) && players.size >= config.maxPlayers) return void ws.close(1013, 'full');
-      admit(entrant, found.character, found.role === 'gm');
+      const [pet] = await getPetsOf(db, found.character.id);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      admit(entrant, found.character, found.role === 'gm', pet ?? null);
     } catch {
       entering.delete(entrant);
       ws.close(1011);
@@ -993,6 +1089,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const tick = setInterval(() => {
     ranch.tick();
     for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
+    // Wild pets move only where someone stands; an empty field forgets its pets.
+    const petRooms = new Set<string>();
+    for (const [id, p] of players) if (hasWildPets(p) && !parties.inCombatView(id)) petRooms.add(wildPetRoomKey(p.channel, p.fieldId));
+    for (const ev of wildPets.tick(now(), petRooms)) tellWildPet(ev);
     const movedIn = new Map<string, Player[]>();
     for (const p of players.values()) {
       if (!p.moved) continue;
@@ -1055,7 +1155,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     }
     const before = p.snapshot;
     const { no, x, y, facing, moving, emote } = p.snapshot;
-    p.snapshot = { ...snapshotOf(character, before.gm === true), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
+    // The pet is not part of the character: it stays as the plaza knows it (setPet).
+    p.snapshot = { ...snapshotOf(character, before.gm === true, p.pet), no, x, y, facing, moving, emote, fighting: p.snapshot.fighting };
     p.stats = statsOf(character);
     p.lifeLevels = lifeLevelsOf(character);
     parties.setStats(character.id, p.stats);
@@ -1073,6 +1174,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     attach,
     refresh,
     notify,
+    /** After a pet was renamed or let go through the API. */
+    setPet,
     /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */
     announce: broadcast,
     disconnect,

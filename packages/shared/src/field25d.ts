@@ -16,6 +16,7 @@
 import type { CompiledFieldLayout } from './fieldLayout.js';
 import { SOLARIS_FARM, SOLARIS_FISHING, SOLARIS_RANCH, SOLARIS_LUMBER, SOLARIS_MINE } from './fieldMaps/index.js';
 import type { FieldFishingConfig, FieldMiningConfig } from './life.js';
+import { validateWildPetZones, type FieldWildPetConfig } from './pets.js';
 
 export type FieldMode = 'legacy2d' | 'field25d';
 
@@ -264,6 +265,8 @@ export interface FieldMapDef {
   terrain?: FieldTerrainDef;
   /** Multi-floor grid layout (docs/29-field-quality.md). Fields without one are a single open rectangle. */
   layout?: CompiledFieldLayout;
+  /** Wild pets that roam this field and can be tamed (docs/40-pets.md). */
+  wildPets?: FieldWildPetConfig;
 }
 
 export function getFieldGroundSample(
@@ -625,6 +628,7 @@ export function validateFieldMap(map: FieldMapDef): void {
   if (map.fishing) validateFishingConfig(map);
   if (map.terrain) validateTerrainConfig(map);
   validateCameraConfig(map);
+  validateWildPetZones(map, (ix, iz) => isFieldPointClear(map, ix, iz), (x, z) => getFieldGroundSample(map, x, z));
   if (!isFieldPointClear(map, map.spawns.default.x, map.spawns.default.z)) {
     throw new Error(`[field25d] default spawn is blocked in map "${map.id}"`);
   }

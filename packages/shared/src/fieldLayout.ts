@@ -11,6 +11,7 @@
 import type {
   FieldBridgeDef, FieldCollider, FieldPlatformDef, FieldPoint, FieldPropDef, FieldRampDef,
 } from './field25d.js';
+import type { WildPetZoneDef } from './pets.js';
 
 export type FieldShape =
   | { t: 'rect'; x0: number; z0: number; x1: number; z1: number }
@@ -88,6 +89,8 @@ export interface FieldFloorLayout {
   /** Low wooden fences along straight lines; a gap between two of them is a gate. */
   fences?: readonly FieldFenceDef[];
   gatherZones?: readonly FieldGatherZone[];
+  /** Where wild pets roam (local coordinates, docs/40-pets.md). */
+  wildPetZones?: readonly WildPetZoneDef[];
   plots?: readonly FieldPoint[];
   props?: readonly { k: string; x: number; z: number; flip?: boolean }[];
   /** Solid boxes with no picture, for things the scene builds itself (metres, local coordinates, half sizes). */
@@ -168,6 +171,8 @@ export interface CompiledLayoutParts {
   props: FieldPropDef[];
   spawn: FieldPoint;
   gatherZones: FieldGatherZone[];
+  /** In world metres. */
+  wildPetZones: WildPetZoneDef[];
   plots: FieldPoint[];
 }
 
@@ -452,6 +457,7 @@ export function compileFieldLayout(def: FieldLayoutDef, units: number, art: Layo
     bridges: all((f) => f.bridges, (f, b) => ({ id: `${f.id}_${b.id}`, ...shift(f, b), deckY: 0.03, axis: b.axis })),
     spawn: { x: Math.round(spawn.x * units), z: Math.round(spawn.z * units) },
     gatherZones: all((f) => f.gatherZones, (f, g) => ({ x0: g.x0 + f.originX, x1: g.x1 + f.originX, z0: g.z0 + f.originZ, z1: g.z1 + f.originZ, max: g.max })),
+    wildPetZones: all((f) => f.wildPetZones, (f, w) => ({ ...w, x0: w.x0 + f.originX, x1: w.x1 + f.originX, z0: w.z0 + f.originZ, z1: w.z1 + f.originZ })),
     plots: all((f) => f.plots, (f, p) => ({ x: p.x + f.originX, z: p.z + f.originZ })),
   };
 }

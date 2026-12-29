@@ -237,6 +237,8 @@ export interface CharacterProfile {
    * (docs/27-background-hunt.md §3-7). Also keeps a summary that arrives again before that save from being paid twice.
    */
   huntPaid?: Array<{ huntId: string; n: number }>;
+  /** Pets this character keeps (docs/40-pets.md). Stored in their own table, never in a save. */
+  pets?: import('./pets.js').OwnedPet[];
   bookmarkedOcs?: SocialBookmark[];
   oathPartner?: { id: string; nickname: string; date: string } | null;
   blockedIds?: string[];
@@ -478,6 +480,8 @@ export interface PlazaPlayerSnapshot {
   gm?: boolean;
   /** Short number the server gives each connection; position updates name players by it. */
   no?: number;
+  /** The pet that follows them (docs/40-pets.md). Set by the server from the stored pet. */
+  pet?: import('./pets.js').ActivePetSnapshot | null;
 }
 
 export type DungeonZoneId =

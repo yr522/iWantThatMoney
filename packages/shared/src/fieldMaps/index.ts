@@ -91,7 +91,11 @@ const ranch = lifeField({
 });
 
 export const SOLARIS_MINE: FieldMapDef = { ...mine.map, mining: gathering('mining', mine.parts) };
-export const SOLARIS_LUMBER: FieldMapDef = { ...lumber.map, mining: gathering('logging', lumber.parts) };
+export const SOLARIS_LUMBER: FieldMapDef = {
+  ...lumber.map,
+  mining: gathering('logging', lumber.parts),
+  wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, zones: lumber.parts.wildPetZones },
+};
 export const SOLARIS_FARM: FieldMapDef = farm.map;
 export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_RANCH: FieldMapDef = {

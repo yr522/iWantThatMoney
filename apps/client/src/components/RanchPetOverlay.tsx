@@ -1,9 +1,22 @@
 import React, { useRef } from 'react';
 import { Hand, Heart, X } from 'lucide-react';
-import type { RanchPetting } from '../game/ranchTypes';
+
+/** What the overlay shows: a ranch animal being patted, or a wild pet being tamed (docs/40-pets.md). */
+export interface PetOverlayState {
+  name: string;
+  strokes: number;
+  need: number;
+  leftSec: number;
+  /** The animal asked for it: shown as a small tag. */
+  wished?: boolean;
+  /** The heading; `{name} 쓰다듬기` when absent. */
+  title?: string;
+  /** The line under the hearts, before the seconds left. */
+  hint?: string;
+}
 
 interface Props {
-  petting: RanchPetting;
+  petting: PetOverlayState;
   /** A pointer position along the screen, and the width of the game. */
   onRub: (clientX: number, cssW: number) => void;
   /** The finger or button was lifted. */
@@ -12,7 +25,7 @@ interface Props {
 }
 
 /**
- * The pat game on the ranch (docs/35-ranch-design.md): the whole screen catches the pointer, so rubbing never walks or
+ * The pat game on the ranch (docs/35-ranch-design.md) and of taming a wild pet (docs/40-pets.md): the whole screen catches the pointer, so rubbing never walks or
  * zooms, and the bottom shows how far along it is. The scene counts the rubs.
  */
 export const RanchPetOverlay: React.FC<Props> = ({ petting, onRub, onLift, onCancel }) => {
@@ -45,7 +58,7 @@ export const RanchPetOverlay: React.FC<Props> = ({ petting, onRub, onLift, onCan
       <div className="rn-pet-card ui-panel" role="status" aria-live="polite">
         <p className="rn-pet-title">
           <Hand aria-hidden />
-          <b>{petting.name}</b> 쓰다듬기
+          {petting.title ?? <><b>{petting.name}</b> 쓰다듬기</>}
           {petting.wished && <em>소원</em>}
         </p>
         <ol className="rn-pet-hearts" aria-label={`${petting.strokes}/${petting.need}`}>
@@ -53,7 +66,7 @@ export const RanchPetOverlay: React.FC<Props> = ({ petting, onRub, onLift, onCan
             <li key={i} className={on ? 'is-on' : undefined}><Heart aria-hidden /></li>
           ))}
         </ol>
-        <p className="rn-pet-hint">동물 위에서 좌우로 문질러 주세요 · {petting.leftSec}초</p>
+        <p className="rn-pet-hint">{petting.hint ?? '동물 위에서 좌우로 문질러 주세요'} · {petting.leftSec}초</p>
         <button type="button" className="ui-btn-sub rn-pet-stop" onClick={onCancel}>
           <X aria-hidden />
           그만두기

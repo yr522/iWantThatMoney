@@ -3,14 +3,15 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_SPECIES, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
 import type { MiningHudSnapshot } from './game/mineController';
 import type { FishingHudSnapshot } from './game/fishingController';
 import { isPlaza25DRequested } from './game/plazaFeatureFlag';
-import type { GatherEvent, GatherRewardCredit, LightingMode, PlazaSceneController, PlazaSceneOptions } from './game/plazaSceneTypes';
+import type { GatherEvent, GatherRewardCredit, LightingMode, PlazaSceneController, PlazaSceneOptions, WildPetEvent } from './game/plazaSceneTypes';
+import type { WildPetHud } from './game/wildPetController';
 import type { TownAction } from './game/plazaTownLayout';
 import { DungeonScene } from './game/DungeonScene';
 import type { HuntScene } from './game/huntScene';
@@ -33,6 +34,7 @@ import { RestaurantModal } from './components/RestaurantModal';
 import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
 import { RanchPetOverlay } from './components/RanchPetOverlay';
+import { PetModal } from './components/PetModal';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
@@ -212,6 +214,9 @@ function GameApp({ online }: AppProps) {
   const [eventOpen, setEventOpen] = useState<PlazaEventId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  /** 펫 (docs/40-pets.md), and the taming prompt and rubbing step of a field with wild pets. */
+  const [petOpen, setPetOpen] = useState(false);
+  const [wildPetHud, setWildPetHud] = useState<WildPetHud | null>(null);
   /** The edit window stands in for the card; closing it goes back to the card. */
   const [profileEditing, setProfileEditing] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -292,6 +297,32 @@ function GameApp({ online }: AppProps) {
     gatherPendingRef.current.push(ev);
     // Long gone events never matter: a node dies after a few hits, so only the newest are worth keeping.
     if (gatherPendingRef.current.length > 300) gatherPendingRef.current.splice(0, gatherPendingRef.current.length - 300);
+  };
+  /** Wild-pet messages a scene could not show yet (it is still being built), for the scene of that field. */
+  const wildPetPendingRef = useRef<WildPetEvent[]>([]);
+  /** The one pet this character keeps; null lets it go. */
+  const keepPet = (pet: OwnedPet | null) => setProfile((prev) => (prev ? { ...prev, pets: pet ? [pet] : [] } : prev));
+  const deliverWildPet = (ev: WildPetEvent) => {
+    if (ev.type === 'tame_ok') {
+      // Kept whether or not the field is still open: the server stored it.
+      keepPet(ev.pet);
+      setPetOpen(true);
+    }
+    const shown = plazaSceneRef.current?.applyWildPetEvent?.(ev) ?? false;
+    if (shown || ev.type === 'refused' || ev.type === 'tame_ok') return;
+    const pending = wildPetPendingRef.current;
+    // A full sync is a new starting point for its field.
+    wildPetPendingRef.current = ev.type === 'sync' ? pending.filter((e) => 'fieldId' in e && e.fieldId !== ev.fieldId) : pending;
+    wildPetPendingRef.current.push(ev);
+    if (wildPetPendingRef.current.length > 200) wildPetPendingRef.current.splice(0, wildPetPendingRef.current.length - 200);
+  };
+  const handleRenamePet = async (petId: string, name: string) => {
+    if (session) return keepPet(await session.renamePet(petId, name));
+    setProfile((prev) => (prev ? { ...prev, pets: (prev.pets ?? []).map((p) => (p.id === petId ? { ...p, name } : p)) } : prev));
+  };
+  const handleReleasePet = async (petId: string) => {
+    if (session) await session.releasePet(petId);
+    setProfile((prev) => (prev ? { ...prev, pets: (prev.pets ?? []).filter((p) => p.id !== petId) } : prev));
   };
   const dungeonSceneRef = useRef<HuntScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
@@ -446,6 +477,7 @@ function GameApp({ online }: AppProps) {
         gatherPendingRef.current = [];
         plazaSceneRef.current?.applyGatherSync?.(fieldId, nodes);
       },
+      onWildPet: deliverWildPet,
       onGatherNodeSpawn: (fieldId, node) => deliverGatherEvent({ type: 'spawn', fieldId, node }),
       onGatherNodeHit: (fieldId, hit) => deliverGatherEvent({ type: 'hit', fieldId, hit }),
       onGatherNodeBreak: (fieldId, info) => deliverGatherEvent({ type: 'break', fieldId, info }),
@@ -555,6 +587,27 @@ function GameApp({ online }: AppProps) {
       patchProfile: (fn: (p: CharacterProfile) => CharacterProfile) => setProfile((prev) => (prev ? fn(prev) : prev)),
     },
     ranch: ranch.host,
+    wildPets: session && profile
+      ? {
+          selfId: profile.id,
+          sendHold: (fieldId, petId) => { netRef.current?.sendWildPetHold(fieldId, petId); },
+          sendRelease: (fieldId) => { netRef.current?.sendWildPetRelease(fieldId); },
+          sendTame: (fieldId, petId) => { netRef.current?.sendWildPetTame(fieldId, petId); },
+          takePending: (fieldId) => {
+            const mine = wildPetPendingRef.current.filter((e) => 'fieldId' in e && e.fieldId === fieldId);
+            wildPetPendingRef.current = wildPetPendingRef.current.filter((e) => !('fieldId' in e) || e.fieldId !== fieldId);
+            return mine;
+          },
+        }
+      : undefined,
+    mayTamePet: () => mayDo('pet'),
+    onWildPetHudChange: setWildPetHud,
+    onDemoPetTamed: session
+      ? undefined
+      : ({ species, color }) => {
+          keepPet({ id: crypto.randomUUID(), species, color, name: PET_SPECIES[species].defaultName, tamedAt: Date.now() });
+          setPetOpen(true);
+        },
     onEnterLifeField: place.handleEnterLifeField,
     onFieldWarp: session ? (warp: string) => { netRef.current?.warpFloor(warp); } : undefined,
     onEmoteClear: () => netRef.current?.sendEmote(null),
@@ -639,6 +692,7 @@ function GameApp({ online }: AppProps) {
   const plazaModalOpen =
     wardrobeOpen ||
     profileOpen ||
+    petOpen ||
     noticeOpen ||
     megaphoneOpen ||
     mailOpen ||
@@ -668,6 +722,7 @@ function GameApp({ online }: AppProps) {
     setWardrobeOpen(false);
     setProfileEditing(false);
     setProfileOpen(false);
+    setPetOpen(false);
     setNoticeOpen(false);
     setMegaphoneOpen(false);
     setMailOpen(false);
@@ -709,6 +764,7 @@ function GameApp({ online }: AppProps) {
         setProfileOpen(false);
       },
     },
+    pet: { isOpen: petOpen, open: () => setPetOpen(true) },
     skill: { isOpen: skillOpen, open: () => { markSkillsSeen(); setSkillOpen(true); } },
     quest: { isOpen: questOpen, open: () => setQuestOpen(true) },
     lifeLicense: { isOpen: licenseOpen !== null, open: () => setLicenseOpen(licenseSkillOfPlace(activeFieldId, innRoom !== null)) },
@@ -998,6 +1054,9 @@ function GameApp({ online }: AppProps) {
             onCancelMine={() => plazaSceneRef.current?.cancelMining?.()}
             onTriggerFishing={() => plazaSceneRef.current?.triggerFishingAction?.()}
             onCancelFishing={() => plazaSceneRef.current?.cancelFishing?.()}
+            onOpenPet={() => showWindow('pet', () => setPetOpen(true))}
+            wildPetPrompt={wildPetHud?.prompt === true}
+            onTameWildPet={() => plazaSceneRef.current?.triggerWildPet?.()}
           />
         )}
 
@@ -1100,6 +1159,14 @@ function GameApp({ online }: AppProps) {
           onRub={(x, w) => plazaSceneRef.current?.rubRanchPet?.(x, w)}
           onLift={() => plazaSceneRef.current?.liftRanchPet?.()}
           onCancel={() => plazaSceneRef.current?.cancelRanchPet?.()}
+        />
+      )}
+      {wildPetHud?.petting && !plazaModalOpen && (
+        <RanchPetOverlay
+          petting={wildPetHud.petting}
+          onRub={(x, w) => plazaSceneRef.current?.rubWildPet?.(x, w)}
+          onLift={() => plazaSceneRef.current?.liftWildPet?.()}
+          onCancel={() => plazaSceneRef.current?.cancelWildPet?.()}
         />
       )}
       {ranch.dairyOpen && (
@@ -1325,6 +1392,12 @@ function GameApp({ online }: AppProps) {
       {profileOpen && profileEditing && (
         <WindowScope id="myInfo">
         <ProfileEditModal profile={profile} onClose={() => setProfileEditing(false)} onSave={handleSaveProfile} />
+        </WindowScope>
+      )}
+
+      {petOpen && (
+        <WindowScope id="pet">
+        <PetModal pets={profile.pets ?? []} onRename={handleRenamePet} onRelease={handleReleasePet} onClose={() => setPetOpen(false)} />
         </WindowScope>
       )}
 

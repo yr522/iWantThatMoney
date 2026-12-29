@@ -29,6 +29,7 @@ import {
   toggleFieldCameraAngleOverride,
   followRoute,
   warmFieldPath,
+  activePetOf,
   RANCH_AREA,
   RANCH_FEED_IDS,
   RANCH_SPECIES_IDS,
@@ -57,6 +58,9 @@ import { fieldMinimapBase, type MinimapBase, type MinimapSpot, type MinimapView 
 import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fightingMark';
 import { createDemoFarm } from './farmDemo';
 import { RanchController, type RanchCameraFocus, type RanchTrough } from './ranchController';
+import { PetFollowerController, type PetOwner, type PetSceneHooks } from './petFollowerController';
+import { PET_SPRITE_SHEET } from './petSprites';
+import { WildPetController } from './wildPetController';
 import { animalSheet, sackPicture } from './ranchSprites';
 import { TROUGH_PIECE_FILES, TROUGH_PIECE_IDS, buildRanchTrough } from './ranchTroughs';
 import type { PatchOptions } from './fieldLight';
@@ -71,6 +75,7 @@ import {
   type PlazaSceneController,
   type PlazaSceneOptions,
   type ServerPositionCorrection,
+  type WildPetEvent,
 } from './plazaSceneTypes';
 import type { TownAction } from './plazaTownLayout';
 import { markFrame } from './frameRate';
@@ -229,6 +234,10 @@ export class Field25DScene implements PlazaSceneController {
   /** The farm's well prop: where the watering can is filled. */
   private farmWell: { x: number; z: number; propId: string } | null = null;
   private ranchCtrl: RanchController | null = null;
+  /** Pets following their players, and the wild ones of fields that have them (docs/40-pets.md). */
+  private petSheet: THREE.Texture | null = null;
+  private petFollowerCtrl: PetFollowerController | null = null;
+  private wildPetCtrl: WildPetController | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
   /** The licence this field works with. */
@@ -449,6 +458,7 @@ export class Field25DScene implements PlazaSceneController {
         this.mineCtrl?.cancelMining();
         this.fishingCtrl?.cancel();
         this.ranchCtrl?.cancel();
+        this.wildPetCtrl?.cancel();
         this.walkTo(x, z);
       });
       this.floors.resize(Math.round(width * dpr), Math.round(height * dpr));
@@ -462,6 +472,7 @@ export class Field25DScene implements PlazaSceneController {
       this.buildFloorAndBackdrop(),
       this.buildProps(),
       this.loadCustomSprites(),
+      this.loadTexture(PET_SPRITE_SHEET).then((tex) => { this.petSheet = tex; }),
     ]);
     if (this.destroyed) {
       this.disposeResources();
@@ -555,6 +566,7 @@ export class Field25DScene implements PlazaSceneController {
 
     if (this.map.id === 'solaris_ranch') await this.buildRanch();
     if (this.destroyed) return;
+    this.buildPets();
 
     for (const anchor of this.map.npcs) {
       const def = [...AMBIENT_NPCS, ...FIELD_NPCS].find((n) => n.id === anchor.id);
@@ -1427,6 +1439,7 @@ export class Field25DScene implements PlazaSceneController {
     this.mineCtrl?.cancelMining();
     this.fishingCtrl?.cancel(true);
     this.ranchCtrl?.cancel();
+    this.wildPetCtrl?.cancel();
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
       this.selfActor.moving = false;
@@ -1456,6 +1469,12 @@ export class Field25DScene implements PlazaSceneController {
     ) {
       this.toggleCameraViewAngle();
       return;
+    }
+    if (this.wildPetCtrl) {
+      // A wild pet in reach comes before the trees; while taming, Z only hits the timing bar.
+      if (e.code === 'Escape' && this.wildPetCtrl.isBusy()) return this.wildPetCtrl.cancel();
+      if (this.isPlainPress(e, target, 'KeyZ') && (this.wildPetCtrl.isBusy() || (!this.mineCtrl?.getActiveNodeId() && this.wildPetCtrl.trigger()))) return;
+      if (MOVE_KEYS.includes(e.code)) this.wildPetCtrl.cancel();
     }
     if (this.mineCtrl) {
       if (this.canUseMineKey(e, target)) {
@@ -1625,6 +1644,102 @@ export class Field25DScene implements PlazaSceneController {
   }
   public cancelRanchPet() {
     this.ranchCtrl?.cancel();
+  }
+
+  public applyWildPetEvent(ev: WildPetEvent): boolean {
+    const ctrl = this.wildPetCtrl;
+    if (!ctrl || (ev.type !== 'refused' && ev.fieldId !== this.map.id)) return false;
+    if (ev.type === 'sync') ctrl.applySync(ev.fieldId, ev.now, ev.pets);
+    else if (ev.type === 'pet') ctrl.applyEvent(ev.fieldId, ev.now, ev.pet);
+    else if (ev.type === 'tamed') ctrl.applyTamed(ev.fieldId, ev.petId, ev.by);
+    else if (ev.type === 'tame_ok') ctrl.applyTameOk(ev.fieldId, ev.wildId);
+    else ctrl.applyRefused(ev.petId, ev.reason);
+    return true;
+  }
+  /** The pointer moved over the taming overlay. */
+  public rubWildPet(clientX: number, cssW: number) {
+    if (!this.inputPaused) this.wildPetCtrl?.rub(clientX, cssW);
+  }
+  public liftWildPet() {
+    this.wildPetCtrl?.liftRub();
+  }
+  public cancelWildPet() {
+    this.wildPetCtrl?.cancel();
+  }
+  public triggerWildPet() {
+    if (!this.inputPaused && !this.mineCtrl?.getActiveNodeId()) this.wildPetCtrl?.trigger();
+  }
+
+  /** Followers in every field; wild pets where the map has them. */
+  private buildPets() {
+    if (!this.overlayEl) return;
+    const hooks: PetSceneHooks = {
+      scene: this.scene,
+      overlayEl: this.overlayEl,
+      sheet: this.petSheet,
+      shadowGeo: this.shadowGeo,
+      shadowMat: this.shadowMat,
+      light: (mat) => {
+        this.floors?.markMaterialsDirty();
+        this.town?.patch(mat, { glow: 0.3, cap: 1.05 });
+      },
+      unlit: (mat) => { this.floors?.patch(mat, { unlit: true }); },
+      ground: (x, z) => getFieldGroundY(this.map, x, z),
+    };
+    this.petFollowerCtrl = new PetFollowerController(hooks);
+    this.petFollowerCtrl.selfIdHint = this.selfActor.id;
+    const cfg = this.map.wildPets;
+    if (!cfg) return;
+    const net = this.opts.wildPets;
+    const fieldId = this.map.id;
+    this.wildPetCtrl = new WildPetController({
+      ...hooks,
+      fieldId,
+      cfg,
+      net: net
+        ? {
+            selfId: net.selfId,
+            sendHold: (petId) => net.sendHold(fieldId, petId),
+            sendRelease: () => net.sendRelease(fieldId),
+            sendTame: (petId) => net.sendTame(fieldId, petId),
+          }
+        : null,
+      onThisFloor: (x, z) => this.onThisFloor(x, z),
+      self: () => ({ x: this.selfActor.x, z: this.selfActor.z }),
+      walkTo: (x, z) => this.walkTo(x, z),
+      halt: () => this.halt(),
+      face: (x) => {
+        const self = this.selfActor;
+        if (Math.abs(x - self.x) > 0.05) self.facing = x > self.x ? 1 : -1;
+        this.emitMoveSync(false);
+      },
+      focusCamera: (focus) => this.setCameraFocus(focus),
+      hasPet: () => activePetOf(this.latestProfile.pets ?? []) !== null,
+      mayTame: () => this.opts.mayTamePet?.() ?? true,
+      onNotice: (t) => this.opts.onFieldNotice?.(t),
+      onHudChange: (h) => this.opts.onWildPetHudChange?.(h),
+      onDemoTamed: (species, color) => this.opts.onDemoPetTamed?.({ species, color }),
+    });
+    // What the server told while this scene was being built, in order.
+    for (const ev of net?.takePending(fieldId) ?? []) this.applyWildPetEvent(ev);
+  }
+
+  /** Who stands here with which pet, for the followers. */
+  private updatePets(dt: number) {
+    const ctrl = this.petFollowerCtrl;
+    if (!ctrl) return;
+    const self = this.selfActor;
+    const owners: PetOwner[] = [{
+      id: self.id, x: self.x, z: self.z, visible: self.mesh.visible && this.onThisFloor(self.x, self.z),
+      pet: activePetOf(this.latestProfile.pets ?? []), emote: self.emote, self: true,
+    }];
+    for (const actor of this.actors.values()) {
+      if (actor === self || actor.isNpc) continue;
+      const pet = this.actorSnapshots.get(actor.id)?.pet;
+      if (!pet) continue;
+      owners.push({ id: actor.id, x: actor.x, z: actor.z, visible: actor.visible && this.onThisFloor(actor.x, actor.z), pet, emote: actor.emote, self: false });
+    }
+    ctrl.update(dt, owners);
   }
 
   /** Animals, troughs and sacks. The sack heaps are props of the map; the troughs are built here in 3D and the ranch fills them. */
@@ -1849,7 +1964,9 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.setPointerFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    this.renderer.domElement.style.cursor = this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() || this.pickRanch() ? CURSORS.pointer : CURSORS.default;
+    const wild = this.pickWildPet();
+    this.wildPetCtrl?.setHover(wild);
+    this.renderer.domElement.style.cursor = wild || this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() || this.pickRanch() ? CURSORS.pointer : CURSORS.default;
   }
 
   /** Farm tile under the pointer, unless a closer prop/NPC/player blocks it. */
@@ -1860,6 +1977,14 @@ export class Field25DScene implements PlazaSceneController {
     if (!hit || (this.floors && this.floors.index !== 0)) return null; // Plots are on the first floor.
     const front = this.pickVisibleHitEntry();
     return Math.min(front?.distance ?? Infinity, this.wallDistance()) < hit.distance ? null : hit;
+  }
+
+  /** Wild pet under the pointer, unless something closer blocks it. */
+  private pickWildPet(): string | null {
+    const hit = this.wildPetCtrl?.pick(this.raycaster);
+    if (!hit) return null;
+    const front = this.pickVisibleHitEntry();
+    return Math.min(front?.distance ?? Infinity, this.wallDistance()) < hit.distance ? null : hit.petId;
   }
 
   /** Animal, trough or sack heap under the pointer, unless something closer blocks it. */
@@ -1934,6 +2059,14 @@ export class Field25DScene implements PlazaSceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
     const target = this.pickVisibleHit();
+    if (this.wildPetCtrl) {
+      const petId = this.pickWildPet();
+      if (petId) {
+        this.mineCtrl?.cancelMining();
+        return this.wildPetCtrl.want(petId);
+      }
+      this.wildPetCtrl.cancel();
+    }
     if (this.farmCtrl) {
       if (target?.kind === 'prop' && this.farmWell && target.id === this.farmWell.propId) {
         this.farmCtrl.closePanel();
@@ -2106,6 +2239,8 @@ export class Field25DScene implements PlazaSceneController {
     this.fishingCtrl?.update(dt, this.selfActor.x, this.selfActor.z, getFieldGroundY(this.map, this.selfActor.x, this.selfActor.z));
     this.farmCtrl?.update(dt, this.selfActor);
     this.ranchCtrl?.update(dt, this.selfActor);
+    this.wildPetCtrl?.update(dt);
+    this.updatePets(dt);
     this.fieldTime += dt;
     const { x, z } = this.selfActor;
     const player = { x, y: getFieldGroundY(this.map, x, z), z };
@@ -2418,6 +2553,8 @@ export class Field25DScene implements PlazaSceneController {
     this.fishingCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.farmCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.ranchCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.wildPetCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
+    this.petFollowerCtrl?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH);
     this.floors?.projectOverlay((x, y, z, w, h) => this.projectPoint(x, y, z, w, h), cssW, cssH, this.selfActor);
 
     for (const actor of this.actors.values()) {
@@ -2631,6 +2768,10 @@ export class Field25DScene implements PlazaSceneController {
     }
     this.ranchCtrl?.dispose();
     this.ranchCtrl = null;
+    this.wildPetCtrl?.dispose();
+    this.wildPetCtrl = null;
+    this.petFollowerCtrl?.dispose();
+    this.petFollowerCtrl = null;
     this.disposeResources();
   }
 }

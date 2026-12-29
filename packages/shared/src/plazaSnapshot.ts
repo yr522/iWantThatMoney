@@ -20,6 +20,7 @@ import {
 } from './gameData.js';
 import { mapLegacyClassId } from './classMigration.js';
 import { COSMETIC_DEFS } from './cosmetics.js';
+import { sanitizeActivePet } from './pets.js';
 import type {
   AccessoryId,
   AvatarAppearance,
@@ -146,6 +147,8 @@ export function sanitizePlazaSnapshot(raw: unknown): PlazaPlayerSnapshot | null 
   if (raw.gm === true) snap.gm = true;
   if (Number.isSafeInteger(raw.no) && (raw.no as number) > 0) snap.no = raw.no as number;
   if (typeof raw.chatBubble === 'string') snap.chatBubble = raw.chatBubble.slice(0, 140);
+  const pet = sanitizeActivePet(raw.pet);
+  if (pet) snap.pet = pet;
   return snap;
 }
 

@@ -289,7 +289,8 @@ const COLOR = `#include <map_fragment>
   skin = mix(skin, vec3(0.014, 0.007, 0.004), seared * 0.94);
   // A score shows raw flesh at first; its thin edges take the most heat, so it chars before the skin does.
   float open = 0.68 - 0.1 * cooked;
-  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.3, 0.13, 0.035), vec3(0.005, 0.003, 0.002), smoothstep(0.14, 0.5, heat + (grain.a - 0.5) * 0.08)), cooked);
+  vec3 flesh = mix(vec3(0.62, 0.36, 0.28), mix(vec3(0.3, 0.13, 0.035), vec3(0.1, 0.028, 0.009) * (0.6 + 0.8 * grain.a), smoothstep(0.14, 0.5, heat)), cooked);
+  flesh = mix(flesh, vec3(0.005, 0.003, 0.002), smoothstep(0.84, 1.0, heat));
   skin = mix(skin, umber, smoothstep(0.02, 0.3, score) * roast * 0.7);
   skin = mix(skin, skin * vec3(0.3, 0.2, 0.17), smoothstep(0.1, 0.42, score) * 0.88);
   float cut = smoothstep(open, open + 0.16, score);
@@ -349,7 +350,7 @@ export class KitchenFish {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.12;')
         // No light glints off the inside of a cut or its charred lips, so it reads as open and deep, never as a ridge.
         .replace('#include <opaque_fragment>', `
-  outgoingLight *= 1.0 - 0.7 * cooked * smoothstep(0.08, 0.5, score);
+  outgoingLight *= 1.0 - 0.5 * cooked * smoothstep(0.08, 0.5, score);
   outgoingLight = mix(outgoingLight, flesh * (0.6 + 0.4 * smoothstep(open, 1.0, score)) * mix(1.45, 1.0, cooked), cut * 0.94);
   #include <opaque_fragment>`);
     };

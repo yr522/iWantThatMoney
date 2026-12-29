@@ -21,7 +21,7 @@
       installUiSounds();
       import React from 'react';
       import { createRoot } from 'react-dom/client';
-      import { createStarterProfile, RESTAURANT_RECIPES, plateDish } from '@moratorium/shared';
+      import { createStarterProfile, INGREDIENT_GROUPS, RESTAURANT_RECIPES, plateDish } from '@moratorium/shared';
       import { RestaurantModal } from './src/components/RestaurantModal';
       import './src/index.css';
 
@@ -29,10 +29,13 @@
         const [open, setOpen] = React.useState(true);
         const [profile, setProfile] = React.useState(() => ({
           ...createStarterProfile({ id:'practice',nickname:'수습 요리사',bio:'',classId:'knight',appearance:{} }),
-          lifeMaterials: Object.fromEntries(RESTAURANT_RECIPES.flatMap(r => r.ingredients.map(([id,n]) => [id, n * 10]))),
+          lifeMaterials: Object.fromEntries([
+            ...RESTAURANT_RECIPES.flatMap(r => r.ingredients.map(([id,n]) => [id, n * 10])),
+            ...Object.values(INGREDIENT_GROUPS).flatMap(g => g.ids.map(id => [id, 10])),
+          ]),
         }));
-        function finish(id) {
-          const next = plateDish(profile,id);
+        function finish(id,picks) {
+          const next = plateDish(profile,id,picks);
           if (next) setProfile(next);
           return Boolean(next);
         }

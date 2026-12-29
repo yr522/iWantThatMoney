@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { BookOpen, Check, ChevronLeft } from 'lucide-react';
-import { FOOD_STACK, LIFE_MATERIALS, RESTAURANT_RECIPES, type CharacterProfile } from '@moratorium/shared';
+import { FOOD_STACK, LIFE_MATERIALS, RESTAURANT_RECIPES, dishCost, fillPicks, type CharacterProfile, type IngredientPicks } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
 import { Cooking, cookingHeat, directions, GOLD, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
 import { RestaurantScene } from '../game/restaurantScene';
 import { DraggableModalShell } from './DraggableModalShell';
 import { DishIcon } from './DishIcon';
+import { IngredientSelect } from './IngredientSelect';
 import { ItemIcon } from './ItemIcon';
 import { isTypingTarget } from './windowHotkeys';
 import { useScopeTopRef } from './windowStack';
@@ -15,7 +16,7 @@ interface Props {
   profile: CharacterProfile;
   onClose: () => void;
   mayCook: () => boolean;
-  finish: (id: DishId) => boolean;
+  finish: (id: DishId, picks: IngredientPicks) => boolean;
 }
 /** Where each ingredient is gathered. */
 const sources = {
@@ -24,14 +25,39 @@ const sources = {
   fresh_milk: '목장 · 소 젖 짜기',
   golden_butter: '목장 · 유제품 작업대',
   salt: '광산 · 암염 광맥 채굴',
+  fish: '낚시터 · 아무 생선이나',
+  wood: '벌목장 · 아무 목재나',
 } as const;
 
 type Mode = 'menu' | 'cook' | 'done';
-const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, s.phase==='bake' && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10)].join('/');
+/** What to do right now, where it differs from the step's own hint. */
+function advice(s: Cooking): string | null {
+  if (s.phase==='bake' && s.burn>0) return '빵이 타고 있어요! 꺼내 주세요.';
+  if (s.phase==='grill') {
+    if (!s.heating) return '생선을 석쇠로 끌어 내리거나 석쇠에 올리기를 누르세요.';
+    if (s.burn>0) return s.side ? '타고 있어요! 꺼내 주세요.' : '타고 있어요! 뒤집어 주세요.';
+    return s.side ? '반대쪽도 금빛 칸에 닿으면 꺼내세요.' : null;
+  }
+  if (s.phase==='clean' && s.scaled) return '원하는 만큼 칼집을 내고 다음을 누르세요.';
+  if (s.missed) return '금빛 칸이 돌아오면 다시 시도하세요.';
+  if (cookingHeat(s.phase) && !s.heating) return s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.';
+  return null;
+}
+/** How far along the step is, for steps that can be counted. */
+function tally(s: Cooking): string {
+  const target = directions[s.phase][2];
+  if (s.scraping) return Math.floor(s.scraped*100)+'%';
+  if (s.cutting) return (s.phase==='clean' ? '칼집 ' : '')+s.count+'회';
+  if (s.phase==='pour') return Math.floor(s.milk*100)+'%';
+  if (s.phase==='grill') return s.side ? '뒷면' : s.heating ? '앞면' : '';
+  return target > 1 ? Math.floor(s.count)+'/'+target : '';
+}
+const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, s.phase==='bake' && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10),Math.floor(s.scraped*50),s.scaled,s.side].join('/');
 
 export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const [mode, setMode] = useState<Mode>('menu');
   const [dish, setDish] = useState<typeof RESTAURANT_RECIPES[number]>(RESTAURANT_RECIPES[0]);
+  const [chosen, setChosen] = useState<IngredientPicks>({});
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(false);
   const [landed,setLanded]=useState(false);
@@ -49,15 +75,19 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const onTop = useScopeTopRef();
 
   const full = (profile.foodStock?.[dish.id] ?? 0) >= FOOD_STACK;
-  const missing = dish.ingredients.some(([id,n]) => (profile.lifeMaterials?.[id] ?? 0) < n);
+  const have = (id: keyof typeof LIFE_MATERIALS) => profile.lifeMaterials?.[id] ?? 0;
+  const picks = fillPicks(profile, dish, chosen);
+  const missing = dishCost(dish, picks)?.some(([id,n]) => have(id) < n) ?? true;
   const s = game.current;
-  const [title, hint, target] = directions[s.phase];
+  const [title, hint] = directions[s.phase];
+  // The recipe page shows the dish made of what is picked right now.
+  if (mode === 'menu' && (s.picks.fish !== picks.fish || s.picks.wood !== picks.wood)) game.current = new Cooking(dish.id, picks);
 
   function show(next: Mode, choice = dish) {
     grip.current = null;
     setLanded(false);
     setError('');
-    if (next !== 'done') game.current = new Cooking(choice.id);
+    if (next !== 'done') game.current = new Cooking(choice.id, fillPicks(profile, choice, chosen));
     setDish(choice);
     current.current = next;
     setMode(next);
@@ -67,9 +97,10 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     const state = game.current;
     if (!state.press(at)) return;
     if (state.ready) audioManager.play('notify');
+    else if (state.phase==='clean' && !at && !state.marks.length) audioManager.play('stir',1.5,1.7);
     else if (state.cutting) audioManager.play('knife');
     else if (state.phase==='knead') audioManager.play('knead');
-    else if (state.heating) audioManager.play(state.missed?'reject':state.phase==='bake'?'oven':'boil');
+    else if (state.heating) audioManager.play(state.missed?'reject':state.phase==='bake'||state.phase==='grill'?'oven':'boil');
     else if (state.phase==='stir') audioManager.playStir();
   }
   function letGo() {
@@ -100,11 +131,13 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       const state = game.current;
       if (current.current === 'cook') {
         const before = state.phase;
-        const milk=state.milk, progress=state.progress;
+        const milk=state.milk, scaled=state.scaled, waiting=state.waiting, progress=state.progress;
         state.tick(dt);
         if (milk===0 && state.milk>0) audioManager.play('pour');
         if (progress<0.55 && state.progress>=0.55) audioManager.play('splash');
         if (before !== state.phase) audioManager.play('notify',0.55);
+        // The fish lands on the bars, the first time and again once turned over.
+        if (state.phase==='grill' && waiting && !state.waiting) audioManager.play('thud',0.4,1.3);
         // One crisp tap for every clump of salt, however it was shaken out.
         if (cook !== state) { cook = state; salted = state.sprinkles; }
         if (state.sprinkles > salted) audioManager.playMineHit();
@@ -165,9 +198,23 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     }
     if (!start || start.id!==e.pointerId) return;
     if (s.phase==='stir') stir(e);
-    if (s.phase==='season') {
+    if (s.scraping) {
+      const pt=scene.cutAt(s,e.clientX,e.clientY);
+      if (pt) {
+        const off=s.scrape({a:s.cursor,b:pt});
+        if (off) audioManager.play(s.scaled?'notify':'stir',s.scaled?0.55:1.5,s.scaled?1:1.7);
+        // The stroke that took off the last scales must not turn into a score.
+        if (s.scaled) grip.current=null;
+      }
+    }
+    if (s.seasoning) {
       const p = scene.toShaker(e.clientX,e.clientY);
       if (p) s.holdShaker(p.x+shakerGrip.current.x,p.y+shakerGrip.current.y);
+    }
+    if (s.phase==='grill') {
+      const pull=(e.clientY-start.y)/(scene.canvas.clientHeight*0.24);
+      if (!s.heating) s.drag={side:0,x:0,lift:Math.min(1,Math.max(0,pull))};
+      else if (pull<-0.6) { press(); letGo(); }
     }
     if (s.phase==='bake' && !s.heating) {
       const lift=Math.min(1,Math.max(0,(start.y-e.clientY)/(scene.canvas.clientHeight*0.24)));
@@ -183,7 +230,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   }
   function down(e: PointerEvent) {
     const scene = view.current;
-    if (!scene || e.target !== scene.canvas || e.button !== 0 || mode !== 'cook' || s.locked || grip.current || s.phase==='simmer' || s.heating) return;
+    if (!scene || e.target !== scene.canvas || e.button !== 0 || mode !== 'cook' || s.locked || grip.current || s.phase==='simmer' || (s.heating && (s.phase!=='grill' || s.waiting))) return;
     const side = scene.hit(s,e.clientX,e.clientY);
     if (side<0) return;
     if (s.cutting) {
@@ -192,7 +239,12 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       s.pulse=0;
       s.guide={a,b:a};
     }
-    if (s.phase==='season') {
+    if (s.scraping) {
+      const at=scene.cutAt(s,e.clientX,e.clientY);
+      if (!at) return;
+      s.cursor=at;
+    }
+    if (s.seasoning) {
       const p = scene.toShaker(e.clientX,e.clientY);
       if (!p) return;
       shakerGrip.current = { x:s.shaker.x-p.x, y:s.shaker.y-p.y };
@@ -207,13 +259,13 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     if (!cancel) {
       move(e);
       if (s.guide && view.current?.validStroke(s,s.guide)) press(s.guide);
-      if (s.phase==='bake' && (s.drag?.lift??0)>0.65) press();
+      if ((s.phase==='bake' || s.phase==='grill') && (s.drag?.lift??0)>0.65) press();
     }
     letGo();
   }
   function plate() {
     if (current.current !== 'cook' || !game.current.ready) return;
-    if (finish(dish.id)) show('done');
+    if (finish(dish.id, game.current.picks)) show('done');
     else setError('재료와 가방을 확인한 뒤 다시 시도해 주세요.');
   }
 
@@ -227,16 +279,16 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         {mode === 'cook' && <>
           <button className="rt-back" onClick={()=>show('menu')} aria-label="레시피로 돌아가기"><ChevronLeft size={17}/>레시피</button>
           {s.ready ? <>
-            <p className="rc-toast" role="status">{error || (dish.id==='food_milk_bread' ? s.bakeResult : '당근이 부드럽게 익었어요!')}</p>
+            <p className="rc-toast" role="status">{error || (dish.id==='food_carrot_stew' ? '당근이 부드럽게 익었어요!' : s.bakeResult)}</p>
             <button className="ui-btn-point rc-finish is-ready" onClick={plate}><DishIcon id={dish.id} size={31}/>완성하기</button>
           </> : <>
             <div className="rt-instruction" role="status">
-              <b>{s.index+1}/{STEPS[s.dish].length}　{title}{s.cutting ? '　'+s.count+'회' : s.phase==='pour' ? '　'+Math.floor(s.milk*100)+'%' : target > 1 && '　'+Math.floor(s.count)+'/'+target}</b>
-              <span>{s.phase==='bake' && s.burn>0 ? '빵이 타고 있어요! 꺼내 주세요.' : s.missed ? '금빛 칸이 돌아오면 다시 시도하세요.' : cookingHeat(s.phase) && !s.heating ? (s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.') : hint}</span>
+              <b>{s.index+1}/{STEPS[s.dish].length}　{title}{tally(s) && '　'+tally(s)}</b>
+              <span>{advice(s) ?? hint}</span>
             </div>
-            {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>{s.phase==='season' && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
+            {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>{s.seasoning && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
             {cookingHeat(s.phase) && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
-              {s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
+              {s.phase==='grill' ? !s.heating?'석쇠에 올리기':s.side?'꺼내기':'뒤집기' : s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
             </button>}
             {s.heating && <div className="rt-meter">
               <span style={{left:GOLD[0]*100+'%',width:(GOLD[1]-GOLD[0])*100+'%'}}/><i ref={meter}/>
@@ -244,7 +296,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
           </>}
         </>}
         {mode === 'done' && <>
-          {(landed || dish.id==='food_milk_bread') && <p className="rc-toast" role="status">{dish.name} 1개를 가방에 담았어요.</p>}
+          {(landed || dish.id!=='food_carrot_stew') && <p className="rc-toast" role="status">{dish.name} 1개를 가방에 담았어요.</p>}
           <button className="ui-btn-point rc-finish is-again" onClick={()=>show('menu')}>한 번 더</button>
         </>}
       </div>
@@ -254,11 +306,14 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
           <button key={r.id} aria-pressed={r.id===dish.id} onClick={()=>show('menu',r)}><DishIcon id={r.id} size={32}/>{r.name}</button>)}</div>
         <p className="rt-effect">{dish.description}</p>
         <div className="rt-label">준비할 재료 <small>보유 / 필요</small></div>
+        {dish.choices.map(([group,n])=>
+          <IngredientSelect key={group} group={group} need={n} value={picks[group]!} have={have} source={sources[group]}
+            onPick={id=>setChosen(c=>({...c,[group]:id}))}/>)}
         {dish.ingredients.map(([id,n])=>{
-          const have = profile.lifeMaterials?.[id] ?? 0;
+          const count = have(id);
           return <div className="rt-item" key={id}>
             <ItemIcon id={id} size={22}/><div>{LIFE_MATERIALS[id].name}<small>{sources[id]}</small></div>
-            <b data-short={have<n}>{have>=n && <Check size={14}/>}{have} / {n}</b>
+            <b data-short={count<n}>{count>=n && <Check size={14}/>}{count} / {n}</b>
           </div>;
         })}
         <div className="rt-method">{STEPS[dish.id].map(x=>directions[x][0]).join(' › ')}</div>

@@ -1411,8 +1411,8 @@ function GameApp({ online }: AppProps) {
         <WindowScope id="restaurant">
         <RestaurantModal profile={profile} onClose={() => setRestaurantOpen(false)}
           mayCook={() => mayDo('craft')}
-          finish={(id) => {
-            if (!mayDo('craft') || !act(p => plateDish(p, id))) return false;
+          finish={(id, picks) => {
+            if (!mayDo('craft') || !act(p => plateDish(p, id, picks))) return false;
             reportQuest('cook');
             return true;
           }}

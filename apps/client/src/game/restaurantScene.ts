@@ -4,7 +4,9 @@ import {
   KitchenScene, SHOTS, clamp01, mixInto, rampInto, rgb, smoothDataTexture, smoothFbm2D, smoothNoise2D, smoothTexture, smoothstep,
 } from './kitchenScene';
 import { hash2 } from './fieldTiles';
-import { Cooking, GOLD, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
+import { KitchenFish } from './kitchenFish';
+import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
+import { Cooking, GOLD, SCALES, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
 import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
 
 const V = THREE.Vector3;
@@ -13,6 +15,8 @@ const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 // A little steeper than the dairy's result view, so the scores on the loaf and the stew itself can be seen.
 const served = { pos: new V(0, 5, 4.5), look: new V(0, 0.45, 0) };
+// Low enough to see the wood burning under the grate, high enough to see the whole fish on it.
+const grillView = { pos: new V(0, 4.5, 6.3), look: new V(0, 0.92, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
 const milk = new THREE.Color('#fff0c6');
 // Seen from above, a tall dish looks set back on its board, so the finished one stands a little towards the player.
@@ -24,6 +28,7 @@ function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
   material.userData.burn.value=burn;
 }
 /** Salt clumps: how many can fall at once, grains in each, and the broth they melt into. */
+const FLAKES = 40;
 const SALT_CLUMPS = 6, SALT_GRAINS = 12, BROTH_TOP = 1.18, SALT_FALL = 9;
 const shakerStand = new V(SHAKER.home.x, 0, 0.35);
 const BOWL_TONES = ['#9e4823','#b0552a','#bf642e','#da8340'].map(rgb);
@@ -75,6 +80,19 @@ export class RestaurantScene extends KitchenScene {
   private readonly breadPlate = this.board();
   private readonly soupPlate = this.board();
   private readonly shaker = this.buildShaker();
+  // Grilled fish. One fish goes from the board over the fire to its platter.
+  private readonly kit: KitchenKit = {
+    own: (o) => this.own(o), pbr: (o) => this.pbrMaterial(o),
+    turned: (outline, material, parts) => this.turned(outline, material, parts), ring: (...o) => this.ringShape(...o),
+  };
+  private readonly fish = this.own(new KitchenFish(this.pbrMaterial({ reflect: 0.32 }), this.pbrMaterial({ color: '#17151a', roughness: 0.16, reflect: 0.7 }), GRATE.bar));
+  private readonly basket = new FireBasket(this.kit);
+  private readonly slice = fishSlice(this.kit, this.basket.grip(0.95));
+  private readonly platter = fishPlatter(this.kit);
+  private readonly fishPlate = this.board();
+  private readonly flakes = this.scaleFlakes();
+  private flaked: { from: Cooking | null; scrapes: number; next: number } = { from: null, scrapes: 0, next: 0 };
+  private readonly flying = Array.from({ length: FLAKES }, () => ({ age: 9, x: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0 }));
   private readonly salt = this.saltGrains();
   private readonly grain = new THREE.Object3D();
 
@@ -93,14 +111,18 @@ export class RestaurantScene extends KitchenScene {
     const served = this.served;
     served.scale.setScalar(1.105);
     this.soupPlate.add(this.food(boardSurface, bowl, here(stripe,0,0.75,0), here(rim,0,0.62,0), here(served,0,0.86,0)));
-    this.scene.add(this.breadPlate, this.soupPlate);
+    this.fishPlate.add(this.food(boardSurface, this.platter));
+    this.bench.add(this.basket.group, this.slice);
+    this.platter.add(this.fish.group);
+    this.scene.add(this.breadPlate, this.soupPlate, this.fishPlate);
     this.solid(this.scene);
     this.stream.castShadow = false;
     this.line.frustumCulled=false;
     this.line.renderOrder=12;
     this.bench.add(this.line);
     // Added after solid(): the falling salt throws no shadow.
-    this.bench.add(this.salt);
+    this.bench.add(this.salt, this.flakes);
+    this.basket.group.traverse((o) => { if (o.userData.airy) o.castShadow = o.receiveShadow = false; });
   }
 
   /** A turned cream-and-terracotta salt shaker on a cork foot, with a pierced metal cap. It turns about its middle. */
@@ -141,6 +163,43 @@ export class RestaurantScene extends KitchenScene {
     return here(pivot, shakerStand.x, SHAKER.pivot, shakerStand.z);
   }
 
+  /** Loose scales: a few thin, pearly petals that fly off under the knife. */
+  private scaleFlakes() {
+    const petal = this.own(new THREE.CircleGeometry(0.05, 10, 0, Math.PI));
+    const flakes = new THREE.InstancedMesh(petal, this.pbrMaterial({ color: '#f4f6f4', roughness: 0.2, metalness: 0.1, reflect: 0.9, side: THREE.DoubleSide }), FLAKES);
+    flakes.frustumCulled = false;
+    flakes.castShadow = flakes.receiveShadow = false;
+    return flakes;
+  }
+  private showFlakes(s: Cooking, dt: number) {
+    const { flaked, flying, grain: g } = this;
+    if (flaked.from !== s) this.flaked = { from: s, scrapes: s.scrapes.length, next: 0 };
+    else for (; flaked.scrapes < s.scrapes.length; flaked.scrapes++) {
+      const { a, b } = s.scrapes[flaked.scrapes], long = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      if (this.calm) continue;
+      for (let i = 0; i < (long > 1 ? 9 : 2); i++) {
+        const n = flaked.next++, r = (k: number) => hash2(n, k, 361) - 0.5, t = r(1) + 0.5;
+        flying[n % FLAKES] = { age: 0, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t + r(2) * 0.3, vx: (b.x - a.x) / long * 1.1 + r(3) * 1.3, vy: 1.5 + r(4) * 1.1, vz: (b.z - a.z) / long * 0.7 + r(5) * 1.5, spin: r(6) * 22 };
+      }
+    }
+    let seen = 0;
+    flying.forEach((f, i) => {
+      f.age += dt;
+      const t = f.age, y = 0.24 + this.fish.thick * 2 + f.vy * t - 4 * t * t;
+      g.scale.setScalar(0);
+      if (y > 0.2 && t < 1) {
+        g.position.set(f.x + f.vx * t, y, f.z + f.vz * t);
+        g.rotation.set(f.spin * t, i, f.spin * t * 0.6);
+        g.scale.setScalar(1);
+        seen++;
+      }
+      g.updateMatrix();
+      this.flakes.setMatrixAt(i, g.matrix);
+    });
+    this.flakes.instanceMatrix.needsUpdate = true;
+    this.flakes.visible = seen > 0;
+  }
+
   /** A pool of small cubic grains, a few clumps' worth, drawn in one call. */
   private saltGrains() {
     const material = this.toonMaterial({ color: '#ffffff', glow: '#3c4048' });
@@ -156,7 +215,8 @@ export class RestaurantScene extends KitchenScene {
   /** Each clump falls straight down from the holes in a loose handful and is gone the moment it reaches the broth. */
   private showSalt(s: Cooking) {
     const grains = this.salt, g = this.grain;
-    const clumps = s.phase === 'season' ? s.saltBursts.slice(-SALT_CLUMPS) : [];
+    const floor = s.phase === 'salt' ? 0.2 + this.fish.thick * 1.7 : BROTH_TOP;
+    const clumps = s.seasoning ? s.saltBursts.slice(-SALT_CLUMPS) : [];
     if (!clumps.length && !grains.visible) return;
     let seen = 0;
     for (let c = 0; c < SALT_CLUMPS; c++) {
@@ -167,7 +227,7 @@ export class RestaurantScene extends KitchenScene {
         if (b) {
           const t = b.age, h = (n: number) => hash2(b.id, i, n) - 0.5;
           const y = b.y - (0.55 + 0.4 * (h(3) + 0.5)) * t - 0.5 * SALT_FALL * t * t;
-          if (y > BROTH_TOP) {
+          if (y > floor) {
             g.position.set(b.x + h(1) * 0.1 + h(4) * 0.32 * t, y + h(2) * 0.08, h(5) * 0.1 + h(6) * 0.28 * t);
             g.rotation.set(h(7) * 3 + t * 6 * h(8), h(9) * 3, h(10) * 3 + t * 5);
             g.scale.setScalar(0.75 + 0.5 * (h(11) + 0.5));
@@ -468,14 +528,17 @@ export class RestaurantScene extends KitchenScene {
     });
   }
 
+  /** Height the knife works at: the top of what is being cut. */
+  private topOf(s:Cooking) { return s.phase==='clean' ? 0.2+this.fish.thick*1.8 : s.slicing?0.63:1.08; }
   cutAt(s:Cooking,x:number,y:number) {
     this.aim(x,y);
-    const pt=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),s.slicing?-0.63:-1.08),this.tip);
+    const pt=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-this.topOf(s)),this.tip);
     if (pt) return {x:pt.x,z:pt.z};
   }
 
   validStroke(s:Cooking,line:Stroke) {
     if (s.slicing) return this.solids[s.part].some(piece=>split(piece,line).length>1);
+    if (s.phase==='clean') return this.fish.touches(line);
     const scale=(p:{x:number;z:number})=>({x:p.x/1.42,z:p.z/0.9});
     return groove(0,0,{a:scale(line.a),b:scale(line.b)})<0.94;
   }
@@ -484,8 +547,9 @@ export class RestaurantScene extends KitchenScene {
     this.aim(x,y);
     if (s.phase==='bake') return this.ray.intersectObject(this.loaf,true).length || this.ray.intersectObject(this.peel).length ? 0 : -1;
     if (s.phase==='add') return this.bowls.findIndex((b,i)=>!s.poured[i] && this.ray.intersectObject(b,true).length>0);
-    if (s.slicing || s.phase==='score') return 0;
-    if (s.phase==='season') {
+    if (s.slicing || s.phase==='score' || s.phase==='clean') return 0;
+    if (s.phase==='grill') return this.ray.intersectObject(this.fish.group,true).length || this.ray.intersectObject(this.slice,true).length ? 0 : -1;
+    if (s.seasoning) {
       // The shaker is small, so a touch near its middle also takes it.
       const r=this.aim(x,y), c=this.shaker.getWorldPosition(this.tip).project(this.camera);
       const near=Math.hypot(((c.x+1)/2)*r.width+r.left-x,((1-c.y)/2)*r.height+r.top-y);
@@ -577,12 +641,17 @@ export class RestaurantScene extends KitchenScene {
   }
 
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
-    const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread';
-    const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView :
-      s.slicing ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
+    const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread', grilled = s.dish === 'food_grilled_fish';
+    const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView : s.phase === 'grill' ? grillView :
+      s.slicing || s.phase === 'clean' ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
     this.moveCamera(shot,dt);
     this.seams.forEach((lines,i)=>{lines.visible=work && s.part===i && s.count>0;});
-    if (!bread) {
+    if (grilled) {
+      if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
+      this.drawn=undefined;
+      this.showFish(s,preview);
+    }
+    else if (!bread) {
       this.drawn=undefined;
       this.arrange(s,preview,work,time);
     }
@@ -593,13 +662,14 @@ export class RestaurantScene extends KitchenScene {
     }
     const cloud = bread && s.ready && work ? Math.max(0,1-s.elapsed/1.4):0;
     const hot = work && (s.phase==='stir'||s.phase==='simmer');
-    const smoke = bread && work && s.heating ? s.burn : 0;
-    const steam = preview?0:s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
-    const z = !work ? servedForward : bread ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : 0;
-    const plate = bread ? this.breadPlate : this.soupPlate;
+    const smoke = (bread || grilled) && work && s.heating ? s.burn : 0;
+    const steam = preview?0:grilled && work?(s.laid>0.9?0.28+Math.max(...s.toast)*0.4:s.ready?0.5:0):s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
+    const z = !work ? servedForward : bread ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : grilled ? GRATE.z : 0;
+    const plate = bread ? this.breadPlate : grilled ? this.fishPlate : this.soupPlate;
     this.bench.visible = work;
     this.breadPlate.visible = !work && bread;
-    this.soupPlate.visible = !work && !bread;
+    this.soupPlate.visible = !work && !bread && !grilled;
+    this.fishPlate.visible = !work && grilled;
     if (this.hand) this.hand.visible = false;
     if (this.scoop) this.scoop.visible = false;
     plate.getObjectByName('food')!.position.z = preview ? 0 : servedForward;
@@ -617,26 +687,79 @@ export class RestaurantScene extends KitchenScene {
         dish.rotation.set(0,0,0);
         plate.position.y = 0;
         plate.rotation.y = this.calm ? 0 : Math.sin(time*0.6)*0.21;
-      } else if (bread) this.showResult(plate,dt);
+      } else if (bread || grilled) this.showResult(plate,dt);
       else this.landBowl(dt);
     }
-    const bowlLift = !bread && mode==='done' ? plate.getObjectByName('food')!.position.y-boardSurface : 0;
-    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
+    const bowlLift = !bread && !grilled && mode==='done' ? plate.getObjectByName('food')!.position.y-boardSurface : 0;
+    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:grilled?(work?1.35:0.75):1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
     this.showStars(dt);
     this.renderer.render(this.scene,this.camera);
+  }
+
+  /** Puts the fish on the board, over the fire or on its platter, looking as far along as the cook has got. */
+  private showFish(s: Cooking, preview: boolean) {
+    const { fish } = this, work = this.bench.visible;
+    fish.become(s.picks.fish ?? 'silver_crucian');
+    const home = work ? this.bench : this.platter;
+    if (fish.group.parent !== home) home.add(fish.group);
+    if (preview) fish.example();
+    else {
+      fish.follow(s);
+      // The side that starts out lowest meets the fire first.
+      fish.toast(s.toast[1], s.toast[0]);
+    }
+    if (!work) {
+      fish.group.rotation.set(0, 0, 0);
+      here(fish.group, -0.04, 0.05 + fish.thick, -0.08);
+      return;
+    }
+    if (s.phase !== 'grill') {
+      fish.group.rotation.set(0, 0, 0);
+      here(fish.group, 0, 0.19 + fish.thick, 0);
+      return;
+    }
+    // Over the grate: laid down, thrown over once, and lifted off turned back again.
+    const part = s.turned % 1, over = Math.floor(s.turned) + smoothstep(0.14, 0.86, part);
+    const laid = smoothstep(0, 1, s.laid), hop = this.calm ? 0 : Math.sin(Math.PI * clamp01((part - 0.05) / 0.9));
+    const up = (1 - laid) * (s.ready ? 0.5 : 0.8) + (s.ready ? 0 : hop * 0.8);
+    // Edge-on it stands taller than it is thick, so it keeps clear of the bars while turning.
+    const clear = s.ready ? 0.3 * Math.sin(Math.PI * part) : 0;
+    fish.group.rotation.set(-Math.PI * over, 0, 0);
+    here(fish.group, 0, GRATE.top + fish.thick * 0.96 + up + clear, GRATE.z);
+
+    const { slice } = this;
+    const flipping = s.side === 1 && !s.ready && part > 0;
+    const away = s.laid < 1 ? 0 : flipping ? smoothstep(0.5, 0.95, part) : 1;
+    slice.visible = away < 1;
+    if (!slice.visible) return;
+    if (flipping) {
+      // Under the fish until it tips over, then back to the cook.
+      slice.rotation.set(-Math.PI * Math.min(over, 0.55), 0, 0);
+      const lean = -slice.rotation.x, low = fish.thick * 1.05;
+      here(slice, 0, fish.group.position.y - Math.cos(lean) * low, GRATE.z + Math.sin(lean) * low + away * 2.6);
+    } else {
+      slice.rotation.set(0, 0, 0);
+      const slide = smoothstep(0.72, 1, s.laid);
+      here(slice, 0, GRATE.top + 0.03 + up, GRATE.z + (s.ready ? 0 : slide * 2.4));
+    }
   }
 
   private animate(s: Cooking, t: number, dt: number) {
     const p = s.phase, press = Math.sin(Math.PI*s.pulse);
     const bread = s.dish === 'food_milk_bread', bake = p === 'bake';
     const adding = p==='add';
+    const grill = p === 'grill', wood = WOODS[s.picks.wood ?? 'pine_log'];
     const stove = adding || p==='season' || p==='stir' || p==='simmer';
     const browning = bake ? clamp01(s.heat/GOLD[0]) : s.ready ? 1 : clamp01(s.cooked*1.55);
-    this.heat += ((bake || stove ? 0.32 + browning*0.65 : 0) - this.heat)*Math.min(1,dt*9);
+    this.heat += ((bake || stove || grill ? 0.32 + browning*0.65 : 0) - this.heat)*Math.min(1,dt*9);
     this.showFire(t);
     const flame=this.flames[1];
     if (flame) {
-      if (bake) {
+      if (grill) {
+        // The basket burns with its own flames.
+        flame.visible=false;
+        this.basket.kindle(flame);
+      } else if (bake) {
         flame.visible=true;
         flame.position.set(0,0.34,-0.71);
         flame.scale.set(1.84,1.58+browning*0.94,1);
@@ -645,8 +768,16 @@ export class RestaurantScene extends KitchenScene {
         flame.scale.x=1;
       }
     }
-    this.fireLight.position.set(0,bake?1.25:-0.35,bake?-0.57:2.3);
-    this.boardTop.visible=!stove && !bake;
+    this.fireLight.color.set(grill ? wood.fire : '#ff9a3c');
+    this.basket.group.visible=grill;
+    if (!grill) this.slice.visible=false;
+    else this.basket.burn(s.picks.wood ?? 'pine_log',this.heat,t,this.calm);
+    this.fish.group.visible=s.dish==='food_grilled_fish';
+    if (this.fish.group.visible) this.showFlakes(s,dt);
+    else this.flakes.visible=false;
+    if (grill) this.fireLight.position.set(0,0.72,GRATE.z+0.75);
+    else this.fireLight.position.set(0,bake?1.25:-0.35,bake?-0.57:2.3);
+    this.boardTop.visible=!stove && !bake && !grill;
     this.oven.visible=bake;
     this.pot.visible=this.soup.visible=stove;
     this.pot.position.y=s.ready && stove ? 0.23*clamp01(s.elapsed*2):0;
@@ -655,7 +786,7 @@ export class RestaurantScene extends KitchenScene {
     this.soup.children.slice(1,7).forEach(m=>m.visible=!adding);
     const surface=this.soup.children[0] as THREE.Mesh<THREE.CylinderGeometry,THREE.MeshStandardMaterial>;
     surface.material.map=surface.material.emissiveMap=adding && !s.poured[0] && !(s.pouring===0 && s.progress>0.6) ? this.stock : surface.userData.broth;
-    this.shaker.visible=p==='season';
+    this.shaker.visible=s.seasoning;
     if (this.shaker.visible) {
       const lift=clamp01(s.shaker.y/1.55);
       const kick=this.calm?0:s.shakerKick;
@@ -703,8 +834,9 @@ export class RestaurantScene extends KitchenScene {
     this.line.visible=!!s.guide;
     if(s.guide) {
       const {a,b}=s.guide;
-      this.line.geometry.attributes.position.setXYZ(0,a.x,s.slicing?0.63:1.08,a.z);
-      this.line.geometry.attributes.position.setXYZ(1,b.x,s.slicing?0.63:1.08,b.z);
+      const top=this.topOf(s);
+      this.line.geometry.attributes.position.setXYZ(0,a.x,top,a.z);
+      this.line.geometry.attributes.position.setXYZ(1,b.x,top,b.z);
       this.line.geometry.attributes.position.needsUpdate=true;
     }
     if (this.knife) {
@@ -712,23 +844,29 @@ export class RestaurantScene extends KitchenScene {
       if (!this.blade) this.blade=this.makeBlade(this.knife);
     }
     if (this.blade) {
-      this.blade.visible=s.slicing || p==='score';
-      const y=p==='score'?1.32:0.99;
+      const clean=p==='clean';
+      this.blade.visible=s.slicing || p==='score' || clean;
+      // Scraping keeps the knife on the skin; scoring lifts it between strokes.
+      const y=p==='score'?1.32:clean?this.topOf(s)+(s.scraping?0.05:0.3):0.99;
       const {x,z}=s.cursor;
       const yaw=s.guide?Math.atan2(s.guide.a.x-x,s.guide.a.z-z):0;
       const angle=yaw>Math.PI/2?yaw-Math.PI:yaw< -Math.PI/2?yaw+Math.PI:yaw;
-      here(this.blade,x,y-press*(y-(s.slicing?0.29:0.92)),z);
+      here(this.blade,x,y-press*(y-(s.slicing?0.29:clean?this.topOf(s)-0.02:0.92)),z);
       this.blade.rotation.set(Math.PI/2-0.12,angle,0,'YXZ');
       this.blade.rotateY(-0.89);
       this.blade.scale.setScalar(Math.max(0.42,Math.min(0.71,(2.08-z)/2.45)));
     }
-    if (this.hand && !s.locked && !s.drag && !s.count && !s.slicing && !cookingHeat(p) && p!=='score') {
+    if (this.hand && !s.locked && !s.drag && !s.count && !s.slicing && !cookingHeat(p) && p!=='score' && !(p==='clean' && s.scaled)) {
       this.hand.visible=true;
       this.hand.quaternion.copy(this.camera.quaternion);
       const wave=this.calm?0:Math.sin(t*5)*0.08;
-      if (p==='pour' || adding) here(this.hand,-2.4+Math.max(0,Math.sin(t*3))*0.41,(adding?0.63:1.25)+wave,0.45);
+      if (s.scraping) {
+        this.hand.visible=!s.scrapes.length;
+        here(this.hand,SCALES.x+(this.calm?0:Math.cos(t*2.6)*0.7),1.02,0.3);
+      }
+      else if (p==='pour' || adding) here(this.hand,-2.4+Math.max(0,Math.sin(t*3))*0.41,(adding?0.63:1.25)+wave,0.45);
       else if (p==='stir') here(this.hand,Math.cos(t*2.6)*0.61,1.38,Math.sin(t*2.6)*0.61);
-      else if (p==='season') {
+      else if (s.seasoning) {
         this.hand.visible=!s.shakerHeld && !s.sprinkles;
         here(this.hand,shakerStand.x-Math.max(0,Math.sin(t*3))*0.41,1.05+wave,shakerStand.z+0.2);
       }

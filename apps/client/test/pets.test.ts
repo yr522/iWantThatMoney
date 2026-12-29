@@ -223,7 +223,7 @@ test('pet foods: only edible things, one fullness per made stage, and they come 
     starBerries: 14, amber_trout: 16, sun_koi: 20,
   };
   for (const [id, n] of Object.entries(raw)) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [0, n], id);
-  for (const id of ['artisan_cheese', 'golden_butter', 'food_milk_bread', 'food_croissant', 'food_herbtea', 'food_stew']) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [1, 28], id);
+  for (const id of ['artisan_cheese', 'golden_butter', 'food_milk_bread', 'food_grilled_fish', 'food_croissant', 'food_herbtea', 'food_stew']) assert.deepEqual([petFoodOf(id)?.stage, petFoodOf(id)?.fullness], [1, 28], id);
   assert.deepEqual([petFoodOf('food_carrot_stew')?.stage, petFoodOf('food_carrot_stew')?.fullness], [2, 50]);
   // Every life material or dish named is one the game has, and every dish of the game is food.
   for (const f of PET_FOODS) {

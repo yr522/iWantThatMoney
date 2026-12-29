@@ -450,6 +450,7 @@ export const PET_FOODS: readonly PetFoodDef[] = [
   madeFood('lifeMaterial', 1, 'artisan_cheese', '수제 치즈'),
   madeFood('lifeMaterial', 1, 'golden_butter', '황금 버터'),
   madeFood('foodStock', 1, 'food_milk_bread', '우유빵'),
+  madeFood('foodStock', 1, 'food_grilled_fish', '생선구이'),
   madeFood('foodStock', 1, 'food_croissant', '황금 크루아상'),
   madeFood('foodStock', 1, 'food_herbtea', '별빛 허브티'),
   madeFood('foodStock', 1, 'food_stew', '기사단 특제 스튜'),

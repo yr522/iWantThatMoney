@@ -2265,6 +2265,16 @@ describe('life profile fields', () => {
     assert.deepEqual(character.profile.activeBuff, meal.activeBuff);
   });
 
+  it('keeps grilled fish and takes only the fish and wood the cook picked', async () => {
+    const t = await newTab('생선저장');
+    const materials = { silver_crucian: 2, golden_carp: 1, pine_log: 2, oak_log: 1, salt: 1 };
+    const fish = plateDish({ ...t.profile, lifeMaterials: materials }, 'food_grilled_fish', { fish: 'golden_carp', wood: 'oak_log' })!;
+    assert.equal((await t.save(fish)).status, 200);
+    const { character } = await t.restart();
+    assert.deepEqual(character.profile.lifeMaterials, { silver_crucian: 2, pine_log: 2 });
+    assert.equal(character.profile.foodStock.food_grilled_fish, 1);
+  });
+
   it('saves and loads life level, exp and materials, stripping unknown material keys', async () => {
     const t = await newTab('생활저장');
     assert.equal(t.profile.lifeLevel, 1);

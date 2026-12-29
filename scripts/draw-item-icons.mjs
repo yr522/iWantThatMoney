@@ -58,6 +58,8 @@ const SAPPHIRE = ['#0f2350', '#1c3a80', '#2b5bb5', '#4a86dc', '#86b8f2', '#d6ecf
 const SHARD = ['#6e4208', '#a8680e', '#d9981e', '#f5c63c', '#ffe680', '#fffbe0'];
 const BREAD = ['#6b300f', '#9a4a18', '#c86e26', '#e8953a', '#f7bd62', '#ffe0a0'];
 const CRUMB = ['#e2bf7e', '#f2d9a4', '#fff0cc'];
+const BROILED = ['#5e2a0e', '#8e4716', '#c07428', '#e39c44', '#f6c678', '#ffe6b0'];
+const CHAR = ['#33170b', '#47210f', '#5c2d14'];
 const STEW = ['#8a3a0c', '#c45a16', '#e8822a', '#f9a94a', '#ffcf7a'];
 const CERAMIC_GREEN = ['#5f8a72', '#86b096', '#b0d4bc', '#d6eedd', '#f2fbf5'];
 const TEA = ['#5e5216', '#857628', '#ab9c3c', '#cbc060', '#e4dc8c'];
@@ -354,9 +356,10 @@ function moonBerry() {
 /**
  * A fish facing left. `deep` is the body height, `len` its length; `tail` lifts the tail (radians).
  * The back is dark and the belly light; `paint(x, y)` may return a ramp for a dot of the body (stripes, patches).
+ * `on` is a sprite to draw it onto (a dish), `belly` the lower fin.
  */
-function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tailLen = 6, finTall = 3, paint, eye = '#141414' } = {}) {
-  const s = new Sprite(SIZE, SIZE);
+function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tailLen = 6, finTall = 3, paint, eye = '#141414', belly = true, on } = {}) {
+  const s = on ?? new Sprite(SIZE, SIZE);
   const tx = cx + len - 1;
   const [tc, ts] = [Math.cos(tail), Math.sin(tail)];
   // Tail, forked, behind the body.
@@ -364,7 +367,7 @@ function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tail
   poly(s, fin, [tailPt(-1, -1.5), tailPt(tailLen, -tailLen * 0.85), tailPt(tailLen - 2, 0), tailPt(tailLen, tailLen * 0.85), tailPt(-1, 1.5)], (x, y) => 0.75 - (y - cy) * 0.05);
   // Dorsal and lower fins.
   poly(s, fin, [[cx - 2, cy - deep + 0.8], [cx + 1, cy - deep - finTall], [cx + 5.5, cy - deep - finTall * 0.6], [cx + 6, cy - deep + 1.8]], 0.7);
-  poly(s, fin, [[cx + 1, cy + deep - 1.2], [cx + 3, cy + deep + 2.2], [cx + 5.5, cy + deep - 0.8]], 0.4);
+  if (belly) poly(s, fin, [[cx + 1, cy + deep - 1.2], [cx + 3, cy + deep + 2.2], [cx + 5.5, cy + deep - 0.8]], 0.4);
   const shape = (x) => {
     const u = (x - cx) / len;
     if (u < -1 || u > 1) return 0;
@@ -709,6 +712,17 @@ function paper() {
   return s;
 }
 
+/** A whole grilled fish lying across a blue-lined platter: three bars from the grate and a sprig beside it. */
+function grilledFish() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(BLUE, 14, 18.6, 13.2, 7.8), s.oval(MILK, 14, 18, 11.6, 6.2)]);
+  s.limb(LEAF, 15, 23, 21, 21.8, 0.8, 0.5);
+  return fish(BROILED, ['#7a3812', '#a8541c', '#cf7a2c', '#eba048'], {
+    on: s, cx: 11, cy: 13, len: 9.6, deep: 6.2, tailLen: 6.5, finTall: 2.4, tail: 0.12, eye: '#fff6dc', belly: false,
+    paint: (cx, cy, len, deep) => [[CHAR, (x, y) => [-2, 1.5, 5].some((at) => Math.round(cx + at - (y - cy) * 0.25) === Math.floor(x)) && Math.abs(y - cy) < deep - 2]],
+  });
+}
+
 const ICONS = {
   copper_ore: copperOre, iron_ore: ironOre, salt, amber_quartz: amberQuartz, sun_crystal: sunCrystal,
   pine_log: () => log(PINE_BARK, PINE_END, { cy: 14, ry: 7.5, x0: 7, x1: 20.5, rings: 6, pith: 0.12 }),
@@ -719,6 +733,7 @@ const ICONS = {
   rabbit_fur: rabbitFur, sheep_wool: sheepWool, fresh_milk: freshMilk, fresh_egg: freshEgg,
   herbs, wheat, berries, stones, shards,
   food_milk_bread: milkBread, food_carrot_stew: carrotStew, food_croissant: croissant, food_herbtea: herbTea, food_stew: knightStew,
+  food_grilled_fish: grilledFish,
   paper,
 };
 

@@ -10,7 +10,7 @@ const DRAWN = [
   'silver_crucian', 'golden_carp', 'amber_trout', 'sun_koi',
   'rabbit_fur', 'sheep_wool', 'fresh_milk', 'fresh_egg',
   'herbs', 'wheat', 'berries', 'stones', 'shards',
-  'food_milk_bread', 'food_carrot_stew', 'food_croissant', 'food_herbtea', 'food_stew',
+  'food_milk_bread', 'food_carrot_stew', 'food_croissant', 'food_herbtea', 'food_stew', 'food_grilled_fish',
   'paper',
 ] as const;
 

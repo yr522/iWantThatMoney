@@ -1,11 +1,11 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-30 · 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-30 · 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-30 · 펫 성향 4종 · 펫 쓰다듬기 (`work/pet-temperament`)
+### 2026-12-30 · 펫 성향 4종 · 펫 쓰다듬기 (`work/pet-temperament` → `main` · 실서버 배포)
 
 - **성향**: 길들일 때 서버가 애교쟁이·먹보·겁쟁이·천재 중 하나를 정한다. 성향마다 행동과 효과가 다르고 펫 창에 표시된다. 기존 펫도 하나씩 받는다.
 - **쓰다듬기**: 2시간마다 내 동행 펫 머리에 하트 말풍선이 뜬다. 눌러서 문지르면 친밀도 +10. 남의 펫은 안 된다.

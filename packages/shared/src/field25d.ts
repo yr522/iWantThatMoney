@@ -529,7 +529,7 @@ export const FIELD_MAPS = {
   solaris_plaza: {
     id: 'solaris_plaza',
     wildPets: {
-      maxTotal: 3, initialCount: 2, respawnCheckSec: 24,
+      maxTotal: 3, initialCount: 2, respawnCheckSec: 24, staySec: [240, 480],
       zones: [
         { id: 'plaza_f1_1', x0: -16, z0: 0, x1: -12, z1: 4, species: ['cat'], maxCount: 1, spawnChance: 0.5 },
         { id: 'plaza_f1_2', x0: 8, z0: -4, x1: 12, z1: 0, species: ['cat'], maxCount: 1, spawnChance: 0.5 },

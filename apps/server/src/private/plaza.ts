@@ -271,8 +271,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const hasWildPets = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && !!(FIELD_MAPS[p.fieldId] as FieldMapDef).wildPets;
   const wildSpot = (channel: number, fieldId: FieldMapId) =>
     spotOf({ place: 0, channel, fieldMode: 'field25d', fieldId, mapVersion: FIELD_MAPS[fieldId].version });
-  const tellWildPet = (ev: WildPetEvent) =>
+  const tellWildPet = (ev: WildPetEvent) => {
+    // One that wandered off is told as the list without it, which pages from before pets left by themselves know too.
+    if (ev.kind === 'leave') {
+      toSpot(wildSpot(ev.channel, ev.fieldId), { type: 'wild_pets_sync', fieldId: ev.fieldId, now: now(), pets: wildPets.getSnapshot(ev.channel, ev.fieldId, now()) });
+      return;
+    }
     toSpot(wildSpot(ev.channel, ev.fieldId), { type: `wild_pet_${ev.kind}`, fieldId: ev.fieldId, now: now(), pet: ev.pet });
+  };
   /** Tells a player the wild pets of the field they stand in. Times are on the server's clock, sent as `now`. */
   function sendWildPetsSync(p: Player) {
     if (!hasWildPets(p) || parties.inCombatView(p.snapshot.id)) return;
@@ -1208,7 +1214,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const tick = setInterval(() => {
     ranch.tick();
     for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
-    // Wild pets move only where someone stands; an empty field forgets its pets.
+    // Wild pets come and go in every field; they hop about, and are told of, only where someone stands.
     const petRooms = new Set<string>();
     for (const [id, p] of players) if (hasWildPets(p) && !parties.inCombatView(id)) petRooms.add(wildPetRoomKey(p.channel, p.fieldId));
     for (const ev of wildPets.tick(now(), petRooms)) tellWildPet(ev);

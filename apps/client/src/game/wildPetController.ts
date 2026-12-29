@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import {
   pickPetColor, PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
   gatherTimingZone, judgeGatherTiming, pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, rollGatherTargetCenter,
-  sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs,
+  WILD_PET_LEAVE_GRACE_MS, sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs, wildPetStayMs,
   type FieldWildPetConfig, type PetColorId, type PetSpeciesId, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
@@ -81,6 +81,8 @@ const PETTING_SEC = 15;
 const PET_CAMERA_DIST = 5.2;
 const BOUNCE_S = 0.22;
 const HUD_MS = 120;
+/** One that wanders off shrinks away this long. */
+const LEAVE_S = 0.45;
 
 /** The demo copy lets go of a pet like the server does. */
 const DEMO_RELEASE_REST_MS = 900;
@@ -108,6 +110,8 @@ interface PetView {
   bounce: number;
   /** Demo only: when it sets off next. */
   nextMoveAt: number;
+  /** Demo only: when it wanders off. */
+  leaveAt: number;
 }
 
 type Session =
@@ -129,6 +133,8 @@ export class WildPetController {
   private readonly hearts: PetHearts;
   private readonly material: THREE.MeshBasicMaterial;
   private readonly pets = new Map<string, PetView>();
+  /** Gone already, only still shrinking on screen. */
+  private leaving: { v: PetView; left: number; w: number; h: number; s: number }[] = [];
   /** Local clock minus the server's, from the last message. */
   private clockOffset = 0;
   private session: Session | null = null;
@@ -170,7 +176,7 @@ export class WildPetController {
       keep.add(s.id);
       this.upsert(this.local(s));
     }
-    for (const id of [...this.pets.keys()]) if (!keep.has(id)) this.remove(id);
+    for (const id of [...this.pets.keys()]) if (!keep.has(id)) this.leave(id);
     this.checkSession();
   }
 
@@ -241,10 +247,35 @@ export class WildPetController {
       tag.style.visibility = 'hidden';
       this.o.overlayEl.appendChild(tag);
       const at = sampleWildPetPosition(state, performance.now());
-      v = { state, mesh, shadow, tag, x: at.x, z: at.z, lift: 0, bounce: 0, nextMoveAt: 0 };
+      v = { state, mesh, shadow, tag, x: at.x, z: at.z, lift: 0, bounce: 0, nextMoveAt: 0, leaveAt: Infinity };
       this.pets.set(state.id, v);
     }
     v.state = state;
+  }
+
+  /** It wandered off: out of the game at once, and off the screen a moment later. */
+  private leave(id: string) {
+    const v = this.pets.get(id);
+    if (!v) return;
+    this.remove(id);
+    if (!v.mesh.visible) return;
+    this.o.scene.add(v.mesh, v.shadow);
+    this.leaving.push({ v, left: LEAVE_S, w: v.mesh.scale.x, h: v.mesh.scale.y, s: v.shadow.scale.x });
+  }
+
+  private updateLeaving(step: number) {
+    if (!this.leaving.length) return;
+    this.leaving = this.leaving.filter((l) => {
+      l.left -= step;
+      if (l.left <= 0) {
+        this.o.scene.remove(l.v.mesh, l.v.shadow);
+        return false;
+      }
+      const k = l.left / LEAVE_S;
+      l.v.mesh.scale.set(l.w * k, l.h * k, 1);
+      l.v.shadow.scale.set(l.s * k, 1, l.s * k * 0.5);
+      return true;
+    });
   }
 
   private remove(id: string) {
@@ -507,6 +538,7 @@ export class WildPetController {
       v.shadow.position.set(v.x, y + 0.015, v.z + 0.02);
       v.shadow.scale.set(s, 1, s * 0.5);
     }
+    this.updateLeaving(step);
     this.hearts.update(step);
     this.watchSession(now);
     this.sinceHud += step * 1000;
@@ -651,14 +683,21 @@ export class WildPetController {
       fromX: at.x, fromZ: at.z, toX: at.x, toZ: at.z, moveStartMs: now, moveDurationMs: 0, facing: Math.random() < 0.5 ? 1 : -1, heldBy: null,
     });
     const v = this.pets.get(id);
-    if (v) v.nextMoveAt = now + wildPetRestMs(Math.random);
+    if (!v) return;
+    v.nextMoveAt = now + wildPetRestMs(Math.random);
+    v.leaveAt = now + wildPetStayMs(this.o.cfg, Math.random);
   }
 
-  /** The same steps and respawns as the server's tick (pickWildPetWaypoint, pickRespawnZone). */
+  /** The same steps, leaving and respawns as the server's tick (pickWildPetWaypoint, pickRespawnZone). */
   private demoTick(now: number) {
     for (const v of this.pets.values()) {
       const s = v.state;
-      if (s.heldBy !== null || now < v.nextMoveAt) continue;
+      if (s.heldBy !== null) continue;
+      if (now >= v.leaveAt) {
+        this.leave(s.id);
+        continue;
+      }
+      if (now < v.nextMoveAt) continue;
       const zone = this.o.cfg.zones.find((z) => z.id === s.zoneId);
       if (!zone) continue;
       const to = pickWildPetWaypoint(zone, { x: s.toX, z: s.toZ }, Math.random);
@@ -691,12 +730,14 @@ export class WildPetController {
     if (!v) return;
     v.state = { ...v.state, heldBy: null };
     v.nextMoveAt = performance.now() + DEMO_RELEASE_REST_MS;
+    v.leaveAt = Math.max(v.leaveAt, performance.now() + WILD_PET_LEAVE_GRACE_MS);
   }
 
   dispose() {
     if (this.session && this.session.step !== 'taming') this.end(null);
     this.disposed = true;
     for (const id of [...this.pets.keys()]) this.remove(id);
+    this.updateLeaving(LEAVE_S);
     this.bar?.root.remove();
     this.bar = null;
     this.hearts.dispose();

@@ -145,6 +145,23 @@ describe('wild pet Z key and clicks', () => {
   });
 });
 
+describe('wild pets that wander off', () => {
+  it('a list without the pet takes it out of play at once, ends a taming of it, and it shrinks off the screen', () => {
+    const t = make();
+    assert.equal(t.ctrl.pressZ(false), true);
+    const scene = (t.ctrl as unknown as { o: { scene: THREE.Scene } }).o.scene;
+    const drawn = scene.children.length;
+    t.ctrl.applySync(LUMBER.id, performance.now(), []);
+    assert.equal(t.ctrl.isBusy(), false);
+    assert.equal(t.notices.length, 1);
+    assert.equal(t.ctrl.pressZ(false), false, 'nothing left to start on');
+    assert.equal(scene.children.length, drawn, 'still shrinking');
+    for (let i = 0; i < 10; i++) t.ctrl.update(0.1);
+    assert.equal(scene.children.length, drawn - 2, 'its picture and shadow are gone');
+    t.ctrl.dispose();
+  });
+});
+
 describe('wild pet roaming rules shared by the server and the demo', () => {
   it('the first pets always include one on the arrival floor, in distinct zones', () => {
     const home = wildPetHomeZoneTest(LUMBER);

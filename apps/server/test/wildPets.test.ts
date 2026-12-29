@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
   FIELD_MAPS, PET_BOND_MAX_LEVEL, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC, PET_HOLD_TTL_MS,
-  PET_HUNGRY_THRESHOLD, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, findFieldPath,
+  PET_HUNGRY_THRESHOLD, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, WILD_PET_STEP_M, findFieldPath,
   floorIndexAt, getFieldMaxMoveSpeed, sampleWildPetPosition,
   type FieldMapDef, type GatherNodeState, type WildPetState,
 } from '@moratorium/shared';
@@ -85,24 +85,70 @@ describe('wild pets in memory', () => {
     }
   });
 
-  it('refills a field slowly, never past its cap or a zone past its own', () => {
+  it('pets come, stay their time and leave for others, never past the cap or a zone past its own', () => {
     const wild = createWildPets({ rng: seeded(5) });
-    wild.getSnapshot(1, FIELD, 0);
-    let spawned = 0;
-    for (let t = 0; t <= 30 * 60_000; t += 100) for (const ev of wild.tick(t, ROOM)) if (ev.kind === 'spawn') spawned++;
-    const pets = wild.getSnapshot(1, FIELD, 30 * 60_000);
-    assert.equal(spawned, CFG.maxTotal - CFG.initialCount);
-    assert.equal(pets.length, CFG.maxTotal);
-    for (const z of CFG.zones) assert.ok(pets.filter((p) => p.zoneId === z.id).length <= z.maxCount);
+    const born = new Map(wild.getSnapshot(1, FIELD, 0).map((p) => [p.id, 0]));
+    const first = [...born.keys()];
+    let left = 0;
+    let full = 0;
+    for (let t = 0; t <= 60 * 60_000; t += 100) {
+      for (const ev of wild.tick(t, ROOM)) {
+        if (ev.kind === 'spawn') born.set(ev.pet.id, t);
+        if (ev.kind !== 'leave') continue;
+        left++;
+        const stayed = t - born.get(ev.pet.id)!;
+        assert.ok(stayed >= CFG.staySec[0] * 1000 && stayed <= CFG.staySec[1] * 1000 + 100, `stayed ${stayed}`);
+      }
+      if (t % 10_000) continue;
+      const pets = wild.getSnapshot(1, FIELD, t);
+      assert.ok(pets.length <= CFG.maxTotal);
+      if (pets.length === CFG.maxTotal) full++;
+      for (const z of CFG.zones) assert.ok(pets.filter((p) => p.zoneId === z.id).length <= z.maxCount);
+    }
+    assert.ok(left > 20, `${left} left in an hour`);
+    assert.ok(full > 180, 'full at least half of the time');
+    assert.ok(!wild.getSnapshot(1, FIELD, 60 * 60_000).some((p) => first.includes(p.id)), 'others by now');
   });
 
-  it('forgets a field once nobody stands in it, and starts it over on the next visit', () => {
+  it('pets come and go in every channel with nobody there, and nothing is told of it', () => {
     const wild = createWildPets({ rng: seeded() });
-    const first = wild.getSnapshot(1, FIELD, 0).map((p) => p.id);
-    wild.tick(100, new Set());
-    assert.equal(wild.roomCount(), 0);
-    assert.equal(wild.getSnapshot(1, FIELD, 200).length, CFG.initialCount);
-    assert.deepEqual(first.length, CFG.initialCount);
+    const nobody = new Set<string>();
+    assert.deepEqual(wild.tick(0, nobody), []);
+    const fields = (Object.values(FIELD_MAPS) as FieldMapDef[]).filter((m) => m.wildPets);
+    assert.equal(wild.roomCount(), fields.length * PLAZA_CHANNELS);
+    const first = new Set(wild.getSnapshot(3, FIELD, 0).map((p) => p.id));
+    let collie = 0;
+    for (let t = 100; t <= 60 * 60_000; t += 100) {
+      assert.deepEqual(wild.tick(t, nobody), []);
+      if (t % 10_000 === 0) for (let c = 1; c <= PLAZA_CHANNELS; c++) collie += wild.getSnapshot(c, 'solaris_ranch', t).length;
+    }
+    const later = wild.getSnapshot(3, FIELD, 60 * 60_000);
+    assert.ok(later.length > 0 && !later.some((p) => first.has(p.id)), 'others by now');
+    const share = collie / (360 * PLAZA_CHANNELS);
+    assert.ok(share > 0.1 && share < 0.7, `a collie is there ${share} of the time`);
+    // Whoever comes in does not see them all set off at once.
+    const seen = new Set([wildPetRoomKey(3, FIELD)]);
+    assert.ok(wild.tick(60 * 60_000 + 100, seen).filter((e) => e.kind === 'move').length < later.length);
+  });
+
+  it('never leaves while held, and stays a little longer once let go', () => {
+    const wild = createWildPets({ rng: seeded(8) });
+    const [pet] = wild.getSnapshot(1, FIELD, 0);
+    let t = 0;
+    let last = pet;
+    // Held again and again until its time is long up.
+    for (; t < CFG.staySec[1] * 1000 + 1000; t += 1000) {
+      if (last.heldBy === null) {
+        const held = wild.hold(1, FIELD, 'a', at(last, t), pet.id, t);
+        assert.ok(held.ok, `held at ${t}`);
+        last = held.pet;
+      }
+      for (const ev of wild.tick(t, ROOM)) if (ev.pet.id === pet.id) { assert.notEqual(ev.kind, 'leave'); last = ev.pet; }
+    }
+    wild.releaseHold('a', t);
+    const has = (ms: number) => { wild.tick(ms, ROOM); return wild.getSnapshot(1, FIELD, ms).some((p) => p.id === pet.id); };
+    assert.equal(has(t + WILD_PET_LEAVE_GRACE_MS - 1), true);
+    assert.equal(has(t + WILD_PET_LEAVE_GRACE_MS), false);
   });
 
   it('holds a squirrel for one player in reach, freezes it, and lets it go on release or after its time', () => {
@@ -170,7 +216,8 @@ describe('wild pets in memory', () => {
       for (const ev of wild.tick(t, ROOM)) assert.notEqual(ev.pet.id, pet.id, `no event for the reserved pet at ${t}`);
     }
     const pets = wild.getSnapshot(1, FIELD, 30 * 60_000);
-    assert.equal(pets.length, CFG.maxTotal, 'the reserved pet still counts');
+    assert.ok(pets.some((p) => p.id === pet.id), 'the reserved pet never wanders off');
+    assert.ok(pets.length <= CFG.maxTotal, 'and still counts');
     assert.equal(pets.filter((p) => p.zoneId === pet.zoneId).length <= zoneOf(pet).maxCount, true);
     assert.deepEqual(wild.hold(1, FIELD, 'b', spot, pet.id, 30 * 60_000), { ok: false, reason: 'held', released: [] });
     assert.deepEqual(wild.hold(1, FIELD, 'a', spot, pet.id, 30 * 60_000), { ok: false, reason: 'held', released: [] });
@@ -209,20 +256,15 @@ describe('wild pets in memory', () => {
     assert.ok(wild.completeTame(1, FIELD, 'b', spot, pet.id, 3 * PET_HOLD_TTL_MS + 1 + PET_TAME_MIN_HOLD_MS).ok);
   });
 
-  it('never reuses a pet id when a field is forgotten and made again, so a late answer touches nothing new', () => {
+  it('never shares or reuses a pet id between fields and over time, so a late answer touches nothing new', () => {
     const wild = createWildPets({ rng: seeded(14) });
-    const [old] = wild.getSnapshot(1, FIELD, 0);
-    const spot = { x: old.toX, z: old.toZ };
-    assert.ok(wild.hold(1, FIELD, 'a', spot, old.id, 0).ok);
-    assert.ok(wild.completeTame(1, FIELD, 'a', spot, old.id, PET_TAME_MIN_HOLD_MS).ok);
-    wild.tick(PET_TAME_MIN_HOLD_MS + 1, new Set());
-    const fresh = wild.getSnapshot(1, FIELD, PET_TAME_MIN_HOLD_MS + 2);
-    const firstIds = new Set(wild.getSnapshot(2, FIELD, 0).map((p) => p.id));
-    assert.ok(!fresh.some((p) => p.id === old.id), 'new ids for the new room');
-    assert.ok(!fresh.some((p) => firstIds.has(p.id)), 'and none shared with another room');
-    assert.equal(wild.finishTame(1, FIELD, old.id, 'a'), false);
-    assert.equal(wild.cancelTame(1, FIELD, old.id, 'a', PET_TAME_MIN_HOLD_MS + 3), null);
-    assert.equal(wild.getSnapshot(1, FIELD, PET_TAME_MIN_HOLD_MS + 3).length, CFG.initialCount);
+    const ids: string[] = [];
+    for (const c of [1, 2]) ids.push(...wild.getSnapshot(c, FIELD, 0).map((p) => p.id));
+    for (let t = 0; t <= 30 * 60_000; t += 100) for (const ev of wild.tick(t, ROOM)) if (ev.kind === 'spawn') ids.push(ev.pet.id);
+    assert.ok(ids.length > 10);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(wild.finishTame(1, FIELD, ids[0], 'a'), false);
+    assert.equal(wild.cancelTame(1, FIELD, ids[0], 'a', 30 * 60_000), null);
   });
 });
 
@@ -439,7 +481,7 @@ describe('stored pets', () => {
       ws.send(JSON.stringify({ type: 'field_enter', fieldId: FIELD, mapVersion: MAP.version }));
       const sync = await wait('wild_pets_sync');
       assert.equal(sync?.fieldId, FIELD, JSON.stringify(got.map((m) => m.type)));
-      assert.equal(sync.pets.length, CFG.initialCount);
+      assert.ok(sync.pets.length >= 1 && sync.pets.length <= CFG.maxTotal);
       assert.equal(typeof sync.now, 'number');
       const target = sync.pets.find((p: WildPetState) => Math.hypot(p.toX - MAP.spawns.default.x / MAP.units, p.toZ - MAP.spawns.default.z / MAP.units) > 5) ?? sync.pets[0];
       ws.send(JSON.stringify({ type: 'wild_pet_hold', fieldId: FIELD, petId: target.id }));

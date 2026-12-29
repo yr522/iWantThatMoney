@@ -6,17 +6,23 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
   FIELD_MAPS, PET_BOND_MAX_LEVEL, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC, PET_HOLD_TTL_MS,
-  PET_HUNGRY_THRESHOLD, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, WILD_PET_STEP_M, findFieldPath,
+  PET_HUNGRY_THRESHOLD, PET_STROKE_BOND_EXP, PET_STROKE_COOLDOWN_MS, PET_TEMPERAMENT_BONUS, PET_TEMPERAMENT_IDS, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, WILD_PET_STEP_M, findFieldPath,
   floorIndexAt, getFieldMaxMoveSpeed, sampleWildPetPosition,
   type FieldMapDef, type GatherNodeState, type WildPetState,
 } from '@moratorium/shared';
 import { issueInvites } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
 import { characterPets, characters, farmActions } from '../src/private/db/schema.js';
-import { drainOwnedPetFullness, getPetsOf, insertTamedPet } from '../src/private/pets.js';
+import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet as storeTamedPet } from '../src/private/pets.js';
 import { startServer } from '../src/private/server.js';
 import { WILD_PET_RANGE_SLACK, createWildPets, wildPetRoomKey } from '../src/private/wildPets.js';
 import { startPostgres } from './postgres.js';
+
+/** The temperament is rolled at random; tests that are not about it always get the same one (cuddly: feeding and headbutts are plain). */
+const insertTamedPet = (...[db, id, playId, pet, rng = () => 0]: Parameters<typeof storeTamedPet>) => storeTamedPet(db, id, playId, pet, rng);
+
+/** Metres per bond EXP of a timid pet on the test server, instead of PET_TIMID_METRES_PER_BOND. */
+const WALK_M = 15;
 
 const FIELD = 'solaris_lumber' as const;
 const MAP = FIELD_MAPS[FIELD] as FieldMapDef;
@@ -325,7 +331,7 @@ describe('stored pets', () => {
   before(async () => {
     pg = await startPostgres();
     // More players than the real server takes (MAX_PLAYERS): every test signs up its own.
-    server = await startServer({ ...loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }), maxPlayers: 1000 });
+    server = await startServer({ ...loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }), maxPlayers: 1000 }, { petWalkMetres: WALK_M });
   });
   after(async () => {
     await server?.stop();
@@ -457,7 +463,22 @@ describe('stored pets', () => {
     ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(at.x * u), y: Math.round(at.z * u), facing: 1, moving: false }));
     await sleep(150);
     assert.equal(got.filter((m) => m.type === 'pos_correct').length, 0, JSON.stringify(got.filter((m) => m.type === 'pos_correct')));
-    return { ws, got, node, waitFor, sleep };
+    /** Walks `metres` more, back and forth on the last steps of the route. */
+    const pace = async (metres: number) => {
+      const home = { ...at };
+      const prev = path.at(-2) ?? from;
+      const len = Math.hypot(prev.x - home.x, prev.z - home.z) || 1;
+      const step = Math.min(stepM, len);
+      const out = { x: home.x + ((prev.x - home.x) / len) * step, z: home.z + ((prev.z - home.z) / len) * step };
+      let done = 0;
+      for (let i = 0; done < metres; i++, done += step) {
+        const to = i % 2 ? home : out;
+        ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(to.x * u), y: Math.round(to.z * u), facing: 1, moving: true }));
+        await sleep(100);
+      }
+      return done;
+    };
+    return { ws, got, node, waitFor, sleep, pace };
   };
 
   it('lets only a player who keeps a pet send its headbutts, on the node they gather', async () => {
@@ -636,6 +657,85 @@ describe('stored pets', () => {
     assert.equal(await versionOf(a.id), version, 'the character version is untouched');
     await call('/api/pet/release', { playId: a.playId, petId: pet.id }, a.cookie);
     assert.equal(await drainOwnedPetFullness(server.db, a.id, pet.id, 1), null);
+  });
+
+  it('rolls the temperament when the taming is stored, and the database gives old pets one too', async () => {
+    const a = await player('성향손님');
+    for (const [i, id] of PET_TEMPERAMENT_IDS.entries()) {
+      const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'frog', color: 'leaf' }, () => (i + 0.5) / 4))!;
+      assert.equal(pet.temperament, id);
+      assert.ok(pet.strokedAt > 0, 'the taming was its first stroking');
+      await server.db.delete(characterPets).where(eq(characterPets.id, pet.id));
+    }
+    // A row written without one (a pet from before, or the old server during a deploy).
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const r = await server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${a.id}, 'cat', 'ginger', 'x') returning temperament`);
+      seen.add(String((r.rows[0] as { temperament: string }).temperament));
+      await server.db.delete(characterPets).where(eq(characterPets.characterId, a.id));
+    }
+    assert.ok(seen.size > 1 && [...seen].every((t) => (PET_TEMPERAMENT_IDS as readonly string[]).includes(t)), [...seen].join());
+    await assert.rejects(server.db.execute(sql`insert into character_pets (character_id, species, color, name, temperament) values (${a.id}, 'cat', 'ginger', 'x', 'brave')`));
+  });
+
+  it('strokes only the own following pet, once every two hours, even when asked twice at once', async () => {
+    const a = await player('쓰담주인');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'cat', color: 'ginger' }))!;
+    const second = (await insertTamedPet(server.db, a.id, a.playId, { species: 'frog', color: 'leaf' }, () => 0.99))!;
+    const stroke = (petId: string, who = a) => call('/api/pet/stroke', { playId: who.playId, petId }, who.cookie);
+    assert.equal((await stroke(pet.id)).body.error, 'pet_stroked', 'just tamed');
+    const longAgo = new Date(Date.now() - PET_STROKE_COOLDOWN_MS - 1000);
+    await server.db.update(characterPets).set({ strokedAt: longAgo }).where(eq(characterPets.characterId, a.id));
+    const stranger = await player('쓰담손님');
+    assert.equal((await stroke(pet.id, stranger)).body.error, 'no_pet', 'never someone else’s');
+    assert.equal((await stroke(second.id)).body.error, 'pet_not_following');
+    const both = await Promise.all([stroke(pet.id), stroke(pet.id)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    const ok = both.find((r) => r.status === 200)!;
+    const cuddly = Math.round(PET_STROKE_BOND_EXP * PET_TEMPERAMENT_BONUS);
+    assert.deepEqual([ok.body.bondGained, ok.body.pet.bondExp], [cuddly, cuddly], 'a cuddly pet: +30%');
+    // Another temperament gets the plain amount; one never stroked (null) may be at once.
+    await server.db.update(characterPets).set({ strokedAt: null }).where(eq(characterPets.id, second.id));
+    assert.equal((await call('/api/pet/follow', { playId: a.playId, petId: second.id }, a.cookie)).status, 200);
+    assert.equal((await stroke(second.id)).body.bondGained, PET_STROKE_BOND_EXP);
+  });
+
+  it('adds walked bond to the pet it was for, and to none once that is gone', async () => {
+    const a = await player('산책주인');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'cat', color: 'ginger' }, () => 0.6))!;
+    assert.equal(pet.temperament, 'timid');
+    await server.db.update(characterPets).set({ bondExp: 19 }).where(eq(characterPets.id, pet.id));
+    const walked = await addWalkedPetBond(server.db, a.id, pet.id, 2);
+    assert.deepEqual([walked?.bondLevel, walked?.bondExp, walked?.rev], [2, 1, 1]);
+    assert.equal(await addWalkedPetBond(server.db, a.id, randomUUID(), 2), null);
+  });
+
+  it('counts the metres a timid pet walks with its owner on the server, and a genius headbutts 30% harder', async () => {
+    const [timid, plain, genius] = [await player('겁쟁이주인'), await player('애교주인'), await player('천재주인')];
+    const roll = { [timid.id]: 0.6, [plain.id]: 0, [genius.id]: 0.99 };
+    for (const p of [timid, plain, genius]) await insertTamedPet(server.db, p.id, p.playId, { species: 'cat', color: 'ginger' }, () => roll[p.id]);
+    const [t, c, g] = await Promise.all([walkToNode(timid, 5), walkToNode(plain, 6), walkToNode(genius, 7)]);
+    try {
+      g.ws.send(JSON.stringify({ type: 'gather_hit', fieldId: 'solaris_mine', nodeId: g.node.id, grade: 'ok' }));
+      await g.sleep(150);
+      g.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: g.node.id }));
+      const hit = await g.waitFor((m) => m.type === 'gather_node_hit' && m.petAssist === true);
+      assert.ok(Math.abs(hit?.damage - PET_GATHER_DAMAGE * PET_TEMPERAMENT_BONUS) < 1e-9, `${hit?.damage}`);
+      // Back and forth by the vein: a small limit stands in for hours of walking.
+      const walked = await t.pace(WALK_M);
+      assert.ok(walked >= WALK_M);
+      await c.pace(WALK_M);
+      const sync = await t.waitFor((m) => m.type === 'pet_sync' && m.pet.bondExp >= 1);
+      assert.ok(sync, 'the owner hears of the bond');
+      assert.equal(c.got.some((m) => m.type === 'pet_sync'), false, 'other temperaments gain nothing by walking');
+      // Stroking shows to the others around, told apart from food.
+      const [row] = await server.db.update(characterPets).set({ strokedAt: null }).where(eq(characterPets.characterId, timid.id)).returning();
+      assert.equal((await call('/api/pet/stroke', { playId: timid.playId, petId: row.id }, timid.cookie)).status, 200);
+      const seen = await c.waitFor((m) => m.type === 'pet_fed' && m.playerId === timid.id);
+      assert.equal(seen?.stroked, true);
+    } finally {
+      for (const x of [t, c, g]) x.ws.terminate();
+    }
   });
 
   it('keeps the checks of the stored pet in step with the shared numbers', () => {

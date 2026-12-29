@@ -17,7 +17,7 @@ import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
 import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
-import { followOwnedPet, feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
+import { followOwnedPet, feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet, strokeOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
 import { raidRanking, recordClear } from './raid.js';
@@ -267,6 +267,14 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { characterId, pets } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
     plaza.setRoster(characterId, pets);
     res.json({ ok: true });
+  }));
+  /** The following pet was stroked: bond up, once every two hours (409 pet_stroked before that). */
+  app.post('/api/pet/stroke', route(async (req, res) => {
+    const body = parse(petReleaseBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId, pet, bondGained, leveledUp } = await strokeOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.petFed(characterId, pet, 'stroked');
+    res.json({ pet, bondGained, leveledUp });
   }));
   /** One food from the bag to the pet: fullness and bond up (docs/40-pets.md). A full pet or no such food is a 409. */
   app.post('/api/pet/feed', route(async (req, res) => {

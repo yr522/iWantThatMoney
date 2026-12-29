@@ -11,6 +11,14 @@ export interface UpdateNote {
 
 export const UPDATE_NOTES: readonly UpdateNote[] = [
   {
+    date: '2026-12-30',
+    title: '펫에게 성향이 생겼어요',
+    items: [
+      '펫마다 애교쟁이, 먹보, 겁쟁이, 천재 중 하나의 성향을 가져요. 펫 창에서 볼 수 있어요.',
+      '2시간마다 펫을 쓰다듬을 수 있어요. 머리에 하트 말풍선이 뜨면 눌러 주세요.',
+    ],
+  },
+  {
     date: '2026-12-27',
     title: '목장이 새로워졌어요',
     items: [

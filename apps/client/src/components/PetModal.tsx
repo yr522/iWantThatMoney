@@ -3,7 +3,7 @@ import { Check, ChevronRight, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X
 import { messageOf } from '../network/api';
 import {
   MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FAVORITE_BOND_MULTIPLIER, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
-  evaluatePetFullness, isPetFavoriteFood, maxPetBondExp, sanitizePetName,
+  PET_TEMPERAMENTS, evaluatePetFullness, isPetFavoriteFood, petStrokeWaitMs, maxPetBondExp, sanitizePetName,
   type OwnedPet, type PetFoodDef,
 } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
@@ -29,6 +29,8 @@ interface Props {
   onFeed: (petId: string, foodId: string) => Promise<PetFeedShown>;
   onRename: (petId: string, name: string) => Promise<void>;
   onRelease: (petId: string) => Promise<void>;
+  /** The food list of the following pet opened or closed: a foodie in the field comes running. */
+  onFoodShown: (shown: boolean) => void;
   onClose: () => void;
 }
 
@@ -109,6 +111,13 @@ const PetPicture: React.FC<{ pet: OwnedPet; hungry: boolean; fed: number }> = ({
   );
 };
 
+/** When the pet may be stroked again, in words. */
+function strokeText(waitMs: number, following: boolean): string {
+  if (waitMs <= 0) return following ? '지금 가능 · 필드에서 펫을 눌러 주세요' : '동행하면 가능';
+  const min = Math.ceil(waitMs / 60_000);
+  return `${min >= 60 ? `${Math.floor(min / 60)}시간 ` : ''}${min % 60 ? `${min % 60}분 ` : ''}뒤`;
+}
+
 /** 펫 (F): the pet that follows the player (docs/40-pets.md). Rename it, or let it go. */
 /** A bar with its label and value. `ratio` 0..1. */
 const PetBar: React.FC<{ kind: 'bond' | 'full'; label: React.ReactNode; value: React.ReactNode; ratio: number; low?: boolean }> = ({ kind, label, value, ratio, low }) => (
@@ -121,7 +130,7 @@ const PetBar: React.FC<{ kind: 'bond' | 'full'; label: React.ReactNode; value: R
   </div>
 );
 
-export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRename, onRelease, onClose }) => {
+export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRename, onRelease, onFoodShown, onClose }) => {
   const win = useDraggableWindow(onClose);
   useDialogFocus(win.panelRef);
   const [selected, select] = useState<string | null>(null);
@@ -248,6 +257,14 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRen
   const atTopBond = !!pet && pet.bondLevel >= PET_BOND_MAX_LEVEL;
   const popOpen = Boolean(pet && foodsOpen && !isFull && !confirming);
 
+  const foodShown = popOpen && following;
+  useEffect(() => {
+    if (!foodShown) return;
+    onFoodShown(true);
+    return () => onFoodShown(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the callback is new on every render; only opening counts
+  }, [foodShown]);
+
   useLayoutEffect(() => {
     if (!popOpen) {
       setPopPos(null);
@@ -358,7 +375,9 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRen
               <p className="pm-badges">
                 <span className="pm-badge">{species.name}</span>
                 <span className="pm-badge"><i style={{ background: color.hex }} aria-hidden />{color.name}</span>
+                <span className="pm-badge pm-temper">{PET_TEMPERAMENTS[pet.temperament].name}</span>
               </p>
+              <p className="pm-temper-note">{PET_TEMPERAMENTS[pet.temperament].effect}<br />{PET_TEMPERAMENTS[pet.temperament].habit}</p>
               <div className="pm-stats">
                 <PetBar
                   kind="bond"
@@ -374,6 +393,7 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRen
                   low={full.hungry}
                 />
               </div>
+              <p className="pm-since">쓰다듬기 {strokeText(petStrokeWaitMs(pet, nowMs), following)}</p>
               <p className="pm-since">함께한지 {daysTogether(pet.tamedAt, nowMs)}일 째</p>
               <div className="pm-actions">
                 {!confirming && (

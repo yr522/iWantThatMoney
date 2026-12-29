@@ -125,6 +125,13 @@ export class PetHearts {
     unlit(this.material);
   }
 
+  /** The speech bubble with a heart, for a pet that wants to be stroked. The caller adds, moves and removes it. */
+  makeBubble(): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.marks.plane('pet'), this.material);
+    mesh.renderOrder = 20;
+    return mesh;
+  }
+
   burst(x: number, y: number, z: number, count = 1, size = 0.3) {
     for (let i = 0; i < count && this.live.length < 40; i++) {
       const mesh = new THREE.Mesh(this.marks.plane('heart'), this.material);

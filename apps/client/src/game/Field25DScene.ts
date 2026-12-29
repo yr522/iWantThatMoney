@@ -29,7 +29,7 @@ import {
   toggleFieldCameraAngleOverride,
   followRoute,
   warmFieldPath,
-  activePetOf,
+  activePetOf, petGatherDamage, petStrokeWaitMs,
   MAX_OWNED_PETS, wildPetHomeZoneTest,
   RANCH_AREA,
   RANCH_FEED_IDS,
@@ -60,6 +60,7 @@ import { FIGHTING_MARK_PX, placeFightingMark, updateFightingMark } from './fight
 import { createDemoFarm } from './farmDemo';
 import { RanchController, type RanchCameraFocus, type RanchTrough } from './ranchController';
 import { PetFollowerController, type PetOwner, type PetSceneHooks } from './petFollowerController';
+import { PetStrokeController } from './petStrokeController';
 import { PET_SPRITE_SHEET } from './petSprites';
 import { WildPetController } from './wildPetController';
 import { animalSheet, sackPicture } from './ranchSprites';
@@ -239,6 +240,10 @@ export class Field25DScene implements PlazaSceneController {
   private petSheet: THREE.Texture | null = null;
   private petFollowerCtrl: PetFollowerController | null = null;
   private wildPetCtrl: WildPetController | null = null;
+  private petStrokeCtrl: PetStrokeController | null = null;
+  /** The vein or tree clicked from afar, while walking to it: a genius pet runs ahead. */
+  private clickedNode: string | null = null;
+  private lastPetWalk: { x: number; z: number } | null = null;
   private latestProfile: CharacterProfile;
   private selfLifeLevel = 1;
   /** The licence this field works with. */
@@ -460,6 +465,7 @@ export class Field25DScene implements PlazaSceneController {
         this.fishingCtrl?.cancel();
         this.ranchCtrl?.cancel();
         this.wildPetCtrl?.cancel();
+        this.petStrokeCtrl?.cancel();
         this.walkTo(x, z);
       });
       this.floors.resize(Math.round(width * dpr), Math.round(height * dpr));
@@ -512,6 +518,7 @@ export class Field25DScene implements PlazaSceneController {
         onNotice: (t) => this.opts.onFieldNotice?.(t),
         onlineMode: this.opts.gather !== undefined,
         onServerHit: (nodeId, grade) => this.opts.gather?.sendHit(this.map.id, nodeId, grade),
+        petDamage: () => petGatherDamage(this.latestProfile.pets?.[0]?.temperament),
         onServerPetHit: (nodeId) => this.opts.gather?.sendPetHit(this.map.id, nodeId),
         onPetAssistObserved: (playerId, nodeId, x, z) => this.petFollowerCtrl?.playRemoteBump(playerId, nodeId, x, z),
         onNodeBroken: (nodeId) => this.petFollowerCtrl?.cancelNodeAssist(nodeId),
@@ -1444,6 +1451,7 @@ export class Field25DScene implements PlazaSceneController {
     this.fishingCtrl?.cancel(true);
     this.ranchCtrl?.cancel();
     this.wildPetCtrl?.cancel();
+    this.petStrokeCtrl?.cancel();
     this.clickTarget = null;
     if (this.selfActor && this.selfActor.moving) {
       this.selfActor.moving = false;
@@ -1473,6 +1481,11 @@ export class Field25DScene implements PlazaSceneController {
     ) {
       this.toggleCameraViewAngle();
       return;
+    }
+    if (this.petStrokeCtrl?.isActive()) {
+      // Stroking our pet: Esc or walking off gives it up, and nothing else starts meanwhile.
+      if (e.code === 'Escape' || MOVE_KEYS.includes(e.code)) this.petStrokeCtrl.cancel();
+      if (!MOVE_KEYS.includes(e.code)) return;
     }
     if (this.wildPetCtrl) {
       // A wild pet in reach comes before the trees; while taming, Z only hits the timing bar and never reaches them.
@@ -1548,7 +1561,7 @@ export class Field25DScene implements PlazaSceneController {
     const self = this.selfActor;
     if (!ctrl || !self || this.inputPaused) return;
     // A taming under way keeps the axe down (the HUD hides its button too).
-    if (this.wildPetCtrl?.isBusy()) return;
+    if (this.wildPetCtrl?.isBusy() || this.petStrokeCtrl?.isActive()) return;
     // Already gathering: Z is the timing hit.
     if (ctrl.isMining()) {
       ctrl.triggerTimingHit();
@@ -1674,8 +1687,31 @@ export class Field25DScene implements PlazaSceneController {
   public cancelWildPet() {
     this.wildPetCtrl?.cancel();
   }
-  public playPetFed(ownerId: string) {
-    this.petFollowerCtrl?.playFeedCelebration(ownerId);
+  public playPetFed(ownerId: string, stroked = false) {
+    this.petFollowerCtrl?.playFeedCelebration(ownerId, stroked);
+  }
+  public setPetFoodShown(shown: boolean) {
+    this.petFollowerCtrl?.setFoodShown(shown);
+  }
+  /** The pointer moved over the stroking overlay. */
+  public rubPet(clientX: number, cssW: number) {
+    if (!this.inputPaused) this.petStrokeCtrl?.rub(clientX, cssW);
+  }
+  public liftPet() {
+    this.petStrokeCtrl?.liftRub();
+  }
+  public cancelPetStroke() {
+    this.petStrokeCtrl?.cancel();
+  }
+  /** Our pet may be stroked by a click now: it is time, and our hands are free. */
+  private petStrokable() {
+    return !this.petStrokeCtrl?.isBusy() && !this.petActionBlocked() && !this.wildPetCtrl?.isBusy() && !this.camFocus;
+  }
+  /** Our own pet with its bubble under the pointer, unless something closer blocks it. */
+  private pickOwnPet(): boolean {
+    if (!this.petStrokable()) return false;
+    const distance = this.petFollowerCtrl?.pickStrokable(this.raycaster) ?? null;
+    return distance !== null && distance <= Math.min(this.pickVisibleHitEntry()?.distance ?? Infinity, this.wallDistance());
   }
   private petActionBlocked() {
     return !!(this.mineCtrl?.getActiveNodeId() || this.fishingCtrl?.isActive() || this.ranchCtrl?.isWorking());
@@ -1709,6 +1745,16 @@ export class Field25DScene implements PlazaSceneController {
       },
     });
     this.petFollowerCtrl.selfIdHint = this.selfActor.id;
+    this.petStrokeCtrl = new PetStrokeController({
+      self: () => ({ x: this.selfActor.x, z: this.selfActor.z }),
+      petAt: () => this.petFollowerCtrl?.positions().find((p) => p.ownerId === this.selfActor.id) ?? null,
+      halt: () => this.halt(),
+      face: (x) => this.faceTo(x),
+      focusCamera: (focus) => this.setCameraFocus(focus),
+      onRub: () => this.petFollowerCtrl?.rubbed(this.selfActor.id),
+      onDone: (petId) => this.opts.onPetStroked?.(petId),
+      onHudChange: (h) => this.opts.onPetStrokeHudChange?.(h),
+    });
     const cfg = this.map.wildPets;
     if (!cfg) return;
     const net = this.opts.wildPets;
@@ -1730,11 +1776,7 @@ export class Field25DScene implements PlazaSceneController {
       self: () => ({ x: this.selfActor.x, z: this.selfActor.z }),
       walkTo: (x, z) => this.walkTo(x, z),
       halt: () => this.halt(),
-      face: (x) => {
-        const self = this.selfActor;
-        if (Math.abs(x - self.x) > 0.05) self.facing = x > self.x ? 1 : -1;
-        this.emitMoveSync(false);
-      },
+      face: (x) => this.faceTo(x),
       focusCamera: (focus) => this.setCameraFocus(focus),
       hasPet: () => (this.latestProfile.pets?.length ?? 0) >= MAX_OWNED_PETS,
       mayTame: () => this.opts.mayTamePet?.() ?? true,
@@ -1746,24 +1788,56 @@ export class Field25DScene implements PlazaSceneController {
     for (const ev of net?.takePending(fieldId) ?? []) this.applyWildPetEvent(ev);
   }
 
+  private faceTo(x: number) {
+    const self = this.selfActor;
+    if (Math.abs(x - self.x) > 0.05) self.facing = x > self.x ? 1 : -1;
+    this.emitMoveSync(false);
+  }
+
+  /** The node our pet stands by: the one we gather, or for a genius the one we are about to. */
+  private petAssist(): PetOwner['assist'] {
+    const { x, z } = this.selfActor;
+    const helping = this.mineCtrl?.getPetAssistTarget();
+    if (helping) return helping;
+    if (!this.clickTarget) this.clickedNode = null;
+    if (this.latestProfile.pets?.[0]?.temperament !== 'genius' || this.petStrokeCtrl?.isActive()) return null;
+    const at = this.petFollowerCtrl?.positions().find((p) => p.ownerId === this.selfActor.id)?.ahead ?? null;
+    const ahead = this.mineCtrl?.getPetAheadTarget(x, z, this.clickedNode, at);
+    return ahead ? { ...ahead, ahead: true } : null;
+  }
+
   /** Who stands here with which pet, for the followers. */
   private updatePets(dt: number) {
     const ctrl = this.petFollowerCtrl;
     if (!ctrl) return;
     const self = this.selfActor;
+    const mine = this.latestProfile.pets?.[0];
+    this.petStrokeCtrl?.update(mine?.id ?? null);
+    if (this.opts.onDemoPetWalk) {
+      const was = this.lastPetWalk;
+      this.lastPetWalk = { x: self.x, z: self.z };
+      const metres = was ? Math.hypot(self.x - was.x, self.z - was.z) : 0;
+      // A floor passage or a correction is not walking.
+      if (metres > 0 && metres < 1.5) this.opts.onDemoPetWalk(metres);
+    }
+    const people: { id: string; x: number; z: number }[] = [];
     const owners: PetOwner[] = [{
       id: self.id, x: self.x, z: self.z, visible: self.mesh.visible && this.onThisFloor(self.x, self.z),
       pet: activePetOf(this.latestProfile.pets ?? [], Date.now()), emote: self.emote, self: true,
       // Gathering help: only in the mine and the lumber yard (the fields with nodes), only while we gather one.
-      assist: this.mineCtrl?.getPetAssistTarget() ?? null,
+      assist: this.petAssist(),
+      strokeReady: !!mine && petStrokeWaitMs(mine, Date.now()) === 0 && !this.petStrokeCtrl?.isBusy(),
+      stroking: this.petStrokeCtrl?.isActive() === true,
     }];
     for (const actor of this.actors.values()) {
       if (actor === self || actor.isNpc) continue;
+      if (actor.visible && this.onThisFloor(actor.x, actor.z)) people.push({ id: actor.id, x: actor.x, z: actor.z });
       const pet = this.actorSnapshots.get(actor.id)?.pet;
       if (!pet) continue;
       owners.push({ id: actor.id, x: actor.x, z: actor.z, visible: actor.visible && this.onThisFloor(actor.x, actor.z), pet, emote: actor.emote, self: false });
     }
-    ctrl.update(dt, owners);
+    people.push({ id: self.id, x: self.x, z: self.z });
+    ctrl.update(dt, owners, people);
   }
 
   /** Animals, troughs and sacks. The sack heaps are props of the map; the troughs are built here in 3D and the ranch fills them. */
@@ -1990,7 +2064,7 @@ export class Field25DScene implements PlazaSceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const wild = this.pickWildPet();
     this.wildPetCtrl?.setHover(wild);
-    this.renderer.domElement.style.cursor = wild || this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() || this.pickRanch() ? CURSORS.pointer : CURSORS.default;
+    this.renderer.domElement.style.cursor = wild || this.pickOwnPet() || this.pickVisibleHit() || this.pickMineNode() || this.pickFarmTile() || this.pickRanch() ? CURSORS.pointer : CURSORS.default;
   }
 
   /** Farm tile under the pointer, unless a closer prop/NPC/player blocks it. */
@@ -2083,6 +2157,11 @@ export class Field25DScene implements PlazaSceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
     const target = this.pickVisibleHit();
+    const own = this.latestProfile.pets?.[0];
+    if (own && this.pickOwnPet()) {
+      this.petStrokeCtrl?.start(own);
+      return;
+    }
     if (this.wildPetCtrl) {
       const petId = this.pickWildPet();
       if (petId) {
@@ -2131,9 +2210,11 @@ export class Field25DScene implements PlazaSceneController {
           const stand = findStandingPointForNodeWorld(this.map, pos.x, pos.z);
           const goal = stand ?? { x: pos.x + Math.sign(self.x - pos.x || 1) * 0.9, z: pos.z };
           this.walkTo(goal.x, goal.z);
+          this.clickedNode = nodeId;
         }
         return;
       }
+      this.clickedNode = null;
       this.mineCtrl.cancelMining();
     }
     if (target) {
@@ -2799,6 +2880,8 @@ export class Field25DScene implements PlazaSceneController {
     this.ranchCtrl = null;
     this.wildPetCtrl?.dispose();
     this.wildPetCtrl = null;
+    this.petStrokeCtrl?.cancel();
+    this.petStrokeCtrl = null;
     this.petFollowerCtrl?.dispose();
     this.petFollowerCtrl = null;
     this.disposeResources();

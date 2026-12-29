@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, PET_TIMID_METRES_PER_BOND, pickPetTemperament, strokePetState, walkPetState, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -33,7 +33,7 @@ import { PlazaHUD, licenseSkillOfPlace } from './components/PlazaHUD';
 import { RestaurantModal } from './components/RestaurantModal';
 import { RanchCheeseModal } from './components/RanchCheeseModal';
 import { RanchKeeperModal } from './components/RanchKeeperModal';
-import { RanchPetOverlay } from './components/RanchPetOverlay';
+import { RanchPetOverlay, type PetOverlayState } from './components/RanchPetOverlay';
 import { PetModal, type PetFeedShown } from './components/PetModal';
 import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
@@ -217,6 +217,7 @@ function GameApp({ online }: AppProps) {
   /** 펫 (docs/40-pets.md), and the taming prompt and rubbing step of a field with wild pets. */
   const [petOpen, setPetOpen] = useState(false);
   const [wildPetHud, setWildPetHud] = useState<WildPetHud | null>(null);
+  const [petStrokeHud, setPetStrokeHud] = useState<PetOverlayState | null>(null);
   /** The edit window stands in for the card; closing it goes back to the card. */
   const [profileEditing, setProfileEditing] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -378,6 +379,34 @@ function GameApp({ online }: AppProps) {
     }
     if (profileRef.current?.pets?.[0]?.id === petId) plazaSceneRef.current?.playPetFed?.(profileRef.current.id);
     return shown;
+  };
+  /** Our pet was rubbed to the end; the server says whether it counts (once every two hours). */
+  const handleStrokePet = async (petId: string) => {
+    try {
+      let out: { pet: OwnedPet; bondGained: number; leveledUp: boolean } | null;
+      if (session) out = await session.strokePet(petId);
+      else {
+        const pet = profileRef.current?.pets?.find((p) => p.id === petId);
+        out = pet ? strokePetState(pet, Date.now()) : null;
+      }
+      if (!out) return;
+      const { pet, bondGained, leveledUp } = out;
+      const wasTop = profileRef.current?.pets?.find((p) => p.id === petId)?.bondLevel === PET_BOND_MAX_LEVEL;
+      keepNewerPet(pet);
+      if (profileRef.current) plazaSceneRef.current?.playPetFed?.(profileRef.current.id, true);
+      addNotice(`${pet.name} 쓰다듬기 완료!${wasTop ? '' : ` 친밀도 +${bondGained}`}${leveledUp ? ` · 레벨 업! Lv.${pet.bondLevel}` : ''}`);
+    } catch (err) {
+      addNotice(messageOf(err));
+    }
+  };
+  /** The demo's timid pet: metres walked that are not worth an EXP yet (online the server counts). */
+  const demoWalkRef = useRef(0);
+  const walkDemoPet = (metres: number) => {
+    if (profileRef.current?.pets?.[0]?.temperament !== 'timid') return;
+    demoWalkRef.current += metres;
+    if (demoWalkRef.current < PET_TIMID_METRES_PER_BOND) return;
+    demoWalkRef.current -= PET_TIMID_METRES_PER_BOND;
+    setProfile((prev) => (prev?.pets?.[0] ? { ...prev, pets: [walkPetState(prev.pets[0], 1), ...prev.pets.slice(1)] } : prev));
   };
   /** The demo's pet landed a headbutt while gathering (online the server counts it). */
   const drainDemoPet = () =>
@@ -550,7 +579,7 @@ function GameApp({ online }: AppProps) {
           ...prev, pets: pets.map((pet) => adoptServerPet(prev.pets?.find((p) => p.id === pet.id), pet) ?? pet),
         } : prev),
       // Our own feeding shows from its answer; this is everybody else's (and ours, should another screen do it).
-      onPetFed: (playerId) => plazaSceneRef.current?.playPetFed?.(playerId),
+      onPetFed: (playerId, _pet, stroked) => plazaSceneRef.current?.playPetFed?.(playerId, stroked),
       onGatherNodeSpawn: (fieldId, node) => deliverGatherEvent({ type: 'spawn', fieldId, node }),
       onGatherNodeHit: (fieldId, hit) => deliverGatherEvent({ type: 'hit', fieldId, hit }),
       onGatherNodeBreak: (fieldId, info) => deliverGatherEvent({ type: 'break', fieldId, info }),
@@ -677,11 +706,14 @@ function GameApp({ online }: AppProps) {
     mayTamePet: () => mayDo('pet'),
     onWildPetHudChange: setWildPetHud,
     onPetGatherDrain: session ? undefined : drainDemoPet,
+    onDemoPetWalk: session ? undefined : walkDemoPet,
+    onPetStroked: handleStrokePet,
+    onPetStrokeHudChange: setPetStrokeHud,
     onDemoPetTamed: session
       ? undefined
       : ({ species, color }) => {
           const now = Date.now();
-          keepPet({ id: crypto.randomUUID(), species, color, name: PET_SPECIES[species].defaultName, tamedAt: now, fullness: PET_FULLNESS_INITIAL, fullnessAt: now, bondLevel: 1, bondExp: 0, rev: 0 });
+          keepPet({ id: crypto.randomUUID(), species, color, name: PET_SPECIES[species].defaultName, tamedAt: now, fullness: PET_FULLNESS_INITIAL, fullnessAt: now, bondLevel: 1, bondExp: 0, temperament: pickPetTemperament(Math.random), strokedAt: now, rev: 0 });
           setPetOpen(true);
         },
     onEnterLifeField: place.handleEnterLifeField,
@@ -1246,6 +1278,14 @@ function GameApp({ online }: AppProps) {
           onCancel={() => plazaSceneRef.current?.cancelWildPet?.()}
         />
       )}
+      {petStrokeHud && !plazaModalOpen && (
+        <RanchPetOverlay
+          petting={petStrokeHud}
+          onRub={(x, w) => plazaSceneRef.current?.rubPet?.(x, w)}
+          onLift={() => plazaSceneRef.current?.liftPet?.()}
+          onCancel={() => plazaSceneRef.current?.cancelPetStroke?.()}
+        />
+      )}
       {ranch.dairyOpen && (
         <WindowScope id="ranchDairy">
         <RanchCheeseModal
@@ -1481,6 +1521,7 @@ function GameApp({ online }: AppProps) {
           onFeed={handleFeedPet}
           onRename={handleRenamePet}
           onRelease={handleReleasePet}
+          onFoodShown={(shown) => plazaSceneRef.current?.setPetFoodShown?.(shown)}
           onClose={() => setPetOpen(false)}
         />
         </WindowScope>

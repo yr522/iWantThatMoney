@@ -114,6 +114,47 @@ function single(id: PetSpeciesId, name: string, defaultName: string, heightWorld
   return { id, name, defaultName, heightWorld, aspect: 36 / 34, roamSpeed, colors: { [color]: { name: label, hex } }, favoriteFoodIds: [] };
 }
 
+/**
+ * Temperament of an owned pet. The server rolls it when the taming is stored, never before: a wild pet has none, so
+ * nobody can look for a particular one.
+ */
+export const PET_TEMPERAMENT_IDS = ['cuddly', 'foodie', 'timid', 'genius'] as const;
+export type PetTemperamentId = (typeof PET_TEMPERAMENT_IDS)[number];
+
+export const PET_TEMPERAMENTS: Record<PetTemperamentId, { name: string; effect: string; habit: string }> = {
+  cuddly: { name: '애교쟁이', effect: '쓰다듬기 친밀도 +30%', habit: '가끔 주인에게 다가와 폴짝폴짝 뛰어요.' },
+  foodie: { name: '먹보', effect: '먹이 친밀도 +30%', habit: '음식만 보면 달려와요.' },
+  timid: { name: '겁쟁이', effect: '함께 걸은 거리만큼 친밀도 상승', habit: '낯선 사람이 오면 주인 뒤에 숨어요.' },
+  genius: { name: '천재', effect: '펫의 채광·벌목 데미지 +30%', habit: '캘 것을 보면 먼저 달려가요.' },
+};
+/** What a cuddly pet's strokes, a foodie's meals and a genius' headbutts are multiplied by. */
+export const PET_TEMPERAMENT_BONUS = 1.3;
+/** A timid pet gains one bond EXP for every this many metres walked together. */
+export const PET_TIMID_METRES_PER_BOND = 500;
+
+/** The following pet may be stroked this often; a new pet's clock starts at its taming (it was just stroked). */
+export const PET_STROKE_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+/** Bond EXP of one stroking, before the temperament. */
+export const PET_STROKE_BOND_EXP = 10;
+
+export const isPetTemperamentId = (v: unknown): v is PetTemperamentId => (PET_TEMPERAMENT_IDS as readonly unknown[]).includes(v);
+
+/** Every temperament is equally likely. */
+export function pickPetTemperament(rng: () => number): PetTemperamentId {
+  return PET_TEMPERAMENT_IDS[Math.min(PET_TEMPERAMENT_IDS.length - 1, Math.floor(rng() * PET_TEMPERAMENT_IDS.length))];
+}
+
+/** For a pet saved in the demo before temperaments existed: always the same one for the same pet. */
+function temperamentOfId(id: string): PetTemperamentId {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return PET_TEMPERAMENT_IDS[h % PET_TEMPERAMENT_IDS.length];
+}
+
+/** Damage of one headbutt. Node HP takes fractions, so the genius' 30% is exact. */
+export const petGatherDamage = (temperament: PetTemperamentId | null | undefined): number =>
+  temperament === 'genius' ? PET_GATHER_DAMAGE * PET_TEMPERAMENT_BONUS : PET_GATHER_DAMAGE;
+
 /** Bond EXP times this for a species' favorite food. */
 export const PET_FAVORITE_BOND_MULTIPLIER = 2;
 
@@ -178,6 +219,9 @@ export interface OwnedPet {
   fullnessAt: number;
   bondLevel: number;
   bondExp: number;
+  temperament: PetTemperamentId;
+  /** Epoch ms of the last stroking; 0: never, so it may be stroked now. */
+  strokedAt: number;
   rev: number;
 }
 
@@ -190,6 +234,8 @@ export interface ActivePetSnapshot {
   color: PetColorId;
   name: string;
   hungryAt: number;
+  /** Only how it behaves on screen; null when not known. */
+  temperament: PetTemperamentId | null;
 }
 
 /** A rectangle (world metres) a wild pet is born in and never leaves. */
@@ -293,6 +339,8 @@ export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
       fullnessAt: typeof p.fullnessAt === 'number' && Number.isFinite(p.fullnessAt) && p.fullnessAt > 0 ? p.fullnessAt : 0,
       bondLevel,
       bondExp: bondLevel >= PET_BOND_MAX_LEVEL ? 0 : finiteInt(p.bondExp, 0, maxPetBondExp(bondLevel) - 1, 0),
+      temperament: isPetTemperamentId(p.temperament) ? p.temperament : temperamentOfId(p.id),
+      strokedAt: typeof p.strokedAt === 'number' && Number.isFinite(p.strokedAt) && p.strokedAt > 0 ? p.strokedAt : 0,
       rev: finiteInt(p.rev, 0, Number.MAX_SAFE_INTEGER, 0),
     });
   }
@@ -325,13 +373,13 @@ export function adoptServerPet(cur: OwnedPet | null | undefined, snapshot: Owned
 export function sanitizeActivePet(raw: unknown): ActivePetSnapshot | null {
   if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color) || !PET_SPECIES[raw.species].colors[raw.color]) return null;
   const hungryAt = typeof raw.hungryAt === 'number' && Number.isFinite(raw.hungryAt) && raw.hungryAt > 0 ? raw.hungryAt : 0;
-  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt };
+  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt, temperament: isPetTemperamentId(raw.temperament) ? raw.temperament : null };
 }
 
 /** What others see of the first pet, at `nowMs` (epoch ms). */
 export const activePetOf = (pets: readonly OwnedPet[] | undefined, nowMs: number): ActivePetSnapshot | null => {
   const p = pets?.[0];
-  return p ? { species: p.species, color: p.color, name: p.name, hungryAt: petHungryAtOf(p, nowMs) } : null;
+  return p ? { species: p.species, color: p.color, name: p.name, hungryAt: petHungryAtOf(p, nowMs), temperament: p.temperament } : null;
 };
 
 // ─── Fullness and bond (docs/40-pets.md) ─────────────────────────────────────────────────────────────────────────
@@ -542,7 +590,7 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
   const gained = Math.min(PET_FULLNESS_MAX, cur.fullness + food.fullness) - cur.fullness;
   const favorite = isPetFavoriteFood(pet.species, food.id);
   const baseBond = bondExpForFullnessGain(gained);
-  const bondGained = favorite ? baseBond * PET_FAVORITE_BOND_MULTIPLIER : baseBond;
+  const bondGained = Math.round(baseBond * (favorite ? PET_FAVORITE_BOND_MULTIPLIER : 1) * (pet.temperament === 'foodie' ? PET_TEMPERAMENT_BONUS : 1));
   const bond = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
   return {
     pet: { ...pet, fullness: cur.fullness + gained, fullnessAt: nowMs, bondLevel: bond.bondLevel, bondExp: bond.bondExp, rev: pet.rev + 1 },
@@ -552,6 +600,25 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
     food,
     favorite,
   };
+}
+
+/** Milliseconds until the pet may be stroked again; 0 when it may be now. */
+export function petStrokeWaitMs(pet: Pick<OwnedPet, 'strokedAt'>, nowMs: number): number {
+  return pet.strokedAt > 0 ? Math.max(0, pet.strokedAt + PET_STROKE_COOLDOWN_MS - nowMs) : 0;
+}
+
+/** One stroking at `nowMs`. null while the pet does not want another yet. */
+export function strokePetState(pet: OwnedPet, nowMs: number): { pet: OwnedPet; bondGained: number; leveledUp: boolean } | null {
+  if (petStrokeWaitMs(pet, nowMs) > 0) return null;
+  const bondGained = Math.round(PET_STROKE_BOND_EXP * (pet.temperament === 'cuddly' ? PET_TEMPERAMENT_BONUS : 1));
+  const { bondLevel, bondExp, leveledUp } = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
+  return { pet: { ...pet, bondLevel, bondExp, strokedAt: nowMs, rev: pet.rev + 1 }, bondGained, leveledUp };
+}
+
+/** Adds bond EXP earned by walking (timid pets). */
+export function walkPetState(pet: OwnedPet, gain: number): OwnedPet {
+  const { bondLevel, bondExp } = applyPetBondExp(pet.bondLevel, pet.bondExp, gain);
+  return { ...pet, bondLevel, bondExp, rev: pet.rev + 1 };
 }
 
 /** A random point at least `margin` metres inside the zone. */

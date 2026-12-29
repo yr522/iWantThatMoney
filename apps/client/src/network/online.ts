@@ -530,6 +530,14 @@ export class OnlineSession implements ArtServer {
     });
   }
 
+  /** The following pet was stroked. Refused (409 pet_stroked) until two hours after the last time. */
+  async strokePet(petId: string): Promise<{ pet: OwnedPet; bondGained: number; leveledUp: boolean }> {
+    const r = await api<{ pet: unknown; bondGained: number; leveledUp: boolean }>('/api/pet/stroke', { playId: this.playId, petId }, 20_000);
+    const [pet] = sanitizeOwnedPets([r.pet]);
+    if (!pet) throw new Error('invalid pet');
+    return { pet, bondGained: r.bondGained, leveledUp: r.leveledUp };
+  }
+
   async followPet(petId: string): Promise<OwnedPet[]> {
     const result = await api<{ pets: OwnedPet[] }>('/api/pet/follow', { playId: this.playId, petId }, 20_000);
     return sanitizeOwnedPets(result.pets);

@@ -27,7 +27,7 @@ g.Path2D ??= class { moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo
 const { PetFollowerController } = await import('../src/game/petFollowerController.ts');
 type Owner = Parameters<InstanceType<typeof PetFollowerController>['update']>[1][number];
 
-const PET: ActivePetSnapshot = { species: 'squirrel', color: 'chestnut', name: '다람이', hungryAt: 0 };
+const PET: ActivePetSnapshot = { species: 'squirrel', color: 'chestnut', name: '다람이', hungryAt: 0, temperament: null };
 const DT = 1 / 60;
 /** A sloped ground, so "on the ground" means more than y === 0. */
 const GROUND_Y = (x: number, z: number) => 0.4 + x * 0.05 + z * 0.02;
@@ -249,5 +249,103 @@ describe('pet follower', () => {
     assert.equal(mine().assisting, true);
     assert.ok(impacts.length >= n + 1, 'still headbutts');
     assert.ok(Math.hypot(mine().x - spot.x, mine().z - spot.z) < 0.6, 'still at its spot');
+  });
+});
+
+describe('temperaments', () => {
+  const withT = (temperament: ActivePetSnapshot['temperament']): ActivePetSnapshot => ({ ...PET, temperament });
+
+  it('a cuddly pet visits its resting owner now and then and hops for joy; others stay put', () => {
+    for (const [t, visits] of [['cuddly', true], [null, false]] as const) {
+      const { owners, run, mine } = make();
+      let joy = false;
+      let closest = Infinity;
+      run(20, () => {
+        const p = mine();
+        if (p?.celebrating) joy = true;
+        if (p) closest = Math.min(closest, Math.hypot(p.x, p.z));
+        return owners({ pet: withT(t) });
+      });
+      assert.equal(joy, visits);
+      assert.equal(closest < 0.7, visits, `${t}: ${closest.toFixed(2)} m`);
+      assert.ok(mine().lift < 0.01 || mine().celebrating, 'never left hanging in the air');
+    }
+  });
+
+  it('a timid pet keeps its owner between itself and a stranger, going round them, and calms down after', () => {
+    const { ctrl, owners, run, mine } = make();
+    const me = { id: 'me', x: 0, z: 0 };
+    let people = [me];
+    const step = (sec: number, each?: () => void) => {
+      for (let i = 0; i < sec / DT; i++) {
+        ctrl.update(DT, owners({ pet: withT('timid') }), people);
+        each?.();
+      }
+    };
+    step(0.5);
+    assert.equal(mine().hiding, false);
+    // The stranger stands on the pet's side.
+    people = [me, { id: 'you', x: -3, z: 0 }];
+    let nearest = Infinity;
+    step(3, () => { nearest = Math.min(nearest, Math.hypot(mine().x, mine().z)); });
+    assert.equal(mine().hiding, true);
+    assert.ok(mine().x > 0.6, `behind the owner (${mine().x.toFixed(2)})`);
+    assert.ok(nearest > 0.5, `went round them (${nearest.toFixed(2)})`);
+    assert.ok(mine().lift < 0.01);
+    people = [me, { id: 'you', x: -7, z: 0 }];
+    step(0.5);
+    assert.equal(mine().hiding, false);
+    run(0.1, () => owners({ pet: withT('timid') }));
+  });
+
+  it('a foodie runs up while the food list is open and hops longer when fed; it also visits a pet that is eating', () => {
+    const { ctrl, owners, run, mine } = make();
+    const list = () => owners({ pet: withT('foodie') }, [{ id: 'you', x: 4, z: 0, visible: true, pet: PET, emote: null, self: false }]);
+    run(0.2, list);
+    ctrl.setFoodShown(true);
+    run(3, list);
+    assert.equal(mine().celebrating, true);
+    assert.ok(Math.hypot(mine().x, mine().z) < 0.75);
+    ctrl.setFoodShown(false);
+    run(3, list);
+    assert.equal(mine().celebrating, false);
+    ctrl.playFeedCelebration('me');
+    run(1.5, list);
+    assert.equal(mine().celebrating, true, 'six hops, not three');
+    run(2, list);
+    const before = mine().x;
+    ctrl.playFeedCelebration('you', true);
+    run(1, list);
+    assert.ok(Math.abs(mine().x - before) < 0.05, 'being stroked is no food');
+    ctrl.playFeedCelebration('you');
+    run(1.2, list);
+    assert.ok(mine().x > 1, `went to look (${mine().x.toFixed(2)})`);
+  });
+
+  it('a genius runs ahead to the node and waits there without hitting it, then helps once its owner swings', () => {
+    const { owners, run, mine, impacts } = make();
+    const node = { nodeId: 'g1', x: 5, z: 0 };
+    run(0.2, () => owners({ pet: withT('genius') }));
+    run(3, () => owners({ pet: withT('genius'), assist: { ...node, ahead: true } }));
+    assert.equal(mine().ahead, 'g1');
+    assert.ok(Math.hypot(mine().x - 5, mine().z) < 1.1);
+    assert.equal(impacts.length, 0);
+    run(3, () => owners({ pet: withT('genius'), x: 3.8, assist: node }));
+    assert.equal(mine().ahead, null);
+    assert.ok(impacts.length >= 1);
+    run(0.1, () => owners({ pet: withT('genius'), x: 3.8 }));
+    assert.equal(mine().assisting, false);
+  });
+
+  it('shows the stroke bubble only on our own pet, when it is time, and not while being stroked', () => {
+    const { ctrl, owners, run, mine } = make();
+    const other: Owner = { id: 'you', x: 4, z: 0, visible: true, pet: PET, emote: null, self: false };
+    run(0.1, () => owners({}, [other]));
+    assert.equal(mine().bubble, false);
+    run(0.1, () => owners({ strokeReady: true }, [other]));
+    assert.equal(mine().bubble, true);
+    assert.equal(ctrl.positions().find((p) => p.ownerId === 'you')!.bubble, false);
+    run(0.1, () => owners({ strokeReady: true, stroking: true }, [other]));
+    assert.equal(mine().bubble, false);
   });
 });

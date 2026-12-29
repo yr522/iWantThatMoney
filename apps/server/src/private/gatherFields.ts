@@ -196,14 +196,14 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
     },
 
     /**
-     * The owner's pet headbutts the node its owner is gathering: PET_GATHER_DAMAGE, credited to the owner. Only within
+     * The owner's pet headbutts the node its owner is gathering: `damage`, credited to the owner. Only within
      * the owner's reach, only on the node their own last hit landed on less than PET_GATHER_OWNER_ACTIVE_SEC ago, and
      * at most once per PET_GATHER_INTERVAL_SEC × PET_GATHER_COOLDOWN_SHARE. The caller checks that they keep a pet.
      */
     hitNodeByPet(
       channel: number, fieldId: GatherFieldId, playerId: string, playerName: string, lifeLevel: number,
       playerPosWorld: { x: number; z: number }, nodeId: string, nowMs: number,
-      isPresent: (id: string) => boolean = () => true,
+      isPresent: (id: string) => boolean = () => true, damage = PET_GATHER_DAMAGE,
     ): GatherHitResult {
       const found = reachableNode(channel, fieldId, playerPosWorld, nodeId, nowMs);
       if (!found.ok) return found;
@@ -216,7 +216,7 @@ export function createGatherFields({ rng = Math.random, maps }: GatherFieldsOpti
       if (last !== undefined && nowMs - last < PET_GATHER_INTERVAL_SEC * PET_GATHER_COOLDOWN_SHARE * 1000) return { ok: false, reason: 'cooldown' };
       room.lastPetHitAt.set(playerId, nowMs);
       prune(room.lastPetHitAt, nowMs);
-      return land(found, playerId, playerName, lifeLevel, PET_GATHER_DAMAGE, 'ok', true, nowMs, isPresent);
+      return land(found, playerId, playerName, lifeLevel, damage, 'ok', true, nowMs, isPresent);
     },
 
     /**

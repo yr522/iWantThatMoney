@@ -99,8 +99,8 @@ export interface PlazaClientCallbacks {
    * none. Not called by a server that does not send it.
    */
   onOwnPets?: (pets: OwnedPet[]) => void;
-  /** Someone around fed their pet: it hops for joy. */
-  onPetFed?: (playerId: string, pet: ActivePetSnapshot) => void;
+  /** Someone around fed (or stroked) their pet: it hops for joy. */
+  onPetFed?: (playerId: string, pet: ActivePetSnapshot, stroked: boolean) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
@@ -446,7 +446,7 @@ export class PlazaNetworkClient {
         known.pet = pet;
         this.emitRemote();
       }
-      this.cb.onPetFed?.(data.playerId, pet);
+      this.cb.onPetFed?.(data.playerId, pet, data.stroked === true);
     } else if (data.type === 'wild_pet_refused') {
       this.cb.onWildPet?.({ type: 'refused', petId: typeof data.petId === 'string' ? data.petId : null, reason: typeof data.reason === 'string' ? data.reason : '' });
     } else if (typeof data.type === 'string' && data.type.startsWith('ranch_')) {

@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import {
   FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
-  MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_GATHER_FULLNESS_COST, activePetOf, isPetHungry, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
+  MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_BOND_MAX_LEVEL, PET_GATHER_FULLNESS_COST, PET_TIMID_METRES_PER_BOND, activePetOf, isPetHungry, petGatherDamage, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
   type GameAction, type HuntView, type InnListing, type InnRefusal, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
@@ -21,7 +21,7 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
-import { drainOwnedPetFullness, getPetsOf, insertTamedPet } from './pets.js';
+import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet } from './pets.js';
 import { createWildPets, wildPetRoomKey, type WildPetEvent } from './wildPets.js';
 import { createRanch } from './ranch.js';
 import { KeyedLimiter, TokenBucket } from './rateLimit.js';
@@ -144,6 +144,8 @@ export interface PlazaOptions {
   ranchNow?: () => number;
   /** Wall clock of pet fullness (epoch ms), whose times are stored. */
   petNow?: () => number;
+  /** Metres a timid pet walks for one bond EXP; shorter in tests. */
+  petWalkMetres?: number;
 }
 
 /** What the plaza needs of a character. */
@@ -182,7 +184,7 @@ function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow, petNow = Date.now }: PlazaOptions = {}) {
+export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow, petNow = Date.now, petWalkMetres = PET_TIMID_METRES_PER_BOND }: PlazaOptions = {}) {
   for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
@@ -255,7 +257,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const activity = map.mining?.activity ?? 'mining';
     const isPresent = (id: string) => { const o = players.get(id); return !!o && o.channel === p.channel && o.fieldId === fieldId && isOutdoor25D(o); };
     const res = byPet
-      ? gather.hitNodeByPet(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, now(), isPresent)
+      ? gather.hitNodeByPet(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, now(), isPresent, petGatherDamage(p.pet?.temperament))
       : gather.hitNode(p.channel, fieldId, p.snapshot.id, p.snapshot.nickname, p.lifeLevels[activity], pos, msg.nodeId, msg.grade, now(), isPresent);
     if (!res.ok) return;
     if (byPet && p.pet) drainPet(p.snapshot.id, p.pet.id);
@@ -375,11 +377,11 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   }
 
   /**
-   * The stored pet changed its fullness (fed, or headbutts). The owner gets it whole (`pet_sync`); others get only
+   * The stored pet changed its fullness or bond (fed, stroked, walked, or headbutts). The owner gets it whole (`pet_sync`); others get only
    * `hungryAt`, and after headbutts only when that matters (PET_HUNGRY_AT_RESEND_MS). Older news (a lower `rev`)
    * than what is known is dropped.
    */
-  function petChanged(characterId: string, pet: OwnedPet, fed: boolean) {
+  function petChanged(characterId: string, pet: OwnedPet, joy: 'fed' | 'stroked' | null) {
     const p = players.get(characterId);
     const cur = p?.pets.find((it) => it.id === pet.id);
     if (!p || !cur || cur.rev > pet.rev) return;
@@ -394,12 +396,12 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     tell(p, { type: 'pet_sync', pet });
     const active = activePetOf([pet], nowMs)!;
     const told = p.snapshot.pet;
-    const tell2others = fed || !told || wasHungry !== isPetHungry(pet, nowMs) || Math.abs(told.hungryAt - active.hungryAt) >= PET_HUNGRY_AT_RESEND_MS;
+    const tell2others = joy || !told || wasHungry !== isPetHungry(pet, nowMs) || Math.abs(told.hungryAt - active.hungryAt) >= PET_HUNGRY_AT_RESEND_MS;
     if (!tell2others) return;
     p.snapshot = { ...p.snapshot, pet: active };
     if (parties.inCombatView(characterId)) return;
     const spot = spotOf(p);
-    if (fed) toSpot(spot, { type: 'pet_fed', playerId: characterId, pet: active }, characterId);
+    if (joy) toSpot(spot, { type: 'pet_fed', playerId: characterId, pet: active, ...(joy === 'stroked' && { stroked: true }) }, characterId);
     toSpot(spot, { type: 'player_update', player: p.snapshot }, characterId);
   }
 
@@ -421,7 +423,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         for (let amount = PET_GATHER_FULLNESS_COST; amount > 0; ) {
           try {
             const pet = await drainOwnedPetFullness(db, characterId, petId, amount, petNow());
-            if (pet) petChanged(characterId, pet, false);
+            if (pet) petChanged(characterId, pet, null);
           } catch {
             console.warn('[plaza] pet fullness was not saved');
           }
@@ -433,6 +435,33 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         petDrains.delete(key);
       }
     })();
+  }
+  /**
+   * Metres a timid pet walked with its owner that are not worth a bond EXP yet, by character. Written only once a whole
+   * EXP is reached (PET_TIMID_METRES_PER_BOND), so walking costs the database next to nothing. Kept over a reconnect;
+   * what is left at a restart of the server is lost.
+   */
+  const petWalks = new Map<string, { petId: string; metres: number; saving: boolean }>();
+  function walkPet(p: Player, metres: number) {
+    const { pet } = p;
+    if (pet?.temperament !== 'timid' || pet.bondLevel >= PET_BOND_MAX_LEVEL) return;
+    const id = p.snapshot.id;
+    let walk = petWalks.get(id);
+    if (walk?.petId !== pet.id) petWalks.set(id, (walk = { petId: pet.id, metres: 0, saving: false }));
+    walk.metres += metres;
+    const gain = Math.floor(walk.metres / petWalkMetres);
+    if (gain < 1 || walk.saving) return;
+    const counted = walk;
+    counted.metres -= gain * petWalkMetres;
+    counted.saving = true;
+    addWalkedPetBond(db, id, pet.id, gain)
+      .then((saved) => { if (saved) petChanged(id, saved, null); })
+      .catch(() => {
+        // Not stored: the metres count again with the next step.
+        counted.metres += gain * petWalkMetres;
+        console.warn('[plaza] pet bond was not saved');
+      })
+      .finally(() => { counted.saving = false; });
   }
   const inRanch = (p: Pick<Player, 'place' | 'fieldMode' | 'fieldId'>) => isOutdoor25D(p) && p.fieldId === RANCH_FIELD;
   const ranch = createRanch(db, {
@@ -881,7 +910,10 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         const moving = !isStop;
         const changed = s.x !== nx || s.y !== nz || s.facing !== facing || s.moving !== moving;
         // Walking off ends the gathering: the pet stops helping at once, not up to PET_GATHER_OWNER_ACTIVE_SEC later.
-        if (s.x !== nx || s.y !== nz) gather.clearActiveGather(s.id);
+        if (s.x !== nx || s.y !== nz) {
+          gather.clearActiveGather(s.id);
+          walkPet(p, Math.hypot(nx - s.x, nz - s.y) / map.units);
+        }
         s.x = nx;
         s.y = nz;
         s.facing = facing;
@@ -1301,8 +1333,8 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     notify,
     /** After a pet was renamed or let go through the API. */
     setPet, setRoster,
-    /** After the pet was fed through the API: the owner, and everybody around, see it at once. */
-    petFed: (characterId: string, pet: OwnedPet) => petChanged(characterId, pet, true),
+    /** After the pet was fed or stroked through the API: the owner, and everybody around, see it at once. */
+    petFed: (characterId: string, pet: OwnedPet, joy: 'fed' | 'stroked' = 'fed') => petChanged(characterId, pet, joy),
     /** To everyone connected, wherever they are and whoever they blocked. For what the server itself says, never chat. */
     announce: broadcast,
     disconnect,
@@ -1311,6 +1343,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       disconnect(accountId, 'no_character');
       if (characterOfAccount.get(accountId) === characterId) characterOfAccount.delete(accountId);
       inn.release(characterId);
+      petWalks.delete(characterId);
       void ranch.reload().catch(() => console.warn('[ranch] not read again'));
     },
     ranch,

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import type {
-  ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, PetColorId, PetSpeciesId, QuestState, RanchFeedId, RanchHelper, RanchNews, RanchRecord, RanchSpeciesId, ReportReason,
+  ActiveHuntRecord, BossId, CharacterProfile, CustomArtKind, Parcel, PetColorId, PetSpeciesId, PetTemperamentId, QuestState, RanchFeedId, RanchHelper, RanchNews, RanchRecord, RanchSpeciesId, ReportReason,
 } from '@moratorium/shared';
 
 /** Fields whose source of truth is a column or another table; never duplicated inside `profile`. */
@@ -333,6 +333,14 @@ export const characterPets = pgTable(
     fullnessAt: at('fullness_at').notNull().defaultNow(),
     bondLevel: integer('bond_level').notNull().default(1),
     bondExp: integer('bond_exp').notNull().default(0),
+    /**
+     * Rolled by the server when the taming is stored (insertTamedPet). The random default gave each pet from before
+     * temperaments its own, and covers a server of the version before while a deploy is under way.
+     */
+    temperament: text('temperament').$type<PetTemperamentId>().notNull()
+      .default(sql`(array['cuddly','foodie','timid','genius'])[1 + floor(random() * 4)::int]`),
+    /** Last stroking; null: never. */
+    strokedAt: at('stroked_at'),
     /** Grows with every change of the row, so the client keeps only the newest news about the pet. */
     rev: integer('rev').notNull().default(0),
   },
@@ -348,6 +356,7 @@ export const characterPets = pgTable(
     check('character_pets_fullness_check', sql`${t.fullness} between 0 and 100`),
     check('character_pets_bond_level_check', sql`${t.bondLevel} between 1 and 10`),
     check('character_pets_bond_exp_check', sql`${t.bondExp} >= 0`),
+    check('character_pets_temperament_check', sql`${t.temperament} in ('cuddly','foodie','timid','genius')`),
     check('character_pets_rev_check', sql`${t.rev} >= 0`),
   ],
 );

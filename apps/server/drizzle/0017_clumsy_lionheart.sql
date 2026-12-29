@@ -1,0 +1,3 @@
+ALTER TABLE "character_pets" ADD COLUMN "temperament" text DEFAULT (array['cuddly','foodie','timid','genius'])[1 + floor(random() * 4)::int] NOT NULL;--> statement-breakpoint
+ALTER TABLE "character_pets" ADD COLUMN "stroked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "character_pets" ADD CONSTRAINT "character_pets_temperament_check" CHECK ("character_pets"."temperament" in ('cuddly','foodie','timid','genius'));

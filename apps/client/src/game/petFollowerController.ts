@@ -12,6 +12,10 @@
  * PET_GATHER_INTERVAL_SEC; the scene turns the impact into a hit. Other players' pets act out the headbutts the
  * server tells about.
  *
+ * Temperaments show in what a pet does while it just follows: a cuddly one comes close and hops for joy now and then,
+ * a foodie runs to food, a timid one keeps its owner between itself and strangers, and a genius runs ahead to what its
+ * owner may gather. Our own pet wears a bubble when it may be stroked.
+ *
  * A hungry pet (shared/pets.ts isPetHungry, from `hungryAt`) is drawn with a dark purple shade; a fed one hops for joy.
  */
 import * as THREE from 'three';
@@ -53,7 +57,10 @@ export interface PetOwner {
   emote: EmoteId | null;
   self: boolean;
   /** Only for our own player: the node they are gathering right now, which the pet helps with. null otherwise. */
-  assist?: { nodeId: string; x: number; z: number } | null;
+  assist?: { nodeId: string; x: number; z: number; /** Run ahead: they have not swung at it yet. */ ahead?: boolean } | null;
+  /** Only our own: it may be stroked now (the bubble), and it is being stroked. */
+  strokeReady?: boolean;
+  stroking?: boolean;
 }
 
 /** Height of one hop (metres) and steady hop cadence (hops per second), independent of movement speed. */
@@ -69,6 +76,29 @@ const FEED_HOPS = 3;
 const FEED_HOP_HEIGHT = 0.4;
 const FEED_HOP_SEC = 0.3;
 const FEED_HAPPY_SEC = FEED_HOPS * FEED_HOP_SEC + 1.2;
+/** A foodie's joy over food goes on longer. */
+const FOODIE_HOPS = 6;
+/** Temperaments. Cuddly: comes to its owner this often (seconds: shortest, longest)… */
+const NUZZLE_EVERY_SEC: readonly [number, number] = [9, 17];
+/** …this close (metres). */
+const NUZZLE_DIST = 0.62;
+/** Foodie: notices another pet eating this close, and stays by it this long. */
+const FOOD_NOTICE_M = 6;
+const FOOD_WATCH_SEC = 1.8;
+/** An antic is given up when the owner is this far off, and goes at this speed (m/s). */
+const ANTIC_LEAVE_M = 3.2;
+const ANTIC_SPEED = 3.4;
+/** Timid: hides from a stranger this close (metres), until they are this far, at this distance from its owner. */
+const SCARE_M = 4.5;
+const CALM_M = 5.5;
+const HIDE_DIST = 0.85;
+const HIDE_SPEED = 4;
+/** Genius: how fast it runs ahead, and its eager hops there: a few, then a breath. */
+const AHEAD_SPEED = 6.5;
+const AHEAD_CYCLE_SEC = 2.2;
+/** The stroke bubble's size (metres), and the little hop of one rub (seconds). */
+const BUBBLE_M = 0.62;
+const RUB_HOP_SEC = 0.22;
 /** Tint of the hungry look when the shaded sheet could not be made (no picture yet, no canvas). */
 const HUNGRY_TINT = 0x8f76b4;
 /** Other players' pets are named only this close. */
@@ -112,6 +142,8 @@ interface Assist {
   pending: number;
   /** Seconds a remote pet keeps helping without news. */
   hold: number;
+  /** Ran ahead of its owner (genius): waits there, hopping, until they swing. The spot stays where it was chosen. */
+  ahead: { x: number; z: number } | null;
 }
 
 interface Follower {
@@ -144,8 +176,19 @@ interface Follower {
   hungry: boolean;
   /** Seconds into the joy hops after being fed; null when not celebrating. Only lifts the sprite, never moves it. */
   fed: number | null;
+  fedHops: number;
+  /** A cuddly pet's visit to its owner, or a foodie's run to food at (x, z) (null: to its owner). */
+  antic: { kind: 'nuzzle' | 'food'; at: { x: number; z: number } | null; left: number } | null;
+  nextAntic: number;
+  /** Hiding from someone (timid). */
+  hiding: boolean;
+  /** Seconds lived, for trembling and the bubble's sway. */
+  clock: number;
+  rubbed: number;
+  bubble: THREE.Mesh | null;
 }
 
+const nuzzleWait = () => NUZZLE_EVERY_SEC[0] + Math.random() * (NUZZLE_EVERY_SEC[1] - NUZZLE_EVERY_SEC[0]);
 const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
 const easeIn = (t: number) => t * t;
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
@@ -160,6 +203,10 @@ export class PetFollowerController {
   /** Players seen here without a pet: a pet that shows up by them later was just tamed and smiles. */
   private readonly petless = new Set<string>();
   private self = { x: 0, z: 0 };
+  /** Everybody in the field this frame, with or without a pet. */
+  private people: ReadonlyArray<{ id: string; x: number; z: number }> = [];
+  /** Our own food list is open. */
+  private foodShown = false;
 
   constructor(private readonly o: PetSceneHooks) {
     this.material = new THREE.MeshBasicMaterial({ map: o.sheet, color: o.sheet ? 0xffffff : 0xb46936, alphaTest: 0.35, side: THREE.DoubleSide });
@@ -175,8 +222,9 @@ export class PetFollowerController {
     this.hearts = new PetHearts(o.scene, o.unlit);
   }
 
-  /** Every frame: the players there are now. Pets of players who left or let their pet go disappear. */
-  update(dt: number, owners: readonly PetOwner[]) {
+  /** Every frame: the players there are now, and everybody a timid pet may shy from. Pets of players who left or let their pet go disappear. */
+  update(dt: number, owners: readonly PetOwner[], people: ReadonlyArray<{ id: string; x: number; z: number }> = owners) {
+    this.people = people;
     const step = Math.min(0.1, Math.max(0, dt));
     const nowMs = Date.now();
     const present = new Set<string>();
@@ -204,6 +252,7 @@ export class PetFollowerController {
       }
       this.follow(f, owner, step);
       this.draw(f, owner.visible, step);
+      this.drawBubble(f, owner.visible && owner.strokeReady === true && !owner.stroking);
     }
     for (const f of [...this.followers.values()]) if (!present.has(f.ownerId)) this.remove(f);
     this.hearts.update(step);
@@ -221,11 +270,45 @@ export class PetFollowerController {
    * Fed (by its owner, here or on another screen): three quick hops for joy where it stands, a smile and hearts. The
    * hops only lift the sprite, so following and gathering go on undisturbed.
    */
-  playFeedCelebration(ownerId: string) {
+  playFeedCelebration(ownerId: string, stroked = false) {
     const f = this.followers.get(ownerId);
     if (!f) return;
+    this.startJoy(f, !stroked && f.pet.temperament === 'foodie' ? FOODIE_HOPS : FEED_HOPS);
+    if (stroked) return;
+    // Food: every foodie nearby comes to look.
+    for (const o of this.followers.values()) {
+      if (o === f || o.pet.temperament !== 'foodie' || o.assist || Math.hypot(o.x - f.x, o.z - f.z) > FOOD_NOTICE_M) continue;
+      const d = Math.hypot(o.x - f.x, o.z - f.z) || 1;
+      o.antic = { kind: 'food', at: { x: f.x + ((o.x - f.x) / d) * 0.8, z: f.z + ((o.z - f.z) / d) * 0.8 }, left: FOOD_WATCH_SEC };
+    }
+  }
+
+  /** Our own food list opened or closed: a foodie comes running and hops until it closes. */
+  setFoodShown(shown: boolean) {
+    this.foodShown = shown;
+  }
+
+  /** One rub of the stroking game landed on our pet. */
+  rubbed(ownerId: string) {
+    const f = this.followers.get(ownerId);
+    if (!f) return;
+    f.rubbed = RUB_HOP_SEC;
+    f.happy = Math.max(f.happy, 1.2);
+    f.nextHeart = HEART_EVERY_SEC;
+    this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.95, f.z, 1, 0.3);
+  }
+
+  /** Our own pet or its bubble under the pointer, while it may be stroked; the distance along the ray. */
+  pickStrokable(raycaster: THREE.Raycaster): number | null {
+    const f = this.followers.get(this.selfIdHint);
+    if (!f?.bubble?.visible || !f.mesh.visible) return null;
+    return raycaster.intersectObjects([f.bubble, f.mesh], false)[0]?.distance ?? null;
+  }
+
+  private startJoy(f: Follower, hops: number) {
     f.fed = 0;
-    f.happy = Math.max(f.happy, FEED_HAPPY_SEC);
+    f.fedHops = hops;
+    f.happy = Math.max(f.happy, hops * FEED_HOP_SEC + 1.2);
     f.nextHeart = HEART_EVERY_SEC;
     this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.9, f.z, 4, 0.32);
   }
@@ -272,6 +355,7 @@ export class PetFollowerController {
       ownerId: owner.id, pet, mesh, shadow, tag, tagText: '',
       x: owner.x - side, z: owner.z + 0.25, facing: 1, state: 'idle', wait: 0, phase: 0, speed: 0, happy: 0, nextHeart: 0,
       lastEmote: owner.emote, ownerAt: { x: owner.x, z: owner.z }, height, assist: null, pose: null, hungry: false, fed: null,
+      fedHops: FEED_HOPS, antic: null, nextAntic: nuzzleWait(), hiding: false, clock: 0, rubbed: 0, bubble: null,
     };
     this.followers.set(owner.id, f);
     return f;
@@ -279,6 +363,7 @@ export class PetFollowerController {
 
   private remove(f: Follower) {
     this.o.scene.remove(f.mesh, f.shadow);
+    if (f.bubble) this.o.scene.remove(f.bubble);
     f.tag.remove();
     this.followers.delete(f.ownerId);
   }
@@ -295,6 +380,7 @@ export class PetFollowerController {
     const dist = Math.hypot(dx, dz);
     if (dist > SNAP_DIST) {
       this.stopAssist(f);
+      f.antic = null;
       f.x = owner.x - PET_FOLLOW_STOP_DIST;
       f.z = owner.z + 0.2;
       f.state = 'idle';
@@ -307,12 +393,26 @@ export class PetFollowerController {
       const want = owner.assist ?? null;
       if (!want) this.stopAssist(f);
       else if (!f.assist || f.assist.remote || f.assist.nodeId !== want.nodeId) this.startAssist(f, want, false);
+      else if (f.assist.ahead && !want.ahead) {
+        // They swung: from here on it helps like any pet, from the spot beside them.
+        f.assist.ahead = null;
+        f.assist.phase = 'approach';
+        f.pose = null;
+      }
     } else if (f.assist && (!f.assist.remote || (f.assist.hold -= dt) <= 0
       || Math.hypot(owner.x - f.assist.nodeX, owner.z - f.assist.nodeZ) > REMOTE_ASSIST_LEAVE_DIST)) {
       this.stopAssist(f);
     }
     if (f.assist) {
+      f.antic = null;
+      f.hiding = false;
       this.stepAssist(f, f.assist, owner, dt);
+      return;
+    }
+    if (owner.stroking) {
+      f.antic = null;
+      f.hiding = false;
+    } else if (this.stepTemperament(f, owner, dist, dt)) {
       return;
     }
 
@@ -351,6 +451,103 @@ export class PetFollowerController {
     this.finishHop(f, dt);
   }
 
+  /** What a temperament makes of a quiet moment; true when it moved the pet this frame. */
+  private stepTemperament(f: Follower, owner: PetOwner, dist: number, dt: number): boolean {
+    const kind = f.pet.temperament;
+    if (kind === 'timid') return this.stepHiding(f, owner, dt);
+    if (kind === 'foodie' && owner.self && this.foodShown && !f.antic && dist <= ANTIC_LEAVE_M) f.antic = { kind: 'food', at: null, left: 0.4 };
+    if (kind === 'cuddly' && f.state === 'idle' && !f.antic && (f.nextAntic -= dt) <= 0) f.antic = { kind: 'nuzzle', at: null, left: 0 };
+    const a = f.antic;
+    if (!a) return false;
+    if (dist > (a.at ? FOOD_NOTICE_M : ANTIC_LEAVE_M)) return this.endAntic(f);
+    const d = dist || 1;
+    const goal = a.at ?? { x: owner.x + ((f.x - owner.x) / d) * NUZZLE_DIST, z: owner.z + ((f.z - owner.z) / d) * NUZZLE_DIST };
+    const left = Math.hypot(goal.x - f.x, goal.z - f.z);
+    if (left > 0.05) {
+      this.hopToward(f, goal, Math.min(left, ANTIC_SPEED * dt), dt);
+      return true;
+    }
+    if (f.state === 'hopping' && !this.finishHop(f, dt)) return true;
+    // There: hops of joy, over and over while there is food to look at.
+    if (f.fed === null) {
+      if (a.kind === 'nuzzle') {
+        this.startJoy(f, FEED_HOPS);
+        this.hearts.burst(f.x, this.o.ground(f.x, f.z) + f.height * 0.9, f.z, 3, 0.3);
+        return this.endAntic(f);
+      }
+      if ((a.at || !this.foodShown) && a.left <= 0) return this.endAntic(f);
+      this.startJoy(f, 2);
+    }
+    a.left -= dt;
+    return true;
+  }
+
+  private endAntic(f: Follower): false {
+    f.antic = null;
+    f.nextAntic = nuzzleWait();
+    f.state = 'idle';
+    f.speed = 0;
+    return false;
+  }
+
+  /** One frame of hopping `go` metres toward `goal`. */
+  private hopToward(f: Follower, goal: { x: number; z: number }, go: number, dt: number) {
+    const left = Math.hypot(goal.x - f.x, goal.z - f.z);
+    if (left > 1e-3) {
+      if (Math.abs(goal.x - f.x) > 0.02) f.facing = goal.x > f.x ? 1 : -1;
+      f.x += ((goal.x - f.x) / left) * go;
+      f.z += ((goal.z - f.z) / left) * go;
+    }
+    f.state = 'hopping';
+    f.phase += dt * HOP_RATE;
+  }
+
+  /** Timid: keeps its owner between itself and the nearest stranger, going round them, never through. */
+  private stepHiding(f: Follower, owner: PetOwner, dt: number): boolean {
+    let from: { x: number; z: number } | null = null;
+    let near = f.hiding ? CALM_M : SCARE_M;
+    for (const p of this.people) {
+      if (p.id === owner.id) continue;
+      const d = Math.hypot(p.x - owner.x, p.z - owner.z);
+      if (d < near) [from, near] = [p, d];
+    }
+    if (!from) {
+      if (f.hiding) {
+        f.hiding = false;
+        f.state = 'idle';
+        f.speed = 0;
+      }
+      return false;
+    }
+    f.hiding = true;
+    const want = Math.atan2(owner.z - from.z, owner.x - from.x);
+    const spot = { x: owner.x + Math.cos(want) * HIDE_DIST, z: owner.z + Math.sin(want) * HIDE_DIST };
+    const gap = Math.hypot(spot.x - f.x, spot.z - f.z);
+    if (gap < (f.state === 'hopping' ? 0.06 : 0.35)) {
+      if (f.phase > 0) this.landHop(f, dt);
+      else {
+        f.state = 'idle';
+        f.facing = from.x > f.x ? 1 : -1;
+      }
+      return true;
+    }
+    const dist = Math.hypot(f.x - owner.x, f.z - owner.z);
+    f.speed = stepPetFollowSpeed(Math.max(HIDE_SPEED, f.speed), Math.max(HIDE_SPEED, petFollowTargetSpeed(gap + PET_FOLLOW_STOP_DIST)), dt);
+    const go = Math.min(gap, f.speed * dt);
+    const cur = Math.atan2(f.z - owner.z, f.x - owner.x);
+    const turn = Math.atan2(Math.sin(want - cur), Math.cos(want - cur));
+    // Close by and on the wrong side: round the owner. Otherwise straight there.
+    if (dist > 2.2 || dist < 0.05 || Math.abs(turn) < 0.35) {
+      this.hopToward(f, spot, go, dt);
+      return true;
+    }
+    const r = dist + Math.max(-go, Math.min(go, HIDE_DIST - dist));
+    const ang = cur + Math.sign(turn) * Math.min(Math.abs(turn), go / Math.max(0.5, r));
+    const next = { x: owner.x + Math.cos(ang) * r, z: owner.z + Math.sin(ang) * r };
+    this.hopToward(f, next, Math.hypot(next.x - f.x, next.z - f.z), dt);
+    return true;
+  }
+
   /** Carries the current hop on to the ground at the steady cadence; true once landed (phase 0). */
   private landHop(f: Follower, dt: number): boolean {
     const next = Math.ceil(f.phase - 1e-6);
@@ -368,7 +565,7 @@ export class PetFollowerController {
     return true;
   }
 
-  private startAssist(f: Follower, node: { nodeId: string; x: number; z: number }, remote: boolean) {
+  private startAssist(f: Follower, node: { nodeId: string; x: number; z: number; ahead?: boolean }, remote: boolean) {
     this.stopAssist(f);
     // Stay on the side of the owner the pet already is, so it never hops through them.
     const ox = f.ownerAt.x - node.x;
@@ -377,6 +574,7 @@ export class PetFollowerController {
     f.assist = {
       nodeId: node.nodeId, nodeX: node.x, nodeZ: node.z, side: cross >= 0 ? 1 : -1, phase: 'approach', t: 0,
       rest: PET_GATHER_FIRST_DELAY_SEC, remote, pending: 0, hold: REMOTE_ASSIST_HOLD_SEC,
+      ahead: node.ahead ? { ...f.ownerAt } : null,
     };
     f.state = 'assisting';
   }
@@ -410,7 +608,7 @@ export class PetFollowerController {
   }
 
   private stepAssist(f: Follower, a: Assist, owner: PetOwner, dt: number) {
-    const perch = this.perchOf(a, owner);
+    const perch = this.perchOf(a, a.ahead ?? owner);
     const toNodeX = a.nodeX - perch.x;
     const toNodeZ = a.nodeZ - perch.z;
     const toNodeLen = Math.hypot(toNodeX, toNodeZ) || 1;
@@ -425,7 +623,7 @@ export class PetFollowerController {
       const left = Math.hypot(perch.x - f.x, perch.z - f.z);
       if (left > 0.04) {
         f.speed = stepPetFollowSpeed(f.speed, petFollowTargetSpeed(left + PET_FOLLOW_STOP_DIST), dt);
-        const go = Math.min(left, Math.max(0.6, f.speed) * dt);
+        const go = Math.min(left, Math.max(a.ahead ? AHEAD_SPEED : 0.6, f.speed) * dt);
         f.x += ((perch.x - f.x) / left) * go;
         f.z += ((perch.z - f.z) / left) * go;
         if (Math.abs(perch.x - f.x) > 0.02) f.facing = perch.x > f.x ? 1 : -1;
@@ -452,6 +650,12 @@ export class PetFollowerController {
       f.pose = null;
       at(0);
       faceNode();
+      if (a.ahead) {
+        const k = (a.t % AHEAD_CYCLE_SEC) / FEED_HOP_SEC;
+        if (k < FEED_HOPS) f.happy = Math.max(f.happy, 0.2);
+        f.pose = { lift: k < FEED_HOPS ? Math.abs(Math.sin(k * Math.PI)) * HOP_HEIGHT : 0, squash: 0, lean: 0 };
+        return;
+      }
       const go = a.remote ? a.pending > 0 : (a.rest -= dt) <= 0;
       if (!go) return;
       if (a.remote) a.pending--;
@@ -497,7 +701,7 @@ export class PetFollowerController {
     if (f.fed === null) return 0;
     f.fed += dt;
     const k = f.fed / FEED_HOP_SEC;
-    if (k >= FEED_HOPS) {
+    if (k >= f.fedHops) {
       f.fed = null;
       return 0;
     }
@@ -505,7 +709,9 @@ export class PetFollowerController {
   }
 
   private draw(f: Follower, visible: boolean, dt: number) {
-    const joy = this.feedLift(f, dt);
+    f.clock += dt;
+    f.rubbed = Math.max(0, f.rubbed - dt);
+    const joy = this.feedLift(f, dt) + Math.sin((f.rubbed / RUB_HOP_SEC) * Math.PI) * 0.09;
     f.mesh.visible = visible;
     f.shadow.visible = visible;
     if (!visible) {
@@ -541,11 +747,27 @@ export class PetFollowerController {
     const h = f.height * (1 - squash + stretch);
     liftM += joy;
     const y = this.o.ground(f.x, f.z);
-    f.mesh.position.set(f.x, y + liftM, f.z);
+    // A hiding pet trembles a little.
+    const tremble = f.hiding && f.state === 'idle' ? Math.sin(f.clock * 46) * 0.012 : 0;
+    f.mesh.position.set(f.x + tremble, y + liftM, f.z);
     f.mesh.scale.set(w, h, 1);
     const s = petWidth(f.pet.species) * 0.42 * (1 - Math.min(1, liftM / Math.max(HOP_HEIGHT, FEED_HOP_HEIGHT)) * 0.35);
     f.shadow.position.set(f.x, y + 0.015, f.z + 0.02);
     f.shadow.scale.set(s, 1, s * 0.5);
+  }
+
+  private drawBubble(f: Follower, shown: boolean) {
+    if (!shown) {
+      if (f.bubble) f.bubble.visible = false;
+      return;
+    }
+    if (!f.bubble) {
+      f.bubble = this.hearts.makeBubble();
+      f.bubble.scale.set(BUBBLE_M, BUBBLE_M, 1);
+      this.o.scene.add(f.bubble);
+    }
+    f.bubble.visible = true;
+    f.bubble.position.set(f.x + f.facing * petWidth(f.pet.species) * 0.2, f.mesh.position.y + f.height + 0.04 + Math.sin(f.clock * 3) * 0.03, f.z + 0.05);
   }
 
   projectOverlay(project: ProjectFn, cssW: number, cssH: number) {
@@ -570,11 +792,12 @@ export class PetFollowerController {
   selfIdHint = '';
 
   /** Where pets stand (y as last drawn, lift above the ground), for the minimap or tests. */
-  positions(): Array<{ ownerId: string; x: number; y: number; z: number; lift: number; hopping: boolean; assisting: boolean; hungry: boolean; celebrating: boolean }> {
+  positions(): Array<{ ownerId: string; x: number; y: number; z: number; lift: number; hopping: boolean; assisting: boolean; hungry: boolean; celebrating: boolean; hiding: boolean; ahead: string | null; bubble: boolean }> {
     return [...this.followers.values()].map((f) => ({
       ownerId: f.ownerId, x: f.x, y: f.mesh.position.y, z: f.z, lift: f.mesh.position.y - this.o.ground(f.x, f.z),
       hopping: f.state === 'hopping' || f.assist?.phase === 'approach', assisting: f.assist !== null,
       hungry: f.hungry && f.mesh.material === this.hungryMaterial, celebrating: f.fed !== null,
+      hiding: f.hiding, ahead: f.assist?.ahead ? f.assist.nodeId : null, bubble: f.bubble?.visible === true,
     }));
   }
 

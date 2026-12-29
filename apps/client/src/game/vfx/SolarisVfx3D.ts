@@ -21,12 +21,12 @@ const FULLSCREEN_VS = /* glsl */ `
   void main(){ tex = uv; gl_Position = vec4(position.xy, 0., 1.); }
 `;
 
+type ProjectileEvent = Extract<SkillVfxEvent, { kind: 'projectile' }>;
+
 interface ActiveEffect {
   holder: THREE.Group;
   effect: VfxEffect;
   time: number;
-  /** world units per second along the floor depth */
-  vz: number;
 }
 
 export interface SolarisVfx3DOptions {
@@ -76,6 +76,9 @@ export class SolarisVfx3D {
   private cssW = 1;
   private cssH = 1;
   private disposed = false;
+
+  /** unit vector from the scene to the camera, as last drawn */
+  private readonly towardCamera = new THREE.Vector3(0, 0, 1);
 
   constructor(renderer: THREE.WebGLRenderer, private readonly shaders: ShaderKeeper, opts: SolarisVfx3DOptions = {}) {
     this.renderer = renderer;
@@ -208,7 +211,8 @@ export class SolarisVfx3D {
   cast(ev: SkillVfxEvent, groundElevation = 0): boolean {
     if (this.disposed) return false;
     const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.y;
-    const localEv = this.normalizeEvent(ev);
+    const aim = ev.kind === 'projectile' ? ev.aim : undefined;
+    const localEv = aim ? this.aimedEvent(ev as ProjectileEvent, aim) : this.normalizeEvent(ev);
     let effect: VfxEffect | null = null;
     try {
       effect = createPriestEffect(localEv, this.ctx3D) ?? createCupidEffect(localEv, this.ctx3D) ?? createWitchEffect(localEv, this.ctx3D);
@@ -228,6 +232,11 @@ export class SolarisVfx3D {
     const pos = this.combatToWorld(ev.x, anchorY, groundElevation);
     holder.position.copy(pos);
     holder.scale.setScalar(this.worldScale);
+    if (aim) {
+      const shot = ev as ProjectileEvent;
+      holder.position.y += (shot.groundY - shot.y) * this.worldScale;
+      this.turnAlong(holder, aim);
+    }
     effect.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         const list = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -245,8 +254,23 @@ export class SolarisVfx3D {
     this.vfxScene.add(holder);
     effect.update(0, 0);
     hideFaded(effect.root);
-    this.active.add({ holder, effect, time: 0, vz: ev.kind === 'projectile' ? (ev.vz ?? 0) * this.worldScale * this.zStretch : 0 });
+    this.active.add({ holder, effect, time: 0 });
     return true;
+  }
+
+  /** An aimed shot flies straight along its holder, which carries its height and is turned the way it goes. */
+  private aimedEvent(ev: ProjectileEvent, aim: { x: number; y: number }): SkillVfxEvent {
+    const side = aim.x < 0 ? -1 : 1;
+    return { ...ev, x: 0, y: 0, groundY: 0, vx: Math.abs(ev.vx) * side, facing: side };
+  }
+
+  /** Points the flat art along the floor direction, rolled about that line so its face stays toward the camera. */
+  private turnAlong(holder: THREE.Group, aim: { x: number; y: number }) {
+    const side = aim.x < 0 ? -1 : 1; // leftward shots are drawn mirrored, never upside down
+    const along = new THREE.Vector3(aim.x * side, 0, aim.y * side).normalize();
+    const face = this.towardCamera.clone().addScaledVector(along, -this.towardCamera.dot(along)).normalize();
+    const up = new THREE.Vector3().crossVectors(face, along);
+    holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, face));
   }
 
   /** Everything on the ground moves along with it, by combat px. */
@@ -273,15 +297,15 @@ export class SolarisVfx3D {
         this.remove(a);
         continue;
       }
-      // The effect art only travels sideways; an aimed shot slides its whole holder up or down the floor.
-      a.holder.position.z += a.vz * dt;
       a.effect.update(a.time, dt);
       hideFaded(a.effect.root);
     }
   }
 
   render(camera: THREE.PerspectiveCamera, occluderScene?: THREE.Scene) {
-    if (this.disposed || this.active.size === 0) return;
+    if (this.disposed) return;
+    camera.getWorldDirection(this.towardCamera).negate();
+    if (this.active.size === 0) return;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
     const prevAutoClear = r.autoClear;

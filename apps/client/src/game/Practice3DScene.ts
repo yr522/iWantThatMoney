@@ -83,6 +83,8 @@ const PRIEST_BASIC_COOLDOWN_SEC = 0.9;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 const SHOT_AHEAD = 30;
+/** An aimed shot touches whatever comes this close on the floor, the same from every side. */
+const SHOT_RADIUS = 24;
 
 const CAM_DEF: FieldCameraDef = {
   fov: 42,
@@ -208,6 +210,8 @@ function createFloorTexture(): THREE.CanvasTexture {
 }
 
 interface Dummy3D {
+  /** the body the hit tests use, shown with 범위 on */
+  bodyRing?: THREE.Mesh;
   id: string;
   label: string;
   homeX: number;
@@ -237,6 +241,8 @@ interface Dummy3D {
 interface Projectile3D {
   /** ground-depth speed, for shots aimed up or down the floor */
   groundVy: number;
+  /** round floor hit instead of the skill's lane, for aimed shots */
+  radius?: number;
   x: number;
   y: number;
   groundY: number;
@@ -445,7 +451,9 @@ export class Practice3DScene implements PracticeSceneController {
           const dir = this.basicDir;
           this.spawnProjectile(this.playerX + dir.x * SHOT_AHEAD, y, dir.x * speed, vy, dmg, color, {
             ...opts,
+            groundY: this.playerY + (dir.y * SHOT_AHEAD) / Z_STRETCH,
             groundVy: (dir.y * speed) / Z_STRETCH,
+            radius: SHOT_RADIUS,
           });
           return;
         }
@@ -466,10 +474,10 @@ export class Practice3DScene implements PracticeSceneController {
         },
         castVfx: (ev: SkillVfxEvent) => {
           if (ev.kind === 'projectile' && ev.vfxId === this.basic.fx?.vfxId) {
-            const speed = Math.abs(ev.vx);
             const dir = this.basicDir;
+            const groundY = this.playerY + (dir.y * SHOT_AHEAD) / Z_STRETCH;
             return this.vfx3d.cast(
-              { ...ev, x: this.playerX + dir.x * SHOT_AHEAD, vx: dir.x * speed, vz: (dir.y * speed) / Z_STRETCH },
+              { ...ev, x: this.playerX + dir.x * SHOT_AHEAD, y: ev.y - ev.groundY + groundY, groundY, aim: dir },
               0,
             );
           }
@@ -776,6 +784,10 @@ export class Practice3DScene implements PracticeSceneController {
       return mesh;
     };
     this.reticle = flat(new THREE.RingGeometry(0.2, 0.27, 24), 0xf4f1ea, 0.7);
+    for (const d of this.dummies) {
+      const r = d.bodyRadius * WORLD_SCALE;
+      d.bodyRing = flat(new THREE.RingGeometry(r - 0.05, r + 0.03, 32), 0x4ade80, 0.95);
+    }
     this.slash = flat(new THREE.RingGeometry(1.5, 2.5, 24, 1, -Math.PI / 3, (Math.PI * 2) / 3), 0xfff1c4, 0.8);
   }
 
@@ -862,7 +874,7 @@ export class Practice3DScene implements PracticeSceneController {
     audioManager.playHit();
   }
 
-  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { groundVy?: number }) {
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { groundVy?: number; radius?: number }) {
     let mesh: THREE.Mesh | undefined;
     if (!opts?.vfxId) {
       mesh = new THREE.Mesh(
@@ -878,6 +890,7 @@ export class Practice3DScene implements PracticeSceneController {
       y,
       groundY: opts?.groundY ?? this.playerY,
       groundVy: opts?.groundVy ?? 0,
+      radius: opts?.radius,
       vx,
       vy,
       dmg,
@@ -1433,7 +1446,11 @@ export class Practice3DScene implements PracticeSceneController {
       }
       for (const d of this.dummies) {
         if (p.hitIds.has(d.id)) continue;
-        if (Math.abs(d.x - p.x) <= 24 + d.bodyRadius && Math.abs(d.y - p.groundY) <= p.halfZ + d.bodyRadius * 0.7) {
+        const touches =
+          p.radius !== undefined
+            ? Math.hypot(d.x - p.x, (d.y - p.groundY) * Z_STRETCH) <= p.radius + d.bodyRadius
+            : Math.abs(d.x - p.x) <= 24 + d.bodyRadius && Math.abs(d.y - p.groundY) <= p.halfZ + d.bodyRadius * 0.7;
+        if (touches) {
           p.hitIds.add(d.id);
           this.applyDummyDamage(d, p.dmg, false);
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
@@ -1455,6 +1472,10 @@ export class Practice3DScene implements PracticeSceneController {
 
     // Dummies
     for (const d of this.dummies) {
+      if (d.bodyRing) {
+        d.bodyRing.visible = this.showHitboxes;
+        d.bodyRing.position.copy(combatToWorld(d.x, d.y, 0.09));
+      }
       const wasFlashing = d.hurtFlash > 0;
       d.hurtFlash = Math.max(0, d.hurtFlash - dt);
       if (wasFlashing !== (d.hurtFlash > 0)) {

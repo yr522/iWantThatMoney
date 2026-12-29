@@ -1,5 +1,6 @@
 import {
   AIMED_LANE_HALF_Z,
+  aimedBoxStart,
   aimedGroundPoint,
   aimedOffset,
   GROUND_DEPTH_RATIO,
@@ -27,7 +28,7 @@ export interface SkillAimArea {
   /** half length along the aim (or the radius) and half width across it, both in X px */
   halfLength: number;
   halfWidth: number;
-  /** how far from the caster a placed skill can go */
+  /** how far from the caster a placed or targeted skill can go */
   reach?: number;
   hits(target: GroundPoint & { bodyRadius: number }): boolean;
 }
@@ -35,8 +36,8 @@ export interface SkillAimArea {
 export interface SkillAimInput {
   caster: GroundPoint;
   aim: GroundAim;
-  /** where a placed skill would land */
-  place: GroundPoint;
+  /** where an `aimMode: 'place'` skill would land */
+  place?: GroundPoint;
   shotRadius: number;
 }
 
@@ -54,7 +55,7 @@ export function isAimedSkill(def: ClassSkillDef): boolean {
     case 'pull':
       return true;
     case 'zone':
-      return def.fx?.zone?.at === 'front';
+      return def.aimMode === 'place';
     default:
       return false;
   }
@@ -72,7 +73,7 @@ function circle(center: GroundPoint, radius: number, aim: GroundAim, reach?: num
   };
 }
 
-function box(from: GroundPoint, aim: GroundAim, hitbox: SkillHitbox25D, hits: SkillAimArea['hits']): SkillAimArea {
+function box(from: GroundPoint, aim: GroundAim, hitbox: SkillHitbox25D, hits: SkillAimArea['hits'], reach?: number): SkillAimArea {
   const minX = hitbox.minX ?? -24;
   return {
     shape: 'box',
@@ -80,11 +81,12 @@ function box(from: GroundPoint, aim: GroundAim, hitbox: SkillHitbox25D, hits: Sk
     aim,
     halfLength: (hitbox.rangeX - minX) / 2,
     halfWidth: (hitbox.halfZ === 'ignore' ? AIMED_LANE_HALF_Z : hitbox.halfZ) * GROUND_DEPTH_RATIO,
+    reach,
     hits,
   };
 }
 
-export function skillAimArea(def: ClassSkillDef, { caster, aim, place, shotRadius }: SkillAimInput): SkillAimArea | null {
+export function skillAimArea(def: ClassSkillDef, { caster, aim, place = caster, shotRadius }: SkillAimInput): SkillAimArea | null {
   if (!isAimedSkill(def)) return null;
   if (def.kind === 'zone') return circle(place, def.fx!.zone!.radius, aim, def.range);
   if (def.kind === 'projectile') {
@@ -101,6 +103,9 @@ export function skillAimArea(def: ClassSkillDef, { caster, aim, place, shotRadiu
     return box(caster, aim, hitbox, (t) => isTargetInAimedHitbox25D(caster, aim, hitbox, t));
   }
   const { hitbox } = def;
-  if (hitbox) return box(caster, aim, hitbox, (t) => isTargetInAimedHitbox25D(caster, aim, hitbox, t, t.bodyRadius));
+  if (hitbox) {
+    const from = def.aimMode === 'place' ? aimedBoxStart(place, aim, hitbox) : caster;
+    return box(from, aim, hitbox, (t) => isTargetInAimedHitbox25D(from, aim, hitbox, t, t.bodyRadius), def.aimMode && def.range);
+  }
   return circle(aimedGroundPoint(caster, aim, BURST_AHEAD), def.range, aim);
 }

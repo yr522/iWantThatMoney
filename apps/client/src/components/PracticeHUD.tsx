@@ -185,7 +185,7 @@ export const PracticeHUD: React.FC<Props> = ({
         {hud.keyLabels && (
           <div className="hidden md:flex justify-center">
             <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#EADFC6] whitespace-nowrap">
-              WASD 이동 · 마우스 조준 · 좌클릭 기본 공격(꾹) · Space 이동기 · 스킬 E F · 궁극기 C (누르면 범위, 떼면 발동, 우클릭 취소)
+              WASD 이동 · 마우스 조준 · 좌클릭 락온 공격(우클릭 해제) · Space 이동기 · 스킬 E F · 궁극기 C (누르면 범위, 떼면 발동, 우클릭 취소)
             </div>
           </div>
         )}

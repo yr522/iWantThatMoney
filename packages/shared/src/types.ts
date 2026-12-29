@@ -410,6 +410,11 @@ export interface ClassSkillDef {
   fx?: SkillFx;
   /** 2.5D ground hitbox (X along the road, Z = depth). Kinds without one keep their radius checks. */
   hitbox?: SkillHitbox25D;
+  /**
+   * Hosts with free aiming only. 'place': the area is centred on a point the player picks within `range` of the caster.
+   * 'target': always goes at an enemy within `range`. Without it, the area starts at the caster and follows the aim.
+   */
+  aimMode?: 'place' | 'target';
 }
 
 export interface StarterClassDef {

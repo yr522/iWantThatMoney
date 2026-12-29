@@ -61,6 +61,11 @@ export function aimedGroundPoint(origin: { x: number; y: number }, aim: GroundAi
   };
 }
 
+/** Where a box must start for its middle to lie on `center`. */
+export function aimedBoxStart(center: { x: number; y: number }, aim: GroundAim, box: SkillHitbox25D): { x: number; y: number } {
+  return aimedGroundPoint(center, aim, -((box.minX ?? HITBOX_DEFAULT_MIN_X) + box.rangeX) / 2);
+}
+
 /** How far `target` lies ahead along the aim and across it. */
 export function aimedOffset(origin: { x: number; y: number }, aim: GroundAim, target: { x: number; y: number }): { along: number; side: number } {
   const dx = target.x - origin.x;

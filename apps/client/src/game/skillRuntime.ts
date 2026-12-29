@@ -1,6 +1,7 @@
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
+  aimedBoxStart,
   aimedGroundPoint,
   aimedOffset,
   isTargetInAimedHitbox25D,
@@ -93,8 +94,11 @@ export interface SkillHost {
   readonly maxHp: number;
   readonly arenaW: number;
   readonly tuning: SkillHostTuning;
-  /** `aim`: hosts with free aiming; forward skills then point there instead of straight left or right */
-  player(): { x: number; y: number; facing: 1 | -1; aim?: GroundAim };
+  /**
+   * `aim`: hosts with free aiming; forward skills then point there instead of straight left or right.
+   * `place`: the picked centre of the `aimMode: 'place'` skill being cast.
+   */
+  player(): { x: number; y: number; facing: 1 | -1; aim?: GroundAim; place?: { x: number; y: number } };
   setPlayerX(x: number): void;
   addInvuln(sec: number): void;
   setShield(sec: number): void;
@@ -779,12 +783,11 @@ function castHitboxSkill(
 ) {
   const searchBox = def.hitbox!;
   const fx = def.fx ?? {};
-  const { x: px, y: py, facing: f, aim } = host.player();
+  const { x: px, y: py, facing: f, aim, place } = host.player();
   const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
 
   // Targeted enemy-position strike (성서의 구절): find nearest target inside def.hitbox, or fall back forward.
-  let ox = px;
-  let oy = py;
+  let { x: ox, y: oy } = place && aim ? aimedBoxStart(place, aim, searchBox) : { x: px, y: py };
   let box: SkillHitbox25D = searchBox;
   if (fx.targetNearest) {
     let best: SkillTarget | null = null;
@@ -836,14 +839,16 @@ function castHitboxSkill(
 /**
  * Executes `def` for the player through `host`. Cooldown / MP / cut-in stay in the scene.
  * Damage = host ATK × powerMultiplier (multi-hit kinds split the total).
+ * `keepPrimed`: leave a primed crit / next-skill boost for the next cast (a repeating basic attack would eat it at once).
  */
-export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime) {
+export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, { keepPrimed = false } = {}) {
   const color = colorNum(def.color);
   const { x: px, y: py, facing: f, aim } = host.player();
   const ahead = (dist: number) => (aim ? aimedGroundPoint({ x: px, y: py }, aim, dist) : { x: px + f * dist, y: py });
   // A primed crit (검사 그림자 회피) or next-skill boost (큐피드 발레 스텝) applies to the next non-reposition skill.
-  const crit = def.kind !== 'reposition' && rt.takePrimedCrit();
-  const boost = def.kind !== 'reposition' ? rt.takePrimedBoost() : null;
+  const usesPrimed = def.kind !== 'reposition' && !keepPrimed;
+  const crit = usesPrimed && rt.takePrimedCrit();
+  const boost = usesPrimed ? rt.takePrimedBoost() : null;
   const fx = def.fx ?? {};
 
   // Priest 1:1 alternation: [성서] consumes [참회] and grants [악령 개방]; [악령] consumes [악령 개방] and grants [참회]; [복합] ignores both.
@@ -1108,7 +1113,8 @@ function placeZone(
   const p = host.player();
   let x = p.x;
   let y = p.y;
-  if (zone.at === 'origin') {
+  if (p.place) ({ x, y } = p.place);
+  else if (zone.at === 'origin') {
     x = px;
     y = py;
   } else if (zone.at === 'front') {

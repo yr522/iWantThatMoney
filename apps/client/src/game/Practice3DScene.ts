@@ -83,6 +83,8 @@ const SLASH_SEC = 0.16;
 const BASIC_COOLDOWN_SEC = 0.72;
 /** 성서의 구절 lands at once with no flight time, so the priest waits a little longer. */
 const PRIEST_BASIC_COOLDOWN_SEC = 0.9;
+/** How far the left click reaches here, in place of the skill's own range: the priest farthest, witch and cupid alike. */
+const BASIC_RANGE: Partial<Record<CharacterProfile['classId'], number>> = { healer: 440, mage: 400, archer: 400 };
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 /** An aimed shot touches whatever comes this close on the floor, the same from every side. */
@@ -90,7 +92,8 @@ const SHOT_RADIUS = 40;
 /** The mouse grabs an enemy within this share of its height on screen. */
 const LOCK_GRAB_RATIO = 0.7;
 const LOCK_COLOR = 0xff5a5a;
-const LOCK_FAR_COLOR = 0x9ca3af;
+const PICK_COLOR = 0xf4f1ea;
+const PICK_FAR_COLOR = 0x9ca3af;
 
 const CAM_DEF: FieldCameraDef = {
   fov: 42,
@@ -107,6 +110,10 @@ const CAM_DEF: FieldCameraDef = {
 };
 
 const colorNum = (hex: string) => parseInt(hex.replace('#', ''), 16);
+
+function withRange(def: ClassSkillDef, range = def.range): ClassSkillDef {
+  return { ...def, range, hitbox: def.hitbox && { ...def.hitbox, rangeX: range } };
+}
 
 function combatToWorld(x: number, groundY: number, elev = 0): THREE.Vector3 {
   return new THREE.Vector3(
@@ -265,6 +272,11 @@ interface Projectile3D {
   mesh?: THREE.Mesh;
 }
 
+interface SkillCastAt {
+  aim: { x: number; y: number };
+  place?: { x: number; y: number };
+}
+
 interface HitboxMeshItem {
   mesh: THREE.Mesh;
   outline: THREE.LineLoop;
@@ -329,13 +341,17 @@ export class Practice3DScene implements PracticeSceneController {
   private benched: ClassSkillDef | null;
   /** the class's first skill, fired by the left click */
   private readonly basic: ClassSkillDef;
-  /** the enemy the left click goes for */
+  /** the enemy being attacked, over and over until it is out of range or another one is clicked */
   private lockedId: string | null = null;
-  /** set while a left click resolves: it aims at its target, not at the mouse */
-  private castDir: { x: number; y: number } | null = null;
+  /** the enemy of the latest basic attack; its later shots go there even if the lock has changed */
+  private basicTargetId: string | null = null;
+  /** set while a cast resolves: where it goes, when that is not simply toward the mouse */
+  private castAt: SkillCastAt | null = null;
   /** keeps the character turned to the enemy it is hitting */
   private faceTargetTimer = 0;
   private lockRing!: THREE.Mesh;
+  /** under the enemy a click would lock on to */
+  private pickRing!: THREE.Mesh;
   private benchCooldown = 0;
   private cooldowns: number[];
   private noCooldown = false;
@@ -380,9 +396,9 @@ export class Practice3DScene implements PracticeSceneController {
   ) {
     const all = STARTER_CLASSES[profile.classId].skills;
     const loadout = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
-    this.basic = all[0];
+    this.basic = withRange(all[0], BASIC_RANGE[profile.classId]);
     const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
-    const free = all.filter((d) => d.slotType === 'normal' && d !== this.basic && d !== mover);
+    const free = all.filter((d) => d.slotType === 'normal' && d !== all[0] && d !== mover);
     const take = (slot: number) => {
       const wanted = free.findIndex((d) => d.id === loadout[slot]?.id);
       return free.splice(Math.max(0, wanted), 1)[0] ?? null;
@@ -408,7 +424,7 @@ export class Practice3DScene implements PracticeSceneController {
         burstRingMult: 1.0,
         meleeCrescent: 80,
       },
-      player: () => ({ x: this.playerX, y: this.playerY, facing: this.facing, aim: this.castDir ?? this.aimDirection() }),
+      player: () => ({ x: this.playerX, y: this.playerY, facing: this.facing, ...(this.castAt ?? { aim: this.aimDirection() }) }),
       setPlayerX: (x) => {
         this.playerX = Math.max(60, Math.min(ARENA_W - 60, x));
       },
@@ -467,7 +483,7 @@ export class Practice3DScene implements PracticeSceneController {
         this.spawnProjectile(x, y, vx, vy, dmg, color, {
           ...opts,
           radius: opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
-          targetId: isBasic ? (this.lockedId ?? undefined) : undefined,
+          targetId: isBasic ? (this.basicTargetId ?? undefined) : undefined,
         });
       },
       fx: {
@@ -786,12 +802,21 @@ export class Practice3DScene implements PracticeSceneController {
     };
     this.aimGuide = new SkillAimGuide(this.scene, WORLD_SCALE, combatToWorld);
     this.lockRing = flat(new THREE.RingGeometry(0.86, 1, 32), LOCK_COLOR, 0.95);
+    this.pickRing = flat(new THREE.RingGeometry(0.9, 1, 32), PICK_COLOR, 0.7);
     this.reticle = flat(new THREE.RingGeometry(0.2, 0.27, 24), 0xf4f1ea, 0.7);
     for (const d of this.dummies) {
       const r = d.bodyRadius * WORLD_SCALE;
       d.bodyRing = flat(new THREE.RingGeometry(r - 0.05, r + 0.03, 32), 0x4ade80, 0.95);
     }
     this.slash = flat(new THREE.RingGeometry(1.5, 2.5, 24, 1, -Math.PI / 3, (Math.PI * 2) / 3), 0xfff1c4, 0.8);
+  }
+
+  private placeRing(ring: THREE.Mesh, d: Dummy3D | null, color: number) {
+    ring.visible = d !== null;
+    if (!d) return;
+    ring.position.copy(combatToWorld(d.x, d.y, 0.1));
+    ring.scale.setScalar(d.bodyRadius * WORLD_SCALE + 0.35);
+    (ring.material as THREE.MeshBasicMaterial).color.setHex(color);
   }
 
   /** Where the mouse ray meets the floor, in combat coordinates. Redone each frame because the camera follows. */
@@ -819,37 +844,62 @@ export class Practice3DScene implements PracticeSceneController {
     return (at && this.directionTo(at)) || { x: this.facing, y: 0 };
   }
 
-  private inBasicRange(d: Dummy3D): boolean {
-    return this.groundDistance(d) <= this.basic.range + d.bodyRadius;
+  private inRange(def: ClassSkillDef, d: Dummy3D): boolean {
+    return this.groundDistance(d) <= def.range + d.bodyRadius;
   }
 
   private groundDistance(d: Dummy3D): number {
     return Math.hypot(d.x - this.playerX, (d.y - this.playerY) * Z_STRETCH);
   }
 
-  /** Whom the left click goes for: the enemy at the mouse, else the one already locked, else the nearest in range. */
+  /** From the mouse to an enemy's body on screen, and how tall that body is there (css px). */
+  private mouseDistance(d: Dummy3D, mouse: { x: number; y: number }): { dist: number; tall: number } {
+    const { x, z } = d.mesh.position;
+    const foot = this.projectToScreen(x, 0, z);
+    const head = this.projectToScreen(x, d.height, z);
+    if (!foot.visible) return { dist: Infinity, tall: 1 };
+    const nearestY = Math.max(head.y, Math.min(foot.y, mouse.y));
+    return { dist: Math.hypot(mouse.x - foot.x, mouse.y - nearestY), tall: Math.max(1, foot.y - head.y) };
+  }
+
+  private nearestBy(from: readonly Dummy3D[], distance: (d: Dummy3D) => number): Dummy3D | null {
+    return from.reduce<Dummy3D | null>((a, b) => (!a || distance(b) < distance(a) ? b : a), null);
+  }
+
+  private lockedDummy(): Dummy3D | null {
+    return this.dummies.find((d) => d.id === this.lockedId) ?? null;
+  }
+
+  /** Whom a click goes for: the enemy at the mouse, else the one already locked, else the nearest in range. */
   private pickTarget(): Dummy3D | null {
-    if (this.mouse) {
-      let best: Dummy3D | null = null;
-      let bestDist = Infinity;
-      for (const d of this.dummies) {
-        const { x, z } = d.mesh.position;
-        const foot = this.projectToScreen(x, 0, z);
-        const head = this.projectToScreen(x, d.height, z);
-        const tall = Math.max(1, foot.y - head.y);
-        const nearestY = Math.max(head.y, Math.min(foot.y, this.mouse.y));
-        const dist = Math.hypot(this.mouse.x - foot.x, this.mouse.y - nearestY);
-        if (foot.visible && dist <= tall * LOCK_GRAB_RATIO && dist < bestDist) {
-          best = d;
-          bestDist = dist;
-        }
-      }
-      if (best) return best;
+    const { mouse } = this;
+    if (mouse) {
+      const near = this.dummies.filter((d) => {
+        const { dist, tall } = this.mouseDistance(d, mouse);
+        return dist <= tall * LOCK_GRAB_RATIO;
+      });
+      if (near.length > 0) return this.nearestBy(near, (d) => this.mouseDistance(d, mouse).dist);
     }
-    const inRange = this.dummies.filter((d) => this.inBasicRange(d));
-    const locked = inRange.find((d) => d.id === this.lockedId);
-    if (locked) return locked;
-    return inRange.reduce<Dummy3D | null>((a, b) => (!a || this.groundDistance(b) < this.groundDistance(a) ? b : a), null);
+    const locked = this.lockedDummy();
+    if (locked && this.inRange(this.basic, locked)) return locked;
+    return this.nearestBy(this.dummies.filter((d) => this.inRange(this.basic, d)), (d) => this.groundDistance(d));
+  }
+
+  /** The enemy a targeted skill (리본 휘감기) goes at: of those it can reach, the nearest to the mouse. */
+  private skillTarget(def: ClassSkillDef): Dummy3D | null {
+    const { mouse } = this;
+    const reachable = this.dummies.filter((d) => this.inRange(def, d));
+    if (mouse) return this.nearestBy(reachable, (d) => this.mouseDistance(d, mouse).dist);
+    return reachable.find((d) => d.id === this.lockedId) ?? this.nearestBy(reachable, (d) => this.groundDistance(d));
+  }
+
+  /** Where a skill goes if cast now; null when it needs an enemy and none is in reach. */
+  private skillCastAt(def: ClassSkillDef): SkillCastAt | null {
+    if (def.aimMode === 'target') {
+      const target = this.skillTarget(def);
+      return target && { aim: this.directionTo(target) ?? { x: this.facing, y: 0 } };
+    }
+    return { aim: this.aimDirection(), place: def.aimMode === 'place' ? this.placePoint(def) : undefined };
   }
 
   private movementInput(): { x: number; y: number } {
@@ -953,11 +1003,10 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   /** Where an aimed skill would land right now; null for skills that need no aiming. */
-  private aimArea(def: ClassSkillDef): SkillAimArea | null {
+  private aimArea(def: ClassSkillDef, castAt = this.skillCastAt(def)): SkillAimArea | null {
     return skillAimArea(def, {
       caster: { x: this.playerX, y: this.playerY },
-      aim: this.aimDirection(),
-      place: this.placePoint(def),
+      ...(castAt ?? { aim: this.aimDirection() }),
       shotRadius: SHOT_RADIUS,
     });
   }
@@ -1106,9 +1155,11 @@ export class Practice3DScene implements PracticeSceneController {
   private updateAimGuide() {
     const slot = this.aimingSlot;
     const def = slot === null ? null : this.skills[slot];
-    const area = def && this.aimArea(def);
-    if (slot === null || !def || !area) return;
-    const ready = (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling();
+    if (slot === null || !def) return;
+    const castAt = this.skillCastAt(def);
+    const area = this.aimArea(def, castAt);
+    if (!area) return;
+    const ready = castAt !== null && (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling();
     this.aimGuide.update(area, { x: this.playerX, y: this.playerY }, this.dummies, colorNum(def.color), ready);
   }
 
@@ -1119,6 +1170,11 @@ export class Practice3DScene implements PracticeSceneController {
     if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
 
     this.updateAim();
+    const castAt = this.skillCastAt(def);
+    if (!castAt) {
+      this.spawnFloating(this.playerX, this.playerY, 2.5, '사거리 안에 대상 없음', '#E2E8F0', 13);
+      return;
+    }
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
     this.lastSkillName = def.name;
@@ -1138,10 +1194,15 @@ export class Practice3DScene implements PracticeSceneController {
       };
     }
 
-    const frontZone = def.kind === 'zone' && def.fx?.zone?.at === 'front' ? def.fx.zone : null;
-    if (frontZone) this.castAtAim(def, frontZone.frontOffset ?? 120);
-    else if (index === MOVE_SLOT) this.castMovement(def);
-    else castSkill(def, this.host, this.skillRt);
+    if (index === MOVE_SLOT) this.castMovement(def);
+    else {
+      this.castAt = castAt;
+      try {
+        castSkill(def, this.host, this.skillRt);
+      } finally {
+        this.castAt = null;
+      }
+    }
     this.emitHud();
   }
 
@@ -1156,18 +1217,6 @@ export class Practice3DScene implements PracticeSceneController {
     return { x: Math.max(margin, Math.min(ARENA_W - margin, x)), y };
   }
 
-  /** A placed skill lands under the mouse, no farther than the skill's range. */
-  private castAtAim(def: ClassSkillDef, frontOffset: number) {
-    const { x, y } = this.placePoint(def);
-    const player = this.host.player;
-    this.host.player = () => ({ x: x - this.facing * frontOffset, y, facing: this.facing });
-    try {
-      castSkill(def, this.host, this.skillRt);
-    } finally {
-      this.host.player = player;
-    }
-  }
-
   public swapBenchSkill() {
     if (!this.benched) return;
     if (this.aimingSlot === SWAP_SLOT) this.cancelAiming();
@@ -1178,26 +1227,48 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
-  /** The class's first skill, locked on to an enemy, on the basic attack's cooldown. */
+  /** A click: locks on to an enemy in range, which is then attacked on its own (see `step`). With none, one swing at the mouse. */
   public triggerBasicAttack() {
-    if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
     this.updateAim();
+    const target = this.pickTarget();
+    this.lockedId = target && this.inRange(this.basic, target) ? target.id : null;
+    this.swingBasic(target);
+  }
+
+  private stopAttacking() {
+    this.lockedId = null;
+    this.attackHeld = false;
+  }
+
+  /** Attacks the locked enemy again as soon as possible; walking does not stop it, leaving its range does. */
+  private keepAttacking() {
+    const locked = this.lockedDummy();
+    if (locked && this.inRange(this.basic, locked)) {
+      this.swingBasic(locked);
+      return;
+    }
+    this.lockedId = null;
+    if (this.attackHeld) this.triggerBasicAttack();
+  }
+
+  /** The class's first skill at an enemy, on the basic attack's cooldown. */
+  private swingBasic(target: Dummy3D | null) {
+    if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
     this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
-    const target = this.pickTarget();
-    this.lockedId = target?.id ?? null;
+    this.basicTargetId = target?.id ?? null;
     const dir = (target && this.directionTo(target)) || this.aimDirection();
     if (target && Math.abs(target.x - this.playerX) > 6) {
       this.facing = target.x > this.playerX ? 1 : -1;
       this.faceTargetTimer = this.basicCd + 0.1;
     }
-    this.castDir = dir;
+    this.castAt = { aim: dir };
     try {
       if (def.fx?.targetNearest) this.castStrike(def, target);
-      else castSkill(def, this.host, this.skillRt);
+      else castSkill(def, this.host, this.skillRt, { keepPrimed: true });
     } finally {
-      this.castDir = null;
+      this.castAt = null;
     }
     if (def.kind === 'melee_aoe') {
       this.slash.position.copy(combatToWorld(this.playerX, this.playerY, 0.08));
@@ -1228,6 +1299,7 @@ export class Practice3DScene implements PracticeSceneController {
         },
         this.host,
         this.skillRt,
+        { keepPrimed: true },
       );
     } finally {
       this.host.player = player;
@@ -1300,9 +1372,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.lastSkillName = null;
     this.cooldowns = this.skills.map(() => 0);
     this.benchCooldown = 0;
-    this.attackHeld = false;
+    this.stopAttacking();
     this.cancelAiming();
-    this.lockedId = null;
     this.activeCutIn = null;
     this.cutInTimer = 0;
     this.skillRt.clear();
@@ -1398,13 +1469,16 @@ export class Practice3DScene implements PracticeSceneController {
     this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
-  /** Left: basic attack while held. Right: drop the skill being aimed. */
+  /** Left: lock on and attack. Right: drop the skill being aimed; with none, let go of the locked enemy. */
   private pressMouse(e: PointerEvent) {
     const down = (e.buttons & (e.button === 0 ? 1 : 2)) !== 0;
     if (e.button === 0) {
       this.attackHeld = down;
       if (down) this.triggerBasicAttack();
-    } else if (e.button === 2 && down) this.cancelAiming();
+    } else if (e.button === 2 && down) {
+      if (this.aimingSlot !== null) this.cancelAiming();
+      else this.stopAttacking();
+    }
   }
 
   private readonly handlePointerDown = (e: PointerEvent) => {
@@ -1497,17 +1571,13 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.faceTargetTimer = Math.max(0, this.faceTargetTimer - dt);
     this.updateAim();
-    if (this.attackHeld) this.triggerBasicAttack();
+    this.keepAttacking();
     this.reticle.visible = this.mouse !== null;
     if (this.mouse) this.reticle.position.copy(combatToWorld(this.aim.x, this.aim.y, 0.07));
-    // Shown before the click too: this is whom it would hit. Grey = out of reach.
-    const target = this.pickTarget();
-    this.lockRing.visible = target !== null;
-    if (target) {
-      this.lockRing.position.copy(combatToWorld(target.x, target.y, 0.1));
-      this.lockRing.scale.setScalar(target.bodyRadius * WORLD_SCALE + 0.35);
-      (this.lockRing.material as THREE.MeshBasicMaterial).color.setHex(this.inBasicRange(target) ? LOCK_COLOR : LOCK_FAR_COLOR);
-    }
+    const locked = this.lockedDummy();
+    const pick = this.pickTarget();
+    this.placeRing(this.lockRing, locked, LOCK_COLOR);
+    this.placeRing(this.pickRing, pick === locked ? null : pick, pick && this.inRange(this.basic, pick) ? PICK_COLOR : PICK_FAR_COLOR);
     this.updateAimGuide();
     if (this.slashTimer > 0) {
       this.slashTimer = Math.max(0, this.slashTimer - dt);

@@ -17,7 +17,7 @@ const ORIGIN = { x: 500, y: 430 };
 const UP: GroundAim = { x: 0, y: -1 };
 const DIAGONAL: GroundAim = { x: -Math.SQRT1_2, y: Math.SQRT1_2 };
 
-function makeHost(aim: GroundAim, targets: SkillTarget[]) {
+function makeHost(aim: GroundAim, targets: SkillTarget[], place?: { x: number; y: number }) {
   const hits: string[] = [];
   const shots: Array<{ x: number; vx: number; opts?: SkillProjectileOpts }> = [];
   const state = { aim };
@@ -26,7 +26,7 @@ function makeHost(aim: GroundAim, targets: SkillTarget[]) {
     maxHp: 1000,
     arenaW: 1120,
     tuning: { dashDist: 165, dashMargin: 80, dashCrescent: 120, dashRangeMult: 0.9, burstRingMult: 0.78, meleeCrescent: 118 },
-    player: () => ({ ...ORIGIN, facing: 1, aim: state.aim }),
+    player: () => ({ ...ORIGIN, facing: 1, aim: state.aim, place }),
     setPlayerX: () => {},
     addInvuln: () => {},
     setShield: () => {},
@@ -56,7 +56,7 @@ function makeHost(aim: GroundAim, targets: SkillTarget[]) {
 
 const at = (id: string, aim: GroundAim, along: number, side = 0): SkillTarget => ({ id, isBoss: false, bodyRadius: 0, ...aimedGroundPoint(ORIGIN, aim, along, side) });
 
-const skill = (classId: 'archer' | 'mage' | 'knight', id: string) => {
+const skill = (classId: 'archer' | 'mage' | 'knight' | 'healer', id: string) => {
   const def = getSkillDef(classId, id);
   assert.ok(def, id);
   return def;
@@ -107,23 +107,50 @@ describe('Skills with free aim', () => {
     assert.ok(Math.hypot(enemy.x - near.x, enemy.y - near.y) < 1e-6);
   });
 
+  it('a placed skill is centred on the picked point, not on the caster', () => {
+    const place = aimedGroundPoint(ORIGIN, UP, 260);
+    for (const [classId, id] of [['mage', 'mage_b'], ['mage', 'mage_c'], ['mage', 'mage_e'], ['healer', 'healer_w'], ['healer', 'healer_e']] as const) {
+      const def = skill(classId, id);
+      assert.equal(def.aimMode, 'place', id);
+      const beyond = aimedGroundPoint(place, UP, 90);
+      const { host, hits } = makeHost(UP, [{ id: 'picked', isBoss: true, bodyRadius: 0, ...place }, { id: 'beyond', isBoss: true, bodyRadius: 0, ...beyond }, at('caster', UP, 20)], place);
+      const rt = new SkillRuntime(new CrowdControl());
+      castSkill(def, host, rt);
+      for (let i = 0; i < 20; i++) rt.tick(0.05, host);
+      const hit = new Set(hits);
+      assert.ok(hit.has('picked') && hit.has('beyond') && !hit.has('caster'), `${id} ${[...hit]}`);
+    }
+  });
+
+  it('a repeating basic attack leaves the next-skill boost for the skill', () => {
+    const { host } = makeHost(UP, []);
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(skill('archer', 'archer_a'), host, rt);
+    castSkill(skill('archer', 'archer_q'), host, rt, { keepPrimed: true });
+    assert.ok(rt.takePrimedBoost());
+    castSkill(skill('archer', 'archer_a'), host, rt);
+    castSkill(skill('archer', 'archer_q'), host, rt);
+    assert.equal(rt.takePrimedBoost(), null);
+  });
+
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {
     const shotRadius = 40;
     let checked = 0;
     for (const { skills } of Object.values(STARTER_CLASSES)) {
       for (const def of skills) {
-        // each class's first skill is the locked-on basic attack; placed zones are a plain circle at the mouse
-        if (def === skills[0] || !isAimedSkill(def) || def.kind === 'zone') continue;
+        // each class's first skill is the locked-on basic attack
+        if (def === skills[0] || !isAimedSkill(def)) continue;
         for (let a = 0; a < 12; a++) {
           const aim = { x: Math.cos((a / 12) * Math.PI * 2 + 0.1), y: Math.sin((a / 12) * Math.PI * 2 + 0.1) };
           const targets: SkillTarget[] = [];
           for (let i = 0; i < 80; i++) {
             targets.push({ id: `t${i}`, isBoss: true, bodyRadius: i % 2 ? 36 : 16, x: ORIGIN.x + ((i * 97) % 960) - 480, y: ORIGIN.y + ((i * 53) % 420) - 210 });
           }
-          const area = skillAimArea(def, { caster: ORIGIN, aim, place: ORIGIN, shotRadius });
+          const place = def.aimMode === 'place' ? aimedGroundPoint(ORIGIN, aim, 60 + a * 15) : undefined;
+          const area = skillAimArea(def, { caster: ORIGIN, aim, place, shotRadius });
           assert.ok(area, def.name);
           const shown = targets.filter((t) => area.hits({ ...t, bodyRadius: t.bodyRadius ?? 0 })).map((t) => t.id);
-          const { host, hits, shots } = makeHost(aim, targets);
+          const { host, hits, shots } = makeHost(aim, targets, place);
           const rt = new SkillRuntime(new CrowdControl());
           castSkill(def, host, rt);
           for (let i = 0; i < 40; i++) rt.tick(0.05, host);

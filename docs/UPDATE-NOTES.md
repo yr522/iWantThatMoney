@@ -1,11 +1,11 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-30 · NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-30 · 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-30 · 생선구이 — 고를 수 있는 재료 (`work/grilled-fish` · 실서버 배포 전)
+### 2026-12-30 · 생선구이 — 고를 수 있는 재료 (`work/grilled-fish` → `main` · 실서버 배포)
 
 - 광장 레스토랑에 세 번째 요리 **생선구이** 추가. 재료는 아무 생선 1 + 아무 목재 1 + 소금 1. 효과는 10분간 공격력 +6% · 치명타 +3%(임시값).
 - 재료란에서 생선과 목재를 **드롭다운**으로 고른다. 처음에는 가방에 있는 것 중 가장 흔한 등급이 골라져 있다. 고른 생선과 목재가 조리 화면에 그대로 나온다.

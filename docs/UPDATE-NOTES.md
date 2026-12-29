@@ -1,11 +1,11 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-29 · 펫 시스템(야생 다람쥐 길들이기·채집 돕기·포만도/친밀도/먹이주기·5×n 아이콘 플로팅 창) 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-29 · 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)과 펫 세 칸, 펫 시스템(야생 다람쥐 길들이기·채집 돕기·포만도/친밀도/먹이주기·5×n 아이콘 플로팅 창) 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-29 · [야생 펫 5종과 세 칸](40-pets.md) (`work/pet-fields` · 배포 전)
+### 2026-12-29 · [야생 펫 5종과 세 칸](40-pets.md) (`work/pet-fields` → `main` · 실서버 배포)
 
 - 벌목장 여우 4색, 광산 1층 동굴 게코, 목장 희귀 보더콜리, 낚시터 청개구리, 광장 고양이. 일반·웃음과 리본을 조합한 도트 시트.
 - F에서 세 칸 → 선택한 펫 상세 → 동행하기. 대기 중에도 먹이주기·이름 변경·보내주기가 가능하며 채집은 동행 한 마리만 돕는다.

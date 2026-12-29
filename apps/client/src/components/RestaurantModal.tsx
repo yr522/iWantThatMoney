@@ -52,7 +52,7 @@ function tally(s: Cooking): string {
   if (s.phase==='grill') return s.side ? '뒷면' : s.heating ? '앞면' : '';
   return target > 1 ? Math.floor(s.count)+'/'+target : '';
 }
-const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, s.phase==='bake' && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10),Math.floor(s.scraped*50),s.scaled,s.side].join('/');
+const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, (s.phase==='bake' || s.phase==='grill') && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10),Math.floor(s.scraped*50),s.scaled,s.side].join('/');
 
 export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const [mode, setMode] = useState<Mode>('menu');
@@ -71,6 +71,12 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const grip = useRef<{id: number; x: number; y: number; side: number} | null>(null);
   /** Where the shaker was taken, measured from its foot, so it doesn't jump to the pointer. */
   const shakerGrip = useRef({ x: 0, y: 0 });
+  // A pick that has run out is forgotten, so it doesn't come back by itself with the next catch.
+  const bag = profile.lifeMaterials;
+  useEffect(() => setChosen(c => {
+    const left = Object.entries(c).filter(([,id]) => (bag?.[id] ?? 0) > 0);
+    return left.length === Object.keys(c).length ? c : Object.fromEntries(left);
+  }), [bag]);
   /** Space and Enter cook only while this is the topmost window. */
   const onTop = useScopeTopRef();
 

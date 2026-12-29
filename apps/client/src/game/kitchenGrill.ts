@@ -138,7 +138,7 @@ export class FireBasket {
     const grip = put(this.grip(0.62), w + 0.7, top - 0.05, 0);
     grip.rotation.z = -Math.PI / 2;
 
-    this.sparks = new THREE.InstancedMesh(kit.own(new THREE.OctahedronGeometry(0.018, 0)), kit.own(new THREE.MeshBasicMaterial({ color: '#ffc061', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })), 12);
+    this.sparks = kit.own(new THREE.InstancedMesh(kit.own(new THREE.OctahedronGeometry(0.018, 0)), kit.own(new THREE.MeshBasicMaterial({ color: '#ffc061', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })), 12));
     this.sparks.frustumCulled = false;
     this.sparks.userData.airy = true;
     group.add(this.sparks);

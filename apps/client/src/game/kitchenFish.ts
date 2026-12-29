@@ -72,6 +72,7 @@ const surfaceAt = (look: Look, x: number, z: number) => {
   const h = heightAt(look, x);
   return h ? thicknessAt(look, x) * Math.max(0, 1 - (z / h) ** 2) ** 0.45 : 0;
 };
+const COOKED_EYE = new THREE.Color('#a4967c');
 const EYE = { x: -1.13, z: -0.075, r: 0.066 } as const;
 
 function lay(geo: THREE.BufferGeometry, fin: number, at?: (x: number, z: number) => readonly [number, number]) {
@@ -341,7 +342,7 @@ export class KitchenFish {
   toast(upper: number, lower: number) {
     this.uniforms.uToast.value.set(upper, lower);
     // A cooked eye turns pale.
-    this.eye.color.set('#17151a').lerp(new THREE.Color('#a4967c'), smoothstep(0.12, 0.5, Math.max(upper, lower)) * 0.9);
+    this.eye.color.set('#17151a').lerp(COOKED_EYE, smoothstep(0.12, 0.5, Math.max(upper, lower)) * 0.9);
   }
 
   /** Runs `edit` over the mask within `reach` of a stroke; it changes one texel's bytes in place. */

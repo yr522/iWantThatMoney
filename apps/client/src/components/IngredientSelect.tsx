@@ -24,12 +24,13 @@ export function IngredientSelect({ group, value, need, have, source, onPick }: {
     const chosen = list.current?.querySelector<HTMLElement>('[aria-selected=true]:not(:disabled)') ?? list.current?.querySelector<HTMLElement>('button:not(:disabled)');
     chosen?.focus({ preventScroll: true });
     list.current?.scrollIntoView({ block: 'nearest' });
+    // The options are gone by now; hand the keyboard back unless it already went elsewhere.
+    return () => { if (document.activeElement === document.body) button.current?.focus({ preventScroll: true }); };
   }, [open]);
 
   function pick(id: LifeMaterialId) {
     onPick(id);
     setOpen(false);
-    button.current?.focus();
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Tab') return setOpen(false);

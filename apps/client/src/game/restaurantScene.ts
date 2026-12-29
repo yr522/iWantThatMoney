@@ -166,7 +166,7 @@ export class RestaurantScene extends KitchenScene {
   /** Loose scales: a few thin, pearly petals that fly off under the knife. */
   private scaleFlakes() {
     const petal = this.own(new THREE.CircleGeometry(0.05, 10, 0, Math.PI));
-    const flakes = new THREE.InstancedMesh(petal, this.pbrMaterial({ color: '#f4f6f4', roughness: 0.2, metalness: 0.1, reflect: 0.9, side: THREE.DoubleSide }), FLAKES);
+    const flakes = this.own(new THREE.InstancedMesh(petal, this.pbrMaterial({ color: '#f4f6f4', roughness: 0.2, metalness: 0.1, reflect: 0.9, side: THREE.DoubleSide }), FLAKES));
     flakes.frustumCulled = false;
     flakes.castShadow = flakes.receiveShadow = false;
     return flakes;
@@ -548,7 +548,7 @@ export class RestaurantScene extends KitchenScene {
     if (s.phase==='bake') return this.ray.intersectObject(this.loaf,true).length || this.ray.intersectObject(this.peel).length ? 0 : -1;
     if (s.phase==='add') return this.bowls.findIndex((b,i)=>!s.poured[i] && this.ray.intersectObject(b,true).length>0);
     if (s.slicing || s.phase==='score' || s.phase==='clean') return 0;
-    if (s.phase==='grill') return this.ray.intersectObject(this.fish.group,true).length || this.ray.intersectObject(this.slice,true).length ? 0 : -1;
+    if (s.phase==='grill') return this.ray.intersectObject(this.fish.group,true).length || (this.slice.visible && this.ray.intersectObject(this.slice,true).length) ? 0 : -1;
     if (s.seasoning) {
       // The shaker is small, so a touch near its middle also takes it.
       const r=this.aim(x,y), c=this.shaker.getWorldPosition(this.tip).project(this.camera);
@@ -649,7 +649,7 @@ export class RestaurantScene extends KitchenScene {
     if (grilled) {
       if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
       this.drawn=undefined;
-      this.showFish(s,preview);
+      this.showFish(s,preview,work);
     }
     else if (!bread) {
       this.drawn=undefined;
@@ -697,8 +697,8 @@ export class RestaurantScene extends KitchenScene {
   }
 
   /** Puts the fish on the board, over the fire or on its platter, looking as far along as the cook has got. */
-  private showFish(s: Cooking, preview: boolean) {
-    const { fish } = this, work = this.bench.visible;
+  private showFish(s: Cooking, preview: boolean, work: boolean) {
+    const { fish } = this;
     fish.become(s.picks.fish ?? 'silver_crucian');
     const home = work ? this.bench : this.platter;
     if (fish.group.parent !== home) home.add(fish.group);

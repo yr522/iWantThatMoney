@@ -60,7 +60,7 @@ export const SCALES = {
   /** How far from the pointer the knife scrapes. */
   reach: 0.15,
   /** Share of the scales gone when the last ones come off by themselves. */
-  enough: 0.9,
+  enough: 0.8,
   cols: 24, rows: 10,
 } as const;
 /** Grilling: seconds to lay the fish down, to turn it over, and how fast one side browns. */

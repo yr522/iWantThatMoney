@@ -60,7 +60,7 @@ export type SkillVfxEvent =
       color: number;
     }
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on */
-  | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1 }
+  | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; vz?: number }
   | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number }

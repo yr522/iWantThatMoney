@@ -126,7 +126,7 @@ function projectileTouches(p: Projectile, en: WorldEnemy): boolean {
   return Math.hypot(en.x - p.x, en.y - 42 - p.y) <= 34 + (en.isBoss ? 24 : 12);
 }
 
-export const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer' || classId === 'archer';
+const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer' || classId === 'archer';
 const clampRoadY = (y: number) => Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
 const hexNumber = (hex: string) => parseInt(hex.replace('#', ''), 16);
 

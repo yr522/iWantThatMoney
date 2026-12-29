@@ -25,6 +25,8 @@ interface ActiveEffect {
   holder: THREE.Group;
   effect: VfxEffect;
   time: number;
+  /** world units per second along the floor depth */
+  vz: number;
 }
 
 export interface SolarisVfx3DOptions {
@@ -243,7 +245,7 @@ export class SolarisVfx3D {
     this.vfxScene.add(holder);
     effect.update(0, 0);
     hideFaded(effect.root);
-    this.active.add({ holder, effect, time: 0 });
+    this.active.add({ holder, effect, time: 0, vz: ev.kind === 'projectile' ? (ev.vz ?? 0) * this.worldScale * this.zStretch : 0 });
     return true;
   }
 
@@ -271,6 +273,8 @@ export class SolarisVfx3D {
         this.remove(a);
         continue;
       }
+      // The effect art only travels sideways; an aimed shot slides its whole holder up or down the floor.
+      a.holder.position.z += a.vz * dt;
       a.effect.update(a.time, dt);
       hideFaded(a.effect.root);
     }

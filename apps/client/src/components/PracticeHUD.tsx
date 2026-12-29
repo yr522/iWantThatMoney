@@ -30,6 +30,8 @@ interface Props {
 
 const KEY_LABELS = ['Z', 'X', 'C', 'F', 'G', 'H'] as const;
 const JOY_MAX_R = 36;
+/** 3D room buttons, row by row: Q E R / F C Space. */
+const KEYED_ORDER = [0, 1, 5, 4, 2, 3] as const;
 
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -183,7 +185,7 @@ export const PracticeHUD: React.FC<Props> = ({
         {hud.keyLabels && (
           <div className="hidden md:flex justify-center">
             <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#EADFC6] whitespace-nowrap">
-              WASD 이동 · 마우스 조준 · 좌클릭 공격(꾹) · Space 이동기 · 스킬 Q E F · 궁극기 C
+              WASD 이동 · 마우스 조준 · 좌클릭 기본 공격(꾹) · Space 이동기 · 스킬 E F · 궁극기 C
             </div>
           </div>
         )}
@@ -254,8 +256,20 @@ export const PracticeHUD: React.FC<Props> = ({
           </div>
         )}
         <div className="glass rounded-3xl p-2.5 grid grid-cols-3 gap-x-2.5 gap-y-3.5">
-          {skills.map((sk, idx) => {
-            if (!sk) return null;
+          {(hud.keyLabels ? KEYED_ORDER : skills.map((_, i) => i)).map((idx) => {
+            const sk = skills[idx];
+            if (!sk) {
+              const label = hud.keyLabels?.[idx];
+              if (!label) return null;
+              return (
+                <div key={label} className="relative flex flex-col items-center">
+                  <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 h-4 min-w-4 px-0.5 rounded bg-[#F4F1EA]/60 text-[#1E1E1E] text-[9px] font-black flex items-center justify-center">
+                    {label}
+                  </span>
+                  <div aria-label={`빈 칸 (${label})`} className="glass-circle w-[52px] h-[52px] sm:w-14 sm:h-14 opacity-50" />
+                </div>
+              );
+            }
             const cd = hud.cooldowns[idx] ?? 0;
             const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, sk.cooldownSec);
             const ratio = cd > 0 ? Math.min(1, cd / maxCd) : 0;

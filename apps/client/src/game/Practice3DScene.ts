@@ -21,7 +21,6 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
-import { isRangedClass } from '../hunt/huntEngine';
 import type { PracticeHudSnapshot } from './PracticeScene';
 import {
   castSkill,
@@ -69,18 +68,19 @@ const MOVE_SPEED_Y = 140;
 const CUT_IN_SEC = 1.65;
 const HITBOX_FADE_SEC = 0.85;
 
-// Index = loadout slot (slot 2 is the ultimate). Slot 3 always holds the class's movement skill, on Space; R is free.
-const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'Space', 'KeyF'];
-const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F'];
+// Indexes 0..4 follow the loadout (slot 2 is the ultimate); 5 is the R key. Q and R are deliberately empty: the class's
+// first skill is the left click instead, and its movement skill sits on Space (slot 3).
+const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'Space', 'KeyF', 'KeyR'];
+const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F', 'R'];
 const MOVE_SLOT = 3;
 const SWAP_SLOT = 4;
 /** Every skill is open in the practice room. */
 const PRACTICE_LEVEL = 99;
-const BASIC_MELEE_OFFSET = 56;
-const BASIC_MELEE_RADIUS = 64;
-const BASIC_SHOT_SPEED = 620;
-const BASIC_SHOT_LIFE = 0.6;
 const SLASH_SEC = 0.16;
+const BASIC_COOLDOWN_SEC = 0.36;
+/** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
+const BASIC_STRIKE_RADIUS = 70;
+const SHOT_AHEAD = 30;
 
 const CAM_DEF: FieldCameraDef = {
   fov: 42,
@@ -311,6 +311,10 @@ export class Practice3DScene implements PracticeSceneController {
 
   private skills: (ClassSkillDef | null)[];
   private benched: ClassSkillDef | null;
+  /** the class's first skill, fired by the left click */
+  private readonly basic: ClassSkillDef;
+  /** where the last left click aimed; its shots (also the delayed ones of a volley) fly this way */
+  private basicDir = { x: 1, y: 0 };
   private benchCooldown = 0;
   private cooldowns: number[];
   private noCooldown = false;
@@ -351,14 +355,18 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
   ) {
     const all = STARTER_CLASSES[profile.classId].skills;
-    this.skills = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
-    const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun');
-    if (mover) {
-      const at = this.skills.findIndex((s) => s?.id === mover.id);
-      if (at >= 0) this.skills[at] = this.skills[MOVE_SLOT];
-      this.skills[MOVE_SLOT] = mover;
-    }
-    this.benched = all.find((d) => !this.skills.some((s) => s?.id === d.id)) ?? null;
+    const loadout = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
+    this.basic = all[0];
+    const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
+    const free = all.filter((d) => d.slotType === 'normal' && d !== this.basic && d !== mover);
+    const take = (slot: number) => {
+      const wanted = free.findIndex((d) => d.id === loadout[slot]?.id);
+      return free.splice(Math.max(0, wanted), 1)[0] ?? null;
+    };
+    const e = take(1);
+    const f = take(SWAP_SLOT);
+    this.skills = [null, e, loadout[2], mover, f, null];
+    this.benched = free[0] ?? null;
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
     this.atk = Math.max(120, stats.atk);
@@ -430,6 +438,15 @@ export class Practice3DScene implements PracticeSceneController {
         d.shadow.position.set(pos.x, 0.02, pos.z);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
+        if (opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId) {
+          const speed = Math.abs(vx);
+          const dir = this.basicDir;
+          this.spawnProjectile(this.playerX + dir.x * SHOT_AHEAD, y, dir.x * speed, vy, dmg, color, {
+            ...opts,
+            groundVy: (dir.y * speed) / Z_STRETCH,
+          });
+          return;
+        }
         this.spawnProjectile(x, y, vx, vy, dmg, color, opts);
       },
       fx: {
@@ -445,7 +462,17 @@ export class Practice3DScene implements PracticeSceneController {
         shake: (sec) => {
           this.screenShake = Math.max(this.screenShake, sec);
         },
-        castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
+        castVfx: (ev: SkillVfxEvent) => {
+          if (ev.kind === 'projectile' && ev.vfxId === this.basic.fx?.vfxId) {
+            const speed = Math.abs(ev.vx);
+            const dir = this.basicDir;
+            return this.vfx3d.cast(
+              { ...ev, x: this.playerX + dir.x * SHOT_AHEAD, vx: dir.x * speed, vz: (dir.y * speed) / Z_STRETCH },
+              0,
+            );
+          }
+          return this.vfx3d.cast(ev, 0);
+        },
       },
     };
   }
@@ -1034,11 +1061,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** A placed skill lands under the mouse, no farther than the skill's range. */
   private castAtAim(def: ClassSkillDef, frontOffset: number) {
-    const dx = this.aim.x - this.playerX;
-    const dy = (this.aim.y - this.playerY) * Z_STRETCH;
-    const scale = Math.min(1, def.range / Math.max(1, Math.hypot(dx, dy)));
-    const x = this.playerX + dx * scale;
-    const y = Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.playerY + (dy * scale) / Z_STRETCH));
+    const { x, y } = this.playerStrikePoint(def);
     const player = this.host.player;
     this.host.player = () => ({ x: x - this.facing * frontOffset, y, facing: this.facing });
     try {
@@ -1057,37 +1080,76 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
+  /** The class's first skill, aimed at the mouse, on the basic attack's cooldown. */
   public triggerBasicAttack() {
     if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
     this.updateAim();
-    this.basicCd = 0.36;
+    this.basicCd = BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
+    const def = this.basic;
     const dir = this.aimDirection();
-    const dmg = Math.round(this.atk * 0.7);
-    if (isRangedClass(this.profile.classId)) {
-      const vy = (dir.y * BASIC_SHOT_SPEED) / Z_STRETCH;
-      this.spawnProjectile(this.playerX + dir.x * 28, this.playerY, dir.x * BASIC_SHOT_SPEED, 0, dmg, 0x7cc6fe, {
-        groundY: this.playerY,
-        groundVy: vy,
-        life: BASIC_SHOT_LIFE,
-        halfZ: 20,
-      });
-      audioManager.playMagic();
-    } else {
-      this.host.hitInRadius(
-        this.playerX + dir.x * BASIC_MELEE_OFFSET,
-        this.playerY + (dir.y * BASIC_MELEE_OFFSET) / Z_STRETCH,
-        BASIC_MELEE_RADIUS,
-        dmg,
-        false,
-      );
-      const pos = combatToWorld(this.playerX, this.playerY, 0.08);
-      this.slash.position.copy(pos);
-      this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
-      this.slash.visible = true;
-      this.slashTimer = SLASH_SEC;
-      audioManager.playSlash();
+    this.basicDir = dir;
+    if (def.kind === 'melee_aoe') this.castSwing(def, dir);
+    else if (def.fx?.targetNearest) this.castStrike(def);
+    else castSkill(def, this.host, this.skillRt);
+  }
+
+  private castSwing(def: ClassSkillDef, dir: { x: number; y: number }) {
+    const { hitInRadius } = this.host;
+    this.host.hitInRadius = (cx, _cy, r, dmg, heavy) => {
+      const ahead = Math.abs(cx - this.playerX);
+      return hitInRadius(this.playerX + dir.x * ahead, this.playerY + (dir.y * ahead) / Z_STRETCH, r, dmg, heavy);
+    };
+    try {
+      castSkill(def, this.host, this.skillRt);
+    } finally {
+      this.host.hitInRadius = hitInRadius;
     }
+    this.slash.position.copy(combatToWorld(this.playerX, this.playerY, 0.08));
+    this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
+    this.slash.visible = true;
+    this.slashTimer = SLASH_SEC;
+  }
+
+  /** A skill that drops on an enemy (성서의 구절) drops under the mouse, no farther than its range. */
+  private castStrike(def: ClassSkillDef) {
+    let { x, y } = this.playerStrikePoint(def);
+    if (!this.mouse) {
+      x = this.playerX + this.facing * (def.fx?.targetNearest?.fallbackDist ?? def.range);
+      y = this.playerY;
+    }
+    const player = this.host.player;
+    const { shake, text } = this.host.fx;
+    this.host.player = () => ({ x, y, facing: this.facing });
+    // Every third of a second, the skill's screen shake and self popups would never stop.
+    this.host.fx.shake = () => {};
+    this.host.fx.text = () => {};
+    try {
+      castSkill(
+        {
+          ...def,
+          hitbox: { shape: 'ellipse', rangeX: BASIC_STRIKE_RADIUS, halfZ: BASIC_STRIKE_RADIUS / Z_STRETCH, offsetX: 0 },
+          fx: { ...def.fx, targetNearest: undefined },
+        },
+        this.host,
+        this.skillRt,
+      );
+    } finally {
+      this.host.player = player;
+      this.host.fx.shake = shake;
+      this.host.fx.text = text;
+    }
+  }
+
+  /** The mouse's floor point, pulled in to the skill's range. */
+  private playerStrikePoint(def: ClassSkillDef): { x: number; y: number } {
+    const dx = this.aim.x - this.playerX;
+    const dy = (this.aim.y - this.playerY) * Z_STRETCH;
+    const scale = Math.min(1, def.range / Math.max(1, Math.hypot(dx, dy)));
+    return {
+      x: this.playerX + dx * scale,
+      y: Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, this.playerY + (dy * scale) / Z_STRETCH)),
+    };
   }
 
   public triggerDash() {

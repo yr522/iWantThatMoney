@@ -155,6 +155,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'healer_w',
         aimMode: 'place',
+        placeRadius: 135,
         slotType: 'normal',
         unlockLevel: 1,
         ai: { when: 'always', priority: 3 },
@@ -176,6 +177,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'healer_e',
         aimMode: 'place',
+        placeRadius: 180,
         slotType: 'ultimate',
         unlockLevel: 1,
         ai: { when: 'always', priority: 9 },
@@ -317,6 +319,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'mage_e',
         aimMode: 'place',
+        placeRadius: 180,
         slotType: 'ultimate',
         unlockLevel: 1,
         ai: { when: 'always', priority: 9 },
@@ -359,6 +362,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       {
         id: 'mage_b',
         aimMode: 'place',
+        placeRadius: 125,
         name: '고목의 덩굴',
         description: '전방 바닥에서 고목 덩굴이 2회 솟아 적을 1.0초간 속박합니다(총 ×1.6, 보스는 0.3초 기절). 적중 시 향기 +1.',
         mpCost: 18,

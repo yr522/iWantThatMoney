@@ -423,9 +423,10 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   root.position.set(ev.x, -ev.y, 0);
   root.scale.x = ev.facing;
   const is3D = !!ctx.is3D;
-  const cx = ev.hitbox.rangeX * 0.52;
+  const placed = ev.hitbox.shape === 'ellipse'; // a circle around the picked point
+  const cx = placed ? 0 : ev.hitbox.rangeX * 0.52;
   const halfZ = ev.hitbox.halfZ === 'ignore' ? 85 : ev.hitbox.halfZ;
-  const maxR = Math.min(108, halfZ * (is3D ? Z_STRETCH * 0.76 : 1));
+  const maxR = placed ? ev.hitbox.rangeX : Math.min(108, halfZ * (is3D ? Z_STRETCH * 0.76 : 1));
 
   // Dark charcoal-teal abyssal floor seal (concept art left-hand spirit color)
   const seal = makeFloorSeal(root, maxR, C.spirit, C.spiritGlow, C.spiritAbyss, is3D, -2);
@@ -632,8 +633,9 @@ function sealRite(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext)
   root.scale.x = ev.facing;
   const is3D = !!ctx.is3D;
   const reach = ev.hitbox.rangeX;
-  const cx = reach * 0.48;
-  const laneR = Math.min(150, (ctx.laneBottom - ctx.laneTop) * 0.72);
+  const placed = ev.hitbox.shape === 'ellipse'; // a circle around the picked point
+  const cx = placed ? 0 : reach * 0.48;
+  const laneR = placed ? reach : Math.min(150, (ctx.laneBottom - ctx.laneTop) * 0.72);
 
   // 1. Full-lane XZ ritual domain
   const outerArray = new THREE.Group();

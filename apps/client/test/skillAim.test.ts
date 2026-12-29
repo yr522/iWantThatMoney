@@ -107,18 +107,20 @@ describe('Skills with free aim', () => {
     assert.ok(Math.hypot(enemy.x - near.x, enemy.y - near.y) < 1e-6);
   });
 
-  it('a placed skill is centred on the picked point, not on the caster', () => {
+  it('a placed skill is a circle around the picked point, not a box from the caster', () => {
     const place = aimedGroundPoint(ORIGIN, UP, 260);
     for (const [classId, id] of [['mage', 'mage_b'], ['mage', 'mage_c'], ['mage', 'mage_e'], ['healer', 'healer_w'], ['healer', 'healer_e']] as const) {
       const def = skill(classId, id);
       assert.equal(def.aimMode, 'place', id);
-      const beyond = aimedGroundPoint(place, UP, 90);
-      const { host, hits } = makeHost(UP, [{ id: 'picked', isBoss: true, bodyRadius: 0, ...place }, { id: 'beyond', isBoss: true, bodyRadius: 0, ...beyond }, at('caster', UP, 20)], place);
+      const radius = def.fx?.zone?.radius ?? def.placeRadius!;
+      const around = Array.from({ length: 16 }, (_, i) => ({ x: Math.cos((i / 8) * Math.PI), y: Math.sin((i / 8) * Math.PI) }));
+      const inside = around.map((d, i) => ({ id: `in${i}`, isBoss: true, bodyRadius: 0, ...aimedGroundPoint(place, d, radius - 2) }));
+      const outside = around.map((d, i) => ({ id: `out${i}`, isBoss: true, bodyRadius: 0, ...aimedGroundPoint(place, d, radius + 2) }));
+      const { host, hits } = makeHost(UP, [...inside, ...outside], place);
       const rt = new SkillRuntime(new CrowdControl());
       castSkill(def, host, rt);
       for (let i = 0; i < 20; i++) rt.tick(0.05, host);
-      const hit = new Set(hits);
-      assert.ok(hit.has('picked') && hit.has('beyond') && !hit.has('caster'), `${id} ${[...hit]}`);
+      assert.deepEqual([...new Set(hits)].sort(), inside.map((t) => t.id).sort(), id);
     }
   });
 

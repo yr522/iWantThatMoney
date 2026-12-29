@@ -1,9 +1,9 @@
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
-  aimedBoxStart,
   aimedGroundPoint,
   aimedOffset,
+  groundCircle,
   isTargetInAimedHitbox25D,
   isTargetInHitbox25D,
   GROUND_DEPTH_RATIO,
@@ -783,12 +783,14 @@ function castHitboxSkill(
 ) {
   const searchBox = def.hitbox!;
   const fx = def.fx ?? {};
-  const { x: px, y: py, facing: f, aim, place } = host.player();
+  const { x: px, y: py, facing: f, aim: playerAim, place } = host.player();
+  const placed = place && def.placeRadius ? { at: place, box: groundCircle(def.placeRadius) } : null;
+  const aim = placed ? undefined : playerAim; // a circle has no direction
   const clampX = (x: number) => Math.max(host.tuning.dashMargin, Math.min(host.arenaW - host.tuning.dashMargin, x));
 
+  let { x: ox, y: oy } = placed?.at ?? { x: px, y: py };
+  let box: SkillHitbox25D = placed?.box ?? searchBox;
   // Targeted enemy-position strike (성서의 구절): find nearest target inside def.hitbox, or fall back forward.
-  let { x: ox, y: oy } = place && aim ? aimedBoxStart(place, aim, searchBox) : { x: px, y: py };
-  let box: SkillHitbox25D = searchBox;
   if (fx.targetNearest) {
     let best: SkillTarget | null = null;
     let bestDist = Infinity;

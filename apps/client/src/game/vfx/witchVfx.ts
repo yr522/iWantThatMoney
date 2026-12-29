@@ -572,17 +572,19 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
   root.position.set(ev.x, 0, 0);
   root.scale.x = ev.facing;
   const { minX, maxX } = boxSpan(ev.hitbox);
+  const placed = ev.hitbox.shape === 'ellipse'; // a circle around the picked point
   const hits = Math.max(1, ev.hits);
   const laneMid = (ctx.laneTop + ctx.laneBottom) / 2;
-  const laneDepth = Math.max(60, ctx.laneBottom - ctx.laneTop);
   const spanW = maxX - minX;
+  const laneDepth = placed ? spanW / 1.35 : Math.max(60, ctx.laneBottom - ctx.laneTop);
+  const rim = placed ? 0 : 1;
   const cx = (minX + maxX) / 2;
   const duration = (hits - 1) * ev.intervalSec + 1.25;
 
   const rose = shaderPlane(
     root,
-    spanW + 70,
-    laneDepth + 60,
+    spanW + 70 * rim,
+    laneDepth + 60 * rim,
     ROSE_FS,
     {
       reveal: { value: 0 },
@@ -629,10 +631,10 @@ function stainedGlass(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxCont
   const shardGeo = shapeGeo([[0, 6], [3.5, -3], [-3, -4]]);
   const shards = Array.from({ length: 34 }, (_, i) => ({
     m: mesh(root, shardGeo, [C.witch, C.yellow, C.blue, C.white][i % 4], 1, 4),
-    x: minX + r() * spanW,
+    x: placed ? cx + (r() - 0.5) * spanW * 0.75 : minX + r() * spanW,
     y0: ctx.is3D ? 260 + r() * 140 : -(beamTop + 40 + r() * (laneMid - beamTop) * 0.5),
     ground: ctx.is3D ? 2 : -(laneMid + (r() - 0.5) * laneDepth * 0.8),
-    z: ctx.is3D ? (r() - 0.5) * laneDepth * 0.8 * 1.35 : 0,
+    z: ctx.is3D ? (r() - 0.5) * laneDepth * (placed ? 0.6 : 0.8) * 1.35 : 0,
     vx: (r() - 0.5) * 40,
     spin: (r() - 0.5) * 16,
     delay: (i % hits) * ev.intervalSec + 0.04 + r() * 0.2,
@@ -761,6 +763,7 @@ function vines(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): V
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   root.scale.x = ev.facing;
   const { maxX, halfZ } = boxSpan(ev.hitbox);
+  const placed = ev.hitbox.shape === 'ellipse'; // a circle around the picked point
   const hits = Math.max(1, ev.hits);
   const duration = 1.15 + (hits - 1) * ev.intervalSec;
   const r = rng(ev.x * 0.13 + ev.y);
@@ -771,8 +774,11 @@ function vines(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): V
   const crackG = new THREE.CircleGeometry(1, 16);
   const list = Array.from({ length: n }, (_, i) => {
     const wave = i % hits;
-    const x = 26 + ((maxX - 40) * (i + r() * 0.6)) / n;
-    const z = (r() * 2 - 1) * halfZ * 0.8;
+    // spread evenly over the circle, or in a row ahead
+    const ring = 0.85 * Math.sqrt((i + 0.5) / n);
+    const turn = i * 2.4 + ev.x;
+    const x = placed ? Math.cos(turn) * ring * maxX : 26 + ((maxX - 40) * (i + r() * 0.6)) / n;
+    const z = placed ? Math.sin(turn) * ring * halfZ : (r() * 2 - 1) * halfZ * 0.8;
     const height = 58 + r() * 58;
     const seed = r() * TAU;
     const lean = (r() - 0.3) * 24;

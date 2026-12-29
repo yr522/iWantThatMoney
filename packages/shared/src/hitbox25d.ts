@@ -61,9 +61,9 @@ export function aimedGroundPoint(origin: { x: number; y: number }, aim: GroundAi
   };
 }
 
-/** Where a box must start for its middle to lie on `center`. */
-export function aimedBoxStart(center: { x: number; y: number }, aim: GroundAim, box: SkillHitbox25D): { x: number; y: number } {
-  return aimedGroundPoint(center, aim, -((box.minX ?? HITBOX_DEFAULT_MIN_X) + box.rangeX) / 2);
+/** A hitbox that is round on the 3D floor, centred on its origin. */
+export function groundCircle(radius: number): SkillHitbox25D {
+  return { shape: 'ellipse', rangeX: radius, halfZ: radius / GROUND_DEPTH_RATIO, offsetX: 0 };
 }
 
 /** How far `target` lies ahead along the aim and across it. */

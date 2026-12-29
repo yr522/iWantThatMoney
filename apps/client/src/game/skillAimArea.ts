@@ -1,10 +1,11 @@
 import {
   AIMED_LANE_HALF_Z,
-  aimedBoxStart,
   aimedGroundPoint,
   aimedOffset,
   GROUND_DEPTH_RATIO,
+  groundCircle,
   isTargetInAimedHitbox25D,
+  isTargetInHitbox25D,
   type ClassSkillDef,
   type GroundAim,
   type SkillHitbox25D,
@@ -61,14 +62,13 @@ export function isAimedSkill(def: ClassSkillDef): boolean {
   }
 }
 
-function circle(center: GroundPoint, radius: number, aim: GroundAim, reach?: number): SkillAimArea {
+function circle(center: GroundPoint, radius: number, aim: GroundAim): SkillAimArea {
   return {
     shape: 'circle',
     center,
     aim,
     halfLength: radius,
     halfWidth: radius,
-    reach,
     hits: (t) => Math.hypot(t.x - center.x, (t.y - center.y) * GROUND_DEPTH_RATIO) <= radius + t.bodyRadius,
   };
 }
@@ -88,7 +88,11 @@ function box(from: GroundPoint, aim: GroundAim, hitbox: SkillHitbox25D, hits: Sk
 
 export function skillAimArea(def: ClassSkillDef, { caster, aim, place = caster, shotRadius }: SkillAimInput): SkillAimArea | null {
   if (!isAimedSkill(def)) return null;
-  if (def.kind === 'zone') return circle(place, def.fx!.zone!.radius, aim, def.range);
+  if (def.aimMode === 'place') {
+    const radius = def.fx?.zone?.radius ?? def.placeRadius ?? 0;
+    const round = groundCircle(radius);
+    return { ...circle(place, radius, aim), reach: def.range, hits: (t) => isTargetInHitbox25D(place, 1, round, t, t.bodyRadius) };
+  }
   if (def.kind === 'projectile') {
     const reach = def.hitbox?.rangeX ?? def.range;
     const lane: SkillHitbox25D = { shape: 'box', minX: 0, rangeX: reach, halfZ: shotRadius / GROUND_DEPTH_RATIO };
@@ -104,8 +108,7 @@ export function skillAimArea(def: ClassSkillDef, { caster, aim, place = caster, 
   }
   const { hitbox } = def;
   if (hitbox) {
-    const from = def.aimMode === 'place' ? aimedBoxStart(place, aim, hitbox) : caster;
-    return box(from, aim, hitbox, (t) => isTargetInAimedHitbox25D(from, aim, hitbox, t, t.bodyRadius), def.aimMode && def.range);
+    return box(caster, aim, hitbox, (t) => isTargetInAimedHitbox25D(caster, aim, hitbox, t, t.bodyRadius), def.aimMode && def.range);
   }
   return circle(aimedGroundPoint(caster, aim, BURST_AHEAD), def.range, aim);
 }

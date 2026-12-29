@@ -105,10 +105,10 @@
   .rk-kinds button { min-height: 104px; }
 }
 
-/* The pat game: the screen catches the pointer, the card at the bottom shows the hearts. */
-.rn-pet { position: fixed; inset: 0; z-index: 60; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+/* The pat game: the screen catches the pointer, the card at the top, over the HUD, shows the hearts. */
+.rn-pet { position: fixed; inset: 0; z-index: 75; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
 .rn-pet:active { cursor: grabbing; }
-.rn-pet-card { position: absolute; left: 50%; bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px)); transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 18px 12px; border-radius: var(--ui-radius); font-family: Pretendard, sans-serif; text-align: center; cursor: default; }
+.rn-pet-card { position: absolute; left: 50%; top: max(16px, calc(env(safe-area-inset-top) + 8px)); transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); padding: 12px 44px 12px; border-radius: var(--ui-radius); font-family: Pretendard, sans-serif; text-align: center; cursor: default; }
 .rn-pet-title { display: flex; align-items: center; gap: 6px; font-size: max(14px, calc(14 * var(--hu, 1px))); }
 .rn-pet-title svg { width: 18px; height: 18px; }
 .rn-pet-title b { font-weight: 800; }
@@ -120,10 +120,9 @@
 .rn-pet-hearts li.is-on { color: #E87A8A; transform: scale(1.12); }
 .rn-pet-hearts li.is-on svg { fill: currentColor; }
 .rn-pet-hint { font-size: max(12px, calc(12.5 * var(--hu, 1px))); color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
-.rn-pet-stop { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; font-size: 13px; }
-.rn-pet-stop svg { width: 15px; height: 15px; }
-.rn-pet-stop kbd { min-width: 18px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; font: 700 11px/16px Pretendard, sans-serif; opacity: 0.75; }
-@media (pointer: coarse) { .rn-pet-stop kbd { display: none; } }
+.rn-pet-close { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 40px; height: 40px; color: var(--ui-text-2); }
+.rn-pet-close:hover, .rn-pet-close:focus-visible { color: var(--ui-text); }
+.rn-pet-close svg { width: 18px; height: 18px; }
 
 /* The dairy bench: the kitchen fills the window, with one button in its corner. */
 .rc-stage { position: relative; width: 100%; aspect-ratio: 780 / 500; overflow: hidden; background: #3f2416; font-family: Pretendard, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

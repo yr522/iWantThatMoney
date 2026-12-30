@@ -611,6 +611,8 @@ export class RestaurantScene extends KitchenScene {
     this.breadPlate.visible = !work && bread;
     this.soupPlate.visible = !work && !bread && !grilled;
     this.fishPlate.visible = !work && grilled;
+    // The one fish moves between the bench and its platter, so every mode has to set this, not only cooking.
+    this.fish.group.visible = grilled;
     if (this.hand) this.hand.visible = false;
     if (this.scoop) this.scoop.visible = false;
     plate.getObjectByName('food')!.position.z = preview ? 0 : servedForward;
@@ -714,8 +716,7 @@ export class RestaurantScene extends KitchenScene {
     this.basket.group.visible=grill;
     if (!grill) this.slice.visible=false;
     else this.basket.burn(s.picks.wood ?? 'pine_log',this.heat,t,this.calm);
-    this.fish.group.visible=s.dish==='food_grilled_fish';
-    if (this.fish.group.visible) this.showFlakes(s,dt);
+    if (s.dish==='food_grilled_fish') this.showFlakes(s,dt);
     else this.flakes.visible=false;
     if (grill) this.fireLight.position.set(0,0.72,GRATE.z+0.75);
     else this.fireLight.position.set(0,bake?1.25:-0.35,bake?-0.57:2.3);

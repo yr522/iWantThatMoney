@@ -25,6 +25,10 @@ if (commit !== git('rev-parse', 'origin/main')) stop('main에 푸시한 커밋�
 // The bought music is not in git, so a deploy from a copy without it would bring back the old tune.
 const bgmFolder = new URL('../assets/sounds/BGM', import.meta.url);
 if (!existsSync(bgmFolder) || !readdirSync(bgmFolder).some((name) => name.endsWith('.ogg'))) stop('assets/sounds/BGM에 배경음악(.ogg)이 없어요. 원본이 있는 PC에서 배포하세요.');
+// NPC voices are not in git either, and a build without them is silently mute.
+const voiceNames = [...readFileSync(new URL('../apps/client/src/config/npcVoices.ts', import.meta.url), 'utf8').matchAll(/(?:greet|bye): '([^']+)'/g)].map((m) => m[1]);
+const missingVoices = voiceNames.filter((name) => !existsSync(new URL(`../assets/sounds/voice/${name}.wav`, import.meta.url)));
+if (missingVoices.length) stop(`assets/sounds/voice에 음성이 없어요: ${missingVoices.join(', ')}. 원본이 있는 PC에서 복사해 두고 배포하세요.`);
 
 run('npm run test:private');
 run('npm --workspace=apps/client run build:private');

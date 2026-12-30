@@ -8,7 +8,8 @@
 ### 2026-12-31 · 실시간 3D VFX 실무 제작 가이드 (`work/3d-vfx-guide`)
 
 - 직업 리메이크 및 전투 VFX 제작 전, 눈대중 지시 대신 레이어(다크 배킹→메인→코어→파동→보조)·발광(HDR/Selective Bloom/Fake Glow)·셰이더(UV 패닝·알파 침식·컬러 램프)·타이밍 커브·쿼터뷰 보정·3D 표준 메쉬 7종 제작법을 정리한 [42. 실시간 3D VFX 실무 제작 가이드](42-3d-vfx-production-guide.md)를 추가했다.
-- 참고용 예시 GIF/짧은 영상은 Git 제외 폴더(`docs/assets/references-local/3d-vfx/`)에만 로컬 저장했다. 게임·서버 변경 없음.
+- 우리 게임 방향성(로스트아크+그랑블루 판타지: 리링크+명조/스타레일)과 현대적 화려함 5대 연출 기법(임팩트 프레임·방사형 색수차·패럴랙스 내부 깊이·기하학 파편/룬·동적 지면 광원)을 보강했다.
+- 참고용 예시 GIF/짧은 영상은 Git 제외 폴더(`docs/assets/references-local/3d-vfx/`, `ingame-skills/`, `modern-skills/`)에만 로컬 저장했다. 게임·서버 변경 없음.
 
 ### 2026-12-30 · 요리 면허 추가 · 면허 화면 6칸 정리 (`work/cooking-license` → `main` · 실서버 배포)
 

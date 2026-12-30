@@ -1,15 +1,15 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-30 · 뽀얀 당근 스튜(당근 1개)와 우유빵 질감, 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-30 · 생선구이 미리보기 수정, 뽀얀 당근 스튜(당근 1개)와 우유빵 질감, 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-30 · 생선구이 미리보기 빈 접시 수정 (`work/fish-preview-fix` · 배포 전)
+### 2026-12-30 · 생선구이 미리보기 빈 접시 수정 (`work/fish-preview-fix` → `main` · 실서버 배포)
 
 - 레스토랑에서 우유빵이나 당근 스튜를 조리한 뒤 창을 닫지 않고 생선구이를 고르면, 미리보기에 생선 없이 접시만 나오던 문제를 고쳤다.
 - 원인: 생선 모델은 조리대와 접시가 함께 쓰는데, 표시 여부를 조리 화면에서만 정했다. 다른 요리를 조리할 때 꺼진 생선이 메뉴에서 다시 켜지지 않았다. 이제 모든 화면에서 고른 요리에 맞춰 정한다(`restaurantScene.ts`).
-- 조리 방법·수치·서버·DB 변경 없음.
+- 조리 방법·수치·서버·DB 변경 없음. 배포 기준 `7690808`, 자동 테스트(서버 219 · 클라이언트 294)와 배포 점검 통과.
 
 ### 2026-12-30 · 음식 비주얼 가이드 (`work/food-visual-guide`)
 

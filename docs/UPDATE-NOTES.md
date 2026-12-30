@@ -1,19 +1,19 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2026-12-30 · 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2026-12-30 · 뽀얀 당근 스튜(당근 1개)와 우유빵 질감, 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2026-12-30 · 뽀얀 당근 스튜 · 당근 1개 (`work/milk-bread-texture` · 배포 전)
+### 2026-12-30 · 뽀얀 당근 스튜 · 당근 1개 (`work/milk-bread-texture` → `main` · 실서버 배포)
 
 - 주황색 국물을 유저가 준 사진처럼 뽀얀 우윳빛으로 바꿨다. 버터는 젓는 동안 녹고, 작은 허브 잎이 몇 장 떠 있다. 그릇도 흰 도자기 색으로 맞췄다.
 - 필요한 **호박빛 당근 2개 → 1개**(유저 지시). 두 번째 당근 썰기 단계를 빼서 조리가 7단계에서 6단계가 됐다. 효과와 평가액은 그대로다.
 - 당근은 익을수록 심지와 나이테 무늬가 사라져 고른 주황색이 되고, 썬 모양 그대로 모서리만 둥글어진다. 잘게 썰어도 조각끼리 겹치지 않게 흩어져 뜬다.
 - 가방 아이콘의 국물도 우윳빛으로 바꿨다. [완성 화면](assets/restaurant/stew.jpg)
-- 재료 목록은 서버도 함께 쓰므로 화면과 서버를 같이 배포한다. DB 변경 없음. 수치: [33. 광장 레스토랑](11-season0-balance-and-economy-spec.md#restaurant-balance)
+- 재료 목록은 서버도 함께 쓰므로 화면과 서버를 같이 배포한다. DB 변경 없음. 배포 기준 `f673ccf`, 자동 테스트(서버 219 · 클라이언트 294)와 배포 점검 통과. 수치: [33. 광장 레스토랑](11-season0-balance-and-economy-spec.md#restaurant-balance)
 
-### 2026-12-30 · 우유빵 질감 개선 (`work/milk-bread-texture` · 배포 전)
+### 2026-12-30 · 우유빵 질감 개선 (`work/milk-bread-texture` → `main` · 실서버 배포)
 
 - 우유빵을 실제 우유빵·반죽 사진에 맞춰 다시 만들었다(유저 요청). 반죽은 은은한 광택의 아이보리색이고, 구우면 윗면은 반들거리는 갈색, 옆면은 부드러운 크림색이 된다.
 - 칼집 사이가 둥글게 부풀고, 칼집 속은 매끈한 크림색 속살로 구워진다. 태우면 윗부분부터 짙은 밤색을 거쳐 광택 없는 숯색이 된다.

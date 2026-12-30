@@ -9,7 +9,7 @@ import { Cooking, GOLD, GRILL, SCALES, SHAKER, STEPS, TAU, vertical } from '../s
 const [bread, stew, fish] = RESTAURANT_RECIPES;
 const profile = {
   ...createStarterProfile({ id:'cook', nickname:'셰프', classId:'knight', bio:'', appearance:{} }),
-  level: 30, gold: 1000, wheat: 9, lifeMaterials: { wheat_grain: 2, fresh_milk: 1, amber_carrot: 2, golden_butter: 1, salt: 1, amber_trout: 1, oak_log: 1 },
+  level: 30, gold: 1000, wheat: 9, lifeMaterials: { wheat_grain: 2, fresh_milk: 1, amber_carrot: 1, golden_butter: 1, salt: 1, amber_trout: 1, oak_log: 1 },
 };
 
 test('one serving uses farm and ranch stock, never gathered wheat, gold or quick crafting', () => {
@@ -72,7 +72,8 @@ test('open slots start on the most common fish and wood in the bag and follow th
   assert.equal(plateDish(p,fish.id,{ fish:'oak_log' as never, wood:'oak_log' }),null);
 });
 
-import { ingredient, split, pieceGeometry } from '../src/game/kitchenCuts.ts';
+import * as THREE from 'three';
+import { floating, ingredient, split, pieceGeometry, softPiece } from '../src/game/kitchenCuts.ts';
 
 test('finite diagonal strokes only split touched pieces, with closed cut faces',()=>{
   for (const butter of [true,false]) {
@@ -86,6 +87,42 @@ test('finite diagonal strokes only split touched pieces, with closed cut faces',
       geo.dispose();
     }
   }
+});
+
+/** Volume of a closed mesh, and how round it is: 1 is a ball. */
+function solid(at: THREE.BufferGeometry['attributes'][string], index: THREE.BufferAttribute) {
+  const [a,b,c]=[0,1,2].map(()=>new THREE.Vector3());
+  let volume=0, area=0;
+  for (let i=0;i<index.count;i+=3) {
+    [a,b,c].forEach((v,k)=>v.fromBufferAttribute(at as THREE.BufferAttribute,index.getX(i+k)));
+    volume+=a.dot(b.clone().cross(c))/6;
+    area+=b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
+  }
+  volume=Math.abs(volume);
+  return { volume, round:Math.cbrt(36*Math.PI*volume**2)/area };
+}
+
+test('carrot in the soup keeps to its cut shape, and only its corners wear away',()=>{
+  const pieces=[-0.7,0,0.6].map(vertical).reduce((all,line)=>all.flatMap(p=>split(p,line)),[ingredient(false)]);
+  assert.equal(pieces.length,4);
+  const sizes=pieces.map(piece=>{
+    const {geo,reach}=softPiece(piece);
+    const { position, soft, normal, softNormal, root }=geo.attributes;
+    for (const a of [position,soft,normal,softNormal,root]) assert.ok(a.array.every(Number.isFinite));
+    const [cut,cooked]=[position,soft].map(shape=>solid(shape,geo.index!));
+    // A chunk rounds off; the thin tail has hardly any corners to lose.
+    const chunky=reach.x<1.5*Math.max(reach.y,reach.z);
+    assert.ok(cooked.round>cut.round+(chunky?0.01:-0.005),`${cut.round} to ${cooked.round}`);
+    assert.ok(cooked.volume<cut.volume && cooked.volume>cut.volume*0.7,`${cut.volume} to ${cooked.volume}`);
+    geo.dispose();
+    return Math.max(reach.x,reach.z)*0.6;
+  });
+  const seats=floating(sizes);
+  seats.forEach((p,i)=>{
+    assert.ok(Math.hypot(p.x,p.z)<=0.951-sizes[i]);
+    seats.slice(0,i).forEach((q,j)=>assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>0.7*(sizes[i]+sizes[j])));
+  });
+  assert.deepEqual(floating([0.8]),[{x:0,z:0}]);
 });
 
 function work(s: Cooking, times: number) {
@@ -173,9 +210,9 @@ test('oven holds at full char until removal and preserves the chosen result',()=
   }
 });
 
-test('there is no required count for decorative cuts or either ingredient',()=>{
+test('there is no required count for decorative cuts or for the carrot and butter',()=>{
   const s=new Cooking(stew.id);
-  for(const phase of ['cut','second','butter']) {
+  for(const phase of ['cut','butter']) {
     assert.equal(s.phase,phase);
     s.next();
     advance(s,0.45);
@@ -183,18 +220,19 @@ test('there is no required count for decorative cuts or either ingredient',()=>{
   assert.equal(s.phase,'add');
 });
 
-test('two independent roots, butter, two separate bowls and stirring in either direction',()=>{
+test('one carrot, butter, two separate bowls and stirring in either direction',()=>{
   for (const sign of [-1,1]) {
     const s=new Cooking(stew.id);
-    for (const count of [10,4,3]) {
+    for (const count of [10,3]) {
       assert.ok(s.slicing && s.canNext);
       work(s,count);
       assert.ok(s.canNext);
       s.next();
       advance(s,0.41);
     }
-    assert.deepEqual(s.cuts.map(row=>row.length),[10,4,3]);
+    assert.deepEqual(s.cuts.map(row=>row.length),[10,3]);
     assert.equal(s.phase,'add');
+    assert.equal(s.tender,0);
     work(s,1);
     assert.deepEqual(s.poured,[true,false]);
     work(s,1);
@@ -209,8 +247,10 @@ test('two independent roots, butter, two separate bowls and stirring in either d
     for(let i=0;i<=64;i++) s.stir(Math.cos(i*TAU/32)*0.7,sign*Math.sin(i*TAU/32)*0.7);
     advance(s,0.5);
     assert.equal(s.phase,'simmer');
+    assert.ok(s.tender>0 && s.tender<1);
     finishHeat(s);
-    assert.deepEqual(new Cooking(stew.id).cuts,[[],[],[]]);
+    assert.equal(s.tender,1);
+    assert.deepEqual(new Cooking(stew.id).cuts,[[],[]]);
   }
 });
 

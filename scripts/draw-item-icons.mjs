@@ -60,7 +60,7 @@ const BREAD = ['#6b300f', '#9a4a18', '#c86e26', '#e8953a', '#f7bd62', '#ffe0a0']
 const CRUMB = ['#e2bf7e', '#f2d9a4', '#fff0cc'];
 const BROILED = ['#3c2008', '#6e4218', '#a8722e', '#d49c4a', '#ecc882', '#f8ecca'];
 const CHAR = ['#33170b', '#47210f', '#5c2d14'];
-const STEW = ['#8a3a0c', '#c45a16', '#e8822a', '#f9a94a', '#ffcf7a'];
+const MILKY = ['#c9a869', '#e2c98f', '#f3e2b4', '#fcf3d6'];
 const CERAMIC_GREEN = ['#5f8a72', '#86b096', '#b0d4bc', '#d6eedd', '#f2fbf5'];
 const TEA = ['#5e5216', '#857628', '#ab9c3c', '#cbc060', '#e4dc8c'];
 const CRIMSON = ['#4e0c08', '#7e1a10', '#ae321a', '#d65424', '#f28440'];
@@ -625,7 +625,7 @@ function bowl(s, ware, fill, { cx = 14, rim = 12, rx = 12, ry = 4.2, depth = 9 }
 
 function carrotStew() {
   const s = new Sprite(SIZE, SIZE);
-  bowl(s, CREAM, STEW, { rim: 12 });
+  bowl(s, CREAM, MILKY, { rim: 12 });
   s.fill(BLUE, 0, 0, SIZE, SIZE, (x, y) => {
     const u = (x + 0.5 - 14) / 12;
     return Math.abs(u) < 0.96 && Math.abs(y + 0.5 - (17.5 + Math.sqrt(Math.max(0, 1 - u * u)) * 2.5)) < 0.8 ? 0.7 - u * 0.4 : null;

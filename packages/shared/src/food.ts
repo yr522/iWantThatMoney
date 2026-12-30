@@ -28,7 +28,7 @@ export const RESTAURANT_RECIPES = [
     id: 'food_carrot_stew', name: '당근 스튜', price: 200,
     description: '10분간 최대 체력 +15% · 치명타 +5%',
     atkBonusPct: 0, hpBonusPct: 15, critBonusPct: 5,
-    ingredients: [['amber_carrot', 2], ['golden_butter', 1], ['salt', 1]], choices: [],
+    ingredients: [['amber_carrot', 1], ['golden_butter', 1], ['salt', 1]], choices: [],
   },
   {
     id: 'food_grilled_fish', name: '생선구이', price: 80,

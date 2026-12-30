@@ -3,7 +3,7 @@ import type { IngredientPicks, RestaurantRecipe } from '@moratorium/shared';
 export type DishId = RestaurantRecipe['id'];
 export const STEPS = {
   food_milk_bread: ['pour', 'knead', 'score', 'bake'],
-  food_carrot_stew: ['cut', 'second', 'butter', 'add', 'season', 'stir', 'simmer'],
+  food_carrot_stew: ['cut', 'butter', 'add', 'season', 'stir', 'simmer'],
   food_grilled_fish: ['clean', 'salt', 'grill'],
 } as const;
 export type Step = typeof STEPS[DishId][number];
@@ -12,8 +12,7 @@ export const directions = {
   knead: ['반죽하기', '반죽을 꾹꾹 눌러 한 덩이로 뭉쳐 주세요.', 5],
   score: ['칼집 내기', '원하는 길이와 방향으로 쓱 그어 주세요.', 0],
   bake: ['빵 굽기', '금빛 칸에 닿으면 꺼내세요.', 1],
-  cut: ['당근 ①', '선을 그어 썰고 원하는 만큼 더 썰어 주세요.', 0],
-  second: ['당근 ②', '두 번째 당근도 원하는 방향으로 썰어 주세요.', 0],
+  cut: ['당근 썰기', '선을 그어 썰고 원하는 만큼 더 썰어 주세요.', 0],
   butter: ['버터 썰기', '버터를 원하는 방향으로 썰어 주세요.', 0],
   add: ['재료 넣기', '양쪽 그릇을 하나씩 솥 위로 끌어 주세요.', 2],
   season: ['소금 넣기', '소금통을 솥 위로 끌어 흔들어 톡톡 뿌려 주세요.', 0],
@@ -89,7 +88,8 @@ export class Cooking {
   pouring = -1;
   poured = [false,false];
   marks: Stroke[] = [];
-  cuts: Stroke[][] = [[],[],[]];
+  /** Strokes through the carrot and through the butter. */
+  cuts: Stroke[][] = [[],[]];
   cursor:Point = {x:0,z:0};
   guide:Stroke|null=null;
   /** Cleaning starts with the scales; once they are off, the same knife scores the skin. */
@@ -97,7 +97,12 @@ export class Cooking {
   get cutting() { return this.slicing || this.phase==='score' || (this.phase==='clean' && this.scaled); }
   /** The steps with the salt shaker. */
   get seasoning() { return this.phase==='season' || this.phase==='salt'; }
-  get part() { return this.phase==='cut'?0:this.phase==='second'?1:this.phase==='butter'?2:-1; }
+  get part() { return this.phase==='cut'?0:this.phase==='butter'?1:-1; }
+  /** Tenderness of the carrot, 0 raw to 1 soft: it starts to give while it is stirred. */
+  get tender() {
+    if (this.phase==='stir') return 0.35*Math.min(1,this.count/2);
+    return this.phase==='simmer' ? 0.35+0.65*Math.min(1,this.cooked/GOLD[0]) : 0;
+  }
   get slicing() { return this.part >= 0; }
   get canNext() { return (this.cutting || this.seasoning) && !this.transition; }
   next() {

@@ -29,13 +29,13 @@
 
 ### 2. 당근 스튜
 
-농장 호박당근을 수확한 **호박빛 당근 2개**와 목장 유제품 작업대의 **황금 버터 1개**를 쓴다.
+농장 호박당근을 수확한 **호박빛 당근 1개**, 목장 유제품 작업대의 **황금 버터 1개**, **소금 1개**를 쓴다. 국물은 뽀얀 우윳빛이다.
 
-1. 첫 당근을 원하는 만큼 썰고 **다음**을 누른다. 두 번째도 같은 순서로 썬다. 선분이 닿은 조각만 해당 각도로 완전히 자른다.
+1. 당근을 원하는 만큼 썰고 **다음**을 누른다. 선분이 닿은 조각만 해당 각도로 완전히 자른다.
 2. 버터도 같은 방식으로 썬다.
 3. 솥 양옆의 그릇을 하나씩 솥으로 끌어 올린다. 그릇이 기울면서 재료가 떨어진다. 순서는 자유다.
-4. 국자로 두 바퀴 젓고 **끓이기**를 누른다. 금빛 칸에서 **불에서 내리기**를 누른 뒤 **완성하기**로 담는다.
-5. 두 당근을 썬 개수와 크기는 완성 화면까지 이어진다. 조각 위치는 조리 화면 메모리에만 있고 레시피로 돌아가거나 창을 닫으면 사라진다. 저장 데이터나 서버 요청에 포함하지 않는다.
+4. 국자로 두 바퀴 젓고 **끓이기**를 누른다. 금빛 칸에서 **불에서 내리기**를 누른 뒤 **완성하기**로 담는다. 버터는 젓는 동안 녹고, 당근은 익을수록 심지 무늬가 사라져 고른 주황색이 되며 모서리가 둥글어진다.
+5. 당근을 썬 개수와 크기는 완성 화면까지 이어진다. 조각 위치는 조리 화면 메모리에만 있고 레시피로 돌아가거나 창을 닫으면 사라진다. 저장 데이터나 서버 요청에 포함하지 않는다.
 
 ![당근 썰기](assets/restaurant/cut.jpg)
 ![버터 썰기](assets/restaurant/butter.jpg)
@@ -71,7 +71,7 @@
 ## 개발과 확인
 
 - `npm --workspace=packages/shared run build` 후 `npm run dev:client`로 실행한다. [일반 게임](http://localhost:5173/)에서 광장을 방문하거나 [연습 주방](http://localhost:5173/restaurant-preview.html)에서 각 요리를 10회씩 시험한다. 연습은 메모리에서만 동작하고 새로고침하면 초기화된다. 연습 페이지는 배포 빌드에 들어가지 않는다.
-- [food.ts](../packages/shared/src/food.ts)의 `RESTAURANT_RECIPES`가 재료·이름·효과·평가액의 기준이다. 상점과 즉시 제작은 기존 3종만 보인다. [restaurantGame.ts](../apps/client/src/game/restaurantGame.ts)는 단계와 입력, [restaurantScene.ts](../apps/client/src/game/restaurantScene.ts)는 도구와 음식의 움직임을 담당한다. 우유빵의 모양·칼집·구움색은 [kitchenBread.ts](../apps/client/src/game/kitchenBread.ts)에 있다. 질감에는 기포, 구멍, 점무늬를 넣지 않는다.
+- [food.ts](../packages/shared/src/food.ts)의 `RESTAURANT_RECIPES`가 재료·이름·효과·평가액의 기준이다. 상점과 즉시 제작은 기존 3종만 보인다. [restaurantGame.ts](../apps/client/src/game/restaurantGame.ts)는 단계와 입력, [restaurantScene.ts](../apps/client/src/game/restaurantScene.ts)는 도구와 음식의 움직임을 담당한다. 우유빵의 모양·칼집·구움색은 [kitchenBread.ts](../apps/client/src/game/kitchenBread.ts)에 있다. 뽀얀 국물과 익으며 둥글어지는 당근은 [kitchenSoup.ts](../apps/client/src/game/kitchenSoup.ts)에 있다. 질감에는 기포, 구멍, 점무늬를 넣지 않는다.
 - "아무 생선", "아무 목재" 같은 칸은 `food.ts`의 `INGREDIENT_GROUPS`(흔한 것부터 희귀한 순서)와 레시피의 `choices`로 정한다. 새 생선이나 목재는 이 목록에 넣고, 생선은 [kitchenFish.ts](../apps/client/src/game/kitchenFish.ts)에 생김새를, 목재는 [kitchenGrill.ts](../apps/client/src/game/kitchenGrill.ts)의 `WOODS`에 나무껍질과 불빛을 더한다. 드롭다운은 [IngredientSelect.tsx](../apps/client/src/components/IngredientSelect.tsx)다.
 - [kitchenScene.ts](../apps/client/src/game/kitchenScene.ts)는 유제품 작업대와 주방이 같이 쓰는 방, 조명, 카메라, 불꽃, 손, 도구, 도마와 완성 연출을 관리한다. [RestaurantModal.tsx](../apps/client/src/components/RestaurantModal.tsx)는 메뉴와 조작을 연결한다.
 - [광장 지도 v2](24-plaza-25d.md)와 서버를 함께 반영한다. 건물 위치는 (5.95, 5.95), 충돌 중심은 (595, 595)다. 원본 PNG를 바꾸면 `npm run images -- maps/town/bld-restaurant`를 실행하고 결과의 종횡비를 확인한다.

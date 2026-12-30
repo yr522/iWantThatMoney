@@ -7,7 +7,7 @@ import { hash2 } from './fieldTiles';
 import { KitchenFish } from './kitchenFish';
 import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
 import { Cooking, GOLD, SCALES, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
-import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
+import { KitchenBread, groove, sample } from './kitchenBread';
 
 const V = THREE.Vector3;
 const footRadius = 0.56, boardSurface = 0.19;
@@ -18,15 +18,8 @@ const served = { pos: new V(0, 5, 4.5), look: new V(0, 0.45, 0) };
 // Low enough to see the wood burning under the grate, high enough to see the whole fish on it.
 const grillView = { pos: new V(0, 4.5, 6.3), look: new V(0, 0.92, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
-const milk = new THREE.Color('#fff0c6');
 // Seen from above, a tall dish looks set back on its board, so the finished one stands a little towards the player.
 const servedForward = 0.6;
-function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
-  // Fade the lit dough into the painted glaze as the heat rises.
-  material.color.copy(milk).multiplyScalar(1 - amount);
-  material.emissive.setScalar(amount);
-  material.userData.burn.value=burn;
-}
 /** Salt clumps: how many can fall at once, grains in each, and the broth they melt into. */
 const FLAKES = 40;
 const SALT_CLUMPS = 6, SALT_GRAINS = 12, BROTH_TOP = 1.18, SALT_FALL = 9;
@@ -55,12 +48,9 @@ export class RestaurantScene extends KitchenScene {
   }));
   private readonly jug = this.buildJug();
   private readonly stream = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.082, 0.068, 1, 10)), this.own(new THREE.MeshBasicMaterial({ color: '#fffdf2' })));
-  private readonly baseCrust=this.own(paintCrust());
-  private readonly crust=this.own(paintCrust());
-  private readonly dough=this.own(paintCrust());
-  private readonly drawScore=scoreMaps(this.baseCrust,this.dough,this.crust);
   private readonly line=new THREE.Line(this.own(new THREE.BufferGeometry().setFromPoints([new V(),new V()])),this.own(new THREE.LineBasicMaterial({color:'#fff9a6',depthTest:false,transparent:true})));
-  private readonly loaf = this.bread();
+  private readonly bread = this.own(new KitchenBread());
+  private readonly loaf = this.bread.loaf(this.pbrMaterial({ reflect: 0.5 }));
   private readonly oven = this.brickOven();
   private readonly pot = this.buildPot();
   private readonly spoon = this.buildSpoon();
@@ -75,7 +65,7 @@ export class RestaurantScene extends KitchenScene {
   private readonly soup = this.broth();
   private readonly bowls=[this.bowl(-1),this.bowl(1)];
   private readonly served=this.broth();
-  private readonly platedLoaf=this.bread();
+  private readonly platedLoaf=this.bread.loaf(this.pbrMaterial({ reflect: 0.5 }));
   private readonly peel=this.block(3.06,0.1,2.06,this.pbrMaterial({map:this.woodTile(['#a95c27','#bd7134','#d28641'],14),roughness:0.66}));
   private readonly breadPlate = this.board();
   private readonly soupPlate = this.board();
@@ -101,9 +91,7 @@ export class RestaurantScene extends KitchenScene {
     super(host);
     this.puddle.rotation.x = -Math.PI/2;
     this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, this.peel, this.shaker);
-    const baked = this.platedLoaf;
-    brown(baked.material, 1);
-    this.breadPlate.add(this.food(0.2, baked));
+    this.breadPlate.add(this.food(0.2, this.platedLoaf));
     const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#fff0d2',roughness:0.3,reflect:0.45}),48);
     const stripe = this.ringShape(1.17, 0.035, this.pbrMaterial({color:'#3876a8',roughness:0.28,reflect:0.45}));
     stripe.rotation.x = Math.PI / 2;
@@ -292,42 +280,6 @@ export class RestaurantScene extends KitchenScene {
     contact.renderOrder=1;
     heap.add(contact);
     return here(heap,0,0.2,0);
-  }
-
-  /** A domed loaf with freehand scores that follow the crust instead of floating above it. */
-  private bread() {
-    const geo = new THREE.SphereGeometry(1, 56, 28);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      crustUV(geo, i, pos.getX(i), y, pos.getZ(i));
-      pos.setXYZ(i, 1.42 * pos.getX(i), 0.26 + y * (y < 0 ? 0.26 : 0.83), 0.9 * pos.getZ(i));
-    }
-    geo.computeVertexNormals();
-    const loaf = this.smooth(geo, p => p.y, '#b57745', '#fff7d7');
-    // Colour burn in approximate display space, using the existing crust sample.
-    const burn = loaf.material.userData.burn = {value:0};
-    loaf.material.onBeforeCompile = shader => {
-      shader.uniforms.uBurn = burn;
-      shader.fragmentShader = 'uniform float uBurn;\n' + shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        if (uBurn > 0.0) {
-          vec3 crust = sqrt(totalEmissiveRadiance);
-          float heat = smoothstep(0.0, 1.0, uBurn);
-          vec3 blend = mix(vec3(1.0), vec3(0.17, 0.05, 0.08), heat);
-          vec3 toasted = max(vec3(0.0), 1.0 - (1.0 - crust) / blend);
-          // Keep the shadows chestnut instead of clipping to saturated red.
-          toasted = mix(toasted, toasted.r * vec3(0.64, 0.31, 0.14), smoothstep(0.0, 0.58, heat)*0.82);
-          vec3 coal = vec3(0.043, 0.031, 0.037) + crust * vec3(0.105, 0.074, 0.062);
-          vec3 baked = mix(toasted, coal, smoothstep(0.26, 1.0, uBurn));
-          totalEmissiveRadiance = baked * baked;
-        }`
-      );
-    };
-    loaf.material.emissiveMap = this.crust;
-    loaf.material.map=this.dough;
-    return loaf;
   }
 
   private brickOven() {
@@ -577,38 +529,6 @@ export class RestaurantScene extends KitchenScene {
     return blade;
   }
 
-  private drawn?:Stroke[];
-  private strokes=0;
-  private shapeBread(marks:Stroke[]) {
-    if(this.drawn===marks && this.strokes===marks.length) return;
-    const reset=this.drawn!==marks;
-    if (reset) {
-      this.drawn=marks;
-      this.strokes=0;
-      this.drawScore();
-    }
-    const added=marks.slice(this.strokes);
-    for(const line of added) this.drawScore(line);
-    this.strokes=marks.length;
-    for(const loaf of [this.loaf,this.platedLoaf]) {
-      const geo=loaf.geometry,pos=geo.attributes.position;
-      const original=geo.userData.original ??= pos.clone();
-      for(let i=0;i<pos.count;i++) {
-        const x=original.getX(i),y=original.getY(i),z=original.getZ(i);
-        let rise=reset?0:pos.getY(i)-y;
-        for(const line of added) {
-          const d=groove(x,z,line);
-          if (d<0) rise=Math.min(0,rise,0.68*d);
-          else if (rise>=0) rise=Math.max(rise,0.06*Math.max(0,1-Math.abs(d-0.088)/0.12)*clamp01((y-0.35)*3));
-        }
-        pos.setY(i,y+rise);
-      }
-      pos.needsUpdate=true;
-      geo.computeVertexNormals();
-      geo.computeBoundingSphere();
-    }
-  }
-
   point(clientX: number, clientY: number) {
     this.aim(clientX,clientY);
     return this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0), -1.18), new V());
@@ -649,17 +569,15 @@ export class RestaurantScene extends KitchenScene {
     this.seams.forEach((lines,i)=>{lines.visible=work && s.part===i && s.count>0;});
     if (grilled) {
       if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
-      this.drawn=undefined;
       this.showFish(s,preview,work);
     }
     else if (!bread) {
-      this.drawn=undefined;
       this.arrange(s,preview,work,time);
     }
     else {
       if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
-      this.shapeBread(preview?sample:s.marks);
-      if (!work) brown(this.platedLoaf.material,preview?1:clamp01(s.heat/GOLD[0]),preview?0:s.burn);
+      this.bread.follow(preview?sample:s.marks);
+      if (!work) this.bread.bake(this.platedLoaf,preview?1:clamp01(s.heat/GOLD[0]),preview?0:s.burn);
     }
     const cloud = bread && s.ready && work ? Math.max(0,1-s.elapsed/1.4):0;
     const hot = work && (s.phase==='stir'||s.phase==='simmer');
@@ -831,7 +749,7 @@ export class RestaurantScene extends KitchenScene {
     this.peel.visible=bake;
     here(this.peel,0,0.235,shift);
     this.loaf.scale.set(0.8+0.2*knead+squeeze,(0.54+0.46*knead-squeeze)*(bake?0.82+browning*0.25:1),1+squeeze*0.5);
-    brown(this.loaf.material,bake?browning:0,bake?s.burn:0);
+    this.bread.bake(this.loaf,bake?browning:0,bake?s.burn:0);
     this.line.visible=!!s.guide;
     if(s.guide) {
       const {a,b}=s.guide;

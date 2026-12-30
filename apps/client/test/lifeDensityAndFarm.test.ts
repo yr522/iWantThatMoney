@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { existsSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
 import {
   FARM_CROPS, FARM_CROP_IDS, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TOTAL_WORLD_PLOTS,
@@ -153,6 +154,10 @@ describe('farming licence effects', () => {
 });
 
 describe('licence milestones', () => {
+  it('has a picture for every licence', () => {
+    assert.deepEqual(LIFE_SKILL_IDS.filter((id) => !existsSync(new URL(`../public/assets/ui/my-info/${id}.webp`, import.meta.url))), []);
+  });
+
   it('lists Lv.1/5/10/15/20/25/30 with promotions at 10, 20, 30', () => {
     for (const skill of LIFE_SKILL_IDS) {
       const rows = LIFE_LICENSE_MILESTONES[skill];

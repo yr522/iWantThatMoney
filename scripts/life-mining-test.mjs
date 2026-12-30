@@ -155,16 +155,16 @@ check('normalizeLifeProfile clamps level/exp and strips bogus materials', () => 
 check('an old shared life level starts the four licences of that time; a missing licence of a new save starts at Lv.1', () => {
   assert.deepEqual(getLifeLicenses({}), Object.fromEntries(LIFE_SKILL_IDS.map((id) => [id, { level: 1, exp: 0 }])));
   const old = normalizeLifeProfile({ lifeLevel: 7, lifeExp: 40 });
-  for (const id of LIFE_SKILL_IDS) assert.deepEqual(old.lifeLicenses[id], id === 'ranching' ? { level: 1, exp: 0 } : { level: 7, exp: 40 });
+  for (const id of LIFE_SKILL_IDS) assert.deepEqual(old.lifeLicenses[id], ['ranching', 'cooking'].includes(id) ? { level: 1, exp: 0 } : { level: 7, exp: 40 });
   // Once split, the old fields never touch the licences again.
   const split = normalizeLifeProfile({ lifeLevel: 20, lifeExp: 5, lifeLicenses: { mining: { level: 3, exp: 1 } } });
-  assert.deepEqual(split.lifeLicenses, { mining: { level: 3, exp: 1 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 }, ranching: { level: 1, exp: 0 } });
+  assert.deepEqual(split.lifeLicenses, { mining: { level: 3, exp: 1 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 }, ranching: { level: 1, exp: 0 }, cooking: { level: 1, exp: 0 } });
   assert.deepEqual(normalizeLifeProfile(split), split, 'idempotent');
 });
 
 check('licences are clamped and unknown skills are dropped', () => {
-  const l = getLifeLicenses({ lifeLicenses: { mining: { level: 99, exp: 5 }, logging: { level: 2, exp: 1e9 }, farming: { level: 'x', exp: -4 }, fishing: null, cooking: { level: 9, exp: 9 } } });
-  assert.deepEqual(l, { mining: { level: LIFE_MAX_LEVEL, exp: 0 }, logging: { level: 2, exp: maxLifeExpForLevel(2) - 1 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 }, ranching: { level: 1, exp: 0 } });
+  const l = getLifeLicenses({ lifeLicenses: { mining: { level: 99, exp: 5 }, logging: { level: 2, exp: 1e9 }, farming: { level: 'x', exp: -4 }, fishing: null, juggling: { level: 9, exp: 9 } } });
+  assert.deepEqual(l, { mining: { level: LIFE_MAX_LEVEL, exp: 0 }, logging: { level: 2, exp: maxLifeExpForLevel(2) - 1 }, farming: { level: 1, exp: 0 }, fishing: { level: 1, exp: 0 }, ranching: { level: 1, exp: 0 }, cooking: { level: 1, exp: 0 } });
 });
 
 check('EXP raises only its own licence and does not change the input', () => {

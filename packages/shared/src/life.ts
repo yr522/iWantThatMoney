@@ -33,7 +33,7 @@ export function maxLifeExpForLevel(lv: number): number {
 
 // ───────────────────────── Licences (one level per life skill) ─────────────────────────
 
-export const LIFE_SKILL_IDS = ['mining', 'logging', 'farming', 'fishing', 'ranching'] as const;
+export const LIFE_SKILL_IDS = ['mining', 'logging', 'farming', 'fishing', 'ranching', 'cooking'] as const;
 export type LifeSkillId = (typeof LIFE_SKILL_IDS)[number];
 /** The licences that grew out of the one shared life level. Later ones start at Lv.1 for everybody. */
 const SHARED_LEVEL_SKILLS: readonly LifeSkillId[] = ['mining', 'logging', 'farming', 'fishing'];
@@ -50,6 +50,7 @@ export const LIFE_SKILLS: Record<LifeSkillId, { id: LifeSkillId; name: string; l
   farming: { id: 'farming', name: '농사', license: '농사 면허' },
   fishing: { id: 'fishing', name: '낚시', license: '낚시 면허' },
   ranching: { id: 'ranching', name: '목축', license: '목축 면허' },
+  cooking: { id: 'cooking', name: '요리', license: '요리 면허' },
 };
 
 /** Licence grades are a name for a level range; they change no number. Highest first. */
@@ -700,7 +701,8 @@ export function lifeLicenseEffectText(skill: LifeSkillId, level: number): string
     case 'fishing':
       return `희귀 이상 ${pct1(rareCatchChance(level))} · 비단잉어 ${pct1(bestCatchChance(level))}`;
     case 'ranching':
-      // Levels are kept but change nothing yet (docs/35 §6).
+    case 'cooking':
+      // Levels are kept but change nothing yet (docs/28 §1, docs/35 §6).
       return '레벨 효과 준비 중';
   }
 }
@@ -729,6 +731,7 @@ const MILESTONE_TITLES: Record<LifeSkillId, readonly string[]> = {
   farming: ['볕나루의 새내기 농부', '흙결을 읽는 이', '볕나루의 정식 농부', '황금 이랑의 경작자', '옥토를 일구는 장인', '풍년을 부르는 손', '솔라리스의 들녘 명장'],
   fishing: ['강가의 초보꾼', '물결을 읽는 이', '강나루의 낚시꾼', '깊은 물목의 낚시꾼', '물길의 장인', '비단잉어를 좇는 자', '솔라리스 낚시 명장'],
   ranching: ['목장의 새 일손', '울음소리를 듣는 이', '구름마루의 목동', '초원의 길잡이', '무리를 이끄는 손', '바람과 걷는 목자', '솔라리스 목축 명장'],
+  cooking: ['주방의 새 일손', '불을 살피는 이', '광장의 정식 요리사', '간을 맞추는 이', '주방의 장인', '맛을 전하는 손', '솔라리스 요리 명장'],
 };
 
 /** Farming rows pick the numbers that moved most at that step (docs/31 §2-2). */
@@ -760,6 +763,7 @@ export const LIFE_LICENSE_MILESTONES: Record<LifeSkillId, readonly LifeLicenseMi
   farming: milestonesOf('farming'),
   fishing: milestonesOf('fishing'),
   ranching: milestonesOf('ranching'),
+  cooking: milestonesOf('cooking'),
 };
 
 export const LIFE_LICENSE_MASTER_NOTES: Record<LifeSkillId, { title: string; ledgerTitle: string; motto: string; masterNote: string }> = {
@@ -782,6 +786,10 @@ export const LIFE_LICENSE_MASTER_NOTES: Record<LifeSkillId, { title: string; led
   ranching: {
     title: '솔라리스 목축 명장', ledgerTitle: '목축 인가 기록', motto: '먼저 배부른 것은 언제나 짐승이다.',
     masterNote: '구름마루의 짐승들은 그대의 발소리를 알아듣고 울타리 끝까지 마중을 나온다.',
+  },
+  cooking: {
+    title: '솔라리스 요리 명장', ledgerTitle: '요리 인가 기록', motto: '좋은 한 끼는 서두르지 않는다.',
+    masterNote: '광장에 저녁 냄새가 번지면 사람들은 그대의 주방부터 떠올린다.',
   },
 };
 

@@ -2178,81 +2178,69 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  const LEAD_DARK = '#0a071e';
-  const LEAD_MID = '#171138';
+  const LEAD_BLACK = '#020108';
 
-  // Jewel-like Sainte-Chapelle / Gothic stained-glass palette
+  // Rich Sainte-Chapelle stained-glass jewel palette: balanced royal violet, vivid magenta, deep sapphire, aqua-cyan accents
   const JEWELS = [
-    { base: '#2563eb', hi: '#93c5fd' }, // royal cobalt
-    { base: '#38bdf8', hi: '#e0f2fe' }, // luminous aqua cyan
-    { base: '#7c3aed', hi: '#ddd6fe' }, // vivid violet
-    { base: '#d946ef', hi: '#fbcfe8' }, // dreamy magenta
-    { base: '#3b82f6', hi: '#bae6fd' }, // sapphire sky
-    { base: '#a855f7', hi: '#f5d0fe' }, // orchid amethyst
-    { base: '#ec4899', hi: '#fce7f3' }, // rose fuchsia
-    { base: '#0ea5e9', hi: '#cffafe' }, // cathedral cyan
+    { base: '#6d28d9', hi: '#c4b5fd' }, // royal violet
+    { base: '#c026d3', hi: '#f5d0fe' }, // vivid magenta-orchid
+    { base: '#1d4ed8', hi: '#93c5fd' }, // deep sapphire blue
+    { base: '#db2777', hi: '#fbcfe8' }, // rose fuchsia pink
+    { base: '#0284c7', hi: '#7dd3fc' }, // cathedral cyan accent
+    { base: '#7e22ce', hi: '#e9d5ff' }, // deep amethyst
+    { base: '#2563eb', hi: '#bfdbfe' }, // cobalt blue
+    { base: '#e879f9', hi: '#fae8ff' }, // luminous pink-violet
   ] as const;
 
   const jewelFill = (x: number, y: number, r: number, idx: number) => {
     const j = JEWELS[((idx % JEWELS.length) + JEWELS.length) % JEWELS.length];
-    const g = ctx.createRadialGradient(x, y, r * 0.08, x, y, Math.max(2, r));
+    const g = ctx.createRadialGradient(x, y, r * 0.06, x, y, Math.max(2, r));
     g.addColorStop(0.0, j.hi);
-    g.addColorStop(0.45, j.base);
-    g.addColorStop(1.0, '#1c144a');
+    g.addColorStop(0.42, j.base);
+    g.addColorStop(0.88, '#140c36');
+    g.addColorStop(1.0, LEAD_BLACK);
     return g;
   };
 
-  // --- Base dark cathedral stone & lead medallion disc ---
+  // --- Base pure black cathedral stone & lead medallion disc ---
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, TAU);
-  ctx.fillStyle = LEAD_DARK;
+  ctx.fillStyle = LEAD_BLACK;
   ctx.fill();
   ctx.restore();
 
-  // Subtle radial stained-glass ambient underglow inside the disc
-  const baseGlow = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, R * 0.98);
-  baseGlow.addColorStop(0.0, 'rgba(217, 70, 239, 0.32)');
-  baseGlow.addColorStop(0.32, 'rgba(124, 58, 237, 0.28)');
-  baseGlow.addColorStop(0.68, 'rgba(37, 99, 235, 0.30)');
-  baseGlow.addColorStop(0.95, 'rgba(15, 23, 66, 0.45)');
-  baseGlow.addColorStop(1.0, 'rgba(10, 7, 30, 0.95)');
-  ctx.fillStyle = baseGlow;
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.98, 0, TAU);
-  ctx.fill();
-
-  // --- Ring 5 (Outermost): 48 jewel border tiles (0.895R .. 0.975R) ---
+  // --- Ring 5 (Outermost): 48 jewel border tiles (0.892R .. 0.962R) ---
   const outerCount = 48;
-  const rOutIn = R * 0.895;
-  const rOutOut = R * 0.972;
+  const rOutIn = R * 0.892;
+  const rOutOut = R * 0.962;
   for (let i = 0; i < outerCount; i++) {
-    const a0 = (i / outerCount) * TAU + 0.008;
-    const a1 = ((i + 1) / outerCount) * TAU - 0.008;
+    const a0 = (i / outerCount) * TAU + 0.014;
+    const a1 = ((i + 1) / outerCount) * TAU - 0.014;
     const am = (a0 + a1) * 0.5;
     const rm = (rOutIn + rOutOut) * 0.5;
     ctx.beginPath();
     ctx.arc(cx, cy, rOutOut, a0, a1);
     ctx.arc(cx, cy, rOutIn, a1, a0, true);
     ctx.closePath();
-    ctx.fillStyle = jewelFill(cx + Math.cos(am) * rm, cy + Math.sin(am) * rm, 26, i * 3 + (i % 2));
+    ctx.fillStyle = jewelFill(cx + Math.cos(am) * rm, cy + Math.sin(am) * rm, 24, i * 3 + (i % 2));
     ctx.fill();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 5.0;
     ctx.stroke();
   }
 
   // --- Ring 4: 12 Grand Gothic Trefoil Medallions (0.615R .. 0.885R) + spandrel jewels ---
   const sectorCount = 12;
   const medCenterR = R * 0.752;
-  const medRad = R * 0.128;
+  const medRad = R * 0.124;
 
   // Spandrel jewels tucked cleanly between the 12 outer medallions
   for (let i = 0; i < sectorCount; i++) {
     const a = ((i + 0.5) / sectorCount) * TAU;
     for (const [rr, sz, cIdx] of [
-      [R * 0.835, 22, i * 2 + 1],
-      [R * 0.655, 19, i * 2 + 3],
+      [R * 0.835, 20, i * 2 + 1],
+      [R * 0.655, 17, i * 2 + 3],
     ] as const) {
       const sx = cx + Math.cos(a) * rr;
       const sy = cy + Math.sin(a) * rr;
@@ -2264,10 +2252,10 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
       ctx.quadraticCurveTo(0, sz * 0.65, -sz, 0);
       ctx.quadraticCurveTo(0, -sz * 0.65, sz, 0);
       ctx.closePath();
-      ctx.fillStyle = jewelFill(0, 0, sz * 1.15, cIdx);
+      ctx.fillStyle = jewelFill(0, 0, sz * 1.1, cIdx);
       ctx.fill();
-      ctx.strokeStyle = LEAD_DARK;
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = LEAD_BLACK;
+      ctx.lineWidth = 5.2;
       ctx.stroke();
       ctx.restore();
     }
@@ -2283,16 +2271,10 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
     ctx.translate(mx, my);
     ctx.rotate(a);
 
-    // Outer dark stone bezel of medallion
+    // Thick black stone bezel of medallion
     ctx.beginPath();
-    ctx.arc(0, 0, medRad + 4, 0, TAU);
-    ctx.fillStyle = LEAD_DARK;
-    ctx.fill();
-
-    // Luminous backdrop inside medallion
-    ctx.beginPath();
-    ctx.arc(0, 0, medRad - 2, 0, TAU);
-    ctx.fillStyle = jewelFill(0, 0, medRad * 1.1, i * 2);
+    ctx.arc(0, 0, medRad + 5, 0, TAU);
+    ctx.fillStyle = LEAD_BLACK;
     ctx.fill();
 
     // 6-sector leaded glass grid inside medallion
@@ -2302,12 +2284,12 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
       const km = (ka0 + ka1) * 0.5;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, medRad - 3, ka0, ka1);
+      ctx.arc(0, 0, medRad - 4, ka0, ka1);
       ctx.closePath();
-      ctx.fillStyle = jewelFill(Math.cos(km) * medRad * 0.52, Math.sin(km) * medRad * 0.52, medRad * 0.55, i + k * 2 + 1);
+      ctx.fillStyle = jewelFill(Math.cos(km) * medRad * 0.52, Math.sin(km) * medRad * 0.52, medRad * 0.54, i + k * 2 + 1);
       ctx.fill();
-      ctx.strokeStyle = LEAD_DARK;
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = LEAD_BLACK;
+      ctx.lineWidth = 4.2;
       ctx.stroke();
     }
 
@@ -2316,36 +2298,36 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
       const pa = (p / 3) * TAU;
       const lx = Math.cos(pa) * medRad * 0.42;
       const ly = Math.sin(pa) * medRad * 0.42;
-      const lr = medRad * 0.36;
+      const lr = medRad * 0.34;
       ctx.beginPath();
       ctx.arc(lx, ly, lr, 0, TAU);
-      ctx.fillStyle = jewelFill(lx, ly, lr * 1.15, i * 3 + p * 2 + 1);
+      ctx.fillStyle = jewelFill(lx, ly, lr * 1.1, i * 3 + p * 2 + 1);
       ctx.fill();
-      ctx.strokeStyle = LEAD_DARK;
-      ctx.lineWidth = 3.4;
+      ctx.strokeStyle = LEAD_BLACK;
+      ctx.lineWidth = 5.2;
       ctx.stroke();
 
       // Tiny glowing diamond inside each lobe
       ctx.beginPath();
-      ctx.arc(lx, ly, lr * 0.36, 0, TAU);
-      ctx.fillStyle = p === 0 ? '#e0f2fe' : '#f5d0fe';
+      ctx.arc(lx, ly, lr * 0.32, 0, TAU);
+      ctx.fillStyle = p === 0 ? '#bae6fd' : '#f5d0fe';
       ctx.fill();
     }
 
     // Medallion center jewel
     ctx.beginPath();
-    ctx.arc(0, 0, medRad * 0.22, 0, TAU);
+    ctx.arc(0, 0, medRad * 0.21, 0, TAU);
     ctx.fillStyle = i % 2 === 0 ? '#e0f2fe' : '#fbcfe8';
     ctx.fill();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 3.0;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
-    // Crisp outer lead ring around medallion
+    // Crisp thick black outer lead ring around medallion
     ctx.beginPath();
     ctx.arc(0, 0, medRad, 0, TAU);
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 9.0;
     ctx.stroke();
     ctx.restore();
   }
@@ -2360,28 +2342,26 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
     ctx.translate(lx, ly);
     ctx.rotate(a);
     ctx.beginPath();
-    ctx.ellipse(0, 0, 16, 22, 0, 0, TAU);
-    ctx.fillStyle = jewelFill(0, 0, 24, i * 2 + 3);
+    ctx.ellipse(0, 0, 15, 20, 0, 0, TAU);
+    ctx.fillStyle = jewelFill(0, 0, 22, i * 2 + 3);
     ctx.fill();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 3.6;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 5.2;
     ctx.stroke();
     ctx.restore();
   }
 
   // --- Ring 2: 12 Radiant Gothic Lancet Arch Petals (0.165R .. 0.535R) ---
-  // Each petal has Sainte-Chapelle-style leaded glass mosaic panes + crowning rose oculus
   for (let i = 0; i < sectorCount; i++) {
     const a = (i / sectorCount) * TAU;
-    const halfAng = (TAU / sectorCount) * 0.44;
-    const r0 = R * 0.165;
-    const r1 = R * 0.532;
+    const halfAng = (TAU / sectorCount) * 0.42;
+    const r0 = R * 0.168;
+    const r1 = R * 0.528;
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(a);
 
-    // Pointed gothic lancet arch clip path
     const traceLancet = () => {
       ctx.beginPath();
       ctx.moveTo(r0 * Math.cos(-halfAng * 0.85), r0 * Math.sin(-halfAng * 0.85));
@@ -2406,19 +2386,19 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
         const yOff = side * tm * halfAng * 0.46;
         ctx.beginPath();
         ctx.rect(tr0, side < 0 ? -r1 * 0.4 : 0, tr1 - tr0, r1 * 0.4);
-        // Inner tiers lean magenta/violet, outer tiers bloom vivid aqua-cyan/cobalt (matching ref #2!)
-        const colorIdx = tr === 0 ? (i % 2 === 0 ? 3 : 6) : tr === 1 ? (i % 2 === 0 ? 2 : 5) : tr === 2 ? (i % 2 === 0 ? 0 : 1) : (i % 2 === 0 ? 1 : 4);
-        ctx.fillStyle = jewelFill(tm, yOff, (tr1 - tr0) * 0.95, colorIdx);
+        // Inner tiers rich magenta/violet, outer tiers deep sapphire + cyan accent (matching Sainte-Chapelle ref)
+        const colorIdx = tr === 0 ? (i % 2 === 0 ? 1 : 3) : tr === 1 ? (i % 2 === 0 ? 0 : 5) : tr === 2 ? (i % 2 === 0 ? 2 : 6) : (i % 2 === 0 ? 4 : 1);
+        ctx.fillStyle = jewelFill(tm, yOff, (tr1 - tr0) * 0.92, colorIdx);
         ctx.fill();
-        ctx.strokeStyle = LEAD_DARK;
-        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = LEAD_BLACK;
+        ctx.lineWidth = 4.4;
         ctx.stroke();
       }
     }
 
-    // Subtle gothic lattice diagonal lead lines inside each lancet
-    ctx.strokeStyle = 'rgba(10, 7, 30, 0.72)';
-    ctx.lineWidth = 2.0;
+    // Crisp gothic lattice diagonal black lead lines inside each lancet
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 3.2;
     for (let d = 0; d < 4; d++) {
       const rr = r0 + ((r1 - r0) * (d + 0.5)) / 4;
       ctx.beginPath();
@@ -2432,23 +2412,18 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
     // Bright pointed tip oculus near top of each gothic arch
     const tipX = r1 * 0.855;
     ctx.beginPath();
-    ctx.arc(tipX, 0, 15, 0, TAU);
-    ctx.fillStyle = i % 3 === 0 ? '#e0f2fe' : i % 3 === 1 ? '#fbcfe8' : '#bae6fd';
+    ctx.arc(tipX, 0, 14, 0, TAU);
+    ctx.fillStyle = i % 3 === 0 ? '#bae6fd' : i % 3 === 1 ? '#fbcfe8' : '#ddd6fe';
     ctx.fill();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 3.0;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 4.6;
     ctx.stroke();
     ctx.restore();
 
-    // Heavy carved stone & lead frame around each lancet arch
+    // Heavy pure black stone & lead frame around each lancet arch
     traceLancet();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 6.0;
-    ctx.stroke();
-
-    // Inner bevel highlight along stone rib
-    ctx.strokeStyle = LEAD_MID;
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 10.5;
     ctx.stroke();
 
     ctx.restore();
@@ -2457,8 +2432,8 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
   // --- Ring 1 (Core): 12-petal Cathedral Center Rosette (0 .. 0.165R) ---
   const coreR = R * 0.165;
   ctx.beginPath();
-  ctx.arc(cx, cy, coreR + 4, 0, TAU);
-  ctx.fillStyle = LEAD_DARK;
+  ctx.arc(cx, cy, coreR + 6, 0, TAU);
+  ctx.fillStyle = LEAD_BLACK;
   ctx.fill();
 
   for (let i = 0; i < 12; i++) {
@@ -2468,42 +2443,42 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
     ctx.rotate(a);
     ctx.beginPath();
     ctx.moveTo(10, 0);
-    ctx.quadraticCurveTo(coreR * 0.55, -18, coreR * 0.94, 0);
-    ctx.quadraticCurveTo(coreR * 0.55, 18, 10, 0);
+    ctx.quadraticCurveTo(coreR * 0.55, -17, coreR * 0.92, 0);
+    ctx.quadraticCurveTo(coreR * 0.55, 17, 10, 0);
     ctx.closePath();
-    ctx.fillStyle = jewelFill(coreR * 0.54, 0, coreR * 0.45, i % 3 === 0 ? 3 : i % 3 === 1 ? 1 : 2);
+    ctx.fillStyle = jewelFill(coreR * 0.54, 0, coreR * 0.44, i % 3 === 0 ? 1 : i % 3 === 1 ? 4 : 0);
     ctx.fill();
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = LEAD_BLACK;
+    ctx.lineWidth = 4.5;
     ctx.stroke();
     ctx.restore();
   }
 
   // Luminous center sunburst core
-  const centerCore = ctx.createRadialGradient(cx, cy, 2, cx, cy, coreR * 0.40);
+  const centerCore = ctx.createRadialGradient(cx, cy, 2, cx, cy, coreR * 0.38);
   centerCore.addColorStop(0.0, '#ffffff');
   centerCore.addColorStop(0.42, '#f5d0fe');
   centerCore.addColorStop(0.78, '#7c3aed');
-  centerCore.addColorStop(1.0, LEAD_DARK);
+  centerCore.addColorStop(1.0, LEAD_BLACK);
   ctx.fillStyle = centerCore;
   ctx.beginPath();
-  ctx.arc(cx, cy, coreR * 0.40, 0, TAU);
+  ctx.arc(cx, cy, coreR * 0.38, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = LEAD_DARK;
-  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = LEAD_BLACK;
+  ctx.lineWidth = 5.5;
   ctx.stroke();
 
-  // Concentric structural stone tracery rings uniting the entire Rose Window
+  // Heavy pure-black concentric structural stone tracery rings uniting the entire Rose Window
   for (const [rr, lw] of [
-    [R * 0.985, 8],
-    [R * 0.892, 6.5],
-    [R * 0.614, 6.0],
-    [R * 0.534, 6.5],
-    [R * 0.168, 5.5],
+    [R * 0.978, 16.0],
+    [R * 0.890, 11.5],
+    [R * 0.614, 10.5],
+    [R * 0.532, 11.5],
+    [R * 0.168, 9.5],
   ] as const) {
     ctx.beginPath();
     ctx.arc(cx, cy, rr, 0, TAU);
-    ctx.strokeStyle = LEAD_DARK;
+    ctx.strokeStyle = LEAD_BLACK;
     ctx.lineWidth = lw;
     ctx.stroke();
   }
@@ -2558,27 +2533,24 @@ const ROSE_WINDOW_FS = /* glsl */ `
     float nErode = fbm(rUv * 3.8 + vec2(uTime * 0.18, -uTime * 0.14));
     float erodeMask = smoothstep(uErode * 0.85, uErode * 0.85 + 0.24, nErode + (1.0 - r) * 0.35);
 
-    // Luminance isolates translucent stained glass from dark cathedral lead lines
+    // Strict separation: pure black cathedral lead outlines stay jet black; only glass panes illuminate
     float luma = dot(glass.rgb, vec3(0.299, 0.587, 0.114));
-    float isGlass = smoothstep(0.08, 0.28, luma);
+    float isGlass = smoothstep(0.10, 0.28, luma);
 
-    // Angled northern sunlight wash fixed in world space so rotating panes catch & sparkle through the beam
-    float sunBand = 0.65 + 0.35 * exp(-pow((vUv.y + 0.18 - vUv.x * 0.22) / 0.55, 2.0));
+    // Subtle sunlight sheen + prism shimmer strictly masked to glass panes (never washing out black lead)
+    float sunBand = 0.82 + 0.26 * exp(-pow((vUv.y + 0.18 - vUv.x * 0.22) / 0.55, 2.0));
     float prismWave = 0.5 + 0.5 * sin(r * 10.0 - uTime * 2.4 + nErode * 4.5);
-    float tickRing = exp(-pow((r - uPulse) / 0.055, 2.0)) * (1.0 - uPulse);
+    float tickRing = exp(-pow((r - uPulse) / 0.045, 2.0)) * (1.0 - uPulse);
 
-    // Lift stained-glass radiance dramatically while preserving dark lead tracery contrast
-    vec3 col = glass.rgb * mix(0.85, 1.62 * sunBand, isGlass);
-    col += mix(uCyan, uMagenta, 0.45 + 0.45 * sin(atan(rUv.y, rUv.x) * 3.0 + uTime * 0.8)) * isGlass * prismWave * 0.26;
-    col += mix(uBlue, vec3(0.92, 0.97, 1.0), 0.55) * tickRing * (0.45 + 0.55 * isGlass) * 0.85;
-    col += mix(uCyan, vec3(1.0), 0.65) * revealRim * 1.1;
+    vec3 leadBlack = vec3(0.012, 0.008, 0.025);
+    vec3 litGlass = glass.rgb * (1.08 * sunBand);
+    litGlass += mix(uMagenta, uCyan, 0.4 + 0.4 * sin(atan(rUv.y, rUv.x) * 3.0 + uTime * 0.8)) * prismWave * 0.14;
+    litGlass += mix(uBlue, vec3(0.95, 0.92, 1.0), 0.55) * tickRing * 0.42;
 
-    // Soft outer luminous halo framing the circular rose window
-    float outerHalo = exp(-pow(max(0.0, r - 0.94) / 0.045, 2.0)) * (1.0 - smoothstep(0.96, 1.0, r));
-    col = mix(col, mix(uBlue, uCyan, 0.5), outerHalo * 0.75);
+    vec3 col = mix(leadBlack, litGlass, isGlass);
+    col += mix(uCyan, vec3(1.0), 0.65) * revealRim * 0.85;
 
-    float discAlpha = max(glass.a * 0.94, outerHalo * 0.55);
-    float a = discAlpha * revealMask * erodeMask * uOpacity;
+    float a = glass.a * 0.95 * revealMask * erodeMask * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, clamp(a, 0.0, 0.96));
     #include <colorspace_fragment>
@@ -2791,32 +2763,7 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
   rosePlane.frustumCulled = false;
   root.add(rosePlane);
 
-  // L3: Soft additive stained-glass floor bloom halo unifying beam-floor junction
-  const glowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(roseW * 1.12, roseH * 1.12),
-    new THREE.ShaderMaterial({
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uOpacity: { value: 0.35 },
-        uColor: colUniform(0x4f46e5),
-      },
-      vertexShader: PLANE_UV_VS,
-      fragmentShader: BACKING_FS,
-    }),
-  );
-  if (ctx.is3D) {
-    glowPlane.rotation.x = -Math.PI / 2;
-    glowPlane.position.y = 3.2;
-  }
-  glowPlane.renderOrder = 3;
-  glowPlane.frustumCulled = false;
-  root.add(glowPlane);
-
-  // L4: Thick oblique volumetric cathedral window light beams pouring from the north (-Z, slightly slanted)
+  // L3: Thick oblique volumetric cathedral window light beams pouring from the north (-Z, slightly slanted)
   // 3 concentric sheared cylinders merge directly into the floor Rose Window and rotate in sync (zero airborne particles)
   const raySpecs = [
     { rBot: radius * 0.96, rTop: radius * 0.86, h: 470, sx: -62, sz: -245, seed: 0.0, alpha: 0.44, order: 4 },
@@ -2882,8 +2829,6 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
       roseMat.uniforms.uPulse.value = pulse;
       roseMat.uniforms.uErode.value = erode;
       roseMat.uniforms.uOpacity.value = clamp((t - 0.08) / 0.18, 0, 1) * floorOut;
-
-      glowPlane.material.uniforms.uOpacity.value = 0.34 * breathe * clamp((t - 0.12) / 0.3, 0, 1) * beamOut;
 
       for (const ray of rays) {
         ray.mat.uniforms.uTime.value = t;

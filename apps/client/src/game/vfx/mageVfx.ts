@@ -199,17 +199,19 @@ const ORB_CORE_FS = /* glsl */ `
     bodyCol += vec3(1.0, 0.97, 1.0) * (specTight + crescentSpec);
 
     // Subtle iridescent glass rim along the sphere boundary (clean, never washing out interior)
-    vec3 rimCol = mix(uMilky, uSky, 0.45 + 0.35 * sin(sp.x * 3.0 + uTime * 3.5));
-    bodyCol += rimCol * fresnel * 0.78;
+    vec3 rimCol = mix(vec3(1.0), mix(uMilky, uSky, 0.35), 0.45);
+    bodyCol += rimCol * fresnel * 0.82;
 
-    // Crisp anti-aliased perfect sphere edge
-    float alpha = smoothstep(0.0, 0.11, ndv) * (0.94 + 0.06 * fresnel) * uOpacity;
+    // Gentle crystal-orb translucency: see-through glass center (~0.64), denser reflective rim (~0.88), crisp stars/specular
+    float starBoost = clamp(s1 + s2 + s3 + s4 + specTight + crescentSpec * 0.7, 0.0, 1.0);
+    float glassAlpha = mix(0.64, 0.88, fresnel);
+    float alpha = smoothstep(0.0, 0.11, ndv) * max(glassAlpha, 0.92 * starBoost) * uOpacity;
     gl_FragColor = vec4(bodyCol, clamp(alpha, 0.0, 1.0));
     #include <colorspace_fragment>
   }
 `;
 
-/** L3 Wavering shimmering outer aura rim wrapping cleanly outside the perfect crystal sphere. */
+/** L3 Clean circular white-glow rim hugging the perfect crystal sphere (consistent roundness + soft white light bleed). */
 const ORB_RIM_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
@@ -226,34 +228,26 @@ const ORB_RIM_FS = /* glsl */ `
     if (r > 1.0) discard;
     float ang = atan(vUv.y, vUv.x);
 
-    // Gentle silky organic ripples riding just outside the perfect spherical silhouette
-    float n = fbm(vec2(cos(ang), sin(ang)) * 2.4 + vec2(uTime * 1.8, -uTime * 1.4));
-    float wave = 0.020 * sin(ang * 5.0 + uTime * 7.2)
-               + 0.015 * sin(ang * 8.0 - uTime * 10.6)
-               + 0.010 * sin(ang * 13.0 + uTime * 14.4)
-               + 0.024 * (n - 0.5);
-
-    // Sphere radius 15.0 inside a 56px quad -> normalized boundary r ≈ 0.54
-    float r0 = 0.555 + wave;
+    // Strictly circular silhouette with only ultra-gentle breathing (no bumpy/irregular distortion)
+    float breath = 0.004 * sin(uTime * 5.2);
+    float r0 = 0.542 + breath;
     float d = r - r0;
-    // Keep the sphere interior completely unobstructed so the crystal detail stays vivid!
-    float outsideMask = smoothstep(0.47, 0.545, r);
 
-    // Silky luminous wavering rim + wispy shimmering outer aura
-    float filament = exp(-pow(d / 0.042, 2.0)) * outsideMask;
-    float outerWisp = exp(-pow((d - 0.075) / 0.095, 2.0)) * (0.40 + 0.60 * n) * outsideMask;
+    // Keep sphere interior unobstructed while softly bleeding white light outward from the exact circular rim
+    float outsideMask = smoothstep(0.49, 0.54, r);
+    float crispRim = exp(-pow(d / 0.030, 2.0)) * outsideMask;
+    float whiteBleed = exp(-pow(max(0.0, d) / 0.135, 2.0)) * outsideMask;
+    float softAura = exp(-pow(max(0.0, d) / 0.24, 2.0)) * outsideMask * 0.36;
 
-    // Sparkling bright pinpoint glints dancing around the wavering outline
-    float beadA = pow(0.5 + 0.5 * sin(ang * 6.0 + uTime * 9.0), 12.0);
-    float beadB = pow(0.5 + 0.5 * sin(ang * 9.0 - uTime * 12.0 + 1.5), 14.0);
-    float shimmer = (beadA + beadB * 0.9) * exp(-pow((d - 0.03) / 0.06, 2.0)) * outsideMask;
-
+    // Gentle even shimmer around the circle
+    float shimmer = 0.88 + 0.12 * sin(ang * 4.0 + uTime * 4.5);
     float edgeFade = 1.0 - smoothstep(0.84, 1.0, r);
-    vec3 rimCol = mix(uPurple, uLavender, clamp(filament * 0.85 + outerWisp * 0.5, 0.0, 1.0));
-    rimCol = mix(rimCol, uSky, 0.36 * (0.5 + 0.5 * sin(ang * 3.0 - uTime * 4.5)));
-    rimCol += mix(vec3(1.0), uGold, 0.42 * beadB) * (filament * 0.38 + shimmer * 1.15);
 
-    float alpha = (filament * 0.82 + outerWisp * 0.46 + shimmer * 0.92) * edgeFade * uOpacity;
+    vec3 outerTint = mix(uLavender, uSky, 0.28 * (0.5 + 0.5 * sin(ang * 2.0 - uTime * 3.0)));
+    vec3 rimCol = mix(outerTint, vec3(1.0, 0.99, 1.0), clamp(crispRim * 0.92 + whiteBleed * 0.68, 0.0, 1.0));
+    rimCol += vec3(1.0) * crispRim * 0.35;
+
+    float alpha = (crispRim * 0.88 + whiteBleed * 0.46 + softAura) * shimmer * edgeFade * uOpacity;
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(rimCol, clamp(alpha, 0.0, 1.0));
     #include <colorspace_fragment>
@@ -295,7 +289,7 @@ const WAKE_FS = /* glsl */ `
   }
 `;
 
-/** Razor-sharp 4-point cross-star sparkle shader (vivid, high-contrast white / yellow / lavender / sky blue). */
+/** Unified luminous magic sparkle ("반짝이") particle shader — matches the impact burst's radiant stardust glitter. */
 const STAR_PARTICLE_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
@@ -308,26 +302,18 @@ const STAR_PARTICLE_FS = /* glsl */ `
   void main() {
     float r = length(vUv);
     if (r > 1.0) discard;
-    float twinkle = 0.80 + 0.20 * sin(uTime * 19.0 + uPhase);
+    float twinkle = 0.72 + 0.28 * sin(uTime * 20.0 + uPhase);
 
-    // Primary sharp concave 4-point cross-star
-    float mainStar = sharpCrossStar(vUv, 0.94, 0.39);
-    // Crisp inner needle spine along X & Y axes for unmistakable sharp-star readability
-    float needleH = exp(-abs(vUv.y) * 14.5) * (1.0 - smoothstep(0.0, 0.95, abs(vUv.x)));
-    float needleV = exp(-abs(vUv.x) * 14.5) * (1.0 - smoothstep(0.0, 0.95, abs(vUv.y)));
-    float needles = max(needleH, needleV) * 0.92;
-
-    // Subtle 45-degree inner diamond glint
+    // Radiant gem-like sparkle core (soft round starlight bead + gentle short gleam glint, no harsh '+' cross needles)
+    float bead = exp(-r * r * 15.0);
+    float softStar = sharpCrossStar(vUv, 0.68, 0.56) * 0.82;
     vec2 diag = vec2(vUv.x + vUv.y, vUv.y - vUv.x) * 0.7071;
-    float subStar = sharpCrossStar(diag, 0.36, 0.46) * 0.55;
+    float diagGlint = sharpCrossStar(diag, 0.42, 0.60) * 0.45;
+    float glowHalo = exp(-r * r * 3.6) * 0.58;
 
-    // Pinpoint bright core + rich saturated colored aura so each of the 4 colors reads vividly
-    float core = exp(-r * r * 24.0);
-    float halo = exp(-r * r * 4.2) * 0.52;
-
-    float shape = clamp(max(mainStar, max(needles, subStar)) + core * 0.85, 0.0, 1.0);
-    vec3 col = mix(uColor, vec3(1.0), clamp(core * 0.78, 0.0, 1.0));
-    float a = clamp(shape + halo, 0.0, 1.0) * twinkle * uOpacity;
+    float coreBright = clamp(bead * 0.95 + softStar * 0.45, 0.0, 1.0);
+    vec3 col = mix(uColor, vec3(1.0), clamp(bead * 0.85, 0.0, 1.0));
+    float a = clamp(max(bead, max(softStar, diagGlint)) + glowHalo, 0.0, 1.0) * twinkle * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
@@ -584,7 +570,7 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxE
 
       orbGroup.scale.setScalar(scalePop);
 
-      backing.material.uniforms.uOpacity.value = 0.56 * tailFade;
+      backing.material.uniforms.uOpacity.value = 0.24 * tailFade;
       coreMat.uniforms.uTime.value = t;
       coreMat.uniforms.uOpacity.value = tailFade;
       rimHalo.material.uniforms.uTime.value = t;

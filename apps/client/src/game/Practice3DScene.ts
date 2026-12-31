@@ -601,8 +601,11 @@ export class Practice3DScene implements PracticeSceneController {
       laneDepth: LANE_DEPTH,
     });
     this.vfx3d.setViewport(this.cssW, this.cssH);
-    for (const { fx } of this.skills.filter((s) => s !== null)) {
+    for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
       const { vfxId, zone } = fx ?? {};
+      if (vfxId === 'priest_spirit_rend' && hitbox) {
+        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
+      }
       if (vfxId !== 'mage_rose_cathedral' || !zone) continue;
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
     }

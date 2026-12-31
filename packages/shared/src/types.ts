@@ -397,6 +397,7 @@ export type SkillVfxId =
   | 'priest_cross'
   | 'priest_verse'
   | 'priest_grasp'
+  | 'priest_spirit_rend'
   | 'priest_seal_rite'
   | 'priest_bandage'
   | 'priest_prayer'

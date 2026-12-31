@@ -142,8 +142,33 @@ export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   },
 };
 
+/** The spirit hand rises first; the hit lands as it rakes past the front. The effect keeps the same time. */
+export const SPIRIT_REND_HIT_SEC = 0.37;
+
+export const PRIEST_SPIRIT_REND_SKILL: ClassSkillDef = {
+  id: 'priest_spirit_rend',
+  name: '사령 할퀴기',
+  description: '손목부터 붕대가 풀린 사령의 손이 떠올라 바로 앞의 좁은 범위를 한 번 할큅니다(×1.3, 개방 시 ×1.69). [참회] 부여.',
+  mpCost: 12,
+  cooldownSec: 3.5,
+  powerMultiplier: 1.3,
+  range: 135,
+  kind: 'burst_aoe',
+  color: '#34D399',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'always', priority: 3 },
+  hitbox: { shape: 'box', rangeX: 135, minX: -10, halfZ: 62 },
+  fx: {
+    priestSchool: 'spirit',
+    multiHit: { hits: 1, startSec: SPIRIT_REND_HIT_SEC },
+    vfxId: 'priest_spirit_rend',
+  },
+};
+
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
   mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL],
+  healer: [PRIEST_SPIRIT_REND_SKILL],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
@@ -153,6 +178,7 @@ export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: numb
   if (classId === 'mage' && slotIndex === 1) return MAGE_STAR_SCRAWL_SKILL;
   if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
   if (classId === 'mage' && slotIndex === 4) return MAGE_GIANT_BALL_SKILL;
+  if (classId === 'healer' && slotIndex === 0) return PRIEST_SPIRIT_REND_SKILL;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }

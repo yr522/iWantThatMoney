@@ -1,4 +1,5 @@
 import { spiritGrasp } from './graspClaws';
+import { spiritRend } from './spiritRend';
 import { descendingCross } from './descendingCross';
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
@@ -963,6 +964,7 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffec
       if (ev.vfxId === 'priest_cross') return descendingCross(ev, ctx);
       if (ev.vfxId === 'priest_verse') return scriptureVerse(ev, ctx);
       if (ev.vfxId === 'priest_grasp') return spiritGrasp(ev, ctx);
+      if (ev.vfxId === 'priest_spirit_rend') return spiritRend(ev);
       if (ev.vfxId === 'priest_seal_rite') return sealRite(ev, ctx);
       if (ev.vfxId === 'priest_prayer') return scripturePrayer(ev, ctx);
       return null;

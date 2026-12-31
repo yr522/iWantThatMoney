@@ -893,6 +893,7 @@ function castHitboxSkill(
 
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
+  const start = Math.max(0, fx.multiHit?.startSec ?? 0);
   const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
@@ -918,8 +919,9 @@ function castHitboxSkill(
     grantSpiritBrand,
     struck: new Set(),
   };
-  rt.resolvePulse(base, host);
-  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: i * interval, dmg: splitDamage(total, hits, i) });
+  if (start > 0) rt.queue({ ...base, delay: start });
+  else rt.resolvePulse(base, host);
+  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: start + i * interval, dmg: splitDamage(total, hits, i) });
 }
 
 /**

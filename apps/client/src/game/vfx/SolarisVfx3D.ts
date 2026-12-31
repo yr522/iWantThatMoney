@@ -5,6 +5,7 @@ import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
 import { createCupidEffect } from './cupidVfx';
 import { createPriestEffect } from './priestVfx';
 import { createMageEffect } from './mageVfx';
+import { createMageStarEffect } from './mageStarVfx';
 import { createKnightEffect } from './knightVfx';
 
 /**
@@ -228,6 +229,7 @@ export class SolarisVfx3D {
     try {
       effect =
         createMageEffect(localEv, this.ctx3D) ??
+        createMageStarEffect(localEv) ??
         createKnightEffect(localEv) ??
         createPriestEffect(localEv, this.ctx3D) ??
         createCupidEffect(localEv, this.ctx3D) ??

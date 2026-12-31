@@ -443,7 +443,8 @@ export class Practice3DScene implements PracticeSceneController {
     };
     const q = remakePracticeSlotSkill(profile.classId, 0);
     const ult = remakePracticeSlotSkill(profile.classId, 2) ?? loadout[2];
-    const e = take(1);
+    const legacyE = take(1);
+    const e = remakePracticeSlotSkill(profile.classId, 1) ?? legacyE;
     const f = take(SWAP_SLOT);
     this.skills = [q, e, ult, mover, f, null];
     this.benched = free[0] ?? null;

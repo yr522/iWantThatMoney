@@ -18,7 +18,7 @@ const easeOutCubic = (t: number) => 1 - (1 - clamp(t, 0, 1)) ** 3;
 const fadeOut = (t: number, start: number, end: number) => 1 - clamp((t - start) / Math.max(1e-4, end - start), 0, 1);
 
 /** Vivid 4-color sparkle palette: white, warm gold-yellow, vibrant lavender, bright sky blue. */
-const SPARKLE_PALETTE = [
+export const SPARKLE_PALETTE = [
   0xffffff, // white
   0xffd54f, // vivid warm yellow
   0xc084fc, // vibrant light violet-lavender
@@ -37,7 +37,7 @@ const MAGE_COLORS = {
   darkBacking: 0x16052b,
 } as const;
 
-const colUniform = (hex: number) => ({ value: new THREE.Color(hex) });
+export const colUniform = (hex: number) => ({ value: new THREE.Color(hex) });
 
 /** Deterministic tiny variation so bursts stay composed and artistic rather than messy RNG. */
 function hashSeed(x: number, y: number): number {
@@ -70,7 +70,7 @@ const BILLBOARD_VS = /* glsl */ `
   }
 `;
 
-const GLSL_NOISE = /* glsl */ `
+export const GLSL_NOISE = /* glsl */ `
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -358,7 +358,7 @@ const MAGIC_RING_FS = /* glsl */ `
  * Smooth, soft-edged cosmic mist backing for the hit burst.
  * Keeps a completely soft blurry outer falloff (zero hard border), with slightly richer purple depth.
  */
-const STAR_CLOUD_FS = /* glsl */ `
+export const STAR_CLOUD_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
   uniform float uErode;
@@ -393,7 +393,7 @@ const STAR_CLOUD_FS = /* glsl */ `
 
 // ---------------------------------------------------------------------------------------------- mesh builders
 
-function makeBillboard(
+export function makeBillboard(
   parent: THREE.Object3D,
   size: number,
   fragmentShader: string,

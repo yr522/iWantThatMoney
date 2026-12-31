@@ -44,6 +44,31 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
   },
 };
 
+/** The star is drawn first; its first hit lands with the outpour. The effect keeps the same time. */
+export const STAR_SCRAWL_POUR_SEC = 0.6;
+
+export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
+  id: 'mage_star_scrawl',
+  name: '별 마법',
+  description:
+    '바라보는 방향에 마법진을 띄우고 분필로 별을 그립니다. 다 그리면 별과 나비와 빛줄기가 뒤섞여 앞으로 쏟아져 6번 피해를 줍니다(총 ×2.0).',
+  mpCost: 22,
+  cooldownSec: 5.5,
+  powerMultiplier: 2.0,
+  range: 260,
+  kind: 'burst_aoe',
+  color: '#C084FC',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'always', priority: 3 },
+  // as wide as 나비 떼 습격, which it replaces
+  hitbox: { shape: 'box', rangeX: 260, minX: -24, halfZ: 85 },
+  fx: {
+    multiHit: { hits: 6, intervalSec: 0.1, startSec: STAR_SCRAWL_POUR_SEC },
+    vfxId: 'mage_star_scrawl',
+  },
+};
+
 export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   id: 'mage_rose_cathedral',
   name: '스테인드글라스의 개화',
@@ -74,13 +99,14 @@ export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
 };
 
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
-  mage: [MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL],
+  mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
-/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 2 = C ultimate, 5 = R). */
+/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
   if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
+  if (classId === 'mage' && slotIndex === 1) return MAGE_STAR_SCRAWL_SKILL;
   if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;

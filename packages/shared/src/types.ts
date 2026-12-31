@@ -357,7 +357,8 @@ export interface SkillFx {
     colorVariants?: number;
   };
   /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
-  multiHit?: { hits: number; intervalSec?: number };
+  /** `startSec`: the first pulse waits this long (a cast that has to be drawn first) */
+  multiHit?: { hits: number; intervalSec?: number; startSec?: number };
   /** mark applied to targets the skill hits (once per target per cast) */
   markApply?: SkillMarkApply;
   /** reads the mark once per target per cast (on the first hit that strikes it) for bonus damage */
@@ -369,6 +370,7 @@ export interface SkillFx {
 export type SkillVfxId =
   | 'mage_magic_ball'
   | 'mage_potion_toss'
+  | 'mage_star_scrawl'
   | 'mage_rose_cathedral'
   | 'witch_pollen'
   | 'witch_butterfly'

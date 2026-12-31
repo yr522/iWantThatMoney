@@ -12,7 +12,7 @@ import {
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 import { basicAttackDef } from '../src/game/basicAttack.ts';
-import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -233,6 +233,20 @@ describe('Skills with free aim', () => {
     const secondVariant = vfxEvents[3]?.variant;
     assert.ok(secondVariant === 0 || secondVariant === 1 || secondVariant === 2);
     assert.notEqual(secondVariant, firstVariant);
+  });
+
+  it('mage E draws its star first, then pours six hits down the aim', () => {
+    assert.equal(remakePracticeSlotSkill('mage', 1)?.id, MAGE_STAR_SCRAWL_SKILL.id);
+    assert.equal(isAimedSkill(MAGE_STAR_SCRAWL_SKILL), true);
+    const ahead: SkillTarget = { id: 'in', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 200, y: ORIGIN.y };
+    const behind: SkillTarget = { id: 'out', isBoss: false, bodyRadius: 16, x: ORIGIN.x - 120, y: ORIGIN.y };
+    const { host, hits } = makeHost({ x: 1, y: 0 }, [ahead, behind]);
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(MAGE_STAR_SCRAWL_SKILL, host, rt);
+    rt.tick(STAR_SCRAWL_POUR_SEC - 0.02, host);
+    assert.equal(hits.length, 0);
+    for (let i = 0; i < 70; i++) rt.tick(0.01, host);
+    assert.deepEqual(hits, Array(6).fill('in'));
   });
 
   it('mage C ultimate places a rotating stained-glass zone at the picked point', () => {

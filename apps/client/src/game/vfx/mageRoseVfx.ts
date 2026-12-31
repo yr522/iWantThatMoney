@@ -7,8 +7,8 @@ import type { VfxEffect } from './witchVfx';
 
 /**
  * 마법사 C 「스테인드글라스의 개화」, 3D room only: a flower-shaped stained-glass window lights up on the floor, pillars
- * of its colours stand on the petals and turn with it, then swell for the second attack. At last the window cracks into
- * a few big pieces that drift apart and blur away.
+ * of its colours stand on the petals and turn with it, then swell for the second attack. At last the window cracks,
+ * a few splinters hop off the cracks, and it fades as it lies.
  * Colours are those of 시약 투척. Units are combat px around the centre of the window; +Y up.
  */
 
@@ -109,45 +109,22 @@ function flowerPanes(): Pane[] {
   return panes;
 }
 
-/** Where the window will crack: the middles of its big pieces, radius 1. */
+/** It cracks along the lines halfway between these points, radius 1. */
 const PIECES: Point[] = (() => {
   const r = scatter(31);
   const ring = (n: number, far: number, from: number) => Array.from({ length: n }, (_, i): Point => spin([far + r(-0.07, 0.07), 0], from + ((i + r(-0.22, 0.22)) / n) * TAU));
   return [...ring(4, 0.3, 0.5), ...ring(9, 0.78, 0.1)];
 })();
 
-type Corner = [x: number, y: number, lead: number];
-/** The part of a convex shape that is nearer to piece `own` than to any other. */
-function cutToPiece(shape: Corner[], own: number): Corner[] {
-  let left = shape;
-  const [ox, oy] = PIECES[own];
-  for (let j = 0; j < PIECES.length && left.length > 2; j++) {
-    if (j === own) continue;
-    const nx = PIECES[j][0] - ox;
-    const ny = PIECES[j][1] - oy;
-    const limit = (nx * (PIECES[j][0] + ox) + ny * (PIECES[j][1] + oy)) / 2;
-    const past = (p: Corner) => p[0] * nx + p[1] * ny - limit;
-    left = left.flatMap((p, i) => {
-      const q = left[(i + 1) % left.length];
-      const [a, b] = [past(p), past(q)];
-      const kept = a <= 0 ? [p] : [];
-      if (a > 0 === b > 0) return kept;
-      const v = a / (a - b);
-      return [...kept, p.map((n, k) => n + (q[k] - n) * v) as Corner];
-    });
-  }
-  return left.length > 2 ? left : [];
-}
-
-const GLASS_PARTS = { position: 3, aPiece: 3, aLead: 1, aSeed: 1, aTint: 3 };
+const GLASS_PARTS = { position: 3, aLead: 1, aSeed: 1, aTint: 3 };
 type GlassData = Record<keyof typeof GLASS_PARTS, Float32Array>;
 let glassData: GlassData | null = null;
 
-/** The window as triangles, already cut along the cracks to come; radius 1. */
+/** The window as triangles, radius 1. */
 function glassGeometry() {
   if (!glassData) {
     const r = scatter(23);
-    const data: Record<keyof typeof GLASS_PARTS, number[]> = { position: [], aPiece: [], aLead: [], aSeed: [], aTint: [] };
+    const data: Record<keyof typeof GLASS_PARTS, number[]> = { position: [], aLead: [], aSeed: [], aTint: [] };
     for (const { outline, tint } of flowerPanes()) {
       const cx = outline.reduce((sum, p) => sum + p[0], 0) / outline.length;
       const cy = outline.reduce((sum, p) => sum + p[1], 0) / outline.length;
@@ -157,18 +134,12 @@ function glassGeometry() {
         const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
         if (len < 1e-4) return;
         const lead = Math.abs((q[0] - p[0]) * (cy - p[1]) - (q[1] - p[1]) * (cx - p[0])) / len;
-        PIECES.forEach((piece, own) => {
-          const part = cutToPiece([[cx, cy, lead], [...p, 0], [...q, 0]], own);
-          for (let n = 1; n < part.length - 1; n++) {
-            for (const [x, y, d] of [part[0], part[n], part[n + 1]]) {
-              data.position.push(x, 0, y);
-              data.aPiece.push(...piece, own);
-              data.aLead.push(tint ? d : -1);
-              data.aSeed.push(seed);
-              data.aTint.push(...(tint ?? new THREE.Color(0x120a2a)).toArray());
-            }
-          }
-        });
+        for (const [x, y, d] of [[cx, cy, lead], [...p, 0], [...q, 0]]) {
+          data.position.push(x, 0, y);
+          data.aLead.push(tint ? d : -1);
+          data.aSeed.push(seed);
+          data.aTint.push(...(tint ?? new THREE.Color(0x120a2a)).toArray());
+        }
       });
     }
     glassData = Object.fromEntries(Object.entries(data).map(([name, values]) => [name, new Float32Array(values)])) as GlassData;
@@ -179,39 +150,24 @@ function glassGeometry() {
 }
 
 const GLASS_VS = /* glsl */ `
-  attribute vec3 aPiece;
   attribute float aLead;
   attribute float aSeed;
   attribute vec3 aTint;
   uniform float uTurn;
   uniform float uRadius;
-  uniform float uApart;
-  uniform float uGone;
   varying vec2 vHome;
   varying vec3 vTint;
   varying float vLead;
   varying float vSeed;
-  varying float vPiece;
-
-  float rnd(float n) { return fract(sin(n * 127.1 + 11.7) * 43758.5453); }
-  vec2 spin(vec2 p, float a) { return vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)); }
 
   void main() {
-    vec2 mid = aPiece.xy * uRadius;
     vec2 p = position.xz * uRadius;
-    // each big piece goes its own way as a whole: apart, a little askew, and lifting as it fades
-    float own = rnd(aPiece.z);
-    float loose = uApart + uGone * 1.6;
-    vec2 local = spin(p - mid, (own - 0.5) * 0.09 * loose);
-    vec2 at = mid + local + normalize(mid) * loose * (7.0 + 5.0 * own);
-    float lift = uGone * (10.0 + 14.0 * rnd(aPiece.z + 3.0)) + dot(local, vec2(rnd(aPiece.z + 5.0), rnd(aPiece.z + 6.0)) - 0.5) * 0.22 * uGone;
-    at = spin(at, uTurn);
     vHome = p;
     vTint = aTint;
     vLead = aLead < 0.0 ? -1.0 : aLead * uRadius;
     vSeed = aSeed;
-    vPiece = aPiece.z;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(at.x, max(lift, 0.0) + 3.0, at.y, 1.0);
+    vec2 at = vec2(p.x * cos(uTurn) - p.y * sin(uTurn), p.x * sin(uTurn) + p.y * cos(uTurn));
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(at.x, 3.0, at.y, 1.0);
   }
 `;
 
@@ -228,7 +184,7 @@ const GLASS_FS = /* glsl */ `
   varying vec3 vTint;
   varying float vLead;
   varying float vSeed;
-  varying float vPiece;
+  float bend(float x) { return abs(fract(x) - 0.5) - 0.25; }
 
   void main() {
     float r = length(vHome) / uRadius;
@@ -249,24 +205,26 @@ const GLASS_FS = /* glsl */ `
     float lead = 1.0 - smoothstep(1.3, 2.3, vLead);
     vec3 bar = mix(vec3(0.03, 0.017, 0.08), vTint * 0.6, 0.16 * uLit + 0.1 * uPulse);
     if (vLead < 0.0) bar = vec3(0.02, 0.011, 0.06) + vec3(0.09, 0.035, 0.24) * (0.35 * uLit + 0.2 * uPulse);
-    // going out of focus, lead and glass run into each other
-    col = mix(col, bar, lead * (1.0 - 0.75 * uGone));
+    col = mix(col, bar, lead);
     col = mix(col, mix(vTint, vec3(1.0), 0.85), foot * foot * 0.95);
 
-    // distance to the edge of this big piece
-    float rim = 1e3;
-    vec2 own = uPieces[int(vPiece + 0.5)] * uRadius;
-    for (int i = 0; i < ${PIECES.length}; i++) {
-      if (i == int(vPiece + 0.5)) continue;
-      vec2 to = uPieces[i] * uRadius;
-      rim = min(rim, dot((own + to) * 0.5 - vHome, normalize(to - own)));
+    // the cracks, straight with sharp bends as in glass: how far it is to the nearest one
+    vec2 at = vHome + vec2(bend(dot(vHome, vec2(0.006, 0.019))) + 0.5 * bend(dot(vHome, vec2(-0.031, 0.022))), bend(dot(vHome, vec2(0.02, -0.007)) + 0.3) + 0.5 * bend(dot(vHome, vec2(0.024, 0.033)))) * 13.0;
+    vec2 own = uPieces[0] * uRadius;
+    for (int i = 1; i < ${PIECES.length}; i++) {
+      vec2 other = uPieces[i] * uRadius;
+      if (distance(at, other) < distance(at, own)) own = other;
     }
+    float rim = 1e3;
+    for (int i = 0; i < ${PIECES.length}; i++) {
+      vec2 to = uPieces[i] * uRadius - own;
+      if (dot(to, to) > 1.0) rim = min(rim, dot(own + to * 0.5 - at, normalize(to)));
+    }
+    // they run from the middle outwards
     float cracked = smoothstep(r * 0.8, r * 0.8 + 0.18, uCrack * 1.1);
-    float cutEdge = (1.0 - smoothstep(0.7, 1.9, rim)) * cracked;
-    col = mix(col, vec3(0.86, 0.8, 1.0), cutEdge * 0.6 * (1.0 - uGone));
+    col = mix(col, vec3(0.9, 0.86, 1.0), (1.0 - smoothstep(0.35, 1.35, rim)) * cracked * 0.85);
 
-    float soft = uGone * 26.0;
-    float a = show * mix(1.0, smoothstep(-1.0, soft + 0.5, rim), step(0.001, uGone)) * (1.0 - uGone) * 0.95;
+    float a = show * (1.0 - uGone) * 0.95;
     if (a < 0.01) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
@@ -417,6 +375,80 @@ const STAR_FS = /* glsl */ `
   }
 `;
 
+/** A few splinters that hop off the cracks. */
+const SPLINTERS = 34;
+interface Splinter { from: number[]; fly: number[]; look: number[]; tint: number[] }
+const splinters: Splinter[] = (() => {
+  const r = scatter(47);
+  return Array.from({ length: SPLINTERS }, () => {
+    const p = spin([Math.sqrt(r(0.03, 0.8)), 0], r(0, TAU));
+    const far = (q: Point) => Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const [a, b] = [...PIECES].sort((m, n) => far(m) - far(n));
+    // straight over to the crack between the two nearest pieces
+    const [nx, ny] = [b[0] - a[0], b[1] - a[1]];
+    const over = ((nx * (a[0] + b[0]) + ny * (a[1] + b[1])) / 2 - p[0] * nx - p[1] * ny) / (nx * nx + ny * ny);
+    const at: Point = [p[0] + nx * over, p[1] + ny * over];
+    const far0 = Math.hypot(...at);
+    const petal = PETAL_GLASS[((Math.round((Math.atan2(at[1], at[0]) / TAU) * PETALS) % PETALS) + PETALS) % PETALS];
+    const speed = r(14, 46);
+    const way = Math.atan2(at[1], at[0]) + r(-0.9, 0.9);
+    return {
+      from: [...at, far0 * 0.15 + r(0, 0.06)],
+      fly: [Math.cos(way) * speed, r(75, 165), Math.sin(way) * speed],
+      look: [r(5, 11), r(0.45, 1), r(0, TAU), r(5, 11) * (r() < 0.5 ? -1 : 1)],
+      tint: new THREE.Color(petal[r() < 0.35 ? 3 : 2]).toArray(),
+    };
+  });
+})();
+
+const SPLINTER_VS = /* glsl */ `
+  attribute vec3 aFrom;
+  attribute vec3 aFly;
+  attribute vec4 aLook;
+  attribute vec3 aTint;
+  uniform float uSince;
+  uniform float uTurn;
+  uniform float uRadius;
+  varying vec3 vTint;
+  varying float vShine;
+  varying float vShow;
+
+  vec2 turned(vec2 p, float a) { return vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)); }
+  void main() {
+    float since = uSince - aFrom.z;
+    // up, down again, and there it lies
+    float t = clamp(since, 0.0, aFly.y / 210.0);
+    vec3 mid = vec3(aFrom.x * uRadius, 5.0, aFrom.y * uRadius) + vec3(aFly.x * t, aFly.y * t - 210.0 * t * t, aFly.z * t);
+    float flip = aLook.w * t;
+    vec3 p = vec3(position.x, 0.0, position.y * aLook.y) * aLook.x;
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    p.yz = turned(p.yz, flip);
+    n.yz = turned(n.yz, flip);
+    p.xz = turned(p.xz, aLook.z + flip * 0.4);
+    n.xz = turned(n.xz, aLook.z + flip * 0.4);
+    p += mid;
+    p.y = max(p.y, 4.0);
+    p.xz = turned(p.xz, uTurn);
+    vTint = aTint;
+    vShine = pow(abs(dot(n, normalize(vec3(0.3, 0.55, 0.78)))), 6.0);
+    vShow = step(0.0, since);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+const SPLINTER_FS = /* glsl */ `
+  uniform float uGone;
+  varying vec3 vTint;
+  varying float vShine;
+  varying float vShow;
+  void main() {
+    float a = vShow * (1.0 - uGone) * 0.95;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(mix(vTint, vec3(1.0), 0.18 + 0.75 * vShine), a);
+    #include <colorspace_fragment>
+  }
+`;
+
 const FLOOR_VS = /* glsl */ `
   varying vec2 vAt;
   void main() {
@@ -495,7 +527,6 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
       uPulse: { value: 0 },
       uCrack: { value: 0 },
       uFoot: { value: 0 },
-      uApart: { value: 0 },
       uGone: { value: 0 },
       uPieces: { value: PIECES.map(([x, y]) => new THREE.Vector2(x, y)) },
     },
@@ -505,6 +536,27 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
   const glass = new THREE.Mesh(glassGeometry(), glassMat);
   glass.renderOrder = 3;
   root.add(glass);
+
+  const chipGeo = new THREE.InstancedBufferGeometry();
+  chipGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.9, -0.7, 0, 1, -0.35, 0, 0.35, 1, 0, -0.55, 0.5, 0], 3));
+  chipGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  const perChip = (pick: (chip: Splinter) => number[]) => new THREE.InstancedBufferAttribute(new Float32Array(splinters.flatMap(pick)), pick(splinters[0]).length);
+  chipGeo.setAttribute('aFrom', perChip((chip) => chip.from));
+  chipGeo.setAttribute('aFly', perChip((chip) => chip.fly));
+  chipGeo.setAttribute('aLook', perChip((chip) => chip.look));
+  chipGeo.setAttribute('aTint', perChip((chip) => chip.tint));
+  chipGeo.instanceCount = SPLINTERS;
+  const chipMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTurn: turn, uRadius: shape, uSince: { value: 0 }, uGone: glassMat.uniforms.uGone },
+    vertexShader: SPLINTER_VS,
+    fragmentShader: SPLINTER_FS,
+  });
+  const chips = new THREE.Mesh(chipGeo, chipMat);
+  chips.renderOrder = 4;
+  root.add(chips);
 
   // one pillar on each petal
   const tube = new THREE.CylinderGeometry(1, 1, 1, 40, 32, true).translate(0, 0.5, 0);
@@ -558,7 +610,7 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
   const stars = new THREE.Mesh(starGeo, starMat);
   stars.renderOrder = 6;
   root.add(stars);
-  for (const mesh of [floor, glass, pillars, stars]) mesh.frustumCulled = false;
+  for (const mesh of [floor, glass, chips, pillars, stars]) mesh.frustumCulled = false;
 
   return {
     root,
@@ -577,8 +629,9 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
       g.uLit.value = (0.72 * THREE.MathUtils.smoothstep(t, 0.15, BUILT + 0.15) + 0.28 * second) * (1 - 0.35 * over);
       g.uPulse.value = pulse * (1 - over);
       g.uCrack.value = easeOut(ratio(t, CRACK, CRACK + 0.2), 2);
-      g.uApart.value = ratio(t, CRACK + 0.14, SHATTER) ** 1.5;
-      g.uGone.value = easeOut(gone, 2);
+      g.uGone.value = gone;
+      chipMat.uniforms.uSince.value = t - CRACK;
+      chips.visible = t >= CRACK;
 
       floorMat.uniforms.uOpacity.value = (0.3 * ratio(t, 0.1, BUILT + 0.15) + 0.12 * second + 0.05 * pulse) * (1 - ratio(t, CRACK, SHATTER + 0.2));
 

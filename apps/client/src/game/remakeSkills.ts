@@ -98,7 +98,7 @@ export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
   },
 };
 
-/** Moments of 스테인드글라스의 개화: it has lit up, the pillars swell, it cracks, its pieces let go. */
+/** Moments of 스테인드글라스의 개화: it has lit up, the pillars swell, it cracks, it starts to fade. */
 export const ROSE_WINDOW_SEC = { built: 0.6, swell: 2.1, crack: 6.35, shatter: 6.85 };
 
 export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {

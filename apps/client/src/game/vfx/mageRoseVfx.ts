@@ -19,7 +19,7 @@ const FADE_SEC = 0.5;
 const PETALS = 8;
 const TURN = { slow: 0.28, fast: 0.6 };
 /** Half widths; even the thick ones stay on their petals. */
-const PILLAR = { first: 21, second: 40, at: 0.66 };
+const PILLAR = { first: 21, second: 40, at: 0.66, flame: 215 };
 
 /** The three potions from deep to pale. Pale panes are the ones the light behind bleaches. */
 const VIOLET = [0x4a16a8, 0x7c2ae8, 0xa855f7, 0xe2beff];
@@ -278,6 +278,9 @@ const PILLAR_VS = /* glsl */ `
   uniform float uTurn;
   uniform float uWidth;
   uniform float uHeight;
+  uniform float uTime;
+  uniform float uSince;
+  uniform float uThick;
   uniform float uFar;
   uniform float uWall;
   uniform vec3 uTints[${PETALS}];
@@ -292,7 +295,12 @@ const PILLAR_VS = /* glsl */ `
     // it spreads where it bursts out of the glass
     float w = uWidth * (1.0 + 0.15 * exp(-position.y * 26.0));
     // only its near side is seen, so a full round would seem to stand in front of its petal: keep it shallow
-    vec3 p = vec3(cos(a) * uFar + position.x * w, position.y * uHeight, max(sin(a) * uFar, uWall) + position.z * w * 0.3);
+    // the first ones are flames: they flare up one after another and sway at the tip
+    float flame = 1.0 - uThick;
+    float lit = clamp((uSince - aPetal * 0.03) / 0.3, 0.0, 1.0);
+    float tall = uHeight * mix(1.0, lit * (2.0 - lit) * (1.0 + 0.05 * sin(uTime * 7.0 + aPetal * 2.4)), flame);
+    float sway = flame * position.y * position.y * (7.0 * sin(uTime * 4.2 + aPetal * 1.9) + 3.0 * sin(uTime * 9.7 + aPetal * 3.1));
+    vec3 p = vec3(cos(a) * uFar + position.x * w + sway, position.y * tall, max(sin(a) * uFar, uWall) + position.z * w * 0.3);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
     vec3 seen = normalize(-mv.xyz);
@@ -312,7 +320,7 @@ const PILLAR_SPILL = 1.7;
 
 const PILLAR_FS = /* glsl */ `
   uniform float uTime;
-  uniform float uSince;
+  uniform float uThick;
   uniform float uOpacity;
   uniform float uPulse;
   varying float vUp;
@@ -327,18 +335,20 @@ const PILLAR_FS = /* glsl */ `
     float x = sqrt(1.0 - f * f);
     // light too strong for the eye, as in 별 마법: the inside is white, and only towards the sides does its colour show,
     // pale at first, then full, then spilling out softly. dist: 1 = the pillar's radius
-    float dist = x * ${PILLAR_SPILL.toFixed(2)};
+    // A flame is fullest low down and runs out into a point; everything is measured from that outline.
+    float up = (vUp - 0.2) / 0.66;
+    float outline = up < 0.0 ? 1.0 - 0.4 * up * up * 9.0 : 1.0 - pow(up, 1.5);
+    float dist = x * ${PILLAR_SPILL.toFixed(2)} + (1.0 - outline) * (1.0 - uThick);
     float rush = vnoise(vec2(vAcross * 5.0 + vPetal * 9.0, vUp * 3.2 - uTime * 7.0)) * 0.6 + vnoise(vec2(vAcross * 13.0 + vPetal * 5.0, vUp * 5.0 - uTime * 12.0)) * 0.4 - 0.5;
     float d = dist - 0.12 * uPulse + rush * 0.3 * smoothstep(0.05, 0.5, dist);
     float white = 1.0 - smoothstep(0.34, 0.94, d);
     // light racing upwards leaves pale streaks of colour in the white; the far pillars keep more of theirs, for depth
     float streak = smoothstep(0.02, 0.3, rush) * smoothstep(0.04, 0.3, dist);
-    vec3 col = mix(vTint, vec3(1.0), white * white * (1.0 - 0.4 * streak) * (1.0 - 0.82 * vBack));
+    vec3 col = mix(vTint, vec3(1.0), white * white * (1.0 - 0.4 * streak) * (1.0 - 0.82 * vBack) * mix(0.8, 1.0, uThick));
     float solid = 1.0 - smoothstep(0.72, 1.12, d);
     float spill = exp(-max(dist - 0.72, 0.0) * 3.4) * (1.0 - smoothstep(1.2, ${PILLAR_SPILL.toFixed(2)}, dist));
     float c = max(solid * (0.94 - 0.2 * vBack), spill * 0.7);
-    float head = clamp((uSince - vPetal * 0.02) / 0.22, 0.0, 1.0) * 1.1;
-    float span = (1.0 - smoothstep(head - 0.1, head, vUp)) * (1.0 - smoothstep(0.7, 1.0, vUp));
+    float span = mix(0.35 + 0.65 * smoothstep(0.0, 0.3, vUp), 1.0 - smoothstep(0.7, 1.0, vUp), uThick) * mix(0.8, 1.0, uThick) * (1.0 - smoothstep(0.94, 1.0, vUp));
     // no hard rim where it meets the glass
     float a = c * span * smoothstep(0.0, 0.035, vUp) * uOpacity;
     if (a < 0.004) discard;
@@ -346,6 +356,64 @@ const PILLAR_FS = /* glsl */ `
     #include <colorspace_fragment>
     // the spill is light, not paint: partly added
     gl_FragColor = vec4(gl_FragColor.rgb * a, a * mix(0.6, 1.0, solid));
+  }
+`;
+
+/** Cross-shaped stars that rise inside the pillars. */
+const STARS_PER_PILLAR = 9;
+
+const STAR_VS = /* glsl */ `
+  attribute vec2 aStar;
+  uniform float uTime;
+  uniform float uTurn;
+  uniform float uWidth;
+  uniform float uHeight;
+  uniform float uThick;
+  uniform float uFar;
+  uniform float uWall;
+  uniform vec3 uTints[${PETALS}];
+  varying vec2 vAt;
+  varying float vShow;
+  varying vec3 vTint;
+  float rnd(float n) { return fract(sin(n * 91.7 + 3.1) * 43758.5453); }
+  void main() {
+    float id = aStar.y + aStar.x * 17.0;
+    float go = uTime * mix(0.75, 1.15, rnd(id)) + rnd(id + 1.0);
+    float u = fract(go);
+    float turnId = id + floor(go) * 5.0;
+    float w = uWidth / ${PILLAR_SPILL.toFixed(2)};
+    float a = aStar.x * ${(TAU / PETALS).toFixed(6)} + uTurn;
+    // drawn together towards the tip of a flame, spread over the whole of a thick pillar
+    float across = (rnd(turnId + 2.0) * 2.0 - 1.0) * mix(0.95 - 0.8 * u, 0.78, uThick) * w + 2.5 * sin(uTime * 3.0 + id);
+    vec3 p = vec3(cos(a) * uFar + across, u * uHeight * mix(0.92, 0.72, uThick) + 6.0, max(sin(a) * uFar, uWall) + w * 0.4);
+    float size = mix(9.0, 17.0, rnd(turnId + 3.0)) * mix(1.0, 1.55, uThick) * (0.8 + 0.2 * sin(uTime * 13.0 + id * 2.0));
+    // they shrink away while still white: a fading white star would turn grey
+    size *= smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.55, 1.0, u));
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    mv.xy += position.xy * size * length(modelViewMatrix[0].xyz);
+    vAt = position.xy;
+    vShow = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.93, 1.0, u));
+    vTint = uTints[int(aStar.x + 0.5)];
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const STAR_FS = /* glsl */ `
+  uniform float uOpacity;
+  varying vec2 vAt;
+  varying float vShow;
+  varying vec3 vTint;
+  void main() {
+    vec2 q = abs(vAt);
+    float arms = sqrt(q.x) + sqrt(q.y);
+    float star = 1.0 - smoothstep(0.72, 0.98, arms);
+    float r2 = dot(vAt, vAt);
+    // the haze in the pillar's colour is what lets a white star stand out in white light
+    float haze = exp(-r2 * 5.5) * (1.0 - smoothstep(0.6, 1.0, r2)) * 0.55;
+    float a = max(star * 0.92, haze) * vShow * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(mix(mix(vTint, vec3(1.0), 0.12), vec3(1.0), star), a);
+    #include <colorspace_fragment>
   }
 `;
 
@@ -462,6 +530,7 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
       uWall: { value: wall + 4 },
       uTints: { value: PETAL_GLASS.map((glass) => new THREE.Color(glass === GOLD ? LIGHTS.gold : glass === SKY ? LIGHTS.blue : LIGHTS.violet)) },
       uSince: { value: 0 },
+      uThick: { value: 0 },
       uPulse: { value: 0 },
       uOpacity: { value: 0 },
     },
@@ -471,7 +540,25 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
   const pillars = new THREE.Mesh(pillarGeo, pillarMat);
   pillars.renderOrder = 5;
   root.add(pillars);
-  for (const mesh of [floor, glass, pillars]) mesh.frustumCulled = false;
+
+  const starGeo = new THREE.InstancedBufferGeometry();
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+  starGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  const starIds = Array.from({ length: PETALS * STARS_PER_PILLAR }, (_, i) => [i % PETALS, Math.floor(i / PETALS)]);
+  starGeo.setAttribute('aStar', new THREE.InstancedBufferAttribute(new Float32Array(starIds.flat()), 2));
+  starGeo.instanceCount = starIds.length;
+  const { uTime, uTurn, uWidth, uHeight, uThick, uFar, uWall, uTints } = pillarMat.uniforms;
+  const starMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uTime, uTurn, uWidth, uHeight, uThick, uFar, uWall, uTints, uOpacity: { value: 0 } },
+    vertexShader: STAR_VS,
+    fragmentShader: STAR_FS,
+  });
+  const stars = new THREE.Mesh(starGeo, starMat);
+  stars.renderOrder = 6;
+  root.add(stars);
+  for (const mesh of [floor, glass, pillars, stars]) mesh.frustumCulled = false;
 
   return {
     root,
@@ -498,16 +585,19 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
       const u = pillarMat.uniforms;
       const first = PILLAR.first * (0.45 + 0.55 * easeOut(ratio(t, BUILT, BUILT + 0.3)));
       u.uWidth.value = PILLAR_SPILL * (first + (PILLAR.second - first) * second) * (1 - over) ** 1.5;
-      g.uFoot.value = (u.uWidth.value / PILLAR_SPILL / radius) * 1.15 * (t >= BUILT ? 1 - over : 0);
+      g.uFoot.value = (u.uWidth.value / PILLAR_SPILL / radius) * (0.75 + 0.4 * second) * (t >= BUILT ? 1 - over : 0);
       u.uPulse.value = pulse;
       // the far ones first, so that the near ones stand before them
       const depth = (i: number) => Math.sin((i / PETALS) * TAU + turn.value);
       petalOf.set(order.sort((a, b) => depth(a) - depth(b)));
       petalOf.needsUpdate = true;
-      u.uHeight.value = 460 + 60 * second;
+      u.uHeight.value = PILLAR.flame + (520 - PILLAR.flame) * second;
+      u.uThick.value = second;
       u.uSince.value = t - BUILT;
       u.uOpacity.value = 1 - ratio(over, 0.8, 1);
       pillars.visible = t >= BUILT && over < 1;
+      starMat.uniforms.uOpacity.value = ratio(t, BUILT + 0.1, BUILT + 0.4) * (1 - over);
+      stars.visible = pillars.visible;
     },
   };
 }

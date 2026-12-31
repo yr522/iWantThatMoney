@@ -181,6 +181,8 @@ export interface ActiveZone {
   /** remaining damage ticks: exactly round(sec / tickSec), first tick on placement */
   ticksLeft: number;
   healAcc: number;
+  /** how many of `fx.strikes` have landed */
+  struck: number;
   /** an overlay effect draws this zone; the Pixi layer only keeps a faint outline */
   overlay?: boolean;
   /** purification burst multiplier fired when the zone expires (침묵의 성역) */
@@ -427,7 +429,7 @@ export class SkillRuntime {
   // ---------- zones ----------
   addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false, expireMult?: number, vfxId?: SkillVfxId) {
     const ticksLeft = fx.tickSec && fx.tickMult ? Math.round(fx.sec / fx.tickSec) : 0;
-    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, overlay, expireMult, vfxId });
+    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, struck: 0, overlay, expireMult, vfxId });
   }
 
   /** dungeon world conveyor: keep ground zones and pending ground hits glued to the road */
@@ -742,6 +744,15 @@ export class SkillRuntime {
             for (const tg of hitHitbox(host, z.x, z.y, 1, box, tickDmg, false)) this.applyMark(tg, z.fx.markApply, host);
           } else host.hitInRadius(z.x, z.y, z.fx.radius, tickDmg, false);
           host.fx.spark(z.x + (Math.random() - 0.5) * z.fx.radius, z.y - 20, z.color, 5);
+        }
+      }
+      for (let s = z.fx.strikes?.[z.struck]; s && z.fx.sec - z.remaining >= s.at; s = z.fx.strikes?.[z.struck]) {
+        z.struck += 1;
+        const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
+        hitHitbox(host, z.x, z.y, 1, box, Math.round(host.atk * s.mult), !!s.shake);
+        if (s.shake) {
+          host.fx.shake(s.shake);
+          audioManager.playMagic();
         }
       }
       if (z.fx.healPctPerSec && SkillRuntime.inZone(z, p.x, p.y)) {

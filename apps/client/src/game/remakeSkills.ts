@@ -98,11 +98,14 @@ export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
   },
 };
 
+/** Moments of 스테인드글라스의 개화: the last piece of glass is in place, the pillars swell, the window breaks. */
+export const ROSE_WINDOW_SEC = { built: 1.1, swell: 2.6, shatter: 3.9 };
+
 export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   id: 'mage_rose_cathedral',
   name: '스테인드글라스의 개화',
   description:
-    '북쪽 허공의 대성당 창문에서 두꺼운 빛줄기가 비스듬히 쏟아져 내려 바닥에 거대한 스테인드글라스 장미창 장판을 펼칩니다(5.4초간 천천히 회전하며 0.9초마다 ×0.60, 총 6타 ×3.60).',
+    '유리 조각이 바닥에 모여 꽃 모양 스테인드글라스가 됩니다. 꽃잎마다 색색의 빛 기둥이 솟아 함께 돌며 범위 안의 적을 공격하고(×0.35씩 4번), 잠시 뒤 기둥이 굵어지며 더 세게 공격합니다(×0.55씩 4번). 총 ×3.60.',
   mpCost: 38,
   cooldownSec: 12,
   powerMultiplier: 3.6,
@@ -116,12 +119,20 @@ export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   hitbox: { shape: 'ellipse', offsetX: 170, rangeX: 185, halfZ: 137 },
   fx: {
     zone: {
-      sec: 5.4,
+      sec: ROSE_WINDOW_SEC.shatter,
       radius: 185,
       at: 'front',
       frontOffset: 170,
-      tickSec: 0.9,
-      tickMult: 0.6,
+      strikes: [
+        { at: 1.2, mult: 0.35, shake: 0.12 },
+        { at: 1.55, mult: 0.35 },
+        { at: 1.9, mult: 0.35 },
+        { at: 2.25, mult: 0.35 },
+        { at: 2.68, mult: 0.55, shake: 0.28 },
+        { at: 2.96, mult: 0.55 },
+        { at: 3.24, mult: 0.55 },
+        { at: 3.52, mult: 0.55 },
+      ],
     },
     vfxId: 'mage_rose_cathedral',
   },

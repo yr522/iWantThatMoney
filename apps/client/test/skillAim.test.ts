@@ -284,7 +284,7 @@ describe('Skills with free aim', () => {
     assert.deepEqual(hits, ['near']);
   });
 
-  it('mage C ultimate places a rotating stained-glass zone at the picked point', () => {
+  it('mage C ultimate builds its window at the picked point, then strikes four times and four times harder', () => {
     assert.equal(remakePracticeSlotSkill('mage', 2)?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.kind, 'zone');
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.slotType, 'ultimate');
@@ -308,8 +308,18 @@ describe('Skills with free aim', () => {
     assert.equal(vfxEvents[0]?.x, place.x);
     assert.equal(rt.zones.length, 1);
 
-    rt.tick(0.05, host);
-    assert.deepEqual([...new Set(hits)], ['in']);
+    const run = (sec: number) => {
+      for (let t = 0; t < sec - 1e-6; t += 0.05) rt.tick(0.05, host);
+    };
+    run(1.1);
+    assert.deepEqual(hits, [], 'nothing is hit while the glass gathers');
+    run(1.4);
+    assert.deepEqual(hits, ['in', 'in', 'in', 'in']);
+    run(1.5);
+    assert.equal(hits.length, 8);
+    assert.equal(rt.zones.length, 0);
+    const total = (MAGE_ROSE_CATHEDRAL_SKILL.fx?.zone?.strikes ?? []).reduce((sum, s) => sum + s.mult, 0);
+    assert.ok(Math.abs(total - MAGE_ROSE_CATHEDRAL_SKILL.powerMultiplier) < 1e-9);
   });
 
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {

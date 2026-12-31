@@ -298,6 +298,8 @@ export interface SkillZoneFx {
   /** periodic damage: every `tickSec`, ATK × `tickMult` to targets inside */
   tickSec?: number;
   tickMult?: number;
+  /** damage at chosen moments, seconds after placement, in place of even ticks; `shake` marks the start of a phase */
+  strikes?: ReadonlyArray<{ at: number; mult: number; shake?: number }>;
   /** player heal per second (fraction of max HP) while standing inside */
   healPctPerSec?: number;
   /** damage taken multiplier for the player inside (e.g. 0.8 = −20%) */

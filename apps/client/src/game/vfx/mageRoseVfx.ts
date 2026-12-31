@@ -17,7 +17,7 @@ const FADE_SEC = 0.5;
 const PETALS = 8;
 const TURN = { slow: 0.28, fast: 0.6 };
 /** Half widths. */
-const PILLAR = { first: 42, second: 126, at: 0.66 };
+const PILLAR = { first: 21, second: 63, at: 0.66 };
 
 /** The three potions from deep to pale. Pale panes are the ones the light behind bleaches. */
 const VIOLET = [0x4a16a8, 0x7c2ae8, 0xa855f7, 0xe2beff];
@@ -309,14 +309,14 @@ const PILLAR_FS = /* glsl */ `
     // clear sides in full colour, paler inwards, and a line of white light down the middle
     float body = 1.0 - smoothstep(0.88, 0.99, x);
     float line = exp(-x * x * 150.0);
-    float glow = exp(-x * x * mix(16.0, 42.0, uThick));
+    float glow = exp(-x * x * mix(16.0, 26.0, uThick));
     float head = clamp((uSince - vPetal * 0.02) / 0.25, 0.0, 1.0) * 1.12;
     float span = (1.0 - smoothstep(head - 0.12, head, vUp)) * (1.0 - smoothstep(0.55, 1.0, vUp));
     vec3 col = mix(vRim, vHeart, glow * 0.6);
     col = mix(col, vec3(1.0), clamp(line + glow * glow * (0.25 + 0.2 * uPulse), 0.0, 1.0));
     // clear between the side and the middle, so that pillars one behind the other do not turn milky
     float side = smoothstep(mix(0.45, 0.6, uThick), 0.95, x);
-    float a = clamp(body * (mix(0.3, 0.07, uThick) + 0.5 * side * side) + glow * 0.32 + line, 0.0, 1.0) * span * uOpacity;
+    float a = clamp(body * (mix(0.3, 0.16, uThick) + 0.5 * side * side) + glow * 0.32 + line, 0.0, 1.0) * span * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>

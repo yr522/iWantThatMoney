@@ -1,28 +1,52 @@
 import * as THREE from 'three';
 
-// UV.x starts at the near edge of the circle, UV.y runs from root to tip.
-// Integer harmonics join at the seam of the fire fence.
-const fire = /* glsl */ `
-  const float tau = 6.2831853;
-  vec3 flameColor(float heat) {
-    return mix(mix(vec3(.001,.009,.008),vec3(.002,.24,.073),smoothstep(.06,.61,heat)),
-      vec3(.19,1.,.48),smoothstep(.57,1.,heat));
+// Angular, rising cuts rather than a sinusoidal displacement of the whole rim.
+// The same field cuts holes through the trailing sheets and shades the black claws.
+export const ghostFire = /* glsl */ `
+  uniform float clock, fade, bite;
+  float hash21(vec2 p) {
+    vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
   }
-  float tongues(float a, float h) {
-    float flow = h*7.-time*13.;
-    a += h*(.047*sin(a*5.+flow)+.035*sin(a*9.-flow*.61));
-    return .51+.19*sin(a*17.+flow*.29)+.15*sin(a*29.-flow*.32)
-              +.11*cos(a*43.+flow*.67)+.06*sin(a*67.+flow);
+  float grain(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    // Triangular interpolation leaves angular facets at the flame tips.
+    float a = hash21(cell), b = hash21(cell+vec2(1.,0.));
+    float c = hash21(cell+vec2(0.,1.)), d = hash21(cell+1.);
+    return a + (b-a)*f.x + (c-a)*f.y + (a+d-b-c)*max(0., f.x+f.y-1.);
   }
-  float fuse(float u) {
-    return smoothstep(.0,.025,lit-u);
+  vec3 fireColor(float d) {
+    vec3 c = mix(vec3(.001,.014,.010),vec3(.002,.15,.048),smoothstep(.03,.11,d));
+    c = mix(c,vec3(.012,.58,.151),smoothstep(.21,.26,d));
+    return mix(c,vec3(.32,1.,.55),smoothstep(.43,.50,d));
+  }
+  #ifndef CLAW_VERTEX
+  float coverage(float d) {
+    float aa = clamp(fwidth(d)*.6,.012,.065);
+    return smoothstep(-aa,aa,d);
+  }
+  #endif
+  // Discrete tongues have a fixed root, a pointed crown and irregular bites
+  // moving up through their sides. Each has its own lifetime and lean.
+  float tongue(vec2 p, float seed) {
+    float id = floor(p.x);
+    float u = fract(p.x)-.5;
+    float rand = hash21(vec2(id,seed));
+    float h = p.y / (.58 + .42*rand);
+    vec2 flow = vec2(id*7.3+seed, h*2.7-clock*(4.6+rand*2.3));
+    float bend = grain(flow)*.72-.36;
+    float x = u + h*(bend+.35*(rand-.5));
+    float notch = grain(flow*1.91 + vec2(x*3.6,0.));
+    float body = .50*(1.-h) - abs(x) + .40*(notch-.54) + .09;
+    float cut = length(vec2(x+.14, h-.53+(.46-notch)*.66))-.11;
+    return min(body,cut*1.8);
   }
 `;
 
-
-/** Keep the fire rooted on the perimeter while the old claws move independently. */
-export function createGraspFire(root: THREE.Group, cx: number, radius: number, is3D: boolean) {
-  const uniforms = { time: { value: 0 }, lit: { value: 0 }, fade: { value: 1 } };
+export function createGraspFire(root: THREE.Group, cx: number, radius: number, is3D: boolean,
+  uniforms: { clock: { value: number }; fade: { value: number }; bite: { value: number } }) {
   const material = new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
@@ -33,21 +57,20 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float time, lit, fade;
       varying vec2 vUv;
-      ${fire}
+      ${ghostFire}
       void main() {
         float u = vUv.x;
-        // Ignition only reveals the strip. Each section keeps its own height
-        // and spacing, even after the last section has caught fire.
-        float front = 1.-smoothstep(.0,.22,abs(lit-u));
-        float h = vUv.y / mix(.26,.95,u);
-        float angle = tau * (u + .42*u*(1.-u));
-        float height = tongues(angle,h);
-        float f = height + .07*u - h;
-        float alpha = smoothstep(-.08,.12,f)*fuse(u)*fade;
-        float heat = .33+.44*height+.24*(1.-h)+.13*front;
-        gl_FragColor = vec4(flameColor(heat), alpha*(.85-.49*clamp(h,0.,1.)));
+        float lit = clock / .46;
+        float height = vUv.y / mix(.26,.95,u);
+        float s = u + .42*u*(1.-u);
+        float mainFlame = tongue(vec2(s*26.,height),3.);
+        float fork = tongue(vec2(s*39.+.34,height*1.55),14.);
+        float d = max(mainFlame, fork);
+        float alpha = coverage(d)*smoothstep(0.,.023,lit-u)*fade;
+        float front = 1.-smoothstep(.0,.1,abs(lit-u));
+        vec3 color = fireColor(d+.11*front+.07*bite);
+        gl_FragColor = vec4(color,alpha*.88*(1.-smoothstep(.82,1.,height)));
       }
     `,
   });
@@ -60,9 +83,4 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
   wall.position.y = 1.5 + wall.scale.y * .5;
   wall.renderOrder = 1;
   ring.add(wall);
-  return (t: number, opacity: number) => {
-    uniforms.time.value = t;
-    uniforms.lit.value = t / .23;
-    uniforms.fade.value = opacity;
-  };
 }

@@ -2494,10 +2494,9 @@ function getRoseWindowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Floor Rose Window shader:
- * - Samples the baked 1024x1024 Gothic stained glass while rotating smoothly via `uRot`
- * - Projects an angled northern cathedral sunlight sheen + prism shimmer + tick resonance wave
- * - Reveals cleanly from center outward when the light column strikes, and dissolves with FBM erosion at end
+ * Aerial Gothic Rose Window Portal shader:
+ * - Renders the intricate 1024x1024 stained glass floating like a magic circle at the light origin
+ * - Pure black lead tracery stays crisp while stained-glass panes glow richly with subtle rotation
  */
 const ROSE_WINDOW_FS = /* glsl */ `
   varying vec2 vUv;
@@ -2518,55 +2517,137 @@ const ROSE_WINDOW_FS = /* glsl */ `
     float r = length(vUv);
     if (r > 1.0) discard;
 
-    // Rotate UV smoothly for the revolving floor stained-glass pattern
+    // Rotate UV smoothly for the revolving aerial stained-glass magic circle
     float c = cos(uRot);
     float s = sin(uRot);
     vec2 rUv = vec2(vUv.x * c - vUv.y * s, vUv.x * s + vUv.y * c);
     vec2 texUv = rUv * 0.5 + 0.5;
     vec4 glass = texture2D(uMap, texUv);
 
-    // Outward reveal wavefront as the northern light beam lands
-    float revealMask = 1.0 - smoothstep(uReveal - 0.10, uReveal + 0.02, r);
-    float revealRim = exp(-pow((r - uReveal) / 0.048, 2.0)) * (1.0 - smoothstep(0.95, 1.05, uReveal));
+    // Outward reveal wavefront as the aerial rose window opens
+    float revealMask = 1.0 - smoothstep(uReveal - 0.12, uReveal + 0.02, r);
+    float revealRim = exp(-pow((r - uReveal) / 0.052, 2.0)) * (1.0 - smoothstep(0.95, 1.05, uReveal));
 
     // Gentle FBM alpha erosion during exit fade
     float nErode = fbm(rUv * 3.8 + vec2(uTime * 0.18, -uTime * 0.14));
     float erodeMask = smoothstep(uErode * 0.85, uErode * 0.85 + 0.24, nErode + (1.0 - r) * 0.35);
 
-    // Strict separation: pure black cathedral lead outlines stay jet black; only glass panes illuminate
+    // Keep pure black lead tracery crisp while illuminating the stained-glass jewels
     float luma = dot(glass.rgb, vec3(0.299, 0.587, 0.114));
-    float isGlass = smoothstep(0.10, 0.28, luma);
+    float isGlass = smoothstep(0.09, 0.26, luma);
 
-    // Subtle sunlight sheen + prism shimmer strictly masked to glass panes (never washing out black lead)
-    float sunBand = 0.82 + 0.26 * exp(-pow((vUv.y + 0.18 - vUv.x * 0.22) / 0.55, 2.0));
     float prismWave = 0.5 + 0.5 * sin(r * 10.0 - uTime * 2.4 + nErode * 4.5);
-    float tickRing = exp(-pow((r - uPulse) / 0.045, 2.0)) * (1.0 - uPulse);
+    float tickRing = exp(-pow((r - uPulse) / 0.05, 2.0)) * (1.0 - uPulse);
 
-    vec3 leadBlack = vec3(0.012, 0.008, 0.025);
-    vec3 litGlass = glass.rgb * (1.08 * sunBand);
-    litGlass += mix(uMagenta, uCyan, 0.4 + 0.4 * sin(atan(rUv.y, rUv.x) * 3.0 + uTime * 0.8)) * prismWave * 0.14;
-    litGlass += mix(uBlue, vec3(0.95, 0.92, 1.0), 0.55) * tickRing * 0.42;
+    vec3 leadBlack = vec3(0.014, 0.010, 0.032);
+    vec3 litGlass = glass.rgb * 1.32;
+    litGlass += mix(uMagenta, uCyan, 0.45 + 0.45 * sin(atan(rUv.y, rUv.x) * 3.0 + uTime * 0.8)) * prismWave * 0.22;
+    litGlass += mix(uBlue, vec3(0.95, 0.94, 1.0), 0.55) * tickRing * 0.48;
 
     vec3 col = mix(leadBlack, litGlass, isGlass);
-    col += mix(uCyan, vec3(1.0), 0.65) * revealRim * 0.85;
+    col += mix(uCyan, vec3(1.0), 0.65) * revealRim * 0.95;
 
-    float a = glass.a * 0.95 * revealMask * erodeMask * uOpacity;
+    // Delicate magic-circle outer light rim framing the floating portal
+    float magicRim = exp(-pow(abs(r - 0.965) / 0.018, 2.0));
+    col += mix(uCyan, uMagenta, 0.4 + 0.4 * sin(atan(vUv.y, vUv.x) * 6.0 + uTime * 1.6)) * magicRim * 0.72;
+
+    float a = max(glass.a * 0.96, magicRim * 0.75) * revealMask * erodeMask * uOpacity;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(col, clamp(a, 0.0, 0.96));
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.98));
     #include <colorspace_fragment>
   }
 `;
 
 /**
- * Guide 42 §8-③: Open-ended tilted/sheared volumetric light-beam cylinder coming down obliquely
- * from the northern cathedral window (`shiftX, height, shiftZ`) to meet the floor Rose Window seamlessly.
+ * Floor Stained-Glass Light Projection shader (refs `ref-mage-ult-floor-1.jpg`, `ref-mage-ult-floor-2.jpg`):
+ * Projects soft, defocused, jewel-colored pools of refracted light (violet, magenta, cobalt, cyan,
+ * and warm golden highlights) cast onto the stone floor through the rotating aerial rose window.
  */
-function createShearedRayCylinderGeo(
+const STAINED_PROJECTION_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D uMap;
+  uniform float uTime;
+  uniform float uRot;
+  uniform float uReveal;
+  uniform float uPulse;
+  uniform float uErode;
+  uniform float uOpacity;
+  uniform vec3 uGold;
+  uniform vec3 uCyan;
+  uniform vec3 uMagenta;
+
+  ${GLSL_NOISE}
+
+  vec3 sampleGlass(vec2 uv) {
+    if (length(uv) > 0.98) return vec3(0.0);
+    return texture2D(uMap, uv * 0.5 + 0.5).rgb;
+  }
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    // Rotate projected light pools in sync with the aerial stained-glass magic circle
+    float c = cos(uRot);
+    float s = sin(uRot);
+    vec2 rUv = vec2(vUv.x * c - vUv.y * s, vUv.x * s + vUv.y * c);
+
+    // 9-tap anisotropic optical defocus blur along the oblique northern beam direction
+    // turns sharp glass panes into dreamy, overlapping colorful light patches on the floor
+    vec2 blurDir = vec2(c * 0.018 + s * 0.044, -s * 0.018 + c * 0.044);
+    vec2 blurPerp = vec2(-blurDir.y, blurDir.x) * 0.62;
+    vec3 proj = sampleGlass(rUv) * 0.24;
+    proj += sampleGlass(rUv + blurDir) * 0.14;
+    proj += sampleGlass(rUv - blurDir) * 0.14;
+    proj += sampleGlass(rUv + blurDir * 1.9) * 0.08;
+    proj += sampleGlass(rUv - blurDir * 1.9) * 0.08;
+    proj += sampleGlass(rUv + blurPerp) * 0.08;
+    proj += sampleGlass(rUv - blurPerp) * 0.08;
+    proj += sampleGlass(rUv + blurDir + blurPerp) * 0.08;
+    proj += sampleGlass(rUv - blurDir - blurPerp) * 0.08;
+
+    // Separate colorful refracted light patches from the soft shadowed gaps between panes
+    float luma = dot(proj, vec3(0.299, 0.587, 0.114));
+    float patchIntensity = smoothstep(0.07, 0.42, luma);
+
+    // Vivid stained-glass light colors + warm golden/amber sunlit accents (like real cathedral floor reflections)
+    float ang = atan(rUv.y, rUv.x);
+    float nShimmer = fbm(rUv * 3.4 + vec2(uTime * 0.28, -uTime * 0.22));
+    float goldPocket = pow(0.5 + 0.5 * sin(ang * 4.0 + r * 5.0 + 0.8), 3.0) * smoothstep(0.20, 0.72, r) * (1.0 - smoothstep(0.78, 0.96, r));
+    vec3 col = proj * 1.55;
+    col = mix(col, uGold * 1.25, goldPocket * 0.42 * patchIntensity);
+    col += mix(uMagenta, uCyan, 0.5 + 0.5 * sin(ang * 3.0 - uTime * 0.7)) * patchIntensity * (0.14 + 0.14 * nShimmer);
+
+    // Tick resonance shimmer ripple across the floor light patches
+    float tickRing = exp(-pow((r - uPulse) / 0.065, 2.0)) * (1.0 - uPulse);
+    col += mix(uCyan, vec3(1.0, 0.96, 1.0), 0.55) * tickRing * (0.35 + 0.65 * patchIntensity) * 0.62;
+
+    // Soft glowing AoE boundary aura so the zone footprint reads cleanly without a harsh outline
+    float edgeFade = 1.0 - smoothstep(0.76, 1.0, r);
+    float softBoundary = exp(-pow(abs(r - 0.91) / 0.055, 2.0)) * 0.34;
+    col += mix(uCyan, uMagenta, 0.5 + 0.5 * cos(ang * 2.0 + uTime * 0.6)) * softBoundary;
+
+    // Outward reveal as the beam strikes + soft FBM erosion on fade-out
+    float revealMask = 1.0 - smoothstep(uReveal - 0.18, uReveal + 0.04, r);
+    float erodeMask = smoothstep(uErode * 0.82, uErode * 0.82 + 0.28, nShimmer + (1.0 - r) * 0.32);
+
+    float alpha = (patchIntensity * 0.74 * edgeFade + 0.10 * edgeFade + softBoundary + tickRing * 0.35 * edgeFade) * revealMask * erodeMask * uOpacity;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Guide 42 §8-③: Open-ended volumetric light beam connecting a tilted aerial Rose Window portal
+ * (`portalCenter`, `portalRight`, `portalUp`, `rTop`) seamlessly down to the horizontal floor zone (`rBottom`).
+ */
+function createPortalBeamGeo(
   rBottom: number,
   rTop: number,
-  height: number,
-  shiftX: number,
-  shiftZ: number,
+  portalCenter: THREE.Vector3,
+  portalRight: THREE.Vector3,
+  portalUp: THREE.Vector3,
   radialSegs = 40,
   heightSegs = 10,
 ): THREE.BufferGeometry {
@@ -2577,18 +2658,25 @@ function createShearedRayCylinderGeo(
 
   for (let iy = 0; iy <= heightSegs; iy++) {
     const v = iy / heightSegs;
-    const radius = rBottom + (rTop - rBottom) * v;
-    const y = v * height;
-    const ox = shiftX * v;
-    const oz = shiftZ * v;
-    // Soft floor contact + long ethereal fade into the upper sky window
-    const bottomFade = Math.min(1, v / 0.055);
-    const topFade = Math.pow(1 - v, 1.45);
+    // Soft contact at floor (v=0) and seamless blend right out of the floating portal (v=1)
+    const bottomFade = Math.min(1, v / 0.06);
+    const topFade = Math.min(1, (1 - v) / 0.07) * (0.45 + 0.55 * (1 - v * 0.45));
     const vAlpha = bottomFade * topFade;
     for (let ix = 0; ix <= radialSegs; ix++) {
       const u = ix / radialSegs;
       const a = u * TAU;
-      positions.push(ox + Math.cos(a) * radius, y, oz + Math.sin(a) * radius);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Floor circle in XZ plane (angle matches plane rotated -PI/2 around X: x=cos, z=-sin)
+      const bx = ca * rBottom;
+      const by = 0;
+      const bz = -sa * rBottom;
+      // Portal circle in tilted portal plane
+      const tx = portalCenter.x + (portalRight.x * ca + portalUp.x * sa) * rTop;
+      const ty = portalCenter.y + (portalRight.y * ca + portalUp.y * sa) * rTop;
+      const tz = portalCenter.z + (portalRight.z * ca + portalUp.z * sa) * rTop;
+
+      positions.push(bx + (tx - bx) * v, by + (ty - by) * v, bz + (tz - bz) * v);
       uvs.push(u, v);
       alphas.push(vAlpha);
     }
@@ -2631,7 +2719,7 @@ const CATHEDRAL_RAY_VS = /* glsl */ `
 /**
  * Volumetric stained-glass god-rays shader (ref #2):
  * Thick luminous shafts of royal cobalt, indigo-violet, magenta-pink, and aqua-cyan pouring obliquely
- * from the northern window, synchronized with the rotating floor rose window.
+ * from the floating aerial Rose Window portal down into the floor light patches.
  */
 const CATHEDRAL_RAY_FS = /* glsl */ `
   varying vec2 vUv;
@@ -2651,11 +2739,11 @@ const CATHEDRAL_RAY_FS = /* glsl */ `
   ${GLSL_NOISE}
 
   void main() {
-    // Beam sweeps down from the upper sky window (v=1) to the floor (v=0) on cast
+    // Beam sweeps down from the floating portal (v=1) to the floor (v=0) on cast
     float descendMask = smoothstep(1.0 - uDescend - 0.14, 1.0 - uDescend + 0.04, vUv.y);
     if (descendMask < 0.005) discard;
 
-    // Synchronize stained-glass shaft azimuth with the revolving floor Rose Window
+    // Synchronize stained-glass shaft azimuth with the revolving aerial Rose Window
     float ang = vUv.x * 6.2831853 + uRot;
 
     // Thick cathedral window light shafts (12 primary panes + soft sub-shafts)
@@ -2672,13 +2760,13 @@ const CATHEDRAL_RAY_FS = /* glsl */ `
     float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
     float softEdge = smoothstep(0.06, 0.46, ndv);
 
-    // Color-banded stained-glass light spectrum matching ref #1 & #2 (cobalt -> violet -> magenta -> aqua cyan)
+    // Color-banded stained-glass light spectrum (cobalt -> violet -> magenta -> aqua cyan)
     float bandA = 0.5 + 0.5 * sin(ang * 2.0 + 0.4 + uLayerSeed);
     float bandB = 0.5 + 0.5 * cos(ang * 3.0 - 0.8 + uLayerSeed * 1.7);
     vec3 col = mix(uCobalt, uViolet, bandA * 0.72);
     col = mix(col, uMagenta, pow(bandB, 2.2) * 0.62);
     col = mix(col, uCyan, pow(shaftMain * shaftBroad, 1.6) * 0.68);
-    // Warm cathedral white-aqua intensity near the bright core shafts & floor impact
+    // Warm cathedral white-aqua intensity near the bright core shafts & portal exit
     float hotCore = pow(shaftMain, 4.0) * (0.45 + 0.55 * (1.0 - vUv.y));
     col += vec3(0.85, 0.94, 1.0) * hotCore * 0.58;
     // Boost luminous intensity to match ~3x stacked volumetric cathedral rays in a single cast
@@ -2693,10 +2781,10 @@ const CATHEDRAL_RAY_FS = /* glsl */ `
 
 /**
  * 마법사 C 궁극기 — 스테인드글라스의 개화 (장판기):
- * - 북쪽(-Z) 허공의 대성당 창문에서 두꺼운 코발트·바이올렛·마젠타·시안 빛줄기 3중 볼류메트릭 기둥이
- *   비스듬하게 쏟아져 내려 바닥의 초정교 1024px 고딕 장미창과 하나로 합쳐짐.
- * - 합쳐진 스테인드글라스 원형과 빛줄기 색 띠가 장판 지속 시간 동안 우아하게 천천히 회전.
- * - 공중 파티클 없음 (순수 빛줄기 + 스테인드글라스 장판의 환상적이고 장엄한 연출).
+ * - 북쪽(-Z) 허공의 빛 시작 지점에 초정교 1024px 고딕 장미창 스테인드글라스가 마법진처럼 떠서 회전.
+ * - 그 마법진에서 두꺼운 코발트·바이올렛·마젠타·시안 빛줄기 3중 볼류메트릭 기둥이 비스듬히 내리꽂힘.
+ * - 바닥에는 스테인드글라스를 통과해 번져 맺힌 알록달록한 빛무리(광학 블러 투사)가 동기화되어 천천히 회전.
+ * - 공중 파티클 없음.
  */
 function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
@@ -2706,10 +2794,22 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
   const tick = ev.tickSec && ev.tickSec > 0 ? ev.tickSec : 0.9;
   const roseTex = getRoseWindowTexture();
 
-  // L1: Subtle deep cathedral backing under the rose window so colors glow richly on any floor
-  const backingSize = radius * 2.3;
+  // Portal geometry frame: floats obliquely in the northern sky (clear of rear 3D wall) looking directly down at the floor zone center
+  const portalCenter = ctx.is3D ? new THREE.Vector3(-56, 188, -70) : new THREE.Vector3(-54, 200, 0);
+  const portalRadius = radius * 0.56;
+  // Portal normal points along beam direction from portalCenter toward floor center (0, 0, 0)
+  const portalNormal = portalCenter.clone().negate().normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const portalRight = new THREE.Vector3().crossVectors(worldUp, portalNormal).normalize();
+  // Ensure portalRight points generally toward +X so beam U matches floor circle orientation
+  if (portalRight.x < 0) portalRight.negate();
+  const portalUp = new THREE.Vector3().crossVectors(portalNormal, portalRight).normalize();
+
+  // L1: Subtle soft dark backing under floor light patches so colors stay vivid on bright maps
+  const floorW = radius * 2.18;
+  const floorH = ctx.is3D ? radius * 2.18 : ev.radiusZ * 2.18;
   const backingPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(backingSize, ctx.is3D ? backingSize : ev.radiusZ * 2.3),
+    new THREE.PlaneGeometry(floorW * 1.06, floorH * 1.06),
     new THREE.ShaderMaterial({
       transparent: true,
       depthTest: true,
@@ -2717,8 +2817,8 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
       side: THREE.DoubleSide,
       blending: THREE.NormalBlending,
       uniforms: {
-        uOpacity: { value: 0.72 },
-        uColor: colUniform(0x09061c),
+        uOpacity: { value: 0.42 },
+        uColor: colUniform(0x0b0722),
       },
       vertexShader: PLANE_UV_VS,
       fragmentShader: BACKING_FS,
@@ -2732,15 +2832,13 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
   backingPlane.frustumCulled = false;
   root.add(backingPlane);
 
-  // L2: Intricate rotating Gothic Rose Window on the floor (matches exact AoE circle)
-  const roseW = radius * 2.08;
-  const roseH = ctx.is3D ? radius * 2.08 : ev.radiusZ * 2.08;
-  const roseMat = new THREE.ShaderMaterial({
+  // L2: Floor colorful stained-glass light projection (soft defocused multi-color caustic light patches)
+  const projMat = new THREE.ShaderMaterial({
     transparent: true,
     depthTest: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.NormalBlending,
+    blending: THREE.AdditiveBlending,
     uniforms: {
       uMap: { value: roseTex },
       uTime: { value: 0 },
@@ -2749,28 +2847,27 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
       uPulse: { value: 0 },
       uErode: { value: 0 },
       uOpacity: { value: 1 },
-      uBlue: colUniform(0x2563eb),
+      uGold: colUniform(0xffd54f),
       uCyan: colUniform(0x38bdf8),
-      uMagenta: colUniform(0xd946ef),
+      uMagenta: colUniform(0xe879f9),
     },
     vertexShader: PLANE_UV_VS,
-    fragmentShader: ROSE_WINDOW_FS,
+    fragmentShader: STAINED_PROJECTION_FS,
   });
-  const rosePlane = new THREE.Mesh(new THREE.PlaneGeometry(roseW, roseH), roseMat);
+  const floorProj = new THREE.Mesh(new THREE.PlaneGeometry(floorW, floorH), projMat);
   if (ctx.is3D) {
-    rosePlane.rotation.x = -Math.PI / 2;
-    rosePlane.position.y = 2.6;
+    floorProj.rotation.x = -Math.PI / 2;
+    floorProj.position.y = 2.6;
   }
-  rosePlane.renderOrder = 2;
-  rosePlane.frustumCulled = false;
-  root.add(rosePlane);
+  floorProj.renderOrder = 2;
+  floorProj.frustumCulled = false;
+  root.add(floorProj);
 
-  // L3: Thick oblique volumetric cathedral window light beams pouring from the north (-Z, slightly slanted)
-  // 3 concentric sheared cylinders merge directly into the floor Rose Window and rotate in sync (zero airborne particles)
+  // L3: Volumetric cathedral light beams connecting the floating stained-glass portal directly to the floor
   const raySpecs = [
-    { rBot: radius * 0.96, rTop: radius * 0.86, h: 470, sx: -62, sz: -245, seed: 0.0, alpha: 0.68, order: 4 },
-    { rBot: radius * 0.65, rTop: radius * 0.56, h: 480, sx: -64, sz: -250, seed: 1.7, alpha: 0.72, order: 5 },
-    { rBot: radius * 0.32, rTop: radius * 0.25, h: 490, sx: -66, sz: -256, seed: 3.4, alpha: 0.60, order: 6 },
+    { rBot: radius * 0.94, rTop: portalRadius * 0.95, seed: 0.0, alpha: 0.64, order: 4 },
+    { rBot: radius * 0.64, rTop: portalRadius * 0.64, seed: 1.7, alpha: 0.68, order: 5 },
+    { rBot: radius * 0.32, rTop: portalRadius * 0.32, seed: 3.4, alpha: 0.56, order: 6 },
   ];
 
   const rays = raySpecs.map((spec) => {
@@ -2794,9 +2891,7 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
       vertexShader: CATHEDRAL_RAY_VS,
       fragmentShader: CATHEDRAL_RAY_FS,
     });
-    const geo = ctx.is3D
-      ? createShearedRayCylinderGeo(spec.rBot, spec.rTop, spec.h, spec.sx, spec.sz, 40, 10)
-      : createShearedRayCylinderGeo(spec.rBot, spec.rTop, spec.h, -55, 0, 24, 6);
+    const geo = createPortalBeamGeo(spec.rBot, spec.rTop, portalCenter, portalRight, portalUp, 40, 10);
     const m = new THREE.Mesh(geo, mat);
     m.position.y = 2.0;
     m.renderOrder = spec.order;
@@ -2805,39 +2900,85 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
     return { m, mat, baseAlpha: spec.alpha };
   });
 
+  // L4: Aerial Gothic Rose Window floating like a magic circle at the light source origin
+  const portalMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uMap: { value: roseTex },
+      uTime: { value: 0 },
+      uRot: { value: 0 },
+      uReveal: { value: 0 },
+      uPulse: { value: 0 },
+      uErode: { value: 0 },
+      uOpacity: { value: 1 },
+      uBlue: colUniform(0x2563eb),
+      uCyan: colUniform(0x38bdf8),
+      uMagenta: colUniform(0xd946ef),
+    },
+    vertexShader: PLANE_UV_VS,
+    fragmentShader: ROSE_WINDOW_FS,
+  });
+  const portalPlane = new THREE.Mesh(new THREE.PlaneGeometry(portalRadius * 2, portalRadius * 2), portalMat);
+  portalPlane.position.copy(portalCenter);
+  portalPlane.position.y += 2.0;
+  if (ctx.is3D) {
+    // Orient portal plane exactly onto (portalRight, portalUp, portalNormal) so beams lock to its rim
+    const basis = new THREE.Matrix4().makeBasis(portalRight, portalUp, portalNormal);
+    portalPlane.quaternion.setFromRotationMatrix(basis);
+  }
+  portalPlane.renderOrder = 7;
+  portalPlane.frustumCulled = false;
+  root.add(portalPlane);
+
   return {
     root,
     duration,
     update(t) {
-      // Phase 1 (0..0.28s): Oblique light beams pour down from the northern window
-      const descend = easeOutCubic(clamp(t / 0.28, 0, 1));
-      // Phase 2 (0.12..0.58s): As light hits the floor, the Gothic Rose Window blooms outward and locks in
-      const reveal = easeOutCubic(clamp((t - 0.10) / 0.48, 0, 1)) * 1.06;
-      // Graceful continuous slow rotation of the merged rose window & light shafts
+      // Phase 1 (0..0.24s): Aerial stained-glass magic circle blooms open in the northern sky
+      const portalReveal = easeOutCubic(clamp(t / 0.24, 0, 1)) * 1.06;
+      const portalScale = 0.72 + 0.28 * easeOutCubic(clamp(t / 0.22, 0, 1));
+      // Phase 2 (0.10..0.38s): Thick volumetric light beams pour down from the aerial portal
+      const descend = easeOutCubic(clamp((t - 0.08) / 0.28, 0, 1));
+      // Phase 3 (0.20..0.54s): Colorful stained-glass light patches bloom across the floor
+      const floorReveal = easeOutCubic(clamp((t - 0.18) / 0.36, 0, 1)) * 1.06;
+
+      // Graceful synchronized rotation across portal, beams, and floor light projection
       const rot = t * 0.22;
 
-      const fadeIn = clamp(t / 0.16, 0, 1);
+      const beamFadeIn = clamp((t - 0.08) / 0.16, 0, 1);
       const beamOut = fadeOut(t, duration - 0.85, duration - 0.18);
       const floorOut = fadeOut(t, duration - 0.72, duration);
-      const erode = clamp((t - (duration - 0.75)) / 0.75, 0, 1);
+      const portalOut = fadeOut(t, duration - 0.60, duration);
+      const erode = clamp((t - (duration - 0.72)) / 0.72, 0, 1);
       const pulse = easeOutCubic((t % tick) / tick);
       const breathe = 0.90 + 0.10 * Math.sin(t * 2.8);
 
-      backingPlane.material.uniforms.uOpacity.value = 0.68 * clamp((t - 0.08) / 0.25, 0, 1) * floorOut;
+      backingPlane.material.uniforms.uOpacity.value = 0.42 * clamp((t - 0.18) / 0.24, 0, 1) * floorOut;
 
-      roseMat.uniforms.uTime.value = t;
-      roseMat.uniforms.uRot.value = rot;
-      roseMat.uniforms.uReveal.value = reveal;
-      roseMat.uniforms.uPulse.value = pulse;
-      roseMat.uniforms.uErode.value = erode;
-      roseMat.uniforms.uOpacity.value = clamp((t - 0.08) / 0.18, 0, 1) * floorOut;
+      projMat.uniforms.uTime.value = t;
+      projMat.uniforms.uRot.value = rot;
+      projMat.uniforms.uReveal.value = floorReveal;
+      projMat.uniforms.uPulse.value = pulse;
+      projMat.uniforms.uErode.value = erode;
+      projMat.uniforms.uOpacity.value = clamp((t - 0.18) / 0.20, 0, 1) * floorOut;
+
+      portalPlane.scale.setScalar(portalScale);
+      portalMat.uniforms.uTime.value = t;
+      portalMat.uniforms.uRot.value = rot;
+      portalMat.uniforms.uReveal.value = portalReveal;
+      portalMat.uniforms.uPulse.value = pulse;
+      portalMat.uniforms.uErode.value = clamp((t - (duration - 0.62)) / 0.62, 0, 1);
+      portalMat.uniforms.uOpacity.value = clamp(t / 0.12, 0, 1) * portalOut;
 
       for (const ray of rays) {
         ray.mat.uniforms.uTime.value = t;
-        // Negate rotation to match the floor PlaneGeometry's -PI/2 X rotation so shafts stay locked to panes
-        ray.mat.uniforms.uRot.value = -rot;
+        ray.mat.uniforms.uRot.value = rot;
         ray.mat.uniforms.uDescend.value = descend;
-        ray.mat.uniforms.uOpacity.value = ray.baseAlpha * breathe * fadeIn * beamOut;
+        ray.mat.uniforms.uOpacity.value = ray.baseAlpha * breathe * beamFadeIn * beamOut;
       }
     },
   };

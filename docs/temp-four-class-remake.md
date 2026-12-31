@@ -59,7 +59,7 @@
   - **마법사 C 궁극기 「스테인드글라스의 개화」(장판기 리메이크) 구현**:
     - 레퍼런스([ref-mage-ult-stained-1.jpg](./temp-class-remake-assets/ref-mage-ult-stained-1.jpg), [ref-mage-ult-stained-2.jpg](./temp-class-remake-assets/ref-mage-ult-stained-2.jpg)) 기반: 로얄 코발트 · 인디고 바이올렛 · 몽환적 마젠타 핑크 · 아쿠아 시안 대성당 팔레트.
     - 기존 단발성 버스트를 **원형 설치 장판기**(`kind: 'zone'`, `aimMode: 'place'`, 반경 `185`, `5.4초` 6틱 총 `×3.60`)로 개편해 3D 연습장 C 슬롯(인덱스 2)에 배치(`remakeSkills.ts`, `Practice3DScene.ts`).
-    - **북쪽(-Z) 허공에서 비스듬하게 쏟아지는 3중 볼류메트릭 대성당 빛줄기**(`createShearedRayCylinderGeo` + `CATHEDRAL_RAY_FS`)가 바닥의 **1024×1024 초정교 5단 고딕 장미창**(`getRoseWindowTexture` + `ROSE_WINDOW_FS`)과 하나로 합쳐져 천천히 동기 회전. 공중 파티클 완전 제거.
+    - **3단 동기화 대성당 연출**: 북쪽 허공의 빛 시작 지점에 **1024×1024 초정교 고딕 장미창 스테인드글라스**가 마법진처럼 떠서 회전하고(`ROSE_WINDOW_FS`), 그 테두리에서 두꺼운 3중 볼류메트릭 빛줄기(`createPortalBeamGeo` + `CATHEDRAL_RAY_FS`)가 비스듬히 쏟아져 내려, 바닥에는 스테인드글라스를 통과해 번져 맺힌 **알록달록한 광학 블러 빛무리**(`STAINED_PROJECTION_FS`, 레퍼런스 [ref-mage-ult-floor-1.jpg](./temp-class-remake-assets/ref-mage-ult-floor-1.jpg)·[ref-mage-ult-floor-2.jpg](./temp-class-remake-assets/ref-mage-ult-floor-2.jpg))가 함께 회전. 공중 파티클 완전 제거.
   - **마법사 Space 이동기 「나비 흩어짐」 리메이크 완료 & 재사용 마법 나비 컴포넌트 구축**:
     - 실루엣 레퍼런스([ref-mage-butterfly-silhouette.jpg](./temp-class-remake-assets/ref-mage-butterfly-silhouette.jpg)) 기반 **반쪽 날개 텍스처 좌우 대칭(몸통 생략)** 스타일라이즈드 마법 나비(`createMageButterfly` / `updateMageButterfly`)를 `mageVfx.ts`에 재사용 가능하도록 구현(흰색·연보라·하늘빛 발광 톤, 3D 위쪽 방향 빠른 날갯짓, 4마리, `0.72초` 경쾌한 소멸).
     - 바닥 잔상을 캐릭터 그림자 크기 수준(`~28px` 반경)으로 축소하고, 구식 사인파 링(`MIST_FS`) 대신 신버전 성운·4각 십자별 반짝이 톤으로 통일.

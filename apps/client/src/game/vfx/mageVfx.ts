@@ -2627,12 +2627,20 @@ const STAINED_PROJECTION_FS = /* glsl */ `
     float p2 = lightPool(rUv, vec2(0.26, 0.16), vec2(0.28, 0.20), -0.45);
     float p3 = lightPool(rUv, vec2(-0.18, -0.24), vec2(0.30, 0.21), -0.35);
     float p4 = lightPool(rUv, vec2(0.22, -0.22), vec2(0.31, 0.22), 0.45);
-    poolSum += uMagenta * p0 * 0.85;
-    poolSum += uCyan * p1 * 0.90;
-    poolSum += uGold * p2 * 0.88;
-    poolSum += uCobalt * p3 * 0.95;
-    poolSum += uViolet * p4 * 0.92;
+    poolSum += uMagenta * p0 * 0.90;
+    poolSum += uCyan * p1 * 0.95;
+    poolSum += uGold * p2 * 0.95;
+    poolSum += uCobalt * p3 * 0.98;
+    poolSum += uViolet * p4 * 0.94;
     poolWeight += p0 + p1 + p2 + p3 + p4;
+
+    // Crisp luminous cores inside the strongest light pools so focal stained-glass rays pop vividly
+    vec3 coreGlow = vec3(0.0);
+    coreGlow += mix(uMagenta, vec3(1.0, 0.86, 0.98), 0.42) * pow(p0, 2.4) * 1.15;
+    coreGlow += mix(uCyan, vec3(0.86, 0.98, 1.0), 0.45) * pow(p1, 2.4) * 1.15;
+    coreGlow += mix(uGold, vec3(1.0, 0.97, 0.84), 0.48) * pow(p2, 2.3) * 1.25;
+    coreGlow += mix(uCobalt, vec3(0.78, 0.90, 1.0), 0.40) * pow(p3, 2.4) * 1.10;
+    coreGlow += mix(uViolet, vec3(0.92, 0.84, 1.0), 0.42) * pow(p4, 2.4) * 1.10;
 
     // Outer rich ring (8 generous overlapping pools spreading color across the full width)
     for (int i = 0; i < 8; i++) {
@@ -2641,35 +2649,41 @@ const STAINED_PROJECTION_FS = /* glsl */ `
       float dist = 0.48 + 0.14 * sin(fi * 2.3);
       vec2 ctr = vec2(cos(a), sin(a)) * dist;
       vec2 rad = vec2(0.27 + 0.05 * cos(fi * 1.7), 0.17 + 0.04 * sin(fi * 2.1));
-      float w = lightPool(rUv, ctr, rad, a + 0.45) * (0.78 + 0.32 * n2);
+      float rawW = lightPool(rUv, ctr, rad, a + 0.45);
+      float w = rawW * (0.78 + 0.32 * n2);
       vec3 pc = (i == 0 || i == 4) ? uMagenta
               : (i == 1 || i == 5) ? uCyan
               : (i == 2 || i == 6) ? uGold
               : (i == 3) ? uCobalt : uViolet;
-      poolSum += pc * w * 0.86;
+      poolSum += pc * w * 0.90;
       poolWeight += w;
+      coreGlow += mix(pc, vec3(1.0), 0.38) * pow(rawW, 2.5) * (0.85 + 0.35 * n2) * 0.95;
     }
 
-    // Blend a gently blurred hint of the actual rose window pattern into the luminous pools
+    // Blend crisp lit stained-glass peaks into the luminous pools
     vec3 glassSample = texture2D(uMap, rUv * 0.48 + 0.5).rgb;
     float glassLuma = dot(glassSample, vec3(0.299, 0.587, 0.114));
-    vec3 glassAccent = glassSample * smoothstep(0.08, 0.35, glassLuma) * 0.55;
+    float glassHot = smoothstep(0.24, 0.62, glassLuma);
+    vec3 glassAccent = glassSample * smoothstep(0.08, 0.35, glassLuma) * 0.75 + mix(glassSample, vec3(1.0), 0.35) * glassHot * 0.65;
 
-    // Combine soft wash + lush color pools + subtle stained-glass shimmer (no white blowout!)
+    // Combine soft wash + lush color pools + crisp luminous cores for clear high-contrast sparkle
+    float innerMask = 1.0 - smoothstep(0.66, 0.98, r);
     vec3 poolsNorm = poolSum / max(1.0, poolWeight * 0.72);
-    col += poolsNorm * (0.72 + 0.28 * n1) * (1.0 - smoothstep(0.66, 0.98, r));
+    col += poolsNorm * (0.74 + 0.28 * n1) * innerMask;
+    col += coreGlow * innerMask;
     col += glassAccent * (1.0 - smoothstep(0.62, 0.95, r));
 
     // Gentle tick resonance shimmer inside the light pools (no harsh outer ring)
     float tickWave = exp(-pow((r - uPulse * 0.92) / 0.085, 2.0)) * (1.0 - uPulse) * (1.0 - smoothstep(0.70, 0.98, r));
-    col += mix(uCyan, uMagenta, sectA) * tickWave * 0.48;
+    col += mix(uCyan, uMagenta, sectA) * tickWave * 0.52;
 
     // Soft natural radial falloff (NO outer border ring!)
     float softEdge = 1.0 - smoothstep(0.64, 0.99, r);
     float revealMask = 1.0 - smoothstep(uReveal - 0.22, uReveal + 0.05, r);
     float erodeMask = smoothstep(uErode * 0.82, uErode * 0.82 + 0.30, n1 + (1.0 - r) * 0.34);
 
-    float alpha = clamp((washEnv * 0.52 + clamp(poolWeight * 0.38, 0.0, 0.65)) * softEdge + tickWave * 0.22, 0.0, 0.88) * revealMask * erodeMask * uOpacity;
+    float coreBoost = clamp(dot(coreGlow, vec3(0.333)) * 0.45, 0.0, 0.42);
+    float alpha = clamp((washEnv * 0.48 + clamp(poolWeight * 0.36, 0.0, 0.62) + coreBoost) * softEdge + tickWave * 0.22, 0.0, 0.96) * revealMask * erodeMask * uOpacity;
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(col, alpha);
     #include <colorspace_fragment>

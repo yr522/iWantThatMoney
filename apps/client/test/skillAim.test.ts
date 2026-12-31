@@ -12,7 +12,7 @@ import {
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 import { basicAttackDef } from '../src/game/basicAttack.ts';
-import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -233,6 +233,34 @@ describe('Skills with free aim', () => {
     const secondVariant = vfxEvents[3]?.variant;
     assert.ok(secondVariant === 0 || secondVariant === 1 || secondVariant === 2);
     assert.notEqual(secondVariant, firstVariant);
+  });
+
+  it('mage C ultimate places a rotating stained-glass zone at the picked point', () => {
+    assert.equal(remakePracticeSlotSkill('mage', 2)?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
+    assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.kind, 'zone');
+    assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.slotType, 'ultimate');
+    assert.equal(isAimedSkill(MAGE_ROSE_CATHEDRAL_SKILL), true);
+
+    const place = { x: ORIGIN.x + 180, y: ORIGIN.y };
+    const inside: SkillTarget = { id: 'in', isBoss: false, bodyRadius: 16, x: place.x + 80, y: place.y };
+    const outside: SkillTarget = { id: 'out', isBoss: false, bodyRadius: 16, x: place.x + 260, y: place.y };
+    const { host, hits } = makeHost({ x: 1, y: 0 }, [inside, outside], place);
+    const vfxEvents: Array<{ kind: string; vfxId?: string; x?: number; y?: number }> = [];
+    host.fx.castVfx = (ev) => {
+      vfxEvents.push(ev as { kind: string; vfxId?: string; x?: number; y?: number });
+      return true;
+    };
+
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(MAGE_ROSE_CATHEDRAL_SKILL, host, rt);
+    assert.equal(vfxEvents.length, 1);
+    assert.equal(vfxEvents[0]?.kind, 'zone');
+    assert.equal(vfxEvents[0]?.vfxId, 'mage_rose_cathedral');
+    assert.equal(vfxEvents[0]?.x, place.x);
+    assert.equal(rt.zones.length, 1);
+
+    rt.tick(0.05, host);
+    assert.deepEqual([...new Set(hits)], ['in']);
   });
 
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {

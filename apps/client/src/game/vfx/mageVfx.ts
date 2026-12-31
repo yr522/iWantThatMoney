@@ -1153,6 +1153,7 @@ function createEruptionConeGeo(rBottom: number, rTop: number, height: number, ra
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aVertexAlpha', new THREE.Float32BufferAttribute(alphas, 1));
   geo.setIndex(indices);
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -2154,6 +2155,747 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
   };
 }
 
+// ---------------------------------------------------------------------------------------------- 6. C 궁극기 — 스테인드글라스의 개화 (장판기)
+
+let roseWindowTextureCache: THREE.CanvasTexture | null = null;
+
+/**
+ * Bakes an intricate 1024x1024 Gothic Cathedral Rose Window texture (cached once) inspired by
+ * Sainte-Chapelle & gothic rose window references (`ref-mage-ult-stained-1.jpg`, `ref-mage-ult-stained-2.jpg`):
+ * deep midnight lead tracery enclosing hundreds of luminous cobalt, sapphire, aqua-cyan, royal violet,
+ * and dreamy magenta-pink stained-glass panes arranged in 5 concentric architectural rings.
+ */
+function getRoseWindowTexture(): THREE.CanvasTexture {
+  if (roseWindowTextureCache) return roseWindowTextureCache;
+
+  const size = 1024;
+  const cx = size / 2;
+  const cy = size / 2;
+  const R = 486;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const LEAD_DARK = '#0a071e';
+  const LEAD_MID = '#171138';
+
+  // Jewel-like Sainte-Chapelle / Gothic stained-glass palette
+  const JEWELS = [
+    { base: '#2563eb', hi: '#93c5fd' }, // royal cobalt
+    { base: '#38bdf8', hi: '#e0f2fe' }, // luminous aqua cyan
+    { base: '#7c3aed', hi: '#ddd6fe' }, // vivid violet
+    { base: '#d946ef', hi: '#fbcfe8' }, // dreamy magenta
+    { base: '#3b82f6', hi: '#bae6fd' }, // sapphire sky
+    { base: '#a855f7', hi: '#f5d0fe' }, // orchid amethyst
+    { base: '#ec4899', hi: '#fce7f3' }, // rose fuchsia
+    { base: '#0ea5e9', hi: '#cffafe' }, // cathedral cyan
+  ] as const;
+
+  const jewelFill = (x: number, y: number, r: number, idx: number) => {
+    const j = JEWELS[((idx % JEWELS.length) + JEWELS.length) % JEWELS.length];
+    const g = ctx.createRadialGradient(x, y, r * 0.08, x, y, Math.max(2, r));
+    g.addColorStop(0.0, j.hi);
+    g.addColorStop(0.45, j.base);
+    g.addColorStop(1.0, '#1c144a');
+    return g;
+  };
+
+  // --- Base dark cathedral stone & lead medallion disc ---
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, TAU);
+  ctx.fillStyle = LEAD_DARK;
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle radial stained-glass ambient underglow inside the disc
+  const baseGlow = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, R * 0.98);
+  baseGlow.addColorStop(0.0, 'rgba(217, 70, 239, 0.32)');
+  baseGlow.addColorStop(0.32, 'rgba(124, 58, 237, 0.28)');
+  baseGlow.addColorStop(0.68, 'rgba(37, 99, 235, 0.30)');
+  baseGlow.addColorStop(0.95, 'rgba(15, 23, 66, 0.45)');
+  baseGlow.addColorStop(1.0, 'rgba(10, 7, 30, 0.95)');
+  ctx.fillStyle = baseGlow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.98, 0, TAU);
+  ctx.fill();
+
+  // --- Ring 5 (Outermost): 48 jewel border tiles (0.895R .. 0.975R) ---
+  const outerCount = 48;
+  const rOutIn = R * 0.895;
+  const rOutOut = R * 0.972;
+  for (let i = 0; i < outerCount; i++) {
+    const a0 = (i / outerCount) * TAU + 0.008;
+    const a1 = ((i + 1) / outerCount) * TAU - 0.008;
+    const am = (a0 + a1) * 0.5;
+    const rm = (rOutIn + rOutOut) * 0.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOutOut, a0, a1);
+    ctx.arc(cx, cy, rOutIn, a1, a0, true);
+    ctx.closePath();
+    ctx.fillStyle = jewelFill(cx + Math.cos(am) * rm, cy + Math.sin(am) * rm, 26, i * 3 + (i % 2));
+    ctx.fill();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+  }
+
+  // --- Ring 4: 12 Grand Gothic Trefoil Medallions (0.615R .. 0.885R) + spandrel jewels ---
+  const sectorCount = 12;
+  const medCenterR = R * 0.752;
+  const medRad = R * 0.128;
+
+  // Spandrel jewels tucked cleanly between the 12 outer medallions
+  for (let i = 0; i < sectorCount; i++) {
+    const a = ((i + 0.5) / sectorCount) * TAU;
+    for (const [rr, sz, cIdx] of [
+      [R * 0.835, 22, i * 2 + 1],
+      [R * 0.655, 19, i * 2 + 3],
+    ] as const) {
+      const sx = cx + Math.cos(a) * rr;
+      const sy = cy + Math.sin(a) * rr;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(sz, 0);
+      ctx.quadraticCurveTo(0, sz * 0.65, -sz, 0);
+      ctx.quadraticCurveTo(0, -sz * 0.65, sz, 0);
+      ctx.closePath();
+      ctx.fillStyle = jewelFill(0, 0, sz * 1.15, cIdx);
+      ctx.fill();
+      ctx.strokeStyle = LEAD_DARK;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 12 Grand Medallions (each holds a 3-lobe trefoil + 6 mosaic sub-panes + bright center oculus)
+  for (let i = 0; i < sectorCount; i++) {
+    const a = (i / sectorCount) * TAU;
+    const mx = cx + Math.cos(a) * medCenterR;
+    const my = cy + Math.sin(a) * medCenterR;
+
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(a);
+
+    // Outer dark stone bezel of medallion
+    ctx.beginPath();
+    ctx.arc(0, 0, medRad + 4, 0, TAU);
+    ctx.fillStyle = LEAD_DARK;
+    ctx.fill();
+
+    // Luminous backdrop inside medallion
+    ctx.beginPath();
+    ctx.arc(0, 0, medRad - 2, 0, TAU);
+    ctx.fillStyle = jewelFill(0, 0, medRad * 1.1, i * 2);
+    ctx.fill();
+
+    // 6-sector leaded glass grid inside medallion
+    for (let k = 0; k < 6; k++) {
+      const ka0 = (k / 6) * TAU;
+      const ka1 = ((k + 1) / 6) * TAU;
+      const km = (ka0 + ka1) * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, medRad - 3, ka0, ka1);
+      ctx.closePath();
+      ctx.fillStyle = jewelFill(Math.cos(km) * medRad * 0.52, Math.sin(km) * medRad * 0.52, medRad * 0.55, i + k * 2 + 1);
+      ctx.fill();
+      ctx.strokeStyle = LEAD_DARK;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+
+    // Iconic 3-petal Trefoil rose inside each medallion (faithful to ref #2)
+    for (let p = 0; p < 3; p++) {
+      const pa = (p / 3) * TAU;
+      const lx = Math.cos(pa) * medRad * 0.42;
+      const ly = Math.sin(pa) * medRad * 0.42;
+      const lr = medRad * 0.36;
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, TAU);
+      ctx.fillStyle = jewelFill(lx, ly, lr * 1.15, i * 3 + p * 2 + 1);
+      ctx.fill();
+      ctx.strokeStyle = LEAD_DARK;
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+
+      // Tiny glowing diamond inside each lobe
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr * 0.36, 0, TAU);
+      ctx.fillStyle = p === 0 ? '#e0f2fe' : '#f5d0fe';
+      ctx.fill();
+    }
+
+    // Medallion center jewel
+    ctx.beginPath();
+    ctx.arc(0, 0, medRad * 0.22, 0, TAU);
+    ctx.fillStyle = i % 2 === 0 ? '#e0f2fe' : '#fbcfe8';
+    ctx.fill();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 3.0;
+    ctx.stroke();
+
+    // Crisp outer lead ring around medallion
+    ctx.beginPath();
+    ctx.arc(0, 0, medRad, 0, TAU);
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 5.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- Ring 3: Delicate 24-arch Lace Tracery Band (0.535R .. 0.612R) ---
+  const laceCount = 24;
+  for (let i = 0; i < laceCount; i++) {
+    const a = (i / laceCount) * TAU;
+    const lx = cx + Math.cos(a) * R * 0.574;
+    const ly = cy + Math.sin(a) * R * 0.574;
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 16, 22, 0, 0, TAU);
+    ctx.fillStyle = jewelFill(0, 0, 24, i * 2 + 3);
+    ctx.fill();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- Ring 2: 12 Radiant Gothic Lancet Arch Petals (0.165R .. 0.535R) ---
+  // Each petal has Sainte-Chapelle-style leaded glass mosaic panes + crowning rose oculus
+  for (let i = 0; i < sectorCount; i++) {
+    const a = (i / sectorCount) * TAU;
+    const halfAng = (TAU / sectorCount) * 0.44;
+    const r0 = R * 0.165;
+    const r1 = R * 0.532;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+
+    // Pointed gothic lancet arch clip path
+    const traceLancet = () => {
+      ctx.beginPath();
+      ctx.moveTo(r0 * Math.cos(-halfAng * 0.85), r0 * Math.sin(-halfAng * 0.85));
+      ctx.lineTo(r1 * 0.80 * Math.cos(-halfAng), r1 * 0.80 * Math.sin(-halfAng));
+      ctx.quadraticCurveTo(r1 * 0.96, -r1 * halfAng * 0.55, r1, 0);
+      ctx.quadraticCurveTo(r1 * 0.96, r1 * halfAng * 0.55, r1 * 0.80 * Math.cos(halfAng), r1 * 0.80 * Math.sin(halfAng));
+      ctx.lineTo(r0 * Math.cos(halfAng * 0.85), r0 * Math.sin(halfAng * 0.85));
+      ctx.closePath();
+    };
+
+    ctx.save();
+    traceLancet();
+    ctx.clip();
+
+    // 4 radial tiers x 2 halves of jewel-like leaded stained glass mosaic
+    const tiers = 4;
+    for (let tr = 0; tr < tiers; tr++) {
+      const tr0 = r0 + ((r1 - r0) * tr) / tiers;
+      const tr1 = r0 + ((r1 - r0) * (tr + 1)) / tiers;
+      const tm = (tr0 + tr1) * 0.5;
+      for (const side of [-1, 1]) {
+        const yOff = side * tm * halfAng * 0.46;
+        ctx.beginPath();
+        ctx.rect(tr0, side < 0 ? -r1 * 0.4 : 0, tr1 - tr0, r1 * 0.4);
+        // Inner tiers lean magenta/violet, outer tiers bloom vivid aqua-cyan/cobalt (matching ref #2!)
+        const colorIdx = tr === 0 ? (i % 2 === 0 ? 3 : 6) : tr === 1 ? (i % 2 === 0 ? 2 : 5) : tr === 2 ? (i % 2 === 0 ? 0 : 1) : (i % 2 === 0 ? 1 : 4);
+        ctx.fillStyle = jewelFill(tm, yOff, (tr1 - tr0) * 0.95, colorIdx);
+        ctx.fill();
+        ctx.strokeStyle = LEAD_DARK;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+    }
+
+    // Subtle gothic lattice diagonal lead lines inside each lancet
+    ctx.strokeStyle = 'rgba(10, 7, 30, 0.72)';
+    ctx.lineWidth = 2.0;
+    for (let d = 0; d < 4; d++) {
+      const rr = r0 + ((r1 - r0) * (d + 0.5)) / 4;
+      ctx.beginPath();
+      ctx.moveTo(rr - 18, -50);
+      ctx.lineTo(rr + 18, 50);
+      ctx.moveTo(rr - 18, 50);
+      ctx.lineTo(rr + 18, -50);
+      ctx.stroke();
+    }
+
+    // Bright pointed tip oculus near top of each gothic arch
+    const tipX = r1 * 0.855;
+    ctx.beginPath();
+    ctx.arc(tipX, 0, 15, 0, TAU);
+    ctx.fillStyle = i % 3 === 0 ? '#e0f2fe' : i % 3 === 1 ? '#fbcfe8' : '#bae6fd';
+    ctx.fill();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 3.0;
+    ctx.stroke();
+    ctx.restore();
+
+    // Heavy carved stone & lead frame around each lancet arch
+    traceLancet();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 6.0;
+    ctx.stroke();
+
+    // Inner bevel highlight along stone rib
+    ctx.strokeStyle = LEAD_MID;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // --- Ring 1 (Core): 12-petal Cathedral Center Rosette (0 .. 0.165R) ---
+  const coreR = R * 0.165;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR + 4, 0, TAU);
+  ctx.fillStyle = LEAD_DARK;
+  ctx.fill();
+
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.quadraticCurveTo(coreR * 0.55, -18, coreR * 0.94, 0);
+    ctx.quadraticCurveTo(coreR * 0.55, 18, 10, 0);
+    ctx.closePath();
+    ctx.fillStyle = jewelFill(coreR * 0.54, 0, coreR * 0.45, i % 3 === 0 ? 3 : i % 3 === 1 ? 1 : 2);
+    ctx.fill();
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Luminous center sunburst core
+  const centerCore = ctx.createRadialGradient(cx, cy, 2, cx, cy, coreR * 0.40);
+  centerCore.addColorStop(0.0, '#ffffff');
+  centerCore.addColorStop(0.42, '#f5d0fe');
+  centerCore.addColorStop(0.78, '#7c3aed');
+  centerCore.addColorStop(1.0, LEAD_DARK);
+  ctx.fillStyle = centerCore;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR * 0.40, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = LEAD_DARK;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Concentric structural stone tracery rings uniting the entire Rose Window
+  for (const [rr, lw] of [
+    [R * 0.985, 8],
+    [R * 0.892, 6.5],
+    [R * 0.614, 6.0],
+    [R * 0.534, 6.5],
+    [R * 0.168, 5.5],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rr, 0, TAU);
+    ctx.strokeStyle = LEAD_DARK;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  roseWindowTextureCache = tex;
+  return tex;
+}
+
+/**
+ * Floor Rose Window shader:
+ * - Samples the baked 1024x1024 Gothic stained glass while rotating smoothly via `uRot`
+ * - Projects an angled northern cathedral sunlight sheen + prism shimmer + tick resonance wave
+ * - Reveals cleanly from center outward when the light column strikes, and dissolves with FBM erosion at end
+ */
+const ROSE_WINDOW_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D uMap;
+  uniform float uTime;
+  uniform float uRot;
+  uniform float uReveal;
+  uniform float uPulse;
+  uniform float uErode;
+  uniform float uOpacity;
+  uniform vec3 uBlue;
+  uniform vec3 uCyan;
+  uniform vec3 uMagenta;
+
+  ${GLSL_NOISE}
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    // Rotate UV smoothly for the revolving floor stained-glass pattern
+    float c = cos(uRot);
+    float s = sin(uRot);
+    vec2 rUv = vec2(vUv.x * c - vUv.y * s, vUv.x * s + vUv.y * c);
+    vec2 texUv = rUv * 0.5 + 0.5;
+    vec4 glass = texture2D(uMap, texUv);
+
+    // Outward reveal wavefront as the northern light beam lands
+    float revealMask = 1.0 - smoothstep(uReveal - 0.10, uReveal + 0.02, r);
+    float revealRim = exp(-pow((r - uReveal) / 0.048, 2.0)) * (1.0 - smoothstep(0.95, 1.05, uReveal));
+
+    // Gentle FBM alpha erosion during exit fade
+    float nErode = fbm(rUv * 3.8 + vec2(uTime * 0.18, -uTime * 0.14));
+    float erodeMask = smoothstep(uErode * 0.85, uErode * 0.85 + 0.24, nErode + (1.0 - r) * 0.35);
+
+    // Luminance isolates translucent stained glass from dark cathedral lead lines
+    float luma = dot(glass.rgb, vec3(0.299, 0.587, 0.114));
+    float isGlass = smoothstep(0.08, 0.28, luma);
+
+    // Angled northern sunlight wash fixed in world space so rotating panes catch & sparkle through the beam
+    float sunBand = 0.65 + 0.35 * exp(-pow((vUv.y + 0.18 - vUv.x * 0.22) / 0.55, 2.0));
+    float prismWave = 0.5 + 0.5 * sin(r * 10.0 - uTime * 2.4 + nErode * 4.5);
+    float tickRing = exp(-pow((r - uPulse) / 0.055, 2.0)) * (1.0 - uPulse);
+
+    // Lift stained-glass radiance dramatically while preserving dark lead tracery contrast
+    vec3 col = glass.rgb * mix(0.85, 1.62 * sunBand, isGlass);
+    col += mix(uCyan, uMagenta, 0.45 + 0.45 * sin(atan(rUv.y, rUv.x) * 3.0 + uTime * 0.8)) * isGlass * prismWave * 0.26;
+    col += mix(uBlue, vec3(0.92, 0.97, 1.0), 0.55) * tickRing * (0.45 + 0.55 * isGlass) * 0.85;
+    col += mix(uCyan, vec3(1.0), 0.65) * revealRim * 1.1;
+
+    // Soft outer luminous halo framing the circular rose window
+    float outerHalo = exp(-pow(max(0.0, r - 0.94) / 0.045, 2.0)) * (1.0 - smoothstep(0.96, 1.0, r));
+    col = mix(col, mix(uBlue, uCyan, 0.5), outerHalo * 0.75);
+
+    float discAlpha = max(glass.a * 0.94, outerHalo * 0.55);
+    float a = discAlpha * revealMask * erodeMask * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.96));
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Guide 42 §8-③: Open-ended tilted/sheared volumetric light-beam cylinder coming down obliquely
+ * from the northern cathedral window (`shiftX, height, shiftZ`) to meet the floor Rose Window seamlessly.
+ */
+function createShearedRayCylinderGeo(
+  rBottom: number,
+  rTop: number,
+  height: number,
+  shiftX: number,
+  shiftZ: number,
+  radialSegs = 40,
+  heightSegs = 10,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const alphas: number[] = [];
+  const indices: number[] = [];
+
+  for (let iy = 0; iy <= heightSegs; iy++) {
+    const v = iy / heightSegs;
+    const radius = rBottom + (rTop - rBottom) * v;
+    const y = v * height;
+    const ox = shiftX * v;
+    const oz = shiftZ * v;
+    // Soft floor contact + long ethereal fade into the upper sky window
+    const bottomFade = Math.min(1, v / 0.055);
+    const topFade = Math.pow(1 - v, 1.45);
+    const vAlpha = bottomFade * topFade;
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const u = ix / radialSegs;
+      const a = u * TAU;
+      positions.push(ox + Math.cos(a) * radius, y, oz + Math.sin(a) * radius);
+      uvs.push(u, v);
+      alphas.push(vAlpha);
+    }
+  }
+  const stride = radialSegs + 1;
+  for (let iy = 0; iy < heightSegs; iy++) {
+    for (let ix = 0; ix < radialSegs; ix++) {
+      const a = iy * stride + ix;
+      const b = a + 1;
+      const c = (iy + 1) * stride + ix;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aVertexAlpha', new THREE.Float32BufferAttribute(alphas, 1));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const CATHEDRAL_RAY_VS = /* glsl */ `
+  attribute float aVertexAlpha;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vUv = uv;
+    vAlpha = aVertexAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+/**
+ * Volumetric stained-glass god-rays shader (ref #2):
+ * Thick luminous shafts of royal cobalt, indigo-violet, magenta-pink, and aqua-cyan pouring obliquely
+ * from the northern window, synchronized with the rotating floor rose window.
+ */
+const CATHEDRAL_RAY_FS = /* glsl */ `
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+  uniform float uTime;
+  uniform float uRot;
+  uniform float uDescend;
+  uniform float uOpacity;
+  uniform float uLayerSeed;
+  uniform vec3 uCobalt;
+  uniform vec3 uViolet;
+  uniform vec3 uMagenta;
+  uniform vec3 uCyan;
+
+  ${GLSL_NOISE}
+
+  void main() {
+    // Beam sweeps down from the upper sky window (v=1) to the floor (v=0) on cast
+    float descendMask = smoothstep(1.0 - uDescend - 0.14, 1.0 - uDescend + 0.04, vUv.y);
+    if (descendMask < 0.005) discard;
+
+    // Synchronize stained-glass shaft azimuth with the revolving floor Rose Window
+    float ang = vUv.x * 6.2831853 + uRot;
+
+    // Thick cathedral window light shafts (12 primary panes + soft sub-shafts)
+    float shaftMain = 0.5 + 0.5 * sin(ang * 12.0 + uLayerSeed * 3.1);
+    float shaftBroad = 0.5 + 0.5 * cos(ang * 6.0 - uLayerSeed * 1.9);
+    float shaftFine = 0.5 + 0.5 * sin(ang * 24.0 + 0.6);
+    float shafts = pow(shaftMain, 1.8) * 0.62 + shaftBroad * 0.34 + pow(shaftFine, 3.0) * 0.18;
+
+    // Gentle downward-drifting atmospheric light shimmer along the ray column
+    vec2 driftUv = vec2(cos(ang) * 1.6, sin(ang) * 1.6) + vec2(0.0, vUv.y * 2.2 + uTime * 0.45);
+    float mist = 0.72 + 0.28 * fbm(driftUv);
+
+    // Soft grazing-angle edge fade so cylinder silhouettes never look like hard tubes
+    float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+    float softEdge = smoothstep(0.06, 0.46, ndv);
+
+    // Color-banded stained-glass light spectrum matching ref #1 & #2 (cobalt -> violet -> magenta -> aqua cyan)
+    float bandA = 0.5 + 0.5 * sin(ang * 2.0 + 0.4 + uLayerSeed);
+    float bandB = 0.5 + 0.5 * cos(ang * 3.0 - 0.8 + uLayerSeed * 1.7);
+    vec3 col = mix(uCobalt, uViolet, bandA * 0.72);
+    col = mix(col, uMagenta, pow(bandB, 2.2) * 0.62);
+    col = mix(col, uCyan, pow(shaftMain * shaftBroad, 1.6) * 0.68);
+    // Warm cathedral white-aqua intensity near the bright core shafts & floor impact
+    float hotCore = pow(shaftMain, 4.0) * (0.45 + 0.55 * (1.0 - vUv.y));
+    col += vec3(0.85, 0.94, 1.0) * hotCore * 0.52;
+
+    float a = (0.24 + shafts * 0.76) * mist * softEdge * vAlpha * descendMask * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.88));
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * 마법사 C 궁극기 — 스테인드글라스의 개화 (장판기):
+ * - 북쪽(-Z) 허공의 대성당 창문에서 두꺼운 코발트·바이올렛·마젠타·시안 빛줄기 3중 볼류메트릭 기둥이
+ *   비스듬하게 쏟아져 내려 바닥의 초정교 1024px 고딕 장미창과 하나로 합쳐짐.
+ * - 합쳐진 스테인드글라스 원형과 빛줄기 색 띠가 장판 지속 시간 동안 우아하게 천천히 회전.
+ * - 공중 파티클 없음 (순수 빛줄기 + 스테인드글라스 장판의 환상적이고 장엄한 연출).
+ */
+function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
+  const root = new THREE.Group();
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
+  const duration = Math.max(1.2, ev.sec);
+  const radius = ev.radius;
+  const tick = ev.tickSec && ev.tickSec > 0 ? ev.tickSec : 0.9;
+  const roseTex = getRoseWindowTexture();
+
+  // L1: Subtle deep cathedral backing under the rose window so colors glow richly on any floor
+  const backingSize = radius * 2.3;
+  const backingPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(backingSize, ctx.is3D ? backingSize : ev.radiusZ * 2.3),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      uniforms: {
+        uOpacity: { value: 0.72 },
+        uColor: colUniform(0x09061c),
+      },
+      vertexShader: PLANE_UV_VS,
+      fragmentShader: BACKING_FS,
+    }),
+  );
+  if (ctx.is3D) {
+    backingPlane.rotation.x = -Math.PI / 2;
+    backingPlane.position.y = 1.6;
+  }
+  backingPlane.renderOrder = 1;
+  backingPlane.frustumCulled = false;
+  root.add(backingPlane);
+
+  // L2: Intricate rotating Gothic Rose Window on the floor (matches exact AoE circle)
+  const roseW = radius * 2.08;
+  const roseH = ctx.is3D ? radius * 2.08 : ev.radiusZ * 2.08;
+  const roseMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uMap: { value: roseTex },
+      uTime: { value: 0 },
+      uRot: { value: 0 },
+      uReveal: { value: 0 },
+      uPulse: { value: 0 },
+      uErode: { value: 0 },
+      uOpacity: { value: 1 },
+      uBlue: colUniform(0x2563eb),
+      uCyan: colUniform(0x38bdf8),
+      uMagenta: colUniform(0xd946ef),
+    },
+    vertexShader: PLANE_UV_VS,
+    fragmentShader: ROSE_WINDOW_FS,
+  });
+  const rosePlane = new THREE.Mesh(new THREE.PlaneGeometry(roseW, roseH), roseMat);
+  if (ctx.is3D) {
+    rosePlane.rotation.x = -Math.PI / 2;
+    rosePlane.position.y = 2.6;
+  }
+  rosePlane.renderOrder = 2;
+  rosePlane.frustumCulled = false;
+  root.add(rosePlane);
+
+  // L3: Soft additive stained-glass floor bloom halo unifying beam-floor junction
+  const glowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(roseW * 1.12, roseH * 1.12),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uOpacity: { value: 0.35 },
+        uColor: colUniform(0x4f46e5),
+      },
+      vertexShader: PLANE_UV_VS,
+      fragmentShader: BACKING_FS,
+    }),
+  );
+  if (ctx.is3D) {
+    glowPlane.rotation.x = -Math.PI / 2;
+    glowPlane.position.y = 3.2;
+  }
+  glowPlane.renderOrder = 3;
+  glowPlane.frustumCulled = false;
+  root.add(glowPlane);
+
+  // L4: Thick oblique volumetric cathedral window light beams pouring from the north (-Z, slightly slanted)
+  // 3 concentric sheared cylinders merge directly into the floor Rose Window and rotate in sync (zero airborne particles)
+  const raySpecs = [
+    { rBot: radius * 0.96, rTop: radius * 0.86, h: 470, sx: -62, sz: -245, seed: 0.0, alpha: 0.44, order: 4 },
+    { rBot: radius * 0.65, rTop: radius * 0.56, h: 480, sx: -64, sz: -250, seed: 1.7, alpha: 0.46, order: 5 },
+    { rBot: radius * 0.32, rTop: radius * 0.25, h: 490, sx: -66, sz: -256, seed: 3.4, alpha: 0.38, order: 6 },
+  ];
+
+  const rays = raySpecs.map((spec) => {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uRot: { value: 0 },
+        uDescend: { value: 0 },
+        uOpacity: { value: spec.alpha },
+        uLayerSeed: { value: spec.seed },
+        uCobalt: colUniform(0x2563eb),
+        uViolet: colUniform(0x6d28d9),
+        uMagenta: colUniform(0xd946ef),
+        uCyan: colUniform(0x38bdf8),
+      },
+      vertexShader: CATHEDRAL_RAY_VS,
+      fragmentShader: CATHEDRAL_RAY_FS,
+    });
+    const geo = ctx.is3D
+      ? createShearedRayCylinderGeo(spec.rBot, spec.rTop, spec.h, spec.sx, spec.sz, 40, 10)
+      : createShearedRayCylinderGeo(spec.rBot, spec.rTop, spec.h, -55, 0, 24, 6);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = 2.0;
+    m.renderOrder = spec.order;
+    m.frustumCulled = false;
+    root.add(m);
+    return { m, mat, baseAlpha: spec.alpha };
+  });
+
+  return {
+    root,
+    duration,
+    update(t) {
+      // Phase 1 (0..0.28s): Oblique light beams pour down from the northern window
+      const descend = easeOutCubic(clamp(t / 0.28, 0, 1));
+      // Phase 2 (0.12..0.58s): As light hits the floor, the Gothic Rose Window blooms outward and locks in
+      const reveal = easeOutCubic(clamp((t - 0.10) / 0.48, 0, 1)) * 1.06;
+      // Graceful continuous slow rotation of the merged rose window & light shafts
+      const rot = t * 0.22;
+
+      const fadeIn = clamp(t / 0.16, 0, 1);
+      const beamOut = fadeOut(t, duration - 0.85, duration - 0.18);
+      const floorOut = fadeOut(t, duration - 0.72, duration);
+      const erode = clamp((t - (duration - 0.75)) / 0.75, 0, 1);
+      const pulse = easeOutCubic((t % tick) / tick);
+      const breathe = 0.90 + 0.10 * Math.sin(t * 2.8);
+
+      backingPlane.material.uniforms.uOpacity.value = 0.68 * clamp((t - 0.08) / 0.25, 0, 1) * floorOut;
+
+      roseMat.uniforms.uTime.value = t;
+      roseMat.uniforms.uRot.value = rot;
+      roseMat.uniforms.uReveal.value = reveal;
+      roseMat.uniforms.uPulse.value = pulse;
+      roseMat.uniforms.uErode.value = erode;
+      roseMat.uniforms.uOpacity.value = clamp((t - 0.08) / 0.18, 0, 1) * floorOut;
+
+      glowPlane.material.uniforms.uOpacity.value = 0.34 * breathe * clamp((t - 0.12) / 0.3, 0, 1) * beamOut;
+
+      for (const ray of rays) {
+        ray.mat.uniforms.uTime.value = t;
+        // Negate rotation to match the floor PlaneGeometry's -PI/2 X rotation so shafts stay locked to panes
+        ray.mat.uniforms.uRot.value = -rot;
+        ray.mat.uniforms.uDescend.value = descend;
+        ray.mat.uniforms.uOpacity.value = ray.baseAlpha * breathe * fadeIn * beamOut;
+      }
+    },
+  };
+}
+
 /** Builds a remade Mage 3D VFX effect, or returns null for events handled by other modules. */
 export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
   switch (ev.kind) {
@@ -2168,7 +2910,9 @@ export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect 
       if (ev.vfxId === 'mage_potion_toss') return magePotionImpact(ev, ctx);
       return null;
     case 'zone':
-      return ev.vfxId === 'mage_potion_toss' ? magePotionPuddle(ev, ctx) : null;
+      if (ev.vfxId === 'mage_potion_toss') return magePotionPuddle(ev, ctx);
+      if (ev.vfxId === 'mage_rose_cathedral') return mageRoseCathedralZone(ev, ctx);
+      return null;
     case 'scatter':
       return ev.vfxId === 'witch_scatter' ? mageButterflyScatter(ev, ctx) : null;
     default:

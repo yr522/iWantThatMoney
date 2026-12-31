@@ -116,7 +116,7 @@ function createPracticeProfile(classId: StarterClassId): CharacterProfile {
   const isKnight = classId === 'knight';
   const base = createStarterProfile({
     id: `practice_${classId}`,
-    nickname: classId === 'mage' ? '마녀 테스터' : isCupid ? '큐피드 테스터' : isPriest ? '사제 테스터' : `${cls.name} 테스터`,
+    nickname: classId === 'mage' ? '마녀 테스터' : isCupid ? '큐피드 테스터' : isPriest ? '성직자 테스터' : `${cls.name} 테스터`,
     bio: '스킬 연습장용 임시 캐릭터',
     classId,
     appearance: {

@@ -1,5 +1,8 @@
 import { STARTER_CLASSES, type ClassSkillDef, type StarterClassId } from '@moratorium/shared';
 
+/** Shared by the basic attack's hit queue and the descending mesh. */
+export const CROSS_IMPACT_SEC = 0.5;
+
 /** How far the left click reaches, in place of the skill's own range: the priest farthest, witch and cupid alike. */
 const BASIC_RANGE: Partial<Record<StarterClassId, number>> = { healer: 440, mage: 400, archer: 400 };
 
@@ -8,6 +11,9 @@ export function basicAttackDef(classId: StarterClassId): ClassSkillDef {
   const def = STARTER_CLASSES[classId].skills[0];
   const range = BASIC_RANGE[classId] ?? def.range;
   const basic: ClassSkillDef = { ...def, range, hitbox: def.hitbox && { ...def.hitbox, rangeX: range } };
+  if (classId === 'healer') {
+    return { ...basic, fx: { ...def.fx, vfxId: 'priest_cross' } };
+  }
   const volley = def.fx?.projectiles;
   if (!volley) return basic;
   const { markOnMultiHit } = volley;

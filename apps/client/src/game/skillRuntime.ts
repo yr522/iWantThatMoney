@@ -1,3 +1,4 @@
+import { CROSS_IMPACT_SEC } from './basicAttack';
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
@@ -56,6 +57,8 @@ export interface SkillHostTuning {
 export type SkillVfxEvent =
   | {
       kind: 'cast';
+      /** Visual height in combat units for effects that descend onto a target. */
+      targetHeight?: number;
       vfxId: SkillVfxId;
       x: number;
       y: number;
@@ -948,7 +951,8 @@ function castHitboxSkill(
 
   const hits = Math.max(1, Math.floor(fx.multiHit?.hits ?? 1));
   const interval = Math.max(0, fx.multiHit?.intervalSec ?? 0.1);
-  const start = Math.max(0, fx.multiHit?.startSec ?? 0);
+  // The priest's cross hits when it lands; other skills wait for `multiHit.startSec`.
+  const start = fx.vfxId === 'priest_cross' ? CROSS_IMPACT_SEC : Math.max(0, fx.multiHit?.startSec ?? 0);
   const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);

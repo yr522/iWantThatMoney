@@ -394,6 +394,7 @@ export type SkillVfxId =
   | 'cupid_ballet_step'
   | 'cupid_ribbon_wrap'
   | 'cupid_pirouette'
+  | 'priest_cross'
   | 'priest_verse'
   | 'priest_grasp'
   | 'priest_seal_rite'

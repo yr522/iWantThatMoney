@@ -95,8 +95,8 @@ const SWAP_SLOT = 4;
 const PRACTICE_LEVEL = 99;
 const SLASH_SEC = 0.16;
 const BASIC_COOLDOWN_SEC = 0.9;
-/** 성서의 구절 lands at once with no flight time, so the priest waits a little longer (0.8x attack speed across all classes). */
-const PRIEST_BASIC_COOLDOWN_SEC = 1.125;
+/** Cast-to-cast interval, independent of the cross descent and impact timing. */
+const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 /** An aimed skill shot touches whatever comes this close on the floor, the same from every side. */
@@ -554,7 +554,13 @@ export class Practice3DScene implements PracticeSceneController {
         shake: (sec) => {
           this.screenShake = Math.max(this.screenShake, sec);
         },
-        castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
+        castVfx: (ev: SkillVfxEvent) => {
+          if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
+            const target = this.dummies.find(d => d.id === this.basicTargetId);
+            if (target) return this.vfx3d.cast({ ...ev, targetHeight: target.height / WORLD_SCALE }, 0);
+          }
+          return this.vfx3d.cast(ev, 0);
+        },
         cancelVfx: (tag: string) => this.vfx3d.cancel(tag),
       },
     };
@@ -2041,7 +2047,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private emitHud() {
     this.onHudUpdate({
-      className: STARTER_CLASSES[this.profile.classId].name,
+      className: this.profile.classId === 'healer' ? '성직자' : STARTER_CLASSES[this.profile.classId].name,
       skillIds: this.skills.map((s) => s?.id ?? ''),
       keyLabels: PRACTICE_KEY_LABELS,
       benchName: this.benched?.name ?? null,

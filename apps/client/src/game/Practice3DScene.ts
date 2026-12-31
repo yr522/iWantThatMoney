@@ -501,7 +501,13 @@ export class Practice3DScene implements PracticeSceneController {
         shake: (sec) => {
           this.screenShake = Math.max(this.screenShake, sec);
         },
-        castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
+        castVfx: (ev: SkillVfxEvent) => {
+          if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
+            const target = this.dummies.find(d => d.id === this.basicTargetId);
+            if (target) return this.vfx3d.cast({ ...ev, targetHeight: target.height / WORLD_SCALE }, 0);
+          }
+          return this.vfx3d.cast(ev, 0);
+        },
         cancelVfx: (tag: string) => this.vfx3d.cancel(tag),
       },
     };

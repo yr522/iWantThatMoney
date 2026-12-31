@@ -78,18 +78,33 @@ export function crossLight() {
     gl_FragColor = vec4(.038,.013,.045, .65*alpha*(1.-smoothstep(.58,1.,r)));
   `, false);
 
+  const seal = material(/* glsl */ `
+    vec3 ivory = mix(pearl,vec3(1.),.32 + .28*echo);
+    gl_FragColor = vec4(ivory,alpha*(.83+.17*impact));
+  `);
+
+  // Soft light along the two inscribed circles and the eight radial strokes.
+  const sealGlow = material(/* glsl */ `
+    vec2 v = p.xy*2.7;
+    float r = length(v);
+    float rings = beam((r-.975)*16.) + .72*beam((r-.78)*20.);
+    float spoke = beam(min(min(abs(v.x),abs(v.y)),abs(abs(v.x)-abs(v.y))*.707)*18.);
+    float halo = (.30*rings + .19*spoke)*(1.-smoothstep(.99,1.24,r));
+    gl_FragColor = vec4(mix(gold,pearl,.68), halo*alpha*(1.+.45*echo));
+  `);
+
   const wave = material(/* glsl */ `
     vec2 v = p.xy*2.;
     float r = length(v);
     float a = atan(v.y,v.x+.00001);
     float arc = .5+.5*cos(8.*a+age*5.);
     float d = r - .83;
-    float edge = max(.009, fwidth(r)*.63);
-    float crest = 1.-smoothstep(edge,edge*2.,abs(d));
-    float fringe = beam((d-.069)*92.) * arc;
-    float wash = beam(d*13.)*(.22+.48*arc);
+    float edge = max(.035, fwidth(r));
+    float crest = .68*beam(d/edge);
+    float fringe = .42*beam((d-.069)*36.) * arc;
+    float wash = beam(d*10.)*(.17+.32*arc);
     float fade = 1.-smoothstep(.08,.36,age);
-    vec3 color = gold*(wash+fringe) + pearl*crest;
+    vec3 color = mix(gold,pearl,.38)*(wash+fringe) + pearl*crest;
     color += (impact+.24*echo)*beam(r*3.)*pearl;
     gl_FragColor = vec4(color,fade*(1.-smoothstep(.94,1.,r)));
   `);
@@ -102,5 +117,5 @@ export function crossLight() {
     float mask = 1.-smoothstep(.27,.5,r);
     gl_FragColor = vec4(gold*burst + pearl*(spike+burst*.45), mask*(impact*.86+.22*echo));
   `);
-  return { uniforms, metal, aura, wake, backing, wave, strike };
+  return { uniforms, metal, aura, wake, backing, seal, sealGlow, wave, strike };
 }

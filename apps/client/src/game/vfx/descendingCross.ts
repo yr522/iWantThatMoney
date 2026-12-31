@@ -77,7 +77,8 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   const tint = (color: number) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
 
   const cross = new THREE.Group();
-  cross.scale.setScalar(0.68);
+  const startHeight = Math.max(108, (ev.targetHeight ?? 0) + 16);
+  cross.scale.setScalar(0.68 * 0.8);
   root.add(cross);
   add(cross, reliquary(), light.metal, 3);
   const stone = add(cross, new THREE.OctahedronGeometry(10), tint(0x933a0a), 4);
@@ -101,9 +102,11 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
     floor.position.y = 2;
   } else floor.scale.y = 1 / 1.35;
   const backing = add(floor, plane, light.backing, -2);
-  backing.scale.setScalar(radius * 2.7);
-  const seal = add(floor, illuminatedSeal(), tint(0xffcd62), 0);
+  const glow = add(floor, plane, light.sealGlow, -1);
+  const seal = add(floor, illuminatedSeal(), light.seal, 0);
   const wave = add(floor, plane, light.wave, 1);
+  // The floor is rotated into XZ, so local +Z lifts the wave along world +Y.
+  if (ctx.is3D) wave.position.z = 12;
   const rays = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),
     new THREE.MeshBasicMaterial({ color: 0xffefae, transparent: true, depthWrite: false }), 18);
   // Solaris disposes owned geometries on expiry, cancellation and scene teardown.
@@ -122,7 +125,7 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
       const lift = ease(t / 0.24);
       const fall = unit(1 + age / 0.18) ** 2.8;
       const opacity = ease(t / 0.15) * (1 - unit((age - 0.30) / 0.25));
-      cross.position.y = 92 + 8 * lift - 105 * fall;
+      cross.position.y = startHeight + 8 * lift - (startHeight + 12) * fall;
       cross.rotation.y = 0.21 + 0.24 * (1 - lift);
       stone.material.opacity = core.material.opacity = u.alpha.value = opacity;
       u.age.value = age;
@@ -138,7 +141,9 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
       strike.visible = age < ev.intervalSec + 0.08;
       seal.scale.setScalar(radius * (0.84 + 0.16 * ease(age / 0.09)));
       seal.rotation.z = pulse * 0.15;
-      seal.material.opacity = opacity;
+      backing.scale.setScalar(seal.scale.x * 2.7);
+      glow.scale.copy(backing.scale);
+      glow.rotation.z = seal.rotation.z;
       wave.visible = age < 0.36;
       wave.scale.setScalar(radius * (0.72 + 3.02 * pulse));
       rays.material.opacity = 1 - unit((age - 0.12) / 0.29);

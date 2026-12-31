@@ -57,6 +57,8 @@ export interface SkillHostTuning {
 export type SkillVfxEvent =
   | {
       kind: 'cast';
+      /** Visual height in combat units for effects that descend onto a target. */
+      targetHeight?: number;
       vfxId: SkillVfxId;
       x: number;
       y: number;

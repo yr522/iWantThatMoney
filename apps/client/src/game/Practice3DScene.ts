@@ -1817,7 +1817,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private emitHud() {
     this.onHudUpdate({
-      className: STARTER_CLASSES[this.profile.classId].name,
+      className: this.profile.classId === 'healer' ? '성직자' : STARTER_CLASSES[this.profile.classId].name,
       skillIds: this.skills.map((s) => s?.id ?? ''),
       keyLabels: PRACTICE_KEY_LABELS,
       benchName: this.benched?.name ?? null,

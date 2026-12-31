@@ -1,3 +1,4 @@
+import { descendingCross } from './descendingCross';
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
 import type { VfxContext, VfxEffect } from './witchVfx';
@@ -1167,6 +1168,7 @@ function spiritBrandBurst(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: Vf
 export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
   switch (ev.kind) {
     case 'cast':
+      if (ev.vfxId === 'priest_cross') return descendingCross(ev, ctx);
       if (ev.vfxId === 'priest_verse') return scriptureVerse(ev, ctx);
       if (ev.vfxId === 'priest_grasp') return spiritGrasp(ev, ctx);
       if (ev.vfxId === 'priest_seal_rite') return sealRite(ev, ctx);

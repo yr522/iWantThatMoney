@@ -47,7 +47,7 @@
 | 직업 | 컨셉 확정 | 스킬/판정 설계 | 3D VFX 제작 | 3D 연습장 구현 | QA / 스샷 |
 |---|---|---|---|---|---|
 | **기사** | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 |
-| **성직자** | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 |
+| **성직자** | 🔄 기본 공격 | 2타 시점 조정 | 3D 낙하 십자가 | 좌클릭 적용 | [실기 화면](#priest-cross) |
 | **마법사** | 🔄 기본공격 확정 | 🔄 기본공격(매직 볼) 완료 | 🔄 매직 볼 3D VFX 완료 | 🔄 3D 연습장 반영 | ✅ 3종 스샷 QA 통과 |
 | **궁수** | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 | ☐ 미정 |
 
@@ -72,3 +72,14 @@
   - `work/practice-controls` (`c5e506b`) 기반으로 `work/four-class-remake` 브랜치 생성.
   - 4직업 최신 컨셉아트를 `docs/temp-class-remake-assets/concept-four-classes-base.jpg`에 저장.
   - `AGENTS.md`에 리메이크 중 본 문서(`docs/temp-four-class-remake.md`) 상시 참조 규칙 임시 추가.
+
+<a id="priest-cross"></a>
+## 성직자 기본 공격 시안 · 2027-01-01
+
+- 출발점은 work/four-class-remake 9fd336a. work/priest-cross의 3D 연습장(`?practice=priest`)에서 좌클릭으로 확인한다. 다른 스킬과 자동 사냥은 기존 연출을 유지한다.
+- 공격 시작 위치에 조준을 고정한다. 십자가가 0.24초간 8단위 상승하고 0.08초 정지한 뒤 0.18초간 가속 낙하한다. 착지와 함께 금빛 문양과 백금빛 충격파가 펼쳐지고 십자가는 0.30초간 고정 후 0.25초에 걸쳐 사라진다.
+- 기존 즉시·0.14초 피해를 0.50·0.64초로 늦춰 첫 타격을 착지와 동기화했다. 이동하는 적은 판정 시점에 범위를 벗어날 수 있다. 사거리 440, 반경 70, 총 배율 ×1.4(참회 ×1.75), 공격 간격 1.125초는 유지한다.
+- basicAttack.ts의 CROSS_IMPACT_SEC를 skillRuntime.ts와 descendingCross.ts에서 공유한다. 기존 성서의 구절(priest_verse)과 평타(priest_cross)의 연출을 분리했다.
+
+![공중 정지](./temp-class-remake-assets/priest-cross-24.jpg)
+![착지 직후](./temp-class-remake-assets/priest-cross-60.jpg)

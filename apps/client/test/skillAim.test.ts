@@ -153,6 +153,29 @@ describe('Skills with free aim', () => {
     }
   });
 
+  it('holds both priest basic hits until landing without delaying the scripture skill', () => {
+    const def = basicAttackDef('healer');
+    const { host, hits } = makeHost({ x: 1, y: 0 }, [{ ...ORIGIN, id: 'dummy', isBoss: false, x: ORIGIN.x + 120 }]);
+    const rt = new SkillRuntime(new CrowdControl());
+    host.fx.castVfx = ev => {
+      assert.equal(ev.vfxId, 'priest_cross');
+      return true;
+    };
+    castSkill(def, host, rt, { keepPrimed: true });
+    rt.tick(0.49, host);
+    assert.deepEqual(hits, []);
+    rt.tick(0.02, host);
+    assert.deepEqual(hits, ['dummy']);
+    rt.tick(0.14, host);
+    assert.deepEqual(hits, ['dummy', 'dummy']);
+    assert.equal(rt.pendingCount, 0);
+    assert.equal(skill('healer', 'healer_q').fx?.vfxId, 'priest_verse');
+    castSkill(def, host, rt, { keepPrimed: true });
+    rt.clear();
+    rt.tick(1, host);
+    assert.equal(hits.length, 2);
+  });
+
   it('mage basic attack fires Magic Ball with cancel-on-hit and expire-at-max-range VFX lifecycle', () => {
     const def = basicAttackDef('mage');
     assert.equal(def.name, '매직 볼');

@@ -1,3 +1,4 @@
+import { CROSS_IMPACT_SEC } from './basicAttack';
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
@@ -849,8 +850,11 @@ function castHitboxSkill(
     grantSpiritBrand,
     struck: new Set(),
   };
-  rt.resolvePulse(base, host);
-  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: i * interval, dmg: splitDamage(total, hits, i) });
+  // Keep both hits anchored at the cast point, even if the caster moves during the wind-up.
+  const start = fx.vfxId === 'priest_cross' ? CROSS_IMPACT_SEC : 0;
+  if (start) rt.queue({ ...base, delay: start });
+  else rt.resolvePulse(base, host);
+  for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: start + i * interval, dmg: splitDamage(total, hits, i) });
 }
 
 /**

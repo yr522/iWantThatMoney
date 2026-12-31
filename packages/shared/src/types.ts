@@ -369,6 +369,7 @@ export interface SkillFx {
 export type SkillVfxId =
   | 'mage_magic_ball'
   | 'mage_potion_toss'
+  | 'mage_rose_cathedral'
   | 'witch_pollen'
   | 'witch_butterfly'
   | 'witch_stained_glass'

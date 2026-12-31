@@ -442,9 +442,10 @@ export class Practice3DScene implements PracticeSceneController {
       return free.splice(Math.max(0, wanted), 1)[0] ?? null;
     };
     const q = remakePracticeSlotSkill(profile.classId, 0);
+    const ult = remakePracticeSlotSkill(profile.classId, 2) ?? loadout[2];
     const e = take(1);
     const f = take(SWAP_SLOT);
-    this.skills = [q, e, loadout[2], mover, f, null];
+    this.skills = [q, e, ult, mover, f, null];
     this.benched = free[0] ?? null;
     if (this.knight) {
       this.skills = [...KNIGHT_SLOT_SKILLS];

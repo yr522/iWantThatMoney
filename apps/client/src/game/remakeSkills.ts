@@ -44,14 +44,44 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
   },
 };
 
+export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
+  id: 'mage_rose_cathedral',
+  name: '스테인드글라스의 개화',
+  description:
+    '북쪽 허공의 대성당 창문에서 두꺼운 빛줄기가 비스듬히 쏟아져 내려 바닥에 거대한 스테인드글라스 장미창 장판을 펼칩니다(5.4초간 천천히 회전하며 0.9초마다 ×0.60, 총 6타 ×3.60).',
+  mpCost: 38,
+  cooldownSec: 12,
+  powerMultiplier: 3.6,
+  range: 320,
+  kind: 'zone',
+  color: '#60A5FA',
+  slotType: 'ultimate',
+  unlockLevel: 1,
+  aimMode: 'place',
+  ai: { when: 'always', priority: 9 },
+  hitbox: { shape: 'ellipse', offsetX: 170, rangeX: 185, halfZ: 137 },
+  fx: {
+    zone: {
+      sec: 5.4,
+      radius: 185,
+      at: 'front',
+      frontOffset: 170,
+      tickSec: 0.9,
+      tickMult: 0.6,
+    },
+    vfxId: 'mage_rose_cathedral',
+  },
+};
+
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
-  mage: [MAGE_POTION_TOSS_SKILL],
+  mage: [MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
-/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 5 = R). */
+/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 2 = C ultimate, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
   if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
+  if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }

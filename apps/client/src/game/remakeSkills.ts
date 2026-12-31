@@ -61,8 +61,8 @@ export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   slotType: 'normal',
   unlockLevel: 1,
   ai: { when: 'always', priority: 3 },
-  // as wide as 나비 떼 습격, which it replaces
-  hitbox: { shape: 'box', rangeX: 260, minX: -24, halfZ: 85 },
+  // as long as 나비 떼 습격, which it replaces; as wide as the magic circle, whose size follows from this
+  hitbox: { shape: 'box', rangeX: 260, minX: -24, halfZ: 52 },
   fx: {
     multiHit: { hits: 6, intervalSec: 0.1, startSec: STAR_SCRAWL_POUR_SEC },
     vfxId: 'mage_star_scrawl',

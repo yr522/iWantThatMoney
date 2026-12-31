@@ -6,7 +6,7 @@ import type { VfxEffect } from './witchVfx';
 
 /**
  * 마법사 E 「별 마법」, 3D room only: an empty magic circle opens ahead, a star is chalked into it stroke by stroke, and
- * once the fifth stroke closes it, stars, butterflies and beams tumble out together.
+ * once the fifth stroke closes it, stars, butterflies and beams fly out together in a straight pipe as wide as the circle.
  * Units are combat px; local +X is the way she aims, +Y up.
  */
 
@@ -17,7 +17,7 @@ const easeOut = (x: number, power = 3) => 1 - (1 - x) ** power;
 
 /** Floor depth on screen against hit-box depth, as everywhere in the 3D room. */
 const Z_STRETCH = 1.35;
-const CIRCLE = { x: 58, y: 66, radius: 60 };
+const CIRCLE = { x: 52, y: 76 };
 const STROKES = 5;
 const DRAW_FROM = 0.1;
 const STROKE_SEC = (STAR_SCRAWL_POUR_SEC - 0.04 - DRAW_FROM) / STROKES;
@@ -57,6 +57,7 @@ const CIRCLE_FS = /* glsl */ `
   uniform float uOpen;
   uniform float uDraw;
   uniform float uLit;
+  uniform float uFlash;
   uniform float uOpacity;
   uniform vec2 uCorners[6];
   ${GLSL_NOISE}
@@ -124,6 +125,10 @@ const CIRCLE_FS = /* glsl */ `
     a = max(a, ink);
     col = mix(col, vec3(1.0, 0.985, 0.95), chalk);
     a = max(a, chalk * 0.97);
+    // for a moment light wells up from the star and out along the lines; the drawing stays readable in it
+    float flare = uFlash * (exp(-r * r * 3.2) * 0.62 + exp(-abs(r - 0.885) * 9.0) * 0.5 + fresh * 0.5) * (1.0 - smoothstep(1.0, 1.12, r));
+    col = mix(col, mix(vec3(0.86, 0.66, 1.0), vec3(1.0), clamp(flare, 0.0, 1.0)), clamp(flare, 0.0, 1.0) * (1.0 - chalk * 0.5));
+    a = max(a, min(flare, 0.9));
     a *= uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
@@ -131,7 +136,7 @@ const CIRCLE_FS = /* glsl */ `
   }
 `;
 
-/** A soft beam from its narrow end (u = 0) outward. */
+/** A soft beam of even width running from u = 0 outward. */
 const BEAM_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
@@ -142,8 +147,7 @@ const BEAM_FS = /* glsl */ `
   ${GLSL_NOISE}
   void main() {
     float u = vUv.x * 0.5 + 0.5;
-    float width = mix(0.16, 0.92, pow(u, 0.75));
-    float v = abs(vUv.y) / width;
+    float v = abs(vUv.y);
     if (v > 1.0) discard;
     float shape = pow(1.0 - v, 1.6);
     float core = exp(-v * v * 26.0);
@@ -166,7 +170,7 @@ const FLOOR_FS = /* glsl */ `
   ${GLSL_NOISE}
   void main() {
     float u = vUv.x * 0.5 + 0.5;
-    float side = abs(vUv.y) / mix(0.42, 1.0, smoothstep(0.0, 0.55, u));
+    float side = abs(vUv.y);
     float edge = (1.0 - smoothstep(0.72, 1.0, side)) * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.84, 1.0, u));
     float reach = 1.0 - smoothstep(uHead - 0.16, uHead, u);
     vec2 q = vec2(u * 3.4 - uTime * 0.7, vUv.y * 1.8);
@@ -183,7 +187,7 @@ const FLOOR_FS = /* glsl */ `
   }
 `;
 
-/** What tumbles out, all in one draw. Kinds: 0 plump star, 1 four-point sparkle, 2 speck of chalk. */
+/** What tumbles out, all in one draw. Kinds: 0 plump star, 1 four-point sparkle, 2 speck of chalk, 3 glittering dust. */
 const SHOWER_VS = /* glsl */ `
   attribute vec3 aFrom;
   attribute vec3 aTo;
@@ -197,18 +201,20 @@ const SHOWER_VS = /* glsl */ `
   varying vec3 vTint;
   varying float vKind;
   varying float vLight;
+  varying float vPhase;
   void main() {
     float t = uTime - aLook.x;
     float age = t / aLook.y;
     vUv = position.xy * 2.0;
     vTint = aTint;
     vKind = aLook.w;
+    vPhase = aMove.w + uTime * 26.0;
     vLight = 0.0;
     if (age <= 0.0 || age >= 1.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
-    float gone = 1.0 - pow(1.0 - age, 3.3);
+    float gone = 1.0 - pow(1.0 - age, 1.7);
     vec3 way = aTo - aFrom;
     // sideways travel swings round the line of flight, so the stream churns
     float a = aMove.x * gone;
@@ -230,6 +236,7 @@ const SHOWER_FS = /* glsl */ `
   varying vec3 vTint;
   varying float vKind;
   varying float vLight;
+  varying float vPhase;
   ${GLSL_NOISE}
 
   /** Signed distance to a five-pointed star (after Inigo Quilez). */
@@ -255,11 +262,9 @@ const SHOWER_FS = /* glsl */ `
     if (vKind < 0.5) {
       float d = star5(vUv, 0.56, 0.5) - 0.12;
       float body = 1.0 - smoothstep(-0.02, 0.02, d);
-      float rim = body * smoothstep(-0.13, -0.08, d);
       // chalk grain stays in the colour; lit from the upper left
       float grain = vnoise(vUv * 17.0);
       col = mix(vTint * 0.82, mix(vTint, vec3(1.0), 0.55), smoothstep(-0.5, 0.6, vUv.y - vUv.x * 0.5)) * (0.9 + 0.16 * grain);
-      col = mix(col, vec3(1.0, 0.985, 0.95), rim * (0.72 + 0.28 * step(0.3, grain)));
       float halo = exp(-max(d, 0.0) * 7.0) * (1.0 - smoothstep(0.7, 1.0, r)) * 0.5;
       col = mix(vTint, col, body);
       a = max(body, halo);
@@ -270,6 +275,12 @@ const SHOWER_FS = /* glsl */ `
       a = clamp(cross_ + core + exp(-r * r * 5.0) * 0.22, 0.0, 1.0);
       col = mix(vTint, vec3(1.0), clamp(core + cross_ * 0.45, 0.0, 1.0));
       cover = 0.0;
+    } else if (vKind > 2.5) {
+      // a crisp grain in a little glow, winking as it turns
+      float grain = 1.0 - smoothstep(0.26, 0.4, r);
+      a = max(grain, exp(-r * r * 6.0) * 0.45 * (1.0 - smoothstep(0.7, 1.0, r))) * (0.72 + 0.28 * sin(vPhase));
+      col = mix(vTint, vec3(1.0), grain * 0.6);
+      cover = grain * 0.6;
     } else {
       a = (1.0 - smoothstep(0.35, 0.95, r + (vnoise(vUv * 4.0 + vTint.xy * 9.0) - 0.5) * 0.5)) * 0.85;
       col = mix(vTint, vec3(1.0, 0.985, 0.95), 0.65);
@@ -290,7 +301,7 @@ interface Piece {
   delay: number;
   life: number;
   size: number;
-  kind: 0 | 1 | 2;
+  kind: 0 | 1 | 2 | 3;
   swirl: number;
   spin: number;
   drop: number;
@@ -344,12 +355,13 @@ function flat(root: THREE.Object3D, geo: THREE.BufferGeometry, fragmentShader: s
 }
 
 /**
- * The circle stands across the aim, turned part of the way to the camera: seen square from the side it would be a line.
+ * The circle stands across the aim. It leans only a little toward the camera, so that from the side it shows as a thin
+ * ellipse and never as a bare line.
  * Returns its axes (right, up, normal) in the effect's own space.
  */
 function circleAxes(aim: { x: number; y: number } | undefined, side: 1 | -1) {
   const a = aim ? Math.atan2(aim.y * side, aim.x * side) : 0;
-  const normal = new THREE.Vector3(0.62 + 0.86 * side * Math.sin(a), 0.16, 0.86 * Math.cos(a)).normalize();
+  const normal = new THREE.Vector3(1 + 0.3 * side * Math.sin(a), 0.04, 0.3 * Math.cos(a)).normalize();
   const right = new THREE.Vector3(0, 1, 0).cross(normal).normalize();
   return { right, up: normal.clone().cross(right), normal };
 }
@@ -371,15 +383,21 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   root.scale.x = side;
   const reach = ev.hitbox.rangeX;
   const halfDepth = (typeof ev.hitbox.halfZ === 'number' ? ev.hitbox.halfZ : 85) * Z_STRETCH;
+  const radius = halfDepth;
   const { right, up, normal } = circleAxes(ev.aim, side);
   const center = new THREE.Vector3(CIRCLE.x, CIRCLE.y, 0);
-  const onCircle = (x: number, y: number) => center.clone().addScaledVector(right, x * CIRCLE.radius).addScaledVector(up, y * CIRCLE.radius);
+  const onCircle = (x: number, y: number) => center.clone().addScaledVector(right, x * radius).addScaledVector(up, y * radius);
+  /** A line of flight inside the pipe: from the circle straight ahead, `far` of the reach. */
+  const lane = (angle: number, out: number, far: number) => {
+    const from = onCircle(Math.cos(angle) * out, Math.sin(angle) * out);
+    return { from, to: new THREE.Vector3(reach * far, from.y, from.z) };
+  };
 
   const circle = flat(
     root,
-    new THREE.PlaneGeometry(CIRCLE.radius * 2.24, CIRCLE.radius * 2.24),
+    new THREE.PlaneGeometry(radius * 2.24, radius * 2.24),
     CIRCLE_FS,
-    { uOpen: { value: 0 }, uDraw: { value: 0 }, uLit: { value: 0 }, uCorners: { value: CORNERS.map(([x, y]) => new THREE.Vector2(x, y)) } },
+    { uOpen: { value: 0 }, uDraw: { value: 0 }, uLit: { value: 0 }, uFlash: { value: 0 }, uCorners: { value: CORNERS.map(([x, y]) => new THREE.Vector2(x, y)) } },
     4,
     false,
   );
@@ -398,43 +416,38 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   const haze = Array.from({ length: 6 }, (_, i) => ({
     mesh: makeBillboard(
       root,
-      r(130, 190),
+      radius * r(1.7, 2.1),
       STAR_CLOUD_FS,
       { uErode: { value: 0 }, uSeed: { value: i * 0.37 }, uDeep: colUniform(0x3b1192), uMid: colUniform([0xa855f7, 0x38a7f8, 0xc084fc][i % 3]), uTint: colUniform(i % 2 ? 0xffd98a : 0xffffff) },
       { order: 2 },
     ),
-    to: new THREE.Vector3(reach * (0.3 + i * 0.115), CIRCLE.y + r(-22, 26), r(-0.55, 0.55) * halfDepth),
+    to: new THREE.Vector3(reach * (0.36 + i * 0.115), CIRCLE.y + r(-0.2, 0.2) * radius, r(-0.25, 0.25) * radius),
     delay: POUR + i * 0.05,
   }));
 
-  const beams = Array.from({ length: 8 }, (_, i) => {
-    const length = reach * r(0.92, 1.12) - CIRCLE.x * 0.6;
-    const geo = new THREE.PlaneGeometry(length, r(52, 96));
+  const beams = Array.from({ length: 9 }, (_, i) => {
+    const length = reach * r(1, 1.12) - CIRCLE.x;
+    const geo = new THREE.PlaneGeometry(length, r(20, 44));
     geo.translate(length / 2, 0, 0);
     const mesh = flat(root, geo, BEAM_FS, { uHead: { value: 0 }, uTail: { value: 0 }, uColor: colUniform(BEAM_COLORS[i % BEAM_COLORS.length]) }, 3, true);
-    mesh.position.copy(center);
-    const lift = -0.27 + (i / 7) * 0.62;
-    const turn = [0.3, -0.38, 0.12, -0.16, 0.42, -0.05, -0.44, 0.22][i];
-    mesh.rotation.set(0, turn, lift);
-    return { mesh, start: POUR + ((i * 5) % 8) * 0.045 };
+    // spread evenly over the circle, like seeds in a sunflower
+    mesh.position.copy(lane(i * 2.4, Math.sqrt((i + 0.4) / 9) * 0.86, 1).from);
+    return { mesh, start: POUR + ((i * 5) % 9) * 0.04 };
   });
 
   const pieces: Piece[] = [];
   const plump = [0xffc93c, 0xb66bff, 0x46b8ff, 0xffe28a, 0xd9a6ff];
   const pour = (kind: 0 | 1 | 2, count: number, size: [number, number], life: [number, number]) => {
     for (let i = 0; i < count; i++) {
-      const spread = r(0, TAU);
-      const wide = Math.sqrt(r());
       pieces.push({
-        from: onCircle(r(-0.5, 0.5), r(-0.5, 0.5)),
-        to: new THREE.Vector3(reach * r(0.5, 1.08), CIRCLE.y - 4 + Math.sin(spread) * wide * 82, Math.cos(spread) * wide * halfDepth * 0.86),
+        ...lane(r(0, TAU), Math.sqrt(r()) * 0.88, r(0.8, 1.08)),
         delay: POUR + (i / count) * POUR_SEC + r(0, 0.05),
         life: r(...life),
         size: r(...size),
         kind,
-        swirl: r(-1.5, 1.5),
+        swirl: 0,
         spin: r(-7, 7),
-        drop: kind === 1 ? r(-20, 10) : r(10, 70),
+        drop: 0,
         phase: r(0, TAU),
         tint: kind === 0 ? plump[i % plump.length] : SPARKLE_PALETTE[i % SPARKLE_PALETTE.length],
       });
@@ -443,32 +456,31 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   pour(0, 34, [20, 46], [0.5, 0.85]);
   pour(1, 34, [22, 54], [0.35, 0.7]);
   pour(2, 26, [5, 11], [0.5, 0.95]);
-  // dust that falls from the chalk while it draws
-  for (let i = 0; i < 34; i++) {
-    const at = DRAW_FROM + ((i + 0.5) / 34) * STROKE_SEC * STROKES;
+  // glittering dust that comes off the point of the chalk while it draws
+  const DUST = 130;
+  for (let i = 0; i < DUST; i++) {
+    const at = DRAW_FROM + ((i + 0.5) / DUST) * STROKE_SEC * STROKES;
     const pen = chalkAt(at);
     const from = onCircle(pen.x, pen.y);
-    pieces.push({ from, to: from.clone().add(new THREE.Vector3(r(-12, 12), r(-10, 8), r(2, 14))), delay: at, life: r(0.35, 0.6), size: r(4, 8.5), kind: 2, swirl: 0, spin: 0, drop: r(70, 170), phase: r(0, TAU), tint: 0xffffff });
+    pieces.push({ from, to: from.clone().add(new THREE.Vector3(r(-13, 13), r(-8, 18), r(-13, 17))), delay: at, life: r(0.34, 0.7), size: r(5, 10.5), kind: 3, swirl: 0, spin: 0, drop: r(40, 150), phase: r(0, TAU), tint: [0xffffff, 0xffe9b0, 0xe2c4ff][i % 3] });
   }
   const stream = shower(root, pieces);
 
-  const pen = makeBillboard(root, 40, STAR_GLINT_FS, { uColor: colUniform(0xfff3d6) }, { additive: true, order: 8, viewZ: 6 });
-  const burst = makeBillboard(root, 330, STAR_GLINT_FS, { uColor: colUniform(0xd7b0ff) }, { additive: true, order: 8, viewZ: 12 });
+  const pen = makeBillboard(root, 30, GLOW_FS, { uColor: colUniform(0xfff3d6) }, { additive: true, order: 8, viewZ: 6 });
+  const burst = makeBillboard(root, radius * 5.4, GLOW_FS, { uColor: colUniform(0xd7b0ff) }, { additive: true, order: 8, viewZ: 12 });
   burst.position.copy(center);
 
   // The same butterflies as 나비 흩어짐.
   const tints = [0xffffff, 0xe9d5ff, 0xbfe6ff, 0xffedc2];
   const flock = Array.from({ length: 10 }, (_, i) => {
     const b = createMageButterfly(root, r(26, 44), { is3D: true, tint: tints[i % tints.length], order: 6, phase: i * 1.7 });
-    const spread = (i / 10) * TAU + r(-0.3, 0.3);
     return {
       b,
-      from: onCircle(r(-0.35, 0.35), r(-0.35, 0.35)),
-      to: new THREE.Vector3(reach * r(0.55, 1.05), CIRCLE.y + 18 + Math.sin(spread) * 66, Math.cos(spread) * halfDepth * 0.75),
+      ...lane(i * 2.4 + 1, Math.sqrt((i + 0.6) / 10) * 0.78, r(0.8, 1.05)),
       start: POUR + 0.02 + (i / 10) * POUR_SEC * 0.85,
-      life: r(0.72, 0.98),
+      life: r(0.62, 0.8),
       roll: r(-0.5, 0.5),
-      sway: r(8, 16),
+      sway: r(3, 7),
       rate: r(30, 40),
     };
   });
@@ -485,13 +497,11 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       cu.uDraw.value = t < DRAW_FROM ? 0 : chalk.drawn;
       cu.uLit.value = ratio(t, POUR - 0.05, POUR + 0.02) * (1 - 0.45 * ratio(after, 0.1, 0.6));
       cu.uOpacity.value = 1 - ratio(after, POUR_SEC, POUR_SEC + 0.28);
-      // a small kick as it lets go, then it holds against the stream
-      circle.scale.setScalar(0.82 + 0.18 * easeOut(ratio(t, 0, 0.13)) + 0.13 * ratio(after, -0.03, 0.03) * (1 - ratio(after, 0.03, 0.22)) + 0.12 * ratio(after, POUR_SEC, POUR_SEC + 0.28));
+      cu.uFlash.value = ratio(after, -0.05, 0) * (1 - ratio(after, 0.03, 0.24)) ** 1.6;
 
       pen.position.copy(onCircle(chalk.x, chalk.y));
       pen.material.uniforms.uOpacity.value = chalk.down ? 0.85 : 0;
-      burst.material.uniforms.uOpacity.value = after < -0.03 ? 0 : ratio(after, -0.03, 0.02) * (1 - ratio(after, 0.02, 0.26)) ** 2;
-      burst.scale.setScalar(0.7 + 0.5 * easeOut(ratio(after, -0.03, 0.2)));
+      burst.material.uniforms.uOpacity.value = after < -0.03 ? 0 : 0.5 * ratio(after, -0.03, 0.02) * (1 - ratio(after, 0.02, 0.26)) ** 2;
 
       const fu = floor.material.uniforms;
       fu.uTime.value = t;
@@ -518,7 +528,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       stream.material.uniforms.uTime.value = t;
       for (const f of flock) {
         const u = ratio(t, f.start, f.start + f.life);
-        const k = easeOut(u, 2.9);
+        const k = easeOut(u, 1.7);
         f.b.group.position.lerpVectors(f.from, f.to, k);
         f.b.group.position.y += Math.sin(t * 11 + f.b.phase) * f.sway * k;
         f.b.group.position.z += Math.cos(t * 8 + f.b.phase) * f.sway * k;
@@ -530,18 +540,17 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   };
 }
 
-/** Hot middle in a round glow with four soft rays: the chalk's tip and the moment the star is complete. */
-const STAR_GLINT_FS = /* glsl */ `
+/** Plain round glow: the point of the chalk, and the flash when the star is complete. */
+const GLOW_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uOpacity;
   uniform vec3 uColor;
   void main() {
     float r2 = dot(vUv, vUv);
     float fall = max(0.0, 1.0 - sqrt(r2));
-    float rays = (exp(-abs(vUv.y) * 30.0) + exp(-abs(vUv.x) * 30.0)) * fall * fall;
-    float a = clamp(exp(-r2 * 30.0) + rays * 0.8 + exp(-r2 * 7.0) * 0.35 * fall, 0.0, 1.0) * uOpacity;
+    float a = clamp(exp(-r2 * 22.0) + exp(-r2 * 6.0) * 0.5 * fall, 0.0, 1.0) * uOpacity;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(mix(uColor, vec3(1.0), clamp(exp(-r2 * 18.0) + rays * 0.5, 0.0, 1.0)), a);
+    gl_FragColor = vec4(mix(uColor, vec3(1.0), exp(-r2 * 18.0)), a);
     #include <colorspace_fragment>
   }
 `;

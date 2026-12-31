@@ -595,6 +595,11 @@ export class Practice3DScene implements PracticeSceneController {
       laneDepth: LANE_DEPTH,
     });
     this.vfx3d.setViewport(this.cssW, this.cssH);
+    for (const { fx } of this.skills.filter((s) => s !== null)) {
+      const { vfxId, zone } = fx ?? {};
+      if (vfxId !== 'mage_rose_cathedral' || !zone) continue;
+      this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
+    }
 
     this.buildEnvironment();
     this.buildPlayer();

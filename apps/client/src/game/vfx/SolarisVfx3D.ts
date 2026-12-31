@@ -218,6 +218,32 @@ export class SolarisVfx3D {
     );
   }
 
+  /** Builds the shaders of a heavy effect ahead of time, so that its first use does not stutter. */
+  warmUp(ev: SkillVfxEvent) {
+    const effect = this.create(this.normalizeEvent(ev), ev.y);
+    if (!effect) return;
+    const { renderer: r, vfxScene, quadCamera } = this;
+    const before = r.getRenderTarget();
+    vfxScene.add(effect.root);
+    r.setRenderTarget(this.target);
+    r.compile(vfxScene, quadCamera);
+    r.setRenderTarget(before);
+    this.discard(effect.root);
+  }
+
+  private create(localEv: SkillVfxEvent, groundY: number): VfxEffect | null {
+    const wall = (this.originZ + this.ctx3D.laneTop - groundY) * this.zStretch;
+    return (
+      createMageEffect(localEv, this.ctx3D) ??
+      createMageStarEffect(localEv) ??
+      createMageRoseEffect(localEv, wall) ??
+      createKnightEffect(localEv) ??
+      createPriestEffect(localEv, this.ctx3D) ??
+      createCupidEffect(localEv, this.ctx3D) ??
+      createWitchEffect(localEv, this.ctx3D)
+    );
+  }
+
   cast(ev: SkillVfxEvent, groundElevation = 0): boolean {
     if (this.disposed) return false;
     const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.kind === 'expire' ? (ev.groundY ?? ev.y) : ev.y;
@@ -228,14 +254,7 @@ export class SolarisVfx3D {
       : this.normalizeEvent(castAim ? ({ ...ev, facing: castAim.x < 0 ? -1 : 1 } as SkillVfxEvent) : ev);
     let effect: VfxEffect | null = null;
     try {
-      effect =
-        createMageEffect(localEv, this.ctx3D) ??
-        createMageStarEffect(localEv) ??
-        createMageRoseEffect(localEv) ??
-        createKnightEffect(localEv) ??
-        createPriestEffect(localEv, this.ctx3D) ??
-        createCupidEffect(localEv, this.ctx3D) ??
-        createWitchEffect(localEv, this.ctx3D);
+      effect = this.create(localEv, anchorY);
     } catch (err) {
       console.warn('[vfx3d] effect failed', err);
       return false;
@@ -483,10 +502,14 @@ export class SolarisVfx3D {
 
   private remove(a: ActiveEffect) {
     this.active.delete(a);
-    this.vfxScene.remove(a.holder);
+    this.discard(a.holder);
+  }
+
+  private discard(root: THREE.Object3D) {
+    this.vfxScene.remove(root);
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
-    a.effect.root.traverse((obj) => {
+    root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         if (obj.geometry) geometries.add(obj.geometry);
         const list = Array.isArray(obj.material) ? obj.material : [obj.material];

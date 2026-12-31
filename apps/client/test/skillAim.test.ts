@@ -311,11 +311,11 @@ describe('Skills with free aim', () => {
     const run = (sec: number) => {
       for (let t = 0; t < sec - 1e-6; t += 0.05) rt.tick(0.05, host);
     };
-    run(1.1);
-    assert.deepEqual(hits, [], 'nothing is hit while the glass gathers');
+    run(0.6);
+    assert.deepEqual(hits, [], 'nothing is hit while the window lights up');
     run(1.4);
     assert.deepEqual(hits, ['in', 'in', 'in', 'in']);
-    run(1.5);
+    run(2);
     assert.equal(hits.length, 8);
     assert.equal(rt.zones.length, 0);
     const total = (MAGE_ROSE_CATHEDRAL_SKILL.fx?.zone?.strikes ?? []).reduce((sum, s) => sum + s.mult, 0);

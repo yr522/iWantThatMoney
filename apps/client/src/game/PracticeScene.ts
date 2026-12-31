@@ -28,6 +28,7 @@ import {
   type SkillVfxEvent,
 } from './skillRuntime';
 import type { DawnStage } from './knight/dawnGauge';
+import type { PriestScaleView } from './priest/priestScale';
 import { drawMarkPips } from './vfx/fragrancePips';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
@@ -66,6 +67,8 @@ export interface PracticeHudSnapshot {
   enemyAttack?: boolean;
   /** 기사 only: the 여명 gauge */
   dawn?: { value: number; stage: DawnStage };
+  /** 성직자 only: the scale between 악령 and 성스러움 */
+  scale?: PriestScaleView;
 }
 
 interface PracticeDummy {

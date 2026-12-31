@@ -907,6 +907,124 @@ button.fantasy-hud-pill:active,
   text-shadow: 0 1px 3px rgba(4, 8, 24, 0.95), 0 0 8px rgba(4, 8, 24, 0.7);
   pointer-events: none;
 }
+/* 성직자 저울 (PriestScaleGauge) */
+.priest-scale {
+  position: relative;
+  flex: none;
+}
+.priest-scale svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.5));
+}
+.priest-scale-beam,
+.priest-scale-pan {
+  transition: transform 460ms cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.priest-side-spirit .priest-side-rim {
+  stroke: rgba(108, 214, 160, 0.6);
+}
+.priest-side-holy .priest-side-rim {
+  stroke: rgba(255, 222, 150, 0.65);
+}
+.priest-side-light {
+  transition: opacity 420ms ease;
+}
+.priest-side-flare {
+  opacity: 0;
+  animation: priest-flare 1.1s ease-out;
+}
+.priest-side-flare.is-soft {
+  animation-name: priest-flare-soft;
+}
+.priest-side-spirit.is-lit {
+  animation: priest-heartbeat 1s ease-in-out infinite;
+}
+.priest-side-holy.is-lit .priest-side-light {
+  animation: priest-soul 2.2s ease-in-out infinite;
+}
+.priest-scale-name {
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  translate: -50% 0;
+  height: 17px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 14px;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(4, 8, 24, 0.95), 0 0 8px rgba(4, 8, 24, 0.7);
+}
+.priest-scale-spirit .priest-scale-name {
+  color: #a8ffd0;
+}
+.priest-scale-holy .priest-scale-name {
+  color: #ffe6a3;
+}
+.priest-scale-name i {
+  display: block;
+  height: 2px;
+  min-width: 44px;
+  border-radius: 2px;
+  background: currentColor;
+}
+@keyframes priest-flare {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes priest-flare-soft {
+  20% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes priest-heartbeat {
+  0%,
+  44%,
+  100% {
+    transform: scale(1);
+  }
+  12% {
+    transform: scale(1.13);
+  }
+  24% {
+    transform: scale(1.02);
+  }
+  33% {
+    transform: scale(1.08);
+  }
+}
+@keyframes priest-soul {
+  50% {
+    opacity: 0.72;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .priest-side.is-lit,
+  .priest-side.is-lit .priest-side-light {
+    animation: none;
+  }
+  .priest-scale-beam,
+  .priest-scale-pan {
+    transition: none;
+  }
+}
 @keyframes dawn-orb-twinkle {
   50% {
     opacity: 0.25;

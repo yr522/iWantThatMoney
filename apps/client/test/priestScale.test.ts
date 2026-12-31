@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { CrowdControl, type ClassSkillDef } from '@moratorium/shared';
+import { PRIEST_SCALE_MAX, PRIEST_SCALE_RULES as RULES, PriestScale } from '../src/game/priest/priestScale.ts';
+import { getRemakeSkillDef, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { castSkill, SkillRuntime, type SkillHost } from '../src/game/skillRuntime.ts';
+
+const lean = (scale: PriestScale, side: 'spirit' | 'holy') => {
+  for (let i = 0; i < PRIEST_SCALE_MAX; i++) scale.cast(side);
+};
+
+describe('성직자의 저울', () => {
+  it('spirit skills tip it left, holy skills right, and skills of both leave it alone', () => {
+    const scale = new PriestScale();
+    scale.cast('spirit');
+    scale.cast('spirit');
+    assert.equal(scale.view.value, -2);
+    assert.equal(scale.view.state, null);
+    scale.cast(null);
+    assert.equal(scale.view.value, -2);
+    scale.cast('holy');
+    scale.cast('holy');
+    assert.equal(scale.view.value, 0);
+    assert.deepEqual([scale.view.glow.spirit.count, scale.view.glow.holy.count], [2, 2]);
+  });
+
+  it('a basic attack only glows softly', () => {
+    const scale = new PriestScale();
+    scale.cast('holy', { basic: true });
+    assert.equal(scale.view.value, 0);
+    assert.equal(scale.view.glow.holy.soft, true);
+  });
+
+  it('the end of the scale turns the state on; it runs out and the scale goes back to the middle', () => {
+    const entered: string[] = [];
+    const scale = new PriestScale({ entered: (side) => entered.push(side), turned: () => {} });
+    lean(scale, 'spirit');
+    assert.deepEqual(entered, ['spirit']);
+    assert.equal(scale.view.state, 'spirit');
+    assert.equal(scale.cast('spirit'), RULES.spiritDamageMult);
+    assert.equal(scale.basicCooldownMult, RULES.spiritBasicCooldownMult);
+    scale.tick(RULES.stateSec - 0.1);
+    assert.equal(scale.view.state, 'spirit');
+    scale.tick(0.2);
+    assert.equal(scale.view.state, null);
+    assert.equal(scale.view.value, 0);
+    assert.equal(scale.basicCooldownMult, 1);
+  });
+
+  it('the first skill of the other side bursts and throws the scale over; a basic attack does not', () => {
+    const turned: string[] = [];
+    const scale = new PriestScale({ entered: () => {}, turned: (side) => turned.push(side) });
+    lean(scale, 'spirit');
+    scale.cast('holy', { basic: true });
+    assert.equal(scale.view.state, 'spirit');
+    assert.equal(scale.cast('holy', { heal: true }), RULES.turnMult);
+    assert.deepEqual(turned, ['holy']);
+    assert.equal(scale.view.state, null);
+    assert.equal(scale.view.value, 1);
+    assert.equal(scale.cast('holy', { heal: true }), 1);
+  });
+
+  it('성스러움 makes heals stronger and nothing else', () => {
+    const scale = new PriestScale();
+    lean(scale, 'holy');
+    assert.equal(scale.cast('holy', { heal: true }), RULES.holyHealMult);
+    assert.equal(scale.cast(null), 1);
+  });
+});
+
+describe('성서의 기도', () => {
+  const prayer = remakePracticeSlotSkill('healer', 4) as ClassSkillDef;
+  const setup = (scale: PriestScale | null) => {
+    const heals: number[] = [];
+    const texts: string[] = [];
+    const rt = new SkillRuntime(new CrowdControl());
+    rt.priestScale = scale;
+    const host = {
+      atk: 100,
+      maxHp: 1000,
+      arenaW: 1120,
+      tuning: { dashDist: 165, dashMargin: 60, dashCrescent: 90, dashRangeMult: 1, burstRingMult: 1, meleeCrescent: 80 },
+      player: () => ({ x: 500, y: 430, facing: 1 as const }),
+      setPlayerX: () => {},
+      addInvuln: () => {},
+      setShield: () => {},
+      healPlayer: (amount: number) => heals.push(amount),
+      targets: () => [],
+      hitInRadius: () => [],
+      damageTarget: () => {},
+      moveTarget: () => {},
+      spawnProjectile: () => {},
+      fx: { ring: () => {}, spark: () => {}, crescent: () => {}, afterimage: () => {}, shake: () => {}, text: (_x: number, _y: number, s: string) => texts.push(s) },
+    } as unknown as SkillHost;
+    return { heals, texts, rt, host };
+  };
+
+  it('heals a little, once, and moves the scale instead of opening 악령 개방', () => {
+    const scale = new PriestScale();
+    const { heals, texts, rt, host } = setup(scale);
+    castSkill(prayer, host, rt);
+    for (let i = 0; i < 100; i++) rt.tick(0.1, host);
+    assert.deepEqual(heals, [Math.round(1000 * prayer.powerMultiplier)]);
+    assert.equal(scale.view.value, 1);
+    assert.equal(rt.isSpiritOpen, false);
+    assert.deepEqual(texts, []);
+    assert.equal(getRemakeSkillDef('healer', prayer.id), prayer);
+  });
+
+  it('without a scale (hunt, raid) the old alternation still works', () => {
+    const { rt, host } = setup(null);
+    castSkill(prayer, host, rt);
+    assert.equal(rt.isSpiritOpen, true);
+  });
+
+  it('clearing the runtime empties the scale', () => {
+    const scale = new PriestScale();
+    const { rt } = setup(scale);
+    lean(scale, 'holy');
+    rt.clear();
+    assert.equal(scale.view.state, null);
+    assert.equal(scale.view.value, 0);
+  });
+});

@@ -1,4 +1,5 @@
 import { CROSS_IMPACT_SEC } from './basicAttack';
+import type { PriestScale } from './priest/priestScale';
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
@@ -288,6 +289,8 @@ export class SkillRuntime {
   private rhythmMoveSpeedPct = 0;
   private spiritOpenRemaining = 0;
   private penanceRemaining = 0;
+  /** the remade 성직자's scale; where there is one, it takes the place of 악령 개방 and 참회 */
+  priestScale: PriestScale | null = null;
   /** true only while a cast (or channel tick) whose hits must crit is resolving */
   forceCrit = false;
   /** extra crit chance (percentage points) while a bloom at max stacks is resolving (심장 관통 3단계 치확 +30%) */
@@ -683,6 +686,7 @@ export class SkillRuntime {
     this.rhythmMoveSpeedPct = 0;
     this.spiritOpenRemaining = 0;
     this.penanceRemaining = 0;
+    this.priestScale?.clear();
     this.bonusCritPct = 0;
   }
 
@@ -700,6 +704,7 @@ export class SkillRuntime {
     this.critPrimedRemaining = Math.max(0, this.critPrimedRemaining - dt);
     this.spiritOpenRemaining = Math.max(0, this.spiritOpenRemaining - dt);
     this.penanceRemaining = Math.max(0, this.penanceRemaining - dt);
+    this.priestScale?.tick(dt);
     if (this.boostState) {
       this.boostState.remaining -= dt;
       if (this.boostState.remaining <= 0) this.boostState = null;
@@ -1013,7 +1018,12 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
   let priestDmgMult = 1;
   let priestHealPct = def.powerMultiplier;
   let grantSpiritBrand = false;
-  if (fx.priestSchool === 'scripture') {
+  if (rt.priestScale && fx.priestSchool) {
+    const side = fx.priestSchool === 'scripture' ? 'holy' : fx.priestSchool === 'spirit' ? 'spirit' : null;
+    const mult = rt.priestScale.cast(side, { basic: fx.vfxId === 'priest_cross', heal: def.kind === 'heal' });
+    if (def.kind === 'heal') priestHealPct *= mult;
+    else priestDmgMult = mult;
+  } else if (fx.priestSchool === 'scripture') {
     if (rt.consumePenance()) {
       priestDmgMult = 1.25;
       if (def.kind === 'heal') priestHealPct = 0.4;

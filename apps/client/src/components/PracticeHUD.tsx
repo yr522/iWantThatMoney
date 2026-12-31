@@ -16,6 +16,7 @@ import { getRemakeSkillDef } from '../game/remakeSkills';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { SkillCutInOverlay } from './CombatHudShared';
 import { DawnOrb } from './DawnOrb';
+import { PriestScaleGauge } from './PriestScaleGauge';
 import { KNIGHT_HORIZON } from '../game/knight/knightSkills';
 
 interface Props {
@@ -290,6 +291,11 @@ export const PracticeHUD: React.FC<Props> = ({
                 <DawnOrb {...hud.dawn} size={52} />
               </div>
             )}
+            {hud.scale && (
+              <div className="sm:hidden mr-1">
+                <PriestScaleGauge {...hud.scale} size={76} />
+              </div>
+            )}
             {hud.benchName && (
               <button type="button" onClick={onSwapBench} className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-[#EADFC6] cursor-pointer whitespace-nowrap">
                 F칸에 {shortSkillName(hud.benchName)} 넣기
@@ -371,6 +377,11 @@ export const PracticeHUD: React.FC<Props> = ({
         {hud.dawn && (
           <div className="hidden sm:block">
             <DawnOrb {...hud.dawn} size={104} />
+          </div>
+        )}
+        {hud.scale && (
+          <div className="hidden sm:block">
+            <PriestScaleGauge {...hud.scale} size={150} />
           </div>
         )}
       </div>

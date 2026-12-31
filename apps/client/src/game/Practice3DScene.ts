@@ -23,6 +23,7 @@ import { basicAttackDef } from './basicAttack';
 import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { KnightKit } from './knight/knightKit';
+import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
@@ -458,6 +459,15 @@ export class Practice3DScene implements PracticeSceneController {
     const f = remakePracticeSlotSkill(profile.classId, SWAP_SLOT) ?? legacyF;
     this.skills = [q, e, ult, mover, f, null];
     this.benched = free[0] ?? null;
+    if (profile.classId === 'healer') {
+      this.benched = all.find((d) => d.kind === 'zone') ?? null; // the prayer has a new form, the old one is gone
+      // above the book the prayer opens over the priest's head
+      const say = (side: PriestSide, text: string, size: number) => this.spawnFloating(this.playerX, this.playerY, 3.6, text, side === 'holy' ? '#FFE08A' : '#6EF0AE', size);
+      this.skillRt.priestScale = new PriestScale({
+        entered: (side) => say(side, PRIEST_SIDE_NAME[side], 17),
+        turned: (side) => say(side, '반전!', 19),
+      });
+    }
     if (this.knight) {
       this.skills = [...KNIGHT_SLOT_SKILLS];
       this.benched = null;
@@ -1396,7 +1406,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.swingCombo(this.knight, target);
       return;
     }
-    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
+    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC * (this.skillRt.priestScale?.basicCooldownMult ?? 1) : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
     this.basicTargetId = target?.id ?? null;
@@ -2063,6 +2073,7 @@ export class Practice3DScene implements PracticeSceneController {
       facing: this.facing,
       enemyAttack: this.enemyAttack.enabled,
       ...(this.knight ? { dawn: { value: this.knight.gauge.value, stage: this.knight.gauge.stage } } : {}),
+      ...(this.skillRt.priestScale ? { scale: this.skillRt.priestScale.view } : {}),
     });
   }
 

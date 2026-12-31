@@ -1796,6 +1796,462 @@ function magePotionPuddle(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: Vfx
   };
 }
 
+// ---------------------------------------------------------------------------------------------- 5. 재사용 가능 수채화 나비 & 스페이스바 이동기 (나비 흩어짐)
+
+let butterflyWingTextureCache: THREE.CanvasTexture | null = null;
+
+/**
+ * Draws a high-detail right half-wing (forewing + hindwing, no body) inspired by `ref-mage-butterfly.jpg`:
+ * luminous mint-sky inner glow -> soft lavender-pink transition -> deep indigo-violet outer rim,
+ * delicate dark veins, and pale lavender-white tip spots. Cached once and reused across butterfly skills.
+ */
+function getButterflyWingTexture(): THREE.CanvasTexture {
+  if (butterflyWingTextureCache) return butterflyWingTextureCache;
+
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Hinge sits at x = 4, y = 66 (left edge = symmetry axis, no body drawn)
+  const drawForewing = () => {
+    ctx.beginPath();
+    ctx.moveTo(4, 62);
+    ctx.bezierCurveTo(18, 28, 66, 4, 102, 8);
+    ctx.bezierCurveTo(122, 11, 124, 34, 114, 54);
+    ctx.bezierCurveTo(104, 70, 74, 76, 4, 68);
+    ctx.closePath();
+  };
+
+  const drawHindwing = () => {
+    ctx.beginPath();
+    ctx.moveTo(4, 67);
+    ctx.bezierCurveTo(46, 68, 92, 69, 100, 82);
+    ctx.bezierCurveTo(108, 98, 94, 121, 74, 120);
+    ctx.bezierCurveTo(50, 119, 20, 98, 4, 74);
+    ctx.closePath();
+  };
+
+  // --- 1) Hindwing first (slightly behind forewing overlap) ---
+  ctx.save();
+  drawHindwing();
+  ctx.clip();
+
+  const hindGrad = ctx.createRadialGradient(22, 78, 6, 48, 86, 86);
+  hindGrad.addColorStop(0.0, 'rgba(182, 245, 255, 0.94)'); // luminous mint-sky center
+  hindGrad.addColorStop(0.42, 'rgba(196, 176, 252, 0.92)'); // lavender-sky blend
+  hindGrad.addColorStop(0.72, 'rgba(130, 92, 214, 0.94)'); // soft violet
+  hindGrad.addColorStop(1.0, 'rgba(46, 27, 88, 0.98)'); // deep indigo-violet outer rim
+  ctx.fillStyle = hindGrad;
+  ctx.fillRect(0, 56, w, 72);
+
+  // Soft purple-violet blush near hinge & lower edge
+  const hindBlush = ctx.createRadialGradient(24, 86, 4, 24, 86, 34);
+  hindBlush.addColorStop(0, 'rgba(138, 84, 232, 0.42)');
+  hindBlush.addColorStop(1, 'rgba(138, 84, 232, 0)');
+  ctx.fillStyle = hindBlush;
+  ctx.fillRect(0, 56, w, 72);
+
+  // Deep outer rim band on hindwing
+  drawHindwing();
+  ctx.strokeStyle = 'rgba(42, 24, 82, 0.92)';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  // Delicate dark veins radiating through hindwing
+  ctx.strokeStyle = 'rgba(54, 34, 96, 0.58)';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  const hindVeins: Array<[number, number, number, number, number, number]> = [
+    [6, 70, 48, 76, 94, 82],
+    [6, 72, 46, 86, 95, 98],
+    [6, 73, 42, 96, 84, 114],
+    [6, 74, 30, 98, 60, 114],
+  ];
+  for (const [x0, y0, cx1, cy1, x1, y1] of hindVeins) {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx1, cy1, x1, y1);
+    ctx.stroke();
+  }
+
+  // Tiny pale rim dots along hindwing outer border
+  ctx.fillStyle = 'rgba(235, 224, 255, 0.86)';
+  const hindDots: Array<[number, number, number]> = [
+    [97, 86, 2.0],
+    [97, 94, 2.2],
+    [93, 102, 2.1],
+    [87, 110, 2.0],
+    [79, 115, 1.8],
+  ];
+  for (const [dx, dy, dr] of hindDots) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, dr, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // --- 2) Forewing (prominent upper wing) ---
+  ctx.save();
+  drawForewing();
+  ctx.clip();
+
+  const foreGrad = ctx.createRadialGradient(28, 56, 6, 54, 46, 98);
+  foreGrad.addColorStop(0.0, 'rgba(218, 252, 255, 0.96)'); // bright aqua-white inner glow
+  foreGrad.addColorStop(0.32, 'rgba(165, 234, 250, 0.94)'); // luminous mint-sky
+  foreGrad.addColorStop(0.56, 'rgba(196, 168, 250, 0.94)'); // watercolor lavender-pink
+  foreGrad.addColorStop(0.76, 'rgba(98, 64, 176, 0.96)'); // rich amethyst
+  foreGrad.addColorStop(1.0, 'rgba(38, 22, 78, 0.99)'); // deep indigo-violet tip
+  ctx.fillStyle = foreGrad;
+  ctx.fillRect(0, 0, w, 84);
+
+  // Watercolor pink-lavender mid blush
+  const midBlush = ctx.createRadialGradient(66, 46, 4, 66, 46, 36);
+  midBlush.addColorStop(0, 'rgba(232, 184, 255, 0.45)');
+  midBlush.addColorStop(1, 'rgba(232, 184, 255, 0)');
+  ctx.fillStyle = midBlush;
+  ctx.fillRect(0, 0, w, 84);
+
+  // Rich dark violet upper-tip canopy (faithful to reference)
+  const tipGrad = ctx.createLinearGradient(58, 42, 114, 10);
+  tipGrad.addColorStop(0, 'rgba(54, 30, 106, 0)');
+  tipGrad.addColorStop(0.45, 'rgba(54, 30, 106, 0.72)');
+  tipGrad.addColorStop(1, 'rgba(34, 18, 70, 0.96)');
+  ctx.fillStyle = tipGrad;
+  ctx.fillRect(30, 0, 98, 66);
+
+  // Soft outer border shadow
+  drawForewing();
+  ctx.strokeStyle = 'rgba(36, 20, 72, 0.90)';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  // Delicate veins branching across forewing
+  ctx.strokeStyle = 'rgba(52, 32, 94, 0.62)';
+  ctx.lineWidth = 1.7;
+  ctx.lineCap = 'round';
+  const foreVeins: Array<[number, number, number, number, number, number]> = [
+    [6, 63, 38, 42, 96, 16],
+    [6, 64, 48, 48, 110, 32],
+    [6, 65, 56, 54, 112, 48],
+    [6, 66, 54, 62, 102, 62],
+    [38, 42, 60, 26, 82, 14],
+  ];
+  for (const [x0, y0, cx1, cy1, x1, y1] of foreVeins) {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx1, cy1, x1, y1);
+    ctx.stroke();
+  }
+
+  // Signature pale lavender-white spots near the dark violet forewing apex
+  ctx.fillStyle = 'rgba(232, 224, 255, 0.90)';
+  const tipSpots: Array<[number, number, number, number, number]> = [
+    [82, 22, 7.0, 3.6, -0.55],
+    [94, 28, 6.2, 3.4, -0.45],
+    [103, 35, 5.2, 3.0, -0.35],
+    [98, 16, 4.4, 2.5, -0.25],
+    [110, 23, 3.4, 2.2, 0.2],
+    [115, 34, 2.8, 1.9, 0.5],
+    [112, 46, 2.4, 1.6, 0.8],
+  ];
+  for (const [sx, sy, rx, ry, rot] of tipSpots) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Crisp subtle outer silhouette contour
+  ctx.strokeStyle = 'rgba(30, 16, 62, 0.72)';
+  ctx.lineWidth = 1.6;
+  drawHindwing();
+  ctx.stroke();
+  drawForewing();
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  butterflyWingTextureCache = tex;
+  return tex;
+}
+
+const BUTTERFLY_WING_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D uMap;
+  uniform float uOpacity;
+  uniform vec3 uTint;
+  void main() {
+    vec2 uv01 = vUv * 0.5 + 0.5;
+    vec4 tex = texture2D(uMap, uv01);
+    if (tex.a < 0.02) discard;
+    vec3 col = tex.rgb * uTint + vec3(0.08, 0.06, 0.14) * tex.a;
+    gl_FragColor = vec4(col, tex.a * uOpacity);
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface MageButterfly {
+  group: THREE.Group;
+  leftWing: THREE.Mesh;
+  rightWing: THREE.Mesh;
+  phase: number;
+  is3D: boolean;
+}
+
+/**
+ * Reusable symmetrical watercolor butterfly (half-wing mirrored left/right, no center body).
+ * Uses real 3D Y-axis wing flapping in 3D scenes and scale-X folding in 2D overlays.
+ */
+export function createMageButterfly(
+  parent: THREE.Object3D,
+  size: number,
+  opts: { is3D?: boolean; tint?: number; order?: number; phase?: number } = {},
+): MageButterfly {
+  const is3D = !!opts.is3D;
+  const order = opts.order ?? 6;
+  const tex = getButterflyWingTexture();
+  const group = new THREE.Group();
+  parent.add(group);
+
+  // Pivot on the left hinge edge (x = 0) so mirroring creates a seamless symmetrical butterfly
+  const wingGeo = new THREE.PlaneGeometry(size, size);
+  wingGeo.translate(size * 0.5, 0, 0);
+
+  const makeWing = (side: 1 | -1) => {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uMap: { value: tex },
+        uOpacity: { value: 1 },
+        uTint: colUniform(opts.tint ?? 0xffffff),
+      },
+      vertexShader: PLANE_UV_VS,
+      fragmentShader: BUTTERFLY_WING_FS,
+    });
+    const m = new THREE.Mesh(wingGeo, mat);
+    m.scale.x = side;
+    m.renderOrder = order;
+    m.frustumCulled = false;
+    group.add(m);
+    return m;
+  };
+
+  const rightWing = makeWing(1);
+  const leftWing = makeWing(-1);
+
+  return {
+    group,
+    leftWing,
+    rightWing,
+    phase: opts.phase ?? Math.random() * TAU,
+    is3D,
+  };
+}
+
+export function updateMageButterfly(b: MageButterfly, t: number, rate: number, opacity: number) {
+  const wave = Math.sin(t * rate + b.phase);
+  if (b.is3D) {
+    // Natural 3D butterfly wing fold/open around the center hinge
+    const angle = 0.22 + (0.5 + 0.5 * wave) * 0.92;
+    b.rightWing.rotation.y = -angle;
+    b.leftWing.rotation.y = angle;
+  } else {
+    const k = 0.22 + 0.78 * Math.abs(Math.cos(t * rate * 0.5 + b.phase));
+    b.rightWing.scale.x = k;
+    b.leftWing.scale.x = -k;
+  }
+  (b.rightWing.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+  (b.leftWing.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+}
+
+/**
+ * 마법사 Space — 나비 흩어짐 (리메이크 버전):
+ * - 바닥 잔상을 캐릭터 그림자 크기(~28px)로 대폭 축소하고, 신버전 성운·반짝이 톤으로 통일.
+ * - 캐릭터가 서 있던 자리에서 수채화 나비 10마리가 3D 날갯짓으로 팔랑이며 흩어지고,
+ *   매직 볼 스타일 4각 십자별 반짝이와 잔잔한 보라 성운이 남아 시각적 착각을 연출.
+ */
+function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
+  const root = new THREE.Group();
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
+  const duration = 1.25;
+  const away = Math.sign(ev.toX - ev.x) || 1;
+  const seed = hashSeed(ev.x * 0.43, ev.y * 0.29);
+
+  // 1) Compact floor shimmer matching character shadow footprint (~28px radius = ~56px diameter)
+  const floorSize = 62;
+  const floorGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(floorSize, ctx.is3D ? floorSize : floorSize * 0.65),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uErode: { value: 0.05 },
+        uOpacity: { value: 0.9 },
+        uSeed: { value: seed },
+        uDeep: colUniform(MAGE_COLORS.deepPlum),
+        uMid: colUniform(MAGE_COLORS.amethyst),
+        uTint: colUniform(MAGE_COLORS.skyBlue),
+      },
+      vertexShader: PLANE_UV_VS,
+      fragmentShader: STAR_CLOUD_FS,
+    }),
+  );
+  if (ctx.is3D) {
+    floorGlow.rotation.x = -Math.PI / 2;
+    floorGlow.position.y = 2.2;
+  }
+  floorGlow.renderOrder = 1;
+  floorGlow.frustumCulled = false;
+  root.add(floorGlow);
+
+  // 2) Soft remade-style cosmic mist puffs rising where the character vanished
+  const mistPuffs = [
+    { x: 0, y0: 26, y1: 58, size: 68, tint: MAGE_COLORS.lavender, seed: 0.17, delay: 0.0 },
+    { x: -12, y0: 42, y1: 76, size: 54, tint: MAGE_COLORS.skyBlue, seed: 0.53, delay: 0.02 },
+    { x: 14, y0: 36, y1: 70, size: 56, tint: MAGE_COLORS.orchid, seed: 0.81, delay: 0.015 },
+  ].map((m) => ({
+    ...m,
+    mesh: makeBillboard(
+      root,
+      m.size,
+      STAR_CLOUD_FS,
+      {
+        uErode: { value: 0.08 },
+        uSeed: { value: m.seed },
+        uDeep: colUniform(MAGE_COLORS.deepPlum),
+        uMid: colUniform(MAGE_COLORS.amethyst),
+        uTint: colUniform(m.tint),
+      },
+      { additive: true, order: 2, viewZ: 2 },
+    ),
+  }));
+
+  // 3) 10 high-detail symmetrical watercolor butterflies fluttering out from the afterimage silhouette
+  const butterflyTints = [0xffffff, 0xf2e4ff, 0xe0f8ff, 0xf8ebff] as const;
+  const flock = Array.from({ length: 10 }, (_, i) => {
+    const frac = i / 10;
+    const ang = frac * TAU + seed * TAU;
+    const spd = 65 + (i % 4) * 26;
+    const size = 17 + (i % 3) * 4.5;
+    const b = createMageButterfly(root, size, {
+      is3D: ctx.is3D,
+      tint: butterflyTints[i % butterflyTints.length],
+      order: 6,
+      phase: i * 1.15 + seed * 6,
+    });
+    // Pitch slightly toward the 3D camera so the watercolor wing pattern reads clearly
+    if (ctx.is3D) {
+      b.group.rotation.x = 0.28 + (i % 3) * 0.12;
+    }
+    return {
+      b,
+      vx: Math.cos(ang) * spd - away * (12 + (i % 3) * 10),
+      vy: 48 + (i % 4) * 22,
+      vz: ctx.is3D ? Math.sin(ang) * spd * 0.85 : 0,
+      h0: 22 + (i % 5) * 15,
+      swayAmp: 7 + (i % 3) * 3.5,
+      swayFreq: 5.5 + (i % 3) * 1.4,
+      flapRate: 16 + (i % 4) * 2.5,
+      delay: (i % 3) * 0.025,
+    };
+  });
+
+  // 4) 10 Magic-Ball-style sharp 4-point cross-star sparkles drifting up from the vanished spot
+  const sparkles = Array.from({ length: 10 }, (_, i) => {
+    const ang = (i / 10) * TAU + seed * 4.1;
+    const dist = 16 + (i % 4) * 13;
+    return {
+      dx: Math.cos(ang) * dist,
+      dz: ctx.is3D ? Math.sin(ang) * dist : 0,
+      y0: 18 + (i % 5) * 16,
+      rise: 32 + (i % 3) * 18,
+      delay: (i % 3) * 0.03,
+      mesh: makeStarParticle(root, 14 + (i % 3) * 5, SPARKLE_PALETTE[i % SPARKLE_PALETTE.length], i * 1.4, {
+        order: 7,
+        viewZ: 8,
+      }),
+    };
+  });
+
+  return {
+    root,
+    duration,
+    update(t) {
+      const u = clamp(t / duration, 0, 1);
+
+      // Compact floor shimmer fades smoothly
+      const floorPop = 0.55 + 0.45 * easeOutCubic(clamp(t / 0.16, 0, 1));
+      floorGlow.scale.setScalar(floorPop);
+      const fu = floorGlow.material.uniforms;
+      fu.uTime.value = t;
+      fu.uErode.value = 0.05 + clamp((t - 0.35) / 0.75, 0, 1) * 0.85;
+      fu.uOpacity.value = clamp(t / 0.06, 0, 1) * fadeOut(t, 0.45, 1.05) * 0.88;
+
+      // Soft cosmic mist at vanish point
+      for (const m of mistPuffs) {
+        const lt = Math.max(0, t - m.delay);
+        const lu = clamp(lt / 0.72, 0, 1);
+        const rise = easeOutCubic(lu);
+        m.mesh.position.set(m.x * (0.6 + 0.5 * rise), m.y0 + (m.y1 - m.y0) * rise, 0);
+        m.mesh.scale.setScalar(0.55 + 0.62 * rise);
+        m.mesh.material.uniforms.uTime.value = t;
+        m.mesh.material.uniforms.uErode.value = 0.08 + lu * 0.86;
+        m.mesh.material.uniforms.uOpacity.value = clamp(lu / 0.1, 0, 1) * (1 - lu ** 1.7) * 0.72;
+      }
+
+      // Symmetrical watercolor butterflies fluttering outward
+      for (const f of flock) {
+        const lt = Math.max(0, t - f.delay);
+        const lu = clamp(lt / (duration - f.delay), 0, 1);
+        const k = (1 - Math.exp(-lt * 2.4)) / 2.4;
+        const swayX = Math.sin(lt * f.swayFreq + f.b.phase) * f.swayAmp;
+        const swayY = Math.cos(lt * f.swayFreq * 0.8 + f.b.phase) * 4.5;
+        f.b.group.position.set(
+          f.vx * k + swayX,
+          f.h0 + f.vy * k + swayY,
+          f.vz * k,
+        );
+        f.b.group.rotation.z = Math.sin(lt * 5.2 + f.b.phase) * 0.28 + (f.vx >= 0 ? -0.14 : 0.14);
+        const pop = clamp(lu / 0.09, 0, 1);
+        const op = pop * fadeOut(lu, 0.56, 1.0);
+        f.b.group.scale.setScalar(0.6 + 0.45 * pop);
+        updateMageButterfly(f.b, t, f.flapRate, op);
+      }
+
+      // Sharp cross-star sparkles
+      for (const s of sparkles) {
+        const lt = Math.max(0, t - s.delay);
+        const lu = clamp(lt / 0.88, 0, 1);
+        const drag = 1 - Math.exp(-4.5 * lu);
+        s.mesh.position.set(s.dx * drag, s.y0 + s.rise * lu, s.dz * drag);
+        const env = clamp(lu / 0.12, 0, 1) * (1 - lu ** 1.65);
+        s.mesh.scale.setScalar(0.55 + 0.55 * env);
+        s.mesh.material.uniforms.uTime.value = t;
+        s.mesh.material.uniforms.uOpacity.value = env * 0.92;
+      }
+      void u;
+    },
+  };
+}
+
 /** Builds a remade Mage 3D VFX effect, or returns null for events handled by other modules. */
 export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
   switch (ev.kind) {
@@ -1811,6 +2267,8 @@ export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect 
       return null;
     case 'zone':
       return ev.vfxId === 'mage_potion_toss' ? magePotionPuddle(ev, ctx) : null;
+    case 'scatter':
+      return ev.vfxId === 'witch_scatter' ? mageButterflyScatter(ev, ctx) : null;
     default:
       return null;
   }

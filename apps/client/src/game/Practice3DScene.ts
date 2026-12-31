@@ -287,6 +287,14 @@ interface HitboxMeshItem {
   maxLife: number;
 }
 
+interface AfterimageItem {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  baseY: number;
+}
+
 interface FloatingDomText {
   el: HTMLDivElement;
   wx: number;
@@ -337,6 +345,7 @@ export class Practice3DScene implements PracticeSceneController {
   private dummies: Dummy3D[] = [];
   private projectiles: Projectile3D[] = [];
   private hitboxItems: HitboxMeshItem[] = [];
+  private afterimages: AfterimageItem[] = [];
   private floatingTexts: FloatingDomText[] = [];
   private lanterns: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number }> = [];
 
@@ -494,7 +503,7 @@ export class Practice3DScene implements PracticeSceneController {
         ring: () => {},
         spark: () => {},
         crescent: () => {},
-        afterimage: () => {},
+        afterimage: () => this.spawnAfterimage(),
         text: (x, y, s, color) => {
           const target = this.dummies.find((d) => Math.abs(d.x - x) < 20 && Math.abs(d.y - y) < 20);
           const elev = target ? target.height + 0.5 : 2.3;
@@ -1003,6 +1012,40 @@ export class Practice3DScene implements PracticeSceneController {
     });
   }
 
+  private spawnAfterimage() {
+    if (!this.playerMesh || !this.playerMat?.map) return;
+    const h = 2.25;
+    const w = h * (64 / 96);
+    const geo = new THREE.PlaneGeometry(w, h);
+    geo.translate(0, h / 2, 0);
+    const tint = this.profile.classId === 'mage' ? 0xd8b4fe : 0xe2e8f0;
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.playerMat.map,
+      color: tint,
+      transparent: true,
+      opacity: 0.78,
+      alphaTest: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    const pos = combatToWorld(this.playerX, this.playerY, 0.02);
+    mesh.position.copy(pos);
+    mesh.scale.x = this.facing;
+    mesh.userData.noVfxDepth = true;
+    this.scene.add(mesh);
+    this.afterimages.push({ mesh, mat, life: 0.44, maxLife: 0.44, baseY: pos.y });
+  }
+
+  private clearAfterimages() {
+    for (const a of this.afterimages) {
+      this.scene.remove(a.mesh);
+      a.mesh.geometry.dispose();
+      a.mat.dispose();
+    }
+    this.afterimages.length = 0;
+  }
+
   private spawnFloating(x: number, groundY: number, elev: number, text: string, color: string, size: number) {
     const p = combatToWorld(x, groundY, elev);
     const el = document.createElement('div');
@@ -1389,6 +1432,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.skillRt.clear();
     this.vfx3d.clear();
     this.clearHitboxMeshes();
+    this.clearAfterimages();
     for (const p of this.projectiles) {
       if (p.mesh) {
         this.scene.remove(p.mesh);
@@ -1713,6 +1757,24 @@ export class Practice3DScene implements PracticeSceneController {
       }
     }
 
+    // Character afterimages (brief visual decoy on Spacebar movement skill)
+    for (let i = this.afterimages.length - 1; i >= 0; i--) {
+      const a = this.afterimages[i];
+      a.life -= dt;
+      if (a.life <= 0) {
+        this.scene.remove(a.mesh);
+        a.mesh.geometry.dispose();
+        a.mat.dispose();
+        this.afterimages.splice(i, 1);
+      } else {
+        const u = 1 - a.life / a.maxLife;
+        // Hold crisp decoy briefly (0..0.38), then dissolve softly upward
+        const fade = u < 0.38 ? 1 - u * 0.2 : Math.max(0, 1 - (u - 0.38) / 0.62) * 0.92;
+        a.mat.opacity = 0.78 * fade;
+        a.mesh.position.y = a.baseY + Math.max(0, u - 0.35) * 0.16;
+      }
+    }
+
     // Hitbox overlays fade
     for (let i = this.hitboxItems.length - 1; i >= 0; i--) {
       const h = this.hitboxItems[i];
@@ -1853,6 +1915,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.vfx3d.dispose();
     this.shaders.dispose();
     this.clearHitboxMeshes();
+    this.clearAfterimages();
     for (const t of Object.values(this.playerTextures)) t.dispose();
     for (const d of this.dummies) {
       d.normalTex.dispose();

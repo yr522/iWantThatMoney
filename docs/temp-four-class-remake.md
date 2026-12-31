@@ -56,6 +56,10 @@
 ## 5. 결정 로그 & 메모
 
 - **2027-01-01**
+  - **마법사 Space 이동기 「나비 흩어짐」 리메이크 & 재사용 수채화 나비 컴포넌트 구축**:
+    - 레퍼런스([ref-mage-butterfly.jpg](./temp-class-remake-assets/ref-mage-butterfly.jpg)) 기반 **반쪽 날개 텍스처 좌우 대칭(몸통 생략)** 수채화 나비(`createMageButterfly` / `updateMageButterfly`)를 `mageVfx.ts`에 재사용 가능하도록 구현(민트·하늘 내부 → 연보라 번짐 → 진한 남보라 끝 테두리 + 흰/연보라 물방울 무늬 + 날개맥, 3D Y축 입체 날갯짓).
+    - 바닥 잔상을 캐릭터 그림자 크기 수준(`~28px` 반경)으로 축소하고, 구식 사인파 링(`MIST_FS`) 대신 신버전 성운·4각 십자별 반짝이 톤으로 통일.
+    - `Practice3DScene.ts`에 `afterimage()` 캐릭터 잔상 구현: 이동 직전 자리에 보랏빛 반투명 캐릭터 잔상이 약 `0.44초` 머물다 사라져 시각적 착각 연출.
   - **마법사 신규 Q 스킬 「시약 투척」(임시명, 기존 스킬 비대체) 구현**:
     - 기존 마녀 스킬(`STARTER_CLASSES.mage.skills`)을 건드리지 않고 `apps/client/src/game/remakeSkills.ts`에 별도 정의해 3D 연습장 **Q 슬롯(인덱스 0)**에 배치(`aimMode: 'place'`, 사거리 `340`, 착탄 반경 `110` 중간 너비).
     - **2D 물약병 포물선 투척(`magePotionLob`)**: 64×64 절차적 2D 플라스크(코르크·유리 반사·색 액체·기포)가 회전하며 포물선 비행 + 3D 바닥 그림자 + 십자별 반짝이 트레일.

@@ -1248,18 +1248,18 @@ const POTION_PUDDLE_FS = /* glsl */ `
     }
 
     float field = max(mainField, dropField);
-    // Dry-out alpha erosion shrinks organically from outer edge inward
+    // Soft feathered boundary + dry-out erosion (no harsh dark outline)
     float dryCut = uDry * (0.55 + 0.55 * nShape);
-    float mask = smoothstep(dryCut - 0.015, dryCut + 0.032, field);
+    float mask = smoothstep(dryCut - 0.045, dryCut + 0.095, field);
     if (mask < 0.005) discard;
 
-    // Glossy liquid depth + concentric ripple + meniscus edge highlight
-    float edgeBand = smoothstep(dryCut + 0.11, dryCut + 0.02, field) * mask;
-    float meniscus = exp(-pow((field - (dryCut + 0.032)) / 0.024, 2.0)) * mask;
+    // Brighten smoothly toward the outer edge, blending softly with the interior liquid
+    float outerBright = smoothstep(0.18, 0.78, r) * (1.0 - smoothstep(0.84, 1.0, r) * 0.25);
+    float softRim = smoothstep(dryCut + 0.16, dryCut + 0.02, field) * mask;
     float ripple = 0.5 + 0.5 * sin(r * 18.0 - uTime * 3.8 + nFlow * 3.2);
     float caustic = smoothstep(0.50, 0.82, nCaustic * 0.72 + ripple * 0.35) * (1.0 - smoothstep(0.68, 0.90, r));
 
-    // Subtle simmering surface bubbles (3 deterministic cycling rings)
+    // Delicate thin-line simmering surface bubbles (3 deterministic cycling rings)
     float bubbles = 0.0;
     for (int i = 0; i < 3; i++) {
       float fi = float(i);
@@ -1269,16 +1269,15 @@ const POTION_PUDDLE_FS = /* glsl */ `
         sin(fi * 2.1 + uSeed * 5.0 + floor(uTime * (0.68 + fi * 0.16) + fi * 0.37) * 2.3)
       ) * (0.18 + 0.34 * fract(fi * 0.618 + uSeed));
       float bd = abs(length(q - bc) - (0.018 + cyc * 0.068));
-      bubbles += exp(-pow(bd / 0.011, 2.0)) * sin(cyc * 3.14159) * (1.0 - cyc * 0.4);
+      bubbles += exp(-pow(bd / 0.0042, 2.0)) * sin(cyc * 3.14159) * (1.0 - cyc * 0.4);
     }
 
-    vec3 col = mix(uDeep, uMid, clamp(0.32 + nFlow * 0.55 + (1.0 - r) * 0.2, 0.0, 1.0));
-    col = mix(col, uDark, edgeBand * 0.38);
-    col = mix(col, uBright, clamp(caustic * 0.55 + meniscus * 0.72, 0.0, 1.0));
-    col = mix(col, uCore, clamp(meniscus * 0.42 + bubbles * 0.85, 0.0, 1.0));
+    vec3 col = mix(uDeep, uMid, clamp(0.38 + nFlow * 0.48 + outerBright * 0.35, 0.0, 1.0));
+    col = mix(col, uBright, clamp(caustic * 0.48 + outerBright * 0.52 + softRim * 0.38, 0.0, 1.0));
+    col = mix(col, uCore, clamp(softRim * 0.24 + bubbles * 0.72, 0.0, 1.0));
 
-    float alpha = mask * (0.72 + edgeBand * 0.16 + meniscus * 0.12) * uOpacity;
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+    float alpha = mask * (0.68 + (1.0 - outerBright) * 0.12) * uOpacity;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.90));
     #include <colorspace_fragment>
   }
 `;
@@ -1342,8 +1341,14 @@ function magePotionLob(ev: Extract<SkillVfxEvent, { kind: 'lob' }>, ctx: VfxCont
     mesh: makeStarParticle(root, 13 - i * 1.3, pal.sparkles[i % pal.sparkles.length], i * 1.35, { order: 6, viewZ: 5 }),
   }));
 
-  const posAt = (u: number) => {
+  /** Nonlinear arc time: fast launch & drop, gentler hang-time near the apex (u ≈ 0.5). */
+  const arcTime = (u: number) => {
     const cu = clamp(u, 0, 1);
+    return clamp(cu + 0.095 * Math.sin(cu * TAU), 0, 1);
+  };
+
+  const posAt = (u: number) => {
+    const cu = arcTime(u);
     const lx = dx * cu;
     const h = startH * (1 - cu) + endH * cu + 4 * ev.arcHeight * cu * (1 - cu);
     if (ctx.is3D) {
@@ -1357,13 +1362,14 @@ function magePotionLob(ev: Extract<SkillVfxEvent, { kind: 'lob' }>, ctx: VfxCont
     duration,
     update(t) {
       const u = clamp(t / duration, 0, 1);
+      const cu = arcTime(u);
       const p = posAt(u);
 
       // Snappy throw pop at launch
       const pop = u < 0.14 ? 0.65 + (u / 0.14) * 0.42 : 1.07 - Math.min(1, (u - 0.14) / 0.18) * 0.07;
       bottle.position.set(p.x, p.y, p.z);
       bottle.scale.setScalar(pop);
-      bottle.material.uniforms.uRot.value = spinDir * (0.25 + u * TAU * 1.55);
+      bottle.material.uniforms.uRot.value = spinDir * (0.25 + cu * TAU * 1.55);
       bottle.material.uniforms.uOpacity.value = 1;
 
       bottleGlow.position.set(p.x, p.y, p.z);
@@ -1371,9 +1377,9 @@ function magePotionLob(ev: Extract<SkillVfxEvent, { kind: 'lob' }>, ctx: VfxCont
       bottleGlow.material.uniforms.uOpacity.value = 0.34;
 
       // Shadow slides along floor directly beneath the bottle
-      const arcNorm = 4 * u * (1 - u);
-      if (ctx.is3D) shadow.position.set(dx * u, 1.5, dy * u * 1.35);
-      else shadow.position.set(dx * u, -dy * u, 0);
+      const arcNorm = 4 * cu * (1 - cu);
+      if (ctx.is3D) shadow.position.set(dx * cu, 1.5, dy * cu * 1.35);
+      else shadow.position.set(dx * cu, -dy * cu, 0);
       shadow.scale.setScalar(1.05 - arcNorm * 0.42);
       shadowMat.uniforms.uOpacity.value = 0.46 - arcNorm * 0.22;
 
@@ -1403,7 +1409,7 @@ function magePotionLob(ev: Extract<SkillVfxEvent, { kind: 'lob' }>, ctx: VfxCont
 function magePotionImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
-  const duration = 1.15;
+  const duration = 1.45;
   const radius = ev.radius ?? 110;
   const pal = potionPalette(ev.variant);
   const seedRot = (hashSeed(ev.x, ev.y) - 0.5) * 0.7;
@@ -1637,26 +1643,31 @@ function magePotionImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: V
       coneMat.uniforms.uErode.value = 0.10 + coneU * 0.82;
       coneMat.uniforms.uOpacity.value = (1 - coneU ** 1.6) * 0.82;
 
-      // L2: Billowing smoke puffs — ultra-snappy Scale Pop (0..0.08s), then linger & erode
+      // L2: Billowing smoke puffs — fast expand -> linger at full size -> expand slightly more while gently fading
       for (const s of smokes) {
         const lt = Math.max(0, t - s.delay);
         const lu = clamp(lt / (duration - s.delay), 0, 1);
-        const burst = 1 - Math.exp(-14.0 * lu);
-        const drift = easeOutCubic(lu);
-        const dist = s.r0 + (s.r1 - s.r0) * burst;
-        const y = s.y0 + (s.y1 - s.y0) * (0.68 * burst + 0.32 * drift);
+        const burst = 1 - Math.exp(-16.0 * lu);
+        const lingerFade = clamp((lu - 0.50) / 0.50, 0, 1);
+        const dist = s.r0 + (s.r1 - s.r0) * burst + lingerFade * 10;
+        const y = s.y0 + (s.y1 - s.y0) * burst + lingerFade * 14;
         if (ctx.is3D) {
           s.mesh.position.set(s.ca * dist, y, s.sa * dist);
         } else {
           s.mesh.position.set(s.ca * dist, y - s.sa * dist * 0.45, 0);
         }
-        // Scale Pop with slight overshoot in first 8% of life
-        const popScale = lu < 0.08 ? 0.18 + (lu / 0.08) * 0.94 : 1.12 - Math.min(1, (lu - 0.08) / 0.14) * 0.12 + lu * 0.18;
+        // Fast pop to full size -> hold steady -> expand slightly more (+12%) as it fades out
+        const popScale =
+          lu < 0.08
+            ? 0.18 + (lu / 0.08) * 0.92
+            : lu < 0.50
+              ? 1.10 - Math.min(1, (lu - 0.08) / 0.12) * 0.04
+              : 1.06 + lingerFade * 0.13;
         s.mesh.scale.setScalar(popScale);
         s.mesh.material.uniforms.uTime.value = t;
         s.mesh.material.uniforms.uFlash.value = fadeOut(lt, 0, 0.16);
-        s.mesh.material.uniforms.uErode.value = 0.04 + Math.max(0, lu - 0.34) / 0.66 * 0.92;
-        s.mesh.material.uniforms.uOpacity.value = clamp(lu / 0.04, 0, 1) * (1 - lu ** 2.3);
+        s.mesh.material.uniforms.uErode.value = 0.04 + lingerFade * 0.52;
+        s.mesh.material.uniforms.uOpacity.value = clamp(lu / 0.04, 0, 1) * (1 - lingerFade ** 1.35);
       }
 
       // L3b: Hero shatter flash (0..0.20s)

@@ -355,8 +355,9 @@ const MAGIC_RING_FS = /* glsl */ `
 `;
 
 /**
- * Smooth, borderless, eye-friendly cosmic mist backing for the hit burst.
- * Zero square pixel cells and zero cluttered micro-dots — pure silky nebula mist so the sharp cross-stars shine cleanly.
+ * Stylized sculpted violet magic impact aura (LoL Star Guardian / HSR / Relink style).
+ * Rich deep violet-amethyst density in the center to anchor the hit & maximize starlight contrast,
+ * with a sculpted semi-crisp swirling energy silhouette (NOT blurry mush, and NOT white shell borders!).
  */
 const STAR_CLOUD_FS = /* glsl */ `
   varying vec2 vUv;
@@ -373,18 +374,27 @@ const STAR_CLOUD_FS = /* glsl */ `
   void main() {
     float r = length(vUv);
     if (r > 1.0) discard;
+    float ang = atan(vUv.y, vUv.x);
 
-    vec2 p = vUv * 2.0 + vec2(uSeed * 7.3, uSeed * 4.1);
-    float n1 = fbm(p - vec2(0.0, uTime * 0.55));
-    float n2 = fbm(p * 2.1 + vec2(uTime * 0.35, -uTime * 0.45));
-    float gauss = exp(-r * r * 3.1) * (1.0 - smoothstep(0.65, 1.0, r));
-    float billow = gauss * (0.55 + 0.60 * n1) * (0.72 + 0.38 * n2);
+    // Sculpted swirling 5-lobe stylized magic silhouette + FBM wisps (semi-crisp organic edge, not blurry mush!)
+    vec2 p = vUv * 2.3 + vec2(uSeed * 7.3, uSeed * 4.1);
+    float n1 = fbm(p - vec2(0.0, uTime * 0.75));
+    float n2 = fbm(p * 2.2 + vec2(uTime * 0.45, -uTime * 0.55));
+    float petalWarp = 0.09 * sin(ang * 5.0 + uSeed * 6.28 + uTime * 2.2)
+                    + 0.05 * sin(ang * 8.0 - uTime * 3.4);
+    float distortedR = r + petalWarp + (n1 - 0.5) * 0.26;
 
-    float mist = smoothstep(uErode * 0.72, uErode * 0.72 + 0.40, billow);
-    vec3 col = mix(uDeep, uMid, clamp(n1 * 0.85 + 0.15, 0.0, 1.0));
-    col = mix(col, uTint, clamp(n2 * 0.48 * (1.0 - r * 0.35), 0.0, 0.55));
+    // Semi-crisp sculpted boundary + rich inner density (zero white shell!)
+    float bodyField = (1.0 - smoothstep(0.42, 0.84, distortedR)) * (0.72 + 0.42 * n2);
+    float shapeAlpha = smoothstep(uErode, uErode + 0.18, bodyField);
 
-    float a = clamp(mist * 0.42, 0.0, 1.0) * uOpacity;
+    // Rich deep violet-plum core -> vivid royal amethyst mid -> glowing orchid-violet edge (NO white rim!)
+    float innerCore = exp(-r * r * 3.2);
+    float rimBand = smoothstep(uErode, uErode + 0.12, bodyField) * (1.0 - smoothstep(uErode + 0.12, uErode + 0.26, bodyField));
+    vec3 col = mix(uDeep, uMid, clamp(innerCore * 0.55 + n2 * 0.45, 0.0, 1.0));
+    col = mix(col, uTint, clamp(rimBand * 0.72 + innerCore * 0.25, 0.0, 0.82));
+
+    float a = clamp(shapeAlpha * 0.84, 0.0, 1.0) * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
@@ -690,40 +700,38 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
   // Subtle deterministic orientation offset so every hit looks intentionally sculpted
   const rotBias = (hashSeed(ev.x, ev.y) - 0.5) * 0.45;
 
-  // L1: Deep royal-violet nebula backing behind the star-cluster so vivid stars pop on any background
+  // L1: Deeper dark-violet backing to anchor the impact on the monster
   const backing = makeBillboard(
     root,
-    132,
+    126,
     BACKING_FS,
     { uColor: colUniform(MAGE_COLORS.darkBacking) },
     { additive: false, order: 1, viewZ: -8 },
   );
 
-  // L2: 3 soft, silky borderless mist puffs (no square noise, gentle backdrop for the cross-stars)
+  // L2: ONE cohesive sculpted rich-violet impact aura (NormalBlending -> rich saturated purple body + semi-crisp stylized swirling edge, ZERO shell overlap!)
   const cloudSpecs = [
-    { ang: 0.0, dist: 0, size: 96, tint: MAGE_COLORS.orchid, seed: 0.13, delay: 0.0, zOff: 2 },
-    { ang: 0.85, dist: 16, size: 74, tint: MAGE_COLORS.lavender, seed: 0.41, delay: 0.015, zOff: 3 },
-    { ang: 3.95, dist: 16, size: 76, tint: MAGE_COLORS.skyBlue, seed: 0.73, delay: 0.01, zOff: 2 },
+    { ang: 0.0, dist: 0, size: 108, tint: MAGE_COLORS.orchid, seed: 0.17, delay: 0.0, zOff: 1 },
   ];
   const clouds = cloudSpecs.map((c) => {
     const a = c.ang + rotBias;
     return {
       ...c,
       tx: Math.cos(a) * c.dist,
-      ty: Math.sin(a) * c.dist * 0.85 + 5,
+      ty: Math.sin(a) * c.dist * 0.85 + 4,
       tz: ctx.is3D ? c.zOff : 0,
       mesh: makeBillboard(
         root,
         c.size,
         STAR_CLOUD_FS,
         {
-          uErode: { value: 0.0 },
+          uErode: { value: 0.04 },
           uSeed: { value: c.seed },
           uDeep: colUniform(MAGE_COLORS.deepPlum),
           uMid: colUniform(MAGE_COLORS.amethyst),
           uTint: colUniform(c.tint),
         },
-        { additive: true, order: 2, viewZ: c.zOff },
+        { additive: false, order: 2, viewZ: c.zOff },
       ),
     };
   });
@@ -795,10 +803,10 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
     update(t) {
       const u = clamp(t / duration, 0, 1);
 
-      // L1 Dark Backing swells smoothly and dissolves with the cloud
+      // L1 Dark Backing swells smoothly and dissolves with the sculpted violet aura
       const backPop = 0.45 + 0.72 * (1 - Math.exp(-6.5 * u));
       backing.scale.setScalar(backPop);
-      backing.material.uniforms.uOpacity.value = 0.62 * clamp(u / 0.08, 0, 1) * fadeOut(t, 0.24, duration);
+      backing.material.uniforms.uOpacity.value = 0.76 * clamp(u / 0.08, 0, 1) * fadeOut(t, 0.28, duration);
 
       // L2 Billowing stardust clouds: fast swell -> lingering puffy billow -> luminous erosion
       for (const c of clouds) {

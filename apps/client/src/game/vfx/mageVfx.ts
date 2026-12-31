@@ -1806,6 +1806,26 @@ let butterflyWingTextureCache: THREE.CanvasTexture | null = null;
  * butterfly silhouette (compact width, distinct forewing/hindwing waist & gentle scalloped lower rim).
  * Cached once and reused across butterfly skills.
  */
+/** Outline of one butterfly wing pair, hinge on the left edge, in a 96 x 128 box. */
+export function traceForewing(ctx: CanvasRenderingContext2D) {
+  ctx.beginPath();
+  ctx.moveTo(3, 62);
+  ctx.bezierCurveTo(16, 36, 48, 12, 74, 14);
+  ctx.bezierCurveTo(88, 16, 90, 34, 82, 50);
+  ctx.bezierCurveTo(74, 64, 52, 70, 3, 68);
+  ctx.closePath();
+}
+
+export function traceHindwing(ctx: CanvasRenderingContext2D) {
+  ctx.beginPath();
+  ctx.moveTo(3, 67);
+  ctx.bezierCurveTo(36, 68, 66, 70, 72, 82);
+  ctx.bezierCurveTo(77, 92, 70, 104, 60, 109);
+  ctx.bezierCurveTo(50, 114, 38, 118, 28, 112);
+  ctx.bezierCurveTo(16, 104, 8, 88, 3, 73);
+  ctx.closePath();
+}
+
 function getButterflyWingTexture(): THREE.CanvasTexture {
   if (butterflyWingTextureCache) return butterflyWingTextureCache;
 
@@ -1818,24 +1838,8 @@ function getButterflyWingTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   // Compact stylized half-wing silhouette (hinge on left edge x = 3, y = 66)
-  const drawForewing = () => {
-    ctx.beginPath();
-    ctx.moveTo(3, 62);
-    ctx.bezierCurveTo(16, 36, 48, 12, 74, 14);
-    ctx.bezierCurveTo(88, 16, 90, 34, 82, 50);
-    ctx.bezierCurveTo(74, 64, 52, 70, 3, 68);
-    ctx.closePath();
-  };
-
-  const drawHindwing = () => {
-    ctx.beginPath();
-    ctx.moveTo(3, 67);
-    ctx.bezierCurveTo(36, 68, 66, 70, 72, 82);
-    ctx.bezierCurveTo(77, 92, 70, 104, 60, 109);
-    ctx.bezierCurveTo(50, 114, 38, 118, 28, 112);
-    ctx.bezierCurveTo(16, 104, 8, 88, 3, 73);
-    ctx.closePath();
-  };
+  const drawForewing = () => traceForewing(ctx);
+  const drawHindwing = () => traceHindwing(ctx);
 
   // --- 1) Hindwing (clean luminous violet -> lavender gradient) ---
   ctx.save();

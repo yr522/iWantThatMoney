@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { STAR_SCRAWL_POUR_SEC } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
-import { colUniform, createMageButterfly, GLSL_NOISE, makeBillboard, SPARKLE_PALETTE, STAR_CLOUD_FS, updateMageButterfly } from './mageVfx';
+import { colUniform, createMageButterfly, GLSL_NOISE, makeBillboard, STAR_CLOUD_FS, traceForewing, traceHindwing, updateMageButterfly } from './mageVfx';
 import type { VfxEffect } from './witchVfx';
 
 /**
@@ -11,7 +11,9 @@ import type { VfxEffect } from './witchVfx';
  */
 
 const TAU = Math.PI * 2;
-const BEAM_COLORS = [0xffb52e, 0x8a3dff, 0x1f9bff, 0xd05cff];
+/** The three lights of the spell: everything that glows takes one of them. */
+const LIGHTS = { gold: 0xffb31a, blue: 0x2492ff, violet: 0x9440ff };
+const LIGHT_LIST = [LIGHTS.gold, LIGHTS.violet, LIGHTS.blue];
 const ratio = (t: number, from: number, to: number) => THREE.MathUtils.clamp((t - from) / (to - from), 0, 1);
 const easeOut = (x: number, power = 3) => 1 - (1 - x) ** power;
 
@@ -25,7 +27,7 @@ const STROKE_SEC = (STAR_SCRAWL_POUR_SEC - 0.04 - DRAW_FROM) / STROKES;
 const STROKE_SHARE = 0.78;
 const POUR = STAR_SCRAWL_POUR_SEC - 0.03;
 const POUR_SEC = 0.55;
-const END = 1.75;
+const END = POUR + 1.18;
 /** Corners of the star within the circle, radius 1 = the circle. */
 const STAR_RADIUS = 0.68;
 const corner = (i: number): [number, number] => {
@@ -153,41 +155,165 @@ const BEAM_FS = /* glsl */ `
     float core = exp(-v * v * 26.0);
     float flow = 0.62 + 0.55 * vnoise(vec2(u * 5.0 - uTime * 7.0, vUv.y * 5.0));
     float span = (1.0 - smoothstep(uHead - 0.22, uHead, u)) * smoothstep(uTail - 0.3, uTail + 0.02, u) * (1.0 - smoothstep(0.62, 1.0, u));
-    float a = (shape * 0.72 * flow + core * 0.34) * span * uOpacity;
+    float a = (shape * 0.6 * flow + core * 0.22) * span * uOpacity;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(mix(uColor, vec3(1.0), core * 0.5), a);
+    gl_FragColor = vec4(mix(uColor, vec3(1.0), core * 0.22), a);
     #include <colorspace_fragment>
   }
 `;
 
-/** Coloured light thrown on the floor; it spreads over the whole reach of the skill and shows where it hits. */
+/** Coloured light lying on the floor under the stream, like the light under 스테인드글라스의 개화: blurred pools, no outline. */
 const FLOOR_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
   uniform float uHead;
-  uniform float uErode;
   uniform float uOpacity;
-  ${GLSL_NOISE}
+  uniform float uAspect;
+  uniform vec3 uGold;
+  uniform vec3 uBlue;
+  uniform vec3 uViolet;
   void main() {
     float u = vUv.x * 0.5 + 0.5;
-    float side = abs(vUv.y);
-    float edge = (1.0 - smoothstep(0.72, 1.0, side)) * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.84, 1.0, u));
-    float reach = 1.0 - smoothstep(uHead - 0.16, uHead, u);
-    vec2 q = vec2(u * 3.4 - uTime * 0.7, vUv.y * 1.8);
-    float n = fbm(q + 3.0);
-    float hue = fbm(q * 0.8 + 11.0 + n);
-    vec3 col = mix(vec3(0.42, 0.12, 0.95), vec3(0.16, 0.6, 1.0), smoothstep(0.34, 0.5, hue));
-    col = mix(col, vec3(1.0, 0.72, 0.24), smoothstep(0.52, 0.66, hue) * 0.85);
-    float light = smoothstep(uErode, uErode + 0.36, n + 0.12);
-    float front = exp(-pow((u - uHead + 0.06) * 13.0, 2.0)) * 0.7;
-    float a = (light * 0.62 + front) * edge * reach * uOpacity;
-    if (a < 0.004) discard;
-    gl_FragColor = vec4(mix(col, vec3(1.0), front * 0.5), a);
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (int i = 0; i < 13; i++) {
+      float fi = float(i);
+      vec2 at = vec2(0.09 + 0.066 * fi, 0.5 * sin(fi * 2.4 + 0.6));
+      at += vec2(0.022 * sin(uTime * 1.7 + fi * 1.9), 0.07 * cos(uTime * 1.4 + fi * 2.7));
+      vec2 d = (vec2(u, vUv.y) - at) * vec2(uAspect, 1.0) / vec2(0.44 + 0.1 * sin(fi * 1.7), 0.3 + 0.05 * cos(fi * 2.3));
+      float w = exp(-dot(d, d) * 1.5) * (0.8 + 0.2 * sin(uTime * 3.1 + fi * 2.1)) * (1.0 - smoothstep(uHead - 0.3, uHead, at.x));
+      float hue = mod(fi, 3.0);
+      sum += (hue < 0.5 ? uViolet : hue < 1.5 ? uGold : uBlue) * w;
+      weight += w;
+    }
+    float edge = (1.0 - smoothstep(0.55, 1.0, abs(vUv.y))) * smoothstep(0.0, 0.07, u) * (1.0 - smoothstep(0.78, 1.0, u));
+    float a = (1.0 - exp(-weight * 1.3)) * edge * uOpacity;
+    if (a < 0.003) discard;
+    gl_FragColor = vec4(sum / max(weight, 0.001), a);
     #include <colorspace_fragment>
   }
 `;
 
-/** What tumbles out, all in one draw. Kinds: 0 plump star, 1 four-point sparkle, 2 speck of chalk, 3 glittering dust. */
+/** The one look of everything that glows here. d: distance to the outline, negative inside, in halves of the piece's size. */
+const GLOW_BODY = /* glsl */ `
+  /** Full colour all over, a small warm light only in the deepest part, the same colour in the air around. Returns colour and alpha; cover = how solid. */
+  vec4 glowBody(float d, vec3 tint, float glowEnd, out float cover) {
+    float soft = max(fwidth(d), 0.012);
+    float body = 1.0 - smoothstep(-soft, soft, d);
+    float inner = 1.0 - smoothstep(-0.075 - soft, -0.045 + soft, d);
+    float core = 1.0 - smoothstep(-0.34, -0.1, d);
+    float halo = exp(-max(d, 0.0) * 7.0) * 0.42 * glowEnd;
+    cover = body * 0.96;
+    vec3 col = mix(tint * 0.86, mix(tint, vec3(1.0), 0.16), inner);
+    return vec4(mix(col, vec3(1.0), core * core * 0.42), max(body, halo));
+  }
+`;
+
+const WING_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D uMap;
+  uniform float uOpacity;
+  uniform vec3 uTint;
+  ${GLOW_BODY}
+  void main() {
+    // the texture holds the distance to the wing's outline, 0.5 = on it
+    float d = (0.5 - texture2D(uMap, vUv * 0.5 + 0.5).r) * 1.0;
+    float cover;
+    vec4 c = glowBody(d, uTint, 1.0 - smoothstep(0.3, 0.48, d), cover);
+    float a = c.a * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(c.rgb, 1.0);
+    #include <colorspace_fragment>
+    gl_FragColor = vec4(gl_FragColor.rgb * a, a * cover);
+  }
+`;
+
+/** Room for the glow around the 96 x 128 wing picture; none on the hinge side, where the other wing is. */
+const WING = { w: 96, h: 128, pad: 32 };
+let wingField: THREE.DataTexture | null = null;
+
+/** Distance to the outline of the 나비 흩어짐 wings. Fore and hind wing are measured apart, so the seam between them shows. */
+function getWingField(): THREE.DataTexture {
+  if (wingField) return wingField;
+  const w = WING.w + WING.pad;
+  const h = WING.h + WING.pad * 2;
+  const measure = (trace: (ctx: CanvasRenderingContext2D) => void) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.translate(0, WING.pad);
+    trace(ctx);
+    ctx.fill();
+    const px = ctx.getImageData(0, 0, w, h).data;
+    const inside = Array.from({ length: w * h }, (_, i) => px[i * 4 + 3] > 127);
+    // two sweeps, each pixel taking the shortest way over its neighbours
+    const away = (from: boolean) => {
+      const d = Float32Array.from(inside, (v) => (v === from ? 0 : 1e4));
+      const step = (i: number, x: number, dir: 1 | -1) => {
+        let best = d[i];
+        const back = i - dir * w;
+        if (x - dir >= 0 && x - dir < w) best = Math.min(best, d[i - dir] + 1);
+        if (back >= 0 && back < d.length) {
+          best = Math.min(best, d[back] + 1);
+          if (x > 0) best = Math.min(best, d[back - 1] + Math.SQRT2);
+          if (x < w - 1) best = Math.min(best, d[back + 1] + Math.SQRT2);
+        }
+        d[i] = best;
+      };
+      for (let i = 0; i < d.length; i++) step(i, i % w, 1);
+      for (let i = d.length - 1; i >= 0; i--) step(i, i % w, -1);
+      return d;
+    };
+    const out = away(true);
+    const into = away(false);
+    return out.map((v, i) => v - into[i]);
+  };
+  const fore = measure(traceForewing);
+  const hind = measure(traceHindwing);
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.min(fore[y * w + x], hind[y * w + x]);
+      const at = ((h - 1 - y) * w + x) * 4;
+      data[at] = THREE.MathUtils.clamp(127.5 - (d / (WING.h / 2)) * 255, 0, 255);
+      data[at + 3] = 255;
+    }
+  }
+  wingField = new THREE.DataTexture(data, w, h);
+  wingField.minFilter = THREE.LinearFilter;
+  wingField.magFilter = THREE.LinearFilter;
+  wingField.needsUpdate = true;
+  return wingField;
+}
+
+/** The 나비 흩어짐 butterfly in the glow of this spell. */
+function glowButterfly(root: THREE.Object3D, size: number, tint: number, phase: number) {
+  const b = createMageButterfly(root, size, { is3D: true, order: 6, phase });
+  const unit = size / WING.h;
+  const width = (WING.w + WING.pad) * unit;
+  const geo = new THREE.PlaneGeometry(width, (WING.h + WING.pad * 2) * unit);
+  geo.translate(width / 2, 0, 0);
+  b.leftWing.geometry.dispose();
+  for (const wing of [b.leftWing, b.rightWing]) {
+    (wing.material as THREE.Material).dispose();
+    wing.geometry = geo;
+    wing.material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { uMap: { value: getWingField() }, uOpacity: { value: 0 }, uTint: colUniform(tint) },
+      vertexShader: PLANE_VS,
+      fragmentShader: WING_FS,
+    });
+  }
+  return b;
+}
+
+/** What tumbles out, all in one draw. Kinds: 0 plump star, 1 four-point sparkle, 3 glittering dust. */
 const SHOWER_VS = /* glsl */ `
   attribute vec3 aFrom;
   attribute vec3 aTo;
@@ -238,6 +364,7 @@ const SHOWER_FS = /* glsl */ `
   varying float vLight;
   varying float vPhase;
   ${GLSL_NOISE}
+  ${GLOW_BODY}
 
   /** Signed distance to a five-pointed star (after Inigo Quilez). */
   float star5(vec2 p, float r, float inner) {
@@ -261,30 +388,21 @@ const SHOWER_FS = /* glsl */ `
     vec3 col;
     if (vKind < 0.5) {
       float d = star5(vUv, 0.56, 0.5) - 0.12;
-      float body = 1.0 - smoothstep(-0.02, 0.02, d);
-      // chalk grain stays in the colour; lit from the upper left
-      float grain = vnoise(vUv * 17.0);
-      col = mix(vTint * 0.82, mix(vTint, vec3(1.0), 0.55), smoothstep(-0.5, 0.6, vUv.y - vUv.x * 0.5)) * (0.9 + 0.16 * grain);
-      float halo = exp(-max(d, 0.0) * 7.0) * (1.0 - smoothstep(0.7, 1.0, r)) * 0.5;
-      col = mix(vTint, col, body);
-      a = max(body, halo);
-      cover = body;
+      vec4 c = glowBody(d, vTint, 1.0 - smoothstep(0.7, 1.0, r), cover);
+      col = c.rgb;
+      a = c.a;
     } else if (vKind < 1.5) {
       float cross_ = sharpCrossStar(vUv, 0.95, 0.42);
       float core = exp(-r * r * 26.0);
       a = clamp(cross_ + core + exp(-r * r * 5.0) * 0.22, 0.0, 1.0);
       col = mix(vTint, vec3(1.0), clamp(core + cross_ * 0.45, 0.0, 1.0));
       cover = 0.0;
-    } else if (vKind > 2.5) {
+    } else {
       // a crisp grain in a little glow, winking as it turns
       float grain = 1.0 - smoothstep(0.26, 0.4, r);
       a = max(grain, exp(-r * r * 6.0) * 0.45 * (1.0 - smoothstep(0.7, 1.0, r))) * (0.72 + 0.28 * sin(vPhase));
       col = mix(vTint, vec3(1.0), grain * 0.6);
       cover = grain * 0.6;
-    } else {
-      a = (1.0 - smoothstep(0.35, 0.95, r + (vnoise(vUv * 4.0 + vTint.xy * 9.0) - 0.5) * 0.5)) * 0.85;
-      col = mix(vTint, vec3(1.0, 0.985, 0.95), 0.65);
-      cover = 0.5;
     }
     a *= vLight;
     if (a < 0.004) discard;
@@ -301,7 +419,7 @@ interface Piece {
   delay: number;
   life: number;
   size: number;
-  kind: 0 | 1 | 2 | 3;
+  kind: 0 | 1 | 3;
   swirl: number;
   spin: number;
   drop: number;
@@ -406,11 +524,12 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   circle.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, normal));
 
   const r = scatter(5);
-  const floorGeo = new THREE.PlaneGeometry(reach + 24, halfDepth * 2);
+  const floorGeo = new THREE.PlaneGeometry(reach + 34 - CIRCLE.x, halfDepth * 2.5);
   floorGeo.rotateX(-Math.PI / 2);
-  const floor = flat(root, floorGeo, FLOOR_FS, { uHead: { value: 0 }, uErode: { value: 0 } }, 1, false);
+  const floor = flat(root, floorGeo, FLOOR_FS, { uHead: { value: 0 }, uAspect: { value: (reach + 34 - CIRCLE.x) / (halfDepth * 1.25) }, uGold: colUniform(LIGHTS.gold), uBlue: colUniform(LIGHTS.blue), uViolet: colUniform(LIGHTS.violet) }, 1, true);
   floor.userData.keepsAim = true;
-  floor.position.set((reach - 24) / 2, 2.4, 0);
+  // from right under the circle to the end of the stream
+  floor.position.set((CIRCLE.x + reach + 34) / 2, 2.4, 0);
 
   // Coloured haze gives the outpour a body under all the small pieces.
   const haze = Array.from({ length: 6 }, (_, i) => ({
@@ -418,7 +537,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       root,
       radius * r(1.7, 2.1),
       STAR_CLOUD_FS,
-      { uErode: { value: 0 }, uSeed: { value: i * 0.37 }, uDeep: colUniform(0x3b1192), uMid: colUniform([0xa855f7, 0x38a7f8, 0xc084fc][i % 3]), uTint: colUniform(i % 2 ? 0xffd98a : 0xffffff) },
+      { uErode: { value: 0 }, uSeed: { value: i * 0.37 }, uDeep: colUniform(0x3b1192), uMid: colUniform([LIGHTS.violet, LIGHTS.blue][i % 2]), uTint: colUniform([0xb98aff, 0x7cc4ff, 0xffc861][i % 3]) },
       { order: 2 },
     ),
     to: new THREE.Vector3(reach * (0.36 + i * 0.115), CIRCLE.y + r(-0.2, 0.2) * radius, r(-0.25, 0.25) * radius),
@@ -429,15 +548,14 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
     const length = reach * r(1, 1.12) - CIRCLE.x;
     const geo = new THREE.PlaneGeometry(length, r(20, 44));
     geo.translate(length / 2, 0, 0);
-    const mesh = flat(root, geo, BEAM_FS, { uHead: { value: 0 }, uTail: { value: 0 }, uColor: colUniform(BEAM_COLORS[i % BEAM_COLORS.length]) }, 3, true);
+    const mesh = flat(root, geo, BEAM_FS, { uHead: { value: 0 }, uTail: { value: 0 }, uColor: colUniform(LIGHT_LIST[i % 3]) }, 3, true);
     // spread evenly over the circle, like seeds in a sunflower
     mesh.position.copy(lane(i * 2.4, Math.sqrt((i + 0.4) / 9) * 0.86, 1).from);
     return { mesh, start: POUR + ((i * 5) % 9) * 0.04 };
   });
 
   const pieces: Piece[] = [];
-  const plump = [0xffc93c, 0xb66bff, 0x46b8ff, 0xffe28a, 0xd9a6ff];
-  const pour = (kind: 0 | 1 | 2, count: number, size: [number, number], life: [number, number]) => {
+  const pour = (kind: 0 | 1 | 3, count: number, size: [number, number], life: [number, number]) => {
     for (let i = 0; i < count; i++) {
       pieces.push({
         ...lane(r(0, TAU), Math.sqrt(r()) * 0.88, r(0.8, 1.08)),
@@ -449,15 +567,15 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         spin: r(-7, 7),
         drop: 0,
         phase: r(0, TAU),
-        tint: kind === 0 ? plump[i % plump.length] : SPARKLE_PALETTE[i % SPARKLE_PALETTE.length],
+        tint: LIGHT_LIST[i % 3],
       });
     }
   };
   pour(0, 34, [20, 46], [0.5, 0.85]);
-  pour(1, 34, [22, 54], [0.35, 0.7]);
-  pour(2, 26, [5, 11], [0.5, 0.95]);
+  pour(1, 20, [20, 44], [0.35, 0.7]);
+  pour(3, 48, [6, 12], [0.5, 0.95]);
   // glittering dust that comes off the point of the chalk while it draws
-  const DUST = 130;
+  const DUST = 210;
   for (let i = 0; i < DUST; i++) {
     const at = DRAW_FROM + ((i + 0.5) / DUST) * STROKE_SEC * STROKES;
     const pen = chalkAt(at);
@@ -470,10 +588,9 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   const burst = makeBillboard(root, radius * 5.4, GLOW_FS, { uColor: colUniform(0xd7b0ff) }, { additive: true, order: 8, viewZ: 12 });
   burst.position.copy(center);
 
-  // The same butterflies as 나비 흩어짐.
-  const tints = [0xffffff, 0xe9d5ff, 0xbfe6ff, 0xffedc2];
+  // The same butterflies as 나비 흩어짐, made of the same light as the stars.
   const flock = Array.from({ length: 10 }, (_, i) => {
-    const b = createMageButterfly(root, r(26, 44), { is3D: true, tint: tints[i % tints.length], order: 6, phase: i * 1.7 });
+    const b = glowButterfly(root, r(28, 46), LIGHT_LIST[(i + 1) % 3], i * 1.7);
     return {
       b,
       ...lane(i * 2.4 + 1, Math.sqrt((i + 0.6) / 10) * 0.78, r(0.8, 1.05)),
@@ -505,9 +622,8 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
 
       const fu = floor.material.uniforms;
       fu.uTime.value = t;
-      fu.uHead.value = 1.2 * easeOut(ratio(after, 0, 0.3), 2);
-      fu.uErode.value = 0.12 + 0.75 * ratio(after, 0.42, 1);
-      fu.uOpacity.value = after < 0 ? 0 : 1 - ratio(after, 0.7, 1.02);
+      fu.uHead.value = 1.35 * easeOut(ratio(after, 0, 0.4), 2);
+      fu.uOpacity.value = after < 0 ? 0 : 0.95 * (1 - ratio(after, 0.6, 1.12));
 
       for (const h of haze) {
         const u = ratio(t, h.delay, h.delay + 0.8);
@@ -515,7 +631,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         h.mesh.scale.setScalar(0.35 + 0.85 * easeOut(u));
         h.mesh.material.uniforms.uTime.value = t;
         h.mesh.material.uniforms.uErode.value = 0.05 + 0.85 * u;
-        h.mesh.material.uniforms.uOpacity.value = u <= 0 ? 0 : Math.min(1, u * 9) * (1 - u ** 1.8) * 0.95;
+        h.mesh.material.uniforms.uOpacity.value = u <= 0 ? 0 : Math.min(1, u * 9) * (1 - u ** 1.8) * 0.6;
       }
       for (const { mesh, start } of beams) {
         const own = t - start;

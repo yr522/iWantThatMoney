@@ -45,7 +45,7 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
 };
 
 /** The star is drawn first; its first hit lands with the outpour. The effect keeps the same time. */
-export const STAR_SCRAWL_POUR_SEC = 0.6;
+export const STAR_SCRAWL_POUR_SEC = 1.06;
 
 export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   id: 'mage_star_scrawl',

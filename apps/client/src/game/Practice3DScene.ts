@@ -82,8 +82,8 @@ const SWAP_SLOT = 4;
 const PRACTICE_LEVEL = 99;
 const SLASH_SEC = 0.16;
 const BASIC_COOLDOWN_SEC = 0.9;
-/** 성서의 구절 lands at once with no flight time, so the priest waits a little longer (0.8x attack speed across all classes). */
-const PRIEST_BASIC_COOLDOWN_SEC = 1.125;
+/** Cast-to-cast interval, independent of the cross descent and impact timing. */
+const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
 const BASIC_STRIKE_RADIUS = 70;
 /** An aimed skill shot touches whatever comes this close on the floor, the same from every side. */

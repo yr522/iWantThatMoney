@@ -60,6 +60,7 @@ const CIRCLE_FS = /* glsl */ `
   uniform float uDraw;
   uniform float uLit;
   uniform float uFlash;
+  uniform float uStarTurn;
   uniform float uOpacity;
   uniform vec2 uCorners[6];
   ${GLSL_NOISE}
@@ -76,10 +77,10 @@ const CIRCLE_FS = /* glsl */ `
     // drawn round from the top, both ways at once
     float drawn = 1.0 - smoothstep(uOpen - 0.02, uOpen + 0.001, abs(atan(p.x, p.y)) / 3.14159265);
     float rings = max(line(r - 0.97, 0.018), line(r - 0.8, 0.013));
-    // small marks between the two rings: ticks, and a dot at every fifth
+    // the two rings and the marks between them (ticks, and a dot at every fifth) turn as one piece
     float cell = fract((ang + turn) / 6.2831853 * 40.0) - 0.5;
     float ticks = line(cell, 0.17) * step(0.845, r) * step(r, 0.925);
-    float spot = fract((ang - turn) / 6.2831853 * 5.0) - 0.5;
+    float spot = fract((ang + turn) / 6.2831853 * 5.0) - 0.5;
     float dots = 1.0 - smoothstep(0.03, 0.045, length(vec2(spot * 6.2831853 / 5.0 * r, r - 0.885)));
     float clear = 1.0 - smoothstep(0.055, 0.075, length(vec2(spot * 6.2831853 / 5.0 * r, r - 0.885)));
     float ink = max(rings, max(ticks * 0.75 * (1.0 - clear), dots)) * drawn;
@@ -87,6 +88,10 @@ const CIRCLE_FS = /* glsl */ `
     float glow = max(ringGlow, exp(-abs(r - 0.885) * 14.0) * 0.3) * drawn * (1.0 - smoothstep(1.03, 1.12, r));
 
     // chalk: five strokes, each a little crooked, grain worn through where the board shows
+    // the finished star turns slowly by itself, against the rings
+    float ct = cos(uStarTurn);
+    float st = sin(uStarTurn);
+    vec2 sp = vec2(p.x * ct + p.y * st, p.y * ct - p.x * st);
     float chalk = 0.0;
     float fresh = 0.0;
     for (int i = 0; i < 5; i++) {
@@ -96,7 +101,7 @@ const CIRCLE_FS = /* glsl */ `
       vec2 ab = uCorners[i + 1] - a;
       float len = length(ab);
       vec2 dir = ab / len;
-      vec2 q = p - a;
+      vec2 q = sp - a;
       float along = dot(q, dir);
       float side = dot(q, vec2(-dir.y, dir.x));
       float seed = float(i) * 7.31;
@@ -199,17 +204,19 @@ const FLOOR_FS = /* glsl */ `
 
 /** The one look of everything that glows here. d: distance to the outline, negative inside, in halves of the piece's size. */
 const GLOW_BODY = /* glsl */ `
-  /** Like a neon sign: white inside, the full colour burning along the edge and in a tight glow around it, then dark again. Returns colour and alpha; cover = how solid. */
+  /**
+   * A light too bright for the eye: white right up to its outline, then no line but a soft spill of its colour.
+   * Returns colour and alpha; cover = how solid.
+   */
   vec4 glowBody(float d, vec3 tint, float glowEnd, out float cover) {
-    float soft = max(fwidth(d), 0.012);
-    float body = 1.0 - smoothstep(-soft, soft, d);
-    float inner = 1.0 - smoothstep(-0.13, -0.05, d);
-    float out_ = max(d, 0.0);
-    float halo = (exp(-out_ * 8.0) * 0.85 + exp(-out_ * 3.5) * 0.15) * glowEnd;
-    // the glow also dims what is behind it a little, so that pieces in a crowd stay apart
-    cover = max(body, halo * 0.92);
-    vec3 deep = tint * tint * 0.35 + tint * 0.6;
-    return vec4(mix(deep, mix(tint, vec3(1.0), 0.93), inner), max(body, halo));
+    // squared, because a little white already looks like a lot on screen
+    float white = 1.0 - smoothstep(-0.13, 0.03, d);
+    white *= white;
+    float out_ = max(d + 0.03, 0.0);
+    float spill = (exp(-out_ * out_ * 55.0) * 0.72 + exp(-out_ * 5.0) * 0.28) * glowEnd;
+    float a = max(white, spill);
+    cover = max(white, spill * 0.95);
+    return vec4(mix(tint, mix(tint, vec3(1.0), 0.97), white), a);
   }
 `;
 
@@ -236,7 +243,7 @@ const WING_FS = /* glsl */ `
 const WING = { w: 96, h: 128, pad: 32 };
 let wingField: THREE.DataTexture | null = null;
 
-/** Distance to the outline of the 나비 흩어짐 wings. Fore and hind wing are measured apart, so the seam between them shows. */
+/** Distance to the outline of the 나비 흩어짐 butterfly, its wings and body melted into one shape with only a notch at the sides. */
 function getWingField(): THREE.DataTexture {
   if (wingField) return wingField;
   const w = WING.w + WING.pad;
@@ -275,10 +282,15 @@ function getWingField(): THREE.DataTexture {
   };
   const fore = measure(traceForewing);
   const hind = measure(traceHindwing);
+  const body = measure((ctx) => {
+    ctx.beginPath();
+    ctx.ellipse(0, 67, 13, 23, 0, 0, TAU);
+  });
+  const melt = (p: number, q: number, k: number) => Math.min(p, q) - (Math.max(k - Math.abs(p - q), 0) ** 2) / (4 * k);
   const data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const d = Math.min(fore[y * w + x], hind[y * w + x]);
+      const d = melt(melt(fore[y * w + x], hind[y * w + x], 18), body[y * w + x], 14);
       const at = ((h - 1 - y) * w + x) * 4;
       data[at] = THREE.MathUtils.clamp(127.5 - (d / (WING.h / 2)) * 255, 0, 255);
       data[at + 3] = 255;
@@ -398,8 +410,8 @@ const SHOWER_FS = /* glsl */ `
     } else if (vKind < 1.5) {
       float cross_ = sharpCrossStar(vUv, 0.95, 0.42);
       float core = exp(-r * r * 26.0);
-      a = clamp(cross_ + core + exp(-r * r * 5.0) * 0.22, 0.0, 1.0);
-      col = mix(vTint, vec3(1.0), clamp(core + cross_ * 0.45, 0.0, 1.0));
+      a = clamp(cross_ + core + exp(-r * r * 5.0) * 0.4, 0.0, 1.0);
+      col = mix(vTint, vec3(1.0), clamp(core * 1.6 + cross_ * 0.8, 0.0, 1.0));
       cover = 0.0;
     } else {
       // a crisp grain in a little glow, winking as it turns
@@ -519,7 +531,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
     root,
     new THREE.PlaneGeometry(radius * 2.24, radius * 2.24),
     CIRCLE_FS,
-    { uOpen: { value: 0 }, uDraw: { value: 0 }, uLit: { value: 0 }, uFlash: { value: 0 }, uCorners: { value: CORNERS.map(([x, y]) => new THREE.Vector2(x, y)) } },
+    { uOpen: { value: 0 }, uDraw: { value: 0 }, uLit: { value: 0 }, uFlash: { value: 0 }, uStarTurn: { value: 0 }, uCorners: { value: CORNERS.map(([x, y]) => new THREE.Vector2(x, y)) } },
     4,
     false,
   );
@@ -618,6 +630,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       cu.uDraw.value = t < DRAW_FROM ? 0 : chalk.drawn;
       cu.uLit.value = ratio(t, POUR - 0.05, POUR + 0.02) * (1 - 0.45 * ratio(after, 0.1, 0.6));
       cu.uOpacity.value = 1 - ratio(after, POUR_SEC, POUR_SEC + 0.28);
+      cu.uStarTurn.value = 0.25 * Math.max(0, after);
       cu.uFlash.value = ratio(after, -0.05, 0) * (1 - ratio(after, 0.03, 0.24)) ** 1.6;
 
       pen.position.copy(onCircle(chalk.x, chalk.y));
@@ -643,7 +656,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         bu.uTime.value = t + start * 5;
         bu.uHead.value = 1.25 * easeOut(ratio(own, 0, 0.16), 2);
         bu.uTail.value = 1.1 * ratio(own, 0.2, 0.52) ** 1.4;
-        bu.uOpacity.value = own < 0 ? 0 : 0.65 * (1 - ratio(own, 0.34, 0.54));
+        bu.uOpacity.value = own < 0 ? 0 : 1.3 * (1 - ratio(own, 0.34, 0.54));
       }
       stream.material.uniforms.uTime.value = t;
       for (const f of flock) {

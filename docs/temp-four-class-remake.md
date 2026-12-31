@@ -11,6 +11,7 @@
 - **기반 브랜치**: `work/practice-controls` (`c5e506b`, 3D 연습장 브랜치 복사)
 - **시작일**: 2026-12-31
 - **참고 가이드**: `docs/42-3d-vfx-production-guide.md` *(현재 `work/3d-vfx-guide` 브랜치에 있으며, 필요 시 참조 또는 반영)*
+- **딜링 매커니즘 레퍼런스**: [class-mechanism-references.md](./class-mechanism-references.md) *(로스트아크 · 파판14 · 엘소드 전직업 딜링/자원 순환 10대 아키타입 및 클래스별 매커니즘 모음)*
 
 ---
 
@@ -54,6 +55,8 @@
 
 ## 5. 결정 로그 & 메모
 
+- **2027-01-01**
+  - 딜링 매커니즘 레퍼런스([class-mechanism-references.md](./class-mechanism-references.md))를 공식 참고 문서로 등록·연결하고 `AGENTS.md` 임시 참조 규칙에 반영.
 - **2026-12-31**
   - `work/practice-controls` (`c5e506b`) 기반으로 `work/four-class-remake` 브랜치 생성.
   - 4직업 최신 컨셉아트를 `docs/temp-class-remake-assets/concept-four-classes-base.jpg`에 저장.

@@ -502,9 +502,12 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
     root,
     duration: dur / playbackRate,
     update(elapsed) {
-      const t = elapsed * playbackRate;
-      const op = fadeOut(t, fadeStart, dur);
-      updateFire(t, op);
+      const slowTime = elapsed * playbackRate;
+      // Play only the bite at full speed. Keep fire and fade on the original slow clock.
+      const bite = clamp(elapsed - tremorEnd / playbackRate, 0, clenchEnd - tremorEnd);
+      const t = slowTime + bite * (1 - playbackRate);
+      const op = fadeOut(slowTime, fadeStart, dur);
+      updateFire(slowTime, op);
 
       // Floor seal: opens rapidly, recoils sharply on clench impact
       let sealScale = 0.48 + ease(clamp(t / splayEnd, 0, 1)) * 0.60;

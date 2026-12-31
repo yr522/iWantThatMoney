@@ -43,7 +43,7 @@ export const QuestModal: React.FC<Props> = ({ worldLight, questState, nickname, 
   const signRef = useRef<HTMLSpanElement>(null);
   const sealRef = useRef<HTMLImageElement>(null);
 
-  const list = questsOfPeriod(period);
+  const list = questsOfPeriod(period,questState);
   const q = list[Math.min(selected[period], list.length - 1)];
   const progOf = (def: QuestDef) => questState.progress[def.id] ?? { questId: def.id, current: 0, claimed: false };
   // 인장 연출이 끝나기 전에는 화면상 "수령 전"으로 둔다.

@@ -1,3 +1,4 @@
+import { assignDailies, parseQuestState } from '@moratorium/shared';
 import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
@@ -111,7 +112,11 @@ function toClient(c: Character): { version: number; profile: CharacterProfile; q
 /** The character with its pets, which live in their own table (docs/40-pets.md). */
 async function withPets(db: Database, c: Character) {
   const out = toClient(c);
-  return { ...out, profile: { ...out.profile, pets: await getPetsOf(db, c.id) } };
+  const pets = await getPetsOf(db, c.id);
+  const now = Date.now();
+  const state = parseQuestState(out.quests, now, pets.length > 0);
+  const quests = assignDailies(state, c.id, pets.length > 0, now);
+  return { ...out, quests, profile: { ...out.profile, pets } };
 }
 
 /** Express 4 ignores rejected handlers; forward them to the error handler. */
@@ -206,7 +211,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { playId, accountId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
     plaza.disconnect(accountId, 'replaced', playId);
-    res.json({ playId, offlineSec, character: await withPets(db, character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
+    res.json({ serverTime: Date.now(), playId, offlineSec, character: await withPets(db, character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
   }));
 
   app.post('/api/character/save', route(async (req, res) => {

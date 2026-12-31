@@ -568,7 +568,7 @@ export class Field25DScene implements PlazaSceneController {
         unitPlane: this.unitPlane,
         overlayEl: this.overlayEl,
         backend: farmHost.remote ?? createDemoFarm({ getProfile: () => this.latestProfile, patchProfile: (fn) => farmHost.patchProfile(fn) }),
-        host: { getProfile: () => this.latestProfile },
+        host: { getProfile: () => this.latestProfile,onSuccess:farmHost.onSuccess },
         mayAct: farmHost.mayAct,
         onNotice: (t) => this.opts.onFieldNotice?.(t),
         onNewMaterial: () => this.floors?.markMaterialsDirty(),
@@ -2268,6 +2268,12 @@ export class Field25DScene implements PlazaSceneController {
       if (this.fishingCtrl.isBiting()) {
         this.clickTarget = null;
         this.fishingCtrl.handleLakeClick(this.selfActor.x, this.selfActor.z, { x: this.selfActor.x, z: this.selfActor.z });
+        return;
+      }
+      const boarding=this.floors?.pickBoat(this.raycaster);
+      if(boarding){
+        this.fishingCtrl.cancel();
+        this.walkTo(boarding.x,boarding.z);
         return;
       }
       // Water hidden behind walls, banks or decks falls through to walking.

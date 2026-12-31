@@ -12,11 +12,13 @@ const profile = {
   level: 30, gold: 1000, wheat: 9, lifeMaterials: { wheat_grain: 2, fresh_milk: 1, amber_carrot: 1, golden_butter: 1, salt: 1, amber_trout: 1, oak_log: 1 },
 };
 
+const starterStock = profile;
 test('one serving uses farm and ranch stock, never gathered wheat, gold or quick crafting', () => {
   for (const recipe of RESTAURANT_RECIPES) {
     const id = recipe.id;
-    const picks = fillPicks(profile, recipe);
+    const picks = fillPicks(starterStock, recipe);
     const cost = dishCost(recipe, picks)!;
+    const profile = { ...starterStock, lifeMaterials: Object.fromEntries(cost) };
     assert.equal(foodChange(profile,'buy',id,1,0), null);
     assert.equal(foodChange(profile,'cook',id,1,0), null);
     assert.equal(plateDish({ ...profile,foodStock:{ [id]: FOOD_STACK } }, id, picks), null);

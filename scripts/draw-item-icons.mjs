@@ -723,7 +723,61 @@ function grilledFish() {
   });
 }
 
+// Orchard fruit, caps, and plates. Shading is quantized by Sprite.
+function pantry(id) {
+  const s = new Sprite(SIZE,SIZE);
+  const oval = (p,x,y,w,h) => s.oval(p,x,y,w,h);
+  if (id==='potato') {
+    blob(s,BREAD,[[11,16,8],[17,12,7]]);
+    for(const [x,y] of [[10,11],[16,17],[19,10],[8,18]]) oval(BREAD,x,y,1.2,1);
+  } else if(id==='tomato'||id==='strawberry'){
+    blob(s,KOI_RED,id==='tomato'?[[10,15,8],[17,15,8],[14,17,8]]:[[9,12,6],[18,12,6],[14,16,7],[14,21,4]]);
+    if(id==='strawberry') for(const [x,y] of [[8,12],[17,12],[12,16],[19,16],[14,21]]) oval(AMBER,x,y,.9,1.2);
+    poly(s,LEAF,[[4,6],[12,6],[15,2],[16,6],[23,5],[18,8],[19,11],[14,9],[9,12],[10,8]],.82);
+  } else if(id==='star_jelly'){
+    for(let j=5;j<=22;j+=5) for(let i=12;i<24;i+=3) oval(VIOLET,j+Math.sin(i+j)*1.5,i,1.5,2);
+    oval(VIOLET,14,11,11,8);oval(ROSE,14,15,9,3); oval(CREAM,10,7,2,1);
+  } else if(id.endsWith('_cap')){
+    for(const [x,y,r] of [[10,11,8],[20,17,5]]){
+      oval(CREAM,x,y+6,r*.55,r);
+      oval(id==='milk_cap'?CREAM:BREAD,x,y,r,r*.74);
+      oval(POTATO,x,y+r*.45,r*.86,r*.22);
+    }
+  } else {
+    oval(id==='gratin'?BREAD:SILVER,14,17,12,8);
+    oval(CREAM,14,15,12,7);
+    if(id==='cake'){
+      for(const [y,p] of [[16,BREAD],[14,KOI_RED],[12,CREAM],[10,BREAD],[8,CREAM]]) oval(p,14,y,9,5);
+      for(const [x,y] of [[10,7],[17,6],[15,10]]) oval(KOI_RED,x,y,2.6,2.5);
+    } else if(id==='omelet'){
+      blob(s,AMBER,[[8,16,4],[12,14,6],[17,13,5],[21,14,3]]);
+      poly(s,KOI_RED,[[7,15],[13,11],[13,14],[19,10],[14,17],[12,14]],.8);
+    } else {
+      oval(BREAD,14,14,11,7);oval(id==='pizza'?KOI_RED:AMBER,14,13,10,6);
+      if(id==='pasta') for(let j=0;j<4;j++) oval(CREAM,13+j%2,15-j*2,9-j,2.5);
+      else for(const [x,y] of [[9,11],[16,10],[20,14],[12,16]]) oval(id==='pizza'?AMBER:FUR,x,y,3,2);
+      oval(LEAF,14,12,2,1.5);
+    }
+  }
+  return s;
+}
 const ICONS = {
+  mackerel:()=>fish(SILVER,FIN_BLUE,{deep:4.8,paint:()=>[[MOON,(x,y)=>y<12+Math.sin(x*2)*1.6]]}),
+  jack_fish:()=>fish(GLASS,AMBER,{deep:4,tail:-.3,paint:()=>[[FIN_BLUE,(x,y)=>y<13]]}),
+  red_bream:()=>fish(KOI_RED,BLUSH,{deep:7,finTall:4}),
+  tuna:()=>fish(SILVER,MOON,{deep:6,paint:()=>[[MOON,(x,y)=>y<14]]}),
+  moon_fish:()=>fish(GLASS,VIOLET,{len:8,deep:8,tailLen:4,finTall:4}),
+  star_jelly:()=>pantry('star_jelly'),
+  tomato:()=>pantry('tomato'),
+  potato:()=>pantry('potato'),
+  strawberry:()=>pantry('strawberry'),
+  brown_cap:()=>pantry('brown_cap'),
+  milk_cap:()=>pantry('milk_cap'),
+  food_pasta:()=>pantry('pasta'),
+  food_omelet:()=>pantry('omelet'),
+  food_pizza:()=>pantry('pizza'),
+  food_cake:()=>pantry('cake'),
+  food_gratin:()=>pantry('gratin'),
   copper_ore: copperOre, iron_ore: ironOre, salt, amber_quartz: amberQuartz, sun_crystal: sunCrystal,
   pine_log: () => log(PINE_BARK, PINE_END, { cy: 14, ry: 7.5, x0: 7, x1: 20.5, rings: 6, pith: 0.12 }),
   oak_log: () => log(OAK_BARK, OAK_END, { cy: 14, ry: 9.5, x0: 8.5, x1: 19, rings: 8, pith: 0.1 }),

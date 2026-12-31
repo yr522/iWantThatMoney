@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import {
-  castSpot, createFishingReelState, getFieldGroundY, isRareFishingCatch, rollFishingCatch, stepFishingReel,
+  floorIndexAt, castSpot, createFishingReelState, getFieldGroundY, isRareFishingCatch, rollFishingCatch, stepFishingReel,
   type FieldFishingConfig, type FieldMapDef, type FishingCatchRoll, type FishingReelState,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
@@ -381,7 +381,9 @@ export class FishingController {
   private reelIn(): void {
     if (this.state !== 'biting') return;
     if (this.o.mayFish && !this.o.mayFish()) return this.cancel(true);
-    const roll = rollFishingCatch(this.lifeLevel, this.o.cfg.enhanceStoneChance);
+    const layout = this.o.map.layout;
+    const sea = layout?.floors[floorIndexAt(layout, this.bobberX, this.bobberZ)]?.def.id === 'sea';
+    const roll = rollFishingCatch(this.lifeLevel, this.o.cfg.enhanceStoneChance, Math.random, sea);
     this.biteBadgeEl.style.display = 'none';
     this.triggerRing(this.bobberX, this.bobberZ);
     // Common fish come in at once; a rare or epic one has to be reeled in first.

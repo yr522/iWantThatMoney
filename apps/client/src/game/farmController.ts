@@ -29,7 +29,7 @@ export interface FarmControllerOptions {
   unitPlane: THREE.PlaneGeometry;
   overlayEl: HTMLElement;
   backend: FarmBackend;
-  host: Pick<FarmHost, 'getProfile'>;
+  host: Pick<FarmHost, 'getProfile'|'onSuccess'>;
   onNotice?: (text: string) => void;
   /** Called whenever a new material is created so FieldFloors can light it without per-frame traversal. */
   onNewMaterial?: () => void;
@@ -650,6 +650,7 @@ export class FarmController {
     try {
       const sent = action === 'buy' && this.state?.nextPlotPrice != null ? { ...body, expectedPrice: this.state.nextPlotPrice } : body;
       const result = await this.o.backend.act(action, sent);
+      this.o.host.onSuccess?.(action,result.harvest?.amount ?? 1);
       if (this.disposed) return false;
       this.mutationSeq++;
       if (this.state && result.myPlotCount !== undefined) {
@@ -1042,7 +1043,7 @@ export class FarmController {
         case 'tilled': {
           nodes.push(this.line(gradeText));
           const row = document.createElement('div');
-          row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+          row.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;';
           for (const id of PLANTABLE_FARM_CROP_IDS) {
             const c = FARM_CROPS[id];
             const b = this.btn(`${c.name} ${gold(farmingSeedPrice(id, farmingLevel))}`, 'sub', () => {

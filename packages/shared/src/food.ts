@@ -7,6 +7,7 @@ import type { CharacterProfile } from './types.js';
  * Each list runs from the most common to the rarest; that order decides what is picked first.
  */
 export const INGREDIENT_GROUPS = {
+  mushroom: { name: '버섯', ids: ['brown_cap', 'milk_cap'] },
   fish: { name: '생선', ids: ['silver_crucian', 'golden_carp', 'amber_trout', 'sun_koi'] },
   wood: { name: '목재', ids: ['pine_log', 'oak_log', 'sun_heartwood'] },
 } as const satisfies Record<string, { name: string; ids: readonly LifeMaterialId[] }>;
@@ -14,7 +15,7 @@ export type IngredientGroup = keyof typeof INGREDIENT_GROUPS;
 export type FishId = typeof INGREDIENT_GROUPS.fish.ids[number];
 export type WoodId = typeof INGREDIENT_GROUPS.wood.ids[number];
 /** What the cook chose for each open slot. */
-export interface IngredientPicks { fish?: FishId; wood?: WoodId }
+export interface IngredientPicks { fish?: FishId; wood?: WoodId; mushroom?: typeof INGREDIENT_GROUPS.mushroom.ids[number] }
 
 // Restaurant dishes are consumables with a postal appraisal, never stock for the shop or quick crafting.
 export const RESTAURANT_RECIPES = [
@@ -35,6 +36,36 @@ export const RESTAURANT_RECIPES = [
     description: '10분간 공격력 +6% · 치명타 +3%',
     atkBonusPct: 6, hpBonusPct: 0, critBonusPct: 3,
     ingredients: [['salt', 1]], choices: [['fish', 1], ['wood', 1]],
+  },
+  {
+    id: 'food_pasta', name: '크림 파스타', price: 200,
+    description: '10분간 공격력 +8% · 최대 체력 +5% · 치명타 +4%',
+    atkBonusPct: 8, hpBonusPct: 5, critBonusPct: 4,
+    ingredients: [['wheat_grain', 2], ['fresh_egg', 1], ['fresh_milk', 1], ['artisan_cheese', 1]], choices: [],
+  },
+  {
+    id: 'food_omelet', name: '오믈렛', price: 200,
+    description: '10분간 공격력 +5% · 최대 체력 +15%',
+    atkBonusPct: 5, hpBonusPct: 15, critBonusPct: 0,
+    ingredients: [['fresh_egg', 2], ['fresh_milk', 1], ['golden_butter', 1]], choices: [],
+  },
+  {
+    id: 'food_pizza', name: '토마토 치즈 피자', price: 200,
+    description: '10분간 공격력 +10% · 치명타 +4%',
+    atkBonusPct: 10, hpBonusPct: 0, critBonusPct: 4,
+    ingredients: [['wheat_grain', 2], ['tomato', 2], ['artisan_cheese', 1]], choices: [],
+  },
+  {
+    id: 'food_cake', name: '딸기 케이크', price: 200,
+    description: '10분간 최대 체력 +10% · 치명타 +7%',
+    atkBonusPct: 0, hpBonusPct: 10, critBonusPct: 7,
+    ingredients: [['wheat_grain', 2], ['fresh_egg', 2], ['fresh_milk', 1], ['strawberry', 3]], choices: [],
+  },
+  {
+    id: 'food_gratin', name: '버섯 감자 그라탕', price: 200,
+    description: '10분간 공격력 +6% · 최대 체력 +12% · 치명타 +2%',
+    atkBonusPct: 6, hpBonusPct: 12, critBonusPct: 2,
+    ingredients: [['potato', 2], ['fresh_milk', 1], ['artisan_cheese', 1]], choices: [['mushroom', 2]],
   },
 ] as const satisfies readonly {
   id: string; name: string; price: number; description: string;

@@ -83,7 +83,7 @@ const farm = lifeField({
   id: 'solaris_farm', name: '잔광 소셜 농장', version: 3, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.webp' }, fog: [28, 74],
   camera: { maxDist: 24, defaultDist: 15.5, pitchDeg: 36 },
 });
-const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });
+const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 4, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });
 
 const ranch = lifeField({
   id: 'solaris_ranch', name: '구름마루 목장', version: 1, layout: RANCH_LAYOUT, exit: { id: 'ranch-exit-gate', tex: './assets/maps/life-common/gate_ranch.webp' }, fog: [34, 88],

@@ -484,7 +484,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
   // Quest tracker: claimable first, then in progress; claimed quests drop out.
   const trackedQuests = useMemo(() => {
-    const rows = [...questsOfPeriod('daily'), ...questsOfPeriod('weekly')]
+    const rows = [...questsOfPeriod('daily',questState), ...questsOfPeriod('weekly')]
       .map((q) => {
         const p = questState.progress[q.id];
         const current = Math.min(q.target, p?.current ?? 0);

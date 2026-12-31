@@ -58,6 +58,18 @@ export const FARM_CROPS = {
     id: 'amber_carrot', name: '호박당근', seedPrice: 90, stages: 3, stageMs: 150_000, waterGraceMs: 8 * HOUR_MS,
     materialId: 'amber_carrot', baseYield: 2, lifeExp: 35, color: '#E57C3C',
   },
+  tomato: {
+    id: 'tomato', name: '토마토', seedPrice: 90, stages: 3, stageMs: 150_000, waterGraceMs: 8 * HOUR_MS,
+    materialId: 'tomato', baseYield: 2, lifeExp: 35, color: '#cd3f2e',
+  },
+  potato: {
+    id: 'potato', name: '감자', seedPrice: 45, stages: 3, stageMs: 110_000, waterGraceMs: 8 * HOUR_MS,
+    materialId: 'potato', baseYield: 2, lifeExp: 24, color: '#dba153',
+  },
+  strawberry: {
+    id: 'strawberry', name: '딸기', seedPrice: 165, stages: 3, stageMs: 240_000, waterGraceMs: 8 * HOUR_MS,
+    materialId: 'strawberry', baseYield: 2, lifeExp: 50, color: '#f74763',
+  },
   moon_berry: {
     id: 'moon_berry', name: '달빛 열매나무', seedPrice: 250, stages: 4, stageMs: 30 * MIN_MS, waterGraceMs: 12 * HOUR_MS,
     materialId: 'moon_berry', baseYield: 1, lifeExp: 60, color: '#7C93E8', disabled: true,

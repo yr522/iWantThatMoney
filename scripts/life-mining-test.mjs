@@ -197,7 +197,7 @@ check('the chances shown on the card match what the rolls really give', () => {
 });
 
 check('life material registry is well formed', () => {
-  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['acorn', 'amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'salt', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain']);
+  assert.deepEqual([...LIFE_MATERIAL_IDS].sort(), ['acorn', 'amber_carrot', 'amber_quartz', 'amber_sap', 'amber_trout', 'artisan_cheese', 'copper_ore', 'fresh_egg', 'fresh_milk', 'golden_butter', 'golden_carp', 'iron_ore', 'moon_berry', 'oak_log', 'pine_log', 'rabbit_fur', 'salt', 'sheep_wool', 'silver_crucian', 'sun_crystal', 'sun_heartwood', 'sun_koi', 'wheat_grain', 'tomato', 'potato', 'strawberry', 'brown_cap', 'milk_cap', 'mackerel', 'jack_fish', 'red_bream', 'tuna', 'moon_fish', 'star_jelly'].sort());
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -376,13 +376,13 @@ const lumber = FIELD_MAPS.solaris_lumber;
 const TREE_TIERS = ['pine_tree', 'oak_tree', 'sunwood_tree'];
 const ORE_TIER_IDS = ['copper_vein', 'salt_vein', 'iron_vein', 'quartz_vein'];
 
-check('LIFE_MATERIALS holds 5 mining + 5 logging + 3 farming + 4 fishing + 6 ranch materials', () => {
-  assert.equal(LIFE_MATERIAL_IDS.length, 23);
+check('LIFE_MATERIALS holds 5 mining + 7 logging + 6 farming + 10 fishing + 6 ranch materials', () => {
+  assert.equal(LIFE_MATERIAL_IDS.length, 34);
   assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '목축').length, 6);
-  assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 3);
+  assert.equal(LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === '농사').length, 6);
   const byKind = (k) => LIFE_MATERIAL_IDS.filter((id) => LIFE_MATERIALS[id].kind === k);
   assert.equal(byKind('채광').length, 5);
-  assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'acorn', 'sun_heartwood']);
+  assert.deepEqual(byKind('벌목'), ['pine_log', 'oak_log', 'amber_sap', 'brown_cap', 'milk_cap', 'acorn', 'sun_heartwood']);
   for (const id of LIFE_MATERIAL_IDS) {
     assert.equal(LIFE_MATERIALS[id].id, id);
     assert.ok(RARITIES.has(LIFE_MATERIALS[id].rarity));
@@ -392,7 +392,7 @@ check('LIFE_MATERIALS holds 5 mining + 5 logging + 3 farming + 4 fishing + 6 ran
 
 check('LOGGING_TREES and GATHER_NODES are consistent', () => {
   assert.deepEqual(Object.keys(LOGGING_TREES), TREE_TIERS);
-  assert.equal(Object.keys(GATHER_NODES).length, 7);
+  assert.equal(Object.keys(GATHER_NODES).length, 9);
   for (const t of TREE_TIERS) {
     const d = GATHER_NODES[t];
     assert.equal(d.id, t);
@@ -409,10 +409,10 @@ check('LOGGING_TREES and GATHER_NODES are consistent', () => {
   assert.deepEqual([30, 50, 75], TREE_TIERS.map((t) => LOGGING_TREES[t].maxHp));
 });
 
-check('logging rolls only tree tiers and mining rolls only ore tiers', () => {
+check('logging rolls only tree or mushroom tiers and mining rolls only ore tiers', () => {
   const rng = seeded(7);
   for (let i = 0; i < 3000; i++) {
-    assert.ok(TREE_TIERS.includes(rollGatherNodeTier('logging', 1 + (i % 30), rng)));
+    assert.ok([...TREE_TIERS,'brown_cap','milk_cap'].includes(rollGatherNodeTier('logging', 1 + (i % 30), rng)));
     assert.ok(ORE_TIER_IDS.includes(rollGatherNodeTier('mining', 1 + (i % 30), rng)));
   }
 });
@@ -427,7 +427,7 @@ check('solaris_lumber fills its map with standing offsets across 500 seeded runs
       assert.ok(inside.length <= zone.max, `seed ${seed}: a zone is overfull`);
     }
     for (const n of nodes) {
-      assert.ok(TREE_TIERS.includes(n.tier), `seed ${seed}: ${n.tier}`);
+      assert.ok([...TREE_TIERS,'brown_cap','milk_cap'].includes(n.tier), `seed ${seed}: ${n.tier}`);
       assert.ok(n.id.startsWith('tree_'));
       assert.equal(n.maxHp, GATHER_NODES[n.tier].maxHp);
       assert.ok(findStandingPointForNodeWorld(lumber, n.xWorld, n.zWorld), `seed ${seed}: no standing point`);

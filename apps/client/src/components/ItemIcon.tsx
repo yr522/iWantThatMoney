@@ -11,6 +11,7 @@ const DRAWN = [
   'rabbit_fur', 'sheep_wool', 'fresh_milk', 'fresh_egg',
   'herbs', 'wheat', 'berries', 'stones', 'shards',
   'food_milk_bread', 'food_carrot_stew', 'food_croissant', 'food_herbtea', 'food_stew', 'food_grilled_fish',
+  'tomato', 'potato', 'strawberry', 'brown_cap', 'milk_cap', 'mackerel', 'jack_fish', 'red_bream', 'tuna', 'moon_fish', 'star_jelly', 'food_pasta', 'food_omelet', 'food_pizza', 'food_cake', 'food_gratin',
   'paper',
 ] as const;
 

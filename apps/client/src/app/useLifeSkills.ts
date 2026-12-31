@@ -1,11 +1,11 @@
 import { useRef } from 'react';
-import { LIFE_MATERIAL_MAX_STACK, gainLicenseExp, getLifeLicenses, LIFE_SKILLS, type LifeLicenses, type LifeSkillId } from '@moratorium/shared';
+import { LIFE_MATERIALS, LIFE_MATERIAL_MAX_STACK, gainLicenseExp, getLifeLicenses, LIFE_SKILLS, type LifeLicenses, type LifeSkillId } from '@moratorium/shared';
 import type { MineLootReward } from '../game/mineController';
 import { audioManager } from '../game/audioManager';
 import type { GameCore } from './core';
 
 /** What gathering earns: materials, enhancement stones and licence EXP. */
-export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
+export function useLifeSkills({ profile, setProfile, addNotice, reportQuest }: GameCore) {
   // Latest life progress, mutated synchronously so rapid EXP gains never read a stale render.
   const lifeRef = useRef<LifeLicenses>(getLifeLicenses({}));
   const lifeMatsRef = useRef<Record<string, number>>({});
@@ -29,6 +29,14 @@ export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
     const credited = Math.max(0, Math.min(reward.amount, LIFE_MATERIAL_MAX_STACK - have));
     const capped = credited < reward.amount;
     if (credited > 0) {
+      const kind=LIFE_MATERIALS[id].kind;
+      if(kind==='채광')reportQuest('ore',credited);
+      if(id==='pine_log'||id==='oak_log')reportQuest('logs',credited);
+      if(id==='milk_cap'||id==='brown_cap')reportQuest('caps',credited);
+      if(kind==='낚시'){
+        reportQuest('fish',credited);
+        reportQuest(['silver_crucian','golden_carp','amber_trout','sun_koi'].includes(id)?'lake':'sea',credited);
+      }
       lifeMatsRef.current = { ...lifeMatsRef.current, [id]: have + credited };
       setProfile((prev) => {
         if (!prev) return prev;
@@ -41,6 +49,8 @@ export function useLifeSkills({ profile, setProfile, addNotice }: GameCore) {
   };
 
   const handleLifeExp = (skill: LifeSkillId, gainExp: number) => {
+    if(skill==='mining')reportQuest('vein');
+    if(skill==='logging'&&gainExp>6)reportQuest('trees');
     const { licenses, result } = gainLicenseExp(lifeRef.current, skill, gainExp);
     lifeRef.current = licenses;
     if (result.leveledUp) {

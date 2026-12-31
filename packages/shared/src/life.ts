@@ -118,6 +118,17 @@ export const LIFE_MATERIALS = {
   pine_log: { id: 'pine_log', name: '소나무 원목', rarity: 'common', color: '#B6834D', kind: '벌목', desc: '벌목장의 소나무에서 베어낸 기본 목재입니다.' },
   oak_log: { id: 'oak_log', name: '참나무 원목', rarity: 'uncommon', color: '#8A5B36', kind: '벌목', desc: '단단한 참나무에서 얻은 튼튼한 목재입니다.' },
   amber_sap: { id: 'amber_sap', name: '잔광 수액', rarity: 'rare', color: '#E3A43B', kind: '벌목', desc: '고목의 수피에서 채취한 황금빛 수액입니다.' },
+  tomato: { id: 'tomato', name: '토마토', rarity: 'uncommon', color: '#cd3f2e', kind: '농사', desc: '농장에서 기른 토마토.' },
+  potato: { id: 'potato', name: '감자', rarity: 'common', color: '#dba153', kind: '농사', desc: '농장에서 기른 감자.' },
+  strawberry: { id: 'strawberry', name: '딸기', rarity: 'rare', color: '#f74763', kind: '농사', desc: '농장에서 기른 딸기.' },
+  brown_cap: { id: 'brown_cap', name: '갈색송이', rarity: 'common', color: '#a5633a', kind: '벌목', desc: '벌목장 나무 그늘에서 채집한 갈색송이.' },
+  milk_cap: { id: 'milk_cap', name: '우윳빛 버섯', rarity: 'uncommon', color: '#ffebc4', kind: '벌목', desc: '벌목장 나무 그늘에서 채집한 우윳빛 버섯.' },
+  mackerel: { id: 'mackerel', name: '줄무늬 고등어', rarity: 'common', color: '#599dc9', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 줄무늬 고등어.' },
+  jack_fish: { id: 'jack_fish', name: '푸른 전갱이', rarity: 'common', color: '#41bbc9', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 푸른 전갱이.' },
+  red_bream: { id: 'red_bream', name: '붉은 도미', rarity: 'uncommon', color: '#fb8076', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 붉은 도미.' },
+  tuna: { id: 'tuna', name: '은빛 참치', rarity: 'rare', color: '#567cc8', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 은빛 참치.' },
+  moon_fish: { id: 'moon_fish', name: '달빛 개복치', rarity: 'epic', color: '#adabfe', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 달빛 개복치.' },
+  star_jelly: { id: 'star_jelly', name: '유리별 해파리', rarity: 'epic', color: '#e593ff', kind: '낚시', desc: '솔라리스 연안에서 건져 올린 유리별 해파리.' },
   acorn: { id: 'acorn', name: '도토리', rarity: 'common', color: '#8C5A2B', kind: '벌목', desc: '벌목장의 참나무에서 떨어지는 통통한 도토리입니다. 다람쥐가 무척 좋아합니다.' },
   sun_heartwood: { id: 'sun_heartwood', name: '태양 심재', rarity: 'epic', color: '#D96B52', kind: '벌목', desc: '오래된 잔광 고목 깊은 곳에서 드물게 나오는 심재입니다.' },
   wheat_grain: { id: 'wheat_grain', name: '황금 밀알', rarity: 'common', color: '#E3B94E', kind: '농사', desc: '농장에서 키운 햇밀에서 털어 낸 황금빛 낟알입니다.' },
@@ -135,6 +146,12 @@ export const LIFE_MATERIALS = {
   golden_butter: { id: 'golden_butter', name: '황금 버터', rarity: 'epic', color: '#FFD95A', kind: '목축', desc: '치즈 단계를 넘어 오래 저어 완성한 진하고 부드러운 황금빛 버터입니다.' },
 } as const satisfies Record<string, LifeMaterialDef>;
 
+/** One item at a time. Sea fish and lake fish with the same rarity fetch the same price. */
+export const PRODUCE_PRICES:Partial<Record<keyof typeof LIFE_MATERIALS,number>>={
+  tomato:20,potato:10,strawberry:35,brown_cap:3,milk_cap:6,
+  silver_crucian:3,golden_carp:6,amber_trout:12,sun_koi:24,
+  mackerel:3,jack_fish:3,red_bream:6,tuna:12,moon_fish:24,star_jelly:24,
+};
 export type LifeMaterialId = keyof typeof LIFE_MATERIALS;
 export const LIFE_MATERIAL_IDS = Object.keys(LIFE_MATERIALS) as LifeMaterialId[];
 
@@ -239,7 +256,7 @@ export interface GatherExtraDrop {
 }
 
 export type LoggingTreeTier = 'pine_tree' | 'oak_tree' | 'sunwood_tree';
-export type GatherNodeTier = OreVeinTier | LoggingTreeTier;
+export type GatherNodeTier = OreVeinTier | LoggingTreeTier | 'brown_cap' | 'milk_cap';
 
 /** Canonical gather node definition shared by mining veins and logging trees. */
 export interface GatherNodeDef extends Omit<OreVeinDef, 'id'> {
@@ -302,9 +319,18 @@ export const GATHER_NODES: Record<GatherNodeTier, GatherNodeDef> = {
   iron_vein: miningNode('iron_vein', 8, 1.8),
   quartz_vein: miningNode('quartz_vein', 12, 1.95),
   ...LOGGING_TREES,
+  brown_cap: mushroomNode('brown_cap', 14),
+  milk_cap: mushroomNode('milk_cap', 6),
 };
 
-const TIERS_BY_ACTIVITY: Record<GatherActivity, readonly GatherNodeTier[]> = { mining: ORE_TIERS, logging: LOGGING_TIERS };
+function mushroomNode(id: 'brown_cap' | 'milk_cap', baseWeight: number): GatherNodeDef {
+  const { name, color } = LIFE_MATERIALS[id];
+  return { id, name, color, activity: 'logging', primaryMat: id, maxHp: 1, swingIntervalSec: 0.65,
+    lifeExp: 6, minDrops: 2, maxDrops: 2, bonusChance: 0, enhanceStoneChance: 0,
+    baseWeight, levelShift: 0, heightWorld: 1.1 };
+}
+
+const TIERS_BY_ACTIVITY: Record<GatherActivity, readonly GatherNodeTier[]> = { mining: ORE_TIERS, logging: ['brown_cap', 'milk_cap', ...LOGGING_TIERS] };
 
 export interface GatherNodeState {
   id: string;
@@ -613,10 +639,15 @@ export interface FishingCatchRoll {
 }
 
 /** Weighted fish catch roll; higher life levels gently favor rarer fish. */
+const SEA_VARIANTS = {
+  silver_crucian: ['mackerel','jack_fish'], golden_carp: ['red_bream'], amber_trout: ['tuna'], sun_koi: ['moon_fish','star_jelly'],
+} as const;
+
 export function rollFishingCatch(
   lifeLevel: number,
   enhanceStoneChance = 0.05,
   rng: () => number = Math.random,
+  sea = false,
 ): FishingCatchRoll {
   const chances = tierChances(FISHING_TIERS.map((tier) => FISHING_CATCHES[tier]), lifeLevel);
   let roll = rng();
@@ -628,11 +659,11 @@ export function rollFishingCatch(
       break;
     }
   }
+  const variants = SEA_VARIANTS[picked.id];
+  const materialId = sea ? variants[Math.floor(rng() * variants.length)] : picked.materialId;
+  const { name, rarity, color } = LIFE_MATERIALS[materialId];
   return {
-    materialId: picked.materialId,
-    name: picked.name,
-    rarity: picked.rarity,
-    color: picked.color,
+    materialId, name, rarity, color,
     lifeExp: picked.lifeExp,
     enhanceStone: enhanceStoneChance > 0 && rng() < enhanceStoneChance,
   };

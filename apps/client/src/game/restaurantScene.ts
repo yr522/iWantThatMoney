@@ -1,3 +1,4 @@
+import { FeastTable } from './feastTable';
 import * as THREE from 'three';
 import { floating, ingredient, split, pieceGeometry, softPiece, type Piece } from './kitchenCuts';
 import { carrotSkin, herbs, paintSoup, soupSwell, sunkenGlow } from './kitchenSoup';
@@ -389,6 +390,7 @@ export class RestaurantScene extends KitchenScene {
     this.pieces=[];
   }
   override dispose() {
+    this.table.dispose();
     this.clearCuts();
     super.dispose();
   }
@@ -583,8 +585,41 @@ export class RestaurantScene extends KitchenScene {
     if (before<rest && t>=rest) this.onLand?.(2);
   }
 
+  private readonly table = new FeastTable();
+  private readonly serving = this.board();
+  private readonly hearth = this.oven.clone();
+  mealPoint(x:number,y:number){
+    this.aim(x,y);
+    return this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-.82),new V());
+  }
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
     const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread', grilled = s.dish === 'food_grilled_fish';
+    const group=this.table.group;
+    if(!group.parent)this.scene.add(group,this.serving,this.hearth);
+    const roast=work&&!s.ready&&s.phase==='roast';
+    this.hearth.visible=roast;
+    this.serving.visible=s.feast&&!roast;
+    group.visible=s.feast;
+    if(s.feast){
+      this.bench.visible=this.breadPlate.visible=this.soupPlate.visible=this.fishPlate.visible=false;
+      if(this.hand)this.hand.visible=false;
+      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.slicingMeal||['pipe','decorate','spread','layer'].includes(s.phase)?SHOTS.top:prep,dt);
+      this.serving.position.x=preview&&!this.stacked.matches?-1.32:0;
+      group.position.set(this.serving.position.x,mode==='done'?Math.max(0,1-this.shown*4)**2*1.7:0,roast?1.8*(1-(s.heating?Math.min(1,s.elapsed*2):0)):0);
+      if(mode==='done'){
+        if(this.shown<.25&&this.shown+dt>=.25)this.onLand?.(1);
+        this.shown+=dt;
+      }else this.shown=0;
+      // The food stays rigid. Only its vertical position rebounds.
+      if(mode==='done'&&this.shown>.25)group.position.y=.11*Math.max(0,Math.sin(Math.min(1,(this.shown-.25)/.22)*Math.PI));
+      this.table.draw(s,preview,time);
+      this.fireLight.intensity=s.heating?2+Math.sin(time*12)*.3:0;
+      this.fireLight.position.set(0,.67,1.2);
+      this.steam(time,s.heating?.5+s.burn:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,1.1,0,0,this.scene,s.heating?s.burn:0);
+      this.showStars(dt);
+      this.renderer.render(this.scene,this.camera);
+      return;
+    }
     const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView : s.phase === 'grill' ? grillView :
       s.slicing || s.phase === 'clean' ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
     this.moveCamera(shot,dt);

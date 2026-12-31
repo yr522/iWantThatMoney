@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, PET_TIMID_METRES_PER_BOND, pickPetTemperament, strokePetState, walkPetState, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  PRODUCE_PRICES, isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, PET_TIMID_METRES_PER_BOND, pickPetTemperament, strokePetState, walkPetState, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -187,7 +187,7 @@ function GameApp({ online }: AppProps) {
   const { chats, setChats, addNotice } = useChatLog(online?.notices);
   const megaphone = useMegaphone();
   const board = useNotices(session);
-  const { questProgress, setQuestProgress, questRef, reportQuest, claimableQuests } = useQuestLog(online);
+  const { questNow, questProgress, setQuestProgress, questRef, reportQuest, claimableQuests } = useQuestLog(online, profile?.id || 'local', !!profile?.pets?.length);
 
   // Modals & UI state
   const windows = useWindowStack();
@@ -379,6 +379,7 @@ function GameApp({ online }: AppProps) {
       shown = { gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, bondLevel: out.pet.bondLevel };
     }
     if (profileRef.current?.pets?.[0]?.id === petId) plazaSceneRef.current?.playPetFed?.(profileRef.current.id);
+    reportQuest('petMeal');
     return shown;
   };
   /** Our pet was rubbed to the end; the server says whether it counts (once every two hours). */
@@ -393,6 +394,7 @@ function GameApp({ online }: AppProps) {
       if (!out) return;
       const { pet, bondGained, leveledUp } = out;
       const wasTop = profileRef.current?.pets?.find((p) => p.id === petId)?.bondLevel === PET_BOND_MAX_LEVEL;
+      reportQuest('stroke');
       keepNewerPet(pet);
       if (profileRef.current) plazaSceneRef.current?.playPetFed?.(profileRef.current.id, true);
       addNotice(`${pet.name} 쓰다듬기 완료!${wasTop ? '' : ` 친밀도 +${bondGained}`}${leveledUp ? ` · 레벨 업! Lv.${pet.bondLevel}` : ''}`);
@@ -462,7 +464,7 @@ function GameApp({ online }: AppProps) {
   /** After a farm write on the private server: the server's character replaces the local one (letters stay local). */
   const applyFarmOutcome = (r: FarmOutcome) => {
     setProfile((prev) => (prev ? { ...prev, ...r.profile, letters: prev.letters } : prev));
-    if (r.quests) setQuestProgress(parseQuestState(r.quests));
+    if (r.quests) setQuestProgress(parseQuestState(r.quests,questNow()));
   };
 
   const viewportMetrics = useStage(screen, { outerShellRef, stageFrameRef }, (width, height) => {
@@ -678,6 +680,7 @@ function GameApp({ online }: AppProps) {
       : undefined,
     farm: {
       mayAct: () => mayDo('farm'),
+      onSuccess:(action,qty)=>{if(action==='plant'||action==='water'||action==='harvest')reportQuest(action,qty)},
       remote: session
         ? {
             fetchState: () => session.farmState(),
@@ -954,10 +957,11 @@ function GameApp({ online }: AppProps) {
   /** Returns true only when the reward was actually paid (the ledger plays its signature/seal on true). */
   const handleClaimQuest = (questId: string): boolean => {
     if (!mayDo('claimReward')) return false;
-    const def = getQuestDef(questId);
+    const current = rolloverQuestState(questRef.current, questNow(), !!profile?.pets?.length);
+    const def = getQuestDef(questId, current);
     if (!def) return false;
     // Roll over first (expired quests cannot pay) and use the ref so double invocations cannot both pass
-    const claimed = claimQuestEntry(rolloverQuestState(questRef.current), questId);
+    const claimed = claimQuestEntry(current, questId);
     if (!claimed) return false;
     questRef.current = claimed;
     setQuestProgress(claimed);
@@ -1384,6 +1388,14 @@ function GameApp({ online }: AppProps) {
           <WindowScope key={tab} id={tab}>
           <InventoryModal
             initialTab={tab}
+            onSellProduce={id=>{
+              const price=PRODUCE_PRICES[id];
+              if(!price||!mayDo('sellGear'))return;
+              act(p=>{
+                const n=p.lifeMaterials?.[id]??0;
+                return n<1?null:{...p,gold:p.gold+price,lifeMaterials:{...p.lifeMaterials,[id]:n-1}};
+              });
+            }}
             onEat={(id, qty, replace) => handleMeal('eat', id, qty, replace)}
             onWear={appearance => handleSaveWardrobe(appearance, false)}
             onLook={(slot, appearance) => {
@@ -1414,6 +1426,8 @@ function GameApp({ online }: AppProps) {
           finish={(id, picks) => {
             if (!mayDo('craft') || !act(p => plateDish(p, id, picks))) return false;
             reportQuest('cook');
+            if(id==='food_milk_bread')reportQuest('bread');
+            if(['food_omelet','food_cake','food_pasta'].includes(id))reportQuest('eggDish');
             return true;
           }}
         />

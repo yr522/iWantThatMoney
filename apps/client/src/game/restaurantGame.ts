@@ -1,13 +1,49 @@
 import type { IngredientPicks, RestaurantRecipe } from '@moratorium/shared';
 
 export type DishId = RestaurantRecipe['id'];
+export const FEAST = {
+  food_pasta:['egg','roll','noodle','boil','milk','grate','mix','twirl'],
+  food_omelet:['eggs','milk','whisk','melt','pan','fry','fold'],
+  food_pizza:['roll','tomatoes','crush','spread','grate','roast','slice'],
+  food_cake:['eggs','whisk','mould','roast','cream','ice','pipe','berries','decorate'],
+  food_gratin:['potatoes','caps','layer','milk','grate','roast'],
+} as const;
 export const STEPS = {
+  ...FEAST,
   food_milk_bread: ['pour', 'knead', 'score', 'bake'],
   food_carrot_stew: ['cut', 'butter', 'add', 'season', 'stir', 'simmer'],
   food_grilled_fish: ['clean', 'salt', 'grill'],
 } as const;
 export type Step = typeof STEPS[DishId][number];
 export const directions = {
+  egg:['달걀 깨기','달걀을 눌러 밀가루에 깨뜨리세요.',1],
+  eggs:['달걀 깨기','달걀을 하나씩 톡톡 깨뜨리세요.',2],
+  milk:['우유 붓기','단지를 그릇 가운데로 끌어오세요.',1],
+  roll:['반죽 밀기','밀대를 앞뒤로 움직여 고르게 펴세요.',6],
+  noodle:['면 썰기','원하는 간격으로 세로로 그어 면을 썰어 주세요.',3],
+  boil:['면 삶기','솥에 넣고 금빛 칸에서 건져 주세요.',1],
+  grate:['치즈 갈기','치즈를 강판에 문질러 고루 뿌려 주세요.',10],
+  mix:['소스 섞기','나무 주걱으로 면과 크림을 버무려 주세요.',8],
+  twirl:['면 담기','나무 포크를 돌려 면을 감아 주세요.',6],
+  whisk:['풀어 주기','잔가지 거품기로 골고루 저으세요.',8],
+  melt:['버터 녹이기','팬에 버터를 문질러 녹이세요.',5],
+  pan:['달걀물 붓기','사발을 팬 가운데로 끌어오세요.',1],
+  fry:['약불에 익히기','금빛 칸에서 불을 끄세요.',1],
+  fold:['오믈렛 접기','나무 뒤집개로 가장자리부터 밀어 접으세요.',4],
+  tomatoes:['토마토 썰기','칼을 그어 토마토를 썰어 주세요.',3],
+  crush:['소스 만들기','절굿공이로 토마토를 으깨세요.',5],
+  spread:['소스 바르기','국자로 도우 위에 소스를 펼치세요.',10],
+  roast:['화덕 굽기','금빛 칸에 닿으면 꺼내세요.',1],
+  slice:['피자 자르기','원하는 방향으로 그어서 자른 뒤 다음을 누르세요.',1],
+  mould:['틀에 붓기','반죽 사발을 틀 위로 끌어오세요.',1],
+  cream:['크림 올리기','우유에서 걷은 크림을 단단해질 때까지 저으세요.',10],
+  ice:['크림 펴기','납작한 나무 주걱으로 크림을 펴세요.',8],
+  pipe:['크림 짜기','천 주머니로 원하는 곳을 눌러 장식하세요.',3],
+  berries:['딸기 썰기','원하는 위치에 칼을 그어 주세요.',2],
+  decorate:['딸기 올리기','케이크 위 원하는 자리를 눌러 장식하세요.',3],
+  potatoes:['감자 썰기','감자를 얇게 썰어 주세요.',4],
+  caps:['버섯 손질','버섯을 먹기 좋게 썰어 주세요.',2],
+  layer:['겹쳐 담기','질그릇에 감자와 버섯을 차례로 놓으세요.',6],
   pour: ['우유 붓기', '우유 단지를 밀가루 위로 끌어 붓는 동안 잡아 주세요.', 1],
   knead: ['반죽하기', '반죽을 꾹꾹 눌러 한 덩이로 뭉쳐 주세요.', 5],
   score: ['칼집 내기', '원하는 길이와 방향으로 쓱 그어 주세요.', 0],
@@ -23,7 +59,7 @@ export const directions = {
   grill: ['굽기', '금빛 칸에 닿으면 뒤집어 주세요.', 1],
 } as const;
 export const GOLD = [0.58, 0.88] as const;
-export const cookingHeat = (p: Step) => p === 'bake' || p === 'simmer' || p === 'grill';
+export const cookingHeat = (p: Step) => p === 'roast' || p === 'boil' || p === 'fry' || p === 'bake' || p === 'simmer' || p === 'grill';
 export const TAU = 2 * Math.PI;
 
 /** The salt shaker: where it stands, where it tips salt, and how far it turns when tipped. */
@@ -104,9 +140,12 @@ export class Cooking {
     return this.phase==='simmer' ? 0.35+0.65*Math.min(1,this.cooked/GOLD[0]) : 0;
   }
   get slicing() { return this.part >= 0; }
-  get canNext() { return (this.cutting || this.seasoning) && !this.transition; }
+  get canNext() {
+    if(this.feast) return !this.locked && !cookingHeat(this.phase) && this.count>=this.target;
+    return (this.cutting || this.seasoning) && !this.transition; }
   next() {
     if (!this.canNext) return;
+    if(this.feast){ this.advanceMeal(); return; }
     if (this.seasoning) this.releaseShaker();
     this.transition = 0.32;
   }
@@ -244,6 +283,7 @@ export class Cooking {
   }
   get burn() { return Math.max(0,(this.heat-GOLD[1])/(1-GOLD[1])); }
   get bakeResult() {
+    if(this.feast)return this.heat<GOLD[0]?'조금 일찍 꺼냈어요.':this.burn>0?'조금 탔어요.':'알맞게 익었어요!';
     if (this.phase==='grill') {
       const sides=this.toast, many=(n:number)=>n===2?'앞뒤가 모두':'한쪽이';
       const [raw,char,scorched]=[(h:number)=>h<GOLD[0],(h:number)=>h===1,(h:number)=>h>GOLD[1]].map(f=>sides.filter(f).length);
@@ -290,13 +330,54 @@ export class Cooking {
   private transition = 0;
 
   constructor(readonly dish: DishId, readonly picks: IngredientPicks = {}) {}
+  get feast(){return this.dish in FEAST}
+  readonly strokes:Partial<Record<Step,Stroke[]>>={};
+  get slicingMeal(){return ['noodle','tomatoes','potatoes','caps','berries','slice'].includes(this.phase)}
+  get tipping(){return ['milk','pan','mould'].includes(this.phase)}
+  private advanceMeal(){
+    this.heating=false;
+    this.pulse=this.elapsed=0;
+    if(this.index+1===STEPS[this.dish].length)this.ready=true;
+    else {this.index++;this.count=0;}
+  }
+  private prepare(at?:Stroke){
+    if(cookingHeat(this.phase)){
+      if(this.waiting)return false;
+      if(this.heating)this.advanceMeal();
+      else {this.heating=true;this.elapsed=this.heat=0}
+      return true;
+    }
+    const pts=this.strokes[this.phase]??=[];
+    if((this.tipping||this.phase==='egg'||this.phase==='eggs')&&pts.length>=this.target)return false;
+    const garnish=this.phase==='pipe'||this.phase==='decorate';
+    const angle=garnish?TAU*pts.length/this.target:2.4*pts.length;
+    const r=garnish?(this.phase==='pipe'?1.08:.58):1.3*Math.sqrt((pts.length%10+1)/11);
+    const x=this.slicingMeal && pts.length<this.target
+      ? 1.35*(2*(pts.length+1)/(this.target+1)-1) : Math.sin(angle)*r;
+    const z=this.slicingMeal?0:Math.cos(angle)*r;
+    const stroke=at??(this.phase==='slice'
+      ? {a:{x:-Math.cos(angle),z:-Math.sin(angle)},b:{x:Math.cos(angle),z:Math.sin(angle)}}
+      : {a:{x,z:z-.95},b:{x,z:this.slicingMeal?z+.95:z}});
+    if(this.slicingMeal && Math.hypot(stroke.a.x-stroke.b.x,stroke.a.z-stroke.b.z)<.25)return false;
+    // Keep a bounded set of marks even if a pointer is held for minutes.
+    if(pts.length>=96)pts.shift();
+    pts.push(stroke);
+    this.count=pts.length;
+    this.cursor=stroke.b;
+    this.pulse=1;
+    return true;
+  }
   get phase() { return STEPS[this.dish][this.index]; }
   get target() { return directions[this.phase][2]; }
-  get locked() { return this.ready || this.pouring >= 0 || this.transition > 0 || this.pulse > 0.66; }
+  get locked() { return this.ready || (!this.feast && this.pulse > 0.66) || this.pouring >= 0 || this.transition > 0; }
 
   tick(seconds: number) {
     this.elapsed += seconds;
     this.pulse = Math.max(0, this.pulse - seconds * 3);
+    if(this.feast){
+      if(this.heating&&!this.waiting)this.heat=Math.min(1,this.heat+seconds*.16);
+      return;
+    }
     if (this.seasoning) this.season(seconds);
     if (this.phase === 'pour') {
       const flow = this.drag ? Math.max(0,1-Math.abs(this.drag.x)/1.48) : 0;
@@ -332,6 +413,7 @@ export class Cooking {
 
   /** One deliberate press, knife stroke, or keyboard action. */
   press(at?: Stroke) {
+    if(this.feast)return !this.locked && this.prepare(at);
     if (this.locked) return false;
     if (this.loading) {
       this.drag = {side:this.poured[0]?1:0,x:0,lift:1};

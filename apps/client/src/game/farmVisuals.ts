@@ -306,7 +306,30 @@ function drawCrop(kind: CropKind, cropId: string, stage: number): THREE.CanvasTe
     }
     spots.forEach(([x, y], i) => {
       const size = growth * [1, 0.93, 0.83, 0.88, 0.73][i];
-      if (tree) {
+      if (['tomato','potato','strawberry'].includes(cropId)) {
+        const vine = cropId === 'tomato', tuber = cropId === 'potato';
+        const h = Math.round((vine ? 39 : 24)*size*(1-sag*.6));
+        const skin: Palette = tuber ? ['#723e25','#ac6026','#d79841','#f5bd64','#fff1aa'] :
+          ['#771634','#b51f30',vine?'#ed4523':'#ed3157','#ff8151','#ffd58e'];
+        shoot(ctx,green,x,y,0,-h,2,2);
+        for(const side of [-1,1]){
+          for (let j=0;j<3;j++){
+            const dy=y-Math.round(h*(.4+j*.25));
+            oval(ctx,green,x+side*(3+j),dy,Math.ceil(6*size),Math.ceil(4*size));
+          }
+          const fx=x+side*4,fy=tuber ? y-2 : y-Math.round(h*(side===1?.45:.75));
+          if(ripe || (!dead && !sprout && !tuber)){
+            const flower=!ripe&&!vine;
+            oval(ctx,ripe?skin:green,fx,fy,ripe?5:3,ripe?4:3);
+            if(flower) {rect(ctx,'#fff6de',fx-2,fy-2,5,4);rect(ctx,'#ffc240',fx,fy,2,2)}
+            if(ripe&&!vine&&!tuber){
+              oval(ctx,skin,fx,fy+3,3,3);
+              for(const dx of [-2,0,2]) rect(ctx,'#ffe287',fx+dx,fy+1+(dx===0?2:0),1,1);
+            }
+            if(ripe&&!tuber) rect(ctx,green[3],fx-2,fy-4,5,2);
+          }
+        }
+      } else if (tree) {
         const wood = dead ? dry : bark;
         const trunk = Math.round(31 * growth * (1 - sag * 0.46));
         shoot(ctx, wood, x, y - 1, -4, -trunk, 2, sprout ? 1 : 3);

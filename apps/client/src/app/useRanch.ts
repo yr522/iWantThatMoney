@@ -24,7 +24,7 @@ interface RanchParts {
 const clock = (at: number) => new Date(at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
 
 /** The shared ranch (docs/35-ranch-design.md): what the server tells, what the player does there, and what it earns. */
-export function useRanch({ session, profile, profileRef, setProfile, mayDo, addNotice }: GameCore, { activeFieldId, netRef, plazaSceneRef, handleLifeExp }: RanchParts) {
+export function useRanch({ session, profile, profileRef, setProfile, mayDo, addNotice, reportQuest }: GameCore, { activeFieldId, netRef, plazaSceneRef, handleLifeExp }: RanchParts) {
   const mirror = useMemo(() => new RanchMirror(), []);
   const [hud, setHud] = useState<RanchHudSnapshot | null>(null);
   const [keeperOpen, setKeeperOpen] = useState(false);
@@ -42,6 +42,11 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
   const credit = (gain: RanchGain) => {
     const { gold = 0, exp = 0 } = gain;
     const materials = Object.entries(ranchGainMaterials(gain)).filter(([, n]) => n) as [LifeMaterialId, number][];
+    for(const [id,n] of materials)if(n>0){
+      if(id==='fresh_egg')reportQuest('egg',n);
+      if(id==='fresh_milk')reportQuest('milk',n);
+      if(id==='artisan_cheese'||id==='golden_butter')reportQuest('dairy',n);
+    }
     if (gold || materials.length) {
       setProfile((p) => {
         if (!p) return p;
@@ -74,15 +79,16 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
   creditRef.current = credit;
 
   const backend = useMemo<RanchBackend>(() => {
-    const paid = async <T extends { gain: RanchGain }>(run: Promise<T>): Promise<T> => {
+    const paid = async <T extends { gain: RanchGain }>(run: Promise<T>,action:string): Promise<T> => {
       const reply = await run;
+      if(action==='feed')reportQuest('feed');
       creditRef.current(reply.gain);
       return reply;
     };
     if (session) {
       return {
         ask: (m) => { netRef.current?.sendRanch(m); },
-        act: (action, body) => paid(session.ranchAction(action, body)),
+        act: (action, body) => paid(session.ranchAction(action, body),action),
         keeper: () => session.ranchKeeper(),
       };
     }
@@ -96,7 +102,7 @@ export function useRanch({ session, profile, profileRef, setProfile, mayDo, addN
       },
       emit: (m) => receiveRef.current(m),
     });
-    return { ...demo, act: (action, body) => paid(demo.act(action, body)) } satisfies RanchDemo;
+    return { ...demo, act: (action, body) => paid(demo.act(action, body),action) } satisfies RanchDemo;
   }, [session, selfId, netRef, plazaSceneRef, profileRef]);
 
   const here = activeFieldId === 'solaris_ranch' && selfId !== '';

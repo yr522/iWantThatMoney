@@ -234,6 +234,8 @@ const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: 
   salt_vein: { base: './assets/maps/solaris_mine/vein_salt', aspect: 177 / 154 },
   iron_vein: { base: './assets/maps/solaris_mine/vein_iron', aspect: 1.253 },
   quartz_vein: { base: './assets/maps/solaris_mine/vein_quartz', aspect: 1.184 },
+  brown_cap: { base: './assets/icons/items/brown_cap', aspect: 1 },
+  milk_cap: { base: './assets/icons/items/milk_cap', aspect: 1 },
   pine_tree: { base: './assets/maps/lumber/tree-pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
   oak_tree: { base: './assets/maps/lumber/tree-oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
   sunwood_tree: { base: './assets/maps/lumber/tree-sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
@@ -698,7 +700,7 @@ export class MineFieldController {
     if (logging) audioManager.playChopBreak();
     else audioManager.playMineBreak();
     this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
-    if (logging) this.spawnFallingTree(node.state, selfX, gy);
+    if (logging && NODE_SPRITES[node.state.tier].stumpRatio) this.spawnFallingTree(node.state, selfX, gy);
     if (this.session?.nodeId === node.state.id) {
       this.session = null;
       this.hideBar();

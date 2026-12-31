@@ -34,7 +34,7 @@
 .rt-options button:disabled { opacity:.42; cursor:default; }
 .rt-options i { margin-left:auto; font-style:normal; font-variant-numeric:tabular-nums; }
 .rt-method { margin:auto 0 0; border-top:1px solid #c7ad89; padding-top:8px; text-align:center; font-size:13px; font-weight:700; word-break:keep-all; }
-.rt-start { width:100%; min-height:46px; font-weight:800; }
+.rt-start { position:sticky; bottom:0; z-index:1; box-shadow:0 6px 0 5px #fff7e6; width:100%; min-height:46px; font-weight:800; }
 .rt-menu .rt-help { text-align:center; line-height:1.45; word-break:keep-all; }
 .rt-back,.rt-instruction { position:absolute; color:#fff8e4; background:#392118ee; border:1px solid #e3b873; box-shadow:0 2px 6px #29160d66; border-radius:5px; }
 .rt-back { left:12px; top:12px; font-size:13px; padding:8px 11px; gap:2px; cursor:pointer; }
@@ -68,8 +68,9 @@
 }
 @media (max-width:640px) and (orientation:portrait) {
   .rt-wrap[data-mode=menu] { max-height:calc(92dvh - 62px); overflow:auto; }
-  .rt-wrap[data-mode=menu] .rt-stage { aspect-ratio:auto; height:clamp(160px,30dvh,255px); }
-  .rt-menu { position:relative; width:100%; border:0; border-top:4px double #bc925d; padding:12px 18px; }
+  .rt-wrap[data-mode=menu] .rt-stage { aspect-ratio:auto; height:clamp(155px,25dvh,255px); }
+  .rt-menu { position:relative; width:100%; overflow:visible; gap:5px; border:0; border-top:4px double #bc925d; padding:10px 16px; }
+  .rt-start { bottom:6px; box-shadow:0 0 0 6px #fff7e6; }
   .rt-heading { display:none; }
   .rt-instruction { left:auto; right:5px; transform:none; max-width:76%; }
   .rt-meter { bottom:10%; left:6%; width:49%; }

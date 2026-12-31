@@ -123,7 +123,7 @@ describe('farming licence effects', () => {
 
   it('discounts seeds, rounding down and never below 1G', () => {
     for (const id of FARM_CROP_IDS) assert.equal(farmingSeedPrice(id, 1), FARM_CROPS[id].seedPrice);
-    assert.deepEqual(FARM_CROP_IDS.map((id) => farmingSeedPrice(id, 30)), [24, 72, 200]);
+    assert.deepEqual(FARM_CROP_IDS.map((id) => farmingSeedPrice(id, 30)), [24, 72, 72, 36, 132, 200]);
     assert.equal(farmingSeedPrice('sun_wheat', 10), Math.floor(30 * (1 - farmingSeedDiscountRate(10))));
     assert.equal(farmingSeedPrice('nothing', 30), 0);
     for (const id of FARM_CROP_IDS) for (let lv = 1; lv <= LIFE_MAX_LEVEL; lv++) assert.ok(farmingSeedPrice(id, lv) >= 1);
@@ -289,6 +289,6 @@ describe('farm crops', () => {
     assert.equal((FARM_CROPS.moon_berry as FarmCropDef).disabled, true);
     assert.equal(FARM_CROPS.moon_berry.name, '달빛 열매나무');
     assert.ok(FARM_CROP_IDS.includes('moon_berry'));
-    assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot']);
+    assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot', 'tomato', 'potato', 'strawberry']);
   });
 });

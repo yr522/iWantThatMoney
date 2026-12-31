@@ -2680,11 +2680,13 @@ const CATHEDRAL_RAY_FS = /* glsl */ `
     col = mix(col, uCyan, pow(shaftMain * shaftBroad, 1.6) * 0.68);
     // Warm cathedral white-aqua intensity near the bright core shafts & floor impact
     float hotCore = pow(shaftMain, 4.0) * (0.45 + 0.55 * (1.0 - vUv.y));
-    col += vec3(0.85, 0.94, 1.0) * hotCore * 0.52;
+    col += vec3(0.85, 0.94, 1.0) * hotCore * 0.58;
+    // Boost luminous intensity to match ~3x stacked volumetric cathedral rays in a single cast
+    col *= 1.85;
 
-    float a = (0.24 + shafts * 0.76) * mist * softEdge * vAlpha * descendMask * uOpacity;
+    float a = (0.30 + shafts * 0.78) * mist * softEdge * vAlpha * descendMask * uOpacity;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(col, clamp(a, 0.0, 0.88));
+    gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
     #include <colorspace_fragment>
   }
 `;
@@ -2766,9 +2768,9 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
   // L3: Thick oblique volumetric cathedral window light beams pouring from the north (-Z, slightly slanted)
   // 3 concentric sheared cylinders merge directly into the floor Rose Window and rotate in sync (zero airborne particles)
   const raySpecs = [
-    { rBot: radius * 0.96, rTop: radius * 0.86, h: 470, sx: -62, sz: -245, seed: 0.0, alpha: 0.44, order: 4 },
-    { rBot: radius * 0.65, rTop: radius * 0.56, h: 480, sx: -64, sz: -250, seed: 1.7, alpha: 0.46, order: 5 },
-    { rBot: radius * 0.32, rTop: radius * 0.25, h: 490, sx: -66, sz: -256, seed: 3.4, alpha: 0.38, order: 6 },
+    { rBot: radius * 0.96, rTop: radius * 0.86, h: 470, sx: -62, sz: -245, seed: 0.0, alpha: 0.68, order: 4 },
+    { rBot: radius * 0.65, rTop: radius * 0.56, h: 480, sx: -64, sz: -250, seed: 1.7, alpha: 0.72, order: 5 },
+    { rBot: radius * 0.32, rTop: radius * 0.25, h: 490, sx: -66, sz: -256, seed: 3.4, alpha: 0.60, order: 6 },
   ];
 
   const rays = raySpecs.map((spec) => {

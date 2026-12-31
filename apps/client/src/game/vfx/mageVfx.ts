@@ -1234,23 +1234,10 @@ const POTION_PUDDLE_FS = /* glsl */ `
       + 0.026 * sin(ang * 8.0 + uSeed * 2.7)
       + (nShape - 0.5) * 0.11;
 
-    float mainField = puddleEdge - r;
-
-    // 5 small satellite splash droplets scattered just beyond the main puddle rim
-    float dropField = -1.0;
-    for (int i = 0; i < 5; i++) {
-      float fi = float(i);
-      float da = fi * 1.2566 + uSeed * 6.28 + sin(fi * 2.7 + uSeed * 9.0) * 0.32;
-      float dr = 0.85 + 0.075 * fract(sin(fi * 19.3 + uSeed * 31.7) * 43758.5);
-      float rad = 0.048 + 0.022 * fract(sin(fi * 7.1 + uSeed * 13.3) * 12345.6);
-      vec2 center = vec2(cos(da), sin(da)) * dr;
-      dropField = max(dropField, rad - length(q - center));
-    }
-
-    float field = max(mainField, dropField);
-    // Soft feathered boundary + dry-out erosion (no harsh dark outline)
+    float field = puddleEdge - r;
+    // Crisp liquid boundary + dry-out erosion (no dark outline, no satellite dots)
     float dryCut = uDry * (0.55 + 0.55 * nShape);
-    float mask = smoothstep(dryCut - 0.045, dryCut + 0.095, field);
+    float mask = smoothstep(dryCut - 0.008, dryCut + 0.018, field);
     if (mask < 0.005) discard;
 
     // Brighten smoothly toward the outer edge, blending softly with the interior liquid

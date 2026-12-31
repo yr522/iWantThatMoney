@@ -26,9 +26,9 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
   fx: {
     lob: {
       arcHeight: 128,
-      speed: 980,
-      minSec: 0.24,
-      maxSec: 0.4,
+      speed: 740,
+      minSec: 0.34,
+      maxSec: 0.54,
       colorVariants: 3,
     },
     zone: {

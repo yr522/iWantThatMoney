@@ -260,8 +260,7 @@ export class SolarisVfx3D {
         for (const m of list) {
           if (!m) continue;
           m.depthTest = true;
-          // Opaque grasp claws occlude one another and the translucent fire behind them.
-          m.depthWrite = m.userData.solidVfx === true;
+          m.depthWrite = false;
           // Two passes, back and front, only matter to shapes with a volume. For the flat ones, nearly all, they double
           // the draw calls and have three.js look the shader up anew for each.
           m.forceSinglePass = isFlat(obj.geometry);

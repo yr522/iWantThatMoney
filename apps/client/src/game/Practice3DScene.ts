@@ -282,6 +282,11 @@ interface Projectile3D {
   halfZ: number;
   pierce?: boolean;
   hitIds: Set<string>;
+  /** strikes again this often, and nothing but time ends it */
+  rehitSec?: number;
+  /** life left at which each enemy can be struck again */
+  nextHit: Map<string, number>;
+  onEnd?: (x: number, y: number, groundY: number) => void;
   onHit?: (target: SkillTarget) => void;
   onExpire?: (x: number, y: number, groundY: number) => void;
   mesh?: THREE.Mesh;
@@ -449,7 +454,8 @@ export class Practice3DScene implements PracticeSceneController {
     const ult = remakePracticeSlotSkill(profile.classId, 2) ?? loadout[2];
     const legacyE = take(1);
     const e = remakePracticeSlotSkill(profile.classId, 1) ?? legacyE;
-    const f = take(SWAP_SLOT);
+    const legacyF = take(SWAP_SLOT);
+    const f = remakePracticeSlotSkill(profile.classId, SWAP_SLOT) ?? legacyF;
     this.skills = [q, e, ult, mover, f, null];
     this.benched = free[0] ?? null;
     if (this.knight) {
@@ -531,7 +537,7 @@ export class Practice3DScene implements PracticeSceneController {
         const isBasic = !!opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId;
         this.spawnProjectile(x, y, vx, vy, dmg, color, {
           ...opts,
-          radius: isBasic ? BASIC_SHOT_RADIUS : opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
+          radius: isBasic ? BASIC_SHOT_RADIUS : opts?.radius ? opts.radius : opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
           targetId: isBasic ? (this.basicTargetId ?? undefined) : undefined,
         });
       },
@@ -1045,6 +1051,9 @@ export class Practice3DScene implements PracticeSceneController {
       halfZ: opts?.halfZ ?? 52,
       pierce: opts?.pierce,
       hitIds: new Set(),
+      rehitSec: opts?.rehitSec,
+      nextHit: new Map(),
+      onEnd: opts?.onEnd,
       onHit: opts?.onHit,
       onExpire: opts?.onExpire,
       mesh,
@@ -1814,7 +1823,13 @@ export class Practice3DScene implements PracticeSceneController {
       p.groundY += p.groundVy * dt;
       p.y = p.groundY - p.elevPx + p.vy * dt;
       // Stop projectiles cleanly at the rear 3D stone wall instead of phasing behind it.
-      if (p.groundY <= ROAD_TOP_Y - 6) {
+      if (p.rehitSec) {
+        // an orb leans on the edge of the room until its time is up
+        const edge = p.radius ?? 0;
+        p.x = Math.max(edge, Math.min(ARENA_W - edge, p.x));
+        p.groundY = Math.max(ROAD_TOP_Y + edge * 1.2, Math.min(ROAD_BOTTOM_Y, p.groundY));
+        p.y = p.groundY - p.elevPx;
+      } else if (p.groundY <= ROAD_TOP_Y - 6) {
         p.groundY = ROAD_TOP_Y - 6;
         p.y = p.groundY - p.elevPx;
         p.life = 0;
@@ -1827,13 +1842,15 @@ export class Practice3DScene implements PracticeSceneController {
         p.mesh.position.copy(wp);
       }
       for (const d of this.dummies) {
-        if (p.hitIds.has(d.id) || (p.targetId && d.id !== p.targetId)) continue;
+        if (p.rehitSec ? p.life > (p.nextHit.get(d.id) ?? Infinity) : p.hitIds.has(d.id)) continue;
+        if ((p.targetId && d.id !== p.targetId)) continue;
         const touches =
           p.radius !== undefined
             ? Math.hypot(d.x - p.x, (d.y - p.groundY) * Z_STRETCH) <= p.radius + d.bodyRadius
             : Math.abs(d.x - p.x) <= 24 + d.bodyRadius && Math.abs(d.y - p.groundY) <= p.halfZ + d.bodyRadius * 0.7;
         if (touches) {
           p.hitIds.add(d.id);
+          if (p.rehitSec) p.nextHit.set(d.id, p.life - p.rehitSec);
           this.applyDummyDamage(d, p.dmg, false);
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
           if (!p.pierce) {
@@ -1843,6 +1860,7 @@ export class Practice3DScene implements PracticeSceneController {
         }
       }
       if (p.life <= 0) {
+        p.onEnd?.(p.x, p.y, p.groundY);
         if (p.hitIds.size === 0) {
           p.onExpire?.(p.x, p.y, p.groundY);
         }

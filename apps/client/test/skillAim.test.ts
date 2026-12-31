@@ -12,7 +12,7 @@ import {
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 import { basicAttackDef } from '../src/game/basicAttack.ts';
-import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -266,6 +266,22 @@ describe('Skills with free aim', () => {
     assert.equal(count(99), 6 + 17);
     // 1 s into the pour: 0.5 s of its own six hits, then one every 0.2 s
     assert.equal(count(STAR_SCRAWL_POUR_SEC + 1.05), 6 + 2);
+  });
+
+  it('mage F sends one slow orb that nothing stops for three seconds, then bursts', () => {
+    assert.equal(remakePracticeSlotSkill('mage', 4)?.id, MAGE_GIANT_BALL_SKILL.id);
+    assert.equal(isAimedSkill(MAGE_GIANT_BALL_SKILL), true);
+    const near: SkillTarget = { id: 'near', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 300, y: ORIGIN.y };
+    const far: SkillTarget = { id: 'far', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 600, y: ORIGIN.y };
+    const { host, hits, shots } = makeHost({ x: 1, y: 0 }, [near, far]);
+    castSkill(MAGE_GIANT_BALL_SKILL, host, new SkillRuntime(new CrowdControl()));
+    assert.equal(shots.length, 1);
+    const { opts } = shots[0];
+    assert.ok(Math.abs((opts?.life ?? 0) - 3) < 1e-6);
+    assert.equal(opts?.pierce, true);
+    assert.equal(opts?.rehitSec, 0.5);
+    opts?.onEnd?.(ORIGIN.x + 300, ORIGIN.y - 54, ORIGIN.y);
+    assert.deepEqual(hits, ['near']);
   });
 
   it('mage C ultimate places a rotating stained-glass zone at the picked point', () => {

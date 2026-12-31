@@ -97,11 +97,12 @@ export function skillAimArea(def: ClassSkillDef, { caster, aim, place = caster, 
   }
   if (def.kind === 'projectile') {
     const reach = def.hitbox?.rangeX ?? def.range;
-    const lane: SkillHitbox25D = { shape: 'box', minX: 0, rangeX: reach, halfZ: shotRadius / GROUND_DEPTH_RATIO };
+    const radius = def.fx?.projectiles?.radius ?? shotRadius;
+    const lane: SkillHitbox25D = { shape: 'box', minX: 0, rangeX: reach, halfZ: radius / GROUND_DEPTH_RATIO };
     return box(caster, aim, lane, (t) => {
       const { along, side } = aimedOffset(caster, aim, t);
       const past = along - Math.max(SHOT_START, Math.min(reach, along));
-      return Math.hypot(past, side) <= shotRadius + t.bodyRadius;
+      return Math.hypot(past, side) <= radius + t.bodyRadius;
     });
   }
   if (def.kind === 'pull') {

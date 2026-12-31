@@ -71,6 +71,33 @@ export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   },
 };
 
+const GIANT_BALL_SPEED = 90;
+const GIANT_BALL_SEC = 3;
+export const GIANT_BALL_BURST_RADIUS = 95;
+/** The basic attack's ball, three times as large. */
+export const GIANT_BALL_SCALE = 3;
+
+export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
+  id: 'mage_giant_ball',
+  name: '거대 매직 볼',
+  description:
+    '커다란 매직 볼이 바라보는 방향으로 3초 동안 천천히 나아갑니다. 닿아 있는 모든 적을 0.5초마다 때리고(×0.35) 맞혀도 사라지지 않으며, 시간이 다 되면 터져 주변에 피해를 줍니다(×0.7).',
+  mpCost: 24,
+  cooldownSec: 7,
+  powerMultiplier: 0.35,
+  // it starts 30 ahead of her
+  range: 30 + GIANT_BALL_SPEED * GIANT_BALL_SEC,
+  kind: 'projectile',
+  color: '#A855F7',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'always', priority: 3 },
+  fx: {
+    projectiles: { count: 1, speed: GIANT_BALL_SPEED, pierce: true, radius: 15 * GIANT_BALL_SCALE, rehitSec: 0.5, burst: { radius: GIANT_BALL_BURST_RADIUS, mult: 0.7 } },
+    vfxId: 'mage_giant_ball',
+  },
+};
+
 export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   id: 'mage_rose_cathedral',
   name: '스테인드글라스의 개화',
@@ -101,15 +128,16 @@ export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
 };
 
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
-  mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL],
+  mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
-/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 5 = R). */
+/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 4 = F, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
   if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
   if (classId === 'mage' && slotIndex === 1) return MAGE_STAR_SCRAWL_SKILL;
   if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
+  if (classId === 'mage' && slotIndex === 4) return MAGE_GIANT_BALL_SKILL;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }

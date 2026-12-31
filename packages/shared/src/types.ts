@@ -343,6 +343,12 @@ export interface SkillFx {
     splitTotal?: boolean;
     speed?: number;
     halfZ?: number;
+    /** size of the shot on the floor, where the host's own is not meant */
+    radius?: number;
+    /** a slow orb that no hit and no wall ends: it strikes whoever it touches again every `rehitSec` until its time is up */
+    rehitSec?: number;
+    /** when its time is up it bursts, for ATK x `mult` within `radius` */
+    burst?: { radius: number; mult: number };
     staggerSec?: number;
     pierce?: boolean;
     markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
@@ -372,6 +378,7 @@ export type SkillVfxId =
   | 'mage_magic_ball'
   | 'mage_potion_toss'
   | 'mage_star_scrawl'
+  | 'mage_giant_ball'
   | 'mage_rose_cathedral'
   | 'witch_pollen'
   | 'witch_butterfly'

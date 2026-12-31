@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GIANT_BALL_BURST_RADIUS, GIANT_BALL_SCALE } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
 import type { VfxContext, VfxEffect } from './witchVfx';
 
@@ -445,7 +446,8 @@ function makeStarParticle(
  * 마법사 기본 공격 — 매직 볼 (Magic Ball) 비행 이펙트.
  * - 중력 영향 없는 직선 비행, 완벽한 3D 구체 + 영롱한 수정구슬 내부 + 일렁이며 반짝이는 테두리.
  */
-function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxEffect {
+/** `size`: 1 = the basic attack; the giant one floats slowly, so it trails less and swells before it bursts. */
+function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size = 1): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const dir = Math.sign(ev.vx) || 1;
@@ -553,9 +555,14 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxE
       // Snappy Scale Pop on cast (0.45 -> 1.12 -> 1.0 in 0.09s)
       const popU = clamp(t / 0.09, 0, 1);
       const scalePop = popU < 0.6 ? 0.45 + (popU / 0.6) * 0.67 : 1.12 - ((popU - 0.6) / 0.4) * 0.12;
-      const tailFade = fadeOut(t, life - 0.06, life);
+      const giant = size > 1;
+      const tailFade = giant ? 1 : fadeOut(t, life - 0.06, life);
+      const swell = giant ? clamp((t - (life - 0.35)) / 0.35, 0, 1) ** 2 : 0;
 
-      orbGroup.scale.setScalar(scalePop);
+      if (giant) {
+        const grown = 0.3 + 0.7 * easeOutCubic(clamp(t / 0.35, 0, 1));
+        orbGroup.scale.setScalar(size * grown * (1 + 0.02 * Math.sin(t * 5) + swell * (0.2 + 0.05 * Math.sin(t * 60))));
+      } else orbGroup.scale.setScalar(scalePop);
 
       backing.material.uniforms.uOpacity.value = 0.24 * tailFade;
       coreMat.uniforms.uTime.value = t;
@@ -565,11 +572,11 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxE
 
       const wakeIn = clamp(t / 0.06, 0, 1);
       wakeMat.uniforms.uTime.value = t;
-      wakeMat.uniforms.uOpacity.value = 0.58 * wakeIn * tailFade;
+      wakeMat.uniforms.uOpacity.value = (giant ? 0.3 : 0.58) * wakeIn * tailFade;
 
       for (let i = 0; i < wakeStars.length; i++) {
         const s = wakeStars[i];
-        const cycle = (t * 2.4 + i * 0.19) % 1;
+        const cycle = (t * (giant ? 0.9 : 2.4) + i * 0.19) % 1;
         const d = 14 + cycle * (s.dist + 18);
         const sway = Math.sin(t * 10 + s.phase) * 3.5 + s.yOff * (0.4 + 0.6 * cycle);
         s.mesh.position.set(-dir * d, sway, 0);
@@ -3218,13 +3225,27 @@ function mageRoseCathedralZone(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx
 export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
   switch (ev.kind) {
     case 'projectile':
+      if (ev.vfxId === 'mage_giant_ball') return magicBallShot(ev, GIANT_BALL_SCALE);
       return ev.vfxId === 'mage_magic_ball' ? magicBallShot(ev) : null;
     case 'expire':
+      if (ev.vfxId === 'mage_giant_ball') {
+        // the cross-stars of a basic hit, as wide as the burst reaches (they fly out to about 42)
+        const burst = magicBallImpact({ kind: 'impact', vfxId: ev.vfxId, x: ev.x, y: ev.y }, ctx);
+        burst.root.position.set(0, 0, 0);
+        burst.root.scale.setScalar(GIANT_BALL_BURST_RADIUS / 42);
+        return burst;
+      }
       return ev.vfxId === 'mage_magic_ball' ? magicBallExpire(ev, ctx) : null;
     case 'lob':
       return ev.vfxId === 'mage_potion_toss' ? magePotionLob(ev, ctx) : null;
     case 'impact':
       if (ev.vfxId === 'mage_magic_ball') return magicBallImpact(ev, ctx);
+      if (ev.vfxId === 'mage_giant_ball') {
+        // it strikes again and again, so each hit stays small
+        const hit = magicBallImpact(ev, ctx);
+        hit.root.scale.setScalar(0.6);
+        return hit;
+      }
       if (ev.vfxId === 'mage_potion_toss') return magePotionImpact(ev, ctx);
       return null;
     case 'zone':

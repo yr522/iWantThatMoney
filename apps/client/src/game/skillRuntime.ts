@@ -95,6 +95,12 @@ export interface SkillProjectileOpts {
   groundVy?: number;
   /** called once per target the shot damages */
   onHit?: (target: SkillTarget) => void;
+  /** size on the floor, where the host's own is not meant */
+  radius?: number;
+  /** hits do not end it, nor do walls: it strikes whoever it touches again this often */
+  rehitSec?: number;
+  /** called when its time is up, whether it hit or not */
+  onEnd?: (x: number, y: number, groundY: number) => void;
   /** called when the shot reaches max range without hitting any target */
   onExpire?: (x: number, y: number, groundY: number) => void;
 }
@@ -841,7 +847,8 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
   // the shot starts SHOT_SPAWN_OFFSET ahead, so it flies the rest and expires at px ± reach
   const life = Math.max(0.1, (reach - SHOT_SPAWN_OFFSET) / speed);
   // alternate shots sit a little apart in height so a volley reads as distinct shots
-  const y = start.y - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
+  // a large one floats higher, clear of the floor with its glow
+  const y = start.y - Math.max(SHOT_HEIGHT, (pr?.radius ?? 0) * 1.7) + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
   const vfxTag = vfxId ? `proj_${++shotVfxSeq}` : undefined;
   const markApply = def.fx?.markApply;
@@ -855,6 +862,8 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
     ...(aim ? { groundVy: (aim.y * speed) / GROUND_DEPTH_RATIO } : {}),
     life,
     ...(pr?.pierce ? { pierce: true } : {}),
+    ...(pr?.radius ? { radius: pr.radius } : {}),
+    ...(pr?.rehitSec ? { rehitSec: pr.rehitSec } : {}),
     ...(drawn ? { vfxId, vfxTag } : {}),
     onHit: (tg) => {
       // fired before the caster fell (rt.clear()): the shot may still deal damage, but marks / effects are gone
@@ -871,8 +880,17 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
       if (vfxTag && !pr?.pierce) host.fx.cancelVfx?.(vfxTag);
       if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y });
     },
+    onEnd: (ex, ey, eg) => {
+      const burst = pr?.burst;
+      if (!burst || rt.generation !== gen) return;
+      if (vfxTag) host.fx.cancelVfx?.(vfxTag);
+      if (vfxId) showVfx(host, { kind: 'expire', vfxId, x: ex, y: ey, groundY: eg });
+      host.fx.shake(0.2);
+      const area: SkillHitbox25D = { shape: 'ellipse', rangeX: burst.radius, halfZ: burst.radius * ZONE_Y_RATIO, offsetX: 0 };
+      hitHitbox(host, ex, eg, 1, area, Math.round((dmg / def.powerMultiplier) * burst.mult), true);
+    },
     onExpire: (ex, ey, eg) => {
-      if (rt.generation !== gen) return;
+      if (rt.generation !== gen || pr?.burst) return;
       if (vfxTag) host.fx.cancelVfx?.(vfxTag);
       if (vfxId) showVfx(host, { kind: 'expire', vfxId, x: ex, y: ey, groundY: eg });
     },

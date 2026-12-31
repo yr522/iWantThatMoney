@@ -12,7 +12,7 @@ import type { VfxEffect } from './witchVfx';
 
 const TAU = Math.PI * 2;
 /** The three lights of the spell: everything that glows takes one of them. */
-const LIGHTS = { gold: 0xffb31a, blue: 0x2492ff, violet: 0x9440ff };
+export const LIGHTS = { gold: 0xffb31a, blue: 0x2492ff, violet: 0x9440ff };
 const LIGHT_LIST = [LIGHTS.gold, LIGHTS.violet, LIGHTS.blue];
 const ratio = (t: number, from: number, to: number) => THREE.MathUtils.clamp((t - from) / (to - from), 0, 1);
 const easeOut = (x: number, power = 3) => 1 - (1 - x) ** power;

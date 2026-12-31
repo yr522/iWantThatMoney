@@ -613,7 +613,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.vfx3d.setViewport(this.cssW, this.cssH);
     for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
       const { vfxId, zone } = fx ?? {};
-      if (vfxId === 'priest_spirit_rend' && hitbox) {
+      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
         this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
       }
       if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;

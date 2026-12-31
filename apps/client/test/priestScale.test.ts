@@ -107,6 +107,20 @@ describe('성서의 기도', () => {
     assert.equal(getRemakeSkillDef('healer', prayer.id), prayer);
   });
 
+  it('its scripture goes along with the priest', () => {
+    const { rt, host } = setup(null);
+    const at = { x: 500, y: 430 };
+    host.player = () => ({ ...at, facing: 1 as const });
+    let follow: (() => { x: number; y: number }) | undefined;
+    host.fx.castVfx = (ev) => {
+      if (ev.kind === 'cast' && ev.vfxId === 'priest_scripture') follow = ev.follow;
+      return true;
+    };
+    castSkill(prayer, host, rt);
+    at.x += 30;
+    assert.deepEqual(follow?.(), { x: 30, y: 0 });
+  });
+
   it('without a scale (hunt, raid) the old alternation still works', () => {
     const { rt, host } = setup(null);
     castSkill(prayer, host, rt);

@@ -56,6 +56,24 @@ function isFlat(geo: THREE.BufferGeometry): boolean {
   return Math.min(size.x, size.y, size.z) < 1e-4;
 }
 
+/** How effects are drawn in the 3D room. It decides which shaders they need, so warming up does the same. */
+function settleMaterials(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of list) {
+        if (!m) continue;
+        m.depthTest = true;
+        // Black grasp surfaces occlude their own fire trails.
+        m.depthWrite = m.userData.graspDepth === true;
+        // Two passes, back and front, only matter to shapes with a volume. For the flat ones, nearly all, they double
+        // the draw calls and have three.js look the shader up anew for each.
+        m.forceSinglePass = isFlat(obj.geometry);
+      }
+    }
+  });
+}
+
 /** Parts of an effect that wait for their moment, or had it, are not drawn. */
 function hideFaded(root: THREE.Object3D) {
   root.traverse((obj) => {
@@ -224,10 +242,15 @@ export class SolarisVfx3D {
     if (!effect) return;
     const { renderer: r, vfxScene, quadCamera } = this;
     const before = r.getRenderTarget();
+    settleMaterials(effect.root);
     vfxScene.add(effect.root);
     r.setRenderTarget(this.target);
     r.compile(vfxScene, quadCamera);
     r.setRenderTarget(before);
+    effect.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !(obj.material instanceof THREE.ShaderMaterial)) return;
+      for (const { value } of Object.values(obj.material.uniforms)) if (value instanceof THREE.Texture) r.initTexture(value);
+    });
     this.discard(effect.root);
   }
 
@@ -279,20 +302,7 @@ export class SolarisVfx3D {
       holder.position.y += Math.max(0, ev.groundY - ev.y) * this.worldScale;
     }
     if (castAim) this.yawAlong(holder, effect.root, castAim);
-    effect.root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of list) {
-          if (!m) continue;
-          m.depthTest = true;
-          // Black grasp surfaces occlude their own fire trails.
-          m.depthWrite = m.userData.graspDepth === true;
-          // Two passes, back and front, only matter to shapes with a volume. For the flat ones, nearly all, they double
-          // the draw calls and have three.js look the shader up anew for each.
-          m.forceSinglePass = isFlat(obj.geometry);
-        }
-      }
-    });
+    settleMaterials(effect.root);
     holder.add(effect.root);
     this.vfxScene.add(holder);
     effect.update(0, 0);

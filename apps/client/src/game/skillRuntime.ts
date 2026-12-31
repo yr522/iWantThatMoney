@@ -71,6 +71,8 @@ export type SkillVfxEvent =
       color: number;
       /** which form of the effect (기사: combo hit, gauge stage) */
       variant?: number;
+      /** how far the caster has gone since (depth stretched as on the 3D floor), for effects that go along */
+      follow?: () => { x: number; y: number };
       /** cast with the key held down: true as long as it still is */
       stillHeld?: () => boolean;
     }
@@ -1061,7 +1063,10 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         const shown =
           !!fx.vfxId &&
           !!def.hitbox &&
-          showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: def.hitbox, hits: 1, intervalSec: 0.2, color });
+          showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, hitbox: def.hitbox, hits: 1, intervalSec: 0.2, color, follow: () => {
+            const p = host.player();
+            return { x: p.x - px, y: (p.y - py) * GROUND_DEPTH_RATIO };
+          } });
         if (!shown) host.fx.ring(px, py - 30, 92, color);
         break;
       }

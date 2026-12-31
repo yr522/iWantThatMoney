@@ -38,7 +38,7 @@ const LIGHT = /* glsl */ `
   }
 `;
 
-function lightMaterial(fragmentShader: string, uniforms: Record<string, THREE.IUniform>) {
+export function lightMaterial(fragmentShader: string, uniforms: Record<string, THREE.IUniform>) {
   return new THREE.ShaderMaterial({ uniforms, vertexShader: PLAIN_VS, fragmentShader: LIGHT + fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
 

@@ -1,5 +1,6 @@
 import { spiritGrasp } from './graspClaws';
 import { holyGround } from './holyGround';
+import { openScripture } from './scriptureVfx';
 import { soulJudgment } from './soulJudgment';
 import { spiritRend } from './spiritRend';
 import { descendingCross } from './descendingCross';
@@ -968,6 +969,7 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffec
       if (ev.vfxId === 'priest_grasp') return spiritGrasp(ev, ctx);
       if (ev.vfxId === 'priest_spirit_rend') return spiritRend(ev);
       if (ev.vfxId === 'priest_seal_rite') return sealRite(ev, ctx);
+      if (ev.vfxId === 'priest_scripture') return openScripture(ev);
       if (ev.vfxId === 'priest_prayer') return scripturePrayer(ev, ctx);
       return null;
     case 'scatter':

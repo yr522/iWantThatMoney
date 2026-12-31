@@ -180,7 +180,7 @@ export const PRIEST_PRAYER_SKILL: ClassSkillDef = {
   unlockLevel: 1,
   ai: { when: 'hpBelow', value: 0.8, priority: 3 },
   hitbox: { shape: 'lane', rangeX: 240, minX: -120, halfZ: 'ignore' },
-  fx: { priestSchool: 'scripture', vfxId: 'priest_prayer' },
+  fx: { priestSchool: 'scripture', vfxId: 'priest_scripture' },
 };
 
 /** Moments of 영혼의 심판: the hands close, the cross lands. The effect keeps the same time. */

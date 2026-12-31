@@ -1801,14 +1801,14 @@ function magePotionPuddle(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: Vfx
 let butterflyWingTextureCache: THREE.CanvasTexture | null = null;
 
 /**
- * Draws a high-detail right half-wing (forewing + hindwing, no body) inspired by `ref-mage-butterfly.jpg`:
- * luminous mint-sky inner glow -> soft lavender-pink transition -> deep indigo-violet outer rim,
- * delicate dark veins, and pale lavender-white tip spots. Cached once and reused across butterfly skills.
+ * Draws a clean, stylized magical half-wing (no realistic veins/spots, no body) with a refined
+ * butterfly silhouette (compact width, distinct forewing/hindwing waist & gentle scalloped lower rim).
+ * Cached once and reused across butterfly skills.
  */
 function getButterflyWingTexture(): THREE.CanvasTexture {
   if (butterflyWingTextureCache) return butterflyWingTextureCache;
 
-  const w = 128;
+  const w = 96;
   const h = 128;
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -1816,162 +1816,63 @@ function getButterflyWingTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  // Hinge sits at x = 4, y = 66 (left edge = symmetry axis, no body drawn)
+  // Compact stylized half-wing silhouette (hinge on left edge x = 3, y = 66)
   const drawForewing = () => {
     ctx.beginPath();
-    ctx.moveTo(4, 62);
-    ctx.bezierCurveTo(18, 28, 66, 4, 102, 8);
-    ctx.bezierCurveTo(122, 11, 124, 34, 114, 54);
-    ctx.bezierCurveTo(104, 70, 74, 76, 4, 68);
+    ctx.moveTo(3, 62);
+    ctx.bezierCurveTo(16, 36, 48, 12, 74, 14);
+    ctx.bezierCurveTo(88, 16, 90, 34, 82, 50);
+    ctx.bezierCurveTo(74, 64, 52, 70, 3, 68);
     ctx.closePath();
   };
 
   const drawHindwing = () => {
     ctx.beginPath();
-    ctx.moveTo(4, 67);
-    ctx.bezierCurveTo(46, 68, 92, 69, 100, 82);
-    ctx.bezierCurveTo(108, 98, 94, 121, 74, 120);
-    ctx.bezierCurveTo(50, 119, 20, 98, 4, 74);
+    ctx.moveTo(3, 67);
+    ctx.bezierCurveTo(36, 68, 66, 70, 72, 82);
+    ctx.bezierCurveTo(77, 92, 70, 104, 60, 109);
+    ctx.bezierCurveTo(50, 114, 38, 118, 28, 112);
+    ctx.bezierCurveTo(16, 104, 8, 88, 3, 73);
     ctx.closePath();
   };
 
-  // --- 1) Hindwing first (slightly behind forewing overlap) ---
+  // --- 1) Hindwing (clean luminous violet -> lavender gradient) ---
   ctx.save();
   drawHindwing();
   ctx.clip();
-
-  const hindGrad = ctx.createRadialGradient(22, 78, 6, 48, 86, 86);
-  hindGrad.addColorStop(0.0, 'rgba(182, 245, 255, 0.94)'); // luminous mint-sky center
-  hindGrad.addColorStop(0.42, 'rgba(196, 176, 252, 0.92)'); // lavender-sky blend
-  hindGrad.addColorStop(0.72, 'rgba(130, 92, 214, 0.94)'); // soft violet
-  hindGrad.addColorStop(1.0, 'rgba(46, 27, 88, 0.98)'); // deep indigo-violet outer rim
+  const hindGrad = ctx.createRadialGradient(14, 78, 4, 34, 88, 64);
+  hindGrad.addColorStop(0.0, 'rgba(255, 252, 255, 0.96)');
+  hindGrad.addColorStop(0.36, 'rgba(218, 176, 255, 0.94)');
+  hindGrad.addColorStop(0.75, 'rgba(154, 88, 242, 0.94)');
+  hindGrad.addColorStop(1.0, 'rgba(98, 42, 188, 0.96)');
   ctx.fillStyle = hindGrad;
-  ctx.fillRect(0, 56, w, 72);
-
-  // Soft purple-violet blush near hinge & lower edge
-  const hindBlush = ctx.createRadialGradient(24, 86, 4, 24, 86, 34);
-  hindBlush.addColorStop(0, 'rgba(138, 84, 232, 0.42)');
-  hindBlush.addColorStop(1, 'rgba(138, 84, 232, 0)');
-  ctx.fillStyle = hindBlush;
-  ctx.fillRect(0, 56, w, 72);
-
-  // Deep outer rim band on hindwing
-  drawHindwing();
-  ctx.strokeStyle = 'rgba(42, 24, 82, 0.92)';
-  ctx.lineWidth = 10;
-  ctx.stroke();
-
-  // Delicate dark veins radiating through hindwing
-  ctx.strokeStyle = 'rgba(54, 34, 96, 0.58)';
-  ctx.lineWidth = 1.6;
-  ctx.lineCap = 'round';
-  const hindVeins: Array<[number, number, number, number, number, number]> = [
-    [6, 70, 48, 76, 94, 82],
-    [6, 72, 46, 86, 95, 98],
-    [6, 73, 42, 96, 84, 114],
-    [6, 74, 30, 98, 60, 114],
-  ];
-  for (const [x0, y0, cx1, cy1, x1, y1] of hindVeins) {
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.quadraticCurveTo(cx1, cy1, x1, y1);
-    ctx.stroke();
-  }
-
-  // Tiny pale rim dots along hindwing outer border
-  ctx.fillStyle = 'rgba(235, 224, 255, 0.86)';
-  const hindDots: Array<[number, number, number]> = [
-    [97, 86, 2.0],
-    [97, 94, 2.2],
-    [93, 102, 2.1],
-    [87, 110, 2.0],
-    [79, 115, 1.8],
-  ];
-  for (const [dx, dy, dr] of hindDots) {
-    ctx.beginPath();
-    ctx.arc(dx, dy, dr, 0, TAU);
-    ctx.fill();
-  }
+  ctx.fillRect(0, 58, w, 70);
   ctx.restore();
 
-  // --- 2) Forewing (prominent upper wing) ---
+  // --- 2) Forewing (luminous pearl-white core -> soft lavender -> vivid violet edge) ---
   ctx.save();
   drawForewing();
   ctx.clip();
-
-  const foreGrad = ctx.createRadialGradient(28, 56, 6, 54, 46, 98);
-  foreGrad.addColorStop(0.0, 'rgba(218, 252, 255, 0.96)'); // bright aqua-white inner glow
-  foreGrad.addColorStop(0.32, 'rgba(165, 234, 250, 0.94)'); // luminous mint-sky
-  foreGrad.addColorStop(0.56, 'rgba(196, 168, 250, 0.94)'); // watercolor lavender-pink
-  foreGrad.addColorStop(0.76, 'rgba(98, 64, 176, 0.96)'); // rich amethyst
-  foreGrad.addColorStop(1.0, 'rgba(38, 22, 78, 0.99)'); // deep indigo-violet tip
+  const foreGrad = ctx.createRadialGradient(16, 58, 4, 42, 46, 76);
+  foreGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+  foreGrad.addColorStop(0.32, 'rgba(226, 192, 255, 0.96)');
+  foreGrad.addColorStop(0.68, 'rgba(168, 85, 247, 0.95)');
+  foreGrad.addColorStop(1.0, 'rgba(108, 46, 204, 0.96)');
   ctx.fillStyle = foreGrad;
-  ctx.fillRect(0, 0, w, 84);
+  ctx.fillRect(0, 0, w, 82);
 
-  // Watercolor pink-lavender mid blush
-  const midBlush = ctx.createRadialGradient(66, 46, 4, 66, 46, 36);
-  midBlush.addColorStop(0, 'rgba(232, 184, 255, 0.45)');
-  midBlush.addColorStop(1, 'rgba(232, 184, 255, 0)');
-  ctx.fillStyle = midBlush;
-  ctx.fillRect(0, 0, w, 84);
-
-  // Rich dark violet upper-tip canopy (faithful to reference)
-  const tipGrad = ctx.createLinearGradient(58, 42, 114, 10);
-  tipGrad.addColorStop(0, 'rgba(54, 30, 106, 0)');
-  tipGrad.addColorStop(0.45, 'rgba(54, 30, 106, 0.72)');
-  tipGrad.addColorStop(1, 'rgba(34, 18, 70, 0.96)');
-  ctx.fillStyle = tipGrad;
-  ctx.fillRect(30, 0, 98, 66);
-
-  // Soft outer border shadow
-  drawForewing();
-  ctx.strokeStyle = 'rgba(36, 20, 72, 0.90)';
-  ctx.lineWidth = 7;
-  ctx.stroke();
-
-  // Delicate veins branching across forewing
-  ctx.strokeStyle = 'rgba(52, 32, 94, 0.62)';
-  ctx.lineWidth = 1.7;
-  ctx.lineCap = 'round';
-  const foreVeins: Array<[number, number, number, number, number, number]> = [
-    [6, 63, 38, 42, 96, 16],
-    [6, 64, 48, 48, 110, 32],
-    [6, 65, 56, 54, 112, 48],
-    [6, 66, 54, 62, 102, 62],
-    [38, 42, 60, 26, 82, 14],
-  ];
-  for (const [x0, y0, cx1, cy1, x1, y1] of foreVeins) {
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.quadraticCurveTo(cx1, cy1, x1, y1);
-    ctx.stroke();
-  }
-
-  // Signature pale lavender-white spots near the dark violet forewing apex
-  ctx.fillStyle = 'rgba(232, 224, 255, 0.90)';
-  const tipSpots: Array<[number, number, number, number, number]> = [
-    [82, 22, 7.0, 3.6, -0.55],
-    [94, 28, 6.2, 3.4, -0.45],
-    [103, 35, 5.2, 3.0, -0.35],
-    [98, 16, 4.4, 2.5, -0.25],
-    [110, 23, 3.4, 2.2, 0.2],
-    [115, 34, 2.8, 1.9, 0.5],
-    [112, 46, 2.4, 1.6, 0.8],
-  ];
-  for (const [sx, sy, rx, ry, rot] of tipSpots) {
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(rot);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  }
+  // Subtle stylized inner glow petal (clean magical accent, zero realistic bug detail)
+  const innerGlow = ctx.createRadialGradient(34, 44, 2, 38, 44, 28);
+  innerGlow.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+  innerGlow.addColorStop(0.6, 'rgba(210, 240, 255, 0.28)');
+  innerGlow.addColorStop(1, 'rgba(210, 240, 255, 0)');
+  ctx.fillStyle = innerGlow;
+  ctx.fillRect(0, 10, w, 66);
   ctx.restore();
 
-  // Crisp subtle outer silhouette contour
-  ctx.strokeStyle = 'rgba(30, 16, 62, 0.72)';
-  ctx.lineWidth = 1.6;
+  // Soft bright rim highlight along silhouette
+  ctx.strokeStyle = 'rgba(246, 232, 255, 0.72)';
+  ctx.lineWidth = 2.0;
   drawHindwing();
   ctx.stroke();
   drawForewing();
@@ -1995,7 +1896,7 @@ const BUTTERFLY_WING_FS = /* glsl */ `
     vec2 uv01 = vUv * 0.5 + 0.5;
     vec4 tex = texture2D(uMap, uv01);
     if (tex.a < 0.02) discard;
-    vec3 col = tex.rgb * uTint + vec3(0.08, 0.06, 0.14) * tex.a;
+    vec3 col = tex.rgb * uTint;
     gl_FragColor = vec4(col, tex.a * uOpacity);
     #include <colorspace_fragment>
   }
@@ -2010,8 +1911,8 @@ export interface MageButterfly {
 }
 
 /**
- * Reusable symmetrical watercolor butterfly (half-wing mirrored left/right, no center body).
- * Uses real 3D Y-axis wing flapping in 3D scenes and scale-X folding in 2D overlays.
+ * Reusable symmetrical stylized magic butterfly (compact half-wing mirrored left/right, no center body).
+ * Flaps upward toward the dorsal side in 3D scenes and folds cleanly in 2D overlays.
  */
 export function createMageButterfly(
   parent: THREE.Object3D,
@@ -2024,9 +1925,11 @@ export function createMageButterfly(
   const group = new THREE.Group();
   parent.add(group);
 
-  // Pivot on the left hinge edge (x = 0) so mirroring creates a seamless symmetrical butterfly
-  const wingGeo = new THREE.PlaneGeometry(size, size);
-  wingGeo.translate(size * 0.5, 0, 0);
+  // Compact aspect (0.72x width) with pivot on the left hinge edge (x = 0)
+  const wingW = size * 0.72;
+  const wingH = size;
+  const wingGeo = new THREE.PlaneGeometry(wingW, wingH);
+  wingGeo.translate(wingW * 0.5, 0, 0);
 
   const makeWing = (side: 1 | -1) => {
     const mat = new THREE.ShaderMaterial({
@@ -2065,10 +1968,10 @@ export function createMageButterfly(
 export function updateMageButterfly(b: MageButterfly, t: number, rate: number, opacity: number) {
   const wave = Math.sin(t * rate + b.phase);
   if (b.is3D) {
-    // Natural 3D butterfly wing fold/open around the center hinge
-    const angle = 0.22 + (0.5 + 0.5 * wave) * 0.92;
-    b.rightWing.rotation.y = -angle;
-    b.leftWing.rotation.y = angle;
+    // Fold upward toward the butterfly's back (-Z in local tilted frame, natural upward flap)
+    const angle = 0.18 + (0.5 + 0.5 * wave) * 0.95;
+    b.rightWing.rotation.y = angle;
+    b.leftWing.rotation.y = -angle;
   } else {
     const k = 0.22 + 0.78 * Math.abs(Math.cos(t * rate * 0.5 + b.phase));
     b.rightWing.scale.x = k;
@@ -2080,14 +1983,14 @@ export function updateMageButterfly(b: MageButterfly, t: number, rate: number, o
 
 /**
  * 마법사 Space — 나비 흩어짐 (리메이크 버전):
- * - 바닥 잔상을 캐릭터 그림자 크기(~28px)로 대폭 축소하고, 신버전 성운·반짝이 톤으로 통일.
- * - 캐릭터가 서 있던 자리에서 수채화 나비 10마리가 3D 날갯짓으로 팔랑이며 흩어지고,
+ * - 바닥 잔상을 캐릭터 그림자 크기(~28px)로 축소하고, 신버전 성운·반짝이 톤으로 통일.
+ * - 캐릭터 잔상 자리에서 아담한 마법 나비 5마리가 위쪽으로 날갯짓하며 팔랑이고,
  *   매직 볼 스타일 4각 십자별 반짝이와 잔잔한 보라 성운이 남아 시각적 착각을 연출.
  */
 function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
-  const duration = 1.25;
+  const duration = 1.15;
   const away = Math.sign(ev.toX - ev.x) || 1;
   const seed = hashSeed(ev.x * 0.43, ev.y * 0.29);
 
@@ -2124,9 +2027,9 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
 
   // 2) Soft remade-style cosmic mist puffs rising where the character vanished
   const mistPuffs = [
-    { x: 0, y0: 26, y1: 58, size: 68, tint: MAGE_COLORS.lavender, seed: 0.17, delay: 0.0 },
-    { x: -12, y0: 42, y1: 76, size: 54, tint: MAGE_COLORS.skyBlue, seed: 0.53, delay: 0.02 },
-    { x: 14, y0: 36, y1: 70, size: 56, tint: MAGE_COLORS.orchid, seed: 0.81, delay: 0.015 },
+    { x: 0, y0: 26, y1: 56, size: 62, tint: MAGE_COLORS.lavender, seed: 0.17, delay: 0.0 },
+    { x: -11, y0: 40, y1: 72, size: 50, tint: MAGE_COLORS.skyBlue, seed: 0.53, delay: 0.02 },
+    { x: 12, y0: 34, y1: 66, size: 52, tint: MAGE_COLORS.orchid, seed: 0.81, delay: 0.015 },
   ].map((m) => ({
     ...m,
     mesh: makeBillboard(
@@ -2144,32 +2047,31 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
     ),
   }));
 
-  // 3) 10 high-detail symmetrical watercolor butterflies fluttering out from the afterimage silhouette
-  const butterflyTints = [0xffffff, 0xf2e4ff, 0xe0f8ff, 0xf8ebff] as const;
-  const flock = Array.from({ length: 10 }, (_, i) => {
-    const frac = i / 10;
-    const ang = frac * TAU + seed * TAU;
-    const spd = 65 + (i % 4) * 26;
-    const size = 17 + (i % 3) * 4.5;
+  // 3) 5 petite stylized magic butterflies fluttering upward from the afterimage silhouette
+  const butterflyTints = [0xffffff, 0xf2d8ff, 0xd8f3ff, 0xffe8b6, 0xead4ff] as const;
+  const flock = Array.from({ length: 5 }, (_, i) => {
+    const ang = (i / 5) * TAU + seed * TAU;
+    const spd = 55 + (i % 3) * 24;
+    const size = 11 + (i % 3) * 2.2;
     const b = createMageButterfly(root, size, {
       is3D: ctx.is3D,
       tint: butterflyTints[i % butterflyTints.length],
       order: 6,
-      phase: i * 1.15 + seed * 6,
+      phase: i * 1.45 + seed * 6,
     });
-    // Pitch slightly toward the 3D camera so the watercolor wing pattern reads clearly
+    // Slight backward tilt so wings clearly flap upward toward the sky in 3D view
     if (ctx.is3D) {
-      b.group.rotation.x = 0.28 + (i % 3) * 0.12;
+      b.group.rotation.x = -0.32 - (i % 2) * 0.12;
     }
     return {
       b,
-      vx: Math.cos(ang) * spd - away * (12 + (i % 3) * 10),
-      vy: 48 + (i % 4) * 22,
-      vz: ctx.is3D ? Math.sin(ang) * spd * 0.85 : 0,
-      h0: 22 + (i % 5) * 15,
-      swayAmp: 7 + (i % 3) * 3.5,
-      swayFreq: 5.5 + (i % 3) * 1.4,
-      flapRate: 16 + (i % 4) * 2.5,
+      vx: Math.cos(ang) * spd - away * (10 + (i % 3) * 8),
+      vy: 52 + (i % 3) * 22,
+      vz: ctx.is3D ? Math.sin(ang) * spd * 0.8 : 0,
+      h0: 26 + i * 11,
+      swayAmp: 6 + (i % 3) * 2.5,
+      swayFreq: 6.0 + (i % 3) * 1.3,
+      flapRate: 18 + (i % 3) * 3.0,
       delay: (i % 3) * 0.025,
     };
   });

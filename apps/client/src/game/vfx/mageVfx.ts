@@ -1990,7 +1990,7 @@ export function updateMageButterfly(b: MageButterfly, t: number, rate: number, o
 function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
-  const duration = 1.15;
+  const duration = 0.72;
   const away = Math.sign(ev.toX - ev.x) || 1;
   const seed = hashSeed(ev.x * 0.43, ev.y * 0.29);
 
@@ -2047,11 +2047,11 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
     ),
   }));
 
-  // 3) 5 petite stylized magic butterflies fluttering upward from the afterimage silhouette
-  const butterflyTints = [0xffffff, 0xf2d8ff, 0xd8f3ff, 0xffe8b6, 0xead4ff] as const;
+  // 3) 5 petite stylized magic butterflies (strictly white / lavender / sky palette — never reddish)
+  const butterflyTints = [0xffffff, 0xe8d0ff, 0xcceeff, 0xf2e2ff, 0xd8f0ff] as const;
   const flock = Array.from({ length: 5 }, (_, i) => {
     const ang = (i / 5) * TAU + seed * TAU;
-    const spd = 55 + (i % 3) * 24;
+    const spd = 64 + (i % 3) * 26;
     const size = 11 + (i % 3) * 2.2;
     const b = createMageButterfly(root, size, {
       is3D: ctx.is3D,
@@ -2066,13 +2066,13 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
     return {
       b,
       vx: Math.cos(ang) * spd - away * (10 + (i % 3) * 8),
-      vy: 52 + (i % 3) * 22,
+      vy: 64 + (i % 3) * 24,
       vz: ctx.is3D ? Math.sin(ang) * spd * 0.8 : 0,
       h0: 26 + i * 11,
       swayAmp: 6 + (i % 3) * 2.5,
-      swayFreq: 6.0 + (i % 3) * 1.3,
-      flapRate: 18 + (i % 3) * 3.0,
-      delay: (i % 3) * 0.025,
+      swayFreq: 7.5 + (i % 3) * 1.5,
+      flapRate: 32 + (i % 3) * 4.5,
+      delay: (i % 3) * 0.018,
     };
   });
 
@@ -2100,17 +2100,17 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
       const u = clamp(t / duration, 0, 1);
 
       // Compact floor shimmer fades smoothly
-      const floorPop = 0.55 + 0.45 * easeOutCubic(clamp(t / 0.16, 0, 1));
+      const floorPop = 0.55 + 0.45 * easeOutCubic(clamp(t / 0.14, 0, 1));
       floorGlow.scale.setScalar(floorPop);
       const fu = floorGlow.material.uniforms;
       fu.uTime.value = t;
-      fu.uErode.value = 0.05 + clamp((t - 0.35) / 0.75, 0, 1) * 0.85;
-      fu.uOpacity.value = clamp(t / 0.06, 0, 1) * fadeOut(t, 0.45, 1.05) * 0.88;
+      fu.uErode.value = 0.05 + clamp((t - 0.22) / 0.48, 0, 1) * 0.85;
+      fu.uOpacity.value = clamp(t / 0.05, 0, 1) * fadeOut(t, 0.28, duration) * 0.88;
 
       // Soft cosmic mist at vanish point
       for (const m of mistPuffs) {
         const lt = Math.max(0, t - m.delay);
-        const lu = clamp(lt / 0.72, 0, 1);
+        const lu = clamp(lt / 0.52, 0, 1);
         const rise = easeOutCubic(lu);
         m.mesh.position.set(m.x * (0.6 + 0.5 * rise), m.y0 + (m.y1 - m.y0) * rise, 0);
         m.mesh.scale.setScalar(0.55 + 0.62 * rise);
@@ -2123,7 +2123,7 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
       for (const f of flock) {
         const lt = Math.max(0, t - f.delay);
         const lu = clamp(lt / (duration - f.delay), 0, 1);
-        const k = (1 - Math.exp(-lt * 2.4)) / 2.4;
+        const k = (1 - Math.exp(-lt * 3.0)) / 3.0;
         const swayX = Math.sin(lt * f.swayFreq + f.b.phase) * f.swayAmp;
         const swayY = Math.cos(lt * f.swayFreq * 0.8 + f.b.phase) * 4.5;
         f.b.group.position.set(
@@ -2131,9 +2131,9 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
           f.h0 + f.vy * k + swayY,
           f.vz * k,
         );
-        f.b.group.rotation.z = Math.sin(lt * 5.2 + f.b.phase) * 0.28 + (f.vx >= 0 ? -0.14 : 0.14);
-        const pop = clamp(lu / 0.09, 0, 1);
-        const op = pop * fadeOut(lu, 0.56, 1.0);
+        f.b.group.rotation.z = Math.sin(lt * 6.5 + f.b.phase) * 0.28 + (f.vx >= 0 ? -0.14 : 0.14);
+        const pop = clamp(lu / 0.08, 0, 1);
+        const op = pop * fadeOut(lu, 0.40, 0.96);
         f.b.group.scale.setScalar(0.6 + 0.45 * pop);
         updateMageButterfly(f.b, t, f.flapRate, op);
       }
@@ -2141,7 +2141,7 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
       // Sharp cross-star sparkles
       for (const s of sparkles) {
         const lt = Math.max(0, t - s.delay);
-        const lu = clamp(lt / 0.88, 0, 1);
+        const lu = clamp(lt / 0.62, 0, 1);
         const drag = 1 - Math.exp(-4.5 * lu);
         s.mesh.position.set(s.dx * drag, s.y0 + s.rise * lu, s.dz * drag);
         const env = clamp(lu / 0.12, 0, 1) * (1 - lu ** 1.65);

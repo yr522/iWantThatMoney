@@ -56,8 +56,8 @@
 ## 5. 결정 로그 & 메모
 
 - **2027-01-01**
-  - **마법사 Space 이동기 「나비 흩어짐」 리메이크 & 재사용 수채화 나비 컴포넌트 구축**:
-    - 레퍼런스([ref-mage-butterfly.jpg](./temp-class-remake-assets/ref-mage-butterfly.jpg)) 기반 **반쪽 날개 텍스처 좌우 대칭(몸통 생략)** 수채화 나비(`createMageButterfly` / `updateMageButterfly`)를 `mageVfx.ts`에 재사용 가능하도록 구현(민트·하늘 내부 → 연보라 번짐 → 진한 남보라 끝 테두리 + 흰/연보라 물방울 무늬 + 날개맥, 3D Y축 입체 날갯짓).
+  - **마법사 Space 이동기 「나비 흩어짐」 리메이크 완료 & 재사용 마법 나비 컴포넌트 구축**:
+    - 실루엣 레퍼런스([ref-mage-butterfly-silhouette.jpg](./temp-class-remake-assets/ref-mage-butterfly-silhouette.jpg)) 기반 **반쪽 날개 텍스처 좌우 대칭(몸통 생략)** 스타일라이즈드 마법 나비(`createMageButterfly` / `updateMageButterfly`)를 `mageVfx.ts`에 재사용 가능하도록 구현(흰색·연보라·하늘빛 발광 톤, 3D 위쪽 방향 빠른 날갯짓, 4마리, `0.72초` 경쾌한 소멸).
     - 바닥 잔상을 캐릭터 그림자 크기 수준(`~28px` 반경)으로 축소하고, 구식 사인파 링(`MIST_FS`) 대신 신버전 성운·4각 십자별 반짝이 톤으로 통일.
     - `Practice3DScene.ts`에 `afterimage()` 캐릭터 잔상 구현: 이동 직전 자리에 보랏빛 반투명 캐릭터 잔상이 약 `0.44초` 머물다 사라져 시각적 착각 연출.
   - **마법사 신규 Q 스킬 「시약 투척」(임시명, 기존 스킬 비대체) 구현**:

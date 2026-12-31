@@ -2047,10 +2047,10 @@ function mageButterflyScatter(ev: Extract<SkillVfxEvent, { kind: 'scatter' }>, c
     ),
   }));
 
-  // 3) 5 petite stylized magic butterflies (strictly white / lavender / sky palette — never reddish)
-  const butterflyTints = [0xffffff, 0xe8d0ff, 0xcceeff, 0xf2e2ff, 0xd8f0ff] as const;
-  const flock = Array.from({ length: 5 }, (_, i) => {
-    const ang = (i / 5) * TAU + seed * TAU;
+  // 3) 4 petite stylized magic butterflies (strictly white / lavender / sky palette — never reddish)
+  const butterflyTints = [0xffffff, 0xe8d0ff, 0xcceeff, 0xf2e2ff] as const;
+  const flock = Array.from({ length: 4 }, (_, i) => {
+    const ang = (i / 4) * TAU + seed * TAU;
     const spd = 64 + (i % 3) * 26;
     const size = 11 + (i % 3) * 2.2;
     const b = createMageButterfly(root, size, {

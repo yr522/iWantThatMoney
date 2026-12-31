@@ -597,36 +597,33 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxE
 function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
-  const duration = 0.68;
+  const duration = 0.48;
   const seedRot = (hashSeed(ev.x, ev.y) - 0.5) * 0.65;
 
-  // Crisp vivid violet-white pop ring + brief center sparkle
+  // Modest miniature pop ring + quiet center flash
   const popRing = makeBillboard(
     root,
-    74,
+    42,
     MAGIC_RING_FS,
     {
       uRadius: { value: 0.24 },
-      uWidth: { value: 0.13 },
+      uWidth: { value: 0.11 },
       uColor: colUniform(MAGE_COLORS.amethyst),
       uCore: colUniform(MAGE_COLORS.lavender),
     },
     { additive: true, order: 3, viewZ: 6 },
   );
 
-  const coreFlash = makeStarParticle(root, 42, MAGE_COLORS.lavender, 0.1, { order: 5, viewZ: 10 });
+  const coreFlash = makeStarParticle(root, 22, MAGE_COLORS.lavender, 0.1, { order: 5, viewZ: 10 });
 
-  // Small, modest curated cluster (9 crisp vivid 4-point cross-stars across all 4 colors)
+  // Modest, compact scatter (6 small 4-color sharp cross-stars in a tight radius)
   const specs = [
-    { ang: 0.25, dist: 48, yLift: 12, zSpread: 8, size: 25.0, color: SPARKLE_PALETTE[0], phase: 0.4, delay: 0.0 },
-    { ang: 1.38, dist: 42, yLift: 18, zSpread: -6, size: 23.5, color: SPARKLE_PALETTE[1], phase: 1.7, delay: 0.01 },
-    { ang: 2.52, dist: 50, yLift: 8, zSpread: 6, size: 24.0, color: SPARKLE_PALETTE[2], phase: 2.8, delay: 0.0 },
-    { ang: 3.72, dist: 44, yLift: 4, zSpread: -8, size: 22.5, color: SPARKLE_PALETTE[3], phase: 4.1, delay: 0.02 },
-    { ang: 4.95, dist: 46, yLift: 10, zSpread: 7, size: 21.0, color: SPARKLE_PALETTE[0], phase: 5.2, delay: 0.01 },
-    { ang: 0.85, dist: 30, yLift: 15, zSpread: -4, size: 17.0, color: SPARKLE_PALETTE[3], phase: 2.1, delay: 0.03 },
-    { ang: 2.02, dist: 33, yLift: 11, zSpread: 5, size: 16.5, color: SPARKLE_PALETTE[1], phase: 3.5, delay: 0.02 },
-    { ang: 3.18, dist: 31, yLift: 6, zSpread: 4, size: 17.5, color: SPARKLE_PALETTE[2], phase: 0.9, delay: 0.03 },
-    { ang: 5.65, dist: 34, yLift: 14, zSpread: -5, size: 16.0, color: SPARKLE_PALETTE[0], phase: 4.8, delay: 0.02 },
+    { ang: 0.35, dist: 24, yLift: 6, zSpread: 5, size: 15.0, color: SPARKLE_PALETTE[0], phase: 0.4, delay: 0.0 },
+    { ang: 1.55, dist: 21, yLift: 9, zSpread: -4, size: 13.5, color: SPARKLE_PALETTE[1], phase: 1.7, delay: 0.01 },
+    { ang: 2.75, dist: 25, yLift: 5, zSpread: 4, size: 14.0, color: SPARKLE_PALETTE[2], phase: 2.8, delay: 0.0 },
+    { ang: 4.10, dist: 22, yLift: 3, zSpread: -5, size: 13.0, color: SPARKLE_PALETTE[3], phase: 4.1, delay: 0.02 },
+    { ang: 5.35, dist: 17, yLift: 7, zSpread: 4, size: 11.0, color: SPARKLE_PALETTE[0], phase: 5.2, delay: 0.01 },
+    { ang: 2.10, dist: 14, yLift: 8, zSpread: -3, size: 10.5, color: SPARKLE_PALETTE[2], phase: 3.1, delay: 0.02 },
   ];
 
   const stars = specs.map((s) => {
@@ -646,29 +643,29 @@ function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: Vf
     update(t) {
       const u = clamp(t / duration, 0, 1);
 
-      // Quick translucent pop ring (0..0.24s)
-      const ringU = clamp(t / 0.24, 0, 1);
+      // Quiet miniature pop ring (0..0.20s)
+      const ringU = clamp(t / 0.20, 0, 1);
       popRing.material.uniforms.uTime.value = t;
-      popRing.material.uniforms.uRadius.value = 0.26 + 0.62 * easeOutCubic(ringU);
-      popRing.material.uniforms.uWidth.value = 0.14 * (1 - ringU * 0.55);
-      popRing.material.uniforms.uOpacity.value = (1 - ringU) ** 1.4 * 0.82;
+      popRing.material.uniforms.uRadius.value = 0.22 + 0.56 * easeOutCubic(ringU);
+      popRing.material.uniforms.uWidth.value = 0.11 * (1 - ringU * 0.55);
+      popRing.material.uniforms.uOpacity.value = (1 - ringU) ** 1.5 * 0.48;
 
-      // Brief center pop star (0..0.14s)
-      const fFade = fadeOut(t, 0, 0.14);
-      coreFlash.scale.setScalar(0.65 + (1 - fFade) * 0.75);
+      // Subtle center pop star (0..0.11s)
+      const fFade = fadeOut(t, 0, 0.11);
+      coreFlash.scale.setScalar(0.55 + (1 - fFade) * 0.55);
       coreFlash.material.uniforms.uTime.value = t;
-      coreFlash.material.uniforms.uOpacity.value = fFade * 0.95;
+      coreFlash.material.uniforms.uOpacity.value = fFade * 0.65;
 
-      // Drag Spike dispersion: snappy initial scatter, then weightless twinkle & fade
+      // Compact Drag Spike dispersion: modest quiet twinkle & fade
       for (const s of stars) {
         const lt = Math.max(0, t - s.delay);
         const lu = clamp(lt / (duration - s.delay), 0, 1);
         const drag = 1 - Math.exp(-5.8 * lu);
-        s.mesh.position.set(s.dx * drag, s.dy * drag + lu * 6, s.dz * drag);
-        const popScale = clamp(lu / 0.14, 0, 1) * (1 - Math.max(0, lu - 0.55) / 0.45 * 0.45);
+        s.mesh.position.set(s.dx * drag, s.dy * drag + lu * 4, s.dz * drag);
+        const popScale = clamp(lu / 0.14, 0, 1) * (1 - Math.max(0, lu - 0.50) / 0.50 * 0.50);
         s.mesh.scale.setScalar(popScale);
         s.mesh.material.uniforms.uTime.value = t;
-        s.mesh.material.uniforms.uOpacity.value = (1 - lu ** 1.65) * clamp(lu / 0.08, 0, 1);
+        s.mesh.material.uniforms.uOpacity.value = 0.85 * (1 - lu ** 1.65) * clamp(lu / 0.08, 0, 1);
       }
       void u;
     },

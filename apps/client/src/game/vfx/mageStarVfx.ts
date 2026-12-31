@@ -75,7 +75,7 @@ const CIRCLE_FS = /* glsl */ `
 
     // drawn round from the top, both ways at once
     float drawn = 1.0 - smoothstep(uOpen - 0.02, uOpen + 0.001, abs(atan(p.x, p.y)) / 3.14159265);
-    float rings = max(line(r - 0.97, 0.022), line(r - 0.8, 0.014));
+    float rings = max(line(r - 0.97, 0.018), line(r - 0.8, 0.013));
     // small marks between the two rings: ticks, and a dot at every fifth
     float cell = fract((ang + turn) / 6.2831853 * 40.0) - 0.5;
     float ticks = line(cell, 0.17) * step(0.845, r) * step(r, 0.925);
@@ -83,7 +83,8 @@ const CIRCLE_FS = /* glsl */ `
     float dots = 1.0 - smoothstep(0.03, 0.045, length(vec2(spot * 6.2831853 / 5.0 * r, r - 0.885)));
     float clear = 1.0 - smoothstep(0.055, 0.075, length(vec2(spot * 6.2831853 / 5.0 * r, r - 0.885)));
     float ink = max(rings, max(ticks * 0.75 * (1.0 - clear), dots)) * drawn;
-    float glow = exp(-abs(r - 0.885) * 13.0) * 0.4 * drawn;
+    float ringGlow = max(exp(-abs(r - 0.97) * 26.0), exp(-abs(r - 0.8) * 30.0) * 0.85);
+    float glow = max(ringGlow, exp(-abs(r - 0.885) * 14.0) * 0.3) * drawn * (1.0 - smoothstep(1.03, 1.12, r));
 
     // chalk: five strokes, each a little crooked, grain worn through where the board shows
     float chalk = 0.0;
@@ -109,21 +110,23 @@ const CIRCLE_FS = /* glsl */ `
       float grain = vnoise(vec2(along * 46.0 + seed, side * 92.0)) * 0.6 + hash21(floor(vec2(along * 85.0, side * 85.0) + seed)) * 0.4;
       float worn = smoothstep(0.2, 0.46, grain + (1.0 - abs(side) / width) * 0.2);
       chalk = max(chalk, inside * body * mix(worn, 1.0, uLit * 0.65));
-      fresh = max(fresh, inside * exp(-abs(side) * 16.0) * mix(exp(-(to - along) * 7.0) * step(done, 0.999), 1.0, uLit));
+      fresh = max(fresh, inside * exp(-abs(side) * 20.0) * mix(0.45 + 0.55 * exp(-(to - along) * 7.0) * step(done, 0.999), 1.0, uLit));
     }
 
     vec3 violet = vec3(0.45, 0.13, 0.95);
     vec3 lilac = vec3(0.78, 0.5, 1.0);
     vec3 paint = mix(vec3(0.16, 0.6, 1.0), vec3(1.0, 0.66, 0.16), smoothstep(-0.6, 0.6, p.x + p.y * 0.4));
     paint = mix(paint, vec3(0.8, 0.35, 1.0), smoothstep(0.55, 0.0, r));
-    // dark glass behind, so that white chalk reads on any background
-    float board = (1.0 - smoothstep(0.93, 1.0, r)) * uOpen * 0.55;
-    vec3 col = mix(vec3(0.05, 0.015, 0.13), violet * 0.5, glow + uLit * 0.3);
+    // the inside stays empty: just a breath of dark, so that white chalk reads on any background
+    float board = (1.0 - smoothstep(0.93, 1.0, r)) * uOpen * 0.22;
     float a = max(board, glow);
-    float wash = uLit * exp(-r * r * 2.6);
-    col = mix(col, paint, clamp(wash + fresh * 0.6, 0.0, 1.0));
-    a = max(a, max(wash * 0.75, fresh * 0.55));
-    col = mix(col, mix(lilac, vec3(1.0), uLit * 0.7), ink);
+    vec3 col = mix(vec3(0.02, 0.006, 0.06), violet, glow / max(a, 0.001));
+    float wash = uLit * exp(-r * r * 2.6) * 0.3;
+    vec3 chalkGlow = mix(violet, paint, uLit);
+    float shine = max(wash, fresh * 0.8);
+    col = mix(col, chalkGlow, shine / max(max(a, shine), 0.001));
+    a = max(a, shine);
+    col = mix(col, mix(lilac, vec3(1.0), uLit * 0.25), ink);
     a = max(a, ink);
     col = mix(col, vec3(1.0, 0.985, 0.95), chalk);
     a = max(a, chalk * 0.97);
@@ -196,16 +199,17 @@ const FLOOR_FS = /* glsl */ `
 
 /** The one look of everything that glows here. d: distance to the outline, negative inside, in halves of the piece's size. */
 const GLOW_BODY = /* glsl */ `
-  /** Full colour all over, a small warm light only in the deepest part, the same colour in the air around. Returns colour and alpha; cover = how solid. */
+  /** Like a neon sign: an even pale fill of its own hue, the full colour burning along the edge, a tight glow, then dark again. Returns colour and alpha; cover = how solid. */
   vec4 glowBody(float d, vec3 tint, float glowEnd, out float cover) {
     float soft = max(fwidth(d), 0.012);
     float body = 1.0 - smoothstep(-soft, soft, d);
-    float inner = 1.0 - smoothstep(-0.075 - soft, -0.045 + soft, d);
-    float core = 1.0 - smoothstep(-0.34, -0.1, d);
-    float halo = exp(-max(d, 0.0) * 7.0) * 0.42 * glowEnd;
-    cover = body * 0.96;
-    vec3 col = mix(tint * 0.86, mix(tint, vec3(1.0), 0.16), inner);
-    return vec4(mix(col, vec3(1.0), core * core * 0.42), max(body, halo));
+    float inner = 1.0 - smoothstep(-0.13, -0.03, d);
+    float out_ = max(d, 0.0);
+    float halo = (exp(-out_ * 10.0) * 0.8 + exp(-out_ * 4.0) * 0.2) * glowEnd;
+    // the glow also dims what is behind it a little, so that pieces in a crowd stay apart
+    cover = max(body, halo * 0.92);
+    vec3 deep = tint * tint * 0.35 + tint * 0.6;
+    return vec4(mix(deep, mix(tint, vec3(1.0), 0.3), inner), max(body, halo));
   }
 `;
 
@@ -387,7 +391,7 @@ const SHOWER_FS = /* glsl */ `
     float cover;
     vec3 col;
     if (vKind < 0.5) {
-      float d = star5(vUv, 0.56, 0.5) - 0.12;
+      float d = star5(vUv, 0.46, 0.5) - 0.1;
       vec4 c = glowBody(d, vTint, 1.0 - smoothstep(0.7, 1.0, r), cover);
       col = c.rgb;
       a = c.a;
@@ -571,8 +575,8 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       });
     }
   };
-  pour(0, 34, [20, 46], [0.5, 0.85]);
-  pour(1, 20, [20, 44], [0.35, 0.7]);
+  pour(0, 26, [24, 56], [0.5, 0.85]);
+  pour(1, 14, [20, 44], [0.35, 0.7]);
   pour(3, 48, [6, 12], [0.5, 0.95]);
   // glittering dust that comes off the point of the chalk while it draws
   const DUST = 210;
@@ -631,7 +635,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         h.mesh.scale.setScalar(0.35 + 0.85 * easeOut(u));
         h.mesh.material.uniforms.uTime.value = t;
         h.mesh.material.uniforms.uErode.value = 0.05 + 0.85 * u;
-        h.mesh.material.uniforms.uOpacity.value = u <= 0 ? 0 : Math.min(1, u * 9) * (1 - u ** 1.8) * 0.6;
+        h.mesh.material.uniforms.uOpacity.value = u <= 0 ? 0 : Math.min(1, u * 9) * (1 - u ** 1.8) * 0.2;
       }
       for (const { mesh, start } of beams) {
         const own = t - start;
@@ -639,7 +643,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         bu.uTime.value = t + start * 5;
         bu.uHead.value = 1.25 * easeOut(ratio(own, 0, 0.16), 2);
         bu.uTail.value = 1.1 * ratio(own, 0.2, 0.52) ** 1.4;
-        bu.uOpacity.value = own < 0 ? 0 : 0.8 * (1 - ratio(own, 0.34, 0.54));
+        bu.uOpacity.value = own < 0 ? 0 : 0.65 * (1 - ratio(own, 0.34, 0.54));
       }
       stream.material.uniforms.uTime.value = t;
       for (const f of flock) {

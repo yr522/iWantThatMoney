@@ -148,7 +148,8 @@ export class KitchenBread {
   private readonly loaves: Loaf[] = [];
   private readonly data = new Uint8Array(MASK.w * MASK.h * 4);
   private readonly scores = new THREE.DataTexture(this.data, MASK.w, MASK.h);
-  private readonly grain = paintGrain();
+  /** Shared with the other dishes of the kitchen. */
+  readonly grain = paintGrain();
   private marks: readonly Stroke[] | null = null;
   private done = 0;
 

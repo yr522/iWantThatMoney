@@ -1,17 +1,22 @@
-import { FeastTable } from './feastTable';
 import * as THREE from 'three';
 import { floating, ingredient, split, pieceGeometry, softPiece, type Piece } from './kitchenCuts';
 import { carrotSkin, herbs, paintSoup, soupSwell, sunkenGlow } from './kitchenSoup';
 import {
   KitchenScene, SHOTS, clamp01, mixInto, rampInto, rgb, smoothDataTexture, smoothFbm2D, smoothNoise2D, smoothTexture, smoothstep,
 } from './kitchenScene';
+import { FeastTable } from './feastTable';
 import { hash2 } from './fieldTiles';
 import { KitchenFish } from './kitchenFish';
 import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
-import { Cooking, GOLD, SCALES, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
+import { Cooking, GOLD, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
 import { KitchenBread, groove, sample } from './kitchenBread';
 
 const V = THREE.Vector3;
+/** Steps of the feast dishes that are done over the fire. */
+const STOVE_STEPS: Partial<Record<Cooking['dish'], readonly Step[]>> = {
+  food_pasta: ['boil','milk','grate','mix','twirl'],
+  food_omelet: ['melt','pan','fry','fold'],
+};
 const footRadius = 0.56, boardSurface = 0.19;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
@@ -390,7 +395,7 @@ export class RestaurantScene extends KitchenScene {
     this.pieces=[];
   }
   override dispose() {
-    this.table.dispose();
+    this.table?.dispose();
     this.clearCuts();
     super.dispose();
   }
@@ -585,22 +590,41 @@ export class RestaurantScene extends KitchenScene {
     if (before<rest && t>=rest) this.onLand?.(2);
   }
 
-  private readonly table = new FeastTable();
+  /** The feast dishes, set up when the first of them is looked at. */
+  private table: FeastTable | null = null;
   private readonly serving = this.board();
-  private readonly hearth = this.oven.clone();
+  private readonly hearth = new THREE.Group();
+  /** Fire on the stove in front of the pot or the pan. */
+  private burner: THREE.Mesh | null = null;
+  private layTable() {
+    // A copy shares its shapes and materials with the original on the bench.
+    const copy = (o: THREE.Object3D) => {
+      const twin = o.clone();
+      twin.visible = true;
+      twin.position.set(0,0,0);
+      twin.rotation.set(0,0,0);
+      return new THREE.Group().add(twin);
+    };
+    const table = this.table = new FeastTable({ ...this.kit, grain: this.bread.grain, jug: () => copy(this.jug), flour: () => copy(this.flour), spoon: () => copy(this.spoon) });
+    this.hearth.add(copy(this.oven), here(copy(this.peel),0,0.235,0));
+    this.scene.add(table.group,this.serving,this.hearth);
+    return table;
+  }
   mealPoint(x:number,y:number){
     this.aim(x,y);
     return this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-.82),new V());
   }
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
     const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread', grilled = s.dish === 'food_grilled_fish';
-    const group=this.table.group;
-    if(!group.parent)this.scene.add(group,this.serving,this.hearth);
     const roast=work&&!s.ready&&s.phase==='roast';
     this.hearth.visible=roast;
-    this.serving.visible=s.feast&&!roast;
-    group.visible=s.feast;
+    // The pot and the pan stand on the stove, not on the board.
+    const stove=work&&!s.ready&&STOVE_STEPS[s.dish]?.includes(s.phase);
+    this.serving.visible=s.feast&&!roast&&!stove;
+    if(this.burner)this.burner.visible=!!stove;
+    if(this.table)this.table.group.visible=s.feast;
     if(s.feast){
+      const table=this.table??this.layTable(), {group}=table;
       this.bench.visible=this.breadPlate.visible=this.soupPlate.visible=this.fishPlate.visible=false;
       if(this.hand)this.hand.visible=false;
       this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.slicingMeal||['pipe','decorate','spread','layer'].includes(s.phase)?SHOTS.top:prep,dt);
@@ -611,10 +635,24 @@ export class RestaurantScene extends KitchenScene {
         this.shown+=dt;
       }else this.shown=0;
       // The food stays rigid. Only its vertical position rebounds.
+      if(stove)group.position.y=-.15;
+      // In the oven the food lies on the peel.
+      if(roast)group.position.y=.1;
       if(mode==='done'&&this.shown>.25)group.position.y=.11*Math.max(0,Math.sin(Math.min(1,(this.shown-.25)/.22)*Math.PI));
-      this.table.draw(s,preview,time);
-      this.fireLight.intensity=s.heating?2+Math.sin(time*12)*.3:0;
-      this.fireLight.position.set(0,.67,1.2);
+      table.draw(s,preview,time);
+      this.heat+=((s.heating?.75+.25*s.burn:stove?.36:0)-this.heat)*Math.min(1,dt*6);
+      this.showFire(time);
+      this.fireLight.color.set('#ff9a3c');
+      if(roast)this.fireLight.position.set(0,1.25,-.57);
+      else {this.fireLight.position.set(0,.1,2.3);this.fireLight.intensity*=.35;}
+      if(stove&&!this.burner&&this.flames[1]) {
+        this.burner=this.flames[1].clone();
+        this.scene.add(this.burner);
+      }
+      if(this.burner&&stove) {
+        this.burner.scale.set(1.35,.35+this.heat*.75,1);
+        here(this.burner,0,-.02,1.42);
+      }
       this.steam(time,s.heating?.5+s.burn:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,1.1,0,0,this.scene,s.heating?s.burn:0);
       this.showStars(dt);
       this.renderer.render(this.scene,this.camera);

@@ -26,6 +26,10 @@
 | 구워지고 타는 색, 윤기, 칼집 | [kitchenBread.ts](../apps/client/src/game/kitchenBread.ts) |
 | 국물 표면, 허브, 익으며 무늬가 사라지는 셰이더 | [kitchenSoup.ts](../apps/client/src/game/kitchenSoup.ts)의 `paintSoup`, `herbs`, `carrotSkin` |
 | 썬 조각을 둥글게, 겹치지 않게 | [kitchenCuts.ts](../apps/client/src/game/kitchenCuts.ts)의 `softPiece`, `floating` |
+| 새 요리의 공통 재질(`foodSkin`), 바른 자리 기록(`Field`), 흩뿌리기(`Scatter`) | [mealKit.ts](../apps/client/src/game/mealKit.ts) |
+| 도구와 준비 단계(반죽, 그릇, 썰기, 절구) | [mealTools.ts](../apps/client/src/game/mealTools.ts), [mealPrep.ts](../apps/client/src/game/mealPrep.ts), [mealSolids.ts](../apps/client/src/game/mealSolids.ts) |
+| 면과 크림, 접히는 달걀, 녹는 치즈, 크림 결과 단면, 겹친 조각 | `mealPasta`, `mealOmelet`, `mealPizza`, `mealCake`, `mealGratin` |
+| 새 요리를 단계에 맞게 꺼내 보여 주기 | [feastTable.ts](../apps/client/src/game/feastTable.ts) |
 | 조리 단계와 입력 | [restaurantGame.ts](../apps/client/src/game/restaurantGame.ts) |
 | 장면에 배치, 단계별 움직임 | [restaurantScene.ts](../apps/client/src/game/restaurantScene.ts) |
 | 재료와 효과 | [food.ts](../packages/shared/src/food.ts)의 `RESTAURANT_RECIPES` |

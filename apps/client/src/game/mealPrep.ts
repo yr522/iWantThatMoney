@@ -1,0 +1,368 @@
+/** The steps before a dish takes shape: cracking and beating, rolling out, chopping and crushing. */
+import * as THREE from 'three';
+import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
+import type { Piece } from './kitchenCuts';
+import { BOARD, FIELD, Field, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, morph, place, sheet, solid, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
+import { cut, middleOf, solidGeometry, whole, type Produce } from './mealSolids';
+import { TAU, type Stroke } from './restaurantGame';
+
+const FRUIT_HEAD = 'varying float vFlesh;\n';
+/** Colours of each fruit: its skin, and what the knife uncovers. */
+const FLESH: Record<Produce, string> = {
+  tomato: `
+  float level = length(vec3(vAt.x / 0.47, vAt.y / 0.37, vAt.z / 0.47));
+  vec2 g = grainAt(vAt.xz * 0.35 + vAt.y * 0.2);
+  food = mix(vec3(0.44, 0.022, 0.01), vec3(0.5, 0.06, 0.012), smoothstep(0.35, 0.75, g.y) * 0.5 + 0.4 * smoothstep(0.1, 0.36, vAt.y));
+  wet = 0.2;
+  // Walls of flesh between soft chambers of jelly.
+  float angle = atan(vAt.z, vAt.x);
+  float wall = smoothstep(0.2, 0.75, abs(cos(angle * 2.5)));
+  vec3 jelly = vec3(0.4, 0.085, 0.018), meat = vec3(0.52, 0.12, 0.06);
+  vec3 inner = mix(jelly, meat, max(wall * 0.75, max(1.0 - smoothstep(0.12, 0.34, level), smoothstep(0.68, 0.8, level))));
+  inner = mix(inner, vec3(0.45, 0.03, 0.012), smoothstep(0.88, 0.98, level));
+  food = mix(food, inner, vFlesh);`,
+  strawberry: `
+  float along = clamp((0.35 + vAt.z) / 0.85, 0.0, 1.0);
+  float rim = 0.36 * sqrt(max(0.02, 1.0 - pow(abs(along * 1.12 - 0.3) / 0.84, 2.4)));
+  float level = length(vAt.xy) / rim;
+  // Seeds sit in rows, each in its own small hollow.
+  float turn = atan(vAt.x, vAt.y) / 6.2832 * 14.0, row = (vAt.z + 0.5) * 9.5;
+  vec2 cell = vec2(fract(turn + 0.5 * mod(floor(row), 2.0)) - 0.5, fract(row) - 0.5);
+  float fade = smoothstep(0.02, 0.2, along) * (1.0 - smoothstep(0.86, 0.97, along));
+  float seed = (1.0 - smoothstep(0.1, 0.17, length(cell * vec2(1.5, 0.85)))) * fade;
+  float dip = (1.0 - smoothstep(0.12, 0.42, length(cell * vec2(1.2, 0.8)))) * fade;
+  food = mix(vec3(0.47, 0.018, 0.014), vec3(0.52, 0.07, 0.03), (1.0 - smoothstep(0.0, 0.2, along)) * 0.8);
+  food *= 1.0 - 0.3 * dip;
+  food = mix(food, vec3(0.55, 0.33, 0.09), seed * 0.85);
+  wet = 0.2;
+  vec3 heart = mix(vec3(0.6, 0.4, 0.31), vec3(0.56, 0.16, 0.1), smoothstep(0.08, 0.5, level));
+  heart = mix(heart, vec3(0.5, 0.045, 0.026), smoothstep(0.45, 0.92, level));
+  heart *= 0.95 + 0.1 * grainAt(vAt.xz).x;
+  food = mix(food, heart, vFlesh);`,
+  potato: `
+  vec2 g = grainAt(vec2(atan(vAt.x, vAt.y) * 0.16, vAt.z * 0.4));
+  float level = length(vec3(vAt.xy / 0.4, vAt.z / 0.62));
+  food = mix(vec3(0.48, 0.28, 0.1), vec3(0.6, 0.4, 0.18), g.y) * (0.9 + 0.2 * g.x);
+  wet = 0.62;
+  vec3 inner = mix(vec3(0.6, 0.47, 0.2), vec3(0.58, 0.41, 0.14), smoothstep(0.6, 0.95, level));
+  food = mix(food, inner, vFlesh);
+  wet = mix(wet, 0.34, vFlesh);`,
+  cap: `
+  vec2 g = grainAt(vAt.xz * 0.5);
+  vec3 skin = mix(uTone * 0.8, uTone * 1.12, smoothstep(0.0, 0.36, vAt.y + (g.y - 0.5) * 0.12));
+  // Gills on the under side.
+  float gill = 0.5 + 0.5 * sin(atan(vAt.z, vAt.x) * 44.0);
+  vec3 under = mix(vec3(0.3, 0.18, 0.1), vec3(0.45, 0.31, 0.19), gill);
+  food = mix(under, skin, smoothstep(-0.012, 0.03, vAt.y));
+  wet = 0.44;
+  food = mix(food, mix(vec3(0.62, 0.52, 0.38), vec3(0.4, 0.26, 0.15), 1.0 - smoothstep(0.0, 0.05, vAt.y)), vFlesh);`,
+  stem: `
+  food = vec3(0.6, 0.5, 0.36) * (0.9 + 0.2 * grainAt(vec2(atan(vAt.z, vAt.x) * 0.3, vAt.y * 0.2)).x);
+  wet = 0.5;`,
+};
+const DIP: Partial<Record<Produce, string>> = {
+  strawberry: `float along = clamp((0.35 + p.z) / 0.85, 0.0, 1.0);
+  float turn = atan(p.x, p.y) / 6.2832 * 14.0, row = (p.z + 0.5) * 9.5;
+  vec2 cell = vec2(fract(turn + 0.5 * mod(floor(row), 2.0)) - 0.5, fract(row) - 0.5);
+  return -0.012 * (1.0 - vFlesh) * (1.0 - smoothstep(0.1, 0.42, length(cell * vec2(1.2, 0.8)))) * smoothstep(0.02, 0.2, along) * (1.0 - smoothstep(0.86, 0.97, along));`,
+};
+export const CAP_TONES = { brown_cap: '#9a5a32', milk_cap: '#cdb48d' } as const;
+
+/** One skin for each fruit; every piece of it, on the board or in a dish, wears the same. */
+export class Produces {
+  private readonly skins = new Map<Produce, FoodSkin>();
+  private readonly tone = { value: new THREE.Color(CAP_TONES.brown_cap) };
+  constructor(private readonly kit: MealKit) {}
+  skin(kind: Produce) {
+    let m = this.skins.get(kind);
+    if (!m) this.skins.set(kind, m = foodSkin(this.kit, kind, { reflect: kind === 'potato' ? 0.25 : 0.55, side: THREE.DoubleSide }, {
+      vertexHead: 'attribute float flesh;\nvarying float vFlesh;', vertex: 'vFlesh = flesh;',
+      head: FRUIT_HEAD + (kind === 'cap' ? 'uniform vec3 uTone;\n' : ''), color: FLESH[kind] + '\n  // The cut side is damp and lets light through, so it is not dull where it leans out of the sun.\n  food *= mix(vec3(1.0), vec3(1.5, 1.34, 1.2), vFlesh);', relief: DIP[kind], glow: 0.1, uniforms: { uTone: this.tone },
+    }));
+    return m;
+  }
+  pick(mushroom: keyof typeof CAP_TONES = 'brown_cap') { this.tone.value.set(CAP_TONES[mushroom]); }
+}
+
+/** Green leaves round the stalk of a strawberry or a tomato. */
+export function crown(kit: MealKit, leaves: number, size: number) {
+  const group = new THREE.Group();
+  const leaf = kit.own(leafShape((t) => 0.2 * Math.sin(Math.PI * t ** 0.7), 0.3, 0.6).translate(0.5, 0, 0)), green = kit.pbr({ color: '#5f9a35', roughness: 0.52, side: THREE.DoubleSide });
+  for (let i = 0; i < leaves; i++) {
+    const m = new THREE.Mesh(leaf, green);
+    m.rotation.set(0, i / leaves * TAU, 0.18 - 0.25 * (i % 2));
+    m.scale.setScalar(size * (1 - 0.14 * (i % 2)));
+    group.add(m);
+  }
+  const stalk = new THREE.Mesh(kit.own(new THREE.CylinderGeometry(0.02, 0.028, size * 0.5, 8)), green);
+  group.add(place(stalk, 0, size * 0.2, 0));
+  return solid(group);
+}
+
+const CHOPS = { tomatoes: ['tomato', [-0.6, 0.6]], potatoes: ['potato', [-0.62, 0.62]], caps: ['cap', [-0.6, 0.6]], berries: ['strawberry', [-0.88, 0, 0.88]] } as const;
+type ChopStep = keyof typeof CHOPS;
+const SEAT = { tomato: 0.37, potato: 0.4, strawberry: 0.35, cap: 0.36, stem: 0.36 } as const;
+
+/** What lies on the board under the knife. */
+export class Chopping implements Meal {
+  readonly group = new THREE.Group();
+  private list: readonly Stroke[] | null = null;
+  private step: ChopStep | null = null;
+  private done = 0;
+  private items: { kind: Produce; x: number; pieces: Piece[] }[] = [];
+  private readonly made: THREE.Mesh[] = [];
+  private readonly crowns: THREE.Object3D[];
+  constructor(kit: MealKit, private readonly produce: Produces) {
+    this.crowns = [0, 1, 2].map((i) => crown(kit, 6 + i % 2, 0.27));
+    this.group.add(...this.crowns);
+  }
+  show({ s, phase }: MealView) {
+    const step = phase as ChopStep, list = s.strokes[step] ?? NO_STROKES, [kind, seats] = CHOPS[step];
+    if (this.step !== step || this.list !== list || this.done > list.length) {
+      this.step = step;
+      this.list = list;
+      this.done = 0;
+      this.items = seats.flatMap((x) => [{ kind, x, pieces: [whole(kind)] } as (typeof this.items)[number], ...(kind === 'cap' ? [{ kind: 'stem' as const, x, pieces: [whole('stem')] }] : [])]);
+      this.build();
+    }
+    if (this.done < list.length) {
+      while (this.done < list.length) this.slice(list[this.done++]);
+      this.build();
+    }
+    this.crowns.forEach((c, i) => {
+      const x = seats[i];
+      c.visible = x !== undefined && (kind === 'strawberry' || kind === 'tomato' && this.items[i].pieces.length === 1);
+      if (!c.visible) return;
+      if (kind === 'strawberry') place(c, x, BOARD + SEAT.strawberry, -0.37).rotation.set(-Math.PI / 2, 0, 0);
+      else place(c, x, BOARD + 0.72, 0).rotation.set(0, i, 0);
+    });
+  }
+  private slice(stroke: Stroke) {
+    const at = (x: number, d = 0): Stroke => ({ a: { x: stroke.a.x - x + d, z: stroke.a.z }, b: { x: stroke.b.x - x + d, z: stroke.b.z } });
+    let hit = false;
+    for (const item of this.items) {
+      const next = cut(item.pieces, at(item.x));
+      hit ||= next.length > item.pieces.length;
+      item.pieces = next;
+    }
+    if (hit) return;
+    // The knife came down beside everything: it takes the nearest one, a little further along each time.
+    const mid = (stroke.a.x + stroke.b.x) / 2, near = this.items.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x;
+    const shift = near - mid + ((this.done * 0.618) % 1 - 0.5) * 0.4;
+    for (const item of this.items) if (item.x === near) item.pieces = cut(item.pieces, { a: { x: stroke.a.x - near + shift, z: -0.8 }, b: { x: stroke.b.x - near + shift, z: 0.8 } });
+  }
+  private build() {
+    this.clear();
+    for (const { kind, x, pieces } of this.items) for (const piece of pieces) {
+      const mesh = new THREE.Mesh(solidGeometry(kind, piece), this.produce.skin(kind)), c = middleOf(piece);
+      mesh.castShadow = mesh.receiveShadow = true;
+      place(mesh, x, BOARD + SEAT[kind], 0);
+      if (pieces.length > 1) this.topple(mesh, c, kind !== 'cap' && kind !== 'stem');
+      this.made.push(mesh);
+      this.group.add(mesh);
+    }
+  }
+  /** Once cut, the slices lean away from the middle one, so what is inside shows from above. */
+  private topple(mesh: THREE.Mesh, c: { x: number; z: number }, settle: boolean) {
+    const far = Math.hypot(c.x, c.z), at = new THREE.Vector3(c.x, 0, c.z), pos = mesh.geometry.attributes.position, p = new THREE.Vector3();
+    if (far > 0.02) mesh.quaternion.setFromAxisAngle(p.set(c.z / far, 0, -c.x / far), Math.min(0.62, far * 2.2));
+    // It turns about its own middle and is then moved a little further out.
+    mesh.position.add(at.clone().multiplyScalar(1.34)).sub(p.copy(at).applyQuaternion(mesh.quaternion));
+    let low = Infinity;
+    for (let i = 0; i < pos.count; i++) low = Math.min(low, p.fromBufferAttribute(pos, i).applyQuaternion(mesh.quaternion).y + mesh.position.y);
+    // A cap keeps standing on its stalk.
+    if (settle || low < BOARD) mesh.position.y += BOARD - low;
+  }
+  private clear() {
+    for (const m of this.made) { m.removeFromParent(); m.geometry.dispose(); }
+    this.made.length = 0;
+  }
+  dispose() { this.clear(); }
+}
+
+/** A deep glazed bowl. Its inside is 1.25 wide at the top. */
+export function mixingBowl(kit: MealKit) {
+  const group = new THREE.Group();
+  group.add(
+    kit.turned([[0, 0], [0.62, 0], [0.66, 0.05], [0.98, 0.2], [1.24, 0.44], [1.36, 0.68], [1.4, 0.7], [1.4, 0.75], [1.34, 0.77]], kit.pbr({ color: '#b2623a', roughness: 0.3, reflect: 0.5 }), 64),
+    kit.turned([[1.34, 0.77], [1.29, 0.74], [1.18, 0.48], [0.92, 0.25], [0.55, 0.12], [0, 0.1]], kit.pbr({ color: '#dfd3b8', roughness: 0.26, reflect: 0.45, side: THREE.DoubleSide }), 64),
+  );
+  return group;
+}
+
+const EGG = [[0, -0.36], [0.12, -0.34], [0.22, -0.26], [0.275, -0.12], [0.28, 0], [0.255, 0.14], [0.19, 0.28], [0.1, 0.37], [0, 0.4]] as const;
+/** Eggs beside the bowl, and what is in it as it is beaten. */
+export class Beating implements Meal {
+  readonly group = new THREE.Group();
+  private readonly pool: THREE.Mesh;
+  private readonly liquid: FoodSkin;
+  private readonly uniforms = { uKind: { value: 0 }, uMix: { value: 0 }, uTurn: { value: 0 }, uYolks: { value: [new THREE.Vector3(), new THREE.Vector3()] } };
+  private readonly eggs: THREE.Object3D[];
+  private readonly yolks: THREE.Mesh[];
+  private readonly shells: THREE.Object3D[][];
+  private readonly well: THREE.Object3D;
+  private readonly bowl: THREE.Group;
+  private turn = 0;
+  private last = 0;
+  constructor(kit: MealKit) {
+    this.bowl = mixingBowl(kit);
+    this.well = kit.flour();
+    // Egg, then egg with milk, batter or cream: one surface that swirls after the whisk.
+    this.liquid = foodSkin(kit, 'liquid', { reflect: 0.5 }, {
+      uniforms: this.uniforms,
+      vertexHead: 'uniform float uKind;\nuniform float uMix;\nuniform float uTurn;\nfloat swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x) * 3.0 + r * 9.0 - uTurn); }',
+      vertex: 'float stiff = uKind * uMix;\n  transformed.y += stiff * (0.13 * swirl(position.xz) * smoothstep(1.12, 0.7, length(position.xz)) * smoothstep(0.05, 0.4, length(position.xz)) + 0.1 * (1.0 - dot(position.xz, position.xz)));',
+      head: `uniform float uKind;
+uniform float uMix;
+uniform float uTurn;
+uniform vec3 uYolks[2];
+float swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x) * 3.0 + r * 9.0 - uTurn); }
+`,
+      relief: 'float r = length(p.xz); return (0.02 + 0.13 * uKind) * uMix * swirl(p.xz) * smoothstep(0.05, 0.4, r) * smoothstep(1.12, 0.7, r);',
+      color: `
+  float r = length(vAt.xz);
+  vec2 q = mat2(cos(r * 4.0 * uMix), -sin(r * 4.0 * uMix), sin(r * 4.0 * uMix), cos(r * 4.0 * uMix)) * vAt.xz;
+  float streak = smoothstep(0.3, 0.7, grainAt(q * 0.22 + 0.3).y);
+  // Clear white round the yolks at first; ribbons of yolk run through it until it is one colour.
+  vec3 white = vec3(0.5, 0.42, 0.24), yolk = vec3(0.6, 0.27, 0.018), beaten = vec3(0.62, 0.34, 0.05);
+  float spread = smoothstep(0.02, 0.35, uMix);
+  vec3 egg = mix(white, yolk, streak * spread * 0.85);
+  egg = mix(egg, beaten, smoothstep(0.4, 1.0, uMix));
+  vec3 cream = mix(vec3(0.6, 0.55, 0.45), vec3(0.62, 0.585, 0.5), uMix) * (0.92 + 0.1 * mix(0.5, swirl(vAt.xz), uMix));
+  food = mix(egg, cream, uKind);
+  food *= 0.78 + 0.22 * smoothstep(1.18, 1.0, r);
+  wet = mix(0.14, mix(0.2, 0.42, uMix), uKind);`,
+    });
+    this.pool = new THREE.Mesh(kit.own(sheet(36, 72, (u, v, o) => o.set(1.19 * u * Math.sin(v * TAU), 0, 1.19 * u * Math.cos(v * TAU)))), this.liquid);
+    const shell = kit.pbr({ color: '#d9a679', roughness: 0.5, side: THREE.DoubleSide }), yolk = kit.pbr({ color: '#f2a01c', roughness: 0.12, reflect: 0.7, glow: '#3a1c00' });
+    this.eggs = [0, 1].map(() => kit.turned(EGG, shell, 32));
+    this.yolks = [0, 1].map(() => new THREE.Mesh(kit.own(new THREE.SphereGeometry(0.27, 32, 20).scale(1, 0.62, 1)), yolk));
+    // Each half has a jagged edge where it broke.
+    const half = (up: boolean) => {
+      const m = kit.turned(up ? EGG.slice(3) : EGG.slice(0, 5), shell, 32), at = m.geometry.attributes.position;
+      const edge = up ? EGG[3][1] : EGG[4][1];
+      for (let i = 0; i < at.count; i++) if (Math.abs(at.getY(i) - edge) < 1e-4) at.setY(i, edge + 0.05 * Math.sin(Math.atan2(at.getX(i), at.getZ(i)) * 7) * Math.cos(i * 3.1));
+      return m;
+    };
+    this.shells = [0, 1].map(() => [half(false), half(true)]);
+    this.group.add(this.bowl, this.pool, this.well, ...this.eggs, ...this.yolks, ...this.shells.flat());
+    solid(this.group);
+    this.pool.castShadow = false;
+  }
+  show(v: MealView) {
+    const { s, phase, time } = v, flour = phase === 'egg', n = flour ? 1 : 2, cream = phase === 'cream';
+    this.turn += Math.min(0.1, Math.max(0, time - this.last)) * 7 * s.pulse;
+    this.last = time;
+    const cracking = phase === 'egg' || phase === 'eggs', mixing = phase === 'whisk' ? v.at('whisk') : 0;
+    this.uniforms.uKind.value = cream ? 1 : 0;
+    this.uniforms.uMix.value = cream ? 0.15 + 0.85 * v.at('cream') : mixing;
+    this.uniforms.uTurn.value = this.turn;
+    this.bowl.visible = !flour;
+    this.well.visible = flour;
+    place(this.bowl, 0, BOARD, 0);
+    place(this.well, 0, BOARD, 0);
+    const inside = cracking ? v.at(phase) : 1, level = BOARD + 0.24 + 0.16 * inside + (cream ? 0.06 : 0);
+    this.pool.visible = !flour && inside > 0.02;
+    this.pool.position.y = level;
+    // The bowl widens upwards, so the pool grows as it fills.
+    this.pool.scale.setScalar(0.7 + (level - BOARD - 0.24) * 1.35);
+    for (let i = 0; i < 2; i++) {
+      const x = flour ? 0 : i ? -0.34 : 0.36, z = flour ? 0 : i ? -0.12 : 0.14, broken = !cracking || i < s.count, now = cracking && i === s.count - 1 ? s.pulse : 0;
+      this.eggs[i].visible = cracking && i < n && !broken;
+      place(this.eggs[i], flour ? 1.42 : 1.62, BOARD + 0.28, flour ? 0.5 : 0.2 + i * 0.6).rotation.set(Math.PI / 2 - 0.1, 0, 0.5 + i);
+      const y = this.yolks[i], ragged = 1 - smoothstep(0.02, 0.3, mixing);
+      y.visible = i < n && broken && !cream && ragged > 0.02;
+      place(y, x, (flour ? BOARD + 0.24 : level + 0.02) + now ** 2 * 0.9, z).scale.set(1 + 0.5 * (1 - ragged), Math.max(0.02, ragged), 1 + 0.5 * (1 - ragged));
+      this.shells[i].forEach((m, k) => {
+        m.visible = now > 0.04;
+        const gap = 1 - now;
+        place(m, x + (k ? 1 : -1) * (0.12 + gap * 0.5), BOARD + 1.35 + gap * 0.2, z).rotation.set(0, 0, (k ? -1 : 1) * (0.5 + gap * 1.1));
+      });
+    }
+  }
+}
+
+/** A lump of dough under the pin; the knife then leaves its lines in it. */
+export class Dough implements Meal {
+  readonly group = new THREE.Group();
+  private readonly field: Field;
+  private readonly mesh: THREE.Mesh;
+  private readonly uniforms;
+  constructor(kit: MealKit) {
+    this.field = kit.own(new Field());
+    this.uniforms = { uField: { value: this.field.texture }, uFlat: { value: 0 } };
+    const skin = foodSkin(kit, 'dough', { reflect: 0.25 }, {
+      uniforms: this.uniforms,
+      vertexHead: MORPH + 'uniform float uFlat;\n', bend: 'uFlat', vertex: 'transformed = mix(position, soft, uFlat);\n  vAt = transformed;',
+      head: FIELD,
+      relief: 'return 0.005 * grainAt(p.xz * 0.16).x - 0.05 * smoothstep(0.35, 0.8, fieldAt(p.xz).r);',
+      color: `
+  vec2 g = grainAt(vIn.xz * 0.2);
+  food = mix(vec3(0.52, 0.41, 0.24), vec3(0.6, 0.5, 0.33), smoothstep(0.1, 0.6, vIn.y * 2.0)) * (0.94 + 0.12 * g.x);
+  // Flour still lies on it here and there.
+  food = mix(food, vec3(0.62, 0.55, 0.42), smoothstep(0.45, 0.8, g.y) * 0.35);
+  float line = smoothstep(0.35, 0.85, fieldAt(vIn.xz).r);
+  food = mix(food, vec3(0.27, 0.17, 0.075), line * 0.9);
+  wet = 0.58;`,
+    });
+    const at = (r: number, h: number, wave: number) => (u: number, v: number, o: THREE.Vector3) => {
+      const a = v * TAU, p = Math.PI * u, full = 1 + wave * (smoothFbm2D(Math.cos(a) * 1.4 + 5, Math.sin(a) * 1.4 + 5, 641, 2) - 0.5);
+      // Flat, it keeps a full round edge and a level top.
+      const side = Math.sin(p) ** (0.55 + 0.45 * smoothstep(0.2, 0.4, h)), up = Math.sign(Math.cos(p)) * Math.abs(Math.cos(p)) ** (h < 0.2 ? 0.35 : 0.9);
+      o.set(r * full * side * Math.sin(a), h + h * up, r * full * side * Math.cos(a));
+    };
+    const geo = sheet(72, 96, at(0.78, 0.4, 0.05)), flat = sheet(72, 96, at(1.52, 0.055, 0.1));
+    this.mesh = solid(new THREE.Mesh(kit.own(morph(geo, flat)), skin));
+    this.group.add(place(this.mesh, 0, BOARD + 0.005, 0));
+  }
+  show(v: MealView) {
+    this.uniforms.uFlat.value = v.phase === 'roll' ? v.at('roll') : 1;
+    this.field.follow(0, v.s.strokes.noodle ?? NO_STROKES, (x, z, before, line) => Math.max(before, 1 - smoothstep(0, 0.045, toStroke(x, z, line))));
+    // It gives a little under the pin.
+    this.mesh.scale.set(1 + 0.03 * v.s.pulse, 1 - 0.1 * v.s.pulse, 1 - 0.02 * v.s.pulse);
+  }
+}
+
+/** Tomatoes in a stone mortar, crushed to a sauce. */
+export class Mortar implements Meal {
+  readonly group = new THREE.Group();
+  private readonly chunks: Scatter;
+  private readonly sauce: THREE.Mesh;
+  constructor(kit: MealKit, produce: Produces) {
+    const stone = kit.pbr({ color: '#8d8880', roughness: 0.78, reflect: 0.2, bumpMap: kit.grain, bumpScale: 0.4 });
+    this.group.add(place(kit.turned([[0, 0], [0.8, 0], [0.86, 0.06], [0.82, 0.14], [1.16, 0.36], [1.34, 0.66], [1.34, 0.74], [1.26, 0.78], [1.18, 0.72], [1.02, 0.42], [0.7, 0.22], [0, 0.16]], stone, 64), 0, BOARD, 0));
+    this.sauce = new THREE.Mesh(kit.own(new THREE.CircleGeometry(1.08, 72).rotateX(-Math.PI / 2)), sauceSkin(kit));
+    this.group.add(place(this.sauce, 0, BOARD + 0.5, 0));
+    // Quarters of tomato, skin and flesh.
+    const quarter = cut(cut([whole('tomato')], { a: { x: 0, z: -1 }, b: { x: 0, z: 1 } }), { a: { x: -1, z: 0 }, b: { x: 1, z: 0 } })[0];
+    const c = middleOf(quarter);
+    this.chunks = new Scatter(kit, solidGeometry('tomato', quarter).translate(-c.x, -c.y, -c.z), produce.skin('tomato'), 14);
+    this.group.add(this.chunks.mesh);
+    solid(this.group);
+  }
+  show(v: MealView) {
+    const soft = v.at('crush');
+    this.chunks.clear();
+    for (let i = 0; i < 14; i++) {
+      const left = clamp01(1.25 - soft * (1.1 + (i % 4) * 0.12));
+      if (left < 0.05) continue;
+      const a = i * 2.4, r = 0.24 + 0.62 * Math.sqrt(i / 14);
+      this.chunks.put(Math.sin(a) * r, BOARD + 0.5 + 0.12 * left, Math.cos(a) * r, [0.85 * left ** 0.4, 0.85 * left, 0.85 * left ** 0.4], i * 1.7, i * 2.1, i);
+    }
+    this.sauce.scale.setScalar(0.72 + 0.28 * soft);
+    this.sauce.position.y = BOARD + 0.36 + 0.13 * soft;
+  }
+}
+export const SAUCE = `
+vec3 sauceAt(vec2 p, out float shine) {
+  vec2 g = grainAt(p * 0.3), h = grainAt(p * 0.85 + 0.37);
+  // Crushed tomato: deep red with softer, lighter pulp, and a little oil on it.
+  vec3 c = mix(vec3(0.29, 0.013, 0.004), vec3(0.45, 0.045, 0.011), smoothstep(0.25, 0.75, h.y * 0.6 + g.x * 0.4));
+  shine = 0.24 + 0.16 * h.x;
+  return mix(c, vec3(0.5, 0.1, 0.016), smoothstep(0.62, 0.9, g.y) * 0.5);
+}
+`;
+function sauceSkin(kit: MealKit) {
+  return foodSkin(kit, 'sauce', { reflect: 0.55 }, { head: SAUCE, relief: 'return 0.03 * grainAt(p.xz * 0.85 + 0.37).y + 0.012 * grainAt(p.xz * 1.1).x;', color: 'food = sauceAt(vAt.xz, wet);' });
+}
+

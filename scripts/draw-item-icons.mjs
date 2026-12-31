@@ -723,7 +723,7 @@ function grilledFish() {
   });
 }
 
-// Orchard fruit, caps, and plates. Shading is quantized by Sprite.
+// Orchard fruit and caps. Shading is quantized by Sprite.
 function pantry(id) {
   const s = new Sprite(SIZE,SIZE);
   const oval = (p,x,y,w,h) => s.oval(p,x,y,w,h);
@@ -743,24 +743,98 @@ function pantry(id) {
       oval(id==='milk_cap'?CREAM:BREAD,x,y,r,r*.74);
       oval(POTATO,x,y+r*.45,r*.86,r*.22);
     }
-  } else {
-    oval(id==='gratin'?BREAD:SILVER,14,17,12,8);
-    oval(CREAM,14,15,12,7);
-    if(id==='cake'){
-      for(const [y,p] of [[16,BREAD],[14,KOI_RED],[12,CREAM],[10,BREAD],[8,CREAM]]) oval(p,14,y,9,5);
-      for(const [x,y] of [[10,7],[17,6],[15,10]]) oval(KOI_RED,x,y,2.6,2.5);
-    } else if(id==='omelet'){
-      blob(s,AMBER,[[8,16,4],[12,14,6],[17,13,5],[21,14,3]]);
-      poly(s,KOI_RED,[[7,15],[13,11],[13,14],[19,10],[14,17],[12,14]],.8);
-    } else {
-      oval(BREAD,14,14,11,7);oval(id==='pizza'?KOI_RED:AMBER,14,13,10,6);
-      if(id==='pasta') for(let j=0;j<4;j++) oval(CREAM,13+j%2,15-j*2,9-j,2.5);
-      else for(const [x,y] of [[9,11],[16,10],[20,14],[12,16]]) oval(id==='pizza'?AMBER:FUR,x,y,3,2);
-      oval(LEAF,14,12,2,1.5);
-    }
   }
   return s;
 }
+
+// The five feast dishes, drawn after their 3D plates in the restaurant.
+const SLATE = ['#1b1b20', '#26262c', '#33333a', '#45454e'];
+const NOODLE = ['#a8742c', '#cf9f4c', '#e8c376', '#f6dea0', '#fff1c8'];
+const YOLK = ['#b86c10', '#dc9420', '#f2b838', '#fbd662', '#ffeb9c'];
+const SPONGE = ['#9a5a1c', '#c4842e', '#e2ac50', '#f2ca7a'];
+const SAUCE = ['#6e100a', '#9c1c10', '#c43018', '#de4a28'];
+const ENAMEL = ['#6a2410', '#94361a', '#bc4e28', '#d86c3e'];
+
+function creamPasta() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(SLATE, 14, 18.4, 13.4, 7.8), s.oval(SLATE.slice(1), 14, 17.8, 12, 6.6)]);
+  s.oval(CREAM, 14, 18, 9.8, 5.4);
+  // A nest wound from the plate up: each turn is one soft roll with the next on top of it.
+  for (const [y, rx, ry, turn] of [[16.8, 8.4, 4.2, 0.08], [14, 7.4, 3.7, -0.12], [11.4, 5.8, 3.1, 0.14], [9, 3.9, 2.4, -0.2]]) {
+    const roll = s.oval(NOODLE, 14, y, rx, ry, { turn });
+    s.patch(roll, NOODLE.slice(0, 3), (px, py) => Math.abs(py - y - ry * 0.12 - Math.sqrt(Math.max(0, 1 - ((px - 14) / rx) ** 2)) * ry * 0.4) < 0.5);
+  }
+  s.oval(LEAF, 12.5, 8.4, 1.6, 0.9, { turn: -0.4 });
+  s.oval(LEAF, 18.6, 13.4, 1.5, 0.9, { turn: 0.5 });
+  s.oval(LEAF, 8.4, 18.6, 1.5, 0.9, { turn: 0.3 });
+  return s;
+}
+
+function omelet() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(CERAMIC_GREEN.slice(0, 3), 14, 18.4, 13.4, 7.8), s.oval(MILK, 14, 17.8, 12, 6.6)]);
+  // A plump half moon with its open side to the front.
+  const moon = (ramp, y0, up, down) => s.stamp(ramp, (x, y) => {
+    const u = (x - 14) / 11, mid = y0 - (x - 14) * 0.12, full = Math.sqrt(Math.max(0, 1 - u * u)), h = y < mid ? up * full ** 0.8 : down * full ** 1.5;
+    return Math.abs(u) < 1 && Math.abs(y - mid) <= h ? [u * 0.8, (y - mid) / h * 0.9] : null;
+  });
+  moon(YOLK.slice(0, 4), 16.4, 1, 5.4);
+  moon(YOLK, 14.6, 5, 5);
+  for (const [x, y] of [[10.6, 13], [14.4, 14.2], [17.6, 11.6]]) s.oval(LEAF, x, y, 1.3, 0.9);
+  return s;
+}
+
+function tomatoPizza() {
+  const s = new Sprite(SIZE, SIZE);
+  s.oval(BREAD, 14, 15.4, 13.2, 9.6);
+  s.oval(SAUCE, 14, 14.4, 10.2, 6.9);
+  for (const [x, y, rx, ry] of [[9.4, 12.2, 3.2, 2], [17.6, 10.8, 3.4, 1.9], [19.6, 15.8, 2.9, 2], [11.8, 18, 3.4, 1.9]]) s.oval(CREAM.slice(1), x, y, rx, ry);
+  s.oval(LEAF, 13.4, 14.2, 2.8, 1.5, { turn: -0.5 });
+  s.oval(LEAF, 16.2, 15.2, 2.6, 1.4, { turn: 0.5 });
+  return s;
+}
+
+function strawberryCake() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(SILVER.slice(1), 14, 21.4, 13.2, 5.6)]);
+  // Sponge, cream and fruit, sponge, and the thick cream on top.
+  const tier = (ramp, y0, y1, r, ry) => s.stamp(ramp, (x, y) => {
+    const u = (x - 14) / r;
+    if (Math.abs(u) > 1) return null;
+    const low = Math.sqrt(1 - u * u) * ry;
+    return y >= y0 && y <= y1 + low ? [u * 0.9, (y - y0) / (y1 + low - y0) * 0.5 - 0.1] : null;
+  });
+  tier(SPONGE, 16, 19.6, 10, 3.4);
+  tier(MILK, 14, 16.4, 10.2, 3.4);
+  for (const x of [6.6, 11, 16.4, 21.2]) s.oval(KOI_RED, x, 16.2 + Math.sqrt(1 - ((x - 14) / 10.4) ** 2) * 2.6, 1.7, 1.3);
+  tier(SPONGE, 11, 13.4, 10, 3.4);
+  tier(MILK, 9.6, 10.6, 10.4, 3.4);
+  s.oval(MILK, 14, 9.8, 10.4, 4);
+  for (const [x, y, r] of [[10.4, 7.6, 2.8], [17.8, 7.8, 2.8], [14.2, 6.6, 3.4]]) {
+    s.oval(KOI_RED, x, y, r, r * 1.05);
+    s.dot('#ffd08a', [x - 1, y], [x + 0.8, y + 1]);
+  }
+  poly(s, LEAF, [[11.6, 3.6], [14.2, 2.2], [16.8, 3.6], [14.2, 4.8]], 0.75);
+  return s;
+}
+
+function potatoGratin() {
+  const s = new Sprite(SIZE, SIZE);
+  s.oval(CREAM, 2.6, 14.4, 2.4, 1.8);
+  s.oval(CREAM, 25.4, 14.4, 2.4, 1.8);
+  s.stamp(ENAMEL, (x, y) => {
+    const u = (x - 14) / (11.8 - Math.max(0, y - 15) * 0.22), low = 18.6 + Math.sqrt(Math.max(0, 1 - u * u)) * 5;
+    return Math.abs(u) <= 1 && y > 13.6 && y <= low ? [u * 0.9, (y - 14) / 12] : null;
+  });
+  s.oval(CREAM, 14, 13.8, 12, 7.4);
+  s.oval(NOODLE.slice(0, 3), 14, 13.8, 10.4, 6);
+  // Slices overlapping like tiles, browned where they stand up.
+  for (const [x, y, brown] of [[8.6, 10.8, 0], [14, 9.6, 1], [19.4, 10.8, 0], [6.8, 14.2, 1], [21.2, 14.2, 0], [10, 17, 0], [18, 17, 1], [14, 13.6, 0]]) s.oval(brown ? BREAD.slice(2) : YOLK.slice(1), x, y, 3.8, 2.5, { turn: 0.15 });
+  s.oval(LEAF, 12.4, 13, 1.5, 0.9, { turn: -0.4 });
+  s.oval(LEAF, 17.4, 11.6, 1.4, 0.8, { turn: 0.4 });
+  return s;
+}
+
 const ICONS = {
   mackerel:()=>fish(SILVER,FIN_BLUE,{deep:4.8,paint:()=>[[MOON,(x,y)=>y<12+Math.sin(x*2)*1.6]]}),
   jack_fish:()=>fish(GLASS,AMBER,{deep:4,tail:-.3,paint:()=>[[FIN_BLUE,(x,y)=>y<13]]}),
@@ -773,11 +847,11 @@ const ICONS = {
   strawberry:()=>pantry('strawberry'),
   brown_cap:()=>pantry('brown_cap'),
   milk_cap:()=>pantry('milk_cap'),
-  food_pasta:()=>pantry('pasta'),
-  food_omelet:()=>pantry('omelet'),
-  food_pizza:()=>pantry('pizza'),
-  food_cake:()=>pantry('cake'),
-  food_gratin:()=>pantry('gratin'),
+  food_pasta: creamPasta,
+  food_omelet: omelet,
+  food_pizza: tomatoPizza,
+  food_cake: strawberryCake,
+  food_gratin: potatoGratin,
   copper_ore: copperOre, iron_ore: ironOre, salt, amber_quartz: amberQuartz, sun_crystal: sunCrystal,
   pine_log: () => log(PINE_BARK, PINE_END, { cy: 14, ry: 7.5, x0: 7, x1: 20.5, rings: 6, pith: 0.12 }),
   oak_log: () => log(OAK_BARK, OAK_END, { cy: 14, ry: 9.5, x0: 8.5, x1: 19, rings: 8, pith: 0.1 }),

@@ -18,8 +18,8 @@ const STRIKES = MAGE_ROSE_CATHEDRAL_SKILL.fx?.zone?.strikes ?? [];
 const FADE_SEC = 0.5;
 const PETALS = 8;
 const TURN = { slow: 0.28, fast: 0.6 };
-/** Half widths. */
-const PILLAR = { first: 21, second: 63, at: 0.66 };
+/** Half widths; even the thick ones stay on their petals. */
+const PILLAR = { first: 21, second: 40, at: 0.66 };
 
 /** The three potions from deep to pale. Pale panes are the ones the light behind bleaches. */
 const VIOLET = [0x4a16a8, 0x7c2ae8, 0xa855f7, 0xe2beff];
@@ -290,8 +290,9 @@ const PILLAR_VS = /* glsl */ `
   void main() {
     float a = aPetal * ${(TAU / PETALS).toFixed(6)} + uTurn;
     // it spreads where it bursts out of the glass
-    float w = uWidth * (1.0 + 0.3 * exp(-position.y * 26.0));
-    vec3 p = vec3(cos(a) * uFar + position.x * w, position.y * uHeight, max(sin(a) * uFar, uWall) + position.z * w);
+    float w = uWidth * (1.0 + 0.15 * exp(-position.y * 26.0));
+    // only its near side is seen, so a full round would seem to stand in front of its petal: keep it shallow
+    vec3 p = vec3(cos(a) * uFar + position.x * w, position.y * uHeight, max(sin(a) * uFar, uWall) + position.z * w * 0.3);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
     vec3 seen = normalize(-mv.xyz);

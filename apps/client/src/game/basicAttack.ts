@@ -11,15 +11,19 @@ export function basicAttackDef(classId: StarterClassId): ClassSkillDef {
   const volley = def.fx?.projectiles;
   if (!volley) return basic;
   const { markOnMultiHit } = volley;
+  const isMage = classId === 'mage';
   return {
     ...basic,
+    ...(isMage ? { name: '매직 볼', description: '중력의 영향을 받지 않는 영롱한 마법 구체를 전방으로 날립니다.' } : {}),
     // the one shot carries what the whole volley dealt
     powerMultiplier: volley.splitTotal ? def.powerMultiplier : def.powerMultiplier * volley.count,
     fx: {
       ...def.fx,
+      ...(isMage ? { vfxId: 'mage_magic_ball' as const } : {}),
       projectiles: {
         ...volley,
         count: 1,
+        ...(isMage ? { speed: 520, pierce: false } : {}),
         // it can no longer hit a second time, so what came with the later hits comes with this one
         markOnMultiHit: markOnMultiHit && { ...markOnMultiHit, atHits: [1] },
       },

@@ -358,6 +358,7 @@ export interface SkillFx {
 
 /** Overlay effect (apps/client/src/game/vfx). Purely visual: combat is identical without it. */
 export type SkillVfxId =
+  | 'mage_magic_ball'
   | 'witch_pollen'
   | 'witch_butterfly'
   | 'witch_stained_glass'

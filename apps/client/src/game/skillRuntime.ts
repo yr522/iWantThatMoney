@@ -67,8 +67,9 @@ export type SkillVfxEvent =
       color: number;
     }
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
-  | { kind: 'projectile'; vfxId: SkillVfxId; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
+  | { kind: 'projectile'; vfxId: SkillVfxId; vfxTag?: string; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
   | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number }
+  | { kind: 'expire'; vfxId: SkillVfxId; x: number; y: number; groundY?: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number }
   | { kind: 'scatter'; vfxId: SkillVfxId; x: number; y: number; radius: number; toX: number };
@@ -83,10 +84,14 @@ export interface SkillProjectileOpts {
   /** true when the shot pierces through every target along its path (붉은 매듭 화살) */
   pierce?: boolean;
   vfxId?: SkillVfxId;
+  /** unique handle linking a projectile to its active 3D/overlay VFX so hit/tracking can sync or cancel it */
+  vfxTag?: string;
   /** ground-depth speed of an aimed shot; hosts that give no aim never see it */
   groundVy?: number;
   /** called once per target the shot damages */
   onHit?: (target: SkillTarget) => void;
+  /** called when the shot reaches max range without hitting any target */
+  onExpire?: (x: number, y: number, groundY: number) => void;
 }
 
 export interface SkillHost {
@@ -121,6 +126,8 @@ export interface SkillHost {
     shake(sec: number): void;
     /** overlay effect; returns true when it was actually drawn (the caller then skips its Pixi fallback) */
     castVfx?(ev: SkillVfxEvent): boolean | void;
+    /** cancels a tagged in-flight VFX (e.g. a non-piercing projectile that hit a target early) */
+    cancelVfx?(tag: string): void;
   };
 }
 
@@ -724,6 +731,7 @@ export function splitDamage(total: number, hits: number, i: number): number {
 const SHOT_HEIGHT = 54;
 /** Shots spawn this far ahead of the caster. */
 const SHOT_SPAWN_OFFSET = 30;
+let shotVfxSeq = 0;
 
 /** One shot of a `fx.projectiles` volley, from where the caster stands now. */
 function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: number, color: number, index: number, volley: VolleyState) {
@@ -740,18 +748,19 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
   // alternate shots sit a little apart in height so a volley reads as distinct shots
   const y = start.y - SHOT_HEIGHT + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
+  const vfxTag = vfxId ? `proj_${++shotVfxSeq}` : undefined;
   const markApply = def.fx?.markApply;
   const multiHitMark = pr?.markOnMultiHit;
   const gen = rt.generation;
   // the Pixi orb is hidden only when the overlay really drew this shot
-  const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, x, y, groundY: start.y, vx: f * speed, life, facing: f, aim });
+  const drawn = !!vfxId && showVfx(host, { kind: 'projectile', vfxId, vfxTag, x, y, groundY: start.y, vx: f * speed, life, facing: f, aim });
   host.spawnProjectile(x, y, vx, 0, dmg, color, {
     halfZ: pr?.halfZ ?? (def.hitbox && def.hitbox.halfZ !== 'ignore' ? def.hitbox.halfZ : undefined),
     groundY: start.y,
     ...(aim ? { groundVy: (aim.y * speed) / GROUND_DEPTH_RATIO } : {}),
     life,
     ...(pr?.pierce ? { pierce: true } : {}),
-    ...(drawn ? { vfxId } : {}),
+    ...(drawn ? { vfxId, vfxTag } : {}),
     onHit: (tg) => {
       // fired before the caster fell (rt.clear()): the shot may still deal damage, but marks / effects are gone
       if (rt.generation !== gen) return;
@@ -764,7 +773,13 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
         rt.applyMark(tg, volley.extraMark, host);
       }
       if (multiHitMark && multiHitMark.atHits.includes(count)) rt.applyMark(tg, multiHitMark.apply, host);
+      if (vfxTag && !pr?.pierce) host.fx.cancelVfx?.(vfxTag);
       if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y });
+    },
+    onExpire: (ex, ey, eg) => {
+      if (rt.generation !== gen) return;
+      if (vfxTag) host.fx.cancelVfx?.(vfxTag);
+      if (vfxId) showVfx(host, { kind: 'expire', vfxId, x: ex, y: ey, groundY: eg });
     },
   });
   if (index > 0) audioManager.playMagic();

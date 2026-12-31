@@ -4,16 +4,18 @@ import type { SkillVfxEvent } from '../skillRuntime';
 import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
 import { createCupidEffect } from './cupidVfx';
 import { createPriestEffect } from './priestVfx';
+import { createMageEffect } from './mageVfx';
 
 /**
  * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
  * and renders procedural skill effects in real 3D space using the scene's live PerspectiveCamera,
- * with the same 3px low-res NearestFilter + 2-pass 9-tap Gaussian blur glow pipeline as the 2D overlay.
+ * with crisp native-resolution rendering and a half-res 2-pass 9-tap Gaussian bloom pipeline.
  */
 
-const PIXEL = 3;
-const GLOW_STRENGTH = 0.72;
-const GLOW_SPREAD_PX = 6;
+const PIXEL = 1;
+const BLUR_DIV = 2;
+const GLOW_STRENGTH = 0.62;
+const GLOW_SPREAD_PX = 8;
 const MAX_ACTIVE = 48;
 
 const FULLSCREEN_VS = /* glsl */ `
@@ -29,6 +31,7 @@ interface ActiveEffect {
   holder: THREE.Group;
   effect: VfxEffect;
   time: number;
+  tag?: string;
 }
 
 export interface SolarisVfx3DOptions {
@@ -97,8 +100,8 @@ export class SolarisVfx3D {
     };
 
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
       depthBuffer: true,
       stencilBuffer: false,
     });
@@ -179,9 +182,11 @@ export class SolarisVfx3D {
     this.cssH = h;
     const lw = Math.max(1, Math.round(w / PIXEL));
     const lh = Math.max(1, Math.round(h / PIXEL));
+    const bw = Math.max(1, Math.round(w / BLUR_DIV));
+    const bh = Math.max(1, Math.round(h / BLUR_DIV));
     this.target.setSize(lw, lh);
-    this.blurTargets[0].setSize(lw, lh);
-    this.blurTargets[1].setSize(lw, lh);
+    this.blurTargets[0].setSize(bw, bh);
+    this.blurTargets[1].setSize(bw, bh);
   }
 
   /** Starts building the shaders all effects share, so that the first skill does not wait for them. Returns what is being built. */
@@ -212,7 +217,7 @@ export class SolarisVfx3D {
 
   cast(ev: SkillVfxEvent, groundElevation = 0): boolean {
     if (this.disposed) return false;
-    const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.y;
+    const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.kind === 'expire' ? (ev.groundY ?? ev.y) : ev.y;
     const aim = ev.kind === 'projectile' ? ev.aim : undefined;
     const castAim = ev.kind === 'cast' ? ev.aim : undefined;
     const localEv = aim
@@ -220,7 +225,11 @@ export class SolarisVfx3D {
       : this.normalizeEvent(castAim ? ({ ...ev, facing: castAim.x < 0 ? -1 : 1 } as SkillVfxEvent) : ev);
     let effect: VfxEffect | null = null;
     try {
-      effect = createPriestEffect(localEv, this.ctx3D) ?? createCupidEffect(localEv, this.ctx3D) ?? createWitchEffect(localEv, this.ctx3D);
+      effect =
+        createMageEffect(localEv, this.ctx3D) ??
+        createPriestEffect(localEv, this.ctx3D) ??
+        createCupidEffect(localEv, this.ctx3D) ??
+        createWitchEffect(localEv, this.ctx3D);
     } catch (err) {
       console.warn('[vfx3d] effect failed', err);
       return false;
@@ -241,6 +250,8 @@ export class SolarisVfx3D {
       const shot = ev as ProjectileEvent;
       holder.position.y += (shot.groundY - shot.y) * this.worldScale;
       this.turnAlong(holder, aim);
+    } else if (ev.kind === 'expire' && ev.groundY !== undefined) {
+      holder.position.y += Math.max(0, ev.groundY - ev.y) * this.worldScale;
     }
     if (castAim) this.yawAlong(holder, effect.root, castAim);
     effect.root.traverse((obj) => {
@@ -260,8 +271,37 @@ export class SolarisVfx3D {
     this.vfxScene.add(holder);
     effect.update(0, 0);
     hideFaded(effect.root);
-    this.active.add({ holder, effect, time: 0 });
+    const tag = ev.kind === 'projectile' ? ev.vfxTag : undefined;
+    this.active.add({ holder, effect, time: 0, tag });
     return true;
+  }
+
+  /** Cancels an active tagged VFX immediately (e.g., non-piercing projectile hit an enemy). */
+  cancel(tag: string) {
+    if (this.disposed) return;
+    for (const a of this.active) {
+      if (a.tag === tag) {
+        this.remove(a);
+        return;
+      }
+    }
+  }
+
+  /** Keeps a tagged 3D projectile VFX locked to its exact gameplay position and heading. */
+  syncProjectile(tag: string, x: number, y: number, groundY: number, vx: number, groundVy: number) {
+    if (this.disposed) return;
+    for (const a of this.active) {
+      if (a.tag !== tag) continue;
+      a.effect.root.userData.synced = true;
+      a.effect.root.position.set(0, 0, 0);
+      const elev = Math.max(0, groundY - y) * this.worldScale;
+      a.holder.position.copy(this.combatToWorld(x, groundY, elev));
+      const az = groundVy * this.zStretch;
+      if (Math.hypot(vx, az) > 1e-3) {
+        this.turnAlong(a.holder, { x: vx, y: az });
+      }
+      return;
+    }
   }
 
   /** An aimed shot flies straight along its holder, which carries its height and is turned the way it goes. */
@@ -318,6 +358,8 @@ export class SolarisVfx3D {
         return { ...ev, x: 0, y: ev.y - ev.groundY, groundY: 0 };
       case 'scatter':
         return { ...ev, x: 0, y: 0, toX: ev.toX - ev.x };
+      case 'expire':
+        return { ...ev, x: 0, y: 0, groundY: 0 };
       default:
         return { ...ev, x: 0, y: 0 };
     }

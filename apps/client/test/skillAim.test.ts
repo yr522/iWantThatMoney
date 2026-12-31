@@ -153,6 +153,42 @@ describe('Skills with free aim', () => {
     }
   });
 
+  it('mage basic attack fires Magic Ball with cancel-on-hit and expire-at-max-range VFX lifecycle', () => {
+    const def = basicAttackDef('mage');
+    assert.equal(def.name, '매직 볼');
+    assert.equal(def.fx?.vfxId, 'mage_magic_ball');
+    assert.equal(def.fx?.projectiles?.count, 1);
+    assert.equal(def.fx?.projectiles?.pierce, false);
+
+    const { host, shots } = makeHost({ x: 1, y: 0 }, []);
+    const vfxEvents: Array<{ kind: string; vfxId?: string; vfxTag?: string }> = [];
+    const cancelled: string[] = [];
+    host.fx.castVfx = (ev) => {
+      vfxEvents.push(ev as { kind: string; vfxId?: string; vfxTag?: string });
+      return true;
+    };
+    host.fx.cancelVfx = (tag) => cancelled.push(tag);
+
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(def, host, rt, { keepPrimed: true });
+    assert.equal(shots.length, 1);
+    const shot = shots[0];
+    assert.ok(shot.opts?.vfxTag);
+    assert.equal(vfxEvents[0]?.kind, 'projectile');
+    assert.equal(vfxEvents[0]?.vfxId, 'mage_magic_ball');
+
+    // Hit cancels the in-flight orb and emits impact
+    shot.opts!.onHit!({ id: 'dummy', isBoss: false, x: ORIGIN.x + 150, y: ORIGIN.y });
+    assert.deepEqual(cancelled, [shot.opts!.vfxTag]);
+    assert.equal(vfxEvents[1]?.kind, 'impact');
+    assert.equal(vfxEvents[1]?.vfxId, 'mage_magic_ball');
+
+    // Max-range miss triggers expire burst
+    shot.opts!.onExpire!(ORIGIN.x + 400, ORIGIN.y - 54, ORIGIN.y);
+    assert.equal(vfxEvents[2]?.kind, 'expire');
+    assert.equal(vfxEvents[2]?.vfxId, 'mage_magic_ball');
+  });
+
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {
     const shotRadius = 40;
     let checked = 0;

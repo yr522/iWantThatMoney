@@ -249,10 +249,14 @@ interface Dummy3D {
 interface Projectile3D {
   /** ground-depth speed, for shots aimed up or down the floor */
   groundVy: number;
+  /** constant elevation above floor in combat px (gravity-free horizontal flight) */
+  elevPx: number;
   /** round floor hit instead of the skill's lane, for aimed shots */
   radius?: number;
   /** a locked-on shot follows this enemy and passes by the others */
   targetId?: string;
+  /** active SolarisVfx3D tag for position sync / early hit cancel */
+  vfxTag?: string;
   x: number;
   y: number;
   groundY: number;
@@ -264,6 +268,7 @@ interface Projectile3D {
   pierce?: boolean;
   hitIds: Set<string>;
   onHit?: (target: SkillTarget) => void;
+  onExpire?: (x: number, y: number, groundY: number) => void;
   mesh?: THREE.Mesh;
 }
 
@@ -495,6 +500,7 @@ export class Practice3DScene implements PracticeSceneController {
           this.screenShake = Math.max(this.screenShake, sec);
         },
         castVfx: (ev: SkillVfxEvent) => this.vfx3d.cast(ev, 0),
+        cancelVfx: (tag: string) => this.vfx3d.cancel(tag),
       },
     };
   }
@@ -969,13 +975,17 @@ export class Practice3DScene implements PracticeSceneController {
       mesh.position.copy(pos);
       this.scene.add(mesh);
     }
+    const groundY = opts?.groundY ?? this.playerY;
+    const elevPx = Math.max(0, groundY - y);
     this.projectiles.push({
       x,
       y,
-      groundY: opts?.groundY ?? this.playerY,
+      groundY,
       groundVy: opts?.groundVy ?? 0,
+      elevPx,
       radius: opts?.radius,
       targetId: opts?.targetId,
+      vfxTag: opts?.vfxTag,
       vx,
       vy,
       dmg,
@@ -984,6 +994,7 @@ export class Practice3DScene implements PracticeSceneController {
       pierce: opts?.pierce,
       hitIds: new Set(),
       onHit: opts?.onHit,
+      onExpire: opts?.onExpire,
       mesh,
     });
   }
@@ -1615,10 +1626,19 @@ export class Practice3DScene implements PracticeSceneController {
         p.groundVy = ((dz / dist) * speed) / Z_STRETCH;
       }
       p.x += p.vx * dt;
-      p.y += p.vy * dt;
       p.groundY += p.groundVy * dt;
+      p.y = p.groundY - p.elevPx + p.vy * dt;
+      // Stop projectiles cleanly at the rear 3D stone wall instead of phasing behind it.
+      if (p.groundY <= ROAD_TOP_Y - 6) {
+        p.groundY = ROAD_TOP_Y - 6;
+        p.y = p.groundY - p.elevPx;
+        p.life = 0;
+      }
+      if (p.vfxTag) {
+        this.vfx3d.syncProjectile(p.vfxTag, p.x, p.y, p.groundY, p.vx, p.groundVy);
+      }
       if (p.mesh) {
-        const wp = combatToWorld(p.x, p.groundY, 1.0);
+        const wp = combatToWorld(p.x, p.groundY, p.elevPx * WORLD_SCALE);
         p.mesh.position.copy(wp);
       }
       for (const d of this.dummies) {
@@ -1638,6 +1658,9 @@ export class Practice3DScene implements PracticeSceneController {
         }
       }
       if (p.life <= 0) {
+        if (p.hitIds.size === 0) {
+          p.onExpire?.(p.x, p.y, p.groundY);
+        }
         if (p.mesh) {
           this.scene.remove(p.mesh);
           p.mesh.geometry.dispose();

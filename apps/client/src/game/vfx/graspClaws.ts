@@ -123,6 +123,10 @@ const vertex = /* glsl */ `
 // Signed distance across each face continues beyond the seam: ±1 on the
 // claw edges, ±(1 + lag) on the two trailing strips. Both sample one field.
 const blackFlame = /* glsl */ `
+  // Keep both sides of the claw/fire seam at the same opacity.
+  float ghostOpacity(float across) {
+    return mix(.81,.36,smoothstep(0.,2.,abs(across))) + .10*bite;
+  }
   float attachment(float h) {
     return smoothstep(.0,.12,h)*(1.-smoothstep(.85,1.,h));
   }
@@ -147,7 +151,7 @@ const surface = /* glsl */ `
     float crack = grain(flow) + .36*grain(flow*2.31);
     float notch = abs(side) + (crack-.68)*.58;
     // Do not cut transparent slots between the solid and an attached tongue.
-    float alpha = fade*mix(coverage(1.14-notch),1.,attachment(h));
+    float alpha = fade*ghostOpacity(side)*mix(coverage(1.14-notch),1.,attachment(h));
     if (alpha < .02) discard;
     vec3 color = shade(side,h,0.);
     gl_FragColor = vec4(color,alpha);
@@ -174,7 +178,7 @@ const tail = /* glsl */ `
     float visible = coverage(d)*ends*(1.-smoothstep(.65,.99,lag));
     float lip = (1.-smoothstep(.015,.17,d))*smoothstep(.02,.34,lag);
     vec3 color = shade(side*(1.+lag),h,lip);
-    gl_FragColor = vec4(color,fade*visible*(1.-.29*lag));
+    gl_FragColor = vec4(color,fade*visible*ghostOpacity(1.+lag));
   }
 `;
 

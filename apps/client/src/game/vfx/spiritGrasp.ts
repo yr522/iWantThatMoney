@@ -75,7 +75,7 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
         float lip = 1.-smoothstep(.025,.18,d);
         float heat = .05+.46*fold + lip*(.24+.34*fold) + .14*front+.09*bite;
         vec3 color = fireColor(heat);
-        gl_FragColor = vec4(color,alpha*.94*(1.-smoothstep(.82,1.,height)));
+        gl_FragColor = vec4(color,alpha*(.68+.08*bite)*(1.-smoothstep(.82,1.,height)));
       }
     `,
   });

@@ -61,7 +61,10 @@ function illuminatedSeal() {
   return geo;
 }
 
-export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext): VfxEffect {
+/** `size`: of the cross; `stands`: seconds it stays after landing before it fades; `spread`: how far past the seal the wave runs. */
+interface CrossShape { size?: number; stands?: number; spread?: number }
+
+export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext, { size = 1, stands = 0, spread = 3.02 }: CrossShape = {}): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const radius = ev.hitbox.rangeX;
@@ -78,7 +81,7 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
 
   const cross = new THREE.Group();
   const startHeight = Math.max(108, (ev.targetHeight ?? 0) + 16);
-  cross.scale.setScalar(0.68 * 0.8);
+  cross.scale.setScalar(0.68 * 0.8 * size);
   root.add(cross);
   add(cross, reliquary(), light.metal, 3);
   const stone = add(cross, new THREE.OctahedronGeometry(10), tint(0x933a0a), 4);
@@ -119,12 +122,12 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   const velocity = new THREE.Vector3();
 
   return {
-    root, duration: CROSS_IMPACT_SEC + 0.57,
+    root, duration: CROSS_IMPACT_SEC + 0.57 + stands,
     update(t) {
       const age = t - CROSS_IMPACT_SEC;
       const lift = ease(t / 0.24);
       const fall = unit(1 + age / 0.18) ** 2.8;
-      const opacity = ease(t / 0.15) * (1 - unit((age - 0.30) / 0.25));
+      const opacity = ease(t / 0.15) * (1 - unit((age - 0.30 - stands) / 0.25));
       cross.position.y = startHeight + 8 * lift - (startHeight + 12) * fall;
       cross.rotation.y = 0.21 + 0.24 * (1 - lift);
       stone.material.opacity = core.material.opacity = u.alpha.value = opacity;
@@ -145,7 +148,7 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
       glow.scale.copy(backing.scale);
       glow.rotation.z = seal.rotation.z;
       wave.visible = age < 0.36;
-      wave.scale.setScalar(radius * (0.72 + 3.02 * pulse));
+      wave.scale.setScalar(radius * (0.72 + spread * pulse));
       rays.material.opacity = 1 - unit((age - 0.12) / 0.29);
       for (let i = 0; i < rays.count; i++) {
         const angle = i * 2.4;

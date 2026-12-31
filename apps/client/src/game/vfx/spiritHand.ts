@@ -171,6 +171,8 @@ export interface HandUniforms {
   fade: { value: number };
   /** flares up at the moment of the hit */
   bite: { value: number };
+  /** 1: the hand burns in holy light instead of its own fire */
+  purge?: { value: number };
 }
 
 const SKIN_VS = /* glsl */ `
@@ -191,6 +193,7 @@ const SKIN_VS = /* glsl */ `
 // with the same fire colours as 악령의 손아귀.
 const SKIN_FS = /* glsl */ `
   varying vec3 vRest, vNormal, vEye;
+  uniform float purge;
   ${ghostFire}
   void main() {
     float torn = grain(vRest.xz*.21 + vRest.y*.17);
@@ -220,6 +223,11 @@ const SKIN_FS = /* glsl */ `
     vec3 color = fireColor(heat);
     float ember = (1.-smoothstep(0.,.13,whole))*(1.-smoothstep(.85,1.,fade));
     color = mix(color,fireColor(1.05),ember);
+    // from the fingers down
+    float holy = smoothstep(0.,.35,purge*1.5-(1.-vRest.x/105.)+(torn-.5)*.3);
+    // white inside, gold where it ends and in the folds
+    vec3 lit = mix(vec3(1.,.96,.84),vec3(1.,.52,.12),clamp(smoothstep(.12,.62,rim)+.45*under+.18*smoke-.12*light,0.,1.));
+    color = mix(color,inside ? vec3(.80,.36,.08) : lit,holy);
     gl_FragColor = vec4(color,a);
   }
 `;
@@ -274,6 +282,7 @@ const STRIP_VS = /* glsl */ `
 const STRIP_FS = /* glsl */ `
   varying vec2 vUv;
   varying float vStrip;
+  uniform float purge;
   ${ghostFire}
   void main() {
     float s = vUv.x, across = abs(vUv.y*2.-1.);
@@ -284,7 +293,8 @@ const STRIP_FS = /* glsl */ `
     if (d < 0.) discard;
     float heat = .30 + .26*smoothstep(.45,1.,across) + .22*s + .26*n + .10*bite;
     if (!gl_FrontFacing) heat = heat*.55;
-    gl_FragColor = vec4(fireColor(heat),coverage(d)*mix(.94,.42,smoothstep(.3,1.,s)));
+    vec3 color = mix(fireColor(heat),mix(vec3(1.,.95,.80),vec3(1.,.52,.12),smoothstep(.35,.95,across)),smoothstep(.55,1.,purge));
+    gl_FragColor = vec4(color,coverage(d)*mix(.94,.42,smoothstep(.3,1.,s)));
   }
 `;
 
@@ -299,6 +309,7 @@ export function createSpiritHand(shared: HandUniforms): SpiritHand {
   const bent = Array.from({ length: DIGIT_COUNT }, () => new THREE.Vector3());
   const past = Array.from({ length: HAND_PAST }, () => new THREE.Matrix4());
   const looseness = { value: 0 };
+  const uniforms = { purge: { value: 0 }, ...shared };
   const part = (geo: THREE.BufferGeometry, material: THREE.ShaderMaterial, order: number) => {
     material.userData.graspDepth = true; // the hand hides its own far side
     const mesh = new THREE.Mesh(geo, material);
@@ -308,12 +319,12 @@ export function createSpiritHand(shared: HandUniforms): SpiritHand {
     return mesh;
   };
   const skin = part(handGeometry(), new THREE.ShaderMaterial({
-    uniforms: { ...shared, pivots: { value: PIVOTS }, axes: { value: AXES }, curls: { value: bent } },
+    uniforms: { ...uniforms, pivots: { value: PIVOTS }, axes: { value: AXES }, curls: { value: bent } },
     vertexShader: SKIN_VS, fragmentShader: SKIN_FS, transparent: true, side: THREE.DoubleSide,
   }), 3);
   skin.matrixAutoUpdate = false;
   part(stripGeometry(), new THREE.ShaderMaterial({
-    uniforms: { ...shared, past: { value: past }, loose: looseness },
+    uniforms: { ...uniforms, past: { value: past }, loose: looseness },
     vertexShader: STRIP_VS, fragmentShader: STRIP_FS, transparent: true, side: THREE.DoubleSide,
   }), 2);
   return {

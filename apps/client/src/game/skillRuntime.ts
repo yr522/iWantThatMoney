@@ -80,7 +80,9 @@ export type SkillVfxEvent =
   | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number; radius?: number; variant?: number }
   | { kind: 'expire'; vfxId: SkillVfxId; x: number; y: number; groundY?: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
-  | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number; variant?: number }
+  | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number; variant?: number;
+      /** where the player stands in the zone, from its centre (depth stretched as on the 3D floor); null = outside */
+      standing?: () => { x: number; y: number } | null }
   | { kind: 'scatter'; vfxId: SkillVfxId; x: number; y: number; radius: number; toX: number };
 
 export interface SkillProjectileOpts {
@@ -447,7 +449,7 @@ export class SkillRuntime {
     }
   }
 
-  private static inZone(z: ActiveZone, x: number, y: number): boolean {
+  static inZone(z: Pick<ActiveZone, 'x' | 'y' | 'fx'>, x: number, y: number): boolean {
     return Math.hypot((x - z.x) / z.fx.radius, (y - z.y) / (z.fx.radius * ZONE_Y_RATIO)) <= 1;
   }
 
@@ -1246,7 +1248,9 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         audioManager.playMagic();
         if (fx.zone) {
           const expireMult = fx.zone.expireMult ? fx.zone.expireMult * priestDmgMult : undefined;
-          placeZone(fx.zone, px, py, host, rt, color, fx.vfxId, expireMult);
+          const { strikes } = fx.zone;
+          const zone = strikes && priestDmgMult !== 1 ? { ...fx.zone, strikes: strikes.map((s) => ({ ...s, mult: s.mult * priestDmgMult })) } : fx.zone;
+          placeZone(zone, px, py, host, rt, color, fx.vfxId, expireMult);
         }
         break;
       }
@@ -1359,6 +1363,10 @@ function placeZoneAt(
       radiusZ: zone.radius * ZONE_Y_RATIO,
       sec: zone.sec,
       tickSec: zone.tickSec,
+      ...(zone.atkMult ? { standing: () => {
+        const p = host.player();
+        return SkillRuntime.inZone({ x: clampedX, y, fx: zone }, p.x, p.y) ? { x: p.x - clampedX, y: (p.y - y) / ZONE_Y_RATIO } : null;
+      } } : {}),
       ...(variant !== undefined ? { variant } : {}),
     });
   rt.addZone(clampedX, y, zone, color, shown, expireMult, vfxId);

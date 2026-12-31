@@ -457,10 +457,10 @@ export class Practice3DScene implements PracticeSceneController {
     const e = remakePracticeSlotSkill(profile.classId, 1) ?? legacyE;
     const legacyF = take(SWAP_SLOT);
     const f = remakePracticeSlotSkill(profile.classId, SWAP_SLOT) ?? legacyF;
-    this.skills = [q, e, ult, mover, f, null];
+    this.skills = [q, e, ult, mover, f, remakePracticeSlotSkill(profile.classId, 5)];
     this.benched = free[0] ?? null;
     if (profile.classId === 'healer') {
-      this.benched = all.find((d) => d.kind === 'zone') ?? null; // the prayer has a new form, the old one is gone
+      this.benched = null; // every key has its remade skill
       // above the book the prayer opens over the priest's head
       const say = (side: PriestSide, text: string, size: number) => this.spawnFloating(this.playerX, this.playerY, 3.6, text, side === 'holy' ? '#FFE08A' : '#6EF0AE', size);
       this.skillRt.priestScale = new PriestScale({
@@ -616,7 +616,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (vfxId === 'priest_spirit_rend' && hitbox) {
         this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
       }
-      if (vfxId !== 'mage_rose_cathedral' || !zone) continue;
+      if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
     }
 
@@ -1025,7 +1025,7 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean) {
-    const mult = this.skillRt.damageTakenMultOf(d.id);
+    const mult = this.skillRt.damageTakenMultOf(d.id) * this.skillRt.playerAtkMult(this.playerX, this.playerY);
     const dmg = Math.max(1, Math.round(rawDmg * mult));
     d.hp = Math.max(1, d.hp - dmg);
     if (d.hp < d.maxHp * DUMMY_REFILL_RATIO) d.hp = d.maxHp;

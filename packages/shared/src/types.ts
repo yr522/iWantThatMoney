@@ -402,6 +402,8 @@ export type SkillVfxId =
   | 'priest_bandage'
   | 'priest_prayer'
   | 'priest_sanctuary'
+  | 'priest_holy_ground'
+  | 'priest_soul_judgment'
   | 'knight_slash'
   | 'knight_first_light'
   | 'knight_parry'

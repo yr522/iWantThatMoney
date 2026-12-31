@@ -21,7 +21,7 @@ describe('성직자의 저울', () => {
     scale.cast('holy');
     scale.cast('holy');
     assert.equal(scale.view.value, 0);
-    assert.deepEqual([scale.view.glow.spirit.count, scale.view.glow.holy.count], [2, 2]);
+    assert.deepEqual([scale.view.glow.spirit.count, scale.view.glow.holy.count], [3, 3]);
   });
 
   it('a basic attack only glows softly', () => {

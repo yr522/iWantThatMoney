@@ -183,9 +183,66 @@ export const PRIEST_PRAYER_SKILL: ClassSkillDef = {
   fx: { priestSchool: 'scripture', vfxId: 'priest_prayer' },
 };
 
+/** Moments of 영혼의 심판: the hands close, the cross lands. The effect keeps the same time. */
+export const SOUL_JUDGMENT_SEC = { close: 0.62, cross: 1.6 };
+
+export const PRIEST_SOUL_JUDGMENT_SKILL: ClassSkillDef = {
+  id: 'priest_soul_judgment',
+  name: '영혼의 심판',
+  description:
+    '바닥에서 거대한 사령의 두 손이 솟아 기도하듯 적을 움켜쥐고(×0.7, 이어서 ×0.2씩 2번), 그 위로 커다란 십자가가 떨어져 심판합니다(×1.8). 총 ×2.9. 악령과 신성을 함께 써서 저울을 움직이지 않습니다.',
+  mpCost: 38,
+  cooldownSec: 13,
+  powerMultiplier: 2.9,
+  range: 300,
+  kind: 'zone',
+  color: '#C5A96A',
+  slotType: 'ultimate',
+  unlockLevel: 1,
+  aimMode: 'place',
+  ai: { when: 'always', priority: 9 },
+  hitbox: { shape: 'ellipse', offsetX: 170, rangeX: 180, halfZ: 133 },
+  fx: {
+    priestSchool: 'hybrid',
+    zone: {
+      sec: 2,
+      radius: 180,
+      at: 'front',
+      frontOffset: 170,
+      strikes: [
+        { at: SOUL_JUDGMENT_SEC.close, mult: 0.7, shake: 0.14 },
+        { at: 0.95, mult: 0.2 },
+        { at: 1.28, mult: 0.2 },
+        { at: SOUL_JUDGMENT_SEC.cross, mult: 1.8, shake: 0.36 },
+      ],
+    },
+    vfxId: 'priest_soul_judgment',
+  },
+};
+
+export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
+  id: 'priest_holy_ground',
+  name: '빛의 성역',
+  description: '발밑에 6초 동안 십자 창문 모양의 빛을 내립니다. 그 위에 서 있는 플레이어의 피해가 20% 늘어납니다. 저울이 성스러움 쪽으로 기웁니다.',
+  mpCost: 22,
+  cooldownSec: 14,
+  powerMultiplier: 0,
+  range: 150,
+  kind: 'zone',
+  color: '#E5D3A3',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'enemiesNear', value: 1, priority: 3 },
+  fx: {
+    priestSchool: 'scripture',
+    zone: { sec: 6, radius: 150, at: 'self', atkMult: 1.2 },
+    vfxId: 'priest_holy_ground',
+  },
+};
+
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
   mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL],
-  healer: [PRIEST_SPIRIT_REND_SKILL, PRIEST_PRAYER_SKILL],
+  healer: [PRIEST_SPIRIT_REND_SKILL, PRIEST_PRAYER_SKILL, PRIEST_SOUL_JUDGMENT_SKILL, PRIEST_HOLY_GROUND_SKILL],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
@@ -197,6 +254,8 @@ export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: numb
   if (classId === 'mage' && slotIndex === 4) return MAGE_GIANT_BALL_SKILL;
   if (classId === 'healer' && slotIndex === 0) return PRIEST_SPIRIT_REND_SKILL;
   if (classId === 'healer' && slotIndex === 4) return PRIEST_PRAYER_SKILL;
+  if (classId === 'healer' && slotIndex === 2) return PRIEST_SOUL_JUDGMENT_SKILL;
+  if (classId === 'healer' && slotIndex === 5) return PRIEST_HOLY_GROUND_SKILL;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }

@@ -65,7 +65,7 @@ export class PriestScale {
   }
 
   /**
-   * One cast; `side` null = a skill of both, which leaves the scale alone.
+   * One cast; `side` null = a skill of both, which lights both sides and leaves the scale alone.
    * Returns how many times as strong it is, with the state it was cast in.
    */
   cast(side: PriestSide | null, { basic = false, heal = false } = {}): number {
@@ -73,7 +73,10 @@ export class PriestScale {
     let mult = 1;
     if (this.state === 'spirit' && !heal) mult = rules.spiritDamageMult;
     if (this.state === 'holy' && heal) mult = rules.holyHealMult;
-    if (!side) return mult;
+    if (!side) {
+      for (const s of ['spirit', 'holy'] as const) this.glow[s] = { count: this.glow[s].count + 1, soft: false };
+      return mult;
+    }
 
     this.glow[side] = { count: this.glow[side].count + 1, soft: basic };
     if (basic) return mult;

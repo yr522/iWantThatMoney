@@ -1,4 +1,6 @@
 import { spiritGrasp } from './graspClaws';
+import { holyGround } from './holyGround';
+import { soulJudgment } from './soulJudgment';
 import { spiritRend } from './spiritRend';
 import { descendingCross } from './descendingCross';
 import * as THREE from 'three';
@@ -973,6 +975,8 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffec
       return null;
     case 'zone':
       if (ev.vfxId === 'priest_sanctuary') return silentSanctuary(ev, ctx);
+      if (ev.vfxId === 'priest_holy_ground') return holyGround(ev);
+      if (ev.vfxId === 'priest_soul_judgment') return soulJudgment(ev, ctx);
       return null;
     case 'impact':
       if (ev.vfxId === 'priest_sanctuary') return sanctuaryExpiry(ev, ctx);

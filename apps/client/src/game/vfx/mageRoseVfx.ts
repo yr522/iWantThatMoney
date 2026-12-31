@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { MAGE_ROSE_CATHEDRAL_SKILL, ROSE_WINDOW_SEC } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
-import { colUniform, GLSL_NOISE } from './mageVfx';
 import type { VfxEffect } from './witchVfx';
 
 /**
@@ -17,7 +16,7 @@ const STRIKES = MAGE_ROSE_CATHEDRAL_SKILL.fx?.zone?.strikes ?? [];
 const FADE_SEC = 0.5;
 const PETALS = 8;
 const TURN = { slow: 0.28, fast: 0.6 };
-/** Half widths; the thick ones move in so that they stay within the window. */
+/** Half widths. */
 const PILLAR = { first: 42, second: 126, at: 0.66 };
 
 /** The three potions from deep to pale. Pale panes are the ones the light behind bleaches. */
@@ -187,7 +186,6 @@ const GLASS_VS = /* glsl */ `
   uniform float uApart;
   uniform float uGone;
   varying vec2 vHome;
-  varying vec2 vFloor;
   varying vec3 vTint;
   varying float vLead;
   varying float vSeed;
@@ -207,7 +205,6 @@ const GLASS_VS = /* glsl */ `
     float lift = uGone * (10.0 + 14.0 * rnd(aPiece.z + 3.0)) + dot(local, vec2(rnd(aPiece.z + 5.0), rnd(aPiece.z + 6.0)) - 0.5) * 0.22 * uGone;
     at = spin(at, uTurn);
     vHome = p;
-    vFloor = at;
     vTint = aTint;
     vLead = aLead < 0.0 ? -1.0 : aLead * uRadius;
     vSeed = aSeed;
@@ -217,7 +214,6 @@ const GLASS_VS = /* glsl */ `
 `;
 
 const GLASS_FS = /* glsl */ `
-  uniform float uTime;
   uniform float uReveal;
   uniform float uLit;
   uniform float uPulse;
@@ -226,49 +222,23 @@ const GLASS_FS = /* glsl */ `
   uniform float uRadius;
   uniform vec2 uPieces[${PIECES.length}];
   varying vec2 vHome;
-  varying vec2 vFloor;
   varying vec3 vTint;
   varying float vLead;
   varying float vSeed;
   varying float vPiece;
-  ${GLSL_NOISE}
-
-  // thickness of the poured glass: long lazy waves, different in every pane
-  float pour(vec2 g) {
-    vec2 q = vec2(g.x * 0.034 + g.y * 0.012, g.y * 0.075);
-    return vnoise(q + vnoise(g * 0.03) * 1.6) * 0.72 + vnoise(q * 2.7 + 5.0) * 0.28;
-  }
 
   void main() {
     float r = length(vHome) / uRadius;
     float show = smoothstep(r * 0.75, r * 0.75 + 0.4, uReveal * 1.2);
-    float cs = cos(vSeed * 40.0);
-    float sn = sin(vSeed * 40.0);
-    vec2 g = vec2(vHome.x * cs - vHome.y * sn, vHome.x * sn + vHome.y * cs) + vSeed * 511.0;
-    float thick = pour(g);
-    // the waves of the surface catch the lamps of the room as the window turns
-    vec2 slope = vec2(pour(g + vec2(1.5, 0.0)) - thick, pour(g + vec2(0.0, 1.5)) - thick);
-    slope = vec2(slope.x * cs + slope.y * sn, slope.y * cs - slope.x * sn);
-    float gloss = exp(-pow((dot(normalize(vec2(0.8, 0.6)), vFloor) * 0.011 + dot(slope, vec2(9.0, 7.0)) + 0.25) / 0.16, 2.0))
-      + 0.7 * exp(-pow((dot(normalize(vec2(0.8, 0.6)), vFloor) * 0.011 + dot(slope, vec2(9.0, 7.0)) - 0.95) / 0.09, 2.0));
+    // plain clear colour, each pane a shade of its own, a little brighter in the middle where the light comes through
+    float inside = smoothstep(0.8, 7.0, vLead);
+    float light = 0.34 + 0.62 * uLit + 0.2 * uPulse;
+    vec3 col = vTint * (0.72 + 0.28 * inside) * (0.88 + 0.24 * vSeed) * light;
+    col = mix(col, mix(vTint, vec3(1.0), 0.75), inside * (uLit * 0.1 + uPulse * 0.1));
 
-    // light comes through from below: thick glass is deep, thin glass pale, and it darkens where it enters the lead
-    float inside = smoothstep(0.8, 9.0, vLead);
-    float light = 0.3 + 0.62 * uLit + 0.22 * uPulse;
-    vec3 deep = vTint * vTint * 0.75 + vTint * 0.12;
-    vec3 col = mix(vTint * 1.12, deep, smoothstep(0.22, 0.78, thick)) * (0.5 + 0.5 * inside) * light * 1.25;
-    float bleached = inside * inside * smoothstep(0.62, 0.2, thick) * (uLit * 0.3 + uPulse * 0.12);
-    col = mix(col, mix(vTint, vec3(1.0), 0.8), clamp(bleached, 0.0, 1.0));
-    // a few air bubbles
-    vec2 cell = floor(g / 9.0);
-    vec2 bub = fract(g / 9.0) - 0.5 - (vec2(hash21(cell), hash21(cell + 7.0)) - 0.5) * 0.6;
-    col += vTint * step(0.86, hash21(cell + 3.0)) * (1.0 - smoothstep(0.06, 0.15, length(bub))) * 0.3 * inside;
-    col += vec3(0.82, 0.86, 1.0) * gloss * 0.1 * (0.4 + 0.6 * inside);
-
-    // lead: a dull rounded bar with a thread of light along its back; coloured light spills over it
+    // lead: a plain dark line, with a little coloured light spilling over it
     float lead = 1.0 - smoothstep(1.3, 2.3, vLead);
-    vec3 bar = mix(vec3(0.02, 0.011, 0.055), vec3(0.13, 0.1, 0.24), 1.0 - smoothstep(0.0, 0.9, max(vLead, 0.0)));
-    bar = mix(bar, vTint * 0.6, 0.16 * uLit + 0.1 * uPulse);
+    vec3 bar = mix(vec3(0.03, 0.017, 0.08), vTint * 0.6, 0.16 * uLit + 0.1 * uPulse);
     if (vLead < 0.0) bar = vec3(0.02, 0.011, 0.06) + vec3(0.09, 0.035, 0.24) * (0.35 * uLit + 0.2 * uPulse);
     // going out of focus, lead and glass run into each other
     col = mix(col, bar, lead * (1.0 - 0.75 * uGone));
@@ -294,76 +264,62 @@ const GLASS_FS = /* glsl */ `
 `;
 
 const PILLAR_VS = /* glsl */ `
-  attribute vec4 aSpot;
-  attribute vec3 aRim;
-  attribute vec3 aHeart;
+  attribute float aPetal;
   uniform float uTurn;
   uniform float uWidth;
   uniform float uHeight;
-  uniform float uPair;
-  uniform float uInner;
+  uniform float uFar;
   uniform float uWall;
-  uniform vec3 uMain;
+  uniform vec3 uRims[${PETALS}];
+  uniform vec3 uHearts[${PETALS}];
   varying float vUp;
   varying float vFace;
-  varying vec2 vAround;
-  varying float vOrder;
+  varying float vPetal;
   varying vec3 vRim;
   varying vec3 vHeart;
   void main() {
-    // to swell, neighbours melt into one
-    float a = aSpot.x + uTurn + aSpot.z * uPair;
-    float far = mix(aSpot.y, uInner, uPair);
-    float w = uWidth * (1.0 + 0.08 * position.y);
-    vec3 p = vec3(cos(a) * far + position.x * w, position.y * uHeight, max(sin(a) * far, uWall) + position.z * w);
+    float a = aPetal * ${(TAU / PETALS).toFixed(6)} + uTurn;
+    vec3 p = vec3(cos(a) * uFar + position.x * uWidth, position.y * uHeight, max(sin(a) * uFar, uWall) + position.z * uWidth);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
     vec3 seen = normalize(-mv.xyz);
     seen = normalize(seen - up * dot(seen, up));
     vFace = dot(normalize(normalMatrix * vec3(position.x, 0.0, position.z)), seen);
     vUp = position.y;
-    // the panes' streaks go round with the pillar
-    float back = -uTurn;
-    vAround = vec2(position.x * cos(back) - position.z * sin(back), position.x * sin(back) + position.z * cos(back));
-    vOrder = aSpot.w;
-    // gold over violet would only turn grey, so the big pillars are violet and blue, with gold left as a glint
-    float gold = step(aRim.b, aRim.r * 0.5);
-    vRim = mix(aRim, uMain, uPair * gold);
-    vHeart = mix(aHeart, mix(uMain, aHeart, 0.5), uPair * gold);
+    vPetal = aPetal;
+    vRim = uRims[int(aPetal + 0.5)];
+    vHeart = uHearts[int(aPetal + 0.5)];
     gl_Position = projectionMatrix * mv;
   }
 `;
 
 const PILLAR_FS = /* glsl */ `
-  uniform float uTime;
   uniform float uSince;
   uniform float uOpacity;
+  uniform float uThick;
+  uniform float uPulse;
   varying float vUp;
   varying float vFace;
-  varying vec2 vAround;
-  varying float vOrder;
+  varying float vPetal;
   varying vec3 vRim;
   varying vec3 vHeart;
-  ${GLSL_NOISE}
   void main() {
     float f = clamp(vFace, 0.0, 1.0);
     float x = sqrt(1.0 - f * f);
-    float body = exp(-x * x * 3.2) * (1.0 - smoothstep(0.6, 1.0, x));
-    float core = exp(-x * x * 15.0);
-    // shafts of light side by side, as behind a real window, softly drifting
-    float ribbon = vnoise(vAround * 1.7 + vec2(vOrder * 5.3, 9.0));
-    float shaft = vnoise(vAround * 3.2 + vec2(vOrder * 7.0 + uTime * 0.15, 2.0)) * 0.6 + vnoise(vAround * 7.0 + vec2(vOrder * 3.0, uTime * 0.22)) * 0.4;
-    float head = clamp((uSince - vOrder * 0.02) / 0.3, 0.0, 1.0) * 1.3;
-    float span = (1.0 - smoothstep(head - 0.3, head, vUp)) * pow(1.0 - vUp, 1.25);
-    vec3 col = mix(vRim, vHeart, smoothstep(0.35, 0.7, ribbon) * 0.6);
-    float foot = exp(-vUp * 14.0) * 0.25;
-    col = mix(col, mix(vHeart, vec3(1.0), 0.6), clamp(core * core * 0.22 * (1.0 - vUp) + foot * core * 0.8, 0.0, 1.0));
-    float a = clamp((body * (0.42 + 0.62 * shaft) + core * 0.12 + foot * body) * span * uOpacity, 0.0, 1.0);
+    // clear sides in full colour, paler inwards, and a line of white light down the middle
+    float body = 1.0 - smoothstep(0.88, 0.99, x);
+    float line = exp(-x * x * 150.0);
+    float glow = exp(-x * x * mix(16.0, 42.0, uThick));
+    float head = clamp((uSince - vPetal * 0.02) / 0.25, 0.0, 1.0) * 1.12;
+    float span = (1.0 - smoothstep(head - 0.12, head, vUp)) * (1.0 - smoothstep(0.55, 1.0, vUp));
+    vec3 col = mix(vRim, vHeart, glow * 0.6);
+    col = mix(col, vec3(1.0), clamp(line + glow * glow * (0.25 + 0.2 * uPulse), 0.0, 1.0));
+    // clear between the side and the middle, so that pillars one behind the other do not turn milky
+    float side = smoothstep(mix(0.45, 0.6, uThick), 0.95, x);
+    float a = clamp(body * (mix(0.3, 0.07, uThick) + 0.5 * side * side) + glow * 0.32 + line, 0.0, 1.0) * span * uOpacity;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
-    // half laid over, half added: rich on a dark floor and still there on a bright one
-    gl_FragColor = vec4(gl_FragColor.rgb * a, a * 0.92);
   }
 `;
 
@@ -438,7 +394,6 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uTime: time,
       uTurn: turn,
       uRadius: shape,
       uReveal: { value: 0 },
@@ -456,34 +411,29 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
   glass.renderOrder = 3;
   root.add(glass);
 
-  // one pillar on each petal; the third number is its way to its partner
-  const tube = new THREE.CylinderGeometry(1, 1, 1, 36, 1, true).translate(0, 0.5, 0);
+  // one pillar on each petal
+  const tube = new THREE.CylinderGeometry(1, 1, 1, 40, 1, true).translate(0, 0.5, 0);
   const pillarGeo = new THREE.InstancedBufferGeometry();
   pillarGeo.setIndex(tube.index);
   pillarGeo.setAttribute('position', tube.getAttribute('position'));
-  const step = TAU / PETALS;
-  const spots = PETAL_GLASS.map((glass, i) => ({ spot: [i * step, PILLAR.at * radius, (i % 2 ? -0.5 : 0.5) * step, i], tints: [glass[1], glass[2]] }));
-  const put = (name: string, size: number, values: number[]) => pillarGeo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(values), size));
-  put('aSpot', 4, spots.flatMap((s) => s.spot));
-  put('aRim', 3, spots.flatMap((s) => new THREE.Color(s.tints[0]).toArray()));
-  put('aHeart', 3, spots.flatMap((s) => new THREE.Color(s.tints[1]).toArray()));
-  pillarGeo.instanceCount = spots.length;
+  const order = Array.from({ length: PETALS }, (_, i) => i);
+  const petalOf = new THREE.InstancedBufferAttribute(new Float32Array(order), 1);
+  pillarGeo.setAttribute('aPetal', petalOf);
+  pillarGeo.instanceCount = PETALS;
   const pillarMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.CustomBlending,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneMinusSrcAlphaFactor,
     uniforms: {
-      uTime: time,
       uTurn: turn,
       uWidth: { value: 0 },
       uHeight: { value: 330 },
-      uPair: { value: 0 },
-      uMain: colUniform(VIOLET[1]),
-      uInner: { value: Math.max(0, radius - PILLAR.second) },
+      uFar: { value: PILLAR.at * radius },
       uWall: { value: wall + 4 },
+      uRims: { value: PETAL_GLASS.map((glass) => new THREE.Color(glass[1])) },
+      uHearts: { value: PETAL_GLASS.map((glass) => new THREE.Color(glass[2])) },
       uSince: { value: 0 },
+      uPulse: { value: 0 },
+      uThick: { value: 0 },
       uOpacity: { value: 0 },
     },
     vertexShader: PILLAR_VS,
@@ -519,10 +469,15 @@ function roseWindow(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, wall: number):
       const u = pillarMat.uniforms;
       const first = PILLAR.first * (0.45 + 0.55 * easeOut(ratio(t, BUILT, BUILT + 0.3)));
       u.uWidth.value = (first + (PILLAR.second - first) * second) * (1 - 0.25 * over);
-      u.uPair.value = second;
+      u.uPulse.value = pulse;
+      u.uThick.value = second;
+      // the far ones first, so that the near ones stand before them
+      const depth = (i: number) => Math.sin((i / PETALS) * TAU + turn.value);
+      petalOf.set(order.sort((a, b) => depth(a) - depth(b)));
+      petalOf.needsUpdate = true;
       u.uHeight.value = 330 + 110 * second;
       u.uSince.value = t - BUILT;
-      u.uOpacity.value = (0.85 - 0.36 * second + 0.12 * pulse) * (1 - over);
+      u.uOpacity.value = (0.88 + 0.12 * pulse) * (1 - over);
       pillars.visible = t >= BUILT && over < 1;
     },
   };

@@ -284,7 +284,7 @@ describe('Skills with free aim', () => {
     assert.deepEqual(hits, ['near']);
   });
 
-  it('mage C ultimate builds its window at the picked point, then strikes four times and four times harder', () => {
+  it('mage C ultimate builds its window at the picked point, then strikes four times and eight times harder', () => {
     assert.equal(remakePracticeSlotSkill('mage', 2)?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.kind, 'zone');
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.slotType, 'ultimate');
@@ -315,8 +315,8 @@ describe('Skills with free aim', () => {
     assert.deepEqual(hits, [], 'nothing is hit while the window lights up');
     run(1.4);
     assert.deepEqual(hits, ['in', 'in', 'in', 'in']);
-    run(2);
-    assert.equal(hits.length, 8);
+    run(5);
+    assert.equal(hits.length, 12);
     assert.equal(rt.zones.length, 0);
     const total = (MAGE_ROSE_CATHEDRAL_SKILL.fx?.zone?.strikes ?? []).reduce((sum, s) => sum + s.mult, 0);
     assert.ok(Math.abs(total - MAGE_ROSE_CATHEDRAL_SKILL.powerMultiplier) < 1e-9);

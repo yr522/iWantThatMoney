@@ -199,17 +199,17 @@ const FLOOR_FS = /* glsl */ `
 
 /** The one look of everything that glows here. d: distance to the outline, negative inside, in halves of the piece's size. */
 const GLOW_BODY = /* glsl */ `
-  /** Like a neon sign: an even pale fill of its own hue, the full colour burning along the edge, a tight glow, then dark again. Returns colour and alpha; cover = how solid. */
+  /** Like a neon sign: white inside, the full colour burning along the edge and in a tight glow around it, then dark again. Returns colour and alpha; cover = how solid. */
   vec4 glowBody(float d, vec3 tint, float glowEnd, out float cover) {
     float soft = max(fwidth(d), 0.012);
     float body = 1.0 - smoothstep(-soft, soft, d);
-    float inner = 1.0 - smoothstep(-0.13, -0.03, d);
+    float inner = 1.0 - smoothstep(-0.13, -0.05, d);
     float out_ = max(d, 0.0);
-    float halo = (exp(-out_ * 10.0) * 0.8 + exp(-out_ * 4.0) * 0.2) * glowEnd;
+    float halo = (exp(-out_ * 8.0) * 0.85 + exp(-out_ * 3.5) * 0.15) * glowEnd;
     // the glow also dims what is behind it a little, so that pieces in a crowd stay apart
     cover = max(body, halo * 0.92);
     vec3 deep = tint * tint * 0.35 + tint * 0.6;
-    return vec4(mix(deep, mix(tint, vec3(1.0), 0.3), inner), max(body, halo));
+    return vec4(mix(deep, mix(tint, vec3(1.0), 0.93), inner), max(body, halo));
   }
 `;
 

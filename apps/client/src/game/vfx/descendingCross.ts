@@ -1,3 +1,4 @@
+import { crossLight } from './crossLight';
 import * as THREE from 'three';
 import { CROSS_IMPACT_SEC } from '../basicAttack';
 import type { SkillVfxEvent } from '../skillRuntime';
@@ -26,16 +27,6 @@ function reliquary() {
     depth: 6, curveSegments: 5, bevelThickness: 3, bevelSize: 2.5, bevelSegments: 1,
   });
   geo.translate(0, 100, -3);
-  // The effects pass has no scene lights. Bake warm facet lighting into the bevel.
-  const n = geo.getAttribute('normal');
-  const rgb: number[] = [];
-  const color = new THREE.Color();
-  for (let i = 0; i < n.count; i++) {
-    const light = n.getY(i) - 0.6 * n.getX(i);
-    color.set(Math.abs(n.getZ(i)) > 0.99 ? 0xfff6c9 : light > 0.3 ? 0xffbb43 : light > -0.2 ? 0xbb651a : 0x98451b);
-    rgb.push(color.r, color.g, color.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
   return geo;
 }
 
@@ -74,27 +65,34 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const radius = ev.hitbox.rangeX;
-  function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, color: number, order: number, glow = false) {
-    const mat = new THREE.MeshBasicMaterial({
-      color, transparent: true, depthWrite: false, vertexColors: !!geo.getAttribute('color'),
-      blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending,
-    });
+  const light = crossLight();
+  const u = light.uniforms;
+  const plane = new THREE.PlaneGeometry();
+  function add<M extends THREE.Material>(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: M, order: number) {
     const obj = new THREE.Mesh(geo, mat);
     obj.renderOrder = order;
     parent.add(obj);
     return obj;
   }
+  const tint = (color: number) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
 
   const cross = new THREE.Group();
   cross.scale.setScalar(0.68);
   root.add(cross);
-  const body = add(cross, reliquary(), 0xffffff, 3);
-  const stone = add(cross, new THREE.OctahedronGeometry(10), 0xc37012, 4);
+  add(cross, reliquary(), light.metal, 3);
+  const stone = add(cross, new THREE.OctahedronGeometry(10), tint(0x933a0a), 4);
   stone.position.set(0, 100, 6);
-  const core = add(cross, new THREE.OctahedronGeometry(5), 0xfffce5, 5);
+  const core = add(cross, new THREE.OctahedronGeometry(5), tint(0xfffce5), 5);
   core.position.set(0, 100, 12);
-  const trail = add(cross, new THREE.PlaneGeometry(9, 112), 0xffdf87, 2, true);
-  trail.position.set(0, 152, -6);
+  const aura = add(cross, plane, light.aura, 6);
+  aura.position.set(0, 100, 18);
+  aura.scale.set(184, 164, 1);
+  const wake = add(cross, plane, light.wake, 2);
+  wake.position.set(0, 161, -8);
+  wake.scale.set(72, 156, 1);
+  const strike = add(root, plane, light.strike, 7);
+  strike.position.set(0, 14, 12);
+  strike.scale.set(radius * 3.8, radius * 2.2, 1);
 
   const floor = new THREE.Group();
   root.add(floor);
@@ -102,10 +100,10 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
     floor.rotation.x = -tau / 4;
     floor.position.y = 2;
   } else floor.scale.y = 1 / 1.35;
-  const seal = add(floor, illuminatedSeal(), 0xffdf85, 0);
-  const wave = add(floor, new THREE.RingGeometry(0.94, 1, 80), 0xfff7cd, 1);
-  const rim = add(floor, new THREE.RingGeometry(0.98, 1, 80), 0xffcb60, 1);
-  const flash = add(floor, new THREE.CircleGeometry(1, 48), 0xffdfa1, -1, true);
+  const backing = add(floor, plane, light.backing, -2);
+  backing.scale.setScalar(radius * 2.7);
+  const seal = add(floor, illuminatedSeal(), tint(0xffcd62), 0);
+  const wave = add(floor, plane, light.wave, 1);
   const rays = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),
     new THREE.MeshBasicMaterial({ color: 0xffefae, transparent: true, depthWrite: false }), 18);
   // Solaris disposes owned geometries on expiry, cancellation and scene teardown.
@@ -114,6 +112,8 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   rays.renderOrder = 6;
   root.add(rays);
   const mote = new THREE.Object3D();
+  const up = new THREE.Vector3(0, 1, 0);
+  const velocity = new THREE.Vector3();
 
   return {
     root, duration: CROSS_IMPACT_SEC + 0.57,
@@ -124,30 +124,33 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
       const opacity = ease(t / 0.15) * (1 - unit((age - 0.30) / 0.25));
       cross.position.y = 92 + 8 * lift - 105 * fall;
       cross.rotation.y = 0.21 + 0.24 * (1 - lift);
-      body.material.opacity = stone.material.opacity = core.material.opacity = opacity;
-      trail.material.opacity = age < 0 ? 0.87 * fall : 0;
-      floor.visible = rays.visible = age >= 0;
+      stone.material.opacity = core.material.opacity = u.alpha.value = opacity;
+      u.age.value = age;
+      u.charge.value = ease((t - 0.14) / 0.2) * (1 - ease(age / 0.14));
+      u.travel.value = age < 0 ? fall * 1.8 : 1.8 * (1 - ease(age / 0.13));
+      wake.visible = u.travel.value > 0.01;
+      floor.visible = rays.visible = strike.visible = age >= 0;
       if (age < 0) return;
 
       const pulse = ease(age / 0.34);
-      const afterglow = Math.max(0, 1 - Math.abs(age - ev.intervalSec) / 0.08);
+      u.impact.value = 1 - ease((age - 0.035) / 0.13);
+      u.echo.value = Math.max(0, 1 - Math.abs(age - ev.intervalSec) / 0.08);
+      strike.visible = age < ev.intervalSec + 0.08;
       seal.scale.setScalar(radius * (0.84 + 0.16 * ease(age / 0.09)));
       seal.rotation.z = pulse * 0.15;
       seal.material.opacity = opacity;
-      wave.scale.setScalar(radius * (0.24 + 1.27 * pulse));
-      rim.scale.setScalar(radius * (0.30 + 1.31 * pulse));
-      wave.material.opacity = 1 - unit(age / 0.34);
-      rim.material.opacity = 0.9 * wave.material.opacity;
-      flash.scale.setScalar(radius * (0.54 + pulse * 0.42));
-      flash.material.opacity = 0.98 * (1 - unit(age / 0.12)) + 0.23 * afterglow;
+      wave.visible = age < 0.36;
+      wave.scale.setScalar(radius * (0.72 + 3.02 * pulse));
       rays.material.opacity = 1 - unit((age - 0.12) / 0.29);
       for (let i = 0; i < rays.count; i++) {
         const angle = i * 2.4;
         const reach = (0.45 + (i % 5) * 0.18) * radius;
         mote.position.set(Math.cos(angle) * reach * pulse, 4 + age * (235 + i % 7 * 36 - 630 * age),
           Math.sin(angle) * reach * pulse);
-        mote.rotation.z = -Math.cos(angle) * (1 - pulse) * 1.1;
-        mote.scale.set(1.45, 2 + 12 * (1 - pulse), 1.45);
+        const speed = reach * 3 * (1 - unit(age / 0.34)) ** 2 / 0.34;
+        velocity.set(Math.cos(angle) * speed, 235 + i % 7 * 36 - 1260 * age, Math.sin(angle) * speed);
+        mote.quaternion.setFromUnitVectors(up, velocity.normalize());
+        mote.scale.set(1.15, 2 + 16 * (1 - pulse), 1.15);
         mote.updateMatrix();
         rays.setMatrixAt(i, mote.matrix);
       }

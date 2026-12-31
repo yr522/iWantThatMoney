@@ -81,5 +81,12 @@
 - 기존 즉시·0.14초 피해를 0.50·0.64초로 늦춰 첫 타격을 착지와 동기화했다. 이동하는 적은 판정 시점에 범위를 벗어날 수 있다. 사거리 440, 반경 70, 총 배율 ×1.4(참회 ×1.75), 공격 간격 1.125초는 유지한다.
 - basicAttack.ts의 CROSS_IMPACT_SEC를 skillRuntime.ts와 descendingCross.ts에서 공유한다. 기존 성서의 구절(priest_verse)과 평타(priest_cross)의 연출을 분리했다.
 
+### 발광 개선 · 2027-01-01
+
+- work/3d-vfx-guide의 42번 가이드 §2~6, §8을 참고했다. 공용 SolarisVfx3D의 기존 블룸을 유지하고 성직자 평타에만 프레넬 림과 후광을 합성했다. 별도 HDR 렌더 타깃은 추가하지 않았다.
+- crossLight.ts에서 청동색 모서리, 금빛 몸체, 가느다란 백금색 중심부, 충전 후광과 낙하 잔광을 분리한다. 착지 순간 약 35ms 동안 섬광을 최대로 유지하고 2타에는 약한 잔광만 강조한다. 마법진 아래에 어두운 음영을 깔고 충격파는 극좌표 셰이더로 표현한다. 불티는 속도 벡터를 따라 회전한다.
+- 투명 타깃에서 후광 끝이 검게 보이지 않도록 광량으로 알파를 계산한다. 공격 주기, 판정과 피해량은 변경하지 않았다.
+
 ![공중 정지](./temp-class-remake-assets/priest-cross-24.jpg)
+![착지 섬광](./temp-class-remake-assets/priest-cross-52.jpg)
 ![착지 직후](./temp-class-remake-assets/priest-cross-60.jpg)

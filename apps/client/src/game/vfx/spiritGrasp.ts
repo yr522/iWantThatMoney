@@ -38,16 +38,16 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
       ${fire}
       void main() {
         float u = vUv.x;
-        float age = lit-u;
-        float front = 1.-smoothstep(.0,.22,abs(age));
-        // Later sections ignite taller. Catch the start up after the circuit closes.
-        float growth = mix(u,1.,smoothstep(1.,1.42,lit));
-        float h = vUv.y / (.48+.36*growth+.16*front);
-        float height = tongues(tau*u,h);
-        float f = height + .09*growth + .06*front - h;
+        // Ignition only reveals the strip. Each section keeps its own height
+        // and spacing, even after the last section has caught fire.
+        float front = 1.-smoothstep(.0,.22,abs(lit-u));
+        float h = vUv.y / mix(.26,.95,u);
+        float angle = tau * (u + .42*u*(1.-u));
+        float height = tongues(angle,h);
+        float f = height + .07*u - h;
         float alpha = smoothstep(-.08,.12,f)*fuse(u)*fade;
         float heat = .33+.44*height+.24*(1.-h)+.13*front;
-        gl_FragColor = vec4(flameColor(heat), alpha*(.85-.49*vUv.y));
+        gl_FragColor = vec4(flameColor(heat), alpha*(.85-.49*clamp(h,0.,1.)));
       }
     `,
   });
@@ -56,16 +56,13 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
   if (!is3D) ring.rotation.x = Math.asin(1 / 1.35);
   root.add(ring);
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(radius*.91, radius*.945, 1, 96, 1, true), material);
+  wall.scale.y = radius * .8;
+  wall.position.y = 1.5 + wall.scale.y * .5;
   wall.renderOrder = 1;
   ring.add(wall);
   return (t: number, opacity: number) => {
-    const sweep = t / .23;
-    const rise = Math.min(1, sweep);
-    const fall = THREE.MathUtils.smoothstep(t, .39, .88);
     uniforms.time.value = t;
-    uniforms.lit.value = sweep;
+    uniforms.lit.value = t / .23;
     uniforms.fade.value = opacity;
-    wall.scale.y = radius * (.56 + .24 * rise - .42 * fall);
-    wall.position.y = 1.5 + wall.scale.y * .5;
   };
 }

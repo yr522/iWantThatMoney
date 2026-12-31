@@ -489,6 +489,7 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
   root.add(clenchRing);
 
   const updateFire = createGraspFire(root, cx, maxR, is3D);
+  const playbackRate = 0.5;
   const dur = 1.16;
   const splayEnd = 0.17;
   const tremorEnd = 0.28;
@@ -499,8 +500,9 @@ function spiritGrasp(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxConte
 
   return {
     root,
-    duration: dur,
-    update(t) {
+    duration: dur / playbackRate,
+    update(elapsed) {
+      const t = elapsed * playbackRate;
       const op = fadeOut(t, fadeStart, dur);
       updateFire(t, op);
 

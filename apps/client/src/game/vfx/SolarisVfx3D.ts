@@ -5,6 +5,7 @@ import { createWitchEffect, type VfxContext, type VfxEffect } from './witchVfx';
 import { createCupidEffect } from './cupidVfx';
 import { createPriestEffect } from './priestVfx';
 import { createMageEffect } from './mageVfx';
+import { createKnightEffect } from './knightVfx';
 
 /**
  * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
@@ -227,6 +228,7 @@ export class SolarisVfx3D {
     try {
       effect =
         createMageEffect(localEv, this.ctx3D) ??
+        createKnightEffect(localEv) ??
         createPriestEffect(localEv, this.ctx3D) ??
         createCupidEffect(localEv, this.ctx3D) ??
         createWitchEffect(localEv, this.ctx3D);
@@ -332,6 +334,7 @@ export class SolarisVfx3D {
     // a mirrored root turns the other way
     const upright = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw * side);
     for (const part of root.children) {
+      if (part.userData.keepsAim) continue;
       if (new THREE.Vector3(0, 0, 1).applyQuaternion(part.quaternion).z < 0.8) continue; // lies on the floor or slants
       let turn = upright;
       if (part instanceof THREE.Mesh) {

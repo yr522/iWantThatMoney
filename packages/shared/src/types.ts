@@ -386,7 +386,15 @@ export type SkillVfxId =
   | 'priest_seal_rite'
   | 'priest_bandage'
   | 'priest_prayer'
-  | 'priest_sanctuary';
+  | 'priest_sanctuary'
+  | 'knight_slash'
+  | 'knight_first_light'
+  | 'knight_parry'
+  | 'knight_parry_hit'
+  | 'knight_slide'
+  | 'knight_horizon'
+  | 'knight_sunrise'
+  | 'knight_stage';
 
 export type ClassSkillKind =
   | 'melee_aoe'

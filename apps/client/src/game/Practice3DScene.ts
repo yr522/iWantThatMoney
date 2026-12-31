@@ -22,6 +22,9 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
 import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import { KnightKit } from './knight/knightKit';
+import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
+import { PracticeEnemyAttack } from './practiceEnemyAttack';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
 import type { PracticeHudSnapshot } from './PracticeScene';
@@ -52,6 +55,8 @@ export interface PracticeSceneController {
   swapBenchSkill?(): void;
   toggleNoCooldown(): void;
   toggleShowHitboxes(): void;
+  /** 3D room only: an enemy that strikes at the player, to try guards and dodges on. */
+  toggleEnemyAttack?(): void;
   resetArena(): void;
   destroy(): void;
 }
@@ -72,6 +77,11 @@ const MOVE_SPEED_X = 240;
 const MOVE_SPEED_Y = 140;
 const CUT_IN_SEC = 1.65;
 const HITBOX_FADE_SEC = 0.85;
+const ENEMY_HIT_DAMAGE = 120;
+/** How fast time runs while a heavy blow holds the scene. */
+const HIT_STOP_RATE = 0.04;
+/** The knight leans back this far while sliding (radians). */
+const SLIDE_LEAN = 0.95;
 
 // Indexes 0..4 follow the loadout (slot 2 is the ultimate); 5 is the R key. Q and R are deliberately empty: the class's
 // first skill is the left click instead, and its movement skill sits on Space (slot 3).
@@ -311,6 +321,11 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly crowd = new CrowdControl();
   private readonly skillRt = new SkillRuntime(this.crowd);
   private readonly host: SkillHost;
+  /** 기사 only: combo, parry, slide and the 여명 gauge */
+  private readonly knight: KnightKit | null;
+  private enemyAttack!: PracticeEnemyAttack;
+  private hitStop = 0;
+  private hurtTimer = 0;
 
   private readonly preset = graphicsPreset();
   private renderer!: THREE.WebGLRenderer;
@@ -408,7 +423,18 @@ export class Practice3DScene implements PracticeSceneController {
   ) {
     const all = STARTER_CLASSES[profile.classId].skills;
     const loadout = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
-    this.basic = basicAttackDef(profile.classId);
+    this.knight =
+      profile.classId === 'knight'
+        ? new KnightKit({
+            hitStop: (sec) => {
+              this.hitStop = Math.max(this.hitStop, sec);
+            },
+            refreshHorizon: () => {
+              this.cooldowns[this.skills.findIndex((s) => s?.id === KNIGHT_HORIZON.id)] = 0;
+            },
+          })
+        : null;
+    this.basic = this.knight ? KNIGHT_BASIC : basicAttackDef(profile.classId);
     const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
     const free = all.filter((d) => d.slotType === 'normal' && d !== all[0] && d !== mover);
     const take = (slot: number) => {
@@ -420,6 +446,10 @@ export class Practice3DScene implements PracticeSceneController {
     const f = take(SWAP_SLOT);
     this.skills = [q, e, loadout[2], mover, f, null];
     this.benched = free[0] ?? null;
+    if (this.knight) {
+      this.skills = [...KNIGHT_SLOT_SKILLS];
+      this.benched = null;
+    }
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
     this.atk = Math.max(120, stats.atk);
@@ -558,6 +588,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.buildPlayer();
     this.buildDummies();
     this.buildAimMarks();
+    this.enemyAttack = new PracticeEnemyAttack(this.scene, { toWorld: combatToWorld, worldScale: WORLD_SCALE, zStretch: Z_STRETCH });
+    // a parry needs something to parry
+    this.enemyAttack.enabled = this.knight !== null;
     this.updateCamera(true);
     this.emitHud();
 
@@ -1207,19 +1240,26 @@ export class Practice3DScene implements PracticeSceneController {
 
   private updateAimGuide() {
     const slot = this.aimingSlot;
-    const def = slot === null ? null : this.skills[slot];
-    if (slot === null || !def) return;
+    const picked = slot === null ? null : this.skills[slot];
+    if (slot === null || !picked) return;
+    const def = this.knight?.current(picked) ?? picked;
     const castAt = this.skillCastAt(def);
     const area = this.aimArea(def, castAt);
     if (!area) return;
-    const ready = castAt !== null && (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling();
+    const ready = castAt !== null && (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling() && !this.knight?.blockedBy(def);
     this.aimGuide.update(area, { x: this.playerX, y: this.playerY }, this.dummies, colorNum(def.color), ready);
   }
 
   public triggerSkill(index: number) {
-    const def = this.skills[index];
-    if (!def) return;
+    const picked = this.skills[index];
+    if (!picked) return;
     if ((this.cooldowns[index] ?? 0) > 0) return;
+    const def = this.knight?.current(picked) ?? picked;
+    const blocked = this.knight?.blockedBy(def);
+    if (blocked) {
+      if (blocked === 'gauge') this.spawnFloating(this.playerX, this.playerY, 2.5, '여명 게이지 부족', '#A9C6FF', 13);
+      return;
+    }
     if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
 
     this.updateAim();
@@ -1247,7 +1287,14 @@ export class Practice3DScene implements PracticeSceneController {
       };
     }
 
-    if (index === MOVE_SLOT) this.castMovement(def);
+    if (this.knight) {
+      this.castAt = castAt;
+      try {
+        this.knight.cast(def, this.host, this.slideAim());
+      } finally {
+        this.castAt = null;
+      }
+    } else if (index === MOVE_SLOT) this.castMovement(def);
     else {
       this.castAt = castAt;
       try {
@@ -1307,6 +1354,10 @@ export class Practice3DScene implements PracticeSceneController {
   /** The class's first skill at an enemy, on the basic attack's cooldown. */
   private swingBasic(target: Dummy3D | null) {
     if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
+    if (this.knight) {
+      this.swingCombo(this.knight, target);
+      return;
+    }
     this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
@@ -1329,6 +1380,53 @@ export class Practice3DScene implements PracticeSceneController {
       this.slash.visible = true;
       this.slashTimer = SLASH_SEC;
     }
+  }
+
+  /** 기사: the next cut of the combo, at the enemy or the mouse. */
+  private swingCombo(knight: KnightKit, target: Dummy3D | null) {
+    this.castAt = { aim: (target && this.directionTo(target)) || this.aimDirection() };
+    try {
+      if (target && Math.abs(target.x - this.playerX) > 6) this.facing = target.x > this.playerX ? 1 : -1;
+      const wait = knight.swing(this.host);
+      if (wait === null) return;
+      this.basicCd = wait;
+      this.attackAnim = Math.min(0.3, wait * 0.6);
+      if (target) this.faceTargetTimer = wait + 0.1;
+    } finally {
+      this.castAt = null;
+    }
+  }
+
+  /** 슬라이딩 goes the way you are walking; standing still, toward the mouse. */
+  private slideAim(): { x: number; y: number } {
+    const move = this.movementInput();
+    // walking up the screen covers less floor than its share of the keys says
+    const x = move.x * MOVE_SPEED_X;
+    const y = move.y * MOVE_SPEED_Y * Z_STRETCH;
+    const len = Math.hypot(x, y);
+    return len > 0.08 * MOVE_SPEED_X ? { x: x / len, y: y / len } : this.aimDirection();
+  }
+
+  private moveBy(dx: number, dy: number) {
+    this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + dx));
+    this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + dy));
+  }
+
+  /** The practice enemy's blow fell on the player: parried, dodged or taken. */
+  private takeEnemyHit(id: string) {
+    const d = this.dummies.find((it) => it.id === id);
+    if (d && this.knight?.tryParry({ id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius }, this.host, this.skillRt)) {
+      this.attackAnim = 0.3;
+      return;
+    }
+    if (this.invulnTimer > 0) {
+      this.spawnFloating(this.playerX, this.playerY, 2.5, '회피!', '#BAE6FD', 15);
+      return;
+    }
+    this.hurtTimer = 0.18;
+    this.screenShake = Math.max(this.screenShake, 0.16);
+    this.spawnFloating(this.playerX, this.playerY, 2.4, `-${ENEMY_HIT_DAMAGE}`, '#FF7A7A', 17);
+    audioManager.playHit();
   }
 
   /** A skill that drops on an enemy (성서의 구절) drops on the target, or under the mouse, no farther than its range. */
@@ -1417,6 +1515,11 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
+  public toggleEnemyAttack() {
+    this.enemyAttack.toggle();
+    this.emitHud();
+  }
+
   public resetArena() {
     this.playerX = SPAWN_X;
     this.playerY = SPAWN_Y;
@@ -1430,6 +1533,10 @@ export class Practice3DScene implements PracticeSceneController {
     this.activeCutIn = null;
     this.cutInTimer = 0;
     this.skillRt.clear();
+    this.knight?.clear();
+    this.enemyAttack.stop();
+    this.hitStop = 0;
+    this.hurtTimer = 0;
     this.vfx3d.clear();
     this.clearHitboxMeshes();
     this.clearAfterimages();
@@ -1585,7 +1692,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.lastTime = now;
     this.elapsed += dt;
 
-    this.step(dt);
+    const held = this.hitStop > 0;
+    this.hitStop = Math.max(0, this.hitStop - dt);
+    this.step(held ? dt * HIT_STOP_RATE : dt);
     this.render();
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -1606,7 +1715,9 @@ export class Practice3DScene implements PracticeSceneController {
 
     // Movement (rooted while channeling 피루엣 사격)
     let { x: mx, y: my } = this.movementInput();
-    if (this.skillRt.isChanneling()) {
+    const slide = this.knight?.slideStep(dt);
+    if (slide) this.moveBy(slide.x, slide.y);
+    if (this.skillRt.isChanneling() || slide || this.knight?.isRooted) {
       mx = 0;
       my = 0;
     }
@@ -1619,8 +1730,7 @@ export class Practice3DScene implements PracticeSceneController {
     const isRunning = this.runInput.syncVelocity(moving ? mx : 0, moving ? my : 0);
     if (moving) {
       const spdMult = this.skillRt.moveSpeedMult() * (isRunning ? FIELD_RUN_SPEED_MULT : 1);
-      this.playerX = Math.max(60, Math.min(ARENA_W - 60, this.playerX + mx * MOVE_SPEED_X * spdMult * dt));
-      this.playerY = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, this.playerY + my * MOVE_SPEED_Y * spdMult * dt));
+      this.moveBy(mx * MOVE_SPEED_X * spdMult * dt, my * MOVE_SPEED_Y * spdMult * dt);
       if (!this.mouse && Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
     }
     this.faceTargetTimer = Math.max(0, this.faceTargetTimer - dt);
@@ -1648,6 +1758,10 @@ export class Practice3DScene implements PracticeSceneController {
     const pPos = combatToWorld(this.playerX, this.playerY, 0);
     this.playerMesh.position.copy(pPos);
     this.playerMesh.scale.x = this.facing;
+    this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+    this.playerMat.color.setHex(this.hurtTimer > 0 ? 0xff8a8a : 0xffffff);
+    const lean = slide ? Math.sign(slide.x || this.facing) * SLIDE_LEAN : 0;
+    this.playerMesh.rotation.z += (lean - this.playerMesh.rotation.z) * Math.min(1, dt * 26);
     this.playerShadow.position.set(pPos.x, 0.02, pPos.z);
 
     // Subtle lantern breathing
@@ -1658,6 +1772,13 @@ export class Practice3DScene implements PracticeSceneController {
 
     // Skills & VFX3D
     this.skillRt.tick(dt, this.host);
+    this.knight?.tick(dt, this.host);
+    const blow = this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id));
+    if (blow) {
+      const striker = this.dummies.find((d) => d.id === blow.id);
+      if (striker) striker.squashTimer = 0.14;
+      if (blow.hit) this.takeEnemyHit(blow.id);
+    }
     this.vfx3d.update(dt);
 
     // Projectiles
@@ -1892,6 +2013,8 @@ export class Practice3DScene implements PracticeSceneController {
       lastSkillName: this.lastSkillName,
       activeCutIn: this.activeCutIn,
       facing: this.facing,
+      enemyAttack: this.enemyAttack.enabled,
+      ...(this.knight ? { dawn: { value: this.knight.gauge.value, stage: this.knight.gauge.stage } } : {}),
     });
   }
 

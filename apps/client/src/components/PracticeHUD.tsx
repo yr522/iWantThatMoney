@@ -7,6 +7,7 @@ import {
   ImageOff,
   RotateCcw,
   Sparkles,
+  Swords,
   Zap,
 } from 'lucide-react';
 import { getSkillDef, type CharacterProfile } from '@moratorium/shared';
@@ -14,6 +15,8 @@ import type { PracticeHudSnapshot } from '../game/PracticeScene';
 import { getRemakeSkillDef } from '../game/remakeSkills';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { SkillCutInOverlay } from './CombatHudShared';
+import { DawnOrb } from './DawnOrb';
+import { KNIGHT_HORIZON } from '../game/knight/knightSkills';
 
 interface Props {
   profile: CharacterProfile;
@@ -25,6 +28,7 @@ interface Props {
   onSwapBench: () => void;
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
+  onToggleEnemyAttack: () => void;
   onReset: () => void;
   onExit: () => void;
 }
@@ -68,6 +72,7 @@ export const PracticeHUD: React.FC<Props> = ({
   onSwapBench,
   onToggleNoCooldown,
   onToggleShowHitboxes,
+  onToggleEnemyAttack,
   onReset,
   onExit,
 }) => {
@@ -164,6 +169,22 @@ export const PracticeHUD: React.FC<Props> = ({
               <Crosshair className="w-3.5 h-3.5" />
               <span>범위</span>
             </button>
+            {hud.enemyAttack !== undefined && (
+              <button
+                type="button"
+                onClick={onToggleEnemyAttack}
+                aria-pressed={hud.enemyAttack}
+                title="가까운 허수아비가 바닥에 빨간 원을 띄우고 공격합니다"
+                className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                  hud.enemyAttack
+                    ? 'bg-[#B3262E] border-[#FBF5EE] text-[#FBF5EE] shadow-[0_0_12px_rgba(179,38,46,0.5)]'
+                    : 'glass text-white/75'
+                }`}
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>적 공격</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onReset}
@@ -243,9 +264,15 @@ export const PracticeHUD: React.FC<Props> = ({
       </div>
 
       {/* ================= BOTTOM-RIGHT: 6-SKILL MOBILE PAD (3x2) ================= */}
-      <div className="pointer-events-auto absolute right-3 md:right-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 z-30">
+      <div className="pointer-events-auto absolute right-3 md:right-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 z-30 flex items-center gap-3">
+        <div>
         {hud.keyLabels && (
-          <div className="flex justify-end gap-1.5 mb-1.5">
+          <div className="flex justify-end items-center gap-1.5 mb-1.5">
+            {hud.dawn && (
+              <div className="sm:hidden mr-1">
+                <DawnOrb {...hud.dawn} size={52} />
+              </div>
+            )}
             {hud.benchName && (
               <button type="button" onClick={onSwapBench} className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-[#EADFC6] cursor-pointer whitespace-nowrap">
                 F칸에 {shortSkillName(hud.benchName)} 넣기
@@ -274,7 +301,8 @@ export const PracticeHUD: React.FC<Props> = ({
             const cd = hud.cooldowns[idx] ?? 0;
             const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, sk.cooldownSec);
             const ratio = cd > 0 ? Math.min(1, cd / maxCd) : 0;
-            const isReady = cd <= 0;
+            // 지평선 가르기 needs at least 월야
+            const isReady = cd <= 0 && !(hud.dawn?.stage === 0 && sk.id === KNIGHT_HORIZON.id);
             const isUlt = sk.slotType === 'ultimate';
             const keyLabel = (hud.keyLabels ?? KEY_LABELS)[idx] ?? String(idx + 1);
             return (
@@ -317,6 +345,12 @@ export const PracticeHUD: React.FC<Props> = ({
             );
           })}
         </div>
+        </div>
+        {hud.dawn && (
+          <div className="hidden sm:block">
+            <DawnOrb {...hud.dawn} size={104} />
+          </div>
+        )}
       </div>
     </div>
   );

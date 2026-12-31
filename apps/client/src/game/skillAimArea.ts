@@ -48,6 +48,8 @@ const SHOT_START = 30;
 
 /** Skills whose direction or place the player picks. The others (heal, shield, counter, self zone, movement) fire on press. */
 export function isAimedSkill(def: ClassSkillDef): boolean {
+  // a circle around the caster has no direction (해돋이)
+  if (def.hitbox?.shape === 'ellipse' && !def.hitbox.offsetX && !def.aimMode) return false;
   switch (def.kind) {
     case 'projectile':
     case 'burst_aoe':

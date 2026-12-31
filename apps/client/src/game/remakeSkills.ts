@@ -1,4 +1,5 @@
 import type { ClassSkillDef, StarterClassId } from '@moratorium/shared';
+import { KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 
 /**
  * 4-class base (노전직) remake skills introduced during `work/four-class-remake`.
@@ -45,11 +46,13 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
 
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
   mage: [MAGE_POTION_TOSS_SKILL],
+  knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
 /** Optional remake skill assigned to a 3D practice room slot (0 = Q, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
   if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
+  if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }
 

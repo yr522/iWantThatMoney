@@ -65,6 +65,8 @@ export type SkillVfxEvent =
       hits: number;
       intervalSec: number;
       color: number;
+      /** which form of the effect (기사: combo hit, gauge stage) */
+      variant?: number;
     }
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
   | { kind: 'projectile'; vfxId: SkillVfxId; vfxTag?: string; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }

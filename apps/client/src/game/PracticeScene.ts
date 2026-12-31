@@ -27,6 +27,7 @@ import {
   type SkillTarget,
   type SkillVfxEvent,
 } from './skillRuntime';
+import type { DawnStage } from './knight/dawnGauge';
 import { drawMarkPips } from './vfx/fragrancePips';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
@@ -61,6 +62,10 @@ export interface PracticeHudSnapshot {
   keyLabels?: readonly string[];
   /** 3D room: the skill that has no key right now */
   benchName?: string | null;
+  /** 3D room: whether an enemy strikes at the player; absent = the room has no such enemy */
+  enemyAttack?: boolean;
+  /** 기사 only: the 여명 gauge */
+  dawn?: { value: number; stage: DawnStage };
 }
 
 interface PracticeDummy {

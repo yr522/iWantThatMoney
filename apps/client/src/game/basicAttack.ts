@@ -23,7 +23,7 @@ export function basicAttackDef(classId: StarterClassId): ClassSkillDef {
       projectiles: {
         ...volley,
         count: 1,
-        ...(isMage ? { speed: 520, pierce: false } : {}),
+        ...(isMage ? { speed: 440, pierce: false } : {}),
         // it can no longer hit a second time, so what came with the later hits comes with this one
         markOnMultiHit: markOnMultiHit && { ...markOnMultiHit, atHits: [1] },
       },

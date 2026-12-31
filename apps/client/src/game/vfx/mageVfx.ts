@@ -17,23 +17,24 @@ const clamp = THREE.MathUtils.clamp;
 const easeOutCubic = (t: number) => 1 - (1 - clamp(t, 0, 1)) ** 3;
 const fadeOut = (t: number, start: number, end: number) => 1 - clamp((t - start) / Math.max(1e-4, end - start), 0, 1);
 
-/** Exact 4-color sparkle palette requested by the user: white, yellow, light lavender, soft sky blue. */
+/** Vivid 4-color sparkle palette: white, warm gold-yellow, vibrant lavender, bright sky blue. */
 const SPARKLE_PALETTE = [
   0xffffff, // white
-  0xffe97d, // warm yellow
-  0xd8b4fe, // light lavender
-  0xa5f3fc, // soft sky blue
+  0xffd54f, // vivid warm yellow
+  0xc084fc, // vibrant light violet-lavender
+  0x38bdf8, // vivid soft sky blue
 ] as const;
 
 const MAGE_COLORS = {
   deepPlum: 0x361059,
-  amethyst: 0x762eb8,
-  lavender: 0xd8b4fe,
-  milkyPink: 0xefd0ff,
-  skyBlue: 0x8be9fd,
-  warmYellow: 0xffe46b,
+  amethyst: 0x7c2ae8,
+  orchid: 0xa855f7,
+  lavender: 0xc084fc,
+  milkyPink: 0xe9b8ff,
+  skyBlue: 0x38bdf8,
+  warmYellow: 0xffd54f,
   white: 0xffffff,
-  darkBacking: 0x1a0633,
+  darkBacking: 0x16052b,
 } as const;
 
 const colUniform = (hex: number) => ({ value: new THREE.Color(hex) });
@@ -294,7 +295,7 @@ const WAKE_FS = /* glsl */ `
   }
 `;
 
-/** Razor-sharp 4-point cross-star sparkle shader (white / yellow / lavender / sky blue). */
+/** Razor-sharp 4-point cross-star sparkle shader (vivid, high-contrast white / yellow / lavender / sky blue). */
 const STAR_PARTICLE_FS = /* glsl */ `
   varying vec2 vUv;
   uniform float uTime;
@@ -307,25 +308,25 @@ const STAR_PARTICLE_FS = /* glsl */ `
   void main() {
     float r = length(vUv);
     if (r > 1.0) discard;
-    float twinkle = 0.76 + 0.24 * sin(uTime * 19.0 + uPhase);
+    float twinkle = 0.80 + 0.20 * sin(uTime * 19.0 + uPhase);
 
     // Primary sharp concave 4-point cross-star
-    float mainStar = sharpCrossStar(vUv, 0.90, 0.40);
+    float mainStar = sharpCrossStar(vUv, 0.94, 0.39);
     // Crisp inner needle spine along X & Y axes for unmistakable sharp-star readability
-    float needleH = exp(-abs(vUv.y) * 18.0) * (1.0 - smoothstep(0.0, 0.92, abs(vUv.x)));
-    float needleV = exp(-abs(vUv.x) * 18.0) * (1.0 - smoothstep(0.0, 0.92, abs(vUv.y)));
-    float needles = max(needleH, needleV) * 0.85;
+    float needleH = exp(-abs(vUv.y) * 14.5) * (1.0 - smoothstep(0.0, 0.95, abs(vUv.x)));
+    float needleV = exp(-abs(vUv.x) * 14.5) * (1.0 - smoothstep(0.0, 0.95, abs(vUv.y)));
+    float needles = max(needleH, needleV) * 0.92;
 
     // Subtle 45-degree inner diamond glint
     vec2 diag = vec2(vUv.x + vUv.y, vUv.y - vUv.x) * 0.7071;
-    float subStar = sharpCrossStar(diag, 0.34, 0.48) * 0.55;
+    float subStar = sharpCrossStar(diag, 0.36, 0.46) * 0.55;
 
-    // Hot white pinpoint core + soft colored sparkle halo
-    float core = exp(-r * r * 26.0);
-    float halo = exp(-r * r * 5.2) * 0.36;
+    // Pinpoint bright core + rich saturated colored aura so each of the 4 colors reads vividly
+    float core = exp(-r * r * 24.0);
+    float halo = exp(-r * r * 4.2) * 0.52;
 
     float shape = clamp(max(mainStar, max(needles, subStar)) + core * 0.85, 0.0, 1.0);
-    vec3 col = mix(uColor, vec3(1.0), clamp(core * 0.92 + mainStar * 0.35, 0.0, 1.0));
+    vec3 col = mix(uColor, vec3(1.0), clamp(core * 0.78, 0.0, 1.0));
     float a = clamp(shape + halo, 0.0, 1.0) * twinkle * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
@@ -360,8 +361,9 @@ const MAGIC_RING_FS = /* glsl */ `
 `;
 
 /**
- * Stylized billowing stardust cluster cloud ("별무리 같은 반짝이는 파티클이 뭉쳐서 뭉게뭉게 피어오르는 무리").
- * Soft puffy cosmic cloud lobes filled with dense glittering micro-stardust + Alpha Erosion dissipation.
+ * Seamless borderless billowing stardust nebula cloud (ZERO shell-like white outlines!).
+ * Uses smooth Gaussian radial falloff + swirling FBM mist + dense internal sparkling stardust
+ * so overlapping puffs melt together into ONE cohesive, rich-colored cosmic star cluster.
  */
 const STAR_CLOUD_FS = /* glsl */ `
   varying vec2 vUv;
@@ -380,38 +382,36 @@ const STAR_CLOUD_FS = /* glsl */ `
     float r = length(vUv);
     if (r > 1.0) discard;
 
-    // Puffy organic cloud contour ("뭉게뭉게")
-    vec2 p = vUv * 2.2 + vec2(uSeed * 7.3, uSeed * 4.1);
-    float n1 = fbm(p - vec2(0.0, uTime * 0.7));
-    float n2 = fbm(p * 2.1 + vec2(uTime * 0.5, -uTime * 0.6));
-    float puffField = (1.0 - smoothstep(0.18, 0.94, r + (n1 - 0.5) * 0.38));
+    // Soft seamless Gaussian cloud envelope (zero hard edge or white shell rim!)
+    vec2 p = vUv * 2.1 + vec2(uSeed * 7.3, uSeed * 4.1);
+    float n1 = fbm(p - vec2(0.0, uTime * 0.65));
+    float n2 = fbm(p * 2.3 + vec2(uTime * 0.45, -uTime * 0.55));
+    float gauss = exp(-r * r * 2.85) * (1.0 - smoothstep(0.62, 1.0, r));
+    float billow = gauss * (0.48 + 0.72 * n1) * (0.65 + 0.50 * n2);
 
-    // Alpha erosion with luminous sparkling rim
-    float density = puffField * (0.62 + 0.58 * n2);
-    float cloudAlpha = smoothstep(uErode, uErode + 0.24, density);
-    float burnEdge = smoothstep(uErode, uErode + 0.14, density) * (1.0 - smoothstep(uErode + 0.14, uErode + 0.28, density));
+    // Smooth dissipation without creating a bright shell border
+    float mist = smoothstep(uErode * 0.75, uErode * 0.75 + 0.36, billow);
 
-    // Dense glittering micro-stardust grains & miniature cross-glints packed inside the cloud
-    vec2 cell = floor((vUv * 8.5 + vec2(uSeed * 13.0, uSeed * 5.0)));
-    vec2 local = fract(vUv * 8.5 + vec2(uSeed * 13.0, uSeed * 5.0)) * 2.0 - 1.0;
+    // Dense glittering micro-stardust & miniature 4-point glints embedded seamlessly inside the cloud
+    vec2 cell = floor(vUv * 9.5 + vec2(uSeed * 13.0, uSeed * 5.0));
+    vec2 local = fract(vUv * 9.5 + vec2(uSeed * 13.0, uSeed * 5.0)) * 2.0 - 1.0;
     float sHash = hash21(cell);
-    float sTwinkle = 0.55 + 0.45 * sin(uTime * 16.0 + sHash * 37.0);
-    float miniStar = sharpCrossStar(local, 0.58, 0.46) * step(0.42, sHash) * sTwinkle;
+    float sTwinkle = 0.55 + 0.45 * sin(uTime * 17.0 + sHash * 37.0);
+    float miniStar = sharpCrossStar(local, 0.56, 0.44) * step(0.46, sHash) * sTwinkle * gauss;
 
-    vec2 fineCell = floor(vUv * 16.0 + vec2(uSeed * 19.0, -uTime * 0.6));
+    vec2 fineCell = floor(vUv * 18.0 + vec2(uSeed * 19.0, -uTime * 0.6));
     float fineHash = hash21(fineCell);
-    float fineDust = smoothstep(0.68, 0.96, fineHash) * (0.5 + 0.5 * sin(uTime * 22.0 + fineHash * 50.0));
+    float fineDust = smoothstep(0.64, 0.96, fineHash) * (0.5 + 0.5 * sin(uTime * 23.0 + fineHash * 50.0)) * gauss;
 
-    // Soft puffy cloud gradient: rich deep-violet shadow core -> pastel lavender/sky puffy outer rim
-    vec3 col = mix(uDeep, uMid, clamp(n2 * 0.72 + 0.18, 0.0, 1.0));
-    col = mix(col, uTint, clamp(smoothstep(0.28, 0.86, r) * 0.68 + burnEdge * 0.65, 0.0, 1.0));
+    // Rich saturated jewel-tone nebula gradient (deep violet -> vivid amethyst/orchid -> sky-blue mist)
+    vec3 col = mix(uDeep, uMid, clamp(n1 * 0.9 + 0.15, 0.0, 1.0));
+    col = mix(col, uTint, clamp(n2 * 0.55 * (1.0 - r * 0.4), 0.0, 0.65));
 
-    // Add glittering multi-color stardust sparkles across the cloud
-    vec3 starTint = mix(vec3(1.0), mix(uGold, uTint, step(0.62, sHash)), 0.56);
-    col += starTint * (miniStar * 1.05 + fineDust * 0.62) * (0.45 + 0.55 * puffField);
-    col += vec3(1.0, 0.96, 1.0) * burnEdge * 0.36;
+    // Vibrant 4-color stardust glints
+    vec3 starTint = mix(vec3(1.0), mix(uGold, uTint, step(0.65, sHash)), 0.62);
+    col += starTint * (miniStar * 1.35 + fineDust * 0.90);
 
-    float a = clamp(cloudAlpha * 0.64 + miniStar * puffField * 0.62, 0.0, 1.0) * uOpacity;
+    float a = clamp(mist * 0.72 + miniStar * 0.85 + fineDust * 0.45, 0.0, 1.0) * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
@@ -624,36 +624,36 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxE
 function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
-  const duration = 0.62;
+  const duration = 0.68;
   const seedRot = (hashSeed(ev.x, ev.y) - 0.5) * 0.65;
 
-  // Compact bubble-pop ring + soft core flash
+  // Crisp vivid violet-white pop ring + brief center sparkle
   const popRing = makeBillboard(
     root,
-    72,
+    74,
     MAGIC_RING_FS,
     {
-      uRadius: { value: 0.28 },
-      uWidth: { value: 0.14 },
-      uColor: colUniform(MAGE_COLORS.lavender),
-      uCore: colUniform(MAGE_COLORS.white),
+      uRadius: { value: 0.24 },
+      uWidth: { value: 0.13 },
+      uColor: colUniform(MAGE_COLORS.amethyst),
+      uCore: colUniform(MAGE_COLORS.lavender),
     },
     { additive: true, order: 3, viewZ: 6 },
   );
 
-  const coreFlash = makeStarParticle(root, 40, MAGE_COLORS.white, 0.1, { order: 5, viewZ: 10 });
+  const coreFlash = makeStarParticle(root, 42, MAGE_COLORS.lavender, 0.1, { order: 5, viewZ: 10 });
 
-  // Small, modest curated cluster (9 crisp sharp 4-point cross-stars across all 4 colors)
+  // Small, modest curated cluster (9 crisp vivid 4-point cross-stars across all 4 colors)
   const specs = [
-    { ang: 0.25, dist: 46, yLift: 12, zSpread: 8, size: 22.0, color: SPARKLE_PALETTE[0], phase: 0.4, delay: 0.0 },
-    { ang: 1.38, dist: 40, yLift: 18, zSpread: -6, size: 20.0, color: SPARKLE_PALETTE[1], phase: 1.7, delay: 0.01 },
-    { ang: 2.52, dist: 48, yLift: 8, zSpread: 6, size: 21.0, color: SPARKLE_PALETTE[2], phase: 2.8, delay: 0.0 },
-    { ang: 3.72, dist: 42, yLift: 4, zSpread: -8, size: 19.5, color: SPARKLE_PALETTE[3], phase: 4.1, delay: 0.02 },
-    { ang: 4.95, dist: 44, yLift: 10, zSpread: 7, size: 18.5, color: SPARKLE_PALETTE[0], phase: 5.2, delay: 0.01 },
-    { ang: 0.85, dist: 28, yLift: 15, zSpread: -4, size: 14.5, color: SPARKLE_PALETTE[3], phase: 2.1, delay: 0.03 },
-    { ang: 2.02, dist: 31, yLift: 11, zSpread: 5, size: 14.0, color: SPARKLE_PALETTE[1], phase: 3.5, delay: 0.02 },
-    { ang: 3.18, dist: 29, yLift: 6, zSpread: 4, size: 15.0, color: SPARKLE_PALETTE[2], phase: 0.9, delay: 0.03 },
-    { ang: 5.65, dist: 32, yLift: 14, zSpread: -5, size: 13.5, color: SPARKLE_PALETTE[0], phase: 4.8, delay: 0.02 },
+    { ang: 0.25, dist: 48, yLift: 12, zSpread: 8, size: 25.0, color: SPARKLE_PALETTE[0], phase: 0.4, delay: 0.0 },
+    { ang: 1.38, dist: 42, yLift: 18, zSpread: -6, size: 23.5, color: SPARKLE_PALETTE[1], phase: 1.7, delay: 0.01 },
+    { ang: 2.52, dist: 50, yLift: 8, zSpread: 6, size: 24.0, color: SPARKLE_PALETTE[2], phase: 2.8, delay: 0.0 },
+    { ang: 3.72, dist: 44, yLift: 4, zSpread: -8, size: 22.5, color: SPARKLE_PALETTE[3], phase: 4.1, delay: 0.02 },
+    { ang: 4.95, dist: 46, yLift: 10, zSpread: 7, size: 21.0, color: SPARKLE_PALETTE[0], phase: 5.2, delay: 0.01 },
+    { ang: 0.85, dist: 30, yLift: 15, zSpread: -4, size: 17.0, color: SPARKLE_PALETTE[3], phase: 2.1, delay: 0.03 },
+    { ang: 2.02, dist: 33, yLift: 11, zSpread: 5, size: 16.5, color: SPARKLE_PALETTE[1], phase: 3.5, delay: 0.02 },
+    { ang: 3.18, dist: 31, yLift: 6, zSpread: 4, size: 17.5, color: SPARKLE_PALETTE[2], phase: 0.9, delay: 0.03 },
+    { ang: 5.65, dist: 34, yLift: 14, zSpread: -5, size: 16.0, color: SPARKLE_PALETTE[0], phase: 4.8, delay: 0.02 },
   ];
 
   const stars = specs.map((s) => {
@@ -711,73 +711,71 @@ function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: Vf
  */
 function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
-  // Anchor at enemy torso height (matching Magic Ball flight height ~52px), slightly forward in 3D so cluster pops cleanly
+  // Anchor at enemy torso height (matching Magic Ball flight height ~50px), slightly forward in 3D so cluster pops cleanly
   root.position.set(ev.x, ctx.is3D ? 50 : -(ev.y - 50), ctx.is3D ? 10 : 0);
-  const duration = 0.74;
+  const duration = 0.86;
   // Subtle deterministic orientation offset so every hit looks intentionally sculpted
-  const rotBias = (hashSeed(ev.x, ev.y) - 0.5) * 0.52;
+  const rotBias = (hashSeed(ev.x, ev.y) - 0.5) * 0.45;
 
-  // L1: Deep royal-violet nebula backing behind the star-cluster
+  // L1: Deep royal-violet nebula backing behind the star-cluster so vivid stars pop on any background
   const backing = makeBillboard(
     root,
-    118,
+    132,
     BACKING_FS,
     { uColor: colUniform(MAGE_COLORS.darkBacking) },
     { additive: false, order: 1, viewZ: -8 },
   );
 
-  // L2: 6 curated billowing stardust clouds ("뭉게뭉게" overlapping star-cluster silhouette)
+  // L2: 4 seamless, borderless billowing nebula clouds (AdditiveBlending -> melt together as ONE lush star-cluster, zero shell rings!)
   const cloudSpecs = [
-    { ang: 0.0, dist: 0, size: 68, tint: MAGE_COLORS.milkyPink, seed: 0.13, delay: 0.0, zOff: 2 },
-    { ang: 0.42, dist: 24, size: 56, tint: MAGE_COLORS.lavender, seed: 0.37, delay: 0.015, zOff: 5 },
-    { ang: 1.56, dist: 27, size: 52, tint: MAGE_COLORS.skyBlue, seed: 0.61, delay: 0.025, zOff: -3 },
-    { ang: 2.74, dist: 25, size: 58, tint: MAGE_COLORS.milkyPink, seed: 0.83, delay: 0.01, zOff: 4 },
-    { ang: 3.92, dist: 23, size: 50, tint: MAGE_COLORS.lavender, seed: 0.29, delay: 0.02, zOff: -4 },
-    { ang: 5.18, dist: 26, size: 54, tint: MAGE_COLORS.skyBlue, seed: 0.71, delay: 0.03, zOff: 3 },
+    { ang: 0.0, dist: 0, size: 102, tint: MAGE_COLORS.orchid, seed: 0.13, delay: 0.0, zOff: 2 },
+    { ang: 0.55, dist: 18, size: 82, tint: MAGE_COLORS.lavender, seed: 0.41, delay: 0.015, zOff: 4 },
+    { ang: 2.55, dist: 20, size: 84, tint: MAGE_COLORS.skyBlue, seed: 0.73, delay: 0.01, zOff: 3 },
+    { ang: 4.55, dist: 17, size: 78, tint: MAGE_COLORS.milkyPink, seed: 0.29, delay: 0.02, zOff: 2 },
   ];
   const clouds = cloudSpecs.map((c) => {
     const a = c.ang + rotBias;
     return {
       ...c,
       tx: Math.cos(a) * c.dist,
-      ty: Math.sin(a) * c.dist * 0.88 + 4,
+      ty: Math.sin(a) * c.dist * 0.85 + 6,
       tz: ctx.is3D ? c.zOff : 0,
       mesh: makeBillboard(
         root,
         c.size,
         STAR_CLOUD_FS,
         {
-          uErode: { value: 0.05 },
+          uErode: { value: 0.0 },
           uSeed: { value: c.seed },
           uDeep: colUniform(MAGE_COLORS.deepPlum),
           uMid: colUniform(MAGE_COLORS.amethyst),
           uTint: colUniform(c.tint),
           uGold: colUniform(MAGE_COLORS.warmYellow),
         },
-        { additive: false, order: 2, viewZ: c.zOff },
+        { additive: true, order: 2, viewZ: c.zOff },
       ),
     };
   });
 
   // L3: Crisp impact flash + hero sharp 4-point cross-star flare at center
-  const heroStar = makeStarParticle(root, 78, MAGE_COLORS.white, 0.0, { order: 8, viewZ: 14 });
-  const subHeroStar = makeStarParticle(root, 50, MAGE_COLORS.warmYellow, 1.2, { order: 7, viewZ: 13, rot: Math.PI / 4 });
+  const heroStar = makeStarParticle(root, 86, MAGE_COLORS.white, 0.0, { order: 8, viewZ: 14 });
+  const subHeroStar = makeStarParticle(root, 58, MAGE_COLORS.warmYellow, 1.2, { order: 7, viewZ: 13, rot: Math.PI / 4 });
 
-  // L4: Compact shimmering magic shockwave ring
+  // L4: Subtle amethyst-lavender shockwave pulse
   const shockRing = makeBillboard(
     root,
-    124,
+    118,
     MAGIC_RING_FS,
     {
       uRadius: { value: 0.16 },
-      uWidth: { value: 0.11 },
-      uColor: colUniform(MAGE_COLORS.lavender),
-      uCore: colUniform(MAGE_COLORS.white),
+      uWidth: { value: 0.09 },
+      uColor: colUniform(MAGE_COLORS.amethyst),
+      uCore: colUniform(MAGE_COLORS.lavender),
     },
     { additive: true, order: 4, viewZ: 6 },
   );
 
-  // L5: Dense curated 3-tier constellation of 22 sharp 4-point cross-stars billowing together
+  // L5: Dense curated 3-tier constellation of 26 vivid sharp 4-point cross-stars billowing together ("별무리")
   const starSpecs: Array<{
     ang: number;
     r0: number;
@@ -789,31 +787,35 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
     delay: number;
     zOff: number;
   }> = [
-    // Tier 1 (5 Hero outer cross-stars framing the billowing cluster)
-    { ang: 0.30, r0: 14, r1: 58, lift: 12, size: 28.0, color: SPARKLE_PALETTE[0], phase: 0.2, delay: 0.01, zOff: 12 },
-    { ang: 1.48, r0: 12, r1: 54, lift: 18, size: 27.0, color: SPARKLE_PALETTE[1], phase: 1.6, delay: 0.02, zOff: 10 },
-    { ang: 2.68, r0: 14, r1: 60, lift: 10, size: 26.5, color: SPARKLE_PALETTE[2], phase: 2.9, delay: 0.01, zOff: 11 },
-    { ang: 3.86, r0: 12, r1: 52, lift: 3, size: 25.5, color: SPARKLE_PALETTE[3], phase: 4.3, delay: 0.02, zOff: 9 },
-    { ang: 5.14, r0: 14, r1: 56, lift: 8, size: 26.0, color: SPARKLE_PALETTE[1], phase: 5.4, delay: 0.01, zOff: 12 },
-    // Tier 2 (9 Mid cross-stars clustered tightly across the billowing puffs — creates the dense "별무리" feel!)
-    { ang: 0.02, r0: 8, r1: 36, lift: 6, size: 19.0, color: SPARKLE_PALETTE[2], phase: 0.8, delay: 0.02, zOff: 13 },
-    { ang: 0.78, r0: 10, r1: 40, lift: 15, size: 20.5, color: SPARKLE_PALETTE[3], phase: 2.1, delay: 0.01, zOff: 11 },
-    { ang: 1.18, r0: 8, r1: 32, lift: 13, size: 18.0, color: SPARKLE_PALETTE[0], phase: 3.4, delay: 0.03, zOff: 14 },
-    { ang: 1.98, r0: 10, r1: 42, lift: 16, size: 19.5, color: SPARKLE_PALETTE[1], phase: 4.6, delay: 0.02, zOff: 10 },
-    { ang: 2.34, r0: 7, r1: 30, lift: 10, size: 17.5, color: SPARKLE_PALETTE[3], phase: 5.7, delay: 0.03, zOff: 13 },
-    { ang: 3.20, r0: 10, r1: 38, lift: 5, size: 19.0, color: SPARKLE_PALETTE[0], phase: 1.1, delay: 0.02, zOff: 12 },
-    { ang: 4.32, r0: 9, r1: 37, lift: 2, size: 18.5, color: SPARKLE_PALETTE[1], phase: 2.5, delay: 0.02, zOff: 11 },
-    { ang: 4.78, r0: 8, r1: 31, lift: 6, size: 17.5, color: SPARKLE_PALETTE[2], phase: 3.9, delay: 0.03, zOff: 14 },
-    { ang: 5.72, r0: 10, r1: 40, lift: 10, size: 19.5, color: SPARKLE_PALETTE[3], phase: 5.0, delay: 0.01, zOff: 12 },
-    // Tier 3 (8 Fine stardust sparkles rising gently as the billow lingers)
-    { ang: 0.55, r0: 5, r1: 26, lift: 22, size: 13.5, color: SPARKLE_PALETTE[1], phase: 1.3, delay: 0.04, zOff: 14 },
-    { ang: 1.25, r0: 6, r1: 29, lift: 26, size: 12.5, color: SPARKLE_PALETTE[0], phase: 2.7, delay: 0.05, zOff: 9 },
-    { ang: 1.80, r0: 5, r1: 23, lift: 24, size: 13.0, color: SPARKLE_PALETTE[2], phase: 4.0, delay: 0.04, zOff: 14 },
-    { ang: 2.95, r0: 6, r1: 28, lift: 18, size: 12.5, color: SPARKLE_PALETTE[3], phase: 5.2, delay: 0.05, zOff: 10 },
-    { ang: 3.55, r0: 5, r1: 25, lift: 16, size: 13.0, color: SPARKLE_PALETTE[0], phase: 0.6, delay: 0.04, zOff: 13 },
-    { ang: 4.15, r0: 6, r1: 27, lift: 14, size: 12.0, color: SPARKLE_PALETTE[2], phase: 1.9, delay: 0.05, zOff: 9 },
-    { ang: 5.02, r0: 5, r1: 24, lift: 19, size: 13.5, color: SPARKLE_PALETTE[1], phase: 3.1, delay: 0.04, zOff: 14 },
-    { ang: 5.95, r0: 6, r1: 28, lift: 21, size: 12.5, color: SPARKLE_PALETTE[3], phase: 4.5, delay: 0.05, zOff: 11 },
+    // Tier 1 (6 Hero outer cross-stars framing the billowing nebula)
+    { ang: 0.28, r0: 14, r1: 60, lift: 12, size: 30.0, color: SPARKLE_PALETTE[0], phase: 0.2, delay: 0.01, zOff: 12 },
+    { ang: 1.32, r0: 12, r1: 56, lift: 18, size: 29.0, color: SPARKLE_PALETTE[1], phase: 1.6, delay: 0.02, zOff: 10 },
+    { ang: 2.38, r0: 14, r1: 62, lift: 12, size: 28.5, color: SPARKLE_PALETTE[2], phase: 2.9, delay: 0.01, zOff: 11 },
+    { ang: 3.42, r0: 12, r1: 54, lift: 4, size: 27.5, color: SPARKLE_PALETTE[3], phase: 4.3, delay: 0.02, zOff: 9 },
+    { ang: 4.50, r0: 14, r1: 56, lift: 4, size: 28.0, color: SPARKLE_PALETTE[1], phase: 5.4, delay: 0.01, zOff: 12 },
+    { ang: 5.52, r0: 13, r1: 58, lift: 10, size: 27.0, color: SPARKLE_PALETTE[3], phase: 3.8, delay: 0.01, zOff: 11 },
+    // Tier 2 (12 Mid cross-stars densely clustered inside the billowing star-cloud)
+    { ang: 0.02, r0: 6, r1: 35, lift: 6, size: 21.0, color: SPARKLE_PALETTE[2], phase: 0.8, delay: 0.02, zOff: 13 },
+    { ang: 0.58, r0: 8, r1: 40, lift: 15, size: 22.0, color: SPARKLE_PALETTE[3], phase: 2.1, delay: 0.01, zOff: 11 },
+    { ang: 1.05, r0: 6, r1: 31, lift: 14, size: 20.0, color: SPARKLE_PALETTE[0], phase: 3.4, delay: 0.03, zOff: 14 },
+    { ang: 1.65, r0: 8, r1: 42, lift: 18, size: 21.5, color: SPARKLE_PALETTE[1], phase: 4.6, delay: 0.02, zOff: 10 },
+    { ang: 2.08, r0: 5, r1: 29, lift: 11, size: 19.5, color: SPARKLE_PALETTE[3], phase: 5.7, delay: 0.03, zOff: 13 },
+    { ang: 2.78, r0: 8, r1: 38, lift: 8, size: 21.0, color: SPARKLE_PALETTE[0], phase: 1.1, delay: 0.02, zOff: 12 },
+    { ang: 3.18, r0: 7, r1: 34, lift: 4, size: 19.0, color: SPARKLE_PALETTE[2], phase: 2.5, delay: 0.02, zOff: 11 },
+    { ang: 3.85, r0: 8, r1: 37, lift: 2, size: 20.5, color: SPARKLE_PALETTE[1], phase: 3.9, delay: 0.03, zOff: 14 },
+    { ang: 4.28, r0: 6, r1: 30, lift: 5, size: 19.5, color: SPARKLE_PALETTE[3], phase: 5.0, delay: 0.01, zOff: 12 },
+    { ang: 4.92, r0: 8, r1: 39, lift: 8, size: 21.0, color: SPARKLE_PALETTE[0], phase: 0.5, delay: 0.02, zOff: 13 },
+    { ang: 5.26, r0: 6, r1: 28, lift: 7, size: 19.0, color: SPARKLE_PALETTE[2], phase: 1.9, delay: 0.03, zOff: 11 },
+    { ang: 5.90, r0: 8, r1: 38, lift: 11, size: 21.5, color: SPARKLE_PALETTE[1], phase: 4.2, delay: 0.01, zOff: 12 },
+    // Tier 3 (8 Fine stardust sparkles rising gently as the star-cluster lingers)
+    { ang: 0.45, r0: 4, r1: 24, lift: 24, size: 14.5, color: SPARKLE_PALETTE[1], phase: 1.3, delay: 0.04, zOff: 14 },
+    { ang: 1.18, r0: 5, r1: 28, lift: 28, size: 13.5, color: SPARKLE_PALETTE[0], phase: 2.7, delay: 0.05, zOff: 9 },
+    { ang: 1.82, r0: 4, r1: 22, lift: 26, size: 14.0, color: SPARKLE_PALETTE[2], phase: 4.0, delay: 0.04, zOff: 14 },
+    { ang: 2.95, r0: 5, r1: 27, lift: 19, size: 13.5, color: SPARKLE_PALETTE[3], phase: 5.2, delay: 0.05, zOff: 10 },
+    { ang: 3.55, r0: 4, r1: 24, lift: 17, size: 14.0, color: SPARKLE_PALETTE[0], phase: 0.6, delay: 0.04, zOff: 13 },
+    { ang: 4.15, r0: 5, r1: 26, lift: 15, size: 13.0, color: SPARKLE_PALETTE[2], phase: 1.9, delay: 0.05, zOff: 9 },
+    { ang: 5.02, r0: 4, r1: 23, lift: 21, size: 14.5, color: SPARKLE_PALETTE[1], phase: 3.1, delay: 0.04, zOff: 14 },
+    { ang: 5.95, r0: 5, r1: 27, lift: 23, size: 13.5, color: SPARKLE_PALETTE[3], phase: 4.5, delay: 0.05, zOff: 11 },
   ];
 
   const stars = starSpecs.map((s) => {

@@ -67,6 +67,8 @@ export type SkillVfxEvent =
       color: number;
       /** which form of the effect (기사: combo hit, gauge stage) */
       variant?: number;
+      /** cast with the key held down: true as long as it still is */
+      stillHeld?: () => boolean;
     }
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
   | { kind: 'projectile'; vfxId: SkillVfxId; vfxTag?: string; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
@@ -208,6 +210,8 @@ interface HitboxPulse {
   extraMark?: SkillMarkApply;
   /** priest [악령 개방] active on this cast (healer_w grants 1-shot spirit_brand instead of detonating) */
   grantSpiritBrand?: boolean;
+  /** a later hit that only comes while the key is held */
+  hold?: boolean;
   /** targets already struck by this cast: first-hit effects (CC, mark, bloom, pull) resolve once per target */
   struck: Set<string>;
 }
@@ -522,6 +526,27 @@ export class SkillRuntime {
     return true;
   }
 
+  // ---------- skills held down ----------
+  private held: { active: boolean } | null = null;
+
+  /** Starts a held cast; the returned state turns inactive when the key is let go. */
+  startHold(): { readonly active: boolean } {
+    this.releaseHold();
+    this.held = { active: true };
+    return this.held;
+  }
+
+  /** The key was let go: the hits that needed it do not come any more. */
+  releaseHold() {
+    if (!this.held) return;
+    this.held.active = false;
+    this.held = null;
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const a = this.pending[i];
+      if (a.type === 'pulse' && a.hold) this.pending.splice(i, 1);
+    }
+  }
+
   // ---------- multi-hit pulses & delayed shots ----------
   queue(action: PendingAction) {
     this.pending.push(action);
@@ -633,6 +658,7 @@ export class SkillRuntime {
   /** The player fell: everything of theirs that is still going on ends. */
   clear() {
     this.gen += 1;
+    this.releaseHold();
     this.zones.length = 0;
     this.pending.length = 0;
     this.marks.clear();
@@ -863,7 +889,7 @@ function castHitboxSkill(
   crit: boolean,
   boost: { dmgMult: number; extraMark?: SkillMarkApply } | null,
   priestDmgMult = 1,
-  grantSpiritBrand = false,
+  grantSpiritBrand = false,  held: boolean,
 ) {
   const searchBox = def.hitbox!;
   const fx = def.fx ?? {};
@@ -897,7 +923,10 @@ function castHitboxSkill(
   const total = Math.round(host.atk * def.powerMultiplier * (boost?.dmgMult ?? 1) * priestDmgMult);
   audioManager.playMagic();
   host.fx.shake(def.kind === 'nova' ? 0.18 : 0.28);
-  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: ox, y: oy, facing: f, aim, hitbox: box, hits, intervalSec: interval, color });
+  const hold = held ? fx.multiHit?.hold : undefined;
+  const holding = hold && rt.startHold();
+  const stillHeld = holding && (() => holding.active);
+  const shown = !!fx.vfxId && showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: ox, y: oy, facing: f, aim, hitbox: box, hits, intervalSec: interval, color, stillHeld });
   if (!shown) {
     const minX = box.shape === 'ellipse' ? -box.rangeX : (box.minX ?? -24);
     const cx = ox + f * (box.shape === 'ellipse' ? (box.offsetX ?? 0) : (minX + box.rangeX) / 2);
@@ -922,14 +951,22 @@ function castHitboxSkill(
   if (start > 0) rt.queue({ ...base, delay: start });
   else rt.resolvePulse(base, host);
   for (let i = 1; i < hits; i++) rt.queue({ ...base, delay: start + i * interval, dmg: splitDamage(total, hits, i) });
+  if (hold) {
+    const dmg = Math.round((total / def.powerMultiplier) * hold.mult);
+    const last = (hits - 1) * interval;
+    for (let i = 1; last + i * hold.intervalSec <= hold.maxSec + 1e-6; i++) {
+      rt.queue({ ...base, delay: start + last + i * hold.intervalSec, dmg, hold: true });
+    }
+  }
 }
 
 /**
  * Executes `def` for the player through `host`. Cooldown / MP / cut-in stay in the scene.
  * Damage = host ATK × powerMultiplier (multi-hit kinds split the total).
+ * `held`: its key is down; a skill that can be held goes on until `rt.releaseHold()`.
  * `keepPrimed`: leave a primed crit / next-skill boost for the next cast (a repeating basic attack would eat it at once).
  */
-export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, { keepPrimed = false } = {}) {
+export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, { keepPrimed = false, held = false } = {}) {
   const color = colorNum(def.color);
   const { x: px, y: py, facing: f, aim } = host.player();
   const ahead = (dist: number) => (aim ? aimedGroundPoint({ x: px, y: py }, aim, dist) : { x: px + f * dist, y: py });
@@ -1060,7 +1097,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
           break;
         }
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand);
+          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand, held);
           break;
         }
         audioManager.playMagic();
@@ -1151,7 +1188,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
       }
       case 'nova': {
         if (def.hitbox) {
-          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand);
+          castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand, held);
           break;
         }
         audioManager.playMagic();

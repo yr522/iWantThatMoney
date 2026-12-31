@@ -48,7 +48,9 @@ export interface PracticeSceneController {
   resize(width: number, height: number): void;
   setVirtualMove(dx: number, dy: number): void;
   flipFacing(): void;
-  triggerSkill(index: number): void;
+  /** `held`: the button stays down; `releaseHeldSkill` follows when it is let go */
+  triggerSkill(index: number, held?: boolean): void;
+  releaseHeldSkill?(index: number): void;
   triggerBasicAttack(): void;
   triggerDash(): void;
   /** 3D room only: trade the last key slot with the skill that has no key. */
@@ -395,6 +397,8 @@ export class Practice3DScene implements PracticeSceneController {
   private attackHeld = false;
   /** key slot being held to aim; the skill goes off on release */
   private aimingSlot: number | null = null;
+  /** the slot whose held skill is still going */
+  private heldSlot: number | null = null;
   private aimGuide!: SkillAimGuide;
   private aim = { x: SPAWN_X + 200, y: SPAWN_Y };
   private reticle!: THREE.Mesh;
@@ -1221,15 +1225,23 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
-  /** Key down: a skill to aim shows its area until the key is let go, the others go off at once. */
+  /** Key down: a skill to aim shows its area until the key is let go; a skill to hold and the others go off at once. */
   private pressSkill(index: number) {
     const def = this.skills[index];
     if (!def) return;
-    if (index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
+    if (def.fx?.multiHit?.hold) this.triggerSkill(index, true);
+    else if (index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
     else this.triggerSkill(index);
   }
 
+  public releaseHeldSkill(index: number) {
+    if (this.heldSlot !== index) return;
+    this.heldSlot = null;
+    this.skillRt.releaseHold();
+  }
+
   private releaseSkill(index: number) {
+    this.releaseHeldSkill(index);
     if (this.aimingSlot !== index) return;
     this.cancelAiming();
     this.triggerSkill(index);
@@ -1252,7 +1264,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.aimGuide.update(area, { x: this.playerX, y: this.playerY }, this.dummies, colorNum(def.color), ready);
   }
 
-  public triggerSkill(index: number) {
+  public triggerSkill(index: number, held = false) {
     const picked = this.skills[index];
     if (!picked) return;
     if ((this.cooldowns[index] ?? 0) > 0) return;
@@ -1300,7 +1312,8 @@ export class Practice3DScene implements PracticeSceneController {
     else {
       this.castAt = castAt;
       try {
-        castSkill(def, this.host, this.skillRt);
+        if (held) this.heldSlot = index;
+        castSkill(def, this.host, this.skillRt, { held });
       } finally {
         this.castAt = null;
       }
@@ -1613,6 +1626,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.virtualDir.y = 0;
     this.attackHeld = false;
     this.cancelAiming();
+    if (this.heldSlot !== null) this.releaseHeldSkill(this.heldSlot);
     this.activePointers.clear();
   };
 

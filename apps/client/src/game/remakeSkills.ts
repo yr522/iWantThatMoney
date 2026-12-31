@@ -46,12 +46,14 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
 
 /** The star is drawn first; its first hit lands with the outpour. The effect keeps the same time. */
 export const STAR_SCRAWL_POUR_SEC = 1.06;
+/** It pours at most this long while the key stays down. */
+export const STAR_SCRAWL_HOLD_SEC = 4;
 
 export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   id: 'mage_star_scrawl',
   name: '별 마법',
   description:
-    '바라보는 방향에 마법진을 띄우고 분필로 별을 그립니다. 다 그리면 별과 나비와 빛줄기가 뒤섞여 앞으로 쏟아져 6번 피해를 줍니다(총 ×2.0).',
+    '바라보는 방향에 마법진을 띄우고 분필로 별을 그립니다. 다 그리면 별과 나비와 빛줄기가 뒤섞여 앞으로 쏟아져 6번 피해를 줍니다(총 ×2.0). 꾹 누르고 있으면 최대 4초까지 계속 쏟아집니다(0.2초마다 ×0.12).',
   mpCost: 22,
   cooldownSec: 5.5,
   powerMultiplier: 2.0,
@@ -64,7 +66,7 @@ export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   // as long as 나비 떼 습격, which it replaces; as wide as the magic circle, whose size follows from this
   hitbox: { shape: 'box', rangeX: 260, minX: -24, halfZ: 52 },
   fx: {
-    multiHit: { hits: 6, intervalSec: 0.1, startSec: STAR_SCRAWL_POUR_SEC },
+    multiHit: { hits: 6, intervalSec: 0.1, startSec: STAR_SCRAWL_POUR_SEC, hold: { maxSec: STAR_SCRAWL_HOLD_SEC, intervalSec: 0.2, mult: 0.12 } },
     vfxId: 'mage_star_scrawl',
   },
 };

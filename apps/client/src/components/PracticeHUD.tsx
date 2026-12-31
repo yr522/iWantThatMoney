@@ -23,7 +23,8 @@ interface Props {
   hud: PracticeHudSnapshot;
   onMoveDir: (dx: number, dy: number) => void;
   onFlipFacing: () => void;
-  onSkill: (index: number) => void;
+  onSkill: (index: number, held?: boolean) => void;
+  onSkillRelease: (index: number) => void;
   onBasicAttack: () => void;
   onSwapBench: () => void;
   onToggleNoCooldown: () => void;
@@ -68,6 +69,7 @@ export const PracticeHUD: React.FC<Props> = ({
   onMoveDir,
   onFlipFacing,
   onSkill,
+  onSkillRelease,
   onBasicAttack,
   onSwapBench,
   onToggleNoCooldown,
@@ -87,6 +89,21 @@ export const PracticeHUD: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [profile.classId, skillKey],
   );
+
+  /** A skill that goes on while held. The button is disabled once it is cast, so letting go is heard on the window. */
+  const holdSkill = (e: React.PointerEvent, index: number) => {
+    if (e.button !== 0) return;
+    onSkill(index, true);
+    const { pointerId } = e;
+    const letGo = (up: PointerEvent) => {
+      if (up.pointerId !== pointerId) return;
+      window.removeEventListener('pointerup', letGo);
+      window.removeEventListener('pointercancel', letGo);
+      onSkillRelease(index);
+    };
+    window.addEventListener('pointerup', letGo);
+    window.addEventListener('pointercancel', letGo);
+  };
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -304,6 +321,7 @@ export const PracticeHUD: React.FC<Props> = ({
             // 지평선 가르기 needs at least 월야
             const isReady = cd <= 0 && !(hud.dawn?.stage === 0 && sk.id === KNIGHT_HORIZON.id);
             const isUlt = sk.slotType === 'ultimate';
+            const canHold = !!sk.fx?.multiHit?.hold;
             const keyLabel = (hud.keyLabels ?? KEY_LABELS)[idx] ?? String(idx + 1);
             return (
               <div key={sk.id} className="relative flex flex-col items-center">
@@ -312,7 +330,11 @@ export const PracticeHUD: React.FC<Props> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => onSkill(idx)}
+                  onPointerDown={canHold ? (e) => holdSkill(e, idx) : undefined}
+                  onContextMenu={canHold ? (e) => e.preventDefault() : undefined}
+                  // a held skill starts on the press; `detail` 0 = pressed with the keyboard
+                  onClick={(e) => (!canHold || e.detail === 0) && onSkill(idx)}
+                  style={canHold ? { touchAction: 'none' } : undefined}
                   disabled={!isReady}
                   className={`glass-circle relative w-[52px] h-[52px] sm:w-14 sm:h-14 flex flex-col items-center justify-center overflow-hidden cursor-pointer touch-manipulation transition active:scale-95 ${
                     isUlt ? 'ult-ring' : ''

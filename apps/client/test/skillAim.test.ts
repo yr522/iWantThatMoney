@@ -249,6 +249,25 @@ describe('Skills with free aim', () => {
     assert.deepEqual(hits, Array(6).fill('in'));
   });
 
+  it('mage E goes on while its key is held, four seconds at most, and ends when it is let go', () => {
+    const ahead: SkillTarget = { id: 'in', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 200, y: ORIGIN.y };
+    const count = (letGoAt: number) => {
+      const { host, hits } = makeHost({ x: 1, y: 0 }, [ahead]);
+      const rt = new SkillRuntime(new CrowdControl());
+      castSkill(MAGE_STAR_SCRAWL_SKILL, host, rt, { held: true });
+      for (let t = 0; t < 8; t += 0.01) {
+        if (t >= letGoAt) rt.releaseHold();
+        rt.tick(0.01, host);
+      }
+      assert.equal(rt.pendingCount, 0);
+      return hits.length;
+    };
+    assert.equal(count(0.1), 6);
+    assert.equal(count(99), 6 + 17);
+    // 1 s into the pour: 0.5 s of its own six hits, then one every 0.2 s
+    assert.equal(count(STAR_SCRAWL_POUR_SEC + 1.05), 6 + 2);
+  });
+
   it('mage C ultimate places a rotating stained-glass zone at the picked point', () => {
     assert.equal(remakePracticeSlotSkill('mage', 2)?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.kind, 'zone');

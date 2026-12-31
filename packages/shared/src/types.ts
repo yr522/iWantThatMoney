@@ -358,7 +358,8 @@ export interface SkillFx {
   };
   /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
   /** `startSec`: the first pulse waits this long (a cast that has to be drawn first) */
-  multiHit?: { hits: number; intervalSec?: number; startSec?: number };
+  /** `hold`: while the key stays down, more hits of `mult` each follow, until `maxSec` after the first one */
+  multiHit?: { hits: number; intervalSec?: number; startSec?: number; hold?: { maxSec: number; intervalSec: number; mult: number } };
   /** mark applied to targets the skill hits (once per target per cast) */
   markApply?: SkillMarkApply;
   /** reads the mark once per target per cast (on the first hit that strikes it) for bonus damage */

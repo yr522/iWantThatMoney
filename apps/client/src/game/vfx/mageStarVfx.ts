@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { STAR_SCRAWL_POUR_SEC } from '../remakeSkills';
+import { STAR_SCRAWL_HOLD_SEC, STAR_SCRAWL_POUR_SEC } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { colUniform, createMageButterfly, GLSL_NOISE, makeBillboard, STAR_CLOUD_FS, traceForewing, traceHindwing, updateMageButterfly } from './mageVfx';
 import type { VfxEffect } from './witchVfx';
@@ -27,7 +27,11 @@ const STROKE_SEC = (STAR_SCRAWL_POUR_SEC - 0.04 - DRAW_FROM) / STROKES;
 const STROKE_SHARE = 0.78;
 const POUR = STAR_SCRAWL_POUR_SEC - 0.03;
 const POUR_SEC = 0.55;
-const END = POUR + 1.18;
+/** From the end of the pour until the last piece is gone. */
+const FADE_SEC = 0.63;
+/** A held pour repeats itself this often; longer than any piece lives. */
+const LOOP_SEC = POUR_SEC * 2;
+const POUR_COUNT = { stars: 39, sparkles: 21, dust: 72, butterflies: 15 };
 /** Corners of the star within the circle, radius 1 = the circle. */
 const STAR_RADIUS = 0.68;
 const corner = (i: number): [number, number] => {
@@ -72,7 +76,7 @@ const CIRCLE_FS = /* glsl */ `
     float r = length(p);
     if (r > 1.12) discard;
     float ang = atan(p.y, p.x);
-    float turn = uTime * 0.5;
+    float turn = uTime;
 
     // drawn round from the top, both ways at once
     float drawn = 1.0 - smoothstep(uOpen - 0.02, uOpen + 0.001, abs(atan(p.x, p.y)) / 3.14159265);
@@ -335,10 +339,12 @@ const SHOWER_VS = /* glsl */ `
   attribute vec3 aTo;
   /** delay, life, size, kind */
   attribute vec4 aLook;
-  /** turns round the stream, own spin, drop, phase */
+  /** seconds between repeats (0 = once), own spin, drop, phase */
   attribute vec4 aMove;
   attribute vec3 aTint;
   uniform float uTime;
+  /** nothing new leaves the circle after this */
+  uniform float uStop;
   varying vec2 vUv;
   varying vec3 vTint;
   varying float vKind;
@@ -346,22 +352,25 @@ const SHOWER_VS = /* glsl */ `
   varying float vPhase;
   void main() {
     float t = uTime - aLook.x;
+    bool over = false;
+    if (aMove.x > 0.0 && t > 0.0) {
+      float round_ = floor(t / aMove.x) * aMove.x;
+      over = aLook.x + round_ >= uStop;
+      t -= round_;
+    }
     float age = t / aLook.y;
     vUv = position.xy * 2.0;
     vTint = aTint;
     vKind = aLook.w;
     vPhase = aMove.w + uTime * 26.0;
     vLight = 0.0;
-    if (age <= 0.0 || age >= 1.0) {
+    if (over || age <= 0.0 || age >= 1.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
     float gone = 1.0 - pow(1.0 - age, 1.7);
     vec3 way = aTo - aFrom;
-    // sideways travel swings round the line of flight, so the stream churns
-    float a = aMove.x * gone;
-    vec2 swung = mat2(cos(a), sin(a), -sin(a), cos(a)) * way.yz * pow(gone, 1.15);
-    vec3 at = aFrom + vec3(way.x * gone, swung);
+    vec3 at = aFrom + vec3(way.x * gone, way.yz * pow(gone, 1.15));
     at.y += sin(t * 9.0 + aMove.w) * 5.0 * gone - aMove.z * t * t;
     vLight = smoothstep(0.0, 0.07, age) * (1.0 - smoothstep(0.62, 1.0, age));
     float spin = aMove.w + aMove.y * t;
@@ -436,7 +445,7 @@ interface Piece {
   life: number;
   size: number;
   kind: 0 | 1 | 3;
-  swirl: number;
+  repeat: number;
   spin: number;
   drop: number;
   phase: number;
@@ -451,7 +460,7 @@ function shower(root: THREE.Object3D, pieces: readonly Piece[]) {
   put('aFrom', 3, (p) => p.from.toArray());
   put('aTo', 3, (p) => p.to.toArray());
   put('aLook', 4, (p) => [p.delay, p.life, p.size, p.kind]);
-  put('aMove', 4, (p) => [p.swirl, p.spin, p.drop, p.phase]);
+  put('aMove', 4, (p) => [p.repeat, p.spin, p.drop, p.phase]);
   put('aTint', 3, (p) => new THREE.Color(p.tint).toArray());
   geo.instanceCount = pieces.length;
   const mat = new THREE.ShaderMaterial({
@@ -459,7 +468,7 @@ function shower(root: THREE.Object3D, pieces: readonly Piece[]) {
     depthWrite: false,
     side: THREE.DoubleSide,
     premultipliedAlpha: true,
-    uniforms: { uTime: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uStop: { value: 0 } },
     vertexShader: SHOWER_VS,
     fragmentShader: SHOWER_FS,
   });
@@ -571,15 +580,17 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   });
 
   const pieces: Piece[] = [];
+  // The first half of the loop is all a tap needs; a held key needs the second half too, to have no gap.
+  const halves = ev.stillHeld ? 2 : 1;
   const pour = (kind: 0 | 1 | 3, count: number, size: [number, number], life: [number, number]) => {
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count * halves; i++) {
       pieces.push({
         ...lane(r(0, TAU), Math.sqrt(r()) * 0.88, r(0.8, 1.08)),
-        delay: POUR + (i / count) * POUR_SEC + r(0, 0.05),
+        delay: POUR + ((i + r(0, 0.9)) / count) * POUR_SEC,
         life: r(...life),
         size: r(...size),
         kind,
-        swirl: 0,
+        repeat: LOOP_SEC,
         spin: r(-7, 7),
         drop: 0,
         phase: r(0, TAU),
@@ -587,16 +598,16 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       });
     }
   };
-  pour(0, 26, [24, 56], [0.5, 0.85]);
-  pour(1, 14, [20, 44], [0.35, 0.7]);
-  pour(3, 48, [6, 12], [0.5, 0.95]);
+  pour(0, POUR_COUNT.stars, [24, 56], [0.5, 0.85]);
+  pour(1, POUR_COUNT.sparkles, [20, 44], [0.35, 0.7]);
+  pour(3, POUR_COUNT.dust, [6, 12], [0.5, 0.95]);
   // glittering dust that comes off the point of the chalk while it draws
   const DUST = 210;
   for (let i = 0; i < DUST; i++) {
     const at = DRAW_FROM + ((i + 0.5) / DUST) * STROKE_SEC * STROKES;
     const pen = chalkAt(at);
     const from = onCircle(pen.x, pen.y);
-    pieces.push({ from, to: from.clone().add(new THREE.Vector3(r(-13, 13), r(-8, 18), r(-13, 17))), delay: at, life: r(0.34, 0.7), size: r(5, 10.5), kind: 3, swirl: 0, spin: 0, drop: r(40, 150), phase: r(0, TAU), tint: [0xffffff, 0xffe9b0, 0xe2c4ff][i % 3] });
+    pieces.push({ from, to: from.clone().add(new THREE.Vector3(r(-13, 13), r(-8, 18), r(-13, 17))), delay: at, life: r(0.34, 0.7), size: r(5, 10.5), kind: 3, repeat: 0, spin: 0, drop: r(40, 150), phase: r(0, TAU), tint: [0xffffff, 0xffe9b0, 0xe2c4ff][i % 3] });
   }
   const stream = shower(root, pieces);
 
@@ -605,12 +616,12 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
   burst.position.copy(center);
 
   // The same butterflies as 나비 흩어짐, made of the same light as the stars.
-  const flock = Array.from({ length: 10 }, (_, i) => {
+  const flock = Array.from({ length: POUR_COUNT.butterflies * halves }, (_, i) => {
     const b = glowButterfly(root, r(28, 46), LIGHT_LIST[(i + 1) % 3], i * 1.7);
     return {
       b,
-      ...lane(i * 2.4 + 1, Math.sqrt((i + 0.6) / 10) * 0.78, r(0.8, 1.05)),
-      start: POUR + 0.02 + (i / 10) * POUR_SEC * 0.85,
+      ...lane(i * 2.4 + 1, Math.sqrt(((i % 15) + 0.6) / 15) * 0.82, r(0.8, 1.05)),
+      start: POUR + 0.02 + (i / POUR_COUNT.butterflies) * POUR_SEC * 0.96,
       life: r(0.62, 0.8),
       roll: r(-0.5, 0.5),
       sway: r(3, 7),
@@ -618,19 +629,34 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
     };
   });
 
-  return {
+  /** How long it pours: the whole time allowed while the key is down, then up to the moment it was let go. */
+  let pourSec = ev.stillHeld ? STAR_SCRAWL_HOLD_SEC : POUR_SEC;
+  let held = !!ev.stillHeld;
+  /** Age within the current repeat, or -1 when nothing (more) comes. */
+  const repeated = (t: number, start: number, every: number) => {
+    if (t < start) return -1;
+    const round = Math.floor((t - start) / every) * every;
+    return start + round >= POUR + pourSec ? -1 : t - start - round;
+  };
+
+  const effect: VfxEffect = {
     root,
-    duration: END,
+    duration: POUR + pourSec + FADE_SEC,
     update(t) {
       const after = t - POUR;
+      if (held && !ev.stillHeld?.()) {
+        held = false;
+        pourSec = THREE.MathUtils.clamp(after, POUR_SEC, STAR_SCRAWL_HOLD_SEC);
+        effect.duration = POUR + pourSec + FADE_SEC;
+      }
       const chalk = chalkAt(t);
       const cu = circle.material.uniforms;
       cu.uTime.value = t;
       cu.uOpen.value = easeOut(ratio(t, 0, 0.13), 2) * 1.03;
       cu.uDraw.value = t < DRAW_FROM ? 0 : chalk.drawn;
-      cu.uLit.value = ratio(t, POUR - 0.05, POUR + 0.02) * (1 - 0.45 * ratio(after, 0.1, 0.6));
-      cu.uOpacity.value = 1 - ratio(after, POUR_SEC, POUR_SEC + 0.28);
-      cu.uStarTurn.value = 0.25 * Math.max(0, after);
+      cu.uLit.value = ratio(t, POUR - 0.05, POUR + 0.02) * (1 - 0.45 * ratio(after, pourSec, pourSec + 0.2));
+      cu.uOpacity.value = 1 - ratio(after, pourSec, pourSec + 0.28);
+      cu.uStarTurn.value = 0.5 * Math.max(0, after);
       cu.uFlash.value = ratio(after, -0.05, 0) * (1 - ratio(after, 0.03, 0.24)) ** 1.6;
 
       pen.position.copy(onCircle(chalk.x, chalk.y));
@@ -640,10 +666,10 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       const fu = floor.material.uniforms;
       fu.uTime.value = t;
       fu.uHead.value = 1.35 * easeOut(ratio(after, 0, 0.4), 2);
-      fu.uOpacity.value = after < 0 ? 0 : 0.95 * (1 - ratio(after, 0.6, 1.12));
+      fu.uOpacity.value = after < 0 ? 0 : 0.95 * (1 - ratio(after, pourSec + 0.05, pourSec + 0.57));
 
       for (const h of haze) {
-        const u = ratio(t, h.delay, h.delay + 0.8);
+        const u = Math.max(0, repeated(t, h.delay, 0.8)) / 0.8;
         h.mesh.position.lerpVectors(center, h.to, easeOut(u, 2.4));
         h.mesh.scale.setScalar(0.35 + 0.85 * easeOut(u));
         h.mesh.material.uniforms.uTime.value = t;
@@ -651,7 +677,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         h.mesh.material.uniforms.uOpacity.value = u <= 0 ? 0 : Math.min(1, u * 9) * (1 - u ** 1.8) * 0.2;
       }
       for (const { mesh, start } of beams) {
-        const own = t - start;
+        const own = repeated(t, start, 0.6);
         const bu = mesh.material.uniforms;
         bu.uTime.value = t + start * 5;
         bu.uHead.value = 1.25 * easeOut(ratio(own, 0, 0.16), 2);
@@ -659,8 +685,9 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
         bu.uOpacity.value = own < 0 ? 0 : 1.3 * (1 - ratio(own, 0.34, 0.54));
       }
       stream.material.uniforms.uTime.value = t;
+      stream.material.uniforms.uStop.value = POUR + pourSec;
       for (const f of flock) {
-        const u = ratio(t, f.start, f.start + f.life);
+        const u = ratio(repeated(t, f.start, LOOP_SEC), 0, f.life);
         const k = easeOut(u, 1.7);
         f.b.group.position.lerpVectors(f.from, f.to, k);
         f.b.group.position.y += Math.sin(t * 11 + f.b.phase) * f.sway * k;
@@ -671,6 +698,7 @@ function starScrawl(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffect {
       }
     },
   };
+  return effect;
 }
 
 /** Plain round glow: the point of the chalk, and the flash when the star is complete. */

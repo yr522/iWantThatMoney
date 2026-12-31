@@ -917,7 +917,8 @@ function GameApp({ online }: AppProps) {
             hud={practiceHud}
             onMoveDir={(dx, dy) => practiceSceneRef.current?.setVirtualMove(dx, dy)}
             onFlipFacing={() => practiceSceneRef.current?.flipFacing()}
-            onSkill={(idx) => practiceSceneRef.current?.triggerSkill(idx)}
+            onSkill={(idx, held) => practiceSceneRef.current?.triggerSkill(idx, held)}
+            onSkillRelease={(idx) => practiceSceneRef.current?.releaseHeldSkill?.(idx)}
             onBasicAttack={() => practiceSceneRef.current?.triggerBasicAttack()}
             onSwapBench={() => practiceSceneRef.current?.swapBenchSkill?.()}
             onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}

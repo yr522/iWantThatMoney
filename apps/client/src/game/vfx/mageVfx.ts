@@ -355,9 +355,8 @@ const MAGIC_RING_FS = /* glsl */ `
 `;
 
 /**
- * Stylized sculpted violet magic impact aura (LoL Star Guardian / HSR / Relink style).
- * Rich deep violet-amethyst density in the center to anchor the hit & maximize starlight contrast,
- * with a sculpted semi-crisp swirling energy silhouette (NOT blurry mush, and NOT white shell borders!).
+ * Smooth, soft-edged cosmic mist backing for the hit burst.
+ * Keeps a completely soft blurry outer falloff (zero hard border), with slightly richer purple depth.
  */
 const STAR_CLOUD_FS = /* glsl */ `
   varying vec2 vUv;
@@ -374,27 +373,18 @@ const STAR_CLOUD_FS = /* glsl */ `
   void main() {
     float r = length(vUv);
     if (r > 1.0) discard;
-    float ang = atan(vUv.y, vUv.x);
 
-    // Sculpted swirling 5-lobe stylized magic silhouette + FBM wisps (semi-crisp organic edge, not blurry mush!)
-    vec2 p = vUv * 2.3 + vec2(uSeed * 7.3, uSeed * 4.1);
-    float n1 = fbm(p - vec2(0.0, uTime * 0.75));
-    float n2 = fbm(p * 2.2 + vec2(uTime * 0.45, -uTime * 0.55));
-    float petalWarp = 0.09 * sin(ang * 5.0 + uSeed * 6.28 + uTime * 2.2)
-                    + 0.05 * sin(ang * 8.0 - uTime * 3.4);
-    float distortedR = r + petalWarp + (n1 - 0.5) * 0.26;
+    vec2 p = vUv * 2.0 + vec2(uSeed * 7.3, uSeed * 4.1);
+    float n1 = fbm(p - vec2(0.0, uTime * 0.55));
+    float n2 = fbm(p * 2.1 + vec2(uTime * 0.35, -uTime * 0.45));
+    float gauss = exp(-r * r * 3.2) * (1.0 - smoothstep(0.62, 1.0, r));
+    float billow = gauss * (0.55 + 0.60 * n1) * (0.72 + 0.38 * n2);
 
-    // Semi-crisp sculpted boundary + rich inner density (zero white shell!)
-    float bodyField = (1.0 - smoothstep(0.42, 0.84, distortedR)) * (0.72 + 0.42 * n2);
-    float shapeAlpha = smoothstep(uErode, uErode + 0.18, bodyField);
+    float mist = smoothstep(uErode * 0.72, uErode * 0.72 + 0.42, billow);
+    vec3 col = mix(uDeep, uMid, clamp(n1 * 0.85 + 0.20, 0.0, 1.0));
+    col = mix(col, uTint, clamp(n2 * 0.42 * (1.0 - r * 0.35), 0.0, 0.50));
 
-    // Rich deep violet-plum core -> vivid royal amethyst mid -> glowing orchid-violet edge (NO white rim!)
-    float innerCore = exp(-r * r * 3.2);
-    float rimBand = smoothstep(uErode, uErode + 0.12, bodyField) * (1.0 - smoothstep(uErode + 0.12, uErode + 0.26, bodyField));
-    vec3 col = mix(uDeep, uMid, clamp(innerCore * 0.55 + n2 * 0.45, 0.0, 1.0));
-    col = mix(col, uTint, clamp(rimBand * 0.72 + innerCore * 0.25, 0.0, 0.82));
-
-    float a = clamp(shapeAlpha * 0.84, 0.0, 1.0) * uOpacity;
+    float a = clamp(mist * 0.58, 0.0, 1.0) * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
@@ -700,18 +690,20 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
   // Subtle deterministic orientation offset so every hit looks intentionally sculpted
   const rotBias = (hashSeed(ev.x, ev.y) - 0.5) * 0.45;
 
-  // L1: Deeper dark-violet backing to anchor the impact on the monster
+  // L1: Compact soft dark-violet backing to anchor the hit & lift starlight contrast
   const backing = makeBillboard(
     root,
-    126,
+    98,
     BACKING_FS,
     { uColor: colUniform(MAGE_COLORS.darkBacking) },
     { additive: false, order: 1, viewZ: -8 },
   );
 
-  // L2: ONE cohesive sculpted rich-violet impact aura (NormalBlending -> rich saturated purple body + semi-crisp stylized swirling edge, ZERO shell overlap!)
+  // L2: 3 compact, soft blurry-edged purple mist puffs (richer violet tone, zero hard outline)
   const cloudSpecs = [
-    { ang: 0.0, dist: 0, size: 108, tint: MAGE_COLORS.orchid, seed: 0.17, delay: 0.0, zOff: 1 },
+    { ang: 0.0, dist: 0, size: 74, tint: MAGE_COLORS.orchid, seed: 0.13, delay: 0.0, zOff: 2 },
+    { ang: 0.85, dist: 11, size: 56, tint: MAGE_COLORS.lavender, seed: 0.41, delay: 0.015, zOff: 3 },
+    { ang: 3.95, dist: 11, size: 58, tint: MAGE_COLORS.amethyst, seed: 0.73, delay: 0.01, zOff: 2 },
   ];
   const clouds = cloudSpecs.map((c) => {
     const a = c.ang + rotBias;
@@ -725,25 +717,25 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
         c.size,
         STAR_CLOUD_FS,
         {
-          uErode: { value: 0.04 },
+          uErode: { value: 0.0 },
           uSeed: { value: c.seed },
           uDeep: colUniform(MAGE_COLORS.deepPlum),
           uMid: colUniform(MAGE_COLORS.amethyst),
           uTint: colUniform(c.tint),
         },
-        { additive: false, order: 2, viewZ: c.zOff },
+        { additive: true, order: 2, viewZ: c.zOff },
       ),
     };
   });
 
   // L3: Crisp impact flash + hero sharp 4-point cross-star flare at center
-  const heroStar = makeStarParticle(root, 72, MAGE_COLORS.white, 0.0, { order: 8, viewZ: 14 });
-  const subHeroStar = makeStarParticle(root, 48, MAGE_COLORS.warmYellow, 1.2, { order: 7, viewZ: 13, rot: Math.PI / 4 });
+  const heroStar = makeStarParticle(root, 68, MAGE_COLORS.white, 0.0, { order: 8, viewZ: 14 });
+  const subHeroStar = makeStarParticle(root, 44, MAGE_COLORS.warmYellow, 1.2, { order: 7, viewZ: 13, rot: Math.PI / 4 });
 
-  // L4: Subtle amethyst-lavender shockwave pulse
+  // L4: Compact amethyst-lavender shockwave pulse
   const shockRing = makeBillboard(
     root,
-    112,
+    88,
     MAGIC_RING_FS,
     {
       uRadius: { value: 0.16 },
@@ -774,17 +766,17 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
     { ang: 2.15, r0: 14, r1: 17, lift: 6, size: 42.0, color: SPARKLE_PALETTE[1], phase: 2.9, delay: 0.03, zOff: 11 },
     { ang: 3.72, r0: 13, r1: 16, lift: 2, size: 40.0, color: SPARKLE_PALETTE[3], phase: 4.2, delay: 0.02, zOff: 12 },
     { ang: 5.20, r0: 12, r1: 15, lift: 3, size: 43.0, color: SPARKLE_PALETTE[0], phase: 5.4, delay: 0.04, zOff: 11 },
-    // Outer Clean Bloom (10 crisp 4-color cross-stars expanding gently around the center cluster)
-    { ang: 0.20, r0: 14, r1: 52, lift: 10, size: 25.0, color: SPARKLE_PALETTE[1], phase: 0.6, delay: 0.01, zOff: 10 },
-    { ang: 0.92, r0: 12, r1: 48, lift: 15, size: 22.0, color: SPARKLE_PALETTE[3], phase: 1.8, delay: 0.02, zOff: 9 },
-    { ang: 1.62, r0: 14, r1: 54, lift: 14, size: 24.0, color: SPARKLE_PALETTE[0], phase: 2.7, delay: 0.01, zOff: 10 },
-    { ang: 2.38, r0: 12, r1: 46, lift: 10, size: 21.0, color: SPARKLE_PALETTE[2], phase: 3.6, delay: 0.03, zOff: 9 },
-    { ang: 3.05, r0: 14, r1: 50, lift: 6, size: 23.0, color: SPARKLE_PALETTE[3], phase: 4.5, delay: 0.02, zOff: 10 },
-    { ang: 3.68, r0: 12, r1: 45, lift: 3, size: 20.0, color: SPARKLE_PALETTE[1], phase: 5.1, delay: 0.02, zOff: 8 },
-    { ang: 4.35, r0: 14, r1: 49, lift: 4, size: 22.5, color: SPARKLE_PALETTE[0], phase: 0.9, delay: 0.01, zOff: 10 },
-    { ang: 4.98, r0: 12, r1: 47, lift: 6, size: 21.5, color: SPARKLE_PALETTE[2], phase: 2.2, delay: 0.03, zOff: 9 },
-    { ang: 5.62, r0: 14, r1: 51, lift: 9, size: 23.5, color: SPARKLE_PALETTE[3], phase: 3.4, delay: 0.02, zOff: 10 },
-    { ang: 1.28, r0: 10, r1: 36, lift: 16, size: 17.5, color: SPARKLE_PALETTE[2], phase: 4.8, delay: 0.04, zOff: 11 },
+    // Outer Clean Bloom (10 crisp 4-color cross-stars in a tighter, focused radius around the center cluster)
+    { ang: 0.20, r0: 11, r1: 42, lift: 8, size: 24.0, color: SPARKLE_PALETTE[1], phase: 0.6, delay: 0.01, zOff: 10 },
+    { ang: 0.92, r0: 10, r1: 38, lift: 12, size: 21.0, color: SPARKLE_PALETTE[3], phase: 1.8, delay: 0.02, zOff: 9 },
+    { ang: 1.62, r0: 11, r1: 43, lift: 11, size: 23.0, color: SPARKLE_PALETTE[0], phase: 2.7, delay: 0.01, zOff: 10 },
+    { ang: 2.38, r0: 10, r1: 37, lift: 8, size: 20.0, color: SPARKLE_PALETTE[2], phase: 3.6, delay: 0.03, zOff: 9 },
+    { ang: 3.05, r0: 11, r1: 40, lift: 5, size: 22.0, color: SPARKLE_PALETTE[3], phase: 4.5, delay: 0.02, zOff: 10 },
+    { ang: 3.68, r0: 10, r1: 36, lift: 2, size: 19.5, color: SPARKLE_PALETTE[1], phase: 5.1, delay: 0.02, zOff: 8 },
+    { ang: 4.35, r0: 11, r1: 39, lift: 3, size: 21.5, color: SPARKLE_PALETTE[0], phase: 0.9, delay: 0.01, zOff: 10 },
+    { ang: 4.98, r0: 10, r1: 38, lift: 5, size: 20.5, color: SPARKLE_PALETTE[2], phase: 2.2, delay: 0.03, zOff: 9 },
+    { ang: 5.62, r0: 11, r1: 41, lift: 7, size: 22.5, color: SPARKLE_PALETTE[3], phase: 3.4, delay: 0.02, zOff: 10 },
+    { ang: 1.28, r0: 8, r1: 30, lift: 13, size: 17.0, color: SPARKLE_PALETTE[2], phase: 4.8, delay: 0.04, zOff: 11 },
   ];
 
   const stars = starSpecs.map((s) => {

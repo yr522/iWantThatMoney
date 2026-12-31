@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
 import type { VfxContext, VfxEffect } from './witchVfx';
 
-const TAU = Math.PI * 2;
 const IGNITE = 0.17;
 const SNAP = 0.41;
 const BITE = 0.52;
@@ -11,8 +10,7 @@ const sat = (x: number) => Math.max(0, Math.min(1, x));
 const smooth = (x: number) => sat(x) ** 2 * (3 - 2 * sat(x));
 
 // UV.x starts at the near edge of the circle, UV.y runs from root to tip.
-// Integer harmonics join at the seam. The same flowing field shapes the fence
-// and the larger tongues left behind by the closing fingers.
+// Integer harmonics join at the seam of the fire fence.
 const fire = /* glsl */ `
   const float tau = 6.2831853;
   vec3 flameColor(float heat) {
@@ -56,40 +54,45 @@ const fence = /* glsl */ `
   gl_FragColor = vec4(flameColor(heat), alpha*(.85-.49*h));
 `;
 
-// A swept, hooked horn with a teardrop section. All five tips converge at
-// the same point; the roots stay spread out like the base of a closing jaw.
-const horn = /* glsl */ `
-  float h = uv.y;
-  float width = pow(max(.0,1.-h),.65)*(.153+.062*sin(h*3.14159));
-  float arch = sin(h*3.14159);
-  float reach = .76+.15*arch-.27*h*h*h-clench*(.12+.37*h);
-  vec3 pos = vec3(reach+position.x*width, h*(1.-.19*clench), position.z*width*.86);
-  pos.y += position.x*width*h*h*.76;
-  vSide = position.x;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos,1.);
-`;
+// The old silhouette bends only near the tip. Connect its two edges with a
+// raised front ridge and a shallow back, keeping the point a single vertex.
+function talon(width: number, height: number, hook: number) {
+  const positions: number[] = [], uv: number[] = [], indices: number[] = [];
+  function section(left: number, right: number, low: number, high: number, depth: number) {
+    const mid = (left + right) * .5;
+    const y = (low + high) * .5 * height;
+    positions.push(left, low * height, 0, mid, y, depth, right, high * height, 0, mid, y, -depth);
+    uv.push(0, low, .5, y / height, 1, high, .5, y / height);
+  }
+  section(-width * .55, width * .48, 0, 0, width * .38);
+  section(-width * .36, width * .35, .42, .34, width * .25);
+  section(-width * .18 - hook * .55, width * .18 - hook * .35, .66, .72, width * .12);
+  positions.push(-hook, height, 0);
+  uv.push(.5, 1);
+  for (let i = 0; i < 4; i++) {
+    const next = (i + 1) % 4;
+    for (const row of [0, 4]) {
+      const a = row + i, b = row + next;
+      indices.push(a, b, a + 4, b, b + 4, a + 4);
+    }
+    indices.push(8 + i, 8 + next, 12);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
 const obsidian = /* glsl */ `
   float h = vUv.y;
-  float split = vSide+.54+.09*sin(h*12.)+.035*sin(h*31.);
-  float vein = (1.-smoothstep(.025,.12,abs(split))) * smoothstep(.0,.20,h);
-  float ridge = smoothstep(.68,.96,vSide)*.25;
-  float inner = smoothstep(.6,1.,-vSide)*.42;
-  float light = (ridge + inner + vein*(.56+.32*pulse))*(1.-smoothstep(.87,1.,h));
+  float split = vUv.x-.38+.045*sin(h*12.)+.018*sin(h*31.);
+  float vein = (1.-smoothstep(.018,.075,abs(split))) * smoothstep(.0,.20,h);
+  float ridge = smoothstep(.68,.96,vUv.x)*.19;
+  float inner = (1.-smoothstep(.0,.24,vUv.x))*.41;
+  float light = (ridge + inner + vein*(.62+.32*pulse))*(1.-smoothstep(.76,.98,h));
   vec3 black = vec3(.001,.0016,.0025);
   gl_FragColor = vec4(black+flameColor(light)*smoothstep(.04,.30,light),1.);
-`;
-
-const plume = /* glsl */ `
-  float h = vUv.y;
-  float x = (vUv.x-.5)*2.;
-  float phase = vSeed + time*6.8;
-  float bend = .27*sin(h*6.-phase)+.14*sin(h*11.-phase*1.37);
-  x -= bend*(.35+h*.65);
-  float curl = .14*sin(8.*x+h*7.-phase*1.4)+.06*cos(17.*x-h*5.+phase);
-  float field = (.75-.72*h) - abs(x) + curl;
-  float body = smoothstep(-.09,.12,field)*smoothstep(.0,.20,h)*(1.-smoothstep(.73,1.,h));
-  float heat = clamp(.38+field*.71+.12*sin(phase+h*6.),0.,1.);
-  gl_FragColor = vec4(flameColor(heat),body*vStrength*(.83-.40*h));
 `;
 
 export function spiritGrasp(ev: Extract<SkillVfxEvent, {kind: 'cast'}>, ctx: VfxContext): VfxEffect {
@@ -109,12 +112,11 @@ export function spiritGrasp(ev: Extract<SkillVfxEvent, {kind: 'cast'}>, ctx: Vfx
   const common = /* glsl */ `
     uniform float time, lit, fade, clench, pulse;
     varying vec2 vUv;
-    varying float vSide, vSeed, vStrength;
   `;
-  function shader(fragment: string, vertex = 'gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);', solid = false) {
+  function shader(fragment: string, solid = false) {
     const mat = new THREE.ShaderMaterial({
       uniforms, transparent: !solid, depthWrite: solid, side: THREE.DoubleSide,
-      vertexShader: common + 'void main(){vUv=uv;' + vertex + '}',
+      vertexShader: common + 'void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: common + fire + 'void main(){' + fragment + '}',
     });
     mat.forceSinglePass = !ctx.is3D;
@@ -130,69 +132,47 @@ export function spiritGrasp(ev: Extract<SkillVfxEvent, {kind: 'cast'}>, ctx: Vfx
   wall.renderOrder = -1;
   field.add(wall);
 
-  const bone = new THREE.CylinderGeometry(1,1,1,16,24,true);
-  const black = shader(obsidian, horn, true);
-  const fingers = Array.from({length:5}, (_,i) => {
-    const claw = new THREE.Mesh(bone,black);
-    claw.rotation.y = i*TAU/5+.48;
-    claw.frustumCulled = false; // the vertex shader bends the unit cylinder
+  // Signed X chooses the jaw. Unequal lengths and depths keep the open
+  // silhouette legible and let the teeth pass each other on the bite.
+  const black = shader(obsidian, true);
+  const fingers = [
+    { x: -.71, z: -.09, width: 31, height: 105, hook: 32, tilt: .39 },
+    { x: -.38, z:  .45, width: 23, height:  77, hook: 20, tilt: .28 },
+    { x: -.12, z: -.57, width: 32, height: 123, hook: 15, tilt: .13 },
+    { x:  .34, z: -.35, width: 25, height:  96, hook: 23, tilt: .27 },
+    { x:  .67, z:  .23, width: 35, height: 114, hook: 37, tilt: .43 },
+  ].map(spec => {
+    const claw = new THREE.Mesh(talon(spec.width, spec.height, spec.hook), black);
     field.add(claw);
-    return claw;
+    return { ...spec, claw };
   });
-
-  // Two soft sheets per claw. Centers move in world space; only the flame
-  // surface faces the camera. After release no transform follows the claw.
-  const smoke = shader(plume, /* glsl */ `
-    vSeed = float(gl_InstanceID)*2.39;
-    vStrength = instanceMatrix[2][2];
-    vec4 center = modelViewMatrix * vec4(instanceMatrix[3].xyz,1.);
-    center.xy += vec2(position.x,position.y+.5) * vec2(instanceMatrix[0][0],instanceMatrix[1][1]);
-    gl_Position = projectionMatrix * center;
-  `);
-  const sheets = new THREE.InstancedMesh(new THREE.PlaneGeometry(),smoke,10);
-  sheets.frustumCulled = false;
-  sheets.renderOrder = 2;
-  sheets.geometry.addEventListener('dispose', () => sheets.dispose());
-  field.add(sheets);
-  const transform = new THREE.Matrix4();
 
   return {
     root, duration: END,
     update(t) {
-      const rise = 1-(1-sat((t-IGNITE)/.19))**3;
-      const close = sat((t-SNAP)/(BITE-SNAP))**2.5;
-      const retract = smooth((t-.72)/.30);
-      const pulse = Math.exp(-Math.abs(t-BITE)*16);
+      const rise = 1 - (1 - sat((t - IGNITE) / .17)) ** 3;
+      const close = sat((t - SNAP) / (BITE - SNAP)) ** 2.2;
+      const settle = Math.sin(Math.PI * sat((t - BITE) / .07));
+      const retract = smooth((t - .72) / .30);
+      const pulse = Math.exp(-Math.abs(t - BITE) * 16);
       uniforms.time.value = t;
-      uniforms.lit.value = Math.min(1.16,t/IGNITE*1.04);
+      uniforms.lit.value = Math.min(1.16, t / IGNITE * 1.04);
       uniforms.clench.value = close;
       uniforms.pulse.value = pulse;
-      uniforms.fade.value = 1-smooth((t-.66)/(END-.66));
-      wall.scale.y = radius*.39*(1+.27*pulse)*(1-.72*retract);
-      wall.position.y = 1.5+wall.scale.y*.5;
-      sheets.visible = t > IGNITE && t < 1.07;
-      fingers.forEach((claw,i) => {
-        const height = (108+18*(i%2))*rise;
-        const tension = Math.sin(t*74+i)*.012*rise*(1-close);
+      uniforms.fade.value = 1 - smooth((t - .66) / (END - .66));
+      wall.scale.y = radius * .39 * (1 + .27 * pulse) * (1 - .72 * retract);
+      wall.position.y = 1.5 + wall.scale.y * .5;
+
+      const spread = (.63 + .37 * rise) * (1 - .77 * close);
+      const tension = smooth((t - IGNITE - .17) / .07) * (1 - close);
+      fingers.forEach(({ claw, x, z, tilt }, i) => {
+        const side = Math.sign(x);
+        const jitter = Math.sin(t * 78 + i * 2.1) * tension;
         claw.visible = rise > 0 && retract < 1;
-        claw.scale.set(radius*(1+tension), height*(1-retract), radius);
-        claw.position.y = -1-retract*10;
-        for (let j=0; j<2; j++) {
-          const k = i*2+j;
-          const release = SNAP+.016+j*.044;
-          const lag = sat((t-release)/(.43+.04*(i%3)));
-          const anchor = sat((Math.min(t,release)-SNAP)/(BITE-SNAP))**2.5;
-          const h = j ? .72 : .28;
-          const r = radius*(.76+.15*Math.sin(h*Math.PI)-.27*h**3-anchor*(.12+.37*h)+.065-.17*lag);
-          const a = claw.rotation.y + .14*lag*Math.sin(i+2);
-          const y = height*h*(1-.19*anchor)-15*rise+lag*(44+9*(i%3));
-          const strength = rise*(1-smooth((lag-.15)/.85));
-          transform.makeScale((j ? 38 : 55)*(1-.50*lag), (j ? 74 : 86)*rise*(1-.43*lag), strength);
-          transform.setPosition(r*Math.cos(a),y,-r*Math.sin(a));
-          sheets.setMatrixAt(k,transform);
-        }
+        claw.position.set(radius * x * spread + jitter * 1.5, -1 - retract * 10, radius * z * spread);
+        claw.rotation.z = side * (tilt * (2.2 * close - rise) + .045 * settle) + jitter * .032;
+        claw.scale.set(side, rise * (1 + .06 * tension - .05 * settle) * (1 - retract), 1);
       });
-      sheets.instanceMatrix.needsUpdate = true;
     },
   };
 }

@@ -17,10 +17,12 @@ export const ghostFire = /* glsl */ `
     float c = hash21(cell+vec2(0.,1.)), d = hash21(cell+1.);
     return a + (b-a)*f.x + (c-a)*f.y + (a+d-b-c)*max(0., f.x+f.y-1.);
   }
-  vec3 fireColor(float d) {
-    vec3 c = mix(vec3(.001,.014,.010),vec3(.002,.15,.048),smoothstep(.03,.11,d));
-    c = mix(c,vec3(.012,.58,.151),smoothstep(.21,.26,d));
-    return mix(c,vec3(.32,1.,.55),smoothstep(.43,.50,d));
+  // Black flame: keep the broad shapes dark, concentrate green in the torn folds.
+  vec3 fireColor(float heat) {
+    vec3 c = mix(vec3(.001,.0015,.004),vec3(.004,.023,.025),smoothstep(.08,.47,heat));
+    c = mix(c,vec3(.003,.135,.082),smoothstep(.40,.74,heat));
+    c = mix(c,vec3(.014,.52,.23),smoothstep(.68,.94,heat));
+    return mix(c,vec3(.25,.96,.54),smoothstep(.92,1.12,heat));
   }
   #ifndef CLAW_VERTEX
   float coverage(float d) {
@@ -69,8 +71,11 @@ export function createGraspFire(root: THREE.Group, cx: number, radius: number, i
         float d = max(mainFlame, fork);
         float alpha = coverage(d)*smoothstep(0.,.023,lit-u)*fade;
         float front = 1.-smoothstep(.0,.1,abs(lit-u));
-        vec3 color = fireColor(d+.11*front+.07*bite);
-        gl_FragColor = vec4(color,alpha*.88*(1.-smoothstep(.82,1.,height)));
+        float fold = grain(vec2(s*37.,height*3.8-clock*4.));
+        float lip = 1.-smoothstep(.025,.18,d);
+        float heat = .05+.46*fold + lip*(.24+.34*fold) + .14*front+.09*bite;
+        vec3 color = fireColor(heat);
+        gl_FragColor = vec4(color,alpha*.94*(1.-smoothstep(.82,1.,height)));
       }
     `,
   });

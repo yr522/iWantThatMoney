@@ -120,21 +120,36 @@ const vertex = /* glsl */ `
   }
 `;
 
+// Signed distance across each face continues beyond the seam: ±1 on the
+// claw edges, ±(1 + lag) on the two trailing strips. Both sample one field.
+const blackFlame = /* glsl */ `
+  float attachment(float h) {
+    return smoothstep(.0,.12,h)*(1.-smoothstep(.85,1.,h));
+  }
+  vec3 shade(float across, float h, float lip) {
+    vec2 p = vec2(across*1.36 + seed, h*4.3 - clock*2.8);
+    float fold = grain(p);
+    float curl = grain(p*2.25 + vec2(fold*.85,seed));
+    float face = smoothstep(.0,1.6,abs(across));
+    float heat = .04 + .22*face + (.24*fold+.31*curl)*(.45+.55*face);
+    heat += .07*across + .10*bite + lip*(.26+.23*fold);
+    return fireColor(heat);
+  }
+`;
+
 const surface = /* glsl */ `
   ${varyings}
   ${ghostFire}
+  ${blackFlame}
   void main() {
     float h = vUv.y;
     vec2 flow = vec2(vUv.x*3.+seed,h*9.-clock*6.);
     float crack = grain(flow) + .36*grain(flow*2.31);
     float notch = abs(side) + (crack-.68)*.58;
-    float rim = smoothstep(.68,1.03,notch);
-    float vein = 1.-smoothstep(.03,.19,abs(side+(crack-.68)*.64));
-    float heat = max(rim*(.23+.26*crack),vein*(.14+.28*crack));
-    vec3 ink = vec3(.001,.002,.003);
-    vec3 color = mix(ink,fireColor(heat+.08*bite),smoothstep(.04,.22,heat));
-    float alpha = fade*coverage(1.14-notch);
+    // Do not cut transparent slots between the solid and an attached tongue.
+    float alpha = fade*mix(coverage(1.14-notch),1.,attachment(h));
     if (alpha < .02) discard;
+    vec3 color = shade(side,h,0.);
     gl_FragColor = vec4(color,alpha);
   }
 `;
@@ -142,6 +157,7 @@ const surface = /* glsl */ `
 const tail = /* glsl */ `
   ${varyings}
   ${ghostFire}
+  ${blackFlame}
   void main() {
     float lag = vUv.x;
     float h = vUv.y;
@@ -154,9 +170,11 @@ const tail = /* glsl */ `
     // Thin necks break first; detached lobes travel up and burn away.
     d += (.55-fleck)*.52 + .12*bite - .10;
     d = max(d,.18-lag*1.45);
-    float ends = smoothstep(.0,.12,h)*(1.-smoothstep(.85,1.,h));
+    float ends = attachment(h);
     float visible = coverage(d)*ends*(1.-smoothstep(.65,.99,lag));
-    gl_FragColor = vec4(fireColor(.12+d*.78+.10*bite),fade*visible*(.93-.35*lag));
+    float lip = (1.-smoothstep(.015,.17,d))*smoothstep(.02,.34,lag);
+    vec3 color = shade(side*(1.+lag),h,lip);
+    gl_FragColor = vec4(color,fade*visible*(1.-.29*lag));
   }
 `;
 

@@ -358,6 +358,8 @@ export class SolarisVfx3D {
         return { ...ev, x: 0, y: ev.y - ev.groundY, groundY: 0 };
       case 'scatter':
         return { ...ev, x: 0, y: 0, toX: ev.toX - ev.x };
+      case 'lob':
+        return { ...ev, x: 0, y: 0, toX: ev.toX - ev.x, toY: ev.toY - ev.y };
       case 'expire':
         return { ...ev, x: 0, y: 0, groundY: 0 };
       default:

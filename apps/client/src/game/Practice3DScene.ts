@@ -20,6 +20,7 @@ import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
+import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
@@ -405,9 +406,10 @@ export class Practice3DScene implements PracticeSceneController {
       const wanted = free.findIndex((d) => d.id === loadout[slot]?.id);
       return free.splice(Math.max(0, wanted), 1)[0] ?? null;
     };
+    const q = remakePracticeSlotSkill(profile.classId, 0);
     const e = take(1);
     const f = take(SWAP_SLOT);
-    this.skills = [null, e, loadout[2], mover, f, null];
+    this.skills = [q, e, loadout[2], mover, f, null];
     this.benched = free[0] ?? null;
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
@@ -1221,7 +1223,7 @@ export class Practice3DScene implements PracticeSceneController {
       ? this.aim
       : (this.pickTarget() ?? { x: this.playerX + this.facing * (zone?.frontOffset ?? 120), y: this.playerY });
     const { x, y } = this.playerStrikePoint(def, at);
-    const margin = (zone?.radius ?? 0) * 0.5;
+    const margin = (zone?.radius ?? def.placeRadius ?? 0) * 0.5;
     return { x: Math.max(margin, Math.min(ARENA_W - margin, x)), y };
   }
 

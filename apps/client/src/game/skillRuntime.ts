@@ -68,10 +68,11 @@ export type SkillVfxEvent =
     }
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
   | { kind: 'projectile'; vfxId: SkillVfxId; vfxTag?: string; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
-  | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number }
+  | { kind: 'lob'; vfxId: SkillVfxId; x: number; y: number; toX: number; toY: number; flightSec: number; arcHeight: number; radius: number; variant?: number }
+  | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number; radius?: number; variant?: number }
   | { kind: 'expire'; vfxId: SkillVfxId; x: number; y: number; groundY?: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
-  | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number }
+  | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number; variant?: number }
   | { kind: 'scatter'; vfxId: SkillVfxId; x: number; y: number; radius: number; toX: number };
 
 export interface SkillProjectileOpts {
@@ -234,7 +235,22 @@ interface NextSkillBoostState {
   extraMark?: SkillMarkApply;
 }
 
-type PendingAction = HitboxPulse | DelayedShot;
+/** A lobbed ground-targeted throw (e.g. potion flask) that impacts after its parabolic flight. */
+interface PendingLob {
+  type: 'lob';
+  delay: number;
+  def: ClassSkillDef;
+  toX: number;
+  toY: number;
+  radius: number;
+  dmg: number;
+  color: number;
+  crit: boolean;
+  extraMark?: SkillMarkApply;
+  variant: number;
+}
+
+type PendingAction = HitboxPulse | DelayedShot | PendingLob;
 
 const colorNum = (hex: string) => parseInt(hex.replace('#', ''), 16);
 const bodyOf = (t: SkillTarget) => t.bodyRadius ?? (t.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS);
@@ -261,8 +277,23 @@ export class SkillRuntime {
   bonusCritPct = 0;
   /** bumped by `clear()`; callbacks captured before it (shots still in flight) check it and do nothing */
   private gen = 0;
+  /** last chosen color variant per skill id so consecutive throws feel varied */
+  private readonly lastColorVariant = new Map<string, number>();
 
   constructor(private readonly crowd: CrowdControlSink) {}
+
+  /** Picks a random color variant in [0, count), avoiding an immediate repeat when count >= 2. */
+  pickColorVariant(skillId: string, count: number): number {
+    const n = Math.max(1, Math.floor(count));
+    if (n <= 1) return 0;
+    const prev = this.lastColorVariant.get(skillId);
+    let next = Math.floor(Math.random() * n);
+    if (prev !== undefined && next === prev) {
+      next = (prev + 1 + Math.floor(Math.random() * (n - 1))) % n;
+    }
+    this.lastColorVariant.set(skillId, next);
+    return next;
+  }
 
   // ---------- crowd control ----------
   applyCc(target: SkillTarget, cc: SkillCrowdControl, host: SkillHost) {
@@ -390,7 +421,10 @@ export class SkillRuntime {
   /** dungeon world conveyor: keep ground zones and pending ground hits glued to the road */
   shiftX(dx: number) {
     for (const z of this.zones) z.x += dx;
-    for (const p of this.pending) if (p.type === 'pulse') p.ox += dx;
+    for (const p of this.pending) {
+      if (p.type === 'pulse') p.ox += dx;
+      else if (p.type === 'lob') p.toX += dx;
+    }
   }
 
   private static inZone(z: ActiveZone, x: number, y: number): boolean {
@@ -562,6 +596,38 @@ export class SkillRuntime {
     if (!shown) host.fx.ring(tg.x, tg.y - 40, 40 + stacks * 14, isKnot ? 0xf43f5e : bloom.consume ? 0xa855f7 : 0xf4d35e);
   }
 
+  /** Resolves a lobbed potion/projectile impact at the exact moment it hits the floor. */
+  resolveLob(lob: PendingLob, host: SkillHost) {
+    const prevCrit = this.forceCrit;
+    this.forceCrit = lob.crit;
+    try {
+      const fx = lob.def.fx ?? {};
+      const box = groundCircle(lob.radius);
+      audioManager.playMagic();
+      host.fx.shake(0.14);
+      const shown =
+        !!fx.vfxId &&
+        showVfx(host, { kind: 'impact', vfxId: fx.vfxId, x: lob.toX, y: lob.toY, radius: lob.radius, variant: lob.variant });
+      if (!shown) {
+        host.fx.ring(lob.toX, lob.toY - 16, lob.radius * host.tuning.burstRingMult, lob.color);
+        host.fx.spark(lob.toX, lob.toY - 30, lob.color, 16);
+      }
+      if (lob.dmg > 0) {
+        const hits = hitHitbox(host, lob.toX, lob.toY, 1, box, lob.dmg, true);
+        for (const tg of hits) {
+          if (fx.cc) this.applyCc(tg, fx.cc, host);
+          if (fx.markApply) this.applyMark(tg, fx.markApply, host);
+          if (lob.extraMark) this.applyMark(tg, lob.extraMark, host);
+        }
+      }
+      if (fx.zone) {
+        placeZoneAt(fx.zone, lob.toX, lob.toY, host, this, lob.color, fx.vfxId, undefined, lob.variant);
+      }
+    } finally {
+      this.forceCrit = prevCrit;
+    }
+  }
+
   /** The player fell: everything of theirs that is still going on ends. */
   clear() {
     this.gen += 1;
@@ -620,6 +686,7 @@ export class SkillRuntime {
       due.sort((a, b) => a.delay - b.delay);
       for (const a of due) {
         if (a.type === 'pulse') this.resolvePulse(a, host);
+        else if (a.type === 'lob') this.resolveLob(a, host);
         else fireShot(a.def, host, this, a.dmg, a.color, a.index, a.volley);
       }
     }
@@ -944,6 +1011,50 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         break;
       }
       case 'burst_aoe': {
+        if (fx.lob) {
+          const p = host.player();
+          const radius = def.placeRadius ?? fx.zone?.radius ?? def.hitbox?.rangeX ?? 100;
+          const fallbackDist = fx.zone?.frontOffset ?? Math.min(180, def.range * 0.6);
+          const rawTarget = p.place ?? ahead(fallbackDist);
+          const margin = radius * 0.5;
+          const toX = Math.max(margin, Math.min(host.arenaW - margin, rawTarget.x));
+          const toY = rawTarget.y;
+          const dist = Math.hypot(toX - px, (toY - py) * GROUND_DEPTH_RATIO);
+          const speed = Math.max(120, fx.lob.speed ?? 950);
+          const minSec = fx.lob.minSec ?? 0.24;
+          const maxSec = fx.lob.maxSec ?? 0.42;
+          const flightSec = Math.max(minSec, Math.min(maxSec, dist / speed + 0.14));
+          const variant = rt.pickColorVariant(def.id, fx.lob.colorVariants ?? 1);
+          audioManager.playSlash();
+          if (fx.vfxId) {
+            showVfx(host, {
+              kind: 'lob',
+              vfxId: fx.vfxId,
+              x: px,
+              y: py,
+              toX,
+              toY,
+              flightSec,
+              arcHeight: fx.lob.arcHeight,
+              radius,
+              variant,
+            });
+          }
+          rt.queue({
+            type: 'lob',
+            delay: flightSec,
+            def,
+            toX,
+            toY,
+            radius,
+            dmg,
+            color,
+            crit,
+            extraMark: boost?.extraMark,
+            variant,
+          });
+          break;
+        }
         if (def.hitbox) {
           castHitboxSkill(def, host, rt, color, crit, boost, priestDmgMult, grantSpiritBrand);
           break;
@@ -1138,9 +1249,34 @@ function placeZone(
     x = p.x + p.facing * (zone.frontOffset ?? 120);
   }
   x = Math.max(zone.radius * 0.5, Math.min(host.arenaW - zone.radius * 0.5, x));
+  placeZoneAt(zone, x, y, host, rt, color, vfxId, expireMult);
+}
+
+function placeZoneAt(
+  zone: SkillZoneFx,
+  x: number,
+  y: number,
+  host: SkillHost,
+  rt: SkillRuntime,
+  color: number,
+  vfxId?: SkillVfxId,
+  expireMult?: number,
+  variant?: number,
+) {
+  const clampedX = Math.max(zone.radius * 0.5, Math.min(host.arenaW - zone.radius * 0.5, x));
   const shown =
     !!vfxId &&
-    showVfx(host, { kind: 'zone', vfxId, x, y, radius: zone.radius, radiusZ: zone.radius * ZONE_Y_RATIO, sec: zone.sec, tickSec: zone.tickSec });
-  rt.addZone(x, y, zone, color, shown, expireMult, vfxId);
-  if (!shown) host.fx.ring(x, y - 10, zone.radius * 0.9, color);
+    showVfx(host, {
+      kind: 'zone',
+      vfxId,
+      x: clampedX,
+      y,
+      radius: zone.radius,
+      radiusZ: zone.radius * ZONE_Y_RATIO,
+      sec: zone.sec,
+      tickSec: zone.tickSec,
+      ...(variant !== undefined ? { variant } : {}),
+    });
+  rt.addZone(clampedX, y, zone, color, shown, expireMult, vfxId);
+  if (!shown) host.fx.ring(clampedX, y - 10, zone.radius * 0.9, color);
 }

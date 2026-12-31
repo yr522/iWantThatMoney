@@ -847,6 +847,957 @@ function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: Vf
   };
 }
 
+// ---------------------------------------------------------------------------------------------- 4. 시약 투척 (Q 스킬)
+
+interface PotionPalette {
+  dark: number;
+  deep: number;
+  mid: number;
+  bright: number;
+  core: number;
+  liquidHex: string;
+  liquidDark: string;
+  liquidLight: string;
+  sparkles: readonly [number, number, number, number];
+}
+
+/** 3 potion color families referencing the Magic Ball palette (violet, sky blue, warm yellow). */
+const POTION_PALETTES: readonly PotionPalette[] = [
+  {
+    // 0: Violet (보라)
+    dark: 0x16052b,
+    deep: 0x581cb8,
+    mid: 0xa855f7,
+    bright: 0xe2beff,
+    core: 0xfbf2ff,
+    liquidHex: '#a855f7',
+    liquidDark: '#5b21b6',
+    liquidLight: '#f3d8ff',
+    sparkles: [0xffffff, 0xc084fc, 0xe9b8ff, 0xffd54f],
+  },
+  {
+    // 1: Sky Blue (하늘색)
+    dark: 0x061b33,
+    deep: 0x0369a1,
+    mid: 0x38bdf8,
+    bright: 0xbae6fd,
+    core: 0xf0f9ff,
+    liquidHex: '#38bdf8',
+    liquidDark: '#0369a1',
+    liquidLight: '#e0f2fe',
+    sparkles: [0xffffff, 0x38bdf8, 0xbae6fd, 0xffd54f],
+  },
+  {
+    // 2: Warm Yellow (노랑)
+    dark: 0x2b1804,
+    deep: 0xb45309,
+    mid: 0xfbbf24,
+    bright: 0xfef08a,
+    core: 0xfffbeb,
+    liquidHex: '#fbbf24',
+    liquidDark: '#b45309',
+    liquidLight: '#fef9c3',
+    sparkles: [0xffffff, 0xffd54f, 0xfef08a, 0xc084fc],
+  },
+];
+
+function potionPalette(variant: number | undefined): PotionPalette {
+  const idx = ((Math.floor(variant ?? 0) % POTION_PALETTES.length) + POTION_PALETTES.length) % POTION_PALETTES.length;
+  return POTION_PALETTES[idx];
+}
+
+const potionTextureCache = new Map<number, THREE.CanvasTexture>();
+
+/** Draws a crisp 2D round potion flask sprite for the given color variant (cached once per color). */
+function getPotionBottleTexture(variant: number): THREE.CanvasTexture {
+  const idx = ((Math.floor(variant) % POTION_PALETTES.length) + POTION_PALETTES.length) % POTION_PALETTES.length;
+  const cached = potionTextureCache.get(idx);
+  if (cached) return cached;
+
+  const pal = POTION_PALETTES[idx];
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = 32;
+  const cy = 39;
+  const r = 16;
+
+  // Soft colored aura behind flask
+  const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, 26);
+  aura.addColorStop(0, pal.liquidLight);
+  aura.addColorStop(0.55, pal.liquidHex + '55');
+  aura.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 26, 0, TAU);
+  ctx.fill();
+
+  // Cork stopper
+  ctx.fillStyle = '#181124';
+  ctx.beginPath();
+  ctx.roundRect(cx - 6, 7, 12, 10, 3);
+  ctx.fill();
+  ctx.fillStyle = '#c48a52';
+  ctx.beginPath();
+  ctx.roundRect(cx - 4.5, 8.5, 9, 7.5, 2);
+  ctx.fill();
+  ctx.fillStyle = '#e6b885';
+  ctx.fillRect(cx - 3, 9.5, 3, 5.5);
+
+  // Outer ink silhouette of flask neck + round belly
+  ctx.fillStyle = '#181124';
+  ctx.beginPath();
+  ctx.roundRect(cx - 7.5, 14, 15, 5, 2.5);
+  ctx.roundRect(cx - 5.5, 17, 11, 9, 2);
+  ctx.arc(cx, cy, r + 2.2, 0, TAU);
+  ctx.fill();
+
+  // Translucent glass interior base
+  ctx.fillStyle = '#252942';
+  ctx.beginPath();
+  ctx.roundRect(cx - 3.5, 17.5, 7, 9, 1.5);
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.fill();
+
+  // Glowing potion liquid clipped inside the round belly
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 0.8, 0, TAU);
+  ctx.clip();
+
+  const liqGrad = ctx.createLinearGradient(cx, cy - 6, cx, cy + r);
+  liqGrad.addColorStop(0, pal.liquidLight);
+  liqGrad.addColorStop(0.32, pal.liquidHex);
+  liqGrad.addColorStop(1, pal.liquidDark);
+  ctx.fillStyle = liqGrad;
+  ctx.fillRect(cx - r, cy - 5.5, r * 2, r * 2);
+
+  // Liquid meniscus surface highlight
+  ctx.fillStyle = pal.liquidLight;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 5.2, r - 2.2, 3.2, 0, 0, TAU);
+  ctx.fill();
+
+  // Bright core glow & tiny bubbles inside liquid
+  const innerGlow = ctx.createRadialGradient(cx - 2, cy + 4, 1, cx, cy + 4, 11);
+  innerGlow.addColorStop(0, 'rgba(255,255,255,0.62)');
+  innerGlow.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = innerGlow;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 4, 11, 0, TAU);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx + 4.5, cy + 3, 2.2, 0, TAU);
+  ctx.arc(cx - 3.5, cy + 7.5, 1.6, 0, TAU);
+  ctx.arc(cx + 1.5, cy - 0.5, 1.2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  // Glass lip & curved glossy specular reflection
+  ctx.fillStyle = '#dbeafe';
+  ctx.beginPath();
+  ctx.roundRect(cx - 5.8, 15.2, 11.6, 2.6, 1.3);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 3.5, Math.PI * 1.08, Math.PI * 1.44);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx - 8.5, cy + 4.5, 1.6, 0, TAU);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  potionTextureCache.set(idx, tex);
+  return tex;
+}
+
+/** 2D textured billboard shader for the flying potion flask (always faces camera, spins via uRot). */
+const POTION_SPRITE_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D uMap;
+  uniform float uOpacity;
+  uniform vec3 uTint;
+  void main() {
+    vec2 uv01 = vUv * 0.5 + 0.5;
+    if (uv01.x < 0.0 || uv01.x > 1.0 || uv01.y < 0.0 || uv01.y > 1.0) discard;
+    vec4 tex = texture2D(uMap, uv01);
+    if (tex.a < 0.01) discard;
+    vec3 col = tex.rgb + uTint * 0.14 * tex.a;
+    gl_FragColor = vec4(col, tex.a * uOpacity);
+    #include <colorspace_fragment>
+  }
+`;
+
+/** Soft elliptical ground shadow under the lobbed flask to convey 3D arc elevation. */
+const POTION_SHADOW_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform float uOpacity;
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+    float a = (1.0 - smoothstep(0.25, 1.0, r)) * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(0.03, 0.02, 0.08, a);
+    #include <colorspace_fragment>
+  }
+`;
+
+/** Standard plane VS exposing centered -1..1 vUv for floor/3D meshes. */
+const PLANE_UV_VS = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+/**
+ * Volumetric billowing lab-explosion smoke puff shader (guide 42: 4-tone ramp + soft FBM alpha erosion).
+ * Zero hard/white shell outlines; shaded top-bright / bottom-deep with subtle inner sparkling glow.
+ */
+const ALCHEMY_SMOKE_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uErode;
+  uniform float uOpacity;
+  uniform float uSeed;
+  uniform float uFlash;
+  uniform vec3 uDeep;
+  uniform vec3 uMid;
+  uniform vec3 uBright;
+  uniform vec3 uCore;
+
+  ${GLSL_NOISE}
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    // Multi-lobe billowing silhouette with smooth soft falloff (never a hard outline)
+    vec2 p = vUv * 2.25 + vec2(uSeed * 9.7, uSeed * 5.3);
+    float n1 = fbm(p - vec2(0.0, uTime * 0.95));
+    float n2 = fbm(p * 2.05 + vec2(uTime * 0.5, -uTime * 0.7));
+    float radial = exp(-r * r * 2.35) * (1.0 - smoothstep(0.58, 1.0, r));
+    float density = radial * (0.58 + 0.56 * n1) * (0.76 + 0.36 * n2);
+
+    // Alpha erosion dissolve as smoke dissipates
+    float thresh = uErode * 0.78;
+    float smokeMask = smoothstep(thresh, thresh + 0.34, density);
+    if (smokeMask < 0.005) discard;
+
+    // Volumetric top-lit cloud shading (bright pastel crest, saturated body, deep under-belly)
+    float lit = clamp(vUv.y * 0.42 + 0.52 + (n1 - 0.5) * 0.46 + (1.0 - r) * 0.22, 0.0, 1.0);
+    vec3 col = mix(uDeep, uMid, smoothstep(0.14, 0.60, lit));
+    col = mix(col, uBright, smoothstep(0.54, 0.95, lit));
+
+    // Luminous reaction shimmer inside the billowing cloud + initial flash boost
+    float glowCore = exp(-r * r * 4.5) * (0.35 + 0.65 * n2);
+    col = mix(col, uCore, clamp(glowCore * (0.35 + uFlash * 0.65), 0.0, 0.92));
+
+    float alpha = clamp(smokeMask * 0.86, 0.0, 0.94) * uOpacity;
+    gl_FragColor = vec4(col, alpha);
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Guide 42 §8-③: Open-ended tapered 3D eruption cone geometry (UV flow V = 0..1 upward, vertex alpha 0 at caps).
+ */
+function createEruptionConeGeo(rBottom: number, rTop: number, height: number, radialSegs = 20, heightSegs = 6): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const alphas: number[] = [];
+  const indices: number[] = [];
+
+  for (let iy = 0; iy <= heightSegs; iy++) {
+    const v = iy / heightSegs;
+    // Slight concave flare outward as the vapor erupts upward
+    const radius = rBottom + (rTop - rBottom) * Math.pow(v, 0.85);
+    const y = v * height;
+    const vAlpha = Math.sin(v * Math.PI);
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const u = ix / radialSegs;
+      const a = u * TAU;
+      positions.push(Math.cos(a) * radius, y, Math.sin(a) * radius);
+      uvs.push(u, v);
+      alphas.push(vAlpha);
+    }
+  }
+  const stride = radialSegs + 1;
+  for (let iy = 0; iy < heightSegs; iy++) {
+    for (let ix = 0; ix < radialSegs; ix++) {
+      const a = iy * stride + ix;
+      const b = a + 1;
+      const c = (iy + 1) * stride + ix;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aVertexAlpha', new THREE.Float32BufferAttribute(alphas, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+const ERUPTION_CONE_VS = /* glsl */ `
+  attribute float aVertexAlpha;
+  varying vec2 vUv;
+  varying float vAlpha;
+  void main() {
+    vUv = uv;
+    vAlpha = aVertexAlpha;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ERUPTION_CONE_FS = /* glsl */ `
+  varying vec2 vUv;
+  varying float vAlpha;
+  uniform float uTime;
+  uniform float uErode;
+  uniform float uOpacity;
+  uniform vec3 uMid;
+  uniform vec3 uBright;
+  uniform vec3 uCore;
+
+  ${GLSL_NOISE}
+
+  void main() {
+    // Seamless wrap around cylinder using cos/sin of U
+    float ang = vUv.x * 6.2831853;
+    vec2 flow = vec2(cos(ang) * 1.8, sin(ang) * 1.8) + vec2(0.0, vUv.y * 3.2 - uTime * 5.2);
+    float n1 = fbm(flow);
+    float n2 = fbm(flow * 2.1 + vec2(2.4, -uTime * 3.6));
+    float streak = smoothstep(uErode, uErode + 0.36, n1 * 0.72 + n2 * 0.42);
+    float a = streak * vAlpha * uOpacity;
+    if (a < 0.005) discard;
+    vec3 col = mix(uMid, uBright, clamp(n2 + (1.0 - vUv.y) * 0.35, 0.0, 1.0));
+    col = mix(col, uCore, clamp(pow(1.0 - vUv.y, 2.0) * 0.75 + streak * 0.25, 0.0, 1.0));
+    gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Organic spilled-potion puddle shader:
+ * - Irregular splattered liquid boundary + 5 satellite splash droplets outside the main puddle
+ * - Meniscus surface-tension highlight rim, caustic swirl, popping alchemical bubbles
+ * - Snappy splash-out expansion (`uExpand`) and noise-based drying erosion (`uDry`)
+ */
+const POTION_PUDDLE_FS = /* glsl */ `
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uExpand;
+  uniform float uDry;
+  uniform float uOpacity;
+  uniform float uSeed;
+  uniform vec3 uDark;
+  uniform vec3 uDeep;
+  uniform vec3 uMid;
+  uniform vec3 uBright;
+  uniform vec3 uCore;
+
+  ${GLSL_NOISE}
+
+  void main() {
+    float expand = max(0.05, uExpand);
+    vec2 q = vUv / expand;
+    float r = length(q);
+    if (r > 1.05) discard;
+
+    float ang = atan(q.y, q.x);
+    float nShape = fbm(q * 2.2 + vec2(uSeed * 6.1, uSeed * 3.7));
+    float nFlow = fbm(q * 3.4 + vec2(uTime * 0.38, -uTime * 0.31) + uSeed * 2.0);
+    float nCaustic = fbm(q * 5.6 - vec2(uTime * 0.55, uTime * 0.42));
+
+    // Organic splattered puddle contour (matches gameplay circle ~0.82 radius inside 2.3x quad)
+    float puddleEdge = 0.77
+      + 0.068 * sin(ang * 3.0 + uSeed * 6.28)
+      + 0.044 * cos(ang * 5.0 - uSeed * 4.1)
+      + 0.026 * sin(ang * 8.0 + uSeed * 2.7)
+      + (nShape - 0.5) * 0.11;
+
+    float mainField = puddleEdge - r;
+
+    // 5 small satellite splash droplets scattered just beyond the main puddle rim
+    float dropField = -1.0;
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      float da = fi * 1.2566 + uSeed * 6.28 + sin(fi * 2.7 + uSeed * 9.0) * 0.32;
+      float dr = 0.85 + 0.075 * fract(sin(fi * 19.3 + uSeed * 31.7) * 43758.5);
+      float rad = 0.048 + 0.022 * fract(sin(fi * 7.1 + uSeed * 13.3) * 12345.6);
+      vec2 center = vec2(cos(da), sin(da)) * dr;
+      dropField = max(dropField, rad - length(q - center));
+    }
+
+    float field = max(mainField, dropField);
+    // Dry-out alpha erosion shrinks organically from outer edge inward
+    float dryCut = uDry * (0.55 + 0.55 * nShape);
+    float mask = smoothstep(dryCut - 0.015, dryCut + 0.032, field);
+    if (mask < 0.005) discard;
+
+    // Glossy liquid depth + concentric ripple + meniscus edge highlight
+    float edgeBand = smoothstep(dryCut + 0.11, dryCut + 0.02, field) * mask;
+    float meniscus = exp(-pow((field - (dryCut + 0.032)) / 0.024, 2.0)) * mask;
+    float ripple = 0.5 + 0.5 * sin(r * 18.0 - uTime * 3.8 + nFlow * 3.2);
+    float caustic = smoothstep(0.50, 0.82, nCaustic * 0.72 + ripple * 0.35) * (1.0 - smoothstep(0.68, 0.90, r));
+
+    // Subtle simmering surface bubbles (3 deterministic cycling rings)
+    float bubbles = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float cyc = fract(uTime * (0.68 + fi * 0.16) + fi * 0.37 + uSeed);
+      vec2 bc = vec2(
+        cos(fi * 2.1 + uSeed * 5.0 + floor(uTime * (0.68 + fi * 0.16) + fi * 0.37) * 1.7),
+        sin(fi * 2.1 + uSeed * 5.0 + floor(uTime * (0.68 + fi * 0.16) + fi * 0.37) * 2.3)
+      ) * (0.18 + 0.34 * fract(fi * 0.618 + uSeed));
+      float bd = abs(length(q - bc) - (0.018 + cyc * 0.068));
+      bubbles += exp(-pow(bd / 0.011, 2.0)) * sin(cyc * 3.14159) * (1.0 - cyc * 0.4);
+    }
+
+    vec3 col = mix(uDeep, uMid, clamp(0.32 + nFlow * 0.55 + (1.0 - r) * 0.2, 0.0, 1.0));
+    col = mix(col, uDark, edgeBand * 0.38);
+    col = mix(col, uBright, clamp(caustic * 0.55 + meniscus * 0.72, 0.0, 1.0));
+    col = mix(col, uCore, clamp(meniscus * 0.42 + bubbles * 0.85, 0.0, 1.0));
+
+    float alpha = mask * (0.72 + edgeBand * 0.16 + meniscus * 0.12) * uOpacity;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * 마법사 Q — 시약 투척: 2D 물약병 포물선 비행 이펙트.
+ * - 캐시된 2D 플라스크 스프라이트가 회전하며 포물선을 그리고, 바닥 그림자 + 색 반짝이 트레일이 동행.
+ */
+function magePotionLob(ev: Extract<SkillVfxEvent, { kind: 'lob' }>, ctx: VfxContext): VfxEffect {
+  const root = new THREE.Group();
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
+  const duration = Math.max(0.14, ev.flightSec);
+  const pal = potionPalette(ev.variant);
+  const dx = ev.toX - ev.x;
+  const dy = ev.toY - ev.y;
+  const spinDir = dx >= 0 ? -1 : 1;
+  const startH = 54;
+  const endH = 8;
+
+  // Ground shadow tracking the horizontal landing path (strong 3D arc readability)
+  const shadowGeo = new THREE.PlaneGeometry(34, ctx.is3D ? 34 : 20);
+  const shadowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { uOpacity: { value: 0.45 } },
+    vertexShader: PLANE_UV_VS,
+    fragmentShader: POTION_SHADOW_FS,
+  });
+  const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+  if (ctx.is3D) shadow.rotation.x = -Math.PI / 2;
+  shadow.renderOrder = 1;
+  shadow.frustumCulled = false;
+  root.add(shadow);
+
+  // 2D rotating potion bottle billboard
+  const bottleTex = getPotionBottleTexture(ev.variant ?? 0);
+  const bottle = makeBillboard(
+    root,
+    38,
+    POTION_SPRITE_FS,
+    { uMap: { value: bottleTex }, uTint: colUniform(pal.bright) },
+    { additive: false, order: 5, viewZ: 4 },
+  );
+
+  // Subtle colored halo behind the flying bottle so it reads clearly against dark & bright backgrounds
+  const bottleGlow = makeBillboard(
+    root,
+    46,
+    BACKING_FS,
+    { uColor: colUniform(pal.mid) },
+    { additive: true, order: 4, viewZ: -2 },
+  );
+
+  // 5 delicate trail sparkles trailing along the parabolic curve
+  const trail = Array.from({ length: 5 }, (_, i) => ({
+    lag: 0.04 + i * 0.032,
+    yJitter: ((i % 2 === 0 ? 1 : -1) * (4 + i * 1.4)),
+    size: 13 - i * 1.3,
+    mesh: makeStarParticle(root, 13 - i * 1.3, pal.sparkles[i % pal.sparkles.length], i * 1.35, { order: 6, viewZ: 5 }),
+  }));
+
+  const posAt = (u: number) => {
+    const cu = clamp(u, 0, 1);
+    const lx = dx * cu;
+    const h = startH * (1 - cu) + endH * cu + 4 * ev.arcHeight * cu * (1 - cu);
+    if (ctx.is3D) {
+      return { x: lx, y: h, z: dy * cu * 1.35 };
+    }
+    return { x: lx, y: -dy * cu + h, z: 0 };
+  };
+
+  return {
+    root,
+    duration,
+    update(t) {
+      const u = clamp(t / duration, 0, 1);
+      const p = posAt(u);
+
+      // Snappy throw pop at launch
+      const pop = u < 0.14 ? 0.65 + (u / 0.14) * 0.42 : 1.07 - Math.min(1, (u - 0.14) / 0.18) * 0.07;
+      bottle.position.set(p.x, p.y, p.z);
+      bottle.scale.setScalar(pop);
+      bottle.material.uniforms.uRot.value = spinDir * (0.25 + u * TAU * 1.55);
+      bottle.material.uniforms.uOpacity.value = 1;
+
+      bottleGlow.position.set(p.x, p.y, p.z);
+      bottleGlow.scale.setScalar(pop * (0.85 + 0.15 * Math.sin(t * 22)));
+      bottleGlow.material.uniforms.uOpacity.value = 0.34;
+
+      // Shadow slides along floor directly beneath the bottle
+      const arcNorm = 4 * u * (1 - u);
+      if (ctx.is3D) shadow.position.set(dx * u, 1.5, dy * u * 1.35);
+      else shadow.position.set(dx * u, -dy * u, 0);
+      shadow.scale.setScalar(1.05 - arcNorm * 0.42);
+      shadowMat.uniforms.uOpacity.value = 0.46 - arcNorm * 0.22;
+
+      for (const s of trail) {
+        const tu = u - s.lag;
+        if (tu <= 0) {
+          s.mesh.visible = false;
+          continue;
+        }
+        s.mesh.visible = true;
+        const tp = posAt(tu);
+        s.mesh.position.set(tp.x, tp.y + s.yJitter * (1 - tu * 0.5), tp.z);
+        const fade = Math.sin(clamp(tu / Math.max(0.01, u), 0, 1) * Math.PI);
+        s.mesh.scale.setScalar(0.55 + 0.5 * fade);
+        s.mesh.material.uniforms.uTime.value = t;
+        s.mesh.material.uniforms.uOpacity.value = 0.85 * fade;
+      }
+    },
+  };
+}
+
+/**
+ * 마법사 Q — 시약 투척 착탄 폭발:
+ * 42번 가이드 5레이어 적층(L1 다크배킹 → L2 12개 입체 볼류메트릭 뭉게연기 → L3 3D 분출 원뿔+코어 섬광
+ * → L4 바닥 충격파 링 → L5 매직 볼 스타일 십자별 18개 + 유리 파편 8개).
+ */
+function magePotionImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
+  const root = new THREE.Group();
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
+  const duration = 1.15;
+  const radius = ev.radius ?? 110;
+  const pal = potionPalette(ev.variant);
+  const seedRot = (hashSeed(ev.x, ev.y) - 0.5) * 0.7;
+
+  // L1: Dark backing behind the smoke column so sparkles & smoke pop cleanly on bright maps
+  const backing = makeBillboard(
+    root,
+    radius * 1.9,
+    BACKING_FS,
+    { uColor: colUniform(pal.dark) },
+    { additive: false, order: 1, viewZ: -12 },
+  );
+  backing.position.set(0, 44, 0);
+
+  // L4: Snappy ground shockwave ring marking the exact medium AoE footprint
+  const ringPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2.15, ctx.is3D ? radius * 2.15 : radius * 2.15 * (1 / 1.35)),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uRadius: { value: 0.14 },
+        uWidth: { value: 0.12 },
+        uOpacity: { value: 0.95 },
+        uColor: colUniform(pal.mid),
+        uCore: colUniform(pal.core),
+      },
+      vertexShader: PLANE_UV_VS,
+      fragmentShader: MAGIC_RING_FS,
+    }),
+  );
+  if (ctx.is3D) {
+    ringPlane.rotation.x = -Math.PI / 2;
+    ringPlane.position.y = 3.5;
+  }
+  ringPlane.renderOrder = 2;
+  ringPlane.frustumCulled = false;
+  root.add(ringPlane);
+
+  // L3a: Guide 42 §8-③ 3D tapered eruption cone shooting upward at impact (0..0.28s)
+  const coneMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uErode: { value: 0.12 },
+      uOpacity: { value: 0.9 },
+      uMid: colUniform(pal.mid),
+      uBright: colUniform(pal.bright),
+      uCore: colUniform(pal.core),
+    },
+    vertexShader: ERUPTION_CONE_VS,
+    fragmentShader: ERUPTION_CONE_FS,
+  });
+  const cone = new THREE.Mesh(createEruptionConeGeo(radius * 0.36, radius * 0.82, 132, 20, 6), coneMat);
+  cone.position.y = 2;
+  cone.renderOrder = 4;
+  cone.frustumCulled = false;
+  root.add(cone);
+
+  // L2: 12 sculpted 3D volumetric billowing lab-explosion smoke puffs
+  // (5 base ring + 4 mid rising column + 3 billowing mushroom crown)
+  const smokeSpecs: Array<{
+    ang: number;
+    r0: number;
+    r1: number;
+    y0: number;
+    y1: number;
+    size: number;
+    delay: number;
+    seed: number;
+    order: number;
+    viewZ: number;
+  }> = [
+    // Base ring spreading quickly across medium width
+    { ang: 0.25, r0: 14, r1: radius * 0.62, y0: 14, y1: 40, size: 78, delay: 0.0, seed: 0.11, order: 3, viewZ: 2 },
+    { ang: 1.50, r0: 14, r1: radius * 0.58, y0: 16, y1: 44, size: 74, delay: 0.01, seed: 0.23, order: 3, viewZ: 1 },
+    { ang: 2.75, r0: 14, r1: radius * 0.64, y0: 14, y1: 38, size: 80, delay: 0.0, seed: 0.37, order: 3, viewZ: 2 },
+    { ang: 4.02, r0: 14, r1: radius * 0.60, y0: 15, y1: 42, size: 76, delay: 0.015, seed: 0.49, order: 3, viewZ: 3 },
+    { ang: 5.28, r0: 14, r1: radius * 0.56, y0: 16, y1: 40, size: 72, delay: 0.01, seed: 0.61, order: 3, viewZ: 3 },
+    // Mid billowing column
+    { ang: 0.78, r0: 8, r1: radius * 0.38, y0: 26, y1: 76, size: 84, delay: 0.02, seed: 0.73, order: 4, viewZ: 4 },
+    { ang: 2.35, r0: 8, r1: radius * 0.36, y0: 28, y1: 82, size: 86, delay: 0.015, seed: 0.84, order: 4, viewZ: 4 },
+    { ang: 3.92, r0: 8, r1: radius * 0.39, y0: 24, y1: 74, size: 82, delay: 0.025, seed: 0.92, order: 4, viewZ: 5 },
+    { ang: 5.48, r0: 8, r1: radius * 0.34, y0: 28, y1: 80, size: 84, delay: 0.02, seed: 0.19, order: 4, viewZ: 5 },
+    // Upper erupting lab-explosion crown
+    { ang: 0.00, r0: 2, r1: 12, y0: 40, y1: 126, size: 96, delay: 0.02, seed: 0.55, order: 5, viewZ: 6 },
+    { ang: 1.95, r0: 6, r1: 30, y0: 36, y1: 112, size: 82, delay: 0.035, seed: 0.67, order: 5, viewZ: 6 },
+    { ang: 4.35, r0: 6, r1: 28, y0: 38, y1: 108, size: 80, delay: 0.035, seed: 0.31, order: 5, viewZ: 6 },
+  ];
+
+  const smokes = smokeSpecs.map((s) => {
+    const a = s.ang + seedRot;
+    return {
+      ...s,
+      ca: Math.cos(a),
+      sa: Math.sin(a),
+      mesh: makeBillboard(
+        root,
+        s.size,
+        ALCHEMY_SMOKE_FS,
+        {
+          uErode: { value: 0 },
+          uSeed: { value: s.seed },
+          uFlash: { value: 1 },
+          uDeep: colUniform(pal.deep),
+          uMid: colUniform(pal.mid),
+          uBright: colUniform(pal.bright),
+          uCore: colUniform(pal.core),
+        },
+        { additive: false, order: s.order, viewZ: s.viewZ },
+      ),
+    };
+  });
+
+  // L3b: Instant shatter flash hero cross-stars right at impact center
+  const heroStar = makeStarParticle(root, 102, pal.core, 0.0, { order: 9, viewZ: 16 });
+  heroStar.position.set(0, 34, 0);
+  const subHeroStar = makeStarParticle(root, 68, pal.sparkles[1], 1.1, { order: 8, viewZ: 15, rot: Math.PI / 4 });
+  subHeroStar.position.set(0, 34, 0);
+
+  // L5a: 18 Magic-Ball-style sharp 4-point cross-stars sparkling throughout the billowing smoke
+  // (5 large stationary-ish core sparkles + 13 rising/expanding sparkles)
+  const starSpecs: Array<{
+    ang: number;
+    r0: number;
+    r1: number;
+    y0: number;
+    y1: number;
+    size: number;
+    color: number;
+    phase: number;
+    delay: number;
+  }> = [
+    // 5 large hero sparkles nestled inside the billowing smoke
+    { ang: 0.1, r0: 6, r1: 14, y0: 42, y1: 68, size: 46, color: pal.sparkles[0], phase: 0.2, delay: 0.01 },
+    { ang: 1.4, r0: 20, r1: 30, y0: 54, y1: 86, size: 40, color: pal.sparkles[1], phase: 1.4, delay: 0.03 },
+    { ang: 2.7, r0: 22, r1: 34, y0: 36, y1: 66, size: 38, color: pal.sparkles[2], phase: 2.6, delay: 0.02 },
+    { ang: 4.1, r0: 18, r1: 28, y0: 62, y1: 98, size: 42, color: pal.sparkles[3], phase: 3.9, delay: 0.04 },
+    { ang: 5.3, r0: 24, r1: 34, y0: 44, y1: 78, size: 36, color: pal.sparkles[0], phase: 5.1, delay: 0.03 },
+    // 13 billowing outer & rising cross-stars
+    { ang: 0.30, r0: 22, r1: radius * 0.88, y0: 20, y1: 66, size: 25, color: pal.sparkles[1], phase: 0.5, delay: 0.01 },
+    { ang: 0.88, r0: 20, r1: radius * 0.76, y0: 28, y1: 94, size: 22, color: pal.sparkles[0], phase: 1.7, delay: 0.02 },
+    { ang: 1.42, r0: 18, r1: radius * 0.68, y0: 40, y1: 128, size: 26, color: pal.sparkles[2], phase: 2.4, delay: 0.03 },
+    { ang: 2.02, r0: 22, r1: radius * 0.84, y0: 22, y1: 74, size: 21, color: pal.sparkles[3], phase: 3.2, delay: 0.01 },
+    { ang: 2.58, r0: 18, r1: radius * 0.72, y0: 34, y1: 112, size: 24, color: pal.sparkles[0], phase: 4.1, delay: 0.04 },
+    { ang: 3.16, r0: 24, r1: radius * 0.90, y0: 18, y1: 58, size: 23, color: pal.sparkles[1], phase: 4.8, delay: 0.02 },
+    { ang: 3.74, r0: 18, r1: radius * 0.74, y0: 36, y1: 108, size: 20, color: pal.sparkles[2], phase: 5.5, delay: 0.03 },
+    { ang: 4.30, r0: 22, r1: radius * 0.82, y0: 24, y1: 80, size: 25, color: pal.sparkles[0], phase: 0.9, delay: 0.01 },
+    { ang: 4.88, r0: 16, r1: radius * 0.62, y0: 46, y1: 138, size: 22, color: pal.sparkles[3], phase: 1.9, delay: 0.05 },
+    { ang: 5.44, r0: 22, r1: radius * 0.86, y0: 20, y1: 64, size: 24, color: pal.sparkles[1], phase: 2.9, delay: 0.02 },
+    { ang: 5.96, r0: 16, r1: radius * 0.56, y0: 48, y1: 132, size: 19, color: pal.sparkles[2], phase: 3.7, delay: 0.05 },
+    { ang: 1.12, r0: 12, r1: radius * 0.42, y0: 56, y1: 146, size: 21, color: pal.sparkles[0], phase: 4.6, delay: 0.06 },
+    { ang: 3.45, r0: 14, r1: radius * 0.46, y0: 52, y1: 142, size: 18, color: pal.sparkles[3], phase: 5.8, delay: 0.06 },
+  ];
+
+  const stars = starSpecs.map((s) => {
+    const a = s.ang + seedRot;
+    return {
+      ...s,
+      ca: Math.cos(a),
+      sa: Math.sin(a),
+      mesh: makeStarParticle(root, s.size, s.color, s.phase, { order: 7, viewZ: 11 }),
+    };
+  });
+
+  // L5b: 8 flying glass & potion-droplet shards arcing outward with gravity (physical flask shatter feel)
+  const shardGeo = new THREE.BufferGeometry();
+  shardGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([0, 6.5, 0, 3.2, 0, 0, 0, -5.5, 0, -3.2, 0, 0], 3),
+  );
+  shardGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  const shards = Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * TAU + seedRot + 0.3;
+    const isGlass = i % 2 === 0;
+    const mat = new THREE.MeshBasicMaterial({
+      color: isGlass ? pal.core : pal.bright,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(shardGeo, mat);
+    m.renderOrder = 8;
+    m.frustumCulled = false;
+    root.add(m);
+    const spd = radius * (0.72 + (i % 3) * 0.18);
+    return {
+      m,
+      vx: Math.cos(a) * spd,
+      vz: Math.sin(a) * spd,
+      vy0: 145 + (i % 3) * 42,
+      spin: (i % 2 === 0 ? 1 : -1) * (10 + i * 1.6),
+    };
+  });
+
+  return {
+    root,
+    duration,
+    update(t) {
+      const u = clamp(t / duration, 0, 1);
+
+      // L1: Dark backing pops immediately and fades with smoke
+      const backPop = 0.35 + 0.78 * (1 - Math.exp(-12 * u));
+      backing.scale.setScalar(backPop);
+      backing.material.uniforms.uOpacity.value = 0.62 * clamp(u / 0.05, 0, 1) * fadeOut(t, 0.32, duration);
+
+      // L4: Instant ground shockwave ring (0..0.28s)
+      const ringU = clamp(t / 0.28, 0, 1);
+      ringPlane.material.uniforms.uTime.value = t;
+      ringPlane.material.uniforms.uRadius.value = 0.16 + 0.78 * easeOutCubic(ringU);
+      ringPlane.material.uniforms.uWidth.value = 0.12 * (1 - ringU * 0.55);
+      ringPlane.material.uniforms.uOpacity.value = (1 - ringU) ** 1.45 * 0.92;
+
+      // L3a: 3D eruption cone shoots up instantly (0..0.26s)
+      const coneU = clamp(t / 0.26, 0, 1);
+      const conePop = 1 - Math.exp(-14 * coneU);
+      cone.scale.set(0.45 + 0.65 * conePop, 0.2 + 0.95 * conePop, 0.45 + 0.65 * conePop);
+      cone.rotation.y = t * 2.2;
+      coneMat.uniforms.uTime.value = t;
+      coneMat.uniforms.uErode.value = 0.10 + coneU * 0.82;
+      coneMat.uniforms.uOpacity.value = (1 - coneU ** 1.6) * 0.82;
+
+      // L2: Billowing smoke puffs — ultra-snappy Scale Pop (0..0.08s), then linger & erode
+      for (const s of smokes) {
+        const lt = Math.max(0, t - s.delay);
+        const lu = clamp(lt / (duration - s.delay), 0, 1);
+        const burst = 1 - Math.exp(-14.0 * lu);
+        const drift = easeOutCubic(lu);
+        const dist = s.r0 + (s.r1 - s.r0) * burst;
+        const y = s.y0 + (s.y1 - s.y0) * (0.68 * burst + 0.32 * drift);
+        if (ctx.is3D) {
+          s.mesh.position.set(s.ca * dist, y, s.sa * dist);
+        } else {
+          s.mesh.position.set(s.ca * dist, y - s.sa * dist * 0.45, 0);
+        }
+        // Scale Pop with slight overshoot in first 8% of life
+        const popScale = lu < 0.08 ? 0.18 + (lu / 0.08) * 0.94 : 1.12 - Math.min(1, (lu - 0.08) / 0.14) * 0.12 + lu * 0.18;
+        s.mesh.scale.setScalar(popScale);
+        s.mesh.material.uniforms.uTime.value = t;
+        s.mesh.material.uniforms.uFlash.value = fadeOut(lt, 0, 0.16);
+        s.mesh.material.uniforms.uErode.value = 0.04 + Math.max(0, lu - 0.34) / 0.66 * 0.92;
+        s.mesh.material.uniforms.uOpacity.value = clamp(lu / 0.04, 0, 1) * (1 - lu ** 2.3);
+      }
+
+      // L3b: Hero shatter flash (0..0.20s)
+      const heroU = clamp(t / 0.20, 0, 1);
+      const heroScale = heroU < 0.25 ? 0.35 + (heroU / 0.25) * 0.95 : 1.30 - ((heroU - 0.25) / 0.75) * 0.65;
+      heroStar.scale.setScalar(heroScale);
+      heroStar.material.uniforms.uTime.value = t;
+      heroStar.material.uniforms.uOpacity.value = fadeOut(t, 0.03, 0.20);
+
+      const subFade = fadeOut(t, 0.02, 0.18);
+      subHeroStar.scale.setScalar(0.45 + (1 - subFade) * 0.85);
+      subHeroStar.material.uniforms.uTime.value = t;
+      subHeroStar.material.uniforms.uOpacity.value = subFade * 0.9;
+
+      // L5a: Sparkling cross-stars blooming & floating upward with the smoke
+      for (const s of stars) {
+        const lt = Math.max(0, t - s.delay);
+        const lu = clamp(lt / (duration - s.delay), 0, 1);
+        const drag = 1 - Math.exp(-7.5 * lu);
+        const dist = s.r0 + (s.r1 - s.r0) * drag;
+        const y = s.y0 + (s.y1 - s.y0) * (0.65 * drag + 0.35 * lu);
+        if (ctx.is3D) {
+          s.mesh.position.set(s.ca * dist, y, s.sa * dist);
+        } else {
+          s.mesh.position.set(s.ca * dist, y - s.sa * dist * 0.45, 0);
+        }
+        const appear = clamp(lu / 0.07, 0, 1);
+        const shrink = 1 - Math.max(0, lu - 0.56) / 0.44 * 0.55;
+        s.mesh.scale.setScalar(appear * shrink);
+        s.mesh.material.uniforms.uTime.value = t;
+        s.mesh.material.uniforms.uOpacity.value = appear * (1 - lu ** 1.75);
+      }
+
+      // L5b: Glass/droplet shards popping outward and falling to the ground (0..0.46s)
+      const shardDur = 0.46;
+      const su = clamp(t / shardDur, 0, 1);
+      for (const sh of shards) {
+        if (su >= 1) {
+          sh.m.visible = false;
+          continue;
+        }
+        sh.m.visible = true;
+        const k = (1 - Math.exp(-5.0 * t)) / 5.0;
+        const y = Math.max(2, 16 + sh.vy0 * t - 520 * t * t);
+        if (ctx.is3D) sh.m.position.set(sh.vx * k * 2.2, y, sh.vz * k * 2.2);
+        else sh.m.position.set(sh.vx * k * 2.2, y - sh.vz * k * 0.9, 0);
+        sh.m.rotation.z = sh.spin * t;
+        sh.m.scale.setScalar(1.0 - su * 0.45);
+        (sh.m.material as THREE.MeshBasicMaterial).opacity = (1 - su ** 1.8) * 0.95;
+      }
+    },
+  };
+}
+
+/**
+ * 마법사 Q — 시약 투척 바닥 웅덩이:
+ * 착탄과 동시에 같은 색 계열의 약병 물이 바닥에 철퍽 고이며, 잔잔한 물결·기포·십자별 반짝이가 피어오름.
+ */
+function magePotionPuddle(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
+  const root = new THREE.Group();
+  root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
+  const duration = Math.max(0.5, ev.sec);
+  const pal = potionPalette(ev.variant);
+  const seed = hashSeed(ev.x * 0.37, ev.y * 0.71);
+
+  const puddleW = ev.radius * 2.35;
+  const puddleH = ctx.is3D ? ev.radius * 2.35 : ev.radiusZ * 2.35;
+  const puddleMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uExpand: { value: 0.1 },
+      uDry: { value: 0 },
+      uOpacity: { value: 1 },
+      uSeed: { value: seed },
+      uDark: colUniform(pal.dark),
+      uDeep: colUniform(pal.deep),
+      uMid: colUniform(pal.mid),
+      uBright: colUniform(pal.bright),
+      uCore: colUniform(pal.core),
+    },
+    vertexShader: PLANE_UV_VS,
+    fragmentShader: POTION_PUDDLE_FS,
+  });
+  const puddle = new THREE.Mesh(new THREE.PlaneGeometry(puddleW, puddleH), puddleMat);
+  if (ctx.is3D) {
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.y = 2.4;
+  }
+  puddle.renderOrder = 1;
+  puddle.frustumCulled = false;
+  root.add(puddle);
+
+  // Subtle ambient cross-star sparkles rising lazily from the potion puddle
+  const motes = Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * TAU + seed * TAU;
+    const rad = (0.22 + 0.54 * hashSeed(i * 3.1, seed * 17.3)) * ev.radius;
+    return {
+      x: Math.cos(a) * rad,
+      z: Math.sin(a) * rad,
+      off: i * 0.17 + seed,
+      rise: 34 + (i % 3) * 14,
+      mesh: makeStarParticle(root, 12 + (i % 3) * 3.5, pal.sparkles[i % pal.sparkles.length], i * 1.4, { order: 3, viewZ: 3 }),
+    };
+  });
+
+  return {
+    root,
+    duration,
+    update(t) {
+      // Snappy splash-out expansion right on impact (0..0.14s)
+      const expand = 0.24 + 0.76 * easeOutCubic(clamp(t / 0.14, 0, 1));
+      const dryU = clamp((t - (duration - 0.72)) / 0.72, 0, 1);
+      const op = clamp(t / 0.05, 0, 1) * fadeOut(t, duration - 0.48, duration);
+
+      puddleMat.uniforms.uTime.value = t;
+      puddleMat.uniforms.uExpand.value = expand;
+      puddleMat.uniforms.uDry.value = dryU;
+      puddleMat.uniforms.uOpacity.value = op;
+
+      for (const m of motes) {
+        const ph = (t * 0.58 + m.off) % 1;
+        const sway = Math.sin(ph * TAU + m.off * 7) * 5;
+        if (ctx.is3D) {
+          m.mesh.position.set(m.x + sway, 4 + ph * m.rise, m.z);
+        } else {
+          m.mesh.position.set(m.x + sway, -m.z * (1 / 1.35) + 4 + ph * m.rise, 0);
+        }
+        const env = Math.sin(ph * Math.PI);
+        m.mesh.scale.setScalar(0.55 + 0.55 * env);
+        m.mesh.material.uniforms.uTime.value = t;
+        m.mesh.material.uniforms.uOpacity.value = env * 0.82 * op;
+      }
+    },
+  };
+}
+
 /** Builds a remade Mage 3D VFX effect, or returns null for events handled by other modules. */
 export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
   switch (ev.kind) {
@@ -854,8 +1805,14 @@ export function createMageEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect 
       return ev.vfxId === 'mage_magic_ball' ? magicBallShot(ev) : null;
     case 'expire':
       return ev.vfxId === 'mage_magic_ball' ? magicBallExpire(ev, ctx) : null;
+    case 'lob':
+      return ev.vfxId === 'mage_potion_toss' ? magePotionLob(ev, ctx) : null;
     case 'impact':
-      return ev.vfxId === 'mage_magic_ball' ? magicBallImpact(ev, ctx) : null;
+      if (ev.vfxId === 'mage_magic_ball') return magicBallImpact(ev, ctx);
+      if (ev.vfxId === 'mage_potion_toss') return magePotionImpact(ev, ctx);
+      return null;
+    case 'zone':
+      return ev.vfxId === 'mage_potion_toss' ? magePotionPuddle(ev, ctx) : null;
     default:
       return null;
   }

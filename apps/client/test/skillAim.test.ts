@@ -12,6 +12,7 @@ import {
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 import { basicAttackDef } from '../src/game/basicAttack.ts';
+import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -187,6 +188,51 @@ describe('Skills with free aim', () => {
     shot.opts!.onExpire!(ORIGIN.x + 400, ORIGIN.y - 54, ORIGIN.y);
     assert.equal(vfxEvents[2]?.kind, 'expire');
     assert.equal(vfxEvents[2]?.vfxId, 'mage_magic_ball');
+  });
+
+  it('mage Q potion toss lobs a flask, then bursts smoke + puddle in matching color variants on impact', () => {
+    assert.equal(remakePracticeSlotSkill('mage', 0)?.id, MAGE_POTION_TOSS_SKILL.id);
+    assert.equal(getRemakeSkillDef('mage', 'mage_potion_toss')?.id, MAGE_POTION_TOSS_SKILL.id);
+    assert.equal(isAimedSkill(MAGE_POTION_TOSS_SKILL), true);
+
+    const targetPos = { x: ORIGIN.x + 200, y: ORIGIN.y };
+    const inside: SkillTarget = { id: 'in', isBoss: false, bodyRadius: 16, x: targetPos.x + 40, y: targetPos.y };
+    const outside: SkillTarget = { id: 'out', isBoss: false, bodyRadius: 16, x: targetPos.x + 200, y: targetPos.y };
+    const { host, hits } = makeHost({ x: 1, y: 0 }, [inside, outside], targetPos);
+    const vfxEvents: Array<{ kind: string; vfxId?: string; variant?: number; flightSec?: number }> = [];
+    host.fx.castVfx = (ev) => {
+      vfxEvents.push(ev as { kind: string; vfxId?: string; variant?: number; flightSec?: number });
+      return true;
+    };
+
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(MAGE_POTION_TOSS_SKILL, host, rt);
+
+    // Immediately on cast: lob VFX starts, no impact damage yet
+    assert.equal(vfxEvents.length, 1);
+    assert.equal(vfxEvents[0]?.kind, 'lob');
+    assert.equal(vfxEvents[0]?.vfxId, 'mage_potion_toss');
+    assert.equal(hits.length, 0);
+    const firstVariant = vfxEvents[0]?.variant;
+    assert.ok(firstVariant === 0 || firstVariant === 1 || firstVariant === 2);
+
+    // Advance past flightSec -> impact + puddle zone trigger with the SAME color variant & deal AoE damage
+    const flightSec = vfxEvents[0]?.flightSec ?? 0.4;
+    rt.tick(flightSec + 0.02, host);
+    assert.equal(vfxEvents[1]?.kind, 'impact');
+    assert.equal(vfxEvents[1]?.vfxId, 'mage_potion_toss');
+    assert.equal(vfxEvents[1]?.variant, firstVariant);
+    assert.equal(vfxEvents[2]?.kind, 'zone');
+    assert.equal(vfxEvents[2]?.vfxId, 'mage_potion_toss');
+    assert.equal(vfxEvents[2]?.variant, firstVariant);
+    assert.deepEqual([...new Set(hits)], ['in']);
+    assert.equal(rt.zones.length, 1);
+
+    // Next throw picks a different color variant
+    castSkill(MAGE_POTION_TOSS_SKILL, host, rt);
+    const secondVariant = vfxEvents[3]?.variant;
+    assert.ok(secondVariant === 0 || secondVariant === 1 || secondVariant === 2);
+    assert.notEqual(secondVariant, firstVariant);
   });
 
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {

@@ -347,6 +347,15 @@ export interface SkillFx {
     pierce?: boolean;
     markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
   };
+  /** parabolic lob before ground impact (e.g., Mage Q potion toss) */
+  lob?: {
+    arcHeight: number;
+    speed?: number;
+    minSec?: number;
+    maxSec?: number;
+    /** number of color variants to cycle/randomize across throws (e.g. 3 = violet/sky/yellow) */
+    colorVariants?: number;
+  };
   /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
   multiHit?: { hits: number; intervalSec?: number };
   /** mark applied to targets the skill hits (once per target per cast) */
@@ -359,6 +368,7 @@ export interface SkillFx {
 /** Overlay effect (apps/client/src/game/vfx). Purely visual: combat is identical without it. */
 export type SkillVfxId =
   | 'mage_magic_ball'
+  | 'mage_potion_toss'
   | 'witch_pollen'
   | 'witch_butterfly'
   | 'witch_stained_glass'

@@ -11,6 +11,8 @@ import type { VfxEffect } from './witchVfx';
  */
 
 const BALL = { up: 46, from: 8, to: 32, delay: 0.12, sec: 0.85 };
+/** of the ball and its shafts together */
+const SIZE = 0.6;
 /** the scripture's shafts, made to fit the ball */
 const SHAFTS = 0.72;
 /** the quad against the ball, for the glow outside it */
@@ -61,6 +63,7 @@ export function healLight(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): VfxEffe
   ball.renderOrder = 4;
   ball.frustumCulled = false;
   const light = new THREE.Group();
+  light.scale.setScalar(SIZE);
   light.add(ball);
   root.add(light);
   const clock = { value: 0 }, wide = { value: 0 }, back = { value: 1 };

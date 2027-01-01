@@ -8,6 +8,7 @@ import type { RanchHost } from './ranchTypes';
 import type { RanchFeedId } from '@moratorium/shared';
 import type { LifeDestination } from './plazaPaths';
 import type { OwnedPet, PetColorId, PetSpeciesId } from '@moratorium/shared';
+import type { PetOverlayState } from '../components/RanchPetOverlay';
 import type { WildPetHud } from './wildPetController';
 import type { MinimapView } from './minimap';
 
@@ -123,6 +124,11 @@ export interface PlazaSceneOptions {
   onDemoPetTamed?: (pet: { species: PetSpeciesId; color: PetColorId }) => void;
   /** The demo's own pet landed a headbutt; it costs fullness. Online the server takes it and sends `pet_sync`. */
   onPetGatherDrain?: () => void;
+  /** The demo's player walked this many metres (timid pets); online the server counts. */
+  onDemoPetWalk?: (metres: number) => void;
+  /** Our pet was stroked to the end. Settles once it is known whether it counted. */
+  onPetStroked?: (petId: string) => Promise<void> | void;
+  onPetStrokeHudChange?: (petting: PetOverlayState | null) => void;
 }
 
 export interface PlazaSceneController {
@@ -172,8 +178,15 @@ export interface PlazaSceneController {
   cancelWildPet?(): void;
   /** The dock's taming button: same as Z. */
   triggerWildPet?(): void;
-  /** A player's pet was fed (ours or someone else's): it hops for joy. */
-  playPetFed?(ownerId: string): void;
+  /** A player's pet was fed or stroked (ours or someone else's): it hops for joy. */
+  playPetFed?(ownerId: string, stroked?: boolean): void;
+  /** The food list of our following pet opened or closed. */
+  setPetFoodShown?(shown: boolean): void;
+  rubPet?(clientX: number, cssW: number): void;
+  liftPet?(): void;
+  cancelPetStroke?(): void;
+  /** 대화하는 동안 NPC를 정면에서 가까이 비춘다. null이면 원래 카메라로 돌아간다. */
+  focusNpc?(npcId: string | null): void;
   triggerTownAction?(action: Exclude<TownAction, 'dungeon'>): void;
   getSelfWirePosition?(): { x: number; z: number; facing: 1 | -1 } | null;
 }

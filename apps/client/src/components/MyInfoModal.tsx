@@ -51,6 +51,7 @@ const LICENSE_EFFECT: Record<LifeSkillId, (level: number) => string> = {
   farming: (lv) => `풍작 ${percent(farmingBonusHarvestChance(lv))} · 씨앗 -${Math.round(farmingSeedDiscountRate(lv) * 100)}%`,
   fishing: (lv) => `희귀 이상 ${percent(rareCatchChance(lv))}`,
   ranching: () => '레벨 효과 준비 중',
+  cooking: () => '레벨 효과 준비 중',
 };
 
 const statText = (key: StatKey, value: number) => `${value.toLocaleString()}${STAT_META[key].percent ? '%' : ''}`;
@@ -186,10 +187,12 @@ const LicenseStub: React.FC<{ skill: LifeSkillId; level: number; exp: number; on
           <h4>{LIFE_SKILLS[skill].license}</h4>
           <span className="mi-stub-lv">Lv.{level}</span>
           <span className="mi-stub-effect">{LICENSE_EFFECT[skill](level)}</span>
-          <div className="mi-ruler" role="progressbar" aria-label={`${LIFE_SKILLS[skill].name} 경험치`} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-            <span style={{ width: `${pct}%` }} />
+          <div className="mi-stub-gauge">
+            <div className="mi-ruler" role="progressbar" aria-label={`${LIFE_SKILLS[skill].name} 경험치`} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: `${pct}%` }} />
+            </div>
+            <span className="mi-stub-exp">{maxed ? '최고 레벨' : `${exp.toLocaleString()} / ${max.toLocaleString()}`}</span>
           </div>
-          <span className="mi-stub-exp">{maxed ? '최고 레벨' : `${exp.toLocaleString()} / ${max.toLocaleString()} EXP`}</span>
         </div>
         <span className="mi-stamp">{lifeLicenseGrade(level)}</span>
       </div>

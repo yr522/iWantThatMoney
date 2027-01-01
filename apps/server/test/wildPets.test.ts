@@ -6,17 +6,24 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket } from 'ws';
 import {
   FIELD_MAPS, PET_BOND_MAX_LEVEL, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_GATHER_DAMAGE, PET_GATHER_INTERVAL_SEC, PET_HOLD_TTL_MS,
-  PET_HUNGRY_THRESHOLD, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_STEP_M, findFieldPath,
+  PET_HUNGRY_THRESHOLD, PET_STROKE_BOND_EXP, PET_STROKE_COOLDOWN_MS, PET_TEMPERAMENT_BONUS, PET_TEMPERAMENT_IDS, drainPetFullness, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, PLAZA_CHANNELS, WILD_PET_LEAVE_GRACE_MS, WILD_PET_STEP_M, findFieldPath,
   floorIndexAt, getFieldMaxMoveSpeed, sampleWildPetPosition,
   type FieldMapDef, type GatherNodeState, type WildPetState,
 } from '@moratorium/shared';
 import { issueInvites } from '../src/private/admin.js';
 import { loadConfig } from '../src/private/config.js';
 import { characterPets, characters, farmActions } from '../src/private/db/schema.js';
-import { drainOwnedPetFullness, getPetsOf, insertTamedPet } from '../src/private/pets.js';
+import { createPetWalks } from '../src/private/petWalks.js';
+import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet as storeTamedPet } from '../src/private/pets.js';
 import { startServer } from '../src/private/server.js';
 import { WILD_PET_RANGE_SLACK, createWildPets, wildPetRoomKey } from '../src/private/wildPets.js';
 import { startPostgres } from './postgres.js';
+
+/** The temperament is rolled at random; tests that are not about it always get the same one (cuddly: feeding and headbutts are plain). */
+const insertTamedPet = (...[db, id, playId, pet, rng = () => 0]: Parameters<typeof storeTamedPet>) => storeTamedPet(db, id, playId, pet, rng);
+
+/** Metres per bond EXP of a timid pet on the test server, instead of PET_TIMID_METRES_PER_BOND. */
+const WALK_M = 15;
 
 const FIELD = 'solaris_lumber' as const;
 const MAP = FIELD_MAPS[FIELD] as FieldMapDef;
@@ -47,7 +54,7 @@ describe('wild pets in memory', () => {
         return floorIndexAt(MAP.layout!, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2) === home;
       }), 'one on the floor people arrive on');
       for (const p of pets) {
-        assert.equal(p.species, 'squirrel');
+        assert.ok(zoneOf(p).species.includes(p.species));
         assert.ok(insideZone(p, p.toX, p.toZ));
         assert.equal(p.heldBy, null);
       }
@@ -60,7 +67,7 @@ describe('wild pets in memory', () => {
     assert.equal(wild.getSnapshot(1, FIELD, 5).length, CFG.initialCount, 'same room on the second call');
     assert.equal(wild.getSnapshot(2, FIELD, 0).length, CFG.initialCount);
     assert.equal(wild.roomCount(), 2);
-    assert.deepEqual(wild.getSnapshot(1, 'solaris_mine', 0), []);
+    assert.deepEqual(wild.getSnapshot(1, 'solaris_farm', 0).map(p => p.species), ['hamster','hamster','hamster']);
   });
 
   it('roams only inside its zone, waypoint after waypoint, and is told as moves', () => {
@@ -85,24 +92,99 @@ describe('wild pets in memory', () => {
     }
   });
 
-  it('refills a field slowly, never past its cap or a zone past its own', () => {
+  it('pets come, stay their time and leave for others, never past the cap or a zone past its own', () => {
     const wild = createWildPets({ rng: seeded(5) });
-    wild.getSnapshot(1, FIELD, 0);
-    let spawned = 0;
-    for (let t = 0; t <= 30 * 60_000; t += 100) for (const ev of wild.tick(t, ROOM)) if (ev.kind === 'spawn') spawned++;
-    const pets = wild.getSnapshot(1, FIELD, 30 * 60_000);
-    assert.equal(spawned, CFG.maxTotal - CFG.initialCount);
-    assert.equal(pets.length, CFG.maxTotal);
-    for (const z of CFG.zones) assert.ok(pets.filter((p) => p.zoneId === z.id).length <= z.maxCount);
+    const born = new Map(wild.getSnapshot(1, FIELD, 0).map((p) => [p.id, 0]));
+    const first = [...born.keys()];
+    let left = 0;
+    let full = 0;
+    for (let t = 0; t <= 60 * 60_000; t += 100) {
+      for (const ev of wild.tick(t, ROOM)) {
+        if (ev.kind === 'spawn') born.set(ev.pet.id, t);
+        if (ev.kind !== 'leave') continue;
+        left++;
+        const stayed = t - born.get(ev.pet.id)!;
+        assert.ok(stayed >= CFG.staySec[0] * 1000 && stayed <= CFG.staySec[1] * 1000 + 100, `stayed ${stayed}`);
+      }
+      if (t % 10_000) continue;
+      const pets = wild.getSnapshot(1, FIELD, t);
+      assert.ok(pets.length <= CFG.maxTotal);
+      if (pets.length === CFG.maxTotal) full++;
+      for (const z of CFG.zones) assert.ok(pets.filter((p) => p.zoneId === z.id).length <= z.maxCount);
+    }
+    assert.ok(left > 20, `${left} left in an hour`);
+    assert.ok(full > 180, 'full at least half of the time');
+    assert.ok(!wild.getSnapshot(1, FIELD, 60 * 60_000).some((p) => first.includes(p.id)), 'others by now');
   });
 
-  it('forgets a field once nobody stands in it, and starts it over on the next visit', () => {
+  it('pets come and go in every channel with nobody there, and nothing is told of it', () => {
     const wild = createWildPets({ rng: seeded() });
-    const first = wild.getSnapshot(1, FIELD, 0).map((p) => p.id);
-    wild.tick(100, new Set());
-    assert.equal(wild.roomCount(), 0);
-    assert.equal(wild.getSnapshot(1, FIELD, 200).length, CFG.initialCount);
-    assert.deepEqual(first.length, CFG.initialCount);
+    const nobody = new Set<string>();
+    assert.deepEqual(wild.tick(0, nobody), []);
+    const fields = (Object.values(FIELD_MAPS) as FieldMapDef[]).filter((m) => m.wildPets);
+    assert.equal(wild.roomCount(), (fields.length - 1) * PLAZA_CHANNELS + 1, 'the ranch is one for every channel');
+    const first = new Set(wild.getSnapshot(3, FIELD, 0).map((p) => p.id));
+    let collie = 0, corgi = 0;
+    const end = 10 * 60 * 60_000;
+    for (let t = 1000; t <= end; t += 1000) {
+      assert.deepEqual(wild.tick(t, nobody), []);
+      const dog = wild.getSnapshot(1, 'solaris_ranch', t)[0]?.species;
+      if (dog === 'collie') collie++;
+      if (dog === 'corgi') corgi++;
+    }
+    const later = wild.getSnapshot(3, FIELD, end);
+    assert.ok(later.length > 0 && !later.some((p) => first.has(p.id)), 'others by now');
+    const share = collie / (end / 1000);
+    assert.ok(corgi > 0 && corgi < collie && share > 0.45 && share < 0.8, `a collie is there ${share} of the time`);
+    // Whoever comes in does not see them all set off at once.
+    const seen = new Set([wildPetRoomKey(3, FIELD)]);
+    assert.ok(wild.tick(end + 100, seen).filter((e) => e.kind === 'move').length < later.length);
+  });
+
+  it('the ranch has the same pets for every channel, since everyone meets there', () => {
+    const wild = createWildPets({ rng: seeded(4) });
+    const watched = new Set([wildPetRoomKey(2, 'solaris_ranch')]);
+    let t = 0;
+    while (!wild.getSnapshot(2, 'solaris_ranch', t).length) wild.tick((t += 1000), watched);
+    const [collie] = wild.getSnapshot(2, 'solaris_ranch', t);
+    assert.deepEqual(wild.getSnapshot(3, 'solaris_ranch', t), [collie]);
+    const spot = { x: collie.toX, z: collie.toZ };
+    assert.ok(wild.hold(2, 'solaris_ranch', 'a', spot, collie.id, t).ok);
+    assert.equal((wild.hold(3, 'solaris_ranch', 'b', spot, collie.id, t) as { reason?: string }).reason, 'held');
+    assert.ok(wild.completeTame(2, 'solaris_ranch', 'a', spot, collie.id, t + PET_TAME_MIN_HOLD_MS).ok);
+    assert.equal(wild.finishTame(2, 'solaris_ranch', collie.id, 'a'), true);
+    assert.deepEqual(wild.getSnapshot(3, 'solaris_ranch', t), []);
+  });
+
+  it('is no longer to be held once its time is up, even before the tick that takes it away', () => {
+    // rng 0: everything stays the shortest time.
+    const [soon, late] = [CFG.staySec[0] * 1000 - 1, CFG.staySec[0] * 1000].map((t) => {
+      const wild = createWildPets({ rng: () => 0 });
+      const [pet] = wild.getSnapshot(1, FIELD, 0);
+      return wild.hold(1, FIELD, 'a', { x: pet.toX, z: pet.toZ }, pet.id, t);
+    });
+    assert.equal(soon.ok, true);
+    assert.deepEqual(late, { ok: false, reason: 'gone', released: [] });
+  });
+
+  it('never leaves while held, and stays a little longer once let go', () => {
+    const wild = createWildPets({ rng: seeded(8) });
+    const [pet] = wild.getSnapshot(1, FIELD, 0);
+    let t = 0;
+    let last = pet;
+    // Held again and again until its time is long up.
+    for (; t < CFG.staySec[1] * 1000 + 1000; t += 1000) {
+      if (last.heldBy === null) {
+        const held = wild.hold(1, FIELD, 'a', at(last, t), pet.id, t);
+        assert.ok(held.ok, `held at ${t}`);
+        last = held.pet;
+      }
+      for (const ev of wild.tick(t, ROOM)) if (ev.pet.id === pet.id) { assert.notEqual(ev.kind, 'leave'); last = ev.pet; }
+    }
+    wild.releaseHold('a', t);
+    const has = (ms: number) => { wild.tick(ms, ROOM); return wild.getSnapshot(1, FIELD, ms).some((p) => p.id === pet.id); };
+    assert.equal(has(t + WILD_PET_LEAVE_GRACE_MS - 1), true);
+    assert.equal(has(t + WILD_PET_LEAVE_GRACE_MS), false);
   });
 
   it('holds a squirrel for one player in reach, freezes it, and lets it go on release or after its time', () => {
@@ -170,7 +252,8 @@ describe('wild pets in memory', () => {
       for (const ev of wild.tick(t, ROOM)) assert.notEqual(ev.pet.id, pet.id, `no event for the reserved pet at ${t}`);
     }
     const pets = wild.getSnapshot(1, FIELD, 30 * 60_000);
-    assert.equal(pets.length, CFG.maxTotal, 'the reserved pet still counts');
+    assert.ok(pets.some((p) => p.id === pet.id), 'the reserved pet never wanders off');
+    assert.ok(pets.length <= CFG.maxTotal, 'and still counts');
     assert.equal(pets.filter((p) => p.zoneId === pet.zoneId).length <= zoneOf(pet).maxCount, true);
     assert.deepEqual(wild.hold(1, FIELD, 'b', spot, pet.id, 30 * 60_000), { ok: false, reason: 'held', released: [] });
     assert.deepEqual(wild.hold(1, FIELD, 'a', spot, pet.id, 30 * 60_000), { ok: false, reason: 'held', released: [] });
@@ -209,20 +292,15 @@ describe('wild pets in memory', () => {
     assert.ok(wild.completeTame(1, FIELD, 'b', spot, pet.id, 3 * PET_HOLD_TTL_MS + 1 + PET_TAME_MIN_HOLD_MS).ok);
   });
 
-  it('never reuses a pet id when a field is forgotten and made again, so a late answer touches nothing new', () => {
+  it('never shares or reuses a pet id between fields and over time, so a late answer touches nothing new', () => {
     const wild = createWildPets({ rng: seeded(14) });
-    const [old] = wild.getSnapshot(1, FIELD, 0);
-    const spot = { x: old.toX, z: old.toZ };
-    assert.ok(wild.hold(1, FIELD, 'a', spot, old.id, 0).ok);
-    assert.ok(wild.completeTame(1, FIELD, 'a', spot, old.id, PET_TAME_MIN_HOLD_MS).ok);
-    wild.tick(PET_TAME_MIN_HOLD_MS + 1, new Set());
-    const fresh = wild.getSnapshot(1, FIELD, PET_TAME_MIN_HOLD_MS + 2);
-    const firstIds = new Set(wild.getSnapshot(2, FIELD, 0).map((p) => p.id));
-    assert.ok(!fresh.some((p) => p.id === old.id), 'new ids for the new room');
-    assert.ok(!fresh.some((p) => firstIds.has(p.id)), 'and none shared with another room');
-    assert.equal(wild.finishTame(1, FIELD, old.id, 'a'), false);
-    assert.equal(wild.cancelTame(1, FIELD, old.id, 'a', PET_TAME_MIN_HOLD_MS + 3), null);
-    assert.equal(wild.getSnapshot(1, FIELD, PET_TAME_MIN_HOLD_MS + 3).length, CFG.initialCount);
+    const ids: string[] = [];
+    for (const c of [1, 2]) ids.push(...wild.getSnapshot(c, FIELD, 0).map((p) => p.id));
+    for (let t = 0; t <= 30 * 60_000; t += 100) for (const ev of wild.tick(t, ROOM)) if (ev.kind === 'spawn') ids.push(ev.pet.id);
+    assert.ok(ids.length > 10);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(wild.finishTame(1, FIELD, ids[0], 'a'), false);
+    assert.equal(wild.cancelTame(1, FIELD, ids[0], 'a', 30 * 60_000), null);
   });
 });
 
@@ -256,14 +334,22 @@ describe('stored pets', () => {
   before(async () => {
     pg = await startPostgres();
     // More players than the real server takes (MAX_PLAYERS): every test signs up its own.
-    server = await startServer({ ...loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }), maxPlayers: 1000 });
+    server = await startServer({ ...loadConfig({ NODE_ENV: 'production', PORT: '0', DATABASE_URL: pg.url, PUBLIC_ORIGIN: ORIGIN, PROXY_SECRET: SECRET }), maxPlayers: 1000 }, { petWalkMetres: WALK_M });
   });
   after(async () => {
     await server?.stop();
     await pg?.stop();
   });
 
-  it('keeps one pet per character: a second tame is refused by the database', async () => {
+  it('persists each new species with its correct coat', async () => {
+    const a = await player('새친구');
+    const pets = [{ species: 'hamster', color: 'pearl' }, { species: 'tanuki', color: 'ash' }, { species: 'corgi', color: 'fawn' }] as const;
+    for (const pet of pets) assert.ok(await insertTamedPet(server.db, a.id, a.playId, pet));
+    const saved = await getPetsOf(server.db, a.id);
+    for (const p of pets) assert.ok(saved.some(s => s.species === p.species && s.color === p.color));
+  });
+
+  it('keeps three pets, switches companions and reuses a released slot', async () => {
     const a = await player('펫주인');
     const first = await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'cream' });
     assert.equal(first?.name, '다람이');
@@ -271,9 +357,23 @@ describe('stored pets', () => {
       insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'gray' }),
       insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }),
     ]);
-    assert.equal(second, null);
-    assert.equal(third, null);
-    assert.deepEqual((await getPetsOf(server.db, a.id)).map((p) => p.color), ['cream']);
+    assert.ok(first && second && third);
+    const fourth = { species: 'fox', color: 'black' } as const;
+    assert.equal(await insertTamedPet(server.db, a.id, a.playId, fourth), null);
+    const body = { playId: a.playId, petId: second.id };
+    assert.equal((await call('/api/pet/follow', body, a.cookie)).status, 200);
+    assert.equal((await getPetsOf(server.db, a.id))[0].id, second.id);
+    const stranger = await player('옆집손님');
+    assert.equal((await call('/api/pet/follow', { ...body, playId: stranger.playId }, stranger.cookie)).body.error, 'no_pet');
+    const rename = await call('/api/pet/rename', { ...body, petId: third.id, name: '별이' }, a.cookie);
+    assert.equal(rename.status, 200);
+    const list = await getPetsOf(server.db, a.id);
+    assert.equal(list[0].id, second.id);
+    assert.equal(list.find((p) => p.id === third.id)?.name, '별이');
+    assert.equal((await call('/api/pet/release', body, a.cookie)).status, 200);
+    const race = await Promise.all([1,2].map(() => insertTamedPet(server.db, a.id, a.playId, fourth)));
+    assert.equal(race.filter(Boolean).length, 1);
+    assert.deepEqual((await getPetsOf(server.db, a.id)).map((p) => p.color), ['cream','chestnut','black']);
     await assert.rejects(server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${(await player('둘째')).id}, 'cat', 'cream', 'x')`));
   });
 
@@ -374,7 +474,22 @@ describe('stored pets', () => {
     ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(at.x * u), y: Math.round(at.z * u), facing: 1, moving: false }));
     await sleep(150);
     assert.equal(got.filter((m) => m.type === 'pos_correct').length, 0, JSON.stringify(got.filter((m) => m.type === 'pos_correct')));
-    return { ws, got, node, waitFor, sleep };
+    /** Walks `metres` more, back and forth on the last steps of the route. */
+    const pace = async (metres: number) => {
+      const home = { ...at };
+      const prev = path.at(-2) ?? from;
+      const len = Math.hypot(prev.x - home.x, prev.z - home.z) || 1;
+      const step = Math.min(stepM, len);
+      const out = { x: home.x + ((prev.x - home.x) / len) * step, z: home.z + ((prev.z - home.z) / len) * step };
+      let done = 0;
+      for (let i = 0; done < metres; i++, done += step) {
+        const to = i % 2 ? home : out;
+        ws.send(JSON.stringify({ type: 'move', placeSeq: welcome.placeSeq, seq: ++seq, x: Math.round(to.x * u), y: Math.round(to.z * u), facing: 1, moving: true }));
+        await sleep(100);
+      }
+      return done;
+    };
+    return { ws, got, node, waitFor, sleep, pace };
   };
 
   it('lets only a player who keeps a pet send its headbutts, on the node they gather', async () => {
@@ -425,7 +540,7 @@ describe('stored pets', () => {
       ws.send(JSON.stringify({ type: 'field_enter', fieldId: FIELD, mapVersion: MAP.version }));
       const sync = await wait('wild_pets_sync');
       assert.equal(sync?.fieldId, FIELD, JSON.stringify(got.map((m) => m.type)));
-      assert.equal(sync.pets.length, CFG.initialCount);
+      assert.ok(sync.pets.length >= 1 && sync.pets.length <= CFG.maxTotal);
       assert.equal(typeof sync.now, 'number');
       const target = sync.pets.find((p: WildPetState) => Math.hypot(p.toX - MAP.spawns.default.x / MAP.units, p.toZ - MAP.spawns.default.z / MAP.units) > 5) ?? sync.pets[0];
       ws.send(JSON.stringify({ type: 'wild_pet_hold', fieldId: FIELD, petId: target.id }));
@@ -505,6 +620,31 @@ describe('stored pets', () => {
     assert.deepEqual([r.body.gained, r.body.bondGained, r.body.leveledUp, r.body.pet.bondLevel, r.body.pet.bondExp], [50, 18, true, PET_BOND_MAX_LEVEL, 0]);
   });
 
+  it('gives a squirrel twice the bond EXP for an acorn, its favorite food', async () => {
+    const a = await player('도토리먹보');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;
+    await server.db.update(characterPets).set({ fullness: 50, bondLevel: 1, bondExp: 0 }).where(eq(characterPets.id, pet.id));
+    await giveFood(a.id, { lifeMaterials: { acorn: 2, fresh_egg: 1 } });
+    const feed = (foodId: string) => call('/api/pet/feed', { playId: a.playId, petId: pet.id, foodId, actionId: randomUUID() }, a.cookie);
+    const acorn = await feed('acorn');
+    assert.equal(acorn.status, 200, JSON.stringify(acorn.body));
+    assert.deepEqual([acorn.body.gained, acorn.body.bondGained, acorn.body.pet.bondExp], [8, 6, 6]);
+    assert.equal(acorn.body.profile.lifeMaterials.acorn, 1);
+    // The same fullness from an egg gives the plain amount.
+    const egg = await feed('fresh_egg');
+    assert.equal(egg.status, 200, JSON.stringify(egg.body));
+    assert.deepEqual([egg.body.gained, egg.body.bondGained, egg.body.pet.bondExp], [8, 3, 9]);
+    assert.equal(egg.body.profile.lifeMaterials.fresh_egg, undefined);
+    // The cap cuts first, then the favorite doubles what went in: +4 is 1, so 2.
+    await server.db.update(characterPets).set({ fullness: 96 }).where(eq(characterPets.id, pet.id));
+    const capped = await feed('acorn');
+    assert.equal(capped.status, 200, JSON.stringify(capped.body));
+    assert.deepEqual([capped.body.gained, capped.body.bondGained, capped.body.pet.bondExp], [4, 2, 11]);
+    assert.equal(capped.body.profile.lifeMaterials.acorn, undefined);
+    const [stored] = await getPetsOf(server.db, a.id);
+    assert.deepEqual([stored.fullness, stored.bondExp], [PET_FULLNESS_MAX, 11]);
+  });
+
   it('drains fullness in one statement by the same whole-step rule as the shared code, never touching the character', async () => {
     const a = await player('배고픈다람');
     const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'squirrel', color: 'chestnut' }))!;
@@ -528,6 +668,118 @@ describe('stored pets', () => {
     assert.equal(await versionOf(a.id), version, 'the character version is untouched');
     await call('/api/pet/release', { playId: a.playId, petId: pet.id }, a.cookie);
     assert.equal(await drainOwnedPetFullness(server.db, a.id, pet.id, 1), null);
+  });
+
+  it('rolls the temperament when the taming is stored, and the database gives old pets one too', async () => {
+    const a = await player('성향손님');
+    for (const [i, id] of PET_TEMPERAMENT_IDS.entries()) {
+      const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'frog', color: 'leaf' }, () => (i + 0.5) / 4))!;
+      assert.equal(pet.temperament, id);
+      assert.ok(pet.strokedAt > 0, 'the taming was its first stroking');
+      await server.db.delete(characterPets).where(eq(characterPets.id, pet.id));
+    }
+    // A row written without one (a pet from before, or the old server during a deploy).
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const r = await server.db.execute(sql`insert into character_pets (character_id, species, color, name) values (${a.id}, 'cat', 'ginger', 'x') returning temperament, stroked_at`);
+      assert.ok((r.rows[0] as { stroked_at: unknown }).stroked_at, 'tamed by the old server: two hours from now too');
+      seen.add(String((r.rows[0] as { temperament: string }).temperament));
+      await server.db.delete(characterPets).where(eq(characterPets.characterId, a.id));
+    }
+    assert.ok(seen.size > 1 && [...seen].every((t) => (PET_TEMPERAMENT_IDS as readonly string[]).includes(t)), [...seen].join());
+    await assert.rejects(server.db.execute(sql`insert into character_pets (character_id, species, color, name, temperament) values (${a.id}, 'cat', 'ginger', 'x', 'brave')`));
+  });
+
+  it('strokes only the own following pet, once every two hours, even when asked twice at once', async () => {
+    const a = await player('쓰담주인');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'cat', color: 'ginger' }))!;
+    const second = (await insertTamedPet(server.db, a.id, a.playId, { species: 'frog', color: 'leaf' }, () => 0.99))!;
+    const stroke = (petId: string, who = a) => call('/api/pet/stroke', { playId: who.playId, petId }, who.cookie);
+    assert.equal((await stroke(pet.id)).body.error, 'pet_stroked', 'just tamed');
+    const longAgo = new Date(Date.now() - PET_STROKE_COOLDOWN_MS - 1000);
+    await server.db.update(characterPets).set({ strokedAt: longAgo }).where(eq(characterPets.characterId, a.id));
+    const stranger = await player('쓰담손님');
+    assert.equal((await stroke(pet.id, stranger)).body.error, 'no_pet', 'never someone else’s');
+    assert.equal((await stroke(second.id)).body.error, 'pet_not_following');
+    const both = await Promise.all([stroke(pet.id), stroke(pet.id)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    const ok = both.find((r) => r.status === 200)!;
+    const cuddly = Math.round(PET_STROKE_BOND_EXP * PET_TEMPERAMENT_BONUS);
+    assert.deepEqual([ok.body.bondGained, ok.body.pet.bondExp], [cuddly, cuddly], 'a cuddly pet: +30%');
+    // Another temperament gets the plain amount; one never stroked (null) may be at once.
+    await server.db.update(characterPets).set({ strokedAt: null }).where(eq(characterPets.id, second.id));
+    assert.equal((await call('/api/pet/follow', { playId: a.playId, petId: second.id }, a.cookie)).status, 200);
+    assert.equal((await stroke(second.id)).body.bondGained, PET_STROKE_BOND_EXP);
+  });
+
+  it('adds walked bond to the pet it was for, and to none once that is gone', async () => {
+    const a = await player('산책주인');
+    const pet = (await insertTamedPet(server.db, a.id, a.playId, { species: 'cat', color: 'ginger' }, () => 0.6))!;
+    assert.equal(pet.temperament, 'timid');
+    await server.db.update(characterPets).set({ bondExp: 19 }).where(eq(characterPets.id, pet.id));
+    const walked = await addWalkedPetBond(server.db, a.id, pet.id, 2);
+    assert.deepEqual([walked?.bondLevel, walked?.bondExp, walked?.rev], [2, 1, 1]);
+    assert.equal(await addWalkedPetBond(server.db, a.id, randomUUID(), 2), null);
+  });
+
+  it('counts the metres a timid pet walks with its owner on the server, and a genius headbutts 30% harder', async () => {
+    const [timid, plain, genius] = [await player('겁쟁이주인'), await player('애교주인'), await player('천재주인')];
+    const roll = { [timid.id]: 0.6, [plain.id]: 0, [genius.id]: 0.99 };
+    for (const p of [timid, plain, genius]) await insertTamedPet(server.db, p.id, p.playId, { species: 'cat', color: 'ginger' }, () => roll[p.id]);
+    const [t, c, g] = await Promise.all([walkToNode(timid, 5), walkToNode(plain, 6), walkToNode(genius, 7)]);
+    try {
+      g.ws.send(JSON.stringify({ type: 'gather_hit', fieldId: 'solaris_mine', nodeId: g.node.id, grade: 'ok' }));
+      await g.sleep(150);
+      g.ws.send(JSON.stringify({ type: 'gather_pet_hit', fieldId: 'solaris_mine', nodeId: g.node.id }));
+      const hit = await g.waitFor((m) => m.type === 'gather_node_hit' && m.petAssist === true);
+      assert.ok(Math.abs(hit?.damage - PET_GATHER_DAMAGE * PET_TEMPERAMENT_BONUS) < 1e-9, `${hit?.damage}`);
+      // Back and forth by the vein: a small limit stands in for hours of walking.
+      const walked = await t.pace(WALK_M);
+      assert.ok(walked >= WALK_M);
+      await c.pace(WALK_M);
+      const sync = await t.waitFor((m) => m.type === 'pet_sync' && m.pet.bondExp >= 1);
+      assert.ok(sync, 'the owner hears of the bond');
+      assert.equal(c.got.some((m) => m.type === 'pet_sync'), false, 'other temperaments gain nothing by walking');
+      // Stroking shows to the others around, told apart from food.
+      const [row] = await server.db.update(characterPets).set({ strokedAt: null }).where(eq(characterPets.characterId, timid.id)).returning();
+      assert.equal((await call('/api/pet/stroke', { playId: timid.playId, petId: row.id }, timid.cookie)).status, 200);
+      const seen = await c.waitFor((m) => m.type === 'pet_fed' && m.playerId === timid.id);
+      assert.equal(seen?.stroked, true);
+    } finally {
+      for (const x of [t, c, g]) x.ws.terminate();
+    }
+  });
+
+  it('counts walked metres per pet, no faster than running, and forgets pets that are gone', () => {
+    let t = 0;
+    const walks = createPetWalks(100, () => t);
+    const run = (petId: string, metres: number) => {
+      let gain = 0;
+      for (let m = 0; m < metres; m++) {
+        t += 200;
+        const g = walks.add('a', petId, 1, 5);
+        if (g) walks.stored('a', petId, g, true);
+        gain += g;
+      }
+      return gain;
+    };
+    assert.equal(run('p1', 90), 0);
+    assert.equal(run('p2', 50), 0);
+    assert.equal(run('p1', 10), 1, 'the first pet kept its 90 m');
+    // Jumping about without time passing (changing fields over and over) earns no more than two seconds of running.
+    for (let i = 0; i < 1000; i++) assert.equal(walks.add('a', 'p3', 2, 5), 0);
+    // A failed write counts again.
+    t += 1000;
+    assert.equal(run('p4', 99), 0);
+    t += 200;
+    assert.equal(walks.add('a', 'p4', 1, 5), 1);
+    walks.stored('a', 'p4', 1, false);
+    t += 200;
+    assert.equal(walks.add('a', 'p4', 1, 5), 1);
+    walks.keep('a', ['p1']);
+    assert.equal(walks.size(), 1);
+    walks.keep('a', []);
+    assert.equal(walks.size(), 0);
   });
 
   it('keeps the checks of the stored pet in step with the shared numbers', () => {

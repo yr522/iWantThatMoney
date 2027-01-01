@@ -61,6 +61,21 @@ const DialSky: React.FC<{ hour: number }> = ({ hour }) => {
   );
 };
 
+const GLINT = 'M5 0l1.200 3.800L10 5 6.200 6.200 5 10 3.800 6.200 0 5l3.800-1.200z';
+
+/** The exclamation mark over the corner of the bell, with a glow and two glints that twinkle in turn. */
+const UnreadMark: React.FC = () => (
+  <>
+    <span className="pd-glow" aria-hidden="true" />
+    <svg className="pd-alert" viewBox="0 0 24 34" aria-hidden="true">
+      <path d="M9.500 3.500Q15 1.500 20.500 3.500 21.500 11 16 21.500 13.500 24 11 21.500 8 11 9.500 3.500z" />
+      <circle cx="11.500" cy="28.500" r="3.400" />
+    </svg>
+    <svg className="pd-glint" viewBox="0 0 10 10" aria-hidden="true"><path d={GLINT} /></svg>
+    <svg className="pd-glint is-late" viewBox="0 0 10 10" aria-hidden="true"><path d={GLINT} /></svg>
+  </>
+);
+
 /**
  * Top right of the plaza: the sky as a round window, with the time, gold and star shards tucked behind
  * its left side, and the channel, notices, mail and settings floating over its right side.
@@ -112,9 +127,9 @@ export const PlazaDial: React.FC<Props> = ({
             <ArrowLeftRight />
           </button>
         )}
-        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 새 공지 있음' : '공지사항과 업데이트 노트'} title={withHotkey('공지사항 · 업데이트 노트', 'notice')} aria-keyshortcuts={getMenuHotkeyLabel('notice')}>
+        <button type="button" className="pd-float is-notice ui-panel" onClick={onOpenNotice} aria-label={noticeUnread ? '공지사항과 업데이트 노트, 확인할 공지 있음' : '공지사항과 업데이트 노트'} title={withHotkey('공지사항 · 업데이트 노트', 'notice')} aria-keyshortcuts={getMenuHotkeyLabel('notice')}>
           <Bell />
-          {noticeUnread && <span className="ui-dot" />}
+          {noticeUnread && <UnreadMark />}
         </button>
         <button type="button" className="pd-float is-mail ui-panel" onClick={onOpenMail} aria-label={mailNotification ? '우편, 받을 우편 있음' : '우편'} title={withHotkey('우편', 'mail')} aria-keyshortcuts={getMenuHotkeyLabel('mail')}>
           <Mail />

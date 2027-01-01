@@ -246,7 +246,7 @@ export abstract class KitchenScene {
   }
 
   /** Physically based: for wood, copper, glaze and food that should catch soft highlights. */
-  protected pbrMaterial(o: {
+  pbrMaterial(o: {
     color?: string; map?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number;
     roughness?: number; metalness?: number; side?: THREE.Side; glow?: string; reflect?: number;
     transparent?: boolean; alphaMap?: THREE.Texture | null; opacity?: number; depthWrite?: boolean;

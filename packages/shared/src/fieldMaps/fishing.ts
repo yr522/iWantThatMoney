@@ -6,6 +6,12 @@ export const FISHING_LAYOUT: FieldLayoutDef = {
     {
       // 맑은 아침의 금빛 햇살이 북서쪽에서 비스듬히 들어온다. 호수 표면에는 잘게 부서지는 흰 반짝임과 청록색 반사광이 흐른다. 폭포 아래는 차가운 물안개, 야영지는 따뜻한 주황빛, 비밀 못은 연녹색 잔광으로 구분한다.
       id: 'f1', name: '햇살물결 계곡', originX: -44, originZ: -34, w: 80, d: 64, wall: 'forest', ground: 'grass',
+      wildPetZones: [
+        { id: 'fishing_f1_1', x0: -26, z0: -10, x1: -22, z1: -6, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_2', x0: -22, z0: 14, x1: -18, z1: 18, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_3', x0: 18, z0: -14, x1: 22, z1: -10, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+        { id: 'fishing_f1_4', x0: 18, z0: 6, x1: 22, z1: 10, species: ['frog'], maxCount: 1, spawnChance: 0.5 },
+      ],
       mood: { sky: '#BCE5F7', fog: '#D6EFEB', ambient: '#AAC8C4', key: '#FFF0C2', keyStrength: 0.92 },
       carve: [
         { t: 'rect', x0: -26, z0: -29, x1: -13, z1: -18, tile: 'grass' },
@@ -296,10 +302,24 @@ export const FISHING_LAYOUT: FieldLayoutDef = {
       ],
       particles: ['mist', 'firefly', 'drip'],
     },
+    {
+      id: 'sea', name: '솔라리스 연안', originX: 0, originZ: 56, w: 96, d: 88,
+      wall: 'cave_blue', ground: 'sand',
+      mood: { sky: '#9fd6ff', fog: '#acdff5', ambient: '#b2d2ed', key: '#fff2ca', keyStrength: 1 },
+      props: [], carve: [], water: [{ t: 'rect', x0:-48,z0:-44,x1:48,z1:44,waterY:-0.55 }],
+      bridges: [
+        { id:'deck', x0:-8,z0:-4,x1:7,z1:4,axis:'x' },
+        { id:'bow', x0:7,z0:-3,x1:9,z1:3,axis:'x' },
+        { id:'prow', x0:9,z0:-2,x1:10,z1:2,axis:'x' },
+      ],
+      boxes: [{id:'crates',x:5.36,z:-3,halfX:1.27,halfZ:.4},{id:'mast',x:0,z:-2,halfX:.35,halfZ:.35},{id:'cargo',x:-6,z:-2,halfX:1.25,halfZ:.9}],
+      lights: [{ x:0,z:-2,y:2,color:'#ffb74a',r:5,i:1.4,flicker:true }],
+    },
   ],
   spawn: { floor: 'f1', x: -20, z: -26.5 },
   exit: { floor: 'f1', x: -20, z: -28.5 },
   warps: [
+    { id: 'coastal_ferry', a: { floor:'f1', x:-9, z:4, arrive:{dx:-2,dz:0} }, b: { floor:'sea', x:-7, z:0, arrive:{dx:2,dz:0} }, labelA:'승선 · 솔라리스 연안', labelB:'귀항 · 잔광 낚시터' },
     { id: 'twin_falls_rift', a: { floor: 'f1', x: 9.5, z: -12.5 }, b: { floor: 'f2', x: -13, z: 9.5, arrive: { dx: 0, dz: -2 } }, labelA: '폭포 뒤의 틈 · 달이 잠긴 동굴', labelB: '물안개 너머 · 햇살물결 계곡' },
   ],
   propKinds: [

@@ -77,6 +77,7 @@ export function useHunting(
         if (borrowed) return;
         gainLight(amount);
       },
+      onKills: (count)=>!borrowed && reportQuest('kills',count),
       onBossKills: (count) => !borrowed && reportQuest('dungeon_clear', count),
       onTick: () => {
         session?.saveIfDue();
@@ -123,6 +124,7 @@ export function useHunting(
       onLight: (amount) => {
         gainLight(amount);
       },
+      onKills: (count)=>reportQuest('kills',count),
       onBossKills: (count) => reportQuest('dungeon_clear', count),
     });
     if (totals) addNotice(`자리를 비운 동안 자동전투로 ${totals.kills}마리를 처치했어요. (골드 +${totals.gold.toLocaleString()} · 경험치 +${totals.exp.toLocaleString()})`);

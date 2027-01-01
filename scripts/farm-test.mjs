@@ -112,7 +112,7 @@ t('3x3 plots, 5 tilling hits, crop times and the disabled moon berry', () => {
   assert.equal(FARM_CROPS.amber_carrot.stages * FARM_CROPS.amber_carrot.stageMs, 450_000, 'carrot: 7:30');
   assert.equal(FARM_CROPS.moon_berry.disabled, true);
   assert.equal(FARM_CROPS.moon_berry.name, '달빛 열매나무');
-  assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot']);
+  assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot', 'tomato', 'potato', 'strawberry']);
 });
 
 t('grade chances after the 5-rolls-per-tile change', () => {

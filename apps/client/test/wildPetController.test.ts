@@ -39,7 +39,7 @@ function seeded(seed = 7) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
-function make(opts: { hasPet?: boolean } = {}) {
+function make(opts: { hasPet?: boolean; floor?: { here: boolean } } = {}) {
   const sent: string[] = [];
   const notices: string[] = [];
   const huds: unknown[] = [];
@@ -55,7 +55,7 @@ function make(opts: { hasPet?: boolean } = {}) {
     fieldId: LUMBER.id,
     cfg: CFG,
     net: { selfId: 'me', sendHold: (id) => sent.push(`hold:${id}`), sendRelease: () => sent.push('release'), sendTame: (id) => sent.push(`tame:${id}`) },
-    onThisFloor: () => true,
+    onThisFloor: () => opts.floor?.here ?? true,
     isHomeZone: () => true,
     self: () => SPOT,
     walkTo: () => sent.push('walk'),
@@ -142,6 +142,37 @@ describe('wild pet Z key and clicks', () => {
     t.ctrl.cancel();
     t.ctrl.update(0.2);
     assert.equal((t.huds.at(-1) as { busy: boolean } | null)?.busy ?? false, false);
+  });
+});
+
+describe('wild pets that wander off', () => {
+  it('a list without the pet takes it out of play at once, ends a taming of it, and it shrinks off the screen', () => {
+    const t = make();
+    assert.equal(t.ctrl.pressZ(false), true);
+    const scene = (t.ctrl as unknown as { o: { scene: THREE.Scene } }).o.scene;
+    const drawn = scene.children.length;
+    t.ctrl.applySync(LUMBER.id, performance.now(), []);
+    assert.equal(t.ctrl.isBusy(), false);
+    assert.equal(t.notices.length, 1);
+    assert.equal(t.ctrl.pressZ(false), false, 'nothing left to start on');
+    assert.equal(scene.children.length, drawn, 'still shrinking');
+    for (let i = 0; i < 10; i++) t.ctrl.update(0.1);
+    assert.equal(scene.children.length, drawn - 2, 'its picture and shadow are gone');
+    t.ctrl.dispose();
+  });
+});
+
+describe('a wild pet wandering off while the player changes floors', () => {
+  it('is not drawn on for the other floor', () => {
+    const floor = { here: true };
+    const t = make({ floor });
+    const scene = (t.ctrl as unknown as { o: { scene: THREE.Scene } }).o.scene;
+    const drawn = scene.children.length;
+    t.ctrl.applySync(LUMBER.id, performance.now(), []);
+    floor.here = false;
+    t.ctrl.update(0.01);
+    assert.equal(scene.children.length, drawn - 2);
+    t.ctrl.dispose();
   });
 });
 

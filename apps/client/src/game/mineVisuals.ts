@@ -285,6 +285,21 @@ function drawDrop(key: DropKey): THREE.CanvasTexture | null {
         ctx.fillStyle = '#a8701a';
         ctx.fillRect(9, 13, 3, 3);
         break;
+      case 'acorn':
+        // a chestnut nut narrowing to a point, under a darker scaled cap and a little stem
+        poly(ctx, [[5, 9], [15, 9], [15, 13], [12, 17], [10, 18], [8, 17], [5, 13]], '#a8662e', OUTLINE);
+        ctx.fillStyle = '#e0a060';
+        ctx.fillRect(7, 11, 2, 3);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(12, 12, 2, 3);
+        poly(ctx, [[3, 10], [4, 6], [7, 4], [13, 4], [16, 6], [17, 10]], '#5e381e', OUTLINE);
+        ctx.fillStyle = '#7a4c2a';
+        ctx.fillRect(6, 6, 8, 1);
+        ctx.fillStyle = '#3c2414';
+        ctx.fillRect(5, 8, 10, 1);
+        ctx.fillStyle = '#6b3a1e';
+        ctx.fillRect(10, 1, 2, 3);
+        break;
       case 'sun_heartwood':
         poly(ctx, [[3, 8], [10, 3], [17, 8], [16, 15], [10, 18], [4, 15]], '#d96b52', OUTLINE);
         poly(ctx, [[10, 3], [17, 8], [10, 10], [3, 8]], '#f6a58e');

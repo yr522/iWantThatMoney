@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { existsSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
 import {
   FARM_CROPS, FARM_CROP_IDS, FARM_PLOT_LAYOUT, FARM_TILE_GRADES, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TOTAL_WORLD_PLOTS,
@@ -66,7 +67,7 @@ describe('gather field density', () => {
   for (const { map, total, floors, dist } of cases) {
     it(`${map.id}: ${total} nodes spread over its floors`, () => {
       const cfg = map.mining!;
-      assert.equal(map.version, 3);
+      assert.equal(map.version, map.id === 'solaris_lumber' ? 4 : 3);
       assert.equal(cfg.maxNodes, total);
       assert.equal(cfg.minNodeDistanceWorld, dist);
       assert.equal(cfg.respawnSec, 4);
@@ -122,7 +123,7 @@ describe('farming licence effects', () => {
 
   it('discounts seeds, rounding down and never below 1G', () => {
     for (const id of FARM_CROP_IDS) assert.equal(farmingSeedPrice(id, 1), FARM_CROPS[id].seedPrice);
-    assert.deepEqual(FARM_CROP_IDS.map((id) => farmingSeedPrice(id, 30)), [24, 72, 200]);
+    assert.deepEqual(FARM_CROP_IDS.map((id) => farmingSeedPrice(id, 30)), [24, 72, 72, 36, 132, 200]);
     assert.equal(farmingSeedPrice('sun_wheat', 10), Math.floor(30 * (1 - farmingSeedDiscountRate(10))));
     assert.equal(farmingSeedPrice('nothing', 30), 0);
     for (const id of FARM_CROP_IDS) for (let lv = 1; lv <= LIFE_MAX_LEVEL; lv++) assert.ok(farmingSeedPrice(id, lv) >= 1);
@@ -153,6 +154,10 @@ describe('farming licence effects', () => {
 });
 
 describe('licence milestones', () => {
+  it('has a picture for every licence', () => {
+    assert.deepEqual(LIFE_SKILL_IDS.filter((id) => !existsSync(new URL(`../public/assets/ui/my-info/${id}.webp`, import.meta.url))), []);
+  });
+
   it('lists Lv.1/5/10/15/20/25/30 with promotions at 10, 20, 30', () => {
     for (const skill of LIFE_SKILL_IDS) {
       const rows = LIFE_LICENSE_MILESTONES[skill];
@@ -284,6 +289,6 @@ describe('farm crops', () => {
     assert.equal((FARM_CROPS.moon_berry as FarmCropDef).disabled, true);
     assert.equal(FARM_CROPS.moon_berry.name, '달빛 열매나무');
     assert.ok(FARM_CROP_IDS.includes('moon_berry'));
-    assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot']);
+    assert.deepEqual([...PLANTABLE_FARM_CROP_IDS], ['sun_wheat', 'amber_carrot', 'tomato', 'potato', 'strawberry']);
   });
 });

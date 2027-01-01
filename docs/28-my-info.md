@@ -10,6 +10,8 @@
 
 2026-12-26에 목장이 생기면서 **목축 면허**가 더해져 지금은 다섯 개다. 목축은 옛 생활 레벨을 이어받지 않고 Lv.1에서 시작하며, 레벨 효과는 아직 없다([35-ranch-design.md](./35-ranch-design.md)).
 
+2026-12-30에 **요리 면허**를 더해 여섯 개가 됐다. Lv.1에서 시작하며, 경험치를 얻는 방법과 레벨 효과는 아직 정하지 않았다.
+
 - 최대 레벨 30, 경험치 표(`LIFE_EXP_TABLE`), 레벨 효과 공식은 전과 같다. 수치는 [11번 문서 §24](./11-season0-balance-and-economy-spec.md).
 - **이어받기**: 면허가 없던 저장은 옛 생활 레벨·경험치를 네 면허가 똑같이 이어받는다. 채집력이 줄어드는 사람이 없게 하려는 것이다. 나중에 새 생활이 추가되면 그 면허만 Lv.1에서 시작한다.
 - 옛 필드 `lifeLevel`·`lifeExp`는 이어받을 때만 읽고 더 올리지 않는다. 배포 전에 열어 둔 옛 화면이 올린 만큼은 서버가 네 면허에 더해 준다(`carrySharedLifeExp`).
@@ -22,7 +24,7 @@
 | `apps/server/src/private/profileSchema.ts`, `farm.ts` | `lifeLicenses` 저장 검사, 수확과 이웃 물주기 EXP는 농사 면허로. `jsonb`라 DB 마이그레이션 없음 |
 | `Field25DScene.ts`, `App.tsx`, `PlazaHUD.tsx` | 필드에 맞는 면허만 오르고, 필드 화면에도 그 면허를 표시(농장에도 추가) |
 
-생활을 더하려면 `LIFE_SKILL_IDS`·`LIFE_SKILLS`에 넣고, 카드의 `LICENSE_EFFECT`에 효과 문구, `public/assets/ui/my-info/<id>.webp`에 삽화를 넣는다.
+생활을 더하려면 `LIFE_SKILL_IDS`·`LIFE_SKILLS`에 넣고, 카드의 `LICENSE_EFFECT`에 효과 문구, `public/assets/ui/my-info/<id>.webp`에 삽화를 넣는다(없으면 테스트가 실패한다). 면허첩은 3칸씩 2줄이라 일곱 번째부터는 배치를 다시 봐야 한다.
 
 ## 2. 능력치 표
 

@@ -1,33 +1,44 @@
 import * as THREE from 'three';
-import { ingredient, split, pieceGeometry } from './kitchenCuts';
+import { floating, ingredient, split, pieceGeometry, softPiece, type Piece } from './kitchenCuts';
+import { carrotSkin, herbs, paintSoup, soupSwell, sunkenGlow } from './kitchenSoup';
 import {
   KitchenScene, SHOTS, clamp01, mixInto, rampInto, rgb, smoothDataTexture, smoothFbm2D, smoothNoise2D, smoothTexture, smoothstep,
 } from './kitchenScene';
+import { FeastTable } from './feastTable';
 import { hash2 } from './fieldTiles';
-import { Cooking, GOLD, SHAKER, TAU, cookingHeat, vertical, type Stroke } from './restaurantGame';
-import { crustUV, paintCrust, groove, sample, scoreMaps } from './breadTexture';
+import { KitchenFish } from './kitchenFish';
+import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
+import { Cooking, PLACED, GOLD, GRATER, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
+import { KitchenBread, groove, sample } from './kitchenBread';
 
 const V = THREE.Vector3;
+/** Steps of the feast dishes that are done over the fire. */
+const STOVE_STEPS: Partial<Record<Cooking['dish'], readonly Step[]>> = {
+  food_pasta: ['boil','milk','grate','mix'],
+  food_omelet: ['melt','pan','fry','fold'],
+};
 const footRadius = 0.56, boardSurface = 0.19;
+/** Cutting noodles: from above, with room below the dough for the knife that waits there. */
+const noodleView = { pos: new V(0, 8.9, 3.9), look: new V(0, 0.4, 0.66) };
+/** Size of a dish in the oven against the one on the board. */
+const IN_OVEN = 0.62;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 // A little steeper than the dairy's result view, so the scores on the loaf and the stew itself can be seen.
 const served = { pos: new V(0, 5, 4.5), look: new V(0, 0.45, 0) };
+// Low enough to see the wood burning under the grate, high enough to see the whole fish on it.
+const grillView = { pos: new V(0, 4.5, 6.3), look: new V(0, 0.92, 0) };
 const menuView = { pos: new V(0, 3.9, 5.9), look: new V(0, 0.7, 0) };
-const milk = new THREE.Color('#fff0c6');
 // Seen from above, a tall dish looks set back on its board, so the finished one stands a little towards the player.
 const servedForward = 0.6;
-function brown(material: THREE.MeshLambertMaterial, amount: number, burn=0) {
-  // Fade the lit dough into the painted glaze as the heat rises.
-  material.color.copy(milk).multiplyScalar(1 - amount);
-  material.emissive.setScalar(amount);
-  material.userData.burn.value=burn;
-}
+/** Size of the carrot in the soup against the one on the board. */
+const CHUNK = 0.6;
 /** Salt clumps: how many can fall at once, grains in each, and the broth they melt into. */
+const FLAKES = 40;
 const SALT_CLUMPS = 6, SALT_GRAINS = 12, BROTH_TOP = 1.18, SALT_FALL = 9;
 const shakerStand = new V(SHAKER.home.x, 0, 0.35);
 const BOWL_TONES = ['#9e4823','#b0552a','#bf642e','#da8340'].map(rgb);
-const BROTH_TONES = ['#cc4913','#e86513','#f7881e','#ffab35','#ffcb56'].map(rgb);
+const THIN_MILK = new THREE.Color('#eef0ee'), RICH_MILK = new THREE.Color('#fff6e2');
 const here = (object: THREE.Object3D, x: number, y: number, z: number) => {
   object.position.set(x, y, z);
   return object;
@@ -38,7 +49,8 @@ export class RestaurantScene extends KitchenScene {
   private readonly tip = new V();
   private readonly axis = new V();
   // Shared textures, declared before the fields that fill them (class fields are defined in order).
-  private brothMap: THREE.CanvasTexture | null = null;
+  private soupMap: THREE.CanvasTexture | null = null;
+  private readonly swell = this.own(soupSwell());
   private bowlGlaze: THREE.CanvasTexture | null = null;
   private readonly boardTop = this.board();
   private readonly stacked = window.matchMedia('(max-width:640px) and (orientation:portrait)');
@@ -50,31 +62,34 @@ export class RestaurantScene extends KitchenScene {
   }));
   private readonly jug = this.buildJug();
   private readonly stream = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.082, 0.068, 1, 10)), this.own(new THREE.MeshBasicMaterial({ color: '#fffdf2' })));
-  private readonly baseCrust=this.own(paintCrust());
-  private readonly crust=this.own(paintCrust());
-  private readonly dough=this.own(paintCrust());
-  private readonly drawScore=scoreMaps(this.baseCrust,this.dough,this.crust);
   private readonly line=new THREE.Line(this.own(new THREE.BufferGeometry().setFromPoints([new V(),new V()])),this.own(new THREE.LineBasicMaterial({color:'#fff9a6',depthTest:false,transparent:true})));
-  private readonly loaf = this.bread();
+  private readonly bread = this.own(new KitchenBread());
+  private readonly loaf = this.bread.loaf(this.pbrMaterial({ reflect: 0.5 }));
   private readonly oven = this.brickOven();
   private readonly pot = this.buildPot();
   private readonly spoon = this.buildSpoon();
-  // Plain stock before the vegetables go in: one soft gloss ring, no specks.
-  private readonly stock = this.own(smoothTexture(256,256,(x,y,o)=>{
-    const r=Math.hypot(x+0.5-128,y+0.5-128)/4;
-    mixInto(o,rgb('#e7b667'),rgb('#edbf72'),smoothFbm2D(x/40,y/40,445,3)*1.4-0.2);
-    const ring=1-smoothstep(0.25,1.1,Math.abs(r+Math.sin(x/4*0.32)-23));
-    mixInto(o,[o.r,o.g,o.b],rgb('#fff4bd'),ring*0.85);
-    mixInto(o,[o.r,o.g,o.b],rgb('#b97536'),smoothstep(29,31,r));
-  }));
-  private readonly soup = this.broth();
+  private readonly soup = this.milkySoup();
   private readonly bowls=[this.bowl(-1),this.bowl(1)];
-  private readonly served=this.broth();
-  private readonly platedLoaf=this.bread();
+  private readonly served=this.milkySoup();
+  private readonly platedLoaf=this.bread.loaf(this.pbrMaterial({ reflect: 0.5 }));
   private readonly peel=this.block(3.06,0.1,2.06,this.pbrMaterial({map:this.woodTile(['#a95c27','#bd7134','#d28641'],14),roughness:0.66}));
   private readonly breadPlate = this.board();
   private readonly soupPlate = this.board();
   private readonly shaker = this.buildShaker();
+  // Grilled fish. One fish goes from the board over the fire to its platter.
+  private readonly kit: KitchenKit = {
+    own: (o) => this.own(o), pbr: (o) => this.pbrMaterial(o),
+    turned: (outline, material, parts) => this.turned(outline, material, parts), ring: (...o) => this.ringShape(...o),
+  };
+  private readonly fish = this.own(new KitchenFish(this.pbrMaterial({ reflect: 0.32 }), this.pbrMaterial({ color: '#17151a', roughness: 0.16, reflect: 0.7 }), GRATE.bar,
+    this.pbrMaterial({ color: '#ffffff', roughness: 0.28, reflect: 0.6 })));
+  private readonly basket = new FireBasket(this.kit);
+  private readonly slice = fishSlice(this.kit, this.basket.grip(0.95));
+  private readonly platter = fishPlatter(this.kit);
+  private readonly fishPlate = this.board();
+  private readonly flakes = this.scaleFlakes();
+  private flaked: { from: Cooking | null; scrapes: number; next: number } = { from: null, scrapes: 0, next: 0 };
+  private readonly flying = Array.from({ length: FLAKES }, () => ({ age: 9, x: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0 }));
   private readonly salt = this.saltGrains();
   private readonly grain = new THREE.Object3D();
 
@@ -82,10 +97,8 @@ export class RestaurantScene extends KitchenScene {
     super(host);
     this.puddle.rotation.x = -Math.PI/2;
     this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, this.peel, this.shaker);
-    const baked = this.platedLoaf;
-    brown(baked.material, 1);
-    this.breadPlate.add(this.food(0.2, baked));
-    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#fff0d2',roughness:0.3,reflect:0.45}),48);
+    this.breadPlate.add(this.food(0.2, this.platedLoaf));
+    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#e4dfd3',roughness:0.24,reflect:0.45}),64);
     const stripe = this.ringShape(1.17, 0.035, this.pbrMaterial({color:'#3876a8',roughness:0.28,reflect:0.45}));
     stripe.rotation.x = Math.PI / 2;
     const rim = stripe.clone();
@@ -93,14 +106,18 @@ export class RestaurantScene extends KitchenScene {
     const served = this.served;
     served.scale.setScalar(1.105);
     this.soupPlate.add(this.food(boardSurface, bowl, here(stripe,0,0.75,0), here(rim,0,0.62,0), here(served,0,0.86,0)));
-    this.scene.add(this.breadPlate, this.soupPlate);
+    this.fishPlate.add(this.food(boardSurface, this.platter));
+    this.bench.add(this.basket.group, this.slice);
+    this.platter.add(this.fish.group);
+    this.scene.add(this.breadPlate, this.soupPlate, this.fishPlate);
     this.solid(this.scene);
     this.stream.castShadow = false;
     this.line.frustumCulled=false;
     this.line.renderOrder=12;
     this.bench.add(this.line);
     // Added after solid(): the falling salt throws no shadow.
-    this.bench.add(this.salt);
+    this.bench.add(this.salt, this.flakes);
+    this.basket.group.traverse((o) => { if (o.userData.airy) o.castShadow = o.receiveShadow = false; });
   }
 
   /** A turned cream-and-terracotta salt shaker on a cork foot, with a pierced metal cap. It turns about its middle. */
@@ -141,6 +158,43 @@ export class RestaurantScene extends KitchenScene {
     return here(pivot, shakerStand.x, SHAKER.pivot, shakerStand.z);
   }
 
+  /** Loose scales: a few thin, pearly petals that fly off under the knife. */
+  private scaleFlakes() {
+    const petal = this.own(new THREE.CircleGeometry(0.05, 10, 0, Math.PI));
+    const flakes = this.own(new THREE.InstancedMesh(petal, this.pbrMaterial({ color: '#f4f6f4', roughness: 0.2, metalness: 0.1, reflect: 0.9, side: THREE.DoubleSide }), FLAKES));
+    flakes.frustumCulled = false;
+    flakes.castShadow = flakes.receiveShadow = false;
+    return flakes;
+  }
+  private showFlakes(s: Cooking, dt: number) {
+    const { flaked, flying, grain: g } = this;
+    if (flaked.from !== s) this.flaked = { from: s, scrapes: s.scrapes.length, next: 0 };
+    else for (; flaked.scrapes < s.scrapes.length; flaked.scrapes++) {
+      const { a, b } = s.scrapes[flaked.scrapes], long = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      if (this.calm) continue;
+      for (let i = 0; i < (long > 1 ? 9 : 2); i++) {
+        const n = flaked.next++, r = (k: number) => hash2(n, k, 361) - 0.5, t = r(1) + 0.5;
+        flying[n % FLAKES] = { age: 0, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t + r(2) * 0.3, vx: (b.x - a.x) / long * 1.1 + r(3) * 1.3, vy: 1.5 + r(4) * 1.1, vz: (b.z - a.z) / long * 0.7 + r(5) * 1.5, spin: r(6) * 22 };
+      }
+    }
+    let seen = 0;
+    flying.forEach((f, i) => {
+      f.age += dt;
+      const t = f.age, y = 0.24 + this.fish.thick * 2 + f.vy * t - 4 * t * t;
+      g.scale.setScalar(0);
+      if (y > 0.2 && t < 1) {
+        g.position.set(f.x + f.vx * t, y, f.z + f.vz * t);
+        g.rotation.set(f.spin * t, i, f.spin * t * 0.6);
+        g.scale.setScalar(1);
+        seen++;
+      }
+      g.updateMatrix();
+      this.flakes.setMatrixAt(i, g.matrix);
+    });
+    this.flakes.instanceMatrix.needsUpdate = true;
+    this.flakes.visible = seen > 0;
+  }
+
   /** A pool of small cubic grains, a few clumps' worth, drawn in one call. */
   private saltGrains() {
     const material = this.toonMaterial({ color: '#ffffff', glow: '#3c4048' });
@@ -156,7 +210,8 @@ export class RestaurantScene extends KitchenScene {
   /** Each clump falls straight down from the holes in a loose handful and is gone the moment it reaches the broth. */
   private showSalt(s: Cooking) {
     const grains = this.salt, g = this.grain;
-    const clumps = s.phase === 'season' ? s.saltBursts.slice(-SALT_CLUMPS) : [];
+    const floor = s.phase === 'salt' ? 0.2 + this.fish.thick * 1.7 : BROTH_TOP;
+    const clumps = s.seasoning ? s.saltBursts.slice(-SALT_CLUMPS) : [];
     if (!clumps.length && !grains.visible) return;
     let seen = 0;
     for (let c = 0; c < SALT_CLUMPS; c++) {
@@ -167,7 +222,7 @@ export class RestaurantScene extends KitchenScene {
         if (b) {
           const t = b.age, h = (n: number) => hash2(b.id, i, n) - 0.5;
           const y = b.y - (0.55 + 0.4 * (h(3) + 0.5)) * t - 0.5 * SALT_FALL * t * t;
-          if (y > BROTH_TOP) {
+          if (y > floor) {
             g.position.set(b.x + h(1) * 0.1 + h(4) * 0.32 * t, y + h(2) * 0.08, h(5) * 0.1 + h(6) * 0.28 * t);
             g.rotation.set(h(7) * 3 + t * 6 * h(8), h(9) * 3, h(10) * 3 + t * 5);
             g.scale.setScalar(0.75 + 0.5 * (h(11) + 0.5));
@@ -233,42 +288,6 @@ export class RestaurantScene extends KitchenScene {
     return here(heap,0,0.2,0);
   }
 
-  /** A domed loaf with freehand scores that follow the crust instead of floating above it. */
-  private bread() {
-    const geo = new THREE.SphereGeometry(1, 56, 28);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      crustUV(geo, i, pos.getX(i), y, pos.getZ(i));
-      pos.setXYZ(i, 1.42 * pos.getX(i), 0.26 + y * (y < 0 ? 0.26 : 0.83), 0.9 * pos.getZ(i));
-    }
-    geo.computeVertexNormals();
-    const loaf = this.smooth(geo, p => p.y, '#b57745', '#fff7d7');
-    // Colour burn in approximate display space, using the existing crust sample.
-    const burn = loaf.material.userData.burn = {value:0};
-    loaf.material.onBeforeCompile = shader => {
-      shader.uniforms.uBurn = burn;
-      shader.fragmentShader = 'uniform float uBurn;\n' + shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        if (uBurn > 0.0) {
-          vec3 crust = sqrt(totalEmissiveRadiance);
-          float heat = smoothstep(0.0, 1.0, uBurn);
-          vec3 blend = mix(vec3(1.0), vec3(0.17, 0.05, 0.08), heat);
-          vec3 toasted = max(vec3(0.0), 1.0 - (1.0 - crust) / blend);
-          // Keep the shadows chestnut instead of clipping to saturated red.
-          toasted = mix(toasted, toasted.r * vec3(0.64, 0.31, 0.14), smoothstep(0.0, 0.58, heat)*0.82);
-          vec3 coal = vec3(0.043, 0.031, 0.037) + crust * vec3(0.105, 0.074, 0.062);
-          vec3 baked = mix(toasted, coal, smoothstep(0.26, 1.0, uBurn));
-          totalEmissiveRadiance = baked * baked;
-        }`
-      );
-    };
-    loaf.material.emissiveMap = this.crust;
-    loaf.material.map=this.dough;
-    return loaf;
-  }
-
   private brickOven() {
     const body = new THREE.Group();
     // One tile per metre: four courses of two bricks, running bond, soft recessed mortar. Everything wraps.
@@ -321,28 +340,16 @@ export class RestaurantScene extends KitchenScene {
     return here(tray,side*2.4,0,0.25);
   }
 
-  private broth() {
+  private milkySoup() {
     const group = new THREE.Group();
-    // A slow swirl of richer and paler stew with soft oily gloss lines; no specks. Painted once, shared by both pots.
-    const broth = this.brothMap ??= this.own(smoothTexture(256,256,(x,y,o)=>{
-      const r = Math.hypot(x+0.5-128,y+0.5-128)/128;
-      const a = Math.atan2(y+0.5-128,x+0.5-128);
-      const curl = Math.sin(r*24+a*3+Math.sin(a*5+r*9));
-      const oil = smoothFbm2D(x/256*14,y/256*14,19,3);
-      rampInto(o,BROTH_TONES,1.8+curl*0.8+(oil-0.5)*1.6-r*0.65);
-      mixInto(o,[o.r,o.g,o.b],rgb('#ffe39a'),smoothstep(0.86,0.99,curl)*smoothstep(0.48,0.62,oil)*0.85);
-      mixInto(o,[o.r,o.g,o.b],rgb('#a83810'),smoothstep(0.9,0.96,r));
-    }));
-    const surface = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.991,0.94,0.16,44)),this.pbrMaterial({map:broth,glowMap:broth,glowStrength:0.4,roughness:0.32,reflect:0.4}));
+    // Painted once, shared by both pots.
+    const map = this.soupMap ??= this.own(paintSoup());
+    const surface = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.991,0.94,0.16,64)),this.pbrMaterial({map,glowMap:map,glowStrength:0.12,bumpMap:this.swell,bumpScale:0.5,roughness:0.26,reflect:0.5}));
     group.add(here(surface,0,-0.08,0));
-    surface.userData.broth=broth;
-    const leafGeo = this.own(new THREE.SphereGeometry(1,12,8));
-    for (let i=0;i<6;i++) {
-      const leaf = new THREE.Mesh(leafGeo,this.pbrMaterial({color:i%2?'#52942a':'#96bf38',roughness:0.45}));
-      leaf.scale.set(0.09,0.056,0.17);
-      leaf.rotation.set(0.28,i*2.4,0.38);
-      group.add(here(leaf,Math.sin(i*2.4)*0.14,0.18,Math.cos(i*2.4)*0.14));
-    }
+    const leaves = herbs(this.pbrMaterial({roughness:0.5,side:THREE.DoubleSide}));
+    this.own(leaves.geometry);
+    this.own(leaves);
+    group.add(leaves);
     return group;
   }
 
@@ -368,22 +375,31 @@ export class RestaurantScene extends KitchenScene {
     }));
     return tex;
   }
-  private pieces: {mesh:THREE.Mesh; part:number; center:THREE.Vector3; width:number; index:number}[]=[];
-  private readonly seams = [0,1,2].map(part=>{
-    const material=this.own(new THREE.LineBasicMaterial({color:part===2?'#ad792d':'#972e0c'}));
+  /** Carrot in the soup. All its pieces cook together. */
+  private readonly cooked = carrotSkin(this.pbrMaterial({roughness:0.3,reflect:0.4}));
+  /** `soft` is a piece of carrot once it is in the soup, made when it first gets there. */
+  private readonly glow = this.own(new THREE.MeshBasicMaterial({map:this.own(sunkenGlow()),transparent:true,depthWrite:false}));
+  private readonly disc = this.own(new THREE.PlaneGeometry(2,2).rotateX(-Math.PI/2));
+  private pieces: {mesh:THREE.Mesh; solid:Piece; soft?:{mesh:THREE.Mesh; under:THREE.Mesh; x:number; y:number; z:number}; part:number; center:THREE.Vector3; width:number; index:number}[]=[];
+  private readonly seams = [0,1].map(part=>{
+    const material=this.own(new THREE.LineBasicMaterial({color:part===1?'#ad792d':'#972e0c'}));
     const lines=new THREE.LineSegments(this.own(new THREE.BufferGeometry()),material);
     this.bench.add(lines);
     return lines;
   });
   private stamp = '';
-  private solids=[ [ingredient(false)], [ingredient(false)], [ingredient(true)] ];
-  private processed=[0,0,0];
+  private solids=[ [ingredient(false)], [ingredient(true)] ];
+  private processed=[0,0];
   private demo=false;
   private clearCuts() {
-    for (const {mesh} of this.pieces) { mesh.removeFromParent(); mesh.geometry.dispose(); }
+    for (const {mesh,soft} of this.pieces) {
+      for (const m of soft?[mesh,soft.mesh]:[mesh]) { m.removeFromParent(); m.geometry.dispose(); }
+      soft?.under.removeFromParent();
+    }
     this.pieces=[];
   }
   override dispose() {
+    this.table?.dispose();
     this.clearCuts();
     super.dispose();
   }
@@ -392,10 +408,10 @@ export class RestaurantScene extends KitchenScene {
     if (stamp!==this.stamp) {
       this.clearCuts();
       this.stamp=stamp;
-      const lists=preview?[[-0.69,0,0.62].map(vertical),[-0.4,0.24,0.82].map(vertical),[]]:s.cuts;
+      const lists=preview?[[-0.72,-0.08,0.58].map((x,i)=>({a:{x:x-0.1+i*0.08,z:-0.69},b:{x:x+0.1-i*0.08,z:0.69}})),[]]:s.cuts;
       lists.forEach((list,part)=>{
         if (preview!==this.demo || !list.length || this.processed[part]>list.length) {
-          this.solids[part]=[ingredient(part===2)];
+          this.solids[part]=[ingredient(part===1)];
           this.processed[part]=0;
         }
         while(this.processed[part]<list.length) {
@@ -419,21 +435,21 @@ export class RestaurantScene extends KitchenScene {
         geo.computeBoundingSphere();
         this.solids[part].forEach((piece,index)=>{
           const {geo,center,width}=pieceGeometry(piece);
-          if(part===2) this.butterTint(geo,2.84,0.51,new V(center.x,center.y-0.255,0));
-          const mesh=new THREE.Mesh(geo,part===2?[this.butterMat,this.butterMat]:[this.carrotSkin,this.flesh]);
+          if(part===1) this.butterTint(geo,2.84,0.51,new V(center.x,center.y-0.255,0));
+          const mesh=new THREE.Mesh(geo,part===1?[this.butterMat,this.butterMat]:[this.carrotSkin,this.flesh]);
           mesh.castShadow=true;
-          this.pieces.push({mesh,part,center,width,index});
+          this.pieces.push({mesh,solid:piece,part,center,width,index});
         });
       });
       this.demo=preview;
     }
-    const n=this.solids[0].length+this.solids[1].length;
-    const outer = Math.min(n,Math.max(8,Math.ceil(n*0.65)));
-    const size = Math.min(0.53,4.8/n+0.14);
-    this.pieces.forEach(({mesh,part,center,width,index},i)=>{
+    if (this.pieces.some(p=>p.part===0 && !p.soft) && (!work || !s.slicing)) this.soften();
+    this.cooked.cook(work?s.tender:1);
+    this.pieces.forEach(({mesh,soft,part,center,width,index},i)=>{
       const mid=center.x;
-      const butter=part===2, side=butter?1:0;
+      const butter=part===1, side=butter?1:0;
       mesh.visible=false;
+      if (soft) soft.mesh.visible=soft.under.visible=false;
       if (work && s.slicing) {
         if (part!==s.part) return;
         if(mesh.parent!==this.bench) this.bench.add(mesh);
@@ -451,31 +467,64 @@ export class RestaurantScene extends KitchenScene {
         mesh.visible=true;
         mesh.rotation.set(butter?0:0.35*Math.sin(i),0.22*Math.cos(i*3),butter?0.06*Math.cos(i):0.53+0.32*Math.sin(i*6.7));
         mesh.scale.setScalar(butter?0.32:0.29);
-        const row=butter?0:part===0?-0.19:0.19;
-        here(mesh,mid*0.36+(side?-1:1)*slide*1.16,0.32+0.055*(index%2)+Math.sin(slide*Math.PI)*0.18,row+0.09*Math.cos(i*4));
+        here(mesh,mid*0.36+(side?-1:1)*slide*1.16,0.32+0.055*(index%2)+Math.sin(slide*Math.PI)*0.18,(butter?0.09:0.17)*Math.cos(i*4));
         return;
       }
-      if (butter && (!work || s.phase==='simmer')) return;
       const parent=work?this.soup:this.served;
-      if(mesh.parent!==parent) parent.add(mesh);
-      mesh.visible=true;
-      const a = butter ? index*2.4 : i<outer ? TAU*i/outer : TAU*(i-outer)/(n-outer)+0.34;
-      const r = butter ? 0.28 : i<outer ? 0.72 : 0.37;
-      mesh.scale.setScalar(butter?0.29:size);
-      mesh.scale.x*=Math.min(1,0.95/width);
-      mesh.rotation.set(0.25+0.33*Math.cos(i*7),a,(butter?0:-1.21)+Math.sin(i)*0.34);
-      here(mesh,Math.sin(a)*r,0.04+Math.sin(t*3+i)*0.022,Math.cos(a)*r);
+      if (!soft) {
+        // Butter melts away while the soup is stirred.
+        const left=!work || s.phase==='simmer' ? 0 : s.phase==='stir' ? 1-s.count/2 : 1;
+        if (left<0.03) return;
+        if(mesh.parent!==parent) parent.add(mesh);
+        const a=index*2.4+0.7;
+        mesh.visible=true;
+        mesh.scale.setScalar(0.29*Math.sqrt(left));
+        mesh.rotation.set(0.12*Math.cos(i*7),a,0.12*Math.sin(i));
+        here(mesh,Math.sin(a)*0.34,0.02*left,Math.cos(a)*0.34);
+        return;
+      }
+      const {mesh:chunk,under,x,y,z}=soft;
+      if(chunk.parent!==parent) parent.add(chunk,under);
+      chunk.visible=under.visible=true;
+      here(chunk,x,y+(this.calm?0:Math.sin(t*2+index*1.7)*0.01),z);
     });
   }
 
+  /** Lays the cut carrot out for the soup. It keeps its true size however it was cut. */
+  private soften() {
+    const carrot=this.pieces.filter(p=>p.part===0);
+    const made=carrot.map(({solid})=>softPiece(solid,carrot.length<=16));
+    const seats=floating(made.map(({reach})=>Math.max(reach.x,reach.z)*CHUNK));
+    carrot.forEach((piece,i)=>{
+      const {geo,reach}=made[i];
+      const mesh=new THREE.Mesh(geo,this.cooked.material), under=new THREE.Mesh(this.disc,this.glow);
+      mesh.castShadow=mesh.receiveShadow=true;
+      mesh.scale.setScalar(CHUNK);
+      // Thin slices lean over and show their face; longer pieces lie down.
+      const lean=1.2*(1-smoothstep(0.22,0.6,piece.width));
+      mesh.rotation.set(0.5*Math.sin(i*5.3),i*1.9+0.6,(i%2?1:-1)*(lean+0.16));
+      // Big pieces sit deep; small ones float up, so each still shows as carrot.
+      const half=(lean>0.6?Math.min(reach.x,reach.z)*0.6+0.12:Math.min(reach.y,reach.z))*CHUNK;
+      const y=Math.max(-0.02,0.085-half);
+      under.scale.set(reach.x*CHUNK+0.07,1,Math.max(reach.y,reach.z)*CHUNK+0.07);
+      under.rotation.y=mesh.rotation.y;
+      under.renderOrder=1;
+      here(under,seats[i].x,0.003,seats[i].z);
+      piece.soft={mesh,under,x:seats[i].x,y,z:seats[i].z};
+    });
+  }
+
+  /** Height the knife works at: the top of what is being cut. */
+  private topOf(s:Cooking) { return s.phase==='clean' ? 0.2+this.fish.thick*1.8 : s.slicing?0.63:1.08; }
   cutAt(s:Cooking,x:number,y:number) {
     this.aim(x,y);
-    const pt=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),s.slicing?-0.63:-1.08),this.tip);
+    const pt=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-this.topOf(s)),this.tip);
     if (pt) return {x:pt.x,z:pt.z};
   }
 
   validStroke(s:Cooking,line:Stroke) {
     if (s.slicing) return this.solids[s.part].some(piece=>split(piece,line).length>1);
+    if (s.phase==='clean') return this.fish.touches(line);
     const scale=(p:{x:number;z:number})=>({x:p.x/1.42,z:p.z/0.9});
     return groove(0,0,{a:scale(line.a),b:scale(line.b)})<0.94;
   }
@@ -484,8 +533,9 @@ export class RestaurantScene extends KitchenScene {
     this.aim(x,y);
     if (s.phase==='bake') return this.ray.intersectObject(this.loaf,true).length || this.ray.intersectObject(this.peel).length ? 0 : -1;
     if (s.phase==='add') return this.bowls.findIndex((b,i)=>!s.poured[i] && this.ray.intersectObject(b,true).length>0);
-    if (s.slicing || s.phase==='score') return 0;
-    if (s.phase==='season') {
+    if (s.slicing || s.phase==='score' || s.phase==='clean') return 0;
+    if (s.phase==='grill') return this.ray.intersectObject(this.fish.group,true).length || (this.slice.visible && this.ray.intersectObject(this.slice,true).length) ? 0 : -1;
+    if (s.seasoning) {
       // The shaker is small, so a touch near its middle also takes it.
       const r=this.aim(x,y), c=this.shaker.getWorldPosition(this.tip).project(this.camera);
       const near=Math.hypot(((c.x+1)/2)*r.width+r.left-x,((1-c.y)/2)*r.height+r.top-y);
@@ -510,38 +560,6 @@ export class RestaurantScene extends KitchenScene {
     blade.castShadow=true;
     this.bench.add(blade);
     return blade;
-  }
-
-  private drawn?:Stroke[];
-  private strokes=0;
-  private shapeBread(marks:Stroke[]) {
-    if(this.drawn===marks && this.strokes===marks.length) return;
-    const reset=this.drawn!==marks;
-    if (reset) {
-      this.drawn=marks;
-      this.strokes=0;
-      this.drawScore();
-    }
-    const added=marks.slice(this.strokes);
-    for(const line of added) this.drawScore(line);
-    this.strokes=marks.length;
-    for(const loaf of [this.loaf,this.platedLoaf]) {
-      const geo=loaf.geometry,pos=geo.attributes.position;
-      const original=geo.userData.original ??= pos.clone();
-      for(let i=0;i<pos.count;i++) {
-        const x=original.getX(i),y=original.getY(i),z=original.getZ(i);
-        let rise=reset?0:pos.getY(i)-y;
-        for(const line of added) {
-          const d=groove(x,z,line);
-          if (d<0) rise=Math.min(0,rise,0.68*d);
-          else if (rise>=0) rise=Math.max(rise,0.06*Math.max(0,1-Math.abs(d-0.088)/0.12)*clamp01((y-0.35)*3));
-        }
-        pos.setY(i,y+rise);
-      }
-      pos.needsUpdate=true;
-      geo.computeVertexNormals();
-      geo.computeBoundingSphere();
-    }
   }
 
   point(clientX: number, clientY: number) {
@@ -576,30 +594,117 @@ export class RestaurantScene extends KitchenScene {
     if (before<rest && t>=rest) this.onLand?.(2);
   }
 
+  /** The feast dishes, set up when the first of them is looked at. */
+  private table: FeastTable | null = null;
+  private readonly serving = this.board();
+  private readonly hearth = new THREE.Group();
+  private hearthPeel: THREE.Object3D | null = null;
+  /** How high the pan is held over the stove once it is off the fire. */
+  private panLift = 0;
+  /** Fire on the stove in front of the pot or the pan. */
+  private burner: THREE.Mesh | null = null;
+  private layTable() {
+    // A copy shares its shapes and materials with the original on the bench.
+    const copy = (o: THREE.Object3D) => {
+      const twin = o.clone();
+      twin.visible = true;
+      twin.position.set(0,0,0);
+      twin.rotation.set(0,0,0);
+      return new THREE.Group().add(twin);
+    };
+    const table = this.table = new FeastTable({ ...this.kit, grain: this.bread.grain, jug: () => copy(this.jug), flour: () => copy(this.flour), spoon: () => copy(this.spoon) });
+    this.hearthPeel = here(copy(this.peel),0,0.235,0);
+    this.hearth.add(copy(this.oven), this.hearthPeel);
+    this.scene.add(table.group,this.serving,this.hearth);
+    return table;
+  }
+  /** The point under the pointer at the height the step is worked at. */
+  mealPoint(s:Cooking,x:number,y:number){
+    this.aim(x,y);
+    const grate=s.phase==='grate', high=grate?GRATER.y+.2+(this.table?.group.position.y??0):s.phase==='noodle'?.32:.82;
+    const p=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-high),new V());
+    return p;
+  }
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
-    const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread';
-    const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView :
-      s.slicing ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
+    const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread', grilled = s.dish === 'food_grilled_fish';
+    const roast=work&&!s.ready&&s.phase==='roast';
+    this.hearth.visible=roast;
+    // The pot and the pan stand on the stove, not on the board.
+    const stove=work&&!s.ready&&STOVE_STEPS[s.dish]?.includes(s.phase);
+    this.serving.visible=s.feast&&!roast&&!stove;
+    if(this.burner)this.burner.visible=!!stove;
+    if(this.table)this.table.group.visible=s.feast;
+    if(s.feast){
+      // The last step ends with the dish coming down onto the board, and that is the result.
+      const landing=!preview&&(!work||s.ready);
+      const table=this.table??this.layTable(), {group}=table;
+      this.bench.visible=this.breadPlate.visible=this.soupPlate.visible=this.fishPlate.visible=false;
+      if(this.hand)this.hand.visible=false;
+      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['spread','layer','grate',...PLACED].includes(s.phase)?SHOTS.top:prep,dt);
+      this.serving.position.x=preview&&!this.stacked.matches?-1.32:0;
+      // In, and out again to the front of the oven, where it steams until the next step.
+      const out=!roast?0:s.heating?1-clamp01(s.elapsed*2):s.lifted?smoothstep(0,1,clamp01(s.elapsed*1.5)):1, front=1.8*out;
+      group.position.set(this.serving.position.x,landing?Math.max(0,1-this.shown*4)**2*1.7:0,front);
+      this.hearthPeel!.position.z=front;
+      if(landing){
+        if(this.shown<.25&&this.shown+dt>=.25)this.onLand?.(1);
+        this.shown+=dt;
+      }else this.shown=0;
+      // The food stays rigid. Only its vertical position rebounds.
+      this.panLift+=((s.lifted&&s.phase==='fry'?.45:0)-this.panLift)*Math.min(1,dt*6);
+      if(stove)group.position.y=-.15+this.panLift;
+      // In the oven the food lies on the peel, small enough to go through the mouth with room to spare.
+      group.scale.setScalar(roast?IN_OVEN:1);
+      if(roast)group.position.y=.285-.19*IN_OVEN;
+      if(landing&&this.shown>.25)group.position.y=.11*Math.max(0,Math.sin(Math.min(1,(this.shown-.25)/.22)*Math.PI));
+      table.draw(s,preview,time);
+      this.heat+=((s.heating?.75+.25*s.burn:stove||roast?.36:0)-this.heat)*Math.min(1,dt*6);
+      this.showFire(time);
+      this.fireLight.color.set('#ff9a3c');
+      if(roast)this.fireLight.position.set(0,1.25,-.57);
+      else {this.fireLight.position.set(0,.1,2.3);this.fireLight.intensity*=.35;}
+      if(stove&&!this.burner&&this.flames[1]) {
+        this.burner=this.flames[1].clone();
+        this.scene.add(this.burner);
+      }
+      if(this.burner&&stove) {
+        this.burner.scale.set(1.35,.35+this.heat*.75,1);
+        here(this.burner,0,-.02,1.42);
+      }
+      const cloud=s.lifted?Math.max(0,1-s.elapsed/1.4):0;
+      this.steam(time,s.heating?.5+s.burn:s.lifted?.55+cloud*.9:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,roast&&s.lifted?.75:1.1,front,cloud,this.scene,s.heating?s.burn:0);
+      this.showStars(dt);
+      this.renderer.render(this.scene,this.camera);
+      return;
+    }
+    const shot = preview ? menuView : !work ? served : s.phase === 'bake' ? ovenView : s.phase === 'grill' ? grillView :
+      s.slicing || s.phase === 'clean' ? SHOTS.top : s.phase === 'simmer' ? SHOTS.near : s.phase === 'stir' || s.phase === 'score' ? SHOTS.top : prep;
     this.moveCamera(shot,dt);
     this.seams.forEach((lines,i)=>{lines.visible=work && s.part===i && s.count>0;});
-    if (!bread) {
-      this.drawn=undefined;
+    if (grilled) {
+      if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
+      this.showFish(s,preview,work);
+    }
+    else if (!bread) {
       this.arrange(s,preview,work,time);
     }
     else {
       if (this.pieces.length) { this.clearCuts(); this.stamp=''; }
-      this.shapeBread(preview?sample:s.marks);
-      if (!work) brown(this.platedLoaf.material,preview?1:clamp01(s.heat/GOLD[0]),preview?0:s.burn);
+      this.bread.follow(preview?sample:s.marks);
+      if (!work) this.bread.bake(this.platedLoaf,preview?1:clamp01(s.heat/GOLD[0]),preview?0:s.burn);
     }
     const cloud = bread && s.ready && work ? Math.max(0,1-s.elapsed/1.4):0;
     const hot = work && (s.phase==='stir'||s.phase==='simmer');
-    const smoke = bread && work && s.heating ? s.burn : 0;
-    const steam = preview?0:s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
-    const z = !work ? servedForward : bread ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : 0;
-    const plate = bread ? this.breadPlate : this.soupPlate;
+    const smoke = (bread || grilled) && work && s.heating ? s.burn : 0;
+    const steam = preview?0:grilled && work?(s.laid>0.9?0.28+Math.max(...s.toast)*0.4:s.ready?0.5:0):s.ready?0.52+cloud*0.95:hot?0.4+s.cooked*0.6:0;
+    const z = !work ? servedForward : bread ? (s.ready ? 1.84*(1-s.ovenDepth) : 0.72) : grilled ? GRATE.z : 0;
+    const plate = bread ? this.breadPlate : grilled ? this.fishPlate : this.soupPlate;
     this.bench.visible = work;
     this.breadPlate.visible = !work && bread;
-    this.soupPlate.visible = !work && !bread;
+    this.soupPlate.visible = !work && !bread && !grilled;
+    this.fishPlate.visible = !work && grilled;
+    // The one fish moves between the bench and its platter, so every mode has to set this, not only cooking.
+    this.fish.group.visible = grilled;
     if (this.hand) this.hand.visible = false;
     if (this.scoop) this.scoop.visible = false;
     plate.getObjectByName('food')!.position.z = preview ? 0 : servedForward;
@@ -617,26 +722,80 @@ export class RestaurantScene extends KitchenScene {
         dish.rotation.set(0,0,0);
         plate.position.y = 0;
         plate.rotation.y = this.calm ? 0 : Math.sin(time*0.6)*0.21;
-      } else if (bread) this.showResult(plate,dt);
+      } else if (bread || grilled) this.showResult(plate,dt);
       else this.landBowl(dt);
     }
-    const bowlLift = !bread && mode==='done' ? plate.getObjectByName('food')!.position.y-boardSurface : 0;
-    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
+    const bowlLift = !bread && !grilled && mode==='done' ? plate.getObjectByName('food')!.position.y-boardSurface : 0;
+    this.steam(time,smoke>0?smoke*2.6:steam,1,bread?1.04:grilled?(work?1.35:0.75):1.46+bowlLift,z,cloud+smoke*0.7,this.scene,smoke);
     this.showStars(dt);
+    this.cooked.level(work?this.soup:this.served);
     this.renderer.render(this.scene,this.camera);
+  }
+
+  /** Puts the fish on the board, over the fire or on its platter, looking as far along as the cook has got. */
+  private showFish(s: Cooking, preview: boolean, work: boolean) {
+    const { fish } = this;
+    fish.become(s.picks.fish ?? 'silver_crucian');
+    const home = work ? this.bench : this.platter;
+    if (fish.group.parent !== home) home.add(fish.group);
+    if (preview) fish.example();
+    else {
+      fish.follow(s);
+      // The side that starts out lowest meets the fire first.
+      fish.toast(s.toast[1], s.toast[0]);
+    }
+    if (!work) {
+      fish.group.rotation.set(0, 0, 0);
+      here(fish.group, -0.04, 0.05 + fish.thick, -0.08);
+      return;
+    }
+    if (s.phase !== 'grill') {
+      fish.group.rotation.set(0, 0, 0);
+      here(fish.group, 0, 0.19 + fish.thick, 0);
+      return;
+    }
+    // Over the grate: laid down, thrown over once, and lifted off turned back again.
+    const part = s.turned % 1, over = Math.floor(s.turned) + smoothstep(0.14, 0.86, part);
+    const laid = smoothstep(0, 1, s.laid), hop = this.calm ? 0 : Math.sin(Math.PI * clamp01((part - 0.05) / 0.9));
+    const up = (1 - laid) * (s.ready ? 0.5 : 0.8) + (s.ready ? 0 : hop * 0.8);
+    // Edge-on it stands taller than it is thick, so it keeps clear of the bars while turning.
+    const clear = s.ready ? 0.3 * Math.sin(Math.PI * part) : 0;
+    fish.group.rotation.set(-Math.PI * over, 0, 0);
+    here(fish.group, 0, GRATE.top + fish.thick * 0.96 + up + clear, GRATE.z);
+
+    const { slice } = this;
+    const flipping = s.side === 1 && !s.ready && part > 0;
+    const away = s.laid < 1 ? 0 : flipping ? smoothstep(0.5, 0.95, part) : 1;
+    slice.visible = away < 1;
+    if (!slice.visible) return;
+    if (flipping) {
+      // Under the fish until it tips over, then back to the cook.
+      slice.rotation.set(-Math.PI * Math.min(over, 0.55), 0, 0);
+      const lean = -slice.rotation.x, low = fish.thick * 1.05;
+      here(slice, 0, fish.group.position.y - Math.cos(lean) * low, GRATE.z + Math.sin(lean) * low + away * 2.6);
+    } else {
+      slice.rotation.set(0, 0, 0);
+      const slide = smoothstep(0.72, 1, s.laid);
+      here(slice, 0, GRATE.top + 0.03 + up, GRATE.z + (s.ready ? 0 : slide * 2.4));
+    }
   }
 
   private animate(s: Cooking, t: number, dt: number) {
     const p = s.phase, press = Math.sin(Math.PI*s.pulse);
     const bread = s.dish === 'food_milk_bread', bake = p === 'bake';
     const adding = p==='add';
+    const grill = p === 'grill', wood = WOODS[s.picks.wood ?? 'pine_log'];
     const stove = adding || p==='season' || p==='stir' || p==='simmer';
     const browning = bake ? clamp01(s.heat/GOLD[0]) : s.ready ? 1 : clamp01(s.cooked*1.55);
-    this.heat += ((bake || stove ? 0.32 + browning*0.65 : 0) - this.heat)*Math.min(1,dt*9);
+    this.heat += ((bake || stove || grill ? 0.32 + browning*0.65 : 0) - this.heat)*Math.min(1,dt*9);
     this.showFire(t);
     const flame=this.flames[1];
     if (flame) {
-      if (bake) {
+      if (grill) {
+        // The basket burns with its own flames.
+        flame.visible=false;
+        this.basket.kindle(flame);
+      } else if (bake) {
         flame.visible=true;
         flame.position.set(0,0.34,-0.71);
         flame.scale.set(1.84,1.58+browning*0.94,1);
@@ -645,17 +804,25 @@ export class RestaurantScene extends KitchenScene {
         flame.scale.x=1;
       }
     }
-    this.fireLight.position.set(0,bake?1.25:-0.35,bake?-0.57:2.3);
-    this.boardTop.visible=!stove && !bake;
+    this.fireLight.color.set(grill ? wood.fire : '#ff9a3c');
+    this.basket.group.visible=grill;
+    if (!grill) this.slice.visible=false;
+    else this.basket.burn(s.picks.wood ?? 'pine_log',this.heat,t,this.calm);
+    if (s.dish==='food_grilled_fish') this.showFlakes(s,dt);
+    else this.flakes.visible=false;
+    if (grill) this.fireLight.position.set(0,0.72,GRATE.z+0.75);
+    else this.fireLight.position.set(0,bake?1.25:-0.35,bake?-0.57:2.3);
+    this.boardTop.visible=!stove && !bake && !grill;
     this.oven.visible=bake;
     this.pot.visible=this.soup.visible=stove;
     this.pot.position.y=s.ready && stove ? 0.23*clamp01(s.elapsed*2):0;
     this.soup.position.y=1.16+this.pot.position.y;
     this.soup.rotation.y=s.angle*0.85+t*0.15;
-    this.soup.children.slice(1,7).forEach(m=>m.visible=!adding);
+    this.soup.getObjectByName('herbs')!.visible=!adding && p!=='season';
     const surface=this.soup.children[0] as THREE.Mesh<THREE.CylinderGeometry,THREE.MeshStandardMaterial>;
-    surface.material.map=surface.material.emissiveMap=adding && !s.poured[0] && !(s.pouring===0 && s.progress>0.6) ? this.stock : surface.userData.broth;
-    this.shaker.visible=p==='season';
+    // Thin at first; butter and carrot make it richer.
+    surface.material.color.copy(THIN_MILK).lerp(RICH_MILK,s.tender);
+    this.shaker.visible=s.seasoning;
     if (this.shaker.visible) {
       const lift=clamp01(s.shaker.y/1.55);
       const kick=this.calm?0:s.shakerKick;
@@ -699,12 +866,13 @@ export class RestaurantScene extends KitchenScene {
     this.peel.visible=bake;
     here(this.peel,0,0.235,shift);
     this.loaf.scale.set(0.8+0.2*knead+squeeze,(0.54+0.46*knead-squeeze)*(bake?0.82+browning*0.25:1),1+squeeze*0.5);
-    brown(this.loaf.material,bake?browning:0,bake?s.burn:0);
+    this.bread.bake(this.loaf,bake?browning:0,bake?s.burn:0);
     this.line.visible=!!s.guide;
     if(s.guide) {
       const {a,b}=s.guide;
-      this.line.geometry.attributes.position.setXYZ(0,a.x,s.slicing?0.63:1.08,a.z);
-      this.line.geometry.attributes.position.setXYZ(1,b.x,s.slicing?0.63:1.08,b.z);
+      const top=this.topOf(s);
+      this.line.geometry.attributes.position.setXYZ(0,a.x,top,a.z);
+      this.line.geometry.attributes.position.setXYZ(1,b.x,top,b.z);
       this.line.geometry.attributes.position.needsUpdate=true;
     }
     if (this.knife) {
@@ -712,23 +880,29 @@ export class RestaurantScene extends KitchenScene {
       if (!this.blade) this.blade=this.makeBlade(this.knife);
     }
     if (this.blade) {
-      this.blade.visible=s.slicing || p==='score';
-      const y=p==='score'?1.32:0.99;
+      const clean=p==='clean';
+      this.blade.visible=s.slicing || p==='score' || clean;
+      // Scraping keeps the knife on the skin; scoring lifts it between strokes.
+      const y=p==='score'?1.32:clean?this.topOf(s)+(s.scraping?0.05:0.3):0.99;
       const {x,z}=s.cursor;
       const yaw=s.guide?Math.atan2(s.guide.a.x-x,s.guide.a.z-z):0;
       const angle=yaw>Math.PI/2?yaw-Math.PI:yaw< -Math.PI/2?yaw+Math.PI:yaw;
-      here(this.blade,x,y-press*(y-(s.slicing?0.29:0.92)),z);
+      here(this.blade,x,y-press*(y-(s.slicing?0.29:clean?this.topOf(s)-0.02:0.92)),z);
       this.blade.rotation.set(Math.PI/2-0.12,angle,0,'YXZ');
       this.blade.rotateY(-0.89);
       this.blade.scale.setScalar(Math.max(0.42,Math.min(0.71,(2.08-z)/2.45)));
     }
-    if (this.hand && !s.locked && !s.drag && !s.count && !s.slicing && !cookingHeat(p) && p!=='score') {
+    if (this.hand && !s.locked && !s.drag && !s.count && !s.slicing && !cookingHeat(p) && p!=='score' && !(p==='clean' && s.scaled)) {
       this.hand.visible=true;
       this.hand.quaternion.copy(this.camera.quaternion);
       const wave=this.calm?0:Math.sin(t*5)*0.08;
-      if (p==='pour' || adding) here(this.hand,-2.4+Math.max(0,Math.sin(t*3))*0.41,(adding?0.63:1.25)+wave,0.45);
+      if (s.scraping) {
+        this.hand.visible=!s.scrapes.length;
+        here(this.hand,SCALES.x+(this.calm?0:Math.cos(t*2.6)*0.7),1.02,0.3);
+      }
+      else if (p==='pour' || adding) here(this.hand,-2.4+Math.max(0,Math.sin(t*3))*0.41,(adding?0.63:1.25)+wave,0.45);
       else if (p==='stir') here(this.hand,Math.cos(t*2.6)*0.61,1.38,Math.sin(t*2.6)*0.61);
-      else if (p==='season') {
+      else if (s.seasoning) {
         this.hand.visible=!s.shakerHeld && !s.sprinkles;
         here(this.hand,shakerStand.x-Math.max(0,Math.sin(t*3))*0.41,1.05+wave,shakerStand.z+0.2);
       }

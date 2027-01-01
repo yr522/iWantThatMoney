@@ -9,7 +9,7 @@ import { LEDGER_ASSET_DIR, ledgerRootStyle, useLedgerBook, wait } from './useLed
 
 /**
  * 생활 면허첩 UI.
- * Left page: Concept 3 (Cartographer's Almanac) 2x2 engraved medallion grid.
+ * Left page: Concept 3 (Cartographer's Almanac) 3x2 engraved medallion grid.
  * Right page: Concept 5 (Sun-Guild Diploma) top perk boxes + 7-step vertical seal ladder.
  * Reuses the quest ledger 3D book shell (useLedgerBook + ql-* classes).
  * Own styles are scoped under .ll-root in styles/life-license.css.
@@ -62,6 +62,7 @@ function getSkillPerks(skill: LifeSkillId, level: number): PerkItem[] {
         { label: '비단잉어', value: pct1(bestCatchChance(level)) },
       ];
     case 'ranching':
+    case 'cooking':
       return [{ label: '레벨 효과', value: '준비 중' }];
   }
 }
@@ -198,7 +199,7 @@ export const LifeLicenseModal: React.FC<Props> = ({ profile, initialSkill, onClo
           </div>
 
           <div className="ql-hinge" ref={hingeRef}>
-            {/* ── Left page: Concept 3 — 2x2 engraved medallion grid ── */}
+            {/* ── Left page: Concept 3 — 3x2 engraved medallion grid ── */}
             <div className="ql-left ql-leaf" inert={!stage.ready}>
               <div className="ql-paper ll-overview">
                 <header className="ll-overview-head">

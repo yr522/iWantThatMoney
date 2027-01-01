@@ -2,10 +2,10 @@
  * Stored pets (docs/40-pets.md). Taming happens over the plaza connection (wildPets.ts decides whether it counts);
  * renaming and letting a pet go are API writes of the tab that is playing.
  */
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_FULLNESS_INITIAL, PET_FULLNESS_MAX, PET_SPECIES, feedPetState, petFoodOf,
-  petFoodSpendPatch, sanitizePetName,
+  petFoodSpendPatch, pickPetTemperament, sanitizePetName, strokePetState, walkPetState,
   type OwnedPet, type PetColorId, type PetFoodKind, type PetSpeciesId,
 } from '@moratorium/shared';
 import { ApiError, type Character, type Tx } from './accounts.js';
@@ -18,7 +18,8 @@ type Row = typeof characterPets.$inferSelect;
 
 const toPet = (r: Row): OwnedPet => ({
   id: r.id, species: r.species, color: r.color, name: r.name, tamedAt: r.tamedAt.getTime(),
-  fullness: r.fullness, fullnessAt: r.fullnessAt.getTime(), bondLevel: r.bondLevel, bondExp: r.bondExp, rev: r.rev,
+  fullness: r.fullness, fullnessAt: r.fullnessAt.getTime(), bondLevel: r.bondLevel, bondExp: r.bondExp,
+  temperament: r.temperament, strokedAt: r.strokedAt?.getTime() ?? 0, rev: r.rev,
 });
 
 const noPet = () => new ApiError(404, 'no_pet', '이 펫은 이미 곁에 없어요.');
@@ -29,18 +30,18 @@ export async function getPetsOf(db: Reader, characterId: string): Promise<OwnedP
     .select()
     .from(characterPets)
     .where(eq(characterPets.characterId, characterId))
-    .orderBy(characterPets.tamedAt)
+    .orderBy(desc(characterPets.following), characterPets.tamedAt, characterPets.id)
     .limit(MAX_OWNED_PETS);
   return rows.map(toPet);
 }
 
 /**
  * Stores a newly tamed pet for the character playing in `playId`. null when that is no longer so (deleted, replaced
- * by another tab) or the character already keeps one: the row is locked first, and the unique key decides between
- * two tames racing on two sockets, so neither a late tame nor a double one can ever be stored.
+ * by another tab) or all slots are full. The character lock serializes slot selection. Its temperament is rolled here,
+ * once the taming counts, so no wild pet ever gives it away.
  */
 export function insertTamedPet(
-  db: Database, characterId: string, playId: string, pet: { species: PetSpeciesId; color: PetColorId; name?: string },
+  db: Database, characterId: string, playId: string, pet: { species: PetSpeciesId; color: PetColorId; name?: string }, rng: () => number = Math.random,
 ): Promise<OwnedPet | null> {
   const name = sanitizePetName(pet.name, PET_SPECIES[pet.species].defaultName);
   return db.transaction(async (tx) => {
@@ -51,13 +52,30 @@ export function insertTamedPet(
       .where(and(eq(characters.id, characterId), isNotNull(characters.accountId), eq(characters.activePlayId, playId)))
       .for('no key update');
     if (!owner) return null;
+    const occupied = await tx.select({ slot: characterPets.slot }).from(characterPets)
+      .where(eq(characterPets.characterId, characterId));
+    let slot = 0;
+    while (occupied.some((p) => p.slot === slot)) slot++;
+    if (slot >= MAX_OWNED_PETS) return null;
+    const now = new Date();
     const [row] = await tx
       .insert(characterPets)
       // Set here, not left to the column defaults, so a new pet always starts the same way as shared/pets.ts says.
-      .values({ characterId, species: pet.species, color: pet.color, name, fullness: PET_FULLNESS_INITIAL, fullnessAt: new Date(), bondLevel: 1, bondExp: 0, rev: 0 })
-      .onConflictDoNothing({ target: characterPets.characterId })
+      .values({ characterId, slot, following: occupied.length === 0, species: pet.species, color: pet.color, name, fullness: PET_FULLNESS_INITIAL, fullnessAt: now, bondLevel: 1, bondExp: 0, temperament: pickPetTemperament(rng), strokedAt: now, rev: 0 })
+      .onConflictDoNothing()
       .returning();
     return row ? toPet(row) : null;
+  });
+}
+
+export function followOwnedPet(db: Database, token: string | undefined, req: { playId: string; petId: string }) {
+  return withActivePlay(db, token, req.playId, async (tx, character) => {
+    const rows = await tx.update(characterPets)
+      .set({ following: sql`${characterPets.id} = ${req.petId}::uuid`, rev: sql`${characterPets.rev} + 1` })
+      .where(eq(characterPets.characterId, character.id))
+      .returning({ id: characterPets.id });
+    if (!rows.some((p) => p.id === req.petId)) throw noPet();
+    return { characterId: character.id, pets: await getPetsOf(tx, character.id) };
   });
 }
 
@@ -80,14 +98,52 @@ export function renameOwnedPet(
 /** Lets the pet go back to the woods. Gone for good; the slot is free for a new one. */
 export function releaseOwnedPet(
   db: Database, token: string | undefined, req: { playId: string; petId: string },
-): Promise<{ characterId: string }> {
+): Promise<{ characterId: string; pets: OwnedPet[] }> {
   return withActivePlay(db, token, req.playId, async (tx, character) => {
     const gone = await tx
       .delete(characterPets)
       .where(and(eq(characterPets.id, req.petId), eq(characterPets.characterId, character.id)))
       .returning({ id: characterPets.id });
     if (!gone.length) throw noPet();
-    return { characterId: character.id };
+    const pets = await getPetsOf(tx, character.id);
+    if (pets.length) await tx.update(characterPets).set({ following: true }).where(eq(characterPets.id, pets[0].id));
+    return { characterId: character.id, pets };
+  });
+}
+
+const notCompanion = () => new ApiError(409, 'pet_not_following', '동행 중인 펫만 쓰다듬을 수 있어요.');
+const strokedAlready = () => new ApiError(409, 'pet_stroked', '조금 전에 쓰다듬었어요. 나중에 다시 쓰다듬어 주세요.');
+
+/**
+ * Strokes the character's own following pet, at most once per PET_STROKE_COOLDOWN_MS. The pet's row is locked, so two
+ * requests at once count one; a repeat whose answer got lost is refused by the cooldown and gives nothing twice.
+ */
+export function strokeOwnedPet(
+  db: Database, token: string | undefined, req: { playId: string; petId: string }, nowMs = Date.now(),
+): Promise<{ characterId: string; pet: OwnedPet; bondGained: number; leveledUp: boolean }> {
+  return withActivePlay(db, token, req.playId, async (tx, character) => {
+    const [row] = await tx.select().from(characterPets)
+      .where(and(eq(characterPets.id, req.petId), eq(characterPets.characterId, character.id))).for('update');
+    if (!row) throw noPet();
+    if ((await getPetsOf(tx, character.id))[0]?.id !== row.id) throw notCompanion();
+    const out = strokePetState(toPet(row), nowMs);
+    if (!out) throw strokedAlready();
+    const { bondLevel, bondExp, rev } = out.pet;
+    const [saved] = await tx.update(characterPets).set({ bondLevel, bondExp, rev, strokedAt: new Date(nowMs) })
+      .where(eq(characterPets.id, row.id)).returning();
+    return { characterId: character.id, pet: toPet(saved), bondGained: out.bondGained, leveledUp: out.leveledUp };
+  });
+}
+
+/** Bond EXP a pet earned by walking with its owner (timid pets, counted by the plaza). null when the pet is gone. */
+export function addWalkedPetBond(db: Database, characterId: string, petId: string, gain: number): Promise<OwnedPet | null> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(characterPets)
+      .where(and(eq(characterPets.id, petId), eq(characterPets.characterId, characterId))).for('update');
+    if (!row) return null;
+    const { bondLevel, bondExp, rev } = walkPetState(toPet(row), gain);
+    const [saved] = await tx.update(characterPets).set({ bondLevel, bondExp, rev }).where(eq(characterPets.id, row.id)).returning();
+    return toPet(saved);
   });
 }
 

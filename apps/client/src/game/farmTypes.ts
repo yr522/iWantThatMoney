@@ -79,6 +79,7 @@ export interface FarmBackend {
 
 /** What the scene owner (App) gives Field25DScene for the farm. `remote` is absent in the public/solo demo. */
 export interface FarmHost {
+  onSuccess?:(action:FarmActionName,qty:number)=>void;
   remote?: FarmBackend;
   /** Asked before anything is done here; says why when it is not allowed. */
   mayAct?: () => boolean;

@@ -71,6 +71,7 @@ export interface FarmOutcome {
 }
 
 export interface OnlineStart {
+  questClockOffset?: number;
   session: OnlineSession;
   profile: CharacterProfile;
   quests?: QuestState;
@@ -209,7 +210,8 @@ export class OnlineSession implements ArtServer {
   }
 
   private static async takeOver(upgrade: (p: CharacterProfile) => CharacterProfile): Promise<OnlineStart> {
-    const started = await api<{ playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[]; gm?: boolean }>('/api/play/start', {});
+    const started = await api<{ serverTime?: number; playId: string; offlineSec: number; character: ServerCharacter; letters: Letter[]; gm?: boolean }>('/api/play/start', {});
+    const questClockOffset = started.serverTime ? started.serverTime - Date.now() : 0;
     const { playId } = started;
     let { character, letters } = started;
     // Read before a resumed save may stand in for the character below; only the server changes it.
@@ -255,7 +257,7 @@ export class OnlineSession implements ArtServer {
     session.gm = started.gm === true;
     // quests may still hang on the profile of a resumed save
     const { quests: _quests, ...profile } = character.profile as CharacterProfile & { quests?: QuestState };
-    return { session, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices, classReselectPending };
+    return { session, questClockOffset, profile: upgrade({ ...profile, letters }), quests: character.quests, offlineSec, notices, classReselectPending };
   }
 
   /** A tab that was taken over must not write over the notes of the tab that replaced it. */
@@ -528,6 +530,19 @@ export class OnlineSession implements ArtServer {
       if (pet === undefined) throw new Error('invalid pet');
       return { version: r.version, result: { pet, gained: r.gained, bondGained: r.bondGained, leveledUp: r.leveledUp, foodId: r.foodId } };
     });
+  }
+
+  /** The following pet was stroked. Refused (409 pet_stroked) until two hours after the last time. */
+  async strokePet(petId: string): Promise<{ pet: OwnedPet; bondGained: number; leveledUp: boolean }> {
+    const r = await api<{ pet: unknown; bondGained: number; leveledUp: boolean }>('/api/pet/stroke', { playId: this.playId, petId }, 20_000);
+    const [pet] = sanitizeOwnedPets([r.pet]);
+    if (!pet) throw new Error('invalid pet');
+    return { pet, bondGained: r.bondGained, leveledUp: r.leveledUp };
+  }
+
+  async followPet(petId: string): Promise<OwnedPet[]> {
+    const result = await api<{ pets: OwnedPet[] }>('/api/pet/follow', { playId: this.playId, petId }, 20_000);
+    return sanitizeOwnedPets(result.pets);
   }
 
   /** Lets the kept pet go for good. */

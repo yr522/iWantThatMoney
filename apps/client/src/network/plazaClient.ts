@@ -98,9 +98,9 @@ export interface PlazaClientCallbacks {
    * Our own pet as stored when the server let us in (welcome): the whole truth after a reconnect, null when there is
    * none. Not called by a server that does not send it.
    */
-  onOwnPet?: (pet: OwnedPet | null) => void;
-  /** Someone around fed their pet: it hops for joy. */
-  onPetFed?: (playerId: string, pet: ActivePetSnapshot) => void;
+  onOwnPets?: (pets: OwnedPet[]) => void;
+  /** Someone around fed (or stroked) their pet: it hops for joy. */
+  onPetFed?: (playerId: string, pet: ActivePetSnapshot, stroked: boolean) => void;
   /** How many people are in each channel, while watching. */
   onChannels: (counts: number[]) => void;
   /** The wait is over. Nobody else is in the party when no one came. */
@@ -303,7 +303,7 @@ export class PlazaNetworkClient {
       this.arrive(data, meta);
       this.enterChannel(data, false, meta);
       for (const c of (data.recentChats as ChatMessage[] | undefined) ?? []) this.cb.onChatMessage(c);
-      if ('ownPet' in data) this.cb.onOwnPet?.(sanitizeOwnedPets(data.ownPet ? [data.ownPet] : [])[0] ?? null);
+      if ('ownPets' in data || 'ownPet' in data) this.cb.onOwnPets?.(sanitizeOwnedPets(data.ownPets ?? [data.ownPet]));
       if (meta.fieldMode === 'field25d') {
         // In 2.5D mode never resend cached coords after welcome; adopt server `self`.
         this.position = '';
@@ -433,6 +433,8 @@ export class PlazaNetworkClient {
     } else if (data.type === 'wild_pet_tame_ok' && typeof data.fieldId === 'string' && typeof data.wildId === 'string') {
       const pet = sanitizeOwnedPets([data.pet])[0];
       if (pet) this.cb.onWildPet?.({ type: 'tame_ok', fieldId: data.fieldId, wildId: data.wildId, pet });
+    } else if (data.type === 'pet_roster' && Array.isArray(data.pets)) {
+      this.cb.onOwnPets?.(sanitizeOwnedPets(data.pets));
     } else if (data.type === 'pet_sync') {
       const pet = sanitizeOwnedPets([data.pet])[0];
       if (pet) this.cb.onPetSync?.(pet);
@@ -444,7 +446,7 @@ export class PlazaNetworkClient {
         known.pet = pet;
         this.emitRemote();
       }
-      this.cb.onPetFed?.(data.playerId, pet);
+      this.cb.onPetFed?.(data.playerId, pet, data.stroked === true);
     } else if (data.type === 'wild_pet_refused') {
       this.cb.onWildPet?.({ type: 'refused', petId: typeof data.petId === 'string' ? data.petId : null, reason: typeof data.reason === 'string' ? data.reason : '' });
     } else if (typeof data.type === 'string' && data.type.startsWith('ranch_')) {

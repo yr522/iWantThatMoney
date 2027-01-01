@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FlaskConical, Mail, Shirt, Soup, Sparkles, Sword } from 'lucide-react';
 import {
-  PAPERS, applyCosmetic, FOOD_DEFS, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
+  PRODUCE_PRICES, type LifeMaterialId, PAPERS, applyCosmetic, FOOD_DEFS, COSMETIC_DEFS, isCosmeticUnlocked, MAX_MEAL_MS, MEAL_MS,
   BAG_MAX_SLOTS, LIFE_MATERIAL_IDS, LIFE_MATERIALS, POTION_DEFS, POTION_IDS, resolveAvatarLayers, SLOT_DEFS,
   type AvatarAppearance, type CharacterProfile, type CosmeticDef, type EquipSlot, type ShopPotionId,
 } from '@moratorium/shared';
@@ -11,6 +11,7 @@ import { DetailStrip, EmptyCell, ItemCell, gridBox, gridCols } from './BagParts'
 import { ItemIcon } from './ItemIcon';
 
 export interface BagActions {
+  onSellProduce:(id:LifeMaterialId)=>void;
   onEat: (id: string, qty: number, replace: boolean) => boolean;
   onWear: (appearance: AvatarAppearance) => void;
   onLook: (slot: EquipSlot, appearance: AvatarAppearance) => void;
@@ -111,7 +112,7 @@ function MealControls({ entry, active, remaining, onEat }: {
   </div>;
 }
 
-export function BagContents({ section, profile, clearTick = 0, onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile; clearTick?: number }) {
+export function BagContents({ section, profile, clearTick = 0, onSellProduce,onEat, onWear, onLook }: BagActions & { section: Section; profile: CharacterProfile; clearTick?: number }) {
   const [key, setKey] = useState('');
   useEffect(() => setKey(''), [clearTick]); // 창의 빈 곳을 누르면 선택 취소
   const [now, setNow] = useState(Date.now);
@@ -169,6 +170,8 @@ export function BagContents({ section, profile, clearTick = 0, onEat, onWear, on
             {c && <AvatarPreviewCanvas appearance={look} scale={2} className="max-h-16 w-auto shrink-0" />}
             <p className="text-[12px] break-keep text-ui-text-2">{item.desc}</p>
           </div>
+          {section==='재료' && PRODUCE_PRICES[item.key as LifeMaterialId] &&
+            <button className="ui-btn-sub h-9 px-3" onClick={()=>onSellProduce(item.key as LifeMaterialId)}>1개 판매 · {PRODUCE_PRICES[item.key as LifeMaterialId]}G</button>}
           {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
         </>}

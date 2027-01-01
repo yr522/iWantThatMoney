@@ -225,7 +225,7 @@ const FishingDock: React.FC<{
 
 /** Bottom mining action widget + pickup toast. Pointer-events only on the interactive card. */
 const MineDock: React.FC<{
-  activity: GatherActivity;
+  activity: GatherActivity | null;
   hud: MiningHudSnapshot | null;
   onTrigger: () => void;
   onCancel: () => void;
@@ -256,11 +256,11 @@ const MineDock: React.FC<{
     ) : wildPet?.prompt ? (
       <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={wildPet.onTame}>
         <PawPrint className="w-4 h-4" />
-        [Z] 야생 다람쥐 테이밍
+        [Z] 야생 동물 테이밍
       </button>
     ) : wildPet?.busy ? (
       <div className="ph-mine-hint ui-panel pointer-events-none" role="status">
-        야생 다람쥐를 달래는 중 · 이동하면 중단
+        야생 동물을 달래는 중 · 이동하면 중단
       </div>
     ) : hud?.nearbyNode ? (
       <button type="button" className="ui-btn-point ph-mine-btn pointer-events-auto" onClick={onTrigger}>
@@ -416,6 +416,8 @@ export const PlazaHUD: React.FC<Props> = ({
   const lifeMining = !innRoom ? (FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.mining : undefined;
   const lifeFishing = !innRoom ? Boolean((FIELD_MAPS[activeFieldId] as FieldMapDef | undefined)?.fishing) : false;
   const lifeActivity: GatherActivity | null = lifeMining ? (lifeMining.activity ?? 'mining') : null;
+  const petDock = !innRoom && (wildPetBusy || (wildPetPrompt &&
+    (!fishingHud || fishingHud.state === 'idle') && !ranch.hud?.busy && !ranch.hud?.petting));
   const inLifeField = !innRoom && activeFieldId !== 'solaris_plaza';
   const lifeSkill = lifeSkillOfPlace(activeFieldId, Boolean(innRoom));
   const lifeFieldName = FIELD_MAPS[activeFieldId]?.name ?? '';
@@ -482,7 +484,7 @@ export const PlazaHUD: React.FC<Props> = ({
 
   // Quest tracker: claimable first, then in progress; claimed quests drop out.
   const trackedQuests = useMemo(() => {
-    const rows = [...questsOfPeriod('daily'), ...questsOfPeriod('weekly')]
+    const rows = [...questsOfPeriod('daily',questState), ...questsOfPeriod('weekly')]
       .map((q) => {
         const p = questState.progress[q.id];
         const current = Math.min(q.target, p?.current ?? 0);
@@ -757,9 +759,9 @@ export const PlazaHUD: React.FC<Props> = ({
           <div className="ph-dial-spot">{dial}</div>
 
           {/* Right: minimap + content entry, the same in every field */}
-          {lifeActivity && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" wildPet={wildPet} />}
-          {lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
-          <RanchDock {...ranch} className="is-pc" />
+          {(lifeActivity || petDock) && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-pc" wildPet={wildPet} />}
+          {!petDock && lifeFishing && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-pc" />}
+          {!petDock && <RanchDock {...ranch} className="is-pc" />}
           <div className="ph-right">
             {!innRoom && <MiniMap getView={getMinimap} />}
             <button type="button" onClick={onEnterDungeon} className="ph-cta-main ui-btn-point">
@@ -975,9 +977,9 @@ export const PlazaHUD: React.FC<Props> = ({
             </div>
           </div>
 
-          {lifeActivity && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" wildPet={wildPet} />}
-          {!mobileChatOpen && <RanchDock {...ranch} className="is-mobile" />}
-          {lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
+          {(lifeActivity || petDock) && !mobileChatOpen && <MineDock activity={lifeActivity} hud={miningHud} onTrigger={onTriggerMine} onCancel={onCancelMine} className="is-mobile" wildPet={wildPet} />}
+          {!petDock && !mobileChatOpen && <RanchDock {...ranch} className="is-mobile" />}
+          {!petDock && lifeFishing && !mobileChatOpen && <FishingDock hud={fishingHud} onTrigger={onTriggerFishing} onCancel={onCancelFishing} className="is-mobile" />}
 
           {/* Chat preview or expanded chat */}
           <div className="pointer-events-auto absolute inset-x-3 bottom-[84px]">

@@ -30,6 +30,7 @@ export function useCharacterActions({ profile, profileRef, setProfile, act, mayD
     if (!mayDo('craft')) return { ok: false, msg: HUNTING_REFUSAL };
     if (!profile || craftPotion(profile, id, qty) === profile) return { ok: false, msg: '제작할 수 없습니다.' };
     setProfile((prev) => (prev ? craftPotion(prev, id, qty) : prev));
+    reportQuest('craft',qty);
     audioManager.play('forge');
     return { ok: true, msg: `「${POTION_DEFS[id].name}」 ×${qty} 제작 완료!` };
   };

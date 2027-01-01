@@ -1,3 +1,4 @@
+import { assignDailies, parseQuestState } from '@moratorium/shared';
 import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ import type { Database } from './db/client.js';
 import { createFarm, getFarmState } from './farm.js';
 import { createMegaphone, createNotice, isGm, listNotices, removeNotice, updateNotice } from './gm.js';
 import { claimLetter, listLetters, removeLetter, sendLetter, type MailResult } from './mail.js';
-import { feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet } from './pets.js';
+import { followOwnedPet, feedOwnedPet, getPetsOf, releaseOwnedPet, renameOwnedPet, strokeOwnedPet } from './pets.js';
 import type { Plaza } from './plaza.js';
 import { parseProfile } from './profileSchema.js';
 import { raidRanking, recordClear } from './raid.js';
@@ -111,7 +112,11 @@ function toClient(c: Character): { version: number; profile: CharacterProfile; q
 /** The character with its pets, which live in their own table (docs/40-pets.md). */
 async function withPets(db: Database, c: Character) {
   const out = toClient(c);
-  return { ...out, profile: { ...out.profile, pets: await getPetsOf(db, c.id) } };
+  const pets = await getPetsOf(db, c.id);
+  const now = Date.now();
+  const state = parseQuestState(out.quests, now, pets.length > 0);
+  const quests = assignDailies(state, c.id, pets.length > 0, now);
+  return { ...out, quests, profile: { ...out.profile, pets } };
 }
 
 /** Express 4 ignores rejected handlers; forward them to the error handler. */
@@ -206,7 +211,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const { playId, accountId, character, offlineSec } = await startPlay(db, readSessionCookie(config, req));
     // Before answering: a hunt of the old tab already belongs to this one, so its first requests are judged by it.
     plaza.disconnect(accountId, 'replaced', playId);
-    res.json({ playId, offlineSec, character: await withPets(db, character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
+    res.json({ serverTime: Date.now(), playId, offlineSec, character: await withPets(db, character), letters: await listLetters(db, character.id), gm: await isGm(db, accountId) });
   }));
 
   app.post('/api/character/save', route(async (req, res) => {
@@ -254,12 +259,27 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     plaza.setPet(characterId, pet);
     res.json({ pet, active: activePetOf([pet], Date.now()) });
   }));
+  app.post('/api/pet/follow', route(async (req, res) => {
+    const body = parse(petReleaseBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId, pets } = await followOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setRoster(characterId, pets);
+    res.json({ pets });
+  }));
   app.post('/api/pet/release', route(async (req, res) => {
     const body = parse(petReleaseBody, req.body);
     refuseWhileHunting(body.playId, 'pet');
-    const { characterId } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
-    plaza.setPet(characterId, null);
+    const { characterId, pets } = await releaseOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.setRoster(characterId, pets);
     res.json({ ok: true });
+  }));
+  /** The following pet was stroked: bond up, once every two hours (409 pet_stroked before that). */
+  app.post('/api/pet/stroke', route(async (req, res) => {
+    const body = parse(petReleaseBody, req.body);
+    refuseWhileHunting(body.playId, 'pet');
+    const { characterId, pet, bondGained, leveledUp } = await strokeOwnedPet(db, readSessionCookie(config, req), body);
+    plaza.petFed(characterId, pet, 'stroked');
+    res.json({ pet, bondGained, leveledUp });
   }));
   /** One food from the bag to the pet: fullness and bond up (docs/40-pets.md). A full pet or no such food is a 409. */
   app.post('/api/pet/feed', route(async (req, res) => {
@@ -271,7 +291,7 @@ export function createApi(config: Config, db: Database, plaza: Plaza) {
     const client = toClient(out.character);
     res.json({
       pet: out.pet, gained: out.gained, bondGained: out.bondGained, leveledUp: out.leveledUp, foodId: out.foodId,
-      version: out.version, profile: { ...client.profile, pets: out.pet ? [out.pet] : [] },
+      version: out.version, profile: { ...client.profile, pets: await getPetsOf(db, out.characterId) },
     });
   }));
 

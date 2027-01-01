@@ -1,6 +1,6 @@
 /* ==========================================================================
    생활 면허첩 — components/LifeLicenseModal.tsx
-   Left page: Concept 3 (Cartographer's Almanac) 2x2 engraved medallion grid.
+   Left page: Concept 3 (Cartographer's Almanac) 3x2 engraved medallion grid.
    Right page: Concept 5 (Sun-Guild Diploma) top perk boxes + 7-step seal ladder.
    Reuses the ql-* 3D book shell from quest-ledger.css; scoped under .ll-root.
    Palette follows theme.css tokens; red (--theme-point) only on pressable button.
@@ -16,7 +16,7 @@
   color: var(--ui-text-3);
 }
 
-/* ── Left page: 2x2 medallion grid (Concept 3) ── */
+/* ── Left page: 3x2 medallion grid (Concept 3) ── */
 .ll-overview {
   padding: 26px 26px 24px;
   display: flex;
@@ -53,8 +53,8 @@
 .ll-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
   gap: 10px;
   min-height: 0;
 }

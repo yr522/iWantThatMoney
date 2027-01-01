@@ -91,6 +91,8 @@ export interface MineControllerOptions {
    */
   onlineMode?: boolean;
   onServerHit?: (nodeId: string, grade: GatherTimingGrade) => void;
+  /** Demo: damage of our pet's headbutt. */
+  petDamage?: () => number;
   /** Online: our pet's headbutt landed on the node we gather; the server decides its damage. */
   onServerPetHit?: (nodeId: string) => void;
   /** Online: someone else's pet headbutted node `nodeId` at (x, z), so their pet can be drawn doing it. */
@@ -100,6 +102,10 @@ export interface MineControllerOptions {
   /** This player's character id; their own hits are told apart from others'. */
   selfId?: string;
 }
+
+/** A genius pet runs ahead to a node this close to its owner, and stays with it until they are this far off (metres). */
+const PET_AHEAD_M = 4;
+const PET_AHEAD_LEAVE_M = 5.2;
 
 type ProjectFn = (x: number, y: number, z: number, cssW: number, cssH: number) => { sx: number; sy: number; depth: number } | null;
 
@@ -228,6 +234,8 @@ const NODE_SPRITES: Record<string, { base: string; aspect: number; stumpRatio?: 
   salt_vein: { base: './assets/maps/solaris_mine/vein_salt', aspect: 177 / 154 },
   iron_vein: { base: './assets/maps/solaris_mine/vein_iron', aspect: 1.253 },
   quartz_vein: { base: './assets/maps/solaris_mine/vein_quartz', aspect: 1.184 },
+  brown_cap: { base: './assets/icons/items/brown_cap', aspect: 1 },
+  milk_cap: { base: './assets/icons/items/milk_cap', aspect: 1 },
   pine_tree: { base: './assets/maps/lumber/tree-pine', aspect: 153 / 256, stumpRatio: 26 / 256 },
   oak_tree: { base: './assets/maps/lumber/tree-oak', aspect: 253 / 256, stumpRatio: 26 / 256 },
   sunwood_tree: { base: './assets/maps/lumber/tree-sunwood', aspect: 210 / 256, stumpRatio: 26 / 256 },
@@ -461,6 +469,29 @@ export class MineFieldController {
   }
 
   /**
+   * The node a genius pet runs ahead to before its owner swings: the one just started on, the one clicked and walked
+   * to, or the nearest one close by. `current` (where the pet already is) is kept a little longer, so it does not
+   * dart between two veins.
+   */
+  getPetAheadTarget(selfX: number, selfZ: number, clickedId: string | null, current: string | null): { nodeId: string; x: number; z: number } | null {
+    const of = (n: NodeVis) => ({ nodeId: n.state.id, x: n.state.xWorld, z: n.state.zWorld });
+    const chosen = this.nodes.get(this.session?.nodeId ?? clickedId ?? '');
+    if (chosen) return of(chosen);
+    if (this.session) return null;
+    const { map } = this.o;
+    const y = getFieldGroundY(map, selfX, selfZ);
+    let best: NodeVis | null = null;
+    let bestD = Infinity;
+    for (const n of this.nodes.values()) {
+      const d = Math.hypot(n.state.xWorld - selfX, n.state.zWorld - selfZ);
+      if (d > (n.state.id === current ? PET_AHEAD_LEAVE_M : PET_AHEAD_M) || Math.abs(getFieldGroundY(map, n.state.xWorld, n.state.zWorld) - y) > 0.9) continue;
+      if (n.state.id === current) return of(n);
+      if (d < bestD) [best, bestD] = [n, d];
+    }
+    return best && of(best);
+  }
+
+  /**
    * Our pet's headbutt reached the node. Ignored unless it is the node we are gathering right now. Online the server
    * decides the damage (applyServerHit shows it); alone it is dealt here and may break the node.
    */
@@ -468,14 +499,14 @@ export class MineFieldController {
     if (this.disposed) return false;
     const s = this.session;
     const node = s && s.nodeId === nodeId ? this.nodes.get(nodeId) : undefined;
-    if (!s || !node) return false;
+    if (!s?.swung || !node) return false;
     const logging = this.activity === 'logging';
     this.petBumpFx(node, logging);
     if (this.online) {
       this.o.onServerPetHit?.(nodeId);
       return true;
     }
-    const { next, dealt, broken } = applyOreNodeHit(node.state, PET_GATHER_DAMAGE);
+    const { next, dealt, broken } = applyOreNodeHit(node.state, this.o.petDamage?.() ?? PET_GATHER_DAMAGE);
     node.state = next;
     this.petDamageFloater(node, dealt);
     if (broken) this.breakLocally(node, performance.now(), this.lastSelf.x, logging);
@@ -669,7 +700,7 @@ export class MineFieldController {
     if (logging) audioManager.playChopBreak();
     else audioManager.playMineBreak();
     this.burst(node.state.xWorld, gy + 0.9, node.state.zWorld, 14, logging ? 0x7fa85b : 0xffe08a);
-    if (logging) this.spawnFallingTree(node.state, selfX, gy);
+    if (logging && NODE_SPRITES[node.state.tier].stumpRatio) this.spawnFallingTree(node.state, selfX, gy);
     if (this.session?.nodeId === node.state.id) {
       this.session = null;
       this.hideBar();

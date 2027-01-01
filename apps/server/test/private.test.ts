@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import {
-  plateDish, foodChange, BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  plateDish, foodChange, BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, assignDailies, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
@@ -1703,6 +1703,18 @@ describe('saving', () => {
     assert.equal(late.body.error, 'replaced');
   });
 
+  it('keeps the dailies claimed today when a page from before the drawn ones saves', async () => {
+    const t = await newTab('옛화면');
+    const quests = assignDailies(createQuestState(), t.id, false);
+    const [id] = quests.dailyIds!;
+    await t.save({ quests: { ...quests, progress: { ...quests.progress, [id]: { questId: id, current: 99, claimed: true } } } });
+    assert.equal((await t.save({ gold: 700, quests: createQuestState() })).status, 200);
+    const { profile } = await stored(t.id);
+    assert.equal(profile.gold, 700);
+    assert.equal(profile.quests!.progress[id].claimed, true);
+    assert.equal((await t.restart()).character.quests.progress[id].claimed, true);
+  });
+
   it('applies only one of two simultaneous saves of the same version', async () => {
     const t = await newTab('동시저장');
     const v = t.version;
@@ -2253,7 +2265,7 @@ describe('life profile fields', () => {
 
   it('keeps the restaurant serving, ingredients and meal after reconnecting', async () => {
     const t = await newTab('식당저장');
-    const materials = { wheat_grain: 3, fresh_milk: 1, amber_carrot: 2, golden_butter: 1, salt: 1 };
+    const materials = { wheat_grain: 3, fresh_milk: 1, amber_carrot: 1, golden_butter: 1, salt: 1 };
     const bread = plateDish({ ...t.profile, lifeMaterials: materials }, 'food_milk_bread')!;
     const stew = plateDish(bread, 'food_carrot_stew')!;
     const meal = foodChange(stew, 'eat', 'food_milk_bread', 1, Date.now())!;
@@ -2263,6 +2275,16 @@ describe('life profile fields', () => {
     assert.equal(character.profile.foodStock.food_carrot_stew, 1);
     assert.equal(character.profile.foodStock.food_milk_bread ?? 0, 0);
     assert.deepEqual(character.profile.activeBuff, meal.activeBuff);
+  });
+
+  it('keeps grilled fish and takes only the fish and wood the cook picked', async () => {
+    const t = await newTab('생선저장');
+    const materials = { silver_crucian: 2, golden_carp: 1, pine_log: 2, oak_log: 1, salt: 1 };
+    const fish = plateDish({ ...t.profile, lifeMaterials: materials }, 'food_grilled_fish', { fish: 'golden_carp', wood: 'oak_log' })!;
+    assert.equal((await t.save(fish)).status, 200);
+    const { character } = await t.restart();
+    assert.deepEqual(character.profile.lifeMaterials, { silver_crucian: 2, pine_log: 2 });
+    assert.equal(character.profile.foodStock.food_grilled_fish, 1);
   });
 
   it('saves and loads life level, exp and materials, stripping unknown material keys', async () => {
@@ -2281,7 +2303,7 @@ describe('life profile fields', () => {
 
   it('keeps the four licences apart and starts them from the old shared level', async () => {
     const t = await newTab('면허저장');
-    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 9, exp: 2 }, fishing: { level: 30, exp: 0 }, ranching: { level: 2, exp: 4 } };
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 9, exp: 2 }, fishing: { level: 30, exp: 0 }, ranching: { level: 2, exp: 4 }, cooking: { level: 1, exp: 0 } };
     assert.equal((await t.save({ lifeLicenses: licenses })).status, 200);
     assert.deepEqual((await stored(t.id)).profile.lifeLicenses, licenses);
     assert.deepEqual((await t.restart()).character.profile.lifeLicenses, licenses);
@@ -2292,24 +2314,24 @@ describe('life profile fields', () => {
     delete old.lifeLicenses;
     const result = parseProfile({ ...old, lifeLevel: 4, lifeExp: 7 });
     assert.ok(result.ok);
-    const { ranching, ...shared } = result.profile.lifeLicenses!;
+    const { ranching, cooking, ...shared } = result.profile.lifeLicenses!;
     for (const l of Object.values(shared)) assert.deepEqual(l, { level: 4, exp: 7 });
-    assert.deepEqual(ranching, { level: 1, exp: 0 }, 'newer than the shared level');
+    for (const l of [ranching, cooking]) assert.deepEqual(l, { level: 1, exp: 0 }, 'newer than the shared level');
   });
 
   it('gives EXP earned on a page from before licences to all four', async () => {
     const t = await newTab('옛화면');
-    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 20 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 } };
+    const licenses = { mining: { level: 3, exp: 10 }, logging: { level: 1, exp: 0 }, farming: { level: 1, exp: 20 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 }, cooking: { level: 1, exp: 0 } };
     await t.save({ lifeLicenses: licenses });
     // It knows only the shared level: Lv.1 0/60 -> Lv.2 15/110 is 75 EXP.
     await t.save({ lifeLicenses: licenses, lifeLevel: 2, lifeExp: 15 });
-    const want = { mining: { level: 3, exp: 85 }, logging: { level: 2, exp: 15 }, farming: { level: 2, exp: 35 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 } };
+    const want = { mining: { level: 3, exp: 85 }, logging: { level: 2, exp: 15 }, farming: { level: 2, exp: 35 }, fishing: { level: 30, exp: 0 }, ranching: { level: 1, exp: 0 }, cooking: { level: 1, exp: 0 } };
     assert.deepEqual((await stored(t.id)).profile.lifeLicenses, want);
     // A page that never received licences: they simply follow the shared level, without counting twice.
     const u = await newTab('더옛화면');
     await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 15 });
     await u.save({ lifeLicenses: undefined, lifeLevel: 2, lifeExp: 40 });
-    const { ranching: _ranching, ...shared } = (await stored(u.id)).profile.lifeLicenses!;
+    const { ranching: _ranching, cooking: _cooking, ...shared } = (await stored(u.id)).profile.lifeLicenses!;
     for (const l of Object.values(shared)) assert.deepEqual(l, { level: 2, exp: 40 });
   });
 

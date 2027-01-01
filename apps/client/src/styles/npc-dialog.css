@@ -1,0 +1,137 @@
+/* 휴대폰의 아래 여백은 하단 HUD(메뉴·채팅 줄)를 가리지 않는 높이다 */
+.npc-anchor { padding: 0 12px 48px; }
+@media (max-width: 639px) { .npc-anchor { padding-bottom: 136px; } }
+.npc-dialog {
+  position: relative;
+  width: min(100%, calc(var(--gh) * 1.45), 1520px);
+  container-type: inline-size;
+  font-family: Pretendard, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.npc-standing {
+  position: absolute;
+  left: 8cqw;
+  bottom: -6cqw;
+  transform-origin: bottom left;
+  scale: .68;
+}
+.npc-standing img {
+  height: 69cqw;
+  width: auto;
+  max-width: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 9px 12px #210e274d);
+}
+.npc-speech {
+  position: relative;
+  pointer-events: auto;
+  cursor: pointer;
+  scale: .9;
+  transform-origin: bottom center;
+  margin-left: 28.4%;
+  width: 58.3333%;
+  padding: 3.4cqw 3.55cqw 1.5cqw 4.75cqw;
+  color: #fffaf0;
+  background: rgb(14 15 26 / 80%);
+  --cut: 1.9cqw;
+  --edge: 2.1cqw;
+  clip-path: polygon(
+    var(--edge) var(--cut), calc(var(--edge) + var(--cut)) 0,
+    calc(100% - var(--cut)) 0, 100% var(--cut),
+    100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+    calc(var(--edge) + var(--cut)) 100%, var(--edge) calc(100% - var(--cut)),
+    var(--edge) 44%, 0 26%, var(--edge) 32%
+  );
+}
+.npc-speech header {
+  display: flex;
+  align-items: center;
+  gap: 1cqw;
+  color: #fff0cc;
+  line-height: 1.2;
+  transform: translateY(-.6cqw);
+}
+.npc-speech header::before,
+.npc-speech header::after {
+  content: "";
+  height: 1px;
+  background: #ecd4a5;
+}
+.npc-speech header::before { width: 2.3cqw; }
+.npc-speech header::after { flex: 1; }
+.npc-speech strong { font-size: 2.6cqw; font-weight: 800; }
+.npc-speech small { font-size: 1.18cqw; color: #eed5ad; }
+.npc-pages {
+  position: absolute;
+  right: 3.55cqw;
+  top: 2.1cqw;
+  display: flex;
+  gap: .65cqw;
+}
+.npc-pages i {
+  width: .55cqw;
+  height: .55cqw;
+  background: #fff5;
+  transform: rotate(45deg);
+}
+.npc-pages .active { background: #ffd492; }
+.npc-speech p {
+  position: relative;
+  margin: 1.4cqw 0 1.6cqw 1.2cqw;
+  min-height: 3.36em;
+  font-size: 1.68cqw;
+  line-height: 1.68;
+  white-space: pre-line;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.npc-cue {
+  display: inline-block;
+  width: .7em;
+  height: .48em;
+  vertical-align: middle;
+  margin-left: .55em;
+  background: #ffdc9c;
+  clip-path: polygon(0 0,100% 0,50% 100%);
+  animation: npc-blink 1s steps(1,end) infinite;
+}
+@keyframes npc-blink { 50% { opacity: 0; } }
+.npc-speech footer { display: flex; justify-content: flex-end; gap: 1cqw; }
+.npc-speech button {
+  padding: 1cqw 2.6cqw;
+  min-width: 10cqw;
+  font: 500 1.32cqw Esamanru, sans-serif;
+  color: #fffaf0;
+  background: #17172955;
+  border: 1px solid #fff9;
+  border-radius: .45cqw;
+}
+.npc-speech button:first-child { background: #b62737; border-color: #ff998966; }
+.npc-speech button:hover { filter: brightness(1.2); }
+@container (width < 760px) {
+  .npc-standing { bottom: 36cqw; left: 8%; }
+  .npc-standing img { height: min(90cqw, 48vh); }
+  .npc-speech { width: 100%; margin: 0; scale: 1; padding: 7cqw 6cqw 4cqw; }
+  .npc-speech strong { font-size: 5.6cqw; }
+  .npc-speech small, .npc-speech button { font-size: 3.4cqw; }
+  .npc-speech p { font-size: 3.9cqw; margin: 3cqw 0 3cqw 2cqw; }
+  .npc-speech button { padding: 2.5cqw 5cqw; }
+  .npc-pages { top: 4cqw; right: 6cqw; gap: 1.6cqw; }
+  .npc-pages i { width: 1.2cqw; height: 1.2cqw; }
+}
+/* 가로로 든 휴대폰: 위아래 HUD와 오른쪽 메뉴 사이에 들어가는 작은 창 */
+@media (max-height: 500px) and (max-width: 950px) and (orientation: landscape) {
+  .npc-anchor { padding-bottom: 52px; }
+  .npc-dialog { width: min(384px, 48vw); }
+  .npc-standing { left: -150px; bottom: 0; }
+  .npc-standing img { height: 62vh; mask-image: linear-gradient(#000 88%, transparent); }
+  .npc-speech { width: 100%; margin: 0; scale: 1; padding: 14px 18px 10px 22px; --cut: 9px; --edge: 9px; }
+  .npc-speech strong { font-size: 17px; }
+  .npc-speech small { font-size: 12px; }
+  .npc-speech p { font-size: 13px; margin: 6px 0 8px 4px; min-height: 0; }
+  .npc-speech button { font-size: 12px; padding: 7px 16px; min-width: 76px; }
+  .npc-speech footer { gap: 8px; }
+  .npc-pages { top: 12px; right: 18px; gap: 6px; }
+  .npc-pages i { width: 5px; height: 5px; }
+}

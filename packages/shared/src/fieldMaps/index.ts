@@ -78,32 +78,36 @@ function gathering(activity: GatherActivity, parts: ReturnType<typeof compileFie
 }
 
 const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 3, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.webp' }, fog: [20, 50] });
-const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 3, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
+const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 4, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
 const farm = lifeField({
   id: 'solaris_farm', name: '잔광 소셜 농장', version: 3, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.webp' }, fog: [28, 74],
   camera: { maxDist: 24, defaultDist: 15.5, pitchDeg: 36 },
 });
-const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 3, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });
+const fishing = lifeField({ id: 'solaris_fishing', name: '잔광 낚시터', version: 4, layout: FISHING_LAYOUT, exit: { id: 'fishing-exit-gate', tex: './assets/maps/life-common/gate_fishing.webp' }, fog: [24, 62] });
 
 const ranch = lifeField({
   id: 'solaris_ranch', name: '구름마루 목장', version: 1, layout: RANCH_LAYOUT, exit: { id: 'ranch-exit-gate', tex: './assets/maps/life-common/gate_ranch.webp' }, fog: [34, 88],
   camera: { maxDist: 26, defaultDist: 16.5, pitchDeg: 37 },
 });
 
-export const SOLARIS_MINE: FieldMapDef = { ...mine.map, mining: gathering('mining', mine.parts) };
+export const SOLARIS_MINE: FieldMapDef = { ...mine.map,
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, staySec: [240, 480], zones: mine.parts.wildPetZones }, mining: gathering('mining', mine.parts) };
 export const SOLARIS_LUMBER: FieldMapDef = {
   ...lumber.map,
   mining: gathering('logging', lumber.parts),
-  wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, zones: lumber.parts.wildPetZones },
+  wildPets: { maxTotal: 4, initialCount: 2, respawnCheckSec: 16, staySec: [240, 480], zones: lumber.parts.wildPetZones },
 };
-export const SOLARIS_FARM: FieldMapDef = farm.map;
+export const SOLARIS_FARM: FieldMapDef = { ...farm.map,
+  wildPets: { maxTotal: 4, initialCount: 3, respawnCheckSec: 15, staySec: [240, 480], zones: farm.parts.wildPetZones } };
 export const FARM_PLOT_SPOTS = farm.parts.plots;
 export const SOLARIS_RANCH: FieldMapDef = {
   ...ranch.map,
+  wildPets: { maxTotal: 1, initialCount: 0, respawnCheckSec: 30, staySec: [120, 180], zones: ranch.parts.wildPetZones },
   npcs: [{ id: 'npc_haru', x: RANCH_AREA.keeper.x, z: RANCH_AREA.keeper.z, facing: 1 }],
 };
 export const SOLARIS_FISHING: FieldMapDef = {
   ...fishing.map,
+  wildPets: { maxTotal: 3, initialCount: 2, respawnCheckSec: 20, staySec: [240, 480], zones: fishing.parts.wildPetZones },
   fishing: {
     waterfalls: FISHING_LAYOUT.floors.flatMap((f) => (f.waterfalls ?? []).map((w, n) => ({
       id: `${f.id}_falls_${n + 1}`, minX: w.x0 + f.originX, maxX: w.x1 + f.originX, z: w.z + f.originZ, topY: w.topY, bottomY: w.bottomY,

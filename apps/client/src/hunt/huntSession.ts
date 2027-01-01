@@ -22,6 +22,7 @@ export interface HuntSessionOptions {
   setProfile: (change: (p: CharacterProfile) => CharacterProfile) => void;
   /** The world's light that this hunt brought. */
   onLight: (amount: number) => void;
+  onKills?: (count:number)=>void;
   onBossKills: (count: number) => void;
   /** Every tick, for whatever else has to go on behind another tab. */
   onTick: () => void;
@@ -99,6 +100,7 @@ export class HuntSession {
     const { huntId, paidKillN } = this.engine;
     this.opts.setProfile((p) => withPaidMark((result = applyHuntGain(p, gain)).profile, huntId, paidKillN));
     this.light += gain.light;
+    if(gain.kills)this.opts.onKills?.(gain.kills);
     if (gain.bossKills) this.opts.onBossKills(gain.bossKills);
     return result;
   };
@@ -135,8 +137,8 @@ export class HuntSession {
     const left = unpaidPart(this.opts.getProfile(), summary);
     if (!left) return;
     if (left.huntId !== this.engine.huntId) {
-      const { getProfile, setProfile, onLight, onBossKills } = this.opts;
-      settleKillSummary({ summary: left, getProfile, setProfile, onLight, onBossKills });
+      const { getProfile, setProfile, onLight, onKills, onBossKills } = this.opts;
+      settleKillSummary({ summary: left, getProfile, setProfile, onLight, onKills, onBossKills });
       return;
     }
     this.engine.applyKillSummary(left);
@@ -187,6 +189,7 @@ export interface SettleOptions {
   getProfile: () => CharacterProfile;
   setProfile: (change: (p: CharacterProfile) => CharacterProfile) => void;
   onLight: (amount: number) => void;
+  onKills?: (count:number)=>void;
   onBossKills: (count: number) => void;
 }
 
@@ -195,7 +198,7 @@ export interface SettleOptions {
  * broke up, its 12 hours ran out), or an earlier one. The same rolls as in a hunt, without one being shown. What the
  * character's marks say was paid already is left out; the totals are of what was paid now.
  */
-export function settleKillSummary({ summary: told, getProfile, setProfile, onLight, onBossKills }: SettleOptions): HuntTotals | null {
+export function settleKillSummary({ summary: told, getProfile, setProfile, onLight, onKills, onBossKills }: SettleOptions): HuntTotals | null {
   const summary = unpaidPart(getProfile(), told);
   if (!summary) return null;
   let light = 0;
@@ -205,6 +208,7 @@ export function settleKillSummary({ summary: told, getProfile, setProfile, onLig
       let result!: HuntGainResult;
       setProfile((p) => withPaidMark((result = applyHuntGain(p, gain)).profile, summary.huntId, summary.toN));
       light += gain.light;
+      if(gain.kills)onKills?.(gain.kills);
       if (gain.bossKills) onBossKills(gain.bossKills);
       return result;
     },

@@ -8,14 +8,14 @@
 import { floorIndexAt, type CompiledFieldLayout } from './fieldLayout.js';
 import type { CharacterProfile } from './types.js';
 
-export const PET_SPECIES_IDS = ['squirrel'] as const;
+export const PET_SPECIES_IDS = ['squirrel', 'fox', 'gecko', 'collie', 'frog', 'cat', 'hamster', 'corgi', 'tanuki'] as const;
 export type PetSpeciesId = (typeof PET_SPECIES_IDS)[number];
 
-export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray'] as const;
+export const PET_COLOR_IDS = ['chestnut', 'cream', 'gray', 'red', 'brown', 'silver', 'black', 'amber', 'panda', 'leaf', 'ginger', 'honey', 'pearl', 'smoke', 'fawn', 'walnut', 'ash', 'snow'] as const;
 export type PetColorId = (typeof PET_COLOR_IDS)[number];
 
 /** Pets one character may keep. */
-export const MAX_OWNED_PETS = 1;
+export const MAX_OWNED_PETS = 3;
 export const PET_NAME_MAX_LEN = 12;
 /** How close (metres) a player must stand to a wild pet to hold it. The server allows a little more. */
 export const PET_TAME_REACH_WORLD = 2.6;
@@ -105,10 +105,89 @@ export interface PetSpeciesDef {
   aspect: number;
   /** How fast a wild one hops between its waypoints (metres per second). */
   roamSpeed: number;
-  colors: Record<PetColorId, PetColorDef>;
+  colors: Partial<Record<PetColorId, PetColorDef>>;
+  /** Food ids (PET_FOODS) it loves: those give PET_FAVORITE_BOND_MULTIPLIER times the bond EXP. */
+  favoriteFoodIds: readonly string[];
 }
 
+function single(id: PetSpeciesId, name: string, defaultName: string, heightWorld: number, roamSpeed: number, color: PetColorId, label: string, hex: string): PetSpeciesDef {
+  return { id, name, defaultName, heightWorld, aspect: 36 / 34, roamSpeed, colors: { [color]: { name: label, hex } }, favoriteFoodIds: [] };
+}
+
+/**
+ * Temperament of an owned pet. The server rolls it when the taming is stored, never before: a wild pet has none, so
+ * nobody can look for a particular one.
+ */
+export const PET_TEMPERAMENT_IDS = ['cuddly', 'foodie', 'timid', 'genius'] as const;
+export type PetTemperamentId = (typeof PET_TEMPERAMENT_IDS)[number];
+
+export const PET_TEMPERAMENTS: Record<PetTemperamentId, { name: string; effect: string; habit: string }> = {
+  cuddly: { name: '애교쟁이', effect: '쓰다듬기 친밀도 +30%', habit: '가끔 주인에게 다가와 폴짝폴짝 뛰어요.' },
+  foodie: { name: '먹보', effect: '먹이 친밀도 +30%', habit: '음식만 보면 달려와요.' },
+  timid: { name: '겁쟁이', effect: '함께 걸은 거리만큼 친밀도 상승', habit: '낯선 사람이 오면 주인 뒤에 숨어요.' },
+  genius: { name: '천재', effect: '펫의 채광·벌목 데미지 +30%', habit: '캘 것을 보면 먼저 달려가요.' },
+};
+/** What a cuddly pet's strokes, a foodie's meals and a genius' headbutts are multiplied by. */
+export const PET_TEMPERAMENT_BONUS = 1.3;
+/** A timid pet gains one bond EXP for every this many metres walked together. */
+export const PET_TIMID_METRES_PER_BOND = 500;
+
+/** The following pet may be stroked this often; a new pet's clock starts at its taming (it was just stroked). */
+export const PET_STROKE_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+/** Bond EXP of one stroking, before the temperament. */
+export const PET_STROKE_BOND_EXP = 10;
+
+export const isPetTemperamentId = (v: unknown): v is PetTemperamentId => (PET_TEMPERAMENT_IDS as readonly unknown[]).includes(v);
+
+/** Every temperament is equally likely. */
+export function pickPetTemperament(rng: () => number): PetTemperamentId {
+  return PET_TEMPERAMENT_IDS[Math.min(PET_TEMPERAMENT_IDS.length - 1, Math.floor(rng() * PET_TEMPERAMENT_IDS.length))];
+}
+
+/** For a pet saved in the demo before temperaments existed: always the same one for the same pet. */
+function temperamentOfId(id: string): PetTemperamentId {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return PET_TEMPERAMENT_IDS[h % PET_TEMPERAMENT_IDS.length];
+}
+
+/** Damage of one headbutt. Node HP takes fractions, so the genius' 30% is exact. */
+export const petGatherDamage = (temperament: PetTemperamentId | null | undefined): number =>
+  temperament === 'genius' ? PET_GATHER_DAMAGE * PET_TEMPERAMENT_BONUS : PET_GATHER_DAMAGE;
+
+/** Bond EXP times this for a species' favorite food. */
+export const PET_FAVORITE_BOND_MULTIPLIER = 2;
+
 export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
+  hamster: {
+    id: 'hamster', name: '햄스터', defaultName: '콩떡이', heightWorld: 0.72, aspect: 36 / 34, roamSpeed: 1.65,
+    colors: {
+      honey: { name: '꿀빛', hex: '#EFA84E' }, pearl: { name: '진주빛', hex: '#FFF5DD' },
+      smoke: { name: '잿빛', hex: '#9091AA' },
+    },
+    favoriteFoodIds: [],
+  },
+  corgi: single('corgi', '웰시코기', '식빵이', 0.95, 2, 'fawn', '황갈색 · 희귀', '#E89544'),
+  tanuki: {
+    id: 'tanuki', name: '너구리', defaultName: '구름이', heightWorld: 0.98, aspect: 36 / 34, roamSpeed: 1.55,
+    colors: {
+      walnut: { name: '호두색', hex: '#996547' }, ash: { name: '회갈색', hex: '#807882' },
+      snow: { name: '눈꽃색', hex: '#E9D9C8' },
+    },
+    favoriteFoodIds: [],
+  },
+  fox: {
+    id: 'fox', name: '여우', defaultName: '여울이', heightWorld: 0.94, aspect: 36 / 34, roamSpeed: 1.9,
+    colors: {
+      red: { name: '붉은색', hex: '#DC6027' }, brown: { name: '갈색', hex: '#995735' },
+      silver: { name: '은색', hex: '#B5C0D3' }, black: { name: '흑색 · 희귀', hex: '#323044' },
+    },
+    favoriteFoodIds: [],
+  },
+  gecko: single('gecko', '동굴 게코', '꼬미', 0.76, 1.6, 'amber', '호박색', '#DC9C43'),
+  collie: single('collie', '보더콜리', '보리', 1.02, 2.1, 'panda', '흑백', '#363442'),
+  frog: single('frog', '청개구리', '초록이', 0.64, 1.4, 'leaf', '연두색', '#82B751'),
+  cat: single('cat', '고양이', '나비', 0.83, 1.7, 'ginger', '치즈태비', '#E99D4B'),
   squirrel: {
     id: 'squirrel',
     name: '다람쥐',
@@ -121,8 +200,24 @@ export const PET_SPECIES: Record<PetSpeciesId, PetSpeciesDef> = {
       cream: { name: '크림', hex: '#E8C58E' },
       gray: { name: '회색', hex: '#8E93A0' },
     },
+    favoriteFoodIds: ['acorn'],
   },
 };
+
+/** Whether `species` loves `foodId`. False for an unknown species or food. */
+export function isPetFavoriteFood(species: PetSpeciesId, foodId: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PET_SPECIES, species) && PET_SPECIES[species].favoriteFoodIds.includes(foodId);
+}
+
+/**
+ * Shared by local fields and the server. Black foxes are 5% of foxes.
+ */
+export function pickPetColor(species: PetSpeciesId, rng: () => number): PetColorId {
+  const roll = rng();
+  if (species === 'fox') return roll < 0.4 ? 'red' : roll < 0.75 ? 'brown' : roll < 0.95 ? 'silver' : 'black';
+  const colors = Object.keys(PET_SPECIES[species].colors) as PetColorId[];
+  return colors[Math.min(colors.length - 1, Math.floor(roll * colors.length))];
+}
 
 /**
  * A pet someone keeps. `tamedAt` is epoch milliseconds.
@@ -141,6 +236,9 @@ export interface OwnedPet {
   fullnessAt: number;
   bondLevel: number;
   bondExp: number;
+  temperament: PetTemperamentId;
+  /** Epoch ms of the last stroking; 0: never, so it may be stroked now. */
+  strokedAt: number;
   rev: number;
 }
 
@@ -153,6 +251,8 @@ export interface ActivePetSnapshot {
   color: PetColorId;
   name: string;
   hungryAt: number;
+  /** Only how it behaves on screen; null when not known. */
+  temperament: PetTemperamentId | null;
 }
 
 /** A rectangle (world metres) a wild pet is born in and never leaves. */
@@ -163,6 +263,8 @@ export interface WildPetZoneDef {
   x1: number;
   z1: number;
   species: readonly PetSpeciesId[];
+  /** For a pair, probability of the second species once this zone is selected. */
+  secondChance?: number;
   /** Wild pets this zone holds at most at once. */
   maxCount: number;
   /** Chance (0..1) per respawn check that a free zone gets a new one. */
@@ -172,9 +274,11 @@ export interface WildPetZoneDef {
 export interface FieldWildPetConfig {
   /** Wild pets of the whole field (per channel) at most. */
   maxTotal: number;
-  /** Placed in different zones when someone first comes in. */
+  /** Placed in different zones when the field starts (with the server, or when the demo opens it). */
   initialCount: number;
   respawnCheckSec: number;
+  /** How long one stays before it wanders off by itself (seconds): shortest, longest. */
+  staySec: readonly [number, number];
   zones: readonly WildPetZoneDef[];
 }
 
@@ -201,6 +305,8 @@ export interface WildPetState {
 export const WILD_PET_REST_MS: readonly [number, number] = [1800, 5500];
 /** A waypoint is at least this far from where the pet sits, and at most this far (metres). */
 export const WILD_PET_STEP_M: readonly [number, number] = [0.8, 3.6];
+/** One let go when its time was already up still stays this long, so whoever missed may try once more. */
+export const WILD_PET_LEAVE_GRACE_MS = 10_000;
 /** Waypoints and spawn points keep this far inside their zone (metres). */
 export const WILD_PET_PICK_MARGIN = 0.25;
 
@@ -239,7 +345,7 @@ export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
   for (const p of raw) {
     if (out.length >= MAX_OWNED_PETS) break;
     if (!isRecord(p) || typeof p.id !== 'string' || !p.id || p.id.length > 64) continue;
-    if (!isPetSpeciesId(p.species) || !isPetColorId(p.color)) continue;
+    if (!isPetSpeciesId(p.species) || !isPetColorId(p.color) || !PET_SPECIES[p.species].colors[p.color]) continue;
     if (out.some((o) => o.id === p.id)) continue;
     const bondLevel = finiteInt(p.bondLevel, 1, PET_BOND_MAX_LEVEL, 1);
     out.push({
@@ -252,6 +358,8 @@ export function sanitizeOwnedPets(raw: unknown): OwnedPet[] {
       fullnessAt: typeof p.fullnessAt === 'number' && Number.isFinite(p.fullnessAt) && p.fullnessAt > 0 ? p.fullnessAt : 0,
       bondLevel,
       bondExp: bondLevel >= PET_BOND_MAX_LEVEL ? 0 : finiteInt(p.bondExp, 0, maxPetBondExp(bondLevel) - 1, 0),
+      temperament: isPetTemperamentId(p.temperament) ? p.temperament : temperamentOfId(p.id),
+      strokedAt: typeof p.strokedAt === 'number' && Number.isFinite(p.strokedAt) && p.strokedAt > 0 ? p.strokedAt : 0,
       rev: finiteInt(p.rev, 0, Number.MAX_SAFE_INTEGER, 0),
     });
   }
@@ -282,15 +390,15 @@ export function adoptServerPet(cur: OwnedPet | null | undefined, snapshot: Owned
 
 /** The pet of a remote player's snapshot; null when there is none or it cannot be drawn. */
 export function sanitizeActivePet(raw: unknown): ActivePetSnapshot | null {
-  if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color)) return null;
+  if (!isRecord(raw) || !isPetSpeciesId(raw.species) || !isPetColorId(raw.color) || !PET_SPECIES[raw.species].colors[raw.color]) return null;
   const hungryAt = typeof raw.hungryAt === 'number' && Number.isFinite(raw.hungryAt) && raw.hungryAt > 0 ? raw.hungryAt : 0;
-  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt };
+  return { species: raw.species, color: raw.color, name: sanitizePetName(raw.name, PET_SPECIES[raw.species].defaultName), hungryAt, temperament: isPetTemperamentId(raw.temperament) ? raw.temperament : null };
 }
 
 /** What others see of the first pet, at `nowMs` (epoch ms). */
 export const activePetOf = (pets: readonly OwnedPet[] | undefined, nowMs: number): ActivePetSnapshot | null => {
   const p = pets?.[0];
-  return p ? { species: p.species, color: p.color, name: p.name, hungryAt: petHungryAtOf(p, nowMs) } : null;
+  return p ? { species: p.species, color: p.color, name: p.name, hungryAt: petHungryAtOf(p, nowMs), temperament: p.temperament } : null;
 };
 
 // ─── Fullness and bond (docs/40-pets.md) ─────────────────────────────────────────────────────────────────────────
@@ -349,6 +457,17 @@ export const PET_FOODS: readonly PetFoodDef[] = [
   rawFood('lifeMaterial', 'wheat_grain', '황금 밀알', 6),
   rawFood('legacy', 'wheat', '황금 밀', 6),
   rawFood('lifeMaterial', 'fresh_egg', '달걀', 8),
+  rawFood('lifeMaterial', 'tomato', '토마토', 10),
+  rawFood('lifeMaterial', 'potato', '감자', 8),
+  rawFood('lifeMaterial', 'strawberry', '딸기', 14),
+  rawFood('lifeMaterial', 'brown_cap', '갈색송이', 8),
+  rawFood('lifeMaterial', 'milk_cap', '우윳빛 버섯', 12),
+  rawFood('lifeMaterial', 'mackerel', '줄무늬 고등어', 8),
+  rawFood('lifeMaterial', 'jack_fish', '푸른 전갱이', 8),
+  rawFood('lifeMaterial', 'red_bream', '붉은 도미', 12),
+  rawFood('lifeMaterial', 'tuna', '은빛 참치', 16),
+  rawFood('lifeMaterial', 'moon_fish', '달빛 개복치', 20),
+  rawFood('lifeMaterial', 'acorn', '도토리', 8),
   rawFood('lifeMaterial', 'silver_crucian', '은빛 붕어', 8),
   rawFood('lifeMaterial', 'amber_carrot', '호박빛 당근', 10),
   rawFood('lifeMaterial', 'fresh_milk', '신선한 우유', 12),
@@ -360,9 +479,15 @@ export const PET_FOODS: readonly PetFoodDef[] = [
   madeFood('lifeMaterial', 1, 'artisan_cheese', '수제 치즈'),
   madeFood('lifeMaterial', 1, 'golden_butter', '황금 버터'),
   madeFood('foodStock', 1, 'food_milk_bread', '우유빵'),
+  madeFood('foodStock', 1, 'food_grilled_fish', '생선구이'),
   madeFood('foodStock', 1, 'food_croissant', '황금 크루아상'),
   madeFood('foodStock', 1, 'food_herbtea', '별빛 허브티'),
   madeFood('foodStock', 1, 'food_stew', '기사단 특제 스튜'),
+  madeFood('foodStock', 2, 'food_pasta', '크림 파스타'),
+  madeFood('foodStock', 2, 'food_omelet', '오믈렛'),
+  madeFood('foodStock', 2, 'food_pizza', '토마토 치즈 피자'),
+  madeFood('foodStock', 2, 'food_cake', '딸기 케이크'),
+  madeFood('foodStock', 2, 'food_gratin', '버섯 감자 그라탕'),
   madeFood('foodStock', 2, 'food_carrot_stew', '당근 스튜'),
 ];
 
@@ -484,6 +609,8 @@ export interface PetFeedOutcome {
   bondGained: number;
   leveledUp: boolean;
   food: PetFoodDef;
+  /** The species loves this food (bond EXP × PET_FAVORITE_BOND_MULTIPLIER). */
+  favorite: boolean;
 }
 
 /**
@@ -496,7 +623,9 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
   const cur = evaluatePetFullness(pet, nowMs);
   if (cur.fullness >= PET_FULLNESS_MAX) return null;
   const gained = Math.min(PET_FULLNESS_MAX, cur.fullness + food.fullness) - cur.fullness;
-  const bondGained = bondExpForFullnessGain(gained);
+  const favorite = isPetFavoriteFood(pet.species, food.id);
+  const baseBond = bondExpForFullnessGain(gained);
+  const bondGained = Math.round(baseBond * (favorite ? PET_FAVORITE_BOND_MULTIPLIER : 1) * (pet.temperament === 'foodie' ? PET_TEMPERAMENT_BONUS : 1));
   const bond = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
   return {
     pet: { ...pet, fullness: cur.fullness + gained, fullnessAt: nowMs, bondLevel: bond.bondLevel, bondExp: bond.bondExp, rev: pet.rev + 1 },
@@ -504,7 +633,34 @@ export function feedPetState(pet: OwnedPet, foodId: string, nowMs: number): PetF
     bondGained,
     leveledUp: bond.leveledUp,
     food,
+    favorite,
   };
+}
+
+/** Milliseconds until the pet may be stroked again; 0 when it may be now. */
+export function petStrokeWaitMs(pet: Pick<OwnedPet, 'strokedAt'>, nowMs: number): number {
+  return pet.strokedAt > 0 ? Math.max(0, pet.strokedAt + PET_STROKE_COOLDOWN_MS - nowMs) : 0;
+}
+
+/** One stroking at `nowMs`. null while the pet does not want another yet. */
+export function strokePetState(pet: OwnedPet, nowMs: number): { pet: OwnedPet; bondGained: number; leveledUp: boolean } | null {
+  if (petStrokeWaitMs(pet, nowMs) > 0) return null;
+  const bondGained = Math.round(PET_STROKE_BOND_EXP * (pet.temperament === 'cuddly' ? PET_TEMPERAMENT_BONUS : 1));
+  const { bondLevel, bondExp, leveledUp } = applyPetBondExp(pet.bondLevel, pet.bondExp, bondGained);
+  return { pet: { ...pet, bondLevel, bondExp, strokedAt: nowMs, rev: pet.rev + 1 }, bondGained, leveledUp };
+}
+
+/** Adds bond EXP earned by walking (timid pets). */
+export function walkPetState(pet: OwnedPet, gain: number): OwnedPet {
+  const { bondLevel, bondExp } = applyPetBondExp(pet.bondLevel, pet.bondExp, gain);
+  return { ...pet, bondLevel, bondExp, rev: pet.rev + 1 };
+}
+
+/** The same species roll for the demo and the server, including initial spawns. */
+export function pickWildSpecies(zone: WildPetZoneDef, rng: () => number): PetSpeciesId {
+  const roll = rng();
+  if (zone.secondChance !== undefined) return zone.species[roll < zone.secondChance ? 1 : 0];
+  return zone.species[Math.min(zone.species.length - 1, Math.floor(roll * zone.species.length))];
 }
 
 /** A random point at least `margin` metres inside the zone. */
@@ -527,6 +683,10 @@ export function shuffleInPlace<T>(list: T[], rng: () => number): T[] {
 
 /** A random rest between two hops (ms). */
 export const wildPetRestMs = (rng: () => number) => WILD_PET_REST_MS[0] + rng() * (WILD_PET_REST_MS[1] - WILD_PET_REST_MS[0]);
+
+/** How long a new wild pet stays (ms). */
+export const wildPetStayMs = (cfg: Pick<FieldWildPetConfig, 'staySec'>, rng: () => number) =>
+  (cfg.staySec[0] + rng() * (cfg.staySec[1] - cfg.staySec[0])) * 1000;
 
 /**
  * True for zones on the floor people arrive on (the floor of the default spawn). Without floors every zone is.
@@ -620,7 +780,7 @@ export function sampleWildPetPosition(pet: WildPetState, nowMs: number): { x: nu
 /** A wild pet as received; null when it is broken. Only finite numbers, known kinds and a sane move. */
 export function sanitizeWildPetState(raw: unknown): WildPetState | null {
   if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id || raw.id.length > 32 || typeof raw.zoneId !== 'string') return null;
-  if (!isPetSpeciesId(raw.species) || !isPetColorId(raw.color)) return null;
+  if (!isPetSpeciesId(raw.species) || !isPetColorId(raw.color) || !PET_SPECIES[raw.species].colors[raw.color]) return null;
   const nums = [raw.fromX, raw.fromZ, raw.toX, raw.toZ, raw.moveStartMs, raw.moveDurationMs];
   if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   if ((raw.moveDurationMs as number) < 0 || (raw.moveDurationMs as number) > 60_000) return null;
@@ -663,6 +823,7 @@ export function validateWildPetZones(
   if (!count(cfg.maxTotal, 1)) fail('maxTotal');
   if (!count(cfg.initialCount, 0) || cfg.initialCount > cfg.maxTotal) fail('initialCount');
   if (!(cfg.respawnCheckSec > 0) || !Number.isFinite(cfg.respawnCheckSec)) fail('respawnCheckSec');
+  if (!cfg.staySec.every(Number.isFinite) || !(cfg.staySec[0] > 0) || cfg.staySec[1] < cfg.staySec[0]) fail('staySec');
   if (!cfg.zones.length) fail('zones (empty)');
   if (cfg.initialCount > cfg.zones.length) fail('initialCount (more than zones)');
   const ids = new Set<string>();
@@ -673,6 +834,7 @@ export function validateWildPetZones(
     if (![z.x0, z.z0, z.x1, z.z1].every(Number.isFinite) || !(z.x1 - z.x0 >= 1) || !(z.z1 - z.z0 >= 1)) fail(`${where} (rectangle)`);
     if (!z.species.length || !z.species.every(isPetSpeciesId)) fail(`${where}.species`);
     if (!count(z.maxCount, 1)) fail(`${where}.maxCount`);
+    if (z.secondChance !== undefined && (z.species.length !== 2 || !(z.secondChance > 0 && z.secondChance < 1))) fail(where + '.secondChance');
     if (!(z.spawnChance > 0 && z.spawnChance <= 1)) fail(`${where}.spawnChance`);
     const height = groundSample((z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2).y;
     for (let x = z.x0; x <= z.x1 + 1e-9; x += ZONE_CHECK_STEP) {

@@ -113,6 +113,27 @@
       "when": 1798544983845,
       "tag": "0015_solid_turbo",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798553486699,
+      "tag": "0016_nifty_toro",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798557948983,
+      "tag": "0017_clumsy_lionheart",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798577219020,
+      "tag": "0018_mighty_daimon_hellstrom",
+      "breakpoints": true
     }
   ]
 }

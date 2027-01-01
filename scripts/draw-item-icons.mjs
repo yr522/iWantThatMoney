@@ -28,6 +28,9 @@ const PINE_BARK = ['#2c1810', '#43261a', '#5e3823', '#7a4c2f', '#96633d'];
 const PINE_END = ['#a8723c', '#c9904f', '#e0ad6a', '#f0cb8e', '#fbe6be'];
 const OAK_BARK = ['#1a0f0a', '#2a1a11', '#3c2618', '#503421', '#66442b'];
 const OAK_END = ['#7a4c26', '#946034', '#b07a46', '#c99560', '#ddb07c'];
+const NUT = ['#4f2810', '#76401a', '#9c5a26', '#c27a38', '#e09c56', '#f4c286'];
+const CAP = ['#2e1a0c', '#452814', '#5e381e', '#7a4c2a', '#966339'];
+const CAP_RING = ['#24140a', '#382010', '#4c2e18', '#623e22'];
 const HEART = ['#4a140a', '#7a2410', '#b13e18', '#de6526', '#fb9a44', '#ffd27a'];
 const WHEAT = ['#7a4f12', '#a8741e', '#d29e32', '#ecc457', '#fbe592', '#fff6cf'];
 const CARROT = ['#7a2a08', '#b4470f', '#e06a1c', '#f6903a', '#ffbb6e'];
@@ -55,7 +58,9 @@ const SAPPHIRE = ['#0f2350', '#1c3a80', '#2b5bb5', '#4a86dc', '#86b8f2', '#d6ecf
 const SHARD = ['#6e4208', '#a8680e', '#d9981e', '#f5c63c', '#ffe680', '#fffbe0'];
 const BREAD = ['#6b300f', '#9a4a18', '#c86e26', '#e8953a', '#f7bd62', '#ffe0a0'];
 const CRUMB = ['#e2bf7e', '#f2d9a4', '#fff0cc'];
-const STEW = ['#8a3a0c', '#c45a16', '#e8822a', '#f9a94a', '#ffcf7a'];
+const BROILED = ['#3c2008', '#6e4218', '#a8722e', '#d49c4a', '#ecc882', '#f8ecca'];
+const CHAR = ['#33170b', '#47210f', '#5c2d14'];
+const MILKY = ['#c9a869', '#e2c98f', '#f3e2b4', '#fcf3d6'];
 const CERAMIC_GREEN = ['#5f8a72', '#86b096', '#b0d4bc', '#d6eedd', '#f2fbf5'];
 const TEA = ['#5e5216', '#857628', '#ab9c3c', '#cbc060', '#e4dc8c'];
 const CRIMSON = ['#4e0c08', '#7e1a10', '#ae321a', '#d65424', '#f28440'];
@@ -351,9 +356,10 @@ function moonBerry() {
 /**
  * A fish facing left. `deep` is the body height, `len` its length; `tail` lifts the tail (radians).
  * The back is dark and the belly light; `paint(x, y)` may return a ramp for a dot of the body (stripes, patches).
+ * `on` is a sprite to draw it onto (a dish), `belly` the lower fin.
  */
-function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tailLen = 6, finTall = 3, paint, eye = '#141414' } = {}) {
-  const s = new Sprite(SIZE, SIZE);
+function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tailLen = 6, finTall = 3, paint, eye = '#141414', belly = true, on } = {}) {
+  const s = on ?? new Sprite(SIZE, SIZE);
   const tx = cx + len - 1;
   const [tc, ts] = [Math.cos(tail), Math.sin(tail)];
   // Tail, forked, behind the body.
@@ -361,7 +367,7 @@ function fish(body, fin, { cx = 13, cy = 14, len = 9.5, deep = 6, tail = 0, tail
   poly(s, fin, [tailPt(-1, -1.5), tailPt(tailLen, -tailLen * 0.85), tailPt(tailLen - 2, 0), tailPt(tailLen, tailLen * 0.85), tailPt(-1, 1.5)], (x, y) => 0.75 - (y - cy) * 0.05);
   // Dorsal and lower fins.
   poly(s, fin, [[cx - 2, cy - deep + 0.8], [cx + 1, cy - deep - finTall], [cx + 5.5, cy - deep - finTall * 0.6], [cx + 6, cy - deep + 1.8]], 0.7);
-  poly(s, fin, [[cx + 1, cy + deep - 1.2], [cx + 3, cy + deep + 2.2], [cx + 5.5, cy + deep - 0.8]], 0.4);
+  if (belly) poly(s, fin, [[cx + 1, cy + deep - 1.2], [cx + 3, cy + deep + 2.2], [cx + 5.5, cy + deep - 0.8]], 0.4);
   const shape = (x) => {
     const u = (x - cx) / len;
     if (u < -1 || u > 1) return 0;
@@ -473,6 +479,36 @@ function freshEgg() {
     return [u / w, v];
   });
   join(s, [shell, s.fill(EGG, 8, 7, 5, 6, (x, y) => (Math.hypot((x + 0.5 - 10.5) / 1.6, (y + 0.5 - 10) / 2.4) < 1 ? 0.99 : null))]);
+  return s;
+}
+
+function acorn() {
+  const s = new Sprite(SIZE, SIZE);
+  // The nut: round at the shoulder, narrowing to a small point at the bottom.
+  const [cx, cy, rx] = [14, 17, 6.6];
+  s.stamp(NUT, (x, y) => {
+    const ry = y < cy ? 6 : 8.6;
+    const [u, v] = [(x - cx) / rx, (y - cy) / ry];
+    const w = v > 0 ? 1 - v * v * 0.55 : 1;
+    if ((u / w) ** 2 + v * v > 1) return null;
+    return [u / w, v];
+  });
+  s.dot(NUT[5], [10.5, 15.5], [10.5, 16.5], [11.5, 14.5]);
+  // The cap: a low dome over the shoulder, lapping a little past the nut, with two smooth rings of scales.
+  const [kx, ky, krx] = [14, 12.5, 8.4];
+  const cap = s.stamp(CAP, (x, y) => {
+    const kry = y < ky ? 5.6 : 2.2;
+    const [u, v] = [(x - kx) / krx, (y - ky) / kry];
+    if (u * u + v * v > 1) return null;
+    return [u, v * 0.8];
+  });
+  s.patch(cap, CAP_RING, (x, y) => {
+    if (y > ky + 0.6) return false;
+    const d = Math.hypot((x - kx) / krx, (y - ky) / 5.6);
+    return [0.42, 0.74].some((g) => Math.abs(d - g) < 0.07);
+  });
+  // A short stem leaning right.
+  s.limb(WOOD, 14, 7.5, 16, 3.5, 0.9, 0.7, { shade: 0.1 });
   return s;
 }
 
@@ -589,7 +625,7 @@ function bowl(s, ware, fill, { cx = 14, rim = 12, rx = 12, ry = 4.2, depth = 9 }
 
 function carrotStew() {
   const s = new Sprite(SIZE, SIZE);
-  bowl(s, CREAM, STEW, { rim: 12 });
+  bowl(s, CREAM, MILKY, { rim: 12 });
   s.fill(BLUE, 0, 0, SIZE, SIZE, (x, y) => {
     const u = (x + 0.5 - 14) / 12;
     return Math.abs(u) < 0.96 && Math.abs(y + 0.5 - (17.5 + Math.sqrt(Math.max(0, 1 - u * u)) * 2.5)) < 0.8 ? 0.7 - u * 0.4 : null;
@@ -676,16 +712,156 @@ function paper() {
   return s;
 }
 
+/** A whole grilled fish lying across a blue-lined platter: three bars from the grate and a sprig beside it. */
+function grilledFish() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(BLUE, 14, 18.6, 13.2, 7.8), s.oval(MILK, 14, 18, 11.6, 6.2)]);
+  s.limb(LEAF, 15, 23, 21, 21.8, 0.8, 0.5);
+  return fish(BROILED, ['#54300e', '#7e4e1e', '#a87434', '#cc9a50'], {
+    on: s, cx: 11, cy: 13, len: 9.6, deep: 6.2, tailLen: 6.5, finTall: 2.4, tail: 0.12, eye: '#fff6dc', belly: false,
+    paint: (cx, cy, len, deep) => [[CHAR, (x, y) => [-2, 1.5, 5].some((at) => Math.round(cx + at - (y - cy) * 0.25) === Math.floor(x)) && Math.abs(y - cy) < deep - 2]],
+  });
+}
+
+// Orchard fruit and caps. Shading is quantized by Sprite.
+function pantry(id) {
+  const s = new Sprite(SIZE,SIZE);
+  const oval = (p,x,y,w,h) => s.oval(p,x,y,w,h);
+  if (id==='potato') {
+    blob(s,BREAD,[[11,16,8],[17,12,7]]);
+    for(const [x,y] of [[10,11],[16,17],[19,10],[8,18]]) oval(BREAD,x,y,1.2,1);
+  } else if(id==='tomato'||id==='strawberry'){
+    blob(s,KOI_RED,id==='tomato'?[[10,15,8],[17,15,8],[14,17,8]]:[[9,12,6],[18,12,6],[14,16,7],[14,21,4]]);
+    if(id==='strawberry') for(const [x,y] of [[8,12],[17,12],[12,16],[19,16],[14,21]]) oval(AMBER,x,y,.9,1.2);
+    poly(s,LEAF,[[4,6],[12,6],[15,2],[16,6],[23,5],[18,8],[19,11],[14,9],[9,12],[10,8]],.82);
+  } else if(id==='star_jelly'){
+    for(let j=5;j<=22;j+=5) for(let i=12;i<24;i+=3) oval(VIOLET,j+Math.sin(i+j)*1.5,i,1.5,2);
+    oval(VIOLET,14,11,11,8);oval(ROSE,14,15,9,3); oval(CREAM,10,7,2,1);
+  } else if(id.endsWith('_cap')){
+    for(const [x,y,r] of [[10,11,8],[20,17,5]]){
+      oval(CREAM,x,y+6,r*.55,r);
+      oval(id==='milk_cap'?CREAM:BREAD,x,y,r,r*.74);
+      oval(POTATO,x,y+r*.45,r*.86,r*.22);
+    }
+  }
+  return s;
+}
+
+// The five feast dishes, drawn after their 3D plates in the restaurant.
+const SLATE = ['#1b1b20', '#26262c', '#33333a', '#45454e'];
+const NOODLE = ['#a8742c', '#cf9f4c', '#e8c376', '#f6dea0', '#fff1c8'];
+const YOLK = ['#b86c10', '#dc9420', '#f2b838', '#fbd662', '#ffeb9c'];
+const SPONGE = ['#9a5a1c', '#c4842e', '#e2ac50', '#f2ca7a'];
+const SAUCE = ['#6e100a', '#9c1c10', '#c43018', '#de4a28'];
+const ENAMEL = ['#6a2410', '#94361a', '#bc4e28', '#d86c3e'];
+
+function creamPasta() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(SLATE, 14, 18.4, 13.4, 7.8), s.oval(SLATE.slice(1), 14, 17.8, 12, 6.6)]);
+  s.oval(CREAM, 14, 18, 9.8, 5.4);
+  // A nest wound from the plate up: each turn is one soft roll with the next on top of it.
+  for (const [y, rx, ry, turn] of [[16.8, 8.4, 4.2, 0.08], [14, 7.4, 3.7, -0.12], [11.4, 5.8, 3.1, 0.14], [9, 3.9, 2.4, -0.2]]) {
+    const roll = s.oval(NOODLE, 14, y, rx, ry, { turn });
+    s.patch(roll, NOODLE.slice(0, 3), (px, py) => Math.abs(py - y - ry * 0.12 - Math.sqrt(Math.max(0, 1 - ((px - 14) / rx) ** 2)) * ry * 0.4) < 0.5);
+  }
+  s.oval(LEAF, 12.5, 8.4, 1.6, 0.9, { turn: -0.4 });
+  s.oval(LEAF, 18.6, 13.4, 1.5, 0.9, { turn: 0.5 });
+  s.oval(LEAF, 8.4, 18.6, 1.5, 0.9, { turn: 0.3 });
+  return s;
+}
+
+function omelet() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(CERAMIC_GREEN.slice(0, 3), 14, 18.4, 13.4, 7.8), s.oval(MILK, 14, 17.8, 12, 6.6)]);
+  // A plump half moon with its open side to the front.
+  const moon = (ramp, y0, up, down) => s.stamp(ramp, (x, y) => {
+    const u = (x - 14) / 11, mid = y0 - (x - 14) * 0.12, full = Math.sqrt(Math.max(0, 1 - u * u)), h = y < mid ? up * full ** 0.8 : down * full ** 1.5;
+    return Math.abs(u) < 1 && Math.abs(y - mid) <= h ? [u * 0.8, (y - mid) / h * 0.9] : null;
+  });
+  moon(YOLK.slice(0, 4), 16.4, 1, 5.4);
+  moon(YOLK, 14.6, 5, 5);
+  for (const [x, y] of [[10.6, 13], [14.4, 14.2], [17.6, 11.6]]) s.oval(LEAF, x, y, 1.3, 0.9);
+  return s;
+}
+
+function tomatoPizza() {
+  const s = new Sprite(SIZE, SIZE);
+  s.oval(BREAD, 14, 15.4, 13.2, 9.6);
+  s.oval(SAUCE, 14, 14.4, 10.2, 6.9);
+  for (const [x, y, rx, ry] of [[9.4, 12.2, 3.2, 2], [17.6, 10.8, 3.4, 1.9], [19.6, 15.8, 2.9, 2], [11.8, 18, 3.4, 1.9]]) s.oval(CREAM.slice(1), x, y, rx, ry);
+  s.oval(LEAF, 13.4, 14.2, 2.8, 1.5, { turn: -0.5 });
+  s.oval(LEAF, 16.2, 15.2, 2.6, 1.4, { turn: 0.5 });
+  return s;
+}
+
+function strawberryCake() {
+  const s = new Sprite(SIZE, SIZE);
+  join(s, [s.oval(SILVER.slice(1), 14, 21.4, 13.2, 5.6)]);
+  // Sponge, cream and fruit, sponge, and the thick cream on top.
+  const tier = (ramp, y0, y1, r, ry) => s.stamp(ramp, (x, y) => {
+    const u = (x - 14) / r;
+    if (Math.abs(u) > 1) return null;
+    const low = Math.sqrt(1 - u * u) * ry;
+    return y >= y0 && y <= y1 + low ? [u * 0.9, (y - y0) / (y1 + low - y0) * 0.5 - 0.1] : null;
+  });
+  tier(SPONGE, 16, 19.6, 10, 3.4);
+  tier(MILK, 14, 16.4, 10.2, 3.4);
+  for (const x of [6.6, 11, 16.4, 21.2]) s.oval(KOI_RED, x, 16.2 + Math.sqrt(1 - ((x - 14) / 10.4) ** 2) * 2.6, 1.7, 1.3);
+  tier(SPONGE, 11, 13.4, 10, 3.4);
+  tier(MILK, 9.6, 10.6, 10.4, 3.4);
+  s.oval(MILK, 14, 9.8, 10.4, 4);
+  for (const [x, y, r] of [[10.4, 7.6, 2.8], [17.8, 7.8, 2.8], [14.2, 6.6, 3.4]]) {
+    s.oval(KOI_RED, x, y, r, r * 1.05);
+    s.dot('#ffd08a', [x - 1, y], [x + 0.8, y + 1]);
+  }
+  poly(s, LEAF, [[11.6, 3.6], [14.2, 2.2], [16.8, 3.6], [14.2, 4.8]], 0.75);
+  return s;
+}
+
+function potatoGratin() {
+  const s = new Sprite(SIZE, SIZE);
+  s.oval(CREAM, 2.6, 14.4, 2.4, 1.8);
+  s.oval(CREAM, 25.4, 14.4, 2.4, 1.8);
+  s.stamp(ENAMEL, (x, y) => {
+    const u = (x - 14) / (11.8 - Math.max(0, y - 15) * 0.22), low = 18.6 + Math.sqrt(Math.max(0, 1 - u * u)) * 5;
+    return Math.abs(u) <= 1 && y > 13.6 && y <= low ? [u * 0.9, (y - 14) / 12] : null;
+  });
+  s.oval(CREAM, 14, 13.8, 12, 7.4);
+  s.oval(NOODLE.slice(0, 3), 14, 13.8, 10.4, 6);
+  // Slices overlapping like tiles, browned where they stand up.
+  for (const [x, y, brown] of [[8.6, 10.8, 0], [14, 9.6, 1], [19.4, 10.8, 0], [6.8, 14.2, 1], [21.2, 14.2, 0], [10, 17, 0], [18, 17, 1], [14, 13.6, 0]]) s.oval(brown ? BREAD.slice(2) : YOLK.slice(1), x, y, 3.8, 2.5, { turn: 0.15 });
+  s.oval(LEAF, 12.4, 13, 1.5, 0.9, { turn: -0.4 });
+  s.oval(LEAF, 17.4, 11.6, 1.4, 0.8, { turn: 0.4 });
+  return s;
+}
+
 const ICONS = {
+  mackerel:()=>fish(SILVER,FIN_BLUE,{deep:4.8,paint:()=>[[MOON,(x,y)=>y<12+Math.sin(x*2)*1.6]]}),
+  jack_fish:()=>fish(GLASS,AMBER,{deep:4,tail:-.3,paint:()=>[[FIN_BLUE,(x,y)=>y<13]]}),
+  red_bream:()=>fish(KOI_RED,BLUSH,{deep:7,finTall:4}),
+  tuna:()=>fish(SILVER,MOON,{deep:6,paint:()=>[[MOON,(x,y)=>y<14]]}),
+  moon_fish:()=>fish(GLASS,VIOLET,{len:8,deep:8,tailLen:4,finTall:4}),
+  star_jelly:()=>pantry('star_jelly'),
+  tomato:()=>pantry('tomato'),
+  potato:()=>pantry('potato'),
+  strawberry:()=>pantry('strawberry'),
+  brown_cap:()=>pantry('brown_cap'),
+  milk_cap:()=>pantry('milk_cap'),
+  food_pasta: creamPasta,
+  food_omelet: omelet,
+  food_pizza: tomatoPizza,
+  food_cake: strawberryCake,
+  food_gratin: potatoGratin,
   copper_ore: copperOre, iron_ore: ironOre, salt, amber_quartz: amberQuartz, sun_crystal: sunCrystal,
   pine_log: () => log(PINE_BARK, PINE_END, { cy: 14, ry: 7.5, x0: 7, x1: 20.5, rings: 6, pith: 0.12 }),
   oak_log: () => log(OAK_BARK, OAK_END, { cy: 14, ry: 9.5, x0: 8.5, x1: 19, rings: 8, pith: 0.1 }),
-  amber_sap: amberSap, sun_heartwood: sunHeartwood,
+  amber_sap: amberSap, acorn, sun_heartwood: sunHeartwood,
   wheat_grain: wheatGrain, amber_carrot: amberCarrot, moon_berry: moonBerry,
   silver_crucian: silverCrucian, golden_carp: goldenCarp, amber_trout: amberTrout, sun_koi: sunKoi,
   rabbit_fur: rabbitFur, sheep_wool: sheepWool, fresh_milk: freshMilk, fresh_egg: freshEgg,
   herbs, wheat, berries, stones, shards,
   food_milk_bread: milkBread, food_carrot_stew: carrotStew, food_croissant: croissant, food_herbtea: herbTea, food_stew: knightStew,
+  food_grilled_fish: grilledFish,
   paper,
 };
 

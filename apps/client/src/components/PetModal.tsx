@@ -2,12 +2,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Cookie, Heart, HeartHandshake, PawPrint, Pencil, X } from 'lucide-react';
 import { messageOf } from '../network/api';
 import {
-  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
-  evaluatePetFullness, maxPetBondExp, sanitizePetName,
+  MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_COLOR_IDS, PET_FAVORITE_BOND_MULTIPLIER, PET_FULLNESS_MAX, PET_NAME_MAX_LEN, PET_SPECIES,
+  PET_TEMPERAMENTS, evaluatePetFullness, isPetFavoriteFood, petStrokeWaitMs, maxPetBondExp, sanitizePetName,
   type OwnedPet, type PetFoodDef,
 } from '@moratorium/shared';
 import { pictureUrl } from '../game/pictures';
-import { PET_COLS, PET_SHEETS } from '../game/petSprites';
+import { petRow, PET_COLS, PET_SHEETS } from '../game/petSprites';
 import { ItemIcon } from './ItemIcon';
 import { useDialogFocus } from './useDialogFocus';
 import { useScopeIsTop } from './windowStack';
@@ -25,9 +25,12 @@ interface Props {
   pets: readonly OwnedPet[];
   /** Foods the character has (shared ownedPetFoods), in the order to show. */
   foods: ReadonlyArray<{ food: PetFoodDef; qty: number }>;
+  onFollow: (petId: string) => Promise<void>;
   onFeed: (petId: string, foodId: string) => Promise<PetFeedShown>;
   onRename: (petId: string, name: string) => Promise<void>;
   onRelease: (petId: string) => Promise<void>;
+  /** The food list of the following pet opened or closed: a foodie in the field comes running. */
+  onFoodShown: (shown: boolean) => void;
   onClose: () => void;
 }
 
@@ -74,7 +77,7 @@ const PetPicture: React.FC<{ pet: OwnedPet; hungry: boolean; fed: number }> = ({
   const smile = hover || patted || joy;
   const sheet = PET_SHEETS[pet.species];
   const col = smile ? PET_COLS.ribbonHappy : PET_COLS.ribbonIdle;
-  const row = Math.max(0, PET_COLOR_IDS.indexOf(pet.color));
+  const row = petRow(pet.species, pet.color);
   const rows = PET_COLOR_IDS.length;
   const image = `url("${pictureUrl(sheet.src)}")`;
   const size = `${sheet.cols * 100}% ${rows * 100}%`;
@@ -108,6 +111,13 @@ const PetPicture: React.FC<{ pet: OwnedPet; hungry: boolean; fed: number }> = ({
   );
 };
 
+/** When the pet may be stroked again, in words. */
+function strokeText(waitMs: number, following: boolean): string {
+  if (waitMs <= 0) return following ? '지금 가능 · 필드에서 펫을 눌러 주세요' : '동행하면 가능';
+  const min = Math.ceil(waitMs / 60_000);
+  return `${min >= 60 ? `${Math.floor(min / 60)}시간 ` : ''}${min % 60 ? `${min % 60}분 ` : ''}뒤`;
+}
+
 /** 펫 (F): the pet that follows the player (docs/40-pets.md). Rename it, or let it go. */
 /** A bar with its label and value. `ratio` 0..1. */
 const PetBar: React.FC<{ kind: 'bond' | 'full'; label: React.ReactNode; value: React.ReactNode; ratio: number; low?: boolean }> = ({ kind, label, value, ratio, low }) => (
@@ -120,10 +130,12 @@ const PetBar: React.FC<{ kind: 'bond' | 'full'; label: React.ReactNode; value: R
   </div>
 );
 
-export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRelease, onClose }) => {
+export const PetModal: React.FC<Props> = ({ pets, foods, onFollow, onFeed, onRename, onRelease, onFoodShown, onClose }) => {
   const win = useDraggableWindow(onClose);
   useDialogFocus(win.panelRef);
-  const pet = pets[0] ?? null;
+  const [selected, select] = useState<string | null>(null);
+  const pet = pets.find((p) => p.id === selected) ?? null;
+  const following = !!pet && pets[0]?.id === pet.id;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -150,6 +162,8 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
   }, []);
   // Another pet (or none): start over.
   useEffect(() => {
+    setFedNote(null);
+    setFedSeq(0);
     setEditing(false);
     setConfirming(false);
     setFoodsOpen(false);
@@ -221,10 +235,12 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
       const out = await onFeed(pet.id, food.id);
       setNowMs(Date.now());
       setFedSeq((n) => n + 1);
+      const wasMaxBond = pet.bondLevel >= PET_BOND_MAX_LEVEL;
       const bits = [`포만도 +${out.gained}`];
-      if (out.bondGained > 0) bits.push(`친밀도 +${out.bondGained}`);
+      if (!wasMaxBond && out.bondGained > 0) bits.push(`친밀도 +${out.bondGained}`);
       if (out.leveledUp) bits.push(`레벨 업! Lv.${out.bondLevel}`);
-      setFedNote(`${food.name} 냠냠! ${bits.join(' · ')}`);
+      const loved = !wasMaxBond && isPetFavoriteFood(pet.species, food.id) ? ` (좋아하는 먹이 ×${PET_FAVORITE_BOND_MULTIPLIER})` : '';
+      setFedNote(`${food.name} 냠냠!${loved} ${bits.join(' · ')}`);
       // Full now: nothing more to choose.
       if (out.gained > 0 && evaluatePetFullness(pet, Date.now()).fullness + out.gained >= PET_FULLNESS_MAX) setFoodsOpen(false);
     } catch (err) {
@@ -240,6 +256,14 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
   const bondMax = pet ? maxPetBondExp(pet.bondLevel) : 0;
   const atTopBond = !!pet && pet.bondLevel >= PET_BOND_MAX_LEVEL;
   const popOpen = Boolean(pet && foodsOpen && !isFull && !confirming);
+
+  const foodShown = popOpen && following;
+  useEffect(() => {
+    if (!foodShown) return;
+    onFoodShown(true);
+    return () => onFoodShown(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the callback is new on every render; only opening counts
+  }, [foodShown]);
 
   useLayoutEffect(() => {
     if (!popOpen) {
@@ -269,17 +293,37 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
     <div className="pm-scrim" style={{ zIndex: win.zIndex }}>
       <div className="pm-window ui-panel" ref={win.panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="펫" style={win.style} onPointerDownCapture={win.focus}>
         <header className={`pm-head${win.dragging ? ' is-dragging' : ''}`} onPointerDown={win.onHeaderPointerDown}>
-          <PawPrint aria-hidden />
+          {pet ? <button type="button" className="pm-close pm-back" aria-label="펫 목록" disabled={mutating}
+            onPointerDown={(e) => e.stopPropagation()} onClick={() => select(null)}><ChevronRight /></button> : <PawPrint aria-hidden />}
           <h2>펫</h2>
+          {pet && <button className="ui-btn-sub pm-btn" type="button" disabled={following || mutating}
+            onPointerDown={(e) => e.stopPropagation()} onClick={() => void run(() => onFollow(pet.id), '')}>
+            {following ? '동행 중' : '동행하기'}
+          </button>}
           <span className="pm-slots" aria-label={`펫 칸 ${pets.length}/${MAX_OWNED_PETS}`}>{pets.length}/{MAX_OWNED_PETS}</span>
           <button type="button" className="pm-close" onClick={onClose} aria-label="닫기"><X /></button>
         </header>
 
         {!pet || !species || !color || !full ? (
-          <div className="pm-empty">
-            <div className="pm-empty-mark" aria-hidden><PawPrint /></div>
-            <p className="pm-empty-title">아직 함께하는 펫이 없어요</p>
-            <p className="pm-empty-hint"><b>벌목장</b>에서 깡충대는 <b>야생 다람쥐</b>를 찾아 클릭하거나 <kbd>Z</kbd>로 길들여 보세요.</p>
+          <div className="pm-roster">
+            {Array.from({ length: MAX_OWNED_PETS }, (_, i) => {
+              const entry = pets[i];
+              if (!entry) return <div key={i} className="pm-card pm-vacant"><PawPrint aria-hidden />빈 칸</div>;
+              const sheet = PET_SHEETS[entry.species];
+              return (
+                <button type="button" key={entry.id} className="pm-card" onClick={() => select(entry.id)}>
+                  <span className={i === 0 ? 'pm-following' : ''}>{i === 0 ? '동행 중' : PET_SPECIES[entry.species].name}</span>
+                  <i aria-hidden style={{
+                    backgroundImage: `url("${pictureUrl(sheet.src)}")`,
+                    backgroundSize: `${sheet.cols * 100}% ${PET_COLOR_IDS.length * 100}%`,
+                    backgroundPositionY: `${100 * petRow(entry.species, entry.color) / (PET_COLOR_IDS.length - 1)}%`,
+                  }} />
+                  <strong>{entry.name}</strong>
+                  <small>친밀도 Lv.{entry.bondLevel}</small>
+                </button>
+              );
+            })}
+            {!pets.length && <p>필드에서 야생 동물을 클릭하거나 가까이 다가가 <kbd>Z</kbd>를 눌러 보세요.</p>}
           </div>
         ) : (
           <div className="pm-body">
@@ -331,7 +375,9 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
               <p className="pm-badges">
                 <span className="pm-badge">{species.name}</span>
                 <span className="pm-badge"><i style={{ background: color.hex }} aria-hidden />{color.name}</span>
+                <span className="pm-badge pm-temper">{PET_TEMPERAMENTS[pet.temperament].name}</span>
               </p>
+              <p className="pm-temper-note">{PET_TEMPERAMENTS[pet.temperament].effect}<br />{PET_TEMPERAMENTS[pet.temperament].habit}</p>
               <div className="pm-stats">
                 <PetBar
                   kind="bond"
@@ -347,6 +393,7 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
                   low={full.hungry}
                 />
               </div>
+              <p className="pm-since">쓰다듬기 {strokeText(petStrokeWaitMs(pet, nowMs), following)}</p>
               <p className="pm-since">함께한지 {daysTogether(pet.tamedAt, nowMs)}일 째</p>
               <div className="pm-actions">
                 {!confirming && (
@@ -404,20 +451,23 @@ export const PetModal: React.FC<Props> = ({ pets, foods, onFeed, onRename, onRel
             <p className="pm-foods-empty">먹일 음식이 없어요.</p>
           ) : (
             <ul className="pm-foods-grid">
-              {foods.map(({ food, qty }) => (
-                <li key={food.id}>
-                  <button
-                    type="button"
-                    className="pm-food-tile"
-                    disabled={mutating}
-                    title={`${food.name} (${qty}개 · 포만도 +${food.fullness})`}
-                    aria-label={`${food.name} ${qty}개, 포만도 +${food.fullness}`}
-                    onClick={() => void feed(food)}
-                  >
-                    <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
-                  </button>
-                </li>
-              ))}
+              {foods.map(({ food, qty }) => {
+                const loved = pet && isPetFavoriteFood(pet.species, food.id) ? ` · 좋아하는 먹이 (친밀도 ×${PET_FAVORITE_BOND_MULTIPLIER})` : '';
+                return (
+                  <li key={food.id}>
+                    <button
+                      type="button"
+                      className="pm-food-tile"
+                      disabled={mutating}
+                      title={`${food.name} (${qty}개 · 포만도 +${food.fullness})${loved}`}
+                      aria-label={`${food.name} ${qty}개, 포만도 +${food.fullness}${loved}`}
+                      onClick={() => void feed(food)}
+                    >
+                      <ItemIcon id={food.iconId} size={30} className="pm-food-icon" fallback={<Cookie aria-hidden />} />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

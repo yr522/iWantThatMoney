@@ -82,7 +82,7 @@ export const InventoryModal: React.FC<Props> = ({
   onEnhance,
   onDismantleItem,
   onBulkDismantle,
-  onToggleAutoDismantle, onEat, onWear, onLook,
+  onToggleAutoDismantle, onSellProduce,onEat, onWear, onLook,
 }) => {
   const tab = initialTab;
   const [section, setSection] = useState<typeof sections[number]>('장비');
@@ -413,7 +413,7 @@ export const InventoryModal: React.FC<Props> = ({
 )}
                 </>
               ) : (
-                <BagContents key={section} section={section} profile={profile} clearTick={clearTick} onEat={onEat} onWear={onWear} onLook={onLook} />
+                <BagContents key={section} section={section} profile={profile} clearTick={clearTick} onSellProduce={onSellProduce} onEat={onEat} onWear={onWear} onLook={onLook} />
               )}
             </section>
         </div>

@@ -9,9 +9,9 @@
  */
 import * as THREE from 'three';
 import {
-  PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
+  pickPetColor, pickWildSpecies, PET_SPECIES, PET_STROKE_NEED, PET_TAME_MIN_HOLD_MS, PET_TAME_REACH_WORLD, WILD_PET_PICK_MARGIN,
   gatherTimingZone, judgeGatherTiming, pickInitialWildPetZones, pickPointInZone, pickRespawnZone, pickWildPetWaypoint, rollGatherTargetCenter,
-  sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs,
+  WILD_PET_LEAVE_GRACE_MS, sampleWildPetPosition, sanitizeWildPetState, wildPetRestMs, wildPetStayMs,
   type FieldWildPetConfig, type PetColorId, type PetSpeciesId, type WildPetState, type WildPetZoneDef,
 } from '@moratorium/shared';
 import { audioManager } from './audioManager';
@@ -81,20 +81,22 @@ const PETTING_SEC = 15;
 const PET_CAMERA_DIST = 5.2;
 const BOUNCE_S = 0.22;
 const HUD_MS = 120;
+/** One that wanders off shrinks away this long. */
+const LEAVE_S = 0.45;
 
 /** The demo copy lets go of a pet like the server does. */
 const DEMO_RELEASE_REST_MS = 900;
 
 const REFUSALS: Record<string, string> = {
-  has_pet: '펫은 한 마리만 데리고 다닐 수 있어요.',
-  held: '다른 분이 이 다람쥐를 달래고 있어요.',
+  has_pet: '펫 세 칸이 모두 찼어요.',
+  held: '다른 분이 이 동물을 달래고 있어요.',
   range: '조금 더 가까이 가 주세요.',
-  gone: '다람쥐가 어디론가 가 버렸어요.',
+  gone: '동물이 어디론가 가 버렸어요.',
   busy: '잠시 후에 다시 해 주세요.',
   too_fast: '조금 더 천천히 달래 주세요.',
-  not_held: '다람쥐가 달아났어요.',
-  expired: '다람쥐가 기다리다 달아났어요.',
-  failed: '다람쥐를 데려오지 못했어요. 잠시 후 다시 해 주세요.',
+  not_held: '동물이 달아났어요.',
+  expired: '동물이 기다리다 달아났어요.',
+  failed: '동물을 데려오지 못했어요. 잠시 후 다시 해 주세요.',
 };
 
 interface PetView {
@@ -108,6 +110,8 @@ interface PetView {
   bounce: number;
   /** Demo only: when it sets off next. */
   nextMoveAt: number;
+  /** Demo only: when it wanders off. */
+  leaveAt: number;
 }
 
 type Session =
@@ -129,6 +133,8 @@ export class WildPetController {
   private readonly hearts: PetHearts;
   private readonly material: THREE.MeshBasicMaterial;
   private readonly pets = new Map<string, PetView>();
+  /** Gone already, only still shrinking on screen. */
+  private leaving: { v: PetView; left: number; w: number; h: number; s: number }[] = [];
   /** Local clock minus the server's, from the last message. */
   private clockOffset = 0;
   private session: Session | null = null;
@@ -170,7 +176,7 @@ export class WildPetController {
       keep.add(s.id);
       this.upsert(this.local(s));
     }
-    for (const id of [...this.pets.keys()]) if (!keep.has(id)) this.remove(id);
+    for (const id of [...this.pets.keys()]) if (!keep.has(id)) this.leave(id);
     this.checkSession();
   }
 
@@ -190,7 +196,7 @@ export class WildPetController {
     const v = this.pets.get(petId);
     if (v && by !== this.o.net?.selfId) this.hearts.burst(v.x, this.o.ground(v.x, v.z) + petHeight(v.state.species), v.z, 3, 0.3);
     this.remove(petId);
-    if (this.session?.petId === petId && by !== this.o.net?.selfId) this.end('다른 분이 이 다람쥐를 데려갔어요.');
+    if (this.session?.petId === petId && by !== this.o.net?.selfId) this.end('다른 분이 이 동물을 데려갔어요.');
   }
 
   /** The pet this player tamed is stored (the page puts it in the profile). */
@@ -202,7 +208,7 @@ export class WildPetController {
 
   applyRefused(petId: unknown, reason: unknown) {
     if (!this.session || (typeof petId === 'string' && petId !== this.session.petId)) return;
-    const text = (typeof reason === 'string' && REFUSALS[reason]) || '다람쥐가 달아났어요.';
+    const text = (typeof reason === 'string' && REFUSALS[reason]) || '동물이 달아났어요.';
     this.end(text, false);
   }
 
@@ -212,7 +218,7 @@ export class WildPetController {
     if (!s || !this.o.net) return;
     const v = this.pets.get(s.petId);
     if (!v) {
-      if (s.step !== 'taming') this.end('다람쥐가 어디론가 가 버렸어요.', false);
+      if (s.step !== 'taming') this.end('동물이 어디론가 가 버렸어요.', false);
       return;
     }
     const by = v.state.heldBy;
@@ -221,7 +227,7 @@ export class WildPetController {
       else if (by !== null) this.end(REFUSALS.held, false);
       return;
     }
-    if (s.step !== 'taming' && by !== this.o.net.selfId) this.end('다람쥐가 달아났어요.', false);
+    if (s.step !== 'taming' && by !== this.o.net.selfId) this.end('동물이 달아났어요.', false);
   }
 
   // ───────────── Pets on screen ─────────────
@@ -241,10 +247,35 @@ export class WildPetController {
       tag.style.visibility = 'hidden';
       this.o.overlayEl.appendChild(tag);
       const at = sampleWildPetPosition(state, performance.now());
-      v = { state, mesh, shadow, tag, x: at.x, z: at.z, lift: 0, bounce: 0, nextMoveAt: 0 };
+      v = { state, mesh, shadow, tag, x: at.x, z: at.z, lift: 0, bounce: 0, nextMoveAt: 0, leaveAt: Infinity };
       this.pets.set(state.id, v);
     }
     v.state = state;
+  }
+
+  /** It wandered off: out of the game at once, and off the screen a moment later. */
+  private leave(id: string) {
+    const v = this.pets.get(id);
+    if (!v) return;
+    this.remove(id);
+    if (!v.mesh.visible) return;
+    this.o.scene.add(v.mesh, v.shadow);
+    this.leaving.push({ v, left: LEAVE_S, w: v.mesh.scale.x, h: v.mesh.scale.y, s: v.shadow.scale.x });
+  }
+
+  private updateLeaving(step: number) {
+    if (!this.leaving.length) return;
+    this.leaving = this.leaving.filter((l) => {
+      l.left -= step;
+      if (l.left <= 0 || !this.o.onThisFloor(l.v.x, l.v.z)) {
+        this.o.scene.remove(l.v.mesh, l.v.shadow);
+        return false;
+      }
+      const k = l.left / LEAVE_S;
+      l.v.mesh.scale.set(l.w * k, l.h * k, 1);
+      l.v.shadow.scale.set(l.s * k, 1, l.s * k * 0.5);
+      return true;
+    });
   }
 
   private remove(id: string) {
@@ -398,12 +429,12 @@ export class WildPetController {
     const { grade } = judgeGatherTiming(cursor, s.center, TIMING_LEVEL);
     if (grade === 'ok') {
       audioManager.playThud(0.6);
-      this.end(cursor === null ? '다람쥐가 기다리다 달아났어요.' : '다람쥐가 놀라서 달아났어요.');
+      this.end(cursor === null ? '동물이 기다리다 달아났어요.' : '동물이 놀라서 달아났어요.');
       return;
     }
     // Good or perfect: the camera comes close and the rubbing starts.
     const v = this.pets.get(s.petId);
-    if (!v) return this.end('다람쥐가 어디론가 가 버렸어요.');
+    if (!v) return this.end('동물이 어디론가 가 버렸어요.');
     this.hearts.burst(v.x, this.o.ground(v.x, v.z) + petHeight(v.state.species), v.z, grade === 'perfect' ? 3 : 2, 0.3);
     this.session = { step: 'petting', petId: s.petId, heldAt: s.heldAt, strokes: 0, rubs: new RubCounter(), endsAt: performance.now() + PETTING_SEC * 1000 };
     const self = this.o.self();
@@ -451,7 +482,6 @@ export class WildPetController {
     const kind = v?.state;
     this.session = null;
     this.remove(petId);
-    this.demoNextSpawn = Math.max(this.demoNextSpawn, performance.now() + this.o.cfg.respawnCheckSec * 1000);
     if (kind) this.o.onDemoTamed(kind.species, kind.color);
     this.sinceHud = HUD_MS;
   }
@@ -496,7 +526,7 @@ export class WildPetController {
       if (!visible) continue;
       const mine = this.session?.petId === v.state.id;
       const happy = mine && (this.session?.step === 'petting' || this.session?.step === 'taming');
-      v.mesh.geometry = this.frames.get(v.state.species, v.state.color, happy, false);
+      v.mesh.geometry = this.frames.get(v.state.species, v.state.color, happy, false, v.lift > 0.5);
       const y = this.o.ground(v.x, v.z);
       const jump = v.bounce > 0 ? Math.sin((1 - v.bounce / BOUNCE_S) * Math.PI) * 0.08 : 0;
       const h = petHeight(v.state.species);
@@ -507,6 +537,7 @@ export class WildPetController {
       v.shadow.position.set(v.x, y + 0.015, v.z + 0.02);
       v.shadow.scale.set(s, 1, s * 0.5);
     }
+    this.updateLeaving(step);
     this.hearts.update(step);
     this.watchSession(now);
     this.sinceHud += step * 1000;
@@ -527,11 +558,11 @@ export class WildPetController {
     const s = this.session;
     if (!s) return;
     if ((s.step === 'asking' && now - s.since > ASK_MS) || (s.step === 'taming' && now - s.since > ASK_MS * 2)) {
-      this.end('다람쥐가 대답이 없어요. 다시 해 주세요.', s.step === 'asking');
+      this.end('동물이 대답이 없어요. 다시 해 주세요.', s.step === 'asking');
       return;
     }
     if (s.step === 'timing' && s.resolvedAt === null && now >= s.cycleStart + TIMING_WINDOW_MS) this.resolveTiming(null);
-    if (s.step === 'petting' && now >= s.endsAt) this.end('다람쥐가 기다리다 달아났어요.');
+    if (s.step === 'petting' && now >= s.endsAt) this.end('동물이 기다리다 달아났어요.');
     // Leaving the window ends it: nobody rubs what they do not see.
     if (s.step === 'petting' && (document.visibilityState === 'hidden' || !document.hasFocus())) this.end(null);
   }
@@ -541,14 +572,14 @@ export class WildPetController {
     let petting: WildPetHud['petting'] = null;
     if (s?.step === 'petting') {
       const v = this.pets.get(s.petId);
-      const name = v ? PET_SPECIES[v.state.species].name : '다람쥐';
+      const name = v ? PET_SPECIES[v.state.species].name : '동물';
       petting = {
         name,
         strokes: Math.min(s.strokes, PET_STROKE_NEED),
         need: PET_STROKE_NEED,
         leftSec: Math.max(0, Math.ceil((s.endsAt - now) / 1000)),
         title: `야생 ${name} 길들이기`,
-        hint: '다람쥐 위에서 좌우로 문질러 주세요',
+        hint: '동물 위에서 좌우로 문질러 주세요',
       };
     }
     const hud: WildPetHud = { prompt: !s && !this.o.hasPet() && this.nearest() !== null, busy: s !== null, petting };
@@ -642,24 +673,30 @@ export class WildPetController {
   }
 
   private demoSpawn(zone: WildPetZoneDef) {
-    const species = zone.species[Math.floor(Math.random() * zone.species.length)] ?? 'squirrel';
-    const colors = Object.keys(PET_SPECIES[species].colors) as PetColorId[];
+    const species = pickWildSpecies(zone, Math.random);
     const at = pickPointInZone(zone, Math.random, WILD_PET_PICK_MARGIN);
     const now = performance.now();
     const id = `demo-${++this.demoSeq}`;
     this.upsert({
-      id, species, color: colors[Math.floor(Math.random() * colors.length)] ?? 'chestnut', zoneId: zone.id,
+      id, species, color: pickPetColor(species, Math.random), zoneId: zone.id,
       fromX: at.x, fromZ: at.z, toX: at.x, toZ: at.z, moveStartMs: now, moveDurationMs: 0, facing: Math.random() < 0.5 ? 1 : -1, heldBy: null,
     });
     const v = this.pets.get(id);
-    if (v) v.nextMoveAt = now + wildPetRestMs(Math.random);
+    if (!v) return;
+    v.nextMoveAt = now + wildPetRestMs(Math.random);
+    v.leaveAt = now + wildPetStayMs(this.o.cfg, Math.random);
   }
 
-  /** The same steps and respawns as the server's tick (pickWildPetWaypoint, pickRespawnZone). */
+  /** The same steps, leaving and respawns as the server's tick (pickWildPetWaypoint, pickRespawnZone). */
   private demoTick(now: number) {
     for (const v of this.pets.values()) {
       const s = v.state;
-      if (s.heldBy !== null || now < v.nextMoveAt) continue;
+      if (s.heldBy !== null) continue;
+      if (now >= v.leaveAt) {
+        this.leave(s.id);
+        continue;
+      }
+      if (now < v.nextMoveAt) continue;
       const zone = this.o.cfg.zones.find((z) => z.id === s.zoneId);
       if (!zone) continue;
       const to = pickWildPetWaypoint(zone, { x: s.toX, z: s.toZ }, Math.random);
@@ -692,12 +729,14 @@ export class WildPetController {
     if (!v) return;
     v.state = { ...v.state, heldBy: null };
     v.nextMoveAt = performance.now() + DEMO_RELEASE_REST_MS;
+    v.leaveAt = Math.max(v.leaveAt, performance.now() + WILD_PET_LEAVE_GRACE_MS);
   }
 
   dispose() {
     if (this.session && this.session.step !== 'taming') this.end(null);
     this.disposed = true;
     for (const id of [...this.pets.keys()]) this.remove(id);
+    this.updateLeaving(LEAVE_S);
     this.bar?.root.remove();
     this.bar = null;
     this.hearts.dispose();

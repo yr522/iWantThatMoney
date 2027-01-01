@@ -1,3 +1,4 @@
+import { buildCoaster } from './coaster';
 /** Runs a layout field: builds floors on first visit, shows one at a time, and drives its light, air and passages. */
 import * as THREE from 'three';
 import { pictureUrl } from './pictures';
@@ -229,6 +230,13 @@ export class FieldFloors {
     });
   }
 
+  private gulls: THREE.Mesh[] = [];
+  private boarding?: {ship:THREE.Mesh;x:number;z:number};
+  pickBoat(ray:THREE.Raycaster){
+    const b=this.boarding;
+    return b?.ship.visible && ray.intersectObject(b.ship,false).length ? b : null;
+  }
+
   private build(f: CompiledFloor): FloorRuntime {
     const look = FLOOR_LOOKS[`${this.fieldId}/${f.def.id}`] ?? {};
     const built = buildFloor(f, this.light, { renderer: this.renderer, mirrorShare: this.preset.mirror });
@@ -240,7 +248,21 @@ export class FieldFloors {
       floor.extras.push(o);
       return o;
     };
-    this.plant(built, add);
+    if (this.fieldId === 'solaris_fishing' && ['f1','sea'].includes(f.def.id)) {
+      const ferry = add(buildCoaster(f.def.id === 'sea'));
+      ferry.position.x += f.def.originX;
+      ferry.position.z += f.def.originZ;
+      const pier=this.layout.warps.find(w=>w.id==='coastal_ferry')?.a;
+      if(pier && f.def.id==='f1')this.boarding={ship:ferry,x:pier.x,z:pier.z};
+      this.own(ferry.geometry);
+      this.own(this.patch(ferry.material,{}));
+      if(f.def.id==='sea'){
+        const wing=this.own(new THREE.ConeGeometry(.085,.84,4));
+        const feather=this.own(this.patch(new THREE.MeshBasicMaterial({color:0xfff6e4}),{}));
+        for(let n=0;n<6;n++)this.gulls.push(add(new THREE.Mesh(wing,feather)));
+      }
+    }
+    if (f.def.id !== 'sea') this.plant(built, add);
 
     const glow = (map: THREE.Texture, color: THREE.ColorRepresentation, opacity: number, by?: 'sun' | 'lamp') => {
       const mat = this.own(new THREE.MeshBasicMaterial({ map, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
@@ -360,6 +382,13 @@ export class FieldFloors {
   }
 
   update(time: number, player: { x: number; y: number; z: number }, dayLook: DayLook) {
+    for(let i=0;i<this.gulls.length;i++){
+      const wing=this.gulls[i];
+      if(!wing.visible)continue;
+      const j=i>>1,side=i%2?1:-1,angle=time*.21+j*.63;
+      wing.position.set(13*Math.cos(angle)+side*.38,1.7+.32*Math.cos(angle*5)+j*.36,this.layout.floors[this.index].def.originZ-9+4*Math.sin(angle));
+      wing.rotation.z=side*(-Math.PI/2+.38*Math.sin(time*5+j));
+    }
     this.lightNewcomers();
     const look = this.hourOf(dayLook);
     // Lamps burn all day in the fields, set to be seen in sunlight: at full strength they would undo the night.

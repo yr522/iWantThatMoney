@@ -1,34 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, Settings } from 'lucide-react';
 import { RARITY_META, type EquipmentItem, type ItemRarity } from '@moratorium/shared';
+import { usePopover } from './usePopover';
 
 /** 등급 낮은 순서. 일괄 분해는 고른 등급 "이하"를 모두 대상으로 한다. */
 const ORDER: ItemRarity[] = ['common', 'uncommon', 'rare', 'epic'];
-
-/** 바깥을 누르거나 Esc를 누르면 닫히는 작은 팝업 상태. */
-function usePopover() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault(); // 창 스택(window)이 맨 위 창을 닫지 않게 한다
-      e.stopPropagation(); // 팝업만 닫고 가방 창은 닫지 않는다
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key, true);
-    };
-  }, [open]);
-  return { open, setOpen, ref };
-}
 
 const popup = 'absolute right-0 top-full mt-1 z-30 bg-ui-panel-solid border border-ui-line-strong rounded-lg shadow-lg';
 

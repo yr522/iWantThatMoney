@@ -35,10 +35,10 @@ export function loadProfile(): CharacterProfile | null {
   }
 }
 
-export function loadQuests(): QuestState {
+export function loadQuests(hasPet?: boolean): QuestState {
   try {
     const raw = localStorage.getItem(STORAGE_QUESTS_KEY);
-    return parseQuestState(raw ? JSON.parse(raw) : null);
+    return parseQuestState(raw ? JSON.parse(raw) : null, Date.now(), hasPet);
   } catch {
     return parseQuestState(null);
   }

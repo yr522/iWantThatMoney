@@ -43,6 +43,11 @@ export const RANCH_LAYOUT: FieldLayoutDef = {
       // 구름보다 높은 고원의 목초지. 바람이 늘 불어 구름 그림자가 초원을 빠르게 훑고, 북쪽 돌계단 위 마당에서 울타리 안을 한눈에 내려다본다.
       // 농장의 금빛 마을과 달리 차고 맑은 하늘빛에 짙은 초록, 이끼 낀 바위벽과 침엽수가 둘레를 막는다.
       id: 'f1', name: '구름마루 목장', originX: 0, originZ: 0, w: 116, d: 84, wall: 'mossy_rock', ground: 'grass',
+      wildPetZones: [
+        { id: 'ranch_f1_1', x0: -20, z0: -14, x1: -16, z1: -10, species: ['collie', 'corgi'], secondChance: 0.15, maxCount: 1, spawnChance: 0.15 },
+        { id: 'ranch_f1_2', x0: 20, z0: 2, x1: 24, z1: 6, species: ['collie', 'corgi'], secondChance: 0.15, maxCount: 1, spawnChance: 0.15 },
+        { id: 'ranch_f1_3', x0: 4, z0: 26, x1: 8, z1: 30, species: ['collie', 'corgi'], secondChance: 0.15, maxCount: 1, spawnChance: 0.15 },
+      ],
       mood: { sky: '#8FCBF2', fog: '#DDEFFA', ambient: '#A9C3D6', key: '#FFF4D2', keyStrength: 0.94 },
       carve: [
         { t: 'rect', x0: -22, z0: -34, x1: 12, z1: -17, tile: 'grass' },

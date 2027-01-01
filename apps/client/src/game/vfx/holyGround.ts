@@ -48,8 +48,6 @@ export function lightMaterial(fragmentShader: string, uniforms: Record<string, T
 const THRICE = /* glsl */ `
   float thrice(float a) { float left = 1.-a; return 1.-left*left*left; }
 `;
-/** what the floor throws on whoever stands on it */
-const FROM_BELOW = new THREE.Color(1, 0.72, 0.34);
 
 /** how far the light has come, in radii, when fully open: past the tips of the circle */
 const FRONT = SEAL_REACH + 0.1;
@@ -78,6 +76,22 @@ const FLOOR_FS = /* glsl */ `
     gl_FragColor = vec4(c.rgb,thrice(c.a));
   }
 `;
+
+/** The magic circle on the floor; its outer ring is `radius` from the middle. `open`: 0 to 1, how far the light has come. */
+export function magicCircle(radius: number, open: { value: number }, clock: { value: number }): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), lightMaterial(FLOOR_FS, { open, clock, seal: { value: holySeal() } }));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 1.5;
+  mesh.scale.setScalar(radius * 2 * SEAL_REACH);
+  mesh.renderOrder = -3;
+  return mesh;
+}
+
+/** How far the light of an opening circle has come, in radii. */
+export const circleReach = (open: number) => Math.min(1, open * FRONT);
+
+/** What the floor throws on whoever stands on it. */
+export const FROM_BELOW = new THREE.Color(1, 0.72, 0.34);
 
 /** A low hem of light along the border. */
 const HEM_FS = /* glsl */ `
@@ -153,10 +167,8 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
     return mesh;
   };
 
-  const floor = add(root, flat(), lightMaterial(FLOOR_FS, { open, clock, seal: { value: holySeal() } }), -3);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = 1.5;
-  floor.scale.setScalar(R * 2 * SEAL_REACH);
+  const floor = magicCircle(R, open, clock);
+  root.add(floor);
   const hem = add(root, new THREE.CylinderGeometry(R * 0.975, R * 0.975, 1, 72, 1, true), lightMaterial(HEM_FS, { open, clock }), 1);
   hem.scale.y = 30;
   hem.position.y = 16;
@@ -192,7 +204,7 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
       const closing = clamp((t - (ev.sec - CLOSE_SEC * 0.5)) / CLOSE_SEC, 0, 1);
       clock.value = t;
       open.value = easeOut((t - OPEN.from) / OPEN.sec) * (1 - closing ** 1.6);
-      const reached = Math.min(1, open.value * FRONT);
+      const reached = circleReach(open.value);
       floorLight.radius = R * reached;
       floorLight.power = smoothstep(open.value, 0, 0.35);
       floor.visible = hem.visible = open.value > 0.001;

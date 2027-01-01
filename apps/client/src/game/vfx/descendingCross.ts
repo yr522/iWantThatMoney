@@ -61,10 +61,10 @@ function illuminatedSeal() {
   return geo;
 }
 
-/** `size`: of the cross; `stands`: seconds it stays after landing before it fades; `spread`: how far past the seal the wave runs; `height`: where its tip starts from. */
-interface CrossShape { size?: number; stands?: number; spread?: number; height?: number }
+/** `size`: of the cross; `stands`: seconds it stays after landing before it fades; `spread`: how far past the seal the wave runs; `height`: where its tip starts from; `seal`: whether it leaves its own on the floor. */
+interface CrossShape { size?: number; stands?: number; spread?: number; height?: number; seal?: boolean }
 
-export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext, { size = 1, stands = 0, spread = 3.02, height }: CrossShape = {}): VfxEffect {
+export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext, { size = 1, stands = 0, spread = 3.02, height, seal: sealed = true }: CrossShape = {}): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const radius = ev.hitbox.rangeX;
@@ -107,6 +107,7 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   const backing = add(floor, plane, light.backing, -2);
   const glow = add(floor, plane, light.sealGlow, -1);
   const seal = add(floor, illuminatedSeal(), light.seal, 0);
+  backing.visible = glow.visible = seal.visible = sealed;
   const wave = add(floor, plane, light.wave, 1);
   // The floor is rotated into XZ, so local +Z lifts the wave along world +Y.
   if (ctx.is3D) wave.position.z = 12;

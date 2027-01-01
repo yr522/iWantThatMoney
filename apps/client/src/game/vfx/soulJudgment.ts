@@ -4,7 +4,7 @@ import { SOUL_JUDGMENT_SEC } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { descendingCross } from './descendingCross';
 import { featherMesh } from './featherVfx';
-import { lightMaterial } from './holyGround';
+import { circleReach, FROM_BELOW, lightMaterial, magicCircle } from './holyGround';
 import { lightShards, type Shard } from './lightShards';
 import { lightWings } from './lightWings';
 import { createDent, createRift, giveWay, RIFT, type Burst } from './soulRift';
@@ -204,7 +204,7 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
   const cross = descendingCross(
     { kind: 'cast', vfxId: 'priest_cross', x: 0, y: 0, facing: 1, hitbox: { shape: 'ellipse', rangeX: ev.radius * 0.8, halfZ: ev.radius * 0.6, offsetX: 0 }, hits: 1, intervalSec: 0.14, color: 0, targetHeight: 0 },
     ctx,
-    { size: CROSS_SIZE, height: CROSS_HEIGHT, stands: GONE - CROSS - 0.45, spread: 0.75 },
+    { size: CROSS_SIZE, height: CROSS_HEIGHT, stands: GONE - CROSS - 0.45, spread: 0.75, seal: false },
   );
   const nailed = new THREE.Group();
   nailed.position.set(NAIL.x, 0, NAIL.z);
@@ -216,6 +216,13 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
   wings.group.position.set(NAIL.x, wingsAt, NAIL.z - 10);
   wings.group.scale.setScalar(0.86);
   root.add(wings.group);
+
+  // 빛의 성역's magic circle, opening from where the cross stands
+  const opened = { value: 0 };
+  const circle = magicCircle(ev.radius, opened, clock);
+  circle.position.set(NAIL.x, 2.4, NAIL.z);
+  root.add(circle);
+  const floorLight = { color: FROM_BELOW, radius: ev.radius, power: 0 };
 
   const front = { value: 0 }, power = { value: 0 };
   const wave = new THREE.Mesh(new THREE.PlaneGeometry(), lightMaterial(WAVE_FS, { front, power }));
@@ -238,6 +245,7 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
     root,
     duration: GONE + 1.1,
     lift: 0,
+    floorLight,
     update(t, dt) {
       this.lift = smoothstep(t, APPEARS - 0.2, APPEARS + 0.3) * (1 - smoothstep(t, CROSS - 0.14, CROSS + 0.5));
       clock.value = t;
@@ -259,8 +267,9 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
       if (rift.group.visible) rift.update(t);
       dents.forEach(({ mesh, grown, hot }, i) => {
         const at = i ? FIST : GRAB;
-        mesh.visible = t > at && ground.fade.value > 0;
-        grown.value = late(clamp((t - at) / 0.16, 0, 1));
+        // the magic circle heals the floor as it spreads
+        grown.value = late(clamp((t - at) / 0.16, 0, 1)) * (1 - smoothstep(t, CROSS, CROSS + 0.3));
+        mesh.visible = grown.value > 0.001;
         hot.value = Math.exp(-Math.max(0, t - at) * 2.6);
       });
 
@@ -283,6 +292,10 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
       wings.update(clamp((since - 0.1) / 0.42, 0, 1));
 
       const age = t - CROSS;
+      opened.value = late(clamp(age / 0.4, 0, 1)) * (1 - smoothstep(t, GONE - 0.25, GONE + 0.25));
+      circle.visible = opened.value > 0.001;
+      floorLight.radius = ev.radius * circleReach(opened.value);
+      floorLight.power = smoothstep(opened.value, 0, 0.35);
       wave.visible = age > 0 && age < 0.75;
       front.value = late(clamp(age / 0.75, 0, 1));
       power.value = 1 - smoothstep(age, 0.3, 0.75);

@@ -179,8 +179,8 @@ const ShareArtNotice: React.FC = () => {
 };
 
 interface DungeonSelectModalProps {
-  /** 수동 던전: only its own trail, and nobody comes along unasked. `weeklyTaken`: this week's reward was paid. */
-  manual?: { weeklyTaken: boolean };
+  /** 수동 던전: only its own trail, and nobody comes along unasked. */
+  manual?: boolean;
   playerLevel: number;
   /** Current combat power (computeCombatPower) — compared with each zone's recommendedPower. */
   combatPower: number;
@@ -323,8 +323,8 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
             </div>
             {manual && (
               <div className="ds-row">
-                <dt>주간 보상</dt>
-                <dd>{manual.weeklyTaken ? '받음' : `영웅 장비 · ${RAID_REWARD.gold}G`}</dd>
+                <dt>클리어 보상</dt>
+                <dd>{`영웅 장비 · ${RAID_REWARD.gold}G`}</dd>
               </div>
             )}
             <div className="ds-row">

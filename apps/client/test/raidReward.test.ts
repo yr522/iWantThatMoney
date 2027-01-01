@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BAG_MAX_SLOTS, DAYLIGHT_BLESSING_DURATION_SEC, getKstDateKey, RAID_KILLS, RAID_REWARD, RAID_STAGES, createStarterProfile, payRaidReward, type AvatarAppearance, type CharacterProfile } from '@moratorium/shared';
+import { BAG_MAX_SLOTS, DAYLIGHT_BLESSING_DURATION_SEC, getKstDateKey, getKstWeekKey, RAID_KILLS, RAID_REWARD, RAID_STAGES, createStarterProfile, payRaidReward, type AvatarAppearance, type CharacterProfile } from '@moratorium/shared';
 
 const NOW = Date.parse('2027-01-02T03:00:00Z');
-const WEEK = 7 * 24 * 3600 * 1000;
 
 const hero = (): CharacterProfile => createStarterProfile({ id: 'c1', nickname: '테스터', bio: '', classId: 'knight', appearance: {} as AvatarAppearance });
 
@@ -16,13 +15,14 @@ test('a run pays once, however often its result arrives', () => {
   assert.ok(payRaidReward(first.profile, 'run-b', 1, 300, NOW));
 });
 
-test('the weekly part comes once a week', () => {
-  const first = payRaidReward(hero(), 'run-a', 2, 300, NOW)!;
-  assert.equal(first.reward.weekly, true);
-  assert.ok(first.reward.items.some((i) => i.rarity === RAID_REWARD.gearRarity));
-  const second = payRaidReward(first.profile, 'run-b', 2, 300, NOW + 60_000)!;
-  assert.equal(second.reward.weekly, false);
-  assert.equal(payRaidReward(second.profile, 'run-c', 2, 300, NOW + WEEK)!.reward.weekly, true);
+test('every clear pays the whole reward, also to someone who took the old weekly one', () => {
+  let profile: CharacterProfile = { ...hero(), raidRewardWeeks: { forest: getKstWeekKey(NOW) } };
+  for (let run = 0; run < 5; run++) {
+    const paid = payRaidReward(profile, `run-${run}`, 2, 300, NOW + run * 60_000)!;
+    assert.equal(paid.reward.items[0].rarity, RAID_REWARD.gearRarity);
+    assert.ok(paid.reward.gold >= RAID_REWARD.gold && paid.reward.stones >= RAID_REWARD.enhanceStones && paid.reward.shards >= RAID_REWARD.starShards);
+    profile = paid.profile;
+  }
 });
 
 test('the daylight blessing counts for as much of the run as was left of it', () => {

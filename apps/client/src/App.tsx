@@ -1320,7 +1320,7 @@ function GameApp({ online }: AppProps) {
       {raidSelectOpen && (
         <WindowScope id="raidSelect">
         <DungeonSelectModal
-          manual={{ weeklyTaken: !canClaimWeeklyReward(profile.raidRewardWeeks?.forest) }}
+          manual
           playerLevel={profile.level}
           combatPower={computeCombatPower(profile)}
           gold={profile.gold}

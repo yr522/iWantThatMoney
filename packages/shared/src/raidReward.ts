@@ -4,12 +4,11 @@ import { PARTY_EXP_BONUS, type PartySize } from './dungeonWorld.js';
 import { RAID_STAGES, RAID_ZONE_ID } from './forestRaid.js';
 import { applyHuntGain, emptyHuntGain, type HuntGain } from './huntGain.js';
 import { addPaidMark, paidUpTo } from './partyWire.js';
-import { canClaimWeeklyReward } from './quests.js';
 import type { CharacterProfile, EquipmentItem } from './types.js';
 
 /**
  * What clearing 수동 던전 brings (docs/41-forest-raid.md): the kills by the very rules of the automatic dungeon in that
- * zone, all at once at the end, and once a week what the weekly boss paid before it was put away.
+ * zone, all at once at the end, and on every clear what the weekly boss paid before it was put away.
  */
 
 export const RAID_KILLS = RAID_STAGES.reduce((n, stage) => n + stage.spawns.length, 0);
@@ -25,8 +24,6 @@ export interface RaidReward {
   items: EquipmentItem[];
   /** how many of `items`, the last ones, no longer fit and became gold and stones, already in the sums */
   dismantled: number;
-  /** this week's was in it */
-  weekly: boolean;
 }
 
 /** The loot of every enemy of the trail. `sec`: how long it took, which uses up the day's blessing. */
@@ -90,26 +87,20 @@ export function payRaidReward(p: CharacterProfile, runId: string, size: PartySiz
   const kept = (grown.inventory?.length ?? 0) - before;
   const reward: RaidReward = {
     exp: gain.exp, gold: gain.gold + dismantled.gold, shards: gain.shards, stones: gain.stones + dismantled.stones, light: gain.light,
-    kills: gain.kills, items: gain.items, dismantled: gain.items.length - kept, weekly: false,
+    kills: gain.kills, items: gain.items, dismantled: gain.items.length - kept,
   };
-  let profile: CharacterProfile = { ...grown, huntPaid: addPaidMark(p.huntPaid, runId, 1) };
-  if (canClaimWeeklyReward(profile.raidRewardWeeks?.forest, now)) {
-    const drop = rollEquipmentDropForLevel(Math.max(1, profile.level), true, { forceRarity: RAID_REWARD.gearRarity });
-    const bag = profile.inventory?.length ?? 0;
-    const paid = claimRaidReward(profile, 'forest', drop, now)!;
-    const fits = (paid.inventory?.length ?? 0) > bag;
-    reward.weekly = true;
-    reward.exp += RAID_REWARD.exp;
-    reward.gold += paid.gold - profile.gold;
-    reward.shards += RAID_REWARD.starShards;
-    reward.stones += (paid.enhanceStones ?? 0) - (profile.enhanceStones ?? 0);
-    // what was dismantled stays at the end of the list
-    if (fits) reward.items = [drop, ...reward.items];
-    else {
-      reward.items = [...reward.items, drop];
-      reward.dismantled += 1;
-    }
-    profile = paid;
+  const profile: CharacterProfile = { ...grown, huntPaid: addPaidMark(p.huntPaid, runId, 1) };
+  const drop = rollEquipmentDropForLevel(Math.max(1, profile.level), true, { forceRarity: RAID_REWARD.gearRarity });
+  const paid = claimRaidReward(profile, 'forest', drop, now)!;
+  reward.exp += RAID_REWARD.exp;
+  reward.gold += paid.gold - profile.gold;
+  reward.shards += RAID_REWARD.starShards;
+  reward.stones += (paid.enhanceStones ?? 0) - (profile.enhanceStones ?? 0);
+  // what was dismantled stays at the end of the list
+  if ((paid.inventory?.length ?? 0) > (profile.inventory?.length ?? 0)) reward.items = [drop, ...reward.items];
+  else {
+    reward.items = [...reward.items, drop];
+    reward.dismantled += 1;
   }
-  return { profile, reward };
+  return { profile: paid, reward };
 }

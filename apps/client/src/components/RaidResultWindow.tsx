@@ -75,7 +75,6 @@ export const RaidResultWindow: React.FC<Props> = ({ outcome: { result, reward },
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-[#1E1E1E]">
               <span>보상</span>
-              {reward.weekly && <span className="text-[#8A1C23]">주간 보상 포함</span>}
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               <Amount label="경험치" value={reward.exp} />

@@ -88,7 +88,7 @@ export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
   description:
     '커다란 매직 볼이 바라보는 방향으로 3초 동안 천천히 나아갑니다. 닿아 있는 모든 적을 0.5초마다 때리고(×0.35) 맞혀도 사라지지 않으며, 시간이 다 되면 터져 주변에 피해를 줍니다(×0.7).',
   mpCost: 24,
-  cooldownSec: 10,
+  cooldownSec: 7,
   powerMultiplier: 0.35,
   // it starts 30 ahead of her
   range: 30 + GIANT_BALL_SPEED * GIANT_BALL_SEC,
@@ -155,7 +155,7 @@ export const PRIEST_SPIRIT_REND_SKILL: ClassSkillDef = {
   name: '사령 할퀴기',
   description: '손목부터 붕대가 풀린 사령의 손이 떠올라 바로 앞의 좁은 범위를 한 번 할큅니다(×1.3). 저울이 악령 쪽으로 기웁니다.',
   mpCost: 12,
-  cooldownSec: 10,
+  cooldownSec: 7,
   powerMultiplier: 1.3,
   range: 135,
   kind: 'burst_aoe',
@@ -283,7 +283,7 @@ const shared = (classId: StarterClassId, skillId: string) => STARTER_CLASSES[cla
 
 /**
  * What sits on each practice key slot; on the keyboard A, S, R (ultimate), Space, D, F. Every class has the same cooldown on
- * the same key, the shorter first: A 10, S 20, D 25, R 60, Space 5. The priest's prayer, which no other class has a match for, is on F.
+ * the same key, the shorter first: A 7, S 20, D 25, R 60, Space 5. The priest's prayer, which no other class has a match for, is on F.
  */
 const PRACTICE_SLOTS: Record<StarterClassId, readonly (ClassSkillDef | null)[]> = {
   knight: KNIGHT_SLOT_SKILLS,

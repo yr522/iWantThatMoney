@@ -50,7 +50,7 @@ export const KNIGHT_FIRST_LIGHT: ClassSkillDef = {
   name: '첫빛 베기',
   description: '앞을 넓게 쓸어 베어 피해를 줍니다(×2.4). 쓰면 여명 게이지가 찹니다.',
   mpCost: 14,
-  cooldownSec: 10,
+  cooldownSec: 7,
   powerMultiplier: 2.4,
   range: 195,
   kind: 'burst_aoe',

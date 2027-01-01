@@ -9,7 +9,7 @@ export const ARCHER_VOLLEY_SKILL: ClassSkillDef = {
   name: '빛 화살 연사',
   description: '빛 화살 5발을 빠르게 이어 쏩니다(총 ×2.6). 화살은 처음 맞은 적에게서 멈춥니다.',
   mpCost: 18,
-  cooldownSec: 10,
+  cooldownSec: 7,
   powerMultiplier: 2.6,
   range: 400,
   kind: 'projectile',

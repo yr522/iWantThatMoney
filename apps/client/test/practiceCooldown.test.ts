@@ -10,7 +10,7 @@ it('every class has the same cooldown on the same practice key', () => {
       const def = practiceSlotSkills(id)[slot];
       return def && practiceCooldownSec(def);
     });
-  for (const id of ['knight', 'mage', 'archer'] as const) assert.deepEqual(secs(id), [10, 20, 25, null, 60, 5], id);
+  for (const id of ['knight', 'mage', 'archer'] as const) assert.deepEqual(secs(id), [7, 20, 25, null, 60, 5], id);
   // 성서의 기도 has no match in the other classes
-  assert.deepEqual(secs('healer'), [10, 20, 25, 8, 60, 5]);
+  assert.deepEqual(secs('healer'), [7, 20, 25, 8, 60, 5]);
 });

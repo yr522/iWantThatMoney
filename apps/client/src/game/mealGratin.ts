@@ -103,7 +103,7 @@ export class GratinDish implements Meal {
     const run = `
 float meltAt(vec2 p) {
   float h = fieldAt(p).g + (grainAt(p * 0.26).y - 0.5) * 0.7, edge = mix(1.4, 0.38, uMelt);
-  return smoothstep(edge, edge + 0.42, h) * smoothstep(0.02, 0.3, uMelt) * smoothstep(1.4, 1.28, length(p));
+  return smoothstep(edge, edge + 0.42, h) * smoothstep(0.02, 0.3, uMelt) * (1.0 - smoothstep(1.28, 1.4, length(p)));
 }
 `;
     this.melt = foodSkin(kit, 'gratin-cheese', { reflect: 0.45, transparent: true, depthWrite: false }, {

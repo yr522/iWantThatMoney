@@ -454,7 +454,7 @@ export class Cooking {
   private advanceMeal(){
     this.heating=this.lifted=this.raised=this.cheeseHeld=false;
     this.pulse=this.elapsed=this.milk=this.tilt=0;
-    this.drag=null;
+    this.drag=this.guide=null;
     if(this.index+1===STEPS[this.dish].length)this.ready=true;
     else {this.index++;this.count=0;}
   }

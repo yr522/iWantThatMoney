@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   getQuestDef, applyQuestEvent, assignDailies, claimQuestEntry, createQuestState, drawDailies, parseQuestState,
   questsOfPeriod, rolloverQuestState, FIELD_MAPS, castSpot, rollFishingCatch, PRODUCE_PRICES,
-  petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS, RESTAURANT_RECIPES,
+  keepDailies, petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS, RESTAURANT_RECIPES,
 } from '@moratorium/shared';
 import { CHOPS, Cooking, cookingHeat, FEAST, GRATER, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
 
@@ -41,6 +41,31 @@ test('KST rollover, active claims only, weekly continuity and stable player draw
     assert.equal(new Set(ids).size, 3);
     assert.ok(!ids.some(id => id === 'dq_petMeal' || id === 'dq_stroke'));
   }
+});
+test('a day begun with the old five dailies is finished with them, at their old rewards', () => {
+  const now = Date.parse('2027-01-01T12:00:00Z'), old = createQuestState(now);
+  old.progress.dq_dungeon = { questId: 'dq_dungeon', current: 1, claimed: false };
+  const today = assignDailies(parseQuestState(JSON.parse(JSON.stringify(old)), now, false), 'p1', false, now);
+  assert.deepEqual(questsOfPeriod('daily', today).map(q => q.id), ['dq_chat', 'dq_dye', 'dq_dungeon', 'dq_enhance', 'dq_cook']);
+  assert.equal(getQuestDef('dq_dungeon', today)!.rewards.gold, 150);
+  const paid = claimQuestEntry(today, 'dq_dungeon')!;
+  assert.ok(paid);
+  assert.equal(applyQuestEvent(paid, 'ore', 99, now), paid, 'new jobs wait for the next day');
+  const next = assignDailies(paid, 'p1', false, now + 4 * 3600_000);
+  assert.equal(questsOfPeriod('daily', next).length, 3);
+  assert.equal(next.progress.dq_dungeon.claimed, false);
+});
+test('a save from an old page cannot wipe what was claimed today', () => {
+  const now = Date.parse('2027-01-02T12:00:00Z');
+  let mine = assignDailies(createQuestState(now), 'p1', false, now);
+  const [job] = questsOfPeriod('daily', mine);
+  mine = claimQuestEntry(applyQuestEvent(mine, job.metric, job.target, now), job.id)!;
+  const old = applyQuestEvent(createQuestState(now), 'cook', 1, now);
+  const kept = keepDailies(JSON.parse(JSON.stringify(mine)), old, now);
+  assert.equal(kept.progress[job.id].claimed, true);
+  assert.deepEqual(kept.dailyIds, mine.dailyIds);
+  assert.deepEqual(kept.progress.wq_cook, old.progress.wq_cook);
+  assert.equal(keepDailies(mine, mine, now), mine);
 });
 test('deck is fishable, pools do not cross, same payout for the same rarity', () => {
   const map = FIELD_MAPS.solaris_fishing;

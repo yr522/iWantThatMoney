@@ -195,17 +195,42 @@ export function drawDailies(owner:string,date:string,hasPet:boolean){
     return QUESTS.find(q=>q.period==='daily'&&q.metric===metric)!.id;
   });
 }
+/**
+ * The five dailies everybody had until 2027-01-01, with what they paid. A day that was begun with them is finished with
+ * them: such a state has no owner yet, and the first drawn jobs come with the next day.
+ */
+const EVERYBODYS: Record<string, QuestRewards> = {
+  dq_chat: { gold: 80, light: 30, shards: 1, stones: 0 },
+  dq_dye: { gold: 100, light: 25, shards: 1, stones: 0 },
+  dq_dungeon: { gold: 150, light: 80, shards: 2, stones: 2 },
+  dq_enhance: { gold: 100, light: 40, shards: 1, stones: 2 },
+  dq_cook: { gold: 80, light: 30, shards: 1, stones: 0, potions: [{ id: 'mp_minor', qty: 5 }] },
+};
+const begun = (state: QuestState) => Object.keys(EVERYBODYS).some(id => state.progress[id]?.claimed || state.progress[id]?.current > 0);
 export function assignDailies(state:QuestState,owner:string,hasPet:boolean,now=Date.now()):QuestState{
   const base=rolloverQuestState(state,now,hasPet);
   if(base.owner===owner&&base.dailyIds)return base;
+  if(!base.owner&&begun(base))return base;
   return {...base,owner,hasPet,dailyIds:drawDailies(owner,base.dailyKey,hasPet)};
 }
 function active(state:QuestState,def:QuestDef){
-  return def.period==='weekly'||!state.dailyIds||state.dailyIds.includes(def.id);
+  return def.period==='weekly'||(state.dailyIds?state.dailyIds.includes(def.id):def.id in EVERYBODYS);
+}
+/**
+ * A page from before the drawn dailies saves without an owner and without the jobs it does not know. What is stored
+ * of the day stays, so nothing that was paid can be claimed again; only the weekly progress is taken over.
+ */
+export function keepDailies(stored: unknown, saved: QuestState, nowMs: number = Date.now()): QuestState {
+  const known = parseQuestState(stored, nowMs);
+  if (saved.owner || !known.owner) return saved;
+  const progress = { ...known.progress };
+  for (const q of QUESTS) if (q.period === 'weekly') progress[q.id] = saved.progress[q.id];
+  return { ...known, weeklyKey: saved.weeklyKey, progress };
 }
 // Keep the original daily totals regardless of which three jobs were drawn.
 function assignedReward(q: QuestDef, state?: QuestState): QuestDef {
-  if (q.period !== 'daily' || !state?.dailyIds) return q;
+  if (q.period !== 'daily' || !state) return q;
+  if (!state.dailyIds) return q.id in EVERYBODYS ? { ...q, rewards: EVERYBODYS[q.id] } : q;
   switch (state.dailyIds.indexOf(q.id)) {
     case 0: return { ...q, rewards: { ...q.rewards, light: 69, stones: 2 } };
     case 1: return { ...q, rewards: { ...q.rewards, potions: [{ id: 'mp_minor', qty: 5 }] } };

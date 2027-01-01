@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
-  KILL_SUMMARIES_MAX, applyClassReselect, carrySharedLifeExp, paidUpTo, trimKillSummaries, trimKillSummariesBy,
-  type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark, type StarterClassId,
+  KILL_SUMMARIES_MAX, applyClassReselect, carrySharedLifeExp, keepDailies, paidUpTo, trimKillSummaries, trimKillSummariesBy,
+  type ActiveHuntRecord, type AutoKillSummary, type HuntPaidMark, type QuestState, type StarterClassId,
 } from '@moratorium/shared';
 import { ApiError, newNickname, withLockedSession, type Character, type Tx } from './accounts.js';
 import type { Database } from './db/client.js';
@@ -112,7 +112,13 @@ export function saveCharacter(db: Database, token: string | undefined, req: Save
     if (current.lastSaveId === req.saveId) return { id, version: current.version };
     if (current.version !== req.version) throw conflict();
     if (current.classId !== req.profile.classId) throw new ApiError(400, 'invalid_profile', '직업은 바꿀 수 없습니다.');
-    const profile = carrySharedLifeExp(current, req.profile);
+    let profile = carrySharedLifeExp(current, req.profile);
+    const quests = profile.quests as QuestState | undefined;
+    // Only a page from before the drawn dailies, or the day they came in: every other save brings its owner along.
+    if (quests && !quests.owner) {
+      const [stored] = await tx.select({ quests: field('quests') }).from(characters).where(eq(characters.id, id));
+      profile = { ...profile, quests: keepDailies(stored.quests, quests) };
+    }
     const version = current.version + 1;
     await tx
       .update(characters)

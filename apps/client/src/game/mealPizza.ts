@@ -4,7 +4,7 @@ import { hash2 } from './fieldTiles';
 import { smoothFbm2D, smoothstep } from './kitchenScene';
 import { BOARD, FIELD, Field, MORPH, NO_STROKES, Scatter, basil, foodSkin, heap, leafShape, melted, morph, place, sheet, solid, spot, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { SAUCE } from './mealPrep';
-import { TAU } from './restaurantGame';
+import { TAU, type Stroke } from './restaurantGame';
 
 const ring = (a: number, k: number, seed: number, octaves = 2) => smoothFbm2D(Math.cos(a) * k + 9, Math.sin(a) * k + 9, seed, octaves);
 /** The base from its middle out over the rim and back underneath. */
@@ -38,6 +38,8 @@ export class PizzaDish implements Meal {
   /** Slices of mozzarella, as they lie until they melt. */
   private readonly slices: Scatter;
   private readonly fresh: FoodSkin;
+  /** How many slices lie under each one, for the list they were counted in. */
+  private stack: { of: readonly Stroke[] | null; under: number[] } = { of: null, under: [] };
   private readonly leaves: Scatter;
 
   constructor(kit: MealKit) {
@@ -50,7 +52,7 @@ float cheeseAt(vec2 p) {
   float full = 1.0 - exp(-0.9 * fieldAt(p).g);
   float h = 1.65 * full - full * full * full * full * 2.2 * smoothstep(0.25, 0.75, grainAt(p * 0.5 + 0.13).y);
   float edge = mix(1.3, 0.42, uMelt);
-  return smoothstep(edge, edge + 0.3, h) * smoothstep(0.02, 0.3, uMelt) * smoothstep(1.24, 1.12, length(p));
+  return smoothstep(edge, edge + 0.3, h) * smoothstep(0.02, 0.3, uMelt) * (1.0 - smoothstep(1.12, 1.24, length(p)));
 }
 `;
     this.skin = foodSkin(kit, 'pizza', { reflect: 0.42 }, {
@@ -61,7 +63,7 @@ float cheeseAt(vec2 p) {
   vAt = transformed;`,
       head: FIELD + SAUCE + 'uniform float uSauce;\nuniform float uMelt;\nvarying float vRise;\n' + cheese,
       relief: `float r = length(p.xz), top = step(0.03, p.y);
-  float sauce = max(fieldAt(p.xz).r, uSauce) * smoothstep(1.24, 1.16, r);
+  float sauce = max(fieldAt(p.xz).r, uSauce) * (1.0 - smoothstep(1.16, 1.24, r));
   float c = cheeseAt(p.xz);
   float cut = fieldAt(p.xz).b;
   return top * (0.02 * sauce * (0.5 + 1.4 * grainAt(p.xz * 0.85 + 0.37).y) * (1.0 - c) + 0.05 * c + 0.008 * c * grainAt(p.xz * 0.5).x) + 0.012 * grainAt(p.xz * 0.35).x * (1.0 - sauce) - 0.07 * cut;`,
@@ -83,7 +85,7 @@ float cheeseAt(vec2 p) {
   float shine;
   vec3 red = sauceAt(vAt.xz, shine);
   float edge = 1.21 + (h.x - 0.5) * 0.12;
-  float spread = smoothstep(0.3, 0.62, max(fieldAt(vAt.xz).r, uSauce)) * smoothstep(edge + 0.05, edge - 0.03, r) * step(0.03, vRise);
+  float spread = smoothstep(0.3, 0.62, max(fieldAt(vAt.xz).r, uSauce)) * (1.0 - smoothstep(edge - 0.03, edge + 0.05, r)) * step(0.03, vRise);
   // Cooked down, the sauce is thicker and deeper, most of all towards the crust.
   red = mix(red, red * vec3(0.86, 0.72, 0.7), uCook * smoothstep(0.7, 1.15, r));
   food = mix(food, red, spread);
@@ -141,12 +143,19 @@ float cheeseAt(vec2 p) {
     const soft = this.uniforms.uMelt.value, wide = 0.31 * (1 + 0.3 * soft);
     this.fresh.food.uBurn.value = v.burn;
     this.slices.clear();
+    if (this.stack.of !== marks || this.stack.under.length > marks.length) this.stack = { of: marks, under: [] };
+    const { under } = this.stack;
+    while (under.length < marks.length) {
+      const { b } = marks[under.length];
+      let n = 0;
+      for (let i = 0; i < under.length; i++) if (Math.hypot(marks[i].b.x - b.x, marks[i].b.z - b.z) < 0.5) n++;
+      under.push(Math.min(n, 4));
+    }
     if (!v.preview && soft < 0.8) {
       marks.forEach(({ b }, i) => {
         const k = Math.max(1, Math.hypot(b.x, b.z) / 0.98), fall = phase === 'topping' && i === marks.length - 1 ? s.pulse ** 2 * 0.5 : 0;
         // Where slices overlap, the later one lies on top.
-        const under = marks.slice(0, i).filter((m) => Math.hypot(m.b.x - b.x, m.b.z - b.z) < 0.5).length;
-        this.slices.put(b.x / k, 0.125 - 0.05 * soft + Math.min(under, 4) * 0.05 * (1 - soft) + fall, b.z / k, [wide, 0.055 * (1 - 0.75 * soft), wide], 0.05 * Math.sin(i * 5), i * 1.7, 0.05 * Math.cos(i * 3));
+        this.slices.put(b.x / k, 0.125 - 0.05 * soft + under[i] * 0.05 * (1 - soft) + fall, b.z / k, [wide, 0.055 * (1 - 0.75 * soft), wide], 0.05 * Math.sin(i * 5), i * 1.7, 0.05 * Math.cos(i * 3));
       });
       if (phase === 'topping' && !s.pulse) this.slices.put(v.x, 0.62, v.z, [wide, 0.055, wide], 0.12, marks.length * 1.7, 0.08);
     }

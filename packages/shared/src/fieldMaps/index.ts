@@ -78,7 +78,7 @@ function gathering(activity: GatherActivity, parts: ReturnType<typeof compileFie
 }
 
 const mine = lifeField({ id: 'solaris_mine', name: '잔광 채굴 광산', version: 3, layout: MINE_LAYOUT, exit: { id: 'mine-exit-arch', tex: './assets/maps/life-common/gate_mine.webp' }, fog: [20, 50] });
-const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 3, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
+const lumber = lifeField({ id: 'solaris_lumber', name: '잔광 벌목장', version: 4, layout: LUMBER_LAYOUT, exit: { id: 'lumber-exit-gate', tex: './assets/maps/life-common/gate_lumber.webp' }, fog: [22, 58] });
 const farm = lifeField({
   id: 'solaris_farm', name: '잔광 소셜 농장', version: 3, layout: FARM_LAYOUT, exit: { id: 'farm-exit-gate', tex: './assets/maps/life-common/gate_farm.webp' }, fog: [28, 74],
   camera: { maxDist: 24, defaultDist: 15.5, pitchDeg: 36 },

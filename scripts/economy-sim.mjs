@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import {
   STARTER_CLASSES, DUNGEON_SELECT_LIST, getRecommendedDungeonForLevel, applyExpGain,
   calculateOfflineReward, DAYLIGHT_BLESSING_DURATION_SEC, DAYLIGHT_BLESSING_MULT,
-  drawDailies, QUESTS, ATTENDANCE_REWARDS, ENHANCE_TABLE, getEffectiveEnhanceSuccessRate,
+  drawDailies, questsOfPeriod, ATTENDANCE_REWARDS, ENHANCE_TABLE, getEffectiveEnhanceSuccessRate,
 } from '@moratorium/shared';
 import { sampleEconomy } from './skill-sim.mjs';
 
@@ -83,9 +83,9 @@ export function simulate({ classId, hours, party = 2, upkeep = 0, price = 1,
         slot.fails = 0;
       } else slot.fails++;
     }
-    const selected=drawDailies('sim',String(day),false);
-    for (const q of QUESTS) {
-      if(q.period==='daily'&&!selected.includes(q.id))continue;
+    const date = new Date(Date.UTC(2027, 0, day)).toISOString().slice(0, 10);
+    const jobs = questsOfPeriod('daily', { dailyIds: drawDailies('sim', date, false) });
+    for (const q of [...jobs, ...questsOfPeriod('weekly')]) {
       const count = daily[q.metric] ?? 0;
       const prev = q.period === 'weekly' ? week[q.metric] ?? 0 : 0;
       if (prev < q.target && prev + count >= q.target) reward(q.rewards, 'quests');

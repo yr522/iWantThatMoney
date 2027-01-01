@@ -231,14 +231,14 @@ export class Beating implements Meal {
     this.liquid = foodSkin(kit, 'liquid', { reflect: 0.5 }, {
       uniforms: this.uniforms,
       vertexHead: 'uniform float uKind;\nuniform float uMix;\nuniform float uTurn;\nfloat swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x) * 3.0 + r * 9.0 - uTurn); }',
-      vertex: 'float stiff = uKind * uMix;\n  transformed.y += stiff * (0.13 * swirl(position.xz) * smoothstep(1.12, 0.7, length(position.xz)) * smoothstep(0.05, 0.4, length(position.xz)) + 0.1 * (1.0 - dot(position.xz, position.xz)));',
+      vertex: 'float stiff = uKind * uMix;\n  transformed.y += stiff * (0.13 * swirl(position.xz) * (1.0 - smoothstep(0.7, 1.12, length(position.xz))) * smoothstep(0.05, 0.4, length(position.xz)) + 0.1 * (1.0 - dot(position.xz, position.xz)));',
       head: `uniform float uKind;
 uniform float uMix;
 uniform float uTurn;
 uniform vec3 uYolks[2];
 float swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x) * 3.0 + r * 9.0 - uTurn); }
 `,
-      relief: 'float r = length(p.xz); return (0.02 + 0.13 * uKind) * uMix * swirl(p.xz) * smoothstep(0.05, 0.4, r) * smoothstep(1.12, 0.7, r);',
+      relief: 'float r = length(p.xz); return (0.02 + 0.13 * uKind) * uMix * swirl(p.xz) * smoothstep(0.05, 0.4, r) * (1.0 - smoothstep(0.7, 1.12, r));',
       color: `
   float r = length(vAt.xz);
   vec2 q = mat2(cos(r * 4.0 * uMix), -sin(r * 4.0 * uMix), sin(r * 4.0 * uMix), cos(r * 4.0 * uMix)) * vAt.xz;
@@ -250,7 +250,7 @@ float swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x)
   egg = mix(egg, beaten, smoothstep(0.4, 1.0, uMix));
   vec3 cream = mix(vec3(0.6, 0.55, 0.45), vec3(0.62, 0.585, 0.5), uMix) * (0.92 + 0.1 * mix(0.5, swirl(vAt.xz), uMix));
   food = mix(egg, cream, uKind);
-  food *= 0.78 + 0.22 * smoothstep(1.18, 1.0, r);
+  food *= 0.78 + 0.22 * (1.0 - smoothstep(1.0, 1.18, r));
   wet = mix(0.14, mix(0.2, 0.42, uMix), uKind);`,
     });
     this.pool = new THREE.Mesh(kit.own(sheet(36, 72, (u, v, o) => o.set(1.19 * u * Math.sin(v * TAU), 0, 1.19 * u * Math.cos(v * TAU)))), this.liquid);

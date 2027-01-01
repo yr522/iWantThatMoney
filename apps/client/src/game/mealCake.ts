@@ -130,16 +130,16 @@ ${SWIRL}`,
   float laid = max(texture2D(uField, position.xz / 3.4 + 0.5).r, uCover);
   // The top is only as thick as what has been spread; its strokes stand up in soft ridges.
   float lift = smoothstep(${TIER.top.toFixed(2)}, ${(TIER.top + 0.12).toFixed(2)}, position.y);
-  transformed.y += vTop * lift * (laid - 1.0) * 0.12 + vTop * lift * laid * 0.085 * swoosh(position.xz) * smoothstep(1.4, 1.1, length(position.xz));`,
+  transformed.y += vTop * lift * (laid - 1.0) * 0.12 + vTop * lift * laid * 0.085 * swoosh(position.xz) * (1.0 - smoothstep(1.1, 1.4, length(position.xz)));`,
       head: `${FIELD}uniform float uCover;\nuniform float uToast;\nvarying float vInner;\nvarying float vTop;\n${SWIRL}`,
-      relief: 'return vTop * (1.0 - vInner) * 0.075 * swoosh(p.xz) * smoothstep(1.36, 1.1, length(p.xz)) + 0.02 * grainAt(p.xz * 0.12 + p.y * 0.3).y;',
+      relief: 'return vTop * (1.0 - vInner) * 0.075 * swoosh(p.xz) * (1.0 - smoothstep(1.1, 1.36, length(p.xz))) + 0.02 * grainAt(p.xz * 0.12 + p.y * 0.3).y;',
       color: `
   float laid = max(fieldAt(vAt.xz).r, uCover);
   if (vTop > 0.5 && laid < 0.3 + 0.25 * (grainAt(vAt.xz * 0.3).y - 0.5)) discard;
   float ridge = swoosh(vAt.xz);
   food = mix(vec3(0.49, 0.455, 0.385), vec3(0.6, 0.57, 0.5), vTop > 0.5 ? ridge : 0.6);
   // The crests have caught a breath of the fire.
-  float crest = smoothstep(0.72, 0.98, ridge) * smoothstep(0.35, 0.65, grainAt(vAt.xz * 0.17 + 0.3).y) * smoothstep(1.3, 1.1, length(vAt.xz)) * smoothstep(0.35, 0.6, length(vAt.xz));
+  float crest = smoothstep(0.72, 0.98, ridge) * smoothstep(0.35, 0.65, grainAt(vAt.xz * 0.17 + 0.3).y) * (1.0 - smoothstep(1.1, 1.3, length(vAt.xz))) * smoothstep(0.35, 0.6, length(vAt.xz));
   food = mix(food, vec3(0.48, 0.22, 0.055), crest * uToast * 0.85 * vTop * (1.0 - vInner));
   food *= 1.0 + 0.3 * vInner;
   wet = 0.36;`,

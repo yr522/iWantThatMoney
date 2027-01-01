@@ -67,7 +67,7 @@ describe('gather field density', () => {
   for (const { map, total, floors, dist } of cases) {
     it(`${map.id}: ${total} nodes spread over its floors`, () => {
       const cfg = map.mining!;
-      assert.equal(map.version, 3);
+      assert.equal(map.version, map.id === 'solaris_lumber' ? 4 : 3);
       assert.equal(cfg.maxNodes, total);
       assert.equal(cfg.minNodeDistanceWorld, dist);
       assert.equal(cfg.respawnSec, 4);

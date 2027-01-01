@@ -34,6 +34,8 @@ const sources = {
 type Mode = 'menu' | 'cook' | 'done';
 /** Seconds to watch the dish come off the fire before it is served. The feast dishes are served at once. */
 const TAKEN_OFF = 0.95;
+/** How far from the middle a stroke still touches the food. */
+const WORKED = 1.65;
 /** How far along the step is, for steps that can be counted. */
 function tally(s: Cooking): string {
   const target = directions[s.phase][1];
@@ -209,7 +211,8 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         s.guide.b=p;
         if(!s.slicingMeal&&!PLACED.includes(s.phase)&&s.phase!=='layer'&&s.phase!=='crush'
           && Math.hypot(p.x-s.guide.a.x,p.z-s.guide.a.z)>.31){
-          press({a:s.guide.a,b:p});
+          // Only what happens over the food counts.
+          if(Math.hypot(p.x,p.z)<WORKED)press({a:s.guide.a,b:p});
           s.guide={a:p,b:p};
         }
       }
@@ -312,7 +315,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         const {a,b}=s.guide;
         const d=Math.hypot(b.x-a.x,b.z-a.z);
         if(s.slicingMeal ? Math.hypot((a.x+b.x)/2,(a.z+b.z)/2)<1.7 :
-          Math.hypot(b.x,b.z)<1.65 && (d>.1||PLACED.includes(s.phase)||s.phase==='layer'||s.phase==='crush'))press({a,b});
+          Math.hypot(b.x,b.z)<WORKED && (d>.1||PLACED.includes(s.phase)||s.phase==='layer'||s.phase==='crush'))press({a,b});
       }
       letGo();
       return;
@@ -358,7 +361,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
             <div className="rt-instruction" role="status">
               <b>{s.index+1}/{STEPS[s.dish].length}　{title}{tally(s) && '　'+tally(s)}</b>
             </div>
-            {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>{s.seasoning && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
+            {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>{letGo();s.next();}}>{s.seasoning && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
             {cookingHeat(s.phase) && !s.lifted && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
               {s.feast ? s.heating?s.phase==='boil'?'불에서 내리기':'꺼내기':s.phase==='roast'?'화덕에 넣기':'불에 올리기' : s.phase==='grill' ? !s.heating?'석쇠에 올리기':s.side?'꺼내기':'뒤집기' : s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
             </button>}

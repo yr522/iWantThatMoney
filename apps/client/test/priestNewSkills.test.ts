@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CrowdControl, isTargetInHitbox25D } from '@moratorium/shared';
 import { PRIEST_SCALE_MAX, PRIEST_SCALE_RULES, PriestScale } from '../src/game/priest/priestScale.ts';
-import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, remakePracticeSlotSkill, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
+import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_LIGHT_STEP_SKILL as STEP, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, remakePracticeSlotSkill, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
 import { castSkill, SkillRuntime, type SkillHost, type SkillTarget, type SkillVfxEvent } from '../src/game/skillRuntime.ts';
 
 function setup() {
@@ -15,7 +15,8 @@ function setup() {
     { id: 'in', x: 760, y: 430, isBoss: false, bodyRadius: 16 },
     { id: 'out', x: 960, y: 430, isBoss: false, bodyRadius: 16 },
   ];
-  const rt = new SkillRuntime(new CrowdControl());
+  const cc = new CrowdControl();
+  const rt = new SkillRuntime(cc);
   const host = {
     atk: 1000,
     maxHp: 1000,
@@ -44,7 +45,7 @@ function setup() {
       rt.tick(0.01, host);
     }
   };
-  return { me, place, hits, events, rt, host, run };
+  return { me, place, hits, events, rt, host, run, cc };
 }
 
 describe('영혼의 심판 (C)', () => {
@@ -105,5 +106,30 @@ describe('빛의 성역 (R)', () => {
   it('every practice key of the priest has a skill in its place', () => {
     assert.equal(remakePracticeSlotSkill('healer', 2), JUDGMENT);
     assert.equal(remakePracticeSlotSkill('healer', 5), GROUND);
+  });
+});
+
+describe('빛의 발걸음 (Space)', () => {
+  it('only moves: nobody is hurt or stunned, and the light stays where the priest stood', () => {
+    const { me, hits, events, rt, host, run, cc } = setup();
+    const moved: number[] = [];
+    host.setPlayerX = (x) => void moved.push(x);
+    let hurt = 0;
+    host.damageTarget = () => void hurt++;
+    me.x = 700; // an enemy within arm's reach
+    castSkill(STEP, host, rt);
+    assert.equal(cc.canAct('in'), true);
+    run(1);
+    assert.equal(hits.length + hurt, 0);
+    assert.deepEqual(moved, [560]);
+    assert.deepEqual(events.map((e) => [e.kind, e.x]), [['scatter', 700]]);
+  });
+
+  it('is the Space skill of the priest and tips the scale toward the holy side', () => {
+    assert.equal(remakePracticeSlotSkill('healer', 3), STEP);
+    const { rt, host } = setup();
+    rt.priestScale = new PriestScale();
+    castSkill(STEP, host, rt);
+    assert.equal(rt.priestScale.view.value, 1);
   });
 });

@@ -240,9 +240,26 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
   },
 };
 
+/** The priest's Space: it only moves. Distance, invulnerability, cooldown and MP are those of 붕대 결박, which it replaces. */
+export const PRIEST_LIGHT_STEP_SKILL: ClassSkillDef = {
+  id: 'priest_light_step',
+  name: '빛의 발걸음',
+  description: '빛이 되어 140만큼 순간이동합니다(무적 0.25초). 움직이는 방향으로 가고, 서 있으면 가장 가까운 적의 반대쪽으로 갑니다. 저울이 성스러움 쪽으로 기웁니다.',
+  mpCost: 12,
+  cooldownSec: 8,
+  powerMultiplier: 0,
+  range: 140,
+  kind: 'reposition',
+  color: '#E5D3A3',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'incomingHit', value: 0.6, priority: 3 },
+  fx: { priestSchool: 'scripture', move: { dist: 140, dir: 'awayFromNearest', invulnSec: 0.25 }, vfxId: 'priest_light_step' },
+};
+
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
   mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL],
-  healer: [PRIEST_SPIRIT_REND_SKILL, PRIEST_PRAYER_SKILL, PRIEST_SOUL_JUDGMENT_SKILL, PRIEST_HOLY_GROUND_SKILL],
+  healer: [PRIEST_SPIRIT_REND_SKILL, PRIEST_PRAYER_SKILL, PRIEST_SOUL_JUDGMENT_SKILL, PRIEST_HOLY_GROUND_SKILL, PRIEST_LIGHT_STEP_SKILL],
   archer: [ARCHER_SLIDE, ARCHER_LEAP],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
@@ -254,6 +271,7 @@ export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: numb
   if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
   if (classId === 'mage' && slotIndex === 4) return MAGE_GIANT_BALL_SKILL;
   if (classId === 'healer' && slotIndex === 0) return PRIEST_SPIRIT_REND_SKILL;
+  if (classId === 'healer' && slotIndex === 3) return PRIEST_LIGHT_STEP_SKILL;
   if (classId === 'healer' && slotIndex === 4) return PRIEST_PRAYER_SKILL;
   if (classId === 'healer' && slotIndex === 2) return PRIEST_SOUL_JUDGMENT_SKILL;
   if (classId === 'healer' && slotIndex === 5) return PRIEST_HOLY_GROUND_SKILL;

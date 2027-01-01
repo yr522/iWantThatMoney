@@ -410,6 +410,7 @@ export type SkillVfxId =
   | 'priest_heal_light'
   | 'priest_holy_ground'
   | 'priest_soul_judgment'
+  | 'priest_light_step'
   | 'archer_slide'
   | 'archer_leap'
   | 'knight_slash'

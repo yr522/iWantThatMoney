@@ -2,6 +2,7 @@ import { spiritGrasp } from './graspClaws';
 import { holyGround } from './holyGround';
 import { healLight } from './healLight';
 import { openScripture } from './scriptureVfx';
+import { lightStep } from './lightStep';
 import { soulJudgment } from './soulJudgment';
 import { spiritRend } from './spiritRend';
 import { descendingCross } from './descendingCross';
@@ -977,6 +978,7 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext, front = I
       return null;
     case 'scatter':
       if (ev.vfxId === 'priest_bandage') return bandageBind(ev, ctx);
+      if (ev.vfxId === 'priest_light_step') return lightStep(ev);
       return null;
     case 'zone':
       if (ev.vfxId === 'priest_sanctuary') return silentSanctuary(ev, ctx);

@@ -379,7 +379,7 @@ export class Cooking {
   raised = false;
   private rising = 0;
   get hover(){return this.raised?this.rising:0}
-  /** The pot is off the fire and waits for the next step. */
+  /** The pot, the pan or the dish is off the fire and waits for the next step. */
   lifted = false;
   /** The cheese in the hand, measured from the middle of the grater. */
   cheese:Point = {x:0,z:-0.2};
@@ -460,11 +460,11 @@ export class Cooking {
   }
   private prepare(at?:Stroke){
     if(cookingHeat(this.phase)){
-      if(this.waiting)return false;
-      if(this.lifted)return false;
-      if(this.heating&&this.phase==='boil'){this.heating=false;this.lifted=true;this.elapsed=0}
-      else if(this.heating)this.advanceMeal();
-      else {this.heating=true;this.elapsed=this.heat=0}
+      if(this.waiting||this.lifted)return false;
+      this.lifted=this.heating;
+      this.heating=!this.heating;
+      this.elapsed=0;
+      if(this.heating)this.heat=0;
       return true;
     }
     if(this.tipping){

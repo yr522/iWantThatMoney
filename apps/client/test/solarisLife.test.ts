@@ -141,6 +141,19 @@ test('the pot is lifted off the fire before the next step can start', () => {
   cook.next();
   assert.equal(cook.phase, 'milk');
 });
+for (const [id, step, then] of [['food_pizza', 'roast', 'basil'], ['food_cake', 'roast', 'cream'], ['food_gratin', 'roast', 'served'], ['food_omelet', 'fry', 'fold']] as const)
+  test(id + ' comes off the fire and waits there until the cook goes on', () => {
+    const cook = upTo(id, step);
+    cook.press(); wait(cook, 5); cook.press();
+    const { heat } = cook;
+    wait(cook, 30);
+    assert.ok(cook.lifted && !cook.heating && !cook.ready && cook.canNext);
+    assert.equal(cook.phase, step);
+    assert.equal(cook.heat, heat, 'it stops cooking');
+    assert.equal(cook.press(), false, 'it does not go back in');
+    cook.next();
+    assert.equal(cook.ready ? 'served' : cook.phase, then);
+  });
 test('milk runs only while the jug is held over the pan, and tips by degrees', () => {
   const cook = upTo('food_pasta', 'milk');
   cook.drag = { side: 0, x: -1.2, lift: 1 };

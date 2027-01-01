@@ -98,7 +98,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     if(state.feast) {
       if (egg) audioManager.play(state.raised?'stir':'thud',state.raised?.35:.5,state.raised?1.4:1.7);
       // What is poured is heard once it runs.
-      else if (!state.tipping || state.ready) audioManager.play(state.slicingMeal?'knife':state.heating?state.phase==='boil'?'boil':'oven':state.ready?'notify':'stir',.55);
+      else if (!state.tipping || state.ready) audioManager.play(state.slicingMeal?'knife':state.lifted&&state.phase!=='boil'?'notify':state.heating?state.phase==='boil'?'boil':'oven':state.ready?'notify':'stir',.55);
       return;
     }
     if (state.ready) audioManager.play('notify');

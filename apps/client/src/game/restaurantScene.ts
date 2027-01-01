@@ -598,6 +598,9 @@ export class RestaurantScene extends KitchenScene {
   private table: FeastTable | null = null;
   private readonly serving = this.board();
   private readonly hearth = new THREE.Group();
+  private hearthPeel: THREE.Object3D | null = null;
+  /** How high the pan is held over the stove once it is off the fire. */
+  private panLift = 0;
   /** Fire on the stove in front of the pot or the pan. */
   private burner: THREE.Mesh | null = null;
   private layTable() {
@@ -610,7 +613,8 @@ export class RestaurantScene extends KitchenScene {
       return new THREE.Group().add(twin);
     };
     const table = this.table = new FeastTable({ ...this.kit, grain: this.bread.grain, jug: () => copy(this.jug), flour: () => copy(this.flour), spoon: () => copy(this.spoon) });
-    this.hearth.add(copy(this.oven), here(copy(this.peel),0,0.235,0));
+    this.hearthPeel = here(copy(this.peel),0,0.235,0);
+    this.hearth.add(copy(this.oven), this.hearthPeel);
     this.scene.add(table.group,this.serving,this.hearth);
     return table;
   }
@@ -638,19 +642,23 @@ export class RestaurantScene extends KitchenScene {
       if(this.hand)this.hand.visible=false;
       this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['spread','layer','grate',...PLACED].includes(s.phase)?SHOTS.top:prep,dt);
       this.serving.position.x=preview&&!this.stacked.matches?-1.32:0;
-      group.position.set(this.serving.position.x,landing?Math.max(0,1-this.shown*4)**2*1.7:0,roast?1.8*(1-(s.heating?Math.min(1,s.elapsed*2):0)):0);
+      // In, and out again to the front of the oven, where it steams until the next step.
+      const out=!roast?0:s.heating?1-clamp01(s.elapsed*2):s.lifted?smoothstep(0,1,clamp01(s.elapsed*1.5)):1, front=1.8*out;
+      group.position.set(this.serving.position.x,landing?Math.max(0,1-this.shown*4)**2*1.7:0,front);
+      this.hearthPeel!.position.z=front;
       if(landing){
         if(this.shown<.25&&this.shown+dt>=.25)this.onLand?.(1);
         this.shown+=dt;
       }else this.shown=0;
       // The food stays rigid. Only its vertical position rebounds.
-      if(stove)group.position.y=-.15;
+      this.panLift+=((s.lifted&&s.phase==='fry'?.45:0)-this.panLift)*Math.min(1,dt*6);
+      if(stove)group.position.y=-.15+this.panLift;
       // In the oven the food lies on the peel, small enough to go through the mouth with room to spare.
       group.scale.setScalar(roast?IN_OVEN:1);
       if(roast)group.position.y=.285-.19*IN_OVEN;
       if(landing&&this.shown>.25)group.position.y=.11*Math.max(0,Math.sin(Math.min(1,(this.shown-.25)/.22)*Math.PI));
       table.draw(s,preview,time);
-      this.heat+=((s.heating?.75+.25*s.burn:stove?.36:0)-this.heat)*Math.min(1,dt*6);
+      this.heat+=((s.heating?.75+.25*s.burn:stove||roast?.36:0)-this.heat)*Math.min(1,dt*6);
       this.showFire(time);
       this.fireLight.color.set('#ff9a3c');
       if(roast)this.fireLight.position.set(0,1.25,-.57);
@@ -663,7 +671,8 @@ export class RestaurantScene extends KitchenScene {
         this.burner.scale.set(1.35,.35+this.heat*.75,1);
         here(this.burner,0,-.02,1.42);
       }
-      this.steam(time,s.heating?.5+s.burn:s.lifted?.55:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,1.1,0,0,this.scene,s.heating?s.burn:0);
+      const cloud=s.lifted?Math.max(0,1-s.elapsed/1.4):0;
+      this.steam(time,s.heating?.5+s.burn:s.lifted?.55+cloud*.9:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,roast&&s.lifted?.75:1.1,front,cloud,this.scene,s.heating?s.burn:0);
       this.showStars(dt);
       this.renderer.render(this.scene,this.camera);
       return;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FIRST_LIGHT_HIT_SEC, HORIZON_BURST_SEC, HORIZON_CUT_SEC, KNIGHT_PARRY_WINDOW_SEC, KNIGHT_SLIDE_SEC, SUNRISE_STRIKE_SEC } from '../knight/knightSkills';
+import { FIRST_LIGHT_HIT_SEC, HORIZON_BURSTS, HORIZON_CUT_SEC, HORIZON_DAWN_SEC, HORIZON_RISE_SEC, KNIGHT_PARRY_WINDOW_SEC, KNIGHT_SLIDE_SEC, SUNRISE, sunriseBeatAt } from '../knight/knightSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
 import {
   addCut,
@@ -330,15 +330,28 @@ export function slideSkid(ev: CastEvent, palette: DawnPalette, dustSec: number, 
 
 // ------------------------------------------------------------------------------------------ 지평선 가르기
 
-/** A level line is cut into the floor ahead; a moment later light stands up out of it. */
-function horizon(ev: CastEvent): VfxEffect {
+/** A level line is cut into the floor ahead; light stands up out of it. At 여명 it leaps up once, then blasts run out along it. */
+function horizon(ev: CastEvent, wall: number): VfxEffect {
   const { index, palette } = stage(ev.variant);
   const dawn = index === 2;
   const root = begin(ev);
   const length = ev.hitbox.rangeX;
-  const height = dawn ? 176 : 104;
-  const burstAt = dawn ? HORIZON_BURST_SEC : HORIZON_CUT_SEC;
-  const end = dawn ? 1.25 : 0.8;
+  const height = dawn ? 205 : 104;
+  // aimed at the back wall, the blasts stay in front of it
+  const room = ev.aim && ev.aim.y < 0 ? Math.min(1, Math.max(40, -wall) / (-ev.aim.y * length)) : 1;
+  const riseAt = dawn ? HORIZON_RISE_SEC : HORIZON_CUT_SEC;
+  /** `along`: where on the line it goes off */
+  const bursts = dawn ? HORIZON_BURSTS.map(({ at }, i) => ({ at, power: [0.76, 0.86, 1.12][i], along: [0.24, 0.5, 0.77][i] * room })) : [{ at: HORIZON_CUT_SEC, power: 1, along: 0.42 }];
+  const last = bursts[bursts.length - 1].at;
+  const end = dawn ? HORIZON_DAWN_SEC : 0.8;
+  /** how far the light is up: once at the start, and a little further with each blast */
+  const surge = (t: number) => {
+    if (!dawn) return pop(ratio(t, riseAt, riseAt + 0.13));
+    let up = 0.66 * pop(ratio(t, riseAt, riseAt + 0.14));
+    for (const { at, power } of bursts) if (t >= at) up = Math.max(up, power * easeOut(ratio(t, at, at + 0.07)));
+    return up;
+  };
+  const beat = (t: number, rise: number, fall: number) => Math.max(...bursts.map(({ at, power }) => power * flash(t, at + rise, rise, fall)));
 
   const swing = addCut(root, cutGeometry({ inner: 66, outer: dawn ? 158 : 142, from: 2.1, to: -0.45, arch: 11 }), palette, 2.2);
   placeCut(swing, (m) => {
@@ -359,26 +372,47 @@ function horizon(ev: CastEvent): VfxEffect {
       });
     }
   }
-  const glint = addGlint(root, dawn ? 460 : 250, palette, 50);
+  const glint = addGlint(root, 250, palette, 50);
+  const blasts = (dawn ? bursts : []).map(({ at, power, along }, i) => {
+    const column = addWall(root, arcWallGeometry({ radius: 30, from: 0, to: TAU, height: 190 * power, flare: 52 }), palette, { rays: 11, seed: 20 + i * 3, order: 6 });
+    const light = addGlint(root, 420 * power, palette, 60);
+    const ring = addPool(root, 130 * power, palette, 1);
+    for (const m of [column, light, ring]) m.position.x = length * along;
+    light.position.y = 34;
+    return { at, column, light, ring };
+  });
   const pool = addPool(root, dawn ? 230 : 130, palette);
   pool.position.x = length * 0.5;
   pool.scale.x = (length * 0.58) / (dawn ? 230 : 130);
   const r = scatter(55 + index);
-  const count = dawn ? 54 : 22;
+  const count = dawn ? 34 : 22;
   const sparks = addSparks(
     root,
     palette,
-    Array.from({ length: count }, (_, i) => {
-      const u = i / count;
-      return {
-        from: [24 + (length - 30) * u, r(2, 20), r(-14, 14) * (dawn ? 1.6 : 1)],
-        vel: [r(-20, 90), r(120, dawn ? 460 : 280), r(-90, 90) * (dawn ? 1.4 : 0.7)],
-        delay: burstAt + u * 0.09 + r(0, dawn ? 0.22 : 0.08),
-        life: r(0.4, dawn ? 0.95 : 0.6),
-        size: r(4, dawn ? 11 : 8),
-      } satisfies Spark;
-    }),
-    { drag: 2.8, lift: dawn ? 50 : 20 },
+    bursts.flatMap(({ at, power, along }) =>
+      Array.from({ length: count }, (_, i) => {
+        if (dawn) {
+          const a = r(0, TAU);
+          const out = r(60, 330) * power;
+          return {
+            from: [length * along + r(-16, 16), r(4, 30), r(-12, 12)],
+            vel: [Math.cos(a) * out, r(160, 560) * power, Math.sin(a) * out],
+            delay: at + r(0, 0.06),
+            life: r(0.35, 0.85),
+            size: r(4, 11),
+          } satisfies Spark;
+        }
+        const u = i / count;
+        return {
+          from: [24 + (length - 30) * u, r(2, 20), r(-14, 14)],
+          vel: [r(-20, 90), r(120, 280), r(-90, 90) * 0.7],
+          delay: at + u * 0.09 + r(0, 0.08),
+          life: r(0.4, 0.6),
+          size: r(4, 8),
+        } satisfies Spark;
+      }),
+    ),
+    { drag: 2.8, lift: dawn ? -60 : 20 },
   );
   return {
     root,
@@ -386,19 +420,33 @@ function horizon(ev: CastEvent): VfxEffect {
     update(t) {
       playCut(swing, t, HORIZON_CUT_SEC, 0.36);
       const head = easeOut(ratio(t, 0.04, 0.04 + 0.12), 2);
-      const after = t - burstAt;
+      const started = t >= riseAt;
       const wear = ratio(t, end - 0.4, end + 0.1);
-      const glow = after < 0 ? 0.55 : Math.max(0.0, 1 - ratio(after, 0.12, end - burstAt));
-      set(split, { uHead: head * 1.02, uGlow: glow, uOpacity: 1 - wear });
+      const fade = 1 - ratio(t, last + 0.12, end);
+      set(split, { uHead: head * 1.02, uGlow: started ? fade * (dawn ? 0.6 + 0.4 * beat(t, 0.02, 0.5) : 1) : 0.55, uOpacity: 1 - wear });
       for (const { m, late, tall } of walls) {
-        const own = after - late;
+        const own = t - late;
         // before the burst only the line itself shows
-        const rise = own < 0 ? 0.03 : 0.03 + tall * pop(ratio(own, 0, 0.13));
-        set(m, { uTime: t, uHead: head * 1.02, uRise: rise, uErode: ratio(own, 0.16, end - burstAt - 0.1), uOpacity: (own < 0 && late > 0 ? 0 : 1) * (1 - ratio(own, end - burstAt - 0.25, end - burstAt)) });
+        const waiting = own < riseAt;
+        set(m, {
+          uTime: t,
+          uHead: head * 1.02,
+          uRise: 0.03 + tall * surge(own),
+          uErode: ratio(own, last + 0.16, end - 0.1),
+          uOpacity: (waiting && late > 0 ? 0 : 1) * (1 - ratio(own, end - 0.25, end)),
+        });
       }
-      glint.position.set(dawn && after < 0 ? length * head : length * 0.42, dawn && after >= 0 ? 40 : 12, 0);
-      set(glint, { uOpacity: after < 0 ? 0.6 * head : flash(after, 0.02, 0.02, dawn ? 0.34 : 0.2) });
-      set(pool, { uTime: t, uFill: flash(after, 0.03, 0.03, end - burstAt) * (dawn ? 0.75 : 0.55), uOpacity: 1 });
+      glint.position.set(dawn ? length * head : length * 0.42, 12, 0);
+      set(glint, { uOpacity: !started ? 0.6 * head : dawn ? 0.6 * (1 - ratio(t, riseAt, riseAt + 0.12)) : beat(t, 0.02, 0.2) });
+      for (const { at, column, light, ring } of blasts) {
+        const own = t - at;
+        const open = easeOut(ratio(own, 0, 0.24));
+        column.scale.set(0.55 + 0.75 * open, 1, 0.55 + 0.75 * open);
+        set(column, { uTime: t, uRise: pop(ratio(own, 0, 0.1)), uErode: ratio(own, 0.12, 0.52), uOpacity: own < 0 ? 0 : 1 - ratio(own, 0.34, 0.54) });
+        set(light, { uOpacity: flash(own, 0.015, 0.015, 0.3) });
+        set(ring, { uTime: t, uFill: flash(own, 0.02, 0.02, 0.4) * 0.6, uRing: 0.1 + 0.8 * open, uRingWidth: 0.05 * (1 - 0.6 * open), uOpacity: own < 0 ? 0 : 1 - ratio(own, 0.14, 0.36) });
+      }
+      set(pool, { uTime: t, uFill: Math.max(beat(t, 0.03, dawn ? 0.65 : end - last) * (dawn ? 0.75 : 0.55), dawn && started ? 0.26 * fade : 0), uOpacity: 1 });
       set(sparks, { uTime: t });
     },
   };
@@ -406,19 +454,33 @@ function horizon(ev: CastEvent): VfxEffect {
 
 // ------------------------------------------------------------------------------------------ 해돋이
 
-/** Three acts: night closes in, the sun climbs out of the floor behind the knight, and its light sweeps the ground. */
+/** After the blow its light runs in slow motion: full speed for `after` seconds, then down to `rate` within `ease`. */
+const AFTERGLOW = { after: 0.1, ease: 0.22, rate: 0.34, sec: 3.9 };
+const slowed = (t: number) => {
+  const { after, ease, rate } = AFTERGLOW;
+  const s = t - after;
+  if (s <= 0) return t;
+  const braking = Math.min(s, ease);
+  return after + braking - ((1 - rate) * braking * braking) / (2 * ease) + rate * Math.max(0, s - ease);
+};
+const SUN_RADIUS = 120;
+/** Height of its middle once it is up: its foot stays just behind the horizon. */
+const SUN_TOP = 88;
+
+/**
+ * Night closes in and the sun climbs slowly out of the floor behind the knight, flaring a little at every step; it hangs
+ * over the horizon while the light draws in, then everything breaks loose and lingers.
+ */
 function sunrise(ev: CastEvent): VfxEffect {
   const night = DAWN_PALETTES[1];
   const dawn = DAWN_PALETTES[2];
   const root = begin(ev);
   const R = ev.hitbox.rangeX;
-  const HIT = SUNRISE_STRIKE_SEC;
-  const RISE = 0.36;
-  const END = 2.5;
+  const { rise: RISE, full: FULL, strike: HIT, beats: BEATS } = SUNRISE;
 
   const dark = addPool(root, R * 1.12, night, 0);
   const day = addPool(root, R * 1.12, dawn, 1);
-  const sun = addSun(root, 520, dawn, 64);
+  const sun = addSun(root, SUN_RADIUS, dawn, 64);
   const skyline = addWall(root, arcWallGeometry({ radius: R * 0.94, from: 0, to: TAU, height: 86, flare: 26 }), dawn, { rays: 34, seed: 3, order: 2 });
   const wave = addWall(root, arcWallGeometry({ radius: 100, from: 0, to: TAU, height: 64, flare: 16 }), dawn, { rays: 26, seed: 8, order: 5 });
   const inner = addWall(root, arcWallGeometry({ radius: 100, from: 0, to: TAU, height: 48, flare: 10 }), dawn, { rays: 19, seed: 12, order: 5 });
@@ -429,24 +491,41 @@ function sunrise(ev: CastEvent): VfxEffect {
   });
   const glint = addGlint(root, 760, dawn, 70);
   glint.position.y = 58;
+  /** the first light along the horizon, wider than the sun */
+  const firstRay = addGlint(root, 900, dawn, 0);
+  firstRay.position.set(0, 8, -60);
 
   const r = scatter(77);
-  const gather = addSparks(
-    root,
-    night,
-    Array.from({ length: 30 }, () => {
+  const inward = (count: number, from: number, to: number, life: [number, number]) =>
+    Array.from({ length: count }, () => {
       const a = r(0, TAU);
       const d = r(120, R);
       const k = 3.4 * 0.72;
       return {
         from: [Math.cos(a) * d, r(10, 130), Math.sin(a) * d],
         vel: [-Math.cos(a) * d * k, r(-20, 40), -Math.sin(a) * d * k],
-        delay: r(0.02, 0.36),
-        life: r(0.4, 0.62),
+        delay: r(from, to),
+        life: r(...life),
+        size: r(4, 8),
+      } satisfies Spark;
+    });
+  const gather = addSparks(root, night, inward(30, 0.02, 0.42, [0.4, 0.62]), { drag: 3.2, stretch: 0.02 });
+  const hush = addSparks(root, dawn, inward(34, FULL - 0.05, HIT - 0.4, [0.38, 0.5]), { drag: 3.2, stretch: 0.02 });
+  const drift = addSparks(
+    root,
+    dawn,
+    Array.from({ length: 40 }, () => {
+      const a = r(0, TAU);
+      const d = r(40, R * 0.95);
+      return {
+        from: [Math.cos(a) * d, r(0, 8), Math.sin(a) * d],
+        vel: [r(-14, 14), r(60, 190), r(-14, 14)],
+        delay: r(RISE + 0.3, FULL - 0.4),
+        life: r(0.6, 1.1),
         size: r(4, 8),
       } satisfies Spark;
     }),
-    { drag: 3.2, stretch: 0.02 },
+    { drag: 1.9, lift: 20 },
   );
   const embers = addSparks(
     root,
@@ -464,41 +543,62 @@ function sunrise(ev: CastEvent): VfxEffect {
     }),
     { drag: 2.3, lift: 40 },
   );
+  const gone = slowed(AFTERGLOW.sec);
+  const floorLight = { color: new THREE.Color(1, 0.62, 0.3), radius: R, power: 0 };
 
   return {
     root,
-    duration: END,
-    update(t) {
-      const dusk = easeOut(ratio(t, 0, 0.32));
-      const after = t - HIT;
-      const leave = ratio(t, END - 0.75, END - 0.05);
-      set(dark, { uTime: t, uNight: 1, uFill: dusk, uRing: t < RISE ? 0 : 0.86, uRingWidth: 0.008 + 0.012 * ratio(t, RISE, HIT), uOpacity: 1 - ratio(after, 0, 0.3) });
+    duration: HIT + AFTERGLOW.sec,
+    floorLight,
+    update(real) {
+      const after = real < HIT ? real - HIT : slowed(real - HIT);
+      const t = HIT + after;
+      const leave = ratio(after, gone - 0.75, gone - 0.05);
+      const up = ratio(t, RISE, FULL);
+      // slow all the way, only softened at both ends
+      const climb = up * 0.55 + THREE.MathUtils.smoothstep(up, 0, 1) * 0.45;
+      let beat = 0;
+      for (let i = 0; i < BEATS; i++) beat = Math.max(beat, flash(t, sunriseBeatAt(i), 0.07, 0.4));
+      // the light holds its breath before the blow
+      const held = THREE.MathUtils.smoothstep(t, FULL, HIT - 0.12) * (after < 0 ? 1 : 0);
+
+      floorLight.power = 0.55 * climb * (1 - 0.4 * held) * (1 - leave) + 0.5 * flash(t, HIT + 0.02, 0.03, 0.8);
+
+      set(dark, { uTime: t, uNight: 1, uFill: easeOut(ratio(t, 0, 0.5)), uRing: t < RISE ? 0 : 0.86, uRingWidth: 0.008 + 0.012 * climb, uOpacity: 1 - ratio(after, 0, 0.3) });
       set(day, {
         uTime: t,
-        uNight: after < 0 ? 0.55 : 0.55 * (1 - easeOut(ratio(after, 0, 0.35))),
-        uFill: after < 0 ? 0.4 * ratio(t, RISE + 0.1, HIT) : 0.8,
-        uRing: after < 0 ? 0 : easeOut(ratio(after, 0, 0.36)) * 0.9,
+        // the day pushes the night outward as the sun climbs
+        uNight: after < 0 ? 0.9 - 0.5 * climb + 0.12 * held : 0.4 * (1 - easeOut(ratio(after, 0, 0.35))),
+        uFill: after < 0 ? 0.62 * climb * (1 - 0.35 * held) : 0.8,
+        uRing: after >= 0 ? easeOut(ratio(after, 0, 0.36)) * 0.9 : 0,
         uRingWidth: 0.001 + 0.05 * (1 - ratio(after, 0.36, 0.9)),
         uOpacity: t < RISE ? 0 : 1 - leave,
       });
       // The floor hides what has not come up yet.
-      const climb = easeOut(ratio(t, RISE, HIT + 0.05), 2.4);
-      sun.position.y = -136 + 208 * climb + 14 * ratio(after, 0, 1);
-      sun.scale.setScalar(1 + 0.1 * flash(t, HIT + 0.03, 0.05, 0.4));
-      set(sun, { uTime: t, uHeat: ratio(t, RISE, HIT) * 0.7 + flash(t, HIT + 0.03, 0.08, 0.7) * 0.6, uOpacity: ratio(t, RISE, RISE + 0.08) * (1 - ratio(after, 0.62, 1.2)) });
-      set(skyline, { uTime: t, uRise: 0.05 + 0.3 * ratio(t, RISE, HIT) + (after < 0 ? 0 : 0.65 * pop(ratio(after - 0.2, 0, 0.16))), uErode: ratio(after, 0.4, 1.1), uOpacity: t < RISE ? 0 : 1 - ratio(after, 0.9, 1.15) });
+      sun.position.y = THREE.MathUtils.lerp(-SUN_RADIUS * 1.02, SUN_TOP, climb) + 14 * ratio(after, 0, 1);
+      sun.scale.setScalar(1 + 0.035 * beat - 0.05 * held + 0.12 * flash(t, HIT + 0.03, 0.05, 0.5));
+      set(sun, {
+        uTime: real * 0.8,
+        uHeat: (after < 0 ? 0.25 + 0.6 * climb + 0.3 * beat - 0.55 * held : 0.55) + flash(t, HIT + 0.03, 0.05, 0.7) * 0.9,
+        uGone: ratio(after, 0.55, 1.34),
+        uOpacity: ratio(t, RISE, RISE + 0.1) * (1 - ratio(after, 1.28, 1.36)),
+      });
+      set(skyline, { uTime: t, uRise: 0.05 + 0.34 * climb + (after < 0 ? 0 : 0.6 * pop(ratio(after - 0.2, 0, 0.16))), uErode: ratio(after, 0.4, 1.15), uOpacity: t < RISE ? 0 : 1 - ratio(after, 0.95, 1.25) });
       for (const [m, late, reach] of [
         [wave, 0, 1],
         [inner, 0.09, 0.66],
       ] as const) {
-        const u = ratio(after - late, 0, 0.38);
-        const size = Math.max(0.01, (easeOut(u, 2.4) * R * reach) / 100);
+        const own = after - late;
+        const size = Math.max(0.01, (easeOut(ratio(own, 0, 0.38), 2.4) * R * reach) / 100);
         m.scale.set(size, 1, size);
-        set(m, { uTime: t, uRise: pop(ratio(after - late, 0, 0.1)), uErode: ratio(after - late, 0.2, 0.52), uOpacity: after < late ? 0 : 1 - ratio(after - late, 0.4, 0.54) });
+        set(m, { uTime: t, uRise: pop(ratio(own, 0, 0.1)), uErode: ratio(own, 0.2, 0.62), uOpacity: own < 0 ? 0 : 1 - ratio(own, 0.44, 0.66) });
       }
-      playCut(cut, t - (HIT - 0.12), 0.2, 0.62);
-      set(glint, { uOpacity: 0.35 * flash(t, RISE + 0.04, 0.05, 0.3) + flash(t, HIT + 0.02, 0.03, 0.42) });
+      playCut(cut, t - (HIT - 0.12), 0.2, 0.72);
+      set(firstRay, { uOpacity: 0.75 * flash(t, RISE + 0.16, 0.2, 1.1) });
+      set(glint, { uOpacity: 0.25 * held + flash(t, HIT + 0.02, 0.03, 0.42) });
       set(gather, { uTime: t });
+      set(hush, { uTime: t });
+      set(drift, { uTime: t });
       set(embers, { uTime: t });
     },
   };
@@ -532,8 +632,8 @@ function stageReached(variant: number | undefined): VfxEffect {
   };
 }
 
-/** Builds a 기사 effect, or returns null for events handled by other modules. */
-export function createKnightEffect(ev: SkillVfxEvent): VfxEffect | null {
+/** Builds a 기사 effect, or returns null for events handled by other modules. `wall`: where the room ends behind it (px, negative). */
+export function createKnightEffect(ev: SkillVfxEvent, wall: number): VfxEffect | null {
   if (ev.kind === 'impact') return ev.vfxId === 'knight_stage' ? stageReached(ev.variant) : null;
   if (ev.kind !== 'cast') return null;
   switch (ev.vfxId) {
@@ -548,7 +648,7 @@ export function createKnightEffect(ev: SkillVfxEvent): VfxEffect | null {
     case 'knight_slide':
       return slideSkid(ev, stage(ev.variant).palette, KNIGHT_SLIDE_SEC * 0.7, (t) => easeOut(ratio(t, 0, KNIGHT_SLIDE_SEC), 2.2));
     case 'knight_horizon':
-      return horizon(ev);
+      return horizon(ev, wall);
     case 'knight_sunrise':
       return sunrise(ev);
     default:

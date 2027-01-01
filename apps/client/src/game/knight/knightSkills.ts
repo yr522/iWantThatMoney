@@ -102,7 +102,7 @@ export const KNIGHT_SLIDE: ClassSkillDef = {
 export const KNIGHT_HORIZON: ClassSkillDef = {
   id: 'knight_horizon',
   name: '지평선 가르기',
-  description: '모은 여명 게이지를 써서 앞으로 길게 가릅니다. 월야면 ×2.0, 여명이면 더 길고 넓게 ×5.0 피해를 줍니다.',
+  description: '모은 여명 게이지를 써서 앞으로 길게 가릅니다. 월야면 ×2.0, 여명이면 더 길고 넓게 솟구친 빛이 세 번 연달아 터져 모두 ×5.0 피해를 줍니다.',
   mpCost: 18,
   cooldownSec: 3,
   powerMultiplier: 2.0,
@@ -133,7 +133,7 @@ export const KNIGHT_SUNRISE_RADIUS = 240;
 export const KNIGHT_SUNRISE: ClassSkillDef = {
   id: 'knight_sunrise',
   name: '해돋이',
-  description: '주변을 밤으로 덮고 해를 띄워 큰 피해를 줍니다(×4.5). 여명 게이지가 가득 차고 지평선 가르기를 바로 다시 쓸 수 있습니다.',
+  description: '주변을 밤으로 덮고 해를 띄웁니다. 해가 뜨는 동안 다섯 번(각 ×0.5), 다 뜬 뒤 크게 한 번(×4.5) 피해를 줍니다. 여명 게이지가 가득 차고 지평선 가르기를 바로 다시 쓸 수 있습니다.',
   mpCost: 38,
   cooldownSec: 14,
   powerMultiplier: 4.5,
@@ -149,9 +149,22 @@ export const KNIGHT_SUNRISE: ClassSkillDef = {
 /** From the cast to the blow; the effects keep the same time. */
 export const FIRST_LIGHT_HIT_SEC = 0.12;
 export const HORIZON_CUT_SEC = 0.1;
-export const HORIZON_BURST_SEC = 0.26;
-/** The knight stands still and cannot be hurt until 해돋이 strikes. */
-export const SUNRISE_STRIKE_SEC = 1.0;
+/** At 여명 the light leaps up once and then goes off in three blasts on each other's heels, which share the damage. */
+export const HORIZON_RISE_SEC = 0.2;
+export const HORIZON_BURSTS = [
+  { at: 0.44, share: 0.3 },
+  { at: 0.54, share: 0.3 },
+  { at: 0.68, share: 0.4 },
+] as const;
+export const HORIZON_DAWN_SEC = 1.5;
+
+/**
+ * 해돋이 from the cast, in seconds. The sun climbs from `rise` to `full` and strikes on the way at even steps; it hangs there
+ * for a moment before the great blow. The knight stands still only for `root`, while night falls, and is free after that; sun
+ * and blows stay where they were called. `safe`: how long the knight cannot be hurt.
+ */
+export const SUNRISE = { root: 0.45, safe: 1.15, rise: 0.45, full: 2.95, strike: 3.45, beats: 5, firstBeat: 0.85, beatEvery: 0.5, beatPower: 0.5 } as const;
+export const sunriseBeatAt = (i: number) => SUNRISE.firstBeat + i * SUNRISE.beatEvery;
 
 /** By practice key slot: Q E C Space F R. */
 export const KNIGHT_SLOT_SKILLS: readonly (ClassSkillDef | null)[] = [

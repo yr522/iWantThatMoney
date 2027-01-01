@@ -262,7 +262,7 @@ export class SolarisVfx3D {
       createMageEffect(localEv, this.ctx3D) ??
       createMageStarEffect(localEv) ??
       createMageRoseEffect(localEv, wall) ??
-      createKnightEffect(localEv) ??
+      createKnightEffect(localEv, wall) ??
       createArcherEffect(localEv) ??
       createPriestEffect(localEv, this.ctx3D, front) ??
       createCupidEffect(localEv, this.ctx3D) ??

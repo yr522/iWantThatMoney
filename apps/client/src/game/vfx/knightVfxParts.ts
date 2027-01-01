@@ -264,6 +264,9 @@ const SUN_VS = /* glsl */ `
   }
 `;
 
+/** Share of the sun's plane its disc takes up; the rest is for the rays. */
+const SUN_DISC = 0.46;
+
 /** The sun coming up: a banded disc in thin haze with slowly turning rays. */
 const SUN_FS = /* glsl */ `
   varying vec2 vUv;
@@ -271,25 +274,30 @@ const SUN_FS = /* glsl */ `
   uniform float uTime;
   uniform float uOpacity;
   uniform float uHeat;
+  /** 0 = whole, 1 = gone: it comes apart into bands of evening haze from its foot up */
+  uniform float uGone;
   ${NOISE}
   ${COLORS}
   void main() {
     float r = length(vUv);
     if (r > 1.0 || vHeight < 0.02) discard;
-    const float DISC = 0.46;
+    const float DISC = ${SUN_DISC};
     float disc = 1.0 - smoothstep(DISC - 0.012, DISC + 0.012, r);
-    float haze = sin(vUv.y * 46.0 + vnoise(vec2(vUv.x * 5.0 + uTime * 0.5, vUv.y * 9.0)) * 3.0);
-    float bands = smoothstep(0.35, 0.95, haze) * smoothstep(0.1, -0.42, vUv.y);
+    float haze = sin(vUv.y / DISC * 21.0 + vnoise(vec2(vUv.x * 5.0 + uTime * 0.5, vUv.y * 9.0)) * 3.0);
+    float bands = smoothstep(0.35, 0.95, haze) * smoothstep(0.22, -0.91, vUv.y / DISC);
     float ang = atan(vUv.y, vUv.x);
     float rays = pow(0.5 + 0.5 * sin(ang * 14.0 + uTime * 0.5), 5.0) * 0.55 + pow(0.5 + 0.5 * sin(ang * 23.0 - uTime * 0.8), 8.0) * 0.45;
     float reach = max(0.0, r - DISC);
     float corona = exp(-reach * 9.0) * 0.6;
     float beams = rays * exp(-reach * 4.2) * (1.0 - smoothstep(0.7, 1.0, r)) * uHeat;
-    float out_ = (corona + beams * 0.8) * (1.0 - disc);
-    float level = mix(0.62, 1.0, smoothstep(-0.45, 0.42, vUv.y)) + uHeat * 0.12 - bands * 0.3;
+    float left = (vUv.y / DISC * 0.5 + 0.5) * 0.62 + (0.5 - 0.5 * haze) * 0.38;
+    float gone = uGone * 1.16 - 0.14;
+    float whole = smoothstep(gone, gone + 0.13, left);
+    float out_ = (corona + beams * 0.8) * (1.0 - disc) * (1.0 - uGone) * (1.0 - uGone);
+    float level = mix(0.62, 1.0, smoothstep(-0.98, 0.91, vUv.y / DISC)) + uHeat * 0.12 - bands * 0.3;
     // fading cream turns grey, so the disc sinks to orange as it goes
-    vec3 color = mix(uWarm, dawnRamp(level), disc * smoothstep(0.35, 0.95, uOpacity));
-    float a = clamp(disc * (1.0 - bands * 0.4) + out_, 0.0, 1.0) * uOpacity;
+    vec3 color = mix(uWarm, dawnRamp(level - uGone * 0.22), disc * smoothstep(0.35, 0.95, uOpacity));
+    float a = clamp(disc * (1.0 - bands * 0.4) * whole + out_, 0.0, 1.0) * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(color, a);
     #include <colorspace_fragment>
@@ -625,9 +633,10 @@ function addBillboard(root: THREE.Object3D, w: number, h: number, fs: string, un
   return add(root, new THREE.PlaneGeometry(w, h), BILLBOARD_VS, fs, { uViewZ: { value: viewZ }, ...uniforms }, order, additive);
 }
 
-/** `back` = how far behind the knight it stands. */
-export function addSun(root: THREE.Object3D, size: number, p: DawnPalette, back: number): DawnMesh {
-  const m = add(root, new THREE.PlaneGeometry(size, size), SUN_VS, SUN_FS, { ...paint(p), uHeat: { value: 0 }, uPull: { value: back - 24 } }, 1);
+/** `radius`: of its disc; the rays reach further. `back`: how far behind the knight it stands. */
+export function addSun(root: THREE.Object3D, radius: number, p: DawnPalette, back: number): DawnMesh {
+  const size = (radius * 2) / SUN_DISC;
+  const m = add(root, new THREE.PlaneGeometry(size, size), SUN_VS, SUN_FS, { ...paint(p), uHeat: { value: 0 }, uGone: { value: 0 }, uPull: { value: back - 24 } }, 1);
   m.position.z = -back;
   return m;
 }

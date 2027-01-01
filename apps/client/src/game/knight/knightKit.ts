@@ -4,7 +4,7 @@ import type { SkillHost, SkillRuntime, SkillTarget } from '../skillRuntime';
 import { DAWN_STAGE_NAME, DawnGauge, type DawnStage } from './dawnGauge';
 import {
   FIRST_LIGHT_HIT_SEC,
-  HORIZON_BURST_SEC,
+  HORIZON_BURSTS,
   HORIZON_CUT_SEC,
   horizonAt,
   KNIGHT_COMBO,
@@ -17,7 +17,8 @@ import {
   KNIGHT_SLIDE,
   KNIGHT_SLIDE_SEC,
   KNIGHT_SUNRISE,
-  SUNRISE_STRIKE_SEC,
+  SUNRISE,
+  sunriseBeatAt,
 } from './knightSkills';
 
 /**
@@ -32,8 +33,6 @@ export interface KnightHooks {
   refreshHorizon(): void;
 }
 
-/** Share of a 여명 지평선 가르기 dealt by the cut; the rising light deals the rest. */
-const HORIZON_CUT_SHARE = 0.3;
 const PARRY_SAFE_SEC = 0.4;
 
 const STAGE_TEXT_COLOR: Record<DawnStage, string> = { 0: '#FFFFFF', 1: '#A9C6FF', 2: '#FFC98F' };
@@ -159,17 +158,22 @@ export class KnightKit {
       this.strike(host, hitbox!, powerMultiplier, HORIZON_CUT_SEC, { heavy: true, shake: 0.2, hitStop: 0.05 });
       return;
     }
-    this.strike(host, hitbox!, powerMultiplier * HORIZON_CUT_SHARE, HORIZON_CUT_SEC, { heavy: false, shake: 0.12, hitStop: 0.03 });
-    this.strike(host, hitbox!, powerMultiplier * (1 - HORIZON_CUT_SHARE), HORIZON_BURST_SEC, { heavy: true, shake: 0.32, hitStop: 0.08 });
+    HORIZON_BURSTS.forEach(({ at, share }, i) => {
+      const last = i === HORIZON_BURSTS.length - 1;
+      this.strike(host, hitbox!, powerMultiplier * share, at, { heavy: true, shake: last ? 0.36 : 0.16, hitStop: last ? 0.09 : 0.015 });
+    });
   }
 
   private castSunrise(host: SkillHost) {
     const { hitbox, powerMultiplier } = KNIGHT_SUNRISE;
     audioManager.playMagic();
-    this.rootTimer = SUNRISE_STRIKE_SEC;
-    host.addInvuln(SUNRISE_STRIKE_SEC + 0.15);
-    this.show(host, 'knight_sunrise', hitbox!);
-    this.strike(host, hitbox!, powerMultiplier, SUNRISE_STRIKE_SEC, {
+    this.rootTimer = SUNRISE.root;
+    host.addInvuln(SUNRISE.safe);
+    // without an aim: whichever way the knight looks, the sun comes up facing the camera
+    const { x, y } = host.player();
+    host.fx.castVfx?.({ kind: 'cast', vfxId: 'knight_sunrise', x, y, facing: 1, hitbox: hitbox!, hits: 1, intervalSec: 0, color: 0 });
+    for (let i = 0; i < SUNRISE.beats; i++) this.strike(host, hitbox!, SUNRISE.beatPower, sunriseBeatAt(i), { heavy: false, shake: 0.08, hitStop: 0.02 });
+    this.strike(host, hitbox!, powerMultiplier, SUNRISE.strike, {
       heavy: true,
       shake: 0.42,
       hitStop: 0.09,

@@ -14,7 +14,9 @@ import {
   KNIGHT_SLIDE,
   KNIGHT_SLIDE_SEC,
   KNIGHT_SUNRISE,
-  SUNRISE_STRIKE_SEC,
+  HORIZON_BURSTS,
+  SUNRISE,
+  sunriseBeatAt,
 } from '../src/game/knight/knightSkills.ts';
 import { remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill } from '../src/game/skillAimArea.ts';
@@ -180,19 +182,31 @@ describe('Knight horizon and sunrise', () => {
     assert.equal(kit.gauge.value, 10);
     kit.gauge.fill();
     kit.cast(kit.current(KNIGHT_HORIZON), host);
-    run(0.5);
+    const seen = HORIZON_BURSTS.map(({ at }, i) => {
+      run(at + 0.05 - (i === 0 ? 0 : HORIZON_BURSTS[i - 1].at + 0.05));
+      return total() - 200;
+    });
+    assert.deepEqual(seen, [300, 600, 1000]);
+    run(1);
     assert.equal(total(), 200 + 500 * 2);
     assert.equal(kit.gauge.value, 0);
   });
 
-  it('해돋이 strikes late, fills the gauge and readies 지평선 가르기', () => {
-    const { kit, host, run, total, log } = setup();
+  it('해돋이 strikes five times on the way up and once from the top, then fills the gauge and readies 지평선 가르기', () => {
+    const { kit, host, run, total, log, damage } = setup();
     kit.cast(KNIGHT_SUNRISE, host);
-    run(SUNRISE_STRIKE_SEC - 0.05);
-    assert.equal(total(), 0);
+    run(SUNRISE.root - 0.05);
+    assert.equal(kit.isRooted, true);
     assert.equal(kit.blockedBy(KNIGHT_SLIDE), 'busy');
     run(0.1);
-    assert.equal(total(), 450);
+    assert.equal(kit.isRooted, false);
+    assert.equal(kit.blockedBy(KNIGHT_SLIDE), null);
+    run(SUNRISE.strike - SUNRISE.root - 0.1);
+    assert.deepEqual(damage.map((d) => d.dmg), [50, 50, 50, 50, 50]);
+    assert.ok(sunriseBeatAt(SUNRISE.beats - 1) < SUNRISE.full);
+    assert.equal(kit.gauge.stage, 0);
+    run(0.1);
+    assert.equal(total(), 250 + 450);
     assert.equal(kit.gauge.stage, 2);
     assert.equal(log.refreshed, 1);
     assert.equal(kit.blockedBy(KNIGHT_HORIZON), null);

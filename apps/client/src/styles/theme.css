@@ -29,6 +29,7 @@
   --theme-point-ink: #FBF5EE; /* text/icon color placed ON the point color */
   --theme-danger: #A8323A;     /* status color (errors, HP) */
   --theme-success: #3E7A55;    /* status color (success, set bonus) */
+  --theme-shine: #FFC21F;      /* glow and glints on what waits to be looked at */
 
   /* ---- DERIVED (do not edit) ---- */
   --ui-panel: color-mix(in srgb, var(--theme-main) 96%, transparent);

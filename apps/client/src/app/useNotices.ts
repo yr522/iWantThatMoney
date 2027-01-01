@@ -1,22 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Notice } from '@moratorium/shared';
 import type { OnlineSession } from '../network/online';
+import { hasUnseen, loadSeen, saveSeen, withSeen } from './noticeRead';
 
-const READ_KEY = 'moratorium_notice_read';
-
-function readUpTo(): number {
-  try {
-    return Number(localStorage.getItem(READ_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-/** The notices of the server. Without a session there are none. Which was read last is kept on this device. */
+/** The notices of the server. Without a session there are none. Which were seen, and in which version, is kept on this device. */
 export function useNotices(session: OnlineSession | undefined) {
   const [notices, setNotices] = useState<Notice[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [readNo, setReadNo] = useState(readUpTo);
+  const [read, setRead] = useState(loadSeen);
   const asked = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -32,16 +23,14 @@ export function useNotices(session: OnlineSession | undefined) {
     }
   }, [session]);
 
-  const newest = Math.max(0, ...(notices ?? []).map((n) => n.no));
   const markRead = useCallback(() => {
-    if (newest <= readUpTo()) return;
-    try {
-      localStorage.setItem(READ_KEY, String(newest));
-    } catch {
-      // Not kept: the dot comes back with the next visit.
-    }
-    setReadNo(newest);
-  }, [newest]);
+    if (!notices || !hasUnseen(notices, read.seen, read.oldReadNo)) return;
+    // Read again from the device: another tab may have seen more.
+    const kept = loadSeen();
+    const seen = withSeen(kept.seen, notices);
+    saveSeen(seen);
+    setRead({ ...kept, seen });
+  }, [notices, read]);
 
-  return { notices, failed, refresh, unread: newest > readNo, markRead };
+  return { notices, failed, refresh, unread: hasUnseen(notices ?? [], read.seen, read.oldReadNo), markRead };
 }

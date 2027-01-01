@@ -109,6 +109,50 @@
   .pd-float.is-settings::after { inset: -1px -1px -1px -9px; }
 }
 .pd-float .ui-dot { position: absolute; top: -2px; right: -2px; }
+
+/* ---- A notice not seen yet: the mark hangs over the top right corner, and the button glows and glints.
+   Only opacity and transform move, so it costs little while it waits. ---- */
+.pd-glow, .pd-float .pd-alert, .pd-float .pd-glint { position: absolute; pointer-events: none; }
+.pd-glow {
+  inset: -1px;
+  border-radius: var(--ui-radius);
+  box-shadow: 0 0 0 2px var(--theme-shine), 0 0 max(9px, calc(11 * var(--du))) max(3px, calc(4 * var(--du))) var(--theme-shine);
+  animation: pd-glow 1.6s ease-in-out infinite;
+}
+.pd-float .pd-alert {
+  top: -32%;
+  right: -14%;
+  width: auto;
+  height: 82%;
+  overflow: visible;
+  fill: var(--ui-point);
+  stroke: var(--ui-panel-solid);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  transform-origin: 50% 90%;
+  animation: pd-alert 1.6s ease-in-out infinite;
+}
+.pd-float .pd-glint {
+  left: -30%;
+  top: -26%;
+  width: 62%;
+  height: 62%;
+  overflow: visible;
+  fill: var(--ui-panel-solid);
+  stroke: var(--theme-shine);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  animation: pd-glint 1.6s ease-in-out infinite both;
+}
+.pd-float .pd-glint.is-late { left: 72%; top: 64%; width: 48%; height: 48%; animation-delay: 0.8s; }
+@keyframes pd-glow { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes pd-alert { 0%, 100% { transform: none; } 50% { transform: scale(1.12); } }
+@keyframes pd-glint { 0%, 60%, 100% { opacity: 0; transform: scale(0.2) rotate(-30deg); } 30% { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .pd-glow, .pd-float .pd-alert, .pd-float .pd-glint { animation: none; }
+}
 :is(.pd-dial, .pd-float):focus-visible { outline: 2px solid var(--ui-point); outline-offset: 2px; }
 
 /* ---- Sky ---- */

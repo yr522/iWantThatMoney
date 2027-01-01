@@ -12,6 +12,14 @@ export interface UpdateNote {
 
 export const UPDATE_NOTES: readonly UpdateNote[] = [
   {
+    date: '2027-01-01',
+    title: '확인할 공지를 종이 알려 줘요',
+    body: `
+- 아직 보지 않은 공지가 있으면 오른쪽 위 종에 **느낌표**가 뜨고 반짝여요.
+- 내용이 바뀐 공지도 다시 알려 줘요.
+`,
+  },
+  {
     date: '2026-12-30',
     title: '농장과 목장, 숲에 새 친구들이 찾아왔어요',
     body: `

@@ -36,3 +36,4 @@ export * from './forestRaid.js';
 export * from './raidWorld.js';
 export * from './raidSession.js';
 export * from './raidWire.js';
+export * from './raidReward.js';

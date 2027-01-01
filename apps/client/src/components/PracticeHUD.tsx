@@ -48,6 +48,8 @@ interface Props {
   onExit: () => void;
   /** only what fights: the skills and the stick, for a page with a top of its own */
   bare?: boolean;
+  /** next to the turn button over the stick */
+  beside?: React.ReactNode;
 }
 
 const KEY_LABELS = ['Z', 'X', 'C', 'F', 'G', 'H'] as const;
@@ -96,6 +98,7 @@ export const PracticeHUD: React.FC<Props> = ({
   onReset,
   onExit,
   bare = false,
+  beside,
 }) => {
   const cutInOn = useCutInOn();
   const padRef = useRef<HTMLDivElement | null>(null);
@@ -274,6 +277,7 @@ export const PracticeHUD: React.FC<Props> = ({
 
       {/* ================= BOTTOM-LEFT: ANALOG TOUCH JOYSTICK ================= */}
       <div className="pointer-events-none absolute left-3 md:left-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 flex flex-col items-start gap-2 z-30">
+        {beside && <div className="pointer-events-auto mb-1">{beside}</div>}
         <button
           type="button"
           onClick={onFlipFacing}

@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import {
-  plateDish, foodChange, BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, assignDailies, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
+  RAID_PHASES, RAID_STAGES, raidCentre, raidPx, decodeRaidResult, plateDish, foodChange, BLOCKED_MAX, BOOKMARKS_MAX, CLASS_REMAKE_VERSION, STARTER_CLASSES, createStarterProfile, DUNGEON_ZONES, FARM_TOTAL_WORLD_PLOTS, FARM_TILES_PER_PLOT, FARM_TILL_HITS_REQUIRED, FARM_TILE_GRADES, FARM_WATER_CAN_CAPACITY, EQUIP_SLOTS, FIELD_MAPS, FIELD_RUN_SPEED_MULT, findFieldPath, INBOX_MAX, SEASON_0_MAX_LEVEL, buyPaper, createEmptyGear, assignDailies, createQuestState, decodeKillSummaries, decodePositions, encodePositions, decodeOwedKills, decodeWorld, killSummariesCount, killSummaryCount, encodeAct, getClassSkills, getUltimateSkill, mailQuote, parcels, rollEquipmentDropForZone, type CharacterProfile, type PartyAct,
 } from '@moratorium/shared';
 import { issueInvites, listAccounts, resetRecovery, setBlocked } from '../src/private/admin.js';
 import { loadConfig, MAX_PLAYERS } from '../src/private/config.js';
@@ -503,6 +503,45 @@ describe('manual dungeon', () => {
     guest.tell({ type: 'room_create', zoneId: 'zone2_river', request: 6, raid: true });
     await wait(80);
     assert.ok(!guest.of('match_wait').some((m) => m.request === 6));
+  });
+
+  it('tells everyone the result when the last blow lands, and remembers who has the reward', async () => {
+    const [a, b] = [await online('주력'), await online('보조')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    await until(() => b.of('raid_start').length > 0);
+    loaded(a, b);
+    await until(() => world(a)?.w[0] === 1);
+    for (let n = 2; a.of('raid_result').length === 0 && n < 120; n++) {
+      const stage = world(a).w[1];
+      const next = world(a).w[2] === RAID_PHASES.indexOf('clear') ? 1 : 0;
+      const metres = RAID_STAGES[Math.min(3, stage + next)].start + 2;
+      const { x, y } = raidPx(metres, raidCentre(metres));
+      const p = [Math.round(x), Math.round(y), 1, 0, 0, 100, 0, 0];
+      const h = RAID_STAGES[stage].spawns.flatMap((_, i) => Array.from({ length: 8 }, () => [stage * 10 + i, 1e6]));
+      a.tell({ type: 'raid_act', n, p, h });
+      b.tell({ type: 'raid_act', n, p });
+      await wait(80);
+    }
+    await until(() => b.of('raid_result').length > 0);
+    for (const p of [a, b]) {
+      assert.equal(p.of('raid_result').length, 1);
+      const result = decodeRaidResult(p.of('raid_result')[0].result)!;
+      assert.equal(result.mvp, a.of('raid_start')[0].seats[a.id]);
+      assert.equal(result.size, 2);
+    }
+    const { runId } = a.of('raid_start')[0];
+    const kept = await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 1, saveId: crypto.randomUUID(), profile: a.character.profile, hunts: [{ huntId: runId, n: 1 }] } });
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    for (const p of [a, b]) p.ws.terminate();
+    const again = [await connect(a.cookie, a.playId), await connect(b.cookie, b.playId)];
+    const back = again.map((c) => c.of('welcome')[0].raid);
+    assert.deepEqual(back.map((r) => [r.runId, r.paid, Boolean(r.result)]), [[runId, true, true], [runId, false, true]]);
+    // whoever left since still has their place on the result
+    again[0].tell({ type: 'raid_leave' });
+    await until(() => again[1].of('raid_left').length > 0);
+    again[1].ws.terminate();
+    const [{ raid }] = (await connect(b.cookie, b.playId)).of('welcome');
+    assert.deepEqual(raid.members.map((m: { id: string }) => m.id), [a.id]);
   });
 
   it('keeps the place of a lost connection and tells everything again', async () => {

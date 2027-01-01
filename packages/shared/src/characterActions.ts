@@ -209,8 +209,8 @@ export function claimOfflineReward(p: CharacterProfile): Changed {
 /** Weekly boss loot besides the piece of gear. Shown before the fight and paid after it. */
 export const RAID_REWARD = { gold: 500, exp: 240, starShards: 6, enhanceStones: 10, gearRarity: 'epic' } as const;
 
-/** Once per boss per week. With a full bag the gear is dismantled. */
-export function claimRaidReward(p: CharacterProfile, bossId: BossId, drop: EquipmentItem, now = Date.now()): Changed {
+/** Once per boss per week, and once for 수동 던전 (`forest`), which gives no title. With a full bag the gear is dismantled. */
+export function claimRaidReward(p: CharacterProfile, bossId: BossId | 'forest', drop: EquipmentItem, now = Date.now()): Changed {
   if (!canClaimWeeklyReward(p.raidRewardWeeks?.[bossId], now)) return null;
   const { level, exp, maxExp, honorPoints } = applyExpGain(p.level, p.exp, RAID_REWARD.exp, p.honorPoints);
   const bag = p.inventory ?? [];
@@ -218,7 +218,7 @@ export function claimRaidReward(p: CharacterProfile, bossId: BossId, drop: Equip
   const overflow = fits ? { gold: 0, stones: 0 } : dismantleItems([drop]);
   return {
     ...p, level, exp, maxExp, honorPoints,
-    title: BOSS_ROSTER[bossId].rewardTitle,
+    ...(bossId !== 'forest' && { title: BOSS_ROSTER[bossId].rewardTitle }),
     raidRewardWeeks: { ...p.raidRewardWeeks, [bossId]: getKstWeekKey(now) },
     gold: p.gold + RAID_REWARD.gold + overflow.gold,
     starShards: p.starShards + RAID_REWARD.starShards,

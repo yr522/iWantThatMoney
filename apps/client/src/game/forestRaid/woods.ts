@@ -1,9 +1,8 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundTexture, wallTexture } from '../fieldTiles';
-import { forest } from '../hunt3d/stages/forest';
-import { propSrc } from '../hunt3d/stage';
 import { pictureUrl } from '../pictures';
+import { WOODS, woodsSrc } from './raidPictures';
 import { centre, width, elevation } from './layout';
 
 export const plane = new T.PlaneGeometry(1, 1).translate(0, 0.5, 0);
@@ -36,34 +35,9 @@ export async function woods(scene: T.Scene) {
   sun.position.set(-7, 11, 6);
   scene.add(sun, new T.HemisphereLight('#f9ffed', '#799bb0', 1.65));
   const mats = new Map<string, T.MeshBasicMaterial>();
-  const keys = [
-    'forest_cedar',
-    'forest_hollow_king',
-    'forest_root_arch',
-    'forest_root_tangle',
-    'forest_leaning_trunk',
-    'forest_shrine',
-    'forest_vine_tree',
-    'forest_stump',
-    'forest_fallen_log',
-    'forest_fern',
-    'forest_broadleaf',
-    'forest_glowcaps',
-    'forest_redcaps',
-    'forest_moss_rock',
-    'forest_close_fern',
-    'forest_ridge1',
-    'bush',
-    'oak',
-    'ruin_column',
-  ];
   await Promise.all(
-    keys.map(async (k) => {
-      const src =
-        k === 'ruin_column'
-          ? './assets/maps/life-common/ruin_column.webp'
-          : propSrc('zone1_forest', k, forest.props[k]);
-      mats.set(k, new T.MeshBasicMaterial({ map: await picture(src), alphaTest: 0.42, side: T.DoubleSide }));
+    WOODS.map(async (k) => {
+      mats.set(k, new T.MeshBasicMaterial({ map: await picture(woodsSrc(k)), alphaTest: 0.42, side: T.DoubleSide }));
     }),
   );
   const soft = glow();

@@ -265,7 +265,7 @@ export const AMBIENT_NPCS: NpcDef[] = [
     lines: ['편지 배달 왔습니다~!', '자리를 비운 동안 쌓인 보상은 우편으로 받아요.'],
   },
   {
-    id: 'npc_valen', nickname: '기사단장 발렌', title: '잔광 수호자 · 보스 레이드', classId: 'knight', level: 30,
+    id: 'npc_valen', nickname: '기사단장 발렌', title: '잔광 수호자 · 수동 던전', classId: 'knight', level: 30,
     ...NPC_POSTS.commander, facing: -1, moving: false, isNpc: true, action: 'bossRaid',
     appearance: npcLook('short_tousled', 'dawn_paladin', 'sunburst_greatsword', 'royal_cape', ['#F8D2BA', '#2C334D', '#F59E0B', '#F5F7FB', '#27293D', '#E8A838']),
     greet: '동료를 모아 독촉관을 토벌하러 가겠나?',

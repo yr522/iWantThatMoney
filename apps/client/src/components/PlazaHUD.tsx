@@ -1,3 +1,4 @@
+import { MANUAL_DUNGEON_NAME } from '../config/features';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChatLog } from './ChatLog';
@@ -120,7 +121,7 @@ interface Props {
   /** The hunt that goes on in the background; its button leads back to the fight. */
   hunt: HuntSession | null;
   onEnterDungeon: () => void;
-  onOpenBossRaid: () => void;
+  onOpenManualDungeon: () => void;
   onTriggerSunset: () => void;
   activeFieldId: FieldMapId;
   miningHud: MiningHudSnapshot | null;
@@ -393,7 +394,7 @@ export const PlazaHUD: React.FC<Props> = ({
   onOpenPhotoMode,
   hunt,
   onEnterDungeon,
-  onOpenBossRaid,
+  onOpenManualDungeon,
   onTriggerSunset,
   activeFieldId,
   miningHud,
@@ -768,9 +769,9 @@ export const PlazaHUD: React.FC<Props> = ({
               <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords />} />
               {hunt ? <span>전투 중 <HuntTime hunt={hunt} /></span> : '일던 자동사냥'}
             </button>
-            <button type="button" onClick={onOpenBossRaid} className="ph-cta-sub ui-btn-sub">
+            <button type="button" onClick={onOpenManualDungeon} className="ph-cta-sub ui-btn-sub">
               <UiIcon id="boss" className="w-4 h-4" fallback={<Shield />} />
-              보스 레이드
+              {MANUAL_DUNGEON_NAME}
             </button>
             {!innRoom && (
               <div className="ph-life-links">
@@ -1087,9 +1088,9 @@ export const PlazaHUD: React.FC<Props> = ({
               </div>
             ) : (
               <nav aria-label="주 행동" className={`ui-panel grid gap-1 p-1 ${innRoom ? 'grid-cols-3' : 'grid-cols-4'}`}>
-                <button type="button" onClick={onOpenBossRaid} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
+                <button type="button" onClick={onOpenManualDungeon} className="ui-btn-sub min-h-[54px] flex-col gap-1 text-[14px]">
                   <UiIcon id="boss" className="w-[18px] h-[18px]" fallback={<Shield className="w-[18px] h-[18px]" />} />
-                  <span>보스</span>
+                  <span>수동</span>
                 </button>
                 <button type="button" onClick={onEnterDungeon} className="ui-btn-point min-h-[54px] flex-col gap-1 text-[14px]">
                   <UiIcon id="dungeon" className="w-[18px] h-[18px]" fallback={<Swords className="w-[18px] h-[18px]" />} />

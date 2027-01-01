@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
-  parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
+  parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, DUNGEON_ZONES, FIELD_MAPS, HUNTING_REFUSAL,
   PRODUCE_PRICES, isAllowedWhileHunting, isPlazaChannel, buyPaper, MAX_OWNED_PETS, PET_BOND_MAX_LEVEL, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, PET_TIMID_METRES_PER_BOND, pickPetTemperament, strokePetState, walkPetState, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
@@ -20,7 +20,7 @@ import { HuntRefusal } from './components/HuntStatus';
 import { connectArt } from './game/customArt';
 import { BossRaidScene, type BossRaidHudSnapshot } from './game/BossRaidScene';
 import { PracticeScene, type PracticeHudSnapshot } from './game/PracticeScene';
-import type { PracticeSceneController } from './game/Practice3DScene';
+import type { Practice3DScene, PracticeSceneController } from './game/Practice3DScene';
 import { messageOf, RequestError } from './network/api';
 import type { FarmOutcome, OnlineStart } from './network/online';
 import type { FarmActionBody, FarmActionName } from './game/farmTypes';
@@ -39,6 +39,7 @@ import { InnModal, type InnState } from './components/InnModal';
 import { DungeonHUD } from './components/DungeonHUD';
 import { DungeonSelectModal } from './components/DungeonSelectModal';
 import { BossRaidHUD } from './components/BossRaidHUD';
+import { RaidHUD } from './components/RaidHUD';
 import { PracticeHUD } from './components/PracticeHUD';
 import { WardrobeModal } from './components/WardrobeModal';
 import { InventoryModal } from './components/InventoryModal';
@@ -73,6 +74,8 @@ import type { GameCore, ScreenMode } from './app/core';
 import { useCombatUiHidden } from './app/useCombatUiHidden';
 import { useGameScenes } from './app/useGameScenes';
 import { useHunting } from './app/useHunting';
+import { raidPeople, useRaid, type RaidRun } from './app/useRaid';
+import { MANUAL_DUNGEON_NAME, WEEKLY_BOSS_RAID_OPEN } from './config/features';
 import { useRanch } from './app/useRanch';
 import { usePlazaPlace } from './app/usePlazaPlace';
 import { STORAGE_PROFILE_KEY, STORAGE_QUESTS_KEY, STORAGE_WORLD_LIGHT_KEY, loadProfile, masterPreview } from './app/localSave';
@@ -96,7 +99,7 @@ const NPC_ACTION_LABEL: Record<string, string> = {
   wardrobe: '옷장 열기',
   market: '거래하기',
   mail: '우편 확인',
-  bossRaid: '보스 레이드',
+  bossRaid: MANUAL_DUNGEON_NAME,
   inn: '방 빌리기',
   ranch: '목장 일 보기',
 };
@@ -222,12 +225,14 @@ function GameApp({ online }: AppProps) {
   const offlineReward = profile && pendingOfflineReward(profile);
   const [bossLobbyOpen, setBossLobbyOpen] = useState(false);
   const [dungeonSelectOpen, setDungeonSelectOpen] = useState(false);
+  const [raidSelectOpen, setRaidSelectOpen] = useState(false);
   /** Set at once, before anything is drawn, so nothing forbidden slips in between. */
   const huntRef = useRef<HuntSession | null>(null);
+  const raidRef = useRef<RaidRun | null>(null);
   const [refusal, setRefusal] = useState<{ text: string } | null>(null);
   /** Whether `action` is possible right now, by the table in shared/huntPolicy.ts. Says so when it is not. */
   const mayDo = useCallback((action: GameAction): boolean => {
-    if (!huntRef.current || isAllowedWhileHunting(action)) return true;
+    if ((!huntRef.current && !raidRef.current) || isAllowedWhileHunting(action)) return true;
     setRefusal({ text: HUNTING_REFUSAL });
     return false;
   }, []);
@@ -404,6 +409,7 @@ function GameApp({ online }: AppProps) {
   const dungeonSceneRef = useRef<HuntScene | null>(null);
   const bossSceneRef = useRef<BossRaidScene | null>(null);
   const practiceSceneRef = useRef<PracticeSceneController | null>(null);
+  const raidSceneRef = useRef<Practice3DScene | null>(null);
   /** The plaza shows other players only once its own pictures are loaded. */
   const plazaReadyRef = useRef(false);
   const plazaModalOpenRef = useRef(false);
@@ -429,6 +435,19 @@ function GameApp({ online }: AppProps) {
     },
   });
   const { hunt, preview, dungeonHud, mayStartHunt, startDungeon, handleEnterDungeon, handleEndHunt, inFight } = hunting;
+  const raid = useRaid(core, {
+    raidRef, netRef, raidSceneRef, saveStatus: saveStatus[0], windowOpen: raidSelectOpen, setWindowOpen: setRaidSelectOpen, mayStartHunt, setScreen, setPhotoMode,
+    gainLight: (amount) => {
+      setWorldLight((w) => w + amount);
+      contributeLight(amount);
+    },
+  });
+  const matchingOf = (manual: boolean) => (manual ? raid.matching : hunting.matching);
+  /** What took the boss raid's place: the button and 기사단장 발렌. */
+  const openManualDungeon = () =>
+    WEEKLY_BOSS_RAID_OPEN
+      ? showWindow('bossLobby', () => setBossLobbyOpen(true))
+      : mayStartHunt() && showWindow('raidSelect', () => setRaidSelectOpen(true));
   const combatUiHidden = useCombatUiHidden(screen, dungeonHud, dungeonSceneRef);
 
   // The inn (docs/19-inn-and-rooms.md)
@@ -449,6 +468,7 @@ function GameApp({ online }: AppProps) {
   const viewportMetrics = useStage(screen, { outerShellRef, stageFrameRef }, (width, height) => {
     plazaSceneRef.current?.resize(width, height);
     practiceSceneRef.current?.resize(width, height);
+    raidSceneRef.current?.resize(width, height);
     dungeonSceneRef.current?.resize?.(width, height);
     const app = pixiAppRef.current;
     if (!app?.renderer) return;
@@ -490,7 +510,7 @@ function GameApp({ online }: AppProps) {
   }, [session, worldLight]);
 
   // One connection for the plaza and dungeons, so a matched party stays together.
-  const wantsConnection = Boolean(session && profile) && (screen === 'plaza' || screen === 'dungeon');
+  const wantsConnection = Boolean(session && profile) && (screen === 'plaza' || screen === 'dungeon' || screen === 'raid');
   useEffect(() => {
     if (!wantsConnection || !session || !profile) return;
     const net = new PlazaNetworkClient(session.plazaUrl, profile.id, {
@@ -510,9 +530,14 @@ function GameApp({ online }: AppProps) {
       onEmote: (id, emote) => plazaSceneRef.current?.playRemoteEmote(id, emote),
       onChatRefused: () => addNotice('채팅이 너무 빨라서 방금 메시지는 보내지 못했어요.'),
       onWorldLightChange: (amount) => setWorldLight(amount),
-      onMatchWait: hunting.waitForMatch,
-      onRoomRefused: hunting.roomRefused,
-      onRooms: hunting.setRooms,
+      onMatchWait: (info) => matchingOf(info.raid).waitForMatch(info),
+      onRoomRefused: (reason, manual) => matchingOf(manual).roomRefused(reason),
+      onRooms: (rooms, manual) => matchingOf(manual).setRooms(rooms),
+      onRaidStart: raid.start,
+      onRaidWorld: raid.hearWorld,
+      onRaidResult: (result) => raid.settle(result),
+      onRaidLeft: raid.left,
+      onRaidOver: raid.over,
       onChannel: (channel, asked, meta) => {
         setCurrentChannel(channel);
         sessionStorage.setItem(STORAGE_CHANNEL_KEY, String(channel));
@@ -575,11 +600,11 @@ function GameApp({ online }: AppProps) {
       onPartyStart: startDungeon,
       onPartySync: (party) => huntRef.current?.syncParty(party),
       onPartyLeft: (id) => huntRef.current?.memberLeft(id),
-      onPartyChat: (id, text) => huntRef.current?.memberChat(id, text),
+      onPartyChat: (id, text) => (raidRef.current ? raid.hearChat(id, text) : huntRef.current?.memberChat(id, text)),
       onPartyWorld: (state) => huntRef.current?.receiveWorld(state),
       // The last ones may come right after the hunt ended here.
       onPartyKills: (kills) => (huntRef.current?.engine.hadParty ? huntRef.current : hunting.endedHuntRef.current)?.receiveKills(kills),
-      onPartyArt: (id) => huntRef.current?.loadArt(id),
+      onPartyArt: (id) => (raidRef.current ? raid.loadArt(id) : huntRef.current?.loadArt(id)),
       onHuntResume: hunting.resumeHunt,
       onHuntClock: (clock) => huntRef.current?.setClock(clock),
       onKillSummary: hunting.payKillSummary,
@@ -612,16 +637,17 @@ function GameApp({ online }: AppProps) {
   // Lists are only sent while they are on screen.
   useEffect(() => {
     const net = netRef.current;
-    const list = innOpen ? 'inn' : dungeonSelectOpen ? 'rooms' : serverOpen ? 'channels' : null;
+    const list = innOpen ? 'inn' : dungeonSelectOpen ? 'rooms' : raidSelectOpen ? 'raids' : serverOpen ? 'channels' : null;
     if (!net || !list) return;
     net.watch(list);
     return () => {
       net.watch(null);
       setInn(null);
       setInnRefusal(null);
-      hunting.setRooms(null);
+      hunting.matching.setRooms(null);
+      raid.matching.setRooms(null);
     };
-  }, [innOpen, dungeonSelectOpen, serverOpen, wantsConnection]);
+  }, [innOpen, dungeonSelectOpen, raidSelectOpen, serverOpen, wantsConnection]);
 
   // A hunt that starts tells the server itself (startDungeon); from then on only what is shown changes.
   useEffect(() => {
@@ -741,7 +767,7 @@ function GameApp({ online }: AppProps) {
           });
           break;
         case 'bossRaid':
-          showWindow('bossLobby', () => setBossLobbyOpen(true));
+          openManualDungeon();
           break;
         case 'inn':
           showWindow('inn', () => setInnOpen(true));
@@ -762,7 +788,7 @@ function GameApp({ online }: AppProps) {
 
   const sceneProfile = screen === 'practice' && practiceProfile ? practiceProfile : profile;
   const sceneLoad = useGameScenes({
-    session, profile: sceneProfile, screen, graphicsQuality, hunt, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
+    session, profile: sceneProfile, screen, graphicsQuality, hunt, raid: raid.run, raidRunId, bossId: selectedBossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef, raidSceneRef,
     plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions,
     dungeonScene: (app, current) => new DungeonScene(app, current.engine, preview ?? profile!, hunting.setDungeonHud),
     dungeon3DScene: async (host, current, onFailure) => {
@@ -777,7 +803,16 @@ function GameApp({ online }: AppProps) {
       const { Practice3DScene } = await import('./game/Practice3DScene');
       return new Practice3DScene(host, sceneProfile!, setPracticeHud);
     },
+    raidScene: (host, run, wanted, onProgress) => raid.makeScene(host, run, profileRef.current!, wanted, onProgress),
+    onRaidFailed: raid.failed,
   });
+
+  // Everyone begins together: the loading screen stays until the last one is there.
+  const raidParty = raid.run && raid.run.mates.length > 0
+    ? raidPeople(raid.run, profile!).map((p) => ({ id: p.id, nickname: p.nickname, ready: raid.arrived.includes(p.seat) }))
+    : undefined;
+  const raidWaits = screen === 'raid' && !sceneLoad && !raid.hud?.view.started && !raid.outcome && { title: DUNGEON_ZONES[raid.zoneId].name, progress: 1, failed: false, opening: false };
+  const loading = sceneLoad ?? (raidWaits || null);
 
   // Single source of truth: any plaza window open → pause plaza field input and show the click shield.
   // The HUD stays usable, so a second window can be opened next to the first.
@@ -802,6 +837,7 @@ function GameApp({ online }: AppProps) {
     skillOpen ||
     bossLobbyOpen ||
     dungeonSelectOpen ||
+    raidSelectOpen ||
     innOpen ||
     ranch.keeperOpen ||
     ranch.dairyOpen ||
@@ -845,6 +881,7 @@ function GameApp({ online }: AppProps) {
     setSkillOpen(false);
     setBossLobbyOpen(false);
     setDungeonSelectOpen(false);
+    setRaidSelectOpen(false);
     setInnOpen(false);
     ranch.setKeeperOpen(false);
     ranch.setDairyOpen(false);
@@ -1067,8 +1104,8 @@ function GameApp({ online }: AppProps) {
       >
         {/* Imperative PixiJS v8 Viewport */}
         <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
-        {showFps && !photoMode && !sceneLoad && <FpsMeter screen={screen} />}
-        {sceneLoad && <LoadingScreen {...sceneLoad} />}
+        {showFps && !photoMode && !loading && <FpsMeter screen={screen} />}
+        {loading && <LoadingScreen {...loading} party={screen === 'raid' ? raidParty : undefined} />}
 
         {/* Practice Arena HUD */}
         {screen === 'practice' && practiceHud && practiceProfile && (
@@ -1140,7 +1177,7 @@ function GameApp({ online }: AppProps) {
             }}
             hunt={hunt}
             onEnterDungeon={handleEnterDungeon}
-            onOpenBossRaid={() => showWindow('bossLobby', () => setBossLobbyOpen(true))}
+            onOpenManualDungeon={openManualDungeon}
             onTriggerSunset={() => plazaSceneRef.current?.triggerGiantHandSunset()}
             activeFieldId={activeFieldId}
             miningHud={place.miningHud}
@@ -1208,7 +1245,25 @@ function GameApp({ online }: AppProps) {
           />
         )}
 
-        {/* Boss Raid HUD */}
+        {/* 수동 던전 */}
+        {screen === 'raid' && raid.run && raid.hud && !loading && (
+          <RaidHUD
+            profile={profile}
+            run={raid.run}
+            snap={raid.hud.snap}
+            view={raid.hud.view}
+            outcome={raid.outcome}
+            says={raid.says}
+            art={raid.art}
+            connected={!session || wsConnected}
+            outside={outside}
+            scene={() => raidSceneRef.current}
+            onChat={raid.sendChat}
+            onLeave={raid.leave}
+          />
+        )}
+
+        {/* Boss Raid HUD (put away, config/features.ts) */}
         {screen === 'boss' && bossHud && (
           <BossRaidHUD
             profile={profile}
@@ -1250,15 +1305,38 @@ function GameApp({ online }: AppProps) {
           starShards={profile.starShards}
           selfId={profile.id}
           online={Boolean(session)}
-          match={hunting.match}
-          rooms={hunting.rooms}
-          roomNotice={hunting.roomNotice}
-          onMatch={hunting.startMatch}
-          onCreateRoom={(zoneId) => hunting.enterRoom(zoneId, (net) => net.createRoom(zoneId))}
-          onJoinRoom={(room) => hunting.enterRoom(room.zoneId, (net) => net.joinRoom(room.id))}
+          match={hunting.matching.match}
+          rooms={hunting.matching.rooms}
+          roomNotice={hunting.matching.roomNotice}
+          onMatch={hunting.matching.startMatch}
+          onCreateRoom={(zoneId) => hunting.matching.enterRoom(zoneId, (net) => net.createRoom(zoneId))}
+          onJoinRoom={(room) => hunting.matching.enterRoom(room.zoneId, (net) => net.joinRoom(room.id))}
           onStartRoom={() => netRef.current?.startRoom()}
-          onCancelMatch={hunting.cancelMatch}
+          onCancelMatch={hunting.matching.cancelMatch}
           onClose={() => setDungeonSelectOpen(false)}
+        />
+        </WindowScope>
+      )}
+
+      {raidSelectOpen && (
+        <WindowScope id="raidSelect">
+        <DungeonSelectModal
+          manual={{ weeklyTaken: !canClaimWeeklyReward(profile.raidRewardWeeks?.forest) }}
+          playerLevel={profile.level}
+          combatPower={computeCombatPower(profile)}
+          gold={profile.gold}
+          starShards={profile.starShards}
+          selfId={profile.id}
+          online={Boolean(session)}
+          match={raid.matching.match}
+          rooms={raid.matching.rooms}
+          roomNotice={raid.matching.roomNotice}
+          onMatch={raid.matching.startMatch}
+          onCreateRoom={(zoneId) => raid.matching.enterRoom(zoneId, (net) => net.createRoom(zoneId, true))}
+          onJoinRoom={(room) => raid.matching.enterRoom(room.zoneId, (net) => net.joinRoom(room.id, true))}
+          onStartRoom={() => netRef.current?.startRoom()}
+          onCancelMatch={raid.matching.cancelMatch}
+          onClose={() => setRaidSelectOpen(false)}
         />
         </WindowScope>
       )}
@@ -1333,7 +1411,7 @@ function GameApp({ online }: AppProps) {
         </WindowScope>
       )}
 
-      {bossLobbyOpen && (
+      {WEEKLY_BOSS_RAID_OPEN && bossLobbyOpen && (
         <WindowScope id="bossLobby">
         <BossLobby
           bossId={selectedBossId}

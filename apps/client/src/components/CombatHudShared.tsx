@@ -41,7 +41,12 @@ export const PartyPortraitCard: React.FC<{
   isRecentSpeaker?: boolean;
   /** 'a' = 2:2 split (Idle Dungeon), 'b' = compact left-only 4P stack (Manual Boss Raid) */
   layout?: 'a' | 'b';
-}> = ({ member, shieldActive, isRecentSpeaker = false, layout = 'a' }) => {
+  /** What is left of them, 0 to 1, where the card shows it. */
+  hp?: number;
+  hpText?: string;
+  /** Something the others should know of, e.g. 쓰러짐. */
+  status?: string;
+}> = ({ member, shieldActive, isRecentSpeaker = false, layout = 'a', hp, hpText, status }) => {
   const art = useCustomArt();
   const portraitUrl = (member.isSelf && art.portrait) || member.portraitUrl;
   const isRight = layout === 'a' && member.slot >= 2;
@@ -86,6 +91,13 @@ export const PartyPortraitCard: React.FC<{
           <span className="text-[11px] md:text-[13px] font-bold text-white truncate">{member.nickname}</span>
           {member.isSelf && shieldActive && <Shield className="w-3 h-3 text-sky-300 shrink-0" />}
         </div>
+
+        {hp !== undefined && (
+          <div className="relative capsule-track w-[84px] md:w-[112px] h-3 md:h-3.5">
+            <div className="capsule-fill fill-hp" style={{ width: `${Math.max(0, Math.min(1, hp)) * 100}%` }} />
+            <span className="absolute inset-0 flex items-center justify-center text-[9px] md:text-[10px] font-bold text-white tabular-nums rpg-text-outline">{status ?? hpText}</span>
+          </div>
+        )}
 
         {member.bubbleText && (
           <div

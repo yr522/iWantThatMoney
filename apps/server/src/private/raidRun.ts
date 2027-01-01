@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  RAID_SEND_MS, RaidSession, RaidTeller, decodeRaidAct, encodeRaidResult,
-  type PlazaPlayerSnapshot,
+  RAID_SEND_MS, RaidSession, RaidTeller, decodeRaidAct, encodeRaidResult, paidUpTo,
+  type HuntPaidMark, type PlazaPlayerSnapshot,
 } from '@moratorium/shared';
 import type { FighterStats } from './hunt.js';
 
@@ -23,6 +23,8 @@ interface Member {
   info: PlazaPlayerSnapshot;
   stats: FighterStats;
   away?: NodeJS.Timeout;
+  /** their saved character has the reward */
+  paid?: boolean;
 }
 
 interface Run {
@@ -33,6 +35,8 @@ interface Run {
   timer: NodeJS.Timeout;
   limit: NodeJS.Timeout;
   endedAt?: number;
+  /** Everyone who was there when the boss fell, for the result; also those who have left since. */
+  cast?: Map<string, Member>;
 }
 
 interface Deps {
@@ -59,9 +63,9 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
   /** The run as one of them is told of it. */
   const viewOf = (run: Run, forId: string) => ({
     runId: run.id,
-    seats: Object.fromEntries([...run.members].map(([id, m]) => [id, m.seat])),
-    members: [...run.members].filter(([id]) => id !== forId).map(([id, m]) => connected(id)?.info ?? m.info),
-    ...(run.session.result && { result: encodeRaidResult(run.session.result) }),
+    seats: Object.fromEntries([...(run.cast ?? run.members)].map(([id, m]) => [id, m.seat])),
+    members: [...(run.cast ?? run.members)].filter(([id]) => id !== forId).map(([id, m]) => connected(id)?.info ?? m.info),
+    ...(run.session.result && { result: encodeRaidResult(run.session.result), paid: run.members.get(forId)?.paid === true }),
   });
 
   function close(run: Run) {
@@ -72,16 +76,17 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
 
   function tick(run: Run, dt: number) {
     const { session } = run;
-    const before = session.result;
     session.step(dt);
     const data = run.teller.message(session);
     for (const [id, m] of run.members) if (isHere(id, m)) sendRaw(id, data);
-    if (!before && session.result) told(run);
+    // the last blow usually lands between two steps
+    if (session.result && !run.endedAt) told(run);
     if (run.endedAt && Date.now() - run.endedAt > RAID_QUIET_MS) clearInterval(run.timer);
   }
 
   function told(run: Run) {
     run.endedAt = Date.now();
+    run.cast = new Map(run.members);
     for (const id of run.members.keys()) send(id, { type: 'raid_result', runId: run.id, result: encodeRaidResult(run.session.result!) });
     clearTimeout(run.limit);
     run.limit = setTimeout(() => over(run), RAID_LINGER_MS);
@@ -165,6 +170,12 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
       return others.length > 0;
     },
     leave,
+    /** A save was stored that has the reward of these runs in it. */
+    paid(id: string, marks: readonly HuntPaidMark[]) {
+      const run = runOf.get(id);
+      const member = run?.members.get(id);
+      if (run?.session.result && member && paidUpTo(marks, run.id) > 0) member.paid = true;
+    },
     /** The connection was lost: their place is kept for a while and nobody attacks them. */
     lost,
     /** A character connected: the run it still belongs to, if any. */

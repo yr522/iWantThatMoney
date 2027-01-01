@@ -1411,6 +1411,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */
     huntPaid(characterId: string, marks: readonly HuntPaidMark[]) {
       parties.paid(characterId, marks);
+      raids.paid(characterId, marks);
       const p = players.get(characterId);
       if (p?.storedHunt) p.storedHunt = markHuntPaid(p.storedHunt, marks) ?? undefined;
     },

@@ -1,9 +1,9 @@
 import type {
   ActivePetSnapshot, AutoKillSummary, ChatMessage, GatherNodeState, GatherNodeTier, GatherTimingGrade, MineDropItem, DungeonRoom, DungeonZoneId, EmoteId, FieldMapId, FieldMode, HuntClock, HuntView, InnHours, InnListing, InnRefusal, InnRental, OwedKill,
-  OwnedPet, PartyWorldState, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
+  OwnedPet, PartyWorldState, RaidAct, RaidResult, PlazaPlayerSnapshot, MegaphoneCall, RanchMessage, RoomRefusal, Seat,
 } from '@moratorium/shared';
 import {
-  DUNGEON_ZONES, FIELD_MAPS, sanitizeActivePet, sanitizeOwnedPets, decodeKillSummaries, decodeOwedKills, decodePositions, decodeWorld, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
+  DUNGEON_ZONES, FIELD_MAPS, sanitizeActivePet, sanitizeOwnedPets, decodeKillSummaries, decodeOwedKills, decodePositions, decodeRaidResult, decodeWorld, encodeRaidAct, isFieldMapId, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot,
 } from '@moratorium/shared';
 import { setServerTime } from '../game/dayCycle';
 import type { ServerPositionCorrection, WildPetEvent } from '../game/plazaSceneTypes';
@@ -36,6 +36,18 @@ export interface HuntResume {
   alone: boolean;
 }
 
+/** A party's run through 수동 던전 as the server describes it to one of its members. */
+export interface RaidStart {
+  runId: string;
+  /** The others. */
+  members: PlazaPlayerSnapshot[];
+  seats: Record<string, Seat>;
+  /** It was over already, as after a reload on the result. */
+  result?: RaidResult;
+  /** The reward is in the character the server has. */
+  paid: boolean;
+}
+
 /** Where others are gathering for a dungeon, this player included. */
 export interface MatchInfo {
   zoneId: DungeonZoneId;
@@ -44,9 +56,11 @@ export interface MatchInfo {
   members: PlazaPlayerSnapshot[];
   /** Set in a room a player made. */
   hostId?: string;
+  /** For 수동 던전. */
+  raid: boolean;
 }
 
-type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId } | { type: 'room_join'; roomId: string };
+type MatchAsk = { type: 'match_join' | 'room_create'; zoneId: DungeonZoneId; raid?: true } | { type: 'room_join'; roomId: string };
 
 export interface GatherHitMessage { nodeId: string; playerId: string; damage: number; hp: number; maxHp: number; grade: GatherTimingGrade; petAssist?: boolean }
 export interface GatherBreakMessage { nodeId: string; winnerId: string | null; winnerName: string | null; xWorld: number; zWorld: number }
@@ -58,7 +72,8 @@ const asNode = (v: unknown): GatherNodeState | null => {
   return n && typeof n.id === 'string' && typeof n.tier === 'string' && isNum(n.xWorld) && isNum(n.zWorld) && isNum(n.hp) && isNum(n.maxHp) ? (n as GatherNodeState) : null;
 };
 
-export type PlazaList = 'inn' | 'rooms' | 'channels';
+/** `raids`: the rooms for 수동 던전. */
+export type PlazaList = 'inn' | 'rooms' | 'raids' | 'channels';
 
 export interface PlazaClientCallbacks {
   onStatusChange: (connected: boolean, onlineCount: number) => void;
@@ -68,9 +83,17 @@ export interface PlazaClientCallbacks {
   onChatRefused: () => void;
   onWorldLightChange: (amount: number) => void;
   onMatchWait: (match: MatchInfo) => void;
-  onRoomRefused: (reason: RoomRefusal) => void;
+  onRoomRefused: (reason: RoomRefusal, raid: boolean) => void;
   /** The rooms players made, while this player watches the list. */
-  onRooms: (rooms: DungeonRoom[]) => void;
+  onRooms: (rooms: DungeonRoom[], raid: boolean) => void;
+  /** 수동 던전 begins, or this page finds its way back into one. */
+  onRaidStart: (raid: RaidStart) => void;
+  /** Ten times a second; for a RaidReader. */
+  onRaidWorld: (raw: Record<string, unknown>) => void;
+  onRaidResult: (result: RaidResult) => void;
+  onRaidLeft: (playerId: string) => void;
+  /** The server has no such run any more. */
+  onRaidOver: () => void;
   /** Rented rooms of the inn and how long until this player may rent, while watching. */
   onInn: (rooms: InnListing[], waitMs: number) => void;
   onInnRefused: (reason: InnRefusal) => void;
@@ -174,7 +197,10 @@ export class PlazaNetworkClient {
   /** Sitting lasts, so it is told again after a reconnect. */
   private sitting = false;
   /** The match being waited for. Answers to an older request are ignored. */
-  private match: { ask: MatchAsk; request: number; zoneId?: DungeonZoneId; hosting?: boolean } | null = null;
+  private match: { ask: MatchAsk; request: number; raid: boolean; zoneId?: DungeonZoneId; hosting?: boolean } | null = null;
+  /** The run of 수동 던전 this player is in, and the last one they left. */
+  private raid: string | null = null;
+  private leftRaid: string | null = null;
   private requests = 0;
   /** Where this player is hunting. */
   private dungeon: DungeonZoneId | null = null;
@@ -315,6 +341,7 @@ export class PlazaNetworkClient {
       }
       if (this.sitting) this.send({ type: 'emote', emote: 'sit', ...(this.protocolHasPlaceSeq && { placeSeq: this.placeSeq }) });
       this.welcomeHunt(data);
+      this.welcomeRaid(data);
       this.askMatch();
       if (this.watching) this.watch(this.watching);
       this.cb.onMail();
@@ -372,8 +399,8 @@ export class PlazaNetworkClient {
     } else if (data.type === 'inn_refused') {
       this.moving = false;
       this.cb.onInnRefused(data.reason as InnRefusal);
-    } else if (data.type === 'rooms') {
-      this.cb.onRooms((data.rooms as DungeonRoom[] | undefined) ?? []);
+    } else if (data.type === 'rooms' || data.type === 'raids') {
+      this.cb.onRooms((data.rooms as DungeonRoom[] | undefined) ?? [], data.type === 'raids');
     } else if (data.type === 'player_join' || data.type === 'player_update') {
       const p = sanitizePlazaSnapshot(data.player);
       if (p && p.id !== this.selfId) {
@@ -472,16 +499,17 @@ export class PlazaNetworkClient {
       this.match.hosting = hostId === this.selfId;
       // From now on a reconnect goes back to this very room.
       if (typeof data.roomId === 'string') this.match.ask = { type: 'room_join', roomId: data.roomId };
-      this.cb.onMatchWait({ zoneId, ms: typeof data.ms === 'number' ? data.ms : undefined, members, hostId });
+      this.cb.onMatchWait({ zoneId, ms: typeof data.ms === 'number' ? data.ms : undefined, members, hostId, raid: this.match.raid });
     } else if (data.type === 'room_refused') {
       if (!this.match || data.request !== this.match.request) return;
       if (data.reason === 'gone' && this.match.hosting && this.match.zoneId) {
         // The host was alone and lost the connection for a moment: open the room again.
-        this.match = { ...this.match, hosting: false, ask: { type: 'room_create', zoneId: this.match.zoneId } };
+        this.match = { ...this.match, hosting: false, ask: { type: 'room_create', zoneId: this.match.zoneId, ...(this.match.raid && { raid: true }) } };
         return this.askMatch();
       }
+      const { raid } = this.match;
       this.match = null;
-      this.cb.onRoomRefused(data.reason as RoomRefusal);
+      this.cb.onRoomRefused(data.reason as RoomRefusal, raid);
     } else if (data.type === 'party_start') {
       if (!this.match || data.request !== this.match.request) {
         // Started at the very moment it was cancelled here. Asking for a new match already leaves the old party.
@@ -492,6 +520,25 @@ export class PlazaNetworkClient {
       this.match = null;
       this.alone = false;
       this.cb.onPartyStart(this.dungeon, this.partyView(data));
+    } else if (data.type === 'raid_start') {
+      if (!this.match || data.request !== this.match.request) {
+        // Started at the very moment it was cancelled here.
+        if (!this.raid) this.send({ type: 'raid_leave' });
+        return;
+      }
+      this.match = null;
+      this.enterRaid(data);
+    } else if (data.type === 'raid_world') {
+      if (this.raid) this.cb.onRaidWorld(data);
+    } else if (data.type === 'raid_result') {
+      const result = decodeRaidResult(data.result);
+      if (result && data.runId === this.raid) this.cb.onRaidResult(result);
+    } else if (data.type === 'raid_left') {
+      if (this.raid) this.cb.onRaidLeft(String(data.id ?? ''));
+    } else if (data.type === 'raid_over') {
+      if (data.runId !== this.raid) return;
+      this.raid = null;
+      this.cb.onRaidOver();
     } else if (data.type === 'party_member_left') {
       this.cb.onPartyLeft(String(data.id ?? ''));
     } else if (data.type === 'party_chat' && typeof data.text === 'string') {
@@ -548,6 +595,34 @@ export class PlazaNetworkClient {
     }
     // Also when this page already went on alone: the server fought for it until then.
     for (const summary of decodeKillSummaries(data.unpaidSummaries)) this.cb.onKillSummary(summary);
+  }
+
+  /** Whether the server still has this player's run of 수동 던전, which it keeps for a minute after the connection is lost. */
+  private welcomeRaid(data: Record<string, unknown>) {
+    const raid = data.raid as Record<string, unknown> | undefined;
+    if (!raid) {
+      if (!this.raid) return;
+      this.raid = null;
+      this.cb.onRaidOver();
+    } else if (raid.runId === this.leftRaid) this.send({ type: 'raid_leave' });
+    else this.enterRaid(raid);
+  }
+
+  private enterRaid(raw: Record<string, unknown>) {
+    this.raid = String(raw.runId ?? '');
+    this.sitting = false;
+    const { others: members, seats } = this.partyView(raw);
+    this.cb.onRaidStart({ runId: this.raid, members, seats, result: decodeRaidResult(raw.result) ?? undefined, paid: raw.paid === true });
+  }
+
+  public sendRaid = (act: RaidAct): boolean => this.raid !== null && this.send(encodeRaidAct(act));
+
+  public leaveRaid() {
+    if (!this.raid) return;
+    this.leftRaid = this.raid;
+    this.raid = null;
+    this.sentPosition = '';
+    this.send({ type: 'raid_leave' });
   }
 
   /** Goes on with a hunt the server still had, out in the plaza while it runs. */
@@ -674,14 +749,14 @@ export class PlazaNetworkClient {
     return Array.from(this.remoteMap.values());
   }
 
-  public joinMatch = (zoneId: DungeonZoneId) => this.gather({ type: 'match_join', zoneId });
-  public createRoom = (zoneId: DungeonZoneId) => this.gather({ type: 'room_create', zoneId });
-  public joinRoom = (roomId: string) => this.gather({ type: 'room_join', roomId });
+  public joinMatch = (zoneId: DungeonZoneId, raid = false) => this.gather({ type: 'match_join', zoneId, ...(raid && { raid }) }, raid);
+  public createRoom = (zoneId: DungeonZoneId, raid = false) => this.gather({ type: 'room_create', zoneId, ...(raid && { raid }) }, raid);
+  public joinRoom = (roomId: string, raid = false) => this.gather({ type: 'room_join', roomId }, raid);
   /** Only the host of a room may. */
   public startRoom = (): boolean => this.send({ type: 'room_start' });
 
-  private gather(ask: MatchAsk) {
-    this.match = { ask, request: ++this.requests };
+  private gather(ask: MatchAsk, raid: boolean) {
+    this.match = { ask, raid, request: ++this.requests };
     this.askMatch();
   }
 
@@ -765,8 +840,9 @@ export class PlazaNetworkClient {
   public enterInn = (room: number) => (this.moving = this.send({ type: 'inn_enter', room }));
   public leaveInn = () => (this.moving = this.send({ type: 'inn_leave' }));
 
-  public cancelMatch() {
-    if (!this.match) return;
+  /** `raid`: only when it is a match of that kind. */
+  public cancelMatch(raid = this.match?.raid) {
+    if (!this.match || this.match.raid !== raid) return;
     this.match = null;
     this.send({ type: 'match_cancel' });
   }

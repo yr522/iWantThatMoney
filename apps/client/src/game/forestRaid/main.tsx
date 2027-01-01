@@ -127,6 +127,8 @@ async function start() {
     );
   };
   scene.init();
+  await scene.prepare([classId]);
+  scene.start();
   window.addEventListener('resize', () => scene.resize(innerWidth, innerHeight));
   createRoot($('skills')).render(<Skills />);
   $('load').remove();

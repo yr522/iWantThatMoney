@@ -94,7 +94,7 @@ const fields = {
   oathPartner: z.object({ id: text(128), nickname: text(24), date: text(32) }).nullable().optional(),
   blockedIds: idList(BLOCKED_MAX).optional(),
   claimedMailIds: idList(200).optional(),
-  raidRewardWeeks: z.object({ rubric: text(32).optional(), selene: text(32).optional() }).optional(),
+  raidRewardWeeks: z.object({ rubric: text(32).optional(), selene: text(32).optional(), forest: text(32).optional() }).optional(),
   appearance: look,
   equippedGear: z.object(Object.fromEntries(EQUIP_SLOTS.map((s) => [s, gear.nullable()])) as Record<EquipSlot, z.ZodNullable<typeof gear>>).optional(),
   inventory: z.array(gear).max(BAG_SAVE_MAX_SLOTS).optional(),

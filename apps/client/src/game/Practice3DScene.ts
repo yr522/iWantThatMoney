@@ -24,6 +24,7 @@ import { BASIC_COMBO_HITS, BASIC_COMBO_WAIT_SEC, BasicCombo, basicAttackDef, bas
 import { newSeeker, steerSeeker, type SeekerState } from './seekerShot';
 import { practiceCooldownSec, practiceSlotSkills } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import type { PotionController } from './potionController';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
 import { RAIN } from './archer/archerRain';
 import { PracticeCharm } from './archer/practiceCharm';
@@ -50,7 +51,7 @@ import {
 import { isAimedSkill, skillAimArea, WIDE_SHOT_HALF_LENGTH, type SkillAimArea } from './skillAimArea';
 import { SkillAimGuide } from './skillAimGuide';
 import type { CombatField, FieldEnemy } from './combatField';
-import type { Seat, SkillCrowdControl } from '@moratorium/shared';
+import type { Seat, SkillCrowdControl, StarterClassId } from '@moratorium/shared';
 import { ShaderKeeper } from './shaderKeeper';
 import { lightFromFloor } from './vfx/floorLight';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
@@ -505,6 +506,7 @@ export class Practice3DScene implements PracticeSceneController {
   private virtualDir = { x: 0, y: 0 };
   private hudEmitTimer = 0;
   private rafId = 0;
+  private inputPaused = false;
   private lastTime = 0;
   private elapsed = 0;
   private cssW = 1;
@@ -532,6 +534,7 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly profile: CharacterProfile,
     private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
     private readonly field?: CombatField,
+    private readonly potions?: PotionController,
   ) {
     this.arenaW = field?.arenaW ?? ARENA_W;
     this.crowd.field = field;
@@ -719,45 +722,7 @@ export class Practice3DScene implements PracticeSceneController {
       heightAt: this.field && ((x) => this.field!.heightAt(x)),
     });
     this.vfx3d.setViewport(this.cssW, this.cssH);
-    for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
-      const { vfxId, zone } = fx ?? {};
-      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
-        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
-        if (fx?.healsWeakest) this.vfx3d.warmUp({ kind: 'cast', vfxId: 'priest_heal_light', x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
-      }
-      if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
-      this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
-    }
-
-    if (this.finisher?.fx?.vfxId === 'mage_seeker_ball') {
-      this.vfx3d.warmUp({ kind: 'projectile', vfxId: 'mage_seeker_ball', x: ORIGIN_X, y: ORIGIN_Z, groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
-    }
-    if (this.crossSwing) {
-      const at = { vfxId: 'priest_cross_swing', x: ORIGIN_X, y: ORIGIN_Z } as const;
-      this.vfx3d.warmUp({ ...at, kind: 'cast', facing: 1, hitbox: this.crossSwing.hitbox!, hits: 1, intervalSec: 0, color: 0 });
-      this.vfx3d.warmUp({ ...at, kind: 'impact' });
-    }
-    if (this.archerMove) {
-      const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
-      this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
-      this.vfx3d.warmUp({ ...at, kind: 'impact' });
-      this.vfx3d.warmUp({ kind: 'zone', vfxId: 'archer_charm', x: ORIGIN_X, y: ORIGIN_Z, radius: CHARM.radius, radiusZ: CHARM.radius / Z_STRETCH, sec: CHARM.sec });
-      const rain = { vfxId: 'archer_rain', x: ORIGIN_X, y: ORIGIN_Z, radius: RAIN.radius } as const;
-      this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
-      this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
-    }
-    if (this.knight) {
-      this.vfx3d.prepare();
-      this.vfx3d.warmUp({ kind: 'impact', vfxId: 'knight_stage', x: ORIGIN_X, y: ORIGIN_Z });
-    }
-    const heavyCasts = this.archerMove
-      ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const)
-      : this.knight
-        ? (['knight_slash', 'knight_first_light', 'knight_parry', 'knight_parry_hit', 'knight_slide', 'knight_horizon', 'knight_sunrise'] as const)
-        : [];
-    for (const vfxId of heavyCasts) {
-      this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
-    }
+    if (!this.field) this.warmUpClass(this.profile.classId);
 
     if (!this.field) this.buildEnvironment();
     this.buildPlayer();
@@ -819,8 +784,97 @@ export class Practice3DScene implements PracticeSceneController {
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.addEventListener('pointercancel', this.handlePointerUp);
 
+    if (!this.field) this.start();
+  }
+
+  /** Everything a class shows is drawn once out of sight, so that its first use costs no pause. */
+  private warmUpClass(classId: StarterClassId) {
+    for (const { fx, hitbox } of practiceSlotSkills(classId).filter((s) => s !== null)) {
+      const { vfxId, zone } = fx ?? {};
+      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
+        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
+        if (fx?.healsWeakest) this.vfx3d.warmUp({ kind: 'cast', vfxId: 'priest_heal_light', x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
+      }
+      if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
+      this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
+    }
+
+    if (classId === 'mage') {
+      this.vfx3d.warmUp({ kind: 'projectile', vfxId: 'mage_seeker_ball', x: ORIGIN_X, y: ORIGIN_Z, groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
+    }
+    if (classId === 'healer') {
+      const at = { vfxId: 'priest_cross_swing', x: ORIGIN_X, y: ORIGIN_Z } as const;
+      this.vfx3d.warmUp({ ...at, kind: 'cast', facing: 1, hitbox: crossSwingDef().hitbox!, hits: 1, intervalSec: 0, color: 0 });
+      this.vfx3d.warmUp({ ...at, kind: 'impact' });
+    }
+    if (classId === 'archer') {
+      const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
+      this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
+      this.vfx3d.warmUp({ ...at, kind: 'impact' });
+      this.vfx3d.warmUp({ kind: 'zone', vfxId: 'archer_charm', x: ORIGIN_X, y: ORIGIN_Z, radius: CHARM.radius, radiusZ: CHARM.radius / Z_STRETCH, sec: CHARM.sec });
+      const rain = { vfxId: 'archer_rain', x: ORIGIN_X, y: ORIGIN_Z, radius: RAIN.radius } as const;
+      this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
+      this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
+    }
+    if (classId === 'knight') {
+      this.vfx3d.prepare();
+      this.vfx3d.warmUp({ kind: 'impact', vfxId: 'knight_stage', x: ORIGIN_X, y: ORIGIN_Z });
+    }
+    const heavyCasts = classId === 'archer'
+      ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const)
+      : classId === 'knight'
+        ? (['knight_slash', 'knight_first_light', 'knight_parry', 'knight_parry_hit', 'knight_slide', 'knight_horizon', 'knight_sunrise'] as const)
+        : [];
+    for (const vfxId of heavyCasts) {
+      this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
+    }
+  }
+
+  /** In a field, before anything is shown: the effects of everyone in it, and the place itself. `onProgress`: 0 to 1. */
+  public async prepare(classes: readonly StarterClassId[], onProgress?: (done: number) => void) {
+    const textures = new Set<THREE.Texture>();
+    this.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite || o instanceof THREE.Points)) return;
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
+        for (const v of Object.values(m)) if (v instanceof THREE.Texture && v.image) textures.add(v);
+      }
+    });
+    const jobs: Array<() => unknown> = [
+      ...[...new Set(classes)].map((id) => () => this.warmUpClass(id)),
+      () => this.renderer.compileAsync(this.scene, this.camera),
+      () => textures.forEach((t) => this.renderer.initTexture(t)),
+      () => !this.destroyed && this.render(),
+    ];
+    for (let i = 0; i < jobs.length; i++) {
+      if (this.destroyed) return;
+      await jobs[i]();
+      onProgress?.((i + 1) / jobs.length);
+      await new Promise((resolve) => setTimeout(resolve)); // the bar is drawn in between
+    }
+  }
+
+  /** Until this is called a field stands still. */
+  public start() {
+    if (this.destroyed || this.rafId) return;
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  /** While a window is open over the fight. */
+  public setInputPaused(paused: boolean) {
+    this.inputPaused = paused;
+    if (paused) this.releaseKeys();
+  }
+
+  public drinkPotion() {
+    if (this.inputPaused || this.field?.locked) return;
+    const drunk = this.potions?.tryUse('hp', this.hp, this.maxHp);
+    if (!drunk) return;
+    // straight to the player: a potion is no prayer
+    this.hp = Math.min(this.maxHp, this.hp + drunk.restored);
+    this.spawnFloating(this.playerX, this.playerY, 2.5, `+${drunk.restored}`, '#86EFAC', 14);
+    audioManager.playHeal();
+    this.emitHud();
   }
 
   private buildEnvironment() {
@@ -2150,7 +2204,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || this.inputPaused) return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
     const runDir = moveDirFromCode(e.code);
@@ -2162,6 +2216,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.triggerBasicAttack();
       return;
     }
+    if (this.potions && e.code === COMBAT_KEYS.POTION_CODES[0]) return this.drinkPotion();
     const skillIdx = this.skillCodes.indexOf(e.code);
     if (skillIdx >= 0) this.pressSkill(skillIdx);
   };
@@ -2278,6 +2333,7 @@ export class Practice3DScene implements PracticeSceneController {
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
     this.combo?.tick(dt);
+    this.potions?.tick(dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
@@ -2662,18 +2718,11 @@ export class Practice3DScene implements PracticeSceneController {
       activeCutIn: this.activeCutIn,
       facing: this.facing,
       enemyAttack: this.enemyAttack.enabled,
+      ...(this.field && { health: { hp: this.hp, maxHp: this.maxHp } }),
+      ...(this.potions && { potion: { count: this.potions.getCount('hp'), left: this.potions.getCooldown('hp') } }),
       ...(this.knight ? { dawn: { value: this.knight.gauge.value, stage: this.knight.gauge.stage } } : {}),
       ...(this.skillRt.priestScale ? { scale: this.skillRt.priestScale.view } : {}),
     });
-  }
-
-  /** What is left of the player, in a field. */
-  public get health(): { hp: number; maxHp: number } {
-    return { hp: this.hp, maxHp: this.maxHp };
-  }
-
-  public heal(amount: number) {
-    this.host.healPlayer(amount);
   }
 
   public destroy() {

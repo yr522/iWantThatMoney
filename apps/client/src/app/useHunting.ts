@@ -1,18 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
-  DUNGEON_ZONES, HUNT_TIME_LIMIT_NOTICE, type CharacterProfile, type DungeonRoom, type DungeonZoneId, type AutoKillSummary,
+  HUNT_TIME_LIMIT_NOTICE, type CharacterProfile, type DungeonZoneId, type AutoKillSummary,
 } from '@moratorium/shared';
 import type { DungeonHudSnapshot, HuntScene } from '../game/huntScene';
 import { HuntSession, settleKillSummary } from '../hunt/huntSession';
-import { loadAhead } from '../game/pictures';
-import { zonePictures } from '../game/scenePictures';
-import { PlazaNetworkClient, type HuntResume, type MatchInfo, type PartyView } from '../network/plazaClient';
+import { PlazaNetworkClient, type HuntResume, type PartyView } from '../network/plazaClient';
 import type { SaveStatus } from '../network/saveQueue';
-import type { MatchWait } from '../components/DungeonSelectModal';
+import { useMatching } from './useMatching';
 import type { GameCore, ScreenMode } from './core';
-
-/** Shown until the server says how long the room really waits. */
-const MATCH_WAIT_MS = 10_000;
 
 /** A hunt changes the character all the time. What is not sent yet is stored on this device. */
 const SAVE_PACE_MS = 1000;
@@ -44,11 +39,6 @@ export function useHunting(
   const [preview, setPreview] = useState<CharacterProfile | null>(null);
   const [dungeonHud, setDungeonHud] = useState<DungeonHudSnapshot | null>(null);
 
-  // Matching (docs/17-auto-match.md)
-  const [match, setMatch] = useState<MatchWait | null>(null);
-  const [rooms, setRooms] = useState<DungeonRoom[] | null>(null);
-  const [roomNotice, setRoomNotice] = useState<string | null>(null);
-  const matchTimerRef = useRef(0);
   /** One hunt at a time, and not while the server is about to replace the character (a letter, a farm action). */
   const mayStartHunt = (): boolean => {
     if (!mayDo('startHunt')) return false;
@@ -62,8 +52,7 @@ export function useHunting(
    */
   const startDungeon = (zoneId: DungeonZoneId, party: PartyView = { others: [], seats: {} }, cheat?: CharacterProfile, resumed?: { alone: boolean }) => {
     if (huntRef.current || !profileRef.current) return false;
-    window.clearTimeout(matchTimerRef.current);
-    setMatch(null);
+    endWait();
     let borrowed = cheat;
     const next = new HuntSession({
       zoneId,
@@ -150,45 +139,9 @@ export function useHunting(
     huntRef.current?.engine.leaveAlone();
     setScreen('plaza');
   };
-  const waitForMatch = ({ zoneId, ms, members, hostId }: MatchInfo) => {
-    setMatch({ zoneId, endsAt: ms === undefined ? undefined : Date.now() + ms, members, made: hostId !== undefined, hostId });
-    window.clearTimeout(matchTimerRef.current);
-    if (ms === undefined) return;
-    // No answer from the server: hunt alone instead of waiting forever.
-    matchTimerRef.current = window.setTimeout(() => startDungeon(zoneId), ms + 3000);
-  };
-  const startMatch = (zoneId: DungeonZoneId) => {
-    if (!mayStartHunt()) return;
-    // The demo has nobody to wait for.
-    if (!session) return startDungeon(zoneId);
-    loadAhead(zonePictures(DUNGEON_ZONES[zoneId]), true);
-    setRoomNotice(null);
-    waitForMatch({ zoneId, ms: MATCH_WAIT_MS, members: [] });
-    netRef.current?.joinMatch(zoneId);
-  };
-  const enterRoom = (zoneId: DungeonZoneId, ask: (net: PlazaNetworkClient) => void) => {
-    const net = netRef.current;
-    if (!net || !mayStartHunt()) return;
-    loadAhead(zonePictures(DUNGEON_ZONES[zoneId]), true);
-    setRoomNotice(null);
-    setMatch({ zoneId, members: [], made: true });
-    ask(net);
-  };
-  const cancelMatch = useCallback(() => {
-    window.clearTimeout(matchTimerRef.current);
-    netRef.current?.cancelMatch();
-    setMatch(null);
-  }, []);
-  useEffect(() => {
-    if (dungeonSelectOpen) return;
-    cancelMatch();
-    setRoomNotice(null);
-  }, [dungeonSelectOpen, cancelMatch]);
-  const roomRefused = (reason: 'full' | 'gone' | 'busy' | 'hunting') => {
-    window.clearTimeout(matchTimerRef.current);
-    setMatch(null);
-    setRoomNotice({ full: '방금 자리가 다 찼어요.', gone: '방이 없어졌어요.', busy: '너무 빨리 눌렀어요. 잠시 후 다시 눌러 주세요.', hunting: '이미 전투 중이에요.' }[reason]);
-  };
+  // No answer from the server: hunt alone instead of waiting forever.
+  const matching = useMatching({ netRef, online: Boolean(session), raid: false, open: dungeonSelectOpen, mayStart: mayStartHunt, startAlone: (zoneId) => void startDungeon(zoneId) });
+  const { endWait } = matching;
 
   useEffect(() => {
     session?.setPace(hunt ? SAVE_PACE_HUNTING_MS : SAVE_PACE_MS);
@@ -196,14 +149,11 @@ export function useHunting(
   // Another tab or device plays on from the saved state: nothing may be earned here any more.
   useEffect(() => {
     if (saveStatus !== 'stopped') return;
-    window.clearTimeout(matchTimerRef.current);
+    endWait();
     huntRef.current?.stop();
   }, [saveStatus]);
   useEffect(
-    () => () => {
-      window.clearTimeout(matchTimerRef.current);
-      huntRef.current?.stop();
-    },
+    () => () => huntRef.current?.stop(),
     [],
   );
 
@@ -227,8 +177,7 @@ export function useHunting(
   };
 
   return {
-    hunt, preview, dungeonHud, setDungeonHud, endedHuntRef, match, rooms, setRooms, roomNotice, mayStartHunt,
-    startDungeon, resumeHunt, payKillSummary, endForTimeLimit, handleEnterDungeon, handleGoToPlaza, waitForMatch,
-    roomRefused, startMatch, enterRoom, cancelMatch, handleEndHunt, inFight,
+    hunt, preview, dungeonHud, setDungeonHud, endedHuntRef, matching, mayStartHunt,
+    startDungeon, resumeHunt, payKillSummary, endForTimeLimit, handleEnterDungeon, handleGoToPlaza, handleEndHunt, inFight,
   };
 }

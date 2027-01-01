@@ -56,7 +56,8 @@ after(async () => {
 });
 
 describe('ranch', () => {
-  let now = Date.UTC(2027, 0, 1);
+  // Always ahead of the real clock, which deleting a character goes by.
+  let now = Date.UTC(2099, 0, 1);
   const where = new Map<string, RanchPoint>();
   let sent: RanchMessage[] = [];
   let told: { to: string; m: RanchMessage }[] = [];

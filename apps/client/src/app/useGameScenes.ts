@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import * as PIXI from 'pixi.js';
-import { BOSS_ROSTER, FIELD_MAPS, type BossId, type CharacterProfile } from '@moratorium/shared';
+import { BOSS_ROSTER, DUNGEON_ZONES, FIELD_MAPS, RAID_ZONE_ID, type BossId, type CharacterProfile } from '@moratorium/shared';
 import type { SceneLoad } from '../components/LoadingScreen';
 import { loadPictures } from '../game/pictures';
 import { prepareOpening, prepareRest } from '../game/preload';
@@ -13,7 +13,9 @@ import type { DungeonScene } from '../game/DungeonScene';
 import type { HuntScene } from '../game/huntScene';
 import { HuntSession } from '../hunt/huntSession';
 import { BossRaidScene } from '../game/BossRaidScene';
-import type { PracticeSceneController } from '../game/Practice3DScene';
+import type { Practice3DScene, PracticeSceneController } from '../game/Practice3DScene';
+import { raidPictures } from '../game/forestRaid/raidPictures';
+import type { RaidRun } from './useRaid';
 import type { StageViewportMetrics } from '../game/viewport';
 import { PlazaNetworkClient } from '../network/plazaClient';
 import type { usePlazaPlace } from './usePlazaPlace';
@@ -23,6 +25,8 @@ import { graphicsPreset, type GraphicsQuality } from '../game/graphicsQuality';
 
 /** Longest wait for the pictures of a place. After that it opens with what there is. */
 const PATIENCE_MS = 25_000;
+/** The rest of the bar is for building 수동 던전 and drawing its effects once out of sight. */
+const RAID_PICTURES_SHARE = 0.6;
 const within = (ms: number, job: Promise<unknown>) => Promise.race([job, new Promise((resolve) => setTimeout(resolve, ms))]);
 
 interface SceneParts {
@@ -31,6 +35,7 @@ interface SceneParts {
   screen: ScreenMode;
   graphicsQuality: GraphicsQuality;
   hunt: HuntSession | null;
+  raid: RaidRun | null;
   /** Goes up for another try at the boss. */
   raidRunId: number;
   bossId: BossId;
@@ -42,6 +47,7 @@ interface SceneParts {
   dungeonSceneRef: RefObject<HuntScene | null>;
   bossSceneRef: RefObject<BossRaidScene | null>;
   practiceSceneRef: RefObject<PracticeSceneController | null>;
+  raidSceneRef: RefObject<Practice3DScene | null>;
   plazaReadyRef: RefObject<boolean>;
   plazaModalOpenRef: RefObject<boolean>;
   netRef: RefObject<PlazaNetworkClient | null>;
@@ -53,12 +59,16 @@ interface SceneParts {
   bossScene: (app: PIXI.Application) => BossRaidScene;
   practiceScene: (app: PIXI.Application) => PracticeSceneController;
   practice3DScene: (host: HTMLElement) => Promise<PracticeSceneController>;
+  /** Null when nobody waits for it any more. `onProgress` counts its own part. */
+  raidScene: (host: HTMLElement, raid: RaidRun, wanted: () => boolean, onProgress: (done: number) => void) => Promise<Practice3DScene | null>;
+  /** This device cannot show 수동 던전. */
+  onRaidFailed: () => void;
 }
 
 /** Builds the picture for the current screen (Three.js for 2.5D fields, PixiJS for the rest) and takes it down again. Returns what is still being fetched for it. */
 export function useGameScenes({
-  session, profile, screen, graphicsQuality, hunt, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef,
-  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene,
+  session, profile, screen, graphicsQuality, hunt, raid, raidRunId, bossId, viewportMetrics, place, canvasHostRef, pixiAppRef, plazaSceneRef, dungeonSceneRef, bossSceneRef, practiceSceneRef, raidSceneRef,
+  plazaReadyRef, plazaModalOpenRef, netRef, huntRef, plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene, raidScene, onRaidFailed,
 }: SceneParts): SceneLoad | null {
   const { innRoom, fromInnRef, plazaFieldMode, plazaFieldIdRef, activeFieldId, plazaPlaceSeqRef, serverSelfRef, plazaFallback2D, fallBackTo2D } = place;
   const [huntIsFlat, setHuntIsFlat] = useState(false);
@@ -70,16 +80,17 @@ export function useGameScenes({
   const want3DScene =
     want25DOutdoor ||
     screen === 'practice' ||
+    screen === 'raid' ||
     (screen === 'dungeon' && !huntIsFlat && isHunt3DPossible());
   // Moving between the plaza, a room, or 2D/2.5D mode rebuilds the scene; PixiJS scenes (boss, inn, 2D) update live.
   const scene = [
     screen,
     raidRunId,
-    screen === 'dungeon' ? hunt : null,
+    screen === 'dungeon' ? hunt : screen === 'raid' ? raid : null,
     screen === 'plaza' ? (innRoom?.room ?? 0) : 0,
     screen === 'plaza' && innRoom === null ? plazaFieldMode : 'legacy2d',
-    screen === 'dungeon' ? false : plazaFallback2D,
-    screen === 'dungeon' ? null : activeFieldId,
+    screen === 'dungeon' || screen === 'raid' ? false : plazaFallback2D,
+    screen === 'dungeon' || screen === 'raid' ? null : activeFieldId,
     screen === 'dungeon' && huntIsFlat,
     want3DScene ? graphicsQuality : null,
   ];
@@ -90,8 +101,8 @@ export function useGameScenes({
   const openedRef = useRef(false);
   const ready = scene.every((part, i) => part === shown[i]);
   // Fetching takes a while, and the scene must start from the character as it is by then.
-  const make = useRef({ plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene });
-  make.current = { plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene };
+  const make = useRef({ plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene, raidScene, onRaidFailed });
+  make.current = { plazaOptions, dungeonScene, dungeon3DScene, bossScene, practiceScene, practice3DScene, raidScene, onRaidFailed };
 
   // Mount & manage PixiJS v8 / Three.js 2.5D scenes cleanly
   useEffect(() => {
@@ -101,9 +112,10 @@ export function useGameScenes({
     setProgress(0);
     setShown([]);
     setFailed(false);
-    const onProgress = (done: number) => !destroyed && setProgress(done);
     const wanted = () => !destroyed;
-    const fetchFor = async (pictures: string[]) => {
+    /** `share`: how much of the bar the pictures are. */
+    const fetchFor = async (pictures: string[], share = 1) => {
+      const onProgress = (done: number) => !destroyed && setProgress(done * share);
       if (openedRef.current) return void (await within(PATIENCE_MS, loadPictures(pictures, onProgress, wanted)));
       let waiting = true;
       await within(PATIENCE_MS, prepareOpening(pictures, profile.level, onProgress, () => waiting && !destroyed));
@@ -222,6 +234,33 @@ export function useGameScenes({
         destroyed = true;
         practiceSceneRef.current?.destroy();
         practiceSceneRef.current = null;
+      };
+    }
+
+    if (screen === 'raid') {
+      if (!raid) return;
+      if (!probeWebGLSupport()) {
+        make.current.onRaidFailed();
+        return;
+      }
+      (async () => {
+        await fetchFor(raidPictures(), RAID_PICTURES_SHARE);
+        if (destroyed) return;
+        const built = await make.current.raidScene(host, raid, wanted, (done) => !destroyed && setProgress(RAID_PICTURES_SHARE + done * (1 - RAID_PICTURES_SHARE)));
+        if (destroyed || !built) return;
+        raidSceneRef.current = built;
+        built.start();
+        show();
+      })().catch((err) => {
+        if (destroyed) return;
+        console.error('[raid] could not be opened', err);
+        setFailed(true);
+      });
+
+      return () => {
+        destroyed = true;
+        raidSceneRef.current?.destroy();
+        raidSceneRef.current = null;
       };
     }
 
@@ -392,6 +431,7 @@ export function useGameScenes({
     screen === 'practice' ? '스킬 연습장'
     : screen === 'boss' ? BOSS_ROSTER[bossId].name
     : screen === 'dungeon' ? (hunt?.engine.zone.name ?? '던전')
+    : screen === 'raid' ? DUNGEON_ZONES[RAID_ZONE_ID].name
     : innRoom !== null ? `낮잠 여관 ${innRoom.room}호실`
     : FIELD_MAPS[activeFieldId].name;
   return { title, progress, failed, opening: !openedRef.current };

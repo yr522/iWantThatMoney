@@ -28,6 +28,13 @@
 .ls-percent { min-width: 3ch; font: 700 max(12px, 0.85rem) var(--font-ui); font-variant-numeric: tabular-nums; text-align: right; }
 .ls-tip { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--ui-line); font: 500 max(12px, 0.85rem)/1.5 var(--font-ui); color: var(--ui-text-2); word-break: keep-all; }
 
+.ls-party { margin-top: 1rem; border-top: 1px solid var(--ui-line); font: 500 max(12px, 0.85rem) var(--font-ui); }
+.ls-party li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--ui-line); color: var(--ui-text-2); }
+.ls-party strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text); }
+.ls-party span { flex-shrink: 0; }
+.ls-party .is-ready span { color: var(--ui-text); font-weight: 700; }
+.ls-party + .ls-tip { border-top: 0; padding-top: 0; }
+
 .ls-retry { margin-top: 1rem; padding: 0.6rem 1.4rem; }
 @keyframes ls-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ls-ink { transition: none; } }

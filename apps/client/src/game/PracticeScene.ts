@@ -67,6 +67,9 @@ export interface PracticeHudSnapshot {
   keyboard?: boolean;
   /** 3D room: whether an enemy strikes at the player; absent = the room has no such enemy */
   enemyAttack?: boolean;
+  /** in a field: what is left of the player, and their potions with the seconds until the next */
+  health?: { hp: number; maxHp: number };
+  potion?: { count: number; left: number };
   /** 기사 only: the 여명 gauge */
   dawn?: { value: number; stage: DawnStage };
   /** 성직자 only: the scale between 악령 and 성스러움 */

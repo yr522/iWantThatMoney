@@ -9,18 +9,20 @@ export interface SceneLoad {
   failed: boolean;
   /** The first one after signing in, which fetches the game's pictures as well. */
   opening: boolean;
+  /** Who goes there together, and whose game is ready. */
+  party?: ReadonlyArray<{ id: string; nickname: string; ready: boolean }>;
 }
 
 const TIPS = [
   '사냥 중에 광장으로 나와도 캐릭터는 계속 싸워요.',
   '쉬는 동안의 방치 보상은 최대 12시간까지 쌓이고, 우편함에서 받아요.',
-  '주간 보스의 보상은 보스마다 일주일에 한 번 받을 수 있어요.',
+  '수동 던전의 주간 보상은 일주일에 한 번 받을 수 있어요.',
   '가방에서 요리를 먹으면 10분 동안 강해져요.',
   '여관 방은 하루에 한 번 빌릴 수 있고, 밤 12시에 초기화돼요.',
 ];
 
 /** Covers the stage until a place can be shown. Looks like the plain stage at first, so a quick change does not flash. */
-export function LoadingScreen({ title, progress, failed, opening }: SceneLoad) {
+export function LoadingScreen({ title, progress, failed, opening, party }: SceneLoad) {
   const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -39,6 +41,16 @@ export function LoadingScreen({ title, progress, failed, opening }: SceneLoad) {
           </div>
           <span className="ls-percent">{percent}%</span>
         </div>
+        {party && party.length > 1 && (
+          <ul className="ls-party" aria-label="파티">
+            {party.map((p) => (
+              <li key={p.id} className={p.ready ? 'is-ready' : undefined}>
+                <strong>{p.nickname}</strong>
+                <span>{p.ready ? '준비 완료' : '불러오는 중'}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {failed ? (
           <>
             <p className="ls-tip" role="alert">화면을 열지 못했어요. 다시 불러와 주세요.</p>

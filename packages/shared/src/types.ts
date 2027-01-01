@@ -245,7 +245,8 @@ export interface CharacterProfile {
   /** One-time mail rewards already granted (e.g. the welcome gift). */
   claimedMailIds?: string[];
   /** KST week key (see getKstWeekKey) of the last weekly-boss reward taken, per boss. */
-  raidRewardWeeks?: Partial<Record<BossId, string>>;
+  /** `forest`: 수동 던전, which took the weekly bosses' place. */
+  raidRewardWeeks?: Partial<Record<BossId | 'forest', string>>;
   appearance: AvatarAppearance;
   equippedGear?: EquippedGear;
   inventory?: EquipmentItem[];

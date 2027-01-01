@@ -7,6 +7,8 @@ import {
   type DungeonZoneDef,
   DUNGEON_ZONES,
   PARTY_MAX,
+  RAID_REWARD,
+  RAID_ZONE_ID,
   STARTER_CLASSES,
   zoneDropNames,
   type DungeonRoom,
@@ -17,6 +19,7 @@ import {
 import { GEAR_ICONS_BY_SLOT } from '../config/iconRegistry';
 import { setCustomArt, useArtState } from '../game/customArt';
 import { loadAhead, pictureUrl } from '../game/pictures';
+import { MANUAL_DUNGEON_NAME } from '../config/features';
 import { zonePictures } from '../game/scenePictures';
 import { DraggableModalShell } from './DraggableModalShell';
 import { useNow } from './time';
@@ -109,7 +112,7 @@ export interface MatchWait {
 }
 
 /** Waiting in a room someone made. */
-const RoomPanel: React.FC<{ match: MatchWait; selfId: string; onStart: () => void; onLeave: () => void }> = ({ match, selfId, onStart, onLeave }) => {
+const RoomPanel: React.FC<{ manual: boolean; match: MatchWait; selfId: string; onStart: () => void; onLeave: () => void }> = ({ manual, match, selfId, onStart, onLeave }) => {
   const now = useNow(200);
   const hosting = match.hostId === selfId;
   const starting = match.endsAt !== undefined;
@@ -121,8 +124,8 @@ const RoomPanel: React.FC<{ match: MatchWait; selfId: string; onStart: () => voi
           : starting
             ? `${Math.max(1, Math.ceil((match.endsAt! - now) / 1000))}초 뒤 시작해요.`
             : hosting
-              ? '원하는 때에 시작하세요. 혼자면 AI 동료와 함께해요.'
-              : '방장이 시작하면 같이 출발해요.'}
+              ? manual ? `${match.members.length}/${PARTY_MAX}명` : '원하는 때에 시작하세요. 혼자면 AI 동료와 함께해요.'
+              : manual ? '방장 대기 중' : '방장이 시작하면 같이 출발해요.'}
       </p>
       <div className="ds-pair is-tall">
         <button type="button" className="ds-room is-active" onClick={onLeave}>방 나가기</button>
@@ -132,7 +135,7 @@ const RoomPanel: React.FC<{ match: MatchWait; selfId: string; onStart: () => voi
   );
 };
 
-const MatchPanel: React.FC<{ match: MatchWait; onCancel: () => void }> = ({ match, onCancel }) => {
+const MatchPanel: React.FC<{ manual: boolean; match: MatchWait; onCancel: () => void }> = ({ manual, match, onCancel }) => {
   const now = useNow(200);
   const left = Math.max(0, Math.ceil(((match.endsAt ?? now) - now) / 1000));
   const names = match.members.map((m) => m.nickname);
@@ -143,7 +146,7 @@ const MatchPanel: React.FC<{ match: MatchWait; onCancel: () => void }> = ({ matc
         <strong>{left > 0 ? `${left}초 뒤 시작` : '곧 시작해요'}</strong>
         <span>{Math.max(1, names.length)}/{PARTY_MAX}명</span>
       </div>
-      <p role="status">{names.length > 1 ? names.join(', ') : '같은 던전을 고른 사람을 찾는 중이에요. 없으면 AI 동료와 시작해요.'}</p>
+      <p role="status">{names.length > 1 ? names.join(', ') : manual ? '파티원 찾는 중' : '같은 던전을 고른 사람을 찾는 중이에요. 없으면 AI 동료와 시작해요.'}</p>
       <button type="button" className="ds-room is-active" onClick={onCancel}>매칭 취소</button>
     </div>
   );
@@ -176,6 +179,8 @@ const ShareArtNotice: React.FC = () => {
 };
 
 interface DungeonSelectModalProps {
+  /** 수동 던전: only its own trail, and nobody comes along unasked. `weeklyTaken`: this week's reward was paid. */
+  manual?: { weeklyTaken: boolean };
   playerLevel: number;
   /** Current combat power (computeCombatPower) — compared with each zone's recommendedPower. */
   combatPower: number;
@@ -199,6 +204,7 @@ interface DungeonSelectModalProps {
 }
 
 export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
+  manual,
   playerLevel,
   combatPower,
   gold,
@@ -216,7 +222,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
   onClose,
 }) => {
   const recommended = getRecommendedDungeonForLevel(Math.min(playerLevel, SEASON_0_MAX_LEVEL));
-  const [activeId, setActiveId] = useState<DungeonZoneId>(recommended.id);
+  const [activeId, setActiveId] = useState<DungeonZoneId>(manual ? RAID_ZONE_ID : recommended.id);
   const [listing, setListing] = useState(false);
   const [roomId, setRoomId] = useState<string | null>(null);
   const [dropsOpen, setDropsOpen] = useState(false);
@@ -249,7 +255,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
 
   return (
     <DraggableModalShell
-      title="던전 선택"
+      title={manual ? MANUAL_DUNGEON_NAME : '던전 선택'}
       variant="narrow"
       tone="theme"
       onClose={onClose}
@@ -259,6 +265,8 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
         <div className="ds-col" inert={!!match}>
           {listing ? (
             <div className="ds-season is-rooms">방 목록</div>
+          ) : manual ? (
+            <div className="ds-season is-rooms">던전 목록</div>
           ) : (
             <>
               <div className="ds-season">
@@ -274,7 +282,7 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
             <div ref={listRef} className="ds-list" onScroll={syncScroll}>
               {listing
                 ? rooms?.map((r) => <RoomCard key={r.id} room={r} selected={r === room} onSelect={() => setRoomId(r.id)} />)
-                : DUNGEON_SELECT_LIST.map((z) => (
+                : DUNGEON_SELECT_LIST.filter((z) => !manual || z.id === RAID_ZONE_ID).map((z) => (
                     <ZoneCard
                       key={z.id}
                       zone={z}
@@ -313,6 +321,12 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
                 {zone.recommendedPower > 0 ? zone.recommendedPower.toLocaleString() : '제한 없음'}
               </dd>
             </div>
+            {manual && (
+              <div className="ds-row">
+                <dt>주간 보상</dt>
+                <dd>{manual.weeklyTaken ? '받음' : `영웅 장비 · ${RAID_REWARD.gold}G`}</dd>
+              </div>
+            )}
             <div className="ds-row">
               <dt>드롭 아이템</dt>
               <dd className="ds-drops">
@@ -362,9 +376,9 @@ export const DungeonSelectModal: React.FC<DungeonSelectModalProps> = ({
           <ShareArtNotice />
           <div className="ds-actions">
             {match?.made ? (
-              <RoomPanel match={match} selfId={selfId} onStart={onStartRoom} onLeave={onCancelMatch} />
+              <RoomPanel manual={!!manual} match={match} selfId={selfId} onStart={onStartRoom} onLeave={onCancelMatch} />
             ) : match ? (
-              <MatchPanel match={match} onCancel={onCancelMatch} />
+              <MatchPanel manual={!!manual} match={match} onCancel={onCancelMatch} />
             ) : listing ? (
               <>
                 <button type="button" className="ds-room is-active" onClick={() => setListing(false)}>던전 목록으로</button>

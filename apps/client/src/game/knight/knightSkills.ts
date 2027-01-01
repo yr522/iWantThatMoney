@@ -19,8 +19,8 @@ export interface KnightSwing {
 
 /** Left click: two quick cuts, then a heavy downward one that fills the gauge when it lands. */
 export const KNIGHT_COMBO: readonly KnightSwing[] = [
-  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.42, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
-  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.42, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
+  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.34, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
+  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.34, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
   { powerMultiplier: 2.0, hitDelaySec: 0.16, cooldownSec: 0.8, hitbox: { shape: 'box', rangeX: 172, minX: -10, halfZ: 48 } },
 ];
 /** Without a swing for this long, the combo starts over. */

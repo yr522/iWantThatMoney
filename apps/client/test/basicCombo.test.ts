@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { isTargetInAimedHitbox25D } from '@moratorium/shared';
-import { ARCHER_DOUBLE_SEC, BASIC_COMBO_HITS, BASIC_COMBO_RESET_SEC, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef } from '../src/game/basicAttack.ts';
+import { ARCHER_DOUBLE_SEC, BASIC_COMBO_HITS, BASIC_COMBO_RESET_SEC, BASIC_COMBO_WAIT_SEC, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef } from '../src/game/basicAttack.ts';
+import { KNIGHT_COMBO } from '../src/game/knight/knightSkills.ts';
 import { newSeeker, SEEKER, steerSeeker } from '../src/game/seekerShot.ts';
 import { CrowdControl, isTargetInAimedHitbox25D, isTargetInHitbox25D } from '@moratorium/shared';
 import { PriestScale } from '../src/game/priest/priestScale.ts';
@@ -35,10 +36,18 @@ describe('Basic combos', () => {
     for (const [hits, want] of [[BASIC_COMBO_HITS.mage!, '001001'], [BASIC_COMBO_HITS.archer!, '00010001']] as const) {
       const combo = new BasicCombo(hits);
       let got = '';
-      for (let i = 0; i < want.length; i++) { got += combo.next() ? '1' : '0'; combo.tick(0.75); }
+      for (let i = 0; i < want.length; i++) { got += combo.next() ? '1' : '0'; combo.tick(0.4); }
       assert.equal(got, want);
     }
     assert.deepEqual([basicFinisherDef('healer'), basicFinisherDef('knight')], [null, null]);
+  });
+
+  it('beats like the knight: cupid the same, the witch a touch slower, all with the same pause at the end', () => {
+    const [quick, , heavy] = KNIGHT_COMBO.map((s) => s.cooldownSec);
+    const { archer, mage } = BASIC_COMBO_WAIT_SEC;
+    assert.deepEqual(archer, { quick, last: heavy });
+    assert.ok(mage!.quick > quick && mage!.quick < quick + 0.1 && mage!.last === heavy);
+    assert.ok(mage!.quick < BASIC_COMBO_RESET_SEC);
   });
 
   it('lapses after a pause', () => {

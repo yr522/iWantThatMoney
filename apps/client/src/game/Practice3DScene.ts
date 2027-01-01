@@ -19,7 +19,7 @@ import {
 import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
-import { BASIC_COMBO_HITS, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef } from './basicAttack';
+import { BASIC_COMBO_HITS, BASIC_COMBO_WAIT_SEC, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef, SEEKER_BALL_SCALE } from './basicAttack';
 import { newSeeker, steerSeeker, type SeekerState } from './seekerShot';
 import { practiceCooldownSec, practiceSlotSkills } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
@@ -116,7 +116,6 @@ const WAY_MARK_DIST = 44;
 const MOVE_SLOT = 3;
 const NO_HITBOX = { shape: 'box', rangeX: 0, halfZ: 0 } as const;
 const SLASH_SEC = 0.16;
-const BASIC_COOLDOWN_SEC = 0.75;
 /** Cast-to-cast interval, independent of the cross descent and impact timing. */
 const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
@@ -593,7 +592,7 @@ export class Practice3DScene implements PracticeSceneController {
         const isBasic = !!opts?.vfxId && (opts.vfxId === this.basic.fx?.vfxId || opts.vfxId === this.finisher?.fx?.vfxId);
         this.spawnProjectile(x, y, vx, vy, dmg, color, {
           ...opts,
-          radius: isBasic ? BASIC_SHOT_RADIUS : opts?.radius ? opts.radius : opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
+          radius: isBasic ? BASIC_SHOT_RADIUS * (seeks ? SEEKER_BALL_SCALE : 1) : opts?.radius ? opts.radius : opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
           targetId: isBasic && !seeks ? (this.basicTargetId ?? undefined) : undefined,
           seeks,
         });
@@ -1610,13 +1609,15 @@ export class Practice3DScene implements PracticeSceneController {
       this.swingCombo(this.knight, target);
       return;
     }
-    this.basicCd = this.basicWait = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
+    const last = this.combo?.next() ?? false;
+    const beat = BASIC_COMBO_WAIT_SEC[this.profile.classId];
+    this.basicCd = this.basicWait = beat ? (last ? beat.last : beat.quick) : PRIEST_BASIC_COOLDOWN_SEC;
     const near = this.crossSwing && this.swingAim(target);
     if (this.crossSwing && near) {
       this.swingCross(this.crossSwing, near);
       return;
     }
-    const def = (this.combo?.next() && this.finisher) || this.basic;
+    const def = (last && this.finisher) || this.basic;
     this.attackAnim = 0.18 + (def.fx?.projectiles?.windupSec ?? 0);
     this.basicTargetId = target?.id ?? null;
     const dir = (target && this.directionTo(target)) || this.assistedAim(def) || this.aimDirection();

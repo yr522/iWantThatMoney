@@ -26,7 +26,7 @@ export const SPARKLE_PALETTE = [
   0x38bdf8, // vivid soft sky blue
 ] as const;
 
-const MAGE_COLORS = {
+export const MAGE_COLORS = {
   deepPlum: 0x361059,
   amethyst: 0x7c2ae8,
   orchid: 0xa855f7,
@@ -447,9 +447,10 @@ export function makeStarParticle(
  * - 중력 영향 없는 직선 비행, 완벽한 3D 구체 + 영롱한 수정구슬 내부 + 일렁이며 반짝이는 테두리.
  */
 /** `size`: 1 = the basic attack; the giant one floats slowly, so it trails less and swells before it bursts. */
-/** `tail`: false for a ball that does not fly straight and brings a tail of its own */
-export function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size = 1, tail = true): VfxEffect {
+/** `dye`: other colours for a ball that also brings a tail of its own, as it does not fly straight */
+export function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size = 1, dye?: { deep: number; mid: number; milky: number; rim: number }): VfxEffect {
   const root = new THREE.Group();
+  const tail = !dye;
   root.position.set(ev.x, -ev.y, 0);
   const dir = Math.sign(ev.vx) || 1;
   const life = Math.max(0.12, ev.life);
@@ -476,9 +477,9 @@ export function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 1 },
-      uDeep: colUniform(MAGE_COLORS.deepPlum),
-      uMid: colUniform(MAGE_COLORS.amethyst),
-      uMilky: colUniform(MAGE_COLORS.milkyPink),
+      uDeep: colUniform(dye?.deep ?? MAGE_COLORS.deepPlum),
+      uMid: colUniform(dye?.mid ?? MAGE_COLORS.amethyst),
+      uMilky: colUniform(dye?.milky ?? MAGE_COLORS.milkyPink),
       uSky: colUniform(MAGE_COLORS.skyBlue),
       uGold: colUniform(MAGE_COLORS.warmYellow),
     },
@@ -497,7 +498,7 @@ export function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>
     ORB_RIM_FS,
     {
       uPurple: colUniform(MAGE_COLORS.amethyst),
-      uLavender: colUniform(MAGE_COLORS.lavender),
+      uLavender: colUniform(dye?.rim ?? MAGE_COLORS.lavender),
       uSky: colUniform(MAGE_COLORS.skyBlue),
       uGold: colUniform(MAGE_COLORS.warmYellow),
     },

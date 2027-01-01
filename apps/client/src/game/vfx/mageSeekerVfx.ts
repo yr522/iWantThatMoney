@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
-import { magicBallExpire, magicBallImpact, magicBallShot, makeStarParticle, SPARKLE_PALETTE } from './mageVfx';
+import { SEEKER_BALL_SCALE } from '../basicAttack';
+import { MAGE_COLORS, magicBallExpire, magicBallImpact, magicBallShot, makeStarParticle, SPARKLE_PALETTE } from './mageVfx';
 import type { VfxContext, VfxEffect } from './witchVfx';
 
 /**
- * 마법사, last of the basic combo, 3D room only: the glass ball again, with two small stars circling it and a ribbon of
+ * 마법사, last of the basic combo, 3D room only: the glass ball again, bigger and sky blue, with two small stars circling it and a ribbon of
  * light that stays in the air where it has flown, so that its bend after an enemy can be seen.
  */
 
@@ -12,7 +13,8 @@ const { clamp, smoothstep } = THREE.MathUtils;
 const POINTS = 30;
 /** seconds of flight the ribbon keeps */
 const KEEP = 0.34;
-const WIDTH = 19;
+const WIDTH = 19 * SEEKER_BALL_SCALE;
+const DYE = { deep: MAGE_COLORS.skyBlue, mid: MAGE_COLORS.skyBlue, milky: MAGE_COLORS.milkyPink, rim: MAGE_COLORS.skyBlue };
 
 const RIBBON_VS = /* glsl */ `
   attribute vec3 way;
@@ -35,9 +37,9 @@ const RIBBON_FS = /* glsl */ `
     float u = vUv.x, v = abs(vUv.y*2.-1.);
     float soft = pow(1.-v,1.6);
     float core = 1.-smoothstep(.0,.34,v);
-    vec3 color = mix(vec3(.10,.36,1.),vec3(.52,.16,1.),smoothstep(.05,.7,u));
+    vec3 color = mix(vec3(.45,.14,1.),vec3(.04,.51,.94),smoothstep(.05,.7,u));
     color = mix(color,vec3(1.,.96,1.),core*(.35+.6*u));
-    gl_FragColor = vec4(color,(soft*.55+core*.7)*pow(u,1.3)*light);
+    gl_FragColor = vec4(color,(soft*.55+core*.7)*pow(u,1.3)*(1.-smoothstep(.87,.93,u))*light); // not inside the glass
   }
 `;
 
@@ -65,8 +67,9 @@ function ribbon() {
 }
 
 function seekerBall(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxEffect {
-  const ball = magicBallShot(ev, 1, false);
+  const ball = magicBallShot(ev, 1, DYE);
   const { root } = ball;
+  const [orb] = root.children;
   const trail = ribbon();
   root.add(trail.mesh);
   const moons = [0, 1].map((i) => makeStarParticle(root, i ? 15 : 18, SPARKLE_PALETTE[i ? 3 : 1], i * 2.1, { order: 6, viewZ: 4 }));
@@ -87,10 +90,11 @@ function seekerBall(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>): VfxEffe
     duration: ball.duration,
     update(t, dt) {
       ball.update(t, dt);
+      orb.scale.multiplyScalar(SEEKER_BALL_SCALE);
       const turn = t * 9;
       moons.forEach((m, i) => {
         const a = turn + i * Math.PI;
-        m.position.set(Math.cos(a) * 25, Math.sin(a) * 9, Math.sin(a) * 23);
+        m.position.set(Math.cos(a) * 30, Math.sin(a) * 11, Math.sin(a) * 28);
         m.material.uniforms.uTime.value = t;
         m.material.uniforms.uOpacity.value = smoothstep(t, 0.04, 0.14);
       });

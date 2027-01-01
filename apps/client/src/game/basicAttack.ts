@@ -1,4 +1,5 @@
 import { STARTER_CLASSES, type ClassSkillDef, type SkillVfxId, type StarterClassId } from '@moratorium/shared';
+import { KNIGHT_COMBO, KNIGHT_COMBO_RESET_SEC } from './knight/knightSkills';
 
 /** Shared by the basic attack's hit queue and the descending mesh. */
 export const CROSS_IMPACT_SEC = 0.5;
@@ -69,8 +70,15 @@ export const ARCHER_DOUBLE_SEC = 0.06;
 
 /** How many basic attacks make a combo; the last one is `basicFinisherDef`. The knight's combo is in the knight's kit. */
 export const BASIC_COMBO_HITS: Partial<Record<StarterClassId, number>> = { mage: 3, archer: 4 };
-/** Without an attack for this long, the combo starts over (the next one is ready after 0.75). */
-export const BASIC_COMBO_RESET_SEC = 1.15;
+/** Until the next attack: cupid keeps the knight's beat, the witch is a touch slower. The last one leaves the same pause as the knight's heavy cut. */
+export const BASIC_COMBO_WAIT_SEC: Partial<Record<StarterClassId, { quick: number; last: number }>> = {
+  archer: { quick: KNIGHT_COMBO[0].cooldownSec, last: KNIGHT_COMBO[2].cooldownSec },
+  mage: { quick: 0.4, last: KNIGHT_COMBO[2].cooldownSec },
+};
+/** Without an attack for this long, the combo starts over, as the knight's does. */
+export const BASIC_COMBO_RESET_SEC = KNIGHT_COMBO_RESET_SEC;
+/** 마법사, last of the combo: how much bigger the orb is, to look at and to touch. */
+export const SEEKER_BALL_SCALE = 1.2;
 
 export function basicFinisherDef(classId: StarterClassId): ClassSkillDef | null {
   const basic = basicAttackDef(classId);

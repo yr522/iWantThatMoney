@@ -667,7 +667,16 @@ export class Practice3DScene implements PracticeSceneController {
       this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
       this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
     }
-    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const) : []) {
+    if (this.knight) {
+      this.vfx3d.prepare();
+      this.vfx3d.warmUp({ kind: 'impact', vfxId: 'knight_stage', x: ORIGIN_X, y: ORIGIN_Z });
+    }
+    const heavyCasts = this.archerMove
+      ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const)
+      : this.knight
+        ? (['knight_slash', 'knight_first_light', 'knight_parry', 'knight_parry_hit', 'knight_slide', 'knight_horizon', 'knight_sunrise'] as const)
+        : [];
+    for (const vfxId of heavyCasts) {
       this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
     }
 

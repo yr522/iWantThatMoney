@@ -3,21 +3,25 @@ import { describe, it } from 'node:test';
 import { assistedEnemy, EightWay, SLANT_KEEP_SEC, snapEightWay } from '../src/game/eightWay.ts';
 
 describe('Aim assist of a thin shot', () => {
-  const at = (deg: number, dist: number, bodyRadius = 10) => ({
-    along: Math.cos((deg * Math.PI) / 180) * dist,
-    side: Math.sin((deg * Math.PI) / 180) * dist,
-    bodyRadius,
+  const at = (along: number, side: number, bodyRadius = 16) => ({ along, side, bodyRadius });
+
+  it('bends to the nearest enemy right beside the line, on either side', () => {
+    const near = at(200, -40);
+    assert.equal(assistedEnemy([at(300, 40), near], 400), near);
   });
 
-  it('bends to the nearest enemy ahead, on either side', () => {
-    const near = at(-25, 200);
-    assert.equal(assistedEnemy([at(0, 300), near], 400), near);
+  it('reaches no further to the side at a distance than close by', () => {
+    assert.equal(assistedEnemy([at(150, 50)], 400), null);
+    assert.equal(assistedEnemy([at(380, 50)], 400), null);
+    assert.ok(assistedEnemy([at(380, 44)], 400));
   });
 
-  it('leaves alone what is beside, behind or out of reach', () => {
-    assert.equal(assistedEnemy([at(50, 200), at(180, 100), at(0, 420)], 400), null);
-    const wide = at(36, 200, 40);
-    assert.equal(assistedEnemy([wide], 400), wide);
+  it('flies straight when somebody stands on the line', () => {
+    assert.equal(assistedEnemy([at(300, 10), at(200, 40)], 400), null);
+  });
+
+  it('leaves alone what is at the side, behind or out of reach', () => {
+    assert.equal(assistedEnemy([at(50, 40), at(-100, 0), at(430, 40)], 400), null);
   });
 });
 

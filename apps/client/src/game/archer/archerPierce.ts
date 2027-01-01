@@ -18,7 +18,7 @@ export const ARCHER_PIERCE_SKILL: ClassSkillDef = {
   name: '심장 관통',
   description: '빛의 날개 활이 나타나 시위가 당겨집니다. 커다란 금빛 화살 한 발이 지나는 길의 모든 적을 꿰뚫습니다(×6). 화살이 떠날 때까지 움직일 수 없습니다.',
   mpCost: 34,
-  cooldownSec: 11,
+  cooldownSec: 60,
   powerMultiplier: 6,
   range: PIERCE.range,
   kind: 'projectile',

@@ -29,7 +29,7 @@ export const ARCHER_CHARM: ClassSkillDef = {
   name: '매혹의 화살',
   description: `활을 잠시 당겼다가 매혹의 화살을 쏩니다. 도착한 곳에 하트가 나타나 ${CHARM.sec}초 동안 머뭅니다. 구역 안의 적은 매혹되어 하트만 공격합니다. 하트의 체력은 내 최대 체력의 ${CHARM.hpMult * 100}%입니다(소수점 올림).`,
   mpCost: 20,
-  cooldownSec: 12,
+  cooldownSec: 25,
   powerMultiplier: 0,
   range: 380,
   kind: 'zone',

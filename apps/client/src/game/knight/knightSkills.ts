@@ -19,14 +19,14 @@ export interface KnightSwing {
 
 /** Left click: two quick cuts, then a heavy downward one that fills the gauge when it lands. */
 export const KNIGHT_COMBO: readonly KnightSwing[] = [
-  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.55, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
-  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.55, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
-  { powerMultiplier: 2.0, hitDelaySec: 0.16, cooldownSec: 1.05, hitbox: { shape: 'box', rangeX: 172, minX: -10, halfZ: 48 } },
+  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.42, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
+  { powerMultiplier: 1.2, hitDelaySec: 0.07, cooldownSec: 0.42, hitbox: { shape: 'box', rangeX: 150, minX: -20, halfZ: 64 } },
+  { powerMultiplier: 2.0, hitDelaySec: 0.16, cooldownSec: 0.8, hitbox: { shape: 'box', rangeX: 172, minX: -10, halfZ: 48 } },
 ];
 /** Without a swing for this long, the combo starts over. */
 export const KNIGHT_COMBO_RESET_SEC = 1.7;
 
-export const KNIGHT_GAUGE_GAIN = { finisher: 20, skill: 10, parry: 30 } as const;
+export const KNIGHT_GAUGE_GAIN = { finisher: 5, skill: 5, parry: 20 } as const;
 
 /** Stands for the left click where a skill is asked for (its range decides how far the lock-on reaches). */
 export const KNIGHT_BASIC: ClassSkillDef = {
@@ -50,7 +50,7 @@ export const KNIGHT_FIRST_LIGHT: ClassSkillDef = {
   name: '첫빛 베기',
   description: '앞을 넓게 쓸어 베어 피해를 줍니다(×2.4). 쓰면 여명 게이지가 찹니다.',
   mpCost: 14,
-  cooldownSec: 5,
+  cooldownSec: 10,
   powerMultiplier: 2.4,
   range: 195,
   kind: 'burst_aoe',
@@ -70,7 +70,7 @@ export const KNIGHT_PARRY: ClassSkillDef = {
   name: '패링',
   description: '0.5초간 방패를 세웁니다. 그 사이 들어온 공격을 튕겨내 피해를 받지 않고, 공격한 적에게 ×2.4 피해와 기절 1.2초를 줍니다. 성공하면 여명 게이지가 크게 찹니다.',
   mpCost: 10,
-  cooldownSec: 6,
+  cooldownSec: 25,
   powerMultiplier: 2.4,
   range: 120,
   kind: 'counter',
@@ -104,7 +104,7 @@ export const KNIGHT_HORIZON: ClassSkillDef = {
   name: '지평선 가르기',
   description: '모은 여명 게이지를 써서 앞으로 길게 가릅니다. 월야면 ×2.0, 여명이면 더 길고 넓게 솟구친 빛이 세 번 연달아 터져 모두 ×5.0 피해를 줍니다.',
   mpCost: 18,
-  cooldownSec: 3,
+  cooldownSec: 20,
   powerMultiplier: 2.0,
   range: 270,
   kind: 'burst_aoe',
@@ -135,7 +135,7 @@ export const KNIGHT_SUNRISE: ClassSkillDef = {
   name: '해돋이',
   description: '주변을 밤으로 덮고 해를 띄웁니다. 해가 뜨는 동안 다섯 번(각 ×0.5), 다 뜬 뒤 크게 한 번(×4.5) 피해를 줍니다. 여명 게이지가 가득 차고 지평선 가르기를 바로 다시 쓸 수 있습니다.',
   mpCost: 38,
-  cooldownSec: 14,
+  cooldownSec: 60,
   powerMultiplier: 4.5,
   range: KNIGHT_SUNRISE_RADIUS,
   kind: 'nova',

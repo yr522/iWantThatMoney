@@ -21,7 +21,7 @@ import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
-import { remakePracticeSlotSkill } from './remakeSkills';
+import { practiceCooldownSec, remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
 import { RAIN } from './archer/archerRain';
@@ -119,7 +119,7 @@ const SWAP_SLOT = 4;
 /** Every skill is open in the practice room. */
 const PRACTICE_LEVEL = 99;
 const SLASH_SEC = 0.16;
-const BASIC_COOLDOWN_SEC = 0.9;
+const BASIC_COOLDOWN_SEC = 0.75;
 /** Cast-to-cast interval, independent of the cross descent and impact timing. */
 const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
@@ -1457,7 +1457,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.spawnFloating(this.playerX, this.playerY, 2.5, '사거리 안에 대상 없음', '#E2E8F0', 13);
       return;
     }
-    this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
+    this.cooldowns[index] = this.noCooldown ? 0.15 : practiceCooldownSec(def);
     this.attackAnim = 0.25;
     if (def.fx?.rootSec) this.attackAnim = this.heldStill = def.fx.rootSec;
     this.lastSkillName = def.name;
@@ -1513,7 +1513,7 @@ export class Practice3DScene implements PracticeSceneController {
     if (leap) move.leap(this.slideAim(move.way)); // the keys first, or else on along the slide
     else {
       move.slide(this.slideAim());
-      this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : def.cooldownSec;
+      this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : practiceCooldownSec(def);
     }
     const invuln = def.fx?.move?.invulnSec;
     if (invuln) this.host.addInvuln(invuln);
@@ -1642,7 +1642,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  /** Without a mouse the thin basic shots of the witch and cupid bend to an enemy ahead; they do not follow it. */
+  /** Without a mouse the thin basic shots of the witch and cupid bend to an enemy right beside their line; they do not follow it. */
   private assistedAim(def: ClassSkillDef): { x: number; y: number } | null {
     if (!this.keyboard || !def.fx?.projectiles) return null;
     const from = { x: this.playerX, y: this.playerY };

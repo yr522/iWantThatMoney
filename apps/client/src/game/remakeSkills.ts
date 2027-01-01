@@ -18,7 +18,7 @@ export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
   description:
     '작은 마법 물약병을 포물선으로 던집니다. 착탄 즉시 반짝이는 실험실 연기가 중간 범위로 뭉게뭉게 솟아오르며(×1.55), 같은 색 계열의 약병 물 웅덩이가 바닥에 고입니다.',
   mpCost: 16,
-  cooldownSec: 5.0,
+  cooldownSec: 25,
   powerMultiplier: 1.55,
   range: 340,
   kind: 'burst_aoe',
@@ -60,7 +60,7 @@ export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
   description:
     '바라보는 방향에 마법진을 띄우고 분필로 별을 그립니다. 다 그리면 별과 나비와 빛줄기가 뒤섞여 앞으로 쏟아져 6번 피해를 줍니다(총 ×2.0). 꾹 누르고 있으면 최대 4초까지 계속 쏟아집니다(0.2초마다 ×0.12).',
   mpCost: 22,
-  cooldownSec: 5.5,
+  cooldownSec: 20,
   powerMultiplier: 2.0,
   range: 260,
   kind: 'burst_aoe',
@@ -88,7 +88,7 @@ export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
   description:
     '커다란 매직 볼이 바라보는 방향으로 3초 동안 천천히 나아갑니다. 닿아 있는 모든 적을 0.5초마다 때리고(×0.35) 맞혀도 사라지지 않으며, 시간이 다 되면 터져 주변에 피해를 줍니다(×0.7).',
   mpCost: 24,
-  cooldownSec: 7,
+  cooldownSec: 10,
   powerMultiplier: 0.35,
   // it starts 30 ahead of her
   range: 30 + GIANT_BALL_SPEED * GIANT_BALL_SEC,
@@ -112,7 +112,7 @@ export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
   description:
     '바닥에 꽃 모양 스테인드글라스가 나타납니다. 꽃잎마다 빛 기둥이 솟아 함께 돌며 범위 안의 적을 공격하고(×0.2씩 4번), 잠시 뒤 기둥이 굵어지며 4초 동안 더 세게 공격합니다(×0.35씩 8번). 총 ×3.60.',
   mpCost: 38,
-  cooldownSec: 12,
+  cooldownSec: 60,
   powerMultiplier: 3.6,
   range: 320,
   kind: 'zone',
@@ -155,7 +155,7 @@ export const PRIEST_SPIRIT_REND_SKILL: ClassSkillDef = {
   name: '사령 할퀴기',
   description: '손목부터 붕대가 풀린 사령의 손이 떠올라 바로 앞의 좁은 범위를 한 번 할큅니다(×1.3). 저울이 악령 쪽으로 기웁니다.',
   mpCost: 12,
-  cooldownSec: 3.5,
+  cooldownSec: 10,
   powerMultiplier: 1.3,
   range: 135,
   kind: 'burst_aoe',
@@ -197,7 +197,7 @@ export const PRIEST_SOUL_JUDGMENT_SKILL: ClassSkillDef = {
   description:
     '바닥이 눈처럼 찢어지고 거대한 사령의 손이 기어 나옵니다. 손은 틈의 가장자리를 붙잡고(×0.4) 주먹으로 내려친 뒤(×0.7), 떨어지는 날개 달린 십자가에 퇴마됩니다(×1.8). 총 ×2.9. 악령과 신성을 함께 써서 저울을 움직이지 않습니다.',
   mpCost: 38,
-  cooldownSec: 13,
+  cooldownSec: 60,
   powerMultiplier: 2.9,
   range: 300,
   kind: 'zone',
@@ -229,7 +229,7 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
   name: '빛의 성역',
   description: '발밑에 6초 동안 빛의 마법진을 내립니다. 그 위에 있는 나와 파티원은 1초마다 체력을 회복하고(공격력의 15%씩 6번, 소수점 올림), 위에 선 플레이어의 피해가 20% 늘어납니다. 저울이 성스러움 쪽으로 기웁니다.',
   mpCost: 22,
-  cooldownSec: 14,
+  cooldownSec: 25,
   powerMultiplier: 0,
   range: 150,
   kind: 'zone',
@@ -244,13 +244,13 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
   },
 };
 
-/** The priest's Space: it only moves. Distance, invulnerability, cooldown and MP are those of 붕대 결박, which it replaces. */
+/** The priest's Space: it only moves. Distance, invulnerability and MP are those of 붕대 결박, which it replaces. */
 export const PRIEST_LIGHT_STEP_SKILL: ClassSkillDef = {
   id: 'priest_light_step',
   name: '빛의 발걸음',
   description: '빛이 되어 140만큼 순간이동합니다(무적 0.25초). 움직이는 방향으로 가고, 서 있으면 가장 가까운 적의 반대쪽으로 갑니다.',
   mpCost: 12,
-  cooldownSec: 8,
+  cooldownSec: 5,
   powerMultiplier: 0,
   range: 140,
   kind: 'reposition',
@@ -267,6 +267,16 @@ const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkill
   archer: [ARCHER_CHARM, ARCHER_VOLLEY_SKILL, ARCHER_PIERCE_SKILL, ARCHER_RAIN_SKILL, ARCHER_SLIDE, ARCHER_LEAP],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
+
+/** Cooldowns in the practice room of skills it shares with hunt and raid, which keep their own. */
+const PRACTICE_COOLDOWN_SEC: Readonly<Record<string, number>> = {
+  healer_w: 20, // 악령의 손아귀
+  mage_a: 5, // 나비 흩어짐
+};
+
+export function practiceCooldownSec(def: ClassSkillDef): number {
+  return PRACTICE_COOLDOWN_SEC[def.id] ?? def.cooldownSec;
+}
 
 /** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 3 = Space, 4 = F, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {

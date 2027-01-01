@@ -10,8 +10,8 @@ export function snapEightWay(x: number, y: number): { x: number; y: number } | n
   return { x: Math.round(Math.cos(step)), y: Math.round(Math.sin(step)) };
 }
 
-/** A thin shot leaves the way the player looks by up to this much to meet an enemy. */
-export const AIM_ASSIST_DEG = 30;
+/** How far beside the line of a thin shot an enemy's body may stand for the shot to bend to it. */
+export const AIM_ASSIST_SIDE = 30;
 
 /** An enemy as seen along the way looked: `along` ahead, `side` to either side, on the floor. */
 export interface SeenEnemy {
@@ -20,15 +20,17 @@ export interface SeenEnemy {
   bodyRadius: number;
 }
 
-/** Whom a thin shot bends to: the nearest enemy in reach whose body touches the cone ahead. */
+/**
+ * Whom a thin shot bends to: the nearest enemy right beside its straight line, the same width near and far.
+ * Null when somebody already stands on the line (it flies straight to them) or nobody is beside it.
+ */
 export function assistedEnemy<T extends SeenEnemy>(enemies: readonly T[], range: number): T | null {
-  const dist = (e: SeenEnemy) => Math.hypot(e.along, e.side);
-  return enemies
-    .filter((e) => {
-      const off = Math.atan2(Math.abs(e.side), e.along) - Math.asin(Math.min(1, e.bodyRadius / Math.max(1, dist(e))));
-      return dist(e) <= range + e.bodyRadius && off <= (AIM_ASSIST_DEG * Math.PI) / 180;
-    })
-    .reduce<T | null>((a, b) => (!a || dist(b) < dist(a) ? b : a), null);
+  const ahead = enemies.filter((e) => e.along > 0 && Math.hypot(e.along, e.side) <= range + e.bodyRadius);
+  if (ahead.some((e) => Math.abs(e.side) <= e.bodyRadius)) return null;
+  return ahead
+    // one almost at the player's side would turn the shot too sharply
+    .filter((e) => Math.abs(e.side) <= e.bodyRadius + AIM_ASSIST_SIDE && e.along >= Math.abs(e.side) * 2)
+    .reduce<T | null>((a, b) => (!a || b.along < a.along ? b : a), null);
 }
 
 /**

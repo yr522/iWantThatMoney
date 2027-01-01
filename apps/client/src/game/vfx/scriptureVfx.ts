@@ -4,18 +4,20 @@ import { lightMaterial } from './holyGround';
 import type { VfxEffect } from './witchVfx';
 
 /**
- * 성직자 F 「성서의 기도」, 3D room only: a thick scripture floats up over the priest, its pages turned a little to the sky,
- * and breathes out a round light as it opens; its leaves turn and it closes. Short and small, as the heal is. It goes along
- * with the priest.
+ * 성직자 F 「성서의 기도」, 3D room only: a full golden nimbus, as behind the head of a saint in an icon, rises behind the
+ * priest and blazes, while a scripture floats up over it, opens to the sky and turns its leaves. Short and small, as the heal
+ * is. It goes along with the priest.
  * Units are combat px around the feet; +Y up.
  */
 
-const SECONDS = 1.4;
-const RISE_SEC = 0.7;
-const OPEN = { from: 0.1, to: 0.42 };
-const CLOSE = { from: 1.04, to: 1.34 };
+const SECONDS = 1.3;
+const RISE_SEC = 0.55;
+const OPEN = { from: 0.08, to: 0.36 };
+const CLOSE = { from: 0.94, to: 1.22 };
 /** `lean` < 0: the pages look up. */
-const BOOK = { up: 158, rise: 58, width: 35, height: 47, lean: -0.78 };
+const BOOK = { up: 160, rise: 44, width: 29, height: 39, lean: -0.78 };
+/** `up`: the middle of the head. `blaze`: how far its light reaches, in radii. */
+const NIMBUS = { up: 74, rise: 46, radius: 37, blaze: 3.4, riseSec: 0.34, from: 1.0, to: 1.22 };
 const { clamp, smoothstep } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
@@ -115,34 +117,32 @@ const BOOK_FS = /* glsl */ `
   }
 `;
 
-/** The round light the book gives off: it swells out of the opening pages, then a softer one stays around the book. */
-const ORB = 360;
-const ORB_FS = /* glsl */ `
-  uniform float swell, halo;
+/** The nimbus: a hard-edged disc of gold with a white-hot rim, fine rays engraved in it, and a blaze around. */
+const NIMBUS_FS = /* glsl */ `
+  uniform float blaze;
   varying vec2 vUv;
   void main() {
-    float r = length(vUv*2.-1.);
-    float at = .14+.84*swell;
-    // white far out, gold only towards the rim; it goes by thinning from the middle of its life on
-    float burst = pow(1.-smoothstep(at*.22,at,r),1.25)*(1.-smoothstep(.45,1.,swell));
-    float rest = exp(-r*r*17.)*.55*halo;
-    float a = clamp(max(burst*step(.001,swell),rest)*(1.-smoothstep(.85,1.,r)),0.,1.);
-    // a wide soft edge of pale gold looks green over the blue room, so this one stays warmer
-    vec3 c = mix(vec3(1.,.40,.10),vec3(1.,.66,.34),smoothstep(.1,.6,a));
-    gl_FragColor = vec4(mix(c,vec3(1.),smoothstep(.55,.95,a)),a);
-  }
-`;
-
-/** Light that falls from the pages, behind the priest. */
-const FALL_FS = /* glsl */ `
-  uniform float power, reach;
-  varying vec2 vUv;
-  void main() {
-    float half_ = mix(.95,.50,vUv.y);
-    float x = abs(vUv.x*2.-1.)/half_;
-    float down = smoothstep(1.-reach-.12,1.-reach,vUv.y);
-    float amount = (1.-smoothstep(.1,1.,x))*down*smoothstep(0.,.12,vUv.y)*(1.-smoothstep(.90,1.,vUv.y));
-    gl_FragColor = lightOf(amount*.42*power);
+    vec2 p = (vUv*2.-1.)*${NIMBUS.blaze.toFixed(2)};
+    float r = length(p), aa = fwidth(r);
+    float disc = 1.-smoothstep(1.-aa,1.+aa,r);
+    // deeper than it should look: the glow of the whole picture comes on top
+    vec3 gold = mix(vec3(.88,.66,.22),vec3(.70,.335,.012),smoothstep(.20,.92,r));
+    // engraved: long rays that end in a point, a short one between each two, and a fine ring around them
+    float turn = abs(fract(atan(p.y,p.x)*${(12 / (Math.PI * 2)).toFixed(5)})-.5);
+    float u = (r-.34)/.50, v = (r-.34)/.34;
+    float wide = max((.15*(1.-u)-turn)*step(0.,u), (.13*(1.-v)-(.5-turn))*step(0.,v))*r;
+    float ta = .8*aa;
+    float cutIn = max(smoothstep(-ta,ta,wide), 1.-smoothstep(.007,.007+aa,abs(r-.875)));
+    gold = mix(gold,vec3(.46,.165,.003),cutIn*.72);
+    float rim = smoothstep(.935-aa,.935+aa,r);
+    vec3 face = mix(gold,vec3(1.,.985,.93),rim);
+    face = mix(face,vec3(1.,.86,.52),.5*max(0.,blaze-.85));
+    // the blaze is strongest right at the rim and falls off fast, so that the edge stays clear
+    float far = max(r-1.,0.);
+    float light = clamp((.80*exp(-far*5.5)+.42*exp(-far*1.5))*blaze,0.,1.)*(1.-smoothstep(${(NIMBUS.blaze * 0.7).toFixed(2)},${NIMBUS.blaze.toFixed(2)},r));
+    vec3 fire = mix(vec3(1.,.36,.05),vec3(1.,.66,.24),smoothstep(.08,.6,light));
+    fire = mix(fire,vec3(1.,.97,.88),smoothstep(.70,1.1,light));
+    gl_FragColor = vec4(mix(fire,face,disc),max(disc,light));
   }
 `;
 
@@ -163,13 +163,8 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
   const book = add(bookGeometry(), new THREE.ShaderMaterial({ uniforms: { open, leaf, glow }, vertexShader: BOOK_VS, fragmentShader: BOOK_FS, side: THREE.DoubleSide, transparent: true }), 3);
   book.material.userData.graspDepth = true; // its pages hide one another
 
-  const swell = { value: 0 }, halo = { value: 0 };
-  const orb = add(new THREE.PlaneGeometry(), lightMaterial(ORB_FS, { swell, halo }), 2);
-  orb.scale.setScalar(ORB);
-  const power = { value: 0 }, reach = { value: 0 };
-  const fall = add(new THREE.PlaneGeometry(), lightMaterial(FALL_FS, { power, reach }), 1);
-  fall.scale.set(104, BOOK.up - 8, 1);
-  fall.position.set(0, (BOOK.up - 8) / 2, -7);
+  const blaze = { value: 0 };
+  const nimbus = add(new THREE.PlaneGeometry(), lightMaterial(NIMBUS_FS, { blaze }), 1);
 
   return {
     root,
@@ -189,14 +184,15 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
       book.rotation.set(BOOK.lean, Math.sin(t * 2.2) * 0.07, 0);
       book.visible = t < CLOSE.to;
 
-      swell.value = 1 - (1 - clamp((t - 0.12) / 0.75, 0, 1)) ** 2;
-      halo.value = glow.value;
-      orb.position.set(0, up, -5);
-      orb.visible = swell.value > 0 && (swell.value < 1 || halo.value > 0);
-
-      reach.value = easeOut((t - 0.42) / 0.3) * 1.15;
-      power.value = 0.75 * smoothstep(t, 0.4, 0.6) * (1 - smoothstep(t, 0.8, CLOSE.to));
-      fall.visible = power.value > 0;
+      // it comes up from behind the shoulders, a little too far, and blazes as it arrives
+      const k = clamp(t / NIMBUS.riseSec, 0, 1) - 1;
+      const come = 1 + 2.4 * k ** 3 + 1.4 * k ** 2;
+      const go = clamp((t - NIMBUS.from) / (NIMBUS.to - NIMBUS.from), 0, 1) ** 2;
+      nimbus.position.set(0, NIMBUS.up - NIMBUS.rise * (1 - come) - 10 * go, -6);
+      nimbus.scale.setScalar(Math.max(0.001, NIMBUS.radius * 2 * NIMBUS.blaze * Math.min(1.1, 0.45 + 0.55 * come) * (1 - go)));
+      nimbus.scale.y *= 1.1; // seen from a little above
+      nimbus.visible = go < 1;
+      blaze.value = smoothstep(t, 0.04, 0.26) * (0.8 + 0.75 * (1 - smoothstep(t, 0.26, 0.7)) + 0.04 * Math.sin(t * 17));
     },
   };
 }

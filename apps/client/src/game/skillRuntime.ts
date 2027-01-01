@@ -110,6 +110,8 @@ export interface SkillProjectileOpts {
   onHit?: (target: SkillTarget) => void;
   /** size on the floor, where the host's own is not meant */
   radius?: number;
+  /** a wide shot: how far to either side of its line it strikes, on the floor */
+  halfWidth?: number;
   /** hits do not end it, nor do walls: it strikes whoever it touches again this often */
   rehitSec?: number;
   /** called when its time is up, whether it hit or not */
@@ -909,6 +911,7 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
     life,
     ...(pr?.pierce ? { pierce: true } : {}),
     ...(pr?.radius ? { radius: pr.radius } : {}),
+    ...(pr?.halfWidth ? { halfWidth: pr.halfWidth } : {}),
     ...(pr?.rehitSec ? { rehitSec: pr.rehitSec } : {}),
     ...(drawn ? { vfxId, vfxTag } : {}),
     onHit: (tg) => {
@@ -942,6 +945,10 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
     },
   });
   if (index > 0) audioManager.playMagic();
+  else if (pr?.shake) {
+    host.fx.shake(pr.shake);
+    audioManager.playSlash();
+  }
 }
 
 /** Hitbox kinds (burst_aoe / nova with `def.hitbox`): first pulse now, the rest queued on the cast ground. */

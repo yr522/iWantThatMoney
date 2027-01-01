@@ -13,6 +13,8 @@ export type Glow = readonly [from: string, to: string];
 export const DAWN: Glow = ['1.,.50,.22', '1.,.30,.47'];
 /** red to pink: what charms */
 export const ROSE: Glow = ['1.,.045,.13', '1.,.20,.40'];
+/** amber to gold: the archer's greatest shot */
+export const GOLD: Glow = ['1.,.37,.045', '1.,.60,.15'];
 
 const colours = ([from, to]: Glow) => /* glsl */ `
   const vec3 FROM = vec3(${from});

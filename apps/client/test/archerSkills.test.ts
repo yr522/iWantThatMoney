@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ARCHER_CHARM, ArcherCharm, CHARM, type CharmEnemy, type CharmHeart, type CharmWorld } from '../src/game/archer/archerCharm';
+import { ARCHER_PIERCE_SKILL, PIERCE } from '../src/game/archer/archerPierce';
 import { ARCHER_RAIN_SKILL, RAIN } from '../src/game/archer/archerRain';
 import { ARCHER_VOLLEY, ARCHER_VOLLEY_SKILL } from '../src/game/archer/archerVolley';
-import { CrowdControl } from '@moratorium/shared';
+import { CrowdControl, GROUND_DEPTH_RATIO } from '@moratorium/shared';
 import { basicAttackDef } from '../src/game/basicAttack';
 import { getRemakeSkillDef, remakePracticeSlotSkill } from '../src/game/remakeSkills';
+import { skillAimArea } from '../src/game/skillAimArea';
 import { castSkill, SkillRuntime, type SkillHost, type SkillVfxEvent } from '../src/game/skillRuntime';
 
 const DT = 1 / 60;
@@ -189,7 +191,47 @@ describe('궁수 F', () => {
   });
 });
 
-it('궁수 Q, E and F sit on their keys', () => {
+describe('궁수 C', () => {
+  it('shoots one arrow that goes through everyone, once the bow is drawn', () => {
+    const shots: Array<{ at: number; dmg: number; opts: Record<string, unknown> }> = [];
+    const shown: SkillVfxEvent[] = [];
+    let time = 0;
+    const host = {
+      atk: 100,
+      maxHp: 1000,
+      arenaW: 1000,
+      tuning: {},
+      player: () => ({ x: 200, y: 400, facing: 1, aim: { x: 1, y: 0 } }),
+      targets: () => [],
+      spawnProjectile: (_x: number, _y: number, _vx: number, _vy: number, dmg: number, _color: number, opts: Record<string, unknown>) => shots.push({ at: time, dmg, opts }),
+      fx: new Proxy({}, { get: (_t, key) => (key === 'castVfx' ? (ev: SkillVfxEvent) => (shown.push(ev), true) : () => undefined) }),
+    } as unknown as SkillHost;
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(ARCHER_PIERCE_SKILL, host, rt);
+    for (; time < 3; time += DT) rt.tick(DT, host);
+    assert.equal(shots.length, 1);
+    assert.ok(Math.abs(shots[0].at - PIERCE.drawSec) < 0.05, `${shots[0].at}`);
+    assert.equal(shots[0].dmg, 600);
+    assert.equal(shots[0].opts.pierce, true);
+    assert.equal(shots[0].opts.halfWidth, PIERCE.halfWidth);
+    assert.deepEqual(shown.map((e) => e.kind), ['cast', 'projectile']);
+    assert.ok(ARCHER_PIERCE_SKILL.fx!.rootSec! >= PIERCE.drawSec);
+  });
+
+  it('strikes wide to the sides, but not behind the archer', () => {
+    const caster = { x: 300, y: 430 };
+    const area = skillAimArea(ARCHER_PIERCE_SKILL, { caster, aim: { x: 1, y: 0 }, shotRadius: 40 })!;
+    const at = (x: number, side: number) => area.hits({ x: caster.x + x, y: caster.y + side / GROUND_DEPTH_RATIO, bodyRadius: 16 });
+    assert.ok(at(300, 90) && at(300, -90));
+    assert.ok(!at(300, 100));
+    assert.ok(!at(-40, 0));
+    assert.ok(at(PIERCE.range + 30, 0) && !at(PIERCE.range + 60, 0));
+  });
+});
+
+it('궁수 Q, E, C and F sit on their keys', () => {
+  assert.equal(remakePracticeSlotSkill('archer', 2), ARCHER_PIERCE_SKILL);
+  assert.equal(getRemakeSkillDef('archer', 'archer_heart_pierce'), ARCHER_PIERCE_SKILL);
   assert.equal(remakePracticeSlotSkill('archer', 4), ARCHER_RAIN_SKILL);
   assert.equal(getRemakeSkillDef('archer', 'archer_rain'), ARCHER_RAIN_SKILL);
   assert.equal(remakePracticeSlotSkill('archer', 0), ARCHER_CHARM);

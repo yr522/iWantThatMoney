@@ -45,6 +45,8 @@ export interface SkillAimInput {
 const BURST_AHEAD = 115;
 const PULL_BOX: SkillHitbox25D = { shape: 'box', rangeX: 0, minX: -20, halfZ: 95 };
 const SHOT_START = 30;
+/** how far before and behind itself a wide shot strikes */
+export const WIDE_SHOT_HALF_LENGTH = 24;
 
 /** Skills whose direction or place the player picks. The others (heal, shield, counter, self zone, movement) fire on press. */
 export function isAimedSkill(def: ClassSkillDef): boolean {
@@ -97,11 +99,13 @@ export function skillAimArea(def: ClassSkillDef, { caster, aim, place = caster, 
   }
   if (def.kind === 'projectile') {
     const reach = def.hitbox?.rangeX ?? def.range;
-    const radius = def.fx?.projectiles?.radius ?? shotRadius;
+    const wide = def.fx?.projectiles?.halfWidth;
+    const radius = wide ?? def.fx?.projectiles?.radius ?? shotRadius;
     const lane: SkillHitbox25D = { shape: 'box', minX: 0, rangeX: reach, halfZ: radius / GROUND_DEPTH_RATIO };
     return box(caster, aim, lane, (t) => {
       const { along, side } = aimedOffset(caster, aim, t);
       const past = along - Math.max(SHOT_START, Math.min(reach, along));
+      if (wide) return Math.abs(past) <= WIDE_SHOT_HALF_LENGTH + t.bodyRadius && Math.abs(side) <= wide + t.bodyRadius;
       return Math.hypot(past, side) <= radius + t.bodyRadius;
     });
   }

@@ -128,6 +128,7 @@ const VS = /* glsl */ `
 
 const FS = /* glsl */ `
   uniform sampler2D feathers;
+  uniform float golden;
   varying vec2 vUv;
   varying float vFace;
   void main() {
@@ -136,13 +137,15 @@ const FS = /* glsl */ `
     float shade = t.r/t.a;
     // thin parts let the gold light through; where it is seen from the side there is more feather to look through
     vec3 c = mix(vec3(.86,.60,.34),vec3(1.),smoothstep(.55,.88,shade)*(.35+.65*smoothstep(.1,.7,t.a)));
+    // made of light: gold where it is thin, white along the middle
+    c = mix(c,mix(vec3(1.,.46,.09),vec3(1.,.88,.66),smoothstep(.35,.85,t.a*shade))*1.5,golden);
     float quill = smoothstep(.93,.99,t.a);
-    gl_FragColor = vec4(c,t.a*mix(mix(.96,.80,vFace),1.,quill));
+    gl_FragColor = vec4(c,min(1.,t.a*(1.+.9*golden))*mix(mix(.96,.80,vFace),1.,max(quill,golden)));
   }
 `;
 
-/** `count` feathers; each is one unit long and as wide as its drawing, its root down. */
-export function featherMesh(count: number): THREE.InstancedMesh {
+/** `count` feathers; each is one unit long and as wide as its drawing, its root down. `golden`: of golden light, not white down. */
+export function featherMesh(count: number, golden = false): THREE.InstancedMesh {
   const geo = new THREE.PlaneGeometry(CELL.w / CELL.h, 1, 4, 10);
   const kind = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) {
@@ -150,7 +153,7 @@ export function featherMesh(count: number): THREE.InstancedMesh {
     kind[i * 2 + 1] = (i % 2 ? -1 : 1) * (0.25 + ((i * 0.37) % 1) * 0.35);
   }
   geo.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 2));
-  const mesh = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ uniforms: { feathers: { value: featherTexture() } }, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, side: THREE.DoubleSide }), count);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({ uniforms: { feathers: { value: featherTexture() }, golden: { value: golden ? 1 : 0 } }, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, side: THREE.DoubleSide }), count);
   geo.addEventListener('dispose', () => mesh.dispose());
   mesh.frustumCulled = false;
   return mesh;

@@ -257,21 +257,22 @@ const HIT_STREAKS: Streak[] = Array.from({ length: 9 }, (_, i) => {
 });
 
 /** What the arrow leaves where it ends: on an enemy the light goes on through, spent in the air it only goes out. */
-function burst(ev: Ev<'impact'> | Ev<'expire'>): VfxEffect {
+export function burst(ev: Ev<'impact'> | Ev<'expire'>, glow: Glow = DAWN, scale = 1): VfxEffect {
   const hit = ev.kind === 'impact';
   const root = new THREE.Group();
   // `expire` is put at its height by the host, `impact` at the feet
   root.position.y = hit ? HEIGHT : 0;
+  root.scale.setScalar(scale);
   const clock = { value: 0 }, white = { value: 0 }, plain = { value: 0 };
   const turned = new THREE.Group();
   if (hit && ev.aim) turned.rotation.y = -Math.atan2(ev.aim.y, ev.aim.x);
   root.add(turned);
   if (hit) {
-    addPart(turned, ringGeometry(HIT_RINGS), glowMaterial(DAWN, RING_VS, RING_FS, { clock, white, heart: { value: 0 } }), 3);
-    addPart(turned, streakGeometry(HIT_STREAKS), glowMaterial(DAWN, STREAK_VS, STREAK_FS, { clock, white: plain }), 4);
+    addPart(turned, ringGeometry(HIT_RINGS), glowMaterial(glow, RING_VS, RING_FS, { clock, white, heart: { value: 0 } }), 3);
+    addPart(turned, streakGeometry(HIT_STREAKS), glowMaterial(glow, STREAK_VS, STREAK_FS, { clock, white: plain }), 4);
   }
   const power = { value: 1 }, size = { value: 20 };
-  addPart(root, new THREE.PlaneGeometry(), glowMaterial(DAWN, FLASH_VS, FLASH_FS, { power, size, before: { value: 30 } }), 5);
+  addPart(root, new THREE.PlaneGeometry(), glowMaterial(glow, FLASH_VS, FLASH_FS, { power, size, before: { value: 30 } }), 5);
   return {
     root,
     duration: 0.32,

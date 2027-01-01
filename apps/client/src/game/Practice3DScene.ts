@@ -5,6 +5,7 @@ import {
   ROAD_BOTTOM_Y,
   ROAD_TOP_Y,
   STARTER_CLASSES,
+  aimedOffset,
   computeCharacterStats,
   resolveLoadoutDefs,
   evaluateFieldCameraPose,
@@ -42,7 +43,7 @@ import {
   type SkillTarget,
   type SkillVfxEvent,
 } from './skillRuntime';
-import { isAimedSkill, skillAimArea, type SkillAimArea } from './skillAimArea';
+import { isAimedSkill, skillAimArea, WIDE_SHOT_HALF_LENGTH, type SkillAimArea } from './skillAimArea';
 import { SkillAimGuide } from './skillAimGuide';
 import { ShaderKeeper } from './shaderKeeper';
 import { lightFromFloor } from './vfx/floorLight';
@@ -113,6 +114,11 @@ const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 const BASIC_STRIKE_RADIUS = 70;
 /** An aimed skill shot touches whatever comes this close on the floor, the same from every side. */
 const SHOT_RADIUS = 40;
+/** the way a shot flies, on the floor */
+const aimOfFlight = (p: { vx: number; groundVy: number }) => {
+  const depth = p.groundVy * Z_STRETCH, speed = Math.hypot(p.vx, depth) || 1;
+  return { x: p.vx / speed, y: depth / speed };
+};
 /** Basic attack projectiles use a tighter contact radius so the orb visually touches the enemy body before bursting. */
 const BASIC_SHOT_RADIUS = 10;
 /** The mouse grabs an enemy within this share of its height on screen. */
@@ -299,6 +305,7 @@ interface Projectile3D {
   dmg: number;
   life: number;
   halfZ: number;
+  halfWidth?: number;
   pierce?: boolean;
   hitIds: Set<string>;
   /** strikes again this often, and nothing but time ends it */
@@ -660,7 +667,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
       this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
     }
-    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_charm', 'archer_slide', 'archer_leap'] as const) : []) {
+    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const) : []) {
       this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
     }
 
@@ -1170,6 +1177,7 @@ export class Practice3DScene implements PracticeSceneController {
       dmg,
       life: opts?.life ?? 0.9,
       halfZ: opts?.halfZ ?? 52,
+      halfWidth: opts?.halfWidth,
       pierce: opts?.pierce,
       hitIds: new Set(),
       rehitSec: opts?.rehitSec,
@@ -2027,8 +2035,10 @@ export class Practice3DScene implements PracticeSceneController {
       for (const d of this.dummies) {
         if (p.rehitSec ? p.life > (p.nextHit.get(d.id) ?? Infinity) : p.hitIds.has(d.id)) continue;
         if ((p.targetId && d.id !== p.targetId)) continue;
-        const touches =
-          p.radius !== undefined
+        const wide = p.halfWidth && aimedOffset({ x: p.x, y: p.groundY }, aimOfFlight(p), d);
+        const touches = wide
+          ? Math.abs(wide.along) <= WIDE_SHOT_HALF_LENGTH + d.bodyRadius && Math.abs(wide.side) <= p.halfWidth! + d.bodyRadius
+          : p.radius !== undefined
             ? Math.hypot(d.x - p.x, (d.y - p.groundY) * Z_STRETCH) <= p.radius + d.bodyRadius
             : Math.abs(d.x - p.x) <= 24 + d.bodyRadius && Math.abs(d.y - p.groundY) <= p.halfZ + d.bodyRadius * 0.7;
         if (touches) {

@@ -355,6 +355,8 @@ export interface SkillFx {
     halfZ?: number;
     /** size of the shot on the floor, where the host's own is not meant */
     radius?: number;
+    /** a wide shot: strikes this far to either side of its line on the floor, but no further ahead or behind than any other */
+    halfWidth?: number;
     /** a slow orb that no hit and no wall ends: it strikes whoever it touches again every `rehitSec` until its time is up */
     rehitSec?: number;
     /** when its time is up it bursts, for ATK x `mult` within `radius` */
@@ -362,6 +364,8 @@ export interface SkillFx {
     staggerSec?: number;
     /** the bow is drawn first: the effect starts at once, the first shot leaves this much later */
     windupSec?: number;
+    /** the ground shakes this strongly as the first shot leaves */
+    shake?: number;
     pierce?: boolean;
     markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
   };
@@ -421,6 +425,7 @@ export type SkillVfxId =
   | 'archer_volley'
   | 'archer_charm'
   | 'archer_rain'
+  | 'archer_pierce'
   | 'archer_slide'
   | 'archer_leap'
   | 'knight_slash'

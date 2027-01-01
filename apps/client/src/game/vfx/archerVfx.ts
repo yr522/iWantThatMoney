@@ -4,6 +4,7 @@ import type { SkillVfxEvent } from '../skillRuntime';
 import { createArcherShot } from './archerShot';
 import { createArrowRain } from './arrowRain';
 import { createCharmEffect } from './charmVfx';
+import { createHeartPierce } from './heartPierce';
 import { slideSkid } from './knightVfx';
 import type { DawnPalette } from './knightVfxParts';
 import type { VfxEffect } from './witchVfx';
@@ -187,6 +188,7 @@ export function createArcherEffect(ev: SkillVfxEvent): VfxEffect | null {
   if ('vfxId' in ev && (ev.vfxId === 'archer_shot' || ev.vfxId === 'archer_volley')) return createArcherShot(ev);
   if ('vfxId' in ev && ev.vfxId === 'archer_charm') return createCharmEffect(ev);
   if ('vfxId' in ev && ev.vfxId === 'archer_rain') return createArrowRain(ev);
+  if ('vfxId' in ev && ev.vfxId === 'archer_pierce') return createHeartPierce(ev);
   if (ev.kind !== 'cast') return null;
   if (ev.vfxId === 'archer_slide') return slide(ev);
   if (ev.vfxId === 'archer_leap') return leap(ev);

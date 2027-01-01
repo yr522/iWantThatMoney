@@ -223,7 +223,7 @@ export const PRIEST_SOUL_JUDGMENT_SKILL: ClassSkillDef = {
 export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
   id: 'priest_holy_ground',
   name: '빛의 성역',
-  description: '발밑에 6초 동안 빛의 마법진을 내립니다. 그 위에 서 있는 플레이어의 피해가 20% 늘어납니다. 저울이 성스러움 쪽으로 기웁니다.',
+  description: '발밑에 6초 동안 빛의 마법진을 내립니다. 그 위에 있는 나와 파티원은 1초마다 체력을 회복하고(공격력의 15%씩 6번, 소수점 올림), 위에 선 플레이어의 피해가 20% 늘어납니다. 저울이 성스러움 쪽으로 기웁니다.',
   mpCost: 22,
   cooldownSec: 14,
   powerMultiplier: 0,
@@ -235,7 +235,7 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
   ai: { when: 'enemiesNear', value: 1, priority: 3 },
   fx: {
     priestSchool: 'scripture',
-    zone: { sec: 6, radius: 150, at: 'self', atkMult: 1.2 },
+    zone: { sec: 6, radius: 150, at: 'self', atkMult: 1.2, healTick: { everySec: 1, mult: 0.15 } },
     vfxId: 'priest_holy_ground',
   },
 };

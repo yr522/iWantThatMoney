@@ -302,6 +302,8 @@ export interface SkillZoneFx {
   strikes?: ReadonlyArray<{ at: number; mult: number; shake?: number }>;
   /** player heal per second (fraction of max HP) while standing inside */
   healPctPerSec?: number;
+  /** every `everySec` from placement, the caster and party members inside get ATK × `mult`, rounded up */
+  healTick?: { everySec: number; mult: number };
   /** damage taken multiplier for the player inside (e.g. 0.8 = −20%) */
   dmgTakenMult?: number;
   /** player damage multiplier inside (e.g. 1.1 = +10%) */

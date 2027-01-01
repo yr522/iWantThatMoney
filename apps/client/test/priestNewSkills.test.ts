@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CrowdControl, isTargetInHitbox25D } from '@moratorium/shared';
 import { PRIEST_SCALE_MAX, PRIEST_SCALE_RULES, PriestScale } from '../src/game/priest/priestScale.ts';
-import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_LIGHT_STEP_SKILL as STEP, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, remakePracticeSlotSkill, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
+import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_LIGHT_STEP_SKILL as STEP, PRIEST_PRAYER_SKILL as PRAYER, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, remakePracticeSlotSkill, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
 import { castSkill, SkillRuntime, type SkillHost, type SkillTarget, type SkillVfxEvent } from '../src/game/skillRuntime.ts';
 
 function setup() {
@@ -82,6 +82,39 @@ describe('빛의 성역 (R)', () => {
     s.run(sec + 0.1);
     assert.equal(s.rt.playerAtkMult(s.me.x, s.me.y), 1);
     assert.equal(s.hits.length, 0);
+  });
+
+  /** the priest, a friend inside, one outside and one in full health */
+  const withParty = (s: ReturnType<typeof setup>, atk: number) => {
+    const got: Record<string, number[]> = { priest: [], near: [], far: [], full: [] };
+    const member = (id: string, x: number, hp: number) => ({ id, hp, maxHp: 9999, at: () => ({ x, y: 430 }), heal: (n: number) => void got[id].push(n) });
+    const party = [member('priest', 500, 1), member('near', 600, 1), member('far', 800, 1), member('full', 450, 9999)];
+    Object.assign(s.host, { atk, party: () => party });
+    return got;
+  };
+
+  it('heals whoever of the party is inside every second, more in all than 성서의 기도 does at once', () => {
+    const s = setup();
+    self(s);
+    const got = withParty(s, 101);
+    castSkill(GROUND, s.host, s.rt);
+    s.run(0.9);
+    assert.deepEqual(got.priest, []);
+    s.run(GROUND.fx!.zone!.sec + 1);
+    const six = Array(6).fill(Math.ceil(101 * 0.15));
+    assert.deepEqual(got, { priest: six, near: six, far: [], full: [] });
+    assert.ok(six.reduce((a, b) => a + b, 0) > Math.ceil(101 * PRAYER.powerMultiplier));
+  });
+
+  it('heals more in the 성스러움 state', () => {
+    const s = setup();
+    self(s);
+    const got = withParty(s, 1000);
+    s.rt.priestScale = new PriestScale();
+    for (let i = 0; i < PRIEST_SCALE_MAX; i++) s.rt.priestScale.cast('holy');
+    castSkill(GROUND, s.host, s.rt);
+    s.run(1.1);
+    assert.deepEqual(got.priest, [Math.ceil(1000 * 0.15 * PRIEST_SCALE_RULES.holyHealMult)]);
   });
 
   it('tells its effect where the player stands', () => {

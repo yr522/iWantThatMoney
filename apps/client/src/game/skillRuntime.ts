@@ -194,6 +194,8 @@ export interface ActiveZone {
   healAcc: number;
   /** how many of `fx.strikes` have landed */
   struck: number;
+  /** how many times `fx.healTick` has come */
+  healed: number;
   /** an overlay effect draws this zone; the Pixi layer only keeps a faint outline */
   overlay?: boolean;
   /** purification burst multiplier fired when the zone expires (침묵의 성역) */
@@ -442,7 +444,7 @@ export class SkillRuntime {
   // ---------- zones ----------
   addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false, expireMult?: number, vfxId?: SkillVfxId) {
     const ticksLeft = fx.tickSec && fx.tickMult ? Math.round(fx.sec / fx.tickSec) : 0;
-    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, struck: 0, overlay, expireMult, vfxId });
+    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, struck: 0, healed: 0, overlay, expireMult, vfxId });
   }
 
   /** dungeon world conveyor: keep ground zones and pending ground hits glued to the road */
@@ -770,6 +772,17 @@ export class SkillRuntime {
           audioManager.playMagic();
         }
       }
+      const heal = z.fx.healTick;
+      while (heal && z.fx.sec - z.remaining >= (z.healed + 1) * heal.everySec - 1e-6 && (z.healed + 1) * heal.everySec <= z.fx.sec + 1e-6) {
+        z.healed += 1;
+        const amount = healFromAtk(host.atk, heal.mult);
+        const party = host.party?.() ?? [];
+        for (const m of party) {
+          const at = m.at();
+          if (m.hp > 0 && m.hp < m.maxHp && SkillRuntime.inZone(z, at.x, at.y)) m.heal(amount);
+        }
+        if (party.length === 0 && SkillRuntime.inZone(z, p.x, p.y)) host.healPlayer(amount);
+      }
       if (z.fx.healPctPerSec && SkillRuntime.inZone(z, p.x, p.y)) {
         z.healAcc += host.maxHp * z.fx.healPctPerSec * step;
         // Flush in ~0.5s chunks (one readable "+N" popup) and whatever is left when the zone expires.
@@ -1027,7 +1040,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
   let grantSpiritBrand = false;
   if (rt.priestScale && fx.priestSchool) {
     const side = fx.priestSchool === 'scripture' ? 'holy' : fx.priestSchool === 'spirit' ? 'spirit' : null;
-    const mult = rt.priestScale.cast(side, { basic: fx.vfxId === 'priest_cross', heal: def.kind === 'heal' });
+    const mult = rt.priestScale.cast(side, { basic: fx.vfxId === 'priest_cross', heal: def.kind === 'heal' || !!fx.zone?.healTick });
     if (def.kind === 'heal') priestHealPct *= mult;
     else priestDmgMult = mult;
   } else if (fx.priestSchool === 'scripture') {
@@ -1062,8 +1075,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         audioManager.playHeal();
         const weakest = fx.healsWeakest ? weakestMember(host.party?.() ?? []) : null;
         const share = def.kind === 'heal' ? priestHealPct : def.powerMultiplier;
-        // the little taken off keeps a whole number whole: 100 × 1.1 is 110.00000000000001
-        const healAmt = fx.healFromAtk ? Math.ceil(host.atk * share - 1e-9) : Math.round((weakest?.maxHp ?? host.maxHp) * share);
+        const healAmt = fx.healFromAtk ? healFromAtk(host.atk, share) : Math.round((weakest?.maxHp ?? host.maxHp) * share);
         if (healAmt > 0) {
           if (weakest) weakest.heal(healAmt);
           else host.healPlayer(healAmt);
@@ -1269,8 +1281,15 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         audioManager.playMagic();
         if (fx.zone) {
           const expireMult = fx.zone.expireMult ? fx.zone.expireMult * priestDmgMult : undefined;
-          const { strikes } = fx.zone;
-          const zone = strikes && priestDmgMult !== 1 ? { ...fx.zone, strikes: strikes.map((s) => ({ ...s, mult: s.mult * priestDmgMult })) } : fx.zone;
+          const { strikes, healTick } = fx.zone;
+          const zone =
+            priestDmgMult === 1
+              ? fx.zone
+              : {
+                  ...fx.zone,
+                  ...(strikes ? { strikes: strikes.map((s) => ({ ...s, mult: s.mult * priestDmgMult })) } : {}),
+                  ...(healTick ? { healTick: { ...healTick, mult: healTick.mult * priestDmgMult } } : {}),
+                };
           placeZone(zone, px, py, host, rt, color, fx.vfxId, expireMult);
         }
         break;
@@ -1335,6 +1354,11 @@ export function castCounterStrike(def: ClassSkillDef, host: SkillHost, rt: Skill
   host.fx.spark(px, py - 50, color, 20);
   rt.forceCrit = false;
   host.hitInRadius(px + f * 40, py, def.range, Math.round(host.atk * def.powerMultiplier), true);
+}
+
+/** A heal by the caster's attack, rounded up. The little taken off keeps a whole number whole: 100 × 1.1 is 110.00000000000001 */
+function healFromAtk(atk: number, mult: number): number {
+  return Math.ceil(atk * mult - 1e-9);
 }
 
 function placeZone(

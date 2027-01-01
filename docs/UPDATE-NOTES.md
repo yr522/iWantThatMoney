@@ -1,11 +1,11 @@
 # 업데이트 노트 & 마일스톤 달성 현황 (UPDATE NOTES)
 
 > 기준 문서: [03-Engineering-and-Execution-Roadmap.md](./GDD-v2/03-Engineering-and-Execution-Roadmap.md) · [09-core-screens-spec.md](./09-core-screens-spec.md) · [10-map-layers-and-shader-guide.md](./10-map-layers-and-shader-guide.md) · [11-season0-balance-and-economy-spec.md](./11-season0-balance-and-economy-spec.md)  
-> 배포 기준: 2027-01-01 · 생활 콘텐츠 확장(농작물 3종·버섯 2종·솔라리스 연안 낚시·일일 의뢰 추첨), 새 요리 5종, 요리 면허·면허 화면 6칸, 생선구이 미리보기 수정, 뽀얀 당근 스튜(당근 1개)와 우유빵 질감, 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
+> 배포 기준: 2027-01-02 · 수동 던전(보스레이드 대체, 리메이크한 4직업), 생활 콘텐츠 확장(농작물 3종·버섯 2종·솔라리스 연안 낚시·일일 의뢰 추첨), 새 요리 5종, 요리 면허·면허 화면 6칸, 생선구이 미리보기 수정, 뽀얀 당근 스튜(당근 1개)와 우유빵 질감, 레스토랑 생선구이, NPC 대화창 개편·포코 음성, 공지·업데이트 노트 마크다운, 펫 성향 4종·2시간마다 쓰다듬기, 참나무 도토리 드랍·다람쥐 좋아하는 먹이(친밀도 ×2), 야생 펫 5종(여우·게코·보더콜리·청개구리·고양이)·세 칸, 펫 시스템 실서버 반영. [공개 데모](https://yr522.github.io/iWantThatMoney/) · [비공개 게임](https://play.moratorium.workers.dev/)
 
 ---
 
-### 2027-01-02 · 수동 던전 (`work/forest-raid`, 배포 전)
+### 2027-01-02 · 수동 던전 (실서버 반영)
 
 - 광장의 보스레이드 버튼과 기사단장 발렌이 수동 던전을 연다. 보스레이드는 코드만 남기고 닫았다(`config/features.ts`).
 - 리메이크한 네 직업으로 솔라리스 외곽 숲길을 직접 싸워 나간다. 1~4명. 파티는 자동사냥의 자동 매칭과 방을 그대로 쓴다.

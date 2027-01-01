@@ -1,6 +1,6 @@
 import type { GroundAim } from '@moratorium/shared';
 
-/** Letting go of two arrow keys never happens at once: for this long the slanted direction is kept. */
+/** Two arrow keys are never let go at once: one held no longer than this after the other does not turn the player. */
 export const SLANT_KEEP_SEC = 0.09;
 
 /** -1, 0 or 1 on each axis; a stick is snapped to the nearest of the eight directions. */
@@ -10,7 +10,10 @@ export function snapEightWay(x: number, y: number): { x: number; y: number } | n
   return { x: Math.round(Math.cos(step)), y: Math.round(Math.sin(step)) };
 }
 
-/** Which of the eight directions a player without a mouse looks: the last one walked. */
+/**
+ * Which way a player without a mouse looks: the last one walked. The four slanted ways last only while
+ * their keys are held; standing still, it is left or right of them.
+ */
 export class EightWay {
   private keys: { x: number; y: number };
   private waited = 0;
@@ -39,7 +42,12 @@ export class EightWay {
     const { keys } = this;
     const slanted = keys.x !== 0 && keys.y !== 0;
     const letGoOfOne = next !== null && slanted && ((next.x === keys.x && next.y === 0) || (next.x === 0 && next.y === keys.y));
-    if (!next || (next.x === keys.x && next.y === keys.y)) {
+    if (!next) {
+      if (slanted) this.keys = { x: keys.x, y: 0 };
+      this.waited = 0;
+      return;
+    }
+    if (next.x === keys.x && next.y === keys.y) {
       this.waited = 0;
       return;
     }

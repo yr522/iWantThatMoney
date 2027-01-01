@@ -8,7 +8,7 @@ import {
   STARTER_CLASSES,
   type ClassSkillDef,
 } from '@moratorium/shared';
-import { PRIEST_SPIRIT_REND_SKILL, remakePracticeSlotSkill, SPIRIT_REND_HIT_SEC } from '../src/game/remakeSkills.ts';
+import { PRIEST_SPIRIT_REND_SKILL, practiceSlotSkills, SPIRIT_REND_HIT_SEC } from '../src/game/remakeSkills.ts';
 import { createSpiritHand, digitPoint, DIGIT_COUNT } from '../src/game/vfx/spiritHand.ts';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 
@@ -205,7 +205,7 @@ describe('Exorcist Priest (healer) 1:1 alternation & 0% DR kit', () => {
   });
 
   it('사령 할퀴기 (practice Q) rakes once, close by, when the hand comes past', () => {
-    assert.equal(remakePracticeSlotSkill('healer', 0), PRIEST_SPIRIT_REND_SKILL);
+    assert.equal(practiceSlotSkills('healer')[0], PRIEST_SPIRIT_REND_SKILL);
     const { host, state } = makeHost({ targets: [dummy('near', 400, 430), dummy('far', 480, 430), dummy('behind', 250, 430)] });
     const rt = new SkillRuntime(new CrowdControl());
 

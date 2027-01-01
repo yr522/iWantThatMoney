@@ -166,12 +166,12 @@ export const HORIZON_DAWN_SEC = 1.5;
 export const SUNRISE = { root: 0.45, safe: 1.15, rise: 0.45, full: 2.95, strike: 3.45, beats: 5, firstBeat: 0.85, beatEvery: 0.5, beatPower: 0.5 } as const;
 export const sunriseBeatAt = (i: number) => SUNRISE.firstBeat + i * SUNRISE.beatEvery;
 
-/** By practice key slot: Q E C Space F R. */
+/** By practice key slot: A S R Space D F (with the mouse Q E C Space F R). */
 export const KNIGHT_SLOT_SKILLS: readonly (ClassSkillDef | null)[] = [
   KNIGHT_FIRST_LIGHT,
-  KNIGHT_PARRY,
+  KNIGHT_HORIZON,
   KNIGHT_SUNRISE,
   KNIGHT_SLIDE,
-  KNIGHT_HORIZON,
+  KNIGHT_PARRY,
   null,
 ];

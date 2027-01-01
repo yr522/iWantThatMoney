@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CrowdControl, isTargetInHitbox25D } from '@moratorium/shared';
 import { PRIEST_SCALE_MAX, PRIEST_SCALE_RULES, PriestScale } from '../src/game/priest/priestScale.ts';
-import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_LIGHT_STEP_SKILL as STEP, PRIEST_PRAYER_SKILL as PRAYER, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, remakePracticeSlotSkill, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
+import { PRIEST_HOLY_GROUND_SKILL as GROUND, PRIEST_LIGHT_STEP_SKILL as STEP, PRIEST_PRAYER_SKILL as PRAYER, PRIEST_SOUL_JUDGMENT_SKILL as JUDGMENT, practiceSlotSkills, SOUL_JUDGMENT_SEC } from '../src/game/remakeSkills.ts';
 import { castSkill, SkillRuntime, type SkillHost, type SkillTarget, type SkillVfxEvent } from '../src/game/skillRuntime.ts';
 
 function setup() {
@@ -137,8 +137,8 @@ describe('빛의 성역 (R)', () => {
   });
 
   it('every practice key of the priest has a skill in its place', () => {
-    assert.equal(remakePracticeSlotSkill('healer', 2), JUDGMENT);
-    assert.equal(remakePracticeSlotSkill('healer', 5), GROUND);
+    assert.equal(practiceSlotSkills('healer')[2], JUDGMENT);
+    assert.equal(practiceSlotSkills('healer')[4], GROUND);
   });
 });
 
@@ -159,7 +159,7 @@ describe('빛의 발걸음 (Space)', () => {
   });
 
   it('is the Space skill of the priest and neither tips the scale nor uses up its charge', () => {
-    assert.equal(remakePracticeSlotSkill('healer', 3), STEP);
+    assert.equal(practiceSlotSkills('healer')[3], STEP);
     const { rt, host } = setup();
     rt.priestScale = new PriestScale();
     castSkill(STEP, host, rt);

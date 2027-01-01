@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CrowdControl, type ClassSkillDef } from '@moratorium/shared';
 import { PRIEST_SCALE_MAX, PRIEST_SCALE_RULES as RULES, PriestScale } from '../src/game/priest/priestScale.ts';
-import { getRemakeSkillDef, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { getRemakeSkillDef, practiceSlotSkills } from '../src/game/remakeSkills.ts';
 import { castSkill, SkillRuntime, type SkillHost } from '../src/game/skillRuntime.ts';
 
 const lean = (scale: PriestScale, side: 'spirit' | 'holy') => {
@@ -69,7 +69,7 @@ describe('성직자의 저울', () => {
 });
 
 describe('성서의 기도', () => {
-  const prayer = remakePracticeSlotSkill('healer', 4) as ClassSkillDef;
+  const prayer = practiceSlotSkills('healer')[5] as ClassSkillDef;
   const setup = (scale: PriestScale | null) => {
     const heals: number[] = [];
     const texts: string[] = [];
@@ -170,7 +170,7 @@ describe('성서의 기도', () => {
     const member = (id: string, hp: number) => ({ id, hp, maxHp: 1000, at: () => ({ x: 500, y: 430 }), heal: (n: number) => got.push([id, n]) });
     host.party = () => [member('priest', 900), member('friend', 100)];
     (host as { atk: number }).atk = 101;
-    const rend = remakePracticeSlotSkill('healer', 0) as ClassSkillDef;
+    const rend = practiceSlotSkills('healer')[0] as ClassSkillDef;
     lean(scale, 'holy');
     castSkill(rend, host, rt);
     castSkill(rend, host, rt);

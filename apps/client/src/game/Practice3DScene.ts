@@ -7,7 +7,6 @@ import {
   STARTER_CLASSES,
   aimedOffset,
   computeCharacterStats,
-  resolveLoadoutDefs,
   evaluateFieldCameraPose,
   FIELD_RUN_SPEED_MULT,
   isTargetInAimedHitbox25D,
@@ -21,7 +20,7 @@ import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
-import { practiceCooldownSec, remakePracticeSlotSkill } from './remakeSkills';
+import { practiceCooldownSec, practiceSlotSkills } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
 import { RAIN } from './archer/archerRain';
@@ -30,7 +29,7 @@ import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
 import { PracticeParty } from './priest/practiceParty';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
-import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
+import { KNIGHT_BASIC, KNIGHT_HORIZON } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
 import { keepControls, prefersKeyboard } from './combatPrefs';
 import { assistedEnemy, EightWay } from './eightWay';
@@ -63,8 +62,6 @@ export interface PracticeSceneController {
   releaseHeldSkill?(index: number): void;
   triggerBasicAttack(): void;
   triggerDash(): void;
-  /** 3D room only: trade the last key slot with the skill that has no key. */
-  swapBenchSkill?(): void;
   toggleNoCooldown(): void;
   toggleShowHitboxes(): void;
   /** 3D room only: an enemy that strikes at the player, to try guards and dodges on. */
@@ -110,14 +107,13 @@ const KEYBOARD_SKILL_CODES: readonly string[] = ['KeyA', 'KeyS', 'KeyR', 'Space'
 const KEYBOARD_KEY_LABELS: readonly string[] = ['A', 'S', 'R', 'Space', 'D', 'F'];
 const KEYBOARD_BASIC_CODE = 'KeyZ';
 const ARROW_KEYS = { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] } as const;
+/** The knight faces along a cut this long, even walking another way: past the next of the two quick cuts. */
+const COMBO_FACE_SEC = 0.5;
 /** How far ahead a placed skill lands without a mouse, always the same. */
 const KEYBOARD_PLACE_DIST = 200;
 const WAY_MARK_DIST = 44;
 const MOVE_SLOT = 3;
 const NO_HITBOX = { shape: 'box', rangeX: 0, halfZ: 0 } as const;
-const SWAP_SLOT = 4;
-/** Every skill is open in the practice room. */
-const PRACTICE_LEVEL = 99;
 const SLASH_SEC = 0.16;
 const BASIC_COOLDOWN_SEC = 0.75;
 /** Cast-to-cast interval, independent of the cross descent and impact timing. */
@@ -420,7 +416,6 @@ export class Practice3DScene implements PracticeSceneController {
   private lanterns: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number }> = [];
 
   private skills: (ClassSkillDef | null)[];
-  private benched: ClassSkillDef | null;
   /** the class's first skill, fired by the left click */
   private readonly basic: ClassSkillDef;
   /** the enemy being attacked, over and over until it is out of range or another one is clicked */
@@ -434,7 +429,6 @@ export class Practice3DScene implements PracticeSceneController {
   private lockRing!: THREE.Mesh;
   /** under the enemy a click would lock on to */
   private pickRing!: THREE.Mesh;
-  private benchCooldown = 0;
   private cooldowns: number[];
   private noCooldown = false;
   private showHitboxes = false;
@@ -483,8 +477,6 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly profile: CharacterProfile,
     private readonly onHudUpdate: (snap: PracticeHudSnapshot) => void,
   ) {
-    const all = STARTER_CLASSES[profile.classId].skills;
-    const loadout = resolveLoadoutDefs({ ...profile, level: PRACTICE_LEVEL });
     this.knight =
       profile.classId === 'knight'
         ? new KnightKit({
@@ -498,22 +490,8 @@ export class Practice3DScene implements PracticeSceneController {
         : null;
     this.archerMove = profile.classId === 'archer' ? new ArcherMove() : null;
     this.basic = this.knight ? KNIGHT_BASIC : basicAttackDef(profile.classId);
-    const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
-    const free = all.filter((d) => d.slotType === 'normal' && d !== all[0] && d !== mover);
-    const take = (slot: number) => {
-      const wanted = free.findIndex((d) => d.id === loadout[slot]?.id);
-      return free.splice(Math.max(0, wanted), 1)[0] ?? null;
-    };
-    const q = remakePracticeSlotSkill(profile.classId, 0);
-    const ult = remakePracticeSlotSkill(profile.classId, 2) ?? loadout[2];
-    const legacyE = take(1);
-    const e = remakePracticeSlotSkill(profile.classId, 1) ?? legacyE;
-    const legacyF = take(SWAP_SLOT);
-    const f = remakePracticeSlotSkill(profile.classId, SWAP_SLOT) ?? legacyF;
-    this.skills = [q, e, ult, remakePracticeSlotSkill(profile.classId, MOVE_SLOT) ?? mover, f, remakePracticeSlotSkill(profile.classId, 5)];
-    this.benched = free[0] ?? null;
+    this.skills = [...practiceSlotSkills(profile.classId)];
     if (profile.classId === 'healer') {
-      this.benched = null; // every key has its remade skill
       // above the book the prayer opens over the priest's head
       const say = (side: PriestSide, text: string, size: number) => this.spawnFloating(this.playerX, this.playerY, 3.6, text, side === 'holy' ? '#FFE08A' : '#6EF0AE', size);
       this.skillRt.priestScale = new PriestScale({
@@ -522,10 +500,6 @@ export class Practice3DScene implements PracticeSceneController {
           if (stronger) say(side, '강화!', 19);
         },
       });
-    }
-    if (this.knight) {
-      this.skills = [...KNIGHT_SLOT_SKILLS];
-      this.benched = null;
     }
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
@@ -1577,16 +1551,6 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
-  public swapBenchSkill() {
-    if (!this.benched) return;
-    if (this.aimingSlot === SWAP_SLOT) this.cancelAiming();
-    const out = this.skills[SWAP_SLOT];
-    this.skills[SWAP_SLOT] = this.benched;
-    this.benched = out;
-    [this.cooldowns[SWAP_SLOT], this.benchCooldown] = [this.benchCooldown, this.cooldowns[SWAP_SLOT]];
-    this.emitHud();
-  }
-
   /** A click: locks on to an enemy in range, which is then attacked on its own (see `step`). With none, one swing at the mouse. */
   public triggerBasicAttack() {
     this.updateAim();
@@ -1653,7 +1617,9 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** 기사: the next cut of the combo, at the enemy or the mouse. */
   private swingCombo(knight: KnightKit, target: Dummy3D | null) {
-    this.castAt = { aim: (target && this.directionTo(target)) || this.aimDirection() };
+    // without a mouse the whole combo goes the way its first cut did
+    const aim = (target && this.directionTo(target)) || (this.keyboard && knight.comboAim) || this.aimDirection();
+    this.castAt = { aim };
     try {
       if (target && Math.abs(target.x - this.playerX) > 6) this.facing = target.x > this.playerX ? 1 : -1;
       const wait = knight.swing(this.host);
@@ -1661,6 +1627,10 @@ export class Practice3DScene implements PracticeSceneController {
       this.basicCd = wait;
       this.attackAnim = Math.min(0.3, wait * 0.6);
       if (target) this.faceTargetTimer = wait + 0.1;
+      else if (this.keyboard) {
+        if (Math.abs(aim.x) > 0.12) this.facing = aim.x > 0 ? 1 : -1;
+        this.faceTargetTimer = COMBO_FACE_SEC;
+      }
     } finally {
       this.castAt = null;
     }
@@ -1775,7 +1745,6 @@ export class Practice3DScene implements PracticeSceneController {
     this.noCooldown = !this.noCooldown;
     if (this.noCooldown) {
       this.cooldowns = this.skills.map(() => 0);
-      this.benchCooldown = 0;
     }
     this.emitHud();
   }
@@ -1799,7 +1768,6 @@ export class Practice3DScene implements PracticeSceneController {
     this.totalDamage = 0;
     this.lastSkillName = null;
     this.cooldowns = this.skills.map(() => 0);
-    this.benchCooldown = 0;
     this.stopAttacking();
     this.cancelAiming();
     this.activeCutIn = null;
@@ -1988,7 +1956,6 @@ export class Practice3DScene implements PracticeSceneController {
   private step(dt: number) {
     const cdStep = dt * this.skillRt.cdHasteMult();
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
-    this.benchCooldown = Math.max(0, this.benchCooldown - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -2021,7 +1988,12 @@ export class Practice3DScene implements PracticeSceneController {
     if (moving) {
       const spdMult = this.skillRt.moveSpeedMult() * (isRunning ? FIELD_RUN_SPEED_MULT : 1);
       this.moveBy(mx * MOVE_SPEED_X * spdMult * dt, my * MOVE_SPEED_Y * spdMult * dt);
-      if (!this.mouse && Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
+      const alongCut = this.keyboard && this.knight !== null && this.faceTargetTimer > 0;
+      if (!this.mouse && !alongCut && Math.abs(mx) > 0.12) this.facing = mx > 0 ? 1 : -1;
+    }
+    if (this.keyboard && this.knight && this.faceTargetTimer > 0 && this.faceTargetTimer <= dt) {
+      const { x } = this.eightWay.way;
+      if (Math.abs(x) > 0.12) this.facing = x > 0 ? 1 : -1;
     }
     this.faceTargetTimer = Math.max(0, this.faceTargetTimer - dt);
     this.updateAim();
@@ -2330,7 +2302,6 @@ export class Practice3DScene implements PracticeSceneController {
       skillIds: this.skills.map((s, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? ARCHER_LEAP.id : (s?.id ?? ''))),
       keyLabels: this.keyboard ? KEYBOARD_KEY_LABELS : PRACTICE_KEY_LABELS,
       keyboard: this.keyboard,
-      benchName: this.benched?.name ?? null,
       cooldowns: this.cooldowns.map((cd, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? 0 : cd)),
       noCooldown: this.noCooldown,
       showHitboxes: this.showHitboxes,

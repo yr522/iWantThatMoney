@@ -29,7 +29,6 @@ interface Props {
   onSkill: (index: number, held?: boolean) => void;
   onSkillRelease: (index: number) => void;
   onBasicAttack: () => void;
-  onSwapBench: () => void;
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
   onToggleEnemyAttack: () => void;
@@ -77,7 +76,6 @@ export const PracticeHUD: React.FC<Props> = ({
   onSkill,
   onSkillRelease,
   onBasicAttack,
-  onSwapBench,
   onToggleNoCooldown,
   onToggleShowHitboxes,
   onToggleEnemyAttack,
@@ -316,11 +314,6 @@ export const PracticeHUD: React.FC<Props> = ({
               <div className="sm:hidden mr-1">
                 <PriestScaleGauge {...hud.scale} size={76} />
               </div>
-            )}
-            {hud.benchName && (
-              <button type="button" onClick={onSwapBench} className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-[#EADFC6] cursor-pointer whitespace-nowrap">
-                {hud.keyLabels[4]}칸에 {shortSkillName(hud.benchName)} 넣기
-              </button>
             )}
             <button type="button" onClick={onBasicAttack} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
               공격

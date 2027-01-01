@@ -68,6 +68,7 @@ export class KnightKit {
   private readonly strikes: Strike[] = [];
   private comboIndex = 0;
   private comboTimer = 0;
+  private firstAim: GroundAim | null = null;
   private parryTimer = 0;
   private rootTimer = 0;
   private slide: Slide | null = null;
@@ -77,6 +78,11 @@ export class KnightKit {
   /** The skill as it would go off now: 지평선 가르기 depends on the gauge. */
   current(def: ClassSkillDef): ClassSkillDef {
     return def.id === KNIGHT_HORIZON.id ? horizonAt(this.gauge.stage) : def;
+  }
+
+  /** Which way the combo under way began; null when the next swing is a first one. */
+  get comboAim(): GroundAim | null {
+    return this.comboIndex > 0 ? this.firstAim : null;
   }
 
   get isSliding(): boolean {
@@ -103,6 +109,7 @@ export class KnightKit {
   swing(host: SkillHost): number | null {
     if (this.isRooted || this.slide) return null;
     const index = this.comboIndex;
+    if (index === 0) this.firstAim = host.player().aim ?? null;
     const { powerMultiplier, hitDelaySec, cooldownSec, hitbox } = KNIGHT_COMBO[index];
     const finisher = index === KNIGHT_COMBO.length - 1;
     this.comboIndex = (index + 1) % KNIGHT_COMBO.length;

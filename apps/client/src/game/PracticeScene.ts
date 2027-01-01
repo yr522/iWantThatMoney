@@ -63,8 +63,6 @@ export interface PracticeHudSnapshot {
   keyLabels?: readonly string[];
   /** 3D room: fought with the keyboard alone (true) or with the mouse; absent = the room has no such choice */
   keyboard?: boolean;
-  /** 3D room: the skill that has no key right now */
-  benchName?: string | null;
   /** 3D room: whether an enemy strikes at the player; absent = the room has no such enemy */
   enemyAttack?: boolean;
   /** 기사 only: the 여명 gauge */

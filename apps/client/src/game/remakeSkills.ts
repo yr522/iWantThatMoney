@@ -1,4 +1,4 @@
-import type { ClassSkillDef, StarterClassId } from '@moratorium/shared';
+import { STARTER_CLASSES, type ClassSkillDef, type StarterClassId } from '@moratorium/shared';
 import { ARCHER_CHARM } from './archer/archerCharm';
 import { ARCHER_LEAP, ARCHER_SLIDE } from './archer/archerMove';
 import { ARCHER_PIERCE_SKILL } from './archer/archerPierce';
@@ -278,24 +278,22 @@ export function practiceCooldownSec(def: ClassSkillDef): number {
   return PRACTICE_COOLDOWN_SEC[def.id] ?? def.cooldownSec;
 }
 
-/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 3 = Space, 4 = F, 5 = R). */
-export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
-  if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
-  if (classId === 'mage' && slotIndex === 1) return MAGE_STAR_SCRAWL_SKILL;
-  if (classId === 'mage' && slotIndex === 2) return MAGE_ROSE_CATHEDRAL_SKILL;
-  if (classId === 'mage' && slotIndex === 4) return MAGE_GIANT_BALL_SKILL;
-  if (classId === 'healer' && slotIndex === 0) return PRIEST_SPIRIT_REND_SKILL;
-  if (classId === 'healer' && slotIndex === 3) return PRIEST_LIGHT_STEP_SKILL;
-  if (classId === 'healer' && slotIndex === 4) return PRIEST_PRAYER_SKILL;
-  if (classId === 'healer' && slotIndex === 2) return PRIEST_SOUL_JUDGMENT_SKILL;
-  if (classId === 'healer' && slotIndex === 5) return PRIEST_HOLY_GROUND_SKILL;
-  if (classId === 'archer' && slotIndex === 0) return ARCHER_CHARM;
-  if (classId === 'archer' && slotIndex === 1) return ARCHER_VOLLEY_SKILL;
-  if (classId === 'archer' && slotIndex === 2) return ARCHER_PIERCE_SKILL;
-  if (classId === 'archer' && slotIndex === 4) return ARCHER_RAIN_SKILL;
-  if (classId === 'archer' && slotIndex === 3) return ARCHER_SLIDE;
-  if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
-  return null;
+/** A skill still shared with hunt and raid. */
+const shared = (classId: StarterClassId, skillId: string) => STARTER_CLASSES[classId].skills.find((s) => s.id === skillId) ?? null;
+
+/**
+ * What sits on each practice key slot; on the keyboard A, S, R (ultimate), Space, D, F. Every class has the same cooldown on
+ * the same key, the shorter first: A 10, S 20, D 25, R 60, Space 5. The priest's prayer, which no other class has a match for, is on F.
+ */
+const PRACTICE_SLOTS: Record<StarterClassId, readonly (ClassSkillDef | null)[]> = {
+  knight: KNIGHT_SLOT_SKILLS,
+  mage: [MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, shared('mage', 'mage_a'), MAGE_POTION_TOSS_SKILL, null],
+  archer: [ARCHER_VOLLEY_SKILL, ARCHER_RAIN_SKILL, ARCHER_PIERCE_SKILL, ARCHER_SLIDE, ARCHER_CHARM, null],
+  healer: [PRIEST_SPIRIT_REND_SKILL, shared('healer', 'healer_w'), PRIEST_SOUL_JUDGMENT_SKILL, PRIEST_LIGHT_STEP_SKILL, PRIEST_HOLY_GROUND_SKILL, PRIEST_PRAYER_SKILL],
+};
+
+export function practiceSlotSkills(classId: StarterClassId): readonly (ClassSkillDef | null)[] {
+  return PRACTICE_SLOTS[classId];
 }
 
 /** Lookup for remake skills not yet merged into `STARTER_CLASSES`. */

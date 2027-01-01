@@ -18,7 +18,7 @@ import {
   SUNRISE,
   sunriseBeatAt,
 } from '../src/game/knight/knightSkills.ts';
-import { remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { practiceSlotSkills } from '../src/game/remakeSkills.ts';
 import { isAimedSkill } from '../src/game/skillAimArea.ts';
 import { SkillRuntime, type SkillHost, type SkillTarget } from '../src/game/skillRuntime.ts';
 
@@ -104,6 +104,28 @@ describe('Knight combo', () => {
       run(swing.cooldownSec);
     }
     assert.equal(kit.gauge.value, 0);
+  });
+
+  it('remembers which way it began until it ends or is left too long', () => {
+    const { kit, host, run } = setup();
+    const { player } = host;
+    const look = (x: number) => (host.player = () => ({ ...player(), aim: { x, y: 0 } }));
+    look(1);
+    assert.equal(kit.comboAim, null);
+    kit.swing(host);
+    look(-1);
+    assert.deepEqual(kit.comboAim, { x: 1, y: 0 });
+    run(0.5);
+    kit.swing(host);
+    assert.deepEqual(kit.comboAim, { x: 1, y: 0 });
+    run(0.5);
+    kit.swing(host);
+    assert.equal(kit.comboAim, null);
+    run(1);
+    kit.swing(host);
+    assert.deepEqual(kit.comboAim, { x: -1, y: 0 });
+    run(KNIGHT_COMBO_RESET_SEC + 0.05);
+    assert.equal(kit.comboAim, null);
   });
 
   it('starts over after a pause', () => {
@@ -213,12 +235,12 @@ describe('Knight horizon and sunrise', () => {
   });
 
   it('sits on the practice keys, and only the directional ones are aimed', () => {
-    assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => remakePracticeSlotSkill('knight', i)?.id), [
+    assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => practiceSlotSkills('knight')[i]?.id), [
       'knight_first_light',
-      'knight_parry',
+      'knight_horizon',
       'knight_sunrise',
       'knight_slide',
-      'knight_horizon',
+      'knight_parry',
       undefined,
     ]);
     assert.deepEqual([KNIGHT_FIRST_LIGHT, KNIGHT_HORIZON, KNIGHT_PARRY, KNIGHT_SLIDE, KNIGHT_SUNRISE].map(isAimedSkill), [true, true, false, false, false]);

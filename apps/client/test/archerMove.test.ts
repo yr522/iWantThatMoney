@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ARCHER_LEAP, ARCHER_LEAP_SEC, ARCHER_SLIDE, ARCHER_SLIDE_SEC, ArcherMove } from '../src/game/archer/archerMove';
-import { getRemakeSkillDef, remakePracticeSlotSkill } from '../src/game/remakeSkills';
+import { getRemakeSkillDef, practiceSlotSkills } from '../src/game/remakeSkills';
 
 const DT = 1 / 120;
 /** Runs until `sec` or until nothing moves any more. */
@@ -61,7 +61,7 @@ describe('궁수 Space', () => {
   });
 
   it('sits on the Space key, and the key can show the leap', () => {
-    assert.equal(remakePracticeSlotSkill('archer', 3), ARCHER_SLIDE);
+    assert.equal(practiceSlotSkills('archer')[3], ARCHER_SLIDE);
     assert.equal(getRemakeSkillDef('archer', 'archer_leap'), ARCHER_LEAP);
   });
 });

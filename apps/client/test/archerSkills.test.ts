@@ -6,7 +6,7 @@ import { ARCHER_RAIN_SKILL, RAIN } from '../src/game/archer/archerRain';
 import { ARCHER_VOLLEY, ARCHER_VOLLEY_SKILL } from '../src/game/archer/archerVolley';
 import { CrowdControl, GROUND_DEPTH_RATIO } from '@moratorium/shared';
 import { basicAttackDef } from '../src/game/basicAttack';
-import { getRemakeSkillDef, remakePracticeSlotSkill } from '../src/game/remakeSkills';
+import { getRemakeSkillDef, practiceSlotSkills } from '../src/game/remakeSkills';
 import { skillAimArea } from '../src/game/skillAimArea';
 import { castSkill, SkillRuntime, type SkillHost, type SkillVfxEvent } from '../src/game/skillRuntime';
 
@@ -230,12 +230,12 @@ describe('궁수 C', () => {
 });
 
 it('궁수 Q, E, C and F sit on their keys', () => {
-  assert.equal(remakePracticeSlotSkill('archer', 2), ARCHER_PIERCE_SKILL);
+  assert.equal(practiceSlotSkills('archer')[2], ARCHER_PIERCE_SKILL);
   assert.equal(getRemakeSkillDef('archer', 'archer_heart_pierce'), ARCHER_PIERCE_SKILL);
-  assert.equal(remakePracticeSlotSkill('archer', 4), ARCHER_RAIN_SKILL);
+  assert.equal(practiceSlotSkills('archer')[1], ARCHER_RAIN_SKILL);
   assert.equal(getRemakeSkillDef('archer', 'archer_rain'), ARCHER_RAIN_SKILL);
-  assert.equal(remakePracticeSlotSkill('archer', 0), ARCHER_CHARM);
-  assert.equal(remakePracticeSlotSkill('archer', 1), ARCHER_VOLLEY_SKILL);
+  assert.equal(practiceSlotSkills('archer')[4], ARCHER_CHARM);
+  assert.equal(practiceSlotSkills('archer')[0], ARCHER_VOLLEY_SKILL);
   assert.equal(getRemakeSkillDef('archer', 'archer_charm'), ARCHER_CHARM);
   assert.equal(getRemakeSkillDef('archer', 'archer_volley'), ARCHER_VOLLEY_SKILL);
 });

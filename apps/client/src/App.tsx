@@ -920,7 +920,6 @@ function GameApp({ online }: AppProps) {
             onSkill={(idx, held) => practiceSceneRef.current?.triggerSkill(idx, held)}
             onSkillRelease={(idx) => practiceSceneRef.current?.releaseHeldSkill?.(idx)}
             onBasicAttack={() => practiceSceneRef.current?.triggerBasicAttack()}
-            onSwapBench={() => practiceSceneRef.current?.swapBenchSkill?.()}
             onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}
             onToggleShowHitboxes={() => practiceSceneRef.current?.toggleShowHitboxes()}
             onToggleEnemyAttack={() => practiceSceneRef.current?.toggleEnemyAttack?.()}

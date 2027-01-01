@@ -12,7 +12,7 @@ import {
 } from '@moratorium/shared';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget, type SkillVfxEvent } from '../src/game/skillRuntime.ts';
 import { ARCHER_RELEASE_SEC, basicAttackDef } from '../src/game/basicAttack.ts';
-import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
+import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, practiceSlotSkills } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
 const ORIGIN = { x: 500, y: 430 };
@@ -244,7 +244,7 @@ describe('Skills with free aim', () => {
   });
 
   it('mage Q potion toss lobs a flask, then bursts smoke + puddle in matching color variants on impact', () => {
-    assert.equal(remakePracticeSlotSkill('mage', 0)?.id, MAGE_POTION_TOSS_SKILL.id);
+    assert.equal(practiceSlotSkills('mage')[4]?.id, MAGE_POTION_TOSS_SKILL.id);
     assert.equal(getRemakeSkillDef('mage', 'mage_potion_toss')?.id, MAGE_POTION_TOSS_SKILL.id);
     assert.equal(isAimedSkill(MAGE_POTION_TOSS_SKILL), true);
 
@@ -289,7 +289,7 @@ describe('Skills with free aim', () => {
   });
 
   it('mage E draws its star first, then pours six hits down the aim', () => {
-    assert.equal(remakePracticeSlotSkill('mage', 1)?.id, MAGE_STAR_SCRAWL_SKILL.id);
+    assert.equal(practiceSlotSkills('mage')[1]?.id, MAGE_STAR_SCRAWL_SKILL.id);
     assert.equal(isAimedSkill(MAGE_STAR_SCRAWL_SKILL), true);
     const ahead: SkillTarget = { id: 'in', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 200, y: ORIGIN.y };
     const behind: SkillTarget = { id: 'out', isBoss: false, bodyRadius: 16, x: ORIGIN.x - 120, y: ORIGIN.y };
@@ -322,7 +322,7 @@ describe('Skills with free aim', () => {
   });
 
   it('mage F sends one slow orb that nothing stops for three seconds, then bursts', () => {
-    assert.equal(remakePracticeSlotSkill('mage', 4)?.id, MAGE_GIANT_BALL_SKILL.id);
+    assert.equal(practiceSlotSkills('mage')[0]?.id, MAGE_GIANT_BALL_SKILL.id);
     assert.equal(isAimedSkill(MAGE_GIANT_BALL_SKILL), true);
     const near: SkillTarget = { id: 'near', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 300, y: ORIGIN.y };
     const far: SkillTarget = { id: 'far', isBoss: false, bodyRadius: 16, x: ORIGIN.x + 600, y: ORIGIN.y };
@@ -338,7 +338,7 @@ describe('Skills with free aim', () => {
   });
 
   it('mage C ultimate builds its window at the picked point, then strikes four times and eight times harder', () => {
-    assert.equal(remakePracticeSlotSkill('mage', 2)?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
+    assert.equal(practiceSlotSkills('mage')[2]?.id, MAGE_ROSE_CATHEDRAL_SKILL.id);
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.kind, 'zone');
     assert.equal(MAGE_ROSE_CATHEDRAL_SKILL.slotType, 'ultimate');
     assert.equal(isAimedSkill(MAGE_ROSE_CATHEDRAL_SKILL), true);

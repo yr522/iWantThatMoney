@@ -1,0 +1,53 @@
+import type { GroundAim } from '@moratorium/shared';
+
+/** Letting go of two arrow keys never happens at once: for this long the slanted direction is kept. */
+export const SLANT_KEEP_SEC = 0.09;
+
+/** -1, 0 or 1 on each axis; a stick is snapped to the nearest of the eight directions. */
+export function snapEightWay(x: number, y: number): { x: number; y: number } | null {
+  if (Math.hypot(x, y) <= 0.08) return null;
+  const step = Math.round(Math.atan2(y, x) / (Math.PI / 4)) * (Math.PI / 4);
+  return { x: Math.round(Math.cos(step)), y: Math.round(Math.sin(step)) };
+}
+
+/** Which of the eight directions a player without a mouse looks: the last one walked. */
+export class EightWay {
+  private keys: { x: number; y: number };
+  private waited = 0;
+
+  /** `speedX`, `speedY`: floor covered per second along each axis, so that a slanted shot goes where a slanted walk goes. */
+  constructor(private readonly speedX: number, private readonly speedY: number, facing: 1 | -1 = 1) {
+    this.keys = { x: facing, y: 0 };
+  }
+
+  /** Unit vector on the floor. */
+  get way(): GroundAim {
+    const x = this.keys.x * this.speedX;
+    const y = this.keys.y * this.speedY;
+    const len = Math.hypot(x, y);
+    return { x: x / len, y: y / len };
+  }
+
+  look(facing: 1 | -1) {
+    this.keys = { x: facing, y: 0 };
+    this.waited = 0;
+  }
+
+  /** Call every frame with the keys held, also while the player cannot walk. */
+  update(x: number, y: number, dt: number) {
+    const next = snapEightWay(x, y);
+    const { keys } = this;
+    const slanted = keys.x !== 0 && keys.y !== 0;
+    const letGoOfOne = next !== null && slanted && ((next.x === keys.x && next.y === 0) || (next.x === 0 && next.y === keys.y));
+    if (!next || (next.x === keys.x && next.y === keys.y)) {
+      this.waited = 0;
+      return;
+    }
+    if (letGoOfOne) {
+      this.waited += dt;
+      if (this.waited < SLANT_KEEP_SEC) return;
+    }
+    this.keys = next;
+    this.waited = 0;
+  }
+}

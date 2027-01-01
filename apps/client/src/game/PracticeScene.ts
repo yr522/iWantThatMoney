@@ -61,6 +61,8 @@ export interface PracticeHudSnapshot {
   facing: 1 | -1;
   /** key shown on each skill button; absent = the 2D room's Z X C F G H */
   keyLabels?: readonly string[];
+  /** 3D room: fought with the keyboard alone (true) or with the mouse; absent = the room has no such choice */
+  keyboard?: boolean;
   /** 3D room: the skill that has no key right now */
   benchName?: string | null;
   /** 3D room: whether an enemy strikes at the player; absent = the room has no such enemy */

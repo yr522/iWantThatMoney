@@ -32,6 +32,8 @@ import { PracticeParty } from './priest/practiceParty';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
+import { keepControls, prefersKeyboard } from './combatPrefs';
+import { EightWay } from './eightWay';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
 import type { PracticeHudSnapshot } from './PracticeScene';
@@ -67,6 +69,8 @@ export interface PracticeSceneController {
   toggleShowHitboxes(): void;
   /** 3D room only: an enemy that strikes at the player, to try guards and dodges on. */
   toggleEnemyAttack?(): void;
+  /** 3D room only: fight with the keyboard alone, or aim with the mouse. */
+  toggleControls?(): void;
   resetArena(): void;
   destroy(): void;
 }
@@ -101,6 +105,14 @@ const LEAP_LEAN = 0.3;
 // first skill is the left click instead, and its movement skill sits on Space (slot 3).
 const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'Space', 'KeyF', 'KeyR'];
 const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F', 'R'];
+/** The same slots when fighting with the keyboard alone: arrows walk, Z is the basic attack. */
+const KEYBOARD_SKILL_CODES: readonly string[] = ['KeyA', 'KeyS', 'KeyR', 'Space', 'KeyD', 'KeyF'];
+const KEYBOARD_KEY_LABELS: readonly string[] = ['A', 'S', 'R', 'Space', 'D', 'F'];
+const KEYBOARD_BASIC_CODE = 'KeyZ';
+const ARROW_KEYS = { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] } as const;
+/** How far ahead a placed skill lands without a mouse, always the same. */
+const KEYBOARD_PLACE_DIST = 200;
+const WAY_MARK_DIST = 44;
 const MOVE_SLOT = 3;
 const NO_HITBOX = { shape: 'box', rangeX: 0, halfZ: 0 } as const;
 const SWAP_SLOT = 4;
@@ -436,6 +448,11 @@ export class Practice3DScene implements PracticeSceneController {
   /** last mouse position over the canvas (css px); null until a mouse is used, so touch keeps facing the way it walks */
   private mouse: { x: number; y: number } | null = null;
   private attackHeld = false;
+  /** fighting with the keyboard alone: everything goes one of eight ways, and the mouse does nothing */
+  private keyboard = prefersKeyboard();
+  private readonly eightWay = new EightWay(MOVE_SPEED_X, MOVE_SPEED_Y * Z_STRETCH);
+  /** on the floor before the player: the way they look */
+  private wayMark!: THREE.Mesh;
   /** key slot being held to aim; the skill goes off on release */
   private aimingSlot: number | null = null;
   /** the slot whose held skill is still going */
@@ -1004,6 +1021,7 @@ export class Practice3DScene implements PracticeSceneController {
       const r = d.bodyRadius * WORLD_SCALE;
       d.bodyRing = flat(new THREE.RingGeometry(r - 0.05, r + 0.03, 32), 0x4ade80, 0.95);
     }
+    this.wayMark = flat(new THREE.CircleGeometry(0.24, 3), 0xf4f1ea, 0.75);
     this.slash = flat(new THREE.RingGeometry(1.5, 2.5, 24, 1, -Math.PI / 3, (Math.PI * 2) / 3), 0xfff1c4, 0.8);
   }
 
@@ -1036,6 +1054,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** Skills go toward the mouse; on touch, toward the enemy the attack button would hit. */
   private aimDirection(): { x: number; y: number } {
+    if (this.keyboard) return this.eightWay.way;
     const at = this.mouse ? this.aim : this.pickTarget();
     return (at && this.directionTo(at)) || { x: this.facing, y: 0 };
   }
@@ -1068,6 +1087,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** Whom a click goes for: the enemy at the mouse, else the one already locked, else the nearest in range. */
   private pickTarget(): Dummy3D | null {
+    if (this.keyboard) return null; // no enemy is picked: it goes the way they look
     const { mouse } = this;
     if (mouse) {
       const near = this.dummies.filter((d) => {
@@ -1101,10 +1121,10 @@ export class Practice3DScene implements PracticeSceneController {
   private movementInput(): { x: number; y: number } {
     let x = this.virtualDir.x;
     let y = this.virtualDir.y;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_LEFT)) x -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_RIGHT)) x += 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_UP)) y -= 1;
-    if (isAnyCodePressed(this.keys, COMBAT_KEYS.MOVE_DOWN)) y += 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.left : COMBAT_KEYS.MOVE_LEFT)) x -= 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.right : COMBAT_KEYS.MOVE_RIGHT)) x += 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.up : COMBAT_KEYS.MOVE_UP)) y -= 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.down : COMBAT_KEYS.MOVE_DOWN)) y += 1;
     const len = Math.hypot(x, y);
     return len > 1 ? { x: x / len, y: y / len } : { x, y };
   }
@@ -1369,6 +1389,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   public flipFacing() {
     this.facing = this.facing === 1 ? -1 : 1;
+    this.eightWay.look(this.facing);
     this.emitHud();
   }
 
@@ -1377,7 +1398,7 @@ export class Practice3DScene implements PracticeSceneController {
     const def = this.skills[index];
     if (!def) return;
     if (def.fx?.multiHit?.hold) this.triggerSkill(index, true);
-    else if (index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
+    else if (!this.keyboard && index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
     else this.triggerSkill(index);
   }
 
@@ -1520,12 +1541,40 @@ export class Practice3DScene implements PracticeSceneController {
   /** Where a placed skill lands: at the mouse, no farther than its range; on touch, straight toward the target. */
   private placePoint(def: ClassSkillDef): { x: number; y: number } {
     const zone = def.fx?.zone;
-    const at = this.mouse
+    const at = this.keyboard
+      ? this.pointAhead(KEYBOARD_PLACE_DIST)
+      : this.mouse
       ? this.aim
       : (this.pickTarget() ?? { x: this.playerX + this.facing * (zone?.frontOffset ?? 120), y: this.playerY });
     const { x, y } = this.playerStrikePoint(def, at);
     const margin = (zone?.radius ?? def.placeRadius ?? 0) * 0.5;
     return { x: Math.max(margin, Math.min(ARENA_W - margin, x)), y };
+  }
+
+  /** On the floor, so far the way a player without a mouse looks. */
+  private pointAhead(dist: number): { x: number; y: number } {
+    const { x, y } = this.eightWay.way;
+    return { x: this.playerX + x * dist, y: this.playerY + (y * dist) / Z_STRETCH };
+  }
+
+  /** Without a mouse a strike from above falls on that line, as far off as the first enemy on it, like a shot would. */
+  private strikeAhead(def: ClassSkillDef): { x: number; y: number } {
+    const from = { x: this.playerX, y: this.playerY };
+    const reached = this.dummies.flatMap((d) => {
+      const { along, side } = aimedOffset(from, this.eightWay.way, d);
+      return along > 0 && along <= def.range + d.bodyRadius && Math.abs(side) <= BASIC_STRIKE_RADIUS + d.bodyRadius ? [along] : [];
+    });
+    return this.pointAhead(reached.length > 0 ? Math.min(def.range, ...reached) : (def.fx?.targetNearest?.fallbackDist ?? def.range));
+  }
+
+  public toggleControls() {
+    this.keyboard = !this.keyboard;
+    keepControls(this.keyboard);
+    this.stopAttacking();
+    this.releaseKeys();
+    this.mouse = null;
+    this.eightWay.look(this.facing);
+    this.emitHud();
   }
 
   public swapBenchSkill() {
@@ -1643,8 +1692,9 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** A skill that drops on an enemy (성서의 구절) drops on the target, or under the mouse, no farther than its range. */
   private castStrike(def: ClassSkillDef, target: Dummy3D | null) {
-    const { x, y } =
-      target || this.mouse
+    const { x, y } = this.keyboard
+      ? this.playerStrikePoint(def, this.strikeAhead(def))
+      : target || this.mouse
         ? this.playerStrikePoint(def, target ?? this.aim)
         : { x: this.playerX + this.facing * (def.fx?.targetNearest?.fallbackDist ?? def.range), y: this.playerY };
     const player = this.host.player;
@@ -1797,22 +1847,33 @@ export class Practice3DScene implements PracticeSceneController {
 
   // ---------- Input ----------
 
+  private get skillCodes(): readonly string[] {
+    return this.keyboard ? KEYBOARD_SKILL_CODES : PRACTICE_SKILL_CODES;
+  }
+
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
     const runDir = moveDirFromCode(e.code);
-    if (runDir) this.runInput.onKeyDown(e.code, runDir, e.repeat);
+    if (runDir && !(this.keyboard && e.code.startsWith('Key'))) this.runInput.onKeyDown(e.code, runDir, e.repeat);
 
-    const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
-    if (skillIdx >= 0 && !e.repeat) this.pressSkill(skillIdx);
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (this.keyboard && e.code === KEYBOARD_BASIC_CODE) {
+      this.attackHeld = true;
+      this.triggerBasicAttack();
+      return;
+    }
+    const skillIdx = this.skillCodes.indexOf(e.code);
+    if (skillIdx >= 0) this.pressSkill(skillIdx);
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
     this.runInput.onKeyUp(e.code);
-    const skillIdx = PRACTICE_SKILL_CODES.indexOf(e.code);
+    if (this.keyboard && e.code === KEYBOARD_BASIC_CODE) this.attackHeld = false;
+    const skillIdx = this.skillCodes.indexOf(e.code);
     if (skillIdx >= 0) this.releaseSkill(skillIdx);
   };
 
@@ -1835,7 +1896,7 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly handleContextMenu = (e: Event) => e.preventDefault();
 
   private readonly handleMouseUp = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse' && e.button === 0) this.attackHeld = false;
+    if (!this.keyboard && e.pointerType === 'mouse' && e.button === 0) this.attackHeld = false;
   };
 
   private trackMouse(e: PointerEvent) {
@@ -1857,6 +1918,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private readonly handlePointerDown = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') {
+      if (this.keyboard) return;
       this.trackMouse(e);
       this.pressMouse(e);
       return;
@@ -1872,6 +1934,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   private readonly handlePointerMove = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') {
+      if (this.keyboard) return;
       this.trackMouse(e);
       // with one button down, the browser reports the others as moves
       if (e.button >= 0) this.pressMouse(e);
@@ -1928,6 +1991,7 @@ export class Practice3DScene implements PracticeSceneController {
 
     // Movement (rooted while channeling 피루엣 사격)
     let { x: mx, y: my } = this.movementInput();
+    this.eightWay.update(mx, my, dt);
     const wasLeaping = this.archerMove?.leaping ?? false;
     const couldLeap = this.archerMove?.canLeap;
     const slide = this.knight?.slideStep(dt) ?? this.archerMove?.step(dt);
@@ -1954,6 +2018,13 @@ export class Practice3DScene implements PracticeSceneController {
     this.updateAim();
     this.keepAttacking();
     this.reticle.visible = this.mouse !== null;
+    this.wayMark.visible = this.keyboard;
+    if (this.keyboard) {
+      const { x, y } = this.eightWay.way;
+      const at = this.pointAhead(WAY_MARK_DIST);
+      this.wayMark.position.copy(combatToWorld(at.x, at.y, 0.07));
+      this.wayMark.rotation.y = -Math.atan2(y, x);
+    }
     if (this.mouse) this.reticle.position.copy(combatToWorld(this.aim.x, this.aim.y, 0.07));
     const locked = this.lockedDummy();
     const pick = this.pickTarget();
@@ -2248,7 +2319,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.onHudUpdate({
       className: this.profile.classId === 'healer' ? '성직자' : STARTER_CLASSES[this.profile.classId].name,
       skillIds: this.skills.map((s, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? ARCHER_LEAP.id : (s?.id ?? ''))),
-      keyLabels: PRACTICE_KEY_LABELS,
+      keyLabels: this.keyboard ? KEYBOARD_KEY_LABELS : PRACTICE_KEY_LABELS,
+      keyboard: this.keyboard,
       benchName: this.benched?.name ?? null,
       cooldowns: this.cooldowns.map((cd, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? 0 : cd)),
       noCooldown: this.noCooldown,

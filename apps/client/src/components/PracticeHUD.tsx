@@ -5,6 +5,8 @@ import {
   Crosshair,
   Image as ImageIcon,
   ImageOff,
+  Keyboard,
+  Mouse,
   RotateCcw,
   Sparkles,
   Swords,
@@ -31,6 +33,7 @@ interface Props {
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
   onToggleEnemyAttack: () => void;
+  onToggleControls: () => void;
   onReset: () => void;
   onExit: () => void;
 }
@@ -39,6 +42,8 @@ const KEY_LABELS = ['Z', 'X', 'C', 'F', 'G', 'H'] as const;
 const JOY_MAX_R = 36;
 /** 3D room buttons, row by row: Q E R / F C Space. */
 const KEYED_ORDER = [0, 1, 5, 4, 2, 3] as const;
+/** Keyboard alone: Q W E R Space / A S D F Z. A letter is a key with no skill on it yet; Z is the basic attack. */
+const KEYBOARD_ORDER: readonly (number | string)[] = ['Q', 'W', 'E', 2, 3, 0, 1, 4, 5, 'Z'];
 
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -76,6 +81,7 @@ export const PracticeHUD: React.FC<Props> = ({
   onToggleNoCooldown,
   onToggleShowHitboxes,
   onToggleEnemyAttack,
+  onToggleControls,
   onReset,
   onExit,
 }) => {
@@ -187,6 +193,19 @@ export const PracticeHUD: React.FC<Props> = ({
               <Crosshair className="w-3.5 h-3.5" />
               <span>범위</span>
             </button>
+            {hud.keyboard !== undefined && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur(); // or Space would press it again
+                  onToggleControls();
+                }}
+                className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-white/85 hidden md:flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                {hud.keyboard ? <Keyboard className="w-3.5 h-3.5" /> : <Mouse className="w-3.5 h-3.5" />}
+                <span>{hud.keyboard ? '키보드 조작' : '마우스 조작'}</span>
+              </button>
+            )}
             {hud.enemyAttack !== undefined && (
               <button
                 type="button"
@@ -225,7 +244,9 @@ export const PracticeHUD: React.FC<Props> = ({
         {hud.keyLabels && (
           <div className="hidden md:flex justify-center">
             <div className="glass glass-pill px-3 py-1 text-[11px] font-bold text-[#EADFC6] whitespace-nowrap">
-              WASD 이동 · 마우스 조준 · 좌클릭 락온 공격(우클릭 해제) · Space 이동기 · 스킬 Q E F · 궁극기 C (누르면 범위, 떼면 발동, 우클릭 취소)
+              {hud.keyboard
+                ? '방향키 이동·조준(8방향) · Z 기본 공격 · Space 이동기 · 스킬 A S D F · 궁극기 R'
+                : 'WASD 이동 · 마우스 조준 · 좌클릭 락온 공격(우클릭 해제) · Space 이동기 · 스킬 Q E F · 궁극기 C (누르면 범위, 떼면 발동, 우클릭 취소)'}
             </div>
           </div>
         )}
@@ -298,7 +319,7 @@ export const PracticeHUD: React.FC<Props> = ({
             )}
             {hud.benchName && (
               <button type="button" onClick={onSwapBench} className="glass h-9 px-2.5 rounded-xl text-[11px] font-bold text-[#EADFC6] cursor-pointer whitespace-nowrap">
-                F칸에 {shortSkillName(hud.benchName)} 넣기
+                {hud.keyLabels[4]}칸에 {shortSkillName(hud.benchName)} 넣기
               </button>
             )}
             <button type="button" onClick={onBasicAttack} className="glass h-9 px-3 rounded-xl text-[11px] font-bold text-white cursor-pointer md:hidden">
@@ -306,11 +327,23 @@ export const PracticeHUD: React.FC<Props> = ({
             </button>
           </div>
         )}
-        <div className="glass rounded-3xl p-2.5 grid grid-cols-3 gap-x-2.5 gap-y-3.5">
-          {(hud.keyLabels ? KEYED_ORDER : skills.map((_, i) => i)).map((idx) => {
-            const sk = skills[idx];
-            if (!sk) {
-              const label = hud.keyLabels?.[idx];
+        <div className={`glass rounded-3xl p-2.5 grid gap-x-2.5 gap-y-3.5 ${hud.keyboard ? 'grid-cols-5' : 'grid-cols-3'}`}>
+          {(hud.keyboard ? KEYBOARD_ORDER : hud.keyLabels ? KEYED_ORDER : skills.map((_, i) => i)).map((idx) => {
+            if (idx === 'Z') {
+              return (
+                <div key={idx} className="relative flex flex-col items-center">
+                  <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 h-4 min-w-4 px-0.5 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">
+                    Z
+                  </span>
+                  <button type="button" onClick={onBasicAttack} className="glass-circle w-[52px] h-[52px] sm:w-14 sm:h-14 text-[9.5px] font-extrabold text-[#FBF5EE] cursor-pointer active:scale-95">
+                    공격
+                  </button>
+                </div>
+              );
+            }
+            const sk = typeof idx === 'number' ? skills[idx] : undefined;
+            if (!sk || typeof idx === 'string') {
+              const label = typeof idx === 'string' ? idx : hud.keyLabels?.[idx];
               if (!label) return null;
               return (
                 <div key={label} className="relative flex flex-col items-center">

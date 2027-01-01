@@ -87,7 +87,9 @@ export type SkillVfxEvent =
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number; variant?: number;
       /** where the player stands in the zone, from its centre (depth stretched as on the 3D floor); null = outside */
-      standing?: () => { x: number; y: number } | null }
+      standing?: () => { x: number; y: number } | null;
+      /** what stands in the zone and takes blows (궁수's heart): how many it took, and how it ended, if it has */
+      decoy?: () => { blows: number; end: 'broken' | 'over' | null } }
   | { kind: 'scatter'; vfxId: SkillVfxId; x: number; y: number; radius: number; toX: number };
 
 export interface SkillProjectileOpts {
@@ -890,6 +892,10 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
   // a large one floats higher, clear of the floor with its glow
   const y = start.y - Math.max(SHOT_HEIGHT, (pr?.radius ?? 0) * 1.7) + (index % 2 === 1 ? 10 : 0);
   const vfxId = def.fx?.vfxId;
+  // the first shot was drawn on the bow when the skill began; each later one leaves it on its own
+  if (pr?.windupSec && vfxId && def.hitbox && index > 0) {
+    showVfx(host, { kind: 'cast', vfxId, x: px, y: py, facing: f, aim, hitbox: def.hitbox, hits: 1, intervalSec: 0, color, variant: index });
+  }
   const vfxTag = vfxId ? `proj_${++shotVfxSeq}` : undefined;
   const markApply = def.fx?.markApply;
   const multiHitMark = pr?.markOnMultiHit;

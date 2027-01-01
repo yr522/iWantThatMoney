@@ -22,6 +22,8 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
 import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
+import { PracticeCharm } from './archer/practiceCharm';
 import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
 import { PracticeParty } from './priest/practiceParty';
@@ -348,6 +350,8 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly knight: KnightKit | null;
   /** 궁수 only: the slide and the leap on Space */
   private readonly archerMove: ArcherMove | null;
+  /** 궁수 Q */
+  private charm: PracticeCharm | null = null;
   private enemyAttack!: PracticeEnemyAttack;
   private hitStop = 0;
   private hurtTimer = 0;
@@ -564,11 +568,7 @@ export class Practice3DScene implements PracticeSceneController {
       moveTarget: (id, x, y) => {
         const d = this.dummies.find((it) => it.id === id);
         if (!d || d.isBoss) return;
-        d.x = Math.max(80, Math.min(ARENA_W - 80, x));
-        d.y = Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y));
-        const pos = combatToWorld(d.x, d.y, 0);
-        d.mesh.position.copy(pos);
-        d.shadow.position.set(pos.x, 0.02, pos.z);
+        this.placeInRoad(d, x, y);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
         const isBasic = !!opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId;
@@ -652,8 +652,9 @@ export class Practice3DScene implements PracticeSceneController {
       const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
       this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
       this.vfx3d.warmUp({ ...at, kind: 'impact' });
+      this.vfx3d.warmUp({ kind: 'zone', vfxId: 'archer_charm', x: ORIGIN_X, y: ORIGIN_Z, radius: CHARM.radius, radiusZ: CHARM.radius / Z_STRETCH, sec: CHARM.sec });
     }
-    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_slide', 'archer_leap'] as const) : []) {
+    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_charm', 'archer_slide', 'archer_leap'] as const) : []) {
       this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
     }
 
@@ -661,6 +662,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.buildPlayer();
     this.buildDummies();
     if (this.profile.classId === 'healer') this.buildParty();
+    if (this.profile.classId === 'archer') this.buildCharm();
     this.buildAimMarks();
     this.enemyAttack = new PracticeEnemyAttack(this.scene, { toWorld: combatToWorld, worldScale: WORLD_SCALE, zStretch: Z_STRETCH });
     // a parry needs something to parry
@@ -839,6 +841,34 @@ export class Practice3DScene implements PracticeSceneController {
       },
       this.maxHp,
     );
+  }
+
+  private buildCharm() {
+    this.charm = new PracticeCharm({
+      overlay: this.overlayEl,
+      bodies: this.dummies,
+      canAct: (id) => this.crowd.canAct(id),
+      pace: (id) => this.crowd.moveMult(id),
+      place: (id, x, y) => this.placeInRoad(this.dummies.find((d) => d.id === id)!, x, y),
+      toWorld: combatToWorld,
+      castVfx: (ev) => this.vfx3d.cast(ev, 0),
+      text: (at, up, text, color, size) => this.spawnFloating(at.x, at.y, up, text, color, size),
+      sound: (what) => (what === 'blow' ? audioManager.playHit() : audioManager.playMagic()),
+      shake: (sec) => this.host.fx.shake(sec),
+      blowDamage: ENEMY_HIT_DAMAGE,
+    });
+  }
+
+  private placeInRoad(d: Dummy3D, x: number, y: number) {
+    this.placeDummy(d, Math.max(80, Math.min(ARENA_W - 80, x)), Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y)));
+  }
+
+  private placeDummy(d: Dummy3D, x: number, y: number) {
+    d.x = x;
+    d.y = y;
+    const pos = combatToWorld(x, y, 0);
+    d.mesh.position.copy(pos);
+    d.shadow.position.set(pos.x, 0.02, pos.z);
   }
 
   private buildDummies() {
@@ -1372,7 +1402,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (blocked === 'gauge') this.spawnFloating(this.playerX, this.playerY, 2.5, '여명 게이지 부족', '#A9C6FF', 13);
       return;
     }
-    if (this.skillRt.isChanneling() && def.kind !== 'reposition') return;
+    if ((this.skillRt.isChanneling() || this.charm?.drawing) && def.kind !== 'reposition') return;
 
     this.updateAim();
     const castAt = this.skillCastAt(def);
@@ -1406,6 +1436,10 @@ export class Practice3DScene implements PracticeSceneController {
       } finally {
         this.castAt = null;
       }
+    } else if (def.id === ARCHER_CHARM.id && this.charm && castAt.place) {
+      if (Math.abs(castAt.place.x - this.playerX) > 6) this.facing = castAt.place.x > this.playerX ? 1 : -1;
+      this.attackAnim = this.faceTargetTimer = CHARM.drawSec + 0.15;
+      this.charm.cast({ x: this.playerX, y: this.playerY }, castAt.place, this.directionTo(castAt.place) ?? { x: this.facing, y: 0 }, this.maxHp);
     } else if (index === MOVE_SLOT) this.castMovement(def);
     else {
       this.castAt = castAt;
@@ -1425,6 +1459,8 @@ export class Practice3DScene implements PracticeSceneController {
     const leap = move.canLeap;
     if (!leap && (this.cooldowns[MOVE_SLOT] > 0 || move.sliding)) return;
     const def = leap ? ARCHER_LEAP : ARCHER_SLIDE;
+    // sliding off lets go of the bow; the charm was not spent
+    if (this.charm?.drawing && this.charm.letGo()) this.cooldowns[this.skills.indexOf(ARCHER_CHARM)] = this.attackAnim = 0;
     this.updateAim();
     if (leap) move.leap(this.slideAim(move.way)); // the keys first, or else on along the slide
     else {
@@ -1501,7 +1537,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** The class's first skill at an enemy, on the basic attack's cooldown. */
   private swingBasic(target: Dummy3D | null) {
-    if (this.basicCd > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping) return;
+    if (this.basicCd > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping || this.charm?.drawing) return;
     if (this.knight) {
       this.swingCombo(this.knight, target);
       return;
@@ -1685,6 +1721,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.skillRt.clear();
     this.knight?.clear();
     this.archerMove?.clear();
+    this.charm?.clear();
     this.enemyAttack.stop();
     this.hitStop = 0;
     this.hurtTimer = 0;
@@ -1700,11 +1737,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.projectiles.length = 0;
     for (const d of this.dummies) {
-      d.x = d.homeX;
-      d.y = d.homeY;
-      const pos = combatToWorld(d.x, d.y, 0);
-      d.mesh.position.copy(pos);
-      d.shadow.position.set(pos.x, 0.02, pos.z);
+      this.placeDummy(d, d.homeX, d.homeY);
       d.hp = d.maxHp;
       d.hurtFlash = 0;
       d.squashTimer = 0;
@@ -1872,7 +1905,7 @@ export class Practice3DScene implements PracticeSceneController {
     const slide = this.knight?.slideStep(dt) ?? this.archerMove?.step(dt);
     if (slide) this.moveBy(slide.x, slide.y);
     if (this.archerMove?.canLeap !== couldLeap) this.emitHud();
-    if (this.skillRt.isChanneling() || slide || this.knight?.isRooted) {
+    if (this.skillRt.isChanneling() || slide || this.knight?.isRooted || this.charm?.drawing) {
       mx = 0;
       my = 0;
     }
@@ -1933,7 +1966,8 @@ export class Practice3DScene implements PracticeSceneController {
     // Skills & VFX3D
     this.skillRt.tick(dt, this.host);
     this.knight?.tick(dt, this.host);
-    const blow = this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id));
+    this.charm?.step(dt);
+    const blow = this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id) && !this.charm?.holds(id));
     if (blow) {
       const striker = this.dummies.find((d) => d.id === blow.id);
       if (striker) striker.squashTimer = 0.14;
@@ -2041,6 +2075,9 @@ export class Practice3DScene implements PracticeSceneController {
       if (!this.crowd.canAct(d.id)) {
         d.ccEl.textContent = '기절';
         d.ccEl.style.color = '#FDE68A';
+      } else if (this.charm?.holds(d.id)) {
+        d.ccEl.textContent = '매혹 ♥';
+        d.ccEl.style.color = '#FF9DB2';
       } else if (moveMult < 1) {
         d.ccEl.textContent = '둔화';
         d.ccEl.style.color = '#BAE6FD';
@@ -2164,6 +2201,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     this.party?.place((x, y, z) => this.projectToScreen(x, y, z));
+    this.charm?.hang((x, y, z) => this.projectToScreen(x, y, z));
 
     for (const ft of this.floatingTexts) {
       const sp = this.projectToScreen(ft.wx, ft.wy, ft.wz);

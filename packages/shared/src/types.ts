@@ -416,6 +416,8 @@ export type SkillVfxId =
   | 'priest_soul_judgment'
   | 'priest_light_step'
   | 'archer_shot'
+  | 'archer_volley'
+  | 'archer_charm'
   | 'archer_slide'
   | 'archer_leap'
   | 'knight_slash'

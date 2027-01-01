@@ -116,6 +116,10 @@ const WAY_MARK_DIST = 44;
 const MOVE_SLOT = 3;
 const NO_HITBOX = { shape: 'box', rangeX: 0, halfZ: 0 } as const;
 const SLASH_SEC = 0.16;
+/** How far a basic attack carries whoever makes it, in floor px: the knight into the cut, cupid back from the shot. */
+const ATTACK_STEP = { sec: 0.1, knight: { quick: 14, last: 26 }, archer: { quick: -8, last: -16 } };
+/** The knight's step stops this far from a body. */
+const STEP_GAP = 30;
 /** Cast-to-cast interval, independent of the cross descent and impact timing. */
 const PRIEST_BASIC_COOLDOWN_SEC = 1.9125;
 /** Radius of a struck-at-the-mouse basic attack (성서의 구절). */
@@ -423,6 +427,8 @@ export class Practice3DScene implements PracticeSceneController {
   /** the enemy being attacked, over and over until it is out of range or another one is clicked */
   private lockedId: string | null = null;
   /** the enemy of the latest basic attack; its later shots go there even if the lock has changed */
+  /** the small step a basic attack brings: total way in floor px, and seconds until it starts and ends */
+  private attackStep: { x: number; y: number; wait: number; left: number } | null = null;
   /** how long the last basic attack made the next one wait */
   private basicWait = 1;
   private basicTargetId: string | null = null;
@@ -1625,6 +1631,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.facing = target.x > this.playerX ? 1 : -1;
       this.faceTargetTimer = this.basicCd + 0.1;
     }
+    if (this.profile.classId === 'archer') this.startAttackStep(dir, last ? ATTACK_STEP.archer.last : ATTACK_STEP.archer.quick, def.fx?.projectiles?.windupSec ?? 0);
     this.castAt = { aim: dir };
     try {
       if (def.fx?.targetNearest) this.castStrike(def, target);
@@ -1693,6 +1700,8 @@ export class Practice3DScene implements PracticeSceneController {
       const wait = knight.swing(this.host);
       if (wait === null) return;
       this.basicCd = this.basicWait = wait;
+      // the cut that ends the combo leaves no way to keep for the next one
+      this.startAttackStep(aim, knight.comboAim ? ATTACK_STEP.knight.quick : ATTACK_STEP.knight.last);
       this.attackAnim = Math.min(0.3, wait * 0.6);
       if (target) this.faceTargetTimer = wait + 0.1;
       else if (this.keyboard) {
@@ -1712,6 +1721,26 @@ export class Practice3DScene implements PracticeSceneController {
     const y = move.y * MOVE_SPEED_Y * Z_STRETCH;
     const len = Math.hypot(x, y);
     return len > 0.08 * MOVE_SPEED_X ? { x: x / len, y: y / len } : (otherwise ?? this.aimDirection());
+  }
+
+  private startAttackStep(aim: { x: number; y: number }, dist: number, wait = 0) {
+    this.attackStep = { x: aim.x * dist, y: aim.y * dist, wait, left: ATTACK_STEP.sec };
+  }
+
+  private stepWithAttack(dt: number) {
+    const step = this.attackStep;
+    if (!step) return;
+    step.wait -= dt;
+    if (step.wait > 0) return;
+    const share = Math.min(dt, step.left) / ATTACK_STEP.sec;
+    step.left -= dt;
+    if (step.left <= 0) this.attackStep = null;
+    const inWay = this.dummies.some((d) => {
+      const dx = d.x - this.playerX;
+      const dz = (d.y - this.playerY) * Z_STRETCH;
+      return dx * step.x + dz * step.y > 0 && Math.hypot(dx, dz) <= d.bodyRadius + STEP_GAP;
+    });
+    if (!inWay) this.moveBy(step.x * share, (step.y * share) / Z_STRETCH);
   }
 
   private moveBy(dx: number, dy: number) {
@@ -1843,6 +1872,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.skillRt.clear();
     this.knight?.clear();
     this.combo?.clear();
+    this.attackStep = null;
     this.archerMove?.clear();
     this.charm?.clear();
     this.heldStill = 0;
@@ -2041,7 +2071,10 @@ export class Practice3DScene implements PracticeSceneController {
     const wasLeaping = this.archerMove?.leaping ?? false;
     const couldLeap = this.archerMove?.canLeap;
     const slide = this.knight?.slideStep(dt) ?? this.archerMove?.step(dt);
-    if (slide) this.moveBy(slide.x, slide.y);
+    if (slide) {
+      this.moveBy(slide.x, slide.y);
+      this.attackStep = null;
+    } else this.stepWithAttack(dt);
     if (this.archerMove?.canLeap !== couldLeap) this.emitHud();
     this.heldStill = Math.max(0, this.heldStill - dt);
     if (this.skillRt.isChanneling() || slide || this.knight?.isRooted || this.charm?.drawing || this.heldStill > 0) {

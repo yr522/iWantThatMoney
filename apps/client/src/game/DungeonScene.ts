@@ -1,3 +1,4 @@
+import type { StarterClassId } from '@moratorium/shared';
 import * as PIXI from 'pixi.js';
 import type { AvatarAppearance, ClassSkillDef, DungeonZoneDef, DungeonZoneId, Seat, WorldEnemy } from '@moratorium/shared';
 import { ARENA_W, DUNGEON_ZONES, ROAD_BOTTOM_Y, ROAD_TOP_Y, telegraphSec } from '@moratorium/shared';
@@ -7,6 +8,7 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { audioManager } from './audioManager';
 import { drawOverheadBars } from './combatKeys';
 import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from './huntScene';
+import { FighterKits } from './fighterKits';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from './skillRuntime';
 import { loadSolarisVfx } from './vfx/loadSolarisVfx';
 import type { SolarisVfxOverlay } from './vfx/SolarisVfxOverlay';
@@ -34,13 +36,8 @@ interface Avatar {
 interface MateAvatar extends Avatar {
   /** "자리 비움" or "쓰러짐" over their head. */
   stateTag: PIXI.Text;
-  effects: SkillRuntime;
-  effectsHost: SkillHost;
   zoneG: PIXI.Graphics;
 }
-
-/** Replayed skills stun nobody. */
-const NO_CROWD: CrowdControlSink = { apply: () => {}, isStaggered: () => false, tick: () => {} };
 
 /** Simple shapes shown until the picture has loaded. */
 type MobKind = 'slime_green' | 'slime_gold' | 'goblin' | 'collector' | 'boss';
@@ -132,6 +129,7 @@ export class DungeonScene implements HuntView, HuntScene {
   private shownSeat: Seat | null = null;
   private companionViews = new Map<Companion, Avatar>();
   private mateViews = new Map<Mate, MateAvatar>();
+  private kits!: FighterKits;
   private enemyViews = new Map<string, EnemyView>();
   private projectileViews = new Map<Projectile, PIXI.Graphics>();
 
@@ -202,6 +200,17 @@ export class DungeonScene implements HuntView, HuntScene {
       this.syncVfxView();
     });
 
+    this.kits = new FighterKits(this.engine, (f) => ({
+      ring: (x, y, r, c) => this.ring(x, y, r, c),
+      spark: (x, y, c, n) => this.spark(x, y, c, n),
+      crescent: (x, y, r, i, o) => this.crescent(x, y, r, i, o, f.facing),
+      afterimage: () => this.afterimage(f.x, f.y),
+      text: (x, y, s, c) => this.text(x, y, s, c),
+      // Someone else's hits must not shake this screen.
+      shake: () => {},
+      castVfx: (ev) => this.castVfx(ev),
+      cancelVfx: (tag) => this.cancelVfx(tag),
+    }));
     this.buildScrollingForestAndRoad();
     this.buildPlayer();
     this.placeRoad();
@@ -565,6 +574,7 @@ export class DungeonScene implements HuntView, HuntScene {
       this.drawAvatar(view, ally, dt, ally.moving, 9.5);
       drawOverheadBars(view.hpBar, -142, ally.hp / Math.max(1, ally.maxHp), null, 50);
     }
+    this.kits.tick(dt);
     for (const [mate, view] of this.mateViews) {
       if (!mates.includes(mate)) this.removeMateView(mate, view);
     }
@@ -572,8 +582,9 @@ export class DungeonScene implements HuntView, HuntScene {
       const view = this.mateView(mate);
       view.container.alpha = mate.state === 'fighting' ? 1 : 0.5;
       view.stateTag.text = mate.state === 'down' ? '쓰러짐' : mate.state === 'away' ? '자리 비움' : '';
-      view.effects.tick(dt, view.effectsHost);
-      view.effects.drawZones(view.zoneG);
+      const rt = this.kits.runtimeOf(mate);
+      if (rt) rt.drawZones(view.zoneG);
+      else view.zoneG.clear();
       this.drawAvatar(view, mate, dt, mate.moving, 9.5);
       drawOverheadBars(view.hpBar, -142, mate.hp, null, 50);
     }
@@ -589,7 +600,7 @@ export class DungeonScene implements HuntView, HuntScene {
     const stateTag = this.createTag('');
     stateTag.position.set(0, -172);
     avatar.container.addChild(stateTag);
-    const view: MateAvatar = { ...avatar, stateTag, effects: new SkillRuntime(NO_CROWD), effectsHost: this.createEffectsHost(mate), zoneG };
+    const view: MateAvatar = { ...avatar, stateTag, zoneG };
     this.mateViews.set(mate, view);
     return view;
   }
@@ -598,40 +609,6 @@ export class DungeonScene implements HuntView, HuntScene {
     this.destroyAvatar(view);
     view.zoneG.destroy();
     this.mateViews.delete(mate);
-  }
-
-  /** Shows another player's skill. What it did to the enemies comes from the server. */
-  private createEffectsHost(mate: Mate): SkillHost {
-    const { arenaW, tuning, targets } = this.engine.skillHost;
-    return {
-      atk: 0,
-      maxHp: 0,
-      arenaW,
-      tuning,
-      player: () => ({ x: mate.x, y: mate.y, facing: mate.facing }),
-      // A dash arrives with the next position; until then effects start from where it leads.
-      setPlayerX: (x) => {
-        mate.x = x;
-      },
-      addInvuln: () => {},
-      setShield: () => {},
-      healPlayer: () => {},
-      targets,
-      hitInRadius: () => [],
-      damageTarget: () => {},
-      moveTarget: () => {},
-      spawnProjectile: (x, y, vx, vy, _dmg, color, opts) => this.engine.shootForShow(x, y, vx, vy, color, opts),
-      fx: {
-        ring: (x, y, r, c) => this.ring(x, y, r, c),
-        spark: (x, y, c, n) => this.spark(x, y, c, n),
-        crescent: (x, y, r, i, o) => this.crescent(x, y, r, i, o, mate.facing),
-        afterimage: () => this.afterimage(mate.x, mate.y),
-        text: (x, y, s, c) => this.text(x, y, s, c),
-        // Someone else's hits must not shake this screen.
-        shake: () => {},
-        castVfx: (ev) => this.castVfx(ev),
-      },
-    };
   }
 
   // ---------- enemies ----------
@@ -828,9 +805,16 @@ export class DungeonScene implements HuntView, HuntScene {
     this.screenShake = Math.max(this.screenShake, sec);
   }
 
-  public mateSkill(mate: Mate, skill: ClassSkillDef) {
-    const { effects, effectsHost } = this.mateView(mate);
-    castSkill(skill, effectsHost, effects);
+  allySkill(ally: Fighter, classId: StarterClassId, skill: ClassSkillDef) {
+    this.kits.skill(ally, classId, skill);
+  }
+
+  allyBasic(ally: Fighter, classId: StarterClassId) {
+    this.kits.basic(ally, classId);
+  }
+
+  cancelVfx(tag: string) {
+    (this.vfx as { cancel?(tag: string): void } | null)?.cancel?.(tag);
   }
 
   public loot(loot: LootShow) {
@@ -1019,7 +1003,7 @@ export class DungeonScene implements HuntView, HuntScene {
     for (const l of this.lootDrops) l.x -= shift;
     for (const v of this.vfxList) v.g.x -= shift;
     for (const p of this.particles) p.g.x -= shift;
-    for (const m of this.mateViews.values()) m.effects.shiftX(-shift);
+    this.kits.shiftX(-shift);
     this.vfx?.shiftX(-shift);
   }
 

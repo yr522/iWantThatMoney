@@ -1,20 +1,12 @@
-import { GROUND_DEPTH_RATIO, type ClassSkillDef, type GroundAim } from '@moratorium/shared';
+import { CHARM, GROUND_DEPTH_RATIO, type GroundAim } from '@moratorium/shared';
+
+export { ARCHER_CHARM, CHARM } from '@moratorium/shared';
 
 /**
  * 궁수 Q: the bow is drawn for a moment, one arrow flies to the picked place, and a heart stands there. Enemies near it are
  * charmed: they walk up to it and strike it instead of anyone else, until its time or its health is up.
  * Distances are combat px; depth counts more, as on the 3D floor. Every number is provisional.
  */
-
-export const CHARM = {
-  /** the archer stands still while the bow is drawn */
-  drawSec: 0.55,
-  speed: 900,
-  sec: 6,
-  radius: 120,
-  /** the heart's health: this much of the player's own, rounded up */
-  hpMult: 2.5,
-};
 
 /** how close an enemy comes, from the edge of its body to the middle of the heart */
 const STAND_OFF = 34;
@@ -23,23 +15,6 @@ const WALK_SPEED = 85;
 const STRIKE_EVERY_SEC = 1.1;
 const BLOW_SEC = 0.32;
 const RECOVER_SEC = 0.2;
-
-export const ARCHER_CHARM: ClassSkillDef = {
-  id: 'archer_charm',
-  name: '매혹의 화살',
-  description: `활을 잠시 당겼다가 매혹의 화살을 쏩니다. 도착한 곳에 하트가 나타나 ${CHARM.sec}초 동안 머뭅니다. 구역 안의 적은 매혹되어 하트만 공격합니다. 하트의 체력은 내 최대 체력의 ${CHARM.hpMult * 100}%입니다(소수점 올림).`,
-  mpCost: 20,
-  cooldownSec: 25,
-  powerMultiplier: 0,
-  range: 380,
-  kind: 'zone',
-  color: '#FF5A7A',
-  slotType: 'normal',
-  unlockLevel: 1,
-  aimMode: 'place',
-  ai: { when: 'never', priority: 0 },
-  fx: { zone: { sec: CHARM.sec, radius: CHARM.radius, at: 'front', frontOffset: 200 }, vfxId: 'archer_charm' },
-};
 
 interface Point {
   x: number;
@@ -79,7 +54,7 @@ export class CharmHeart implements Point {
   private readonly held = new Map<string, number>();
 
   constructor(
-    readonly x: number,
+    public x: number,
     readonly y: number,
     readonly maxHp: number,
   ) {
@@ -165,6 +140,16 @@ export class ArcherCharm {
 
   cast(from: Point, to: Point, playerMaxHp: number) {
     this.draw = { left: CHARM.drawSec, from: { ...from }, to: { ...to }, hp: Math.ceil(playerMaxHp * CHARM.hpMult - 1e-9) };
+  }
+
+  /** The arrow is on its way. */
+  get flying(): boolean {
+    return this.flight !== null;
+  }
+
+  /** The ground moved under it all. */
+  shiftX(dx: number) {
+    for (const at of [this.draw?.from, this.draw?.to, this.flight?.to, this.heart]) if (at) at.x += dx;
   }
 
   /** Lets go of the bow without shooting; false when there was nothing drawn. */

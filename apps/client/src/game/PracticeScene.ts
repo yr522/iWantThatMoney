@@ -826,7 +826,7 @@ export class PracticeScene {
     }
     if (e.code === COMBAT_KEYS.BASIC_ATTACK_CODE) {
       this.triggerBasicAttack();
-    } else if ((COMBAT_KEYS.DASH_CODES as readonly string[]).includes(e.code)) {
+    } else if (['ShiftLeft', 'ShiftRight'].includes(e.code)) {
       this.triggerDash();
     } else if (e.code === 'KeyR') {
       this.resetArena();

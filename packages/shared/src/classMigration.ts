@@ -6,7 +6,6 @@
  * (`characters.class_reselect_pending`, set by the migration); in the solo demo `classRemakeVersion` in the save does.
  */
 import { ADVANCEMENT_META, CLASS_REMAKE_VERSION, STARTER_CLASSES } from './gameData.js';
-import { computeSkillLoadout } from './skills.js';
 import type { CharacterProfile, SocialBookmark, StarterClassId } from './types.js';
 
 /** The class that took the swordsman's place. */
@@ -54,7 +53,6 @@ export function normalizeLegacyClassProfile<T extends Partial<CharacterProfile>>
 type Reselectable = Pick<
   CharacterProfile,
   | 'classId' | 'classRemakeVersion' | 'advancedClass' | 'title' | 'level' | 'appearance' | 'unlockedOutfits' | 'unlockedWeapons'
-  | 'skillLoadout' | 'autoSkillIds' | 'skillUnlocksSeen'
 >;
 
 export interface ClassReselectOptions {
@@ -70,7 +68,6 @@ const withItem = <T extends string>(list: readonly T[] | undefined, item: T): T[
 /**
  * The one free class change. Everything else of the character stays as it is.
  * - An advanced character keeps its advancement, under the new class's name (and its title, if it still wore the old one).
- * - Skills start from the new class's default bar.
  * - The new class's basic outfit and weapon are unlocked, so the wardrobe can always go back to them.
  */
 export function applyClassReselect<T extends Reselectable>(profile: T, nextClassId: StarterClassId, opts: ClassReselectOptions = {}): T {
@@ -97,11 +94,8 @@ export function applyClassReselect<T extends Reselectable>(profile: T, nextClass
             outfitSecondary: cls.defaultSecondary,
             accentColor: cls.defaultAccent,
           },
-    skillLoadout: undefined,
-    autoSkillIds: undefined,
-    skillUnlocksSeen: undefined,
   };
-  return { ...next, ...computeSkillLoadout(next) };
+  return next;
 }
 
 /** A Korean word with '로' or '으로' after it, e.g. a class name (a final consonant other than ㄹ takes '으로'). */

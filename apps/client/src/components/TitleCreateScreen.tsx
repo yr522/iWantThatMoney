@@ -11,7 +11,7 @@ import {
   STARTER_CLASSES,
   createStarterProfile,
   starterAccessory,
-  resolveLoadoutDefs,
+  getSkillBar,
 } from '@moratorium/shared';
 import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
 import { COMBAT_KEYS } from '../game/combatKeys';
@@ -172,7 +172,7 @@ export const TitleCreateScreen: React.FC<Props> = ({ existingProfile, onContinue
             <div className="w-full bg-[#FBF9F4]/95 rounded-xl p-3.5 border border-[#B3262E]/60 z-10">
               <div className="text-xs font-bold text-[#8A1C23] mb-1">{selectedClass.name} 핵심 스킬</div>
               <div className="grid grid-cols-3 gap-1.5">
-                {resolveLoadoutDefs({ classId: selectedClass.id, level: 1 }).map((sk, slot) =>
+                {getSkillBar(selectedClass.id).map((sk, slot) =>
                   sk ? (
                     <div key={sk.id} className="bg-[#F1EBDF] rounded-lg px-2 py-1.5 text-center border border-[#D2C6AF]">
                       <div className="text-[10px] font-extrabold text-[#8A1C23]">{COMBAT_KEYS.SKILL_LABELS[slot]} 키</div>

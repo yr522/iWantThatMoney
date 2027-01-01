@@ -1,0 +1,161 @@
+import type { ClassSkillDef } from './types.js';
+
+/** 마법사's skills. All numbers are drafts. */
+
+export const MAGE_POTION_TOSS_SKILL: ClassSkillDef = {
+  id: 'mage_potion_toss',
+  name: '시약 투척',
+  description:
+    '작은 마법 물약병을 포물선으로 던집니다. 착탄 즉시 반짝이는 실험실 연기가 중간 범위로 뭉게뭉게 솟아오르며(×1.55), 같은 색 계열의 약병 물 웅덩이가 바닥에 고입니다.',
+  mpCost: 16,
+  cooldownSec: 25,
+  powerMultiplier: 1.55,
+  range: 340,
+  kind: 'burst_aoe',
+  color: '#C084FC',
+  slotType: 'normal',
+  unlockLevel: 1,
+  aimMode: 'place',
+  placeRadius: 110,
+  ai: { when: 'always', priority: 3 },
+  hitbox: { shape: 'ellipse', offsetX: 170, rangeX: 110, halfZ: 82 },
+  fx: {
+    lob: {
+      arcHeight: 128,
+      speed: 740,
+      minSec: 0.34,
+      maxSec: 0.54,
+      colorVariants: 3,
+    },
+    zone: {
+      sec: 3.6,
+      radius: 110,
+      at: 'front',
+      frontOffset: 170,
+      tickSec: 0.9,
+      tickMult: 0.22,
+    },
+    vfxId: 'mage_potion_toss',
+  },
+};
+
+/** The star is drawn first; its first hit lands with the outpour. The effect keeps the same time. */
+export const STAR_SCRAWL_POUR_SEC = 1.06;
+/** It pours at most this long while the key stays down. */
+export const STAR_SCRAWL_HOLD_SEC = 4;
+
+export const MAGE_STAR_SCRAWL_SKILL: ClassSkillDef = {
+  id: 'mage_star_scrawl',
+  name: '별 마법',
+  description:
+    '바라보는 방향에 마법진을 띄우고 분필로 별을 그립니다. 다 그리면 별과 나비와 빛줄기가 뒤섞여 앞으로 쏟아져 6번 피해를 줍니다(총 ×2.0). 꾹 누르고 있으면 최대 4초까지 계속 쏟아집니다(0.2초마다 ×0.12).',
+  mpCost: 22,
+  cooldownSec: 20,
+  powerMultiplier: 2.0,
+  range: 260,
+  kind: 'burst_aoe',
+  color: '#C084FC',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'always', priority: 3 },
+  // as long as 나비 떼 습격, which it replaces; as wide as the magic circle, whose size follows from this
+  hitbox: { shape: 'box', rangeX: 260, minX: -24, halfZ: 52 },
+  fx: {
+    multiHit: { hits: 6, intervalSec: 0.1, startSec: STAR_SCRAWL_POUR_SEC, hold: { maxSec: STAR_SCRAWL_HOLD_SEC, intervalSec: 0.2, mult: 0.12 } },
+    vfxId: 'mage_star_scrawl',
+  },
+};
+
+const GIANT_BALL_SPEED = 90;
+const GIANT_BALL_SEC = 3;
+export const GIANT_BALL_BURST_RADIUS = 95;
+/** The basic attack's ball, three times as large. */
+export const GIANT_BALL_SCALE = 3;
+
+export const MAGE_GIANT_BALL_SKILL: ClassSkillDef = {
+  id: 'mage_giant_ball',
+  name: '거대 매직 볼',
+  description:
+    '커다란 매직 볼이 바라보는 방향으로 3초 동안 천천히 나아갑니다. 닿아 있는 모든 적을 0.5초마다 때리고(×0.35) 맞혀도 사라지지 않으며, 시간이 다 되면 터져 주변에 피해를 줍니다(×0.7).',
+  mpCost: 24,
+  cooldownSec: 7,
+  powerMultiplier: 0.35,
+  // it starts 30 ahead of her
+  range: 30 + GIANT_BALL_SPEED * GIANT_BALL_SEC,
+  kind: 'projectile',
+  color: '#A855F7',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'always', priority: 3 },
+  fx: {
+    projectiles: { count: 1, speed: GIANT_BALL_SPEED, pierce: true, radius: 15 * GIANT_BALL_SCALE, rehitSec: 0.5, burst: { radius: GIANT_BALL_BURST_RADIUS, mult: 0.7 } },
+    vfxId: 'mage_giant_ball',
+  },
+};
+
+/** Moments of 스테인드글라스의 개화: it has lit up, the pillars swell, it cracks, it starts to fade. */
+export const ROSE_WINDOW_SEC = { built: 0.6, swell: 2.1, crack: 6.35, shatter: 6.85 };
+
+export const MAGE_ROSE_CATHEDRAL_SKILL: ClassSkillDef = {
+  id: 'mage_rose_cathedral',
+  name: '스테인드글라스의 개화',
+  description:
+    '바닥에 꽃 모양 스테인드글라스가 나타납니다. 꽃잎마다 빛 기둥이 솟아 함께 돌며 범위 안의 적을 공격하고(×0.2씩 4번), 잠시 뒤 기둥이 굵어지며 4초 동안 더 세게 공격합니다(×0.35씩 8번). 총 ×3.60.',
+  mpCost: 38,
+  cooldownSec: 60,
+  powerMultiplier: 3.6,
+  range: 320,
+  kind: 'zone',
+  color: '#60A5FA',
+  slotType: 'ultimate',
+  unlockLevel: 1,
+  aimMode: 'place',
+  ai: { when: 'always', priority: 9 },
+  hitbox: { shape: 'ellipse', offsetX: 170, rangeX: 185, halfZ: 137 },
+  fx: {
+    zone: {
+      sec: ROSE_WINDOW_SEC.shatter,
+      radius: 185,
+      at: 'front',
+      frontOffset: 170,
+      strikes: [
+        { at: 0.7, mult: 0.2, shake: 0.08 },
+        { at: 1.05, mult: 0.2 },
+        { at: 1.4, mult: 0.2 },
+        { at: 1.75, mult: 0.2 },
+        { at: 2.2, mult: 0.35, shake: 0.18 },
+        { at: 2.7, mult: 0.35 },
+        { at: 3.2, mult: 0.35 },
+        { at: 3.7, mult: 0.35 },
+        { at: 4.2, mult: 0.35 },
+        { at: 4.7, mult: 0.35 },
+        { at: 5.2, mult: 0.35 },
+        { at: 5.7, mult: 0.35 },
+      ],
+    },
+    vfxId: 'mage_rose_cathedral',
+  },
+};
+
+export const MAGE_SCATTER_SKILL: ClassSkillDef = {
+  id: 'mage_a',
+  name: '나비 흩어짐',
+  description: '가장 가까운 적 반대 방향으로 170 이탈하며 0.3초간 무적이 됩니다. 떠난 자리에 안개를 남겨 적을 0.8초 둔화시킵니다.',
+  mpCost: 10,
+  cooldownSec: 5,
+  powerMultiplier: 0,
+  range: 170,
+  kind: 'reposition',
+  color: '#D8B4FE',
+  slotType: 'normal',
+  unlockLevel: 1,
+  ai: { when: 'incomingHit', priority: 3 },
+  fx: {
+    move: { dist: 170, dir: 'awayFromNearest', invulnSec: 0.3 },
+    cc: { type: 'slow', sec: 0.8, slowMult: 0.5 },
+    vfxId: 'witch_scatter',
+  },
+};
+
+/** In the order of the keys A S R Space D. */
+export const MAGE_SKILLS: ClassSkillDef[] = [MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_SCATTER_SKILL, MAGE_POTION_TOSS_SKILL];

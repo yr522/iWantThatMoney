@@ -78,40 +78,19 @@ describe('Skills with free aim', () => {
   });
 
   it('a box follows the aim, and the later hits keep the direction of the cast', () => {
-    const { host, hits, state } = makeHost(UP, [at('front', UP, 180), at('behind', UP, -180), at('right', { x: 1, y: 0 }, 180)]);
+    const { host, hits, state } = makeHost(UP, [at('front', UP, 90), at('behind', UP, -90), at('right', { x: 1, y: 0 }, 90)]);
     const rt = new SkillRuntime(new CrowdControl());
-    const def = skill('mage', 'mage_w');
+    const def = skill('healer', 'priest_spirit_rend');
     castSkill(def, host, rt);
     state.aim = { x: 1, y: 0 };
     for (let i = 0; i < 20; i++) rt.tick(0.05, host);
-    assert.equal(hits.length, def.fx?.multiHit?.hits);
+    assert.equal(hits.length, def.fx?.multiHit?.hits ?? 1);
     assert.deepEqual([...new Set(hits)], ['front']);
-  });
-
-  it('an arrow leaves along the aim at its full speed', () => {
-    const { host, shots } = makeHost(DIAGONAL, []);
-    const def = skill('archer', 'archer_w');
-    castSkill(def, host, new SkillRuntime(new CrowdControl()));
-    assert.equal(shots.length, 1);
-    const { vx, opts } = shots[0];
-    assert.ok(vx < 0 && opts!.groundVy! > 0);
-    assert.ok(Math.abs(Math.hypot(vx, opts!.groundVy! * 1.35) - def.fx!.projectiles!.speed) < 1e-6);
-    assert.ok(opts!.groundY! > ORIGIN.y);
-  });
-
-  it('빛의 사슬 pulls an enemy in along the aim', () => {
-    const enemy = at('e', UP, 200);
-    const { host, hits } = makeHost(UP, [enemy]);
-    const def = skill('knight', 'knight_b');
-    castSkill(def, host, new SkillRuntime(new CrowdControl()));
-    assert.deepEqual(hits, ['e']);
-    const near = aimedGroundPoint(ORIGIN, UP, 70);
-    assert.ok(Math.hypot(enemy.x - near.x, enemy.y - near.y) < 1e-6);
   });
 
   it('a placed skill is a circle around the picked point, not a box from the caster', () => {
     const place = aimedGroundPoint(ORIGIN, UP, 260);
-    for (const [classId, id] of [['mage', 'mage_b'], ['mage', 'mage_c'], ['mage', 'mage_e'], ['healer', 'healer_w'], ['healer', 'healer_e']] as const) {
+    for (const [classId, id] of [['mage', 'mage_rose_cathedral'], ['healer', 'healer_w'], ['healer', 'priest_soul_judgment']] as const) {
       const def = skill(classId, id);
       assert.equal(def.aimMode, 'place', id);
       const radius = def.fx?.zone?.radius ?? def.placeRadius!;
@@ -121,36 +100,8 @@ describe('Skills with free aim', () => {
       const { host, hits } = makeHost(UP, [...inside, ...outside], place);
       const rt = new SkillRuntime(new CrowdControl());
       castSkill(def, host, rt);
-      for (let i = 0; i < 20; i++) rt.tick(0.05, host);
+      for (let i = 0; i < 200; i++) rt.tick(0.05, host);
       assert.deepEqual([...new Set(hits)].sort(), inside.map((t) => t.id).sort(), id);
-    }
-  });
-
-  it('a repeating basic attack leaves the next-skill boost for the skill', () => {
-    const { host } = makeHost(UP, []);
-    const rt = new SkillRuntime(new CrowdControl());
-    castSkill(skill('archer', 'archer_a'), host, rt);
-    castSkill(skill('archer', 'archer_q'), host, rt, { keepPrimed: true });
-    assert.ok(rt.takePrimedBoost());
-    castSkill(skill('archer', 'archer_a'), host, rt);
-    castSkill(skill('archer', 'archer_q'), host, rt);
-    assert.equal(rt.takePrimedBoost(), null);
-  });
-
-  it('witch and cupid basic attacks are one shot worth the whole volley, with one mark stack', () => {
-    for (const [classId, id, mark] of [['mage', 'mage_q', 'fragrance'], ['archer', 'archer_q', 'red_knot']] as const) {
-      const volley = skill(classId, id);
-      const { host } = makeHost(UP, []);
-      const shots: Array<{ dmg: number; opts?: SkillProjectileOpts }> = [];
-      host.spawnProjectile = (_x, _y, _vx, _vy, dmg, _color, opts) => shots.push({ dmg, opts });
-      const rt = new SkillRuntime(new CrowdControl());
-      castSkill(basicAttackDef(classId), host, rt, { keepPrimed: true });
-      for (let i = 0; i < 20; i++) rt.tick(0.05, host);
-      assert.deepEqual(shots.map((s) => s.dmg), [Math.round(host.atk * volley.powerMultiplier)], id);
-      const enemy: SkillTarget = { id: 'e', isBoss: false, ...ORIGIN };
-      rt.marks.add('e', { id: mark, delta: 1, max: 3, durationSec: 8 });
-      shots[0].opts!.onHit!(enemy);
-      assert.equal(rt.marks.get('e', mark), 2, id);
     }
   });
 
@@ -200,7 +151,6 @@ describe('Skills with free aim', () => {
     rt.tick(0.14, host);
     assert.deepEqual(hits, ['dummy', 'dummy']);
     assert.equal(rt.pendingCount, 0);
-    assert.equal(skill('healer', 'healer_q').fx?.vfxId, 'priest_verse');
     castSkill(def, host, rt, { keepPrimed: true });
     rt.clear();
     rt.tick(1, host);
@@ -378,10 +328,10 @@ describe('Skills with free aim', () => {
   it('the area shown while aiming holds exactly the enemies the skill hits', () => {
     const shotRadius = 40;
     let checked = 0;
-    for (const { skills } of Object.values(STARTER_CLASSES)) {
-      for (const def of skills) {
-        // each class's first skill is the locked-on basic attack
-        if (def === skills[0] || !isAimedSkill(def)) continue;
+    for (const classId of ['healer', 'mage'] as const) {
+      for (const def of STARTER_CLASSES[classId].skills) {
+        // what flies has its own tests
+        if (def.fx?.projectiles || !isAimedSkill(def)) continue;
         for (let a = 0; a < 12; a++) {
           const aim = { x: Math.cos((a / 12) * Math.PI * 2 + 0.1), y: Math.sin((a / 12) * Math.PI * 2 + 0.1) };
           const targets: SkillTarget[] = [];
@@ -395,7 +345,7 @@ describe('Skills with free aim', () => {
           const { host, hits, shots } = makeHost(aim, targets, place);
           const rt = new SkillRuntime(new CrowdControl());
           castSkill(def, host, rt);
-          for (let i = 0; i < 40; i++) rt.tick(0.05, host);
+          for (let i = 0; i < 200; i++) rt.tick(0.05, host);
           for (const { x, vx, opts } of shots) {
             for (let t = 0; t <= opts!.life!; t += 0.001) {
               for (const e of targets) {

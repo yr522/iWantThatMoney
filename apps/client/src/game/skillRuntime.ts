@@ -106,6 +106,8 @@ export interface SkillProjectileOpts {
   vfxTag?: string;
   /** ground-depth speed of an aimed shot; hosts that give no aim never see it */
   groundVy?: number;
+  /** bends after an enemy it comes close to (seekerShot.ts) */
+  seeks?: boolean;
   /** called once per target the shot damages */
   onHit?: (target: SkillTarget) => void;
   /** size on the floor, where the host's own is not meant */

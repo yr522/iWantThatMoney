@@ -1,3 +1,4 @@
+import type { StarterClassId } from '@moratorium/shared';
 import * as THREE from 'three';
 import type { AvatarAppearance, ClassSkillDef, DungeonZoneDef, WorldEnemy } from '@moratorium/shared';
 import { ROAD_BOTTOM_Y, ROAD_TOP_Y, telegraphSec } from '@moratorium/shared';
@@ -7,6 +8,8 @@ import { bakeAvatarCanvas } from '../avatarRenderer';
 import { FieldShadows } from '../fieldShadows';
 import { FAST_FRAME_MS, graphicsPreset } from '../graphicsQuality';
 import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from '../huntScene';
+import { FighterKits } from '../fighterKits';
+import { warmUpClass } from '../vfx/warmUpClass';
 import { pictureUrl } from '../pictures';
 import { castSkill, SkillRuntime, type CrowdControlSink, type SkillHost, type SkillVfxEvent } from '../skillRuntime';
 import { ShaderKeeper } from '../shaderKeeper';
@@ -45,11 +48,6 @@ interface Person {
   animTimer: number;
 }
 
-interface MatePerson extends Person {
-  effects: SkillRuntime;
-  host: SkillHost;
-}
-
 interface EnemyView {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
@@ -67,9 +65,6 @@ interface EnemyView {
 }
 
 interface LootDrop extends LootShow { id: string; z: number; vx: number; vz: number; age: number }
-
-/** Replayed skills stun nobody. */
-const NO_CROWD: CrowdControlSink = { apply: () => {}, isStaggered: () => false, tick: () => {} };
 
 /**
  * Shows a hunt on an endless 3D road and passes on what the player presses. The hunt itself goes on without it
@@ -96,7 +91,9 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   private readonly own: Person;
   private readonly allies = new Map<Fighter, Person>();
-  private readonly mates = new Map<Mate, MatePerson>();
+  private readonly mates = new Map<Mate, Person>();
+  /** What companions and other players do, to look at. */
+  private readonly kits: FighterKits;
   private readonly enemies = new Map<string, EnemyView>();
   private readonly enemyPictures = new Map<string, THREE.Texture>();
   private readonly unseen = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -158,6 +155,17 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.scenery.group.userData.noVfxDepth = true;
     this.focusX = this.wantedFocus();
     this.own = this.createPerson(self.appearance, 0);
+    this.kits = new FighterKits(engine, (f) => ({
+      ring: (x, y, r, c) => this.ring(x, y, r, c),
+      spark: (x, y, c, n) => this.spark(x, y, c, n),
+      crescent: (x, y, r, i, o) => this.crescent(x, y, r, i, o, f.facing),
+      afterimage: () => this.afterimage(f.x, f.y),
+      text: (x, y, s, c) => this.text(x, y, s, c),
+      // Someone else's hits must not shake this screen.
+      shake: () => {},
+      castVfx: (ev) => this.castVfx(ev),
+      cancelVfx: (tag) => this.cancelVfx(tag),
+    }));
     this.controls = new HuntControls(engine);
     this.scene.matrixWorldAutoUpdate = false; // once a frame is enough for all passes, see draw()
     this.backdropReady = Promise.all([this.scenery.ready, this.loadEnemyPictures()]).then(() => this.warmUp());
@@ -184,6 +192,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.fx.beginMarks();
     const fx = this.fx.rehearse();
     const materials = [...this.renderer.compile(this.scene, this.camera), ...this.vfx.prepare()];
+    for (const classId of new Set([this.engine.classId, ...this.engine.companions.map((c) => c.preset.classId), ...this.engine.mates.map((m) => m.member.classId)])) warmUpClass(this.vfx, classId, { x: ORIGIN_X, y: ORIGIN_Y });
     fx.done();
     // Not `compileAsync`: that one trips over materials gone in the meantime, as when the player leaves while this loads.
     const programs = () => materials.flatMap((m) => [...((this.renderer.properties.get(m) as { programs?: Map<string, Program> }).programs?.values() ?? [])]);
@@ -321,7 +330,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     const [x, z, w] = [toX(f.x), toZ(f.y), PERSON_W * f.facing];
     p.mat.map = picture;
     p.mat.opacity = alpha;
-    p.mesh.position.set(x, -PERSON_H * 0.03, z);
+    p.mesh.position.set(x, -PERSON_H * 0.03 + (f.height ?? 0) * PX, z);
     p.mesh.scale.set(w, PERSON_H, 1);
     if (p.shadow) {
       p.shadow.material = this.shadows.material(picture);
@@ -347,54 +356,14 @@ export class HuntRoadScene implements HuntView, HuntScene {
     for (const [mate, p] of this.mates) {
       if (engine.mates.includes(mate)) continue;
       this.removePerson(p);
-      p.effects.clear();
       this.mates.delete(mate);
     }
     for (const mate of engine.mates) {
-      const p = this.matePerson(mate);
-      p.effects.tick(dt, p.host);
+      let p = this.mates.get(mate);
+      if (!p) this.mates.set(mate, (p = this.createPerson(mate.member.appearance, mate.member.seat)));
       this.drawPerson(p, mate, dt, mate.moving, 9.5, mate.state === 'fighting' ? 1 : 0.5);
     }
-  }
-
-  private matePerson(mate: Mate): MatePerson {
-    let p = this.mates.get(mate);
-    if (!p) this.mates.set(mate, (p = { ...this.createPerson(mate.member.appearance, mate.member.seat), effects: new SkillRuntime(NO_CROWD), host: this.replayHost(mate) }));
-    return p;
-  }
-
-  /** Shows another player's skill. What it did to the enemies comes from the server. */
-  private replayHost(mate: Mate): SkillHost {
-    const { arenaW, tuning, targets } = this.engine.skillHost;
-    return {
-      atk: 0,
-      maxHp: 0,
-      arenaW,
-      tuning,
-      player: () => ({ x: mate.x, y: mate.y, facing: mate.facing }),
-      // A dash arrives with the next position; until then effects start from where it leads.
-      setPlayerX: (x) => {
-        mate.x = x;
-      },
-      addInvuln: () => {},
-      setShield: () => {},
-      healPlayer: () => {},
-      targets,
-      hitInRadius: () => [],
-      damageTarget: () => {},
-      moveTarget: () => {},
-      spawnProjectile: (x, y, vx, vy, _dmg, color, opts) => this.engine.shootForShow(x, y, vx, vy, color, opts),
-      fx: {
-        ring: (x, y, r, c) => this.ring(x, y, r, c),
-        spark: (x, y, c, n) => this.spark(x, y, c, n),
-        crescent: (x, y, r, i, o) => this.crescent(x, y, r, i, o, mate.facing),
-        afterimage: () => this.afterimage(mate.x, mate.y),
-        text: (x, y, s, c) => this.text(x, y, s, c),
-        // Someone else's hits must not shake this screen.
-        shake: () => {},
-        castVfx: (ev) => this.castVfx(ev),
-      },
-    };
+    this.kits.tick(dt);
   }
 
   // ---------- enemies ----------
@@ -471,7 +440,21 @@ export class HuntRoadScene implements HuntView, HuntScene {
   }
 
   castVfx(ev: SkillVfxEvent): boolean {
+    if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
+      // it falls from above whoever it strikes
+      const en = this.engine.world.enemies.find((e) => Math.abs(e.x - ev.x) < 20 && Math.abs(e.y - ev.y) < 20);
+      const view = en && this.enemies.get(en.id);
+      if (view) return this.vfx.cast({ ...ev, targetHeight: view.height / PX });
+    }
     return this.vfx.cast(ev);
+  }
+
+  cancelVfx(tag: string) {
+    this.vfx.cancel(tag);
+  }
+
+  syncVfx(tag: string, x: number, y: number, groundY: number, vx: number, groundVy: number) {
+    this.vfx.syncProjectile(tag, x, y, groundY, vx, groundVy);
   }
 
   hit(en: WorldEnemy, dmg: number, isCrit: boolean, isOwn: boolean) {
@@ -497,9 +480,12 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.shakeSec = Math.max(this.shakeSec, sec);
   }
 
-  mateSkill(mate: Mate, skill: ClassSkillDef) {
-    const { effects, host } = this.matePerson(mate);
-    castSkill(skill, host, effects);
+  allySkill(ally: Fighter, classId: StarterClassId, skill: ClassSkillDef) {
+    this.kits.skill(ally, classId, skill);
+  }
+
+  allyBasic(ally: Fighter, classId: StarterClassId) {
+    this.kits.basic(ally, classId);
   }
 
   loot(loot: LootShow) {
@@ -592,7 +578,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.drawPeople(dt);
     this.drawEnemies(dt, shift);
     fx.zones(engine.skillRt.zones);
-    for (const p of this.mates.values()) fx.zones(p.effects.zones);
+    for (const f of [...this.engine.companions, ...this.engine.mates]) fx.zones(this.kits.runtimeOf(f)?.zones ?? []);
     fx.endMarks();
     this.drawShots();
     fx.update(dt);
@@ -613,7 +599,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     if (shift === 0) return 0;
     this.shownScrollX = scrollX;
     for (const l of this.loots) l.x -= shift;
-    for (const p of this.mates.values()) p.effects.shiftX(-shift);
+    this.kits.shiftX(-shift);
     this.fx.shift(-shift * PX);
     this.overlay.shift(-shift * PX);
     this.vfx.shiftX(-shift);

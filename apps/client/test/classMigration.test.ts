@@ -120,11 +120,7 @@ describe('applyClassReselect', () => {
     assert.deepEqual(after.unlockedOutfits, [...before.unlockedOutfits, cls.defaultOutfit]);
     assert.deepEqual(after.unlockedWeapons, [...before.unlockedWeapons, cls.defaultWeapon]);
     assert.deepEqual(applyClassReselect(after, 'archer').unlockedOutfits, after.unlockedOutfits, 'no duplicate unlocks');
-    // A fresh default bar of the new class.
-    const own = new Set(getClassSkills('archer').map((s) => s.id));
-    assert.equal(after.skillLoadout?.length, 5);
-    for (const id of [...(after.skillLoadout ?? []), ...(after.autoSkillIds ?? []), ...(after.skillUnlocksSeen ?? [])]) if (id) assert.ok(own.has(id), id);
-    assert.equal(after.skillLoadout?.[2], 'archer_e');
+    for (const old of ['skillLoadout', 'autoSkillIds', 'skillUnlocksSeen']) assert.ok(!(old in after), old);
     // The input is never changed.
     assert.equal(before.classId, 'mage');
   });

@@ -279,6 +279,11 @@ export class KnightKit {
     for (const s of due) this.land(s, host);
   }
 
+  /** The ground moved under the blows still on their way. */
+  shiftX(dx: number) {
+    for (const s of this.strikes) s.x += dx;
+  }
+
   clear() {
     this.gauge.clear();
     this.strikes.length = 0;

@@ -1,5 +1,5 @@
-import { STARTER_CLASSES, type ClassSkillDef, type SkillVfxId, type StarterClassId } from '@moratorium/shared';
-import { KNIGHT_COMBO, KNIGHT_COMBO_RESET_SEC } from './knight/knightSkills';
+import type { ClassSkillDef, SkillVfxId, StarterClassId } from '@moratorium/shared';
+import { KNIGHT_BASIC, KNIGHT_COMBO, KNIGHT_COMBO_RESET_SEC } from './knight/knightSkills';
 
 /** Shared by the basic attack's hit queue and the descending mesh. */
 export const CROSS_IMPACT_SEC = 0.5;
@@ -10,44 +10,52 @@ export const ARCHER_RELEASE_SEC = 0.2;
 /** A basic attack of the priest, falling or swung: it never moves the scale. */
 export const isPriestBasic = (vfxId?: SkillVfxId): boolean => vfxId === 'priest_cross' || vfxId === 'priest_cross_swing';
 
-/** How far the left click reaches, in place of the skill's own range: the priest farthest, witch and cupid alike. */
-const BASIC_RANGE: Partial<Record<StarterClassId, number>> = { healer: 440, mage: 400, archer: 400 };
+const BASE: Pick<ClassSkillDef, 'mpCost' | 'cooldownSec' | 'slotType' | 'unlockLevel' | 'ai'> = {
+  mpCost: 0, cooldownSec: 0, slotType: 'normal', unlockLevel: 1, ai: { when: 'never', priority: 0 },
+};
 
-/** The left click of the new controls: the class's first skill with its own reach, and a volley merged into one shot. */
-export function basicAttackDef(classId: StarterClassId): ClassSkillDef {
-  const def = STARTER_CLASSES[classId].skills[0];
-  const range = BASIC_RANGE[classId] ?? def.range;
-  const basic: ClassSkillDef = { ...def, range, hitbox: def.hitbox && { ...def.hitbox, rangeX: range } };
-  if (classId === 'healer') {
-    return { ...basic, fx: { ...def.fx, vfxId: 'priest_cross' } };
-  }
-  const volley = def.fx?.projectiles;
-  if (!volley) return basic;
-  const { markOnMultiHit } = volley;
-  const isMage = classId === 'mage';
-  const isArcher = classId === 'archer';
-  return {
-    ...basic,
-    ...(isMage ? { name: '매직 볼', description: '중력의 영향을 받지 않는 영롱한 마법 구체를 전방으로 날립니다.' } : {}),
-    ...(isArcher ? { name: '빛 화살', description: '활에 모은 빛을 화살로 쏘아 보냅니다. 파동을 뚫고 나온 화살이 적에게 곧게 날아갑니다.', color: '#FFC9A3' } : {}),
-    // the one shot carries what the whole volley dealt
-    powerMultiplier: volley.splitTotal ? def.powerMultiplier : def.powerMultiplier * volley.count,
-    fx: {
-      ...def.fx,
-      ...(isMage ? { vfxId: 'mage_magic_ball' as const } : {}),
-      ...(isArcher ? { vfxId: 'archer_shot' as const } : {}),
-      projectiles: {
-        ...volley,
-        count: 1,
-        ...(isMage ? { speed: 440, pierce: false } : {}),
-        // faster than the volley was, so that with the draw it arrives when that did
-        ...(isArcher ? { speed: 1100, windupSec: ARCHER_RELEASE_SEC } : {}),
-        // it can no longer hit a second time, so what came with the later hits comes with this one
-        markOnMultiHit: markOnMultiHit && { ...markOnMultiHit, atHits: [1] },
-      },
-    },
-  };
-}
+const BASIC: Record<StarterClassId, ClassSkillDef> = {
+  knight: KNIGHT_BASIC,
+  healer: {
+    ...BASE,
+    id: 'healer_basic',
+    name: '십자가 낙하',
+    description: '가장 가까운 적의 머리 위로 십자가가 떨어집니다.',
+    powerMultiplier: 1.4,
+    range: 440,
+    kind: 'burst_aoe',
+    color: '#D4B475',
+    hitbox: { shape: 'box', rangeX: 440, minX: 0, halfZ: 60 },
+    fx: { priestSchool: 'scripture', targetNearest: { radius: 70, fallbackDist: 185 }, multiHit: { hits: 2, intervalSec: 0.14 }, vfxId: 'priest_cross' },
+  },
+  mage: {
+    ...BASE,
+    id: 'mage_basic',
+    name: '매직 볼',
+    description: '중력의 영향을 받지 않는 영롱한 마법 구체를 전방으로 날립니다.',
+    powerMultiplier: 1.8,
+    range: 400,
+    kind: 'projectile',
+    color: '#C084FC',
+    hitbox: { shape: 'box', rangeX: 400, minX: 0, halfZ: 52 },
+    fx: { projectiles: { count: 1, splitTotal: true, speed: 440, halfZ: 52, staggerSec: 0.08, pierce: false }, vfxId: 'mage_magic_ball' },
+  },
+  archer: {
+    ...BASE,
+    id: 'archer_basic',
+    name: '빛 화살',
+    description: '활에 모은 빛을 화살로 쏘아 보냅니다. 파동을 뚫고 나온 화살이 적에게 곧게 날아갑니다.',
+    powerMultiplier: 1.8,
+    range: 400,
+    kind: 'projectile',
+    color: '#FFC9A3',
+    hitbox: { shape: 'box', rangeX: 400, minX: 0, halfZ: 52 },
+    fx: { projectiles: { count: 1, splitTotal: true, speed: 1100, windupSec: ARCHER_RELEASE_SEC, halfZ: 52, staggerSec: 0.07 }, vfxId: 'archer_shot' },
+  },
+};
+
+/** What the basic attack of a class does; the first blow where it has a combo. */
+export const basicAttackDef = (classId: StarterClassId): ClassSkillDef => BASIC[classId];
 
 /** 성직자, an enemy right in front: the cross is swung across the front instead of falling. `near`: how close counts. */
 export const CROSS_SWING = { near: 80, reach: 130, fanDeg: 65, hitSec: 0.15 };

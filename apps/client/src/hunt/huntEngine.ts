@@ -27,7 +27,9 @@ import {
   AUTO_STANDOFF_MELEE,
   AUTO_STANDOFF_RANGED,
   AutoEngageGate,
+  GROUND_DEPTH_RATIO,
   BAG_MAX_SLOTS,
+  ARCHER_LEAP,
   BASE_CRIT_DAMAGE_MULT,
   BOSS_EPIC_PITY_THRESHOLD,
   BOSS_LOOT_ORBS,
@@ -41,6 +43,7 @@ import {
   MAX_HUNT_DURATION_MS,
   MOB_LOOT_ORB_CHANCE,
   MOB_LOOT_POOL_SIZE,
+  MOVE_SLOT_INDEX,
   MP_REGEN_PER_SEC,
   PARTY_EXP_BONUS,
   PARTY_SEND_MS,
@@ -57,16 +60,14 @@ import {
   dismantleItems,
   emptyHuntGain,
   gearOrbChance,
-  getPrimarySkill,
   getRemainingDaylightBlessingSec,
   getSkillDef,
-  getUltimateSkill,
+  HUNT_DAMAGE,
+  getSkillBar,
   getZoneKillRewards,
   isTargetInHitbox25D,
   normalizePotionSettings,
   pickAutoSkill,
-  resolveAutoLoadoutDefs,
-  resolveLoadoutDefs,
   rollEquipmentDropForZone,
   trimKillSummary,
   type AutoSkillContext,
@@ -76,11 +77,14 @@ import {
 import { audioManager } from '../game/audioManager';
 import { isCutInOn } from '../game/combatPrefs';
 import { SEAT_ART, type CustomArt } from '../game/customArt';
+import { ClassKit } from '../game/classKit';
+import type { DawnStage } from '../game/knight/dawnGauge';
+import type { PriestScaleView } from '../game/priest/priestScale';
+import { newSeeker, steerSeeker, type SeekerState } from '../game/seekerShot';
 import { PotionController } from '../game/potionController';
 import { SharedWorld } from '../game/sharedWorld';
 import {
   castCounterStrike,
-  castSkill,
   SkillRuntime,
   type SkillHost,
   type SkillProjectileOpts,
@@ -112,6 +116,20 @@ const REVIVE_INVULN_SEC = 2;
 const BLESSING_CHECK_SEC = 20;
 const DEFAULT_PARTY_SIZE = 2;
 
+/** What an AI companion deals, whatever its skills look like. */
+interface CompanionSkill {
+  id: string;
+  cooldownSec: number;
+  powerMultiplier: number;
+  range: number;
+}
+const COMPANION_SKILLS: Record<StarterClassId, { skill: CompanionSkill; ult: CompanionSkill }> = {
+  knight: { skill: { id: 'knight_first_light', cooldownSec: 3.5, powerMultiplier: 1.9, range: 145 }, ult: { id: 'knight_sunrise', cooldownSec: 11, powerMultiplier: 3.4, range: 200 } },
+  healer: { skill: { id: 'healer_w', cooldownSec: 2.8, powerMultiplier: 1.4, range: 300 }, ult: { id: 'priest_soul_judgment', cooldownSec: 13, powerMultiplier: 2.9, range: 300 } },
+  mage: { skill: { id: 'mage_star_scrawl', cooldownSec: 2.8, powerMultiplier: 1.8, range: 360 }, ult: { id: 'mage_rose_cathedral', cooldownSec: 12, powerMultiplier: 3.5, range: 300 } },
+  archer: { skill: { id: 'archer_volley', cooldownSec: 2.4, powerMultiplier: 1.8, range: 400 }, ult: { id: 'archer_heart_pierce', cooldownSec: 11, powerMultiplier: 3.4, range: 420 } },
+};
+
 /** Body radius used by 2.5D hitboxes and lane shots. */
 const BOSS_BODY_RADIUS = 36;
 const MOB_BODY_RADIUS = 16;
@@ -122,13 +140,16 @@ const MOB_BODY_RADIUS = 16;
  */
 function projectileTouches(p: Projectile, en: WorldEnemy): boolean {
   const bodyR = en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS;
-  if (p.halfZ != null) return Math.abs(en.x - p.x) <= 28 + bodyR && Math.abs(en.y - (p.groundY ?? p.y)) <= p.halfZ + bodyR * 0.7;
+  const ground = p.groundY ?? p.y;
+  const depth = (en.y - ground) * GROUND_DEPTH_RATIO;
+  if (p.halfWidth) return Math.abs(en.x - p.x) <= 28 + bodyR && Math.abs(depth) <= p.halfWidth + bodyR;
+  if (p.radius) return Math.hypot(en.x - p.x, depth) <= p.radius + bodyR;
+  if (p.halfZ != null) return Math.abs(en.x - p.x) <= 28 + bodyR && Math.abs(en.y - ground) <= p.halfZ + bodyR * 0.7;
   return Math.hypot(en.x - p.x, en.y - 42 - p.y) <= 34 + (en.isBoss ? 24 : 12);
 }
 
 const isRangedClass = (classId: StarterClassId): boolean => classId === 'mage' || classId === 'healer' || classId === 'archer';
 const clampRoadY = (y: number) => Math.max(ROAD_TOP_Y, Math.min(ROAD_BOTTOM_Y, y));
-const hexNumber = (hex: string) => parseInt(hex.replace('#', ''), 16);
 
 /** A matched player. */
 export interface PartyMember {
@@ -148,6 +169,8 @@ export interface Fighter {
   moving: boolean;
   /** Seconds the attack pose still lasts. */
   attackAnim: number;
+  /** How high the feet are, in a leap. */
+  readonly height?: number;
 }
 
 /** An AI ally of someone hunting alone. */
@@ -186,7 +209,21 @@ export interface Projectile {
   groundY?: number;
   /** an overlay effect draws this shot; the plain Pixi orb is not needed */
   vfxId?: SkillVfxId;
+  /** ground-depth speed, once it bends */
+  groundVy: number;
+  radius?: number;
+  halfWidth?: number;
+  /** strikes whoever it touches again this often */
+  rehitSec?: number;
+  /** enemy → the life left at which it is struck again */
+  nextHit: Map<string, number>;
+  /** goes on through whom it hits */
+  pierce: boolean;
+  seeker?: SeekerState;
+  vfxTag?: string;
   onHit?: (target: SkillTarget) => void;
+  onEnd?: SkillProjectileOpts['onEnd'];
+  onExpire?: SkillProjectileOpts['onExpire'];
 }
 
 /** Loot as it is shown falling to the ground. It already belongs to the player. */
@@ -208,10 +245,14 @@ export interface HuntView {
   shake(sec: number): void;
   hit(enemy: WorldEnemy, damage: number, crit: boolean, own: boolean): void;
   loot(loot: LootShow): void;
-  /** Another player's skill. What it did to the enemies comes from the server. */
-  mateSkill(mate: Mate, skill: ClassSkillDef): void;
+  /** A skill of a companion or another player. What it does to the enemies is decided elsewhere. */
+  allySkill(ally: Fighter, classId: StarterClassId, skill: ClassSkillDef): void;
+  allyBasic(ally: Fighter, classId: StarterClassId): void;
   /** Overlay skill effect; true when it was drawn. */
   castVfx?(ev: SkillVfxEvent): boolean | void;
+  cancelVfx?(tag: string): void;
+  /** Keeps the effect of a shot that bends on its way. */
+  syncVfx?(tag: string, x: number, y: number, groundY: number, vx: number, groundVy: number): void;
 }
 
 export interface HuntHost {
@@ -274,10 +315,14 @@ export interface HuntSnapshot {
   bossHp: number;
   bossMaxHp: number;
   bossPhase: number;
-  /** Remaining cooldown per loadout slot (index = slot, see docs/13 §2). */
+  /** Remaining cooldown per skill slot. */
   cooldowns: number[];
-  /** Equipped skill id per loadout slot (null = empty). */
+  /** Skill id per slot (null = none there). */
   skillIds: (string | null)[];
+  /** 기사's gauge. */
+  dawn: { value: number; stage: DawnStage } | null;
+  /** 성직자's gauge. */
+  scale: PriestScaleView | null;
   shieldActive: boolean;
   hpPotions: number;
   mpPotions: number;
@@ -302,7 +347,7 @@ export interface HuntSnapshot {
 
 /** What of a character decides how it fights. */
 const fightingBasis = (p: CharacterProfile) =>
-  [p.level, p.advancedClass, p.appearance.outfit, p.appearance.weapon, p.equippedGear, p.activeBuff, p.potionSettings, p.skillLoadout, p.autoSkillIds] as const;
+  [p.level, p.advancedClass, p.appearance.outfit, p.appearance.weapon, p.equippedGear, p.activeBuff, p.potionSettings, p.classId] as const;
 
 /**
  * A hunt: the player's own character, AUTO, skills, potions, companions, falling and getting up, rewards. Knows neither
@@ -377,10 +422,8 @@ export class HuntEngine implements Fighter {
   private blessingTimer = 0;
 
   private basicAtkCd = 0;
-  /** Equipped skill per loadout slot (null = empty): one of the two bars the AUTO toggle switches between (docs/13 §13). */
+  /** Skill per slot (null = none there), the same for AUTO and by hand. */
   private skillSlots: (ClassSkillDef | null)[] = [];
-  private manualSlots: (ClassSkillDef | null)[] = [];
-  private autoSlots: (ClassSkillDef | null)[] = [];
   private readonly skillTimers = new SkillSlotTimers();
   /** Abandons a ranged step-in that doesn't produce its cast (docs/13 §12). */
   private readonly engageGate = new AutoEngageGate();
@@ -391,7 +434,8 @@ export class HuntEngine implements Fighter {
     tick: () => {},
   });
   readonly skillHost: SkillHost = this.createSkillHost();
-  private dashCd = 0;
+  /** How this class fights. */
+  private kit!: ClassKit;
   private shieldTimer = 0;
   private shakeCooldown = 0;
   private hitStopTimer = 0;
@@ -584,7 +628,6 @@ export class HuntEngine implements Fighter {
 
   private runTimers(dt: number, realDt: number) {
     this.basicAtkCd = Math.max(0, this.basicAtkCd - dt);
-    this.dashCd = Math.max(0, this.dashCd - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     for (const f of [this, ...this.companions, ...this.mates]) f.attackAnim = Math.max(0, f.attackAnim - dt);
@@ -626,21 +669,37 @@ export class HuntEngine implements Fighter {
     for (const ally of this.companions) ally.hp = ally.maxHp = Math.round(this.maxHp * 0.9);
     this.killRewards = getZoneKillRewards(this.zone, profile.level);
     this.potions.configure({ level: profile.level, maxHp: this.maxHp, maxMp: this.maxMp, settings: normalizePotionSettings(profile.potionSettings) });
-    this.manualSlots = resolveLoadoutDefs(profile);
-    this.autoSlots = resolveAutoLoadoutDefs(profile);
-    this.useSlots(this.autoHunt ? this.autoSlots : this.manualSlots);
+    if (this.kit?.classId !== profile.classId) this.takeClass(profile.classId);
   }
 
-  private useSlots(next: (ClassSkillDef | null)[]) {
-    this.skillTimers.rebind(this.skillSlots, next, this.fightSec);
-    this.skillSlots = next;
+  private takeClass(classId: StarterClassId) {
+    this.kit?.clear();
+    this.skillRt.priestScale = null;
+    this.skillSlots = getSkillBar(classId);
+    this.skillTimers.reset();
     this.engageGate.reset();
+    this.kit = new ClassKit(classId, this.skillRt, this.skillHost, {
+      // Nobody else's fight may be held up.
+      hitStop: (sec) => {
+        this.hitStopTimer = Math.max(this.hitStopTimer, sec);
+      },
+      hasten: (skillId, sec) => this.skillTimers.hasten(this.skillSlots.findIndex((s) => s?.id === skillId), sec, this.fightSec),
+    });
+  }
+
+  get classId(): StarterClassId {
+    return this.kit.classId;
+  }
+
+  /** How high the feet are. */
+  get height(): number {
+    return this.kit.height;
   }
 
   /** Falling: everyone gets up again after the same time, alone or in a party. */
   private fall() {
     this.reviveIn = REVIVE_SEC;
-    this.skillRt.clear();
+    this.kit.clear();
     this.shieldTimer = 0;
     // Told at once: whether anyone still stands decides if the enemies stay.
     this.tellTimer = 0;
@@ -871,7 +930,7 @@ export class HuntEngine implements Fighter {
   setAutoHunt(on: boolean) {
     if (this.autoHunt === on) return;
     this.autoHunt = on;
-    this.useSlots(on ? this.autoSlots : this.manualSlots);
+    this.engageGate.reset();
   }
 
   toggleSpeed() {
@@ -901,49 +960,48 @@ export class HuntEngine implements Fighter {
   }
 
   triggerBasicAttack(fromUser = true) {
-    if ((fromUser && this.inputLocked) || !this.canAct || this.basicAtkCd > 0 || this.skillRt.isChanneling()) return;
-    this.basicAtkCd = 0.28;
-    this.attackAnim = 0.22;
+    if ((fromUser && this.inputLocked) || !this.canAct || this.basicAtkCd > 0) return;
+    const swung = this.kit.swing();
+    if (!swung) return;
+    this.basicAtkCd = swung.waitSec;
+    this.attackAnim = swung.animSec;
     if (this.world instanceof SharedWorld) this.world.attack();
-    const { classId } = this.host.profile();
-    this.showBasicAttack(this, classId, Math.round(this.atk * 1.05));
-    if (!isRangedClass(classId)) this.hitInRadius(this.x + this.facing * 62, this.y, 108, Math.round(this.atk * 1.15), false);
   }
 
-  private showBasicAttack({ x, y, facing }: Fighter, classId: StarterClassId, projectileDamage: number) {
-    if (isRangedClass(classId)) {
-      audioManager.playMagic();
-      this.shoot(x + facing * 28, y - 50, facing * 620, 0, projectileDamage, 0x7cc6fe);
-    } else {
-      audioManager.playSlash();
-      this.view?.crescent(x + facing * 52, y - 46, 86, 0xfff8dc, 0xfacc15, facing);
-    }
-  }
-
-  /** Casts the skill equipped in loadout `slot` (0..4). Empty / cooling / low-MP slots are ignored. */
+  /** Casts the skill in `slot` (0..5). Empty / cooling / low-MP slots are ignored. */
   triggerSkill(slot: number, fromUser = true) {
     if ((fromUser && this.inputLocked) || !this.canAct) return;
-    const skill = this.skillSlots[slot];
-    // Rooted while channeling (연환 검무 / 피루엣 사격): dash or reposition (발레 스텝) can break it.
-    if (!skill || (this.skillRt.isChanneling() && skill.kind !== 'reposition') || !this.skillTimers.isReady(slot) || this.mp < skill.mpCost) return;
+    const picked = this.skillSlots[slot];
+    if (!picked) return;
+    // A second press soon after the slide of 궁수 makes it a leap.
+    const leaps = slot === MOVE_SLOT_INDEX && this.kit.canLeap;
+    const skill = leaps ? ARCHER_LEAP : picked;
+    if ((!leaps && !this.skillTimers.isReady(slot)) || this.mp < skill.mpCost) return;
+    const blocked = this.kit.blockedBy(skill);
+    if (blocked) {
+      if (blocked === 'gauge' && fromUser) this.view?.text(this.x, this.y - 120, '여명 게이지 부족', '#A9C6FF');
+      return;
+    }
     this.mp -= skill.mpCost;
-    this.skillTimers.start(slot, skill.cooldownSec);
-    this.attackAnim = 0.34;
+    if (!leaps) this.skillTimers.start(slot, skill.cooldownSec);
+    this.attackAnim = Math.max(0.34, skill.fx?.rootSec ?? 0);
     if (skill.slotType === 'ultimate') {
       this.showCutIn({ slot: this.seat, isSelf: true, speakerName: this.host.profile().nickname, skillName: skill.name, cutInUrl: SEAT_ART[this.seat].cutIn }, skill);
     }
-    if (this.world instanceof SharedWorld) this.world.cast(skill.id, this.x, this.y, this.facing);
-    castSkill(skill, this.skillHost, this.skillRt);
+    if (this.world instanceof SharedWorld && !leaps) this.world.cast(skill.id, this.x, this.y, this.facing);
+    this.kit.cast(skill, { way: slot === MOVE_SLOT_INDEX ? this.wayToMove(fromUser) : undefined });
   }
 
-  triggerDash() {
-    if (this.inputLocked || !this.canAct || this.dashCd > 0) return;
-    this.skillRt.cancelChannel();
-    this.dashCd = 1.5;
-    this.invulnTimer = 0.45;
-    this.view?.afterimage(this.x, this.y);
-    this.x = Math.max(60, Math.min(ARENA_W - 60, this.x + this.facing * 135));
-    audioManager.playSlash();
+  /** Where a slide goes: the way the player walks. AUTO sends the knight through the enemies and everyone else away from them. */
+  private wayToMove(fromUser: boolean): { x: number; y: number } | undefined {
+    const x = this.steer.x;
+    const y = this.steer.y * 0.78 * GROUND_DEPTH_RATIO;
+    const len = Math.hypot(x, y);
+    if (len > 0.08) return { x: x / len, y: y / len };
+    if (fromUser) return undefined;
+    const ahead = this.kit.classId === 'knight' ? this.facing : -this.facing;
+    const room = ahead > 0 ? ARENA_W - 80 - this.x : this.x - 70;
+    return { x: room > 120 ? ahead : -ahead, y: 0 };
   }
 
   triggerPotion(kind: 'hp' | 'mp') {
@@ -971,6 +1029,7 @@ export class HuntEngine implements Fighter {
   private createSkillHost(): SkillHost {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const engine = this;
+    const own = (dmg: number) => Math.round(dmg * HUNT_DAMAGE[engine.kit.classId]);
     const toTarget = (en: WorldEnemy): SkillTarget => ({
       id: en.id,
       x: en.x,
@@ -1005,15 +1064,15 @@ export class HuntEngine implements Fighter {
       },
       targets: () => engine.world.enemies.map(toTarget),
       // only survivors are returned: CC is never applied to a target the hit just killed
-      hitInRadius: (cx, cy, r, dmg, heavy) => engine.hitInRadius(cx, cy, r, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
+      hitInRadius: (cx, cy, r, dmg, heavy) => engine.hitInRadius(cx, cy, r, own(dmg), heavy).filter((e) => e.hp > 0).map(toTarget),
       hitInHitbox25D: (ox, oy, f, box, dmg, heavy) =>
-        engine.hitInHitbox25D(ox, oy, f, box, dmg, heavy).filter((e) => e.hp > 0).map(toTarget),
+        engine.hitInHitbox25D(ox, oy, f, box, own(dmg), heavy).filter((e) => e.hp > 0).map(toTarget),
       damageTarget: (id, dmg, heavy) => {
         const en = engine.world.enemies.find((e) => e.id === id);
-        if (en) engine.damageEnemy(en, dmg, heavy);
+        if (en) engine.damageEnemy(en, own(dmg), heavy);
       },
       moveTarget: (id, x, y) => engine.world.moveEnemy(id, x, y),
-      spawnProjectile: (x, y, vx, vy, dmg, color, opts) => engine.shoot(x, y, vx, vy, dmg, color, opts),
+      spawnProjectile: (x, y, vx, vy, dmg, color, opts) => engine.shoot(x, y, vx, vy, own(dmg), color, opts),
       fx: {
         ring: (x, y, r, c) => engine.view?.ring(x, y, r, c),
         spark: (x, y, c, n) => engine.view?.spark(x, y, c, n),
@@ -1022,6 +1081,7 @@ export class HuntEngine implements Fighter {
         text: (x, y, s, c) => engine.view?.text(x, y, s, c),
         shake: (sec) => engine.view?.shake(sec),
         castVfx: (ev) => engine.view?.castVfx?.(ev) === true,
+        cancelVfx: (tag) => engine.view?.cancelVfx?.(tag),
       },
     };
   }
@@ -1085,33 +1145,73 @@ export class HuntEngine implements Fighter {
       maxLife: life,
       damage,
       hitIds: new Set(),
-      ...(opts?.halfZ != null ? { halfZ: opts.halfZ, groundY: opts.groundY ?? y + 54 } : {}),
-      ...(opts?.vfxId ? { vfxId: opts.vfxId } : {}),
-      ...(opts?.onHit ? { onHit: opts.onHit } : {}),
+      nextHit: new Map(),
+      halfZ: opts?.halfZ,
+      groundY: opts?.halfZ != null || opts?.groundY != null ? (opts.groundY ?? y + 54) : undefined,
+      groundVy: 0,
+      radius: opts?.radius,
+      halfWidth: opts?.halfWidth,
+      rehitSec: opts?.rehitSec,
+      // plain shots without a lane always went on
+      pierce: opts?.pierce ?? opts?.halfZ == null,
+      seeker: opts?.seeks ? newSeeker() : undefined,
+      vfxId: opts?.vfxId,
+      vfxTag: opts?.vfxTag,
+      onHit: opts?.onHit,
+      onEnd: opts?.onEnd,
+      onExpire: opts?.onExpire,
     });
   }
 
-  /** Another player's shot, only to look at. */
-  shootForShow(x: number, y: number, vx: number, vy: number, color: number, opts?: Pick<SkillProjectileOpts, 'life' | 'vfxId'>) {
-    this.shoot(x, y, vx, vy, 0, color, opts && { life: opts.life, vfxId: opts.vfxId });
+  /** Someone else's shot, only to look at. */
+  shootForShow(x: number, y: number, vx: number, vy: number, color: number, opts?: SkillProjectileOpts) {
+    this.shoot(x, y, vx, vy, 0, color, opts);
   }
 
   private updateProjectiles(dt: number) {
-    for (const p of this.projectiles) {
-      // 2.5D lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
+    const flying = this.projectiles;
+    // What a shot sets off at its end may send out more.
+    this.projectiles = [];
+    for (const p of flying) {
+      // lane shots stop exactly where their life ends (no overshoot past the skill's reach on the last frame)
       const step = p.halfZ != null ? Math.min(dt, Math.max(0, p.life)) : dt;
       p.life -= dt;
+      if (p.seeker && p.groundY != null) this.steer25D(p, p.seeker, step);
       p.x += p.vx * step;
       p.y += p.vy * step;
-      if (!p.damage) continue;
-      for (const en of this.world.enemies) {
-        if (p.hitIds.has(en.id) || !projectileTouches(p, en)) continue;
-        p.hitIds.add(en.id);
-        this.damageEnemy(en, p.damage, false);
-        if (p.onHit && en.hp > 0) p.onHit({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss, bodyRadius: en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS });
-      }
+      if (p.damage || p.vfxTag) this.strikeWith(p);
+      if (p.life > 0) continue;
+      const groundY = p.groundY ?? p.y;
+      p.onEnd?.(p.x, p.y, groundY);
+      if (!p.hitIds.size) p.onExpire?.(p.x, p.y, groundY);
     }
-    this.projectiles = this.projectiles.filter((p) => p.life > 0);
+    this.projectiles = [...flying.filter((p) => p.life > 0), ...this.projectiles];
+  }
+
+  /** 마법사's orb bends after an enemy; its effect goes along. */
+  private steer25D(p: Projectile, seeker: SeekerState, dt: number) {
+    const orb = { x: p.x, groundY: p.groundY!, vx: p.vx, groundVy: p.groundVy };
+    const goesOn = steerSeeker(orb, seeker, this.world.enemies.map((e) => ({ id: e.id, x: e.x, y: e.y, bodyRadius: e.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS })), dt);
+    p.vx = orb.vx;
+    p.groundVy = orb.groundVy;
+    p.groundY! += p.groundVy * dt;
+    p.y += p.groundVy * dt;
+    if (!goesOn) p.life = 0;
+    if (p.vfxTag) this.view?.syncVfx?.(p.vfxTag, p.x, p.y, p.groundY!, p.vx, p.groundVy);
+  }
+
+  private strikeWith(p: Projectile) {
+    for (const en of this.world.enemies) {
+      if (p.rehitSec ? p.life > (p.nextHit.get(en.id) ?? Infinity) : p.hitIds.has(en.id)) continue;
+      if (!projectileTouches(p, en)) continue;
+      p.hitIds.add(en.id);
+      if (p.rehitSec) p.nextHit.set(en.id, p.life - p.rehitSec);
+      if (p.damage) this.damageEnemy(en, p.damage, false);
+      p.onHit?.({ id: en.id, x: en.x, y: en.y, isBoss: en.isBoss, bodyRadius: en.isBoss ? BOSS_BODY_RADIUS : MOB_BODY_RADIUS });
+      if (p.pierce || p.rehitSec) continue;
+      p.life = 0;
+      return;
+    }
   }
 
   // ---------- what happens in the dungeon ----------
@@ -1125,15 +1225,14 @@ export class HuntEngine implements Fighter {
     this.roadMoves = shift > 0.2;
     if (shift !== 0) {
       for (const p of this.projectiles) p.x -= shift;
-      this.skillRt.shiftX(-shift);
+      this.kit.shiftX(-shift);
     }
     this.handleEvents(events);
     if (world instanceof SharedWorld) world.dueKills().forEach((k) => this.rewardKill(k));
     // Marks of enemies that left the world (killed, cycle reset) go with them.
     if (this.skillRt.marks.size > 0) this.skillRt.marks.retain(new Set(world.enemies.filter((e) => e.hp > 0).map((e) => e.id)));
     if (this.reviveIn !== null || this.isHeld) return;
-    // Ground zones (heal / fire / sanctuary), channel hits, counter window
-    this.skillRt.tick(dt, this.skillHost);
+    this.kit.tick(dt);
   }
 
   private handleEvents(events: ReadonlyArray<WorldEvent | PartyEvent>) {
@@ -1175,13 +1274,13 @@ export class HuntEngine implements Fighter {
       if (en) this.view?.hit(en, e.damage, e.crit, false);
     } else if (e.type === 'attack') {
       mate.attackAnim = 0.22;
-      this.showBasicAttack(mate, mate.member.classId, 0);
+      this.view?.allyBasic(mate, mate.member.classId);
     } else if (e.type === 'cast') {
       const { member } = mate;
       const skill = getSkillDef(member.classId, e.skillId);
       if (!skill) return;
       Object.assign(mate, { x: e.x, y: e.y, facing: e.facing, attackAnim: 0.34 });
-      this.view?.mateSkill(mate, skill);
+      this.view?.allySkill(mate, member.classId, skill);
       if (skill.slotType !== 'ultimate') return;
       const { cutInUrl } = this.artOf(member.art, member.seat);
       this.showCutIn({ slot: member.seat, isSelf: false, speakerName: member.nickname, skillName: skill.name, cutInUrl }, skill);
@@ -1206,8 +1305,18 @@ export class HuntEngine implements Fighter {
     return coming.length ? Math.min(...coming) : null;
   }
 
+  /** Whoever struck from there. */
+  private strikerAt(x: number): SkillTarget | null {
+    const [first] = this.skillHost.targets().sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x));
+    return first ?? null;
+  }
+
   /** An enemy's strike landed where the player stands. */
   private takeStrike(atk: number, fromX: number) {
+    if (this.kit.tryParry(this.strikerAt(fromX))) {
+      this.attackAnim = 0.3;
+      return;
+    }
     if (this.invulnTimer > 0) return;
     const counter = this.skillRt.tryConsumeCounter();
     if (counter) {
@@ -1332,13 +1441,19 @@ export class HuntEngine implements Fighter {
     this.mp = Math.min(this.maxMp, this.mp + dt * MP_REGEN_PER_SEC);
     this.potions.tick(dt);
 
+    const glide = this.kit.glideStep(dt);
+    if (glide) {
+      this.x = Math.max(70, Math.min(ARENA_W - 80, this.x + glide.x));
+      this.y = clampRoadY(this.y + glide.y);
+      this.moving = false;
+      return 0;
+    }
     let { x: dx, y: dy } = this.steer;
     const byHand = dx !== 0 || dy !== 0;
     const { advancing } = this.world;
-    const channeling = this.skillRt.isChanneling();
-    if (this.autoHunt && !byHand && !channeling) ({ dx, dy } = this.autoHuntMove());
-    // Rooted while channeling (연환 검무)
-    this.moving = !channeling && (dx !== 0 || dy !== 0);
+    const busy = this.kit.isBusy;
+    if (this.autoHunt && !byHand && !busy) ({ dx, dy } = this.autoHuntMove());
+    this.moving = !busy && (dx !== 0 || dy !== 0);
     if (!this.moving) return 0;
 
     const len = Math.hypot(dx, dy);
@@ -1377,6 +1492,7 @@ export class HuntEngine implements Fighter {
     // 3. Engaged combat: approach nearest enemy directly and attack without hesitation
     const distanceTo = (e: WorldEnemy) => Math.hypot(e.x - this.x, e.y - this.y);
     const nearest = enemies.reduce((best, e) => (distanceTo(e) < distanceTo(best) ? e : best));
+    const slots = this.skillSlots.map((s) => (s && this.kit.autoWants(s) ? s : null));
     const ctx: AutoSkillContext = {
       mp: this.mp,
       maxMp: this.maxMp,
@@ -1388,7 +1504,7 @@ export class HuntEngine implements Fighter {
     };
     // Ranged stand-off, but step in while a short-reach `enemiesNear` skill is ready (docs/13 §12).
     const standoff = isRangedClass(this.host.profile().classId) ? AUTO_STANDOFF_RANGED : AUTO_STANDOFF_MELEE;
-    const engage = autoEngageDistance(this.skillSlots, ctx, {
+    const engage = autoEngageDistance(slots, ctx, {
       standoff,
       aliveEnemies: enemies.length,
       clusterSpan: (count) => {
@@ -1406,7 +1522,7 @@ export class HuntEngine implements Fighter {
     // Still approaching: only survival skills (evade / counter / emergency heal) may fire.
     if (approaching) ctx.survivalOnly = true;
     // Auto skill cycle (docs/13 §5): ultimate → survival → rotation by priority / longest idle.
-    const slot = pickAutoSkill(this.skillSlots, ctx);
+    const slot = pickAutoSkill(slots, ctx);
     if (slot !== null) this.triggerSkill(slot, false);
     else if (!approaching) this.triggerBasicAttack(false);
     // After a dodge or heal, don't walk back into the wind-up on the same frame.
@@ -1446,36 +1562,26 @@ export class HuntEngine implements Fighter {
       ally.y = clampRoadY(ally.y + (ady / len) * 165 * dt);
       ally.moving = true;
     } else if (ally.ultCd <= 0 && !this.activeCutIn) {
-      const ult = getUltimateSkill(classId);
+      const { ult: power } = COMPANION_SKILLS[classId];
+      const ult = getSkillDef(classId, power.id)!;
       // Distinct cooldown per class + slot stagger so 4P ultimates don't collide
-      ally.ultCd = Math.max(12, ult.cooldownSec + slot * 2.2);
+      ally.ultCd = Math.max(12, power.cooldownSec + slot * 2.2);
       ally.atkCd = 0.65;
       ally.attackAnim = 0.36;
-      const color = hexNumber(ult.color);
       this.showCutIn({ slot, isSelf: false, speakerName: nickname, skillName: ult.name, cutInUrl: SEAT_ART[slot].cutIn }, ult);
-      if (ult.kind === 'heal' || ult.kind === 'shield') {
-        this.receiveHeal(this.maxHp * 0.28, nickname, 105, color);
-        this.hitInRadius(target.x, target.y, ult.range, Math.round(this.atk * 1.6), true);
-      } else {
-        const cx = ally.x + facing * 95;
-        this.view?.ring(cx, ally.y - 24, ult.range * 0.78, color);
-        this.view?.spark(cx, ally.y - 36, color, 14);
-        this.hitInRadius(cx, ally.y, ult.range, Math.round(this.atk * ult.powerMultiplier * 0.85), true);
-      }
+      this.view?.allySkill(ally, classId, ult);
+      this.hitInRadius(ally.x + facing * 95, ally.y, power.range, Math.round(this.atk * power.powerMultiplier * 0.85), true);
     } else if (ally.skillCd <= 0) {
-      const sk = getPrimarySkill(classId);
+      const sk = COMPANION_SKILLS[classId].skill;
       ally.skillCd = Math.max(4.5, sk.cooldownSec + slot * 0.9);
       ally.atkCd = 0.52;
       ally.attackAnim = 0.3;
-      const color = hexNumber(sk.color);
+      this.view?.allySkill(ally, classId, getSkillDef(classId, sk.id)!);
       const dmg = Math.round(this.atk * sk.powerMultiplier * 0.8);
       if (isRanged) {
-        this.shoot(ally.x + facing * 26, ally.y - 50, facing * 650, 0, dmg, color);
-        this.view?.ring(ally.x + facing * 24, ally.y - 44, 46, color);
+        this.shootUnseen(ally, 650, dmg);
       } else {
-        const cx = ally.x + facing * 64;
-        this.view?.crescent(cx, ally.y - 46, 104, 0xffffff, color, facing);
-        this.hitInRadius(cx, ally.y, sk.range, dmg, false);
+        this.hitInRadius(ally.x + facing * 64, ally.y, sk.range, dmg, false);
       }
     } else if (classId === 'healer' && ally.healCd <= 0 && ally.atkCd <= 0 && this.hp < this.maxHp * COMPANION_HEAL.hpBelow) {
       // Dedicated heal on its own cooldown (docs/11 §16)
@@ -1487,15 +1593,17 @@ export class HuntEngine implements Fighter {
       ally.atkCd = isRanged ? 0.72 : 0.56;
       ally.attackAnim = 0.24;
       const dmg = Math.round(this.atk * 0.78);
-      if (isRanged) {
-        const shotCol = classId === 'mage' ? 0xc084fc : classId === 'archer' ? 0xfb7185 : 0x38bdf8;
-        this.shoot(ally.x + facing * 24, ally.y - 46, facing * 600, 0, dmg, shotCol);
-      }
+      this.view?.allyBasic(ally, classId);
+      if (isRanged) this.shootUnseen(ally, 600, dmg);
       else {
-        this.view?.crescent(ally.x + facing * 44, ally.y - 44, 72, 0xe0f2fe, 0x38bdf8, facing);
         this.hitInRadius(ally.x + facing * 52, ally.y, 95, dmg, false);
       }
     }
+  }
+
+  /** What a companion's shot does; how it looks is the view's matter. */
+  private shootUnseen({ x, y, facing }: Companion, speed: number, damage: number) {
+    this.shoot(x + facing * 26, y - 50, facing * speed, 0, damage, 0, { vfxId: 'archer_shot' });
   }
 
   // ---------- HUD ----------
@@ -1525,6 +1633,8 @@ export class HuntEngine implements Fighter {
       bossPhase: boss?.enraged ? 2 : 1,
       cooldowns: [...this.skillTimers.cooldowns],
       skillIds: this.skillSlots.map((s) => s?.id ?? null),
+      dawn: this.kit.dawn,
+      scale: this.kit.scale,
       shieldActive: this.shieldTimer > 0,
       hpPotions: this.potions.getCount('hp'),
       mpPotions: this.potions.getCount('mp'),

@@ -1,32 +1,20 @@
 /**
- * Class skill loadout + auto-hunt skill cycle (docs/13).
+ * Skill bar + auto-hunt skill choice (docs/13).
  *
- * - Casting is always by loadout SLOT (0..4) → skill id, never by `skills[]` array index.
- * - Slot 2 is the dedicated ultimate slot (keeps the legacy C/3 key for ultimates).
- * - Everything here is pure / scene-independent so DungeonScene, BossRaidScene and tests share it.
+ * - Every class has one fixed bar; a skill's key is its place on it, the same in every fight. All of it is open from Lv.1.
+ * - Casting is always by bar SLOT (0..5).
+ * - Everything here is pure / scene-independent.
  */
 import { STARTER_CLASSES } from './gameData.js';
-import type { CharacterProfile, ClassSkillDef, SkillSlotType, StarterClassId } from './types.js';
+import type { ClassSkillDef, StarterClassId } from './types.js';
 
-export const SKILL_SLOT_COUNT = 5;
-/** Auto-hunt equips this many normal skills; basic attack + ultimate are fixed (docs/13 §13). */
-export const AUTO_SKILL_COUNT = 2;
-/**
- * Auto-hunt carries two fewer normal skills than before, so the skills it does cast hit harder
- * (docs/13 §13). A damage bonus rather than more casts: MP and MP potion use stay as they are.
- */
-export const AUTO_SKILL_POWER_BONUS = 1.3;
+/** Keys A, S, R, Space, D, F. */
+export const SKILL_SLOT_COUNT = 6;
 export const ULTIMATE_SLOT_INDEX = 2;
-/** Fill order for newly unlocked normal skills (Z, X, F, G). */
-const NORMAL_SLOT_ORDER = [0, 1, 3, 4] as const;
+/** The skill that moves. */
+export const MOVE_SLOT_INDEX = 3;
 /** Ultimate MP reservation window (docs/13 §5-3). */
 export const ULT_MP_RESERVE_WINDOW_SEC = 2;
-
-export type SkillLoadout = (string | null)[];
-
-export function slotTypeOf(slot: number): SkillSlotType {
-  return slot === ULTIMATE_SLOT_INDEX ? 'ultimate' : 'normal';
-}
 
 export function getClassSkills(classId: StarterClassId): ClassSkillDef[] {
   return STARTER_CLASSES[classId]?.skills ?? [];
@@ -37,275 +25,21 @@ export function getSkillDef(classId: StarterClassId, skillId: string | null | un
   return getClassSkills(classId).find((s) => s.id === skillId) ?? null;
 }
 
-/** First ultimate of the class (used by AI companions). */
+/** The skills of a class by slot; null where it has none. */
+export function getSkillBar(classId: StarterClassId): (ClassSkillDef | null)[] {
+  const skills = getClassSkills(classId);
+  return Array.from({ length: SKILL_SLOT_COUNT }, (_, i) => skills[i] ?? null);
+}
+
 export function getUltimateSkill(classId: StarterClassId): ClassSkillDef {
-  const skills = getClassSkills(classId);
-  return skills.find((s) => s.slotType === 'ultimate') ?? skills[skills.length - 1];
+  return getClassSkills(classId)[ULTIMATE_SLOT_INDEX];
 }
 
-/** First Lv.1 normal skill of the class (used by AI companions). */
-export function getPrimarySkill(classId: StarterClassId): ClassSkillDef {
-  const skills = getClassSkills(classId);
-  return skills.find((s) => s.slotType === 'normal' && s.unlockLevel <= 1) ?? skills[0];
-}
-
-export function isSkillUnlocked(def: ClassSkillDef, level: number): boolean {
-  return Math.floor(level || 1) >= def.unlockLevel;
-}
-
-/** Unlocked skills in deterministic auto-equip order (unlock level, then definition order). */
-function unlockedInOrder(classId: StarterClassId, level: number): ClassSkillDef[] {
-  return getClassSkills(classId)
-    .map((def, i) => ({ def, i }))
-    .filter(({ def }) => isSkillUnlocked(def, level))
-    .sort((a, b) => a.def.unlockLevel - b.def.unlockLevel || a.i - b.i)
-    .map(({ def }) => def);
-}
-
-export interface NormalizedSkillState {
-  skillLoadout: SkillLoadout;
-  autoSkillIds: SkillLoadout;
-  skillUnlocksSeen: string[];
-}
-
-/**
- * Validates and repairs a loadout (idempotent):
- * - drops ids of another class, locked skills, duplicates and slot-type mismatches
- * - the ultimate slot is always filled when an ultimate is unlocked
- * - skills unlocked for the first time (not in `skillUnlocksSeen`) go into the first empty normal slot;
- *   slots the player deliberately emptied are never refilled with already-seen skills
- * Legacy saves (no loadout) get the classic Z/X/C layout.
- */
-export function computeSkillLoadout(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
-): NormalizedSkillState {
-  const { classId } = profile;
-  const level = Math.max(1, Math.floor(profile.level || 1));
-  const raw = Array.isArray(profile.skillLoadout) ? profile.skillLoadout : null;
-  const classIds = new Set(getClassSkills(classId).map((s) => s.id));
-  const seen = new Set(
-    raw && Array.isArray(profile.skillUnlocksSeen)
-      ? profile.skillUnlocksSeen.filter((id): id is string => typeof id === 'string' && classIds.has(id))
-      : [],
-  );
-
-  const slots: SkillLoadout = Array.from({ length: SKILL_SLOT_COUNT }, () => null);
-  const used = new Set<string>();
-  // Slots whose stored value was missing or invalid (vs. an explicit `null` the player chose).
-  const damaged = new Set<number>();
-  if (raw) {
-    for (let i = 0; i < SKILL_SLOT_COUNT; i++) {
-      if (raw[i] === null) continue;
-      const def = getSkillDef(classId, typeof raw[i] === 'string' ? (raw[i] as string) : null);
-      if (!def || used.has(def.id) || !isSkillUnlocked(def, level) || def.slotType !== slotTypeOf(i)) {
-        damaged.add(i);
-        continue;
-      }
-      slots[i] = def.id;
-      used.add(def.id);
-    }
-  }
-
-  for (const def of unlockedInOrder(classId, level)) {
-    const firstTime = !seen.has(def.id);
-    seen.add(def.id);
-    if (used.has(def.id)) continue;
-    if (def.slotType === 'ultimate') {
-      if (slots[ULTIMATE_SLOT_INDEX] === null) {
-        slots[ULTIMATE_SLOT_INDEX] = def.id;
-        used.add(def.id);
-      }
-      continue;
-    }
-    if (!firstTime) continue;
-    const empty = NORMAL_SLOT_ORDER.find((i) => slots[i] === null);
-    if (empty === undefined) continue;
-    slots[empty] = def.id;
-    used.add(def.id);
-  }
-
-  // Repair damaged normal slots with unlocked, unequipped normal skills in default order
-  // (e.g. a duplicated id dropped `knight_w` → it comes back instead of leaving X empty forever).
-  for (const i of NORMAL_SLOT_ORDER) {
-    if (!damaged.has(i) || slots[i] !== null) continue;
-    const def = unlockedInOrder(classId, level).find((d) => d.slotType === 'normal' && !used.has(d.id));
-    if (!def) break;
-    slots[i] = def.id;
-    used.add(def.id);
-  }
-
-  // Keep `seen` in definition order for stable saves.
-  const skillUnlocksSeen = getClassSkills(classId)
-    .map((s) => s.id)
-    .filter((id) => seen.has(id));
-  return { skillLoadout: slots, autoSkillIds: computeAutoSkillIds(classId, level, profile.autoSkillIds, slots), skillUnlocksSeen };
-}
-
-/**
- * Same repair rules as the manual loadout: an explicit `null` stays empty, an invalid entry (locked,
- * ultimate, duplicate…) is refilled. Saves without the field start from the manual bar's first skills.
- */
-function computeAutoSkillIds(classId: StarterClassId, level: number, stored: unknown, manual: SkillLoadout): SkillLoadout {
-  const raw = Array.isArray(stored) ? stored : null;
-  const usable = (id: unknown): ClassSkillDef | null => {
-    const def = getSkillDef(classId, typeof id === 'string' ? id : null);
-    return def && def.slotType === 'normal' && isSkillUnlocked(def, level) ? def : null;
-  };
-  const out: SkillLoadout = Array.from({ length: AUTO_SKILL_COUNT }, () => null);
-  const used = new Set<string>();
-  const damaged: number[] = [];
-  for (let i = 0; i < AUTO_SKILL_COUNT; i++) {
-    if (raw && raw[i] === null) continue;
-    const def = raw ? usable(raw[i]) : null;
-    if (!def || used.has(def.id)) {
-      damaged.push(i);
-      continue;
-    }
-    out[i] = def.id;
-    used.add(def.id);
-  }
-  const candidates = [...NORMAL_SLOT_ORDER.map((i) => manual[i]), ...unlockedInOrder(classId, level).map((d) => d.id)];
-  for (const i of damaged) {
-    const id = candidates.find((c) => !!c && !used.has(c) && !!usable(c));
-    if (!id) break;
-    out[i] = id;
-    used.add(id);
-  }
-  return out;
-}
-
-/** Returns the same object when nothing changed (cheap to call on every load / level-up). */
-export function normalizeSkillLoadout<T extends CharacterProfile>(profile: T): T {
-  const next = computeSkillLoadout(profile);
-  const same =
-    Array.isArray(profile.skillLoadout) &&
-    Array.isArray(profile.skillUnlocksSeen) &&
-    JSON.stringify(profile.skillLoadout) === JSON.stringify(next.skillLoadout) &&
-    JSON.stringify(profile.autoSkillIds) === JSON.stringify(next.autoSkillIds) &&
-    JSON.stringify(profile.skillUnlocksSeen) === JSON.stringify(next.skillUnlocksSeen);
-  return same ? profile : { ...profile, ...next };
-}
-
-export type EquipSkillError = 'badSlot' | 'unknownSkill' | 'locked' | 'wrongSlotType' | 'ultimateRequired';
-export type EquipSkillResult = { ok: true; skillLoadout: SkillLoadout } | { ok: false; error: EquipSkillError };
-
-/**
- * Skill window action (docs/13 §6 P3): put `skillId` into `slot`, or empty the slot with `null`.
- * - A skill already equipped elsewhere swaps places with the slot's current skill.
- * - Normal skills only go into normal slots (Z X F G); the ultimate stays in C and cannot be emptied.
- * Works on the normalized loadout, so the result is always a valid, idempotent loadout.
- */
-export function equipSkill(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
-  slot: number,
-  skillId: string | null,
-): EquipSkillResult {
-  if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOT_COUNT) return { ok: false, error: 'badSlot' };
-  const slots = [...computeSkillLoadout(profile).skillLoadout];
-  if (skillId === null) {
-    if (slotTypeOf(slot) === 'ultimate') return { ok: false, error: 'ultimateRequired' };
-    slots[slot] = null;
-    return { ok: true, skillLoadout: slots };
-  }
-  const def = getSkillDef(profile.classId, skillId);
-  if (!def) return { ok: false, error: 'unknownSkill' };
-  if (!isSkillUnlocked(def, profile.level)) return { ok: false, error: 'locked' };
-  if (def.slotType !== slotTypeOf(slot)) return { ok: false, error: 'wrongSlotType' };
-  const from = slots.indexOf(def.id);
-  if (from !== slot) {
-    if (from >= 0) slots[from] = slots[slot];
-    slots[slot] = def.id;
-  }
-  return { ok: true, skillLoadout: slots };
-}
-
-/** Skill window action for the auto-hunt bar: equip into (or empty) one of its two normal slots, swapping like equipSkill. */
-export function equipAutoSkill(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
-  index: number,
-  skillId: string | null,
-): { ok: true; autoSkillIds: SkillLoadout } | { ok: false; error: EquipSkillError } {
-  if (!Number.isInteger(index) || index < 0 || index >= AUTO_SKILL_COUNT) return { ok: false, error: 'badSlot' };
-  const ids = [...computeSkillLoadout(profile).autoSkillIds];
-  if (skillId !== null) {
-    const def = getSkillDef(profile.classId, skillId);
-    if (!def) return { ok: false, error: 'unknownSkill' };
-    if (!isSkillUnlocked(def, profile.level)) return { ok: false, error: 'locked' };
-    if (def.slotType !== 'normal') return { ok: false, error: 'wrongSlotType' };
-    const from = ids.indexOf(def.id);
-    if (from >= 0 && from !== index) ids[from] = ids[index];
-  }
-  ids[index] = skillId;
-  return { ok: true, autoSkillIds: ids };
-}
-
-/**
- * Auto-hunt bar as scene slots (same length and ultimate index as the manual loadout, so timers,
- * HUD and pickAutoSkill work on either): [skill, skill, ultimate, empty, empty].
- */
-export function resolveAutoLoadoutDefs(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'autoSkillIds'>,
-): (ClassSkillDef | null)[] {
-  const { skillLoadout, autoSkillIds } = computeSkillLoadout(profile);
-  const ids = [autoSkillIds[0], autoSkillIds[1], skillLoadout[ULTIMATE_SLOT_INDEX], null, null];
-  return ids.map((id) => {
-    const def = getSkillDef(profile.classId, id);
-    return def && boostForAutoHunt(def);
-  });
-}
-
-/**
- * Damage ×bonus (direct, riposte, zone ticks and mark blooms). Heals and shields use powerMultiplier as HP %, so
- * they are left alone.
- */
-export function boostForAutoHunt(def: ClassSkillDef, bonus: number = AUTO_SKILL_POWER_BONUS): ClassSkillDef {
-  if (def.kind === 'heal' || def.kind === 'shield') return def;
-  const zone = def.fx?.zone;
-  const bloom = def.fx?.markBloom;
-  const boostZone = !!zone?.tickMult;
-  return {
-    ...def,
-    powerMultiplier: def.powerMultiplier * bonus,
-    ...(boostZone || bloom
-      ? {
-          fx: {
-            ...def.fx,
-            ...(boostZone ? { zone: { ...zone!, tickMult: zone!.tickMult! * bonus } } : {}),
-            ...(bloom ? { markBloom: { ...bloom, bonusMultPerStack: bloom.bonusMultPerStack * bonus } } : {}),
-          },
-        }
-      : {}),
-  };
-}
-
-/** Unlocked normal skills that are not in any slot (candidates for the skill window). */
-export function unequippedUnlockedSkills(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
-): ClassSkillDef[] {
-  const equipped = new Set(computeSkillLoadout(profile).skillLoadout.filter((id): id is string => !!id));
-  return unlockedInOrder(profile.classId, profile.level).filter((d) => !equipped.has(d.id));
-}
-
-/**
- * Skills that unlocked after the player last opened the skill window and are not equipped
- * (e.g. the Lv.13 skill when all 4 normal slots are full). Drives the menu badge + chat notice.
- */
-export function newUnequippedSkills(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen' | 'skillWindowSeenLevel'>,
-): ClassSkillDef[] {
-  // Saved / restored data is untrusted: non-numbers count as "never opened", values clamp to 1..level.
-  const raw = Number(profile.skillWindowSeenLevel);
-  const level = Math.max(1, Math.floor(profile.level || 1));
-  const seenLevel = Number.isFinite(raw) ? Math.min(level, Math.max(1, Math.floor(raw))) : 1;
-  return unequippedUnlockedSkills(profile).filter((d) => d.unlockLevel > seenLevel);
-}
-
-/** Skill defs per slot (null = empty slot). */
-export function resolveLoadoutDefs(
-  profile: Pick<CharacterProfile, 'classId' | 'level' | 'skillLoadout' | 'skillUnlocksSeen'>,
-): (ClassSkillDef | null)[] {
-  const { skillLoadout } = computeSkillLoadout(profile);
-  return skillLoadout.map((id) => getSkillDef(profile.classId, id));
+/** Saves from when skills were picked by hand still name what was equipped. */
+export function dropOldSkillChoice<T extends object>(profile: T): T {
+  const old = ['skillLoadout', 'autoSkillIds', 'skillUnlocksSeen', 'skillWindowSeenLevel'];
+  if (!old.some((key) => key in profile)) return profile;
+  return Object.fromEntries(Object.entries(profile).filter(([key]) => !old.includes(key))) as T;
 }
 
 /**
@@ -333,27 +67,20 @@ export class SkillSlotTimers {
     this.cooldowns[slot] = Math.max(0, cooldownSec);
   }
 
+  reset() {
+    this.cooldowns.fill(0);
+    this.readyAt.fill(0);
+  }
+
   isReady(slot: number): boolean {
     return (this.cooldowns[slot] ?? 0) <= 0;
   }
 
-  /** Cooldowns of skills that left the bar, kept as absolute scene times so they keep running off-bar. */
-  private readonly offBar = new Map<string, { until: number; readyAt: number }>();
-
-  /**
-   * Re-keys the timers when the bar changes (auto ↔ manual). Cooldowns follow the SKILL, not the slot,
-   * so toggling AUTO can never reset a cooldown.
-   */
-  rebind(from: readonly (ClassSkillDef | null)[], to: readonly (ClassSkillDef | null)[], now: number) {
-    from.forEach((d, i) => {
-      if (d) this.offBar.set(d.id, { until: now + this.cooldowns[i], readyAt: this.readyAt[i] });
-    });
-    for (let i = 0; i < this.cooldowns.length; i++) {
-      const kept = to[i] ? this.offBar.get(to[i]!.id) : undefined;
-      const left = kept ? Math.max(0, kept.until - now) : 0;
-      this.cooldowns[i] = left;
-      this.readyAt[i] = !kept ? 0 : kept.until <= now ? Math.max(kept.readyAt, kept.until) : kept.readyAt;
-    }
+  /** Takes time off a cooldown. */
+  hasten(slot: number, sec: number, now: number) {
+    if (!(this.cooldowns[slot] > 0)) return;
+    this.cooldowns[slot] = Math.max(0, this.cooldowns[slot] - sec);
+    if (this.cooldowns[slot] === 0) this.readyAt[slot] = now;
   }
 }
 
@@ -543,3 +270,9 @@ function conditionMet(def: ClassSkillDef, ctx: AutoSkillContext): boolean {
   if (def.ai.when === 'enemiesNear') return ctx.enemiesInRange(def.range) >= (def.ai.value ?? 1);
   return isSurvivalTriggered(def, ctx) ?? true;
 }
+
+/**
+ * The player's damage in a hunt, times this: the new skills are made for the practice room and the manual dungeon; here
+ * they come out as strong as the ones before (docs/11). Healing is left alone.
+ */
+export const HUNT_DAMAGE: Record<StarterClassId, number> = { knight: 1.4, healer: 4, mage: 1.7, archer: 1.6 };

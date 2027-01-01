@@ -87,7 +87,6 @@ import { useNotices } from './app/useNotices';
 import { useLifeSkills } from './app/useLifeSkills';
 import { usePlayerRelations } from './app/usePlayerRelations';
 import { useQuestLog } from './app/useQuestLog';
-import { useSkillBook } from './app/useSkillBook';
 import { useStage } from './app/useStage';
 import { WindowScope, WindowStackProvider, useWindowStack } from './components/windowStack';
 import { usePlazaMenuHotkeys, type MenuOpeners } from './components/windowHotkeys';
@@ -237,7 +236,6 @@ function GameApp({ online }: AppProps) {
     return false;
   }, []);
   const core: GameCore = { session, profile, profileRef, setProfile, act, mayDo, addNotice, reportQuest };
-  const { newSkills, skillModalNewIds, markSkillsSeen, handleEquipSkill, handleEquipAutoSkill } = useSkillBook(core, setChats);
   const { handleMiningLoot, handleLifeExp } = useLifeSkills(core);
   const {
     handleBuyItem, handleBuyPotion, handleCraftPotion, handleChangePotionSettings, handleEquipItem, handleAutoEquip, handleUnequipSlot, handleEnhanceItem,
@@ -907,7 +905,7 @@ function GameApp({ online }: AppProps) {
       },
     },
     pet: { isOpen: petOpen, open: () => setPetOpen(true) },
-    skill: { isOpen: skillOpen, open: () => { markSkillsSeen(); setSkillOpen(true); } },
+    skill: { isOpen: skillOpen, open: () => setSkillOpen(true) },
     quest: { isOpen: questOpen, open: () => setQuestOpen(true) },
     lifeLicense: { isOpen: licenseOpen !== null, open: () => setLicenseOpen(licenseSkillOfPlace(activeFieldId, innRoom !== null)) },
     wardrobe: { isOpen: wardrobeOpen, open: () => setWardrobeOpen(true) },
@@ -1142,7 +1140,7 @@ function GameApp({ online }: AppProps) {
             chats={heardChats}
             questState={questProgress}
             claimableQuests={claimableQuests}
-            skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
+            skillAlert={profile ? canAdvanceClass(profile) : false}
             eventNotification={eventNotification}
             mailNotification={!!offlineReward || !profile.claimedMailIds?.includes(WELCOME_MAIL.id) || !!profile.letters?.some(l => !l.claimed && l.items.length)}
             onSendChat={handleSendChat}
@@ -1154,7 +1152,7 @@ function GameApp({ online }: AppProps) {
             onOpenCraft={() => showWindow('craft', () => setCraftOpen(true))}
             onOpenMarket={() => showWindow('dismantle', () => setMarketOpen(true))}
             onOpenQuests={() => showWindow('quest', () => setQuestOpen(true))}
-            onOpenSkills={() => showWindow('skill', () => { markSkillsSeen(); setSkillOpen(true); })}
+            onOpenSkills={() => showWindow('skill', () => setSkillOpen(true))}
             onOpenEvents={(id) => {
               // Another event than the open one opens anew on that event (EventModal is keyed by it).
               setEventOpen(id ?? eventOpen ?? PLAZA_EVENTS[0].id);
@@ -1230,7 +1228,6 @@ function GameApp({ online }: AppProps) {
             hidden={combatUiHidden}
             onBasicAttack={inFight((e) => e.triggerBasicAttack())}
             onSkill={(idx) => inFight((e) => e.triggerSkill(idx))()}
-            onDash={inFight((e) => e.triggerDash())}
             onPotion={inFight((e) => e.triggerPotion('hp'))}
             onMpPotion={inFight((e) => e.triggerPotion('mp'))}
             onToggleAuto={inFight((e) => e.setAutoHunt(!e.autoHunt))}
@@ -1529,10 +1526,7 @@ function GameApp({ online }: AppProps) {
         <WindowScope id="skill">
         <SkillModal
           profile={profile}
-          newSkillIds={skillModalNewIds}
           onClose={() => setSkillOpen(false)}
-          onEquip={handleEquipSkill}
-          onEquipAuto={handleEquipAutoSkill}
           onAdvanceClass={handleAdvanceClass}
         />
         </WindowScope>

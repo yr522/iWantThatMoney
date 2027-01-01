@@ -137,19 +137,19 @@ function incomingDamagePerCycle(zone, st, o) {
 }
 
 function skillPower(st, o) {
-  const sk = st.cls.skills[1];
-  return sk.kind === 'shield' && o.knightHeal != null ? o.knightHeal : sk.powerMultiplier;
+  const sk = (st.cls.skills.find((s) => s.kind === 'heal') ?? st.cls.skills[1]);
+  return sk.kind === 'shield' && o.knightHeal != null ? o.knightHeal : (sk.powerMultiplier * st.atk) / st.maxHp; // the prayer heals by attack
 }
 
 // Shield halves incoming damage while active (DungeonScene shieldTimer 4.5s) -> uptime = duration / cooldown
 function shieldDamageFactor(st) {
-  const sk = st.cls.skills[1];
+  const sk = (st.cls.skills.find((s) => s.kind === 'heal') ?? st.cls.skills[1]);
   return sk.kind === 'shield' ? 1 - 0.5 * Math.min(1, 4.5 / sk.cooldownSec) : 1;
 }
 
 function selfHealPerCycle(st, o) {
   // Only the "heal"/"shield" skill (slot 2) heals; AI casts it on cooldown (shield) or when HP<72% (heal)
-  const sk = st.cls.skills[1];
+  const sk = (st.cls.skills.find((s) => s.kind === 'heal') ?? st.cls.skills[1]);
   if (sk.kind !== 'heal' && sk.kind !== 'shield') return 0;
   const fighting = o.sample.cycleSec * o.sample.fightFrac;
   const gate = sk.kind === 'heal' ? o.damagedFrac : 1;

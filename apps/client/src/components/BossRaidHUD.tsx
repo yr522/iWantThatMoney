@@ -282,7 +282,7 @@ export const BossRaidHUD: React.FC<Props> = ({
           {/* Dash (Space) */}
           <div className="relative shrink-0">
             <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-1.5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[8.5px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
-              {COMBAT_KEYS.DASH_LABEL}
+              Shift
             </span>
             <button
               onClick={onDash}

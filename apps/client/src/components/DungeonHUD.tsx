@@ -15,10 +15,12 @@ import {
   ImageOff,
 } from 'lucide-react';
 import type { CharacterProfile } from '@moratorium/shared';
-import { getSkillDef } from '@moratorium/shared';
+import { getSkillDef, KNIGHT_HORIZON } from '@moratorium/shared';
 import type { DungeonHudSnapshot } from '../game/huntScene';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
+import { DawnOrb } from './DawnOrb';
+import { PriestScaleGauge } from './PriestScaleGauge';
 import { formatHuntTime } from './HuntStatus';
 import { PartyPortraitCard, PotionButton, SkillCutInOverlay } from './CombatHudShared';
 
@@ -26,9 +28,8 @@ interface Props {
   profile: CharacterProfile;
   hud: DungeonHudSnapshot;
   onBasicAttack: () => void;
-  /** Loadout slot index (docs/13 §2). */
+  /** Skill slot index (packages/shared/src/skills.ts). */
   onSkill: (slot: number) => void;
-  onDash: () => void;
   onPotion: () => void;
   onMpPotion: () => void;
   onToggleAuto: () => void;
@@ -355,7 +356,7 @@ export const DungeonHUD: React.FC<Props> = ({
           </div>
         )}
 
-        {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills(Z,X,C) -> Potion(V) -> AUTO/2x -> Chat ---- */}
+        {/* ---- Bottom-center: Raised ~1.5x dock height; Bag outside top-right; Order: Skills -> Potion(V) -> AUTO/2x -> Chat ---- */}
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+2.5rem)] md:bottom-20 short:bottom-2! flex flex-col items-end gap-1.5 w-max max-w-[calc(100vw-1rem)] md:max-w-[calc(100vw-24rem)] short:max-w-[calc(100vw-12rem)]!">
           {/* Bag UI positioned outside the top-right corner of the bottom dock */}
           <div className="pointer-events-auto glass glass-pill h-7 px-3 flex items-center gap-1.5 text-[11px] font-bold text-[#EADFC6] tabular-nums mr-1">
@@ -367,19 +368,22 @@ export const DungeonHUD: React.FC<Props> = ({
           {/* Wraps instead of overflowing: phones (< sm) always use two rows (5 skill slots on top); tablets and short
               landscape screens wrap the chat / controls onto a second row only when the full loadout does not fit (docs/13 P3). */}
           <div className="pointer-events-auto glass glass-pill glass-sparkle relative flex items-center gap-2 md:gap-2.5 pl-3 pr-2.5 pt-3 pb-2 overflow-visible max-w-full flex-wrap justify-center gap-y-3.5 max-sm:rounded-[22px] short:rounded-[22px] max-sm:w-[calc(100vw-1rem)]">
-            {/* 1. Skills (Z X C F G) on the far left — gold interior when ready, cream keycap on top edge */}
+            {/* 1. Skills on the far left — gold interior when ready, cream keycap on top edge */}
             <div className="flex items-center gap-2 md:gap-2.5 shrink-0 max-sm:basis-full max-sm:justify-center">
+            {hud.dawn && <DawnOrb {...hud.dawn} size={54} />}
+            {hud.scale && <PriestScaleGauge {...hud.scale} size={76} />}
             {skillSlots.map((sk, idx) => {
             if (!sk) return null;
               const cd = hud.cooldowns[idx] ?? 0;
               const ratio = cd > 0 ? Math.min(1, cd / Math.max(0.1, sk.cooldownSec)) : 0;
               const noMp = hud.mp < sk.mpCost;
-              const isReady = cd <= 0 && !noMp;
+              // 지평선 가르기 needs at least 월야
+              const isReady = cd <= 0 && !noMp && !(hud.dawn?.stage === 0 && sk.id === KNIGHT_HORIZON.id);
               const isUlt = sk.slotType === 'ultimate';
               const keyLabel = SKILL_KEYS[idx];
               return (
                 <div key={sk.id} className="relative shrink-0">
-                  <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 w-5 h-5 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                  <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 min-w-5 h-5 px-1 rounded-md bg-[#F4F1EA] text-[#1E1E1E] text-[10px] font-black flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
                     {keyLabel}
                   </span>
                   <button

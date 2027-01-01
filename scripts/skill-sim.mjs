@@ -2,13 +2,13 @@
 /**
  * iWantThatMoney — Skill loadout combat simulation (docs/13 P4)
  *
- * Compares the classic 3-slot loadout (Lv.1 skills) with 5-slot loadouts per class × zone:
+ * Every class × zone with its one skill bar (the hunt's damage factor included):
  * pack / boss TTK, kills & gold per hour, HP / MP potion use, potion share of income, deaths.
  *
  * Uses the real `@moratorium/shared` build (skill data, `pickAutoSkill`, gear, potions) and mirrors the
  * DungeonScene / skillRuntime rules that matter for throughput. It is an ESTIMATOR, not a replay:
  * geometry is abstracted (how many enemies an AoE of radius r reaches) and every assumption that is
- * not game data is a CLI flag printed in the header. Use it for RELATIVE comparisons (3 vs 5 slots).
+ * not game data is a CLI flag printed in the header. Use it for RELATIVE comparisons.
  *
  * Usage:
  *   npm run sim:skills
@@ -27,11 +27,9 @@ import {
   STARTER_CLASSES,
   SkillSlotTimers,
   computeEquippedBonus,
-  computeSkillLoadout,
-  resolveAutoLoadoutDefs,
-  boostForAutoHunt,
+  HUNT_DAMAGE,
   createEmptyGear,
-  getPrimarySkill,
+  getSkillBar,
   getSkillDef,
   getUltimateSkill,
   AUTO_STANDOFF_RANGED,
@@ -57,6 +55,20 @@ import {
 // ---- Constants mirrored from DungeonScene / skillRuntime (keep in sync; docs/13 §12) ---------
 const DT = 0.05;
 const BASIC_CD = 0.28; // DungeonScene.triggerBasicAttack
+/** What an AI companion deals (huntEngine COMPANION_SKILLS). */
+const COMPANION_SKILLS = {
+  knight: { skill: { cooldownSec: 3.5, powerMultiplier: 1.9, range: 145 }, ult: { cooldownSec: 11, powerMultiplier: 3.4, range: 200 } },
+  healer: { skill: { cooldownSec: 2.8, powerMultiplier: 1.4, range: 300 }, ult: { cooldownSec: 13, powerMultiplier: 2.9, range: 300 } },
+  mage: { skill: { cooldownSec: 2.8, powerMultiplier: 1.8, range: 360 }, ult: { cooldownSec: 12, powerMultiplier: 3.5, range: 300 } },
+  archer: { skill: { cooldownSec: 2.4, powerMultiplier: 1.8, range: 400 }, ult: { cooldownSec: 11, powerMultiplier: 3.4, range: 420 } },
+};
+/** What one cast deals to one enemy in all, × ATK, where it is not just powerMultiplier. */
+const totalPower = (def) => {
+  const { projectiles: shot, zone } = def.fx ?? {};
+  if (def.id === 'knight_horizon') return 5; // AUTO keeps it for 여명
+  if (shot?.rehitSec) return def.powerMultiplier * 4 + (shot.burst?.mult ?? 0); // the orb passes a pack in about 2 s
+  return def.powerMultiplier + (zone?.tickMult ? zone.tickMult * Math.round(zone.sec / zone.tickSec) : 0);
+};
 const ENGAGE_WALK_SEC = 0.4; // ranged step-in walk before a short-reach skill (≈ 140 px at run speed)
 const OUT_OF_POSITION_SEC = 0.5; // one re-approach burst (knockback / target switch)
 const HIT_INVULN_SEC = 0.55; // DungeonScene: i-frames after taking a hit
@@ -124,7 +136,6 @@ function parseArgs(argv) {
     else if (a === '--reward-mult') { o.rewardMult = num(n, o.rewardMult); i++; }
     else if (a === '--loot-scale') { o.lootScale = num(n, o.lootScale); i++; }
     else if (a === '--comp-heal' && n) { const [p, c, b] = n.split(',').map(Number); o.compHeal = { pct: p, cooldownSec: c, hpBelow: Number.isFinite(b) ? b : o.compHeal.hpBelow }; i++; }
-    else if (a === '--auto-bonus' && n) { o.autoBonus = num(n, 1); i++; } // compare the old 5-slot auto bar with the 2-skill auto bar
     else if (a === '--set' && n) { o.set = n; i++; } // what-if: --set healer_b.powerMultiplier=1.5,sword_c.mpCost=24
     else if (a === '--party') { o.party = Math.max(1, Math.min(4, num(n, o.party))); i++; }
     else if (a === '--companions' && n) { o.companions = n.split(','); i++; }
@@ -245,7 +256,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
     if (a[0]?.boss) return 1;
     return engageOk ? reach(r, a.length) : Math.min(1, reach(r, a.length)); // spread pack: only the front enemy
   };
-  const m = { mobUnits: 0, bossUnits: 0, lootGold: 0, stepIns: 0, compDmg: 0, kills: 0, bosses: 0, deaths: 0, hpPots: 0, mpPots: 0, dmg: 0, packTime: 0, bossTime: 0, packs: 0, casts: [0, 0, 0, 0, 0], dodged: 0, countered: 0, cancelled: 0 };
+  const m = { mobUnits: 0, bossUnits: 0, lootGold: 0, stepIns: 0, compDmg: 0, kills: 0, bosses: 0, deaths: 0, hpPots: 0, mpPots: 0, dmg: 0, packTime: 0, bossTime: 0, packs: 0, casts: [0, 0, 0, 0, 0, 0], dodged: 0, countered: 0, cancelled: 0 };
 
   let enemies = [];
   let killsToBoss = KILLS_PER_BOSS;
@@ -279,12 +290,11 @@ function simulate(zone, st, slots, o, seed, uptime) {
       if (!a.length || rnd() >= uptime) continue; // same positioning gate as the player
       const ranged = c.cls === 'mage' || c.cls === 'healer';
       if (c.ultCd <= 0) {
-        const ult = getUltimateSkill(c.cls);
+        const ult = COMPANION_SKILLS[c.cls].ult;
         c.ultCd = Math.max(12, ult.cooldownSec + c.slot * 2.2); c.atkCd = 0.65;
-        if (ult.kind === 'heal' || ult.kind === 'shield') { hp = Math.min(st.maxHp, hp + st.maxHp * 0.28); aoe(ult.range, st.atk * 1.6, true, null, false); }
-        else aoe(ult.range, st.atk * ult.powerMultiplier * 0.85, true, null, false);
+        aoe(ult.range, st.atk * ult.powerMultiplier * 0.85, true, null, false);
       } else if (c.skillCd <= 0) {
-        const sk = getPrimarySkill(c.cls);
+        const sk = COMPANION_SKILLS[c.cls].skill;
         c.skillCd = Math.max(4.5, sk.cooldownSec + c.slot * 0.9); c.atkCd = 0.52;
         if (ranged) hitEnemy(a[0], st.atk * sk.powerMultiplier * 0.8, false, false);
         else aoe(sk.range, st.atk * sk.powerMultiplier * 0.8, false, null, false);
@@ -337,18 +347,18 @@ function simulate(zone, st, slots, o, seed, uptime) {
 
   const cast = (def) => {
     const fx = def.fx ?? {};
-    const base = st.atk * def.powerMultiplier;
+    const base = st.atk * totalPower(def) * HUNT_DAMAGE[def.classId];
     const crit = def.kind !== 'reposition' && primed > 0;
     if (crit) primed = 0;
     switch (def.kind) {
       case 'heal':
       case 'shield':
-        hp = Math.min(st.maxHp, hp + st.maxHp * def.powerMultiplier);
+        hp = Math.min(st.maxHp, hp + st.atk * def.powerMultiplier);
         if (def.kind === 'shield') shield = SHIELD_SEC;
         break;
       case 'projectile': {
         const a = alive();
-        if (a[0]) { hitEnemy(a[0], base, true, crit); hitEnemy(a[0], st.atk * def.powerMultiplier * 0.65, true, crit); }
+        if (a[0]) { if (fx.projectiles.pierce) aoe(def.range, base, true, null, crit); else hitEnemy(a[0], base, true, crit); }
         break;
       }
       case 'dash_slash':
@@ -370,6 +380,7 @@ function simulate(zone, st, slots, o, seed, uptime) {
         break;
       case 'zone': {
         const z = fx.zone;
+        if (def.powerMultiplier) { aoe(def.range, base, true, fx.cc, crit); break; } // strikes: all of it at once
         const ticks = z.tickSec && z.tickMult ? Math.round(z.sec / z.tickSec) : 0;
         zones.push({ left: z.sec, fx: z, self: z.at === 'self', origin: false, tickLeft: 0, ticks });
         break;
@@ -542,24 +553,8 @@ function simulate(zone, st, slots, o, seed, uptime) {
   return { ...m, stageEnd: stage, gold, exp, potCost, hpGrade: hpPot.grade, mpGrade: mpPot.grade };
 }
 
-function loadoutsFor(classId, level) {
-  const ids = STARTER_CLASSES[classId].skills.map((s) => s.id);
-  const [q, w, e, A, B, C] = ids;
-  const defs = (arr) => arr.map((id) => (id ? getSkillDef(classId, id) : null));
-  const out = [{ name: '3슬롯(Lv.1)', slots: defs([q, w, e, null, null]) }];
-  const auto = computeSkillLoadout({ classId, level }).skillLoadout;
-  if (auto.filter(Boolean).length > 3) out.push({ name: '5슬롯(기본)', slots: defs(auto) });
-  // Lv.13 swap choice: the three ways to fit A/B/C into the two extra slots
-  if (level >= 13) out.push({ name: '5슬롯(C+B)', slots: defs([q, w, e, C, B]) });
-  if (level >= 13) out.push({ name: '5슬롯(A+C)', slots: defs([q, w, e, A, C]) });
-  return out;
-}
-
-/** Old auto-hunt (whole manual bar) vs the 2-skill auto bar with a damage bonus (docs/13 §13). */
-function autoCompare(classId, level, bonus) {
-  const old = computeSkillLoadout({ classId, level }).skillLoadout.map((id) => (id ? getSkillDef(classId, id) : null));
-  const now = resolveAutoLoadoutDefs({ classId, level }).map((d) => d && boostForAutoHunt(getSkillDef(classId, d.id), bonus));
-  return [{ name: '3:old', slots: old }, { name: 'auto', slots: now }];
+function loadoutsFor(classId) {
+  return [{ name: '신스킬', slots: getSkillBar(classId).map((def) => def && { ...def, classId }) }];
 }
 
 /** Applies `--set id.field=value` overrides to the in-memory skill data (what-if tuning, game data untouched). */
@@ -590,7 +585,7 @@ function main() {
     const uptime = o.uptime;
     for (const cid of classes) {
       const st = stats[cid];
-      for (const lo of o.autoBonus ? autoCompare(cid, st.level, o.autoBonus) : loadoutsFor(cid, st.level)) {
+      for (const lo of loadoutsFor(cid)) {
         const agg = [];
         for (let s = 0; s < o.seeds; s++) agg.push(simulate(zone, st, lo.slots, o, 1000 + s * 7919 + zone.index * 31, uptime));
         const avg = (k) => agg.reduce((a, r) => a + r[k], 0) / agg.length;
@@ -628,15 +623,6 @@ function main() {
     존: r.zone.replace(/_.*/, ''), 직업: r.cls, Lv: r.lv, 로드아웃: r.loadout, '팩TTK': r.packTTK, '보스TTK': r.bossTTK, '킬/h': r.killsH, '종료회차': r.stageEnd, DPS: r.dps, '동료%': r.compShare,
     'HP물약/h': r.hpPotH, 'MP물약/h': r.mpPotH, '물약%': r.potPct, '순골드/h': r.netH, '사망/h': r.deathsH, '회피/반격/취소': `${r.dodgedH}/${r.counteredH}/${r.cancelledH}`, '시전/h': r.castsH, '접근/h': r.stepInsH,
   })));
-  // deltas vs 3-slot
-  const base = new Map(rows.filter((r) => r.loadout.startsWith('3')).map((r) => [`${r.zone}|${r.cls}`, r]));
-  const d = rows.filter((r) => !r.loadout.startsWith('3')).map((r) => {
-    const b = base.get(`${r.zone}|${r.cls}`);
-    const pct = (x, y) => +(((x - y) / Math.max(1e-9, y)) * 100).toFixed(1);
-    return { 존: r.zone.replace(/_.*/, ''), 직업: r.cls, 로드아웃: r.loadout, 'DPS Δ%': pct(r.dps, b.dps), '킬/h Δ%': pct(r.killsH, b.killsH), '물약% Δpp': +(r.potPct - b.potPct).toFixed(1), '순골드 Δ%': pct(r.netH, b.netH), '사망/h Δ': +(r.deathsH - b.deathsH).toFixed(2) };
-  });
-  console.log('--- 3슬롯 대비 변화 ---');
-  console.table(d);
 }
 
 /** Fixed-stage sample for the potion model. Keep combat, party and loot rules in one place. */
@@ -644,7 +630,7 @@ export function sampleEconomy(zone, options) {
   const { classId, rarity, party, stage, hit, bossHit, engage } = { ...parseArgs([]), ...options };
   const o = { ...parseArgs([]), party, fixedStage: stage, hit, bossHit, engage, hours: 0.25 };
   const st = playerStats(zone, classId, rarity, 0);
-  const slots = loadoutsFor(classId, st.level)[0].slots;
+  const slots = loadoutsFor(classId)[0].slots;
   const runs = Array.from({ length: o.seeds }, (_, i) =>
     simulate(zone, st, slots, o, 1000 + i * 7919 + zone.index * 31, o.uptime));
   const total = key => runs.reduce((sum, run) => sum + run[key], 0);

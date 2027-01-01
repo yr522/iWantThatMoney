@@ -11,7 +11,7 @@ import {
   migratePotionsV1,
   BASE_CRIT_DAMAGE_MULT,
   computeCharacterStats,
-  resolveLoadoutDefs,
+  getSkillBar,
   rollEquipmentDropForLevel,
   SkillSlotTimers,
   isTargetInHitbox25D,
@@ -275,7 +275,7 @@ export class BossRaidScene {
     this.def = stats.def;
     this.critBonus = stats.critBonus;
     this.critDamageMult = stats.critDamageMult;
-    this.skillSlots = resolveLoadoutDefs(profile);
+    this.skillSlots = getSkillBar(profile.classId);
     const migrated = migratePotionsV1(profile);
     const stock = { ...migrated.potionStock };
     // Boss raid is manual play: no auto-use and no auto-buy (see docs/12 §3)
@@ -1003,7 +1003,7 @@ export class BossRaidScene {
     else if (COMBAT_KEYS.POTION_CODES.includes(code as (typeof COMBAT_KEYS.POTION_CODES)[number])) this.triggerPotion();
     else if (COMBAT_KEYS.MP_POTION_CODES.includes(code as (typeof COMBAT_KEYS.MP_POTION_CODES)[number])) this.triggerMpPotion();
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.triggerBasicAttack();
-    else if (COMBAT_KEYS.DASH_CODES.includes(code as (typeof COMBAT_KEYS.DASH_CODES)[number])) {
+    else if (code === 'ShiftLeft' || code === 'ShiftRight') {
       e.preventDefault();
       this.triggerDash();
     }

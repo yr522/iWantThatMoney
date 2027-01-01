@@ -22,7 +22,7 @@ import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
 import { BASIC_COMBO_HITS, BASIC_COMBO_WAIT_SEC, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef, SEEKER_BALL_SCALE } from './basicAttack';
 import { newSeeker, steerSeeker, type SeekerState } from './seekerShot';
-import { practiceCooldownSec, practiceSlotSkills } from './remakeSkills';
+import { practiceSlotSkills } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import type { PotionController } from './potionController';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
@@ -55,6 +55,7 @@ import type { Seat, SkillCrowdControl, StarterClassId } from '@moratorium/shared
 import { ShaderKeeper } from './shaderKeeper';
 import { lightFromFloor } from './vfx/floorLight';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
+import { warmUpClass } from './vfx/warmUpClass';
 import { markFrame } from './frameRate';
 import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
 
@@ -116,6 +117,8 @@ const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F', 'R'
 const KEYBOARD_SKILL_CODES: readonly string[] = ['KeyA', 'KeyS', 'KeyR', 'Space', 'KeyD', 'KeyF'];
 const KEYBOARD_KEY_LABELS: readonly string[] = ['A', 'S', 'R', 'Space', 'D', 'F'];
 const KEYBOARD_BASIC_CODE = 'KeyZ';
+/** With the mouse: either hand walks. */
+const WASD_KEYS = { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'] } as const;
 const ARROW_KEYS = { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] } as const;
 /** The knight faces along a cut this long, even walking another way: just past the next cut, and after the last one shorter. */
 const COMBO_FACE_SEC = { going: 0.45, done: 0.3 };
@@ -728,7 +731,7 @@ export class Practice3DScene implements PracticeSceneController {
       heightAt: this.field && ((x) => this.field!.heightAt(x)),
     });
     this.vfx3d.setViewport(this.cssW, this.cssH);
-    if (!this.field) this.warmUpClass(this.profile.classId);
+    if (!this.field) warmUpClass(this.vfx3d, this.profile.classId, { x: ORIGIN_X, y: ORIGIN_Z });
 
     if (!this.field) this.buildEnvironment();
     this.buildPlayer();
@@ -793,49 +796,6 @@ export class Practice3DScene implements PracticeSceneController {
     if (!this.field) this.start();
   }
 
-  /** Everything a class shows is drawn once out of sight, so that its first use costs no pause. */
-  private warmUpClass(classId: StarterClassId) {
-    for (const { fx, hitbox } of practiceSlotSkills(classId).filter((s) => s !== null)) {
-      const { vfxId, zone } = fx ?? {};
-      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
-        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
-        if (fx?.healsWeakest) this.vfx3d.warmUp({ kind: 'cast', vfxId: 'priest_heal_light', x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
-      }
-      if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
-      this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
-    }
-
-    if (classId === 'mage') {
-      this.vfx3d.warmUp({ kind: 'projectile', vfxId: 'mage_seeker_ball', x: ORIGIN_X, y: ORIGIN_Z, groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
-    }
-    if (classId === 'healer') {
-      const at = { vfxId: 'priest_cross_swing', x: ORIGIN_X, y: ORIGIN_Z } as const;
-      this.vfx3d.warmUp({ ...at, kind: 'cast', facing: 1, hitbox: crossSwingDef().hitbox!, hits: 1, intervalSec: 0, color: 0 });
-      this.vfx3d.warmUp({ ...at, kind: 'impact' });
-    }
-    if (classId === 'archer') {
-      const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
-      this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
-      this.vfx3d.warmUp({ ...at, kind: 'impact' });
-      this.vfx3d.warmUp({ kind: 'zone', vfxId: 'archer_charm', x: ORIGIN_X, y: ORIGIN_Z, radius: CHARM.radius, radiusZ: CHARM.radius / Z_STRETCH, sec: CHARM.sec });
-      const rain = { vfxId: 'archer_rain', x: ORIGIN_X, y: ORIGIN_Z, radius: RAIN.radius } as const;
-      this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
-      this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
-    }
-    if (classId === 'knight') {
-      this.vfx3d.prepare();
-      this.vfx3d.warmUp({ kind: 'impact', vfxId: 'knight_stage', x: ORIGIN_X, y: ORIGIN_Z });
-    }
-    const heavyCasts = classId === 'archer'
-      ? (['archer_shot', 'archer_charm', 'archer_pierce', 'archer_slide', 'archer_leap'] as const)
-      : classId === 'knight'
-        ? (['knight_slash', 'knight_first_light', 'knight_parry', 'knight_parry_hit', 'knight_slide', 'knight_horizon', 'knight_sunrise'] as const)
-        : [];
-    for (const vfxId of heavyCasts) {
-      this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
-    }
-  }
-
   /** In a field, before anything is shown: the effects of everyone in it, and the place itself. `onProgress`: 0 to 1. */
   public async prepare(classes: readonly StarterClassId[], onProgress?: (done: number) => void) {
     const textures = new Set<THREE.Texture>();
@@ -846,7 +806,7 @@ export class Practice3DScene implements PracticeSceneController {
       }
     });
     const jobs: Array<() => unknown> = [
-      ...[...new Set(classes)].map((id) => () => this.warmUpClass(id)),
+      ...[...new Set(classes)].map((id) => () => warmUpClass(this.vfx3d, id, { x: ORIGIN_X, y: ORIGIN_Z })),
       () => this.renderer.compileAsync(this.scene, this.camera),
       () => textures.forEach((t) => this.renderer.initTexture(t)),
       () => !this.destroyed && this.render(),
@@ -1402,10 +1362,10 @@ export class Practice3DScene implements PracticeSceneController {
     if (this.field?.locked) return { x: 0, y: 0 };
     let x = this.virtualDir.x;
     let y = this.virtualDir.y;
-    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.left : COMBAT_KEYS.MOVE_LEFT)) x -= 1;
-    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.right : COMBAT_KEYS.MOVE_RIGHT)) x += 1;
-    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.up : COMBAT_KEYS.MOVE_UP)) y -= 1;
-    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.down : COMBAT_KEYS.MOVE_DOWN)) y += 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.left : WASD_KEYS.left)) x -= 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.right : WASD_KEYS.right)) x += 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.up : WASD_KEYS.up)) y -= 1;
+    if (isAnyCodePressed(this.keys, this.keyboard ? ARROW_KEYS.down : WASD_KEYS.down)) y += 1;
     const len = Math.hypot(x, y);
     return len > 1 ? { x: x / len, y: y / len } : { x, y };
   }
@@ -1745,7 +1705,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.spawnFloating(this.playerX, this.playerY, 2.5, '사거리 안에 대상 없음', '#E2E8F0', 13);
       return;
     }
-    this.cooldowns[index] = this.noCooldown ? 0.15 : practiceCooldownSec(def);
+    this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
     if (def.fx?.rootSec) this.attackAnim = this.heldStill = def.fx.rootSec;
     this.lastSkillName = def.name;
@@ -1798,7 +1758,7 @@ export class Practice3DScene implements PracticeSceneController {
     if (leap) move.leap(this.slideAim(move.way)); // the keys first, or else on along the slide
     else {
       move.slide(this.slideAim());
-      this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : practiceCooldownSec(def);
+      this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : def.cooldownSec;
     }
     const invuln = def.fx?.move?.invulnSec;
     if (invuln) this.host.addInvuln(invuln);

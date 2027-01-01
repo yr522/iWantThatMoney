@@ -253,17 +253,9 @@ export interface CharacterProfile {
   unlockedOutfits: OutfitId[];
   unlockedWeapons: WeaponId[];
   unlockedAccessories: AccessoryId[];
-  /** Equipped skill ids per slot (length 5, index = slot; slot 2 = ultimate). Normalized by normalizeSkillLoadout. */
-  skillLoadout?: (string | null)[];
-  /** Auto-hunt's own normal skills (length 2). Basic attack and the ultimate are fixed there (docs/13 §13). */
-  autoSkillIds?: (string | null)[];
-  /** Skill ids already auto-offered on unlock, so a slot the player emptied is never refilled automatically. */
-  skillUnlocksSeen?: string[];
-  /** Level at which the player last opened the skill window; unequipped skills unlocked above it get a "new" badge. */
-  skillWindowSeenLevel?: number;
 }
 
-/** Skill slot category: 4 normal slots + 1 dedicated ultimate slot (docs/13 §2). */
+/** The ultimate shows a cut-in. */
 export type SkillSlotType = 'normal' | 'ultimate';
 
 /**

@@ -3376,7 +3376,7 @@ describe('class reselect (2026-12-25 class change)', () => {
     assert.equal(profile.appearance.weapon, STARTER_CLASSES.archer.defaultWeapon);
     assert.equal(profile.appearance.hairStyle, progress.appearance.hairStyle);
     assert.ok(profile.unlockedWeapons.includes(STARTER_CLASSES.archer.defaultWeapon));
-    assert.ok(profile.skillLoadout.every((id: string | null) => !id || id.startsWith('archer_')), 'skills of the new class');
+    assert.equal(profile.skillLoadout, undefined, 'skills are no longer picked');
     const row = await stored(t.id);
     assert.deepEqual([row.classReselectPending, row.lastSaveId, row.version, row.profile.classId], [false, null, r.body.version, 'archer']);
 
@@ -3489,7 +3489,7 @@ describe('class reselect (2026-12-25 class change)', () => {
     assert.ok(old.ok, JSON.stringify(old));
     assert.equal(old.profile.classId, 'archer');
     assert.equal(old.profile.bookmarkedOcs?.[0].classId, 'archer');
-    assert.ok(old.profile.skillLoadout?.every((id) => !id || id.startsWith('archer_')));
+    assert.ok(!('skillLoadout' in old.profile));
     assert.equal(parseProfile({ ...base, classRemakeVersion: CLASS_REMAKE_VERSION }).ok, true);
     for (const bad of [-1, 1.5, 'one']) assert.equal(parseProfile({ ...base, classRemakeVersion: bad }).ok, false, String(bad));
     assert.equal(parseProfile({ ...base, classId: 'paladin' }).ok, false);

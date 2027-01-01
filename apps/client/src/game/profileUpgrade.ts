@@ -1,5 +1,5 @@
 import {
-  BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, normalizeSkillLoadout,
+  BALANCE_SCHEMA_VERSION, SEASON_0_MAX_LEVEL, maxExpForLevel, migrateGearAndAppearance, migratePotionsV1, dropOldSkillChoice,
   GEAR_SCHEMA_VERSION, normalizeLegacyClassProfile, normalizeLifeProfile, sanitizeOwnedPets, type CharacterProfile,
 } from '@moratorium/shared';
 
@@ -23,7 +23,7 @@ export function upgradeProfile(saved: CharacterProfile, nowMs = Date.now()): Cha
       exp = Math.max(0, Math.min(Math.floor(p.exp || 0), maxExp - 1));
     }
   }
-  return normalizeLifeProfile(normalizeSkillLoadout({
+  return normalizeLifeProfile(dropOldSkillChoice({
     ...p,
     level,
     maxExp,

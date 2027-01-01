@@ -1,5 +1,5 @@
 import {
-  ADVANCEMENT_META, CLASS_REMAKE_VERSION, EQUIP_SLOTS, GEAR_BACKUP_STORAGE_KEY, GEAR_SCHEMA_VERSION, POTION_SCHEMA_VERSION, normalizeSkillLoadout,
+  ADVANCEMENT_META, CLASS_REMAKE_VERSION, EQUIP_SLOTS, GEAR_BACKUP_STORAGE_KEY, GEAR_SCHEMA_VERSION, POTION_SCHEMA_VERSION, dropOldSkillChoice,
   normalizePotionSettings, createEmptyGear, parseQuestState, DAYLIGHT_BLESSING_DURATION_SEC, SEASON_0_MAX_LEVEL, getKstDateKey, maxExpForLevel,
   rollEquipmentDropForZone, type CharacterProfile, type QuestState,
 } from '@moratorium/shared';
@@ -51,10 +51,9 @@ export function masterPreview(base: CharacterProfile): CharacterProfile {
     const { item } = rollEquipmentDropForZone('zone5_iris', false, { slot, forceRarity: 'rare' });
     equippedGear[slot] = { ...item, enhanceLevel: 5 };
   }
-  return normalizeSkillLoadout({
+  return dropOldSkillChoice({
     ...base, level: SEASON_0_MAX_LEVEL, exp: 0, maxExp: maxExpForLevel(SEASON_0_MAX_LEVEL),
     advancedClass: ADVANCEMENT_META[base.classId].name,
-    skillLoadout: undefined, skillUnlocksSeen: undefined, autoSkillIds: undefined,
     equippedGear, inventory: [], activeBuff: null, gold: 100000,
     potionStock: { hp_greater: 100, mp_greater: 100 },
     potionSettings: { ...normalizePotionSettings(base.potionSettings), autoBuy: true },

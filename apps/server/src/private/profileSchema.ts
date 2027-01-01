@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import {
   BAG_SAVE_MAX_SLOTS, BLOCKED_MAX, BOOKMARKS_MAX, EQUIP_SLOTS, LIFE_MATERIAL_MAX_STACK, LIFE_MAX_LEVEL, LIFE_SKILL_IDS, GEAR_SETS, POTION_IDS, POTION_MAX_STACK, SEASON_0_MAX_LEVEL, FOOD_STACK, isStarterClassId,
-  normalizeAppearance, normalizeLifeProfile, normalizePotionSettings, normalizeSkillLoadout, parseQuestState,
+  normalizeAppearance, normalizeLifeProfile, normalizePotionSettings, dropOldSkillChoice, parseQuestState,
   type CharacterProfile, type EquipSlot, type EquipmentItem, type PotionId, type StarterClassId,
 } from '@moratorium/shared';
 import type { StoredProfile } from './db/schema.js';
@@ -101,10 +101,6 @@ const fields = {
   unlockedOutfits: idList(200),
   unlockedWeapons: idList(200),
   unlockedAccessories: idList(200),
-  skillLoadout: z.array(text(64).nullable()).max(8).optional(),
-  autoSkillIds: z.array(text(64).nullable()).max(8).optional(),
-  skillUnlocksSeen: idList(100).optional(),
-  skillWindowSeenLevel: z.number().int().min(0).max(1000).optional(),
   quests: z.unknown().optional(),
   // A new profile field that is missing here would be dropped on save, so it must fail the build instead.
 } satisfies Record<keyof StoredProfile, z.ZodType>;
@@ -119,7 +115,7 @@ export function parseProfile(raw: unknown): { ok: true; profile: StoredProfile }
   const result = schema.safeParse(raw);
   if (!result.success) return { ok: false, fields: [...new Set(result.error.issues.map((i) => i.path.slice(0, 1).join('') || i.message))] };
   const p = result.data;
-  const full = normalizeLifeProfile(normalizeSkillLoadout({
+  const full = normalizeLifeProfile(dropOldSkillChoice({
     ...p,
     id: '',
     nickname: '',

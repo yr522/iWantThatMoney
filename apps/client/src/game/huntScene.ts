@@ -74,16 +74,14 @@ export class HuntControls {
     const { code } = e;
     const isOneOf = (codes: readonly string[]) => codes.includes(code);
     this.keys.add(code);
+    // the page must not scroll, nor a focused button be pressed
+    if (code === 'Space' || code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) return;
     const skillSlot = skillSlotForCode(code);
     if (skillSlot !== null) this.engine.triggerSkill(skillSlot);
     else if (isOneOf(COMBAT_KEYS.POTION_CODES)) this.engine.triggerPotion('hp');
     else if (isOneOf(COMBAT_KEYS.MP_POTION_CODES)) this.engine.triggerPotion('mp');
     else if (code === COMBAT_KEYS.BASIC_ATTACK_CODE) this.engine.triggerBasicAttack();
-    else if (isOneOf(COMBAT_KEYS.DASH_CODES)) {
-      e.preventDefault();
-      this.engine.triggerDash();
-    }
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {

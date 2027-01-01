@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { getSkillDef, type CharacterProfile } from '@moratorium/shared';
 import type { PracticeHudSnapshot } from '../game/PracticeScene';
-import { getRemakeSkillDef, practiceCooldownSec } from '../game/remakeSkills';
+import { getRemakeSkillDef } from '../game/remakeSkills';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { SkillCutInOverlay } from './CombatHudShared';
 import { DawnOrb } from './DawnOrb';
@@ -361,7 +361,7 @@ export const PracticeHUD: React.FC<Props> = ({
               );
             }
             const cd = hud.cooldowns[idx] ?? 0;
-            const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, practiceCooldownSec(sk));
+            const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, sk.cooldownSec);
             // 지평선 가르기 needs at least 월야
             const isReady = cd <= 0 && !(hud.dawn?.stage === 0 && sk.id === KNIGHT_HORIZON.id);
             const isUlt = sk.slotType === 'ultimate';

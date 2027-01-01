@@ -272,7 +272,7 @@ export function fishPlatter(kit: KitchenKit) {
     mixInto(o, [o.r, o.g, o.b], blue, Math.max(line(0.63, 0.026), line(0.7, 0.007)) * 0.92);
   }));
   glaze.wrapS = THREE.RepeatWrapping;
-  const dish = kit.turned([[0, 0], [1.05, 0], [1.2, 0.02], [1.5, 0.1], [1.78, 0.17], [1.8, 0.195], [1.77, 0.205], [1.5, 0.145], [1.24, 0.07], [1.1, 0.05], [0, 0.05]], kit.pbr({ map: glaze, roughness: 0.3, reflect: 0.7, gloss: 1 }), 72);
+  const dish = kit.turned([[0, 0], [1.05, 0], [1.2, 0.02], [1.5, 0.1], [1.78, 0.17], [1.8, 0.195], [1.77, 0.205], [1.5, 0.145], [1.24, 0.07], [1.1, 0.05], [0, 0.05]], kit.pbr({ map: glaze, roughness: 0.26, reflect: 0.5 }), 72);
   dish.scale.z = 0.6;
   platter.add(dish);
   const stem = new THREE.CatmullRomCurve3([[-0.42, 0.02, 0.05], [-0.1, 0.05, 0], [0.22, 0.05, 0.03], [0.46, 0.03, -0.04]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));

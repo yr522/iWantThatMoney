@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cut, middleOf, solidGeometry, whole, type Produce } from '../src/game/mealSolids.ts';
 
-const KINDS: Produce[] = ['tomato', 'strawberry', 'potato', 'cap', 'stem'];
+const KINDS: Produce[] = ['tomato', 'strawberry', 'potato', 'cap', 'stem', 'mozzarella'];
 /** Volume from the triangles; only right when the shape is closed and every face looks outwards. */
 function volume(kind: Produce, piece: ReturnType<typeof whole>) {
   const geo = solidGeometry(kind, piece), p = geo.attributes.position.array;
@@ -20,7 +20,7 @@ test('every fruit is a closed solid, and the knife loses none of it', () => {
     assert.ok(before > 0.005, `${kind} faces outwards`);
     const halves = cut([all], { a: { x: 0.03, z: -1 }, b: { x: 0.05, z: 1 } });
     assert.equal(halves.length, 2, kind);
-    const quarters = cut(halves, { a: { x: -1, z: 0.02 }, b: { x: 1, z: -0.03 } });
+    const { z } = middleOf(all), quarters = cut(halves, { a: { x: -1, z: z + 0.02 }, b: { x: 1, z: z - 0.03 } });
     assert.equal(quarters.length, 4, kind);
     const after = quarters.reduce((sum, piece) => sum + volume(kind, piece), 0);
     assert.ok(Math.abs(after - before) < before * 0.001, `${kind}: ${before} → ${after}`);

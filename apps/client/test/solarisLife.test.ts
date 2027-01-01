@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   getQuestDef, applyQuestEvent, assignDailies, claimQuestEntry, createQuestState, drawDailies, parseQuestState,
   questsOfPeriod, rolloverQuestState, FIELD_MAPS, castSpot, rollFishingCatch, PRODUCE_PRICES,
-  petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS,
+  petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS, RESTAURANT_RECIPES,
 } from '@moratorium/shared';
-import { Cooking, cookingHeat, FEAST, GRATER, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
+import { CHOPS, Cooking, cookingHeat, FEAST, GRATER, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
 
 test('KST rollover, active claims only, weekly continuity and stable player draws', () => {
   const now = Date.parse('2027-01-01T14:59:59Z');
@@ -159,7 +159,7 @@ test('milk runs only while the jug is held over the pan, and tips by degrees', (
   assert.equal(cook.phase, 'grate');
 });
 test('the cheese never runs out, and what is grated never moves or disappears', () => {
-  for (const id of ['food_pasta', 'food_pizza', 'food_gratin'] as const) {
+  for (const id of ['food_pasta', 'food_gratin'] as const) {
     const cook = upTo(id, 'grate');
     cook.holdCheese(0, 0);
     cook.holdCheese(1, 0);
@@ -196,4 +196,15 @@ test('the grater follows the pointer inside the dish, holds still while rubbed, 
   cook.moveGrater(-9, 0);
   wait(cook, 1);
   assert.ok(cook.grater.x < -0.7);
+});
+test('every tomato, potato, mushroom and strawberry of a recipe is cut in a step of its own', () => {
+  const chopped = (id: keyof typeof FEAST, kind: string) => FEAST[id].filter((step) => (CHOPS as Partial<Record<Step, string>>)[step] === kind).length;
+  const need = (id: keyof typeof FEAST, what: string) => {
+    const recipe = RESTAURANT_RECIPES.find((r) => r.id === id)!;
+    return [...recipe.ingredients, ...recipe.choices].find(([name]) => name === what)![1];
+  };
+  assert.equal(chopped('food_pizza', 'tomato'), need('food_pizza', 'tomato'));
+  assert.equal(chopped('food_gratin', 'potato'), need('food_gratin', 'potato'));
+  assert.equal(chopped('food_gratin', 'cap'), need('food_gratin', 'mushroom'));
+  assert.equal(chopped('food_cake', 'strawberry'), need('food_cake', 'strawberry'));
 });

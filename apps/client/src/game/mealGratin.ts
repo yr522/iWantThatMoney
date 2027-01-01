@@ -49,7 +49,7 @@ export class GratinDish implements Meal {
   constructor(kit: MealKit) {
     this.field = kit.own(new Field());
     this.uniforms = { uField: { value: this.field.texture }, uMelt: { value: 0 } };
-    const outside = kit.pbr({ color: '#b8512a', roughness: 0.3, reflect: 0.75, gloss: 1 }), inside = kit.pbr({ color: '#c8bda4', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide });
+    const outside = kit.pbr({ color: '#b8512a', roughness: 0.24, reflect: 0.55 }), inside = kit.pbr({ color: '#c4b99f', roughness: 0.24, reflect: 0.5, side: THREE.DoubleSide });
     this.group.add(kit.turned([[0, 0], [1.24, 0], [1.34, 0.05], [1.5, 0.5], [1.545, 0.6]], outside, 80), kit.turned([[1.545, 0.6], [1.57, 0.63], [1.55, 0.67], [1.49, 0.67], [1.45, 0.6], [1.32, 0.12], [1.2, 0.06], [0, 0.06]], inside, 80));
     for (const k of [-1, 1]) {
       // A flat fluted ear on each side.
@@ -57,7 +57,7 @@ export class GratinDish implements Meal {
         const a = (v - 0.5) * 1.9, out = 0.07 + 0.26 * Math.cos(a * 0.82) ** 0.6, t = u * TAU;
         o.set(Math.sin(a) * 0.4, 0.034 * Math.sin(t) * (1 + 0.35 * Math.cos(a * 22) * (Math.sin(t) > 0 ? 1 : 0)), (0.5 - 0.5 * Math.cos(t)) * out);
       }, false);
-      const m = new THREE.Mesh(kit.own(ear), kit.pbr({ color: '#c8bda4', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(kit.own(ear), kit.pbr({ color: '#c4b99f', roughness: 0.26, reflect: 0.5, side: THREE.DoubleSide }));
       place(m, k * 1.5, 0.6, 0).rotation.y = k * Math.PI / 2;
       this.group.add(m);
     }
@@ -107,15 +107,16 @@ float meltAt(vec2 p) {
 }
 `;
     this.melt = foodSkin(kit, 'gratin-cheese', { reflect: 0.45, transparent: true, depthWrite: false }, {
-      uniforms: this.uniforms, head: FIELD + 'uniform float uMelt;\n' + run, relief: 'return 0.045 * meltAt(p.xz) + 0.018 * grainAt(p.xz * 0.4).y;', glow: 0.13,
+      uniforms: this.uniforms, head: FIELD + 'uniform float uMelt;\n' + run, relief: 'return 0.09 * meltAt(p.xz) + 0.03 * grainAt(p.xz * 0.4).y;', glow: 0.13,
       color: `${heat}
   float m = meltAt(vAt.xz);
-  food = mix(vec3(0.6, 0.42, 0.1), vec3(0.62, 0.5, 0.2), near.x);
-  food = mix(food, vec3(0.57, 0.29, 0.04), smoothstep(0.1, 0.55, roast) * 0.8);
-  food = mix(food, vec3(0.3, 0.075, 0.012), smoothstep(0.45, 0.95, roast) * 0.85);
+  // Thick and milky, whiter than the potato under it; only the high places turn gold.
+  food = mix(vec3(0.62, 0.55, 0.37), vec3(0.64, 0.6, 0.46), near.x);
+  food = mix(food, vec3(0.58, 0.35, 0.09), smoothstep(0.22, 0.7, roast) * 0.75);
+  food = mix(food, vec3(0.36, 0.12, 0.022), smoothstep(0.6, 1.0, roast) * 0.75);
   wet = 0.25;
   food = burnt(food, broad.y);
-  diffuseColor.a = smoothstep(0.02, 0.7, m) * 0.78;`,
+  diffuseColor.a = smoothstep(0.02, 0.3, m) * 0.97;`,
     });
     const slice = sheet(24, 48, (u, v, o) => {
       const a = v * TAU, k = u * 2, below = k > 1, r = Math.min(1, (below ? 2 - k : k) * 1.03), h = 0.075 * Math.sqrt(Math.max(0, 1 - Math.max(0, (r - 0.9) / 0.1) ** 2)), full = 1 + 0.05 * Math.sin(a * 2 + 1);
@@ -129,10 +130,10 @@ float meltAt(vec2 p) {
       // Melted cheese bridges the steps between slices.
       let sum = 0;
       for (const [dx, dz] of [[0, 0], [0.045, 0], [-0.045, 0], [0, 0.045], [0, -0.045]]) sum += drape(x + dx, z + dz);
-      o.set(x, Math.max(sum / 5, drape(x, z) - 0.004) + 0.022, z);
+      o.set(x, Math.max(sum / 5, drape(x, z) - 0.004) + 0.04, z);
     })), this.melt);
     this.cheese.renderOrder = 2;
-    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e8c776', roughness: 0.4, glow: '#241503' }), SHREDS);
+    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#efdcae', roughness: 0.4, glow: '#241503' }), SHREDS);
     this.herbs = new Scatter(kit, leafShape(parsley), kit.pbr({ color: '#ffffff', roughness: 0.5, side: THREE.DoubleSide }), 18);
     this.group.add(this.slices.mesh, this.caps.mesh, this.cream, this.cheese, this.shreds.mesh, this.herbs.mesh);
     solid(this.group);

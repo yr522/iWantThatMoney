@@ -8,7 +8,7 @@ import { FeastTable } from './feastTable';
 import { hash2 } from './fieldTiles';
 import { KitchenFish } from './kitchenFish';
 import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
-import { Cooking, GOLD, GRATER, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
+import { Cooking, PLACED, GOLD, GRATER, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
 import { KitchenBread, groove, sample } from './kitchenBread';
 
 const V = THREE.Vector3;
@@ -20,6 +20,8 @@ const STOVE_STEPS: Partial<Record<Cooking['dish'], readonly Step[]>> = {
 const footRadius = 0.56, boardSurface = 0.19;
 /** Cutting noodles: from above, with room below the dough for the knife that waits there. */
 const noodleView = { pos: new V(0, 8.9, 3.9), look: new V(0, 0.4, 0.66) };
+/** Size of a dish in the oven against the one on the board. */
+const IN_OVEN = 0.62;
 const prep = { pos: new V(0, 5.5, 6), look: new V(0, 0.6, 0) };
 const ovenView = { pos: new V(0, 2.6, 7.8), look: new V(0, 0.83, 0) };
 // A little steeper than the dairy's result view, so the scores on the loaf and the stew itself can be seen.
@@ -96,8 +98,8 @@ export class RestaurantScene extends KitchenScene {
     this.puddle.rotation.x = -Math.PI/2;
     this.bench.add(this.flour, this.puddle, this.boardTop, this.jug, this.stream, this.loaf, this.oven, this.soup, this.peel, this.shaker);
     this.breadPlate.add(this.food(0.2, this.platedLoaf));
-    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#e4dfd3',roughness:0.3,reflect:0.7,gloss:1}),64);
-    const stripe = this.ringShape(1.17, 0.035, this.pbrMaterial({color:'#3876a8',roughness:0.3,reflect:0.7,gloss:1}));
+    const bowl = this.turned([[0,0],[footRadius,0],[0.6,0.09],[0.86,0.22],[1.08,0.48],[1.22,0.9],[1.18,0.95],[1.1,0.93],[1,0.5],[0,0.3]], this.pbrMaterial({color:'#e4dfd3',roughness:0.24,reflect:0.45}),64);
+    const stripe = this.ringShape(1.17, 0.035, this.pbrMaterial({color:'#3876a8',roughness:0.28,reflect:0.45}));
     stripe.rotation.x = Math.PI / 2;
     const rim = stripe.clone();
     rim.scale.setScalar(0.96);
@@ -634,7 +636,7 @@ export class RestaurantScene extends KitchenScene {
       const table=this.table??this.layTable(), {group}=table;
       this.bench.visible=this.breadPlate.visible=this.soupPlate.visible=this.fishPlate.visible=false;
       if(this.hand)this.hand.visible=false;
-      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['pipe','decorate','spread','layer','grate'].includes(s.phase)?SHOTS.top:prep,dt);
+      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['spread','layer','grate',...PLACED].includes(s.phase)?SHOTS.top:prep,dt);
       this.serving.position.x=preview&&!this.stacked.matches?-1.32:0;
       group.position.set(this.serving.position.x,landing?Math.max(0,1-this.shown*4)**2*1.7:0,roast?1.8*(1-(s.heating?Math.min(1,s.elapsed*2):0)):0);
       if(landing){
@@ -643,8 +645,9 @@ export class RestaurantScene extends KitchenScene {
       }else this.shown=0;
       // The food stays rigid. Only its vertical position rebounds.
       if(stove)group.position.y=-.15;
-      // In the oven the food lies on the peel.
-      if(roast)group.position.y=.1;
+      // In the oven the food lies on the peel, small enough to go through the mouth with room to spare.
+      group.scale.setScalar(roast?IN_OVEN:1);
+      if(roast)group.position.y=.285-.19*IN_OVEN;
       if(landing&&this.shown>.25)group.position.y=.11*Math.max(0,Math.sin(Math.min(1,(this.shown-.25)/.22)*Math.PI));
       table.draw(s,preview,time);
       this.heat+=((s.heating?.75+.25*s.burn:stove?.36:0)-this.heat)*Math.min(1,dt*6);

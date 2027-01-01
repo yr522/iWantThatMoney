@@ -144,14 +144,14 @@ ${SWIRL}`,
   food *= 1.0 + 0.3 * vInner;
   wet = 0.36;`,
     });
-    const iron = kit.pbr({ color: '#8d8a94', metalness: 0.9, roughness: 0.24, reflect: 1, gloss: 0, side: THREE.DoubleSide });
+    const iron = kit.pbr({ color: '#5a5762', metalness: 0.55, roughness: 0.36, reflect: 0.7, side: THREE.DoubleSide });
     this.tin.add(kit.turned([[0, 0], [1.3, 0], [1.34, 0.03], [1.38, 0.5], [1.43, 0.52], [1.43, 0.55], [1.36, 0.55], [1.31, 0.05], [0, 0.04]], iron, 80));
     this.baking = new THREE.Mesh(kit.own(sheet(40, 120, (u, v, o) => {
       const a = v * TAU, r = Math.min(1, u * 1.12);
       // The last rows go down the side, so it stands above its tin when it has risen.
       o.set(Math.sin(a) * r * 1.3, u > 0.893 ? -(u - 0.893) / 0.107 * 0.6 : 0.16 * (1 - r ** 2.4) * (1 + 0.3 * (smoothFbm2D(Math.sin(a) * r * 2 + 5, Math.cos(a) * r * 2 + 5, 841, 2) - 0.5)), Math.cos(a) * r * 1.3);
     })), this.batter);
-    this.plate = kit.turned([[0, 0], [1.68, 0], [1.76, 0.02], [1.77, 0.05], [1.7, 0.07], [0, 0.07]], kit.pbr({ color: '#c9c3b5', roughness: 0.3, reflect: 0.7, gloss: 1 }), 96);
+    this.plate = kit.turned([[0, 0], [1.68, 0], [1.76, 0.02], [1.77, 0.05], [1.7, 0.07], [0, 0.07]], kit.pbr({ color: '#b9ae9a', roughness: 0.28, reflect: 0.45 }), 96);
 
     // A rosette from a star-shaped nozzle: ribs that turn as they rise to a point.
     this.rosettes = new Scatter(kit, sheet(30, 72, (u, v, o) => {

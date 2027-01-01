@@ -88,7 +88,7 @@ export class PastaDish implements Meal {
   private readonly crumbs: Scatter;
 
   constructor(kit: MealKit) {
-    this.noodle = foodSkin(kit, 'noodle', { reflect: 0.6 }, {
+    this.noodle = foodSkin(kit, 'noodle', { reflect: 0.45 }, {
       uniforms: this.uniforms, glow: 0.14, bend: 'uWound',
       vertexHead: MORPH + 'attribute float tone;\nuniform float uWound;\nuniform float uThick;\nvarying float vTone;\nvarying vec3 vRound;',
       vertex: `vec3 round_ = normalize(mix(normal, softNormal, uWound));
@@ -112,19 +112,19 @@ export class PastaDish implements Meal {
     this.noodles = new THREE.Mesh(kit.own(strandGeometry()), this.noodle);
     this.noodles.frustumCulled = false;
 
-    const slate = kit.pbr({ color: '#1d1c22', roughness: 0.55, reflect: 0.85, gloss: 1 });
+    const slate = kit.pbr({ color: '#28272c', roughness: 0.28, reflect: 0.5 });
     this.plate.add(kit.turned([[0, 0], [1.1, 0], [1.25, 0.02], [1.74, 0.13], [1.8, 0.17], [1.79, 0.2], [1.72, 0.19], [1.3, 0.09], [1.18, 0.065], [0, 0.06]], slate, 96));
     const cream = creamSkin(kit, this.uniforms.uWhite);
     this.plated = new THREE.Mesh(kit.own(poolGeometry(1.4, 0.05, 0.12, 731)), cream);
     this.plate.add(place(this.plated, 0, 0.055, 0));
 
-    const iron = kit.pbr({ color: '#6a6670', metalness: 0.85, roughness: 0.3, reflect: 0.9, gloss: 0, side: THREE.DoubleSide });
+    const iron = kit.pbr({ color: '#4b4852', metalness: 0.5, roughness: 0.46, reflect: 0.6, side: THREE.DoubleSide });
     this.pan.add(kit.turned([[0, 0], [1.15, 0], [1.3, 0.05], [1.5, 0.36], [1.55, 0.38], [1.55, 0.42], [1.48, 0.42], [1.27, 0.1], [1.12, 0.06], [0, 0.06]], iron, 80));
     this.pan.add(panHandle(kit, 1.5, 0.36));
     this.sauce = new THREE.Mesh(kit.own(poolGeometry(1.31, 0.05, 0, 732)), cream);
     this.pan.add(place(this.sauce, 0, 0.08, 0));
 
-    const copper = kit.pbr({ color: '#dd8450', metalness: 0.85, roughness: 0.24, reflect: 0.95, gloss: 0, side: THREE.DoubleSide });
+    const copper = kit.pbr({ color: '#c8713f', metalness: 0.45, roughness: 0.38, reflect: 0.6, side: THREE.DoubleSide });
     this.pot.add(kit.turned([[0, 0], [1.1, 0], [1.3, 0.1], [1.42, 0.4], [1.42, 0.78], [1.5, 0.82], [1.5, 0.87], [1.42, 0.88], [1.36, 0.8], [1.34, 0.4], [1.2, 0.14], [0, 0.08]], copper, 80));
     for (const k of [-1, 1]) {
       const ear = kit.ring(0.2, 0.045, iron);
@@ -275,7 +275,7 @@ void main() {
 
 /** Cream, white from the jug and warmer once cheese and egg are in it. */
 export function creamSkin(kit: MealKit, white: THREE.IUniform) {
-  return foodSkin(kit, 'cream', { reflect: 0.85, gloss: 0 }, {
+  return foodSkin(kit, 'cream', { reflect: 0.45 }, {
     uniforms: { uWhite: white }, head: 'uniform float uWhite;\n', relief: 'return 0.02 * grainAt(p.xz * 0.2).y;',
     color: `
   vec2 g = grainAt(vAt.xz * 0.16);
@@ -286,7 +286,7 @@ export function creamSkin(kit: MealKit, white: THREE.IUniform) {
 export function panHandle(kit: MealKit, from: number, high: number) {
   const group = new THREE.Group();
   const grip = kit.turned([[0, 0], [0.075, 0], [0.085, 0.1], [0.07, 0.4], [0.095, 0.78], [0.06, 0.9], [0, 0.91]], kit.pbr({ color: '#8f5a32', roughness: 0.55 }), 18);
-  const neck = new THREE.Mesh(kit.own(new THREE.CylinderGeometry(0.05, 0.075, 0.42, 14)), kit.pbr({ color: '#6a6670', metalness: 0.85, roughness: 0.3, reflect: 0.9, gloss: 0 }));
+  const neck = new THREE.Mesh(kit.own(new THREE.CylinderGeometry(0.05, 0.075, 0.42, 14)), kit.pbr({ color: '#4b4852', metalness: 0.5, roughness: 0.46, reflect: 0.6 }));
   group.add(place(grip, 0, 0.34, 0), place(neck, 0, 0.17, 0));
   // It points away to the right, clear of the hands.
   group.rotation.z = -Math.PI / 2 + 0.14;

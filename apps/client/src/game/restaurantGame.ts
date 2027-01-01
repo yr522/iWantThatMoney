@@ -4,9 +4,9 @@ export type DishId = RestaurantRecipe['id'];
 export const FEAST = {
   food_pasta:['egg','roll','noodle','boil','milk','grate','mix'],
   food_omelet:['eggs','milk','whisk','melt','pan','fry','fold'],
-  food_pizza:['roll','tomatoes','crush','spread','grate','roast','slice'],
-  food_cake:['eggs','whisk','mould','roast','cream','ice','pipe','berries','decorate'],
-  food_gratin:['potatoes','caps','layer','milk','grate','roast'],
+  food_pizza:['roll','tomatoes','tomatoes2','crush','spread','mozzarella','topping','roast','basil','slice'],
+  food_cake:['eggs','whisk','mould','roast','cream','ice','pipe','berries','berries2','berries3','decorate'],
+  food_gratin:['potatoes','potatoes2','caps','caps2','layer','milk','grate','roast'],
 } as const;
 export const STEPS = {
   ...FEAST,
@@ -30,7 +30,11 @@ export const directions = {
   pan:['달걀물 붓기', 1],
   fry:['약불에 익히기', 1],
   fold:['오믈렛 접기', 4],
-  tomatoes:['토마토 썰기', 3],
+  tomatoes:['첫 번째 토마토 썰기', 2],
+  tomatoes2:['두 번째 토마토 썰기', 2],
+  mozzarella:['모짜렐라 썰기', 3],
+  topping:['모짜렐라 올리기', 6],
+  basil:['바질 올리기', 5],
   crush:['소스 만들기', 5],
   spread:['소스 바르기', 10],
   roast:['화덕 굽기', 1],
@@ -39,10 +43,14 @@ export const directions = {
   cream:['크림 올리기', 10],
   ice:['크림 펴기', 8],
   pipe:['크림 짜기', 3],
-  berries:['딸기 썰기', 2],
+  berries:['첫 번째 딸기 썰기', 1],
+  berries2:['두 번째 딸기 썰기', 1],
+  berries3:['세 번째 딸기 썰기', 1],
   decorate:['딸기 올리기', 3],
-  potatoes:['감자 썰기', 4],
-  caps:['버섯 손질', 2],
+  potatoes:['첫 번째 감자 썰기', 3],
+  potatoes2:['두 번째 감자 썰기', 3],
+  caps:['첫 번째 버섯 썰기', 2],
+  caps2:['두 번째 버섯 썰기', 2],
   layer:['겹쳐 담기', 6],
   pour: ['우유 붓기', 1],
   knead: ['반죽하기', 5],
@@ -58,6 +66,12 @@ export const directions = {
   salt: ['소금 밑간', 0],
   grill: ['굽기', 1],
 } as const;
+/** What lies under the knife in the steps that cut one thing up. Only one is on the board at a time. */
+export const CHOPS = {
+  tomatoes:'tomato', tomatoes2:'tomato', mozzarella:'mozzarella', potatoes:'potato', potatoes2:'potato', caps:'cap', caps2:'cap', berries:'strawberry', berries2:'strawberry', berries3:'strawberry',
+} as const;
+/** Steps where every press puts one thing down. */
+export const PLACED:readonly Step[] = ['pipe','decorate','topping','basil'];
 export const GOLD = [0.58, 0.88] as const;
 export const cookingHeat = (p: Step) => p === 'roast' || p === 'boil' || p === 'fry' || p === 'bake' || p === 'simmer' || p === 'grill';
 export const TAU = 2 * Math.PI;
@@ -359,7 +373,7 @@ export class Cooking {
   constructor(readonly dish: DishId, readonly picks: IngredientPicks = {}) {}
   get feast(){return this.dish in FEAST}
   readonly strokes:Partial<Record<Step,Stroke[]>>={};
-  get slicingMeal(){return ['noodle','tomatoes','potatoes','caps','berries','slice'].includes(this.phase)}
+  get slicingMeal(){return this.phase in CHOPS||this.phase==='noodle'||this.phase==='slice'}
   get tipping(){return ['milk','pan','mould'].includes(this.phase)}
   /** An egg has been taken up and hangs over the flour or the bowl; how far it has got, 0 to 1. */
   raised = false;
@@ -473,11 +487,11 @@ export class Cooking {
       }
       this.raised=false;
     }
-    const garnish=this.phase==='pipe'||this.phase==='decorate';
+    const garnish=PLACED.includes(this.phase);
     const angle=garnish?TAU*pts.length/this.target:2.4*pts.length;
-    const r=garnish?(this.phase==='pipe'?1.08:.58):1.3*Math.sqrt((pts.length%10+1)/11);
+    const r=garnish?(this.phase==='pipe'?1.08:this.phase==='topping'?.78:.58):1.3*Math.sqrt((pts.length%10+1)/11);
     const x=this.slicingMeal && pts.length<this.target
-      ? 1.35*(2*(pts.length+1)/(this.target+1)-1) : Math.sin(angle)*r;
+      ? (this.phase in CHOPS?.75:1.35)*(2*(pts.length+1)/(this.target+1)-1) : Math.sin(angle)*r;
     const z=this.slicingMeal?0:Math.cos(angle)*r;
     const stroke=this.phase==='noodle' ? lengthwise(at?at.b.x:x) : at??(this.phase==='slice'
       ? {a:{x:-Math.cos(angle),z:-Math.sin(angle)},b:{x:Math.cos(angle),z:Math.sin(angle)}}

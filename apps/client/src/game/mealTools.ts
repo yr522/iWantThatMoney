@@ -3,12 +3,12 @@ import * as THREE from 'three';
 import { mixInto, rampInto, rgb, smoothFbm2D, smoothTexture, smoothstep } from './kitchenScene';
 import { BOARD, place, solid, type MealKit, type MealView } from './mealKit';
 import { knifeAt } from './mealPrep';
-import { GRATER, WORN, lengthwise, type Step } from './restaurantGame';
+import { CHOPS, GRATER, WORN, lengthwise, type Step } from './restaurantGame';
 
 type Tool = 'pin' | 'whisk' | 'pestle' | 'knife' | 'grater' | 'spatula' | 'turner' | 'bag' | 'spoon' | 'butter';
 const TOOL: Partial<Record<Step, Tool>> = {
   roll: 'pin', whisk: 'whisk', cream: 'whisk', crush: 'pestle', grate: 'grater', spread: 'spoon', mix: 'spoon',
-  ice: 'spatula', fold: 'turner', pipe: 'bag', noodle: 'knife', tomatoes: 'knife', potatoes: 'knife', caps: 'knife', berries: 'knife', slice: 'knife',
+  ice: 'spatula', fold: 'turner', pipe: 'bag', noodle: 'knife', slice: 'knife',
 };
 /** Height a tool works at. */
 const WORK: Partial<Record<Step, number>> = {
@@ -157,7 +157,7 @@ export class MealTools {
   }
 
   show({ s, phase, x, z, ground }: MealView) {
-    const tool = phase === 'served' ? undefined : TOOL[phase];
+    const tool = phase === 'served' ? undefined : phase in CHOPS ? 'knife' : TOOL[phase];
     for (const [name, o] of Object.entries(this.tools)) o.visible = name === tool;
     const busy = Math.sin(Math.PI * s.pulse), y = BOARD + (phase === 'served' ? 0 : WORK[phase] ?? 0.4);
     const { tools } = this;
@@ -178,7 +178,7 @@ export class MealTools {
     } else if (tool === 'knife') {
       const q = s.guide, turn = q ? Math.atan2(q.a.x - x, q.a.z - z) : 0;
       const yaw = turn > Math.PI / 2 ? turn - Math.PI : turn < -Math.PI / 2 ? turn + Math.PI : turn;
-      place(tools.knife, x, BOARD + 0.95 - 0.86 * busy, z).rotation.set(0.1 * (1 - busy), yaw, 0, 'YXZ');
+      place(tools.knife, x, BOARD + (phase === 'slice' ? 0.95 - 0.86 * busy : 1.4 - 1.31 * busy), z).rotation.set(0.1 * (1 - busy), yaw, 0, 'YXZ');
     } else if (tool === 'grater') {
       // It goes with the pointer and stands still while the cheese is rubbed. The cheese wears down to a handy piece and no further.
       place(tools.grater, s.grater.x, GRATER.y, s.grater.z).rotation.set(0.3, 0, 0);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { BookOpen, Check, ChevronLeft } from 'lucide-react';
 import { FOOD_STACK, LIFE_MATERIALS, RESTAURANT_RECIPES, dishCost, fillPicks, type CharacterProfile, type IngredientPicks } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
-import { Cooking, cookingHeat, directions, EGG_SEATS, GOLD, GRATER, lengthwise, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
+import { Cooking, cookingHeat, directions, EGG_SEATS, GOLD, GRATER, lengthwise, PLACED, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
 import { RestaurantScene } from '../game/restaurantScene';
 import { DraggableModalShell } from './DraggableModalShell';
 import { DishIcon } from './DishIcon';
@@ -207,7 +207,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       s.cursor=p;
       if(start?.id===e.pointerId && s.guide){
         s.guide.b=p;
-        if(!s.slicingMeal&&!['pipe','decorate','layer','crush'].includes(s.phase)
+        if(!s.slicingMeal&&!PLACED.includes(s.phase)&&s.phase!=='layer'&&s.phase!=='crush'
           && Math.hypot(p.x-s.guide.a.x,p.z-s.guide.a.z)>.31){
           press({a:s.guide.a,b:p});
           s.guide={a:p,b:p};
@@ -312,7 +312,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         const {a,b}=s.guide;
         const d=Math.hypot(b.x-a.x,b.z-a.z);
         if(s.slicingMeal ? Math.hypot((a.x+b.x)/2,(a.z+b.z)/2)<1.7 :
-          Math.hypot(b.x,b.z)<1.65 && (d>.1||['pipe','decorate','layer','crush'].includes(s.phase)))press({a,b});
+          Math.hypot(b.x,b.z)<1.65 && (d>.1||PLACED.includes(s.phase)||s.phase==='layer'||s.phase==='crush'))press({a,b});
       }
       letGo();
       return;

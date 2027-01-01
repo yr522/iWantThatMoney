@@ -3,21 +3,22 @@ import * as THREE from 'three';
 import { split, type Piece } from './kitchenCuts';
 import type { Stroke } from './restaurantGame';
 
-export type Produce = 'tomato' | 'strawberry' | 'potato' | 'cap' | 'stem';
+export type Produce = 'tomato' | 'strawberry' | 'potato' | 'cap' | 'stem' | 'mozzarella';
 /** Outline from one end of the axis to the other: distance from it, place along it. */
 const OUTLINE: Record<Produce, readonly (readonly [number, number])[]> = {
   tomato: Array.from({ length: 13 }, (_, i) => { const a = Math.PI * i / 12; return [0.47 * Math.sin(a) ** 0.92, -0.37 * Math.cos(a)] as const; }),
   strawberry: [[0, -0.5], [0.07, -0.485], [0.16, -0.42], [0.25, -0.29], [0.325, -0.12], [0.36, 0.05], [0.35, 0.18], [0.29, 0.28], [0.18, 0.335], [0, 0.35]],
   potato: Array.from({ length: 15 }, (_, i) => { const a = Math.PI * i / 14; return [0.4 * Math.sin(a) ** 0.86, -0.62 * Math.cos(a)] as const; }),
+  mozzarella: Array.from({ length: 15 }, (_, i) => { const a = Math.PI * i / 14; return [0.5 * Math.sin(a) ** 0.8, -0.38 * Math.cos(a)] as const; }),
   cap: [[0, -0.02], [0.4, -0.02], [0.47, 0.03], [0.46, 0.12], [0.4, 0.23], [0.28, 0.32], [0.14, 0.37], [0, 0.385]],
   stem: [[0, -0.36], [0.13, -0.36], [0.17, -0.33], [0.15, -0.1], [0.16, 0], [0, 0]],
 };
-/** Which way the axis lies on the board: fruit lies down, the rest stands. */
-const LYING: Partial<Record<Produce, true>> = { strawberry: true, potato: true };
+/** Which way the axis lies on the board: a potato from side to side, a mushroom with its cap away from the cook. The rest stands. */
+const LYING: Partial<Record<Produce, 'x' | 'z'>> = { strawberry: 'z', potato: 'x', cap: 'z', stem: 'z' };
 const AROUND = 30;
 
 const turn = (kind: Produce, [r, h]: readonly [number, number], a: number) =>
-  LYING[kind] ? new THREE.Vector3(r * Math.sin(a), r * Math.cos(a), -h) : new THREE.Vector3(r * Math.sin(a), h, r * Math.cos(a));
+  LYING[kind] === 'z' ? new THREE.Vector3(r * Math.sin(a), r * Math.cos(a), -h) : LYING[kind] === 'x' ? new THREE.Vector3(h, r * Math.cos(a), r * Math.sin(a)) : new THREE.Vector3(r * Math.sin(a), h, r * Math.cos(a));
 
 /** The whole thing round the origin, every face looking outwards. */
 export function whole(kind: Produce): Piece {
@@ -40,10 +41,10 @@ export const cut = (pieces: readonly Piece[], stroke: Stroke) => pieces.flatMap(
 
 /** Rounded skin and flat cut faces of some pieces as one shape; `flesh` is 1 on a cut face. */
 export function solidGeometry(kind: Produce, piece: Piece) {
-  const line = OUTLINE[kind], pos: number[] = [], normal: number[] = [], flesh: number[] = [];
+  const line = OUTLINE[kind], lies = LYING[kind], pos: number[] = [], normal: number[] = [], flesh: number[] = [];
   const skin = (p: THREE.Vector3, out: THREE.Vector3) => {
     // The slope of the outline here, so the skin is smooth however few faces it has.
-    const h = LYING[kind] ? -p.z : p.y, x = p.x, y = LYING[kind] ? p.y : p.z, r = Math.hypot(x, y);
+    const h = lies === 'z' ? -p.z : lies ? p.x : p.y, x = lies === 'x' ? p.z : p.x, y = lies ? p.y : p.z, r = Math.hypot(x, y);
     let i = 0;
     while (i < line.length - 2 && line[i + 1][1] < h - 1e-6) i++;
     const slope = (k: number) => {
@@ -55,7 +56,7 @@ export function solidGeometry(kind: Produce, piece: Piece) {
     const [cx, cy] = r > 1e-5 ? [x / r, y / r] : [0, 0];
     // At either tip there is no sideways direction; the skin faces along the axis.
     const along = r > 1e-5 ? up : Math.sign(h - (line[0][1] + line[line.length - 1][1]) / 2);
-    return (LYING[kind] ? out.set(cx * side, cy * side, -along) : out.set(cx * side, along, cy * side)).normalize();
+    return (lies === 'z' ? out.set(cx * side, cy * side, -along) : lies ? out.set(along, cy * side, cx * side) : out.set(cx * side, along, cy * side)).normalize();
   };
   const n = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   for (const { wall, inside } of piece) {

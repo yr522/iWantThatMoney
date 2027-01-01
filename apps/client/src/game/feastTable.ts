@@ -9,16 +9,16 @@ import { PastaDish } from './mealPasta';
 import { PizzaDish } from './mealPizza';
 import { Beating, Chopping, Dough, Mortar, Produces, mixingBowl } from './mealPrep';
 import { MealTools } from './mealTools';
-import { GOLD, STEPS, type Cooking, type Step } from './restaurantGame';
+import { CHOPS, GOLD, STEPS, type Cooking, type Step } from './restaurantGame';
 
 type Part = 'beating' | 'dough' | 'chopping' | 'mortar' | 'food_pasta' | 'food_omelet' | 'food_pizza' | 'food_cake' | 'food_gratin';
 /** Steps that are done before the dish itself is on the board. */
 function partOf(s: Cooking, phase: MealView['phase']): Part {
+  if (phase in CHOPS) return 'chopping';
   switch (phase) {
     case 'egg': case 'eggs': case 'whisk': case 'cream': return 'beating';
     case 'milk': return s.dish === 'food_omelet' ? 'beating' : s.dish as Part;
     case 'roll': case 'noodle': return 'dough';
-    case 'tomatoes': case 'potatoes': case 'caps': case 'berries': return 'chopping';
     case 'crush': return 'mortar';
     default: return s.dish as Part;
   }

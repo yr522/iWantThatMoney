@@ -4,7 +4,7 @@ import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
 import type { Piece } from './kitchenCuts';
 import { BOARD, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, morph, place, sheet, solid, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { cut, middleOf, solidGeometry, whole, type Produce } from './mealSolids';
-import { EGG_SEATS, TAU, type Stroke } from './restaurantGame';
+import { CHOPS, EGG_SEATS, TAU, type Stroke } from './restaurantGame';
 
 const FRUIT_HEAD = 'varying float vFlesh;\n';
 /** Colours of each fruit: its skin, and what the knife uncovers. */
@@ -40,24 +40,31 @@ const FLESH: Record<Produce, string> = {
   heart *= 0.95 + 0.1 * grainAt(vAt.xz).x;
   food = mix(food, heart, vFlesh);`,
   potato: `
-  vec2 g = grainAt(vec2(atan(vAt.x, vAt.y) * 0.16, vAt.z * 0.4));
-  float level = length(vec3(vAt.xy / 0.4, vAt.z / 0.62));
+  vec2 g = grainAt(vec2(atan(vAt.z, vAt.y) * 0.16, vAt.x * 0.4));
+  float level = length(vec3(vAt.zy / 0.4, vAt.x / 0.62));
   food = mix(vec3(0.48, 0.28, 0.1), vec3(0.6, 0.4, 0.18), g.y) * (0.9 + 0.2 * g.x);
   wet = 0.62;
   vec3 inner = mix(vec3(0.6, 0.47, 0.2), vec3(0.58, 0.41, 0.14), smoothstep(0.6, 0.95, level));
   food = mix(food, inner, vFlesh);
   wet = mix(wet, 0.34, vFlesh);`,
+  mozzarella: `
+  vec2 g = grainAt(vAt.xz * 0.3 + vAt.y * 0.2);
+  // Fresh and damp: white all through, a touch creamier inside.
+  food = mix(mix(vec3(0.6, 0.57, 0.5), vec3(0.64, 0.62, 0.56), g.y), vec3(0.43, 0.43, 0.41), vFlesh);
+  wet = mix(0.26, 0.36, vFlesh);`,
   cap: `
-  vec2 g = grainAt(vAt.xz * 0.5);
-  vec3 skin = mix(uTone * 0.8, uTone * 1.12, smoothstep(0.0, 0.36, vAt.y + (g.y - 0.5) * 0.12));
+  // It lies on its side: up the mushroom is away from the cook.
+  vec3 q = vec3(vAt.x, -vAt.z, vAt.y);
+  vec2 g = grainAt(q.xz * 0.5);
+  vec3 skin = mix(uTone * 0.8, uTone * 1.12, smoothstep(0.0, 0.36, q.y + (g.y - 0.5) * 0.12));
   // Gills on the under side.
-  float gill = 0.5 + 0.5 * sin(atan(vAt.z, vAt.x) * 44.0);
+  float gill = 0.5 + 0.5 * sin(atan(q.z, q.x) * 44.0);
   vec3 under = mix(vec3(0.3, 0.18, 0.1), vec3(0.45, 0.31, 0.19), gill);
-  food = mix(under, skin, smoothstep(-0.012, 0.03, vAt.y));
+  food = mix(under, skin, smoothstep(-0.012, 0.03, q.y));
   wet = 0.44;
-  food = mix(food, mix(vec3(0.62, 0.52, 0.38), vec3(0.4, 0.26, 0.15), 1.0 - smoothstep(0.0, 0.05, vAt.y)), vFlesh);`,
+  food = mix(food, mix(vec3(0.62, 0.52, 0.38), vec3(0.4, 0.26, 0.15), 1.0 - smoothstep(0.0, 0.05, q.y)), vFlesh);`,
   stem: `
-  food = vec3(0.6, 0.5, 0.36) * (0.9 + 0.2 * grainAt(vec2(atan(vAt.z, vAt.x) * 0.3, vAt.y * 0.2)).x);
+  food = vec3(0.6, 0.5, 0.36) * (0.9 + 0.2 * grainAt(vec2(atan(vAt.y, vAt.x) * 0.3, vAt.z * 0.2)).x);
   wet = 0.5;`,
 };
 const DIP: Partial<Record<Produce, string>> = {
@@ -99,79 +106,90 @@ export function crown(kit: MealKit, leaves: number, size: number) {
   return solid(group);
 }
 
-const CHOPS = { tomatoes: ['tomato', [-0.6, 0.6]], potatoes: ['potato', [-0.62, 0.62]], caps: ['cap', [-0.6, 0.6]], berries: ['strawberry', [-0.88, 0, 0.88]] } as const;
 type ChopStep = keyof typeof CHOPS;
-const SEAT = { tomato: 0.37, potato: 0.4, strawberry: 0.35, cap: 0.36, stem: 0.36 } as const;
+/** Height of the middle of each over the board, at its own size, and how much larger it is shown under the knife. */
+const SEAT = { tomato: 0.37, potato: 0.4, strawberry: 0.35, mozzarella: 0.38, cap: 0.47, stem: 0.47 } as const;
+const NEAR = 1.45;
 
-/** What lies on the board under the knife. */
+/** The one thing that lies on the board under the knife. */
 export class Chopping implements Meal {
   readonly group = new THREE.Group();
   private list: readonly Stroke[] | null = null;
   private step: ChopStep | null = null;
   private done = 0;
-  private items: { kind: Produce; x: number; pieces: Piece[] }[] = [];
+  private items: { kind: Produce; pieces: Piece[] }[] = [];
+  /** The cuts as they were made, in the size of the produce. */
+  private cuts: Stroke[] = [];
   private readonly made: THREE.Mesh[] = [];
-  private readonly crowns: THREE.Object3D[];
+  private readonly crown: THREE.Object3D;
   constructor(kit: MealKit, private readonly produce: Produces) {
-    this.crowns = [0, 1, 2].map((i) => crown(kit, 6 + i % 2, 0.27));
-    this.group.add(...this.crowns);
+    this.crown = crown(kit, 7, 0.27);
+    this.group.add(this.crown);
+    this.group.scale.setScalar(NEAR);
+    this.group.position.y = BOARD;
   }
   show({ s, phase }: MealView) {
-    const step = phase as ChopStep, list = s.strokes[step] ?? NO_STROKES, [kind, seats] = CHOPS[step];
+    const step = phase as ChopStep, list = s.strokes[step] ?? NO_STROKES, kind = CHOPS[step];
     if (this.step !== step || this.list !== list || this.done > list.length) {
       this.step = step;
       this.list = list;
       this.done = 0;
-      this.items = seats.flatMap((x) => [{ kind, x, pieces: [whole(kind)] } as (typeof this.items)[number], ...(kind === 'cap' ? [{ kind: 'stem' as const, x, pieces: [whole('stem')] }] : [])]);
+      this.cuts = [];
+      this.items = (kind === 'cap' ? ['cap', 'stem'] as const : [kind]).map((k) => ({ kind: k, pieces: [whole(k)] }));
       this.build();
     }
     if (this.done < list.length) {
       while (this.done < list.length) this.slice(list[this.done++]);
       this.build();
     }
-    this.crowns.forEach((c, i) => {
-      const x = seats[i];
-      c.visible = x !== undefined && (kind === 'strawberry' || kind === 'tomato' && this.items[i].pieces.length === 1);
-      if (!c.visible) return;
-      if (kind === 'strawberry') place(c, x, BOARD + SEAT.strawberry, -0.37).rotation.set(-Math.PI / 2, 0, 0);
-      else place(c, x, BOARD + 0.72, 0).rotation.set(0, i, 0);
-    });
+    this.crown.visible = kind === 'strawberry' || kind === 'tomato' && this.items[0].pieces.length === 1;
+    if (kind === 'strawberry') place(this.crown, 0, SEAT.strawberry, -0.37).rotation.set(-Math.PI / 2, 0, 0);
+    else place(this.crown, 0, 0.72, 0).rotation.set(0, 0, 0);
   }
-  private slice(stroke: Stroke) {
-    const at = (x: number, d = 0): Stroke => ({ a: { x: stroke.a.x - x + d, z: stroke.a.z }, b: { x: stroke.b.x - x + d, z: stroke.b.z } });
-    let hit = false;
-    for (const item of this.items) {
-      const next = cut(item.pieces, at(item.x));
-      hit ||= next.length > item.pieces.length;
-      item.pieces = next;
-    }
-    if (hit) return;
-    // The knife came down beside everything: it takes the nearest one, a little further along each time.
-    const mid = (stroke.a.x + stroke.b.x) / 2, near = this.items.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x;
-    const shift = near - mid + ((this.done * 0.618) % 1 - 0.5) * 0.4;
-    for (const item of this.items) if (item.x === near) item.pieces = cut(item.pieces, { a: { x: stroke.a.x - near + shift, z: -0.8 }, b: { x: stroke.b.x - near + shift, z: 0.8 } });
+  private slice({ a, b }: Stroke) {
+    const through = (line: Stroke) => {
+      const next = this.items.map(({ pieces }) => cut(pieces, line));
+      if (next.every((pieces, i) => pieces.length === this.items[i].pieces.length)) return false;
+      next.forEach((pieces, i) => { this.items[i].pieces = pieces; });
+      this.cuts.push(line);
+      return true;
+    };
+    if (through({ a: { x: a.x / NEAR, z: a.z / NEAR }, b: { x: b.x / NEAR, z: b.z / NEAR } })) return;
+    // The knife came down beside it: it goes through anyway, a little further along each time.
+    const x = ((this.done * 0.618) % 1 - 0.5) * 0.5;
+    through({ a: { x, z: -0.8 }, b: { x, z: 0.8 } });
   }
   private build() {
     this.clear();
-    for (const { kind, x, pieces } of this.items) for (const piece of pieces) {
+    // Pieces on the same side of every cut belong together: a slice of cap keeps its slice of stalk.
+    const slices = new Map<string, THREE.Mesh[]>(), boxes = new Map<string, THREE.Box3>();
+    for (const { kind, pieces } of this.items) for (const piece of pieces) {
       const mesh = new THREE.Mesh(solidGeometry(kind, piece), this.produce.skin(kind)), c = middleOf(piece);
+      const side = this.cuts.map(({ a, b }) => ((b.x - a.x) * (c.z - a.z) > (b.z - a.z) * (c.x - a.x) ? 1 : 0)).join('');
       mesh.castShadow = mesh.receiveShadow = true;
-      place(mesh, x, BOARD + SEAT[kind], 0);
-      if (pieces.length > 1) this.topple(mesh, c, kind !== 'cap' && kind !== 'stem');
+      place(mesh, 0, SEAT[kind], 0);
       this.made.push(mesh);
       this.group.add(mesh);
+      slices.set(side, [...slices.get(side) ?? [], mesh]);
+      const box = boxes.get(side) ?? new THREE.Box3();
+      boxes.set(side, box.union(new THREE.Box3().setFromPoints(piece.flatMap((f) => f.wall))));
     }
+    if (slices.size > 1) for (const [side, meshes] of slices) this.topple(meshes, boxes.get(side)!.getCenter(new THREE.Vector3()));
   }
   /** Once cut, the slices lean away from the middle one, so what is inside shows from above. */
-  private topple(mesh: THREE.Mesh, c: { x: number; z: number }, settle: boolean) {
-    const far = Math.hypot(c.x, c.z), at = new THREE.Vector3(c.x, 0, c.z), pos = mesh.geometry.attributes.position, p = new THREE.Vector3();
-    if (far > 0.02) mesh.quaternion.setFromAxisAngle(p.set(c.z / far, 0, -c.x / far), Math.min(0.62, far * 2.2));
-    // It turns about its own middle and is then moved a little further out.
-    mesh.position.add(at.clone().multiplyScalar(1.34)).sub(p.copy(at).applyQuaternion(mesh.quaternion));
+  private topple(meshes: THREE.Mesh[], c: THREE.Vector3) {
+    // A mushroom is not round its own middle lengthwise, so only how far out a slice is counts.
+    const lying = this.items.length > 1, far = Math.hypot(c.x, lying ? 0 : c.z), at = new THREE.Vector3(c.x, 0, c.z), p = new THREE.Vector3();
     let low = Infinity;
-    for (let i = 0; i < pos.count; i++) low = Math.min(low, p.fromBufferAttribute(pos, i).applyQuaternion(mesh.quaternion).y + mesh.position.y);
-    // A cap keeps standing on its stalk.
-    if (settle || low < BOARD) mesh.position.y += BOARD - low;
+    for (const mesh of meshes) {
+      if (far > 0.02) mesh.quaternion.setFromAxisAngle(p.set(lying ? 0 : c.z / far, 0, -c.x / far), Math.min(lying ? 1 : 0.62, far * (lying ? 4 : 2.2)));
+      // It turns about its own middle and is then moved a little further out.
+      mesh.position.add(at.clone().multiplyScalar(lying ? 1.7 : 1.34)).sub(p.copy(at).applyQuaternion(mesh.quaternion));
+      if (lying) mesh.position.z -= at.z * 0.7;
+      const pos = mesh.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) low = Math.min(low, p.fromBufferAttribute(pos, i).applyQuaternion(mesh.quaternion).y + mesh.position.y);
+    }
+    for (const mesh of meshes) mesh.position.y -= low;
   }
   private clear() {
     for (const m of this.made) { m.removeFromParent(); m.geometry.dispose(); }
@@ -184,8 +202,8 @@ export class Chopping implements Meal {
 export function mixingBowl(kit: MealKit) {
   const group = new THREE.Group();
   group.add(
-    kit.turned([[0, 0], [0.62, 0], [0.66, 0.05], [0.98, 0.2], [1.24, 0.44], [1.36, 0.68], [1.4, 0.7], [1.4, 0.75], [1.34, 0.77]], kit.pbr({ color: '#b2623a', roughness: 0.3, reflect: 0.75, gloss: 1 }), 64),
-    kit.turned([[1.34, 0.77], [1.29, 0.74], [1.18, 0.48], [0.92, 0.25], [0.55, 0.12], [0, 0.1]], kit.pbr({ color: '#dfd3b8', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide }), 64),
+    kit.turned([[0, 0], [0.62, 0], [0.66, 0.05], [0.98, 0.2], [1.24, 0.44], [1.36, 0.68], [1.4, 0.7], [1.4, 0.75], [1.34, 0.77]], kit.pbr({ color: '#b2623a', roughness: 0.3, reflect: 0.5 }), 64),
+    kit.turned([[1.34, 0.77], [1.29, 0.74], [1.18, 0.48], [0.92, 0.25], [0.55, 0.12], [0, 0.1]], kit.pbr({ color: '#dfd3b8', roughness: 0.26, reflect: 0.45, side: THREE.DoubleSide }), 64),
   );
   return group;
 }

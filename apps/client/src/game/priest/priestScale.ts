@@ -1,8 +1,8 @@
 /**
  * 성직자의 저울. Each 사령 skill tips it one step toward the heart on the left, each 신성 skill one step toward the golden
- * soul on the right. Basic attacks do not count.
- * Weighed all the way down, the priest is in that state for a while; the first skill of the other side then hits far
- * harder, ends the state and throws the scale over.
+ * soul on the right. Basic attacks and the movement skill do not count.
+ * Weighed all the way down, the scale is charged: the next skill takes the charge, stronger if it is the kind that side
+ * strengthens, and the scale starts again from that skill's side.
  * Pure state: the skill runtime asks it for the strength of each cast.
  */
 
@@ -12,15 +12,9 @@ export type PriestSide = 'spirit' | 'holy';
 export const PRIEST_SCALE_MAX = 3;
 export const PRIEST_SIDE_NAME: Record<PriestSide, string> = { spirit: '악령', holy: '성스러움' };
 
-/** All temporary; the user settles the balance later. */
+/** The user's numbers: 악령 strengthens the next attack, 성스러움 the next heal. */
 export const PRIEST_SCALE_RULES = {
-  stateSec: 8,
-  /** strength of the skill that turns the scale over; it counts as the first step on its own side */
-  turnMult: 1.6,
-  /** 악령: everything hits harder and the basic attack comes faster */
-  spiritDamageMult: 1.2,
-  spiritBasicCooldownMult: 0.7,
-  /** 성스러움: heals are stronger */
+  spiritDamageMult: 1.5,
   holyHealMult: 1.5,
 } as const;
 
@@ -33,16 +27,15 @@ export interface SideGlow {
 export interface PriestScaleView {
   /** steps: -3 = all the way down on the heart's side, 3 = on the soul's */
   value: number;
+  /** the side the next skill is charged by */
   state: PriestSide | null;
-  /** share of the state's time that is left */
-  left: number;
   glow: Record<PriestSide, SideGlow>;
 }
 
 export interface PriestScaleHooks {
   entered(side: PriestSide): void;
-  /** a skill of `side` has just turned the scale over */
-  turned(side: PriestSide): void;
+  /** the charge of `side` went into a skill; `stronger`: the skill gained from it */
+  spent(side: PriestSide, stronger: boolean): void;
 }
 
 const signOf = (side: PriestSide) => (side === 'holy' ? 1 : -1);
@@ -50,64 +43,43 @@ const signOf = (side: PriestSide) => (side === 'holy' ? 1 : -1);
 export class PriestScale {
   private value = 0;
   private state: PriestSide | null = null;
-  private remaining = 0;
   private glow: Record<PriestSide, SideGlow> = { spirit: { count: 0, soft: false }, holy: { count: 0, soft: false } };
 
   constructor(private readonly hooks?: PriestScaleHooks) {}
 
   get view(): PriestScaleView {
     const { spirit, holy } = this.glow;
-    return { value: this.value, state: this.state, left: this.remaining / PRIEST_SCALE_RULES.stateSec, glow: { spirit: { ...spirit }, holy: { ...holy } } };
-  }
-
-  get basicCooldownMult(): number {
-    return this.state === 'spirit' ? PRIEST_SCALE_RULES.spiritBasicCooldownMult : 1;
+    return { value: this.value, state: this.state, glow: { spirit: { ...spirit }, holy: { ...holy } } };
   }
 
   /**
-   * One cast; `side` null = a skill of both, which lights both sides and leaves the scale alone.
-   * Returns how many times as strong it is, with the state it was cast in.
+   * One cast; `side` null = a skill of both, which lights both sides and does not tip the scale.
+   * Returns how many times as strong it is.
    */
   cast(side: PriestSide | null, { basic = false, heal = false } = {}): number {
-    const rules = PRIEST_SCALE_RULES;
-    let mult = 1;
-    if (this.state === 'spirit' && !heal) mult = rules.spiritDamageMult;
-    if (this.state === 'holy' && heal) mult = rules.holyHealMult;
-    if (!side) {
-      for (const s of ['spirit', 'holy'] as const) this.glow[s] = { count: this.glow[s].count + 1, soft: false };
+    for (const s of side ? [side] : (['spirit', 'holy'] as const)) this.glow[s] = { count: this.glow[s].count + 1, soft: basic };
+    if (basic) return 1;
+    const charge = this.state;
+    if (charge) {
+      let mult: number = 1;
+      if (charge === 'spirit' && !heal) mult = PRIEST_SCALE_RULES.spiritDamageMult;
+      if (charge === 'holy' && heal) mult = PRIEST_SCALE_RULES.holyHealMult;
+      this.state = null;
+      this.value = side ? signOf(side) : 0;
+      this.hooks?.spent(charge, mult > 1);
       return mult;
     }
-
-    this.glow[side] = { count: this.glow[side].count + 1, soft: basic };
-    if (basic) return mult;
-    if (this.state) {
-      if (side === this.state) return mult;
-      this.state = null;
-      this.remaining = 0;
-      this.value = signOf(side);
-      this.hooks?.turned(side);
-      return mult * rules.turnMult;
-    }
+    if (!side) return 1;
     this.value = Math.max(-PRIEST_SCALE_MAX, Math.min(PRIEST_SCALE_MAX, this.value + signOf(side)));
     if (Math.abs(this.value) >= PRIEST_SCALE_MAX) {
       this.state = side;
-      this.remaining = rules.stateSec;
       this.hooks?.entered(side);
     }
-    return mult;
-  }
-
-  tick(dt: number) {
-    if (!this.state) return;
-    this.remaining = Math.max(0, this.remaining - dt);
-    if (this.remaining > 0) return;
-    this.state = null;
-    this.value = 0;
+    return 1;
   }
 
   clear() {
     this.value = 0;
     this.state = null;
-    this.remaining = 0;
   }
 }

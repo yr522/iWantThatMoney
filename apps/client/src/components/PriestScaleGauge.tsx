@@ -65,7 +65,7 @@ const Light: React.FC<{ side: PriestSide; id: string; core: boolean }> = ({ side
 );
 
 /** 성직자의 저울: a green heart on the left, a golden soul on the right. The side whose skills were used more hangs lower. */
-export const PriestScaleGauge: React.FC<Props> = ({ value, state, left, glow, size }) => {
+export const PriestScaleGauge: React.FC<Props> = ({ value, state, glow, size }) => {
   const id = React.useId();
   const share = value / PRIEST_SCALE_MAX;
   const angle = share * LEAN;
@@ -134,7 +134,7 @@ export const PriestScaleGauge: React.FC<Props> = ({ value, state, left, glow, si
         {state && (
           <>
             <span>{PRIEST_SIDE_NAME[state]}</span>
-            <i style={{ transform: `scaleX(${left})` }} />
+            <i />
           </>
         )}
       </div>

@@ -31,40 +31,40 @@ describe('성직자의 저울', () => {
     assert.equal(scale.view.glow.holy.soft, true);
   });
 
-  it('the end of the scale turns the state on; it runs out and the scale goes back to the middle', () => {
+  it('the end of the scale charges it until a skill takes the charge', () => {
     const entered: string[] = [];
-    const scale = new PriestScale({ entered: (side) => entered.push(side), turned: () => {} });
+    const spent: Array<[string, boolean]> = [];
+    const scale = new PriestScale({ entered: (side) => entered.push(side), spent: (side, stronger) => spent.push([side, stronger]) });
     lean(scale, 'spirit');
     assert.deepEqual(entered, ['spirit']);
+    assert.equal(scale.cast('holy', { basic: true }), 1);
     assert.equal(scale.view.state, 'spirit');
     assert.equal(scale.cast('spirit'), RULES.spiritDamageMult);
-    assert.equal(scale.basicCooldownMult, RULES.spiritBasicCooldownMult);
-    scale.tick(RULES.stateSec - 0.1);
-    assert.equal(scale.view.state, 'spirit');
-    scale.tick(0.2);
-    assert.equal(scale.view.state, null);
-    assert.equal(scale.view.value, 0);
-    assert.equal(scale.basicCooldownMult, 1);
+    assert.deepEqual([scale.view.state, scale.view.value], [null, -1]);
+    assert.equal(scale.cast('spirit'), 1);
+    assert.deepEqual(spent, [['spirit', true]]);
   });
 
-  it('the first skill of the other side bursts and throws the scale over; a basic attack does not', () => {
-    const turned: string[] = [];
-    const scale = new PriestScale({ entered: () => {}, turned: (side) => turned.push(side) });
-    lean(scale, 'spirit');
-    scale.cast('holy', { basic: true });
-    assert.equal(scale.view.state, 'spirit');
-    assert.equal(scale.cast('holy', { heal: true }), RULES.turnMult);
-    assert.deepEqual(turned, ['holy']);
-    assert.equal(scale.view.state, null);
-    assert.equal(scale.view.value, 1);
-    assert.equal(scale.cast('holy', { heal: true }), 1);
+  it('악령 strengthens only an attack, 성스러움 only a heal, and either is used up', () => {
+    const cases = [
+      { charge: 'spirit', side: 'holy', heal: true, mult: 1 },
+      { charge: 'spirit', side: 'spirit', heal: false, mult: RULES.spiritDamageMult },
+      { charge: 'holy', side: 'holy', heal: true, mult: RULES.holyHealMult },
+      { charge: 'holy', side: 'spirit', heal: false, mult: 1 },
+    ] as const;
+    for (const { charge, side, heal, mult } of cases) {
+      const scale = new PriestScale();
+      lean(scale, charge);
+      assert.equal(scale.cast(side, { heal }), mult);
+      assert.deepEqual([scale.view.state, scale.view.value], [null, side === 'holy' ? 1 : -1]);
+    }
   });
 
-  it('성스러움 makes heals stronger and nothing else', () => {
+  it('a skill of both takes the charge too and leaves the scale in the middle', () => {
     const scale = new PriestScale();
-    lean(scale, 'holy');
-    assert.equal(scale.cast('holy', { heal: true }), RULES.holyHealMult);
-    assert.equal(scale.cast(null), 1);
+    lean(scale, 'spirit');
+    assert.equal(scale.cast(null), RULES.spiritDamageMult);
+    assert.deepEqual([scale.view.state, scale.view.value], [null, 0]);
   });
 });
 

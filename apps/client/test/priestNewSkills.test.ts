@@ -58,12 +58,12 @@ describe('영혼의 심판 (C)', () => {
     assert.equal(hits.reduce((sum, h) => sum + h.dmg, 0), Math.round(1000 * JUDGMENT.powerMultiplier));
   });
 
-  it('is as strong as the state it was cast in, and leaves the scale alone', () => {
+  it('takes the charge of the scale and leaves it in the middle', () => {
     const { hits, rt, host, run } = setup();
     const scale = (rt.priestScale = new PriestScale());
     for (let i = 0; i < PRIEST_SCALE_MAX; i++) scale.cast('spirit');
     castSkill(JUDGMENT, host, rt);
-    assert.equal(scale.view.state, 'spirit');
+    assert.deepEqual([scale.view.state, scale.view.value], [null, 0]);
     run(4.5);
     assert.equal(hits.reduce((sum, h) => sum + h.dmg, 0), Math.round(1000 * JUDGMENT.powerMultiplier * PRIEST_SCALE_RULES.spiritDamageMult));
   });
@@ -158,11 +158,14 @@ describe('빛의 발걸음 (Space)', () => {
     assert.deepEqual(events.map((e) => [e.kind, e.x]), [['scatter', 700]]);
   });
 
-  it('is the Space skill of the priest and tips the scale toward the holy side', () => {
+  it('is the Space skill of the priest and neither tips the scale nor uses up its charge', () => {
     assert.equal(remakePracticeSlotSkill('healer', 3), STEP);
     const { rt, host } = setup();
     rt.priestScale = new PriestScale();
     castSkill(STEP, host, rt);
-    assert.equal(rt.priestScale.view.value, 1);
+    assert.equal(rt.priestScale.view.value, 0);
+    for (let i = 0; i < PRIEST_SCALE_MAX; i++) rt.priestScale.cast('holy');
+    castSkill(STEP, host, rt);
+    assert.equal(rt.priestScale.view.state, 'holy');
   });
 });

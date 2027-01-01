@@ -244,7 +244,7 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
 export const PRIEST_LIGHT_STEP_SKILL: ClassSkillDef = {
   id: 'priest_light_step',
   name: '빛의 발걸음',
-  description: '빛이 되어 140만큼 순간이동합니다(무적 0.25초). 움직이는 방향으로 가고, 서 있으면 가장 가까운 적의 반대쪽으로 갑니다. 저울이 성스러움 쪽으로 기웁니다.',
+  description: '빛이 되어 140만큼 순간이동합니다(무적 0.25초). 움직이는 방향으로 가고, 서 있으면 가장 가까운 적의 반대쪽으로 갑니다.',
   mpCost: 12,
   cooldownSec: 8,
   powerMultiplier: 0,
@@ -254,7 +254,7 @@ export const PRIEST_LIGHT_STEP_SKILL: ClassSkillDef = {
   slotType: 'normal',
   unlockLevel: 1,
   ai: { when: 'incomingHit', value: 0.6, priority: 3 },
-  fx: { priestSchool: 'scripture', move: { dist: 140, dir: 'awayFromNearest', invulnSec: 0.25 }, vfxId: 'priest_light_step' },
+  fx: { move: { dist: 140, dir: 'awayFromNearest', invulnSec: 0.25 }, vfxId: 'priest_light_step' },
 };
 
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {

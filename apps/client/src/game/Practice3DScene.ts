@@ -487,7 +487,9 @@ export class Practice3DScene implements PracticeSceneController {
       const say = (side: PriestSide, text: string, size: number) => this.spawnFloating(this.playerX, this.playerY, 3.6, text, side === 'holy' ? '#FFE08A' : '#6EF0AE', size);
       this.skillRt.priestScale = new PriestScale({
         entered: (side) => say(side, PRIEST_SIDE_NAME[side], 17),
-        turned: (side) => say(side, '반전!', 19),
+        spent: (side, stronger) => {
+          if (stronger) say(side, '강화!', 19);
+        },
       });
     }
     if (this.knight) {
@@ -1499,7 +1501,7 @@ export class Practice3DScene implements PracticeSceneController {
       this.swingCombo(this.knight, target);
       return;
     }
-    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC * (this.skillRt.priestScale?.basicCooldownMult ?? 1) : BASIC_COOLDOWN_SEC;
+    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
     this.attackAnim = 0.18;
     const def = this.basic;
     this.basicTargetId = target?.id ?? null;

@@ -713,7 +713,6 @@ export class SkillRuntime {
     this.critPrimedRemaining = Math.max(0, this.critPrimedRemaining - dt);
     this.spiritOpenRemaining = Math.max(0, this.spiritOpenRemaining - dt);
     this.penanceRemaining = Math.max(0, this.penanceRemaining - dt);
-    this.priestScale?.tick(dt);
     if (this.boostState) {
       this.boostState.remaining -= dt;
       if (this.boostState.remaining <= 0) this.boostState = null;

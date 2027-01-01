@@ -21,6 +21,8 @@ interface Room {
   shadows: boolean;
   drawBody(): HTMLCanvasElement;
   toWorld(x: number, y: number, up: number): THREE.Vector3;
+  /** so that a glowing floor shines on them */
+  stands(body: THREE.Mesh, material: THREE.MeshBasicMaterial): void;
   priest(): { x: number; y: number };
   healed(at: { x: number; y: number }, amount: number): void;
 }
@@ -82,11 +84,10 @@ export class PracticeParty {
   private stand({ id, label, x, y, hurt }: (typeof FRIENDS)[number], maxHp: number) {
     const { scene, overlay, shadows, toWorld } = this.room;
     const pos = toWorld(x, y, 0);
-    const body = new THREE.Mesh(
-      new THREE.PlaneGeometry((HEIGHT * 64) / 96, HEIGHT).translate(0, HEIGHT / 2, 0),
-      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, alphaTest: 0.1, depthWrite: true, side: THREE.DoubleSide }),
-    );
+    const look = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, alphaTest: 0.1, depthWrite: true, side: THREE.DoubleSide });
+    const body = new THREE.Mesh(new THREE.PlaneGeometry((HEIGHT * 64) / 96, HEIGHT).translate(0, HEIGHT / 2, 0), look);
     body.position.copy(pos);
+    this.room.stands(body, look);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 18), new THREE.MeshBasicMaterial({ color: 0x05050a, transparent: true, opacity: 0.48 }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.scale.set(1, 0.55, 1);

@@ -314,6 +314,22 @@ export class SolarisVfx3D {
     return true;
   }
 
+  /** Adds up the light the effects on the floor throw on someone standing at this world position. */
+  floorLightAt(at: THREE.Vector3, into: THREE.Color) {
+    into.setRGB(0, 0, 0);
+    let most = 0;
+    for (const { holder, effect } of this.active) {
+      const light = effect.floorLight;
+      if (!light || light.power <= 0) continue;
+      const away = Math.hypot(at.x - holder.position.x, at.z - holder.position.z) / this.worldScale;
+      const power = light.power * (1 - THREE.MathUtils.smoothstep(away, light.radius * 0.86, light.radius + 45));
+      // the brightest wins: the same light twice is not twice the light
+      if (power <= most) continue;
+      most = power;
+      into.copy(light.color).multiplyScalar(power);
+    }
+  }
+
   /** Cancels an active tagged VFX immediately (e.g., non-piercing projectile hit an enemy). */
   cancel(tag: string) {
     if (this.disposed) return;

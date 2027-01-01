@@ -42,6 +42,7 @@ import {
 import { isAimedSkill, skillAimArea, type SkillAimArea } from './skillAimArea';
 import { SkillAimGuide } from './skillAimGuide';
 import { ShaderKeeper } from './shaderKeeper';
+import { lightFromFloor } from './vfx/floorLight';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
 import { markFrame } from './frameRate';
 import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
@@ -363,6 +364,8 @@ export class Practice3DScene implements PracticeSceneController {
 
   private playerMesh!: THREE.Mesh;
   private playerMat!: THREE.MeshBasicMaterial;
+  /** everyone a glowing floor shines on */
+  private readonly standing: Array<{ body: THREE.Mesh; light: THREE.Color }> = [];
   private playerShadow!: THREE.Mesh;
   private playerTextures: Record<string, THREE.CanvasTexture> = {};
   private playerX = SPAWN_X;
@@ -788,6 +791,7 @@ export class Practice3DScene implements PracticeSceneController {
     });
     this.playerMesh = new THREE.Mesh(geo, this.playerMat);
     this.scene.add(this.playerMesh);
+    this.standOnFloor(this.playerMesh, this.playerMat);
 
     const shGeo = new THREE.CircleGeometry(0.55, 18);
     this.playerShadow = new THREE.Mesh(
@@ -807,6 +811,10 @@ export class Practice3DScene implements PracticeSceneController {
     this.overlayEl.appendChild(this.playerTagEl);
   }
 
+  private standOnFloor(body: THREE.Mesh, mat: THREE.MeshBasicMaterial) {
+    this.standing.push({ body, light: lightFromFloor(mat) });
+  }
+
   private buildParty() {
     this.party = new PracticeParty(
       {
@@ -816,6 +824,7 @@ export class Practice3DScene implements PracticeSceneController {
         shadows: this.preset.shadows,
         drawBody: () => drawDummyCanvas(false, false, true),
         toWorld: combatToWorld,
+        stands: (body, mat) => this.standOnFloor(body, mat),
         priest: () => ({ x: this.playerX, y: this.playerY }),
         healed: (at, amount) => this.spawnFloating(at.x, at.y, 2.5, `+${amount}`, '#86EFAC', 14),
       },
@@ -848,6 +857,7 @@ export class Practice3DScene implements PracticeSceneController {
       const pos = combatToWorld(sp.x, sp.y, 0);
       mesh.position.copy(pos);
       this.scene.add(mesh);
+      this.standOnFloor(mesh, mat);
 
       const shadow = new THREE.Mesh(
         new THREE.CircleGeometry(sp.isBoss ? 0.92 : 0.55, 18),
@@ -1922,6 +1932,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.vfx3d.update(dt);
     this.party?.update(dt);
+    for (const { body, light } of this.standing) this.vfx3d.floorLightAt(body.position, light);
 
     // Projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {

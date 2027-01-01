@@ -25,6 +25,8 @@ export interface VfxEffect {
   duration: number;
   /** `t` = seconds since start, `dt` = this frame's step */
   update(t: number, dt: number): void;
+  /** light it throws up from the floor onto whoever stands on it; `radius` in combat px, `power` 0 to 1 */
+  floorLight?: { color: THREE.Color; radius: number; power: number };
 }
 
 /** Concept art palette. */

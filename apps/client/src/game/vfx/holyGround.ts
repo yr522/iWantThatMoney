@@ -43,8 +43,16 @@ export function lightMaterial(fragmentShader: string, uniforms: Record<string, T
   return new THREE.ShaderMaterial({ uniforms, vertexShader: PLAIN_VS, fragmentShader: LIGHT + fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
 
+/** As bright as three of it lying on one another, which is how the user liked it. */
+const THRICE = /* glsl */ `
+  float thrice(float a) { float left = 1.-a; return 1.-left*left*left; }
+`;
+/** what the floor throws on whoever stands on it */
+const FROM_BELOW = new THREE.Color(1, 0.72, 0.34);
+
 const FLOOR_SIZE = 1.12;
 const FLOOR_FS = /* glsl */ `
+  ${THRICE}
   uniform float open, clock;
   varying vec2 vUv;
   float line(float d, float w) { float aa = fwidth(d); return 1.-smoothstep(w-aa,w+aa,abs(d)); }
@@ -78,17 +86,19 @@ const FLOOR_FS = /* glsl */ `
     amount = max(amount, .40*line(r-.905,.003));
     float edge = exp(-abs(r-open*1.02)*22.)*(1.-smoothstep(.9,1.,open));
     vec4 c = lightOf(amount+edge*.8);
-    gl_FragColor = vec4(c.rgb,c.a*shown*(1.-smoothstep(1.02,1.1,r)));
+    gl_FragColor = vec4(c.rgb,thrice(c.a*shown*(1.-smoothstep(1.02,1.1,r))));
   }
 `;
 
 /** A low hem of light along the border. */
 const HEM_FS = /* glsl */ `
+  ${THRICE}
   uniform float open, clock;
   varying vec2 vUv;
   void main() {
     float w = .8+.2*sin(vUv.x*${(TAU * 6).toFixed(4)}+clock*1.3)*sin(vUv.x*${(TAU * 11).toFixed(4)}-clock*.9);
-    gl_FragColor = lightOf(pow(1.-vUv.y,2.4)*.42*w*open);
+    vec4 c = lightOf(pow(1.-vUv.y,2.4)*.42*w*open);
+    gl_FragColor = vec4(c.rgb,thrice(c.a));
   }
 `;
 
@@ -122,6 +132,7 @@ const SHAFT_FS = /* glsl */ `
 `;
 
 const MARK_FS = /* glsl */ `
+  ${THRICE}
   uniform float power, clock;
   varying vec2 vUv;
   void main() {
@@ -133,7 +144,8 @@ const MARK_FS = /* glsl */ `
     float turn = abs(mod(a+.7854,1.5708)-.7854);
     float point = 1.-smoothstep(-.02,.02,abs(r-.74)*.55+turn*r-.13);
     float glow = exp(-abs(r-.74)*11.)*.34 + .16*(1.-smoothstep(.1,.74,r));
-    gl_FragColor = lightOf((max(max(ring,point)*.95,glow))*power*(1.-smoothstep(.92,1.,r)));
+    vec4 c = lightOf((max(max(ring,point)*.95,glow))*power*(1.-smoothstep(.92,1.,r)));
+    gl_FragColor = vec4(c.rgb,thrice(c.a));
   }
 `;
 
@@ -181,13 +193,18 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
   mark.position.y = 3;
   mark.scale.setScalar(82);
 
+  const floorLight = { color: FROM_BELOW, radius: R, power: 0 };
+
   return {
     root,
     duration,
+    floorLight,
     update(t, dt) {
       const closing = clamp((t - (ev.sec - CLOSE_SEC * 0.5)) / CLOSE_SEC, 0, 1);
       clock.value = t;
       open.value = easeOut((t - OPEN.from) / OPEN.sec) * (1 - closing ** 1.6);
+      floorLight.radius = R * open.value;
+      floorLight.power = smoothstep(open.value, 0, 0.35);
       floor.visible = hem.visible = open.value > 0.001;
       hem.scale.x = hem.scale.z = Math.max(0.001, open.value);
 

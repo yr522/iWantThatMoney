@@ -74,6 +74,7 @@ export class FeastTable {
     const view: MealView = {
       s, phase, preview, time, at: (step) => this.glide.get(step) ?? (done ? 1 : 0),
       cook: clamp01(heat / GOLD[0]), burn: preview ? 0 : s.burn,
+      ground: -this.group.position.y,
       x: Math.max(-2.6, Math.min(2.6, s.cursor.x)), z: Math.max(-1.65, Math.min(1.65, s.cursor.z)),
     };
     this.produce.pick(s.picks.mushroom);

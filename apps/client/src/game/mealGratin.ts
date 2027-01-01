@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hash2 } from './fieldTiles';
 import { smoothstep } from './kitchenScene';
-import { BOARD, FIELD, Field, NO_STROKES, Scatter, foodSkin, heap, leafShape, melted, parsley, place, sheet, shredShape, solid, spot, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
+import { BOARD, SHREDS, grated, FIELD, Field, NO_STROKES, Scatter, foodSkin, heap, leafShape, melted, parsley, place, sheet, shredShape, solid, spot, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { CAP_TONES } from './mealPrep';
 import { TAU } from './restaurantGame';
 
@@ -132,7 +132,7 @@ float meltAt(vec2 p) {
       o.set(x, Math.max(sum / 5, drape(x, z) - 0.004) + 0.022, z);
     })), this.melt);
     this.cheese.renderOrder = 2;
-    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e8c776', roughness: 0.4, glow: '#241503' }), 260);
+    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e8c776', roughness: 0.4, glow: '#241503' }), SHREDS);
     this.herbs = new Scatter(kit, leafShape(parsley), kit.pbr({ color: '#ffffff', roughness: 0.5, side: THREE.DoubleSide }), 18);
     this.group.add(this.slices.mesh, this.caps.mesh, this.cream, this.cheese, this.shreds.mesh, this.herbs.mesh);
     solid(this.group);
@@ -176,15 +176,8 @@ float meltAt(vec2 p) {
     this.field.follow(1, marks, heap(0.5, 1.15));
     this.uniforms.uMelt.value = melted(v.cook);
     this.cheese.visible = v.cook > 0.02;
-    this.shreds.clear();
-    const left = 1 - smoothstep(0.1, 0.62, v.cook);
-    if (!v.preview && left > 0.02) marks.forEach(({ b }, i) => {
-      const k = Math.max(1, Math.hypot(b.x, b.z) / 1.12), many = marks.length > 30 ? 2 : 7, young = phase === 'grate' && i === marks.length - 1 ? s.pulse : 0;
-      for (let j = 0; j < many; j++) {
-        const r = (m: number) => hash2(i * 11 + j, m, 891) - 0.5, x = b.x / k + r(1) * 0.46, z = b.z / k + r(3) * 0.46;
-        this.shreds.put(x, drape(x, z) + 0.03 + 0.04 * (r(2) + 0.5) + young * 0.7, z, [0.23 * (0.5 + 0.5 * left), 0.23 * left, 0.23 * (0.5 + 0.5 * left)], r(4) * 0.7, r(5) * TAU, r(6) * 0.7);
-      }
-    });
+    const left = 1 - smoothstep(0.1, 0.62, v.cook), wide = 0.23 * (0.5 + 0.5 * left);
+    grated(this.shreds, s, marks, v.preview ? 0 : left, 1.12, (x, z) => drape(x, z) + 0.03, [wide, 0.23 * left, wide]);
     this.herbs.mesh.visible = phase === 'served';
   }
 }

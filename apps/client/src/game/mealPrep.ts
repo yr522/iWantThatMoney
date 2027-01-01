@@ -4,7 +4,7 @@ import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
 import type { Piece } from './kitchenCuts';
 import { BOARD, FIELD, Field, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, morph, place, sheet, solid, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { cut, middleOf, solidGeometry, whole, type Produce } from './mealSolids';
-import { TAU, type Stroke } from './restaurantGame';
+import { EGG_SEATS, TAU, type Stroke } from './restaurantGame';
 
 const FRUIT_HEAD = 'varying float vFlesh;\n';
 /** Colours of each fruit: its skin, and what the knife uncovers. */
@@ -190,6 +190,8 @@ export function mixingBowl(kit: MealKit) {
   return group;
 }
 
+/** Where an egg hangs before it is broken. */
+const HANG = 1.45;
 const EGG = [[0, -0.36], [0.12, -0.34], [0.22, -0.26], [0.275, -0.12], [0.28, 0], [0.255, 0.14], [0.19, 0.28], [0.1, 0.37], [0, 0.4]] as const;
 /** Eggs beside the bowl, and what is in it as it is beaten. */
 export class Beating implements Meal {
@@ -269,18 +271,28 @@ float swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x)
     for (let i = 0; i < 2; i++) {
       const x = flour ? 0 : i ? -0.34 : 0.36, z = flour ? 0 : i ? -0.12 : 0.14, broken = !cracking || i < s.count, now = cracking && i === s.count - 1 ? s.pulse : 0;
       this.eggs[i].visible = cracking && i < n && !broken;
-      place(this.eggs[i], flour ? 1.42 : 1.62, BOARD + 0.28, flour ? 0.5 : 0.2 + i * 0.6).rotation.set(Math.PI / 2 - 0.1, 0, 0.5 + i);
+      // Taken up, it rises in an arc to hang over the middle and lies across, ready to be broken.
+      const seat = EGG_SEATS[flour ? 'egg' : 'eggs'][i] ?? EGG_SEATS.egg[0], up = i === s.count ? smoothstep(0, 1, s.hover) : 0;
+      place(this.eggs[i], seat.x + (x - seat.x) * up, BOARD + 0.28 + (HANG - 0.28) * up + 0.35 * Math.sin(Math.PI * up) + (s.hover === 1 ? 0.03 * Math.sin(time * 4) : 0), seat.z + (z - seat.z) * up)
+        .rotation.set((Math.PI / 2 - 0.1) * (1 - up), 0, (0.5 + i) * (1 - up) + Math.PI / 2 * up);
       const y = this.yolks[i], ragged = 1 - smoothstep(0.02, 0.3, mixing);
+      // It slips out as the shell opens, then falls faster and faster.
+      const drop = now ? (HANG - 0.3) * (1 - clamp01((0.85 - now) / 0.5) ** 2) : 0;
       y.visible = i < n && broken && !cream && ragged > 0.02;
-      place(y, x, (flour ? BOARD + 0.24 : level + 0.02) + now ** 2 * 0.9, z).scale.set(1 + 0.5 * (1 - ragged), Math.max(0.02, ragged), 1 + 0.5 * (1 - ragged));
+      place(y, x, (flour ? BOARD + 0.24 : level + 0.02) + drop, z).scale.set(1 + 0.5 * (1 - ragged), Math.max(0.02, ragged), 1 + 0.5 * (1 - ragged));
       this.shells[i].forEach((m, k) => {
         m.visible = now > 0.04;
-        const gap = 1 - now;
-        place(m, x + (k ? 1 : -1) * (0.12 + gap * 0.5), BOARD + 1.35 + gap * 0.2, z).rotation.set(0, 0, (k ? -1 : 1) * (0.5 + gap * 1.1));
+        // The halves part along the crack, tip over and are taken away.
+        const gap = smoothstep(0, 0.6, 1 - now), side = k ? -1 : 1;
+        place(m, x + side * gap * 0.42, BOARD + HANG + gap * 0.16, z).rotation.set(0, 0, Math.PI / 2 - side * gap * 1.1);
+        m.scale.setScalar(smoothstep(0, 0.22, now));
       });
     }
   }
 }
+
+/** How far down the dough the edge of the knife has come, from the far side to the near one. */
+export const knifeAt = (pulse: number) => -1.6 + 3.2 * smoothstep(0, 0.85, 1 - pulse);
 
 /** A lump of dough under the pin; the knife then leaves its lines in it. */
 export class Dough implements Meal {
@@ -290,18 +302,21 @@ export class Dough implements Meal {
   private readonly uniforms;
   constructor(kit: MealKit) {
     this.field = kit.own(new Field());
-    this.uniforms = { uField: { value: this.field.texture }, uFlat: { value: 0 } };
+    this.uniforms = { uField: { value: this.field.texture }, uFlat: { value: 0 }, uKnife: { value: new THREE.Vector2() } };
     const skin = foodSkin(kit, 'dough', { reflect: 0.25 }, {
       uniforms: this.uniforms,
       vertexHead: MORPH + 'uniform float uFlat;\n', bend: 'uFlat', vertex: 'transformed = mix(position, soft, uFlat);\n  vAt = transformed;',
-      head: FIELD,
-      relief: 'return 0.005 * grainAt(p.xz * 0.16).x - 0.05 * smoothstep(0.35, 0.8, fieldAt(p.xz).r);',
+      head: FIELD + `uniform vec2 uKnife;
+// Lines the knife has left. The newest one only reaches as far as the knife has come.
+float lineAt(vec2 p) { return fieldAt(p).r * (1.0 - step(abs(p.x - uKnife.x), 0.06) * step(uKnife.y, p.y)); }
+`,
+      relief: 'return 0.005 * grainAt(p.xz * 0.16).x - 0.05 * smoothstep(0.35, 0.8, lineAt(p.xz));',
       color: `
   vec2 g = grainAt(vIn.xz * 0.2);
   food = mix(vec3(0.52, 0.41, 0.24), vec3(0.6, 0.5, 0.33), smoothstep(0.1, 0.6, vIn.y * 2.0)) * (0.94 + 0.12 * g.x);
   // Flour still lies on it here and there.
   food = mix(food, vec3(0.62, 0.55, 0.42), smoothstep(0.45, 0.8, g.y) * 0.35);
-  float line = smoothstep(0.35, 0.85, fieldAt(vIn.xz).r);
+  float line = smoothstep(0.35, 0.85, lineAt(vIn.xz));
   food = mix(food, vec3(0.27, 0.17, 0.075), line * 0.9);
   wet = 0.58;`,
     });
@@ -318,8 +333,11 @@ export class Dough implements Meal {
   show(v: MealView) {
     this.uniforms.uFlat.value = v.phase === 'roll' ? v.at('roll') : 1;
     this.field.follow(0, v.s.strokes.noodle ?? NO_STROKES, (x, z, before, line) => Math.max(before, 1 - smoothstep(0, 0.045, toStroke(x, z, line))));
+    const last = v.s.strokes.noodle?.at(-1);
+    this.uniforms.uKnife.value.set(last?.a.x ?? 9, last && v.s.pulse ? knifeAt(v.s.pulse) : 9);
     // It gives a little under the pin.
-    this.mesh.scale.set(1 + 0.03 * v.s.pulse, 1 - 0.1 * v.s.pulse, 1 - 0.02 * v.s.pulse);
+    const give = v.phase === 'roll' ? v.s.pulse : 0;
+    this.mesh.scale.set(1 + 0.03 * give, 1 - 0.1 * give, 1 - 0.02 * give);
   }
 }
 

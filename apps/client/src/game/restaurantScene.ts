@@ -8,13 +8,13 @@ import { FeastTable } from './feastTable';
 import { hash2 } from './fieldTiles';
 import { KitchenFish } from './kitchenFish';
 import { FireBasket, GRATE, WOODS, fishPlatter, fishSlice, type KitchenKit } from './kitchenGrill';
-import { Cooking, GOLD, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
+import { Cooking, GOLD, GRATER, SCALES, SHAKER, TAU, cookingHeat, vertical, type Step, type Stroke } from './restaurantGame';
 import { KitchenBread, groove, sample } from './kitchenBread';
 
 const V = THREE.Vector3;
 /** Steps of the feast dishes that are done over the fire. */
 const STOVE_STEPS: Partial<Record<Cooking['dish'], readonly Step[]>> = {
-  food_pasta: ['boil','milk','grate','mix','twirl'],
+  food_pasta: ['boil','milk','grate','mix'],
   food_omelet: ['melt','pan','fry','fold'],
 };
 const footRadius = 0.56, boardSurface = 0.19;
@@ -610,9 +610,13 @@ export class RestaurantScene extends KitchenScene {
     this.scene.add(table.group,this.serving,this.hearth);
     return table;
   }
-  mealPoint(x:number,y:number){
+  /** The point under the pointer at the height the step is worked at. For the cheese it is measured on the grater. */
+  mealPoint(s:Cooking,x:number,y:number){
     this.aim(x,y);
-    return this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-.82),new V());
+    const grate=s.phase==='grate', high=grate?GRATER.y+.2+(this.table?.group.position.y??0):s.phase==='noodle'?.32:.82;
+    const p=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-high),new V());
+    if(p&&grate)p.set(p.x/GRATER.size,0,(p.z-GRATER.z)/GRATER.size);
+    return p;
   }
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
     const preview = mode === 'menu', work = mode === 'cook', bread = s.dish === 'food_milk_bread', grilled = s.dish === 'food_grilled_fish';
@@ -653,7 +657,7 @@ export class RestaurantScene extends KitchenScene {
         this.burner.scale.set(1.35,.35+this.heat*.75,1);
         here(this.burner,0,-.02,1.42);
       }
-      this.steam(time,s.heating?.5+s.burn:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,1.1,0,0,this.scene,s.heating?s.burn:0);
+      this.steam(time,s.heating?.5+s.burn:s.lifted?.55:!preview&&s.ready&&s.dish!=='food_cake'?.36:0,1,1.1,0,0,this.scene,s.heating?s.burn:0);
       this.showStars(dt);
       this.renderer.render(this.scene,this.camera);
       return;

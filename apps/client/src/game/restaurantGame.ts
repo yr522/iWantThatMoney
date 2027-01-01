@@ -2,7 +2,7 @@ import type { IngredientPicks, RestaurantRecipe } from '@moratorium/shared';
 
 export type DishId = RestaurantRecipe['id'];
 export const FEAST = {
-  food_pasta:['egg','roll','noodle','boil','milk','grate','mix','twirl'],
+  food_pasta:['egg','roll','noodle','boil','milk','grate','mix'],
   food_omelet:['eggs','milk','whisk','melt','pan','fry','fold'],
   food_pizza:['roll','tomatoes','crush','spread','grate','roast','slice'],
   food_cake:['eggs','whisk','mould','roast','cream','ice','pipe','berries','decorate'],
@@ -16,18 +16,17 @@ export const STEPS = {
 } as const;
 export type Step = typeof STEPS[DishId][number];
 export const directions = {
-  egg:['달걀 깨기','달걀을 눌러 밀가루에 깨뜨리세요.',1],
-  eggs:['달걀 깨기','달걀을 하나씩 톡톡 깨뜨리세요.',2],
-  milk:['우유 붓기','단지를 그릇 가운데로 끌어오세요.',1],
-  roll:['반죽 밀기','밀대를 앞뒤로 움직여 고르게 펴세요.',6],
-  noodle:['면 썰기','원하는 간격으로 세로로 그어 면을 썰어 주세요.',3],
-  boil:['면 삶기','솥에 넣고 금빛 칸에서 건져 주세요.',1],
-  grate:['치즈 갈기','치즈를 강판에 문질러 고루 뿌려 주세요.',10],
+  egg:['달걀 깨기','달걀을 누르면 반죽 위로 떠요. 한 번 더 누르면 깨져요.',1],
+  eggs:['달걀 깨기','달걀을 누르면 사발 위로 떠요. 한 번 더 누르면 깨져요.',2],
+  milk:['우유 붓기','단지를 가운데로 끌어 가득 찰 때까지 잡아 주세요.',1],
+  roll:['반죽 밀기','밀대를 앞뒤로 움직여 고르게 펴세요.',12],
+  noodle:['면 썰기','칼을 좌우로 옮겨 누르면 위에서 아래까지 썰려요.',3],
+  boil:['면 삶기','솥을 불에 올리고 금빛 칸에서 내려 주세요.',1],
+  grate:['치즈 갈기','치즈를 잡고 강판에 문질러 주세요.',10],
   mix:['소스 섞기','나무 주걱으로 면과 크림을 버무려 주세요.',8],
-  twirl:['면 담기','나무 포크를 돌려 면을 감아 주세요.',6],
   whisk:['풀어 주기','잔가지 거품기로 골고루 저으세요.',8],
   melt:['버터 녹이기','팬에 버터를 문질러 녹이세요.',5],
-  pan:['달걀물 붓기','사발을 팬 가운데로 끌어오세요.',1],
+  pan:['달걀물 붓기','사발을 팬 가운데로 끌어 다 부을 때까지 잡아 주세요.',1],
   fry:['약불에 익히기','금빛 칸에서 불을 끄세요.',1],
   fold:['오믈렛 접기','나무 뒤집개로 가장자리부터 밀어 접으세요.',4],
   tomatoes:['토마토 썰기','칼을 그어 토마토를 썰어 주세요.',3],
@@ -35,7 +34,7 @@ export const directions = {
   spread:['소스 바르기','국자로 도우 위에 소스를 펼치세요.',10],
   roast:['화덕 굽기','금빛 칸에 닿으면 꺼내세요.',1],
   slice:['피자 자르기','원하는 방향으로 그어서 자른 뒤 다음을 누르세요.',1],
-  mould:['틀에 붓기','반죽 사발을 틀 위로 끌어오세요.',1],
+  mould:['틀에 붓기','반죽 사발을 틀 위로 끌어 다 부을 때까지 잡아 주세요.',1],
   cream:['크림 올리기','우유에서 걷은 크림을 단단해질 때까지 저으세요.',10],
   ice:['크림 펴기','납작한 나무 주걱으로 크림을 펴세요.',8],
   pipe:['크림 짜기','천 주머니로 원하는 곳을 눌러 장식하세요.',3],
@@ -101,6 +100,20 @@ export const SCALES = {
 /** Grilling: seconds to lay the fish down, to turn it over, and how fast one side browns. */
 export const GRILL = { lay: 1, flip: 0.95, lift: 0.9, rate: 0.16 } as const;
 
+/** Where the eggs lie beside the flour or the bowl, and seconds for one to rise over it. */
+export const EGG_SEATS = { egg: [{ x: 1.42, z: 0.5 }], eggs: [{ x: 1.62, z: 0.2 }, { x: 1.62, z: 0.8 }] } as const;
+const EGG_RISE = 0.45;
+/** The grater stays where it is. The face is half its rough side, in the grater's own units; cheese rubbed this far gives one pinch. */
+export const GRATER = { y: 1.38, z: -0.12, size: 1.2, face: { x: 0.44, z: 0.6 }, rub: 0.3, fall: 0.45 } as const;
+/** Pinches in one piece of cheese. After that it is used up, so nothing already on the dish has to make room. */
+export const PINCHES = 60;
+/** How far to either side the noodle knife goes; it always cuts the whole length. */
+const NOODLE = { side: 1.42, end: 1.68 } as const;
+/** Seconds to lift the pot off the fire. */
+export const POT_LIFT = 0.8;
+/** Strokes kept for one step. */
+const MOST_STROKES = 96;
+
 export type Point = {x:number; z:number};
 export type Stroke = {a:Point; b:Point};
 /** From a point to the nearest part of a stroke. */
@@ -110,6 +123,11 @@ export function distanceTo(p:Point,{a,b}:Stroke) {
   return Math.hypot(p.x-a.x-dx*q,p.z-a.z-dz*q);
 }
 export const vertical = (x:number):Stroke => ({a:{x,z:-0.69},b:{x,z:0.69}});
+/** A straight cut through the dough from its far edge to its near one. */
+export const lengthwise = (x:number):Stroke => {
+  const at=Math.max(-NOODLE.side,Math.min(NOODLE.side,x));
+  return {a:{x:at,z:-NOODLE.end},b:{x:at,z:NOODLE.end}};
+};
 export class Cooking {
   index = 0;
   count = 0;
@@ -141,7 +159,7 @@ export class Cooking {
   }
   get slicing() { return this.part >= 0; }
   get canNext() {
-    if(this.feast) return !this.locked && !cookingHeat(this.phase) && this.count>=this.target;
+    if(this.feast) return !this.locked && (this.lifted ? this.elapsed>=POT_LIFT : !cookingHeat(this.phase) && this.count>=this.target);
     return (this.cutting || this.seasoning) && !this.transition; }
   next() {
     if (!this.canNext) return;
@@ -274,7 +292,8 @@ export class Cooking {
     this.saltBursts = [];
     this.releaseShaker();
   }
-  get loading() { return this.phase === 'pour' || this.phase === 'add'; }
+  /** The steps where a vessel is carried over the dish. */
+  get loading() { return this.phase === 'pour' || this.phase === 'add' || this.tipping; }
   private inserted = 0;
   get ovenDepth() {
     if (this.ready) return Math.max(0,1-this.elapsed*1.7);
@@ -334,35 +353,106 @@ export class Cooking {
   readonly strokes:Partial<Record<Step,Stroke[]>>={};
   get slicingMeal(){return ['noodle','tomatoes','potatoes','caps','berries','slice'].includes(this.phase)}
   get tipping(){return ['milk','pan','mould'].includes(this.phase)}
+  /** An egg has been taken up and hangs over the flour or the bowl; how far it has got, 0 to 1. */
+  raised = false;
+  private rising = 0;
+  get hover(){return this.raised?this.rising:0}
+  /** The pot is off the fire and waits for the next step. */
+  lifted = false;
+  /** The cheese in the hand, measured from the middle of the grater. */
+  cheese:Point = {x:0,z:-0.2};
+  cheeseHeld = false;
+  private rubbed = 0;
+  private clock = 0;
+  private readonly fell:number[] = [];
+  /** 1 for a pinch that has just left the grater, 0 once it lies on the dish. */
+  falling(pinch:number){return Math.max(0,1-(this.clock-(this.fell[pinch]??-1))/GRATER.fall)}
+  /** Moves the cheese. True when some of it was grated off. */
+  holdCheese(x:number,z:number){
+    if(this.phase!=='grate'||this.locked)return false;
+    const from=this.cheese, on=(p:Point)=>Math.abs(p.x)<=GRATER.face.x&&Math.abs(p.z)<=GRATER.face.z;
+    this.cheese={x:Math.max(-1.1,Math.min(1.1,x)),z:Math.max(-0.95,Math.min(0.95,z))};
+    if(this.cheeseHeld&&on(from)&&on(this.cheese))this.rubbed+=Math.hypot(this.cheese.x-from.x,this.cheese.z-from.z);
+    this.cheeseHeld=true;
+    let off=false;
+    for(;this.rubbed>=GRATER.rub;this.rubbed-=GRATER.rub)off=this.pinch()||off;
+    return off;
+  }
+  /** One pinch of cheese. They land all over the dish, each where the last ones have not. */
+  private pinch(){
+    const pts=this.strokes.grate??=[], n=pts.length;
+    if(n>=PINCHES)return false;
+    const r=1.12*Math.sqrt((n*0.618+0.35)%1), at={x:Math.sin(n*2.4)*r,z:Math.cos(n*2.4)*r};
+    pts.push({a:at,b:at});
+    this.fell.push(this.clock);
+    this.count=pts.length;
+    this.pulse=1;
+    return true;
+  }
+  /** What is carried tips further the nearer it comes to the middle, and runs only while it is held there. */
+  private flow(seconds:number){
+    const flow=this.drag?Math.max(0,1-Math.abs(this.drag.x)/1.48):0;
+    this.tilt+=(flow-this.tilt)*Math.min(1,seconds*9);
+    if(this.drag&&this.tilt>0.55){
+      this.milk=Math.min(1,this.milk+seconds*this.tilt/1.5);
+      if(this.milk>=1){this.transition=0.55;this.drag=null;}
+    }
+    if(this.tipping)this.count=this.milk;
+  }
   private advanceMeal(){
-    this.heating=false;
-    this.pulse=this.elapsed=0;
+    this.heating=this.lifted=this.raised=this.cheeseHeld=false;
+    this.pulse=this.elapsed=this.milk=this.tilt=0;
+    this.drag=null;
     if(this.index+1===STEPS[this.dish].length)this.ready=true;
     else {this.index++;this.count=0;}
   }
   private prepare(at?:Stroke){
     if(cookingHeat(this.phase)){
       if(this.waiting)return false;
-      if(this.heating)this.advanceMeal();
+      if(this.lifted)return false;
+      if(this.heating&&this.phase==='boil'){this.heating=false;this.lifted=true;this.elapsed=0}
+      else if(this.heating)this.advanceMeal();
       else {this.heating=true;this.elapsed=this.heat=0}
       return true;
     }
+    if(this.tipping){
+      this.drag={side:0,x:0,lift:1};
+      return true;
+    }
+    if(this.phase==='grate'){
+      // Space rubs the cheese once along the grater.
+      if(this.cheeseHeld)return false;
+      this.cheese={x:0,z:this.cheese.z>0?-0.4:0.4};
+      return this.pinch();
+    }
     const pts=this.strokes[this.phase]??=[];
-    if((this.tipping||this.phase==='egg'||this.phase==='eggs')&&pts.length>=this.target)return false;
+    if(this.phase==='egg'||this.phase==='eggs'){
+      if(pts.length>=this.target||this.raised&&this.rising<1)return false;
+      if(!this.raised){
+        this.raised=true;
+        this.rising=0;
+        return true;
+      }
+      this.raised=false;
+    }
     const garnish=this.phase==='pipe'||this.phase==='decorate';
     const angle=garnish?TAU*pts.length/this.target:2.4*pts.length;
     const r=garnish?(this.phase==='pipe'?1.08:.58):1.3*Math.sqrt((pts.length%10+1)/11);
     const x=this.slicingMeal && pts.length<this.target
       ? 1.35*(2*(pts.length+1)/(this.target+1)-1) : Math.sin(angle)*r;
     const z=this.slicingMeal?0:Math.cos(angle)*r;
-    const stroke=at??(this.phase==='slice'
+    const stroke=this.phase==='noodle' ? lengthwise(at?at.b.x:x) : at??(this.phase==='slice'
       ? {a:{x:-Math.cos(angle),z:-Math.sin(angle)},b:{x:Math.cos(angle),z:Math.sin(angle)}}
       : {a:{x,z:z-.95},b:{x,z:this.slicingMeal?z+.95:z}});
     if(this.slicingMeal && Math.hypot(stroke.a.x-stroke.b.x,stroke.a.z-stroke.b.z)<.25)return false;
-    // Keep a bounded set of marks even if a pointer is held for minutes.
-    if(pts.length>=96)pts.shift();
+    // A bounded set of marks, even if a pointer is held for minutes. Things that were put or cut keep their place,
+    // so those steps stop; the others forget their oldest stroke.
+    if(pts.length>=MOST_STROKES){
+      if(this.slicingMeal||garnish||this.phase==='layer')return false;
+      pts.shift();
+    }
     pts.push(stroke);
-    this.count=pts.length;
+    this.count++;
     this.cursor=stroke.b;
     this.pulse=1;
     return true;
@@ -373,20 +463,23 @@ export class Cooking {
 
   tick(seconds: number) {
     this.elapsed += seconds;
-    this.pulse = Math.max(0, this.pulse - seconds * 3);
+    const slow = this.phase === 'egg' || this.phase === 'eggs' ? 1.4 : this.phase === 'noodle' ? 2.4 : 3;
+    this.pulse = Math.max(0, this.pulse - seconds * slow);
     if(this.feast){
+      this.clock+=seconds;
+      if(this.raised)this.rising=Math.min(1,this.rising+seconds/EGG_RISE);
+      if(this.phase==='grate'&&!this.cheeseHeld){
+        // Let go beside the grater, it goes back onto it.
+        const {face}=GRATER, k=Math.min(1,seconds*10), into=(v:number,most:number)=>v+(Math.max(-most,Math.min(most,v))-v)*k;
+        this.cheese={x:into(this.cheese.x,face.x*0.6),z:into(this.cheese.z,face.z*0.7)};
+      }
+      if(this.tipping)this.flow(seconds);
+      if(this.transition>0&&(this.transition-=seconds)<=0){this.transition=0;this.advanceMeal();}
       if(this.heating&&!this.waiting)this.heat=Math.min(1,this.heat+seconds*.16);
       return;
     }
     if (this.seasoning) this.season(seconds);
-    if (this.phase === 'pour') {
-      const flow = this.drag ? Math.max(0,1-Math.abs(this.drag.x)/1.48) : 0;
-      this.tilt += (flow - this.tilt)*Math.min(1,seconds*9);
-      if (this.drag && this.tilt > 0.55) {
-        this.milk = Math.min(1,this.milk+seconds*this.tilt/1.5);
-        if (this.milk >= 1) { this.transition = 0.55; this.drag = null; }
-      }
-    }
+    if (this.phase === 'pour') this.flow(seconds);
     if (this.pouring >= 0 && this.progress === 1) {
       this.poured[this.pouring] = true;
       this.pouring = -1;
@@ -502,6 +595,7 @@ export class Cooking {
     this.last = null;
     this.guide = null;
     this.drag = null;
+    this.cheeseHeld = false;
     this.releaseShaker();
   }
 }

@@ -1,8 +1,9 @@
 /** What the five feast dishes share: one way to shade food, marks painted onto it, and small shapes. */
 import * as THREE from 'three';
 import type { KitchenKit } from './kitchenGrill';
+import { hash2 } from './fieldTiles';
 import { clamp01, smoothstep } from './kitchenScene';
-import type { Cooking, Step, Stroke } from './restaurantGame';
+import { GRATER, PINCHES, TAU, type Cooking, type Step, type Stroke } from './restaurantGame';
 
 export interface MealKit extends KitchenKit {
   /** Tiling noise: R soft creases, G broad drift. */
@@ -22,6 +23,8 @@ export interface MealView {
   /** Browning, 0 raw to 1 done, then burning, 0 to 1. */
   cook: number;
   burn: number;
+  /** Height of the worktop, where a jug stands, in the dish's own space. */
+  ground: number;
   x: number;
   z: number;
   time: number;
@@ -249,6 +252,25 @@ export const basil = (t: number) => 0.33 * Math.sin(Math.PI * t ** 0.8) ** 0.8;
 export function shredShape() {
   const line = new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.05, 0.08], [0.15, 0.04, 0.06], [0.5, 0, -0.08]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
   return new THREE.TubeGeometry(line, 8, 0.1, 6).scale(1, 0.7, 1);
+}
+/** Shreds in each pinch, and the most of them there can be. */
+const EACH = 5;
+export const SHREDS = PINCHES * EACH;
+/**
+ * Grated cheese, pinch by pinch. Each shred has one place and one turn for good, however much follows.
+ * `top` is the height it lies at, `reach` how far out cheese may land and `left` what has not melted or been stirred in.
+ */
+export function grated(to: Scatter, s: Cooking, marks: readonly Stroke[], left: number, reach: number, top: (x: number, z: number) => number, size: readonly [number, number, number]) {
+  to.clear();
+  if (left <= 0.02) return;
+  marks.forEach(({ b }, i) => {
+    const k = Math.max(1, Math.hypot(b.x, b.z) / reach), up = s.falling(i), high = up * (2 - up);
+    for (let j = 0; j < EACH; j++) {
+      const r = (m: number) => hash2(i * 9 + j, m, 751) - 0.5, x = b.x / k + r(1) * 0.46, z = b.z / k + r(3) * 0.46;
+      // It leaves the grater in the middle and spreads as it falls.
+      to.put(x * (1 - 0.7 * up), top(x, z) + 0.05 * (r(2) + 0.5) + 0.0008 * i + high * (GRATER.y - BOARD - 0.45), z * (1 - 0.7 * up), size, r(4) * 0.8 + up * 5, r(5) * TAU, r(6) * 0.8);
+    }
+  });
 }
 /** Cheese that is falling as shreds and melts as it cooks: 0 to 1. */
 export const melted = (cook: number) => smoothstep(0.15, 0.85, cook);

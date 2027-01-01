@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { BookOpen, Check, ChevronLeft } from 'lucide-react';
 import { FOOD_STACK, LIFE_MATERIALS, RESTAURANT_RECIPES, dishCost, fillPicks, type CharacterProfile, type IngredientPicks } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
-import { Cooking, cookingHeat, directions, GOLD, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
+import { Cooking, cookingHeat, directions, EGG_SEATS, GOLD, lengthwise, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
 import { RestaurantScene } from '../game/restaurantScene';
 import { DraggableModalShell } from './DraggableModalShell';
 import { DishIcon } from './DishIcon';
@@ -34,6 +34,8 @@ const sources = {
 type Mode = 'menu' | 'cook' | 'done';
 /** What to do right now, where it differs from the step's own hint. */
 function advice(s: Cooking): string | null {
+  if (s.lifted) return '솥을 불에서 내렸어요. 다음을 누르세요.';
+  if (s.raised) return '한 번 더 누르면 깨져요.';
   if(s.feast) return s.heating && s.burn ? '타고 있어요!' : null;
   if (s.phase==='bake' && s.burn>0) return '빵이 타고 있어요! 꺼내 주세요.';
   if (s.phase==='grill') {
@@ -49,6 +51,7 @@ function advice(s: Cooking): string | null {
 /** How far along the step is, for steps that can be counted. */
 function tally(s: Cooking): string {
   const target = directions[s.phase][2];
+  if (s.tipping) return Math.floor(s.milk*100)+'%';
   if(s.feast&&s.count>=target)return s.slicingMeal?s.count+'회':'완료';
   if (s.scraping) return Math.floor(s.scraped*100)+'%';
   if (s.cutting) return (s.phase==='clean' ? '칼집 ' : '')+s.count+'회';
@@ -56,7 +59,7 @@ function tally(s: Cooking): string {
   if (s.phase==='grill') return s.side ? '뒷면' : s.heating ? '앞면' : '';
   return target > 1 ? Math.floor(s.count)+'/'+target : '';
 }
-const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, (s.phase==='bake' || s.phase==='grill') && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10),Math.floor(s.scraped*50),s.scaled,s.side].join('/');
+const snapshot = (s: Cooking) => [s.index, Math.floor(s.count*8), s.ready, (s.phase==='bake' || s.phase==='grill') && s.burn>0, s.missed, s.heating,s.waiting,s.canNext,s.pouring,Math.floor(s.milk*20),s.sprinkles,Math.floor(s.shakerTilt*10),Math.floor(s.scraped*50),s.scaled,s.side,s.raised,s.lifted].join('/');
 
 export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const [mode, setMode] = useState<Mode>('menu');
@@ -73,7 +76,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const game = useRef(new Cooking(dish.id));
   const current = useRef<Mode>('menu');
   const grip = useRef<{id: number; x: number; y: number; side: number} | null>(null);
-  /** Where the shaker was taken, measured from its foot, so it doesn't jump to the pointer. */
+  /** Where the shaker or the cheese was taken, so it doesn't jump to the pointer. */
   const shakerGrip = useRef({ x: 0, y: 0 });
   // A pick that has run out is forgotten, so it doesn't come back by itself with the next catch.
   const bag = profile.lifeMaterials;
@@ -104,10 +107,12 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   }
 
   function press(at?:Stroke) {
-    const state = game.current;
+    const state = game.current, egg = state.phase==='egg' || state.phase==='eggs';
     if (!state.press(at)) return;
     if(state.feast) {
-      audioManager.play(state.slicingMeal?'knife':state.tipping?'pour':state.heating?'oven':state.ready?'notify':'stir',.55);
+      if (egg) audioManager.play(state.raised?'stir':'thud',state.raised?.35:.5,state.raised?1.4:1.7);
+      // What is poured is heard once it runs.
+      else if (!state.tipping || state.ready) audioManager.play(state.slicingMeal?'knife':state.heating?'oven':state.ready?'notify':'stir',.55);
       return;
     }
     if (state.ready) audioManager.play('notify');
@@ -176,7 +181,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       }
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && current.current === 'cook' && !grip.current && game.current.phase !== 'pour') letGo();
+      if (e.code === 'Space' && current.current === 'cook' && !grip.current && !game.current.loading) letGo();
     };
     const blur = () => letGo();
     window.addEventListener('keydown',down);
@@ -203,13 +208,19 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     const scene = view.current;
     if (!scene || mode !== 'cook' || s.locked) return;
     const start = grip.current;
-    if(s.feast){
-      const p=scene.mealPoint(e.clientX,e.clientY);
+    if(s.feast && !s.tipping){
+      const p=scene.mealPoint(s,e.clientX,e.clientY);
       if(!p)return;
+      if(s.phase==='grate'){
+        if(start?.id===e.pointerId && s.holdCheese(p.x+shakerGrip.current.x,p.z+shakerGrip.current.y)) audioManager.play('stir',.55);
+        return;
+      }
+      // A mouse has already aimed when it is pressed; a finger aims while it is down.
+      if(s.phase==='noodle' && start && e.pointerType==='mouse')return;
       s.cursor=p;
       if(start?.id===e.pointerId && s.guide){
         s.guide.b=p;
-        if(!s.slicingMeal&&!s.tipping&&!['egg','eggs','pipe','decorate','layer','crush'].includes(s.phase)
+        if(!s.slicingMeal&&!['pipe','decorate','layer','crush'].includes(s.phase)
           && Math.hypot(p.x-s.guide.a.x,p.z-s.guide.a.z)>.31){
           press({a:s.guide.a,b:p});
           s.guide={a:p,b:p};
@@ -260,12 +271,22 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     const scene = view.current;
     if (!scene || e.target !== scene.canvas || e.button !== 0 || mode !== 'cook' || s.locked || grip.current || s.phase==='simmer' || (s.heating && (s.phase!=='grill' || s.waiting))) return;
     if(s.feast){
-      const a=scene.mealPoint(e.clientX,e.clientY);
+      const a=scene.mealPoint(s,e.clientX,e.clientY);
       if(!a||cookingHeat(s.phase))return;
-      if(s.tipping && Math.hypot(a.x+2.25,a.z)>1.5)return;
-      s.cursor=a;s.guide={a,b:a};
+      if(s.phase==='egg'||s.phase==='eggs'){
+        if(s.raised||EGG_SEATS[s.phase].some(p=>Math.hypot(a.x-p.x,a.z-p.z)<.7))press();
+        return;
+      }
+      if(s.tipping && Math.hypot(a.x+2.4,a.z)>1.4)return;
+      if(s.phase==='grate'){
+        if(Math.hypot(a.x-s.cheese.x,a.z-s.cheese.z)>.62)return;
+        shakerGrip.current={x:s.cheese.x-a.x,y:s.cheese.z-a.z};
+      }
+      s.cursor=a;
+      if(!s.tipping&&s.phase!=='grate')s.guide={a,b:a};
       grip.current={id:e.pointerId,x:e.clientX,y:e.clientY,side:0};
       e.currentTarget.setPointerCapture(e.pointerId);
+      if(s.tipping||s.phase==='grate')move(e);
       return;
     }
     const side = scene.hit(s,e.clientX,e.clientY);
@@ -294,15 +315,18 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   function up(e: PointerEvent, cancel = false) {
     if (grip.current?.id !== e.pointerId) return;
     if(s.feast){
-      if(!cancel&&s.guide){
+      if(!cancel&&s.phase==='noodle'&&s.guide){
+        move(e);
+        press(lengthwise(s.cursor.x));
+      }
+      else if(!cancel&&s.guide){
         move(e);
         const {a,b}=s.guide;
         const d=Math.hypot(b.x-a.x,b.z-a.z);
-        if(s.tipping ? d>.45 && Math.hypot(b.x,b.z)<1.5 :
-          s.slicingMeal ? Math.hypot((a.x+b.x)/2,(a.z+b.z)/2)<1.7 :
-          Math.hypot(b.x,b.z)<1.65 && (d>.1||['egg','eggs','pipe','decorate','layer','crush'].includes(s.phase)))press({a,b});
+        if(s.slicingMeal ? Math.hypot((a.x+b.x)/2,(a.z+b.z)/2)<1.7 :
+          Math.hypot(b.x,b.z)<1.65 && (d>.1||['pipe','decorate','layer','crush'].includes(s.phase)))press({a,b});
       }
-      s.guide=null;grip.current=null;
+      letGo();
       return;
     }
     if (!cancel) {
@@ -336,8 +360,8 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
               <span>{advice(s) ?? hint}</span>
             </div>
             {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>{s.seasoning && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
-            {cookingHeat(s.phase) && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
-              {s.feast ? s.heating?'꺼내기':s.phase==='roast'?'화덕에 넣기':'불에 올리기' : s.phase==='grill' ? !s.heating?'석쇠에 올리기':s.side?'꺼내기':'뒤집기' : s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
+            {cookingHeat(s.phase) && !s.lifted && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
+              {s.feast ? s.heating?s.phase==='boil'?'불에서 내리기':'꺼내기':s.phase==='roast'?'화덕에 넣기':'불에 올리기' : s.phase==='grill' ? !s.heating?'석쇠에 올리기':s.side?'꺼내기':'뒤집기' : s.phase==='bake' ? s.heating?'꺼내기':'화덕에 넣기' : s.heating?'불에서 내리기':'끓이기'}
             </button>}
             {s.heating && <div className="rt-meter">
               <span style={{left:GOLD[0]*100+'%',width:(GOLD[1]-GOLD[0])*100+'%'}}/><i ref={meter}/>

@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hash2 } from './fieldTiles';
 import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
-import { BOARD, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, melted, parsley, place, sheet, shredShape, solid, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
-import { TAU } from './restaurantGame';
+import { BOARD, MORPH, NO_STROKES, SHREDS, Scatter, foodSkin, grated, leafShape, melted, parsley, place, sheet, shredShape, solid, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
+import { POT_LIFT, TAU } from './restaurantGame';
 
 const STRANDS = 90, ALONG = 96, AROUND = 6;
 
@@ -132,7 +132,7 @@ export class PastaDish implements Meal {
     this.water = new THREE.Mesh(kit.own(new THREE.CircleGeometry(1.36, 72).rotateX(-Math.PI / 2)), kit.pbr({ color: '#dccf9c', roughness: 0.1, reflect: 0.6, transparent: true, opacity: 0.4, depthWrite: false, bumpMap: kit.grain, bumpScale: 1.4 }));
     this.pot.add(place(this.water, 0, 0.72, 0));
 
-    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e6bd62', roughness: 0.4, glow: '#241503' }), 200);
+    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e6bd62', roughness: 0.4, glow: '#241503' }), SHREDS);
     this.herbs = new Scatter(kit, leafShape(parsley), kit.pbr({ color: '#ffffff', roughness: 0.55, side: THREE.DoubleSide }), 40);
     this.crumbs = new Scatter(kit, shredShape(), kit.pbr({ color: '#efe3c4', roughness: 0.6 }), 40, false);
     this.group.add(this.plate, this.pan, this.pot, this.noodles, this.shreds.mesh, this.herbs.mesh, this.crumbs.mesh);
@@ -167,22 +167,27 @@ export class PastaDish implements Meal {
     this.pan.visible = !done && !boiling;
     place(this.plate, 0, BOARD, 0);
     place(this.pan, 0, BOARD, 0);
-    place(this.pot, 0, BOARD, 0);
+    // Off the fire, the pot is held up over it until the next step.
+    const up = s.lifted ? smoothstep(0, 1, clamp01(s.elapsed / POT_LIFT)) : 0, sway = up * 0.03 * Math.sin(v.time * 1.7);
+    place(this.pot, 0, BOARD + 0.85 * up, 0.25 * up).rotation.z = sway;
     // The closer the cuts, the finer the noodles.
     const cuts = (s.strokes.noodle ?? NO_STROKES).map(({ a, b }) => (a.x + b.x) / 2).sort((a, b) => a - b);
     const gap = v.preview || !cuts.length ? 0.4 : 2.6 / (cuts.length + 1);
     this.uniforms.uThick.value = 0.027 + 0.014 * clamp01((gap - 0.15) / 0.7);
     this.noodle.food.uCook.value = v.cook;
     this.noodle.food.uBurn.value = v.burn;
-    const milk = v.at('milk'), mixed = v.at('mix'), wound = v.at('twirl');
+    const milk = v.at('milk'), mixed = v.at('mix');
     this.uniforms.uCream.value = 0.2 * milk + 0.8 * mixed;
     this.uniforms.uWhite.value = 1 - mixed;
-    this.uniforms.uWound.value = wound;
+    this.uniforms.uWound.value = done ? 1 : 0;
     this.sauce.visible = milk > 0.02;
-    this.sauce.scale.set(0.35 + 0.65 * milk, 1 - 0.4 * wound, 0.35 + 0.65 * milk);
+    // It runs out over the bottom first, then climbs the sides; stirred, the noodles take some of it up.
+    const run = smoothstep(0, 0.3, milk), deep = 0.2 * smoothstep(0.12, 1, milk) * (1 - 0.45 * mixed), wall = (1.27 + 0.21 * clamp01((deep + 0.03) / 0.32)) / 1.31;
+    this.sauce.position.y = 0.065 + deep;
+    this.sauce.scale.set(wall * (0.3 + 0.7 * run), 1, wall * (0.3 + 0.7 * run));
     const n = this.noodles;
-    place(n, 0, BOARD + (done ? 0.075 : boiling ? 0.42 + 0.06 * Math.sin(v.time * 5) * (s.heating ? 1 : 0) : 0.09), 0);
-    n.rotation.y = done ? 0 : (phase === 'mix' || phase === 'twirl' ? (s.count - s.pulse) * 0.5 : 0) + (boiling && s.heating ? v.time * 0.4 : 0);
+    place(n, 0, BOARD + (done ? 0.075 : boiling ? 0.42 + 0.06 * Math.sin(v.time * 5) * (s.heating ? 1 : 0) + 0.85 * up : 0.09), 0.25 * up);
+    n.rotation.y = done ? 0 : (phase === 'mix' ? (s.count - s.pulse) * 0.5 : 0) + (boiling && s.heating ? v.time * 0.4 : 0);
     n.scale.set(1.06, 1, 1.06);
     if (boiling) {
       this.water.position.y = 0.74 + 0.012 * Math.sin(v.time * 6) * (s.heating ? 1 : 0);
@@ -191,16 +196,9 @@ export class PastaDish implements Meal {
       this.water.material.opacity = (0.36 + 0.24 * v.cook) * (1 - 0.85 * v.burn);
     }
     // Shreds lie where they fell until they are stirred in.
-    this.shreds.clear();
-    const left = 1 - melted(mixed * 1.2), marks = s.strokes.grate ?? NO_STROKES;
-    this.shreds.mesh.visible = !done && left > 0.02;
-    if (this.shreds.mesh.visible) marks.forEach(({ b }, i) => {
-      const k = Math.max(1, Math.hypot(b.x, b.z) / 1.05);
-      for (let j = 0; j < (marks.length > 40 ? 2 : 5); j++) {
-        const r = (m: number) => hash2(i * 9 + j, m, 751) - 0.5, young = i === marks.length - 1 ? s.pulse : 0;
-        this.shreds.put(b.x / k + r(1) * 0.42, BOARD + 0.4 + 0.06 * r(2) + young * 0.7, b.z / k + r(3) * 0.42, 0.2 * left, r(4), r(5) * TAU, r(6));
-      }
-    });
+    const left = 1 - melted(mixed * 1.2);
+    this.shreds.mesh.visible = !done && !boiling;
+    grated(this.shreds, s, s.strokes.grate ?? NO_STROKES, this.shreds.mesh.visible ? left : 0, 1.05, () => BOARD + 0.3, [0.2 * left, 0.2 * left, 0.2 * left]);
   }
 }
 

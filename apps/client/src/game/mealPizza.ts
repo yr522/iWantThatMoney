@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { hash2 } from './fieldTiles';
 import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
-import { BOARD, FIELD, Field, MORPH, NO_STROKES, Scatter, basil, foodSkin, heap, leafShape, melted, morph, place, sheet, shredShape, solid, spot, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
+import { BOARD, SHREDS, grated, FIELD, Field, MORPH, NO_STROKES, Scatter, basil, foodSkin, heap, leafShape, melted, morph, place, sheet, shredShape, solid, spot, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { SAUCE } from './mealPrep';
 import { TAU } from './restaurantGame';
 
@@ -99,7 +99,7 @@ float cheeseAt(vec2 p) {
   food *= 0.7 + 0.3 * smoothstep(0.0, 0.05, vRise);`,
     });
     const pizza = new THREE.Mesh(kit.own(morph(base(false), base(true))), this.skin);
-    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#ece0bd', roughness: 0.4, glow: '#1c1608' }), 260);
+    this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#ece0bd', roughness: 0.4, glow: '#1c1608' }), SHREDS);
     this.leaves = new Scatter(kit, leafShape(basil, 0.3, 0.45), kit.pbr({ color: '#ffffff', roughness: 0.34, reflect: 0.5, side: THREE.DoubleSide }), 8);
     this.group.add(place(pizza, 0, 0, 0), this.shreds.mesh, this.leaves.mesh);
     solid(this.group);
@@ -121,15 +121,8 @@ float cheeseAt(vec2 p) {
     // What the ladle missed runs together once it moves on.
     this.uniforms.uSauce.value = phase === 'spread' ? 0 : v.at('spread');
     this.uniforms.uMelt.value = melted(v.cook);
-    this.shreds.clear();
-    const left = 1 - smoothstep(0.1, 0.62, v.cook);
-    if (!v.preview && left > 0.02) marks.forEach(({ b }, i) => {
-      const k = Math.max(1, Math.hypot(b.x, b.z) / 0.98), many = marks.length > 30 ? 2 : 7, young = phase === 'grate' && i === marks.length - 1 ? s.pulse : 0;
-      for (let j = 0; j < many; j++) {
-        const r = (m: number) => hash2(i * 11 + j, m, 811) - 0.5;
-        this.shreds.put(b.x / k + r(1) * 0.44, 0.085 + 0.05 * (r(2) + 0.5) + young * 0.8, b.z / k + r(3) * 0.44, [0.23 * (0.5 + 0.5 * left), 0.23 * left, 0.23 * (0.5 + 0.5 * left)], r(4) * 0.7, r(5) * TAU, r(6) * 0.7);
-      }
-    });
+    const left = 1 - smoothstep(0.1, 0.62, v.cook), wide = 0.23 * (0.5 + 0.5 * left);
+    grated(this.shreds, s, marks, v.preview ? 0 : left, 0.98, () => 0.085, [wide, 0.23 * left, wide]);
     // Fresh basil goes on when it is out of the oven.
     this.leaves.clear();
     const on = phase === 'slice' ? clamp01(s.elapsed * 2.4) : phase === 'served' ? 1 : 0;

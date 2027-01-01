@@ -5,7 +5,7 @@ import {
   questsOfPeriod, rolloverQuestState, FIELD_MAPS, castSpot, rollFishingCatch, PRODUCE_PRICES,
   petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS,
 } from '@moratorium/shared';
-import { Cooking, cookingHeat, FEAST, type DishId } from '../src/game/restaurantGame.ts';
+import { Cooking, cookingHeat, FEAST, GRATER, PINCHES, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
 
 test('KST rollover, active claims only, weekly continuity and stable player draws', () => {
   const now = Date.parse('2027-01-01T14:59:59Z');
@@ -72,22 +72,111 @@ test('new crops, both mushroom varieties and prepared foods have feeding values'
     assert.equal(petFoodOf(id)?.fullness, 50);
   }
 });
+const wait = (cook: Cooking, seconds: number) => { for (let t = 0; t < seconds; t += 0.05) cook.tick(0.05); };
+/** Does one step with presses alone, as Space and Enter do. */
+function byKeys(cook: Cooking) {
+  const { phase, index } = cook;
+  if (cookingHeat(phase)) {
+    cook.press();
+    assert.equal(cook.press(), false);
+    wait(cook, 5);
+    assert.ok(cook.heat > 0.58 && cook.heat < 0.88);
+    cook.press();
+  } else if (cook.tipping) {
+    cook.press();
+    wait(cook, 4);
+  } else if (phase === 'egg' || phase === 'eggs') {
+    for (let n = 0; n < cook.target; n++) { cook.press(); wait(cook, 0.6); cook.press(); }
+  } else for (let n = 0; n < cook.target; n++) assert.ok(cook.press());
+  if (cook.index === index && !cook.ready) {
+    wait(cook, POT_LIFT);
+    assert.ok(cook.canNext);
+    cook.next();
+  }
+}
+const upTo = (id: DishId, step: Step) => {
+  const cook = new Cooking(id);
+  while (cook.phase !== step) byKeys(cook);
+  return cook;
+};
 for (const id of Object.keys(FEAST) as DishId[]) test(id + ' can be completed without a pointer and keeps no strokes next time', () => {
   const cook = new Cooking(id);
   for (let k = 0; k < 12 && !cook.ready; k++) {
     assert.ok(!cook.canNext);
-    if (cookingHeat(cook.phase)) {
-      cook.press(); assert.equal(cook.press(), false);
-      for (let t = 0; t < 50; t++)cook.tick(.1);
-      assert.ok(cook.heat > .58 && cook.heat < .88);
-      cook.press();
-    } else {
-      for (let n = 0; n < cook.target; n++)assert.ok(cook.press());
-      assert.ok(cook.canNext);
-      cook.next();
-    }
+    byKeys(cook);
   }
   assert.ok(cook.ready);
   assert.equal(cook.press(), false);
   assert.deepEqual(new Cooking(id).strokes, {});
+});
+test('an egg is taken up first and breaks on the second press', () => {
+  const cook = new Cooking('food_pasta');
+  assert.ok(cook.press());
+  assert.equal(cook.count, 0);
+  assert.equal(cook.press(), false, 'it is still rising');
+  wait(cook, 0.6);
+  assert.equal(cook.hover, 1);
+  assert.ok(cook.press());
+  assert.equal(cook.count, 1);
+  assert.ok(cook.canNext);
+  assert.equal(cook.press(), false);
+});
+test('the noodle knife cuts straight from edge to edge wherever the pointer went', () => {
+  const cook = upTo('food_pasta', 'noodle');
+  cook.press({ a: { x: -0.4, z: 0.1 }, b: { x: 0.3, z: 0.2 } });
+  const [{ a, b }] = cook.strokes.noodle!;
+  assert.equal(a.x, 0.3);
+  assert.equal(b.x, 0.3);
+  assert.ok(a.z < -1.6 && b.z > 1.6);
+});
+test('the pot is lifted off the fire before the next step can start', () => {
+  const cook = upTo('food_pasta', 'boil');
+  cook.press(); wait(cook, 5); cook.press();
+  assert.ok(cook.lifted && !cook.heating);
+  assert.equal(cook.phase, 'boil');
+  assert.ok(!cook.canNext);
+  const { heat } = cook;
+  wait(cook, POT_LIFT + 0.1);
+  assert.equal(cook.heat, heat, 'it stops cooking');
+  cook.next();
+  assert.equal(cook.phase, 'milk');
+});
+test('milk runs only while the jug is held over the pan, and tips by degrees', () => {
+  const cook = upTo('food_pasta', 'milk');
+  cook.drag = { side: 0, x: -1.2, lift: 1 };
+  wait(cook, 1);
+  assert.ok(cook.tilt > 0.1 && cook.tilt < 0.3);
+  assert.equal(cook.milk, 0);
+  cook.drag = { side: 0, x: 0, lift: 1 };
+  wait(cook, 0.8);
+  const some = cook.milk;
+  assert.ok(some > 0.2 && some < 0.8);
+  cook.release();
+  wait(cook, 1);
+  assert.equal(cook.milk, some);
+  cook.drag = { side: 0, x: 0, lift: 1 };
+  wait(cook, 2);
+  assert.equal(cook.phase, 'grate');
+});
+test('grated cheese never moves or disappears, however long it is rubbed', () => {
+  for (const id of ['food_pasta', 'food_pizza', 'food_gratin'] as const) {
+    const cook = upTo(id, 'grate');
+    cook.holdCheese(0, 0);
+    cook.holdCheese(1, 0);
+    cook.holdCheese(1, 0.9);
+    assert.equal(cook.count, 0, 'beside the grater nothing comes off');
+    cook.holdCheese(0, 0);
+    let first = '';
+    for (let n = 0; n < 400; n++) {
+      cook.holdCheese(0, n % 2 ? 0.5 : -0.5);
+      cook.tick(0.02);
+      if (cook.count >= 20) first ||= JSON.stringify(cook.strokes.grate!.slice(0, 20));
+    }
+    assert.equal(cook.count, PINCHES);
+    assert.equal(JSON.stringify(cook.strokes.grate!.slice(0, 20)), first);
+    cook.release();
+    wait(cook, 1);
+    assert.equal(cook.falling(PINCHES - 1), 0);
+    assert.ok(Math.abs(cook.cheese.z) <= GRATER.face.z);
+  }
 });

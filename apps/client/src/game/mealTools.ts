@@ -2,16 +2,17 @@
 import * as THREE from 'three';
 import { mixInto, rampInto, rgb, smoothFbm2D, smoothTexture, smoothstep } from './kitchenScene';
 import { BOARD, place, solid, type MealKit, type MealView } from './mealKit';
-import type { Step } from './restaurantGame';
+import { knifeAt } from './mealPrep';
+import { GRATER, PINCHES, lengthwise, type Step } from './restaurantGame';
 
-type Tool = 'pin' | 'whisk' | 'pestle' | 'knife' | 'grater' | 'spatula' | 'turner' | 'bag' | 'fork' | 'spoon' | 'butter';
+type Tool = 'pin' | 'whisk' | 'pestle' | 'knife' | 'grater' | 'spatula' | 'turner' | 'bag' | 'spoon' | 'butter';
 const TOOL: Partial<Record<Step, Tool>> = {
-  roll: 'pin', whisk: 'whisk', cream: 'whisk', crush: 'pestle', grate: 'grater', spread: 'spoon', mix: 'spoon', twirl: 'fork',
+  roll: 'pin', whisk: 'whisk', cream: 'whisk', crush: 'pestle', grate: 'grater', spread: 'spoon', mix: 'spoon',
   ice: 'spatula', fold: 'turner', pipe: 'bag', noodle: 'knife', tomatoes: 'knife', potatoes: 'knife', caps: 'knife', berries: 'knife', slice: 'knife',
 };
 /** Height a tool works at. */
 const WORK: Partial<Record<Step, number>> = {
-  whisk: 0.62, cream: 0.68, crush: 0.62, spread: 0.36, mix: 0.6, twirl: 0.55, ice: 1.22, fold: 0.42, pipe: 1.3,
+  whisk: 0.62, cream: 0.68, crush: 0.62, spread: 0.36, mix: 0.6, ice: 1.22, fold: 0.42, pipe: 1.3,
 };
 
 export class MealTools {
@@ -23,6 +24,8 @@ export class MealTools {
   private readonly stream: THREE.Mesh;
   private readonly cheese: THREE.Mesh;
   private readonly guide: THREE.Line;
+  /** Where the noodle knife will cut. */
+  private readonly aim: THREE.Mesh;
 
   constructor(kit: MealKit, basin: THREE.Object3D) {
     const tones = ['#8a552c', '#a0673a', '#b17a48', '#c08c58'].map(rgb);
@@ -132,12 +135,8 @@ export class MealTools {
       place(kit.ring(0.115, 0.03, kit.pbr({ color: '#a0522d', roughness: 0.7 })), 0, 1.2, 0));
     bag.children[2].rotation.x = Math.PI / 2;
 
-    const fork = new THREE.Group();
-    for (const x of [-0.09, 0, 0.09]) fork.add(place(rod(0.4, 0.012, 0.026), x, 0.2, 0));
-    fork.add(place(new THREE.Mesh(kit.own(new THREE.SphereGeometry(0.13, 18, 12).scale(1, 0.55, 0.32)), wood), 0, 0.43, 0), place(rod(1.3, 0.045, 0.06), 0, 1.08, 0));
-
     const spoon = kit.spoon();
-    this.tools = { pin, whisk, pestle, knife, grater, spatula, turner, bag, fork, spoon };
+    this.tools = { pin, whisk, pestle, knife, grater, spatula, turner, bag, spoon };
     this.group.add(...Object.values(this.tools));
     this.jug = kit.jug();
     this.pourSkin = kit.pbr({ color: '#e8b43c', roughness: 0.2, reflect: 0.5 });
@@ -151,9 +150,13 @@ export class MealTools {
     this.guide.frustumCulled = false;
     this.guide.renderOrder = 12;
     this.group.add(this.guide);
+    this.aim = new THREE.Mesh(kit.own(new THREE.PlaneGeometry(0.026, 1).rotateX(-Math.PI / 2)), kit.own(new THREE.MeshBasicMaterial({ color: '#d8432a', transparent: true, opacity: 0.85, depthTest: false })));
+    this.aim.renderOrder = 12;
+    this.group.add(this.aim);
+    grater.scale.setScalar(GRATER.size);
   }
 
-  show({ s, phase, x, z, time }: MealView) {
+  show({ s, phase, x, z, time, ground }: MealView) {
     const tool = phase === 'served' ? undefined : TOOL[phase];
     for (const [name, o] of Object.entries(this.tools)) o.visible = name === tool;
     const busy = Math.sin(Math.PI * s.pulse), y = BOARD + (phase === 'served' ? 0 : WORK[phase] ?? 0.4);
@@ -165,26 +168,35 @@ export class MealTools {
       place(tools.whisk, x * 0.62, y - 0.18, z * 0.62).rotation.set(0.32, time * 3 * s.pulse, -0.34);
     } else if (tool === 'pestle') {
       place(tools.pestle, x * 0.6, y + 0.42 - 0.5 * busy, z * 0.6).rotation.set(0.14, 0, -0.16);
+    } else if (phase === 'noodle') {
+      // It always stands straight. At rest its tip is at the far edge of the dough; a press draws it through to the near one.
+      const at = lengthwise(s.pulse ? s.strokes.noodle!.at(-1)!.a.x : x).a.x, down = smoothstep(0, 0.12, s.pulse) * smoothstep(0, 0.1, 1 - s.pulse);
+      place(tools.knife, at, BOARD + 0.42 - 0.38 * down, (s.pulse ? knifeAt(s.pulse) : -1.6) + 0.62 * (1 - down)).rotation.set(0, 0, 0);
     } else if (tool === 'knife') {
       const q = s.guide, turn = q ? Math.atan2(q.a.x - x, q.a.z - z) : 0;
       const yaw = turn > Math.PI / 2 ? turn - Math.PI : turn < -Math.PI / 2 ? turn + Math.PI : turn;
       place(tools.knife, x, BOARD + 0.95 - 0.86 * busy, z).rotation.set(0.1 * (1 - busy), yaw, 0, 'YXZ');
     } else if (tool === 'grater') {
-      place(tools.grater, x, 1.32, z).rotation.set(0.42, 0, 0);
-      place(this.cheese, 0, 0.17, -0.18 + 0.36 * busy);
+      // Only the cheese moves. It gets smaller as it is used up.
+      place(tools.grater, 0, GRATER.y, GRATER.z).rotation.set(0.3, 0, 0);
+      const left = 1 - 0.62 * Math.min(1, s.count / PINCHES);
+      place(this.cheese, s.cheese.x, 0.15, s.cheese.z).scale.set(0.7 + 0.3 * left, left, 0.7 + 0.3 * left);
     } else if (tool === 'spatula' || tool === 'turner') {
       const o = tools[tool];
       place(o, x, y, z).rotation.set(tool === 'turner' ? 0.12 : 0.06, 0.25, 0);
     } else if (tool === 'bag') {
       place(tools.bag, x, y + 0.14 - 0.08 * busy, z).rotation.set(0.12, 0, -0.14);
       tools.bag.scale.set(1 - 0.09 * busy, 1, 1 - 0.09 * busy);
-    } else if (tool === 'fork') {
-      place(tools.fork, x * 0.4, y - 0.1, z * 0.4).rotation.set(0.12, s.count * 1.3 + (1 - s.pulse), -0.1, 'YXZ');
     } else if (tool === 'spoon') {
       place(tools.spoon, x, y - 0.3, z).rotation.set(0.5, 0, -0.38);
     }
-    this.pour(s, phase, x, z);
-    this.guide.visible = !!s.guide && !!s.slicingMeal;
+    this.pour(s, phase, ground);
+    this.aim.visible = phase === 'noodle' && !s.pulse;
+    if (this.aim.visible) {
+      const at = lengthwise(x).a.x, half = Math.sqrt(Math.max(0, 1.55 ** 2 - at ** 2)) + 0.14;
+      place(this.aim, at, BOARD + 0.13, 0).scale.z = half * 2;
+    }
+    this.guide.visible = !!s.guide && s.slicingMeal && phase !== 'noodle';
     if (this.guide.visible) {
       const at = this.guide.geometry.attributes.position, { a, b } = s.guide!;
       at.setXYZ(0, a.x, 0.82, a.z);
@@ -193,25 +205,25 @@ export class MealTools {
     }
   }
 
-  /** The jug, or the bowl, comes over the middle and tips. */
-  private pour(s: MealView['s'], phase: MealView['phase'], x: number, z: number) {
+  /** The jug, or the bowl, is carried over the dish and tips further the nearer it comes, as the jug does for the bread. */
+  private pour(s: MealView['s'], phase: MealView['phase'], ground: number) {
     const tipping = phase !== 'served' && s.tipping, milk = phase === 'milk';
     this.jug.visible = tipping && milk;
     this.basin.visible = tipping && !milk;
     this.stream.visible = false;
     if (!tipping) return;
-    const held = !!s.guide, over = held && Math.hypot(x, z) < 1.5, lean = over ? 1 : held ? 0 : Math.min(1, s.pulse * 1.6);
-    // Let go, it stays over the dish while it empties, then swings back.
-    const u = held ? Math.min(0, x) - 0.75 * lean : -2.25 + 1.5 * lean, v = held ? z : 0;
-    const tilt = lean * 1.2;
     this.pourSkin.color.set(milk ? '#fff6e0' : phase === 'pan' ? '#eaa92c' : '#edcb7c');
-    const o = milk ? this.jug : this.basin, up = milk ? 0.62 : 0.72, reach = milk ? 0.54 : 0.69, tall = milk ? 1.3 : 0.36;
-    // It turns about its middle.
-    place(o, u - up * Math.sin(tilt) * 0.6, (held || lean ? 1.15 : BOARD) + up * (1 - Math.cos(tilt)), v).rotation.z = -tilt;
-    if (lean < 0.6) return;
-    const lipX = o.position.x + reach * Math.cos(tilt) + tall * Math.sin(tilt), lipY = o.position.y - reach * Math.sin(tilt) + tall * Math.cos(tilt), foot = 0.5;
-    this.stream.visible = lipY > foot;
-    this.stream.scale.set(1, Math.max(0.01, lipY - foot), 1);
-    place(this.stream, lipX, (lipY + foot) / 2, v);
+    // Height it turns about, how far out and how high its lip is, and how far it backs off so the stream falls in the middle.
+    const o = milk ? this.jug : this.basin, [up, reach, tall, back] = milk ? [0.65, 0.54, 1.3, 0.73] : [0.3, 0.83, 0.477, 0.4];
+    const angle = s.tilt * 1.29, sin = Math.sin(angle), cos = Math.cos(angle), lift = s.drag?.lift ?? 0;
+    const x = (s.drag ? s.drag.x - back * s.tilt : -2.4) - up * sin, y = ground + up + lift * 1.23 - up * cos;
+    place(o, x, y, 0).rotation.z = -angle;
+    // What is left in the bowl sinks as it empties.
+    if (!milk) place(this.basin.children[1], 0, 0.42 - 0.26 * s.milk, 0).scale.setScalar(1 - 0.35 * s.milk);
+    if (!s.drag || s.tilt <= 0.55) return;
+    const lip = y + tall * cos - reach * sin, foot = BOARD + 0.07;
+    this.stream.visible = lip > foot;
+    this.stream.scale.set(1, lip - foot, 1);
+    place(this.stream, x + reach * cos + tall * sin, (lip + foot) / 2, 0);
   }
 }

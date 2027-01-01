@@ -184,7 +184,7 @@ test('partial pour resumes, then knead, score and retrieve the loaf',()=>{
   assert.ok(Math.abs(s.heat-0.6125)<1e-6);
   assert.equal(s.burn,0);
   assert.ok(s.press() && s.ready);
-  assert.equal(s.bakeResult,'노릇하게 잘 구워졌어요!');
+  assert.equal(s.bakeResult,'노릇하게 익음');
 });
 
 test('oven holds at full char until removal and preserves the chosen result',()=>{
@@ -428,10 +428,10 @@ test('each side tells how it came out',()=>{
     s.press();
     return s.bakeResult;
   };
-  assert.equal(cook(0.7,0.7),'앞뒤로 노릇노릇하게 잘 구워졌어요!');
-  assert.equal(cook(0.3,0.7),'한쪽이 아직 덜 익었어요.');
-  assert.equal(cook(0.2,0.3),'앞뒤가 모두 아직 덜 익었어요.');
-  assert.equal(cook(0.7,0.94),'한쪽이 조금 탔어요.');
-  assert.equal(cook(2,0.7),'한쪽이 새까맣게 탔어요!');
-  assert.equal(cook(2,2),'앞뒤가 모두 새까맣게 탔어요!');
+  assert.equal(cook(0.7,0.7),'앞뒤로 노릇하게 익음');
+  assert.equal(cook(0.3,0.7),'한쪽 덜 익음');
+  assert.equal(cook(0.2,0.3),'앞뒤 모두 덜 익음');
+  assert.equal(cook(0.7,0.94),'한쪽 조금 탐');
+  assert.equal(cook(2,0.7),'한쪽 새까맣게 탐');
+  assert.equal(cook(2,2),'앞뒤 모두 새까맣게 탐');
 });

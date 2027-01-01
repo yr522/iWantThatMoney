@@ -30,9 +30,9 @@ export class OmeletDish implements Meal {
   private folded = -1;
 
   constructor(kit: MealKit) {
-    const iron = kit.pbr({ color: '#45434d', metalness: 0.5, roughness: 0.42, reflect: 0.65, side: THREE.DoubleSide });
+    const iron = kit.pbr({ color: '#66626c', metalness: 0.85, roughness: 0.3, reflect: 0.9, gloss: 0, side: THREE.DoubleSide });
     this.pan.add(kit.turned([[0, 0], [1.2, 0], [1.34, 0.05], [1.54, 0.28], [1.6, 0.3], [1.6, 0.34], [1.52, 0.34], [1.31, 0.1], [1.18, 0.055], [0, 0.055]], iron, 80), panHandle(kit, 1.55, 0.28));
-    const glaze = kit.pbr({ color: '#bfb8a8', roughness: 0.22, reflect: 0.5 }), green = kit.pbr({ color: '#5d7f5c', roughness: 0.26, reflect: 0.5 });
+    const glaze = kit.pbr({ color: '#c9c3b5', roughness: 0.3, reflect: 0.7, gloss: 1 }), green = kit.pbr({ color: '#4f7a50', roughness: 0.3, reflect: 0.7, gloss: 1 });
     this.plate.add(kit.turned([[0, 0], [1.05, 0], [1.2, 0.02], [1.66, 0.13], [1.76, 0.17], [1.76, 0.195], [1.7, 0.195], [1.28, 0.085], [1.12, 0.055], [0, 0.05]], glaze, 96));
     // Two green lines run round the rim.
     for (const [r, tube, y] of [[1.7, 0.024, 0.186], [1.56, 0.009, 0.153]] as const) {

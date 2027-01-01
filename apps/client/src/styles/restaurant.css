@@ -35,7 +35,6 @@
 .rt-options i { margin-left:auto; font-style:normal; font-variant-numeric:tabular-nums; }
 .rt-method { margin:auto 0 0; border-top:1px solid #c7ad89; padding-top:8px; text-align:center; font-size:13px; font-weight:700; word-break:keep-all; }
 .rt-start { position:sticky; bottom:0; z-index:1; box-shadow:0 6px 0 5px #fff7e6; width:100%; min-height:46px; font-weight:800; }
-.rt-menu .rt-help { text-align:center; line-height:1.45; word-break:keep-all; }
 .rt-back,.rt-instruction { position:absolute; color:#fff8e4; background:#392118ee; border:1px solid #e3b873; box-shadow:0 2px 6px #29160d66; border-radius:5px; }
 .rt-back { left:12px; top:12px; font-size:13px; padding:8px 11px; gap:2px; cursor:pointer; }
 .rt-instruction { pointer-events:none; left:50%; transform:translateX(-50%); top:12px; text-align:center; width:max-content; max-width:72%; padding:10px 16px; font-size:14px; line-height:1.4; word-break:keep-all; }

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mixInto, rampInto, rgb, smoothFbm2D, smoothTexture, smoothstep } from './kitchenScene';
 import { BOARD, place, solid, type MealKit, type MealView } from './mealKit';
 import { knifeAt } from './mealPrep';
-import { GRATER, PINCHES, lengthwise, type Step } from './restaurantGame';
+import { GRATER, WORN, lengthwise, type Step } from './restaurantGame';
 
 type Tool = 'pin' | 'whisk' | 'pestle' | 'knife' | 'grater' | 'spatula' | 'turner' | 'bag' | 'spoon' | 'butter';
 const TOOL: Partial<Record<Step, Tool>> = {
@@ -73,7 +73,7 @@ export class MealTools {
     side.lineTo(-0.2, 0.25);
     side.quadraticCurveTo(-0.5, 0.21, -0.62, 0.02);
     const blade = new THREE.Mesh(kit.own(new THREE.ExtrudeGeometry(side, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 16 }).translate(0, 0, -0.007).rotateY(-Math.PI / 2)), steel);
-    const grip = kit.turned([[0, 0], [0.06, 0], [0.068, 0.06], [0.06, 0.26], [0.075, 0.5], [0.05, 0.57], [0, 0.58]], wood, 18);
+    const grip = kit.turned([[0, 0], [0.06, 0], [0.068, 0.06], [0.06, 0.26], [0.075, 0.5], [0.05, 0.57], [0, 0.58]], kit.pbr({ color: '#3a2622', roughness: 0.4, reflect: 0.5 }), 18);
     grip.scale.x = 0.62;
     grip.rotation.x = Math.PI / 2;
     knife.add(blade, place(grip, 0, 0.17, 0.56), place(new THREE.Mesh(kit.own(new THREE.BoxGeometry(0.05, 0.16, 0.07)), brass), 0, 0.165, 0.54));
@@ -156,7 +156,7 @@ export class MealTools {
     grater.scale.setScalar(GRATER.size);
   }
 
-  show({ s, phase, x, z, time, ground }: MealView) {
+  show({ s, phase, x, z, ground }: MealView) {
     const tool = phase === 'served' ? undefined : TOOL[phase];
     for (const [name, o] of Object.entries(this.tools)) o.visible = name === tool;
     const busy = Math.sin(Math.PI * s.pulse), y = BOARD + (phase === 'served' ? 0 : WORK[phase] ?? 0.4);
@@ -165,21 +165,24 @@ export class MealTools {
       place(tools.pin, 0, BOARD + 0.3 + 0.32 * (1 - Math.min(1, s.count / s.target)), z);
       tools.pin.children[0].rotation.x = z / 0.2;
     } else if (tool === 'whisk') {
-      place(tools.whisk, x * 0.62, y - 0.18, z * 0.62).rotation.set(0.32, time * 3 * s.pulse, -0.34);
+      // Held like the spoon: it goes where the hand goes, as far as the bowl lets it, and never turns by itself.
+      const k = Math.min(1, 0.82 / (Math.hypot(x, z) || 1));
+      place(tools.whisk, x * k, y - 0.18, z * k).rotation.set(0.5, 0, -0.38);
     } else if (tool === 'pestle') {
       place(tools.pestle, x * 0.6, y + 0.42 - 0.5 * busy, z * 0.6).rotation.set(0.14, 0, -0.16);
     } else if (phase === 'noodle') {
-      // It always stands straight. At rest its tip is at the far edge of the dough; a press draws it through to the near one.
-      const at = lengthwise(s.pulse ? s.strokes.noodle!.at(-1)!.a.x : x).a.x, down = smoothstep(0, 0.12, s.pulse) * smoothstep(0, 0.1, 1 - s.pulse);
-      place(tools.knife, at, BOARD + 0.42 - 0.38 * down, (s.pulse ? knifeAt(s.pulse) : -1.6) + 0.62 * (1 - down)).rotation.set(0, 0, 0);
+      // It always stands straight. At rest it lies below the dough with its tip at the near edge; a press pushes it up to the far one.
+      const at = lengthwise(s.pulse ? s.strokes.noodle!.at(-1)!.a.x : x).a.x, back = s.pulse ? smoothstep(0.74, 1, 1 - s.pulse) : 1;
+      const down = s.pulse ? smoothstep(0, 0.08, 1 - s.pulse) * (1 - smoothstep(0, 0.4, back)) : 0;
+      place(tools.knife, at, BOARD + 0.42 - 0.38 * down, (s.pulse ? knifeAt(s.pulse) : 1.6) * (1 - back) + 1.7 * back + 0.62).rotation.set(0, 0, 0);
     } else if (tool === 'knife') {
       const q = s.guide, turn = q ? Math.atan2(q.a.x - x, q.a.z - z) : 0;
       const yaw = turn > Math.PI / 2 ? turn - Math.PI : turn < -Math.PI / 2 ? turn + Math.PI : turn;
       place(tools.knife, x, BOARD + 0.95 - 0.86 * busy, z).rotation.set(0.1 * (1 - busy), yaw, 0, 'YXZ');
     } else if (tool === 'grater') {
-      // Only the cheese moves. It gets smaller as it is used up.
+      // Only the cheese moves. It wears down to a handy piece and no further.
       place(tools.grater, 0, GRATER.y, GRATER.z).rotation.set(0.3, 0, 0);
-      const left = 1 - 0.62 * Math.min(1, s.count / PINCHES);
+      const left = 1 - 0.5 * (1 - (1 - Math.min(1, s.count / WORN)) ** 2);
       place(this.cheese, s.cheese.x, 0.15, s.cheese.z).scale.set(0.7 + 0.3 * left, left, 0.7 + 0.3 * left);
     } else if (tool === 'spatula' || tool === 'turner') {
       const o = tools[tool];

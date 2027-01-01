@@ -162,6 +162,8 @@ export abstract class KitchenScene {
   private readonly toon: THREE.DataTexture;
   /** Soft studio reflections for the PBR pieces only; scene.environment stays empty so toon and Lambert look as before. */
   private readonly env: THREE.Texture;
+  /** A darker room with a bright window, a lamp on either side and sky above: what glaze and polished metal mirror. */
+  private readonly shine: THREE.Texture;
   private boardSkin: { map: THREE.Texture; bump: THREE.Texture } | null = null;
   protected readonly bench = new THREE.Group();
   private readonly stars: StarBurstFx;
@@ -207,6 +209,7 @@ export abstract class KitchenScene {
     const studio = new RoomEnvironment();
     this.env = this.own(pmrem.fromScene(studio, 0.04).texture);
     studio.dispose();
+    this.shine = this.own(this.brightWindow(pmrem));
     pmrem.dispose();
 
     this.stars = new StarBurstFx();
@@ -217,6 +220,33 @@ export abstract class KitchenScene {
     this.resize.observe(host);
     this.fit();
     void this.load();
+  }
+
+  private brightWindow(pmrem: THREE.PMREMGenerator) {
+    const room = new THREE.Scene(), made: { dispose(): void }[] = [];
+    const add = (geometry: THREE.BufferGeometry, color: string, strength: number, side: THREE.Side = THREE.DoubleSide) => {
+      const material = new THREE.MeshBasicMaterial({ side });
+      material.color.set(color).multiplyScalar(strength);
+      made.push(geometry, material);
+      const mesh = new THREE.Mesh(geometry, material);
+      room.add(mesh);
+      return mesh;
+    };
+    const panel = (w: number, h: number, x: number, y: number, z: number, color: string, strength: number) => {
+      const m = add(new THREE.PlaneGeometry(w, h), color, strength);
+      m.position.set(x, y, z);
+      m.lookAt(0, 0, 0);
+    };
+    add(new THREE.SphereGeometry(20, 32, 16), '#6b5444', 0.4, THREE.BackSide);
+    // The window stands where a dish seen from the cook's side mirrors it; its bars keep the shine from being one flat patch.
+    for (const x of [-4.1, -2.1]) for (const y of [5.9, 8.2]) panel(1.75, 2, x, y, -7.5, '#fff6e6', 7);
+    panel(0.9, 7, 9, 5, -3, '#ffdcae', 5);
+    panel(1.4, 7, -10, 5, 2, '#fff0da', 6);
+    panel(12, 5, 0, 5, 12, '#ffeed6', 2);
+    panel(5, 1, 1, 11, 4, '#fff4e2', 4);
+    const { texture } = pmrem.fromScene(room);
+    for (const o of made) o.dispose();
+    return texture;
   }
 
   get canvas() {
@@ -249,17 +279,20 @@ export abstract class KitchenScene {
   pbrMaterial(o: {
     color?: string; map?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number;
     roughness?: number; metalness?: number; side?: THREE.Side; glow?: string; reflect?: number;
+    /** Glaze over it, 0 to 1. Given at all, it mirrors the window and the lamps instead of the soft room: for dishes and polished metal. */
+    gloss?: number;
     transparent?: boolean; alphaMap?: THREE.Texture | null; opacity?: number; depthWrite?: boolean;
     /** Lets a colour map shine a little by itself, so food keeps its vivid colour in the shade. */
     glowMap?: THREE.Texture | null; glowStrength?: number;
   }) {
-    return this.own(new THREE.MeshStandardMaterial({
+    const look = {
       color: o.color ?? '#ffffff', map: o.map ?? null, bumpMap: o.bumpMap ?? null, bumpScale: o.bumpScale ?? 0.02,
       roughness: o.roughness ?? 0.6, metalness: o.metalness ?? 0, side: o.side ?? THREE.FrontSide,
       emissive: o.glowMap ? '#ffffff' : o.glow ?? '#000000', emissiveMap: o.glowMap ?? null, emissiveIntensity: o.glowMap ? o.glowStrength ?? 0.3 : 1,
-      envMap: this.env, envMapIntensity: o.reflect ?? 0.35,
+      envMap: o.gloss === undefined ? this.env : this.shine, envMapIntensity: o.reflect ?? 0.35,
       transparent: o.transparent ?? false, alphaMap: o.alphaMap ?? null, opacity: o.opacity ?? 1, depthWrite: o.depthWrite ?? true,
-    }));
+    };
+    return this.own(o.gloss ? new THREE.MeshPhysicalMaterial({ ...look, clearcoat: o.gloss, clearcoatRoughness: 0.03 }) : new THREE.MeshStandardMaterial(look));
   }
 
   /** A turned shape from its outline: distance from the middle, height. */

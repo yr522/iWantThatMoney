@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clamp01, smoothFbm2D, smoothstep } from './kitchenScene';
 import type { Piece } from './kitchenCuts';
-import { BOARD, FIELD, Field, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, morph, place, sheet, solid, toStroke, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
+import { BOARD, MORPH, NO_STROKES, Scatter, foodSkin, leafShape, morph, place, sheet, solid, type FoodSkin, type Meal, type MealKit, type MealView } from './mealKit';
 import { cut, middleOf, solidGeometry, whole, type Produce } from './mealSolids';
 import { EGG_SEATS, TAU, type Stroke } from './restaurantGame';
 
@@ -184,8 +184,8 @@ export class Chopping implements Meal {
 export function mixingBowl(kit: MealKit) {
   const group = new THREE.Group();
   group.add(
-    kit.turned([[0, 0], [0.62, 0], [0.66, 0.05], [0.98, 0.2], [1.24, 0.44], [1.36, 0.68], [1.4, 0.7], [1.4, 0.75], [1.34, 0.77]], kit.pbr({ color: '#b2623a', roughness: 0.3, reflect: 0.5 }), 64),
-    kit.turned([[1.34, 0.77], [1.29, 0.74], [1.18, 0.48], [0.92, 0.25], [0.55, 0.12], [0, 0.1]], kit.pbr({ color: '#dfd3b8', roughness: 0.26, reflect: 0.45, side: THREE.DoubleSide }), 64),
+    kit.turned([[0, 0], [0.62, 0], [0.66, 0.05], [0.98, 0.2], [1.24, 0.44], [1.36, 0.68], [1.4, 0.7], [1.4, 0.75], [1.34, 0.77]], kit.pbr({ color: '#b2623a', roughness: 0.3, reflect: 0.75, gloss: 1 }), 64),
+    kit.turned([[1.34, 0.77], [1.29, 0.74], [1.18, 0.48], [0.92, 0.25], [0.55, 0.12], [0, 0.1]], kit.pbr({ color: '#dfd3b8', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide }), 64),
   );
   return group;
 }
@@ -291,24 +291,32 @@ float swirl(vec2 p) { float r = length(p); return 0.5 + 0.5 * sin(atan(p.y, p.x)
   }
 }
 
-/** How far down the dough the edge of the knife has come, from the far side to the near one. */
-export const knifeAt = (pulse: number) => -1.6 + 3.2 * smoothstep(0, 0.85, 1 - pulse);
+/** How far up the dough the tip of the knife has come, from the near side to the far one. */
+export const knifeAt = (pulse: number) => 1.6 - 3.2 * smoothstep(0.08, 0.72, 1 - pulse);
+/** Half the width of a cut in the dough, and the texels across the dough its cuts are kept in. */
+const CUT = 0.0225, CUTS = 2048, ACROSS = 1.7;
 
 /** A lump of dough under the pin; the knife then leaves its lines in it. */
 export class Dough implements Meal {
   readonly group = new THREE.Group();
-  private readonly field: Field;
+  /** Cuts run straight down the dough, so one row of texels holds them, finer than a picture from above could. */
+  private readonly row = new Uint8Array(CUTS);
+  private readonly cuts: THREE.DataTexture;
+  private drawn: { list: readonly Stroke[]; many: number } = { list: NO_STROKES, many: 0 };
   private readonly mesh: THREE.Mesh;
   private readonly uniforms;
   constructor(kit: MealKit) {
-    this.field = kit.own(new Field());
-    this.uniforms = { uField: { value: this.field.texture }, uFlat: { value: 0 }, uKnife: { value: new THREE.Vector2() } };
+    this.cuts = kit.own(new THREE.DataTexture(this.row, CUTS, 1, THREE.RedFormat));
+    this.cuts.minFilter = this.cuts.magFilter = THREE.LinearFilter;
+    this.cuts.needsUpdate = true;
+    this.uniforms = { uCuts: { value: this.cuts }, uFlat: { value: 0 }, uKnife: { value: new THREE.Vector2() } };
     const skin = foodSkin(kit, 'dough', { reflect: 0.25 }, {
       uniforms: this.uniforms,
       vertexHead: MORPH + 'uniform float uFlat;\n', bend: 'uFlat', vertex: 'transformed = mix(position, soft, uFlat);\n  vAt = transformed;',
-      head: FIELD + `uniform vec2 uKnife;
+      head: `uniform sampler2D uCuts;
+uniform vec2 uKnife;
 // Lines the knife has left. The newest one only reaches as far as the knife has come.
-float lineAt(vec2 p) { return fieldAt(p).r * (1.0 - step(abs(p.x - uKnife.x), 0.06) * step(uKnife.y, p.y)); }
+float lineAt(vec2 p) { return texture2D(uCuts, vec2(p.x / ${(ACROSS * 2).toFixed(1)} + 0.5, 0.5)).r * (1.0 - step(abs(p.x - uKnife.x), 0.03) * step(p.y, uKnife.y)); }
 `,
       relief: 'return 0.005 * grainAt(p.xz * 0.16).x - 0.05 * smoothstep(0.35, 0.8, lineAt(p.xz));',
       color: `
@@ -332,9 +340,16 @@ float lineAt(vec2 p) { return fieldAt(p).r * (1.0 - step(abs(p.x - uKnife.x), 0.
   }
   show(v: MealView) {
     this.uniforms.uFlat.value = v.phase === 'roll' ? v.at('roll') : 1;
-    this.field.follow(0, v.s.strokes.noodle ?? NO_STROKES, (x, z, before, line) => Math.max(before, 1 - smoothstep(0, 0.045, toStroke(x, z, line))));
-    const last = v.s.strokes.noodle?.at(-1);
-    this.uniforms.uKnife.value.set(last?.a.x ?? 9, last && v.s.pulse ? knifeAt(v.s.pulse) : 9);
+    const list = v.s.strokes.noodle ?? NO_STROKES, last = list.at(-1), { drawn } = this;
+    if (drawn.list !== list || drawn.many !== list.length) {
+      this.drawn = { list, many: list.length };
+      for (let i = 0; i < CUTS; i++) {
+        const x = ((i + 0.5) / CUTS * 2 - 1) * ACROSS;
+        this.row[i] = 255 * list.reduce((most, { a }) => Math.max(most, 1 - smoothstep(0, CUT, Math.abs(x - a.x))), 0);
+      }
+      this.cuts.needsUpdate = true;
+    }
+    this.uniforms.uKnife.value.set(last?.a.x ?? 9, last && v.s.pulse ? knifeAt(v.s.pulse) : -9);
     // It gives a little under the pin.
     const give = v.phase === 'roll' ? v.s.pulse : 0;
     this.mesh.scale.set(1 + 0.03 * give, 1 - 0.1 * give, 1 - 0.02 * give);

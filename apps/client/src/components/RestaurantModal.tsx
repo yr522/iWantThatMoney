@@ -32,25 +32,11 @@ const sources = {
 } as const;
 
 type Mode = 'menu' | 'cook' | 'done';
-/** What to do right now, where it differs from the step's own hint. */
-function advice(s: Cooking): string | null {
-  if (s.lifted) return '솥을 불에서 내렸어요. 다음을 누르세요.';
-  if (s.raised) return '한 번 더 누르면 깨져요.';
-  if(s.feast) return s.heating && s.burn ? '타고 있어요!' : null;
-  if (s.phase==='bake' && s.burn>0) return '빵이 타고 있어요! 꺼내 주세요.';
-  if (s.phase==='grill') {
-    if (!s.heating) return '생선을 석쇠로 끌어 내리거나 석쇠에 올리기를 누르세요.';
-    if (s.burn>0) return s.side ? '타고 있어요! 꺼내 주세요.' : '타고 있어요! 뒤집어 주세요.';
-    return s.side ? '반대쪽도 금빛 칸에 닿으면 꺼내세요.' : null;
-  }
-  if (s.phase==='clean' && s.scaled) return '원하는 만큼 칼집을 내고 다음을 누르세요.';
-  if (s.missed) return '금빛 칸이 돌아오면 다시 시도하세요.';
-  if (cookingHeat(s.phase) && !s.heating) return s.phase==='bake'?'빵을 위로 밀거나 화덕에 넣기를 누르세요.':'이제 스튜를 끓여 주세요.';
-  return null;
-}
+/** Seconds to watch the dish come off the fire before it is served. The feast dishes are served at once. */
+const TAKEN_OFF = 0.95;
 /** How far along the step is, for steps that can be counted. */
 function tally(s: Cooking): string {
-  const target = directions[s.phase][2];
+  const target = directions[s.phase][1];
   if (s.tipping) return Math.floor(s.milk*100)+'%';
   if(s.feast&&s.count>=target)return s.slicingMeal?s.count+'회':'완료';
   if (s.scraping) return Math.floor(s.scraped*100)+'%';
@@ -92,7 +78,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   const picks = fillPicks(profile, dish, chosen);
   const missing = dishCost(dish, picks)?.some(([id,n]) => have(id) < n) ?? true;
   const s = game.current;
-  const [title, hint] = directions[s.phase];
+  const [title] = directions[s.phase];
   // The recipe page shows the dish made of what is picked right now.
   if (mode === 'menu' && (s.picks.mushroom !== picks.mushroom || s.picks.fish !== picks.fish || s.picks.wood !== picks.wood)) game.current = new Cooking(dish.id, picks);
 
@@ -112,7 +98,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
     if(state.feast) {
       if (egg) audioManager.play(state.raised?'stir':'thud',state.raised?.35:.5,state.raised?1.4:1.7);
       // What is poured is heard once it runs.
-      else if (!state.tipping || state.ready) audioManager.play(state.slicingMeal?'knife':state.heating?'oven':state.ready?'notify':'stir',.55);
+      else if (!state.tipping || state.ready) audioManager.play(state.slicingMeal?'knife':state.heating?state.phase==='boil'?'boil':'oven':state.ready?'notify':'stir',.55);
       return;
     }
     if (state.ready) audioManager.play('notify');
@@ -338,9 +324,19 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
   }
   function plate() {
     if (current.current !== 'cook' || !game.current.ready) return;
+    setError('');
     if (finish(dish.id, game.current.picks)) show('done');
-    else setError('재료와 가방을 확인한 뒤 다시 시도해 주세요.');
+    else setError('재료 부족 또는 가방 가득 참');
   }
+
+  // The last step leads straight to the result. The button only comes back when it could not be put away.
+  const served = mode === 'cook' && s.ready;
+  useEffect(() => {
+    if (!served) return;
+    if (s.feast) { plate(); return; }
+    const timer = setTimeout(plate, TAKEN_OFF * 1000);
+    return () => clearTimeout(timer);
+  }, [served]);
 
   return <DraggableModalShell title={mode === 'menu' ? '광장 레스토랑' : dish.name} variant="stage" tone="theme" onClose={onClose}>
     <div className="rt-wrap" data-mode={mode}>
@@ -348,16 +344,17 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         onPointerDown={down} onPointerUp={e=>up(e)} onLostPointerCapture={e=>up(e,true)} onPointerCancel={e=>up(e,true)}
         onPointerMove={move}
         onContextMenu={e=>e.preventDefault()}>
-        {!loaded && <p className="rc-toast">{failed ? '이 기기에서는 3D 주방을 그릴 수 없어요.' : '주방을 준비하고 있어요.'}</p>}
+        {!loaded && <p className="rc-toast">{failed ? '이 기기는 3D 주방 미지원' : '주방 준비 중'}</p>}
         {mode === 'cook' && <>
           <button className="rt-back" onClick={()=>show('menu')} aria-label="레시피로 돌아가기"><ChevronLeft size={17}/>레시피</button>
           {s.ready ? <>
-            <p className="rc-toast" role="status">{error || (dish.id==='food_carrot_stew' ? '당근이 부드럽게 익었어요!' : s.bakeResult)}</p>
-            <button className="ui-btn-point rc-finish is-ready" onClick={plate}><DishIcon id={dish.id} size={31}/>완성하기</button>
+            {error && <>
+              <p className="rc-toast" role="status">{error}</p>
+              <button className="ui-btn-point rc-finish is-ready" onClick={plate}><DishIcon id={dish.id} size={31}/>완성하기</button>
+            </>}
           </> : <>
             <div className="rt-instruction" role="status">
               <b>{s.index+1}/{STEPS[s.dish].length}　{title}{tally(s) && '　'+tally(s)}</b>
-              <span>{advice(s) ?? hint}</span>
             </div>
             {s.canNext && <button className="ui-btn-point rc-finish is-ready" onClick={()=>s.next()}>{s.seasoning && s.sprinkles===0 ? '간 없이 다음' : '다음'}</button>}
             {cookingHeat(s.phase) && !s.lifted && <button className="ui-btn-point rc-finish is-ready" data-silent disabled={s.waiting} onClick={()=>press()}>
@@ -369,7 +366,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
           </>}
         </>}
         {mode === 'done' && <>
-          {(landed || dish.id!=='food_carrot_stew') && <p className="rc-toast" role="status">{dish.name} 1개를 가방에 담았어요.</p>}
+          {(landed || dish.id!=='food_carrot_stew') && <p className="rc-toast" role="status">{dish.id==='food_carrot_stew' ? '부드럽게 익음' : s.bakeResult} · {dish.name} +1</p>}
           <button className="ui-btn-point rc-finish is-again" onClick={()=>show('menu')}>한 번 더</button>
         </>}
       </div>
@@ -391,8 +388,7 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
         })}
         <div className="rt-method">{STEPS[dish.id].map(x=>directions[x][0]).join(' › ')}</div>
         <button className="ui-btn-point rt-start" disabled={full || missing || !loaded}
-          onClick={()=>{if(mayCook()) show('cook');}}>{full ? '요리 보관 한도 도달' : missing ? '재료가 부족해요' : '요리 시작'}</button>
-        <small className="rt-help">완성할 때 재료를 사용해요. 터치 또는 Space로 조리하고 Enter로 넘기세요.</small>
+          onClick={()=>{if(mayCook()) show('cook');}}>{full ? '요리 보관 한도 도달' : missing ? '재료 부족' : '요리 시작'}</button>
       </section>}
     </div>
   </DraggableModalShell>;

@@ -158,7 +158,7 @@ test('milk runs only while the jug is held over the pan, and tips by degrees', (
   wait(cook, 2);
   assert.equal(cook.phase, 'grate');
 });
-test('grated cheese never moves or disappears, however long it is rubbed', () => {
+test('the cheese never runs out, and what is grated never moves or disappears', () => {
   for (const id of ['food_pasta', 'food_pizza', 'food_gratin'] as const) {
     const cook = upTo(id, 'grate');
     cook.holdCheese(0, 0);
@@ -172,7 +172,9 @@ test('grated cheese never moves or disappears, however long it is rubbed', () =>
       cook.tick(0.02);
       if (cook.count >= 20) first ||= JSON.stringify(cook.strokes.grate!.slice(0, 20));
     }
-    assert.equal(cook.count, PINCHES);
+    assert.ok(cook.count > PINCHES + 20, 'more comes off after every place is taken');
+    assert.equal(cook.strokes.grate!.length, PINCHES);
+    assert.ok(cook.covered(0));
     assert.equal(JSON.stringify(cook.strokes.grate!.slice(0, 20)), first);
     cook.release();
     wait(cook, 1);

@@ -82,12 +82,13 @@ export class PastaDish implements Meal {
   private readonly plated: THREE.Mesh;
   private readonly sauce: THREE.Mesh;
   private readonly water: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly bubbles: Bubbles;
   private readonly shreds: Scatter;
   private readonly herbs: Scatter;
   private readonly crumbs: Scatter;
 
   constructor(kit: MealKit) {
-    this.noodle = foodSkin(kit, 'noodle', { reflect: 0.45 }, {
+    this.noodle = foodSkin(kit, 'noodle', { reflect: 0.6 }, {
       uniforms: this.uniforms, glow: 0.14, bend: 'uWound',
       vertexHead: MORPH + 'attribute float tone;\nuniform float uWound;\nuniform float uThick;\nvarying float vTone;\nvarying vec3 vRound;',
       vertex: `vec3 round_ = normalize(mix(normal, softNormal, uWound));
@@ -105,32 +106,33 @@ export class PastaDish implements Meal {
   food = mix(food, vec3(0.56, 0.43, 0.24), film * 0.8);
   // The heart of the nest lies in its own shade.
   food *= 0.5 + 0.5 * smoothstep(-0.6, 0.75, vRound.y);
-  wet = mix(0.6, 0.26, uCook) + 0.06 * film;
+  wet = mix(0.6, 0.2, uCook) + 0.02 * film;
   food = burnt(food, g.y);`,
     });
     this.noodles = new THREE.Mesh(kit.own(strandGeometry()), this.noodle);
     this.noodles.frustumCulled = false;
 
-    const slate = kit.pbr({ color: '#28272c', roughness: 0.6, reflect: 0.35, bumpMap: kit.grain, bumpScale: 0.5 });
+    const slate = kit.pbr({ color: '#1d1c22', roughness: 0.55, reflect: 0.85, gloss: 1 });
     this.plate.add(kit.turned([[0, 0], [1.1, 0], [1.25, 0.02], [1.74, 0.13], [1.8, 0.17], [1.79, 0.2], [1.72, 0.19], [1.3, 0.09], [1.18, 0.065], [0, 0.06]], slate, 96));
     const cream = creamSkin(kit, this.uniforms.uWhite);
     this.plated = new THREE.Mesh(kit.own(poolGeometry(1.4, 0.05, 0.12, 731)), cream);
     this.plate.add(place(this.plated, 0, 0.055, 0));
 
-    const iron = kit.pbr({ color: '#4b4852', metalness: 0.5, roughness: 0.46, reflect: 0.6, side: THREE.DoubleSide });
+    const iron = kit.pbr({ color: '#6a6670', metalness: 0.85, roughness: 0.3, reflect: 0.9, gloss: 0, side: THREE.DoubleSide });
     this.pan.add(kit.turned([[0, 0], [1.15, 0], [1.3, 0.05], [1.5, 0.36], [1.55, 0.38], [1.55, 0.42], [1.48, 0.42], [1.27, 0.1], [1.12, 0.06], [0, 0.06]], iron, 80));
     this.pan.add(panHandle(kit, 1.5, 0.36));
     this.sauce = new THREE.Mesh(kit.own(poolGeometry(1.31, 0.05, 0, 732)), cream);
     this.pan.add(place(this.sauce, 0, 0.08, 0));
 
-    const copper = kit.pbr({ color: '#c8713f', metalness: 0.5, roughness: 0.34, reflect: 0.65, side: THREE.DoubleSide });
+    const copper = kit.pbr({ color: '#dd8450', metalness: 0.85, roughness: 0.24, reflect: 0.95, gloss: 0, side: THREE.DoubleSide });
     this.pot.add(kit.turned([[0, 0], [1.1, 0], [1.3, 0.1], [1.42, 0.4], [1.42, 0.78], [1.5, 0.82], [1.5, 0.87], [1.42, 0.88], [1.36, 0.8], [1.34, 0.4], [1.2, 0.14], [0, 0.08]], copper, 80));
     for (const k of [-1, 1]) {
       const ear = kit.ring(0.2, 0.045, iron);
       this.pot.add(place(ear, k * 1.55, 0.62, 0));
     }
     this.water = new THREE.Mesh(kit.own(new THREE.CircleGeometry(1.36, 72).rotateX(-Math.PI / 2)), kit.pbr({ color: '#dccf9c', roughness: 0.1, reflect: 0.6, transparent: true, opacity: 0.4, depthWrite: false, bumpMap: kit.grain, bumpScale: 1.4 }));
-    this.pot.add(place(this.water, 0, 0.72, 0));
+    this.bubbles = new Bubbles(kit);
+    this.pot.add(place(this.water, 0, 0.72, 0), this.bubbles.group);
 
     this.shreds = new Scatter(kit, shredShape(), kit.pbr({ color: '#e6bd62', roughness: 0.4, glow: '#241503' }), SHREDS);
     this.herbs = new Scatter(kit, leafShape(parsley), kit.pbr({ color: '#ffffff', roughness: 0.55, side: THREE.DoubleSide }), 40);
@@ -192,6 +194,9 @@ export class PastaDish implements Meal {
     if (boiling) {
       this.water.position.y = 0.74 + 0.012 * Math.sin(v.time * 6) * (s.heating ? 1 : 0);
       this.water.rotation.y = v.time * (s.heating ? 0.5 : 0.05);
+      // A few small bubbles at first, then a rolling boil; off the fire it calms down, and a dry pot has none.
+      const boil = s.heating ? smoothstep(0, 0.22, s.heat) : s.lifted ? 1 - clamp01(s.elapsed / 1.1) : 0;
+      this.bubbles.show(boil * (1 - smoothstep(0.3, 0.9, v.burn)), this.water.position.y, v.time);
       // Boiled for too long, there is hardly any water left.
       this.water.material.opacity = (0.36 + 0.24 * v.cook) * (1 - 0.85 * v.burn);
     }
@@ -202,9 +207,75 @@ export class PastaDish implements Meal {
   }
 }
 
+/** Boiling water: bubbles swell up through the surface and burst, each leaving a ring that runs out. */
+class Bubbles {
+  readonly group = new THREE.Group();
+  private static readonly MANY = 120;
+  private readonly domes: THREE.InstancedMesh;
+  private readonly rings: THREE.InstancedMesh;
+  private readonly seat = new THREE.Object3D();
+  private readonly tone = new THREE.Color();
+  constructor(kit: MealKit) {
+    const { MANY } = Bubbles;
+    this.domes = kit.own(new THREE.InstancedMesh(kit.own(new THREE.SphereGeometry(1, 20, 10, 0, TAU, 0, Math.PI / 2)),
+      kit.own(new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false,
+        vertexShader: `varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vec4 at = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  vN = normalMatrix * mat3(instanceMatrix) * normal;
+  vV = -at.xyz;
+  gl_Position = projectionMatrix * at;
+}`,
+        // A thin film of water: clear in the middle, bright round the rim, with the window and a softer light on it.
+        fragmentShader: `varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vec3 n = normalize(vN), v = normalize(vV);
+  float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 1.6);
+  float glint = smoothstep(0.93, 0.975, dot(n, normalize(vec3(-0.42, 0.62, 0.66)))), soft = 0.5 * smoothstep(0.72, 0.96, dot(n, normalize(vec3(0.5, -0.35, 0.8))));
+  vec3 c = mix(vec3(0.62, 0.52, 0.3), vec3(1.0, 0.96, 0.84), clamp(rim + soft, 0.0, 1.0));
+  gl_FragColor = vec4(mix(c, vec3(1.0), glint), clamp(0.16 + 0.62 * rim + 0.3 * soft + glint, 0.0, 0.96));
+  #include <colorspace_fragment>
+}`,
+      })), MANY));
+    this.rings = kit.own(new THREE.InstancedMesh(kit.own(new THREE.RingGeometry(0.86, 1, 36).rotateX(-Math.PI / 2)),
+      kit.own(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), MANY));
+    this.domes.renderOrder = 3;
+    this.rings.renderOrder = 2;
+    this.domes.frustumCulled = this.rings.frustumCulled = false;
+    this.group.add(this.domes, this.rings);
+  }
+  show(boil: number, level: number, time: number) {
+    const { seat, domes, rings, tone } = this;
+    this.group.visible = boil > 0.02;
+    if (!this.group.visible) return;
+    for (let i = 0; i < Bubbles.MANY; i++) {
+      // Every bubble comes up somewhere else each time.
+      const beat = time * (1 + 0.7 * hash2(i, 1, 781)) + hash2(i, 2, 781), turn = Math.floor(beat), t = beat - turn;
+      const r = (k: number) => hash2(i * 31 + k, turn % 4096, 782);
+      const on = r(1) < boil ? 1 : 0, a = r(2) * TAU, far = 1.2 * Math.sqrt(r(3)), size = on * (0.06 + 0.15 * r(4) ** 2) * (0.55 + 0.45 * boil);
+      const grown = smoothstep(0, 0.55, t), burst = smoothstep(0.6, 0.66, t);
+      seat.position.set(Math.cos(a) * far, level, Math.sin(a) * far);
+      seat.scale.set(1, 0.85, 1).multiplyScalar(Math.max(1e-4, size * grown * (1 + 0.25 * burst) * (burst < 1 ? 1 : 0)));
+      seat.updateMatrix();
+      domes.setMatrixAt(i, seat.matrix);
+      const out = clamp01((t - 0.62) / 0.38);
+      seat.position.y = level + 0.004;
+      seat.scale.setScalar(Math.max(1e-4, out ? size * (1 + 0.8 * out) : 0));
+      seat.updateMatrix();
+      rings.setMatrixAt(i, seat.matrix);
+      rings.setColorAt(i, tone.setScalar(0.03 * (1 - out)));
+    }
+    domes.instanceMatrix.needsUpdate = rings.instanceMatrix.needsUpdate = true;
+    rings.instanceColor!.needsUpdate = true;
+  }
+}
+
 /** Cream, white from the jug and warmer once cheese and egg are in it. */
 export function creamSkin(kit: MealKit, white: THREE.IUniform) {
-  return foodSkin(kit, 'cream', { reflect: 0.45 }, {
+  return foodSkin(kit, 'cream', { reflect: 0.85, gloss: 0 }, {
     uniforms: { uWhite: white }, head: 'uniform float uWhite;\n', relief: 'return 0.02 * grainAt(p.xz * 0.2).y;',
     color: `
   vec2 g = grainAt(vAt.xz * 0.16);
@@ -215,7 +286,7 @@ export function creamSkin(kit: MealKit, white: THREE.IUniform) {
 export function panHandle(kit: MealKit, from: number, high: number) {
   const group = new THREE.Group();
   const grip = kit.turned([[0, 0], [0.075, 0], [0.085, 0.1], [0.07, 0.4], [0.095, 0.78], [0.06, 0.9], [0, 0.91]], kit.pbr({ color: '#8f5a32', roughness: 0.55 }), 18);
-  const neck = new THREE.Mesh(kit.own(new THREE.CylinderGeometry(0.05, 0.075, 0.42, 14)), kit.pbr({ color: '#4b4852', metalness: 0.5, roughness: 0.46, reflect: 0.6 }));
+  const neck = new THREE.Mesh(kit.own(new THREE.CylinderGeometry(0.05, 0.075, 0.42, 14)), kit.pbr({ color: '#6a6670', metalness: 0.85, roughness: 0.3, reflect: 0.9, gloss: 0 }));
   group.add(place(grip, 0, 0.34, 0), place(neck, 0, 0.17, 0));
   // It points away to the right, clear of the hands.
   group.rotation.z = -Math.PI / 2 + 0.14;

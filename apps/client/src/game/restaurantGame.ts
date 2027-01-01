@@ -15,47 +15,48 @@ export const STEPS = {
   food_grilled_fish: ['clean', 'salt', 'grill'],
 } as const;
 export type Step = typeof STEPS[DishId][number];
+/** What each step is called, and how often it has to be done. */
 export const directions = {
-  egg:['달걀 깨기','달걀을 누르면 반죽 위로 떠요. 한 번 더 누르면 깨져요.',1],
-  eggs:['달걀 깨기','달걀을 누르면 사발 위로 떠요. 한 번 더 누르면 깨져요.',2],
-  milk:['우유 붓기','단지를 가운데로 끌어 가득 찰 때까지 잡아 주세요.',1],
-  roll:['반죽 밀기','밀대를 앞뒤로 움직여 고르게 펴세요.',12],
-  noodle:['면 썰기','칼을 좌우로 옮겨 누르면 위에서 아래까지 썰려요.',3],
-  boil:['면 삶기','솥을 불에 올리고 금빛 칸에서 내려 주세요.',1],
-  grate:['치즈 갈기','치즈를 잡고 강판에 문질러 주세요.',10],
-  mix:['소스 섞기','나무 주걱으로 면과 크림을 버무려 주세요.',8],
-  whisk:['풀어 주기','잔가지 거품기로 골고루 저으세요.',8],
-  melt:['버터 녹이기','팬에 버터를 문질러 녹이세요.',5],
-  pan:['달걀물 붓기','사발을 팬 가운데로 끌어 다 부을 때까지 잡아 주세요.',1],
-  fry:['약불에 익히기','금빛 칸에서 불을 끄세요.',1],
-  fold:['오믈렛 접기','나무 뒤집개로 가장자리부터 밀어 접으세요.',4],
-  tomatoes:['토마토 썰기','칼을 그어 토마토를 썰어 주세요.',3],
-  crush:['소스 만들기','절굿공이로 토마토를 으깨세요.',5],
-  spread:['소스 바르기','국자로 도우 위에 소스를 펼치세요.',10],
-  roast:['화덕 굽기','금빛 칸에 닿으면 꺼내세요.',1],
-  slice:['피자 자르기','원하는 방향으로 그어서 자른 뒤 다음을 누르세요.',1],
-  mould:['틀에 붓기','반죽 사발을 틀 위로 끌어 다 부을 때까지 잡아 주세요.',1],
-  cream:['크림 올리기','우유에서 걷은 크림을 단단해질 때까지 저으세요.',10],
-  ice:['크림 펴기','납작한 나무 주걱으로 크림을 펴세요.',8],
-  pipe:['크림 짜기','천 주머니로 원하는 곳을 눌러 장식하세요.',3],
-  berries:['딸기 썰기','원하는 위치에 칼을 그어 주세요.',2],
-  decorate:['딸기 올리기','케이크 위 원하는 자리를 눌러 장식하세요.',3],
-  potatoes:['감자 썰기','감자를 얇게 썰어 주세요.',4],
-  caps:['버섯 손질','버섯을 먹기 좋게 썰어 주세요.',2],
-  layer:['겹쳐 담기','질그릇에 감자와 버섯을 차례로 놓으세요.',6],
-  pour: ['우유 붓기', '우유 단지를 밀가루 위로 끌어 붓는 동안 잡아 주세요.', 1],
-  knead: ['반죽하기', '반죽을 꾹꾹 눌러 한 덩이로 뭉쳐 주세요.', 5],
-  score: ['칼집 내기', '원하는 길이와 방향으로 쓱 그어 주세요.', 0],
-  bake: ['빵 굽기', '금빛 칸에 닿으면 꺼내세요.', 1],
-  cut: ['당근 썰기', '선을 그어 썰고 원하는 만큼 더 썰어 주세요.', 0],
-  butter: ['버터 썰기', '버터를 원하는 방향으로 썰어 주세요.', 0],
-  add: ['재료 넣기', '양쪽 그릇을 하나씩 솥 위로 끌어 주세요.', 2],
-  season: ['소금 넣기', '소금통을 솥 위로 끌어 흔들어 톡톡 뿌려 주세요.', 0],
-  stir: ['저어 주기', '솥 안을 빙글빙글 두 바퀴 저어 주세요.', 2],
-  simmer: ['끓이기', '금빛 칸에 닿으면 불에서 내려 주세요.', 1],
-  clean: ['생선 손질', '칼로 쓱쓱 문질러 비늘을 벗겨 주세요.', 0],
-  salt: ['소금 밑간', '소금통을 생선 위로 끌어 흔들어 톡톡 뿌려 주세요.', 0],
-  grill: ['굽기', '금빛 칸에 닿으면 뒤집어 주세요.', 1],
+  egg:['달걀 깨기', 1],
+  eggs:['달걀 깨기', 2],
+  milk:['우유 붓기', 1],
+  roll:['반죽 밀기', 12],
+  noodle:['면 썰기', 3],
+  boil:['면 삶기', 1],
+  grate:['치즈 갈기', 10],
+  mix:['소스 섞기', 8],
+  whisk:['풀어 주기', 8],
+  melt:['버터 녹이기', 5],
+  pan:['달걀물 붓기', 1],
+  fry:['약불에 익히기', 1],
+  fold:['오믈렛 접기', 4],
+  tomatoes:['토마토 썰기', 3],
+  crush:['소스 만들기', 5],
+  spread:['소스 바르기', 10],
+  roast:['화덕 굽기', 1],
+  slice:['피자 자르기', 1],
+  mould:['틀에 붓기', 1],
+  cream:['크림 올리기', 10],
+  ice:['크림 펴기', 8],
+  pipe:['크림 짜기', 3],
+  berries:['딸기 썰기', 2],
+  decorate:['딸기 올리기', 3],
+  potatoes:['감자 썰기', 4],
+  caps:['버섯 손질', 2],
+  layer:['겹쳐 담기', 6],
+  pour: ['우유 붓기', 1],
+  knead: ['반죽하기', 5],
+  score: ['칼집 내기', 0],
+  bake: ['빵 굽기', 1],
+  cut: ['당근 썰기', 0],
+  butter: ['버터 썰기', 0],
+  add: ['재료 넣기', 2],
+  season: ['소금 넣기', 0],
+  stir: ['저어 주기', 2],
+  simmer: ['끓이기', 1],
+  clean: ['생선 손질', 0],
+  salt: ['소금 밑간', 0],
+  grill: ['굽기', 1],
 } as const;
 export const GOLD = [0.58, 0.88] as const;
 export const cookingHeat = (p: Step) => p === 'roast' || p === 'boil' || p === 'fry' || p === 'bake' || p === 'simmer' || p === 'grill';
@@ -105,8 +106,10 @@ export const EGG_SEATS = { egg: [{ x: 1.42, z: 0.5 }], eggs: [{ x: 1.62, z: 0.2 
 const EGG_RISE = 0.45;
 /** The grater stays where it is. The face is half its rough side, in the grater's own units; cheese rubbed this far gives one pinch. */
 export const GRATER = { y: 1.38, z: -0.12, size: 1.2, face: { x: 0.44, z: 0.6 }, rub: 0.3, fall: 0.45 } as const;
-/** Pinches in one piece of cheese. After that it is used up, so nothing already on the dish has to make room. */
-export const PINCHES = 60;
+/** Places for pinches on a dish. There is no end to the cheese: once every place is taken, more falls onto the same heap. */
+export const PINCHES = 160;
+/** The cheese in the hand gets smaller over this many pinches, and then stays as it is. */
+export const WORN = 45;
 /** How far to either side the noodle knife goes; it always cuts the whole length. */
 const NOODLE = { side: 1.42, end: 1.68 } as const;
 /** Seconds to lift the pot off the fire. */
@@ -302,17 +305,17 @@ export class Cooking {
   }
   get burn() { return Math.max(0,(this.heat-GOLD[1])/(1-GOLD[1])); }
   get bakeResult() {
-    if(this.feast)return this.heat<GOLD[0]?'조금 일찍 꺼냈어요.':this.burn>0?'조금 탔어요.':'알맞게 익었어요!';
+    if(this.feast)return this.heat<GOLD[0]?'조금 덜 익음':this.burn>0?'조금 탐':'알맞게 익음';
     if (this.phase==='grill') {
-      const sides=this.toast, many=(n:number)=>n===2?'앞뒤가 모두':'한쪽이';
+      const sides=this.toast, many=(n:number)=>n===2?'앞뒤 모두':'한쪽';
       const [raw,char,scorched]=[(h:number)=>h<GOLD[0],(h:number)=>h===1,(h:number)=>h>GOLD[1]].map(f=>sides.filter(f).length);
-      if (char) return many(char)+' 새까맣게 탔어요!';
-      if (raw) return many(raw)+' 아직 덜 익었어요.';
-      return scorched ? many(scorched)+' 조금 탔어요.' : '앞뒤로 노릇노릇하게 잘 구워졌어요!';
+      if (char) return many(char)+' 새까맣게 탐';
+      if (raw) return many(raw)+' 덜 익음';
+      return scorched ? many(scorched)+' 조금 탐' : '앞뒤로 노릇하게 익음';
     }
-    if (this.heat<GOLD[0]) return '빵이 아직 덜 익었어요.';
-    if (this.heat===1) return '빵이 새까맣게 탔어요!';
-    return this.burn>0 ? '빵이 조금 탔어요.' : '노릇하게 잘 구워졌어요!';
+    if (this.heat<GOLD[0]) return '덜 익음';
+    if (this.heat===1) return '새까맣게 탐';
+    return this.burn>0 ? '조금 탐' : '노릇하게 익음';
   }
   /** Seconds after a press before the heat starts working. */
   private get settling() { return this.phase === 'grill' ? (this.side ? GRILL.flip : GRILL.lay) : this.phase === 'bake' ? 1 : 0.45; }
@@ -365,8 +368,12 @@ export class Cooking {
   private rubbed = 0;
   private clock = 0;
   private readonly fell:number[] = [];
+  /** Every pinch so far, also those that fell where one lay already. */
+  grated = 0;
   /** 1 for a pinch that has just left the grater, 0 once it lies on the dish. */
   falling(pinch:number){return Math.max(0,1-(this.clock-(this.fell[pinch]??-1))/GRATER.fall)}
+  /** True once a second pinch has come down on this one. */
+  covered(pinch:number){return this.grated>PINCHES+pinch}
   /** Moves the cheese. True when some of it was grated off. */
   holdCheese(x:number,z:number){
     if(this.phase!=='grate'||this.locked)return false;
@@ -380,12 +387,11 @@ export class Cooking {
   }
   /** One pinch of cheese. They land all over the dish, each where the last ones have not. */
   private pinch(){
-    const pts=this.strokes.grate??=[], n=pts.length;
-    if(n>=PINCHES)return false;
+    const pts=this.strokes.grate??=[], n=this.grated++%PINCHES;
     const r=1.12*Math.sqrt((n*0.618+0.35)%1), at={x:Math.sin(n*2.4)*r,z:Math.cos(n*2.4)*r};
-    pts.push({a:at,b:at});
-    this.fell.push(this.clock);
-    this.count=pts.length;
+    if(pts.length<PINCHES)pts.push({a:at,b:at});
+    this.fell[n]=this.clock;
+    this.count=this.grated;
     this.pulse=1;
     return true;
   }
@@ -458,7 +464,7 @@ export class Cooking {
     return true;
   }
   get phase() { return STEPS[this.dish][this.index]; }
-  get target() { return directions[this.phase][2]; }
+  get target() { return directions[this.phase][1]; }
   get locked() { return this.ready || (!this.feast && this.pulse > 0.66) || this.pouring >= 0 || this.transition > 0; }
 
   tick(seconds: number) {

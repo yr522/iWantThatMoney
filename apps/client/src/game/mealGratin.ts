@@ -49,7 +49,7 @@ export class GratinDish implements Meal {
   constructor(kit: MealKit) {
     this.field = kit.own(new Field());
     this.uniforms = { uField: { value: this.field.texture }, uMelt: { value: 0 } };
-    const outside = kit.pbr({ color: '#b8512a', roughness: 0.24, reflect: 0.55 }), inside = kit.pbr({ color: '#c4b99f', roughness: 0.24, reflect: 0.5, side: THREE.DoubleSide });
+    const outside = kit.pbr({ color: '#b8512a', roughness: 0.3, reflect: 0.75, gloss: 1 }), inside = kit.pbr({ color: '#c8bda4', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide });
     this.group.add(kit.turned([[0, 0], [1.24, 0], [1.34, 0.05], [1.5, 0.5], [1.545, 0.6]], outside, 80), kit.turned([[1.545, 0.6], [1.57, 0.63], [1.55, 0.67], [1.49, 0.67], [1.45, 0.6], [1.32, 0.12], [1.2, 0.06], [0, 0.06]], inside, 80));
     for (const k of [-1, 1]) {
       // A flat fluted ear on each side.
@@ -57,7 +57,7 @@ export class GratinDish implements Meal {
         const a = (v - 0.5) * 1.9, out = 0.07 + 0.26 * Math.cos(a * 0.82) ** 0.6, t = u * TAU;
         o.set(Math.sin(a) * 0.4, 0.034 * Math.sin(t) * (1 + 0.35 * Math.cos(a * 22) * (Math.sin(t) > 0 ? 1 : 0)), (0.5 - 0.5 * Math.cos(t)) * out);
       }, false);
-      const m = new THREE.Mesh(kit.own(ear), kit.pbr({ color: '#c4b99f', roughness: 0.26, reflect: 0.5, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(kit.own(ear), kit.pbr({ color: '#c8bda4', roughness: 0.3, reflect: 0.7, gloss: 1, side: THREE.DoubleSide }));
       place(m, k * 1.5, 0.6, 0).rotation.y = k * Math.PI / 2;
       this.group.add(m);
     }

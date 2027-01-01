@@ -1,6 +1,6 @@
 import { CROSS_IMPACT_SEC } from './basicAttack';
 import { weakestMember, type PartyMember } from './priest/party';
-import type { PriestScale } from './priest/priestScale';
+import { PRIEST_SCALE_RULES, type PriestScale } from './priest/priestScale';
 import type * as PIXI from 'pixi.js';
 import {
   CrowdControl,
@@ -1039,7 +1039,12 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
   let grantSpiritBrand = false;
   if (rt.priestScale && fx.priestSchool) {
     const side = fx.priestSchool === 'scripture' ? 'holy' : fx.priestSchool === 'spirit' ? 'spirit' : null;
-    const mult = rt.priestScale.cast(side, { basic: fx.vfxId === 'priest_cross', heal: def.kind === 'heal' || !!fx.zone?.healTick });
+    const basic = fx.vfxId === 'priest_cross';
+    const heal = def.kind === 'heal' || !!fx.zone?.healTick;
+    // a 성스러움 charge spent on an attack looks after the weakest of the party
+    const mercy = !basic && !heal && rt.priestScale.view.state === 'holy';
+    const mult = rt.priestScale.cast(side, { basic, heal });
+    if (mercy) healWeakest(host, healFromAtk(host.atk, PRIEST_SCALE_RULES.holyAttackHeal), color);
     if (def.kind === 'heal') priestHealPct *= mult;
     else priestDmgMult = mult;
   } else if (fx.priestSchool === 'scripture') {
@@ -1079,13 +1084,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
           if (weakest) weakest.heal(healAmt);
           else host.healPlayer(healAmt);
         }
-        if (weakest && def.hitbox) {
-          const from = weakest.at();
-          showVfx(host, { kind: 'cast', vfxId: 'priest_heal_light', ...from, facing: f, hitbox: def.hitbox, hits: 1, intervalSec: 0, color, follow: () => {
-            const at = weakest.at();
-            return { x: at.x - from.x, y: (at.y - from.y) * GROUND_DEPTH_RATIO };
-          } });
-        }
+        if (weakest && def.hitbox) showHealLight(host, weakest, def.hitbox, color);
         if (def.kind === 'shield') host.setShield(fx.shieldSec ?? 4.5);
         const shown =
           !!fx.vfxId &&
@@ -1358,6 +1357,23 @@ export function castCounterStrike(def: ClassSkillDef, host: SkillHost, rt: Skill
 /** A heal by the caster's attack, rounded up. The little taken off keeps a whole number whole: 100 × 1.1 is 110.00000000000001 */
 function healFromAtk(atk: number, mult: number): number {
   return Math.ceil(atk * mult - 1e-9);
+}
+
+const HEAL_LIGHT_BOX: SkillHitbox25D = { shape: 'lane', rangeX: 240, minX: -120, halfZ: 'ignore' };
+
+function showHealLight(host: SkillHost, member: PartyMember, hitbox: SkillHitbox25D, color: number) {
+  const from = member.at();
+  showVfx(host, { kind: 'cast', vfxId: 'priest_heal_light', ...from, facing: host.player().facing, hitbox, hits: 1, intervalSec: 0, color, follow: () => {
+    const at = member.at();
+    return { x: at.x - from.x, y: (at.y - from.y) * GROUND_DEPTH_RATIO };
+  } });
+}
+
+function healWeakest(host: SkillHost, amount: number, color: number) {
+  const member = weakestMember(host.party?.() ?? []);
+  if (!member) return host.healPlayer(amount);
+  member.heal(amount);
+  showHealLight(host, member, HEAL_LIGHT_BOX, color);
 }
 
 function placeZone(

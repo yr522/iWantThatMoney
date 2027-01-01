@@ -163,6 +163,21 @@ describe('성서의 기도', () => {
     assert.equal(rt.isSpiritOpen, true);
   });
 
+  it('a 성스러움 charge spent on an attack heals the weakest of the party, once', () => {
+    const scale = new PriestScale();
+    const { rt, host } = setup(scale);
+    const got: Array<[string, number]> = [];
+    const member = (id: string, hp: number) => ({ id, hp, maxHp: 1000, at: () => ({ x: 500, y: 430 }), heal: (n: number) => got.push([id, n]) });
+    host.party = () => [member('priest', 900), member('friend', 100)];
+    (host as { atk: number }).atk = 101;
+    const rend = remakePracticeSlotSkill('healer', 0) as ClassSkillDef;
+    lean(scale, 'holy');
+    castSkill(rend, host, rt);
+    castSkill(rend, host, rt);
+    assert.deepEqual(got, [['friend', Math.ceil(101 * RULES.holyAttackHeal)]]);
+    assert.equal(scale.view.state, null);
+  });
+
   it('clearing the runtime empties the scale', () => {
     const scale = new PriestScale();
     const { rt } = setup(scale);

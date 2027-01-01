@@ -12,10 +12,14 @@ export type PriestSide = 'spirit' | 'holy';
 export const PRIEST_SCALE_MAX = 3;
 export const PRIEST_SIDE_NAME: Record<PriestSide, string> = { spirit: '악령', holy: '성스러움' };
 
-/** The user's numbers: 악령 strengthens the next attack, 성스러움 the next heal. */
+/**
+ * The user's design: 악령 strengthens the next attack, 성스러움 the next heal; a 성스러움 charge spent on an attack heals the
+ * weakest of the party instead, as much as the prayer does (attack of the priest × this, rounded up).
+ */
 export const PRIEST_SCALE_RULES = {
   spiritDamageMult: 1.5,
   holyHealMult: 1.5,
+  holyAttackHeal: 0.6,
 } as const;
 
 /** A side lights up when its skill is used. `count` tells one time from the next; `soft`: only a basic attack. */
@@ -66,7 +70,7 @@ export class PriestScale {
       if (charge === 'holy' && heal) mult = PRIEST_SCALE_RULES.holyHealMult;
       this.state = null;
       this.value = side ? signOf(side) : 0;
-      this.hooks?.spent(charge, mult > 1);
+      this.hooks?.spent(charge, mult > 1 || (charge === 'holy' && !heal));
       return mult;
     }
     if (!side) return 1;

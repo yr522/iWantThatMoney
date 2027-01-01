@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
 import { featherMesh } from './featherVfx';
+import { holySeal, SEAL_REACH } from './holySeal';
 import type { VfxEffect } from './witchVfx';
 
 /**
- * 성직자 R 「빛의 성역」, 3D room only: a light falls from above and spreads over the floor in the shape of a cross window.
+ * 성직자 R 「빛의 성역」, 3D room only: a light falls from above and spreads over the floor as a magic circle.
  * Whoever stands in it gets a light of their own. At the end the light gathers and goes back up.
  * Units are combat px around the centre; +Y up. The light is white inside and gold where it ends.
  */
@@ -50,43 +51,31 @@ const THRICE = /* glsl */ `
 /** what the floor throws on whoever stands on it */
 const FROM_BELOW = new THREE.Color(1, 0.72, 0.34);
 
-const FLOOR_SIZE = 1.12;
+/** how far the light has come, in radii, when fully open: past the tips of the circle */
+const FRONT = SEAL_REACH + 0.1;
 const FLOOR_FS = /* glsl */ `
   ${THRICE}
   uniform float open, clock;
+  uniform sampler2D seal;
   varying vec2 vUv;
-  float line(float d, float w) { float aa = fwidth(d); return 1.-smoothstep(w-aa,w+aa,abs(d)); }
   void main() {
-    vec2 p = (vUv*2.-1.)*${FLOOR_SIZE.toFixed(2)};
+    vec2 p = (vUv*2.-1.)*${SEAL_REACH.toFixed(2)};
     float r = length(p);
     // everything keeps its place; the light only uncovers it
-    float shown = 1.-smoothstep(open*1.06-.09,open*1.06,r);
+    float front = open*${FRONT.toFixed(2)};
+    float shown = 1.-smoothstep(front-.09,front,r);
     if (shown <= 0.) discard;
-    float pool = (.09+.05*smoothstep(1.,.2,r)) * (1.-smoothstep(.93,.95,r));
-
-    // the window: a cross with flared arms and round ends, and a small pane between each two arms
-    vec2 a = abs(p);
-    float along = max(a.x,a.y), side = min(a.x,a.y);
-    float arm = max(side-(.045+.105*smoothstep(.16,.80,along)*along/.8), r-.80);
-    float mullion = min(abs(side)-.007, abs(along-.30)-.008);
-    float cross = max(arm,-mullion);
-    vec2 d = (a.x+a.y)*.70711*vec2(1.,0.) + (a.x-a.y)*.70711*vec2(0.,1.);
-    float pane = max(length((d-vec2(.60,0.))*vec2(.72,1.))-.085, -(abs(d.y)-.006));
-    float glass = min(cross,pane);
-    float aa = fwidth(glass);
-    float lit = 1.-smoothstep(-aa,aa,glass);
-    float spill = exp(-max(glass,0.)*17.)*(1.-lit);
-    // light through a window is never quite even, and moves a little
-    float sway = .5+.5*sin(p.x*3.1+clock*.8+sin(p.y*2.3-clock*.6));
-    float breath = .96+.04*sin(clock*2.4);
-    float deep = smoothstep(0.,.055,-glass);
-    float amount = pool + lit*(.46+.32*deep+.08*sway+.06*(1.-r)) * breath + spill*.24;
-
-    amount = max(amount, .80*line(r-.975,.0075));
-    amount = max(amount, .40*line(r-.905,.003));
-    float edge = exp(-abs(r-open*1.02)*22.)*(1.-smoothstep(.9,1.,open));
-    vec4 c = lightOf(amount+edge*.8);
-    gl_FragColor = vec4(c.rgb,thrice(c.a*shown*(1.-smoothstep(1.02,1.1,r))));
+    // a quarter is drawn; the rest is its mirror image
+    vec3 art = texture2D(seal,abs(p)/${SEAL_REACH.toFixed(2)}).rgb;
+    float pool = (.055+.035*smoothstep(1.,.2,r))*(1.-smoothstep(.94,.965,r));
+    // gold leaf: the lines catch the light here and there, and that wanders slowly
+    float leaf = .5+.5*sin(p.x*4.3-p.y*3.1+clock*.5+1.6*sin(p.y*2.7+p.x*1.9-clock*.35));
+    float amount = pool + art.g*(.085+.035*leaf) + art.b*.20;
+    amount = max(amount,art.r*(.80+.20*smoothstep(.15,.7,leaf+.5*smoothstep(.45,.1,r))));
+    float edge = exp(-abs(r-front)*22.)*(1.-smoothstep(.9,1.,open))*(1.-smoothstep(.96,1.02,r));
+    // dimmed before it is coloured: thin white would look grey
+    vec4 c = lightOf((amount+edge*.8)*shown);
+    gl_FragColor = vec4(c.rgb,thrice(c.a));
   }
 `;
 
@@ -164,10 +153,10 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
     return mesh;
   };
 
-  const floor = add(root, flat(), lightMaterial(FLOOR_FS, { open, clock }), -3);
+  const floor = add(root, flat(), lightMaterial(FLOOR_FS, { open, clock, seal: { value: holySeal() } }), -3);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 1.5;
-  floor.scale.setScalar(R * 2 * FLOOR_SIZE);
+  floor.scale.setScalar(R * 2 * SEAL_REACH);
   const hem = add(root, new THREE.CylinderGeometry(R * 0.975, R * 0.975, 1, 72, 1, true), lightMaterial(HEM_FS, { open, clock }), 1);
   hem.scale.y = 30;
   hem.position.y = 16;
@@ -203,10 +192,11 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
       const closing = clamp((t - (ev.sec - CLOSE_SEC * 0.5)) / CLOSE_SEC, 0, 1);
       clock.value = t;
       open.value = easeOut((t - OPEN.from) / OPEN.sec) * (1 - closing ** 1.6);
-      floorLight.radius = R * open.value;
+      const reached = Math.min(1, open.value * FRONT);
+      floorLight.radius = R * reached;
       floorLight.power = smoothstep(open.value, 0, 0.35);
       floor.visible = hem.visible = open.value > 0.001;
-      hem.scale.x = hem.scale.z = Math.max(0.001, open.value);
+      hem.scale.x = hem.scale.z = Math.max(0.001, reached);
 
       // falls and thins out into the floor; in the end a slim one leaves
       const leaving = clamp((t - ev.sec + 0.04) / 0.34, 0, 1);

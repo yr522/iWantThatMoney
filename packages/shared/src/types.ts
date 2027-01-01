@@ -335,6 +335,8 @@ export interface SkillFx {
   nextSkillBoost?: { sec: number; dmgMult: number; extraMark?: SkillMarkApply };
   /** priest 1:1 alternation school ([성서] / [악령] / [복합]) */
   priestSchool?: PriestSchool;
+  /** a heal for one: whoever of the party, the caster included, has the smallest share of health left */
+  healsWeakest?: true;
   /** shield duration granted by the skill (금서의 봉인식 4s) */
   shieldSec?: number;
   /** strikes directly at the nearest living target inside `def.hitbox` (성서의 구절) */
@@ -403,6 +405,7 @@ export type SkillVfxId =
   | 'priest_prayer'
   | 'priest_sanctuary'
   | 'priest_scripture'
+  | 'priest_heal_light'
   | 'priest_holy_ground'
   | 'priest_soul_judgment'
   | 'archer_slide'

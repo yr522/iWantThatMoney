@@ -107,6 +107,26 @@ describe('성서의 기도', () => {
     assert.equal(getRemakeSkillDef('healer', prayer.id), prayer);
   });
 
+  it('heals the one of the party with the smallest share of health left, and the light shows on them', () => {
+    const { heals, rt, host } = setup(null);
+    const got: Array<[string, number]> = [];
+    const member = (id: string, hp: number, maxHp: number, x: number) => ({ id, hp, maxHp, at: () => ({ x, y: 430 }), heal: (amount: number) => got.push([id, amount]) });
+    const lit: number[] = [];
+    host.fx.castVfx = (ev) => {
+      if (ev.kind === 'cast' && ev.vfxId === 'priest_heal_light') lit.push(ev.x);
+      return true;
+    };
+    // fewer points left than the knight, but a larger share
+    host.party = () => [member('priest', 400, 1000, 500), member('knight', 900, 3000, 300), member('fallen', 0, 1000, 700)];
+    castSkill(prayer, host, rt);
+    host.party = () => [member('priest', 200, 1000, 500), member('knight', 900, 3000, 300)];
+    castSkill(prayer, host, rt);
+    assert.deepEqual(got.map(([id]) => id), ['knight', 'priest']);
+    assert.equal(got[0][1], Math.round(3000 * prayer.powerMultiplier));
+    assert.deepEqual(lit, [300, 500]);
+    assert.deepEqual(heals, []);
+  });
+
   it('its scripture goes along with the priest', () => {
     const { rt, host } = setup(null);
     const at = { x: 500, y: 430 };

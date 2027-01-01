@@ -15,9 +15,10 @@ const RISE_SEC = 0.7;
 const OPEN = { from: 0.08, to: 0.36 };
 const CLOSE = { from: 1.18, to: 1.46 };
 /** `lean` < 0: the pages look up. */
+const SIZE = 0.8; // of the book and its light together
 const BOOK = { up: 160, rise: 50, width: 34, height: 46, lean: -0.78 };
 /** The shafts. `reach`: how far the longest go; `out`: when they break out; `shut`: when they narrow away. */
-const RAYS = { reach: 92, out: 0.16, outSec: 0.2, shut: { from: 1.14, to: 1.38 } };
+export const RAYS = { reach: 92, out: 0.16, outSec: 0.2, shut: { from: 1.14, to: 1.38 } };
 const { clamp, smoothstep } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
@@ -165,14 +166,14 @@ function shaftGeometry(front: boolean): THREE.BufferGeometry {
 const SHAFT_VS = /* glsl */ `
   attribute vec3 way, span;
   attribute vec2 look;
-  uniform float clock, wide, nearer;
+  uniform float clock, wide, back, nearer;
   varying float vU, vAcross, vHalf, vPower, vSeed;
   void main() {
     vSeed = look.y; vPower = look.x; vU = position.x;
     // out fast and a little too far, then back to its length
     float t = clamp((clock-${RAYS.out.toFixed(2)}-look.y*.07)/${RAYS.outSec.toFixed(2)},0.,1.);
     float s = t-1.;
-    float reach = (1.+2.6*s*s*s+1.6*s*s)*(clock > 1. ? mix(.25,1.,wide) : 1.);
+    float reach = (1.+2.6*s*s*s+1.6*s*s)*back;
     // they wander a little, each at its own pace
     float turn = (look.y-.5)*.16*clock;
     vec3 d = normalize(vec3(way.x*cos(turn)-way.y*sin(turn),way.x*sin(turn)+way.y*cos(turn),way.z));
@@ -205,6 +206,27 @@ const SHAFT_FS = /* glsl */ `
   }
 `;
 
+export interface ShaftLight {
+  /** seconds; they break out at `RAYS.out` */
+  clock: THREE.IUniform<number>;
+  /** 0 = narrowed to nothing, 1 = their own width */
+  wide: THREE.IUniform<number>;
+  /** how much of their length is left */
+  back: THREE.IUniform<number>;
+}
+
+/** The shafts, out of the middle of `into`. `nearer`: drawn in front of whatever stands this close behind them. */
+export function addShafts(into: THREE.Group, { clock, wide, back }: ShaftLight, nearer = 0) {
+  for (const front of [false, true]) {
+    const mat = lightMaterial(SHAFT_FS, { clock, wide, back, nearer: { value: front ? nearer + 0.02 : nearer } });
+    mat.vertexShader = SHAFT_VS;
+    const mesh = new THREE.Mesh(shaftGeometry(front), mat);
+    mesh.renderOrder = front ? 5 : 2;
+    mesh.frustumCulled = false;
+    into.add(mesh);
+  }
+}
+
 /** The blaze right around the pages. */
 const BLAZE_FS = /* glsl */ `
   uniform float wide;
@@ -228,19 +250,16 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
     return mesh;
   };
 
-  const open = { value: 0 }, leaf = { value: 0 }, clock = { value: 0 }, wide = { value: 0 };
+  const open = { value: 0 }, leaf = { value: 0 }, clock = { value: 0 }, wide = { value: 0 }, back = { value: 1 };
   const book = add(bookGeometry(), new THREE.ShaderMaterial({ uniforms: { open, leaf }, vertexShader: BOOK_VS, fragmentShader: BOOK_FS, side: THREE.DoubleSide, transparent: true }), 3);
   book.material.userData.graspDepth = true; // its pages hide one another
 
   const light = new THREE.Group();
+  light.scale.setScalar(SIZE);
   body.add(light);
   const blaze = add(new THREE.PlaneGeometry(190, 150), lightMaterial(BLAZE_FS, { wide }), 1);
   light.add(blaze);
-  for (const front of [false, true]) {
-    const mat = lightMaterial(SHAFT_FS, { clock, wide, nearer: { value: front ? 0.02 : 0 } });
-    mat.vertexShader = SHAFT_VS;
-    light.add(add(shaftGeometry(front), mat, front ? 5 : 2));
-  }
+  addShafts(light, { clock, wide, back });
 
   return {
     root,
@@ -255,14 +274,15 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
       clock.value = t;
       wide.value = smoothstep(t, 0.14, 0.24) * (1 - smoothstep(t, RAYS.shut.from, RAYS.shut.to));
       // it comes out of nothing and goes into nothing by size: white that fades would turn grey
-      book.scale.setScalar(Math.max(0.001, easeOut(t / 0.2) * (1 - smoothstep(t, CLOSE.to - 0.12, CLOSE.to))));
+      book.scale.setScalar(SIZE * Math.max(0.001, easeOut(t / 0.2) * (1 - smoothstep(t, CLOSE.to - 0.12, CLOSE.to))));
       const up = BOOK.up - BOOK.rise * (1 - easeOut(t / RISE_SEC)) + Math.sin(t * 4) * 1.5;
       book.position.set(0, up, 4);
       book.rotation.set(BOOK.lean, Math.sin(t * 2.2) * 0.07, 0);
       book.visible = t < CLOSE.to;
 
+      back.value = t > 1 ? 0.25 + 0.75 * wide.value : 1;
       // from the fold, and behind the pages
-      light.position.set(0, up + 4, 2);
+      light.position.set(0, up + 4 * SIZE, 2);
       light.visible = wide.value > 0;
     },
   };

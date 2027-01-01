@@ -1,4 +1,5 @@
 import { CROSS_IMPACT_SEC } from './basicAttack';
+import { weakestMember, type PartyMember } from './priest/party';
 import type { PriestScale } from './priest/priestScale';
 import type * as PIXI from 'pixi.js';
 import {
@@ -127,6 +128,8 @@ export interface SkillHost {
   addInvuln(sec: number): void;
   setShield(sec: number): void;
   healPlayer(amount: number): void;
+  /** everyone a heal can reach, the player first; hosts without it heal the player alone */
+  party?(): readonly PartyMember[];
   targets(): SkillTarget[];
   /** hit every living target near (cx, cy); returns the targets that were hit */
   hitInRadius(cx: number, cy: number, radius: number, dmg: number, heavy: boolean): SkillTarget[];
@@ -1057,8 +1060,19 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
       case 'heal':
       case 'shield': {
         audioManager.playHeal();
-        const healAmt = Math.round(host.maxHp * (def.kind === 'heal' ? priestHealPct : def.powerMultiplier));
-        if (healAmt > 0) host.healPlayer(healAmt);
+        const weakest = fx.healsWeakest ? weakestMember(host.party?.() ?? []) : null;
+        const healAmt = Math.round((weakest?.maxHp ?? host.maxHp) * (def.kind === 'heal' ? priestHealPct : def.powerMultiplier));
+        if (healAmt > 0) {
+          if (weakest) weakest.heal(healAmt);
+          else host.healPlayer(healAmt);
+        }
+        if (weakest && def.hitbox) {
+          const from = weakest.at();
+          showVfx(host, { kind: 'cast', vfxId: 'priest_heal_light', ...from, facing: f, hitbox: def.hitbox, hits: 1, intervalSec: 0, color, follow: () => {
+            const at = weakest.at();
+            return { x: at.x - from.x, y: (at.y - from.y) * GROUND_DEPTH_RATIO };
+          } });
+        }
         if (def.kind === 'shield') host.setShield(fx.shieldSec ?? 4.5);
         const shown =
           !!fx.vfxId &&

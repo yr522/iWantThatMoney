@@ -24,6 +24,7 @@ import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
+import { PracticeParty } from './priest/practiceParty';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
@@ -138,7 +139,7 @@ function combatToWorld(x: number, groundY: number, elev = 0): THREE.Vector3 {
   );
 }
 
-function drawDummyCanvas(isBoss: boolean, flash: boolean): HTMLCanvasElement {
+function drawDummyCanvas(isBoss: boolean, flash: boolean, friend = false): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 96;
@@ -146,8 +147,8 @@ function drawDummyCanvas(isBoss: boolean, flash: boolean): HTMLCanvasElement {
   ctx.imageSmoothingEnabled = false;
   const wood = flash ? '#FFFFFF' : '#7C5333';
   const woodDark = flash ? '#E9D5FF' : '#4F321C';
-  const cloth = flash ? '#FFFFFF' : isBoss ? '#6B2F4D' : '#9C8B75';
-  const trim = flash ? '#FAF5FF' : isBoss ? '#D9A441' : '#D6C7B2';
+  const cloth = flash ? '#FFFFFF' : isBoss ? '#6B2F4D' : friend ? '#4E7F86' : '#9C8B75';
+  const trim = flash ? '#FAF5FF' : isBoss ? '#D9A441' : friend ? '#F1E7CF' : '#D6C7B2';
   const ink = '#15101F';
 
   // Base stand
@@ -175,8 +176,15 @@ function drawDummyCanvas(isBoss: boolean, flash: boolean): HTMLCanvasElement {
   ctx.fillRect(24, 45, 16, 16);
   ctx.fillStyle = trim;
   ctx.fillRect(26, 47, 12, 12);
-  ctx.fillStyle = '#B3262E';
-  ctx.fillRect(29, 50, 6, 6);
+  if (friend) {
+    // no target to hit: a green cross
+    ctx.fillStyle = '#2F9E6B';
+    ctx.fillRect(30, 48, 4, 10);
+    ctx.fillRect(27, 51, 10, 4);
+  } else {
+    ctx.fillStyle = '#B3262E';
+    ctx.fillRect(29, 50, 6, 6);
+  }
   // Head
   ctx.fillStyle = ink;
   ctx.fillRect(20, 14, 24, 24);
@@ -350,6 +358,8 @@ export class Practice3DScene implements PracticeSceneController {
   private shaders!: ShaderKeeper;
   private overlayEl!: HTMLDivElement;
   private playerTagEl!: HTMLDivElement;
+  /** 성직자 only: someone to heal */
+  private party: PracticeParty | null = null;
 
   private playerMesh!: THREE.Mesh;
   private playerMat!: THREE.MeshBasicMaterial;
@@ -505,8 +515,11 @@ export class Practice3DScene implements PracticeSceneController {
       },
       setShield: () => {},
       healPlayer: (amt) => {
-        if (amt > 0) this.spawnFloating(this.playerX, this.playerY, 2.5, `+${amt}`, '#86EFAC', 14);
+        if (amt <= 0) return;
+        this.party?.changePriest(amt);
+        this.spawnFloating(this.playerX, this.playerY, 2.5, `+${amt}`, '#86EFAC', 14);
       },
+      party: () => this.party?.members ?? [],
       targets: () =>
         this.dummies.map((d) => ({
           id: d.id,
@@ -620,8 +633,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.vfx3d.setViewport(this.cssW, this.cssH);
     for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
       const { vfxId, zone } = fx ?? {};
-      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture' ) && hitbox) {
+      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
         this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
+        if (fx?.healsWeakest) this.vfx3d.warmUp({ kind: 'cast', vfxId: 'priest_heal_light', x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
       }
       if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
@@ -634,6 +648,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.buildEnvironment();
     this.buildPlayer();
     this.buildDummies();
+    if (this.profile.classId === 'healer') this.buildParty();
     this.buildAimMarks();
     this.enemyAttack = new PracticeEnemyAttack(this.scene, { toWorld: combatToWorld, worldScale: WORLD_SCALE, zStretch: Z_STRETCH });
     // a parry needs something to parry
@@ -790,6 +805,22 @@ export class Practice3DScene implements PracticeSceneController {
     this.playerTagEl.style.cssText =
       'position:absolute;transform:translate(-50%,-100%);font-size:11px;font-weight:700;color:#F4F1EA;text-shadow:0 1px 3px #000,0 0 2px #15101F;white-space:nowrap;';
     this.overlayEl.appendChild(this.playerTagEl);
+  }
+
+  private buildParty() {
+    this.party = new PracticeParty(
+      {
+        scene: this.scene,
+        overlay: this.overlayEl,
+        tag: this.playerTagEl,
+        shadows: this.preset.shadows,
+        drawBody: () => drawDummyCanvas(false, false, true),
+        toWorld: combatToWorld,
+        priest: () => ({ x: this.playerX, y: this.playerY }),
+        healed: (at, amount) => this.spawnFloating(at.x, at.y, 2.5, `+${amount}`, '#86EFAC', 14),
+      },
+      this.maxHp,
+    );
   }
 
   private buildDummies() {
@@ -1523,6 +1554,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.hurtTimer = 0.18;
     this.screenShake = Math.max(this.screenShake, 0.16);
+    this.party?.changePriest(-ENEMY_HIT_DAMAGE);
     this.spawnFloating(this.playerX, this.playerY, 2.4, `-${ENEMY_HIT_DAMAGE}`, '#FF7A7A', 17);
     audioManager.playHit();
   }
@@ -1619,6 +1651,7 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   public resetArena() {
+    this.party?.reset();
     this.playerX = SPAWN_X;
     this.playerY = SPAWN_Y;
     this.facing = 1;
@@ -1888,6 +1921,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (blow.hit) this.takeEnemyHit(blow.id);
     }
     this.vfx3d.update(dt);
+    this.party?.update(dt);
 
     // Projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -2106,6 +2140,8 @@ export class Practice3DScene implements PracticeSceneController {
         d.hudEl.style.top = `${sp.y}px`;
       }
     }
+
+    this.party?.place((x, y, z) => this.projectToScreen(x, y, z));
 
     for (const ft of this.floatingTexts) {
       const sp = this.projectToScreen(ft.wx, ft.wy, ft.wz);

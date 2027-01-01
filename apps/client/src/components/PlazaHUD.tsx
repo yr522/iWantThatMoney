@@ -2,7 +2,8 @@ import { MANUAL_DUNGEON_NAME } from '../config/features';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChatLog } from './ChatLog';
-import { ResizableChat } from './ResizableChat';
+import { ChatBox, ChatForm, ChatLine, type ChatFilter } from './ChatPanel';
+import { COMPACT_QUERY, DESKTOP_QUERY, MOUSE_QUERY, useMediaQuery } from './useMediaQuery';
 import { useChatEnter } from './useChatEnter';
 import { getMenuHotkeyLabel, isTypingTarget, withHotkey, type PlazaMenuId } from './windowHotkeys';
 import { useWindowStack } from './windowStack';
@@ -16,7 +17,6 @@ import {
   Camera,
   Swords,
   Shield,
-  Send,
   Coins,
   Gem,
   Backpack,
@@ -26,7 +26,6 @@ import {
   LayoutGrid,
   ChevronUp,
   Smile,
-  Megaphone,
   MessageSquare,
   Music,
   X,
@@ -284,42 +283,8 @@ const EMOTES: { id: EmoteId; label: string; icon: React.ReactNode }[] = [
   { id: 'sit', label: '휴식', icon: <Armchair /> },
 ];
 
-type ChatFilter = 'all' | 'talk' | 'system';
-const CHAT_TABS: { id: ChatFilter; label: string }[] = [
-  { id: 'all', label: '전체' },
-  { id: 'talk', label: '대화' },
-  { id: 'system', label: '시스템' },
-];
-
 /** Max quests listed in the HUD tracker. */
 const TRACKER_LIMIT = 3;
-
-/** ≥md → PC layout; below that the portrait-phone layout. Only one layout is mounted. */
-const DESKTOP_QUERY = '(min-width: 768px)';
-/**
- * Compact PC layout (one-line chat, collapsed menu, 4 quick slots): short landscape phones
- * and narrow desktop windows where chat + quick slots + full menu bar (~790px incl. min sizes)
- * would not fit on one row.
- */
-const COMPACT_QUERY = '(min-width: 768px) and ((max-height: 560px) or (max-width: 1023.98px))';
-
-/** A mouse: the chat box can be resized. Phones and tablets keep its default size. */
-const MOUSE_QUERY = '(hover: hover) and (pointer: fine)';
-
-function useMediaQuery(query: string): boolean {
-  const [match, setMatch] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(query);
-    const onChange = () => setMatch(mql.matches);
-    onChange();
-    mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
-  }, [query]);
-  return match;
-}
 
 /** The life skill of a place: the field's own, or null in the plaza and the inn rooms. */
 function lifeSkillOfPlace(activeFieldId: string, inRoom: boolean): LifeSkillId | null {
@@ -477,12 +442,6 @@ export const PlazaHUD: React.FC<Props> = ({
   const lastChat = chats.length > 0 ? chats[chats.length - 1] : null;
   const menuHasAlert = claimableQuests > 0 || skillAlert || eventNotification || mailNotification;
 
-  const visibleChats = useMemo(() => {
-    if (chatFilter === 'system') return chats.filter((m) => m.system || m.megaphone);
-    if (chatFilter === 'talk') return chats.filter((m) => !m.system);
-    return chats;
-  }, [chats, chatFilter]);
-
   // Quest tracker: claimable first, then in progress; claimed quests drop out.
   const trackedQuests = useMemo(() => {
     const rows = [...questsOfPeriod('daily',questState), ...questsOfPeriod('weekly')]
@@ -635,30 +594,7 @@ export const PlazaHUD: React.FC<Props> = ({
     ...utilItems.map((u) => ({ ...u, alert: false })),
   ];
 
-  const chatForm = (
-    <form onSubmit={submitChat} className="ph-chat-form">
-      {onOpenMegaphone && (
-        <button type="button" onClick={onOpenMegaphone} aria-label="서버 확성기" title="서버 확성기" className="ui-btn-ghost">
-          <Megaphone />
-        </button>
-      )}
-      <input
-        ref={chatInputRef}
-        value={chatInput}
-        onChange={(e) => setChatInput(e.target.value)}
-        onKeyDown={(e) => {
-          // Holding Enter down must not send and then close in one go.
-          if (e.key === 'Enter' && e.repeat) e.preventDefault();
-        }}
-        maxLength={100}
-        placeholder="메시지 입력"
-        aria-label="채팅 메시지"
-      />
-      <button type="submit" aria-label="보내기" className="ui-btn-ghost">
-        <Send />
-      </button>
-    </form>
-  );
+  const chatForm = <ChatForm inputRef={chatInputRef} value={chatInput} onChange={setChatInput} onSubmit={submitChat} onOpenMegaphone={onOpenMegaphone} />;
 
   const dial = (
     <PlazaDial
@@ -800,38 +736,9 @@ export const PlazaHUD: React.FC<Props> = ({
           <div className="ph-bottom">
             {/* Bottom-left: chat (full panel, or one-line preview on short landscape) */}
             {compactHud && !mobileChatOpen ? (
-              <button type="button" className="ph-chat-line ui-panel pointer-events-auto" onClick={() => setMobileChatOpen(true)}>
-                <MessageSquare />
-                <span className={lastChat?.megaphone ? 'is-megaphone' : undefined}>
-                  {lastChat ? (lastChat.system ? lastChat.text : `${lastChat.senderName}: ${lastChat.text}`) : '광장에 말 걸기...'}
-                </span>
-                <ChevronUp />
-              </button>
+              <ChatLine last={lastChat} empty="광장에 말 걸기..." onOpen={() => setMobileChatOpen(true)} />
             ) : (
-              <ResizableChat resizable={hasMouse}>
-                <div className="flex items-center gap-1">
-                  <div className="ph-chat-tabs flex-1" role="group" aria-label="채팅 필터">
-                    {CHAT_TABS.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        aria-pressed={chatFilter === t.id}
-                        className="ph-chat-tab"
-                        onClick={() => setChatFilter(t.id)}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  {compactHud && (
-                    <button type="button" className="ui-btn-ghost w-7 h-7" onClick={foldChat} aria-label="채팅 접기">
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-                <ChatLog key={chatFilter} messages={visibleChats} selfId={profile.id} />
-                {chatForm}
-              </ResizableChat>
+              <ChatBox messages={chats} selfId={profile.id} resizable={hasMouse} filter={chatFilter} onFilter={setChatFilter} onFold={compactHud ? foldChat : undefined}>{chatForm}</ChatBox>
             )}
 
             {/* Bottom-center: quick slots (emotes 1~4, photo 5) */}

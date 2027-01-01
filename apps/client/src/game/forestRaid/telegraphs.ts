@@ -122,6 +122,12 @@ export class Telegraphs {
     this.drop(() => true);
   }
 
+  /** Time nobody saw pass: what landed in it is over. */
+  skip(sec: number) {
+    for (const p of this.all) p.left -= sec;
+    this.drop((p) => p.left <= 0);
+  }
+
   /** Returns what lands now. */
   step(dt: number): RaidAttack[] {
     const landed: RaidAttack[] = [];

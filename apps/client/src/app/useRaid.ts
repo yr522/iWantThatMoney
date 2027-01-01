@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
-  RaidReader, normalizePotionSettings, adjustPotionStock, computeCharacterStats, payRaidReward, RAID_ZONE_ID,
-  type CharacterProfile, type PartySize, type PlazaPlayerSnapshot, type RaidResult, type RaidReward,
+  RaidReader, normalizePotionSettings, adjustPotionStock, computeCharacterStats, payRaidReward, RAID_DEPARTURE_SEC, RAID_ZONE_ID,
+  type CharacterProfile, type ChatMessage, type PartySize, type PlazaPlayerSnapshot, type RaidResult, type RaidReward,
 } from '@moratorium/shared';
 import type { CustomArt } from '../game/customArt';
 import type { RaidField, RaidMate, RaidView } from '../game/forestRaid/raidField';
@@ -15,6 +15,8 @@ import type { GameCore, ScreenMode } from './core';
 import { useMatching } from './useMatching';
 
 const SAY_MS = 5000;
+/** The result opens this long after the last blow at the latest, also if the film never got to its end here. */
+const RESULT_MS = (RAID_DEPARTURE_SEC + 1.5) * 1000;
 
 /** One run of 수동 던전, from the moment it starts until this player leaves. */
 export interface RaidRun {
@@ -28,7 +30,7 @@ export interface RaidRun {
 export interface RaidOutcome {
   result: RaidResult;
   reward: RaidReward | null;
-  /** It was over before this page (again) had a connection: the server tells no more of it, so nothing is waited for. */
+  /** Nothing is waited for any more: the film had its time, or it was over before this page (again) had a connection. */
   late: boolean;
 }
 
@@ -44,12 +46,13 @@ interface RaidParts {
   setScreen: (screen: ScreenMode) => void;
   setPhotoMode: (on: boolean) => void;
   gainLight: (amount: number) => void;
+  setChats: Dispatch<SetStateAction<ChatMessage[]>>;
 }
 
 /** 수동 던전 (docs/41-forest-raid.md): finding others, the run itself as the page sees it, and its reward. */
 export function useRaid(
   { session, profileRef, setProfile, addNotice, reportQuest }: GameCore,
-  { raidRef, netRef, raidSceneRef, saveStatus, windowOpen, setWindowOpen, mayStartHunt, setScreen, setPhotoMode, gainLight }: RaidParts,
+  { raidRef, netRef, raidSceneRef, saveStatus, windowOpen, setWindowOpen, mayStartHunt, setScreen, setPhotoMode, gainLight, setChats }: RaidParts,
 ) {
   const [run, setRun] = useState<RaidRun | null>(null);
   const [hud, setHud] = useState<{ snap: PracticeHudSnapshot; view: RaidView } | null>(null);
@@ -61,6 +64,8 @@ export function useRaid(
   const fieldRef = useRef<RaidField | null>(null);
   const readerRef = useRef(new RaidReader());
   const outcomeRef = useRef<RaidOutcome | null>(null);
+  /** The run left last: its boss may have fallen just before that was known here. */
+  const leftRef = useRef<string | null>(null);
 
   const open = (next: RaidRun) => {
     raidRef.current = next;
@@ -72,13 +77,15 @@ export function useRaid(
     setOutcome(null);
     setArrived([]);
     setSays({});
+    setArt({});
     setWindowOpen(false);
     setPhotoMode(false);
     setScreen('raid');
   };
 
   const loadArt = (id: string) => {
-    session?.partyArt(id).then((got) => setArt((all) => ({ ...all, [id]: got })), () => { /* the usual picture stays */ });
+    const { current: now } = raidRef;
+    session?.partyArt(id).then((got) => raidRef.current === now && setArt((all) => ({ ...all, [id]: got })), () => { /* the usual picture stays */ });
   };
 
   /** The server starts it, or still has it after a reconnect or a reload. */
@@ -97,7 +104,7 @@ export function useRaid(
       });
       for (const m of members) loadArt(m.id);
     }
-    if (result) settle(result, paid, true);
+    if (result) settle(result, runId, paid, true);
   };
   /** Without a server there is nobody to go with. */
   const startAlone = () => {
@@ -123,24 +130,34 @@ export function useRaid(
     setArrived((before) => (before.join() === here.join() ? before : here));
   };
 
+  const pay = (result: RaidResult, runId: string): RaidReward | null => {
+    const { current: profile } = profileRef;
+    const got = profile && payRaidReward(profile, runId, result.size as PartySize, result.sec);
+    if (!got) return null;
+    setProfile(got.profile);
+    gainLight(got.reward.light);
+    reportQuest('kills', got.reward.kills);
+    reportQuest('boss_raid_clear');
+    return got.reward;
+  };
+  const showNow = () => {
+    if (outcomeRef.current && !outcomeRef.current.late) setOutcome((outcomeRef.current = { ...outcomeRef.current, late: true }));
+  };
+
   /** The boss fell: paid at once, so that closing the page on the result loses nothing. */
-  const settle = (result: RaidResult, paid = false, late = false) => {
+  const settle = (result: RaidResult, runId: string, paid = false, late = false) => {
     const { current: now } = raidRef;
-    if (!now) return;
-    if (outcomeRef.current) {
-      if (late) setOutcome((outcomeRef.current = { ...outcomeRef.current, late }));
+    if (now?.id !== runId) {
+      if (leftRef.current === runId && !paid && pay(result, runId)) addNotice('나오기 직전에 클리어해서 보상을 받았어요.');
       return;
     }
-    const { current: profile } = profileRef;
-    const got = !paid && profile ? payRaidReward(profile, now.id, result.size as PartySize, result.sec) : null;
-    if (got) {
-      setProfile(got.profile);
-      gainLight(got.reward.light);
-      reportQuest('kills', got.reward.kills);
-      reportQuest('boss_raid_clear');
+    if (outcomeRef.current) {
+      if (late) showNow();
+      return;
     }
-    outcomeRef.current = { result, reward: got?.reward ?? null, late };
+    outcomeRef.current = { result, reward: paid ? null : pay(result, runId), late };
     setOutcome(outcomeRef.current);
+    if (!late) window.setTimeout(() => raidRef.current === now && showNow(), RESULT_MS);
     fieldRef.current?.finish(result);
   };
 
@@ -149,10 +166,12 @@ export function useRaid(
   };
 
   const close = () => {
+    leftRef.current = raidRef.current?.id ?? null;
     raidRef.current = null;
     fieldRef.current = null;
     setRun(null);
     setHud(null);
+    setArt({});
     setScreen('plaza');
   };
   const leave = () => {
@@ -161,7 +180,8 @@ export function useRaid(
   };
   /** The server has no such run any more. Whoever looks at the result may go on doing so. */
   const over = () => {
-    if (!raidRef.current || outcomeRef.current) return;
+    if (!raidRef.current) return;
+    if (outcomeRef.current) return showNow();
     close();
     addNotice('던전이 끝나서 밖으로 나왔어요.');
   };
@@ -184,12 +204,22 @@ export function useRaid(
       return rest;
     }), SAY_MS);
   };
+  const log = (who: Pick<PlazaPlayerSnapshot, 'id' | 'nickname' | 'classId'>, text: string) => {
+    const line: ChatMessage = { id: crypto.randomUUID(), senderId: who.id, senderName: who.nickname, senderClass: who.classId, text, timestamp: Date.now(), party: true };
+    setChats((prev) => [...prev.slice(-39), line]);
+  };
   const hearChat = (id: string, text: string) => {
     const mate = raidRef.current?.mates.find((m) => m.info.id === id);
-    if (mate) say(mate.seat, text);
+    if (!mate) return;
+    say(mate.seat, text);
+    log(mate.info, text);
   };
   const sendChat = (text: string) => {
-    if (raidRef.current && netRef.current?.sendPartyChat(text)) say(raidRef.current.link.seat, text);
+    const { current: self } = profileRef;
+    if (!raidRef.current || !self) return;
+    if (!netRef.current?.sendPartyChat(text)) return addNotice('연결이 끊겨서 보내지 못했어요. 다시 연결하는 중이에요.');
+    say(raidRef.current.link.seat, text);
+    log(self, text);
   };
 
   /** Builds the picture; `onProgress` counts its own part from 0 to 1. */
@@ -200,7 +230,7 @@ export function useRaid(
       mates: now.mates,
       onChange: () => {
         const { result } = field.view;
-        if (result) settle(result);
+        if (result) settle(result, now.id);
       },
     });
     if (!wanted()) return field.scene.clear(), null;
@@ -221,7 +251,13 @@ export function useRaid(
       await scene.prepare([profile.classId, ...now.mates.map((m) => m.info.classId)], onProgress);
     } catch (err) {
       scene.destroy();
+      if (raidSceneRef.current === scene) raidSceneRef.current = null;
       throw err;
+    }
+    if (!wanted()) {
+      scene.destroy();
+      if (raidSceneRef.current === scene) raidSceneRef.current = null;
+      return null;
     }
     if (outcomeRef.current) field.finish(outcomeRef.current.result);
     return scene;

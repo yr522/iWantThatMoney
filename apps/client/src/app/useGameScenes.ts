@@ -27,6 +27,8 @@ import { graphicsPreset, type GraphicsQuality } from '../game/graphicsQuality';
 const PATIENCE_MS = 25_000;
 /** The rest of the bar is for building 수동 던전 and drawing its effects once out of sight. */
 const RAID_PICTURES_SHARE = 0.6;
+/** Building the woods and the effects takes a few seconds; past this it is stuck. */
+const RAID_BUILD_MS = 45_000;
 const within = (ms: number, job: Promise<unknown>) => Promise.race([job, new Promise((resolve) => setTimeout(resolve, ms))]);
 
 interface SceneParts {
@@ -243,15 +245,20 @@ export function useGameScenes({
         make.current.onRaidFailed();
         return;
       }
+      let late = false;
       (async () => {
         await fetchFor(raidPictures(), RAID_PICTURES_SHARE);
         if (destroyed) return;
-        const built = await make.current.raidScene(host, raid, wanted, (done) => !destroyed && setProgress(RAID_PICTURES_SHARE + done * (1 - RAID_PICTURES_SHARE)));
+        const built = await Promise.race([
+          make.current.raidScene(host, raid, () => !destroyed && !late, (done) => !destroyed && setProgress(RAID_PICTURES_SHARE + done * (1 - RAID_PICTURES_SHARE))),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('it took too long')), RAID_BUILD_MS)),
+        ]);
         if (destroyed || !built) return;
         raidSceneRef.current = built;
         built.start();
         show();
       })().catch((err) => {
+        late = true; // whatever still comes is thrown away
         if (destroyed) return;
         console.error('[raid] could not be opened', err);
         setFailed(true);

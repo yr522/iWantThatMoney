@@ -436,7 +436,7 @@ function GameApp({ online }: AppProps) {
   });
   const { hunt, preview, dungeonHud, mayStartHunt, startDungeon, handleEnterDungeon, handleEndHunt, inFight } = hunting;
   const raid = useRaid(core, {
-    raidRef, netRef, raidSceneRef, saveStatus: saveStatus[0], windowOpen: raidSelectOpen, setWindowOpen: setRaidSelectOpen, mayStartHunt, setScreen, setPhotoMode,
+    raidRef, netRef, raidSceneRef, saveStatus: saveStatus[0], windowOpen: raidSelectOpen, setWindowOpen: setRaidSelectOpen, mayStartHunt, setScreen, setPhotoMode, setChats,
     gainLight: (amount) => {
       setWorldLight((w) => w + amount);
       contributeLight(amount);
@@ -535,7 +535,7 @@ function GameApp({ online }: AppProps) {
       onRooms: (rooms, manual) => matchingOf(manual).setRooms(rooms),
       onRaidStart: raid.start,
       onRaidWorld: raid.hearWorld,
-      onRaidResult: (result) => raid.settle(result),
+      onRaidResult: (result, runId) => raid.settle(result, runId),
       onRaidLeft: raid.left,
       onRaidOver: raid.over,
       onChannel: (channel, asked, meta) => {
@@ -929,6 +929,8 @@ function GameApp({ online }: AppProps) {
     }
   }, [profile, screen]);
 
+  const blocked = profile?.blockedIds;
+  const heardChats = blocked?.length ? chats.filter((c) => !blocked.includes(c.senderId)) : chats;
   const handleSendChat = (text: string) => {
     if (!profile) return;
     if (session) {
@@ -1105,7 +1107,7 @@ function GameApp({ online }: AppProps) {
         {/* Imperative PixiJS v8 Viewport */}
         <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
         {showFps && !photoMode && !loading && <FpsMeter screen={screen} />}
-        {loading && <LoadingScreen {...loading} party={screen === 'raid' ? raidParty : undefined} />}
+        {loading && <LoadingScreen {...loading} party={screen === 'raid' ? raidParty : undefined} onLeave={screen === 'raid' ? raid.leave : undefined} />}
 
         {/* Practice Arena HUD */}
         {screen === 'practice' && practiceHud && practiceProfile && (
@@ -1113,7 +1115,6 @@ function GameApp({ online }: AppProps) {
             profile={practiceProfile}
             hud={practiceHud}
             onMoveDir={(dx, dy) => practiceSceneRef.current?.setVirtualMove(dx, dy)}
-            onFlipFacing={() => practiceSceneRef.current?.flipFacing()}
             onSkill={(idx, held) => practiceSceneRef.current?.triggerSkill(idx, held)}
             onSkillRelease={(idx) => practiceSceneRef.current?.releaseHeldSkill?.(idx)}
             onBasicAttack={() => practiceSceneRef.current?.triggerBasicAttack()}
@@ -1138,7 +1139,7 @@ function GameApp({ online }: AppProps) {
             sunsetActive={sunsetActive}
             innRoom={innRoom}
             onLeaveInn={() => netRef.current?.leaveInn()}
-            chats={profile.blockedIds?.length ? chats.filter((c) => !profile.blockedIds?.includes(c.senderId)) : chats}
+            chats={heardChats}
             questState={questProgress}
             claimableQuests={claimableQuests}
             skillAlert={newSkills.length > 0 || (profile ? canAdvanceClass(profile) : false)}
@@ -1258,7 +1259,8 @@ function GameApp({ online }: AppProps) {
             connected={!session || wsConnected}
             outside={outside}
             scene={() => raidSceneRef.current}
-            onChat={raid.sendChat}
+            chats={heardChats}
+            onChat={(text, party) => (party ? raid.sendChat : handleSendChat)(text)}
             onLeave={raid.leave}
           />
         )}

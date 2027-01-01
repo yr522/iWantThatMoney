@@ -62,7 +62,6 @@ export interface PracticeSceneController {
   init(): void;
   resize(width: number, height: number): void;
   setVirtualMove(dx: number, dy: number): void;
-  flipFacing(): void;
   /** `held`: the button stays down; `releaseHeldSkill` follows when it is let go */
   triggerSkill(index: number, held?: boolean): void;
   releaseHeldSkill?(index: number): void;
@@ -756,9 +755,9 @@ export class Practice3DScene implements PracticeSceneController {
       },
       strike: (id, atk) => this.takeEnemyHit(id, atk),
       drop: () => this.stopActing(),
-      raise: (hp) => {
+      raise: (hp, safe = true) => {
         this.hp = Math.max(1, Math.round(this.maxHp * hp));
-        this.invulnTimer = Math.max(this.invulnTimer, RAISED_SAFE_SEC);
+        if (safe) this.invulnTimer = Math.max(this.invulnTimer, RAISED_SAFE_SEC);
       },
       heal: (amount) => this.host.healPlayer(amount),
       moveTo: (x, y) => {
@@ -1682,16 +1681,10 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  public flipFacing() {
-    this.facing = this.facing === 1 ? -1 : 1;
-    this.eightWay.look(this.facing);
-    this.emitHud();
-  }
-
   /** Key down: a skill to aim shows its area until the key is let go; a skill to hold and the others go off at once. */
   private pressSkill(index: number) {
     const def = this.skills[index];
-    if (!def) return;
+    if (!def || this.field?.locked) return;
     if (def.fx?.multiHit?.hold) this.triggerSkill(index, true);
     else if (!this.keyboard && index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
     else this.triggerSkill(index);
@@ -1870,6 +1863,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** A click: locks on to an enemy in range, which is then attacked on its own (see `step`). With none, one swing at the mouse. */
   public triggerBasicAttack() {
+    if (this.field?.locked) return;
     this.updateAim();
     const target = this.pickTarget();
     this.lockedId = target && this.inRange(this.basic, target) ? target.id : null;

@@ -63,7 +63,7 @@ afterEach(async () => {
 });
 
 async function connect(cookie: string, playId: string, headers: Record<string, string> = {}, room = 0, channel = 1, query = '') {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}${query}`, {
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/plaza?play=${playId}&room=${room}&channel=${channel}${query}&raids=1`, {
     headers: { 'x-moratorium-proxy': SECRET, origin: ORIGIN, cookie, 'x-moratorium-client-ip': `10.1.0.${++ipCounter}`, ...headers },
   });
   sockets.add(ws);
@@ -444,6 +444,42 @@ describe('manual dungeon', () => {
   type Online = Awaited<ReturnType<typeof online>>;
   const loaded = (...list: Online[]) => list.forEach((p) => p.tell(ACT));
   const world = (p: Online) => p.of('raid_world').at(-1);
+  const strike = (stage: number) => {
+    const metres = RAID_STAGES[Math.min(3, stage)].start + 2;
+    const { x, y } = raidPx(metres, raidCentre(metres));
+    return [Math.round(x), Math.round(y), 1, 0, 0, 100, 0, 0];
+  };
+  const blows = (stage: number) => RAID_STAGES[stage].spawns.flatMap((_, i) => Array.from({ length: 8 }, () => [stage * 10 + i, 1e6]));
+  let acts = 10;
+  /** One blow is bounded, so the boss takes a few. */
+  const fell = (p: Online) => {
+    for (let i = 0; i < 6; i++) p.tell({ type: 'raid_act', n: ++acts, p: strike(3), h: blows(3) });
+  };
+  /** `a` strikes everything down on the way, `b` comes along. */
+  async function rush(a: Online, b: Online, done: () => boolean) {
+    for (let tries = 0; !done() && tries < 120; tries++) {
+      const stage = world(a).w[1];
+      const p = strike(stage + (world(a).w[2] === RAID_PHASES.indexOf('clear') ? 1 : 0));
+      const n = ++acts;
+      a.tell({ type: 'raid_act', n, p, h: blows(stage) });
+      b.tell({ type: 'raid_act', n, p });
+      await wait(80);
+    }
+    assert.ok(done());
+  }
+  const bossComes = (p: Online) => () => world(p).w[1] === 3 && world(p).w[2] === RAID_PHASES.indexOf('arrival');
+  async function atTheBoss(a: Online, b: Online) {
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    await until(() => b.of('raid_start').length > 0);
+    loaded(a, b);
+    await until(() => world(a)?.w[0] === 1);
+    await rush(a, b, bossComes(a));
+    for (let i = 0; i < 80 && world(a).w[2] !== RAID_PHASES.indexOf('fight'); i++) {
+      for (const p of [a, b]) p.tell({ type: 'raid_act', n: ++acts, p: strike(3) });
+      await wait(80);
+    }
+    assert.equal(world(a).w[2], RAID_PHASES.indexOf('fight'));
+  }
 
   it('keeps its rooms apart from the automatic dungeon and starts its own run', async () => {
     const [a, b, c] = [await online('길잡이'), await online('동행', 'healer'), await online('자동')];
@@ -511,17 +547,7 @@ describe('manual dungeon', () => {
     await until(() => b.of('raid_start').length > 0);
     loaded(a, b);
     await until(() => world(a)?.w[0] === 1);
-    for (let n = 2; a.of('raid_result').length === 0 && n < 120; n++) {
-      const stage = world(a).w[1];
-      const next = world(a).w[2] === RAID_PHASES.indexOf('clear') ? 1 : 0;
-      const metres = RAID_STAGES[Math.min(3, stage + next)].start + 2;
-      const { x, y } = raidPx(metres, raidCentre(metres));
-      const p = [Math.round(x), Math.round(y), 1, 0, 0, 100, 0, 0];
-      const h = RAID_STAGES[stage].spawns.flatMap((_, i) => Array.from({ length: 8 }, () => [stage * 10 + i, 1e6]));
-      a.tell({ type: 'raid_act', n, p, h });
-      b.tell({ type: 'raid_act', n, p });
-      await wait(80);
-    }
+    await rush(a, b, () => a.of('raid_result').length > 0);
     await until(() => b.of('raid_result').length > 0);
     for (const p of [a, b]) {
       assert.equal(p.of('raid_result').length, 1);
@@ -542,6 +568,62 @@ describe('manual dungeon', () => {
     again[1].ws.terminate();
     const [{ raid }] = (await connect(b.cookie, b.playId)).of('welcome');
     assert.deepEqual(raid.members.map((m: { id: string }) => m.id), [a.id]);
+  });
+
+  it('gives the result to whoever leaves right after the last blow', async () => {
+    const [a, b] = [await online('급한이'), await online('남은이')];
+    await atTheBoss(a, b);
+    fell(a);
+    a.tell({ type: 'raid_leave' });
+    await until(() => a.of('raid_result').length > 0 && b.of('raid_result').length > 0);
+    assert.equal(decodeRaidResult(a.of('raid_result')[0].result)!.size, 2);
+    const again = await connect(b.cookie, b.playId);
+    assert.deepEqual(again.of('welcome')[0].raid.members.map((m: { id: string }) => m.id), [a.id]);
+  });
+
+  it('keeps the result for someone who was away when the boss fell', async () => {
+    const [a, b] = [await online('싸운이'), await online('끊긴이')];
+    await atTheBoss(a, b);
+    b.ws.terminate();
+    await wait(100);
+    fell(a);
+    await until(() => a.of('raid_result').length > 0);
+    await wait(700); // longer than a place is kept during the run
+    const { raid } = (await connect(b.cookie, b.playId)).of('welcome')[0];
+    assert.equal(raid.paid, false);
+    assert.equal(decodeRaidResult(raid.result)!.size, 2);
+  });
+
+  it('takes two apart who wait together when one blocks the other', async () => {
+    const [a, b] = [await online('차단함'), await online('차단됨')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    await until(() => a.of('match_wait').at(-1)?.members.length === 2);
+    const saved = await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 1, saveId: crypto.randomUUID(), profile: { ...a.character.profile, blockedIds: [b.id] } } });
+    assert.equal(saved.status, 200);
+    await until(() => [a, b].every((p) => p.of('raid_start').length > 0));
+    for (const p of [a, b]) assert.deepEqual(p.of('raid_start')[0].members, []);
+
+    for (const p of [a, b]) p.tell({ type: 'raid_leave' });
+    await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 2, saveId: crypto.randomUUID(), profile: { ...a.character.profile, blockedIds: [] } } });
+    a.tell({ type: 'watch', list: 'raids' });
+    b.tell({ type: 'room_create', zoneId: 'zone1_forest', request: 2, raid: true });
+    await until(() => a.of('raids').at(-1)?.rooms.length === 1);
+    a.tell({ type: 'room_join', roomId: a.of('raids').at(-1).rooms[0].id, request: 2 });
+    await until(() => b.of('match_wait').at(-1)?.members.length === 2);
+    await call('/api/character/save', { cookie: a.cookie, body: { playId: a.playId, version: 3, saveId: crypto.randomUUID(), profile: { ...a.character.profile, blockedIds: [b.id] } } });
+    await until(() => a.of('room_refused').length > 0);
+    await until(() => b.of('match_wait').at(-1).members.length === 1);
+    assert.equal(b.of('match_wait').at(-1).members.length, 1);
+  });
+
+  it('lets a page from before it out of the run', async () => {
+    const a = await online('옛화면');
+    a.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    await until(() => a.of('raid_start').length > 0);
+    const old = await connect(a.cookie, a.playId, {}, 0, 1, '&raids=0');
+    assert.equal(old.of('welcome')[0].raid, undefined);
+    const fresh = await connect(a.cookie, a.playId);
+    assert.equal(fresh.of('welcome')[0].raid, undefined);
   });
 
   it('keeps the place of a lost connection and tells everything again', async () => {

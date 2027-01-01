@@ -101,7 +101,7 @@ interface Deps {
   /** The run ended without the player asking (time limit). `combat`: they were looking at the fight. */
   onEnded: (characterId: string, view: HuntView) => void;
   /** The list of rooms made by players changed. */
-  onRooms: () => void;
+  onRooms: (raid: boolean) => void;
   /** A room for 수동 던전 is full or its time has come. */
   startRaid: (ready: Array<{ id: string; request: number | undefined }>) => void;
   /** Stores the character's run (`characters.active_hunt`). */
@@ -164,7 +164,7 @@ export function createParties({
     const ms = room.startsAt === undefined ? undefined : Math.max(0, room.startsAt - Date.now());
     const made = room.host && { roomId: room.id, host: room.host };
     for (const [id, request] of room.waiting) send(id, { type: 'match_wait', request, zoneId: room.zoneId, ms, ...made, members });
-    if (room.host) onRooms();
+    if (room.host) onRooms(room.raid);
   }
 
   function open(zoneId: DungeonZoneId, raid: boolean, host?: string): Room {
@@ -200,7 +200,7 @@ export function createParties({
     }
     room.timers.forEach(clearTimeout);
     rooms.delete(room.id);
-    if (room.host) onRooms();
+    if (room.host) onRooms(room.raid);
   }
 
   /** A run that is over when its time is up, whatever happens meanwhile. */
@@ -242,7 +242,7 @@ export function createParties({
 
   function startRoom(room: Room) {
     rooms.delete(room.id);
-    if (room.host) onRooms();
+    if (room.host) onRooms(room.raid);
     const ready = [...room.waiting.keys()].filter(answered);
     for (const id of room.waiting.keys()) roomOf.delete(id);
     if (room.raid) return startRaid(ready.map((id) => ({ id, request: room.waiting.get(id) })));
@@ -279,6 +279,19 @@ export function createParties({
     if (!room.waiting.has(id) && unwelcome(id, room)) return refuse('gone');
     if (!room.waiting.has(id) && room.waiting.size >= PARTY_MAX) return refuse('full');
     put(id, room, request);
+  }
+
+  /** They blocked someone: never go on waiting together. In their own room the others go, else they do. */
+  function part(id: string) {
+    const room = roomOf.get(id);
+    if (!room) return;
+    for (const other of room.host === id ? [...room.waiting.keys()] : [id]) {
+      const request = room.waiting.get(other);
+      if (request === undefined || (other === id ? room.host === id || !unwelcome(id, room) : !apart(id, other))) continue;
+      cancel(other);
+      if (room.host) send(other, { type: 'room_refused', request, reason: 'gone' });
+      else join(other, room.zoneId, request, room.raid);
+    }
   }
 
   /** The host starts; a moment is left to find out whose connection still answers. */
@@ -393,6 +406,7 @@ export function createParties({
     startMade,
     listRooms,
     cancel,
+    part,
     leave,
     toOthers,
     lost,

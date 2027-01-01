@@ -330,6 +330,19 @@
 .ph-chat-edge.is-corner::after { inset: 4px; }
 .ph-chat-edge:hover::after, .ph-chat-edge:active::after { opacity: 1; }
 
+/* Over the fight in 수동 던전: beside the stick; folded, it lies where nothing else is. */
+.rd-chat { position: absolute; z-index: 31; left: 160px; bottom: 1.5rem; pointer-events: none; }
+@media (hover: hover) and (pointer: fine) { .rd-chat { left: 1.5rem; } } /* no stick there */
+@media (max-width: 1023.98px), (max-height: 560px) {
+  .rd-chat { left: 0.5rem; top: max(0.5rem, env(safe-area-inset-top)); bottom: auto; }
+  .rd-chat .ph-chat-line { width: min(30vw, 260px); }
+  .rd-chat .ph-chat { width: min(70vw, 300px); }
+}
+@media (max-width: 767.98px) and (orientation: portrait) {
+  .rd-chat { left: 0.75rem; right: 0.75rem; top: auto; bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 17.25rem); }
+  .rd-chat .ph-chat-line, .rd-chat .ph-chat { width: 100%; }
+}
+
 /* Collapsed one-line chat (short landscape) */
 .ph-chat-line {
   width: calc(300 * var(--hu));

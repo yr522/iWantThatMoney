@@ -108,6 +108,7 @@ export class RaidField implements CombatField {
   private readonly fxOut = new VfxOut();
   private seq = 0;
   private waited = 0;
+  private lastStep = 0;
   private lastTold = '';
   private unanswered: Array<{ seq: number; id: string; damage: number }> = [];
 
@@ -291,7 +292,7 @@ export class RaidField implements CombatField {
       this.go(at);
       this.life = own.life;
       if (own.state !== 'loading') {
-        this.fight.raise(Math.max(0.01, own.hp));
+        this.fight.raise(Math.max(0.01, own.hp), false);
         if (own.wait > 0) this.lieDown();
       }
       this.snapCamera(raidMetres(at.x));
@@ -316,9 +317,10 @@ export class RaidField implements CombatField {
       }
     }
     for (const id of this.known.keys()) if (!here.has(id)) this.lose(id);
-    for (const ally of this.allies) {
+    for (const ally of [...this.allies]) {
       const seat = s.seats.find((p) => p.seat === ally.seat);
       if (seat) ally.hear(seat);
+      else this.drop(ally.info.id); // also whoever left while this page was still loading
     }
     for (const e of s.events) {
       const ally = 'seat' in e ? this.allies.find((a) => a.seat === e.seat) : undefined;
@@ -462,6 +464,11 @@ export class RaidField implements CombatField {
   // ---------- every picture ----------
 
   step(dt: number, player: FieldPlayer) {
+    const now = performance.now();
+    // the server's run goes on while this page is in the background
+    const unseen = this.link.pace > 0 && this.lastStep ? (now - this.lastStep) / 1000 - dt : 0;
+    this.lastStep = now;
+    if (unseen > 0.3) this.marks.skip(unseen);
     this.time += dt;
     this.elapsed += dt;
     this.me = player;

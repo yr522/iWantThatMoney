@@ -79,14 +79,17 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
     session.step(dt);
     const data = run.teller.message(session);
     for (const [id, m] of run.members) if (isHere(id, m)) sendRaw(id, data);
-    // the last blow usually lands between two steps
-    if (session.result && !run.endedAt) told(run);
     if (run.endedAt && Date.now() - run.endedAt > RAID_QUIET_MS) clearInterval(run.timer);
   }
 
+  /** At once, so that whoever leaves the next moment has it too. Those who are away may come for it as long as the run is kept. */
   function told(run: Run) {
     run.endedAt = Date.now();
     run.cast = new Map(run.members);
+    for (const m of run.members.values()) {
+      clearTimeout(m.away);
+      m.away = undefined;
+    }
     for (const id of run.members.keys()) send(id, { type: 'raid_result', runId: run.id, result: encodeRaidResult(run.session.result!) });
     clearTimeout(run.limit);
     run.limit = setTimeout(() => over(run), RAID_LINGER_MS);
@@ -122,8 +125,9 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
     const member = run?.members.get(id);
     if (!run || !member) return;
     run.session.lose(member.seat);
-    clearTimeout(member.away);
-    member.away = setTimeout(() => leave(id), rejoinMs);
+    if (run.endedAt && !member.paid) return;
+    // going from tab to tab without coming back does not make it longer
+    member.away ??= setTimeout(() => leave(id), rejoinMs);
   }
 
   return {
@@ -158,7 +162,9 @@ export function createRaids({ rejoinMs = RAID_REJOIN_MS, maxMs = RAID_MAX_MS, co
       const member = run?.members.get(id);
       if (!run || !member) return;
       const act = decodeRaidAct(raw, { damage: member.stats.atk * MAX_BLOW, heal: member.stats.maxHp, classId: member.info.classId });
-      if (act) run.session.hear(member.seat, act);
+      if (!act) return;
+      run.session.hear(member.seat, act);
+      if (run.session.result && !run.endedAt) told(run);
     },
     inside: (id: string) => runOf.has(id),
     insideTab: (playId: string) => [...runOf].some(([id, run]) => run.members.get(id)?.playId === playId),

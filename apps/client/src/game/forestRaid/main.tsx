@@ -113,7 +113,6 @@ async function start() {
         profile={profile}
         hud={now}
         onMoveDir={(x, y) => scene.setVirtualMove(x, y)}
-        onFlipFacing={() => scene.flipFacing()}
         onSkill={(i, held) => scene.triggerSkill(i, held)}
         onSkillRelease={(i) => scene.releaseHeldSkill(i)}
         onBasicAttack={() => scene.triggerBasicAttack()}

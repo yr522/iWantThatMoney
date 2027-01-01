@@ -1,4 +1,4 @@
-import { RaidSession, raidStateOf, type RaidAct, type RaidState } from '@moratorium/shared';
+import { RaidSession, raidStateOf, type RaidAct, type RaidEvent, type RaidState } from '@moratorium/shared';
 
 /** Where the run is going on: on the server for everyone, or right here. */
 export interface RaidLink {
@@ -52,23 +52,35 @@ export class LocalRaid implements RaidLink {
 
 /** Five seconds of news. */
 const MAX_TOLD = 50;
+/** Older than this it was heard while nothing was drawn: effects and pictures of then are not caught up on. */
+const STALE_SEC = 0.5;
 
 /** The server's run; the messages wait here until the next picture. */
 export class NetRaid implements RaidLink {
   readonly follow = 13;
   readonly pace = 0.1;
-  private told: RaidState[] = [];
+  private told: Array<{ state: RaidState; at: number }> = [];
 
   constructor(readonly seat: number, readonly send: (act: RaidAct) => boolean) {}
 
   hear(state: RaidState) {
     // a tab in the background draws nothing for a while: only what is true now matters then
     if (state.full) this.told = [];
-    this.told.push(state);
+    this.told.push({ state, at: performance.now() });
     if (this.told.length > MAX_TOLD) this.told.shift();
   }
 
   take(): RaidState[] {
-    return this.told.splice(0);
+    const now = performance.now();
+    return this.told.splice(0).map(({ state, at }) => {
+      const age = (now - at) / 1000;
+      if (age < STALE_SEC) return state;
+      // blows announced since then have come closer, or landed already
+      const events = state.events.flatMap((e): RaidEvent[] => {
+        if (e.type === 'fx' || e.type === 'cut') return [];
+        return e.type === 'tell' ? [{ ...e, attack: { ...e.attack, left: e.attack.left - age } }] : [e];
+      });
+      return { ...state, events };
+    });
   }
 }

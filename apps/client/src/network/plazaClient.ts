@@ -90,7 +90,7 @@ export interface PlazaClientCallbacks {
   onRaidStart: (raid: RaidStart) => void;
   /** Ten times a second; for a RaidReader. */
   onRaidWorld: (raw: Record<string, unknown>) => void;
-  onRaidResult: (result: RaidResult) => void;
+  onRaidResult: (result: RaidResult, runId: string) => void;
   onRaidLeft: (playerId: string) => void;
   /** The server has no such run any more. */
   onRaidOver: () => void;
@@ -286,7 +286,7 @@ export class PlazaNetworkClient {
       const def = FIELD_MAPS[this.desiredFieldId];
       extra = `&fieldMode=25d&field=${encodeURIComponent(def.id)}&mapVer=${def.version}`;
     }
-    const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}&ticks=short${extra}`);
+    const ws = new WebSocket(`${this.url}&room=${this.room}&channel=${this.channel}&ticks=short&raids=1${extra}`);
     this.ws = ws;
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -532,7 +532,8 @@ export class PlazaNetworkClient {
       if (this.raid) this.cb.onRaidWorld(data);
     } else if (data.type === 'raid_result') {
       const result = decodeRaidResult(data.result);
-      if (result && data.runId === this.raid) this.cb.onRaidResult(result);
+      const runId = String(data.runId ?? '');
+      if (result && (runId === this.raid || runId === this.leftRaid)) this.cb.onRaidResult(result, runId);
     } else if (data.type === 'raid_left') {
       if (this.raid) this.cb.onRaidLeft(String(data.id ?? ''));
     } else if (data.type === 'raid_over') {

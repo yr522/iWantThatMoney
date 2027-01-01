@@ -166,9 +166,16 @@ export class RaidSession {
     }
     const standing = all.filter((s) => s.state === 'fighting');
     const fallen = all.filter((s) => s.down);
+    if (this.result) {
+      // it is over: nobody stays down, nothing starts again, and the boss goes whoever is looking
+      for (const s of fallen) this.raise(s, RAID_REVIVE_HP);
+      this.wipe = 0;
+      this.world.step(dt, standing.map(({ seat, x, y }): RaidTarget => ({ seat, x, y })));
+      return;
+    }
     // nobody is looking: it waits for them
     if (!standing.length && !all.some((s) => s.state === 'down')) return;
-    if (!this.result) this.sec += dt;
+    this.sec += dt;
     if (standing.length) {
       this.wipe = 0;
       for (const s of fallen) {

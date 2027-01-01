@@ -181,6 +181,24 @@ describe('forest raid', () => {
     assert.ok(session.players.every((p) => p.state === 'fighting' && p.hp === 1));
   });
 
+  it('stays won when the last one standing falls with the boss', () => {
+    const session = new RaidSession([0], seeded());
+    const spot = at(3);
+    session.hear(0, act(spot.x, spot.y));
+    session.step(DT);
+    session.world.restart(3);
+    for (let t = 0; session.world.phase !== 'fight' && t < 10; t += DT) {
+      session.hear(0, act(spot.x, spot.y));
+      session.step(DT);
+    }
+    const { tries } = session.world;
+    session.hear(0, act(spot.x, spot.y, { down: true, hp: 0, hits: [{ id: session.world.foes[0].id, damage: 1e6 }] }));
+    assert.ok(session.result);
+    // and nobody looks any more
+    for (let t = 0; t < 8; t += DT) session.step(DT);
+    assert.deepEqual([session.world.phase, session.world.foes.length, session.world.tries, session.players[0].life], ['exit', 0, tries, 1]);
+  });
+
   it('waits for the others to load, leaves silent players alone and gets weaker when someone goes', () => {
     const session = new RaidSession([0, 1], seeded());
     const near = at(5);

@@ -1,8 +1,8 @@
+import { MOUSE_QUERY, ROOMY_QUERY, useMediaQuery } from './useMediaQuery';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowLeftRight,
-  Crosshair,
+    Crosshair,
   Image as ImageIcon,
   ImageOff,
   Keyboard,
@@ -36,7 +36,6 @@ interface Props {
   profile: CharacterProfile;
   hud: PracticeHudSnapshot;
   onMoveDir: (dx: number, dy: number) => void;
-  onFlipFacing: () => void;
   onSkill: (index: number, held?: boolean) => void;
   onSkillRelease: (index: number) => void;
   onBasicAttack: () => void;
@@ -87,7 +86,6 @@ export const PracticeHUD: React.FC<Props> = ({
   profile,
   hud,
   onMoveDir,
-  onFlipFacing,
   onSkill,
   onSkillRelease,
   onBasicAttack,
@@ -101,6 +99,10 @@ export const PracticeHUD: React.FC<Props> = ({
   beside,
 }) => {
   const cutInOn = useCutInOn();
+  /** A computer walks with the keys; the stick is for fingers. */
+  const hasMouse = useMediaQuery(MOUSE_QUERY);
+  /** Wide enough for something between the chat and the skills. */
+  const roomy = useMediaQuery(ROOMY_QUERY);
   const padRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -275,22 +277,12 @@ export const PracticeHUD: React.FC<Props> = ({
         )}
       </div>}
 
+      {beside && roomy && <div className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-6 z-30">{beside}</div>}
+
       {/* ================= BOTTOM-LEFT: ANALOG TOUCH JOYSTICK ================= */}
       <div className="pointer-events-none absolute left-3 md:left-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 flex flex-col items-start gap-2 z-30">
-        <div className="flex flex-col short:flex-row items-start short:items-center gap-2">
-        {beside && <div className="pointer-events-auto max-md:mb-1">{beside}</div>}
-        <button
-          type="button"
-          onClick={onFlipFacing}
-          className="pointer-events-auto glass glass-pill h-8 px-2.5 flex items-center gap-1 text-[11px] font-bold text-[#EADFC6] cursor-pointer active:scale-95 transition"
-          aria-label="방향 전환"
-        >
-          <ArrowLeftRight className="w-3.5 h-3.5" />
-          <span>{hud.facing === 1 ? '우향' : '좌향'}</span>
-        </button>
-        </div>
-
-        <div
+        {beside && !roomy && <div className="pointer-events-auto max-md:mb-1">{beside}</div>}
+        {!hasMouse && <div
           ref={padRef}
           onPointerDown={(e) => {
             pointerIdRef.current = e.pointerId;
@@ -317,7 +309,7 @@ export const PracticeHUD: React.FC<Props> = ({
             className="absolute w-12 h-12 rounded-full bg-gradient-to-b from-[#EADFC6] to-[#B9A785] border-2 border-[#1E1E1E] shadow-[0_4px_12px_rgba(0,0,0,0.5)] pointer-events-none"
             style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
           />
-        </div>
+        </div>}
       </div>
 
       {/* ================= BOTTOM-RIGHT: 6-SKILL MOBILE PAD (3x2) ================= */}

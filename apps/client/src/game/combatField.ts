@@ -51,7 +51,7 @@ export interface FieldFight {
   /** Lets go of everything the player was doing. */
   drop(): void;
   /** The player gets up with this share of their health. */
-  raise(hp: number): void;
+  raise(hp: number, safe?: boolean): void;
   heal(amount: number): void;
   moveTo(x: number, y: number): void;
   applyCc(id: string, cc: SkillCrowdControl): void;

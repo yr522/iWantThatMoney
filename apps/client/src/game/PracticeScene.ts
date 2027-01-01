@@ -707,11 +707,6 @@ export class PracticeScene {
     }
   }
 
-  public flipFacing() {
-    this.facing = this.facing === 1 ? -1 : 1;
-    this.emitHud();
-  }
-
   public triggerSkill(index: number) {
     const def = this.skills[index];
     if (!def) return;

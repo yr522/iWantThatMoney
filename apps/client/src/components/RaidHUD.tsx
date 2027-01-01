@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Clock, Flame, Image as ImageIcon, ImageOff, Keyboard, MessageSquare, Mouse, Send, Users } from 'lucide-react';
-import { DUNGEON_ZONES, POTION_COOLDOWN_SEC, RAID_BOSS_STAGE, RAID_STAGES, type CharacterProfile, type Seat } from '@moratorium/shared';
+import { ArrowLeft, Clock, Flame, Image as ImageIcon, ImageOff, Keyboard, Mouse, Users } from 'lucide-react';
+import { DUNGEON_ZONES, POTION_COOLDOWN_SEC, RAID_BOSS_STAGE, RAID_STAGES, type CharacterProfile, type ChatMessage, type Seat } from '@moratorium/shared';
 import { raidPeople, type RaidOutcome, type RaidRun } from '../app/useRaid';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
@@ -10,6 +10,7 @@ import type { PracticeHudSnapshot } from '../game/PracticeScene';
 import type { Practice3DScene } from '../game/Practice3DScene';
 import { PartyPortraitCard, PotionButton } from './CombatHudShared';
 import { formatHuntTime } from './HuntStatus';
+import { RaidChat } from './RaidChat';
 import { PracticeHUD } from './PracticeHUD';
 import { RaidResultWindow } from './RaidResultWindow';
 
@@ -25,7 +26,9 @@ interface Props {
   /** Where leaving leads, e.g. '광장'. */
   outside: string;
   scene: () => Practice3DScene | null;
-  onChat: (text: string) => void;
+  chats: ChatMessage[];
+  /** `party`: for those who are here, not for the plaza. */
+  onChat: (text: string, party: boolean) => void;
   onLeave: () => void;
 }
 
@@ -34,21 +37,22 @@ const notice = 'glass glass-pill px-4 py-1.5 text-xs md:text-sm font-bold text-[
 const round = 'glass h-9 md:h-10 px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap';
 
 /** 수동 던전 while it is played. */
-export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, says, art, connected, outside, scene, onChat, onLeave }) => {
+export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, says, art, chats, connected, outside, scene, onChat, onLeave }) => {
   const cutInOn = useCutInOn();
   const [asking, setAsking] = useState(false);
-  const [chatting, setChatting] = useState(false);
-  const [text, setText] = useState('');
+  const [typing, setTyping] = useState(false);
   const { index, phase, boss, seats } = view;
   const film = phase === 'arrival' || phase === 'departure';
   const showResult = outcome !== null && (phase === 'exit' || view.gone || outcome.late);
   const people = raidPeople(run, profile);
   const here = people.filter((p) => p.isSelf || seats.some((s) => s.seat === p.seat));
 
+  const paused = asking || showResult || typing;
+
   useEffect(() => {
-    scene()?.setInputPaused(asking || showResult);
+    scene()?.setInputPaused(paused);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asking, showResult]);
+  }, [paused]);
   useEffect(() => {
     if (showResult) setAsking(false);
   }, [showResult]);
@@ -64,14 +68,6 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
   const mine = seats.find((s) => s.seat === run.link.seat);
   const stage = RAID_STAGES[index];
 
-  const leaveChat = () => {
-    setChatting(false);
-    setText('');
-  };
-  const send = () => {
-    if (text.trim()) onChat(text.trim());
-    leaveChat();
-  };
   /** Pressed with the mouse, or Space would press it again. */
   const press = (act: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
@@ -86,7 +82,6 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
           profile={profile}
           hud={hud ?? snap}
           onMoveDir={(x, y) => scene()?.setVirtualMove(x, y)}
-          onFlipFacing={() => scene()?.flipFacing()}
           onSkill={(i, held) => scene()?.triggerSkill(i, held)}
           onSkillRelease={(i) => scene()?.releaseHeldSkill(i)}
           onBasicAttack={() => scene()?.triggerBasicAttack()}
@@ -170,11 +165,6 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
             <Clock className="w-3.5 h-3.5 text-[#EADFC6]" />
             {formatHuntTime(Math.floor(view.sec))}
           </div>
-          {here.length > 1 && (
-            <button type="button" aria-label="파티 채팅" aria-pressed={chatting} onClick={press(() => setChatting((on) => !on))} className={`${round} text-[#EADFC6]`}>
-              <MessageSquare className="w-3.5 h-3.5" />
-            </button>
-          )}
           <button type="button" aria-label="스킬 컷인 연출" aria-pressed={cutInOn} onClick={press(() => setCutInOn(!cutInOn))} className={`${round} ${cutInOn ? 'text-[#EADFC6]' : 'text-white/55'}`}>
             {cutInOn ? <ImageIcon className="w-3.5 h-3.5" /> : <ImageOff className="w-3.5 h-3.5" />}
           </button>
@@ -186,32 +176,7 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
             <ArrowLeft className="w-3.5 h-3.5" /> 나가기
           </button>
         </div>
-        {chatting && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              send();
-            }}
-            className="pointer-events-auto absolute right-2 md:right-4 top-[calc(max(0.5rem,env(safe-area-inset-top))+6.5rem)] md:top-16 glass rounded-xl h-10 w-[min(70vw,280px)] pl-3 pr-1.5 flex items-center gap-1.5"
-          >
-            <input
-              autoFocus
-              value={text}
-              maxLength={80}
-              aria-label="파티 채팅"
-              onChange={(e) => setText(e.target.value)}
-              onFocus={() => scene()?.setInputPaused(true)}
-              onBlur={() => scene()?.setInputPaused(false)}
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return;
-                e.preventDefault();
-                leaveChat();
-              }}
-              className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none"
-            />
-            <button type="submit" aria-label="보내기" className="w-7 h-7 flex items-center justify-center text-[#EADFC6] cursor-pointer"><Send className="w-3.5 h-3.5" /></button>
-          </form>
-        )}
+        <RaidChat messages={chats} selfId={profile.id} party={here.length > 1} onSend={(text) => onChat(text, here.length > 1)} onTyping={setTyping} />
       </div>
 
       {/* ---- The boss comes, and goes ---- */}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BAG_MAX_SLOTS, RAID_KILLS, RAID_REWARD, RAID_STAGES, createStarterProfile, payRaidReward, type AvatarAppearance, type CharacterProfile } from '@moratorium/shared';
+import { BAG_MAX_SLOTS, DAYLIGHT_BLESSING_DURATION_SEC, getKstDateKey, RAID_KILLS, RAID_REWARD, RAID_STAGES, createStarterProfile, payRaidReward, type AvatarAppearance, type CharacterProfile } from '@moratorium/shared';
 
 const NOW = Date.parse('2027-01-02T03:00:00Z');
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -23,6 +23,15 @@ test('the weekly part comes once a week', () => {
   const second = payRaidReward(first.profile, 'run-b', 2, 300, NOW + 60_000)!;
   assert.equal(second.reward.weekly, false);
   assert.equal(payRaidReward(second.profile, 'run-c', 2, 300, NOW + WEEK)!.reward.weekly, true);
+});
+
+test('the daylight blessing counts for as much of the run as was left of it', () => {
+  const exp = (left: number) => payRaidReward(
+    { ...hero(), daylightBlessingSecUsed: DAYLIGHT_BLESSING_DURATION_SEC - left, daylightBlessingDate: getKstDateKey() }, 'run-a', 1, 300, NOW,
+  )!.reward.exp;
+  const [none, tenth, all] = [exp(0), exp(30), exp(300)];
+  assert.ok(all > none * 1.2);
+  assert.ok(Math.abs(tenth - none - (all - none) / 10) < RAID_KILLS, `${none} ${tenth} ${all}`);
 });
 
 test('what the result shows is what the character got', () => {

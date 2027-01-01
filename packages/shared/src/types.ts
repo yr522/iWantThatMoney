@@ -527,6 +527,8 @@ export interface ChatMessage {
   system?: boolean;
   /** Called out by a GM. Set by the game when the server's own message arrives, never by a player's chat. */
   megaphone?: boolean;
+  /** Said in 수동 던전 to the party alone. Set by the game, never by the server. */
+  party?: boolean;
 }
 
 export interface PlazaPlayerSnapshot {

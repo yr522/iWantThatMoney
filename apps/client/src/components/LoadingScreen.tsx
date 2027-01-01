@@ -11,6 +11,8 @@ export interface SceneLoad {
   opening: boolean;
   /** Who goes there together, and whose game is ready. */
   party?: ReadonlyArray<{ id: string; nickname: string; ready: boolean }>;
+  /** Back out when it cannot be opened. */
+  onLeave?: () => void;
 }
 
 const TIPS = [
@@ -22,7 +24,7 @@ const TIPS = [
 ];
 
 /** Covers the stage until a place can be shown. Looks like the plain stage at first, so a quick change does not flash. */
-export function LoadingScreen({ title, progress, failed, opening, party }: SceneLoad) {
+export function LoadingScreen({ title, progress, failed, opening, party, onLeave }: SceneLoad) {
   const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -55,6 +57,7 @@ export function LoadingScreen({ title, progress, failed, opening, party }: Scene
           <>
             <p className="ls-tip" role="alert">화면을 열지 못했어요. 다시 불러와 주세요.</p>
             <button type="button" className="ui-btn-point ls-retry" onClick={() => window.location.reload()}>다시 불러오기</button>
+            {onLeave && <button type="button" className="ui-btn-sub ls-retry ml-2" onClick={onLeave}>나가기</button>}
           </>
         ) : (
           <p className="ls-tip">{slow ? opening ? '필요한 그림을 미리 받고 있어요. 다음부터는 더 빨리 열려요.' : '인터넷이 느려서 조금 더 걸리고 있어요.' : tip}</p>

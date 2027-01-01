@@ -35,8 +35,9 @@ function rollKills(p: CharacterProfile, size: PartySize, sec: number): HuntGain 
   const per = getZoneKillRewards(zone, p.level);
   const gain = emptyHuntGain();
   const blessingLeft = getRemainingDaylightBlessingSec(p.daylightBlessingSecUsed, p.daylightBlessingDate);
-  const blessing = blessingLeft > 0 ? DAYLIGHT_BLESSING_MULT : 1;
-  gain.blessingSec = Math.min(blessingLeft, Math.round(sec));
+  // it counts for as much of the run as was left of it
+  gain.blessingSec = Math.min(blessingLeft, Math.max(1, Math.round(sec)));
+  const blessing = 1 + (DAYLIGHT_BLESSING_MULT - 1) * (gain.blessingSec / Math.max(1, Math.round(sec)));
   let gold = 0;
 
   const loot = (isBoss: boolean, mayBeGear: boolean, forceEpic = false) => {

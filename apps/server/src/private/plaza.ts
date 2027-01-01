@@ -94,6 +94,8 @@ interface Entrant extends PlaceTarget {
   channel: number;
   /** This page understands `encodePositions`; pages from before it get the long form. */
   shortTicks: boolean;
+  /** False for a page from before 수동 던전, which could neither show a run nor leave it. */
+  knowsRaids: boolean;
 }
 
 interface Player extends Entrant {
@@ -668,10 +670,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (view === 'combat') returnToPlaza(p);
       else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
     },
-    onRooms: () => {
-      tellWatchers('rooms');
-      tellWatchers('raids');
-    },
+    onRooms: (raid) => tellWatchers(raid ? 'raids' : 'rooms'),
     startRaid: (ready) => raids.start(ready),
     persist: (id, record) => writeHunt(id, () => setActiveHunt(db, id, record)),
     touch: (id) => void touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved')),
@@ -1150,6 +1149,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
 
     characterOfAccount.set(player.accountId, id);
     const running = parties.resume(id);
+    if (!player.knowsRaids) raids.leave(id);
     const raid = raids.resume(id);
     if (running || raid) snapshot.fighting = true;
     const party = running && { ...running.view, ...(running.self && { self: running.self }) };
@@ -1279,6 +1279,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const fieldMode: FieldMode = use25D ? 'field25d' : 'legacy2d';
       const fieldId: FieldMapId = use25D ? reqField : DEFAULT_FIELD_ID;
       const shortTicks = url.searchParams.get('ticks') === 'short';
+      const knowsRaids = url.searchParams.get('raids') === '1';
       const mapVersion = use25D ? FIELD_MAPS[fieldId].version : 0;
 
       void (async () => {
@@ -1286,7 +1287,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         if (!found) return reject(socket, '401 Unauthorized');
         if (!players.has(found.character.id) && players.size >= config.maxPlayers) return reject(socket, '503 Service Unavailable');
         if (socket.destroyed) return;
-        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion, shortTicks }));
+        wss.handleUpgrade(req, socket, head, (ws) => void enter({ ws, accountId: found.accountId, tokenHash, playId, place, channel, fieldMode, fieldId, mapVersion, shortTicks, knowsRaids }));
       })().catch(() => reject(socket, '503 Service Unavailable'));
     });
   }
@@ -1356,6 +1357,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     p.blocked = blockedBy(character);
     // Rooms with someone just blocked disappear from the open list, and come back when unblocked.
     if (blocked.size !== p.blocked.size || [...blocked].some((id) => !p.blocked.has(id))) {
+      parties.part(character.id);
       for (const other of players.values()) if (other.watching === 'rooms' || other.watching === 'raids') tell(other, listFor(other, other.watching));
     }
     const before = p.snapshot;

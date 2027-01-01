@@ -24,6 +24,7 @@
 - 받는 것: `match_wait{request,ms,members}` `party_start{request,zoneId,members}` `party_member_left{id}` `party_chat{id,text}` `party_skill{id,skillId}`
 - 던전 중 끊기면 20초 동안 자리를 남긴다. 같은 탭(playId)이 돌아오면 `welcome.party`로 이어간다. 새로고침·다른 탭·로그아웃은 바로 퇴장이다.
 - 서버가 재시작되면 파티는 사라진다. 클라이언트는 `welcome.party`가 없으면 혼자로 바꾸고 `solo_dungeon`을 보낸다.
+- 기다리는 중에 한쪽이 차단하면 갈라놓는다. 자동 매칭은 차단한 사람이 새로 기다리고, 만든 방에서는 방장이 아닌 쪽이 나간다.
 - `request`는 취소된 신청의 늦은 답을 구별하는 번호다.
 - 시작 2초 전에 대기자에게 확인 신호를 보내고, 답이 없으면 빼고 시작한다.
 - 서버 검증: 구역 id, 자기 직업의 궁극기 id, 채팅 65자, 기존 속도 제한.

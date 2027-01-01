@@ -51,7 +51,7 @@ describe('영혼의 심판 (C)', () => {
   it('strikes whoever is inside as the hand grabs the ground, as the fist comes down and when the cross lands', () => {
     const { hits, rt, host, run } = setup();
     castSkill(JUDGMENT, host, rt);
-    run(4);
+    run(4.5);
     assert.deepEqual(hits.map((h) => h.id), ['in', 'in', 'in']);
     [SOUL_JUDGMENT_SEC.grab, SOUL_JUDGMENT_SEC.fist, SOUL_JUDGMENT_SEC.cross].forEach((at, i) => assert.ok(Math.abs(hits[i].at - at) < 0.03));
     assert.equal(hits.reduce((sum, h) => sum + h.dmg, 0), Math.round(1000 * JUDGMENT.powerMultiplier));
@@ -63,7 +63,7 @@ describe('영혼의 심판 (C)', () => {
     for (let i = 0; i < PRIEST_SCALE_MAX; i++) scale.cast('spirit');
     castSkill(JUDGMENT, host, rt);
     assert.equal(scale.view.state, 'spirit');
-    run(4);
+    run(4.5);
     assert.equal(hits.reduce((sum, h) => sum + h.dmg, 0), Math.round(1000 * JUDGMENT.powerMultiplier * PRIEST_SCALE_RULES.spiritDamageMult));
   });
 });

@@ -68,6 +68,8 @@ export interface PracticeSceneController {
 }
 
 const WORLD_SCALE = 1 / 45;
+/** While an effect is high in the air: how far the camera rises, and how much further off it stands. */
+const CAM_LIFT = { up: 1.9, back: 0.14 };
 const ORIGIN_X = ARENA_W / 2;
 const ORIGIN_Z = (ROAD_TOP_Y + ROAD_BOTTOM_Y) / 2;
 const Z_STRETCH = 1.35;
@@ -2110,14 +2112,16 @@ export class Practice3DScene implements PracticeSceneController {
       this.camFocusZ += (targetPos.z - this.camFocusZ) * 0.1;
     }
     const pitchRad = (pose.pitchDeg * Math.PI) / 180;
+    const rise = this.vfx3d.lift * CAM_LIFT.up;
+    const dist = pose.dist * (1 + this.vfx3d.lift * CAM_LIFT.back);
     const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 0.14 : 0;
     const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 0.1 : 0;
     this.camera.position.set(
       this.camFocusX + shakeX,
-      pose.lookY + Math.sin(pitchRad) * pose.dist + shakeY,
-      this.camFocusZ + Math.cos(pitchRad) * pose.dist,
+      pose.lookY + rise + Math.sin(pitchRad) * dist + shakeY,
+      this.camFocusZ + Math.cos(pitchRad) * dist,
     );
-    this.camera.lookAt(this.camFocusX, pose.lookY * 0.72, this.camFocusZ - 0.15);
+    this.camera.lookAt(this.camFocusX, pose.lookY * 0.72 + rise, this.camFocusZ - 0.15);
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean } {

@@ -26,6 +26,8 @@ export interface VfxEffect {
   /** `t` = seconds since start, `dt` = this frame's step */
   update(t: number, dt: number): void;
   /** light it throws up from the floor onto whoever stands on it; `radius` in combat px, `power` 0 to 1 */
+  /** 0 to 1: how far the camera should rise, for what happens high above the floor */
+  lift?: number;
   floorLight?: { color: THREE.Color; radius: number; power: number };
 }
 

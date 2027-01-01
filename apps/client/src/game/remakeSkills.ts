@@ -185,13 +185,13 @@ export const PRIEST_PRAYER_SKILL: ClassSkillDef = {
 };
 
 /** Moments of 영혼의 심판: the ground tears, the hand grabs it, the fist comes down, the cross lands. The effect keeps the same time. */
-export const SOUL_JUDGMENT_SEC = { tear: 0.44, grab: 1.16, fist: 2.62, cross: 3.6 };
+export const SOUL_JUDGMENT_SEC = { tear: 1.2, grab: 1.68, fist: 2.98, cross: 4.05 };
 
 export const PRIEST_SOUL_JUDGMENT_SKILL: ClassSkillDef = {
   id: 'priest_soul_judgment',
   name: '영혼의 심판',
   description:
-    '바닥이 눈처럼 찢어지고 거대한 사령의 손이 기어 나옵니다. 손은 땅을 짚고(×0.4) 주먹으로 내려친 뒤(×0.7), 떨어지는 날개 달린 십자가에 퇴마됩니다(×1.8). 총 ×2.9. 악령과 신성을 함께 써서 저울을 움직이지 않습니다.',
+    '바닥이 눈처럼 찢어지고 거대한 사령의 손이 기어 나옵니다. 손은 틈의 가장자리를 붙잡고(×0.4) 주먹으로 내려친 뒤(×0.7), 떨어지는 날개 달린 십자가에 퇴마됩니다(×1.8). 총 ×2.9. 악령과 신성을 함께 써서 저울을 움직이지 않습니다.',
   mpCost: 38,
   cooldownSec: 13,
   powerMultiplier: 2.9,
@@ -206,7 +206,7 @@ export const PRIEST_SOUL_JUDGMENT_SKILL: ClassSkillDef = {
   fx: {
     priestSchool: 'hybrid',
     zone: {
-      sec: 3.8,
+      sec: 4.25,
       radius: 180,
       at: 'front',
       frontOffset: 170,

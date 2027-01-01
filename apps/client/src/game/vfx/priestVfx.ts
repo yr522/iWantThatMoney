@@ -962,7 +962,8 @@ function spiritBrandBurst(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: Vf
 }
 
 /** Creates a Priest SolarisVFX effect for `ev`, or null if `ev` belongs to another class. */
-export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffect | null {
+/** `front`: how far toward the camera the floor still goes from where the effect is. */
+export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext, front = Infinity): VfxEffect | null {
   switch (ev.kind) {
     case 'cast':
       if (ev.vfxId === 'priest_cross') return descendingCross(ev, ctx);
@@ -980,7 +981,7 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext): VfxEffec
     case 'zone':
       if (ev.vfxId === 'priest_sanctuary') return silentSanctuary(ev, ctx);
       if (ev.vfxId === 'priest_holy_ground') return holyGround(ev);
-      if (ev.vfxId === 'priest_soul_judgment') return soulJudgment(ev, ctx);
+      if (ev.vfxId === 'priest_soul_judgment') return soulJudgment(ev, ctx, front);
       return null;
     case 'impact':
       if (ev.vfxId === 'priest_sanctuary') return sanctuaryExpiry(ev, ctx);

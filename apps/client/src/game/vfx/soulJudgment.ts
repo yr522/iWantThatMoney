@@ -13,27 +13,29 @@ import type { VfxContext, VfxEffect } from './witchVfx';
 
 /**
  * 성직자 C 「영혼의 심판」, 3D room only. A green line across the floor gives way and tears open like an eye. One giant
- * spirit hand climbs out: it grabs the ground, rears up reeling, clenches and strikes. A winged cross appears over it, falls
+ * spirit hand climbs out: it hooks over the edge, rears up reeling, clenches and strikes; its wrist never leaves the rift. A winged cross appears over it, falls
  * and drives it out: the hand crumbles slowly into light, and feathers run outward over the floor like a wave.
  * Units are combat px around the centre; +Y up, +Z toward the camera.
  */
 
 const { tear: TEAR, grab: GRAB, fist: FIST, cross: CROSS } = SOUL_JUDGMENT_SEC;
 const { clamp, smoothstep, degToRad } = THREE.MathUtils;
-/** as large as the room can show with the hand held up */
-const HAND_SCALE = 2.15;
+const HAND_SCALE = 2.365;
 /** the rift lies behind the middle, so that the hand comes down in the middle */
 const RIFT_Z = -34;
 /** where the cross goes through the hand */
-const NAIL = { x: 2, z: 40 };
+const NAIL = { x: 2, z: 18 };
 const CROSS_SIZE = 1.85;
 /** of its tip while it hangs */
-const CROSS_HEIGHT = 80;
+const CROSS_HEIGHT = 200;
+/** it comes into sight this much lower and floats up */
+const FLOATS_UP = 38;
 /** the cross hangs in the air this long before it falls */
-const HOVER_SEC = 0.5;
+const HOVER_SEC = 0.55;
 const APPEARS = CROSS - CROSS_IMPACT_SEC - HOVER_SEC;
-/** three times as long as it was */
-const CRUMBLE = { from: CROSS + 0.2, sec: 2.0 };
+/** From the moment it is struck, three times as long as it was. At `full` the first threads come loose, at `none` the last. */
+const CRUMBLE = { from: CROSS + 0.02, sec: 2.1, full: 0.82, none: 0.02, bow: 0.8 };
+const wholeAt = (t: number) => (t < CRUMBLE.from ? 1 : Math.max(0, THREE.MathUtils.lerp(CRUMBLE.full, CRUMBLE.none, clamp((t - CRUMBLE.from) / CRUMBLE.sec, 0, 1) ** CRUMBLE.bow)));
 const GONE = CRUMBLE.from + CRUMBLE.sec;
 const FALLS = CROSS - 0.18;
 
@@ -46,29 +48,29 @@ const soft = (u: number) => u * u * (3 - 2 * u);
 const late = (u: number) => 1 - (1 - u) ** 3;
 const hit = (u: number) => u ** 2.6;
 const KEYS: readonly Key[] = [
-  { t: 0, x: 0, y: -330, z: RIFT_Z, yaw: 90, pitch: 96, roll: -8, curl: 0.9, fist: 0, ease: soft },
-  { t: TEAR + 0.06, x: 0, y: -300, z: RIFT_Z, yaw: 90, pitch: 96, roll: -8, curl: 0.9, fist: 0, ease: soft },
-  // bursts out, hangs at the top with its fingers wide
-  { t: TEAR + 0.42, x: -6, y: 34, z: RIFT_Z - 4, yaw: 92, pitch: 104, roll: -10, curl: 0.16, fist: 0, ease: late },
-  { t: GRAB - 0.14, x: -4, y: 42, z: RIFT_Z - 8, yaw: 90, pitch: 113, roll: -6, curl: 0.02, fist: 0, ease: soft },
-  // grabs the ground and digs in
-  { t: GRAB, x: 0, y: 25, z: -34, yaw: 82, pitch: -3, roll: 0, curl: 0.3, fist: 0, ease: hit },
-  { t: GRAB + 0.1, x: 0, y: 22, z: -33, yaw: 82, pitch: -2, roll: 0, curl: 0.36, fist: 0, ease: late },
-  { t: GRAB + 0.42, x: 2, y: 38, z: -38, yaw: 84, pitch: -5, roll: 4, curl: 0.62, fist: 0, ease: soft },
+  { t: 0, x: 0, y: -275, z: RIFT_Z - 6, yaw: 90, pitch: 92, roll: -6, curl: 0.3, fist: 0, ease: soft },
+  { t: TEAR - 0.02, x: 0, y: -258, z: RIFT_Z - 6, yaw: 90, pitch: 92, roll: -6, curl: 0.3, fist: 0, ease: soft },
+  // comes up low with the tear, and hooks its fingers over the edge as over a cliff
+  { t: TEAR + 0.26, x: -6, y: -98, z: RIFT_Z - 14, yaw: 92, pitch: 80, roll: -8, curl: 0.26, fist: 0, ease: late },
+  { t: GRAB, x: 0, y: -14, z: RIFT_Z - 22, yaw: 86, pitch: 33, roll: 0, curl: 0.6, fist: 0, ease: hit },
+  { t: GRAB + 0.1, x: 0, y: -20, z: RIFT_Z - 20, yaw: 86, pitch: 30, roll: 0, curl: 0.68, fist: 0, ease: late },
+  { t: GRAB + 0.4, x: 2, y: -7, z: RIFT_Z - 12, yaw: 88, pitch: 36, roll: 5, curl: 0.84, fist: 0, ease: soft },
   // rears up, too heavy for itself: reels one way, then the other
-  { t: GRAB + 0.74, x: -34, y: 84, z: RIFT_Z - 8, yaw: 104, pitch: 58, roll: 26, curl: 0.42, fist: 0, ease: soft },
-  { t: GRAB + 0.96, x: 26, y: 62, z: RIFT_Z - 12, yaw: 74, pitch: 78, roll: -20, curl: 0.3, fist: 0, ease: soft },
-  // clenches
-  { t: FIST - 0.3, x: -8, y: 104, z: RIFT_Z - 14, yaw: 94, pitch: 96, roll: 6, curl: 0.2, fist: 0.92, ease: soft },
-  { t: FIST - 0.13, x: -2, y: 116, z: RIFT_Z - 20, yaw: 90, pitch: 110, roll: 0, curl: 0.2, fist: 1, ease: soft },
-  { t: FIST, x: 0, y: 54, z: -46, yaw: 86, pitch: -11, roll: 0, curl: 0.2, fist: 1, ease: hit },
-  { t: FIST + 0.07, x: 0, y: 61, z: -46, yaw: 86, pitch: -6, roll: 3, curl: 0.2, fist: 1, ease: late },
-  { t: FIST + 0.2, x: 0, y: 54, z: -44, yaw: 86, pitch: -11, roll: 0, curl: 0.2, fist: 0.97, ease: soft },
-  { t: CROSS - 0.03, x: 0, y: 55, z: -46, yaw: 87, pitch: -9, roll: 2, curl: 0.22, fist: 0.9, ease: soft },
-  // nailed down: the fingers fly open, then it withers
-  { t: CROSS + 0.09, x: 0, y: 30, z: -42, yaw: 85, pitch: 1, roll: 0, curl: -0.12, fist: 0, ease: late },
-  { t: CROSS + 0.6, x: 0, y: 38, z: -46, yaw: 84, pitch: 3, roll: -5, curl: 0.34, fist: 0, ease: soft },
-  { t: GONE, x: 0, y: 45, z: -50, yaw: 82, pitch: 4, roll: -3, curl: 0.74, fist: 0.08, ease: soft },
+  { t: GRAB + 0.68, x: -18, y: -4, z: RIFT_Z, yaw: 116, pitch: 70, roll: 24, curl: 0.4, fist: 0, ease: soft },
+  { t: GRAB + 0.9, x: 16, y: -2, z: RIFT_Z, yaw: 62, pitch: 80, roll: -26, curl: 0.3, fist: 0, ease: soft },
+  // clenches, and comes down on the side of its little finger
+  { t: FIST - 0.3, x: -4, y: 0, z: RIFT_Z, yaw: 90, pitch: 96, roll: -48, curl: 0.2, fist: 0.94, ease: soft },
+  { t: FIST - 0.13, x: -4, y: 2, z: RIFT_Z - 4, yaw: 82, pitch: 112, roll: -76, curl: 0.2, fist: 1, ease: soft },
+  { t: FIST, x: -14, y: 2, z: 2, yaw: 76, pitch: 25, roll: -90, curl: 0.2, fist: 1, ease: hit },
+  { t: FIST + 0.07, x: -14, y: 4, z: 0, yaw: 76, pitch: 33, roll: -86, curl: 0.2, fist: 1, ease: late },
+  { t: FIST + 0.2, x: -14, y: 2, z: 2, yaw: 76, pitch: 25, roll: -90, curl: 0.2, fist: 0.98, ease: soft },
+  { t: CROSS - 0.03, x: -14, y: 3, z: 0, yaw: 77, pitch: 28, roll: -88, curl: 0.22, fist: 0.94, ease: soft },
+  // run through, it is flung up and writhes, clawing at the air until nothing is left
+  { t: CROSS + 0.05, x: -10, y: -6, z: -2, yaw: 78, pitch: 21, roll: -84, curl: 0.2, fist: 0.9, ease: late },
+  { t: CROSS + 0.26, x: 0, y: -2, z: RIFT_Z + 6, yaw: 96, pitch: 86, roll: -14, curl: -0.1, fist: 0, ease: late },
+  { t: CROSS + 0.62, x: 6, y: 0, z: RIFT_Z + 2, yaw: 78, pitch: 98, roll: 12, curl: 0.52, fist: 0, ease: soft },
+  { t: CROSS + 1.1, x: -8, y: -6, z: RIFT_Z + 2, yaw: 104, pitch: 90, roll: -12, curl: 0.66, fist: 0, ease: soft },
+  { t: GONE, x: 2, y: -34, z: RIFT_Z, yaw: 86, pitch: 99, roll: 4, curl: 0.95, fist: 0.1, ease: soft },
 ];
 
 type Pose = Omit<Key, 't' | 'ease'>;
@@ -120,16 +122,16 @@ const rand = (i: number) => {
   return x - Math.floor(x);
 };
 
-const ASH = 460;
+const ASH = 560;
 let ash: Shard[] | null = null;
 /** What the hand crumbles into. It always moves the same, so where each splinter comes loose is worked out once. */
 function ashShards(): Shard[] {
   if (ash) return ash;
   const m = new THREE.Matrix4(), curls = newCurls();
   return (ash = skinPoints(ASH).map(({ along, at }, i) => {
-    // the wrist goes first, as in the hand's shader
-    const fade = clamp((0.25 + rand(i) * 0.6 - (along - 40) * 0.004) / 1.5, 0, 1);
-    const when = CRUMBLE.from + (1 - fade) * CRUMBLE.sec;
+    // the fingertips go first, as in the hand's shader
+    const fade = clamp((0.25 + rand(i) * 0.6 + (along - 40) * 0.007) / 1.5, CRUMBLE.none, CRUMBLE.full);
+    const when = CRUMBLE.from + ((CRUMBLE.full - fade) / (CRUMBLE.full - CRUMBLE.none)) ** (1 / CRUMBLE.bow) * CRUMBLE.sec + 0.12 * rand(i + 50);
     handMatrix(when, m);
     curlsAt(when, curls);
     const turn = rand(i + 500) * Math.PI * 2, far = 14 + 46 * rand(i + 900);
@@ -165,24 +167,29 @@ const FEATHER_SEC = 1.9;
 
 const BURSTS: readonly Burst[] = [
   { at: TEAR + 0.04, x: 0, z: RIFT_Z, count: 16, force: 105, wide: RIFT.long * 1.3 },
-  { at: GRAB, x: 0, z: 55, count: 11, force: 80, wide: 130 },
-  { at: FIST, x: 0, z: 45, count: 17, force: 125, wide: 90 },
+  { at: GRAB, x: 0, z: 70, count: 11, force: 80, wide: 130 },
+  { at: FIST, x: 0, z: 80, count: 18, force: 130, wide: 100 },
+  // the first crumbs jump while it still holds
+  { at: TEAR - 0.4, x: 0, z: RIFT_Z, count: 4, force: 42, wide: 120 },
+  { at: TEAR - 0.16, x: 0, z: RIFT_Z, count: 5, force: 62, wide: 190 },
 ];
 
-export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext): VfxEffect {
+export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: VfxContext, floorFront: number): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const clock = { value: 0 }, bite = { value: 0 }, purge = { value: 0 };
-  const hand = { clock, bite, purge, fade: { value: 1 } };
+  const hand = { clock, bite, purge, fade: { value: 1 }, tipsFirst: { value: 1 } };
   const ground = { clock, bite, purge: { value: 0 }, fade: { value: 1 }, drawn: { value: 0 }, open: { value: 0 }, shiver: { value: 0 } };
 
   // the stones of the blows come down in the middle, those of the tear along the rift: all in the rift's own space
   const rift = createRift(ground, BURSTS.map((b) => ({ ...b, z: b.z - RIFT_Z })));
   rift.group.position.z = RIFT_Z;
   root.add(rift.group);
-  const dents = [createDent(ground, 118), createDent(ground, 158)];
-  dents[0].mesh.position.set(0, 1.6, 62);
-  dents[1].mesh.position.set(0, 1.8, 44);
+  const dents = [{ z: 92, wide: 120, deep: 90 }, { z: 78, wide: 330, deep: 230 }].map(({ z, wide, deep }, i) => {
+    const dent = createDent(ground, wide, deep, floorFront - z);
+    dent.mesh.position.set(0, 1.6 + i * 0.2, z);
+    return dent;
+  });
   root.add(...dents.map((d) => d.mesh));
 
   const body = createSpiritHand(hand);
@@ -205,7 +212,8 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
   root.add(nailed);
   const wings = lightWings(clock, FALLS);
   // behind the crossing of its arms
-  wings.group.position.set(NAIL.x, CROSS_HEIGHT + 8 + 100 * 0.68 * 0.8 * CROSS_SIZE, NAIL.z - 10);
+  const wingsAt = CROSS_HEIGHT + 8 + 100 * 0.68 * 0.8 * CROSS_SIZE;
+  wings.group.position.set(NAIL.x, wingsAt, NAIL.z - 10);
   wings.group.scale.setScalar(0.86);
   root.add(wings.group);
 
@@ -229,19 +237,24 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
   return {
     root,
     duration: GONE + 1.1,
+    lift: 0,
     update(t, dt) {
+      this.lift = smoothstep(t, APPEARS - 0.2, APPEARS + 0.3) * (1 - smoothstep(t, CROSS - 0.14, CROSS + 0.5));
       clock.value = t;
       bite.value = Math.max(Math.exp(-Math.abs(t - TEAR) * 9), Math.exp(-Math.abs(t - GRAB) * 10), Math.exp(-Math.abs(t - FIST) * 8));
       purge.value = smoothstep(t, CROSS - 0.02, CROSS + 0.45);
-      hand.fade.value = 1 - clamp((t - CRUMBLE.from) / CRUMBLE.sec, 0, 1);
+      hand.fade.value = wholeAt(t);
 
-      // drawn at once, shakes harder and harder, gives way; in the end the light closes it again
-      ground.drawn.value = late(clamp(t / 0.2, 0, 1));
-      ground.shiver.value = smoothstep(t, 0.14, TEAR) * (1 - smoothstep(t, TEAR, TEAR + 0.12));
-      const closing = smoothstep(t, CROSS + 0.5, GONE - 0.35);
-      ground.open.value = giveWay((t - TEAR) / 0.62) * (1 - closing) * (1 + 0.05 * Math.sin(t * 2.6));
+      // drawn; its middle parts a little and the ground holds, shaking harder and harder, until it gives way
+      ground.drawn.value = late(clamp(t / 0.3, 0, 1));
+      const held = clamp((t - 0.35) / (TEAR - 0.35), 0, 1);
+      ground.shiver.value = (0.12 * smoothstep(t, 0.2, 0.4) + 1.5 * held ** 2.2) * (1 - smoothstep(t, TEAR + 0.02, TEAR + 0.16));
+      const ajar = 0.1 * smoothstep(t, 0.35, 0.7) + 0.09 * held ** 2 + 0.022 * Math.sin(t * 57) * held ** 2;
+      const torn = giveWay((t - TEAR) / 0.5);
+      const closing = smoothstep(t, CROSS + 1, GONE - 0.1);
+      ground.open.value = (ajar * (1 - Math.min(1, torn)) + torn) * (1 - closing) * (1 + 0.05 * Math.sin(t * 2.6));
       ground.purge.value = smoothstep(t, CROSS, CROSS + 0.4);
-      ground.fade.value = 1 - smoothstep(t, GONE - 0.35, GONE + 0.1);
+      ground.fade.value = 1 - smoothstep(t, GONE - 0.15, GONE + 0.25);
       rift.group.visible = ground.fade.value > 0;
       if (rift.group.visible) rift.update(t);
       dents.forEach(({ mesh, grown, hot }, i) => {
@@ -251,7 +264,7 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
         hot.value = Math.exp(-Math.max(0, t - at) * 2.6);
       });
 
-      const alive = t > TEAR && t < GONE;
+      const alive = t > TEAR - 0.02 && t < GONE;
       body.group.visible = arm.mesh.visible = alive;
       if (alive) {
         curlsAt(t, curls);
@@ -264,6 +277,9 @@ export function soulJudgment(ev: Extract<SkillVfxEvent, { kind: 'zone' }>, ctx: 
       const own = since < 0.3 ? since : Math.max(0.3, since - HOVER_SEC);
       cross.root.visible = since >= 0;
       if (since >= 0) cross.update(own, dt);
+      const sinks = FLOATS_UP * (1 - late(clamp(since / 0.75, 0, 1)));
+      cross.root.position.y = -sinks;
+      wings.group.position.y = wingsAt - sinks;
       wings.update(clamp((since - 0.1) / 0.42, 0, 1));
 
       const age = t - CROSS;

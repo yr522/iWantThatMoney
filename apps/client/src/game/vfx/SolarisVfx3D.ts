@@ -257,13 +257,14 @@ export class SolarisVfx3D {
 
   private create(localEv: SkillVfxEvent, groundY: number): VfxEffect | null {
     const wall = (this.originZ + this.ctx3D.laneTop - groundY) * this.zStretch;
+    const front = (this.originZ - this.ctx3D.laneTop - groundY) * this.zStretch;
     return (
       createMageEffect(localEv, this.ctx3D) ??
       createMageStarEffect(localEv) ??
       createMageRoseEffect(localEv, wall) ??
       createKnightEffect(localEv) ??
       createArcherEffect(localEv) ??
-      createPriestEffect(localEv, this.ctx3D) ??
+      createPriestEffect(localEv, this.ctx3D, front) ??
       createCupidEffect(localEv, this.ctx3D) ??
       createWitchEffect(localEv, this.ctx3D)
     );
@@ -312,6 +313,13 @@ export class SolarisVfx3D {
     const tag = ev.kind === 'projectile' ? ev.vfxTag : undefined;
     this.active.add({ holder, effect, time: 0, tag });
     return true;
+  }
+
+  /** How far the effects want the camera to rise, 0 to 1. */
+  get lift(): number {
+    let most = 0;
+    for (const { effect } of this.active) most = Math.max(most, effect.lift ?? 0);
+    return most;
   }
 
   /** Adds up the light the effects on the floor throw on someone standing at this world position. */

@@ -193,6 +193,8 @@ export interface HandUniforms {
   bite: { value: number };
   /** 1: the hand burns in holy light instead of its own fire */
   purge?: { value: number };
+  /** 1: crumbles from the fingertips down instead of from the wrist up */
+  tipsFirst?: { value: number };
 }
 
 const SKIN_VS = /* glsl */ `
@@ -213,7 +215,7 @@ const SKIN_VS = /* glsl */ `
 // with the same fire colours as 악령의 손아귀.
 const SKIN_FS = /* glsl */ `
   varying vec3 vRest, vNormal, vEye;
-  uniform float purge;
+  uniform float purge, tipsFirst;
   #ifdef ARM
   varying float lit_;
   #endif
@@ -221,7 +223,7 @@ const SKIN_FS = /* glsl */ `
   void main() {
     float torn = grain(vRest.xz*.21 + vRest.y*.17);
     // the cloth ends in rags at the wrist, and burns from there
-    float whole = fade*1.5 - .25 - torn*.6 + (vRest.x-40.)*.004;
+    float whole = fade*1.5 - .25 - torn*.6 + (vRest.x-40.)*mix(.004,-.007,tipsFirst);
     #ifndef ARM
     if (vRest.x < 1.5+torn*6.) discard;
     #endif
@@ -377,7 +379,7 @@ export function createSpiritArm(shared: HandUniforms, root: THREE.Vector3, scale
   const thumb = new THREE.Vector3(), fingers = new THREE.Vector3();
   const material = new THREE.ShaderMaterial({
     defines: { ARM: '' },
-    uniforms: { purge: { value: 0 }, ...shared, way: { value: way }, thumb: { value: thumb }, scale: { value: scale } },
+    uniforms: { purge: { value: 0 }, tipsFirst: { value: 0 }, ...shared, way: { value: way }, thumb: { value: thumb }, scale: { value: scale } },
     vertexShader: ARM_VS, fragmentShader: SKIN_FS, transparent: true, side: THREE.DoubleSide,
   });
   material.userData.graspDepth = true;
@@ -410,7 +412,7 @@ export function createSpiritHand(shared: HandUniforms): SpiritHand {
   const bent = Array.from({ length: DIGIT_COUNT }, () => new THREE.Vector3());
   const past = Array.from({ length: HAND_PAST }, () => new THREE.Matrix4());
   const looseness = { value: 0 };
-  const uniforms = { purge: { value: 0 }, ...shared };
+  const uniforms = { purge: { value: 0 }, tipsFirst: { value: 0 }, ...shared };
   const part = (geo: THREE.BufferGeometry, material: THREE.ShaderMaterial, order: number) => {
     material.userData.graspDepth = true; // the hand hides its own far side
     const mesh = new THREE.Mesh(geo, material);

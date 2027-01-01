@@ -40,8 +40,10 @@ const LIDS = /* glsl */ `
   }
   float lid(float s, float side) {
     float q = max(0.,1.-s*s);
+    // at first only the middle parts
+    float eye = pow(q,mix(3.2,1.,smoothstep(.16,.5,open)));
     float torn = (grain(vec2(s*6.3+side*3.7,side*5.+9.))-.5)*.50 + (grain(vec2(s*19.+side,side*3.+4.))-.5)*.24;
-    return open*${RIFT.wide.toFixed(1)}*q*(side > 0. ? ${NEAR_SHARE.toFixed(2)} : 1.)*(1.+torn) + 2.6*sqrt(q)*(1.+shiver*.9);
+    return open*${RIFT.wide.toFixed(1)}*eye*(side > 0. ? ${NEAR_SHARE.toFixed(2)} : 1.)*(1.+torn) + 2.6*sqrt(q)*(1.+shiver*.9);
   }
   vec3 holyFire(float heat) {
     vec3 c = mix(vec3(.10,.028,.004),vec3(1.,.42,.07),smoothstep(.10,.62,heat));
@@ -182,7 +184,7 @@ const STONE_FS = /* glsl */ `
 `;
 
 const PLATES = 26;
-const STONES = 44;
+const STONES = 54;
 const seeded = (i: number) => {
   const x = Math.sin(i * 127.1 + 31.7) * 43758.5453;
   return x - Math.floor(x);
@@ -191,11 +193,13 @@ const seeded = (i: number) => {
 /** A spot where the ground is struck: cracks shoot out from it and glow for a moment. */
 const DENT_FS = /* glsl */ `
   varying vec2 vUv;
-  uniform float grown, hot, purge;
+  uniform float grown, hot, purge, front;
+  uniform vec2 reachOf;
   ${ghostFire}
   ${LIDS}
   void main() {
     vec2 p = vUv*2.-1.;
+    if (-p.y*reachOf.y > front) discard; // the floor ends here
     float r = length(p);
     float a = atan(p.y,p.x)/${TAU.toFixed(5)}*13.;
     a += (grain(vec2(r*7.,floor(a+.5)*3.))-.5)*.62;
@@ -294,15 +298,15 @@ export function createRift(shared: RiftUniforms, bursts: readonly Burst[]) {
   };
 }
 
-/** `grown` and `hot` are the caller's to move. */
-export function createDent(shared: RiftUniforms, radius: number) {
+/** `grown` and `hot` are the caller's to move. `front`: how far toward the camera the floor still goes. */
+export function createDent(shared: RiftUniforms, wide: number, deep: number, front: number) {
   const grown = { value: 0 }, hot = { value: 0 };
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial({
-    uniforms: { ...shared, grown, hot }, vertexShader: PLAIN_VS, fragmentShader: DENT_FS, transparent: true, depthWrite: false,
+    uniforms: { ...shared, grown, hot, front: { value: front }, reachOf: { value: new THREE.Vector2(wide, deep) } }, vertexShader: PLAIN_VS, fragmentShader: DENT_FS, transparent: true, depthWrite: false,
   }));
   mesh.rotation.x = -Math.PI / 2;
-  mesh.scale.setScalar(radius * 2);
-  mesh.renderOrder = -4;
+  mesh.scale.set(wide * 2, deep * 2, 1);
+  mesh.renderOrder = -6; // under the rift: no crack runs across the hole
   return { mesh, grown, hot };
 }
 

@@ -620,11 +620,15 @@ export class Practice3DScene implements PracticeSceneController {
     this.vfx3d.setViewport(this.cssW, this.cssH);
     for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
       const { vfxId, zone } = fx ?? {};
-      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture' || vfxId === 'archer_slide') && (hitbox || this.archerMove)) {
-        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: hitbox ?? NO_HITBOX, hits: 1, intervalSec: 0, color: 0 });
+      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture' ) && hitbox) {
+        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
       }
       if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
+    }
+
+    for (const vfxId of this.archerMove ? (['archer_slide', 'archer_leap'] as const) : []) {
+      this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
     }
 
     this.buildEnvironment();
@@ -1372,7 +1376,7 @@ export class Practice3DScene implements PracticeSceneController {
     if (!leap && (this.cooldowns[MOVE_SLOT] > 0 || move.sliding)) return;
     const def = leap ? ARCHER_LEAP : ARCHER_SLIDE;
     this.updateAim();
-    if (leap) move.leap(this.lookDirection());
+    if (leap) move.leap(this.slideAim(move.way)); // the keys first, or else on along the slide
     else {
       move.slide(this.slideAim());
       this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : def.cooldownSec;
@@ -1380,30 +1384,24 @@ export class Practice3DScene implements PracticeSceneController {
     const invuln = def.fx?.move?.invulnSec;
     if (invuln) this.host.addInvuln(invuln);
     this.lastSkillName = def.name;
-    const from = { x: this.playerX, y: this.playerY };
     this.vfx3d.cast(
       {
         kind: 'cast',
         vfxId: def.fx!.vfxId!,
-        ...from,
-        facing: this.facing,
-        hitbox: NO_HITBOX,
+        x: this.playerX,
+        y: this.playerY,
+        facing: move.way.x < 0 ? -1 : 1,
+        // the skid lies along the slide; the circle of the leap is the same from every side
+        ...(leap ? {} : { aim: move.way }),
+        hitbox: leap ? NO_HITBOX : { shape: 'box', rangeX: def.fx!.move!.dist, minX: 0, halfZ: 20 },
         hits: 1,
         intervalSec: 0,
         color: colorNum(def.color),
-        follow: () => ({ x: this.playerX - from.x, y: (this.playerY - from.y) * Z_STRETCH, up: move.height }),
-        stillHeld: () => (leap ? move.leaping : move.sliding || move.canLeap),
+        stillHeld: () => !move.leaping,
       },
       0,
     );
     this.emitHud();
-  }
-
-  /** The way the archer looks: at the mouse; on touch, the way they walk or face. */
-  private lookDirection(): { x: number; y: number } {
-    if (this.mouse) return this.aimDirection();
-    const { x, y } = this.movementInput();
-    return Math.hypot(x, y) > 0.08 ? this.slideAim() : { x: this.facing, y: 0 };
   }
 
   /** Where a placed skill lands: at the mouse, no farther than its range; on touch, straight toward the target. */
@@ -1497,14 +1495,14 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  /** 슬라이딩 goes the way you are walking; standing still, toward the mouse. */
-  private slideAim(): { x: number; y: number } {
+  /** 슬라이딩 goes the way you are walking; standing still, toward the mouse or the way given. */
+  private slideAim(otherwise?: { x: number; y: number }): { x: number; y: number } {
     const move = this.movementInput();
     // walking up the screen covers less floor than its share of the keys says
     const x = move.x * MOVE_SPEED_X;
     const y = move.y * MOVE_SPEED_Y * Z_STRETCH;
     const len = Math.hypot(x, y);
-    return len > 0.08 * MOVE_SPEED_X ? { x: x / len, y: y / len } : this.aimDirection();
+    return len > 0.08 * MOVE_SPEED_X ? { x: x / len, y: y / len } : (otherwise ?? this.aimDirection());
   }
 
   private moveBy(dx: number, dy: number) {

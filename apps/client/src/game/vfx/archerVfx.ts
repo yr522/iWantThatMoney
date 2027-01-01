@@ -1,12 +1,18 @@
 import * as THREE from 'three';
+import { ARCHER_SLIDE_SEC, archerSlideReach } from '../archer/archerMove';
 import type { SkillVfxEvent } from '../skillRuntime';
+import { slideSkid } from './knightVfx';
+import type { DawnPalette } from './knightVfxParts';
 import type { VfxEffect } from './witchVfx';
 
 /**
- * 궁수, 3D room only. Around the feet is a circle drawn in one thin line, and along it goes a cream-coloured air: thin
- * sheets that waver like silk in the wind, kept low around the feet (the user's wish), bright where they are seen from the side or end. It goes along with the archer.
+ * 궁수, 3D room only. The slide leaves the knight's skid in the archer's cream. Where the archer jumps off, a thin circle
+ * and a cream-coloured air stay on the floor: thin sheets that waver like silk and go round along the circle, low, and at once
+ * blow outwards and are gone, as the wind of a jump would. Nothing goes along with the archer.
  * Units are combat px around the feet; +Y up.
  */
+
+type CastEvent = Extract<SkillVfxEvent, { kind: 'cast' }>;
 
 const { clamp, smoothstep, lerp } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
@@ -45,7 +51,6 @@ const SHEET_VS = /* glsl */ `
   attribute vec4 shape; // where on the circle, how much of it, height, radius
   attribute vec2 pace;  // turning speed, seed
   uniform float clock, radius, height;
-  uniform vec2 drag;
   varying vec2 vUv;
   varying float vSeed, vEdge;
   void main() {
@@ -59,7 +64,6 @@ const SHEET_VS = /* glsl */ `
     float wave = sin(uv.x*8.+uv.y*2.4-clock*9.+pace.y*3.)*.6+sin(uv.x*14.-uv.y*3.-clock*6.)*.25;
     float r = radius*shape.w*(1.+.16*h+wave*.20*uv.y);
     vec3 p = vec3(cos(a)*r, h*height*shape.z, sin(a)*r);
-    p.xz += drag*h*h;
     vec3 outward = normalize(vec3(cos(a),.15,sin(a))+vec3(-sin(a),0.,cos(a))*wave*.9);
     vec4 view = modelViewMatrix*vec4(p,1.);
     vEdge = 1.-abs(dot(normalize(mat3(modelViewMatrix)*outward),normalize(-view.xyz)));
@@ -119,85 +123,66 @@ const PLAIN_VS = /* glsl */ `
 const airMaterial = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
   new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader: COLORS + fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
-const RADIUS = 40;
+const RADIUS = 28;
 const SPIN = 8.5;
-const GONE_SEC = 0.3;
+/** how far out it blows, in radii, and how long that takes */
+const BLOWN = 2.7;
+const BLOW_SEC = 0.5;
 
 /** Three sheets one after another on the circle, and inside them fainter ones that go a little faster. */
-const sheetsOf = (leap: boolean): Sheet[] =>
-  [0, 1, 2].flatMap((i) => [
-    { at: (i * TAU) / 3, span: 2.9, height: [1, 0.62, 0.8][i], radius: 1, speed: SPIN, seed: i * 1.7 },
-    ...(leap ? [{ at: (i * TAU) / 3 + 1, span: 2.4, height: 1.15 - i * 0.2, radius: 0.72, speed: SPIN * 1.25, seed: i * 2.3 + 0.9 }] : []),
-  ]);
+const SHEETS: Sheet[] = [0, 1, 2].flatMap((i) => [
+  { at: (i * TAU) / 3, span: 2.9, height: [1, 0.62, 0.8][i], radius: 1, speed: SPIN, seed: i * 1.7 },
+  { at: (i * TAU) / 3 + 1, span: 2.4, height: 1.15 - i * 0.2, radius: 0.72, speed: SPIN * 1.25, seed: i * 2.3 + 0.9 },
+]);
 
-/** `archer_slide`: low, and it stays for as long as the leap can follow. `archer_leap`: it flares up and flies along. */
-function air(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, leap: boolean): VfxEffect {
+function leap(ev: CastEvent): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
-  const body = new THREE.Group();
-  root.add(body);
-  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.ShaderMaterial, order: number) => {
+  const add = (geo: THREE.BufferGeometry, mat: THREE.ShaderMaterial, order: number) => {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = order;
     mesh.frustumCulled = false;
-    parent.add(mesh);
+    root.add(mesh);
     return mesh;
   };
   const clock = { value: 0 }, power = { value: 0 }, gone = { value: 0 }, spin = { value: 0 };
-  const radius = { value: RADIUS }, height = { value: 1 }, drag = { value: new THREE.Vector2() };
-  const addRing = (parent: THREE.Object3D, shown: THREE.IUniform<number>) => {
-    const ring = add(parent, new THREE.PlaneGeometry(), airMaterial(PLAIN_VS, RING_FS, { power: shown, spin }), -2);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 2.5;
-    return ring;
-  };
-  const ring = addRing(body, power);
-  add(body, sheetGeometry(sheetsOf(leap)), airMaterial(SHEET_VS, SHEET_FS, { clock, power, gone, radius, height, drag }), 3);
-  // the circle the archer jumped off stays on the floor and opens out
-  const left = { value: 0 };
-  const mark = leap ? addRing(root, left) : null;
-
-  let endedAt = Infinity;
-  const last = { x: 0, y: 0 };
+  const radius = { value: RADIUS }, height = { value: 1 };
+  const ring = add(new THREE.PlaneGeometry(), airMaterial(PLAIN_VS, RING_FS, { power, spin }), -2);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 2.5;
+  add(sheetGeometry(SHEETS), airMaterial(SHEET_VS, SHEET_FS, { clock, power, gone, radius, height }), 3);
   return {
     root,
-    duration: leap ? 1.1 : 1.15,
-    update(t, dt) {
-      const at = ev.follow?.() ?? { x: 0, y: 0 };
-      if (dt > 0) {
-        // the air is left behind a little
-        const ease = Math.min(1, dt * 16);
-        drag.value.x = lerp(drag.value.x, clamp(((last.x - at.x) / dt) * 0.02, -9, 9), ease);
-        drag.value.y = lerp(drag.value.y, clamp(((last.y - at.y) / dt) * 0.02, -9, 9), ease);
-      }
-      last.x = at.x;
-      last.y = at.y;
-      body.position.set(at.x, at.up ?? 0, at.y);
-
-      if (endedAt === Infinity && t > 0.05 && !(ev.stillHeld?.() ?? t < 0.5)) endedAt = t;
-      const over = clamp((t - endedAt) / GONE_SEC, 0, 1);
+    duration: BLOW_SEC,
+    update(t) {
+      const u = clamp(t / BLOW_SEC, 0, 1);
       clock.value = t;
       spin.value = -t * SPIN;
-      power.value = smoothstep(t, 0, 0.07) * (1 - smoothstep(over, 0.5, 1));
-      gone.value = over;
-      const flare = leap ? 1 - smoothstep(t, 0.06, 0.42) : 0;
-      radius.value = RADIUS * (0.55 + 0.45 * easeOut(t / 0.14)) * (1 + 0.28 * over);
-      height.value = (leap ? 15.5 + 11.5 * flare : 11.5) * (0.4 + 0.6 * easeOut(t / 0.12));
+      // off with a rush, then slower
+      radius.value = RADIUS * lerp(0.7, BLOWN, easeOut(u));
+      height.value = lerp(25, 9, easeOut(u)) * smoothstep(t, -0.02, 0.05);
+      gone.value = smoothstep(u, 0.3, 1);
+      power.value = 1 - smoothstep(u, 0.4, 1);
       ring.scale.setScalar(radius.value * 2 * 1.35);
-      body.visible = over < 1;
-      if (mark) {
-        const u = clamp(t / 0.45, 0, 1);
-        left.value = 1 - u * u;
-        mark.scale.setScalar(RADIUS * 2 * 1.35 * (0.8 + 0.75 * easeOut(u)));
-        mark.visible = u < 1;
-      }
     },
   };
 }
 
+/** The knight's gold, in #FFF0C5. */
+const CREAM_SKID: DawnPalette = { deep: 0x4a3b2c, mid: 0xd8b985, warm: 0xfff0c5, core: 0xfffdf5 };
+
+function slide(ev: CastEvent): VfxEffect {
+  let upTo = 0;
+  return slideSkid(ev, CREAM_SKID, ARCHER_SLIDE_SEC * 0.95, (t) => {
+    // a leap cuts the slide short, and the skid with it
+    if (ev.stillHeld?.() ?? true) upTo = archerSlideReach(t);
+    return upTo;
+  });
+}
+
 export function createArcherEffect(ev: SkillVfxEvent): VfxEffect | null {
   if (ev.kind !== 'cast') return null;
-  if (ev.vfxId === 'archer_slide') return air(ev, false);
-  if (ev.vfxId === 'archer_leap') return air(ev, true);
+  if (ev.vfxId === 'archer_slide') return slide(ev);
+  if (ev.vfxId === 'archer_leap') return leap(ev);
   return null;
 }

@@ -283,9 +283,9 @@ function parryHit(ev: CastEvent): VfxEffect {
 
 // ------------------------------------------------------------------------------------------ 슬라이딩
 
-/** Kept light, as every movement skill should be: a skid of light on the floor and a little dust. */
-function slide(ev: CastEvent): VfxEffect {
-  const { palette } = stage(ev.variant);
+/** Kept light, as every movement skill should be: a skid of light on the floor and a little dust. 궁수 slides on it too.
+ * `dustSec`: when the last dust rises; `reach`: how much of the way is behind. */
+export function slideSkid(ev: CastEvent, palette: DawnPalette, dustSec: number, reach: (t: number) => number): VfxEffect {
   const root = begin(ev);
   const length = ev.hitbox.rangeX;
   const skid = addWall(root, lineWallGeometry({ x0: -6, x1: length, height: 22, z: 6 }), palette, { rays: 12, seed: 7 });
@@ -294,7 +294,7 @@ function slide(ev: CastEvent): VfxEffect {
     const m = addDust(root, r(34, 52), palette, i + 1);
     const u = (i + 0.4) / 6;
     m.position.set(length * u, 9, r(-8, 10));
-    return { m, start: KNIGHT_SLIDE_SEC * u * 0.7 };
+    return { m, u, start: dustSec * u };
   });
   const sparks = addSparks(
     root,
@@ -304,7 +304,7 @@ function slide(ev: CastEvent): VfxEffect {
       return {
         from: [length * u, 3, r(-6, 10)],
         vel: [r(-190, -50), r(50, 170), r(-50, 50)],
-        delay: KNIGHT_SLIDE_SEC * u * 0.7,
+        delay: dustSec * u,
         life: r(0.2, 0.42),
         size: r(3, 6),
       } satisfies Spark;
@@ -315,13 +315,13 @@ function slide(ev: CastEvent): VfxEffect {
     root,
     duration: 0.85,
     update(t) {
-      const gone = easeOut(ratio(t, 0, KNIGHT_SLIDE_SEC), 2.2);
-      set(skid, { uTime: t, uHead: gone * 1.02, uRise: 0.9, uErode: ratio(t, 0.16, 0.6), uOpacity: (1 - ratio(t, 0.32, 0.62)) * 0.9 });
-      for (const { m, start } of puffs) {
+      set(skid, { uTime: t, uHead: reach(t) * 1.02, uRise: 0.9, uErode: ratio(t, 0.16, 0.6), uOpacity: (1 - ratio(t, 0.32, 0.62)) * 0.9 });
+      for (const { m, u: at, start } of puffs) {
         const u = ratio(t, start, start + 0.42);
         m.scale.setScalar(0.5 + 0.8 * easeOut(u));
         m.position.y = 9 + 12 * u;
-        set(m, { uTime: t, uErode: u, uOpacity: t < start ? 0 : 0.42 * (1 - u) });
+        // none where the slide never came
+        set(m, { uTime: t, uErode: u, uOpacity: t < start || reach(t) < at - 0.08 ? 0 : 0.42 * (1 - u) });
       }
       set(sparks, { uTime: t });
     },
@@ -546,7 +546,7 @@ export function createKnightEffect(ev: SkillVfxEvent): VfxEffect | null {
     case 'knight_parry_hit':
       return parryHit(ev);
     case 'knight_slide':
-      return slide(ev);
+      return slideSkid(ev, stage(ev.variant).palette, KNIGHT_SLIDE_SEC * 0.7, (t) => easeOut(ratio(t, 0, KNIGHT_SLIDE_SEC), 2.2));
     case 'knight_horizon':
       return horizon(ev);
     case 'knight_sunrise':

@@ -72,7 +72,7 @@ export type SkillVfxEvent =
       /** which form of the effect (기사: combo hit, gauge stage) */
       variant?: number;
       /** how far the caster has gone since (depth stretched as on the 3D floor), for effects that go along */
-      follow?: () => { x: number; y: number; up?: number };
+      follow?: () => { x: number; y: number };
       /** cast with the key held down: true as long as it still is */
       stillHeld?: () => boolean;
     }

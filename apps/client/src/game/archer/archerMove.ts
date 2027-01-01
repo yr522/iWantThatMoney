@@ -2,7 +2,7 @@ import { GROUND_DEPTH_RATIO, type ClassSkillDef, type GroundAim } from '@morator
 
 /**
  * 궁수's Space, in two steps: a slide, and pressed again soon after, a leap that keeps the speed of the slide and flies the
- * way the archer looks. Nothing here teleports. Distances are combat px; depth is stretched as on the 3D floor.
+ * way the arrow keys say, or on along the slide. Nothing here teleports. Distances are combat px; depth is stretched as on the 3D floor.
  */
 
 /** px a second, both on the floor and in the air */
@@ -23,6 +23,9 @@ const distanceAt = (time: number) => {
   return SPEED * (t - (braked * braked) / (2 * BRAKE_SEC));
 };
 
+/** How much of the slide is behind, 0 to 1. */
+export const archerSlideReach = (time: number) => distanceAt(time) / distanceAt(SLIDE_SEC);
+
 export const ARCHER_LEAP_SEC = LEAP_SEC;
 export const ARCHER_SLIDE_SEC = SLIDE_SEC;
 
@@ -41,7 +44,7 @@ export const ARCHER_SLIDE: ClassSkillDef = {
   ...base,
   id: 'archer_slide',
   name: '슬라이딩',
-  description: '이동하는 방향으로 미끄러집니다. 미끄러지는 동안 공격을 받지 않습니다. 곧바로 한 번 더 누르면 그 속도 그대로 보고 있는 방향으로 뛰어오릅니다.',
+  description: '이동하는 방향으로 미끄러집니다. 미끄러지는 동안 공격을 받지 않습니다. 곧바로 한 번 더 누르면 그 속도 그대로 누르고 있는 방향키 쪽으로 뛰어오릅니다. 방향키를 누르지 않으면 미끄러지던 쪽으로 뜁니다.',
   cooldownSec: 5,
   fx: { move: { dist: Math.round(distanceAt(SLIDE_SEC)), dir: 'forward', invulnSec: SLIDE_SEC }, vfxId: 'archer_slide' },
 };
@@ -51,14 +54,15 @@ export const ARCHER_LEAP: ClassSkillDef = {
   ...base,
   id: 'archer_leap',
   name: '도약',
-  description: '미끄러지던 속도 그대로 보고 있는 방향으로 뛰어올라 날아갑니다.',
+  description: '미끄러지던 속도 그대로 방향키 쪽으로 뛰어올라 날아갑니다. 방향키를 누르지 않으면 미끄러지던 쪽입니다.',
   mpCost: 0,
   cooldownSec: ARCHER_SLIDE.cooldownSec,
   fx: { move: { dist: Math.round(SPEED * LEAP_SEC), dir: 'forward' }, vfxId: 'archer_leap' },
 };
 
 export class ArcherMove {
-  private way: GroundAim = { x: 1, y: 0 };
+  /** which way it goes, or last went */
+  way: GroundAim = { x: 1, y: 0 };
   private time = 0;
   private state: 'none' | 'slide' | 'leap' = 'none';
 

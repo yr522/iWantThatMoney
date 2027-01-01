@@ -80,7 +80,9 @@ export type SkillVfxEvent =
   /** `y` here is the projectile's flight height (visual), `groundY` the lane it hits on; with `aim` the shot flies that way at |vx| */
   | { kind: 'projectile'; vfxId: SkillVfxId; vfxTag?: string; x: number; y: number; groundY: number; vx: number; life: number; facing: 1 | -1; aim?: GroundAim }
   | { kind: 'lob'; vfxId: SkillVfxId; x: number; y: number; toX: number; toY: number; flightSec: number; arcHeight: number; radius: number; variant?: number }
-  | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number; radius?: number; variant?: number }
+  | { kind: 'impact'; vfxId: SkillVfxId; x: number; y: number; radius?: number; variant?: number;
+      /** the way the shot was going */
+      aim?: GroundAim }
   | { kind: 'expire'; vfxId: SkillVfxId; x: number; y: number; groundY?: number }
   | { kind: 'bloom'; markId?: SkillMarkId; x: number; y: number; stacks: number; resonance: boolean }
   | { kind: 'zone'; vfxId: SkillVfxId; x: number; y: number; radius: number; radiusZ: number; sec: number; tickSec?: number; variant?: number;
@@ -916,7 +918,7 @@ function fireShot(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime, dmg: nu
       }
       if (multiHitMark && multiHitMark.atHits.includes(count)) rt.applyMark(tg, multiHitMark.apply, host);
       if (vfxTag && !pr?.pierce) host.fx.cancelVfx?.(vfxTag);
-      if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y });
+      if (vfxId) showVfx(host, { kind: 'impact', vfxId, x: tg.x, y: tg.y, aim: aim ?? { x: f, y: 0 } });
     },
     onEnd: (ex, ey, eg) => {
       const burst = pr?.burst;
@@ -1102,11 +1104,19 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         if (pr) {
           const count = Math.max(1, Math.floor(pr.count));
           const stagger = Math.max(0, pr.staggerSec ?? 0);
+          const windup = Math.max(0, pr.windupSec ?? 0);
+          if (windup > 0 && fx.vfxId && def.hitbox) {
+            showVfx(host, { kind: 'cast', vfxId: fx.vfxId, x: px, y: py, facing: f, aim, hitbox: def.hitbox, hits: 1, intervalSec: 0, color, follow: () => {
+              const p = host.player();
+              return { x: p.x - px, y: (p.y - py) * GROUND_DEPTH_RATIO };
+            } });
+          }
           const volley: VolleyState = { aim, hitCounts: new Map(), extraMark: boost?.extraMark, extraMarkStruck: new Set() };
           for (let i = 0; i < count; i++) {
             const per = pr.splitTotal ? splitDamage(dmg, count, i) : dmg;
-            if (i === 0 || stagger === 0) fireShot(def, host, rt, per, color, i, volley);
-            else rt.queue({ type: 'shot', delay: i * stagger, def, dmg: per, color, index: i, volley });
+            const delay = windup + i * stagger;
+            if (delay === 0) fireShot(def, host, rt, per, color, i, volley);
+            else rt.queue({ type: 'shot', delay, def, dmg: per, color, index: i, volley });
           }
           break;
         }

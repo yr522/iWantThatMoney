@@ -10,8 +10,8 @@ import {
   type GroundAim,
   type SkillHitbox25D,
 } from '@moratorium/shared';
-import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
-import { basicAttackDef } from '../src/game/basicAttack.ts';
+import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget, type SkillVfxEvent } from '../src/game/skillRuntime.ts';
+import { ARCHER_RELEASE_SEC, basicAttackDef } from '../src/game/basicAttack.ts';
 import { getRemakeSkillDef, MAGE_POTION_TOSS_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL, MAGE_STAR_SCRAWL_SKILL, STAR_SCRAWL_POUR_SEC, remakePracticeSlotSkill } from '../src/game/remakeSkills.ts';
 import { isAimedSkill, skillAimArea } from '../src/game/skillAimArea.ts';
 
@@ -152,6 +152,36 @@ describe('Skills with free aim', () => {
       shots[0].opts!.onHit!(enemy);
       assert.equal(rt.marks.get('e', mark), 2, id);
     }
+  });
+
+  it('draws the archer bow first and lets the arrow go from where the archer stands by then', () => {
+    const def = basicAttackDef('archer');
+    const { host, shots } = makeHost({ x: 1, y: 0 }, []);
+    const shown: SkillVfxEvent[] = [];
+    host.fx.castVfx = (ev) => {
+      shown.push(ev);
+      return true;
+    };
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(def, host, rt, { keepPrimed: true });
+    assert.deepEqual(shown.map((e) => e.kind), ['cast']);
+    rt.tick(ARCHER_RELEASE_SEC - 0.01, host);
+    assert.equal(shots.length, 0);
+    const before = host.player();
+    host.player = () => ({ ...before, x: before.x + 40 });
+    const launch = shown[0];
+    assert.ok(launch.kind === 'cast');
+    assert.deepEqual(launch.follow!(), { x: 40, y: 0 });
+    rt.tick(0.02, host);
+    assert.equal(shots.length, 1);
+    const flight = shown[1];
+    assert.ok(flight.kind === 'projectile');
+    assert.equal(flight.x, before.x + 40 + 30);
+    // whoever falls with the bow drawn does not shoot
+    castSkill(def, host, rt, { keepPrimed: true });
+    rt.clear();
+    rt.tick(1, host);
+    assert.equal(shots.length, 1);
   });
 
   it('holds both priest basic hits until landing without delaying the scripture skill', () => {

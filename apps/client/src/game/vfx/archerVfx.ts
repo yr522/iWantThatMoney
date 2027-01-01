@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARCHER_SLIDE_SEC, archerSlideReach } from '../archer/archerMove';
 import type { SkillVfxEvent } from '../skillRuntime';
+import { createArcherShot } from './archerShot';
 import { slideSkid } from './knightVfx';
 import type { DawnPalette } from './knightVfxParts';
 import type { VfxEffect } from './witchVfx';
@@ -181,6 +182,7 @@ function slide(ev: CastEvent): VfxEffect {
 }
 
 export function createArcherEffect(ev: SkillVfxEvent): VfxEffect | null {
+  if ('vfxId' in ev && ev.vfxId === 'archer_shot') return createArcherShot(ev);
   if (ev.kind !== 'cast') return null;
   if (ev.vfxId === 'archer_slide') return slide(ev);
   if (ev.vfxId === 'archer_leap') return leap(ev);

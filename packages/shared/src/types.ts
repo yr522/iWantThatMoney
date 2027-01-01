@@ -358,6 +358,8 @@ export interface SkillFx {
     /** when its time is up it bursts, for ATK x `mult` within `radius` */
     burst?: { radius: number; mult: number };
     staggerSec?: number;
+    /** the bow is drawn first: the effect starts at once, the first shot leaves this much later */
+    windupSec?: number;
     pierce?: boolean;
     markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
   };
@@ -413,6 +415,7 @@ export type SkillVfxId =
   | 'priest_holy_ground'
   | 'priest_soul_judgment'
   | 'priest_light_step'
+  | 'archer_shot'
   | 'archer_slide'
   | 'archer_leap'
   | 'knight_slash'

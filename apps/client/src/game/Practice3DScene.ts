@@ -648,7 +648,12 @@ export class Practice3DScene implements PracticeSceneController {
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
     }
 
-    for (const vfxId of this.archerMove ? (['archer_slide', 'archer_leap'] as const) : []) {
+    if (this.archerMove) {
+      const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
+      this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
+      this.vfx3d.warmUp({ ...at, kind: 'impact' });
+    }
+    for (const vfxId of this.archerMove ? (['archer_shot', 'archer_slide', 'archer_leap'] as const) : []) {
       this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
     }
 
@@ -1502,8 +1507,8 @@ export class Practice3DScene implements PracticeSceneController {
       return;
     }
     this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
-    this.attackAnim = 0.18;
     const def = this.basic;
+    this.attackAnim = 0.18 + (def.fx?.projectiles?.windupSec ?? 0);
     this.basicTargetId = target?.id ?? null;
     const dir = (target && this.directionTo(target)) || this.aimDirection();
     if (target && Math.abs(target.x - this.playerX) > 6) {

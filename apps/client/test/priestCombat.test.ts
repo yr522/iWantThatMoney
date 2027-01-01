@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as THREE from 'three';
 import {
   CrowdControl,
   getSkillDef,
@@ -7,6 +8,8 @@ import {
   STARTER_CLASSES,
   type ClassSkillDef,
 } from '@moratorium/shared';
+import { PRIEST_SPIRIT_REND_SKILL, practiceSlotSkills, SPIRIT_REND_HIT_SEC } from '../src/game/remakeSkills.ts';
+import { createSpiritHand, digitPoint, DIGIT_COUNT } from '../src/game/vfx/spiritHand.ts';
 import { castSkill, SkillRuntime, type SkillHost, type SkillProjectileOpts, type SkillTarget } from '../src/game/skillRuntime.ts';
 
 const priest = (id: string): ClassSkillDef => {
@@ -199,5 +202,48 @@ describe('Exorcist Priest (healer) 1:1 alternation & 0% DR kit', () => {
     rt.tick(5.1, host);
     assert.equal(state.damage.reduce((s, d) => s + d.dmg, 0), 225, '×1.8 × 1.25 = ×2.25');
     assert.equal(rt.zones.length, 0);
+  });
+
+  it('사령 할퀴기 (practice Q) rakes once, close by, when the hand comes past', () => {
+    assert.equal(practiceSlotSkills('healer')[0], PRIEST_SPIRIT_REND_SKILL);
+    const { host, state } = makeHost({ targets: [dummy('near', 400, 430), dummy('far', 480, 430), dummy('behind', 250, 430)] });
+    const rt = new SkillRuntime(new CrowdControl());
+
+    rt.grantSpiritOpen();
+    castSkill(PRIEST_SPIRIT_REND_SKILL, host, rt);
+    rt.tick(SPIRIT_REND_HIT_SEC - 0.05, host);
+    assert.equal(state.damage.length, 0, 'the hand is still raised');
+    rt.tick(0.1, host);
+    rt.tick(1, host);
+    assert.deepEqual(state.damage.map((d) => [d.id, d.dmg]), [['near', 169]], '×1.3 × 1.3 with 개방');
+    assert.equal(rt.isSpiritOpen, false);
+    assert.equal(rt.isPenance, true);
+  });
+});
+
+describe('Spirit hand model', () => {
+  const parts = () => createSpiritHand({ clock: { value: 0 }, fade: { value: 1 }, bite: { value: 0 } }).group.children as THREE.Mesh[];
+
+  it('is one hollow skin: its only open edge is at the wrist', () => {
+    const geo = parts()[0].geometry;
+    const index = geo.index!.array, pos = geo.attributes.position;
+    const edges = new Map<string, number>();
+    for (let i = 0; i < index.length; i += 3) for (let e = 0; e < 3; e++) {
+      const a = index[i + e], b = index[i + ((e + 1) % 3)];
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+    const open = [...edges].filter(([, n]) => n === 1).flatMap(([key]) => key.split('_').map(Number));
+    assert.ok(open.length > 0);
+    assert.ok(open.every((v) => pos.getX(v) < 4));
+  });
+
+  it('has four digits that close toward the palm', () => {
+    assert.equal(DIGIT_COUNT, 4);
+    for (let d = 0; d < DIGIT_COUNT; d++) {
+      const straight = digitPoint(d, new THREE.Vector3(), 0, new THREE.Vector3());
+      const closed = digitPoint(d, new THREE.Vector3(0.4, 0.8, 0.6), 0, new THREE.Vector3());
+      assert.ok(closed.y < straight.y - 15, `digit ${d}`);
+    }
   });
 });

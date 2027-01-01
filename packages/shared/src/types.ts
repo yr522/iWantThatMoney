@@ -300,8 +300,12 @@ export interface SkillZoneFx {
   /** periodic damage: every `tickSec`, ATK × `tickMult` to targets inside */
   tickSec?: number;
   tickMult?: number;
+  /** damage at chosen moments, seconds after placement, in place of even ticks; `shake` marks the start of a phase */
+  strikes?: ReadonlyArray<{ at: number; mult: number; shake?: number }>;
   /** player heal per second (fraction of max HP) while standing inside */
   healPctPerSec?: number;
+  /** every `everySec` from placement, the caster and party members inside get ATK × `mult`, rounded up */
+  healTick?: { everySec: number; mult: number };
   /** damage taken multiplier for the player inside (e.g. 0.8 = −20%) */
   dmgTakenMult?: number;
   /** player damage multiplier inside (e.g. 1.1 = +10%) */
@@ -327,6 +331,8 @@ export interface SkillFx {
   pull?: boolean;
   /** stance: the first hit within the window is negated and answered with `powerMultiplier` */
   counterWindowSec?: number;
+  /** the caster neither walks nor acts for this long, counted from the press */
+  rootSec?: number;
   /** channel: `hits` evenly spread over `sec`, caster rooted, cancelled by dash */
   channel?: { sec: number; hits: number };
   /** guaranteed crit on the next skill cast within this many seconds */
@@ -335,6 +341,10 @@ export interface SkillFx {
   nextSkillBoost?: { sec: number; dmgMult: number; extraMark?: SkillMarkApply };
   /** priest 1:1 alternation school ([성서] / [악령] / [복합]) */
   priestSchool?: PriestSchool;
+  /** a heal for one: whoever of the party, the caster included, has the smallest share of health left */
+  healsWeakest?: true;
+  /** the heal is the caster's attack × `powerMultiplier`, rounded up, not a share of health */
+  healFromAtk?: true;
   /** shield duration granted by the skill (금서의 봉인식 4s) */
   shieldSec?: number;
   /** strikes directly at the nearest living target inside `def.hitbox` (성서의 구절) */
@@ -345,12 +355,35 @@ export interface SkillFx {
     splitTotal?: boolean;
     speed?: number;
     halfZ?: number;
+    /** size of the shot on the floor, where the host's own is not meant */
+    radius?: number;
+    /** a wide shot: strikes this far to either side of its line on the floor, but no further ahead or behind than any other */
+    halfWidth?: number;
+    /** a slow orb that no hit and no wall ends: it strikes whoever it touches again every `rehitSec` until its time is up */
+    rehitSec?: number;
+    /** when its time is up it bursts, for ATK x `mult` within `radius` */
+    burst?: { radius: number; mult: number };
     staggerSec?: number;
+    /** the bow is drawn first: the effect starts at once, the first shot leaves this much later */
+    windupSec?: number;
+    /** the ground shakes this strongly as the first shot leaves */
+    shake?: number;
     pierce?: boolean;
     markOnMultiHit?: { atHits: number[]; apply: SkillMarkApply };
   };
+  /** parabolic lob before ground impact (e.g., Mage Q potion toss) */
+  lob?: {
+    arcHeight: number;
+    speed?: number;
+    minSec?: number;
+    maxSec?: number;
+    /** number of color variants to cycle/randomize across throws (e.g. 3 = violet/sky/yellow) */
+    colorVariants?: number;
+  };
   /** hitbox kinds: `hits` pulses `intervalSec` apart, the TOTAL multiplier split evenly */
-  multiHit?: { hits: number; intervalSec?: number };
+  /** `startSec`: the first pulse waits this long (a cast that has to be drawn first) */
+  /** `hold`: while the key stays down, more hits of `mult` each follow, until `maxSec` after the first one */
+  multiHit?: { hits: number; intervalSec?: number; startSec?: number; hold?: { maxSec: number; intervalSec: number; mult: number } };
   /** mark applied to targets the skill hits (once per target per cast) */
   markApply?: SkillMarkApply;
   /** reads the mark once per target per cast (on the first hit that strikes it) for bonus damage */
@@ -360,6 +393,12 @@ export interface SkillFx {
 
 /** Overlay effect (apps/client/src/game/vfx). Purely visual: combat is identical without it. */
 export type SkillVfxId =
+  | 'mage_magic_ball'
+  | 'mage_seeker_ball'
+  | 'mage_potion_toss'
+  | 'mage_star_scrawl'
+  | 'mage_giant_ball'
+  | 'mage_rose_cathedral'
   | 'witch_pollen'
   | 'witch_butterfly'
   | 'witch_stained_glass'
@@ -372,12 +411,36 @@ export type SkillVfxId =
   | 'cupid_ballet_step'
   | 'cupid_ribbon_wrap'
   | 'cupid_pirouette'
+  | 'priest_cross'
+  | 'priest_cross_swing'
   | 'priest_verse'
   | 'priest_grasp'
+  | 'priest_spirit_rend'
   | 'priest_seal_rite'
   | 'priest_bandage'
   | 'priest_prayer'
-  | 'priest_sanctuary';
+  | 'priest_sanctuary'
+  | 'priest_scripture'
+  | 'priest_heal_light'
+  | 'priest_holy_ground'
+  | 'priest_soul_judgment'
+  | 'priest_light_step'
+  | 'archer_shot'
+  | 'archer_double'
+  | 'archer_volley'
+  | 'archer_charm'
+  | 'archer_rain'
+  | 'archer_pierce'
+  | 'archer_slide'
+  | 'archer_leap'
+  | 'knight_slash'
+  | 'knight_first_light'
+  | 'knight_parry'
+  | 'knight_parry_hit'
+  | 'knight_slide'
+  | 'knight_horizon'
+  | 'knight_sunrise'
+  | 'knight_stage';
 
 export type ClassSkillKind =
   | 'melee_aoe'
@@ -412,6 +475,13 @@ export interface ClassSkillDef {
   fx?: SkillFx;
   /** 2.5D ground hitbox (X along the road, Z = depth). Kinds without one keep their radius checks. */
   hitbox?: SkillHitbox25D;
+  /**
+   * Hosts with free aiming only. 'place': a circle around a point the player picks within `range` of the caster.
+   * 'target': always goes at an enemy within `range`. Without it, the area starts at the caster and follows the aim.
+   */
+  aimMode?: 'place' | 'target';
+  /** Radius of an `aimMode: 'place'` strike, which replaces its `hitbox` there. Zones have their own radius. */
+  placeRadius?: number;
 }
 
 export interface StarterClassDef {

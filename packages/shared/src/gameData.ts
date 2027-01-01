@@ -154,6 +154,8 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'healer_w',
+        aimMode: 'place',
+        placeRadius: 135,
         slotType: 'normal',
         unlockLevel: 1,
         ai: { when: 'always', priority: 3 },
@@ -174,6 +176,8 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'healer_e',
+        aimMode: 'place',
+        placeRadius: 180,
         slotType: 'ultimate',
         unlockLevel: 1,
         ai: { when: 'always', priority: 9 },
@@ -314,6 +318,8 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'mage_e',
+        aimMode: 'place',
+        placeRadius: 180,
         slotType: 'ultimate',
         unlockLevel: 1,
         ai: { when: 'always', priority: 9 },
@@ -355,6 +361,8 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'mage_b',
+        aimMode: 'place',
+        placeRadius: 125,
         name: '고목의 덩굴',
         description: '전방 바닥에서 고목 덩굴이 2회 솟아 적을 1.0초간 속박합니다(총 ×1.6, 보스는 0.3초 기절). 적중 시 향기 +1.',
         mpCost: 18,
@@ -376,6 +384,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'mage_c',
+        aimMode: 'place',
         name: '향기 웅덩이',
         description: '전방에 4초간 꽃잎 장판을 펼칩니다(0.8초마다 ×0.4, 총 5타 ×2.0). 대상의 향기가 2 미만일 때만 틱당 +1 부여.',
         mpCost: 24,
@@ -519,6 +528,7 @@ export const STARTER_CLASSES: Record<StarterClassId, StarterClassDef> = {
       },
       {
         id: 'archer_b',
+        aimMode: 'target',
         slotType: 'normal',
         unlockLevel: 8,
         ai: { when: 'enemiesNear', value: 1, priority: 3 },

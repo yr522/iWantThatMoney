@@ -25,6 +25,28 @@ export function setCutInOn(next: boolean) {
   listeners.forEach((notify) => notify());
 }
 
+/** Practice room: fight with the keyboard alone, or aim with the mouse. Kept in this browser. */
+const CONTROLS_KEY = 'moratorium_practice_controls';
+
+export function prefersKeyboard(): boolean {
+  let kept: string | null = null;
+  try {
+    kept = window.localStorage.getItem(CONTROLS_KEY);
+  } catch {
+    // as if nothing was chosen yet
+  }
+  // a phone has neither: it goes on aiming by itself
+  return kept !== 'mouse' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
+
+export function keepControls(keyboard: boolean) {
+  try {
+    window.localStorage.setItem(CONTROLS_KEY, keyboard ? 'keyboard' : 'mouse');
+  } catch {
+    // Not kept, but it still applies until the page is closed.
+  }
+}
+
 export const useCutInOn = (): boolean =>
   useSyncExternalStore((notify) => {
     listeners.add(notify);

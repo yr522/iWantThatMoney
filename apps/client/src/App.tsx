@@ -3,7 +3,7 @@ import * as PIXI from 'pixi.js';
 import {
   plateDish, BAG_MAX_SLOTS, adjustPotionStock, normalizePotionSettings, computeCombatPower, WELCOME_MAIL, canClaimWeeklyReward, claimQuestEntry, getQuestDef,
   parseQuestState, rolloverQuestState, addTimeAway, claimRaidReward, payQuest, pendingOfflineReward, FIELD_MAPS, HUNTING_REFUSAL,
-  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, createStarterProfile, starterAccessory, applyClassReselect, needsLocalClassReselect,
+  isAllowedWhileHunting, isPlazaChannel, buyPaper, PET_FULLNESS_INITIAL, PET_GATHER_FULLNESS_COST, PET_SPECIES, adoptServerPet, applyPetUpdate, drainPetFullness, feedPetState, ownedPetFoods, petFoodOf, petFoodSpendPatch, type OwnedPet, STARTER_CLASSES, applyClassReselect, needsLocalClassReselect,
   type AvatarAppearance, type BossId, type CharacterProfile, type ChatMessage, type EmoteId,
   type EquipSlot, type FieldMapDef, type GatherNodeState, type MineDropItem, type InnRefusal, type LifeSkillId, type PlazaPlayerSnapshot, type GameAction, type StarterClassId,
 } from '@moratorium/shared';
@@ -75,6 +75,7 @@ import { useHunting } from './app/useHunting';
 import { useRanch } from './app/useRanch';
 import { usePlazaPlace } from './app/usePlazaPlace';
 import { STORAGE_PROFILE_KEY, STORAGE_QUESTS_KEY, STORAGE_WORLD_LIGHT_KEY, loadProfile, masterPreview } from './app/localSave';
+import { testProfile } from './app/testProfile';
 import { useCharacterActions } from './app/useCharacterActions';
 import { staysOnMove, useChatLog } from './app/useChatLog';
 import { useMegaphone } from './app/useMegaphone';
@@ -107,33 +108,11 @@ function getPracticeParam(): StarterClassId | null {
   if (raw === 'witch' || raw === 'mage' || raw === '1') return 'mage';
   if (raw === 'cupid' || raw === 'archer' || raw === '2') return 'archer';
   if (raw === 'priest' || raw === 'healer' || raw === '3') return 'healer';
+  if (raw === 'knight' || raw === '4') return 'knight';
   return null;
 }
 
-function createPracticeProfile(classId: StarterClassId): CharacterProfile {
-  const cls = STARTER_CLASSES[classId];
-  const isCupid = classId === 'archer';
-  const isPriest = classId === 'healer';
-  const base = createStarterProfile({
-    id: `practice_${classId}`,
-    nickname: classId === 'mage' ? '마녀 테스터' : isCupid ? '큐피드 테스터' : isPriest ? '사제 테스터' : `${cls.name} 테스터`,
-    bio: '스킬 연습장용 임시 캐릭터',
-    classId,
-    appearance: {
-      hairStyle: isCupid ? 'short_tousled' : isPriest ? 'layered_bob' : 'long_straight',
-      outfit: cls.defaultOutfit,
-      weapon: cls.defaultWeapon,
-      accessory: starterAccessory(classId),
-      skinColor: '#FDE8D7',
-      hairColor: isCupid ? '#E8B868' : isPriest ? '#E5E7EB' : '#D8CEF0',
-      eyeColor: isCupid ? '#B45309' : isPriest ? '#A1824A' : '#6D28D9',
-      outfitPrimary: cls.defaultPrimary,
-      outfitSecondary: cls.defaultSecondary,
-      accentColor: cls.defaultAccent,
-    },
-  });
-  return masterPreview(base);
-}
+const createPracticeProfile = (classId: StarterClassId): CharacterProfile => masterPreview(testProfile(classId));
 
 interface AppProps {
   /** Set when playing on the private server; without it the game is the solo demo kept in this browser. */
@@ -1033,9 +1012,13 @@ function GameApp({ online }: AppProps) {
             hud={practiceHud}
             onMoveDir={(dx, dy) => practiceSceneRef.current?.setVirtualMove(dx, dy)}
             onFlipFacing={() => practiceSceneRef.current?.flipFacing()}
-            onSkill={(idx) => practiceSceneRef.current?.triggerSkill(idx)}
+            onSkill={(idx, held) => practiceSceneRef.current?.triggerSkill(idx, held)}
+            onSkillRelease={(idx) => practiceSceneRef.current?.releaseHeldSkill?.(idx)}
+            onBasicAttack={() => practiceSceneRef.current?.triggerBasicAttack()}
             onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}
             onToggleShowHitboxes={() => practiceSceneRef.current?.toggleShowHitboxes()}
+            onToggleEnemyAttack={() => practiceSceneRef.current?.toggleEnemyAttack?.()}
+            onToggleControls={() => practiceSceneRef.current?.toggleControls?.()}
             onReset={() => practiceSceneRef.current?.resetArena()}
             onExit={handleExitPractice}
           />

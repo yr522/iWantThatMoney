@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EightWay, SLANT_KEEP_SEC, snapEightWay } from '../src/game/eightWay.ts';
+import { assistedEnemy, EightWay, SLANT_KEEP_SEC, snapEightWay } from '../src/game/eightWay.ts';
+
+describe('Aim assist of a thin shot', () => {
+  const at = (deg: number, dist: number, bodyRadius = 10) => ({
+    along: Math.cos((deg * Math.PI) / 180) * dist,
+    side: Math.sin((deg * Math.PI) / 180) * dist,
+    bodyRadius,
+  });
+
+  it('bends to the nearest enemy ahead, on either side', () => {
+    const near = at(-25, 200);
+    assert.equal(assistedEnemy([at(0, 300), near], 400), near);
+  });
+
+  it('leaves alone what is beside, behind or out of reach', () => {
+    assert.equal(assistedEnemy([at(50, 200), at(180, 100), at(0, 420)], 400), null);
+    const wide = at(36, 200, 40);
+    assert.equal(assistedEnemy([wide], 400), wide);
+  });
+});
 
 describe('Eight directions without a mouse', () => {
   it('snaps a stick to the nearest of the eight', () => {

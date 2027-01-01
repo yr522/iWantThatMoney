@@ -33,7 +33,7 @@ import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestS
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
 import { keepControls, prefersKeyboard } from './combatPrefs';
-import { EightWay } from './eightWay';
+import { assistedEnemy, EightWay } from './eightWay';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
 import { SEAT_ART } from './customArt';
 import type { PracticeHudSnapshot } from './PracticeScene';
@@ -144,8 +144,8 @@ const CAM_DEF: FieldCameraDef = {
   defaultDist: 13.0,
   minDist: 7.0,
   maxDist: 34.0,
-  pitchDeg: 28,
-  closePitchDeg: 10,
+  pitchDeg: 38,
+  closePitchDeg: 16,
   pitchPivotDist: 12.0,
   pitchBandHalfWidth: 3.5,
   lookYFar: 1.1,
@@ -1622,7 +1622,7 @@ export class Practice3DScene implements PracticeSceneController {
     const def = this.basic;
     this.attackAnim = 0.18 + (def.fx?.projectiles?.windupSec ?? 0);
     this.basicTargetId = target?.id ?? null;
-    const dir = (target && this.directionTo(target)) || this.aimDirection();
+    const dir = (target && this.directionTo(target)) || this.assistedAim(def) || this.aimDirection();
     if (target && Math.abs(target.x - this.playerX) > 6) {
       this.facing = target.x > this.playerX ? 1 : -1;
       this.faceTargetTimer = this.basicCd + 0.1;
@@ -1640,6 +1640,15 @@ export class Practice3DScene implements PracticeSceneController {
       this.slash.visible = true;
       this.slashTimer = SLASH_SEC;
     }
+  }
+
+  /** Without a mouse the thin basic shots of the witch and cupid bend to an enemy ahead; they do not follow it. */
+  private assistedAim(def: ClassSkillDef): { x: number; y: number } | null {
+    if (!this.keyboard || !def.fx?.projectiles) return null;
+    const from = { x: this.playerX, y: this.playerY };
+    const seen = this.dummies.map((d) => ({ ...aimedOffset(from, this.eightWay.way, d), bodyRadius: d.bodyRadius, x: d.x, y: d.y }));
+    const enemy = assistedEnemy(seen, def.range);
+    return enemy && this.directionTo(enemy);
   }
 
   /** 기사: the next cut of the combo, at the enemy or the mouse. */

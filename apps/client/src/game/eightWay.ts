@@ -10,6 +10,27 @@ export function snapEightWay(x: number, y: number): { x: number; y: number } | n
   return { x: Math.round(Math.cos(step)), y: Math.round(Math.sin(step)) };
 }
 
+/** A thin shot leaves the way the player looks by up to this much to meet an enemy. */
+export const AIM_ASSIST_DEG = 30;
+
+/** An enemy as seen along the way looked: `along` ahead, `side` to either side, on the floor. */
+export interface SeenEnemy {
+  along: number;
+  side: number;
+  bodyRadius: number;
+}
+
+/** Whom a thin shot bends to: the nearest enemy in reach whose body touches the cone ahead. */
+export function assistedEnemy<T extends SeenEnemy>(enemies: readonly T[], range: number): T | null {
+  const dist = (e: SeenEnemy) => Math.hypot(e.along, e.side);
+  return enemies
+    .filter((e) => {
+      const off = Math.atan2(Math.abs(e.side), e.along) - Math.asin(Math.min(1, e.bodyRadius / Math.max(1, dist(e))));
+      return dist(e) <= range + e.bodyRadius && off <= (AIM_ASSIST_DEG * Math.PI) / 180;
+    })
+    .reduce<T | null>((a, b) => (!a || dist(b) < dist(a) ? b : a), null);
+}
+
 /**
  * Which way a player without a mouse looks: the last one walked. The four slanted ways last only while
  * their keys are held; standing still, it is left or right of them.

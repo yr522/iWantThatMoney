@@ -107,8 +107,8 @@ const KEYBOARD_SKILL_CODES: readonly string[] = ['KeyA', 'KeyS', 'KeyR', 'Space'
 const KEYBOARD_KEY_LABELS: readonly string[] = ['A', 'S', 'R', 'Space', 'D', 'F'];
 const KEYBOARD_BASIC_CODE = 'KeyZ';
 const ARROW_KEYS = { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] } as const;
-/** The knight faces along a cut this long, even walking another way: past the next of the two quick cuts. */
-const COMBO_FACE_SEC = 0.5;
+/** The knight faces along a cut this long, even walking another way: just past the next cut, and after the last one shorter. */
+const COMBO_FACE_SEC = { going: 0.45, done: 0.3 };
 /** How far ahead a placed skill lands without a mouse, always the same. */
 const KEYBOARD_PLACE_DIST = 200;
 const WAY_MARK_DIST = 44;
@@ -1629,7 +1629,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (target) this.faceTargetTimer = wait + 0.1;
       else if (this.keyboard) {
         if (Math.abs(aim.x) > 0.12) this.facing = aim.x > 0 ? 1 : -1;
-        this.faceTargetTimer = COMBO_FACE_SEC;
+        this.faceTargetTimer = knight.comboAim ? COMBO_FACE_SEC.going : COMBO_FACE_SEC.done;
       }
     } finally {
       this.castAt = null;

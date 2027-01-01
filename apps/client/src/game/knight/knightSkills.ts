@@ -24,7 +24,7 @@ export const KNIGHT_COMBO: readonly KnightSwing[] = [
   { powerMultiplier: 2.0, hitDelaySec: 0.16, cooldownSec: 0.8, hitbox: { shape: 'box', rangeX: 172, minX: -10, halfZ: 48 } },
 ];
 /** Without a swing for this long, the combo starts over. */
-export const KNIGHT_COMBO_RESET_SEC = 1.7;
+export const KNIGHT_COMBO_RESET_SEC = 0.8;
 
 export const KNIGHT_GAUGE_GAIN = { finisher: 5, skill: 5, parry: 20 } as const;
 

@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { WebSocket, WebSocketServer } from 'ws';
 import { performance } from 'node:perf_hooks';
 import {
-  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
+  FIELD_MAPS, MAX_HUNT_DURATION_MS, PARTY_CHAT_MAX, PLAZA_CHANNELS, RAID_ZONE_ID, computeCharacterStats, computeCombatPower, encodeKillSummaries, getLifeLicenses, encodePositions, isAllowedWhileHunting,
   createFieldMoveState, findSafeSpawn, isFieldMapId, isFieldPointClear, isInnHours, isInnRoom, isPlazaChannel, parseFieldWireCoord, warpNear,
   MAX_OWNED_PETS, PET_FULLNESS_DECAY_MS_PER_POINT, PET_BOND_MAX_LEVEL, PET_GATHER_FULLNESS_COST, PET_TIMID_METRES_PER_BOND, activePetOf, getFieldMaxMoveSpeed, isPetHungry, petGatherDamage, sanitizeEmote, sanitizePlazaCoord, sanitizePlazaSnapshot, validateFieldMap, validateFieldMoveStep,
   type ActiveHuntRecord, type OwnedPet, type AutoKillSummary, type ChatMessage, type FieldMapDef, type FieldMapId, type HuntPaidMark, type FieldMode, type FieldMoveBudgetState, type FieldMoveRejectReason,
@@ -21,6 +21,7 @@ import { createGatherFields, isGatherFieldId, type GatherFieldId } from './gathe
 import { createInn } from './inn.js';
 import type { FighterStats } from './hunt.js';
 import { createParties, isZoneId } from './party.js';
+import { createRaids } from './raidRun.js';
 import { createPetWalks } from './petWalks.js';
 import { addWalkedPetBond, drainOwnedPetFullness, getPetsOf, insertTamedPet } from './pets.js';
 import { createWildPets, wildPetRoomKey, type WildPetEvent } from './wildPets.js';
@@ -124,7 +125,8 @@ interface Player extends Entrant {
   tamingBusy: boolean;
 }
 
-type List = 'inn' | 'rooms' | 'channels';
+/** `raids`: the rooms for 수동 던전. Pages from before it only know `rooms`. */
+type List = 'inn' | 'rooms' | 'raids' | 'channels';
 
 export interface PlazaOptions {
   heartbeatMs?: number;
@@ -139,6 +141,8 @@ export interface PlazaOptions {
   autoTouchMs?: number;
   /** How long someone the server fights for stays down (30 s). */
   reviveMs?: number;
+  /** How long a lost connection keeps its place in 수동 던전; shorter in tests. */
+  raidRejoinMs?: number;
   /** Optional monotonic clock override (ms) for deterministic testing. */
   now?: () => number;
   /** Wall clock of the ranch, whose times are stored. */
@@ -185,7 +189,7 @@ function reject(socket: Duplex, status: string) {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, now = () => performance.now(), ranchNow, petNow = Date.now, petWalkMetres = PET_TIMID_METRES_PER_BOND }: PlazaOptions = {}) {
+export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTBEAT_MS, matchMs, rejoinMs, innHourMs, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs, autoTouchMs, reviveMs, raidRejoinMs, now = () => performance.now(), ranchNow, petNow = Date.now, petWalkMetres = PET_TIMID_METRES_PER_BOND }: PlazaOptions = {}) {
   for (const map of Object.values(FIELD_MAPS)) validateFieldMap(map);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   /** Keyed by character id. Entries are only touched by the socket that owns them. */
@@ -235,7 +239,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       : p.fieldMode === 'field25d'
         ? `field:${p.fieldId}:v${p.mapVersion}:ch:${p.fieldId === RANCH_FIELD ? 'all' : p.channel}`
         : `legacy:ch:${p.channel}`;
-  const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !parties.inCombatView(p.snapshot.id));
+  const standingIn = (spot: string) => [...players.values()].filter((p) => spotOf(p) === spot && !inFight(p.snapshot.id));
   const gatherSpot = (channel: number, fieldId: GatherFieldId) =>
     spotOf({ place: 0, channel, fieldMode: 'field25d', fieldId, mapVersion: FIELD_MAPS[fieldId].version });
   /** Tells a player the nodes of the mine or lumber yard they stand in. */
@@ -252,7 +256,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (!isOutdoor25D(p) || !isGatherFieldId(fieldId) || msg.fieldId !== fieldId || typeof msg.nodeId !== 'string' || msg.nodeId.length > 32) return;
     if (byPet && !p.pet) return;
     // Same rule as the rest of the game: a background hunt blocks gathering (see ALLOWED_WHILE_HUNTING.gather).
-    if (parties.inCombatView(p.snapshot.id) || mayNot(p, 'gather') || !(byPet ? p.limits.petGather : p.limits.other).take()) return;
+    if (inFight(p.snapshot.id) || mayNot(p, 'gather') || !(byPet ? p.limits.petGather : p.limits.other).take()) return;
     const map = FIELD_MAPS[fieldId];
     const pos = { x: p.snapshot.x / map.units, z: p.snapshot.y / map.units };
     const activity = map.mining?.activity ?? 'mining';
@@ -284,7 +288,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   };
   /** Tells a player the wild pets of the field they stand in. Times are on the server's clock, sent as `now`. */
   function sendWildPetsSync(p: Player) {
-    if (!hasWildPets(p) || parties.inCombatView(p.snapshot.id)) return;
+    if (!hasWildPets(p) || inFight(p.snapshot.id)) return;
     tell(p, { type: 'wild_pets_sync', fieldId: p.fieldId, now: now(), pets: wildPets.getSnapshot(p.channel, p.fieldId, now()) });
   }
   /** Lets go of whatever the player holds, telling the field it belongs to. */
@@ -301,7 +305,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const refuseWildPet = (p: Player, petId: unknown, reason: string) =>
     tell(p, { type: 'wild_pet_refused', petId: typeof petId === 'string' ? petId.slice(0, 32) : null, reason });
   const wildPetAsk = (p: Player, msg: Record<string, unknown>) =>
-    hasWildPets(p) && msg.fieldId === p.fieldId && !parties.inCombatView(p.snapshot.id) && !mayNot(p, 'pet');
+    hasWildPets(p) && msg.fieldId === p.fieldId && !inFight(p.snapshot.id) && !mayNot(p, 'pet');
   function wildPetHold(p: Player, msg: Record<string, unknown>) {
     if (!wildPetAsk(p, msg) || !p.limits.other.take()) return;
     if (p.pets.length >= MAX_OWNED_PETS) return refuseWildPet(p, msg.petId, 'has_pet');
@@ -375,7 +379,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     petWalks.keep(characterId, p.pets.filter(growsByWalking).map((it) => it.id));
     p.pet = pet;
     p.snapshot = { ...p.snapshot, pet: activePetOf(pet ? [pet] : [], petNow()) };
-    if (!parties.inCombatView(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
+    if (!inFight(characterId)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, characterId);
   }
 
   /**
@@ -401,7 +405,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const tell2others = joy || !told || wasHungry !== isPetHungry(pet, nowMs) || Math.abs(told.hungryAt - active.hungryAt) >= PET_HUNGRY_AT_RESEND_MS;
     if (!tell2others) return;
     p.snapshot = { ...p.snapshot, pet: active };
-    if (parties.inCombatView(characterId)) return;
+    if (inFight(characterId)) return;
     const spot = spotOf(p);
     if (joy) toSpot(spot, { type: 'pet_fed', playerId: characterId, pet: active, ...(joy === 'stroked' && { stroked: true }) }, characterId);
     toSpot(spot, { type: 'player_update', player: p.snapshot }, characterId);
@@ -463,7 +467,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   const ranch = createRanch(db, {
     whereIs(id) {
       const p = players.get(id);
-      if (!p || !inRanch(p) || parties.inCombatView(id)) return null;
+      if (!p || !inRanch(p) || inFight(id)) return null;
       const { units } = FIELD_MAPS[RANCH_FIELD];
       return { x: p.snapshot.x / units, z: p.snapshot.y / units };
     },
@@ -483,7 +487,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function sendRanchSync(p: Player) {
     if (inRanch(p)) tell(p, ranch.stateMessage());
   }
-  const mayNot = (p: Player, action: GameAction) => parties.hunting(p.snapshot.id) && !isAllowedWhileHunting(action);
+  /** Looking at a fight, so not standing in the plaza: the automatic dungeon's view, or 수동 던전. */
+  const inFight = (id: string) => parties.inCombatView(id) || raids.inside(id);
+  const mayNot = (p: Player, action: GameAction) => (parties.hunting(p.snapshot.id) || raids.inside(p.snapshot.id)) && !isAllowedWhileHunting(action);
   const broadcast = (payload: unknown) => {
     const data = JSON.stringify(payload);
     for (const p of players.values()) send(p, data);
@@ -550,7 +556,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   });
 
   const listFor = (p: Player, list: List) =>
-    list === 'inn' ? innFor(p) : list === 'rooms' ? { type: 'rooms', rooms: parties.listRooms(p.snapshot.id) } : { type: 'channels', counts: channelCounts() };
+    list === 'inn' ? innFor(p) : list === 'rooms' || list === 'raids' ? { type: list, rooms: parties.listRooms(p.snapshot.id, list === 'raids') } : { type: 'channels', counts: channelCounts() };
 
   function tellWatchers(list: List) {
     for (const p of players.values()) if (p.watching === list) tell(p, listFor(p, list));
@@ -563,7 +569,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const { id } = p.snapshot;
     if (p.place === place) return;
     const before = p.place;
-    const standing = !parties.inCombatView(id);
+    const standing = !inFight(id);
     if (standing) toSpot(spotOf(p), { type: 'player_leave', id }, id);
     leaveSpotHolds(p);
     p.place = place;
@@ -577,7 +583,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   /** Inside a room nothing visible changes: the new channel counts from the moment they step outside. */
   function changeChannel(p: Player, channel: number) {
     const { id } = p.snapshot;
-    if (p.channel === channel || parties.inCombatView(id)) return;
+    if (p.channel === channel || inFight(id)) return;
     // On the ranch it changes nothing visible either: every channel meets there.
     const outside = p.place === 0 && !inRanch(p);
     if (outside) toSpot(spotOf(p), { type: 'player_leave', id }, id);
@@ -614,7 +620,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     const current = players.get(id);
     if (refused) {
       if (current === p) tell(current, { type: 'inn_refused', reason: refused });
-    } else if (current === p && current.playId === startPlayId && current.placeSeq === startPlaceSeq && !parties.inCombatView(id)) {
+    } else if (current === p && current.playId === startPlayId && current.placeSeq === startPlaceSeq && !inFight(id)) {
       moveTo(current, room);
     }
     tellWatchers('inn');
@@ -662,10 +668,48 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (view === 'combat') returnToPlaza(p);
       else toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, id);
     },
-    onRooms: () => tellWatchers('rooms'),
+    onRooms: () => {
+      tellWatchers('rooms');
+      tellWatchers('raids');
+    },
+    startRaid: (ready) => raids.start(ready),
     persist: (id, record) => writeHunt(id, () => setActiveHunt(db, id, record)),
     touch: (id) => void touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved')),
   });
+
+  const raids = createRaids({
+    rejoinMs: raidRejoinMs,
+    connected: (id) => {
+      const p = players.get(id);
+      return p && { playId: p.playId, accountId: p.accountId, info: p.snapshot, stats: p.stats };
+    },
+    send: (id, payload) => {
+      const p = players.get(id);
+      if (p) send(p, JSON.stringify(payload));
+    },
+    sendRaw: (id, data) => {
+      const p = players.get(id);
+      if (p) send(p, data);
+    },
+    onEnter: (id) => {
+      const p = players.get(id);
+      if (!p) return;
+      p.snapshot.fighting = true;
+      leavePlaza(p);
+    },
+    onEnded: (id) => {
+      const p = players.get(id);
+      if (!p) return;
+      p.snapshot.fighting = undefined;
+      returnToPlaza(p);
+    },
+  });
+
+  function endRaid(p: Player) {
+    if (!raids.leave(p.snapshot.id)) return;
+    p.snapshot.fighting = undefined;
+    returnToPlaza(p);
+  }
 
   /** To the fight: the others in this place no longer see the player. */
   function leavePlaza(p: Player) {
@@ -678,7 +722,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function endDungeon(p: Player) {
     const { id } = p.snapshot;
     if (!parties.hunting(id)) return;
-    const wasAway = parties.inCombatView(id);
+    const wasAway = inFight(id);
     parties.leave(id);
     p.snapshot.fighting = undefined;
     if (wasAway) returnToPlaza(p);
@@ -725,7 +769,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   function enterField(p: Player, msg: Record<string, unknown>) {
     const { id } = p.snapshot;
     const refuse = (reason: 'dungeon' | 'inn' | 'invalid' | 'busy' | 'outdated') => tell(p, { type: 'field_refused', reason });
-    if (parties.inCombatView(id)) return refuse('dungeon');
+    if (inFight(id)) return refuse('dungeon');
     if (p.place > 0) return refuse('inn');
     const legacy = msg.legacy2d === true;
     if (!isFieldMapId(msg.fieldId) || (legacy && msg.fieldId !== DEFAULT_FIELD_ID)) return refuse('invalid');
@@ -757,7 +801,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
   /** Takes a player through a passage to another floor of the same field, if they stand at it. */
   function warpFloor(p: Player, msg: Record<string, unknown>) {
     const { id } = p.snapshot;
-    if (parties.inCombatView(id) || !isOutdoor25D(p) || msg.placeSeq !== p.placeSeq || typeof msg.warp !== 'string') return;
+    if (inFight(id) || !isOutdoor25D(p) || msg.placeSeq !== p.placeSeq || typeof msg.warp !== 'string') return;
     const map: FieldMapDef = FIELD_MAPS[p.fieldId];
     const hit = map.layout && warpNear(map.layout, p.snapshot.x / map.units, p.snapshot.y / map.units, msg.warp);
     if (!hit || !p.limits.other.take()) return;
@@ -772,7 +816,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
 
   /** One hunt at a time. A run that began while the player was calling it off is ended instead. */
   function freeToHunt(p: Player, request: unknown): boolean {
-    if (parties.begun(p.snapshot.id) && mayNot(p, 'startHunt')) {
+    if (raids.inside(p.snapshot.id) || (parties.begun(p.snapshot.id) && mayNot(p, 'startHunt'))) {
       tell(p, { type: 'room_refused', request, reason: 'hunting' });
       return false;
     }
@@ -794,12 +838,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     if (msg.type === 'match_join') {
       if (!isZoneId(msg.zoneId) || !Number.isSafeInteger(msg.request) || !p.limits.other.take()) return;
       if (!freeToHunt(p, msg.request)) return;
-      parties.join(s.id, msg.zoneId, msg.request as number);
+      if (msg.raid === true && msg.zoneId !== RAID_ZONE_ID) return;
+      parties.join(s.id, msg.zoneId, msg.request as number, msg.raid === true);
     } else if (msg.type === 'room_create') {
       if (!isZoneId(msg.zoneId) || !Number.isSafeInteger(msg.request)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'room_refused', request: msg.request, reason: 'busy' });
       if (!freeToHunt(p, msg.request)) return;
-      parties.createRoom(s.id, msg.zoneId, msg.request as number);
+      if (msg.raid === true && msg.zoneId !== RAID_ZONE_ID) return;
+      parties.createRoom(s.id, msg.zoneId, msg.request as number, msg.raid === true);
     } else if (msg.type === 'room_join') {
       if (typeof msg.roomId !== 'string' || !Number.isSafeInteger(msg.request)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'room_refused', request: msg.request, reason: 'busy' });
@@ -808,17 +854,17 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'room_start') {
       parties.startMade(s.id);
     } else if (msg.type === 'watch') {
-      p.watching = msg.list === 'inn' || msg.list === 'rooms' || msg.list === 'channels' ? msg.list : undefined;
+      p.watching = msg.list === 'inn' || msg.list === 'rooms' || msg.list === 'raids' || msg.list === 'channels' ? msg.list : undefined;
       if (p.watching) tell(p, listFor(p, p.watching));
     } else if (msg.type === 'channel') {
       if (isPlazaChannel(msg.channel) && p.limits.other.take()) changeChannel(p, msg.channel);
     } else if (msg.type === 'inn_rent') {
-      if (mayNot(p, 'rentInn') || parties.inCombatView(s.id)) return;
+      if (mayNot(p, 'rentInn') || inFight(s.id)) return;
       if (!isInnRoom(msg.room) || !isInnHours(msg.hours)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'inn_refused', reason: 'failed' });
       void rentRoom(p, msg.room, msg.hours);
     } else if (msg.type === 'inn_enter') {
-      if (parties.inCombatView(s.id)) return;
+      if (inFight(s.id)) return;
       if (!isInnRoom(msg.room)) return;
       if (!p.limits.other.take()) return tell(p, { type: 'inn_refused', reason: 'failed' });
       if (inn.get(msg.room)) moveTo(p, msg.room);
@@ -841,14 +887,14 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     } else if (msg.type === 'field_warp') {
       warpFloor(p, msg);
     } else if (msg.type === 'inn_leave') {
-      if (parties.inCombatView(s.id)) return;
+      if (inFight(s.id)) return;
       moveTo(p, 0);
     } else if (msg.type === 'match_cancel') {
       parties.cancel(s.id);
     } else if (msg.type === 'solo_dungeon') {
-      if (!isZoneId(msg.zoneId)) return;
+      if (!isZoneId(msg.zoneId) || raids.inside(s.id)) return;
       // In the plaza already when a hunt that goes on is told again after a reconnect.
-      parties.enterAlone(s.id, msg.zoneId, msg.view === 'field' && !parties.inCombatView(s.id) ? 'field' : 'combat', p.storedHunt);
+      parties.enterAlone(s.id, msg.zoneId, msg.view === 'field' && !inFight(s.id) ? 'field' : 'combat', p.storedHunt);
       p.storedHunt = undefined;
       if (msg.view === 'field') setHuntView(p, 'field');
       const clock = parties.clockOf(s.id);
@@ -857,16 +903,20 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if ((msg.view === 'combat' || msg.view === 'field') && p.limits.view.take()) setHuntView(p, msg.view);
     } else if (msg.type === 'party_leave') {
       endDungeon(p);
+    } else if (msg.type === 'raid_leave') {
+      endRaid(p);
+    } else if (msg.type === 'raid_act') {
+      raids.act(s.id, msg);
     } else if (msg.type === 'party_chat' && typeof msg.text === 'string') {
       const text = msg.text.trim().slice(0, PARTY_CHAT_MAX);
       // Only what someone could read counts against a player in a report.
-      if (text && p.limits.chat.take() && parties.toOthers(s.id, { type: 'party_chat', id: s.id, text }, (memberId) => hears(memberId, s.id))) said(s.id, text);
+      if (text && p.limits.chat.take() && (raids.inside(s.id) ? raids : parties).toOthers(s.id, { type: 'party_chat', id: s.id, text }, (memberId) => hears(memberId, s.id))) said(s.id, text);
     } else if (msg.type === 'party_act') {
       parties.huntOf(s.id)?.act(s.id, msg);
     } else if (msg.type === 'party_speed') {
       if ((msg.speed === 1 || msg.speed === 2) && p.limits.other.take()) parties.huntOf(s.id)?.setSpeed(msg.speed);
     } else if (msg.type === 'move') {
-      if (parties.inCombatView(s.id)) return;
+      if (inFight(s.id)) return;
       if (isOutdoor25D(p)) {
         if (!Number.isSafeInteger(msg.placeSeq) || msg.placeSeq !== p.placeSeq) return;
         const seq = msg.seq;
@@ -954,7 +1004,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       const data = JSON.stringify({ type: 'chat', message });
       const spot = spotOf(p);
       for (const [id, other] of players) if (spotOf(other) === spot && hears(id, s.id)) send(other, data);
-    } else if (msg.type === 'emote' && !parties.inCombatView(s.id) && p.limits.other.take()) {
+    } else if (msg.type === 'emote' && !inFight(s.id) && p.limits.other.take()) {
       if (msg.placeSeq !== undefined && msg.placeSeq !== p.placeSeq) return;
       s.emote = sanitizeEmote(msg.emote);
       toSpot(spotOf(p), { type: 'player_emote', id: s.id, emote: s.emote });
@@ -1003,7 +1053,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
         };
       } else {
         if (previous.playId !== entrant.playId) recentPositions.delete(id);
-        if (!parties.inCombatView(id)) toSpot(spotOf(previous), { type: 'player_leave', id }, id);
+        if (!inFight(id)) toSpot(spotOf(previous), { type: 'player_leave', id }, id);
       }
       wildPets.releaseHold(id, now()).forEach(tellWildPet);
       previous.ws.close(CLOSE_CODES.replaced, 'replaced');
@@ -1068,7 +1118,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       players.delete(id);
       ranch.left(id);
       leaveSpotHolds(player);
-      if (!parties.inCombatView(id)) {
+      if (!inFight(id)) {
         recentPositions.delete(id);
         if (recentPositions.size >= RECONNECT_POS_MAX) {
           const oldest = recentPositions.keys().next().value;
@@ -1094,23 +1144,25 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (player.place) tellWatchers('inn');
       tellWatchers('channels');
       parties.lost(id);
+      raids.lost(id);
       touchLastSeen(db, id).catch(() => console.warn('[plaza] last seen time was not saved'));
     });
 
     characterOfAccount.set(player.accountId, id);
     const running = parties.resume(id);
-    if (running) snapshot.fighting = true;
+    const raid = raids.resume(id);
+    if (running || raid) snapshot.fighting = true;
     const party = running && { ...running.view, ...(running.self && { self: running.self }) };
     send(player, JSON.stringify({
       type: 'welcome', serverTime: Date.now(), worldResidualLight: worldLight, ...placeOf(player), channel: player.channel,
-      recentChats: chatsOf(player), party, ...huntWelcome(player, character.activeHunt ?? null, running),
+      recentChats: chatsOf(player), party, raid, ...huntWelcome(player, character.activeHunt ?? null, running),
       // The owner's own pet as stored (null: none), so a reconnect catches up on what changed while it was away.
       ownPet: player.pet, ownPets: player.pets,
     }));
     sendGatherSync(player);
     sendWildPetsSync(player);
     sendRanchSync(player);
-    if (!parties.inCombatView(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
+    if (!inFight(id)) toSpot(spotOf(player), { type: 'player_join', player: snapshot }, id);
     tellWatchers('channels');
     if (place) tellWatchers('inn');
   }
@@ -1153,7 +1205,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       entering.delete(e);
       e.ws.close(CLOSE_CODES[reason], reason);
     }
-    parties.leaveAccount(accountId, reason === 'replaced' ? 'replaced' : 'signed_out', keepPlayId);
+    for (const runs of [parties, raids]) runs.leaveAccount(accountId, reason === 'replaced' ? 'replaced' : 'signed_out', keepPlayId);
     // In the same queue as the hunt's own writes, so a late one of those cannot make it go on again.
     if (reason === 'signed_out') void endStoredHuntOf(accountId).catch(notSaved);
     for (const [id, p] of players) {
@@ -1244,7 +1296,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     for (const { channel, fieldId, node } of gather.tickRespawns(now())) toSpot(gatherSpot(channel, fieldId), { type: 'gather_node_spawn', fieldId, node });
     // Wild pets come and go in every field; they hop about, and are told of, only where someone stands.
     const petRooms = new Set<string>();
-    for (const [id, p] of players) if (hasWildPets(p) && !parties.inCombatView(id)) petRooms.add(wildPetRoomKey(p.channel, p.fieldId));
+    for (const [id, p] of players) if (hasWildPets(p) && !inFight(id)) petRooms.add(wildPetRoomKey(p.channel, p.fieldId));
     for (const ev of wildPets.tick(now(), petRooms)) tellWildPet(ev);
     const movedIn = new Map<string, Player[]>();
     for (const p of players.values()) {
@@ -1262,7 +1314,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     for (const [id, p] of players) {
       const spot = spotOf(p);
       const moved = movedIn.get(spot);
-      if (!moved || parties.inCombatView(id)) continue;
+      if (!moved || inFight(id)) continue;
       const written = p.shortTicks ? short : long;
       let data = written.get(spot);
       if (!data) {
@@ -1304,7 +1356,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     p.blocked = blockedBy(character);
     // Rooms with someone just blocked disappear from the open list, and come back when unblocked.
     if (blocked.size !== p.blocked.size || [...blocked].some((id) => !p.blocked.has(id))) {
-      for (const other of players.values()) if (other.watching === 'rooms') tell(other, listFor(other, 'rooms'));
+      for (const other of players.values()) if (other.watching === 'rooms' || other.watching === 'raids') tell(other, listFor(other, other.watching));
     }
     const before = p.snapshot;
     const { no, x, y, facing, moving, emote } = p.snapshot;
@@ -1316,7 +1368,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     inn.renamed(character.id, character.nickname);
     ranch.renamed(character.id, character.nickname);
     // Not as text: the database returns the same look with its fields in another order.
-    if (!isDeepStrictEqual(asSent(p.snapshot), asSent(before)) && !parties.inCombatView(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
+    if (!isDeepStrictEqual(asSent(p.snapshot), asSent(before)) && !inFight(character.id)) toSpot(spotOf(p), { type: 'player_update', player: p.snapshot }, character.id);
   }
 
   function notify(accountId: string, payload: unknown) {
@@ -1349,10 +1401,13 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
      */
     async endHunt(characterId: string) {
       parties.leave(characterId, 'end');
+      const p = players.get(characterId);
+      if (p) endRaid(p);
+      else raids.leave(characterId);
       await huntWrites.get(characterId);
     },
     recentChatsOf: (characterId: string) => [...(saidLately.get(characterId) ?? [])],
-    together: parties.together,
+    together: (a: string, b: string) => parties.together(a, b) || raids.together(a, b),
     /** A save that includes the rewards of these kills was stored, and marked them paid in the same write. */
     huntPaid(characterId: string, marks: readonly HuntPaidMark[]) {
       parties.paid(characterId, marks);
@@ -1360,9 +1415,9 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
       if (p?.storedHunt) p.storedHunt = markHuntPaid(p.storedHunt, marks) ?? undefined;
     },
     /** This tab hunts and the action has to wait until that is over. */
-    mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && parties.huntingInTab(playId),
+    mayNot: (playId: string, action: GameAction) => !isAllowedWhileHunting(action) && (parties.huntingInTab(playId) || raids.insideTab(playId)),
     /** A character's pictures changed: those who can see them load them again. */
-    artChanged: (characterId: string) => parties.toOthers(characterId, { type: 'party_art', id: characterId }),
+    artChanged: (characterId: string) => (raids.inside(characterId) ? raids : parties).toOthers(characterId, { type: 'party_art', id: characterId }),
     online: () => players.size,
     rejectStats: () => ({ ...rejectCounts }),
     async load() {
@@ -1375,6 +1430,7 @@ export function createPlaza(config: Config, db: Database, { heartbeatMs = HEARTB
     async close() {
       clearInterval(tick);
       clearInterval(heartbeat);
+      raids.close();
       const stored = parties.close();
       inn.close();
       for (const p of [...players.values(), ...entering]) p.ws.close(1012, 'restarting');

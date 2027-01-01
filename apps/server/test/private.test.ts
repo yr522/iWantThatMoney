@@ -429,6 +429,108 @@ describe('character deletion', () => {
   });
 });
 
+describe('manual dungeon', () => {
+  before(async () => {
+    await reset();
+    await restart({ matchMs: 400, raidRejoinMs: 400 });
+  });
+  after(() => restart({}));
+  const online = async (nickname: string, classId?: string) => {
+    const p = await newPlayer(nickname, classId);
+    const playId = await play(p.cookie);
+    return { ...p, playId, id: p.character.profile.id as string, ...(await connect(p.cookie, playId)) };
+  };
+  const ACT = { type: 'raid_act', n: 1, p: [560, 427, 1, 0, 0, 100, 0, 0] };
+  type Online = Awaited<ReturnType<typeof online>>;
+  const loaded = (...list: Online[]) => list.forEach((p) => p.tell(ACT));
+  const world = (p: Online) => p.of('raid_world').at(-1);
+
+  it('keeps its rooms apart from the automatic dungeon and starts its own run', async () => {
+    const [a, b, c] = [await online('길잡이'), await online('동행', 'healer'), await online('자동')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    c.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1 });
+    await until(() => [a, b].every((p) => p.of('raid_start').length > 0) && c.of('party_start').length > 0);
+    assert.equal(a.of('party_start').length, 0);
+    assert.equal(c.of('party_start')[0].members.length, 0);
+    const start = a.of('raid_start')[0];
+    assert.equal(start.request, 1);
+    assert.deepEqual(start.members.map((m: { id: string }) => m.id), [b.id]);
+    assert.deepEqual(Object.keys(start.seats).sort(), [a.id, b.id].sort());
+    assert.ok(c.of('player_leave').some((m) => m.id === a.id));
+
+    await until(() => a.of('raid_world').length > 1);
+    assert.equal(world(a).w[0], 0, 'it waits until both have loaded');
+    loaded(a, b);
+    await until(() => world(a).w[0] === 1);
+    assert.equal(world(a).w[0], 1);
+    assert.equal(a.of('raid_world').find((m) => m.a).e.length, 5);
+
+    // nothing else of the game goes on meanwhile
+    a.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 9 });
+    await until(() => a.of('room_refused').length > 0);
+    assert.equal(a.of('room_refused')[0].reason, 'hunting');
+    const [row] = await server.db.select().from(characters).where(eq(characters.id, a.id));
+    assert.equal(row.activeHunt, null);
+
+    b.tell({ type: 'party_chat', text: '가자' });
+    await until(() => a.of('party_chat').length > 0);
+    assert.equal(a.of('party_chat')[0].text, '가자');
+
+    a.tell({ type: 'raid_leave' });
+    await until(() => b.of('raid_left').length > 0);
+    assert.deepEqual(b.of('raid_left'), [{ type: 'raid_left', id: a.id }]);
+    await until(() => world(b).w[4] === 1);
+    assert.equal(world(b).w[4], 1);
+  });
+
+  it('lists made rooms only for the dungeon they are for, and lets the host start', async () => {
+    const [host, guest] = [await online('방주인'), await online('손님')];
+    guest.tell({ type: 'watch', list: 'raids' });
+    host.tell({ type: 'room_create', zoneId: 'zone1_forest', request: 4, raid: true });
+    await until(() => guest.of('raids').some((m) => m.rooms.length > 0));
+    const [room] = guest.of('raids').at(-1).rooms;
+    guest.tell({ type: 'watch', list: 'rooms' });
+    await until(() => guest.of('rooms').length > 0);
+    assert.deepEqual(guest.of('rooms').at(-1).rooms, []);
+    guest.tell({ type: 'room_join', roomId: room.id, request: 5 });
+    await until(() => host.of('match_wait').at(-1)?.members.length === 2);
+    host.tell({ type: 'room_start' });
+    await until(() => guest.of('raid_start').length > 0);
+    assert.equal(guest.of('raid_start')[0].request, 5);
+    // only the forest has a trail
+    guest.tell({ type: 'raid_leave' });
+    await wait(50);
+    guest.tell({ type: 'room_create', zoneId: 'zone2_river', request: 6, raid: true });
+    await wait(80);
+    assert.ok(!guest.of('match_wait').some((m) => m.request === 6));
+  });
+
+  it('keeps the place of a lost connection and tells everything again', async () => {
+    const [a, b] = [await online('끊김'), await online('남음')];
+    for (const p of [a, b]) p.tell({ type: 'match_join', zoneId: 'zone1_forest', request: 1, raid: true });
+    await until(() => b.of('raid_start').length > 0);
+    loaded(a, b);
+    await until(() => world(b)?.w[0] === 1);
+    a.ws.terminate();
+    const seat = b.of('raid_start')[0].seats[a.id];
+    const stateOf = () => world(b).p.find((row: number[]) => row[0] === seat)?.[7];
+    await until(() => stateOf() === 3);
+    assert.equal(stateOf(), 3);
+    const again = await connect(a.cookie, a.playId);
+    const [welcome] = again.of('welcome');
+    assert.equal(welcome.raid.runId, b.of('raid_start')[0].runId);
+    assert.equal(welcome.raid.seats[a.id], seat);
+    await until(() => again.of('raid_world').length > 0);
+    assert.equal(again.of('raid_world')[0].a, 1);
+    assert.equal(again.of('raid_world')[0].e.length, 5);
+    again.ws.terminate();
+    await until(() => b.of('raid_left').length > 0);
+    assert.equal(b.of('raid_left').length, 1, 'gone for longer than the place is kept');
+    const later = await connect(a.cookie, a.playId);
+    assert.equal(later.of('welcome')[0].raid, undefined);
+  });
+});
+
 describe('races and operator actions', () => {
   before(reset);
 

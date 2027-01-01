@@ -23,6 +23,8 @@ export const AUTO_TOUCH_MS = 45_000;
 interface Room {
   id: string;
   zoneId: DungeonZoneId;
+  /** For 수동 던전 (raidRun.ts), which shares the waiting rooms and nothing else. */
+  raid: boolean;
   /** Set when a player made the room: it is listed and starts when they say so. Other rooms start by themselves. */
   host?: string;
   startsAt?: number;
@@ -100,6 +102,8 @@ interface Deps {
   onEnded: (characterId: string, view: HuntView) => void;
   /** The list of rooms made by players changed. */
   onRooms: () => void;
+  /** A room for 수동 던전 is full or its time has come. */
+  startRaid: (ready: Array<{ id: string; request: number | undefined }>) => void;
   /** Stores the character's run (`characters.active_hunt`). */
   persist: (characterId: string, record: ActiveHuntRecord | null) => Promise<void>;
   /** From now on time away counts for the offline reward. */
@@ -115,7 +119,7 @@ export const isZoneId = (v: unknown): v is DungeonZoneId => typeof v === 'string
  */
 export function createParties({
   matchMs = MATCH_MS, rejoinMs = REJOIN_MS, maxHuntMs = MAX_HUNT_DURATION_MS, autoSaveMs = AUTO_SAVE_MS, autoTouchMs = AUTO_TOUCH_MS, reviveMs,
-  connected, probe, apart, answered, send, sendRaw, onEnter, onEnded, onRooms, persist, touch,
+  connected, probe, apart, answered, send, sendRaw, onEnter, onEnded, onRooms, startRaid, persist, touch,
 }: Deps) {
   const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
@@ -163,8 +167,8 @@ export function createParties({
     if (room.host) onRooms();
   }
 
-  function open(zoneId: DungeonZoneId, host?: string): Room {
-    const room: Room = { id: randomUUID(), zoneId, host, waiting: new Map(), timers: [] };
+  function open(zoneId: DungeonZoneId, raid: boolean, host?: string): Room {
+    const room: Room = { id: randomUUID(), zoneId, raid, host, waiting: new Map(), timers: [] };
     rooms.set(room.id, room);
     return room;
   }
@@ -241,6 +245,7 @@ export function createParties({
     if (room.host) onRooms();
     const ready = [...room.waiting.keys()].filter(answered);
     for (const id of room.waiting.keys()) roomOf.delete(id);
+    if (room.raid) return startRaid(ready.map((id) => ({ id, request: room.waiting.get(id) })));
     const party = start(room.zoneId, ready);
     for (const id of party.members.keys()) {
       send(id, { type: 'party_start', request: room.waiting.get(id), ...viewOf(party, id) });
@@ -248,22 +253,22 @@ export function createParties({
   }
 
   /** Automatic matching. Asking again after a reconnect keeps the place. */
-  function join(id: string, zoneId: DungeonZoneId, request: number) {
+  function join(id: string, zoneId: DungeonZoneId, request: number, raid = false) {
     const current = roomOf.get(id);
-    if (current && !current.host && current.zoneId === zoneId) return put(id, current, request);
-    let room = [...rooms.values()].find((r) => !r.host && r.zoneId === zoneId && r.waiting.size < PARTY_MAX && !unwelcome(id, r));
+    if (current && !current.host && current.zoneId === zoneId && current.raid === raid) return put(id, current, request);
+    let room = [...rooms.values()].find((r) => !r.host && r.zoneId === zoneId && r.raid === raid && r.waiting.size < PARTY_MAX && !unwelcome(id, r));
     if (!room) {
-      room = open(zoneId);
+      room = open(zoneId, raid);
       startIn(room, matchMs);
     }
     put(id, room, request);
   }
 
-  function createRoom(id: string, zoneId: DungeonZoneId, request: number) {
+  function createRoom(id: string, zoneId: DungeonZoneId, request: number, raid = false) {
     const current = roomOf.get(id);
     // The same request again: its answer was lost with the connection.
     const again = current?.host === id && current.waiting.get(id) === request;
-    put(id, again ? current : open(zoneId, id), request);
+    put(id, again ? current : open(zoneId, raid, id), request);
   }
 
   function joinRoom(id: string, roomId: string, request: number) {
@@ -284,11 +289,11 @@ export function createParties({
     announce(room);
   }
 
-  /** The rooms made by players, as one of them sees the list. */
-  const listRooms = (viewerId: string): DungeonRoom[] =>
+  /** The rooms made by players for one kind of dungeon, as one of them sees the list. */
+  const listRooms = (viewerId: string, raid = false): DungeonRoom[] =>
     [...rooms.values()].flatMap((room) => {
       const { id, zoneId, host, waiting } = room;
-      if (!host || (!waiting.has(viewerId) && unwelcome(viewerId, room))) return [];
+      if (!host || room.raid !== raid || (!waiting.has(viewerId) && unwelcome(viewerId, room))) return [];
       const members = [...waiting.keys()].flatMap((memberId) => {
         const info = connected(memberId)?.info;
         return info ? [{ id: memberId, nickname: info.nickname, level: info.level, classId: info.classId }] : [];

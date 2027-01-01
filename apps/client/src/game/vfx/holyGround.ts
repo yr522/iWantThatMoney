@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
+import { featherMesh } from './featherVfx';
 import type { VfxEffect } from './witchVfx';
 
 /**
@@ -10,7 +11,7 @@ import type { VfxEffect } from './witchVfx';
 
 const OPEN = { from: 0.14, sec: 0.5 };
 const CLOSE_SEC = 0.55;
-const FEATHERS = 7;
+const FEATHERS = 10;
 const TAU = Math.PI * 2;
 const { clamp, smoothstep } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
@@ -136,22 +137,6 @@ const MARK_FS = /* glsl */ `
   }
 `;
 
-const FEATHER_FS = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv*2.-1.;
-    p.x += .22*p.y*p.y-.1;
-    float w = .56*sqrt(max(0.,1.-p.y*p.y))*(.62-.38*p.y);
-    float d = w-abs(p.x);
-    float nick = step(.86,fract(p.y*4.+abs(p.x)*1.6))*step(.12,abs(p.x));
-    float a = smoothstep(0.,.10,d)*(1.-nick);
-    float quill = 1.-smoothstep(.02,.06,abs(p.x));
-    a = max(a,quill*step(-.98,p.y)*step(p.y,.8));
-    if (a < .02) discard;
-    gl_FragColor = vec4(mix(vec3(1.,.80,.44),vec3(1.),smoothstep(0.,.3,d)),a);
-  }
-`;
-
 const flat = () => new THREE.PlaneGeometry();
 
 export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEffect {
@@ -180,9 +165,7 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
   const BEAM_H = 480;
   beam.position.set(0, BEAM_H / 2, -6); // behind the priest
 
-  const feathers = new THREE.InstancedMesh(flat(), new THREE.ShaderMaterial({ vertexShader: PLAIN_VS, fragmentShader: FEATHER_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide }), FEATHERS);
-  feathers.geometry.addEventListener('dispose', () => feathers.dispose());
-  feathers.frustumCulled = false;
+  const feathers = featherMesh(FEATHERS);
   feathers.renderOrder = 5;
   root.add(feathers);
   const feather = new THREE.Object3D();
@@ -220,17 +203,19 @@ export function holyGround(ev: Extract<SkillVfxEvent, { kind: 'zone' }>): VfxEff
       beam.visible = beam.scale.x > 0.5 && leaving < 1;
 
       for (let i = 0; i < FEATHERS; i++) {
-        const life = 2.5 + (i % 3) * 0.5;
-        const age = (t - 0.35 - i * 0.42) / life;
+        const life = 3 + (i % 3) * 0.6;
+        const age = (t - 0.3 - i * 0.3) / life;
         const u = age - Math.floor(age);
         const turn = Math.floor(age) * 1.9 + i * 2.4;
-        const far = R * (0.25 + 0.6 * ((i * 0.618) % 1));
-        const sway = Math.sin(t * 1.7 + i * 2.1);
+        const far = R * (0.25 + 0.65 * ((i * 0.618) % 1));
+        // it rocks down like a boat: to one side, a stop, to the other
+        const rock = t * 2.1 + i * 2.1;
+        const sway = Math.sin(rock);
         // it shrinks away rather than fading; none starts that could not land
         const whole = age < 0 || t - u * life > ev.sec - life * 0.7 ? 0 : Math.min(1, u * 8, (1 - u) * 6) * (1 - closing);
-        feather.position.set(Math.cos(turn) * far + sway * 9, 150 * (1 - u) + 6, Math.sin(turn) * far);
-        feather.rotation.set(0, 0, (i % 2 ? 1 : -1) * 0.75 + sway * 0.6);
-        feather.scale.set(14 * whole, 26 * whole, 1);
+        feather.position.set(Math.cos(turn) * far + sway * 16, 165 * (1 - u) + 10 - Math.abs(sway) * 5, Math.sin(turn) * far);
+        feather.rotation.set(0.5 * Math.cos(rock * 0.7 + i), 0.9 * Math.sin(t * 0.9 + i * 1.7), (i % 2 ? 1 : -1) * (0.6 + (i % 4) * 0.35) + sway * 0.45);
+        feather.scale.setScalar((38 + ((i * 7) % 5) * 5) * whole);
         feather.updateMatrix();
         feathers.setMatrixAt(i, feather.matrix);
       }

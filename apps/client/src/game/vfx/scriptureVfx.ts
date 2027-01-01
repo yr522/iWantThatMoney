@@ -4,18 +4,19 @@ import { lightMaterial } from './holyGround';
 import type { VfxEffect } from './witchVfx';
 
 /**
- * 성직자 F 「성서의 기도」, 3D room only: a thick scripture opens over the priest and its leaves turn, and a verse of light
- * winds down around the body and sinks in. Short and small, as the heal is. It goes along with the priest.
+ * 성직자 F 「성서의 기도」, 3D room only: a thick scripture floats up over the priest, its pages turned a little to the sky,
+ * and breathes out a round light as it opens; its leaves turn and it closes. Short and small, as the heal is. It goes along
+ * with the priest.
  * Units are combat px around the feet; +Y up.
  */
 
-const SECONDS = 1.45;
-const OPEN_SEC = 0.24;
-const CLOSE = { from: 1.08, to: 1.36 };
-const VERSE = { from: 0.14, to: 1.12 };
-const TOUCH_SEC = 0.5;
-const BOOK = { up: 164, width: 35, height: 47, tilt: 0.36 };
-const { clamp, smoothstep, lerp } = THREE.MathUtils;
+const SECONDS = 1.4;
+const RISE_SEC = 0.7;
+const OPEN = { from: 0.1, to: 0.42 };
+const CLOSE = { from: 1.04, to: 1.34 };
+/** `lean` < 0: the pages look up. */
+const BOOK = { up: 158, rise: 58, width: 35, height: 47, lean: -0.78 };
+const { clamp, smoothstep } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
 /** Pages lying on each side, and the ones that turn. */
@@ -114,70 +115,21 @@ const BOOK_FS = /* glsl */ `
   }
 `;
 
-const TEXT = 'LUX  IN  TENEBRIS  LUCET  \u2720  SANA  ME  DOMINE  \u2720  ';
-let kept: THREE.CanvasTexture | null = null;
-/** The verse, white on black, once for all casts. */
-function verseTexture(): THREE.CanvasTexture {
-  if (kept) return kept;
-  const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 64;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = '#fff';
-  g.textBaseline = 'middle';
-  g.font = '700 50px Georgia, "Times New Roman", serif';
-  // stretched to the full length, so that it repeats without a seam
-  g.scale(canvas.width / g.measureText(TEXT).width, 1);
-  g.fillText(TEXT, 0, 35);
-  kept = new THREE.CanvasTexture(canvas);
-  kept.wrapS = THREE.RepeatWrapping;
-  kept.generateMipmaps = true;
-  kept.minFilter = THREE.LinearMipmapLinearFilter;
-  kept.anisotropy = 4;
-  return kept;
-}
-
-const TURNS = 2.1;
-const ROWS = 110;
-const RIBBON = { top: BOOK.up - 16, bottom: 12, height: 15 };
-/** A band that winds down around the priest: u = from the top down, v = across. */
-function ribbonGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [], uv: number[] = [], index: number[] = [];
-  for (let i = 0; i <= ROWS; i++) {
-    const u = i / ROWS;
-    const a = Math.PI * 0.5 - u * TURNS * Math.PI * 2;
-    const r = 12 + 31 * smoothstep(u, 0, 0.32) - 7 * smoothstep(u, 0.7, 1);
-    const y = lerp(RIBBON.top, RIBBON.bottom, u);
-    for (const v of [0, 1]) {
-      pos.push(Math.cos(a) * r, y + (v - 0.5) * RIBBON.height, Math.sin(a) * r);
-      uv.push(u, v);
-    }
-    if (i) index.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(index);
-  return geo;
-}
-
-const RIBBON_FS = /* glsl */ `
-  uniform sampler2D verse;
-  uniform float head, tail;
+/** The round light the book gives off: it swells out of the opening pages, then a softer one stays around the book. */
+const ORB = 360;
+const ORB_FS = /* glsl */ `
+  uniform float swell, halo;
   varying vec2 vUv;
   void main() {
-    float u = vUv.x;
-    float shown = smoothstep(tail,tail+.10,u)*(1.-smoothstep(head-.05,head,u));
-    if (shown <= 0.) discard;
-    // the words travel with the band
-    float ink = texture2D(verse,vec2((head-u)*-1.25,vUv.y)).r;
-    float across = abs(vUv.y*2.-1.);
-    float band = .13*(1.-smoothstep(.3,1.,across));
-    float hem = .30*(1.-smoothstep(.0,.10,abs(across-.93)));
-    float tip = exp(-abs(u-head+.045)*34.)*(1.-smoothstep(.2,1.,across))*.8;
-    gl_FragColor = lightOf((max(ink*.98,max(band,hem))+tip)*shown);
+    float r = length(vUv*2.-1.);
+    float at = .14+.84*swell;
+    // white far out, gold only towards the rim; it goes by thinning from the middle of its life on
+    float burst = pow(1.-smoothstep(at*.22,at,r),1.25)*(1.-smoothstep(.45,1.,swell));
+    float rest = exp(-r*r*17.)*.55*halo;
+    float a = clamp(max(burst*step(.001,swell),rest)*(1.-smoothstep(.85,1.,r)),0.,1.);
+    // a wide soft edge of pale gold looks green over the blue room, so this one stays warmer
+    vec3 c = mix(vec3(1.,.40,.10),vec3(1.,.66,.34),smoothstep(.1,.6,a));
+    gl_FragColor = vec4(mix(c,vec3(1.),smoothstep(.55,.95,a)),a);
   }
 `;
 
@@ -191,23 +143,6 @@ const FALL_FS = /* glsl */ `
     float down = smoothstep(1.-reach-.12,1.-reach,vUv.y);
     float amount = (1.-smoothstep(.1,1.,x))*down*smoothstep(0.,.12,vUv.y)*(1.-smoothstep(.90,1.,vUv.y));
     gl_FragColor = lightOf(amount*.42*power);
-  }
-`;
-
-/** What spreads at the feet when it has sunk in: a thin ring and a small cross of light. */
-const TOUCH_FS = /* glsl */ `
-  uniform float age;
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv*2.-1.;
-    float r = length(p), at = .30+.58*(1.-pow(1.-age,3.));
-    float aa = fwidth(r), w = .017*(1.-age);
-    float ring = (1.-smoothstep(w,w+aa*1.5,abs(r-at)))*step(.0005,w);
-    float glow = exp(-abs(r-at)*13.)*.38*(1.-age);
-    vec2 a = abs(p);
-    float cross = 1.-smoothstep(0.,.03,min(a.x,a.y)-.040*(1.-age)*(1.-max(a.x,a.y)/at));
-    cross *= step(max(a.x,a.y),at*.94);
-    gl_FragColor = lightOf(max(ring,max(glow,cross*.7*(1.-age))));
   }
 `;
 
@@ -228,17 +163,13 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
   const book = add(bookGeometry(), new THREE.ShaderMaterial({ uniforms: { open, leaf, glow }, vertexShader: BOOK_VS, fragmentShader: BOOK_FS, side: THREE.DoubleSide, transparent: true }), 3);
   book.material.userData.graspDepth = true; // its pages hide one another
 
-  const head = { value: 0 }, tail = { value: 0 };
-  const ribbon = add(ribbonGeometry(), lightMaterial(RIBBON_FS, { verse: { value: verseTexture() }, head, tail }), 4);
+  const swell = { value: 0 }, halo = { value: 0 };
+  const orb = add(new THREE.PlaneGeometry(), lightMaterial(ORB_FS, { swell, halo }), 2);
+  orb.scale.setScalar(ORB);
   const power = { value: 0 }, reach = { value: 0 };
   const fall = add(new THREE.PlaneGeometry(), lightMaterial(FALL_FS, { power, reach }), 1);
   fall.scale.set(104, BOOK.up - 8, 1);
   fall.position.set(0, (BOOK.up - 8) / 2, -7);
-  const age = { value: 0 };
-  const touch = add(new THREE.PlaneGeometry(), lightMaterial(TOUCH_FS, { age }), -1);
-  touch.rotation.x = -Math.PI / 2;
-  touch.position.y = 3;
-  touch.scale.setScalar(136);
 
   return {
     root,
@@ -248,26 +179,24 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
       if (at) body.position.set(at.x, 0, at.y);
 
       const closing = smoothstep(t, CLOSE.from, CLOSE.to);
-      open.value = easeOut(t / OPEN_SEC) * (1 - closing);
-      leaf.value = (t - 0.16) / 0.92;
-      glow.value = smoothstep(t, 0.1, 0.3) * (1 - closing);
+      open.value = easeOut((t - OPEN.from) / (OPEN.to - OPEN.from)) * (1 - closing);
+      leaf.value = (t - 0.3) / 0.8;
+      glow.value = smoothstep(t, 0.15, 0.35) * (1 - closing);
       // it comes out of nothing and goes into nothing by size: white that fades would turn grey
       book.scale.setScalar(Math.max(0.001, easeOut(t / 0.2) * (1 - smoothstep(t, CLOSE.to - 0.12, CLOSE.to))));
-      book.position.set(0, BOOK.up + 10 * (1 - easeOut(t / 0.3)) + Math.sin(t * 4) * 1.5, 4);
-      book.rotation.set(BOOK.tilt, Math.sin(t * 2.2) * 0.07, 0);
+      const up = BOOK.up - BOOK.rise * (1 - easeOut(t / RISE_SEC)) + Math.sin(t * 4) * 1.5;
+      book.position.set(0, up, 4);
+      book.rotation.set(BOOK.lean, Math.sin(t * 2.2) * 0.07, 0);
       book.visible = t < CLOSE.to;
 
-      const u = clamp((t - VERSE.from) / (VERSE.to - VERSE.from), 0, 1);
-      head.value = 1.08 * (1 - (1 - Math.min(1, u * 1.55)) ** 1.6);
-      tail.value = -0.12 + 1.2 * smoothstep(u, 0.36, 1);
-      ribbon.rotation.y = -t * 1.3;
-      ribbon.visible = u > 0 && u < 1;
+      swell.value = 1 - (1 - clamp((t - 0.12) / 0.75, 0, 1)) ** 2;
+      halo.value = glow.value;
+      orb.position.set(0, up, -5);
+      orb.visible = swell.value > 0 && (swell.value < 1 || halo.value > 0);
 
-      reach.value = easeOut((t - 0.1) / 0.3) * 1.15;
-      power.value = smoothstep(t, 0.08, 0.2) * (1 - smoothstep(t, 0.8, CLOSE.to));
+      reach.value = easeOut((t - 0.42) / 0.3) * 1.15;
+      power.value = 0.75 * smoothstep(t, 0.4, 0.6) * (1 - smoothstep(t, 0.8, CLOSE.to));
       fall.visible = power.value > 0;
-      age.value = clamp((t - TOUCH_SEC) / 0.55, 0, 1);
-      touch.visible = t >= TOUCH_SEC && age.value < 1;
     },
   };
 }

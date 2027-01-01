@@ -1,6 +1,6 @@
 # 솔라리스 생활 확장
 
-작업 브랜치 `work/solaris-life`. 2027-01-01 기준 검토용 수치. 운영 서버와 메인에는 적용하지 않았다.
+작업 브랜치 `work/solaris-life`. 2027-01-01 실서버에 배포했다.
 
 ![새 요리 다섯 가지](assets/solaris-life/meals.png)
 

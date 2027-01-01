@@ -30,7 +30,7 @@ const PLAIN_VS = /* glsl */ `
 `;
 
 /** Thin light looks gold, full light white, so that it never turns grey over the dark floor. */
-const LIGHT = /* glsl */ `
+export const LIGHT = /* glsl */ `
   const vec3 AMBER = vec3(1.,.43,.075);
   const vec3 PALE = vec3(1.,.72,.31);
   vec4 lightOf(float amount) {

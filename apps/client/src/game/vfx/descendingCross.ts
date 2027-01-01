@@ -61,10 +61,10 @@ function illuminatedSeal() {
   return geo;
 }
 
-/** `size`: of the cross; `stands`: seconds it stays after landing before it fades; `spread`: how far past the seal the wave runs. */
-interface CrossShape { size?: number; stands?: number; spread?: number }
+/** `size`: of the cross; `stands`: seconds it stays after landing before it fades; `spread`: how far past the seal the wave runs; `height`: where its tip starts from. */
+interface CrossShape { size?: number; stands?: number; spread?: number; height?: number }
 
-export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext, { size = 1, stands = 0, spread = 3.02 }: CrossShape = {}): VfxEffect {
+export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ctx: VfxContext, { size = 1, stands = 0, spread = 3.02, height }: CrossShape = {}): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const radius = ev.hitbox.rangeX;
@@ -80,7 +80,7 @@ export function descendingCross(ev: Extract<SkillVfxEvent, { kind: 'cast' }>, ct
   const tint = (color: number) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
 
   const cross = new THREE.Group();
-  const startHeight = Math.max(108, (ev.targetHeight ?? 0) + 16);
+  const startHeight = height ?? Math.max(108, (ev.targetHeight ?? 0) + 16);
   cross.scale.setScalar(0.68 * 0.8 * size);
   root.add(cross);
   add(cross, reliquary(), light.metal, 3);

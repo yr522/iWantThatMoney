@@ -64,6 +64,13 @@ export function digitPoint(index: number, curls: THREE.Vector3, back: number, ou
   return out;
 }
 
+/** The same bend for any point of the skin, as the shader does it. */
+function bent(p: THREE.Vector3, joint: readonly number[], curls: readonly THREE.Vector3[]): THREE.Vector3 {
+  const f = joint[0];
+  for (let j = 2; j >= 0; j--) p.sub(PIVOTS[f * 3 + j]).applyAxisAngle(AXES[f], -curls[f].getComponent(j) * joint[j + 1]).add(PIVOTS[f * 3 + j]);
+  return p;
+}
+
 const smin = (a: number, b: number, k: number) => {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
   return Math.min(a, b) - h * h * k * 0.25;
@@ -165,6 +172,19 @@ function handGeometry(): THREE.BufferGeometry {
   return (kept = geo);
 }
 
+/** `count` points spread over the skin. `at(curls)`: where it is in hand space; `along`: its x while the hand lies flat. */
+export function skinPoints(count: number) {
+  const geo = handGeometry();
+  const pos = geo.getAttribute('position'), joint = geo.getAttribute('joint');
+  const step = pos.count / count;
+  return Array.from({ length: count }, (_, i) => {
+    const k = Math.floor((i + 0.5) * step);
+    const rest = new THREE.Vector3().fromBufferAttribute(pos, k);
+    const j = [joint.getX(k), joint.getY(k), joint.getZ(k), joint.getW(k)];
+    return { along: rest.x, at: (curls: readonly THREE.Vector3[]) => bent(rest.clone(), j, curls) };
+  });
+}
+
 export interface HandUniforms {
   clock: { value: number };
   /** 0: burnt away, 1: whole */
@@ -194,15 +214,26 @@ const SKIN_VS = /* glsl */ `
 const SKIN_FS = /* glsl */ `
   varying vec3 vRest, vNormal, vEye;
   uniform float purge;
+  #ifdef ARM
+  varying float lit_;
+  #endif
   ${ghostFire}
   void main() {
     float torn = grain(vRest.xz*.21 + vRest.y*.17);
     // the cloth ends in rags at the wrist, and burns from there
     float whole = fade*1.5 - .25 - torn*.6 + (vRest.x-40.)*.004;
-    if (vRest.x < 1.5+torn*6. || whole < 0.) discard;
+    #ifndef ARM
+    if (vRest.x < 1.5+torn*6.) discard;
+    #endif
+    if (whole < 0.) discard;
 
     float rim = pow(1.-abs(dot(normalize(vNormal),normalize(vEye))),1.5);
+    #ifdef ARM
+    // lit again from below, where it comes out of the rift
+    float away = .16 + .55*lit_;
+    #else
     float away = smoothstep(14.,82.,length(vRest-vec3(25.,0.,2.)));
+    #endif
     // slanted windings, each lying over the next
     float wind = (vRest.x + .5*vRest.z + (grain(vRest.zx*.13)-.5)*7.)/11.;
     float turn = floor(wind), e = fract(wind);
@@ -226,8 +257,10 @@ const SKIN_FS = /* glsl */ `
     // from the fingers down
     float holy = smoothstep(0.,.35,purge*1.5-(1.-vRest.x/105.)+(torn-.5)*.3);
     // white inside, gold where it ends and in the folds
-    vec3 lit = mix(vec3(1.,.96,.84),vec3(1.,.52,.12),clamp(smoothstep(.12,.62,rim)+.45*under+.18*smoke-.12*light,0.,1.));
+    vec3 lit = mix(vec3(1.,.96,.84),vec3(1.,.52,.12),clamp(smoothstep(.06,.5,rim)+.75*under+.35*smoke-.10*light,0.,1.));
     color = mix(color,inside ? vec3(.80,.36,.08) : lit,holy);
+    // a bright front runs ahead of it, so that green and gold never mix to grey
+    color = mix(color,vec3(1.,.86,.55),4.*holy*(1.-holy));
     gl_FragColor = vec4(color,a);
   }
 `;
@@ -297,6 +330,74 @@ const STRIP_FS = /* glsl */ `
     gl_FragColor = vec4(color,coverage(d)*mix(.94,.42,smoothstep(.3,1.,s)));
   }
 `;
+
+/** A forearm in the same wrapping: `position` is how far along it is (0 root, 1 wrist) and the angle around it. */
+const ARM_VS = /* glsl */ `
+  uniform vec3 way[4];
+  uniform vec3 thumb;
+  uniform float scale;
+  varying vec3 vRest, vNormal, vEye;
+  varying float lit_;
+  void main() {
+    float k = position.x, a = position.y, h = 1.-k;
+    vec3 c = h*h*h*way[0]+3.*h*h*k*way[1]+3.*h*k*k*way[2]+k*k*k*way[3];
+    vec3 t = normalize(h*h*(way[1]-way[0])+2.*h*k*(way[2]-way[1])+k*k*(way[3]-way[2])+vec3(0.,.001,0.));
+    vec3 side = normalize(thumb-t*dot(thumb,t));
+    vec3 up = cross(side,t);
+    // it thickens toward the root, with a bony elbow on the way
+    float r = scale*(mix(1.5,.93,smoothstep(0.,1.,k))+.20*exp(-pow((k-.50)/.09,2.)));
+    vec2 o = vec2(cos(a)*${WRIST.y.toFixed(1)},sin(a)*${WRIST.z.toFixed(1)});
+    vec3 p = c+(up*o.x+side*o.y)*r;
+    float long_ = length(way[3]-way[2])+length(way[2]-way[1])+length(way[1]-way[0]);
+    vRest = vec3(-h*long_/scale*.85+7.,o.x,o.y);
+    lit_ = 1.-smoothstep(4.,95.,p.y);
+    vec4 eye = modelViewMatrix*vec4(p,1.);
+    vEye = -eye.xyz;
+    vNormal = normalMatrix*normalize(up*cos(a)/${WRIST.y.toFixed(1)}+side*sin(a)/${WRIST.z.toFixed(1)});
+    gl_Position = projectionMatrix*eye;
+  }
+`;
+const ARM = { rows: 36, sides: 22 };
+function armGeometry() {
+  const pos: number[] = [], index: number[] = [];
+  for (let i = 0; i <= ARM.rows; i++) for (let j = 0; j <= ARM.sides; j++) {
+    const k = pos.length / 3, w = ARM.sides + 1;
+    pos.push(i / ARM.rows, (j / ARM.sides) * Math.PI * 2, 0);
+    if (i && j) index.push(k - w - 1, k - w, k, k - w - 1, k, k - 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(index);
+  return geo;
+}
+
+/** The arm that carries a spirit hand out of the ground at `root`. `hand`: the hand's matrix. */
+export function createSpiritArm(shared: HandUniforms, root: THREE.Vector3, scale: number) {
+  const way = [root.clone(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const thumb = new THREE.Vector3(), fingers = new THREE.Vector3();
+  const material = new THREE.ShaderMaterial({
+    defines: { ARM: '' },
+    uniforms: { purge: { value: 0 }, ...shared, way: { value: way }, thumb: { value: thumb }, scale: { value: scale } },
+    vertexShader: ARM_VS, fragmentShader: SKIN_FS, transparent: true, side: THREE.DoubleSide,
+  });
+  material.userData.graspDepth = true;
+  const mesh = new THREE.Mesh(armGeometry(), material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return {
+    mesh,
+    update(hand: THREE.Matrix4) {
+      const e = hand.elements;
+      fingers.set(e[0], e[1], e[2]).normalize();
+      thumb.set(e[8], e[9], e[10]).normalize();
+      way[3].set(e[12], e[13], e[14]).addScaledVector(fingers, 7 * scale);
+      const far = way[3].distanceTo(root);
+      way[1].set(root.x, root.y + far * 0.5, root.z);
+      way[2].copy(way[3]).addScaledVector(fingers, -far * 0.42);
+      way[2].y = Math.max(way[2].y, 24);
+    },
+  };
+}
 
 export interface SpiritHand {
   group: THREE.Group;

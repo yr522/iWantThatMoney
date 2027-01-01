@@ -50,6 +50,7 @@ import {
 import { isAimedSkill, skillAimArea, WIDE_SHOT_HALF_LENGTH, type SkillAimArea } from './skillAimArea';
 import { SkillAimGuide } from './skillAimGuide';
 import type { CombatField, FieldEnemy } from './combatField';
+import type { Seat, SkillCrowdControl } from '@moratorium/shared';
 import { ShaderKeeper } from './shaderKeeper';
 import { lightFromFloor } from './vfx/floorLight';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
@@ -86,6 +87,8 @@ const LANE_DEPTH = ROAD_BOTTOM_Y - ROAD_TOP_Y;
 
 const MAX_FRAME_SEC = 0.1;
 const HUD_EMIT_SEC = 0.06;
+/** Nobody is struck right after getting up. */
+const RAISED_SAFE_SEC = 2;
 const DUMMY_MAX_HP = 99999;
 const DUMMY_REFILL_RATIO = 0.2;
 const SPAWN_X = 340;
@@ -102,6 +105,8 @@ const HIT_STOP_RATE = 0.04;
 const SLIDE_LEAN = 0.95;
 /** …and the archer this far forward while flying. */
 const LEAP_LEAN = 0.3;
+/** Lying on the ground. */
+const DOWN_LEAN = 1.45;
 
 // Indexes 0..4 follow the loadout (slot 2 is the ultimate); 5 is the R key. Q and R are deliberately empty: the class's
 // first skill is the left click instead, and its movement skill sits on Space (slot 3).
@@ -370,10 +375,24 @@ interface FloatingDomText {
   maxLife: number;
 }
 
+/** Crowd control of the player here is also told to the field; that of others is not told again. */
+class TellingCrowd extends CrowdControl {
+  field?: CombatField;
+
+  override apply(id: string, isBoss: boolean, cc: SkillCrowdControl) {
+    super.apply(id, isBoss, cc);
+    this.field?.controlled(id, cc);
+  }
+
+  applyFromOther(id: string, isBoss: boolean, cc: SkillCrowdControl) {
+    super.apply(id, isBoss, cc);
+  }
+}
+
 export class Practice3DScene implements PracticeSceneController {
   private readonly atk: number;
   private readonly maxHp: number;
-  private readonly crowd = new CrowdControl();
+  private readonly crowd = new TellingCrowd();
   private readonly skillRt = new SkillRuntime(this.crowd);
   private readonly host: SkillHost;
   /** 기사 only: combo, parry, slide and the 여명 gauge */
@@ -515,6 +534,7 @@ export class Practice3DScene implements PracticeSceneController {
     private readonly field?: CombatField,
   ) {
     this.arenaW = field?.arenaW ?? ARENA_W;
+    this.crowd.field = field;
     this.knight =
       profile.classId === 'knight'
         ? new KnightKit({
@@ -548,8 +568,9 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.cooldowns = this.skills.map(() => 0);
     const stats = computeCharacterStats(profile);
-    this.atk = Math.max(120, stats.atk);
-    this.maxHp = Math.max(1000, stats.maxHp);
+    const real = field && !field.trial;
+    this.atk = real ? stats.atk : Math.max(120, stats.atk);
+    this.maxHp = real ? stats.maxHp : Math.max(1000, stats.maxHp);
     this.hp = this.maxHp;
     this.def = stats.def;
 
@@ -575,12 +596,12 @@ export class Practice3DScene implements PracticeSceneController {
       },
       setShield: () => {},
       healPlayer: (amt) => {
-        if (amt <= 0) return;
+        if (amt <= 0 || this.field?.down) return;
         this.party?.changePriest(amt);
         this.hp = Math.min(this.maxHp, this.hp + amt);
         this.spawnFloating(this.playerX, this.playerY, 2.5, `+${amt}`, '#86EFAC', 14);
       },
-      party: () => this.party?.members ?? (this.field ? [this.self] : []),
+      party: () => this.party?.members ?? (this.field ? [this.self, ...this.field.mates] : []),
       targets: () =>
         this.dummies.map((d) => ({
           id: d.id,
@@ -647,11 +668,14 @@ export class Practice3DScene implements PracticeSceneController {
         castVfx: (ev: SkillVfxEvent) => {
           if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
             const target = this.dummies.find(d => d.id === this.basicTargetId);
-            if (target) return this.vfx3d.cast({ ...ev, targetHeight: target.height / WORLD_SCALE }, 0);
+            if (target) return this.showVfx({ ...ev, targetHeight: target.height / WORLD_SCALE });
           }
-          return this.vfx3d.cast(ev, 0);
+          return this.showVfx(ev);
         },
-        cancelVfx: (tag: string) => this.vfx3d.cancel(tag),
+        cancelVfx: (tag: string) => {
+          this.vfx3d.cancel(tag);
+          this.field?.canceled(tag);
+        },
       },
     };
   }
@@ -743,13 +767,43 @@ export class Practice3DScene implements PracticeSceneController {
     this.buildAimMarks();
     this.enemyAttack = new PracticeEnemyAttack(this.scene, { toWorld: this.toWorld, worldScale: WORLD_SCALE, zStretch: Z_STRETCH });
     // a parry needs something to parry
-    this.enemyAttack.enabled = this.knight !== null || this.field !== undefined;
+    this.enemyAttack.enabled = this.knight !== null && !this.field;
     this.field?.attach({
       camera: this.camera,
+      overlay: this.overlayEl,
       enemies: this.dummies,
-      begin: (enemies, player) => this.beginFight(enemies, player),
-      add: (enemies) => enemies.forEach((e) => this.addFieldEnemy(e)),
-      retune: (id, maxHp, atk) => this.retune(id, maxHp, atk),
+      begin: (enemies) => this.beginFight(enemies),
+      add: (enemy) => this.addFieldEnemy(enemy),
+      place: (id, x, y) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (d) this.placeDummy(d, x, y);
+      },
+      fall: (id) => {
+        const d = this.dummies.find((it) => it.id === id);
+        if (d) d.fallen = true;
+      },
+      strike: (id, atk) => this.takeEnemyHit(id, atk),
+      drop: () => this.stopActing(),
+      raise: (hp) => {
+        this.hp = Math.max(1, Math.round(this.maxHp * hp));
+        this.invulnTimer = Math.max(this.invulnTimer, RAISED_SAFE_SEC);
+      },
+      heal: (amount) => this.host.healPlayer(amount),
+      moveTo: (x, y) => {
+        this.playerX = x;
+        this.playerY = y;
+      },
+      applyCc: (id, cc) => this.crowd.applyFromOther(id, this.dummies.find((d) => d.id === id)?.isBoss ?? false, cc),
+      canAct: (id) => this.crowd.canAct(id),
+      holds: (id) => this.charm?.holds(id) ?? false,
+      show: (ev) => void this.vfx3d.cast(ev, 0),
+      cancel: (tag) => this.vfx3d.cancel(tag),
+      sync: (tag, x, y, groundY, vx, groundVy) => this.vfx3d.syncProjectile(tag, x, y, groundY, vx, groundVy),
+      stands: (body, mat) => this.standOnFloor(body, mat),
+      cutIn: (seat, name, skillName, color) => this.showCutIn({ slot: seat as Seat, isSelf: false, speakerName: name, skillName, accentColor: color, cutInUrl: SEAT_ART[seat]?.cutIn ?? SEAT_ART[0].cutIn }),
+      text: (at, up, text, color, size) => this.spawnFloating(at.x, at.y, up, text, color, size),
+      shake: (sec) => this.host.fx.shake(sec),
+      project: (x, y, z) => this.projectToScreen(x, y, z),
     });
     this.updateCamera(true);
     this.emitHud();
@@ -943,17 +997,29 @@ export class Practice3DScene implements PracticeSceneController {
       pace: (id) => this.crowd.moveMult(id),
       place: (id, x, y) => this.placeInRoad(this.dummies.find((d) => d.id === id)!, x, y),
       toWorld: this.toWorld,
-      castVfx: (ev) => this.vfx3d.cast(ev, 0),
+      castVfx: (ev) => this.showVfx(ev),
       text: (at, up, text, color, size) => this.spawnFloating(at.x, at.y, up, text, color, size),
       sound: (what) => (what === 'blow' ? audioManager.playHit() : audioManager.playMagic()),
       shake: (sec) => this.host.fx.shake(sec),
-      blowDamage: ENEMY_HIT_DAMAGE,
+      blowDamage: (id) => {
+        const atk = this.dummies.find((d) => d.id === id)?.atk;
+        return atk === undefined ? ENEMY_HIT_DAMAGE : computeEnemyHitDamage(atk, this.def);
+      },
+      sendsHome: !this.field,
     });
   }
 
+  /** An effect of this player's: here, and for whoever else is in the field. */
+  private showVfx(ev: SkillVfxEvent): boolean {
+    this.field?.showed(ev);
+    return this.vfx3d.cast(ev, 0);
+  }
+
+  /** Pulled or led there by a skill. */
   private placeInRoad(d: Dummy3D, x: number, y: number) {
     const at = this.keepX(x, 80);
     this.placeDummy(d, at, this.keepY(at, y));
+    this.field?.moved(d.id, d.x, d.y);
   }
 
   private placeDummy(d: Dummy3D, x: number, y: number) {
@@ -984,9 +1050,10 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  private addFieldEnemy({ picture, ...enemy }: FieldEnemy) {
+  private addFieldEnemy({ picture, hp, ...enemy }: FieldEnemy) {
     const { width, height } = picture.image as { width: number; height: number };
     this.addDummy({ ...enemy, aspect: width / height, normalTex: picture });
+    this.dummies[this.dummies.length - 1].hp = hp;
   }
 
   private addDummy(sp: Pick<Dummy3D, 'id' | 'label' | 'x' | 'y' | 'isBoss' | 'bodyRadius' | 'height' | 'maxHp' | 'atk' | 'normalTex' | 'flashTex'> & { aspect: number }) {
@@ -1075,7 +1142,7 @@ export class Practice3DScene implements PracticeSceneController {
     return road ? Math.max(road.top, Math.min(road.bottom, y)) : Math.max(ROAD_TOP_Y + 8, Math.min(ROAD_BOTTOM_Y - 6, y));
   }
 
-  /** In a field there is nobody else to heal yet. */
+  /** In a field the player is one of those a heal can reach. */
   private readonly self: PartyMember = (() => {
     const scene = this;
     return {
@@ -1091,28 +1158,17 @@ export class Practice3DScene implements PracticeSceneController {
     };
   })();
 
-  private beginFight(enemies: readonly FieldEnemy[], player?: { x: number; y: number }) {
+  private beginFight(enemies: readonly FieldEnemy[]) {
     this.stopFight();
     for (const d of this.dummies) this.dropDummy(d);
     for (const f of this.fading) this.dropDummy(f.d);
     this.dummies.length = 0;
     this.fading.length = 0;
     this.hp = this.maxHp;
-    if (player) {
-      ({ x: this.playerX, y: this.playerY } = player);
-      this.facing = 1;
-      this.eightWay.look(1);
-    }
+    this.facing = 1;
+    this.eightWay.look(1);
     for (const e of enemies) this.addFieldEnemy(e);
     this.emitHud();
-  }
-
-  private retune(id: string, maxHp: number, atk: number) {
-    const d = this.dummies.find((it) => it.id === id);
-    if (!d) return;
-    d.hp = Math.max(1, Math.round((d.hp / d.maxHp) * maxHp));
-    d.maxHp = maxHp;
-    d.atk = atk;
   }
 
   /** Those who fell are no targets any more; they fade where they stood. */
@@ -1316,8 +1372,9 @@ export class Practice3DScene implements PracticeSceneController {
     const mult = this.skillRt.damageTakenMultOf(d.id) * this.skillRt.playerAtkMult(this.playerX, this.playerY);
     const dmg = Math.max(1, Math.round(rawDmg * mult));
     if (this.field) {
+      // it falls once the field says so
       d.hp = Math.max(0, d.hp - dmg);
-      d.fallen = d.hp === 0;
+      this.field.dealt(d.id, dmg);
     } else {
       d.hp = Math.max(1, d.hp - dmg);
       if (d.hp < d.maxHp * DUMMY_REFILL_RATIO) d.hp = d.maxHp;
@@ -1626,17 +1683,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.recordHitboxOverlay(def);
 
     if (def.slotType === 'ultimate') {
-      this.cutInSeq += 1;
-      this.cutInTimer = CUT_IN_SEC;
-      this.activeCutIn = {
-        id: this.cutInSeq,
-        slot: 0,
-        isSelf: true,
-        speakerName: this.profile.nickname,
-        skillName: def.name,
-        accentColor: def.color,
-        cutInUrl: SEAT_ART[0].cutIn,
-      };
+      this.showCutIn({ slot: 0, isSelf: true, speakerName: this.profile.nickname, skillName: def.name, accentColor: def.color, cutInUrl: SEAT_ART[0].cutIn });
+      this.field?.ultimate(def.id);
     }
 
     if (this.knight) {
@@ -1663,6 +1711,12 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
+  private showCutIn(cutIn: Omit<SkillCutInData, 'id'>) {
+    this.cutInSeq += 1;
+    this.cutInTimer = CUT_IN_SEC;
+    this.activeCutIn = { ...cutIn, id: this.cutInSeq };
+  }
+
   /** 궁수: the slide, or within its moment the leap. */
   private moveArcher(move: ArcherMove) {
     if (move.leaping || this.heldStill > 0) return;
@@ -1680,7 +1734,7 @@ export class Practice3DScene implements PracticeSceneController {
     const invuln = def.fx?.move?.invulnSec;
     if (invuln) this.host.addInvuln(invuln);
     this.lastSkillName = def.name;
-    this.vfx3d.cast(
+    this.showVfx(
       {
         kind: 'cast',
         vfxId: def.fx!.vfxId!,
@@ -1695,7 +1749,6 @@ export class Practice3DScene implements PracticeSceneController {
         color: colorNum(def.color),
         stillHeld: () => !move.leaping,
       },
-      0,
     );
     this.emitHud();
   }
@@ -1832,7 +1885,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.hitStop = Math.max(this.hitStop, 0.05);
     this.screenShake = Math.max(this.screenShake, 0.14);
     audioManager.playThud(0.7);
-    for (const { x, y } of hit) this.vfx3d.cast({ kind: 'impact', vfxId: 'priest_cross_swing', x, y, aim });
+    for (const { x, y } of hit) this.showVfx({ kind: 'impact', vfxId: 'priest_cross_swing', x, y, aim });
   }
 
   /** Without a mouse the thin basic shots of the witch and cupid bend to an enemy right beside their line; they do not follow it. */
@@ -1904,7 +1957,7 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   /** The practice enemy's blow fell on the player: parried, dodged or taken. */
-  private takeEnemyHit(id: string) {
+  private takeEnemyHit(id: string, atk?: number) {
     const d = this.dummies.find((it) => it.id === id);
     if (d && this.knight?.tryParry({ id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius }, this.host, this.skillRt)) {
       this.attackAnim = 0.3;
@@ -1916,7 +1969,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.hurtTimer = 0.18;
     this.screenShake = Math.max(this.screenShake, 0.16);
-    const dmg = d?.atk === undefined ? ENEMY_HIT_DAMAGE : computeEnemyHitDamage(d.atk, this.def);
+    const dmg = atk === undefined ? ENEMY_HIT_DAMAGE : computeEnemyHitDamage(atk, this.def);
     this.party?.changePriest(-dmg);
     if (this.field) this.hp = Math.max(0, this.hp - dmg);
     this.spawnFloating(this.playerX, this.playerY, 2.4, `-${dmg}`, '#FF7A7A', 17);
@@ -2044,10 +2097,20 @@ export class Practice3DScene implements PracticeSceneController {
   private stopFight() {
     this.lastSkillName = null;
     this.cooldowns = this.skills.map(() => 0);
-    this.stopAttacking();
-    this.cancelAiming();
     this.activeCutIn = null;
     this.cutInTimer = 0;
+    this.stopActing();
+    this.enemyAttack.stop();
+    this.hurtTimer = 0;
+    this.vfx3d.clear();
+    this.clearHitboxMeshes();
+  }
+
+  /** The player lets go of everything; the skills they used stay used. */
+  private stopActing() {
+    this.stopAttacking();
+    this.cancelAiming();
+    this.heldSlot = null;
     this.skillRt.clear();
     this.knight?.clear();
     this.combo?.clear();
@@ -2055,11 +2118,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.archerMove?.clear();
     this.charm?.clear();
     this.heldStill = 0;
-    this.enemyAttack.stop();
+    this.attackAnim = 0;
     this.hitStop = 0;
-    this.hurtTimer = 0;
-    this.vfx3d.clear();
-    this.clearHitboxMeshes();
     this.clearAfterimages();
     for (const p of this.projectiles) {
       if (p.mesh) {
@@ -2291,12 +2351,12 @@ export class Practice3DScene implements PracticeSceneController {
     const pPos = this.toWorld(this.playerX, this.playerY, 0);
     const up = this.archerMove?.height ?? 0;
     this.playerMesh.position.copy(pPos);
-    this.playerMesh.position.y += up * WORLD_SCALE;
+    this.playerMesh.position.y += up * WORLD_SCALE + (this.field?.down ? 0.25 : 0);
     this.playerMesh.scale.x = this.facing;
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
-    this.playerMat.color.setHex(this.hurtTimer > 0 ? 0xff8a8a : 0xffffff);
+    this.playerMat.color.setHex(this.field?.down ? 0x8c8c9c : this.hurtTimer > 0 ? 0xff8a8a : 0xffffff);
     // on the floor leaning back, in the air a little forward
-    const lean = slide ? Math.sign(slide.x || this.facing) * (wasLeaping ? -LEAP_LEAN : SLIDE_LEAN) : 0;
+    const lean = this.field?.down ? DOWN_LEAN * this.facing : slide ? Math.sign(slide.x || this.facing) * (wasLeaping ? -LEAP_LEAN : SLIDE_LEAN) : 0;
     this.playerMesh.rotation.z += (lean - this.playerMesh.rotation.z) * Math.min(1, dt * 26);
     this.playerShadow.position.set(pPos.x, pPos.y + 0.02, pPos.z);
     const shade = 1 - Math.min(0.45, up / 200); // smaller the higher they are
@@ -2355,6 +2415,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (p.vfxTag) {
         const way = p.seeker?.aim ?? { x: p.vx, y: p.groundVy };
         this.vfx3d.syncProjectile(p.vfxTag, p.x, p.y, p.groundY, way.x, way.y);
+        if (p.seeker) this.field?.steered(p.vfxTag, p.x, p.y, p.groundY, way.x, way.y);
       }
       if (p.mesh) {
         const wp = this.toWorld(p.x, p.groundY, p.elevPx * WORLD_SCALE);
@@ -2398,7 +2459,8 @@ export class Practice3DScene implements PracticeSceneController {
       this.reapFallen(dt);
       if (this.hp <= 0) this.field.playerDown();
       this.hpFill!.style.width = `${(this.hp / this.maxHp) * 100}%`;
-      this.field.step(dt, { x: this.playerX, y: this.playerY });
+      const anim = slide ? (wasLeaping ? 4 : 3) : this.attackAnim > 0 ? 2 : moving ? 1 : 0;
+      this.field.step(dt, { x: this.playerX, y: this.playerY, facing: this.facing, anim, up, hp: this.hp / this.maxHp });
       this.field.dress(this.playerMesh, this.playerMat);
       this.field.shade(this.playerMesh, this.playerMat.map!, 2.25);
     }
@@ -2422,6 +2484,7 @@ export class Practice3DScene implements PracticeSceneController {
       } else {
         d.mesh.scale.setScalar(this.field ? 1 + 0.023 * Math.sin(this.elapsed * 2 + d.homeX) : 1);
       }
+      this.field?.pose(d.id, d.mesh, d.mat);
       this.field?.shade(d.mesh, d.normalTex, d.height);
       d.hpFillEl.style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
       const mark = this.skillRt.primaryMarkOf(d.id);
@@ -2572,6 +2635,7 @@ export class Practice3DScene implements PracticeSceneController {
 
     this.party?.place((x, y, z) => this.projectToScreen(x, y, z));
     this.charm?.hang((x, y, z) => this.projectToScreen(x, y, z));
+    this.field?.hang();
 
     for (const ft of this.floatingTexts) {
       const sp = this.projectToScreen(ft.wx, ft.wy, ft.wz);
@@ -2601,6 +2665,15 @@ export class Practice3DScene implements PracticeSceneController {
       ...(this.knight ? { dawn: { value: this.knight.gauge.value, stage: this.knight.gauge.stage } } : {}),
       ...(this.skillRt.priestScale ? { scale: this.skillRt.priestScale.view } : {}),
     });
+  }
+
+  /** What is left of the player, in a field. */
+  public get health(): { hp: number; maxHp: number } {
+    return { hp: this.hp, maxHp: this.maxHp };
+  }
+
+  public heal(amount: number) {
+    this.host.healPlayer(amount);
   }
 
   public destroy() {

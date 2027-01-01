@@ -148,6 +148,8 @@ export interface RaidState {
   gathered: number;
   tries: number;
   wipeIn: number;
+  /** how long it has been going on */
+  sec: number;
   /** every living enemy */
   foes: RaidFoe[];
   seats: RaidSeat[];
@@ -235,7 +237,7 @@ export class RaidTeller {
     this.told = now;
     return JSON.stringify({
       type: 'raid_world',
-      w: [+session.started, world.index, RAID_PHASES.indexOf(world.phase), r2(Math.min(world.elapsed, 999)), world.size, world.gathered, world.tries, r2(session.wipeIn)],
+      w: [+session.started, world.index, RAID_PHASES.indexOf(world.phase), r2(Math.min(world.elapsed, 999)), world.size, world.gathered, world.tries, r2(session.wipeIn), r0(session.sec)],
       e: some(foes),
       p: session.players.map((s) => [s.seat, r0(s.x), r0(s.y), s.face, s.anim, r0(s.up), Math.ceil(s.hp * 100), RAID_SEAT_STATES.indexOf(s.state), s.seq, s.life, Math.ceil(s.wait)]),
       v: some(events.map(encodeEvent)),
@@ -257,7 +259,7 @@ export class RaidReader {
 
   read(raw: Record<string, unknown>): RaidState | null {
     if (!Array.isArray(raw.w) || !Array.isArray(raw.p)) return null;
-    const [started, index, phase, elapsed, size, gathered, tries, wipeIn] = raw.w as number[];
+    const [started, index, phase, elapsed, size, gathered, tries, wipeIn, sec] = raw.w as number[];
     if (!RAID_STAGES[index] || !RAID_PHASES[phase]) return null;
     const full = raw.a === 1;
     if (full) this.foes.clear();
@@ -268,7 +270,7 @@ export class RaidReader {
     const events = ((raw.v as unknown[][] | undefined) ?? []).map(decodeEvent).filter((e) => e !== null);
     for (const e of events) if (e.type === 'fell') this.foes.delete(e.id);
     return {
-      started: started === 1, index, phase: RAID_PHASES[phase], elapsed, size, gathered, tries, wipeIn, full, events, result: null,
+      started: started === 1, index, phase: RAID_PHASES[phase], elapsed, size, gathered, tries, wipeIn, sec, full, events, result: null,
       foes: [...this.foes.values()].map((f) => ({ ...f, maxHp: raidEnemyStats(f.kind, size).hp })),
       seats: (raw.p as number[][]).map(([seat, x, y, face, anim, up, hp, state, seq, life, wait]) => ({
         seat, x, y, face: side(face), anim, up, hp: hp / 100, state: RAID_SEAT_STATES[state] ?? 'away', seq, life, wait,
@@ -282,6 +284,6 @@ export function raidStateOf(session: RaidSession, full: boolean): RaidState {
   const { world } = session;
   return {
     started: session.started, index: world.index, phase: world.phase, elapsed: world.elapsed, size: world.size, gathered: world.gathered,
-    tries: world.tries, wipeIn: session.wipeIn, foes: world.foes, seats: session.players, events: session.takeEvents(), result: session.result, full,
+    tries: world.tries, wipeIn: session.wipeIn, sec: session.sec, foes: world.foes, seats: session.players, events: session.takeEvents(), result: session.result, full,
   };
 }

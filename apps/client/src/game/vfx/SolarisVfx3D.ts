@@ -461,8 +461,14 @@ export class SolarisVfx3D {
         this.remove(a);
         continue;
       }
-      a.effect.update(a.time, dt);
-      hideFaded(a.effect.root);
+      try {
+        a.effect.update(a.time, dt);
+        hideFaded(a.effect.root);
+      } catch (err) {
+        // one told wrongly by another player's game must not stop this one
+        console.warn('[vfx3d] effect stopped', err);
+        this.remove(a);
+      }
     }
   }
 

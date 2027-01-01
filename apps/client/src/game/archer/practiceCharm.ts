@@ -23,7 +23,10 @@ interface Room {
   text(at: { x: number; y: number }, up: number, text: string, color: string, size: number): void;
   sound(what: 'draw' | 'shoot' | 'land' | 'blow'): void;
   shake(sec: number): void;
-  blowDamage: number;
+  /** what one of its blows costs the heart */
+  blowDamage(id: string): number;
+  /** whoever was led away goes home by themselves */
+  sendsHome: boolean;
 }
 
 const WALK_HOME_SPEED = 95;
@@ -65,7 +68,7 @@ export class PracticeCharm {
         this.strayed.add(id);
         room.place(id, x, y);
       },
-      damageOf: () => room.blowDamage,
+      damageOf: (id) => room.blowDamage(id),
       charmed: (e) => room.text(e, 2.6, '매혹 ♥', '#FF9DB2', 15),
       loosed: (from, aim, flightSec) => this.loose(from, aim, flightSec),
       landed: (heart) => this.land(heart),
@@ -116,7 +119,7 @@ export class PracticeCharm {
 
   step(dt: number) {
     this.kit.step(dt, this.world);
-    for (const id of this.strayed) if (!this.holds(id)) this.walkHome(id, dt);
+    if (this.room.sendsHome) for (const id of this.strayed) if (!this.holds(id)) this.walkHome(id, dt);
     for (const body of this.room.bodies) this.lean(body);
     const { heart } = this.kit;
     if (heart) {

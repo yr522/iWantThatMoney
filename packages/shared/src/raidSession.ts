@@ -69,7 +69,8 @@ export class RaidSession {
   private readonly seats = new Map<number, Seat>();
   private events: RaidEvent[] = [];
   private loading = 0;
-  private sec = 0;
+  /** how long it has been going on */
+  sec = 0;
   private wipe = 0;
 
   constructor(seats: readonly number[], random?: () => number) {

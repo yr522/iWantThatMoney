@@ -6,7 +6,6 @@ import type { PartyMember } from './party';
 const HEIGHT = 1.95;
 /** once full, they stay so for this long and then are hurt again */
 const WELL_SEC = 3;
-const MAX_HP = 1000;
 const FRIENDS = [
   { id: 'party_1', label: '파티원 1', x: 282, y: 376, hurt: 0.62 },
   { id: 'party_2', label: '파티원 2', x: 470, y: 376, hurt: 0.38 },
@@ -57,7 +56,7 @@ export class PracticeParty {
     const own = healthBar();
     room.tag.appendChild(own.track);
     this.join('priest', priestMaxHp, PRIEST_HURT, own.fill, () => room.priest());
-    for (const friend of FRIENDS) this.stand(friend);
+    for (const friend of FRIENDS) this.stand(friend, priestMaxHp);
     this.members = this.all;
     this.reset();
   }
@@ -80,7 +79,7 @@ export class PracticeParty {
     this.all.push(member);
   }
 
-  private stand({ id, label, x, y, hurt }: (typeof FRIENDS)[number]) {
+  private stand({ id, label, x, y, hurt }: (typeof FRIENDS)[number], maxHp: number) {
     const { scene, overlay, shadows, toWorld } = this.room;
     const pos = toWorld(x, y, 0);
     const body = new THREE.Mesh(
@@ -104,7 +103,7 @@ export class PracticeParty {
     const { track, fill } = healthBar();
     el.append(name, track);
     overlay.appendChild(el);
-    this.join(id, MAX_HP, hurt, fill, () => ({ x, y }), { el, x: pos.x, z: pos.z });
+    this.join(id, maxHp, hurt, fill, () => ({ x, y }), { el, x: pos.x, z: pos.z });
   }
 
   /** An enemy's blow, or a heal from elsewhere, on the priest. */

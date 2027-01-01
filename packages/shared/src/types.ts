@@ -337,6 +337,8 @@ export interface SkillFx {
   priestSchool?: PriestSchool;
   /** a heal for one: whoever of the party, the caster included, has the smallest share of health left */
   healsWeakest?: true;
+  /** the heal is the caster's attack × `powerMultiplier`, rounded up, not a share of health */
+  healFromAtk?: true;
   /** shield duration granted by the skill (금서의 봉인식 4s) */
   shieldSec?: number;
   /** strikes directly at the nearest living target inside `def.hitbox` (성서의 구절) */

@@ -170,10 +170,10 @@ export const PRIEST_SPIRIT_REND_SKILL: ClassSkillDef = {
 export const PRIEST_PRAYER_SKILL: ClassSkillDef = {
   id: 'priest_prayer',
   name: '성서의 기도',
-  description: '나를 포함해 파티에서 체력이 가장 낮은 한 명의 체력을 조금 회복합니다(대상 최대 체력의 12%). 저울이 성스러움 쪽으로 기웁니다.',
+  description: '나를 포함해 파티에서 체력이 가장 낮은 한 명의 체력을 회복합니다(공격력의 60%, 소수점 올림). 저울이 성스러움 쪽으로 기웁니다.',
   mpCost: 14,
   cooldownSec: 8,
-  powerMultiplier: 0.12,
+  powerMultiplier: 0.6,
   range: 240,
   kind: 'heal',
   color: '#E5D3A3',
@@ -181,7 +181,7 @@ export const PRIEST_PRAYER_SKILL: ClassSkillDef = {
   unlockLevel: 1,
   ai: { when: 'hpBelow', value: 0.8, priority: 3 },
   hitbox: { shape: 'lane', rangeX: 240, minX: -120, halfZ: 'ignore' },
-  fx: { priestSchool: 'scripture', healsWeakest: true, vfxId: 'priest_scripture' },
+  fx: { priestSchool: 'scripture', healsWeakest: true, healFromAtk: true, vfxId: 'priest_scripture' },
 };
 
 /** Moments of 영혼의 심판: the hands close, the cross lands. The effect keeps the same time. */

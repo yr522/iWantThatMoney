@@ -100,7 +100,7 @@ describe('성서의 기도', () => {
     const { heals, texts, rt, host } = setup(scale);
     castSkill(prayer, host, rt);
     for (let i = 0; i < 100; i++) rt.tick(0.1, host);
-    assert.deepEqual(heals, [Math.round(1000 * prayer.powerMultiplier)]);
+    assert.deepEqual(heals, [60]);
     assert.equal(scale.view.value, 1);
     assert.equal(rt.isSpiritOpen, false);
     assert.deepEqual(texts, []);
@@ -122,9 +122,25 @@ describe('성서의 기도', () => {
     host.party = () => [member('priest', 200, 1000, 500), member('knight', 900, 3000, 300)];
     castSkill(prayer, host, rt);
     assert.deepEqual(got.map(([id]) => id), ['knight', 'priest']);
-    assert.equal(got[0][1], Math.round(3000 * prayer.powerMultiplier));
+    assert.equal(got[0][1], 60);
     assert.deepEqual(lit, [300, 500]);
     assert.deepEqual(heals, []);
+  });
+
+  it('heals by the attack of the priest, rounded up, and more in 성스러움', () => {
+    const scale = new PriestScale();
+    const { heals, rt, host } = setup(scale);
+    const priest = host as { atk: number };
+    priest.atk = 101;
+    castSkill(prayer, host, rt);
+    priest.atk = 100;
+    castSkill(prayer, host, rt);
+    assert.deepEqual(heals, [61, 60]);
+    const strong = new PriestScale();
+    const holy = setup(strong);
+    lean(strong, 'holy');
+    castSkill(prayer, holy.host, holy.rt);
+    assert.deepEqual(holy.heals, [Math.ceil(100 * prayer.powerMultiplier * RULES.holyHealMult - 1e-9)]);
   });
 
   it('its scripture goes along with the priest', () => {

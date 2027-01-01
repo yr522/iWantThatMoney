@@ -46,7 +46,7 @@ function effectLines(def: ClassSkillDef): string[] {
   const p = def.powerMultiplier;
   const { cc, move, zone, channel, nextSkillCritSec } = def.fx ?? {};
   const out: string[] = [];
-  if (def.kind === 'heal') out.push(`회복 최대 HP ${pct(p)}`);
+  if (def.kind === 'heal') out.push(def.fx?.healFromAtk ? `회복 공격력 ${pct(p)}` : `회복 최대 HP ${pct(p)}`);
   else if (def.kind === 'shield') out.push('보호막 4.5초 (받는 피해 감소)');
   else if (def.kind === 'projectile') out.push(`마법탄 ${pct(p)} + ${pct(p * 0.65)}`);
   else if (def.kind === 'counter') out.push(`반격 ${pct(p)}`);

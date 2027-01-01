@@ -1061,7 +1061,9 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
       case 'shield': {
         audioManager.playHeal();
         const weakest = fx.healsWeakest ? weakestMember(host.party?.() ?? []) : null;
-        const healAmt = Math.round((weakest?.maxHp ?? host.maxHp) * (def.kind === 'heal' ? priestHealPct : def.powerMultiplier));
+        const share = def.kind === 'heal' ? priestHealPct : def.powerMultiplier;
+        // the little taken off keeps a whole number whole: 100 × 1.1 is 110.00000000000001
+        const healAmt = fx.healFromAtk ? Math.ceil(host.atk * share - 1e-9) : Math.round((weakest?.maxHp ?? host.maxHp) * share);
         if (healAmt > 0) {
           if (weakest) weakest.heal(healAmt);
           else host.healPlayer(healAmt);

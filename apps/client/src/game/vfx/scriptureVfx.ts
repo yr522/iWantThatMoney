@@ -4,20 +4,20 @@ import { lightMaterial } from './holyGround';
 import type { VfxEffect } from './witchVfx';
 
 /**
- * 성직자 F 「성서의 기도」, 3D room only: a full golden nimbus, as behind the head of a saint in an icon, rises behind the
- * priest and blazes, while a scripture floats up over it, opens to the sky and turns its leaves. Short and small, as the heal
- * is. It goes along with the priest.
+ * 성직자 F 「성서의 기도」, 3D room only: a scripture floats up over the priest, opens to the sky and turns its leaves, and
+ * behind it a round light rises like the moon, white through and through with gold only at its edge. It keeps one size and
+ * one brightness, and sets again at the end. Short and small, as the heal is. It goes along with the priest.
  * Units are combat px around the feet; +Y up.
  */
 
-const SECONDS = 1.3;
-const RISE_SEC = 0.55;
+const SECONDS = 1.6;
+const RISE_SEC = 0.7;
 const OPEN = { from: 0.08, to: 0.36 };
-const CLOSE = { from: 0.94, to: 1.22 };
+const CLOSE = { from: 1.18, to: 1.46 };
 /** `lean` < 0: the pages look up. */
-const BOOK = { up: 160, rise: 44, width: 29, height: 39, lean: -0.78 };
-/** `up`: the middle of the head. `blaze`: how far its light reaches, in radii. */
-const NIMBUS = { up: 74, rise: 46, radius: 37, blaze: 3.4, riseSec: 0.34, from: 1.0, to: 1.22 };
+const BOOK = { up: 160, rise: 50, width: 34, height: 46, lean: -0.78 };
+/** `blaze`: how far its light reaches, in radii. `horizon`: the height it rises over and sets under. */
+const MOON = { up: 162, radius: 54, blaze: 2.6, horizon: 94, riseSec: 0.72, from: 1.2, to: 1.57 };
 const { clamp, smoothstep } = THREE.MathUtils;
 const easeOut = (x: number) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
@@ -94,7 +94,7 @@ const BOOK_FS = /* glsl */ `
       float d = min(e.y,(1.-uv.x)*${BOOK.width.toFixed(1)});
       vec3 leather = mix(vec3(.030,.012,.020),vec3(.075,.030,.030),uv.x);
       float gilt = step(d,2.6);
-      gl_FragColor = vec4(mix(leather,vec3(.95,.52,.13),gilt),1.);
+      gl_FragColor = vec4(mix(leather,vec3(.55,.215,.018),gilt),1.);
       return;
     }
     // lines of writing, broken into words; the gutter and the borders stay clean
@@ -109,40 +109,30 @@ const BOOK_FS = /* glsl */ `
     ink = mix(ink,cross,box);
     float edge = exp(-min(e.y,(1.-uv.x)*${BOOK.width.toFixed(1)})*.42);
     float gutter = exp(-uv.x*9.);
-    vec3 page = mix(vec3(.66,.55,.37),vec3(.60,.27,.055),clamp(edge*.8,0.,1.));
-    // the light comes from between the pages
-    page += vec3(.40,.34,.20)*gutter*glow;
-    vec3 col = mix(page,vec3(.20,.045,.006),ink*.82);
+    // dark enough to stand out from the white light behind, whose glow lies over it too
+    vec3 page = mix(vec3(.58,.46,.28),vec3(.44,.17,.024),clamp(edge*.85,0.,1.));
+    page += vec3(.26,.20,.10)*gutter*glow;
+    vec3 col = mix(page,vec3(.07,.012,.002),ink*.92);
     gl_FragColor = vec4(col,1.);
   }
 `;
 
-/** The nimbus: a hard-edged disc of gold with a white-hot rim, fine rays engraved in it, and a blaze around. */
-const NIMBUS_FS = /* glsl */ `
-  uniform float blaze;
+/** The round light: burnt white inside, gold at the edge, and a glow outside it. Nothing of it shows under the horizon. */
+const MOON_FS = /* glsl */ `
+  uniform float horizon;
   varying vec2 vUv;
   void main() {
-    vec2 p = (vUv*2.-1.)*${NIMBUS.blaze.toFixed(2)};
+    vec2 p = (vUv*2.-1.)*${MOON.blaze.toFixed(2)};
     float r = length(p), aa = fwidth(r);
     float disc = 1.-smoothstep(1.-aa,1.+aa,r);
-    // deeper than it should look: the glow of the whole picture comes on top
-    vec3 gold = mix(vec3(.88,.66,.22),vec3(.70,.335,.012),smoothstep(.20,.92,r));
-    // engraved: long rays that end in a point, a short one between each two, and a fine ring around them
-    float turn = abs(fract(atan(p.y,p.x)*${(12 / (Math.PI * 2)).toFixed(5)})-.5);
-    float u = (r-.34)/.50, v = (r-.34)/.34;
-    float wide = max((.15*(1.-u)-turn)*step(0.,u), (.13*(1.-v)-(.5-turn))*step(0.,v))*r;
-    float ta = .8*aa;
-    float cutIn = max(smoothstep(-ta,ta,wide), 1.-smoothstep(.007,.007+aa,abs(r-.875)));
-    gold = mix(gold,vec3(.46,.165,.003),cutIn*.72);
-    float rim = smoothstep(.935-aa,.935+aa,r);
-    vec3 face = mix(gold,vec3(1.,.985,.93),rim);
-    face = mix(face,vec3(1.,.86,.52),.5*max(0.,blaze-.85));
-    // the blaze is strongest right at the rim and falls off fast, so that the edge stays clear
+    vec3 face = mix(vec3(1.),vec3(.95,.37,.018),smoothstep(.84,.96,r));
     float far = max(r-1.,0.);
-    float light = clamp((.80*exp(-far*5.5)+.42*exp(-far*1.5))*blaze,0.,1.)*(1.-smoothstep(${(NIMBUS.blaze * 0.7).toFixed(2)},${NIMBUS.blaze.toFixed(2)},r));
-    vec3 fire = mix(vec3(1.,.36,.05),vec3(1.,.66,.24),smoothstep(.08,.6,light));
-    fire = mix(fire,vec3(1.,.97,.88),smoothstep(.70,1.1,light));
-    gl_FragColor = vec4(mix(fire,face,disc),max(disc,light));
+    float light = (.62*exp(-far*5.)+.34*exp(-far*1.7))*(1.-smoothstep(${(MOON.blaze * 0.65).toFixed(2)},${MOON.blaze.toFixed(2)},r));
+    vec3 fire = mix(vec3(1.,.36,.05),vec3(1.,.62,.18),smoothstep(.08,.8,light));
+    float over = smoothstep(horizon-.10,horizon+.50,p.y);
+    // thin white is grey over the dark room: towards the horizon it turns to gold, as a low moon does
+    vec3 c = mix(vec3(1.,.42,.06),mix(fire,face,disc),smoothstep(.1,.95,over));
+    gl_FragColor = vec4(c,max(disc,light)*over);
   }
 `;
 
@@ -163,8 +153,9 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
   const book = add(bookGeometry(), new THREE.ShaderMaterial({ uniforms: { open, leaf, glow }, vertexShader: BOOK_VS, fragmentShader: BOOK_FS, side: THREE.DoubleSide, transparent: true }), 3);
   book.material.userData.graspDepth = true; // its pages hide one another
 
-  const blaze = { value: 0 };
-  const nimbus = add(new THREE.PlaneGeometry(), lightMaterial(NIMBUS_FS, { blaze }), 1);
+  const horizon = { value: 0 };
+  const moon = add(new THREE.PlaneGeometry(), lightMaterial(MOON_FS, { horizon }), 1);
+  moon.scale.setScalar(MOON.radius * 2 * MOON.blaze);
 
   return {
     root,
@@ -184,15 +175,14 @@ export function openScripture(ev: Extract<SkillVfxEvent, { kind: 'cast' }>): Vfx
       book.rotation.set(BOOK.lean, Math.sin(t * 2.2) * 0.07, 0);
       book.visible = t < CLOSE.to;
 
-      // it comes up from behind the shoulders, a little too far, and blazes as it arrives
-      const k = clamp(t / NIMBUS.riseSec, 0, 1) - 1;
-      const come = 1 + 2.4 * k ** 3 + 1.4 * k ** 2;
-      const go = clamp((t - NIMBUS.from) / (NIMBUS.to - NIMBUS.from), 0, 1) ** 2;
-      nimbus.position.set(0, NIMBUS.up - NIMBUS.rise * (1 - come) - 10 * go, -6);
-      nimbus.scale.setScalar(Math.max(0.001, NIMBUS.radius * 2 * NIMBUS.blaze * Math.min(1.1, 0.45 + 0.55 * come) * (1 - go)));
-      nimbus.scale.y *= 1.1; // seen from a little above
-      nimbus.visible = go < 1;
-      blaze.value = smoothstep(t, 0.04, 0.26) * (0.8 + 0.75 * (1 - smoothstep(t, 0.26, 0.7)) + 0.04 * Math.sin(t * 17));
+      // only its place changes: up over the horizon and, in the end, down again
+      const set = clamp((t - MOON.from) / (MOON.to - MOON.from), 0, 1) ** 2;
+      const high = (1 - (1 - clamp(t / MOON.riseSec, 0, 1)) ** 2) * (1 - set);
+      const low = MOON.horizon - MOON.radius * 1.35;
+      moon.position.set(0, low + (MOON.up - low) * high, -6);
+      // once it is up, the horizon gives way, so that the glow under it is whole
+      horizon.value = (MOON.horizon - 110 * smoothstep(high, 0.7, 1) - moon.position.y) / MOON.radius;
+      moon.visible = set < 1;
     },
   };
 }

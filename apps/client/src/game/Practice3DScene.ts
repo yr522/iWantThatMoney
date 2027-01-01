@@ -20,6 +20,9 @@ import {
 import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
+import { HpTrail } from './hpTrail';
+import { CLASS_IMPACT, classifyHitTier, CombatCameraRig, HIT_FEEL_SPECS, InputBuffer, SelectiveHitstop, tierRank, type HitFeelTier } from './combatFeel';
+import { DamageNumberManager } from './damageNumbers';
 import { BASIC_COMBO_HITS, BASIC_COMBO_WAIT_SEC, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef, SEEKER_BALL_SCALE } from './basicAttack';
 import { newSeeker, steerSeeker, type SeekerState } from './seekerShot';
 import { practiceSlotSkills } from './remakeSkills';
@@ -100,8 +103,11 @@ const CUT_IN_SEC = 1.65;
 const HITBOX_FADE_SEC = 0.85;
 const FALL_SEC = 0.45;
 const ENEMY_HIT_DAMAGE = 120;
-/** How fast time runs while a heavy blow holds the scene. */
-const HIT_STOP_RATE = 0.04;
+/** How long a struck body springs back from the blow, and how much less a boss gives. */
+const SQUASH_SEC = 0.2;
+const BOSS_RECOIL = 0.45;
+/** the witch's and the priest's little lean back on casting */
+const CAST_RECOIL = { sec: 0.1, stretch: 0.07, squash: 0.055, tilt: 0.07 };
 /** The knight leans back this far while sliding (radians). */
 const SLIDE_LEAN = 0.95;
 /** …and the archer this far forward while flying. */
@@ -117,6 +123,9 @@ const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F', 'R'
 const KEYBOARD_SKILL_CODES: readonly string[] = ['KeyA', 'KeyS', 'KeyR', 'Space', 'KeyD', 'KeyF'];
 const KEYBOARD_KEY_LABELS: readonly string[] = ['A', 'S', 'R', 'Space', 'D', 'F'];
 const KEYBOARD_BASIC_CODE = 'KeyZ';
+/** what the input buffer holds: the basic attack, or `slot:` and the skill's index */
+const BUFFERED_BASIC = 'basic';
+const BUFFERED_SLOT = 'slot:';
 /** With the mouse: either hand walks. */
 const WASD_KEYS = { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'] } as const;
 const ARROW_KEYS = { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] } as const;
@@ -295,8 +304,26 @@ interface Dummy3D {
   isBoss: boolean;
   bodyRadius: number;
   height: number;
+  /** seconds left of the white flash, then of the class-coloured one after it */
   hurtFlash: number;
+  whiteShown: boolean;
+  tintLeft: number;
+  tintSec: number;
+  tinted: boolean;
   squashTimer: number;
+  squashAmp: number;
+  tiltAmp: number;
+  /** -1 or 1: the way the blow pushed it */
+  recoilDir: number;
+  /** what this frame added on top of the field's pose, taken off again before the next one */
+  appliedTilt: number;
+  jitter: { x: number; z: number; atX: number; atZ: number } | null;
+  /** the pale bar that follows the red one down a moment later */
+  hpTrailEl: HTMLDivElement;
+  hpTrail: HpTrail;
+  /** bar shares last written to the red and the pale bar; -1: nothing written yet */
+  hpShown: number;
+  hpTrailShown: number;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   normalTex: THREE.Texture;
@@ -346,6 +373,22 @@ interface Projectile3D {
   onHit?: (target: SkillTarget) => void;
   onExpire?: (x: number, y: number, groundY: number) => void;
   mesh?: THREE.Mesh;
+  /** what the cast that fired it was, for how its hits feel */
+  feel: HitContext;
+}
+
+/** What a blow belongs to, beyond its damage. */
+interface HitContext {
+  isUltimate?: boolean;
+  isFinisher?: boolean;
+}
+
+interface HitMeta extends HitContext {
+  /** where the blow came from (combat px); else the player */
+  fromX?: number;
+  fromY?: number;
+  /** the way it went, on the floor, when that is not from → target (a flying shot) */
+  dir?: { x: number; y: number };
 }
 
 interface SkillCastAt {
@@ -366,16 +409,6 @@ interface AfterimageItem {
   life: number;
   maxLife: number;
   baseY: number;
-}
-
-interface FloatingDomText {
-  el: HTMLDivElement;
-  wx: number;
-  wy: number;
-  wz: number;
-  vy: number;
-  life: number;
-  maxLife: number;
 }
 
 /** Crowd control of the player here is also told to the field; that of others is not told again. */
@@ -407,8 +440,26 @@ export class Practice3DScene implements PracticeSceneController {
   /** seconds left in which a skill holds the player where they stand (`fx.rootSec`) */
   private heldStill = 0;
   private enemyAttack!: PracticeEnemyAttack;
-  private hitStop = 0;
   private hurtTimer = 0;
+  /** hit feel: only looks are held, the fight itself always runs on real time */
+  private readonly hitstop = new SelectiveHitstop();
+  private readonly cameraRig = new CombatCameraRig();
+  private readonly inputBuffer = new InputBuffer();
+  private damageNumbers!: DamageNumberManager;
+  /** the camera's own fov, before a blow narrows it for a moment */
+  private baseFov = CAM_DEF.fov;
+  /** above zero while a cast's own shakes are silenced (see swingCross, castStrike) */
+  private shakeMuted = 0;
+  /** what the cast under way is, for the hits it lands at once and the shots it fires */
+  private hitContext: HitContext = {};
+  /** blows landed in one go (an area, a box): one sound and one camera answer for all of them */
+  private impactBatch: { tier: HitFeelTier; crit: boolean; count: number; dirX: number; dirZ: number } | null = null;
+  /** bodies struck this frame, for the knight's longer holds that follow */
+  private readonly struck: Array<{ id: string; dirX: number; dirZ: number }> = [];
+  private readonly impact: (typeof CLASS_IMPACT)[StarterClassId];
+  /** the struck body's second flash, a little brighter than the class colour */
+  private readonly tintColor: THREE.Color;
+  private castRecoil = 0;
 
   private readonly preset = graphicsPreset();
   private renderer!: THREE.WebGLRenderer;
@@ -439,7 +490,6 @@ export class Practice3DScene implements PracticeSceneController {
   private camDist = CAM_DEF.defaultDist;
   private camFocusX = 0;
   private camFocusZ = 0;
-  private screenShake = 0;
   private activePointers = new Map<number, { x: number; y: number }>();
   private pinchStartDist = 0;
   private pinchStartCamDist = 0;
@@ -448,7 +498,6 @@ export class Practice3DScene implements PracticeSceneController {
   private projectiles: Projectile3D[] = [];
   private hitboxItems: HitboxMeshItem[] = [];
   private afterimages: AfterimageItem[] = [];
-  private floatingTexts: FloatingDomText[] = [];
   private lanterns: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number }> = [];
 
   private skills: (ClassSkillDef | null)[];
@@ -543,12 +592,12 @@ export class Practice3DScene implements PracticeSceneController {
   ) {
     this.arenaW = field?.arenaW ?? ARENA_W;
     this.crowd.field = field;
+    this.impact = CLASS_IMPACT[profile.classId];
+    this.tintColor = new THREE.Color(this.impact.tint).multiplyScalar(1.7);
     this.knight =
       profile.classId === 'knight'
         ? new KnightKit({
-            hitStop: (sec) => {
-              this.hitStop = Math.max(this.hitStop, sec);
-            },
+            hitStop: (sec) => this.holdStrike(sec),
             refreshHorizon: () => {
               this.cooldowns[this.skills.findIndex((s) => s?.id === KNIGHT_HORIZON.id)] = 0;
             },
@@ -622,29 +671,31 @@ export class Practice3DScene implements PracticeSceneController {
           isBoss: d.isBoss,
           bodyRadius: d.bodyRadius,
         })),
-      hitInRadius: (cx, cy, radius, dmg, heavy) => {
-        const hit: SkillTarget[] = [];
-        for (const d of this.dummies) {
-          const dist = Math.hypot(d.x - cx, (d.y - cy) * 1.35);
-          if (dist <= radius + d.bodyRadius) {
-            this.applyDummyDamage(d, dmg, heavy);
-            hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+      hitInRadius: (cx, cy, radius, dmg, heavy) =>
+        this.inOneImpact(() => {
+          const hit: SkillTarget[] = [];
+          for (const d of this.dummies) {
+            const dist = Math.hypot(d.x - cx, (d.y - cy) * 1.35);
+            if (dist <= radius + d.bodyRadius) {
+              this.applyDummyDamage(d, dmg, heavy);
+              hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+            }
           }
-        }
-        return hit;
-      },
-      hitInHitbox25D: (ox, oy, f, box, dmg, heavy, aim) => {
-        const hit: SkillTarget[] = [];
-        for (const d of this.dummies) {
-          const origin = { x: ox, y: oy };
-          if (aim ? isTargetInAimedHitbox25D(origin, aim, box, d, d.bodyRadius) : isTargetInHitbox25D(origin, f, box, d, d.bodyRadius)) {
-            this.applyDummyDamage(d, dmg, heavy);
-            hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+          return hit;
+        }),
+      hitInHitbox25D: (ox, oy, f, box, dmg, heavy, aim) =>
+        this.inOneImpact(() => {
+          const hit: SkillTarget[] = [];
+          for (const d of this.dummies) {
+            const origin = { x: ox, y: oy };
+            if (aim ? isTargetInAimedHitbox25D(origin, aim, box, d, d.bodyRadius) : isTargetInHitbox25D(origin, f, box, d, d.bodyRadius)) {
+              this.applyDummyDamage(d, dmg, heavy, { fromX: ox, fromY: oy });
+              hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
+            }
           }
-        }
-        if (box === this.crossSwing?.hitbox) this.landCrossSwing(hit, aim);
-        return hit;
-      },
+          if (box === this.crossSwing?.hitbox) this.landCrossSwing(hit, aim);
+          return hit;
+        }),
       damageTarget: (id, dmg, heavy) => {
         const d = this.dummies.find((it) => it.id === id);
         if (d) this.applyDummyDamage(d, dmg, heavy);
@@ -664,6 +715,9 @@ export class Practice3DScene implements PracticeSceneController {
           seeks,
         });
       },
+      // a blow landing later (a knight strike, a queued pulse, a zone) feels like the cast it came from
+      hitTag: () => this.hitContext,
+      withHitTag: (tag, run) => this.withHitContext(tag as HitContext, run),
       fx: {
         ring: () => {},
         spark: () => {},
@@ -674,9 +728,7 @@ export class Practice3DScene implements PracticeSceneController {
           const elev = target ? target.height + 0.5 : 2.3;
           this.spawnFloating(x, y, elev, s, color, 13);
         },
-        shake: (sec) => {
-          this.screenShake = Math.max(this.screenShake, sec);
-        },
+        shake: (sec) => this.cameraRig.addLegacyShake(sec),
         castVfx: (ev: SkillVfxEvent) => {
           if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
             const target = this.dummies.find(d => d.id === this.basicTargetId);
@@ -710,6 +762,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.overlayEl = document.createElement('div');
     this.overlayEl.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2;';
     this.hostEl.appendChild(this.overlayEl);
+    this.damageNumbers = new DamageNumberManager(this.overlayEl);
+    audioManager.warmCombat();
 
     if (this.field) this.scene = this.field.scene;
     else {
@@ -718,7 +772,8 @@ export class Practice3DScene implements PracticeSceneController {
       this.scene.fog = new THREE.FogExp2(0x11121e, 0.014);
     }
 
-    this.camera = new THREE.PerspectiveCamera(this.fovForAspect(this.cssW / this.cssH), this.cssW / this.cssH, 0.1, 180);
+    this.baseFov = this.fovForAspect(this.cssW / this.cssH);
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, this.cssW / this.cssH, 0.1, 180);
     this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
 
     this.shaders = new ShaderKeeper(this.renderer);
@@ -1126,10 +1181,12 @@ export class Practice3DScene implements PracticeSceneController {
       labelEl.style.cssText = `font-size:${sp.isBoss ? 11 : 10}px;font-weight:700;color:${sp.isBoss ? '#FDE68A' : '#E2E8F0'};text-shadow:0 1px 3px #000,0 0 2px #15101F;`;
 
       const hpTrack = document.createElement('div');
-      hpTrack.style.cssText = `width:${sp.isBoss ? 76 : 52}px;height:6px;background:#181622;border:1px solid #0B0A10;border-radius:2px;overflow:hidden;`;
+      hpTrack.style.cssText = `position:relative;width:${sp.isBoss ? 76 : 52}px;height:6px;background:#181622;border:1px solid #0B0A10;border-radius:2px;overflow:hidden;`;
+      const hpTrailEl = document.createElement('div');
+      hpTrailEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;background:#FDE3C2;';
       const hpFillEl = document.createElement('div');
-      hpFillEl.style.cssText = 'width:100%;height:100%;background:#EF4444;';
-      hpTrack.appendChild(hpFillEl);
+      hpFillEl.style.cssText = 'position:relative;width:100%;height:100%;background:#EF4444;';
+      hpTrack.append(hpTrailEl, hpFillEl);
 
       hudEl.append(ccEl, pipsEl, labelEl, hpTrack);
       this.overlayEl.appendChild(hudEl);
@@ -1148,7 +1205,21 @@ export class Practice3DScene implements PracticeSceneController {
         bodyRadius: sp.bodyRadius,
         height: h,
         hurtFlash: 0,
+        whiteShown: false,
+        tintLeft: 0,
+        tintSec: 0,
+        tinted: false,
         squashTimer: 0,
+        squashAmp: 0,
+        tiltAmp: 0,
+        recoilDir: 1,
+        appliedTilt: 0,
+        jitter: null,
+        hpTrailEl,
+        hpTrail: new HpTrail(),
+        // nothing shown yet: the first frame snaps both bars into place
+        hpShown: -1,
+        hpTrailShown: -1,
         mesh,
         mat,
         normalTex,
@@ -1398,7 +1469,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
-  private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean) {
+  private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean, meta: HitMeta = {}) {
     if (d.fallen) return;
     const { crit } = this;
     // the rule of the automatic dungeon
@@ -1415,20 +1486,163 @@ export class Practice3DScene implements PracticeSceneController {
       d.hp = Math.max(1, d.hp - dmg);
       if (d.hp < d.maxHp * DUMMY_REFILL_RATIO) d.hp = d.maxHp;
     }
-    d.hurtFlash = 0.1;
-    d.squashTimer = 0.14;
     this.totalDamage += dmg;
 
-    const jitterX = (Math.random() - 0.5) * 32;
-    this.spawnFloating(
-      d.x + jitterX,
-      d.y,
-      d.height * 0.85,
-      isCrit ? `${dmg}!` : `${dmg}`,
-      isCrit ? '#FDE68A' : '#FFFFFF',
-      isCrit ? 19 : 14,
-    );
-    audioManager.playHit();
+    const context = { ...this.hitContext, ...meta };
+    const isDot = this.skillRt.dotTick;
+    const tier = classifyHitTier({ heavy, isCrit, isDot, isFinisher: context.isFinisher, isUltimate: context.isUltimate });
+    const spec = HIT_FEEL_SPECS[tier];
+    // the way the blow went, on the floor
+    const fromX = context.fromX ?? this.playerX;
+    const fromY = context.fromY ?? this.playerY;
+    const way = context.dir ?? { x: d.x - fromX, y: (d.y - fromY) * Z_STRETCH };
+    const len = Math.hypot(way.x, way.y);
+    const [dirX, dirZ] = len > 1e-3 ? [way.x / len, way.y / len] : [this.facing, 0];
+    this.struck.push({ id: d.id, dirX, dirZ });
+
+    // a melee swing holds with what it struck; shots and spells do not hold the caster
+    const melee = this.profile.classId === 'knight' && !context.dir;
+    this.hitstop.trigger(d.id, tier, dirX, dirZ, { freezeAttacker: melee });
+    d.hurtFlash = Math.max(d.hurtFlash, spec.flashWhiteSec);
+    if (spec.flashTintSec > 0) d.tintLeft = d.tintSec = spec.flashTintSec;
+    const give = d.isBoss ? BOSS_RECOIL : 1;
+    this.recoil(d, spec.squashAmp * give, spec.tiltRad * give, dirX);
+
+    this.damageNumbers.spawnDamage(this.toWorld(d.x, d.y, d.height * 0.85), dmg, { tier, isCrit, targetId: d.id, dirX, accentColor: this.impact.tint });
+    const batch = this.impactBatch;
+    if (batch) {
+      batch.count += 1;
+      batch.crit ||= isCrit;
+      if (tierRank(tier) > tierRank(batch.tier)) Object.assign(batch, { tier, dirX, dirZ });
+    } else this.answerImpact(tier, isCrit, 1, dirX, dirZ);
+  }
+
+  /** The camera and the sound of a blow, or of one sweep over many. */
+  private answerImpact(tier: HitFeelTier, crit: boolean, count: number, dirX: number, dirZ: number) {
+    // a cast whose own shakes are silenced does not shake by its blows either
+    if (this.shakeMuted === 0 && tier !== 'dot') this.cameraRig.addImpact(tier, dirX, dirZ);
+    audioManager.playCombatImpact(tier, { crit, style: this.impact.style, targetCount: count });
+  }
+
+  /** Whatever `run` strikes at once is answered as one impact. */
+  private inOneImpact<T>(run: () => T): T {
+    if (this.impactBatch) return run();
+    const batch = { tier: 'dot' as HitFeelTier, crit: false, count: 0, dirX: 0, dirZ: 0 };
+    this.impactBatch = batch;
+    try {
+      return run();
+    } finally {
+      this.impactBatch = null;
+      if (batch.count > 0) this.answerImpact(batch.tier, batch.crit, batch.count, batch.dirX, batch.dirZ);
+    }
+  }
+
+  /** Runs a cast; what it lands at once, and the shots it fires, know what it was. */
+  private withHitContext<T>(context: HitContext, run: () => T): T {
+    const before = this.hitContext;
+    this.hitContext = context;
+    try {
+      return run();
+    } finally {
+      this.hitContext = before;
+    }
+  }
+
+  /** Runs a cast whose own screen shakes are not wanted. */
+  private withoutShake<T>(run: () => T): T {
+    const { shake } = this.host.fx;
+    this.host.fx.shake = () => {};
+    this.shakeMuted += 1;
+    try {
+      return run();
+    } finally {
+      this.shakeMuted -= 1;
+      this.host.fx.shake = shake;
+    }
+  }
+
+  /** A springy squash and a lean away from the blow; a weaker one does not cut a stronger one short. */
+  private recoil(d: Dummy3D, amp: number, tilt: number, dirX: number) {
+    const left = d.squashTimer / SQUASH_SEC;
+    if (d.squashTimer > 0 && d.squashAmp * left > amp) return;
+    d.squashTimer = SQUASH_SEC;
+    d.squashAmp = amp;
+    d.tiltAmp = tilt;
+    d.recoilDir = dirX < 0 ? -1 : 1;
+  }
+
+  /** The knight's blows hold a little longer than their tier: himself and whatever he struck this frame. */
+  private holdStrike(sec: number) {
+    const hold = Math.min(sec, HIT_FEEL_SPECS.finisher.hitstopSec);
+    this.hitstop.trigger(null, 'heavy', 0, 0, { freezeAttacker: true, overrideSec: hold });
+    for (const s of this.struck) this.hitstop.trigger(s.id, 'heavy', s.dirX, s.dirZ, { overrideSec: hold });
+  }
+
+  /**
+   * A body's look this frame: squash and flash, then the field's own pose, then what sits on top of it. The tilt and
+   * the shiver added last frame are taken off first, so the field's pose never builds on them; the coloured flash
+   * comes after the pose, which would otherwise paint over it (a white flash above 2 it leaves alone).
+   */
+  private poseDummy(d: Dummy3D, dt: number) {
+    const frozen = this.hitstop.targetFrozen(d.id);
+    d.mesh.rotation.z -= d.appliedTilt;
+    d.appliedTilt = 0;
+    if (d.jitter) {
+      // moved since, by the field or a skill: the new place is already clean
+      if (d.mesh.position.x === d.jitter.atX && d.mesh.position.z === d.jitter.atZ) {
+        d.mesh.position.x -= d.jitter.x;
+        d.mesh.position.z -= d.jitter.z;
+      }
+      d.jitter = null;
+    }
+    if (d.tinted) {
+      d.mat.color.setScalar(1);
+      d.tinted = false;
+    }
+
+    // held: the flash and the squash wait where they are
+    if (!frozen) {
+      if (d.hurtFlash > 0) d.hurtFlash = Math.max(0, d.hurtFlash - dt);
+      else d.tintLeft = Math.max(0, d.tintLeft - dt);
+      d.squashTimer = Math.max(0, d.squashTimer - dt);
+    }
+    const white = d.hurtFlash > 0;
+    if (white !== d.whiteShown) {
+      d.whiteShown = white;
+      if (d.flashTex) d.mat.map = white ? d.flashTex : d.normalTex;
+      else d.mat.color.setScalar(white ? 2.6 : 1);
+    }
+
+    let tilt = 0;
+    if (d.squashTimer > 0) {
+      // 0 at the blow, 1 when it has settled: squashed, then a little stretched, then still
+      const t = 1 - d.squashTimer / SQUASH_SEC;
+      const fade = 1 - t;
+      const s = d.squashAmp * Math.exp(-3 * t) * Math.cos(Math.PI * 2.6 * t) * fade;
+      d.mesh.scale.set(1 + s, 1 - s * 0.75, 1);
+      // the top goes with the blow
+      tilt = -d.recoilDir * d.tiltAmp * Math.exp(-4 * t) * Math.cos(Math.PI * 2.2 * t) * fade;
+    } else {
+      d.mesh.scale.setScalar(this.field ? 1 + 0.023 * Math.sin(this.elapsed * 2 + d.homeX) : 1);
+    }
+
+    this.field?.pose(d.id, d.mesh, d.mat);
+    this.field?.shade(d.mesh, d.normalTex, d.height);
+
+    if (tilt !== 0) {
+      d.mesh.rotation.z += tilt;
+      d.appliedTilt = tilt;
+    }
+    if (frozen) {
+      const j = this.hitstop.targetJitterOffset(d.id, this.elapsed);
+      d.mesh.position.x += j.x;
+      d.mesh.position.z += j.z;
+      d.jitter = { x: j.x, z: j.z, atX: d.mesh.position.x, atZ: d.mesh.position.z };
+    }
+    if (!white && d.tintLeft > 0 && d.tintSec > 0) {
+      d.mat.color.lerp(this.tintColor, 0.6 * (d.tintLeft / d.tintSec));
+      d.tinted = true;
+    }
   }
 
   private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { radius?: number; targetId?: string; seeks?: boolean }) {
@@ -1468,6 +1682,7 @@ export class Practice3DScene implements PracticeSceneController {
       onHit: opts?.onHit,
       onExpire: opts?.onExpire,
       mesh,
+      feel: this.hitContext,
     });
   }
 
@@ -1506,12 +1721,7 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   private spawnFloating(x: number, groundY: number, elev: number, text: string, color: string, size: number) {
-    const p = this.toWorld(x, groundY, elev);
-    const el = document.createElement('div');
-    el.textContent = text;
-    el.style.cssText = `position:absolute;transform:translate(-50%,-50%);font-size:${size}px;font-weight:900;color:${color};text-shadow:0 2px 4px #000,0 0 3px #15101F;white-space:nowrap;`;
-    this.overlayEl.appendChild(el);
-    this.floatingTexts.push({ el, wx: p.x, wy: p.y, wz: p.z, vy: 1.4, life: 0.72, maxLife: 0.72 });
+    this.damageNumbers.spawnStatus(this.toWorld(x, groundY, elev), text, color, size);
   }
 
   /** Where an aimed skill would land right now; null for skills that need no aiming. */
@@ -1621,7 +1831,8 @@ export class Practice3DScene implements PracticeSceneController {
     }
     const aspect = this.cssW / this.cssH;
     this.camera.aspect = aspect;
-    this.camera.fov = this.fovForAspect(aspect);
+    this.baseFov = this.fovForAspect(aspect);
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio));
     this.renderer.setSize(this.cssW, this.cssH, false);
@@ -1647,7 +1858,8 @@ export class Practice3DScene implements PracticeSceneController {
     if (!def || this.field?.locked) return;
     if (def.fx?.multiHit?.hold) this.triggerSkill(index, true);
     else if (!this.keyboard && index !== MOVE_SLOT && isAimedSkill(def)) this.aimingSlot = index;
-    else this.triggerSkill(index);
+    // a press a moment before it is ready still goes off
+    else if (this.castSlot(index) === 'busy') this.inputBuffer.push(BUFFERED_SLOT + index);
   }
 
   public releaseHeldSkill(index: number) {
@@ -1681,29 +1893,36 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   public triggerSkill(index: number, held = false) {
+    this.castSlot(index, held);
+  }
+
+  /** `busy`: it could go off in a moment (cooldown, a cast or hold under way), so a press may wait for it. */
+  private castSlot(index: number, held = false): 'fired' | 'busy' | 'refused' {
     const picked = this.skills[index];
-    if (!picked || this.field?.locked) return;
+    if (!picked || this.field?.locked) return 'refused';
     if (index === MOVE_SLOT && this.archerMove) {
       this.moveArcher(this.archerMove);
-      return;
+      return 'fired';
     }
-    if ((this.cooldowns[index] ?? 0) > 0) return;
+    if ((this.cooldowns[index] ?? 0) > 0) return 'busy';
     const def = this.knight?.current(picked) ?? picked;
     const blocked = this.knight?.blockedBy(def);
-    if (blocked) {
-      if (blocked === 'gauge') this.spawnFloating(this.playerX, this.playerY, 2.5, '여명 게이지 부족', '#A9C6FF', 13);
-      return;
+    // a root or a parry under way ends in a moment, so the press waits for it; an empty gauge does not fill by waiting
+    if (blocked === 'busy') return 'busy';
+    if (blocked === 'gauge') {
+      this.spawnFloating(this.playerX, this.playerY, 2.5, '여명 게이지 부족', '#A9C6FF', 13);
+      return 'refused';
     }
-    if ((this.skillRt.isChanneling() || this.charm?.drawing) && def.kind !== 'reposition') return;
-    if (this.heldStill > 0) return;
+    if ((this.skillRt.isChanneling() || this.charm?.drawing) && def.kind !== 'reposition') return 'busy';
+    if (this.heldStill > 0) return 'busy';
     // it cannot hold someone who is still sliding or in the air
-    if (def.fx?.rootSec && (this.archerMove?.sliding || this.archerMove?.leaping)) return;
+    if (def.fx?.rootSec && (this.archerMove?.sliding || this.archerMove?.leaping)) return 'busy';
 
     this.updateAim();
     const castAt = this.skillCastAt(def);
     if (!castAt) {
       this.spawnFloating(this.playerX, this.playerY, 2.5, '사거리 안에 대상 없음', '#E2E8F0', 13);
-      return;
+      return 'refused';
     }
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
@@ -1716,10 +1935,11 @@ export class Practice3DScene implements PracticeSceneController {
       this.field?.ultimate(def.id);
     }
 
+    const context: HitContext = { isUltimate: def.slotType === 'ultimate' };
     if (this.knight) {
       this.castAt = castAt;
       try {
-        this.knight.cast(def, this.host, this.slideAim());
+        this.withHitContext(context, () => this.knight!.cast(def, this.host, this.slideAim()));
       } finally {
         this.castAt = null;
       }
@@ -1732,12 +1952,19 @@ export class Practice3DScene implements PracticeSceneController {
       this.castAt = castAt;
       try {
         if (held) this.heldSlot = index;
-        castSkill(def, this.host, this.skillRt, { held });
+        this.withHitContext(context, () => castSkill(def, this.host, this.skillRt, { held }));
       } finally {
         this.castAt = null;
       }
+      this.startCastRecoil();
     }
     this.emitHud();
+    return 'fired';
+  }
+
+  /** The witch and the priest give a little with each cast; the knight and cupid step instead (`ATTACK_STEP`). */
+  private startCastRecoil() {
+    if (this.profile.classId === 'mage' || this.profile.classId === 'healer') this.castRecoil = CAST_RECOIL.sec;
   }
 
   private showCutIn(cutIn: Omit<SkillCutInData, 'id'>) {
@@ -1823,11 +2050,23 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** A click: locks on to an enemy in range, which is then attacked on its own (see `step`). With none, one swing at the mouse. */
   public triggerBasicAttack() {
-    if (this.field?.locked) return;
+    this.tryBasicAttack();
+  }
+
+  /** False when it did not go off. */
+  private tryBasicAttack(): boolean {
+    if (this.field?.locked) return false;
     this.updateAim();
     const target = this.pickTarget();
     this.lockedId = target && this.inRange(this.basic, target) ? target.id : null;
-    this.swingBasic(target);
+    return this.swingBasic(target);
+  }
+
+  /** The basic attack waits for its beat, or for whatever holds the player. */
+  private basicBusy(): boolean {
+    return this.basicCd > 0 || this.heldStill > 0 || this.skillRt.isChanneling() || !!this.archerMove?.sliding || !!this.archerMove?.leaping || !!this.charm?.drawing
+      // the knight swings nothing while rooted (shield up, calling the sun) or sliding
+      || !!this.knight?.isRooted || !!this.knight?.isSliding;
   }
 
   private stopAttacking() {
@@ -1847,19 +2086,16 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   /** The class's first skill at an enemy, on the basic attack's cooldown. */
-  private swingBasic(target: Dummy3D | null) {
-    if (this.field?.locked || this.basicCd > 0 || this.heldStill > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping || this.charm?.drawing) return;
-    if (this.knight) {
-      this.swingCombo(this.knight, target);
-      return;
-    }
+  private swingBasic(target: Dummy3D | null): boolean {
+    if (this.field?.locked || this.basicBusy()) return false;
+    if (this.knight) return this.swingCombo(this.knight, target);
     const last = this.combo?.next() ?? false;
     const beat = BASIC_COMBO_WAIT_SEC[this.profile.classId];
     this.basicCd = this.basicWait = beat ? (last ? beat.last : beat.quick) : PRIEST_BASIC_COOLDOWN_SEC;
     const near = this.crossSwing && this.swingAim(target);
     if (this.crossSwing && near) {
       this.swingCross(this.crossSwing, near);
-      return;
+      return true;
     }
     const def = (last && this.finisher) || this.basic;
     this.attackAnim = 0.18 + (def.fx?.projectiles?.windupSec ?? 0);
@@ -1872,17 +2108,21 @@ export class Practice3DScene implements PracticeSceneController {
     if (this.profile.classId === 'archer') this.startAttackStep(dir, last ? ATTACK_STEP.archer.last : ATTACK_STEP.archer.quick, def.fx?.projectiles?.windupSec ?? 0);
     this.castAt = { aim: dir };
     try {
-      if (def.fx?.targetNearest) this.castStrike(def, target);
-      else castSkill(def, this.host, this.skillRt, { keepPrimed: true });
+      this.withHitContext({ isFinisher: last }, () => {
+        if (def.fx?.targetNearest) this.castStrike(def, target);
+        else castSkill(def, this.host, this.skillRt, { keepPrimed: true });
+      });
     } finally {
       this.castAt = null;
     }
+    this.startCastRecoil();
     if (def.kind === 'melee_aoe') {
       this.slash.position.copy(this.toWorld(this.playerX, this.playerY, 0.08));
       this.slash.rotation.y = -Math.atan2(dir.y, dir.x);
       this.slash.visible = true;
       this.slashTimer = SLASH_SEC;
     }
+    return true;
   }
 
   /** 성직자: which way to swing the cross, when an enemy is right in front; else null and the cross falls. */
@@ -1898,22 +2138,24 @@ export class Practice3DScene implements PracticeSceneController {
     this.attackAnim = 0.3;
     if (Math.abs(aim.x) > 0.12) this.facing = aim.x > 0 ? 1 : -1;
     this.faceTargetTimer = 0.4;
-    const { shake } = this.host.fx;
-    // the scene shakes when it lands, not when it starts
-    this.host.fx.shake = () => {};
     this.castAt = { aim };
+    this.startCastRecoil();
     try {
-      castSkill(def, this.host, this.skillRt, { keepPrimed: true });
+      // the scene shakes when it lands, not when it starts
+      this.withoutShake(() => castSkill(def, this.host, this.skillRt, { keepPrimed: true }));
     } finally {
       this.castAt = null;
-      this.host.fx.shake = shake;
     }
   }
 
   private landCrossSwing(hit: readonly SkillTarget[], aim?: { x: number; y: number }) {
     if (hit.length === 0) return;
-    this.hitStop = Math.max(this.hitStop, 0.05);
-    this.screenShake = Math.max(this.screenShake, 0.14);
+    // the one swing of the priest's that is a blow in hand: it holds with what it struck
+    for (const { id } of hit) {
+      const s = this.struck.find((it) => it.id === id);
+      this.hitstop.trigger(id, 'medium', s?.dirX ?? this.facing, s?.dirZ ?? 0, { freezeAttacker: true, overrideSec: 0.05 });
+    }
+    this.cameraRig.addLegacyShake(0.14);
     audioManager.playThud(0.7);
     for (const { x, y } of hit) this.showVfx({ kind: 'impact', vfxId: 'priest_cross_swing', x, y, aim });
   }
@@ -1929,14 +2171,14 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   /** 기사: the next cut of the combo, at the enemy or the mouse. */
-  private swingCombo(knight: KnightKit, target: Dummy3D | null) {
+  private swingCombo(knight: KnightKit, target: Dummy3D | null): boolean {
     // without a mouse the whole combo goes the way its first cut did
     const aim = (target && this.directionTo(target)) || (this.keyboard && knight.comboAim) || this.aimDirection();
     this.castAt = { aim };
     try {
       if (target && Math.abs(target.x - this.playerX) > 6) this.facing = target.x > this.playerX ? 1 : -1;
       const wait = knight.swing(this.host);
-      if (wait === null) return;
+      if (wait === null) return false;
       this.basicCd = this.basicWait = wait;
       // the cut that ends the combo leaves no way to keep for the next one
       this.startAttackStep(aim, knight.comboAim ? ATTACK_STEP.knight.quick : ATTACK_STEP.knight.last);
@@ -1946,6 +2188,7 @@ export class Practice3DScene implements PracticeSceneController {
         if (Math.abs(aim.x) > 0.12) this.facing = aim.x > 0 ? 1 : -1;
         this.faceTargetTimer = knight.comboAim ? COMBO_FACE_SEC.going : COMBO_FACE_SEC.done;
       }
+      return true;
     } finally {
       this.castAt = null;
     }
@@ -1998,7 +2241,7 @@ export class Practice3DScene implements PracticeSceneController {
       return;
     }
     this.hurtTimer = 0.18;
-    this.screenShake = Math.max(this.screenShake, 0.16);
+    this.cameraRig.addLegacyShake(0.16);
     const dmg = atk === undefined ? ENEMY_HIT_DAMAGE : computeEnemyHitDamage(atk, this.def);
     this.party?.changePriest(-dmg);
     if (this.field) this.hp = Math.max(0, this.hp - dmg);
@@ -2014,25 +2257,25 @@ export class Practice3DScene implements PracticeSceneController {
         ? this.playerStrikePoint(def, target ?? this.aim)
         : { x: this.playerX + this.facing * (def.fx?.targetNearest?.fallbackDist ?? def.range), y: this.playerY };
     const player = this.host.player;
-    const { shake, text } = this.host.fx;
+    const { text } = this.host.fx;
     this.host.player = () => ({ x, y, facing: this.facing });
     // Every third of a second, the skill's screen shake and self popups would never stop.
-    this.host.fx.shake = () => {};
     this.host.fx.text = () => {};
     try {
-      castSkill(
-        {
-          ...def,
-          hitbox: { shape: 'ellipse', rangeX: BASIC_STRIKE_RADIUS, halfZ: BASIC_STRIKE_RADIUS / Z_STRETCH, offsetX: 0 },
-          fx: { ...def.fx, targetNearest: undefined },
-        },
-        this.host,
-        this.skillRt,
-        { keepPrimed: true },
+      this.withoutShake(() =>
+        castSkill(
+          {
+            ...def,
+            hitbox: { shape: 'ellipse', rangeX: BASIC_STRIKE_RADIUS, halfZ: BASIC_STRIKE_RADIUS / Z_STRETCH, offsetX: 0 },
+            fx: { ...def.fx, targetNearest: undefined },
+          },
+          this.host,
+          this.skillRt,
+          { keepPrimed: true },
+        ),
       );
     } finally {
       this.host.player = player;
-      this.host.fx.shake = shake;
       this.host.fx.text = text;
     }
   }
@@ -2107,17 +2350,29 @@ export class Practice3DScene implements PracticeSceneController {
       this.placeDummy(d, d.homeX, d.homeY);
       d.hp = d.maxHp;
       d.hurtFlash = 0;
+      d.whiteShown = false;
+      d.tintLeft = 0;
+      d.tinted = false;
       d.squashTimer = 0;
+      d.mesh.rotation.z -= d.appliedTilt;
+      d.appliedTilt = 0;
+      d.jitter = null;
       d.markStacks = 0;
       d.markId = '';
       d.mat.map = d.normalTex;
-      d.hpFillEl.style.width = '100%';
+      d.mat.color.setScalar(1);
+      d.hpShown = -1;
+      d.hpTrailShown = -1;
+      d.hpTrail.snap(Math.max(0, Math.min(1, d.hp / d.maxHp)));
       d.ccEl.textContent = '';
       this.renderMarkPipsDom(d.pipsEl, '', 0);
       this.crowd.forget(d.id);
     }
+    this.damageNumbers.clear();
+    this.cameraRig.clear();
     this.camDist = this.cssW < this.cssH ? 19.0 : 13.5;
-    this.camera.fov = this.fovForAspect(this.cssW / this.cssH);
+    this.baseFov = this.fovForAspect(this.cssW / this.cssH);
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.updateCamera(true);
     this.emitHud();
@@ -2149,7 +2404,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.charm?.clear();
     this.heldStill = 0;
     this.attackAnim = 0;
-    this.hitStop = 0;
+    this.castRecoil = 0;
+    this.hitstop.clear();
+    this.inputBuffer.clear();
     this.clearAfterimages();
     for (const p of this.projectiles) {
       if (p.mesh) {
@@ -2189,13 +2446,28 @@ export class Practice3DScene implements PracticeSceneController {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (this.keyboard && e.code === KEYBOARD_BASIC_CODE) {
       this.attackHeld = true;
-      this.triggerBasicAttack();
+      // a press a moment before the beat still lands on it
+      if (!this.tryBasicAttack() && this.basicBusy() && !this.field?.locked) this.inputBuffer.push(BUFFERED_BASIC);
       return;
     }
     if (this.potions && e.code === COMBAT_KEYS.POTION_CODES[0]) return this.drinkPotion();
     const skillIdx = this.skillCodes.indexOf(e.code);
     if (skillIdx >= 0) this.pressSkill(skillIdx);
   };
+
+  /** A buffered press goes off on the first frame it can; one that is refused outright is dropped. */
+  private flushInputBuffer() {
+    const action = this.inputBuffer.peek();
+    if (action === null || this.inputPaused || this.field?.locked) return;
+    if (action === BUFFERED_BASIC) {
+      if (!this.basicBusy()) {
+        this.inputBuffer.clear();
+        this.tryBasicAttack();
+      }
+      return;
+    }
+    if (this.castSlot(Number(action.slice(BUFFERED_SLOT.length))) !== 'busy') this.inputBuffer.clear();
+  }
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
@@ -2211,6 +2483,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.virtualDir.x = 0;
     this.virtualDir.y = 0;
     this.attackHeld = false;
+    this.inputBuffer.clear();
     this.cancelAiming();
     if (this.heldSlot !== null) this.releaseHeldSkill(this.heldSlot);
     this.activePointers.clear();
@@ -2296,10 +2569,12 @@ export class Practice3DScene implements PracticeSceneController {
     this.lastTime = now;
     this.elapsed += dt;
 
-    const held = this.hitStop > 0;
-    this.hitStop = Math.max(0, this.hitStop - dt);
-    this.step(held ? dt * HIT_STOP_RATE : dt);
+    // a blow's hold is only in how things look (see SelectiveHitstop): the fight keeps real time
+    this.step(dt);
     this.render();
+    // holds run down only after they were drawn: a blow struck from a key press (between frames) or mid-step is
+    // shown for at least one frame, and a hold's length never depends on when in the frame its blow landed
+    this.hitstop.step(dt);
 
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -2311,9 +2586,14 @@ export class Practice3DScene implements PracticeSceneController {
     if (this.mealEnds && Date.now() >= this.mealEnds) this.endMeal();
     this.combo?.tick(dt);
     this.potions?.tick(dt);
-    this.attackAnim = Math.max(0, this.attackAnim - dt);
+    this.struck.length = 0;
+    const poseHeld = this.hitstop.attackerFrozen();
+    // the swing's pose waits out the hold; its timers do not
+    if (!poseHeld) this.attackAnim = Math.max(0, this.attackAnim - dt);
+    this.castRecoil = Math.max(0, this.castRecoil - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
-    this.screenShake = Math.max(0, this.screenShake - dt);
+    this.inputBuffer.step(dt);
+    this.flushInputBuffer();
     if (this.cutInTimer > 0) {
       this.cutInTimer = Math.max(0, this.cutInTimer - dt);
       if (this.cutInTimer <= 0) this.activeCutIn = null;
@@ -2375,7 +2655,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     // Player visual
-    this.animTimer += dt * (moving ? (isRunning ? 12.5 : 8) : 3);
+    if (!poseHeld) this.animTimer += dt * (moving ? (isRunning ? 12.5 : 8) : 3);
     const frame = Math.floor(this.animTimer);
     if (this.attackAnim > 0) this.playerMat.map = this.playerTextures[`attack_${frame % 2}`];
     else if (moving) this.playerMat.map = this.playerTextures[`walk_${frame % 4}`];
@@ -2385,11 +2665,18 @@ export class Practice3DScene implements PracticeSceneController {
     const up = this.archerMove?.height ?? 0;
     this.playerMesh.position.copy(pPos);
     this.playerMesh.position.y += up * WORLD_SCALE + (this.field?.down ? 0.25 : 0);
-    this.playerMesh.scale.x = this.facing;
+    // casting: a quick give, taller and narrower, leaning back from the spell
+    const give = this.castRecoil > 0 ? Math.sin(Math.PI * (1 - this.castRecoil / CAST_RECOIL.sec)) : 0;
+    const recoilY = 1 + CAST_RECOIL.stretch * give;
+    this.playerMesh.scale.set(this.facing * (1 - CAST_RECOIL.squash * give), recoilY, 1);
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.playerMat.color.setHex(this.field?.down ? 0x8c8c9c : this.hurtTimer > 0 ? 0xff8a8a : 0xffffff);
     // on the floor leaning back, in the air a little forward
-    const lean = this.field?.down ? DOWN_LEAN * this.facing : slide ? Math.sign(slide.x || this.facing) * (wasLeaping ? -LEAP_LEAN : SLIDE_LEAN) : 0;
+    const lean = this.field?.down
+      ? DOWN_LEAN * this.facing
+      : slide
+        ? Math.sign(slide.x || this.facing) * (wasLeaping ? -LEAP_LEAN : SLIDE_LEAN)
+        : this.facing * CAST_RECOIL.tilt * give;
     this.playerMesh.rotation.z += (lean - this.playerMesh.rotation.z) * Math.min(1, dt * 26);
     this.playerShadow.position.set(pPos.x, pPos.y + 0.02, pPos.z);
     const shade = 1 - Math.min(0.45, up / 200); // smaller the higher they are
@@ -2409,7 +2696,7 @@ export class Practice3DScene implements PracticeSceneController {
     const blow = this.field?.locked ? null : this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id) && !this.charm?.holds(id));
     if (blow) {
       const striker = this.dummies.find((d) => d.id === blow.id);
-      if (striker) striker.squashTimer = 0.14;
+      if (striker) this.recoil(striker, 0.14, 0, this.playerX - striker.x);
       if (blow.hit) this.takeEnemyHit(blow.id);
     }
     this.vfx3d.update(dt);
@@ -2466,7 +2753,7 @@ export class Practice3DScene implements PracticeSceneController {
         if (touches) {
           p.hitIds.add(d.id);
           if (p.rehitSec) p.nextHit.set(d.id, p.life - p.rehitSec);
-          this.applyDummyDamage(d, p.dmg, false);
+          this.applyDummyDamage(d, p.dmg, false, { ...p.feel, fromX: p.x, fromY: p.groundY, dir: aimOfFlight(p) });
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
           if (!p.pierce) {
             p.life = 0;
@@ -2495,6 +2782,7 @@ export class Practice3DScene implements PracticeSceneController {
       const anim = slide ? (wasLeaping ? 4 : 3) : this.attackAnim > 0 ? 2 : moving ? 1 : 0;
       this.field.step(dt, { x: this.playerX, y: this.playerY, facing: this.facing, anim, up, hp: this.hp / this.maxHp });
       this.field.dress(this.playerMesh, this.playerMat);
+      this.playerMesh.scale.y *= recoilY; // the field sets the height outright
       this.field.shade(this.playerMesh, this.playerMat.map!, 2.25);
     }
 
@@ -2504,22 +2792,18 @@ export class Practice3DScene implements PracticeSceneController {
         d.bodyRing.visible = this.showHitboxes;
         d.bodyRing.position.copy(this.toWorld(d.x, d.y, 0.09));
       }
-      const wasFlashing = d.hurtFlash > 0;
-      d.hurtFlash = Math.max(0, d.hurtFlash - dt);
-      if (wasFlashing !== (d.hurtFlash > 0)) {
-        if (d.flashTex) d.mat.map = d.hurtFlash > 0 ? d.flashTex : d.normalTex;
-        else d.mat.color.setScalar(d.hurtFlash > 0 ? 2.6 : 1);
+      this.poseDummy(d, dt);
+      const share = Math.max(0, Math.min(1, d.hp / d.maxHp));
+      if (share !== d.hpShown) {
+        d.hpFillEl.style.width = `${share * 100}%`;
+        d.hpShown = share;
       }
-      if (d.squashTimer > 0) {
-        d.squashTimer = Math.max(0, d.squashTimer - dt);
-        const t = d.squashTimer / 0.14;
-        d.mesh.scale.set(1 + 0.14 * t, 1 - 0.1 * t, 1);
-      } else {
-        d.mesh.scale.setScalar(this.field ? 1 + 0.023 * Math.sin(this.elapsed * 2 + d.homeX) : 1);
+      // the pale bar follows a loss a moment later; a refill or a correction up shows at once
+      const trail = d.hpTrailShown < 0 ? d.hpTrail.snap(share) : d.hpTrail.step(share, dt);
+      if (trail !== d.hpTrailShown) {
+        d.hpTrailEl.style.width = `${trail * 100}%`;
+        d.hpTrailShown = trail;
       }
-      this.field?.pose(d.id, d.mesh, d.mat);
-      this.field?.shade(d.mesh, d.normalTex, d.height);
-      d.hpFillEl.style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
       const mark = this.skillRt.primaryMarkOf(d.id);
       const stacks = mark?.stacks ?? 0;
       const markId = mark?.id ?? '';
@@ -2579,19 +2863,7 @@ export class Practice3DScene implements PracticeSceneController {
       }
     }
 
-    // Floating damage text
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = this.floatingTexts[i];
-      ft.life -= dt;
-      ft.wy += ft.vy * dt;
-      ft.vy *= 0.94;
-      ft.el.style.opacity = String(Math.min(1, (ft.life / ft.maxLife) * 1.4));
-      if (ft.life <= 0) {
-        ft.el.remove();
-        this.floatingTexts.splice(i, 1);
-      }
-    }
-
+    this.damageNumbers.update(dt);
     this.updateCamera(false, dt);
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= HUD_EMIT_SEC) {
@@ -2604,10 +2876,11 @@ export class Practice3DScene implements PracticeSceneController {
     if (this.field) {
       this.field.aimCamera(this.camera, dt, snap);
       this.camera.position.y += this.vfx3d.lift * CAM_LIFT.up;
-      if (this.screenShake > 0) {
-        this.camera.position.x += (Math.random() - 0.5) * 0.14;
-        this.camera.position.y += (Math.random() - 0.5) * 0.1;
-      }
+      // The boss's landing shakes the camera by itself (up to 0.28) and only while nobody can act: blows add
+      // nothing then, so the two never stack past it.
+      if (this.field.locked) this.cameraRig.clear();
+      this.cameraRig.sample(dt);
+      this.cameraRig.applyToCamera(this.camera, this.baseFov, 'lookAt');
       return;
     }
     const portrait = this.cssW < this.cssH;
@@ -2624,14 +2897,10 @@ export class Practice3DScene implements PracticeSceneController {
     const pitchRad = (pose.pitchDeg * Math.PI) / 180;
     const rise = this.vfx3d.lift * CAM_LIFT.up;
     const dist = pose.dist * (1 + this.vfx3d.lift * CAM_LIFT.back);
-    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * 0.14 : 0;
-    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * 0.1 : 0;
-    this.camera.position.set(
-      this.camFocusX + shakeX,
-      pose.lookY + rise + Math.sin(pitchRad) * dist + shakeY,
-      this.camFocusZ + Math.cos(pitchRad) * dist,
-    );
+    this.camera.position.set(this.camFocusX, pose.lookY + rise + Math.sin(pitchRad) * dist, this.camFocusZ + Math.cos(pitchRad) * dist);
     this.camera.lookAt(this.camFocusX, pose.lookY * 0.72 + rise, this.camFocusZ - 0.15);
+    this.cameraRig.sample(dt);
+    this.cameraRig.applyToCamera(this.camera, this.baseFov, 'lookAt');
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean } {
@@ -2670,15 +2939,10 @@ export class Practice3DScene implements PracticeSceneController {
     this.charm?.hang((x, y, z) => this.projectToScreen(x, y, z));
     this.field?.hang();
 
-    for (const ft of this.floatingTexts) {
-      const sp = this.projectToScreen(ft.wx, ft.wy, ft.wz);
-      ft.el.style.display = sp.visible ? 'block' : 'none';
-      if (sp.visible) {
-        ft.el.style.left = `${sp.x}px`;
-        ft.el.style.top = `${sp.y}px`;
-      }
-    }
+    this.damageNumbers.render(this.projectDamage);
   }
+
+  private readonly projectDamage = (x: number, y: number, z: number) => this.projectToScreen(x, y, z);
 
   private emitHud() {
     this.onHudUpdate({
@@ -2718,6 +2982,10 @@ export class Practice3DScene implements PracticeSceneController {
     this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerUp);
 
     this.aimGuide.dispose();
+    this.damageNumbers.dispose();
+    this.hitstop.clear();
+    this.cameraRig.clear();
+    this.inputBuffer.clear();
     this.skillRt.clear();
     this.vfx3d.dispose();
     this.shaders.dispose();

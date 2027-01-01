@@ -5,6 +5,7 @@ import { ROAD_BOTTOM_Y, ROAD_TOP_Y, telegraphSec } from '@moratorium/shared';
 import type { Fighter, HuntEngine, HuntView, LootShow, Mate, Projectile } from '../../hunt/huntEngine';
 import { audioManager } from '../audioManager';
 import { bakeAvatarCanvas } from '../avatarRenderer';
+import { CLASS_IMPACT, classifyHitTier, CombatCameraRig } from '../combatFeel';
 import { FieldShadows } from '../fieldShadows';
 import { FAST_FRAME_MS, graphicsPreset } from '../graphicsQuality';
 import { HuntControls, type DungeonHudSnapshot, type HuntScene, type LootNotification } from '../huntScene';
@@ -105,7 +106,12 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   private shownScrollX: number;
   private shownFightSec: number;
-  private shakeSec = 0;
+  /** Shakes and pushes on real time: the hunt's own hit-stop already holds the fight, the camera keeps moving. */
+  private readonly cameraRig = new CombatCameraRig();
+  /** `hit` plays the player's own impact by its weight, so the engine's plain hit sound stays quiet */
+  readonly soundsOwnHits = true;
+  /** the camera's own fov, before a blow narrows it for a moment */
+  private baseFov = WIDE.fov;
   private view = WIDE;
   private focusX: number;
   private time = 0;
@@ -211,6 +217,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   init() {
     this.started = true;
+    audioManager.warmCombat();
     this.fit();
     document.addEventListener('visibilitychange', this.onVisibility);
     this.onVisibility();
@@ -247,7 +254,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.camera.aspect = w / h;
     // Upright phones: wide enough for the player and what they fight, however tall that makes the view.
     const forWidth = this.view.width ? (Math.atan(this.view.width / 2 / this.view.dist / this.camera.aspect) * 360) / Math.PI : 0;
-    this.camera.fov = Math.min(68, Math.max(this.view.fov, forWidth));
+    this.baseFov = Math.min(68, Math.max(this.view.fov, forWidth));
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
@@ -261,7 +269,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
   /** Half the width seen at depth z. */
   private reach(z: number): number {
     const away = Math.max(1, this.view.dist - z);
-    return away * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect * 1.08;
+    // the camera's own fov: a blow's brief narrowing must not move the road's edges
+    return away * Math.tan((this.baseFov * Math.PI) / 360) * this.camera.aspect * 1.08;
   }
 
   /** A little ahead of the player, where the enemies come from. */
@@ -276,9 +285,10 @@ export class HuntRoadScene implements HuntView, HuntScene {
     const x = toX(this.engine.x);
     const room = Math.max(1, this.reach(toZ(this.engine.y)) / 1.08 - 1.4);
     this.focusX = Math.max(x - room, Math.min(x + room, this.focusX));
-    const jolt = () => (this.shakeSec > 0 ? (Math.random() - 0.5) * 0.12 : 0);
-    this.camera.position.set(this.focusX + jolt(), this.view.height + jolt(), this.view.dist);
+    this.camera.position.set(this.focusX, this.view.height, this.view.dist);
     this.camera.rotation.set((-this.view.tilt * Math.PI) / 180, 0, 0);
+    this.cameraRig.sample(dt);
+    this.cameraRig.applyToCamera(this.camera, this.baseFov, 'euler');
     this.camera.updateMatrixWorld();
   }
 
@@ -457,7 +467,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.vfx.syncProjectile(tag, x, y, groundY, vx, groundVy);
   }
 
-  hit(en: WorldEnemy, dmg: number, isCrit: boolean, isOwn: boolean) {
+  hit(en: WorldEnemy, dmg: number, isCrit: boolean, isOwn: boolean, heavy = false) {
     const v = this.enemies.get(en.id);
     if (v) {
       v.hurtFlash = 0.14;
@@ -465,19 +475,18 @@ export class HuntRoadScene implements HuntView, HuntScene {
     }
     const height = v?.height ?? 1.6;
     const [x, z] = [toX(en.x), toZ(en.y)];
+    const dirX = x - toX(this.engine.x);
     this.fx.spark(x, height * 0.5, z + 0.15, isCrit ? 0xfacc15 : 0xffffff, isOwn ? (isCrit ? 12 : 7) : 4);
-    this.overlay.say(
-      x + (Math.random() - 0.5) * 0.6,
-      height * 0.82,
-      z,
-      isCrit ? `CRIT ${dmg}!` : `${dmg}`,
-      // Others' numbers are paler than the player's own.
-      isOwn ? (isCrit ? '#FDE047' : '#FFFFFF') : isCrit ? '#E9CF86' : '#B9C6DA',
-    );
+    this.overlay.damage(x, height * 0.82, z, dmg, { crit: isCrit, own: isOwn, id: en.id, dirX });
+    // Only the player's own blows move this camera and sound their impact here.
+    if (!isOwn) return;
+    const tier = classifyHitTier({ heavy, isCrit });
+    this.cameraRig.addImpact(tier, dirX, z - toZ(this.engine.y));
+    audioManager.playCombatImpact(tier, { crit: isCrit, style: CLASS_IMPACT[this.engine.classId].style });
   }
 
   shake(sec: number) {
-    this.shakeSec = Math.max(this.shakeSec, sec);
+    this.cameraRig.addLegacyShake(sec);
   }
 
   allySkill(ally: Fighter, classId: StarterClassId, skill: ClassSkillDef) {
@@ -572,7 +581,6 @@ export class HuntRoadScene implements HuntView, HuntScene {
 
   private draw(dt: number, real: number) {
     const { engine, fx } = this;
-    this.shakeSec = Math.max(0, this.shakeSec - dt);
     const shift = this.moveRoad();
     fx.beginMarks();
     this.drawPeople(dt);
@@ -589,7 +597,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
     this.scenery.drawMirror(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.vfx.render(this.camera, this.scene);
-    this.drawOverlay(dt);
+    // numbers rise on real time, so they stay fluid through the hunt's hit-stop
+    this.drawOverlay(dt, real);
   }
 
   /** Everything lying on the road moves with it. */
@@ -624,7 +633,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
     }
   }
 
-  private drawOverlay(dt: number) {
+  private drawOverlay(dt: number, real: number) {
     const { engine, overlay } = this;
     overlay.begin();
     this.moveLoot(dt);
@@ -642,7 +651,7 @@ export class HuntRoadScene implements HuntView, HuntScene {
       const tag = engine.mates.length ? `${engine.seat + 1}P ${this.self.nickname}` : null;
       overlay.person(toX(engine.x), toZ(engine.y), PERSON_H, engine.hp / Math.max(1, engine.maxHp), engine.mp / Math.max(1, engine.maxMp), tag);
     }
-    overlay.drawTexts(dt, this.uiHidden);
+    overlay.drawTexts(real, this.uiHidden);
   }
 
   /** Bounces on the ground, then flies to the player, who already owns it. */

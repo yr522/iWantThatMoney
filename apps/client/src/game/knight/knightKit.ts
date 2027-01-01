@@ -1,6 +1,6 @@
 import { GROUND_DEPTH_RATIO, type ClassSkillDef, type GroundAim, type SkillHitbox25D, type SkillVfxId } from '@moratorium/shared';
 import { audioManager } from '../audioManager';
-import type { SkillHost, SkillRuntime, SkillTarget } from '../skillRuntime';
+import { inHitTag, type SkillHost, type SkillRuntime, type SkillTarget } from '../skillRuntime';
 import { DAWN_STAGE_NAME, DawnGauge, type DawnStage } from './dawnGauge';
 import {
   FIRST_LIGHT_HIT_SEC,
@@ -53,6 +53,8 @@ interface Strike {
   shake: number;
   hitStop: number;
   onLand?: (hit: SkillTarget[]) => void;
+  /** the cast it was swung in (`SkillHost.hitTag`) */
+  hitTag?: unknown;
 }
 
 interface Slide {
@@ -295,9 +297,12 @@ export class KnightKit {
   }
 
   private land(s: Strike, host: SkillHost) {
-    const hit = host.hitInHitbox25D
-      ? host.hitInHitbox25D(s.x, s.y, s.facing, s.box, s.dmg, s.heavy, s.aim)
-      : host.hitInRadius(s.x + (s.box.shape === 'ellipse' ? 0 : (s.facing * s.box.rangeX) / 2), s.y, s.box.shape === 'ellipse' ? s.box.rangeX : s.box.rangeX / 2, s.dmg, s.heavy);
+    let hit: SkillTarget[] = [];
+    inHitTag(host, s.hitTag, () => {
+      hit = host.hitInHitbox25D
+        ? host.hitInHitbox25D(s.x, s.y, s.facing, s.box, s.dmg, s.heavy, s.aim)
+        : host.hitInRadius(s.x + (s.box.shape === 'ellipse' ? 0 : (s.facing * s.box.rangeX) / 2), s.y, s.box.shape === 'ellipse' ? s.box.rangeX : s.box.rangeX / 2, s.dmg, s.heavy);
+    });
     if (hit.length > 0) {
       if (s.shake > 0) host.fx.shake(s.shake);
       if (s.hitStop > 0) this.hooks.hitStop(s.hitStop);
@@ -314,7 +319,7 @@ export class KnightKit {
     opts: Pick<Strike, 'heavy' | 'shake' | 'hitStop' | 'onLand'>,
   ) {
     const { x, y, facing, aim } = host.player();
-    this.strikes.push({ delay, x, y, facing, aim, box, dmg: Math.round(host.atk * powerMultiplier), ...opts });
+    this.strikes.push({ delay, x, y, facing, aim, box, dmg: Math.round(host.atk * powerMultiplier), hitTag: host.hitTag?.(), ...opts });
   }
 
   private charge(amount: number, host: SkillHost) {

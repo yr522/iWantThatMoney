@@ -5,14 +5,48 @@ import type { SkillMarkId } from '@moratorium/shared';
 const FONT = 'Pretendard, sans-serif';
 const INK = '#181622';
 const TEXT_SEC = 0.78;
+/** Hits on one enemy this close together are fanned out instead of stacked. */
+const STACK_SEC = 0.25;
+const FAN_X = [0, -22, 22, -40, 40, -12, 12, -32, 32];
+const FAN_Y = [0, -10, -16, -24, -28, -34, -38, -44, -48];
 
-interface FloatingText { x: number; y: number; z: number; text: string; color: string; size: number; life: number }
+/**
+ * `pop`: scale from, peak and settle of a damage number (none for plain text); it holds `hold` seconds, then rises
+ * `rise` css px on an easing arc while drifting `vx` px/s, with the fan offset of its burst.
+ */
+interface FloatingText {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+  pop: readonly [number, number, number] | null;
+  hold: number;
+  rise: number;
+  vx: number;
+  fanX: number;
+  fanY: number;
+  glow: string | null;
+}
+
+const easeOutQuad = (t: number) => 1 - (1 - t) * (1 - t);
+const easeOutBack = (t: number) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+function popScale(age: number, [from, peak, end]: readonly [number, number, number]): number {
+  if (age < 0.06) return from + (peak - from) * easeOutQuad(age / 0.06);
+  if (age < 0.18) return peak + (end - peak) * easeOutBack((age - 0.06) / 0.12);
+  return end;
+}
 
 export class HuntOverlay {
   readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d')!;
   private readonly at = new THREE.Vector3();
   private texts: FloatingText[] = [];
+  private readonly bursts = new Map<string, { at: number; count: number }>();
+  private clock = 0;
   private w = 1;
   private h = 1;
   private ratio = 1;
@@ -48,12 +82,17 @@ export class HuntOverlay {
     return true;
   }
 
-  private write(text: string, y: number, size: number, color: string, outline: number, weight = 800) {
+  private write(text: string, y: number, size: number, color: string, outline: number, weight = 800, glow: string | null = null) {
     const { ctx } = this;
     ctx.font = `${weight} ${size}px ${FONT}`;
     ctx.lineWidth = outline;
     ctx.strokeStyle = INK;
+    if (glow) {
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 8 * this.ratio;
+    }
     ctx.strokeText(text, 0, y);
+    if (glow) ctx.shadowBlur = 0;
     ctx.fillStyle = color;
     ctx.fillText(text, 0, y);
   }
@@ -127,10 +166,51 @@ export class HuntOverlay {
     ctx.fillText(name, 0, 14.5);
   }
 
-  say(x: number, y: number, z: number, text: string, color: string) {
+  private push(t: FloatingText) {
     // The oldest go first when a crowd is hit at once.
     if (this.texts.length >= 60) this.texts.shift();
-    this.texts.push({ x, y, z, text, color, size: text.startsWith('CRIT') ? 21 : 17, life: TEXT_SEC });
+    this.texts.push(t);
+  }
+
+  /** Plain text over the fight: it rises with the scene. */
+  say(x: number, y: number, z: number, text: string, color: string) {
+    this.push({ x, y, z, text, color, size: 17, life: TEXT_SEC, maxLife: TEXT_SEC, pop: null, hold: 0, rise: 0, vx: 0, fanX: 0, fanY: 0, glow: null });
+  }
+
+  /**
+   * A blow's number: it pops, holds a moment and rises on an arc, thrown a little the way the blow went; several on
+   * one enemy fan out. Critical hits are larger and golden; others' numbers are paler than the player's own.
+   */
+  damage(x: number, y: number, z: number, dmg: number, o: { crit: boolean; own: boolean; id: string; dirX: number }) {
+    const n = this.burstIndex(o.id);
+    const big = o.crit && o.own;
+    this.push({
+      x,
+      y,
+      z,
+      text: o.crit ? `${dmg}✦` : `${dmg}`,
+      color: o.own ? (o.crit ? '#FDE68A' : '#FFFFFF') : o.crit ? '#E9CF86' : '#B9C6DA',
+      size: big ? 23 : o.own ? 17 : 15,
+      life: big ? 0.95 : TEXT_SEC,
+      maxLife: big ? 0.95 : TEXT_SEC,
+      pop: big ? [0.6, 1.85, 1.15] : o.own ? [0.65, 1.45, 1] : [0.85, 1.1, 1],
+      hold: big ? 0.12 : 0.04,
+      rise: big ? 44 : 36,
+      vx: Math.sign(o.dirX) * (big ? 22 : 16) + (Math.random() - 0.5) * 14,
+      fanX: FAN_X[n % FAN_X.length],
+      fanY: FAN_Y[n % FAN_Y.length],
+      glow: big ? '#F59E0B' : null,
+    });
+  }
+
+  private burstIndex(id: string): number {
+    const b = this.bursts.get(id);
+    if (b && this.clock - b.at < STACK_SEC) {
+      b.at = this.clock;
+      return ++b.count;
+    }
+    this.bursts.set(id, { at: this.clock, count: 0 });
+    return 0;
   }
 
   /** Numbers stay over the ground they rose from. */
@@ -138,15 +218,27 @@ export class HuntOverlay {
     for (const t of this.texts) t.x += dx;
   }
 
+  /** `dt`: real time, so numbers keep moving while the hunt's hit-stop holds the fight. */
   drawTexts(dt: number, hidden: boolean) {
+    this.clock += dt;
+    const { ctx } = this;
     for (const t of this.texts) {
       t.life -= dt;
-      t.y += dt * 1.3;
+      if (!t.pop) t.y += dt * 1.3;
       if (hidden || t.life <= 0 || !this.goto(t.x, t.y, t.z)) continue;
-      this.ctx.globalAlpha = Math.min(1, (t.life / TEXT_SEC) * 1.6);
-      this.write(t.text, 0, t.size, t.color, 4, 900);
+      ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.6);
+      if (t.pop) {
+        const age = t.maxLife - t.life;
+        const flying = Math.max(0, age - t.hold);
+        const u = Math.min(1, flying / Math.max(0.05, t.maxLife - t.hold));
+        const k = popScale(age, t.pop);
+        ctx.translate(t.fanX + t.vx * flying, t.fanY - t.rise * (2 * u - u * u));
+        ctx.scale(k, k);
+      }
+      this.write(t.text, 0, t.size, t.color, 4, 900, t.glow);
     }
-    this.ctx.globalAlpha = 1;
+    ctx.globalAlpha = 1;
     this.texts = this.texts.filter((t) => t.life > 0);
+    if (this.bursts.size > 32) for (const [id, b] of this.bursts) if (this.clock - b.at >= STACK_SEC) this.bursts.delete(id);
   }
 }

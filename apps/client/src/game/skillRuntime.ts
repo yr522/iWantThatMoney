@@ -147,6 +147,13 @@ export interface SkillHost {
   /** reposition a (non-boss) target, e.g. pull */
   moveTarget(id: string, x: number, y: number): void;
   spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts): void;
+  /**
+   * What the cast under way is, as the host marks it (an ultimate, a combo's last swing). Hits that land later
+   * (queued pulses, shots, lobs, zones, delayed strikes) take it along and are dealt inside `withHitTag`, so they
+   * feel like the cast they came from. Hosts without them treat every hit alike.
+   */
+  hitTag?(): unknown;
+  withHitTag?(tag: unknown, run: () => void): void;
   fx: {
     ring(x: number, y: number, r: number, color: number): void;
     spark(x: number, y: number, color: number, n: number): void;
@@ -167,6 +174,12 @@ export interface SkillHost {
  * body radius, +36 / +20, exactly like every other AoE).
  */
 export const ZONE_Y_RATIO = 1 / 1.35;
+
+/** Deals a hit that lands later as part of the cast `tag` was taken from (see `SkillHost.hitTag`). */
+export function inHitTag(host: SkillHost, tag: unknown, run: () => void) {
+  if (tag === undefined || !host.withHitTag) run();
+  else host.withHitTag(tag, run);
+}
 /** zone heals are paid out in chunks of this many seconds' worth (one readable popup instead of per-frame "+1") */
 const ZONE_HEAL_FLUSH_SEC = 0.5;
 /** 나비 흩어짐: radius of the fragrance mist left at the origin */
@@ -209,6 +222,8 @@ export interface ActiveZone {
   /** purification burst multiplier fired when the zone expires (침묵의 성역) */
   expireMult?: number;
   vfxId?: SkillVfxId;
+  /** the cast that placed it (`SkillHost.hitTag`) */
+  hitTag?: unknown;
 }
 
 interface ChannelState {
@@ -222,6 +237,7 @@ interface ChannelState {
   color: number;
   extraMark?: SkillMarkApply;
   extraMarkStruck: Set<string>;
+  hitTag?: unknown;
 }
 
 /** One hit of a multi-hit hitbox skill, fixed to the ground where it was cast. */
@@ -243,6 +259,8 @@ interface HitboxPulse {
   hold?: boolean;
   /** targets already struck by this cast: first-hit effects (CC, mark, bloom, pull) resolve once per target */
   struck: Set<string>;
+  /** the cast it belongs to (`SkillHost.hitTag`) */
+  hitTag?: unknown;
 }
 
 /** Shared state across every shot of a single volley cast (하트 연사 multi-hit tracking). */
@@ -262,6 +280,7 @@ interface DelayedShot {
   color: number;
   index: number;
   volley: VolleyState;
+  hitTag?: unknown;
 }
 
 interface NextSkillBoostState {
@@ -283,6 +302,7 @@ interface PendingLob {
   crit: boolean;
   extraMark?: SkillMarkApply;
   variant: number;
+  hitTag?: unknown;
 }
 
 type PendingAction = HitboxPulse | DelayedShot | PendingLob;
@@ -294,6 +314,8 @@ export class SkillRuntime {
   readonly zones: ActiveZone[] = [];
   /** per-target marks (마녀 [향기]); scenes read it to draw pips */
   readonly marks = new SkillMarkTracker();
+  /** True while a ground zone's damage tick is being dealt: hosts may show it as damage over time. */
+  dotTick = false;
   private readonly pending: PendingAction[] = [];
   private zonesDrawn = false;
   private channel: ChannelState | null = null;
@@ -450,9 +472,9 @@ export class SkillRuntime {
   }
 
   // ---------- zones ----------
-  addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false, expireMult?: number, vfxId?: SkillVfxId) {
+  addZone(x: number, y: number, fx: SkillZoneFx, color: number, overlay = false, expireMult?: number, vfxId?: SkillVfxId, hitTag?: unknown) {
     const ticksLeft = fx.tickSec && fx.tickMult ? Math.round(fx.sec / fx.tickSec) : 0;
-    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, struck: 0, healed: 0, overlay, expireMult, vfxId });
+    this.zones.push({ x, y, remaining: fx.sec, fx, color, tickTimer: 0, ticksLeft, healAcc: 0, struck: 0, healed: 0, overlay, expireMult, vfxId, hitTag });
   }
 
   /** dungeon world conveyor: keep ground zones and pending ground hits glued to the road */
@@ -518,7 +540,7 @@ export class SkillRuntime {
   }
 
   // ---------- channel ----------
-  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean, boost?: { dmgMult: number; extraMark?: SkillMarkApply } | null, aim?: GroundAim) {
+  startChannel(def: ClassSkillDef, atk: number, forceCrit: boolean, boost?: { dmgMult: number; extraMark?: SkillMarkApply } | null, aim?: GroundAim, hitTag?: unknown) {
     const ch = def.fx?.channel;
     if (!ch || ch.hits <= 0) return;
     const mult = boost?.dmgMult ?? 1;
@@ -534,6 +556,7 @@ export class SkillRuntime {
       color: colorNum(def.color),
       extraMark: boost?.extraMark,
       extraMarkStruck: new Set(),
+      hitTag,
     };
   }
 
@@ -745,9 +768,11 @@ export class SkillRuntime {
       }
       due.sort((a, b) => a.delay - b.delay);
       for (const a of due) {
-        if (a.type === 'pulse') this.resolvePulse(a, host);
-        else if (a.type === 'lob') this.resolveLob(a, host);
-        else fireShot(a.def, host, this, a.dmg, a.color, a.index, a.volley);
+        inHitTag(host, a.hitTag, () => {
+          if (a.type === 'pulse') this.resolvePulse(a, host);
+          else if (a.type === 'lob') this.resolveLob(a, host);
+          else fireShot(a.def, host, this, a.dmg, a.color, a.index, a.volley);
+        });
       }
     }
 
@@ -762,18 +787,27 @@ export class SkillRuntime {
           z.tickTimer += z.fx.tickSec;
           z.ticksLeft -= 1;
           const tickDmg = Math.round(host.atk * z.fx.tickMult);
-          if (z.fx.markApply) {
-            // 2.5D zones (마녀 향기 웅덩이): the same ellipse in both scenes, body radius included
-            const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
-            for (const tg of hitHitbox(host, z.x, z.y, 1, box, tickDmg, false)) this.applyMark(tg, z.fx.markApply, host);
-          } else host.hitInRadius(z.x, z.y, z.fx.radius, tickDmg, false);
+          this.dotTick = true;
+          try {
+            inHitTag(host, z.hitTag, () => {
+              if (z.fx.markApply) {
+                // 2.5D zones (마녀 향기 웅덩이): the same ellipse in both scenes, body radius included
+                const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
+                for (const tg of hitHitbox(host, z.x, z.y, 1, box, tickDmg, false)) this.applyMark(tg, z.fx.markApply!, host);
+              } else host.hitInRadius(z.x, z.y, z.fx.radius, tickDmg, false);
+            });
+          } finally {
+            this.dotTick = false;
+          }
           host.fx.spark(z.x + (Math.random() - 0.5) * z.fx.radius, z.y - 20, z.color, 5);
         }
       }
       for (let s = z.fx.strikes?.[z.struck]; s && z.fx.sec - z.remaining >= s.at; s = z.fx.strikes?.[z.struck]) {
         z.struck += 1;
         const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
-        hitHitbox(host, z.x, z.y, 1, box, Math.round(host.atk * s.mult), !!s.shake);
+        const strikeDmg = Math.round(host.atk * s.mult);
+        const heavy = !!s.shake;
+        inHitTag(host, z.hitTag, () => hitHitbox(host, z.x, z.y, 1, box, strikeDmg, heavy));
         if (s.shake) {
           host.fx.shake(s.shake);
           audioManager.playMagic();
@@ -804,8 +838,9 @@ export class SkillRuntime {
         if (z.expireMult && z.expireMult > 0) {
           const box: SkillHitbox25D = { shape: 'ellipse', rangeX: z.fx.radius, halfZ: z.fx.radius * ZONE_Y_RATIO, offsetX: 0 };
           const burstDmg = Math.round(host.atk * z.expireMult);
-          const hits = hitHitbox(host, z.x, z.y, 1, box, burstDmg, true);
-          for (const tg of hits) this.detonateSpiritBrand(tg, host);
+          inHitTag(host, z.hitTag, () => {
+            for (const tg of hitHitbox(host, z.x, z.y, 1, box, burstDmg, true)) this.detonateSpiritBrand(tg, host);
+          });
           if (z.vfxId) host.fx.castVfx?.({ kind: 'impact', vfxId: z.vfxId, x: z.x, y: z.y });
           host.fx.ring(z.x, z.y - 20, z.fx.radius * 0.9, z.color);
           host.fx.text(z.x, z.y - 110, '정화 폭발!', SCRIPTURE_TEXT_COLOR);
@@ -823,25 +858,30 @@ export class SkillRuntime {
         const isFinal = ch.left === 0;
         const pl = host.player();
         this.forceCrit = ch.forceCrit;
-        if (ch.def.hitbox) {
-          const hits = hitHitbox(host, pl.x, pl.y, pl.facing, ch.def.hitbox, ch.dmgPerHit, isFinal, ch.aim);
-          for (const tg of hits) {
-            if (ch.extraMark && !ch.extraMarkStruck.has(tg.id)) {
-              ch.extraMarkStruck.add(tg.id);
-              this.applyMark(tg, ch.extraMark, host);
+        try {
+          inHitTag(host, ch.hitTag, () => {
+            if (ch.def.hitbox) {
+              const hits = hitHitbox(host, pl.x, pl.y, pl.facing, ch.def.hitbox, ch.dmgPerHit, isFinal, ch.aim);
+              for (const tg of hits) {
+                if (ch.extraMark && !ch.extraMarkStruck.has(tg.id)) {
+                  ch.extraMarkStruck.add(tg.id);
+                  this.applyMark(tg, ch.extraMark, host);
+                }
+                if (isFinal && ch.def.fx?.markBloom) {
+                  this.resolveBloom(tg, ch.def.fx.markBloom, host);
+                }
+              }
+              audioManager.playMagic();
+            } else {
+              const cx = pl.x + pl.facing * 62;
+              host.fx.crescent(cx, pl.y - 46, 96, 0xffffff, ch.color);
+              host.hitInRadius(cx, pl.y, ch.def.range, ch.dmgPerHit, isFinal);
+              audioManager.playSlash();
             }
-            if (isFinal && ch.def.fx?.markBloom) {
-              this.resolveBloom(tg, ch.def.fx.markBloom, host);
-            }
-          }
-          audioManager.playMagic();
-        } else {
-          const cx = pl.x + pl.facing * 62;
-          host.fx.crescent(cx, pl.y - 46, 96, 0xffffff, ch.color);
-          host.hitInRadius(cx, pl.y, ch.def.range, ch.dmgPerHit, isFinal);
-          audioManager.playSlash();
+          });
+        } finally {
+          this.forceCrit = false;
         }
-        this.forceCrit = false;
       }
       if (ch.left <= 0) this.channel = null;
     }
@@ -1021,6 +1061,7 @@ function castHitboxSkill(
     extraMark: boost?.extraMark,
     grantSpiritBrand,
     struck: new Set(),
+    hitTag: host.hitTag?.(),
   };
   if (start > 0) rt.queue({ ...base, delay: start });
   else rt.resolvePulse(base, host);
@@ -1131,7 +1172,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
             const per = pr.splitTotal ? splitDamage(dmg, count, i) : dmg;
             const delay = windup + i * stagger;
             if (delay === 0) fireShot(def, host, rt, per, color, i, volley);
-            else rt.queue({ type: 'shot', delay, def, dmg: per, color, index: i, volley });
+            else rt.queue({ type: 'shot', delay, def, dmg: per, color, index: i, volley, hitTag: host.hitTag?.() });
           }
           break;
         }
@@ -1194,6 +1235,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
             crit,
             extraMark: boost?.extraMark,
             variant,
+            hitTag: host.hitTag?.(),
           });
           break;
         }
@@ -1327,7 +1369,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
         break;
       }
       case 'channel': {
-        rt.startChannel(def, host.atk, crit, boost, aim);
+        rt.startChannel(def, host.atk, crit, boost, aim, host.hitTag?.());
         if (fx.vfxId && def.hitbox && fx.channel) {
           showVfx(host, {
             kind: 'cast',
@@ -1454,6 +1496,6 @@ function placeZoneAt(
       } } : {}),
       ...(variant !== undefined ? { variant } : {}),
     });
-  rt.addZone(clampedX, y, zone, color, shown, expireMult, vfxId);
+  rt.addZone(clampedX, y, zone, color, shown, expireMult, vfxId, host.hitTag?.());
   if (!shown) host.fx.ring(clampedX, y - 10, zone.radius * 0.9, color);
 }

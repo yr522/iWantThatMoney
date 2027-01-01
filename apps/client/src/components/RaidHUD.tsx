@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Clock, Flame, Image as ImageIcon, ImageOff, Keyboard, Mouse, Users } from 'lucide-react';
 import { DUNGEON_ZONES, POTION_COOLDOWN_SEC, RAID_BOSS_STAGE, RAID_STAGES, type CharacterProfile, type ChatMessage, type Seat } from '@moratorium/shared';
 import { raidPeople, type RaidOutcome, type RaidRun } from '../app/useRaid';
+import { HpTrailBar } from '../game/hpTrail';
 import { setCutInOn, useCutInOn } from '../game/combatPrefs';
 import { COMBAT_KEYS } from '../game/combatKeys';
 import { SEAT_ART, type CustomArt } from '../game/customArt';
@@ -35,6 +36,39 @@ interface Props {
 const BOSS_NAME = DUNGEON_ZONES.zone1_forest.bossTitle;
 const notice = 'glass glass-pill px-4 py-1.5 text-xs md:text-sm font-bold text-[#FFE07A] whitespace-nowrap tabular-nums';
 const round = 'glass h-9 md:h-10 px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap';
+
+/**
+ * The boss's bar: red for what is left, and a pale bar behind it that drains a moment after a loss (see `HpTrail`).
+ * A rise (a correction from the server) moves both at once, so a heal never shows a false gap.
+ */
+const BossHpBar: React.FC<{ left: number }> = ({ left }) => {
+  const trailEl = useRef<HTMLDivElement>(null);
+  const trail = useRef<HpTrailBar | null>(null);
+  const before = useRef(left);
+  const rising = left > before.current;
+  useEffect(() => {
+    before.current = left;
+  }, [left]);
+  useEffect(() => {
+    const bar = new HpTrailBar((share) => {
+      if (trailEl.current) trailEl.current.style.width = `${share * 100}%`;
+    }, before.current);
+    trail.current = bar;
+    return () => {
+      bar.dispose();
+      trail.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    trail.current?.set(left);
+  }, [left]);
+  return (
+    <>
+      <div ref={trailEl} className="capsule-fill boss-trail absolute inset-y-0 left-0" />
+      <div className="relative capsule-fill fill-boss" style={{ width: `${left * 100}%`, ...(rising && { transition: 'none' }) }} />
+    </>
+  );
+};
 
 /** 수동 던전 while it is played. */
 export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, says, art, chats, connected, outside, scene, onChat, onLeave }) => {
@@ -138,7 +172,7 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
                 <span className={`tabular-nums shrink-0 ml-2 ${boss.enraged ? 'text-[#FF8FA3]' : 'text-[#DCE3F5]'}`}>{boss.enraged ? '분노' : `${Math.ceil(boss.left * 100)}%`}</span>
               </div>
               <div className="relative capsule-track w-full h-3.5 md:h-4">
-                <div className="capsule-fill fill-boss" style={{ width: `${boss.left * 100}%` }} />
+                <BossHpBar left={boss.left} />
                 <div className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-white tabular-nums rpg-text-outline">
                   {Math.ceil(boss.hp).toLocaleString()} / {boss.maxHp.toLocaleString()}
                 </div>

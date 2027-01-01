@@ -154,11 +154,27 @@ body {
   font-size: 22px;
 }
 #boss div {
+  position: relative;
   height: 10px;
-  background: #bd4230;
+  background: #2b1816;
   border: 2px solid #422423;
   outline: 1px solid #e9bd8c;
   border-radius: 5px;
+  overflow: hidden;
+}
+#boss span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+}
+#boss .fill {
+  background: #bd4230;
+}
+/* what was just lost, draining after the red bar; moved by script (hpTrail.ts) */
+#boss .trail {
+  background: #f3cfa4;
 }
 #film {
   opacity: 0;

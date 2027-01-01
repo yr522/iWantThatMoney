@@ -4,6 +4,7 @@ import { Vector2 } from 'three';
 import { DUNGEON_ZONES, raidEnemyStats, type StarterClassId } from '@moratorium/shared';
 import { testProfile } from '../../app/testProfile';
 import { PracticeHUD } from '../../components/PracticeHUD';
+import { HpTrailBar } from '../hpTrail';
 import { Practice3DScene } from '../Practice3DScene';
 import type { PracticeHudSnapshot } from '../PracticeScene';
 import { stages } from './layout';
@@ -40,13 +41,25 @@ async function start() {
   const heard = new Set<() => void>();
   const profile = { ...testProfile(classId), level: data.refLevel };
   const world = $('world');
+  const bossFill = $('boss').querySelector<HTMLElement>('.fill')!;
+  const bossTrailEl = $('boss').querySelector<HTMLElement>('.trail')!;
+  // the pale bar drains a moment after a loss, and jumps up at once on a rise
+  const bossTrail = new HpTrailBar((share) => {
+    bossTrailEl.style.width = `${share * 100}%`;
+  });
+  let bossShown = -1;
   const scene = new Practice3DScene(
     world,
     profile,
     (next) => {
       snap = next;
       for (const tell of heard) tell();
-      $('boss').querySelector('div')!.style.width = `${(field.view.boss?.left ?? 0) * 100}%`;
+      const left = field.view.boss?.left ?? 0;
+      if (left !== bossShown) {
+        bossFill.style.width = `${left * 100}%`;
+        bossTrail.set(left);
+        bossShown = left;
+      }
       $('controls').textContent = next.keyboard ? '키보드' : '마우스';
     },
     field,

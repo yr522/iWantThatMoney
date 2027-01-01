@@ -243,7 +243,10 @@ export interface HuntView {
   afterimage(x: number, y: number): void;
   text(x: number, y: number, text: string, color: string): void;
   shake(sec: number): void;
-  hit(enemy: WorldEnemy, damage: number, crit: boolean, own: boolean): void;
+  /** `heavy`: the player's own heavy blow, for how hard it feels */
+  hit(enemy: WorldEnemy, damage: number, crit: boolean, own: boolean, heavy?: boolean): void;
+  /** True when `hit` sounds the player's own blows itself; the engine then plays no hit sound of its own for them. */
+  readonly soundsOwnHits?: boolean;
   loot(loot: LootShow): void;
   /** A skill of a companion or another player. What it does to the enemies is decided elsewhere. */
   allySkill(ally: Fighter, classId: StarterClassId, skill: ClassSkillDef): void;
@@ -1122,8 +1125,9 @@ export class HuntEngine implements Fighter {
     // Sanctuary ATK buff (player standing in zone) × stagger vulnerability (boss hit by 올려베기)
     const mods = this.skillRt.playerAtkMult(this.x, this.y) * this.skillRt.damageTakenMultOf(en.id);
     const dmg = Math.round(baseDmg * mods * (isCrit ? this.critDamageMult : 0.92 + Math.random() * 0.16));
-    audioManager.playHit();
-    this.view?.hit(en, dmg, isCrit, true);
+    // one owner for the sound of a blow: a view that sounds it by weight, else the plain hit sound
+    if (!this.view?.soundsOwnHits) audioManager.playHit();
+    this.view?.hit(en, dmg, isCrit, true, heavy);
     if (heavy && this.shakeCooldown <= 0) {
       this.view?.shake(0.14);
       this.shakeCooldown = 0.85;

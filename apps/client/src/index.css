@@ -243,6 +243,8 @@ button.rpg-frame-dark:active:not(:disabled) {
 .fill-mp   { background: var(--mp-b); }
 .fill-exp  { background: var(--exp-b); }
 .fill-boss { background: #F2496B; }
+/* what was just lost, draining after the red bar; its width is moved by script (hpTrail.ts), never by a transition */
+.capsule-fill.boss-trail { background: #FFD9C7; box-shadow: none; transition: none; }
 
 /* Floating glass action dock */
 .glass-dock {

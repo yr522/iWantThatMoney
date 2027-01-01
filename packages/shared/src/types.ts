@@ -405,6 +405,8 @@ export type SkillVfxId =
   | 'priest_scripture'
   | 'priest_holy_ground'
   | 'priest_soul_judgment'
+  | 'archer_slide'
+  | 'archer_leap'
   | 'knight_slash'
   | 'knight_first_light'
   | 'knight_parry'

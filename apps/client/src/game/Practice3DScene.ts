@@ -22,6 +22,7 @@ import { bakeAvatarCanvas } from './avatarRenderer';
 import { basicAttackDef } from './basicAttack';
 import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
+import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
@@ -85,12 +86,15 @@ const ENEMY_HIT_DAMAGE = 120;
 const HIT_STOP_RATE = 0.04;
 /** The knight leans back this far while sliding (radians). */
 const SLIDE_LEAN = 0.95;
+/** …and the archer this far forward while flying. */
+const LEAP_LEAN = 0.3;
 
 // Indexes 0..4 follow the loadout (slot 2 is the ultimate); 5 is the R key. Q and R are deliberately empty: the class's
 // first skill is the left click instead, and its movement skill sits on Space (slot 3).
 const PRACTICE_SKILL_CODES: readonly string[] = ['KeyQ', 'KeyE', 'KeyC', 'Space', 'KeyF', 'KeyR'];
 const PRACTICE_KEY_LABELS: readonly string[] = ['Q', 'E', 'C', 'Space', 'F', 'R'];
 const MOVE_SLOT = 3;
+const NO_HITBOX = { shape: 'box', rangeX: 0, halfZ: 0 } as const;
 const SWAP_SLOT = 4;
 /** Every skill is open in the practice room. */
 const PRACTICE_LEVEL = 99;
@@ -331,6 +335,8 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly host: SkillHost;
   /** 기사 only: combo, parry, slide and the 여명 gauge */
   private readonly knight: KnightKit | null;
+  /** 궁수 only: the slide and the leap on Space */
+  private readonly archerMove: ArcherMove | null;
   private enemyAttack!: PracticeEnemyAttack;
   private hitStop = 0;
   private hurtTimer = 0;
@@ -444,6 +450,7 @@ export class Practice3DScene implements PracticeSceneController {
             },
           })
         : null;
+    this.archerMove = profile.classId === 'archer' ? new ArcherMove() : null;
     this.basic = this.knight ? KNIGHT_BASIC : basicAttackDef(profile.classId);
     const mover = all.find((d) => d.kind === 'reposition' || d.kind === 'dash_stun') ?? null;
     const free = all.filter((d) => d.slotType === 'normal' && d !== all[0] && d !== mover);
@@ -457,7 +464,7 @@ export class Practice3DScene implements PracticeSceneController {
     const e = remakePracticeSlotSkill(profile.classId, 1) ?? legacyE;
     const legacyF = take(SWAP_SLOT);
     const f = remakePracticeSlotSkill(profile.classId, SWAP_SLOT) ?? legacyF;
-    this.skills = [q, e, ult, mover, f, remakePracticeSlotSkill(profile.classId, 5)];
+    this.skills = [q, e, ult, remakePracticeSlotSkill(profile.classId, MOVE_SLOT) ?? mover, f, remakePracticeSlotSkill(profile.classId, 5)];
     this.benched = free[0] ?? null;
     if (profile.classId === 'healer') {
       this.benched = null; // every key has its remade skill
@@ -613,8 +620,8 @@ export class Practice3DScene implements PracticeSceneController {
     this.vfx3d.setViewport(this.cssW, this.cssH);
     for (const { fx, hitbox } of this.skills.filter((s) => s !== null)) {
       const { vfxId, zone } = fx ?? {};
-      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture') && hitbox) {
-        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox, hits: 1, intervalSec: 0, color: 0 });
+      if ((vfxId === 'priest_spirit_rend' || vfxId === 'priest_scripture' || vfxId === 'archer_slide') && (hitbox || this.archerMove)) {
+        this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: hitbox ?? NO_HITBOX, hits: 1, intervalSec: 0, color: 0 });
       }
       if (!zone || (vfxId !== 'mage_rose_cathedral' && vfxId !== 'priest_soul_judgment' && vfxId !== 'priest_holy_ground')) continue;
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
@@ -1300,6 +1307,10 @@ export class Practice3DScene implements PracticeSceneController {
   public triggerSkill(index: number, held = false) {
     const picked = this.skills[index];
     if (!picked) return;
+    if (index === MOVE_SLOT && this.archerMove) {
+      this.moveArcher(this.archerMove);
+      return;
+    }
     if ((this.cooldowns[index] ?? 0) > 0) return;
     const def = this.knight?.current(picked) ?? picked;
     const blocked = this.knight?.blockedBy(def);
@@ -1354,6 +1365,47 @@ export class Practice3DScene implements PracticeSceneController {
     this.emitHud();
   }
 
+  /** 궁수: the slide, or within its moment the leap. */
+  private moveArcher(move: ArcherMove) {
+    if (move.leaping) return;
+    const leap = move.canLeap;
+    if (!leap && (this.cooldowns[MOVE_SLOT] > 0 || move.sliding)) return;
+    const def = leap ? ARCHER_LEAP : ARCHER_SLIDE;
+    this.updateAim();
+    if (leap) move.leap(this.lookDirection());
+    else {
+      move.slide(this.slideAim());
+      this.cooldowns[MOVE_SLOT] = this.noCooldown ? 0.15 : def.cooldownSec;
+    }
+    const invuln = def.fx?.move?.invulnSec;
+    if (invuln) this.host.addInvuln(invuln);
+    this.lastSkillName = def.name;
+    const from = { x: this.playerX, y: this.playerY };
+    this.vfx3d.cast(
+      {
+        kind: 'cast',
+        vfxId: def.fx!.vfxId!,
+        ...from,
+        facing: this.facing,
+        hitbox: NO_HITBOX,
+        hits: 1,
+        intervalSec: 0,
+        color: colorNum(def.color),
+        follow: () => ({ x: this.playerX - from.x, y: (this.playerY - from.y) * Z_STRETCH, up: move.height }),
+        stillHeld: () => (leap ? move.leaping : move.sliding || move.canLeap),
+      },
+      0,
+    );
+    this.emitHud();
+  }
+
+  /** The way the archer looks: at the mouse; on touch, the way they walk or face. */
+  private lookDirection(): { x: number; y: number } {
+    if (this.mouse) return this.aimDirection();
+    const { x, y } = this.movementInput();
+    return Math.hypot(x, y) > 0.08 ? this.slideAim() : { x: this.facing, y: 0 };
+  }
+
   /** Where a placed skill lands: at the mouse, no farther than its range; on touch, straight toward the target. */
   private placePoint(def: ClassSkillDef): { x: number; y: number } {
     const zone = def.fx?.zone;
@@ -1401,7 +1453,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** The class's first skill at an enemy, on the basic attack's cooldown. */
   private swingBasic(target: Dummy3D | null) {
-    if (this.basicCd > 0 || this.skillRt.isChanneling()) return;
+    if (this.basicCd > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping) return;
     if (this.knight) {
       this.swingCombo(this.knight, target);
       return;
@@ -1582,6 +1634,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.cutInTimer = 0;
     this.skillRt.clear();
     this.knight?.clear();
+    this.archerMove?.clear();
     this.enemyAttack.stop();
     this.hitStop = 0;
     this.hurtTimer = 0;
@@ -1764,8 +1817,11 @@ export class Practice3DScene implements PracticeSceneController {
 
     // Movement (rooted while channeling 피루엣 사격)
     let { x: mx, y: my } = this.movementInput();
-    const slide = this.knight?.slideStep(dt);
+    const wasLeaping = this.archerMove?.leaping ?? false;
+    const couldLeap = this.archerMove?.canLeap;
+    const slide = this.knight?.slideStep(dt) ?? this.archerMove?.step(dt);
     if (slide) this.moveBy(slide.x, slide.y);
+    if (this.archerMove?.canLeap !== couldLeap) this.emitHud();
     if (this.skillRt.isChanneling() || slide || this.knight?.isRooted) {
       mx = 0;
       my = 0;
@@ -1805,13 +1861,18 @@ export class Practice3DScene implements PracticeSceneController {
     else this.playerMat.map = this.playerTextures[`idle_${frame % 2}`];
     this.playerMat.opacity = this.invulnTimer > 0 ? 0.65 : 1;
     const pPos = combatToWorld(this.playerX, this.playerY, 0);
+    const up = this.archerMove?.height ?? 0;
     this.playerMesh.position.copy(pPos);
+    this.playerMesh.position.y += up * WORLD_SCALE;
     this.playerMesh.scale.x = this.facing;
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.playerMat.color.setHex(this.hurtTimer > 0 ? 0xff8a8a : 0xffffff);
-    const lean = slide ? Math.sign(slide.x || this.facing) * SLIDE_LEAN : 0;
+    // on the floor leaning back, in the air a little forward
+    const lean = slide ? Math.sign(slide.x || this.facing) * (wasLeaping ? -LEAP_LEAN : SLIDE_LEAN) : 0;
     this.playerMesh.rotation.z += (lean - this.playerMesh.rotation.z) * Math.min(1, dt * 26);
     this.playerShadow.position.set(pPos.x, 0.02, pPos.z);
+    const shade = 1 - Math.min(0.45, up / 200); // smaller the higher they are
+    this.playerShadow.scale.set(shade, 0.55 * shade, 1);
 
     // Subtle lantern breathing
     for (const l of this.lanterns) {
@@ -2032,7 +2093,7 @@ export class Practice3DScene implements PracticeSceneController {
     markFrame();
 
     // Update projected DOM overlays
-    const pp = this.projectToScreen(this.playerMesh.position.x, 2.38, this.playerMesh.position.z);
+    const pp = this.projectToScreen(this.playerMesh.position.x, this.playerMesh.position.y + 2.38, this.playerMesh.position.z);
     this.playerTagEl.style.display = pp.visible ? 'block' : 'none';
     if (pp.visible) {
       this.playerTagEl.style.left = `${pp.x}px`;
@@ -2061,10 +2122,10 @@ export class Practice3DScene implements PracticeSceneController {
   private emitHud() {
     this.onHudUpdate({
       className: this.profile.classId === 'healer' ? '성직자' : STARTER_CLASSES[this.profile.classId].name,
-      skillIds: this.skills.map((s) => s?.id ?? ''),
+      skillIds: this.skills.map((s, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? ARCHER_LEAP.id : (s?.id ?? ''))),
       keyLabels: PRACTICE_KEY_LABELS,
       benchName: this.benched?.name ?? null,
-      cooldowns: [...this.cooldowns],
+      cooldowns: this.cooldowns.map((cd, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? 0 : cd)),
       noCooldown: this.noCooldown,
       showHitboxes: this.showHitboxes,
       totalDamage: this.totalDamage,

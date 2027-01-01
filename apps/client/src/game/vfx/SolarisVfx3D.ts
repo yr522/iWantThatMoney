@@ -8,6 +8,7 @@ import { createMageEffect } from './mageVfx';
 import { createMageRoseEffect } from './mageRoseVfx';
 import { createMageStarEffect } from './mageStarVfx';
 import { createKnightEffect } from './knightVfx';
+import { createArcherEffect } from './archerVfx';
 
 /**
  * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
@@ -261,6 +262,7 @@ export class SolarisVfx3D {
       createMageStarEffect(localEv) ??
       createMageRoseEffect(localEv, wall) ??
       createKnightEffect(localEv) ??
+      createArcherEffect(localEv) ??
       createPriestEffect(localEv, this.ctx3D) ??
       createCupidEffect(localEv, this.ctx3D) ??
       createWitchEffect(localEv, this.ctx3D)

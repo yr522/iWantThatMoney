@@ -1,4 +1,5 @@
 import type { ClassSkillDef, StarterClassId } from '@moratorium/shared';
+import { ARCHER_LEAP, ARCHER_SLIDE } from './archer/archerMove';
 import { KNIGHT_SLOT_SKILLS } from './knight/knightSkills';
 
 /**
@@ -243,10 +244,11 @@ export const PRIEST_HOLY_GROUND_SKILL: ClassSkillDef = {
 const REMAKE_SKILLS_BY_CLASS: Partial<Record<StarterClassId, readonly ClassSkillDef[]>> = {
   mage: [MAGE_POTION_TOSS_SKILL, MAGE_STAR_SCRAWL_SKILL, MAGE_ROSE_CATHEDRAL_SKILL, MAGE_GIANT_BALL_SKILL],
   healer: [PRIEST_SPIRIT_REND_SKILL, PRIEST_PRAYER_SKILL, PRIEST_SOUL_JUDGMENT_SKILL, PRIEST_HOLY_GROUND_SKILL],
+  archer: [ARCHER_SLIDE, ARCHER_LEAP],
   knight: KNIGHT_SLOT_SKILLS.filter((s) => s !== null),
 };
 
-/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 4 = F, 5 = R). */
+/** Optional remake skill assigned to a 3D practice room slot (0 = Q, 1 = E, 2 = C ultimate, 3 = Space, 4 = F, 5 = R). */
 export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: number): ClassSkillDef | null {
   if (classId === 'mage' && slotIndex === 0) return MAGE_POTION_TOSS_SKILL;
   if (classId === 'mage' && slotIndex === 1) return MAGE_STAR_SCRAWL_SKILL;
@@ -256,6 +258,7 @@ export function remakePracticeSlotSkill(classId: StarterClassId, slotIndex: numb
   if (classId === 'healer' && slotIndex === 4) return PRIEST_PRAYER_SKILL;
   if (classId === 'healer' && slotIndex === 2) return PRIEST_SOUL_JUDGMENT_SKILL;
   if (classId === 'healer' && slotIndex === 5) return PRIEST_HOLY_GROUND_SKILL;
+  if (classId === 'archer' && slotIndex === 3) return ARCHER_SLIDE;
   if (classId === 'knight') return KNIGHT_SLOT_SKILLS[slotIndex] ?? null;
   return null;
 }

@@ -612,12 +612,11 @@ export class RestaurantScene extends KitchenScene {
     this.scene.add(table.group,this.serving,this.hearth);
     return table;
   }
-  /** The point under the pointer at the height the step is worked at. For the cheese it is measured on the grater. */
+  /** The point under the pointer at the height the step is worked at. */
   mealPoint(s:Cooking,x:number,y:number){
     this.aim(x,y);
     const grate=s.phase==='grate', high=grate?GRATER.y+.2+(this.table?.group.position.y??0):s.phase==='noodle'?.32:.82;
     const p=this.ray.ray.intersectPlane(new THREE.Plane(new V(0,1,0),-high),new V());
-    if(p&&grate)p.set(p.x/GRATER.size,0,(p.z-GRATER.z)/GRATER.size);
     return p;
   }
   render(s: Cooking, mode: 'menu'|'cook'|'done', time: number, dt: number) {
@@ -635,7 +634,7 @@ export class RestaurantScene extends KitchenScene {
       const table=this.table??this.layTable(), {group}=table;
       this.bench.visible=this.breadPlate.visible=this.soupPlate.visible=this.fishPlate.visible=false;
       if(this.hand)this.hand.visible=false;
-      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['pipe','decorate','spread','layer'].includes(s.phase)?SHOTS.top:prep,dt);
+      this.moveCamera(preview?menuView:roast?ovenView:!work||s.ready?served:s.phase==='noodle'?noodleView:s.slicingMeal||['pipe','decorate','spread','layer','grate'].includes(s.phase)?SHOTS.top:prep,dt);
       this.serving.position.x=preview&&!this.stacked.matches?-1.32:0;
       group.position.set(this.serving.position.x,landing?Math.max(0,1-this.shown*4)**2*1.7:0,roast?1.8*(1-(s.heating?Math.min(1,s.elapsed*2):0)):0);
       if(landing){

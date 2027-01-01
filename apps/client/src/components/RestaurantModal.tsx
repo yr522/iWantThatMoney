@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { BookOpen, Check, ChevronLeft } from 'lucide-react';
 import { FOOD_STACK, LIFE_MATERIALS, RESTAURANT_RECIPES, dishCost, fillPicks, type CharacterProfile, type IngredientPicks } from '@moratorium/shared';
 import { audioManager } from '../game/audioManager';
-import { Cooking, cookingHeat, directions, EGG_SEATS, GOLD, lengthwise, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
+import { Cooking, cookingHeat, directions, EGG_SEATS, GOLD, GRATER, lengthwise, STEPS, type Stroke, type DishId } from '../game/restaurantGame';
 import { RestaurantScene } from '../game/restaurantScene';
 import { DraggableModalShell } from './DraggableModalShell';
 import { DishIcon } from './DishIcon';
@@ -198,7 +198,8 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       const p=scene.mealPoint(s,e.clientX,e.clientY);
       if(!p)return;
       if(s.phase==='grate'){
-        if(start?.id===e.pointerId && s.holdCheese(p.x+shakerGrip.current.x,p.z+shakerGrip.current.y)) audioManager.play('stir',.55);
+        if(!start) s.moveGrater(p.x,p.z);
+        else if(start.id===e.pointerId && s.holdCheese(p.x/GRATER.size+shakerGrip.current.x,p.z/GRATER.size+shakerGrip.current.y)) audioManager.play('stir',.55);
         return;
       }
       // A mouse has already aimed when it is pressed; a finger aims while it is down.
@@ -265,8 +266,9 @@ export function RestaurantModal({ profile, onClose, mayCook, finish }: Props) {
       }
       if(s.tipping && Math.hypot(a.x+2.4,a.z)>1.4)return;
       if(s.phase==='grate'){
-        if(Math.hypot(a.x-s.cheese.x,a.z-s.cheese.z)>.62)return;
-        shakerGrip.current={x:s.cheese.x-a.x,y:s.cheese.z-a.z};
+        // The cheese is taken wherever the press was. A finger brings the grater along first.
+        if(e.pointerType!=='mouse')s.moveGrater(a.x,a.z,true);
+        shakerGrip.current={x:s.cheese.x-a.x/GRATER.size,y:s.cheese.z-a.z/GRATER.size};
       }
       s.cursor=a;
       if(!s.tipping&&s.phase!=='grate')s.guide={a,b:a};

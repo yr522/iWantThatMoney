@@ -104,10 +104,15 @@ export const GRILL = { lay: 1, flip: 0.95, lift: 0.9, rate: 0.16 } as const;
 /** Where the eggs lie beside the flour or the bowl, and seconds for one to rise over it. */
 export const EGG_SEATS = { egg: [{ x: 1.42, z: 0.5 }], eggs: [{ x: 1.62, z: 0.2 }, { x: 1.62, z: 0.8 }] } as const;
 const EGG_RISE = 0.45;
-/** The grater stays where it is. The face is half its rough side, in the grater's own units; cheese rubbed this far gives one pinch. */
-export const GRATER = { y: 1.38, z: -0.12, size: 1.2, face: { x: 0.44, z: 0.6 }, rub: 0.3, fall: 0.45 } as const;
-/** Places for pinches on a dish. There is no end to the cheese: once every place is taken, more falls onto the same heap. */
-export const PINCHES = 160;
+/**
+ * The grater follows the pointer over the dish, within an ellipse round `mid`, and holds still while the cheese is rubbed.
+ * The face is half its rough side, in the grater's own units; cheese rubbed this far gives one pinch.
+ */
+export const GRATER = { y: 1.18, mid: 0.3, range: { x: 0.8, z: 0.5 }, size: 1.2, face: { x: 0.44, z: 0.6 }, rub: 0.3, fall: 0.45 } as const;
+/** Most pinches a dish can show. There is no end to the cheese: where the heap is full, more falls onto what lies there. */
+export const PINCHES = 480;
+/** Cheese heaps up where it falls: so many pinches within this distance of each other, and no further out than `edge`. */
+const HEAP = { near: 0.18, full: 9, edge: 0.98 } as const;
 /** The cheese in the hand gets smaller over this many pinches, and then stays as it is. */
 export const WORN = 45;
 /** How far to either side the noodle knife goes; it always cuts the whole length. */
@@ -372,25 +377,52 @@ export class Cooking {
   grated = 0;
   /** 1 for a pinch that has just left the grater, 0 once it lies on the dish. */
   falling(pinch:number){return Math.max(0,1-(this.clock-(this.fell[pinch]??-1))/GRATER.fall)}
+  private readonly again = new Set<number>();
+  /** How many pinches lay under each one when it fell. */
+  readonly under:number[] = [];
   /** True once a second pinch has come down on this one. */
-  covered(pinch:number){return this.grated>PINCHES+pinch}
+  covered(pinch:number){return this.again.has(pinch)}
+  /** True while nothing is in the air. */
+  get settled(){return this.clock-this.lastFall>GRATER.fall}
+  private lastFall = -1;
+  /** Where the grater is, and where the pointer wants it. */
+  grater:Point = {x:0,z:GRATER.mid};
+  private wanted:Point = {x:0,z:GRATER.mid};
+  /** The grater and the cheese go after the pointer, but never leave the dish. `now` puts them there at once, for a finger. */
+  moveGrater(x:number,z:number,now=false){
+    if(this.phase!=='grate'||this.cheeseHeld)return;
+    const {mid,range}=GRATER, k=Math.max(1,Math.hypot(x/range.x,(z-mid)/range.z));
+    this.wanted={x:x/k,z:mid+(z-mid)/k};
+    if(now)this.grater={...this.wanted};
+  }
   /** Moves the cheese. True when some of it was grated off. */
   holdCheese(x:number,z:number){
     if(this.phase!=='grate'||this.locked)return false;
     const from=this.cheese, on=(p:Point)=>Math.abs(p.x)<=GRATER.face.x&&Math.abs(p.z)<=GRATER.face.z;
-    this.cheese={x:Math.max(-1.1,Math.min(1.1,x)),z:Math.max(-0.95,Math.min(0.95,z))};
+    this.cheese={x:Math.max(-0.5,Math.min(0.5,x)),z:Math.max(-0.68,Math.min(0.68,z))};
     if(this.cheeseHeld&&on(from)&&on(this.cheese))this.rubbed+=Math.hypot(this.cheese.x-from.x,this.cheese.z-from.z);
     this.cheeseHeld=true;
     let off=false;
     for(;this.rubbed>=GRATER.rub;this.rubbed-=GRATER.rub)off=this.pinch()||off;
     return off;
   }
-  /** One pinch of cheese. They land all over the dish, each where the last ones have not. */
+  /** One pinch of cheese. It comes down under the place where the cheese is rubbed, on top of what lies there. */
   private pinch(){
-    const pts=this.strokes.grate??=[], n=this.grated++%PINCHES;
-    const r=1.12*Math.sqrt((n*0.618+0.35)%1), at={x:Math.sin(n*2.4)*r,z:Math.cos(n*2.4)*r};
-    if(pts.length<PINCHES)pts.push({a:at,b:at});
-    this.fell[n]=this.clock;
+    const pts=this.strokes.grate??=[], n=this.grated++, {grater,cheese}=this, r=0.16*Math.sqrt((n*0.618+0.35)%1);
+    let x=grater.x+cheese.x*GRATER.size*0.5+Math.sin(n*2.4)*r, z=grater.z+cheese.z*GRATER.size*0.5+Math.cos(n*2.4)*r;
+    const k=Math.max(1,Math.hypot(x,z)/HEAP.edge);
+    x/=k; z/=k;
+    const far=pts.map(({b})=>Math.hypot(b.x-x,b.z-z)), near=pts.flatMap((_,i)=>far[i]<HEAP.near?[i]:[]);
+    let slot=pts.length;
+    if(near.length>=HEAP.full||slot>=PINCHES){
+      // A full heap keeps its shape: this one lands on the pinch that was left alone for longest.
+      slot=near.length?near.reduce((a,b)=>this.fell[b]<this.fell[a]?b:a):far.indexOf(Math.min(...far));
+      this.again.add(slot);
+    } else {
+      pts.push({a:{x,z},b:{x,z}});
+      this.under.push(near.length);
+    }
+    this.fell[slot]=this.lastFall=this.clock;
     this.count=this.grated;
     this.pulse=1;
     return true;
@@ -476,6 +508,8 @@ export class Cooking {
       if(this.raised)this.rising=Math.min(1,this.rising+seconds/EGG_RISE);
       if(this.phase==='grate'&&!this.cheeseHeld){
         // Let go beside the grater, it goes back onto it.
+        const go=Math.min(1,seconds*20), {grater,wanted}=this;
+        this.grater={x:grater.x+(wanted.x-grater.x)*go,z:grater.z+(wanted.z-grater.z)*go};
         const {face}=GRATER, k=Math.min(1,seconds*10), into=(v:number,most:number)=>v+(Math.max(-most,Math.min(most,v))-v)*k;
         this.cheese={x:into(this.cheese.x,face.x*0.6),z:into(this.cheese.z,face.z*0.7)};
       }

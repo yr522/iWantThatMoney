@@ -214,6 +214,9 @@ export const place = <T extends THREE.Object3D>(o: T, x: number, y: number, z: n
 /** Many of one small thing, laid out one by one. */
 export class Scatter {
   readonly mesh: THREE.InstancedMesh;
+  /** What was laid out last, for a user that skips laying out the same again. */
+  laid: unknown = null;
+  key = '';
   private readonly seat = new THREE.Object3D();
   private readonly tone = new THREE.Color();
   constructor(kit: MealKit, geometry: THREE.BufferGeometry, material: THREE.Material, most: number, shadow = true) {
@@ -251,25 +254,30 @@ export const basil = (t: number) => 0.33 * Math.sin(Math.PI * t ** 0.8) ** 0.8;
 /** A curled shred of cheese, one unit long. */
 export function shredShape() {
   const line = new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.05, 0.08], [0.15, 0.04, 0.06], [0.5, 0, -0.08]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-  return new THREE.TubeGeometry(line, 8, 0.1, 6).scale(1, 0.7, 1);
+  return new THREE.TubeGeometry(line, 6, 0.1, 5).scale(1, 0.7, 1);
 }
-/** Shreds in each pinch, and the most of them there can be: every place taken, and some still falling. */
+/** Shreds in each pinch, and the most of them there can be: and some falling again onto a full heap. */
 const EACH = 5;
 export const SHREDS = (PINCHES + 30) * EACH;
 /**
  * Grated cheese, pinch by pinch. Each shred has one place and one turn for good, however much follows. What falls on a
- * full dish lands exactly on what lies there, so the heap stays as it is.
+ * full heap lands exactly on what lies there, so the heap stays as it is.
  * `top` is the height it lies at, `reach` how far out cheese may land and `left` what has not melted or been stirred in.
  */
 export function grated(to: Scatter, s: Cooking, marks: readonly Stroke[], left: number, reach: number, top: (x: number, z: number) => number, size: readonly [number, number, number]) {
+  // Hundreds of shreds are laid out again only when something about them changes.
+  const key = [left, marks.length, s.grated].join();
+  if (s.settled && to.laid === marks && to.key === key) return;
+  to.laid = s.settled ? marks : null;
+  to.key = key;
   to.clear();
   if (left <= 0.02) return;
   marks.forEach(({ b }, i) => {
     const k = Math.max(1, Math.hypot(b.x, b.z) / reach), fall = s.falling(i);
     for (const up of fall && s.covered(i) ? [0, fall] : [fall]) for (let j = 0; j < EACH; j++) {
-      const r = (m: number) => hash2(i * 9 + j, m, 751) - 0.5, x = b.x / k + r(1) * 0.46, z = b.z / k + r(3) * 0.46;
-      // It leaves the grater in the middle and spreads as it falls.
-      to.put(x * (1 - 0.7 * up), top(x, z) + 0.05 * (r(2) + 0.5) + 0.0008 * i + up * (2 - up) * (GRATER.y - BOARD - 0.45), z * (1 - 0.7 * up), size, r(4) * 0.8 + up * 5, r(5) * TAU, r(6) * 0.8);
+      // It comes straight down and spreads a little as it falls.
+      const r = (m: number) => hash2(i * 9 + j, m, 751) - 0.5, wide = 0.36 * (1 - 0.5 * up), x = b.x / k + r(1) * wide, z = b.z / k + r(3) * wide;
+      to.put(x, top(x, z) + 0.05 * (r(2) + 0.5) + 0.018 * (s.under[i] ?? 0) + up * (2 - up) * (GRATER.y - BOARD - 0.4), z, size, r(4) * 0.8 + up * 5, r(5) * TAU, r(6) * 0.8);
     }
   });
 }

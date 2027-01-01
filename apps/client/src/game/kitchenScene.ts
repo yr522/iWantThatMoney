@@ -239,12 +239,12 @@ export abstract class KitchenScene {
     };
     add(new THREE.SphereGeometry(20, 32, 16), '#6b5444', 0.4, THREE.BackSide);
     // The window stands where a dish seen from the cook's side mirrors it; its bars keep the shine from being one flat patch.
-    for (const x of [-4.1, -2.1]) for (const y of [5.9, 8.2]) panel(1.75, 2, x, y, -7.5, '#fff6e6', 7);
+    for (const x of [-4.1, -2.1]) for (const y of [5.9, 8.4, 11.2]) panel(1.75, 2.1, x, y, -7.5, '#fff6e6', 7);
     panel(0.9, 7, 9, 5, -3, '#ffdcae', 5);
     panel(1.4, 7, -10, 5, 2, '#fff0da', 6);
     panel(12, 5, 0, 5, 12, '#ffeed6', 2);
     panel(5, 1, 1, 11, 4, '#fff4e2', 4);
-    const { texture } = pmrem.fromScene(room);
+    const { texture } = pmrem.fromScene(room, 0.02);
     for (const o of made) o.dispose();
     return texture;
   }
@@ -292,7 +292,7 @@ export abstract class KitchenScene {
       envMap: o.gloss === undefined ? this.env : this.shine, envMapIntensity: o.reflect ?? 0.35,
       transparent: o.transparent ?? false, alphaMap: o.alphaMap ?? null, opacity: o.opacity ?? 1, depthWrite: o.depthWrite ?? true,
     };
-    return this.own(o.gloss ? new THREE.MeshPhysicalMaterial({ ...look, clearcoat: o.gloss, clearcoatRoughness: 0.03 }) : new THREE.MeshStandardMaterial(look));
+    return this.own(o.gloss ? new THREE.MeshPhysicalMaterial({ ...look, clearcoat: o.gloss, clearcoatRoughness: 0.1 }) : new THREE.MeshStandardMaterial(look));
   }
 
   /** A turned shape from its outline: distance from the middle, height. */

@@ -180,8 +180,8 @@ export class MealTools {
       const yaw = turn > Math.PI / 2 ? turn - Math.PI : turn < -Math.PI / 2 ? turn + Math.PI : turn;
       place(tools.knife, x, BOARD + 0.95 - 0.86 * busy, z).rotation.set(0.1 * (1 - busy), yaw, 0, 'YXZ');
     } else if (tool === 'grater') {
-      // Only the cheese moves. It wears down to a handy piece and no further.
-      place(tools.grater, 0, GRATER.y, GRATER.z).rotation.set(0.3, 0, 0);
+      // It goes with the pointer and stands still while the cheese is rubbed. The cheese wears down to a handy piece and no further.
+      place(tools.grater, s.grater.x, GRATER.y, s.grater.z).rotation.set(0.3, 0, 0);
       const left = 1 - 0.5 * (1 - (1 - Math.min(1, s.count / WORN)) ** 2);
       place(this.cheese, s.cheese.x, 0.15, s.cheese.z).scale.set(0.7 + 0.3 * left, left, 0.7 + 0.3 * left);
     } else if (tool === 'spatula' || tool === 'turner') {

@@ -5,7 +5,7 @@ import {
   questsOfPeriod, rolloverQuestState, FIELD_MAPS, castSpot, rollFishingCatch, PRODUCE_PRICES,
   petFoodOf, rollGatherNodeDrops, FOOD_DEFS, INGREDIENT_GROUPS, LIFE_MATERIALS, FARM_CROPS,
 } from '@moratorium/shared';
-import { Cooking, cookingHeat, FEAST, GRATER, PINCHES, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
+import { Cooking, cookingHeat, FEAST, GRATER, POT_LIFT, type DishId, type Step } from '../src/game/restaurantGame.ts';
 
 test('KST rollover, active claims only, weekly continuity and stable player draws', () => {
   const now = Date.parse('2027-01-01T14:59:59Z');
@@ -172,13 +172,28 @@ test('the cheese never runs out, and what is grated never moves or disappears', 
       cook.tick(0.02);
       if (cook.count >= 20) first ||= JSON.stringify(cook.strokes.grate!.slice(0, 20));
     }
-    assert.ok(cook.count > PINCHES + 20, 'more comes off after every place is taken');
-    assert.equal(cook.strokes.grate!.length, PINCHES);
-    assert.ok(cook.covered(0));
+    assert.ok(cook.count > 1000);
+    assert.ok(cook.strokes.grate!.length < 200, 'a full heap stops growing');
     assert.equal(JSON.stringify(cook.strokes.grate!.slice(0, 20)), first);
     cook.release();
     wait(cook, 1);
-    assert.equal(cook.falling(PINCHES - 1), 0);
+    assert.ok(cook.settled);
     assert.ok(Math.abs(cook.cheese.z) <= GRATER.face.z);
   }
+});
+test('the grater follows the pointer inside the dish, holds still while rubbed, and cheese lands under it', () => {
+  const cook = upTo('food_pasta', 'grate');
+  cook.moveGrater(9, GRATER.mid);
+  wait(cook, 1);
+  assert.ok(Math.abs(cook.grater.x - GRATER.range.x) < 0.01);
+  const { x, z } = cook.grater;
+  cook.holdCheese(0, 0);
+  cook.moveGrater(-9, 0);
+  for (let n = 0; n < 30; n++) { cook.holdCheese(0, n % 2 ? 0.4 : -0.4); cook.tick(0.05); }
+  assert.deepEqual(cook.grater, { x, z });
+  assert.ok(cook.strokes.grate!.length > 5 && cook.strokes.grate!.every(({ b }) => b.x > 0.4));
+  cook.release();
+  cook.moveGrater(-9, 0);
+  wait(cook, 1);
+  assert.ok(cook.grater.x < -0.7);
 });

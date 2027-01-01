@@ -277,7 +277,8 @@ export const PracticeHUD: React.FC<Props> = ({
 
       {/* ================= BOTTOM-LEFT: ANALOG TOUCH JOYSTICK ================= */}
       <div className="pointer-events-none absolute left-3 md:left-6 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+0.5rem)] md:bottom-6 flex flex-col items-start gap-2 z-30">
-        {beside && <div className="pointer-events-auto mb-1">{beside}</div>}
+        <div className="flex flex-col short:flex-row items-start short:items-center gap-2">
+        {beside && <div className="pointer-events-auto max-md:mb-1">{beside}</div>}
         <button
           type="button"
           onClick={onFlipFacing}
@@ -287,6 +288,7 @@ export const PracticeHUD: React.FC<Props> = ({
           <ArrowLeftRight className="w-3.5 h-3.5" />
           <span>{hud.facing === 1 ? '우향' : '좌향'}</span>
         </button>
+        </div>
 
         <div
           ref={padRef}

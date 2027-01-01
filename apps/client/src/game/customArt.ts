@@ -25,7 +25,7 @@ export interface CustomArtSpec {
 export const CUSTOM_ART_SPECS: Record<CustomArtKind, CustomArtSpec> = {
   portrait: {
     label: '프사',
-    hint: '자동전투·레이드의 파티 초상화에 보입니다.',
+    hint: '자동전투·수동 던전의 파티 초상화에 보입니다.',
     // Party portrait card: 150×204.
     ratio: 25 / 34,
     outputWidth: CUSTOM_ART_SIZES.portrait.width,

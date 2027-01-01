@@ -110,7 +110,7 @@ export const RaidHUD: React.FC<Props> = ({ profile, run, snap, view, outcome, sa
         />
 
         {/* ---- Left: the party ---- */}
-        <div className="absolute left-2 md:left-4 top-[40%] -translate-y-1/2 short:top-[32%]! short:scale-[0.6] origin-left flex flex-col items-start gap-2.5 md:gap-3.5">
+        <div className="absolute left-2 md:left-4 top-[40%] max-md:top-[22%] -translate-y-1/2 short:top-[32%]! short:scale-[0.6] origin-left flex flex-col items-start gap-2.5 md:gap-3.5">
           {here.map((p) => {
             const seat = seats.find((s) => s.seat === p.seat);
             const hp = p.isSelf ? (view.down ? 0 : (snap.health?.hp ?? 0) / (snap.health?.maxHp ?? 1)) : (seat?.hp ?? 0);

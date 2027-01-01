@@ -25,12 +25,15 @@ export function glow() {
   ctx.fillRect(0, 0, 96, 96);
   return new T.CanvasTexture(c);
 }
+/** Where the haze begins and hides everything, seen from the usual distance. */
+export const FOG = [21, 58] as const;
+
 export async function woods(scene: T.Scene) {
   const { sin, cos, PI } = Math;
   let seed = 2155;
   const rand = () => (seed = Math.imul(seed, 16807) >>> 0) / 4294967296;
   scene.background = new T.Color('#c3e5cd');
-  scene.fog = new T.Fog('#94c3ae', 21, 58);
+  scene.fog = new T.Fog('#94c3ae', ...FOG);
   const sun = new T.DirectionalLight('#fff0ca', 2.1);
   sun.position.set(-7, 11, 6);
   scene.add(sun, new T.HemisphereLight('#f9ffed', '#799bb0', 1.65));

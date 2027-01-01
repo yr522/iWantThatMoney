@@ -14,7 +14,7 @@ import { stages, centre, width, elevation, smooth } from './layout';
 import type { RaidLink } from './raidLink';
 import { Telegraphs } from './telegraphs';
 import { VfxOut } from './vfxWire';
-import { woods, plane, picture, glow } from './woods';
+import { FOG, woods, plane, picture, glow } from './woods';
 
 /**
  * The forest trail as somewhere to fight: draws what the run says (RaidLink) and tells it what the player does. Who stands
@@ -624,12 +624,20 @@ export class RaidField implements CombatField {
           : 0;
     const arena = this.index === RAID_BOSS_STAGE;
     const x = raidMetres(this.me.x);
-    const look = arena ? clamp(93, x - 6, x + 7.8) : x + 4.7; // the player stays in the picture at either end
+    // an upright phone: farther away, but not so far that everybody gets tiny
+    const back = clamp(1.36 / camera.aspect, 1, 2.1);
+    const half = (arena ? 21 : 17) * back * Math.tan((this.fov * Math.PI) / 360) * camera.aspect;
+    // the player stays in the picture at either end
+    const look = arena ? clamp(93, x - Math.min(6, half * 0.55), x + Math.min(7.8, half * 0.65)) : x + Math.min(4.7, half * 0.44);
     this.focus += (look - this.focus) * (snap ? 1 : 1 - Math.exp(-dt * 5));
     const cx = this.focus + (this.bossAt.x - this.focus) * zoom;
     const cy = elevation(cx) + 1.15 + zoom * 0.62;
     const cz = centre(cx) * (1 - zoom) + this.bossAt.z * zoom;
-    const distance = ((arena ? 21 : 17) - zoom * 10) * Math.max(1, 1.36 / camera.aspect);
+    const near = (arena ? 21 : 17) - zoom * 10;
+    const distance = near * back;
+    const fog = this.scene.fog as T.Fog;
+    fog.near = FOG[0] + distance - near;
+    fog.far = FOG[1] + distance - near;
     const shake = slam > 0 && slam < 0.55 ? 0.28 * sin(slam * 44) * Math.exp(-6 * slam) : 0;
     camera.position.set(cx - zoom * 2, cy + distance * (0.48 - zoom * 0.32) + shake, cz + distance * 0.88);
     camera.lookAt(cx, cy + shake * 0.5, cz);

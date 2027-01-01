@@ -810,7 +810,7 @@ export const COOKING_RECIPES = [
     id: 'food_croissant',
     price: 100,
     name: '황금 크루아상',
-    description: '10분간 공격력 +15% 상승 (던전·보스 레이드 적용)',
+    description: '10분간 공격력 +15% 상승 (던전·수동 던전 적용)',
     wheatCost: 2,
     herbCost: 1,
     berryCost: 0,

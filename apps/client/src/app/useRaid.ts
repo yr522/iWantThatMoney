@@ -205,7 +205,7 @@ export function useRaid(
     });
     if (!wanted()) return field.scene.clear(), null;
     fieldRef.current = field;
-    const stats = computeCharacterStats(profile);
+    const stats = computeCharacterStats(profile, { includeBuff: true });
     const potions = new PotionController({
       level: profile.level,
       stock: () => profileRef.current?.potionStock ?? {},

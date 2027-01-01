@@ -50,6 +50,9 @@ export class LocalRaid implements RaidLink {
   }
 }
 
+/** Five seconds of news. */
+const MAX_TOLD = 50;
+
 /** The server's run; the messages wait here until the next picture. */
 export class NetRaid implements RaidLink {
   readonly follow = 13;
@@ -62,6 +65,7 @@ export class NetRaid implements RaidLink {
     // a tab in the background draws nothing for a while: only what is true now matters then
     if (state.full) this.told = [];
     this.told.push(state);
+    if (this.told.length > MAX_TOLD) this.told.shift();
   }
 
   take(): RaidState[] {

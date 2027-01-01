@@ -391,8 +391,8 @@ class TellingCrowd extends CrowdControl {
 }
 
 export class Practice3DScene implements PracticeSceneController {
-  private readonly atk: number;
-  private readonly maxHp: number;
+  private atk: number;
+  private maxHp: number;
   private readonly crowd = new TellingCrowd();
   private readonly skillRt = new SkillRuntime(this.crowd);
   private readonly host: SkillHost;
@@ -507,6 +507,9 @@ export class Practice3DScene implements PracticeSceneController {
   private hudEmitTimer = 0;
   private rafId = 0;
   private inputPaused = false;
+  /** What the gear adds, in a real field; blows on the practice floor are all alike. */
+  private crit: { chance: number; mult: number } | null = null;
+  private mealEnds = 0;
   private lastTime = 0;
   private elapsed = 0;
   private cssW = 1;
@@ -570,8 +573,12 @@ export class Practice3DScene implements PracticeSceneController {
       });
     }
     this.cooldowns = this.skills.map(() => 0);
-    const stats = computeCharacterStats(profile);
-    const real = field && !field.trial;
+    const real = Boolean(field && !field.trial);
+    const stats = computeCharacterStats(profile, { includeBuff: real });
+    if (real) {
+      this.crit = { chance: stats.critBonus, mult: stats.critDamageMult };
+      this.mealEnds = profile.activeBuff?.expiresAt ?? 0;
+    }
     this.atk = real ? stats.atk : Math.max(120, stats.atk);
     this.maxHp = real ? stats.maxHp : Math.max(1000, stats.maxHp);
     this.hp = this.maxHp;
@@ -864,6 +871,17 @@ export class Practice3DScene implements PracticeSceneController {
   public setInputPaused(paused: boolean) {
     this.inputPaused = paused;
     if (paused) this.releaseKeys();
+  }
+
+  private endMeal() {
+    const { atk, maxHp, critBonus, critDamageMult } = computeCharacterStats(this.profile);
+    this.mealEnds = 0;
+    this.crit = { chance: critBonus, mult: critDamageMult };
+    this.atk = atk;
+    this.maxHp = maxHp;
+    Object.assign(this.host, { atk, maxHp });
+    this.hp = Math.min(this.hp, maxHp);
+    this.potions?.configure({ maxHp });
   }
 
   public drinkPotion() {
@@ -1423,7 +1441,12 @@ export class Practice3DScene implements PracticeSceneController {
 
   private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean) {
     if (d.fallen) return;
-    const mult = this.skillRt.damageTakenMultOf(d.id) * this.skillRt.playerAtkMult(this.playerX, this.playerY);
+    const { crit } = this;
+    // the rule of the automatic dungeon
+    const isCrit = this.skillRt.forceCrit || (crit ? Math.random() < (heavy ? 0.35 : 0.22) + crit.chance + this.skillRt.bonusCritPct / 100
+      : heavy || Math.random() < this.skillRt.bonusCritPct / 100);
+    const mult = this.skillRt.damageTakenMultOf(d.id) * this.skillRt.playerAtkMult(this.playerX, this.playerY)
+      * (!crit ? 1 : isCrit ? crit.mult : 0.92 + Math.random() * 0.16);
     const dmg = Math.max(1, Math.round(rawDmg * mult));
     if (this.field) {
       // it falls once the field says so
@@ -1438,7 +1461,6 @@ export class Practice3DScene implements PracticeSceneController {
     this.totalDamage += dmg;
 
     const jitterX = (Math.random() - 0.5) * 32;
-    const isCrit = this.skillRt.forceCrit || heavy || (this.skillRt.bonusCritPct > 0 && Math.random() < this.skillRt.bonusCritPct / 100);
     this.spawnFloating(
       d.x + jitterX,
       d.y,
@@ -2332,6 +2354,7 @@ export class Practice3DScene implements PracticeSceneController {
     const cdStep = dt * this.skillRt.cdHasteMult();
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
+    if (this.mealEnds && Date.now() >= this.mealEnds) this.endMeal();
     this.combo?.tick(dt);
     this.potions?.tick(dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);

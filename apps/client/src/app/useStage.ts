@@ -41,7 +41,7 @@ export function useStage(screen: ScreenMode, { outerShellRef, stageFrameRef }: S
     const policy =
       screen === 'boss'
         ? VIEWPORT_POLICIES.boss
-        : screen === 'dungeon' || screen === 'practice'
+        : screen === 'dungeon' || screen === 'raid' || screen === 'practice'
           ? VIEWPORT_POLICIES.dungeon
           : VIEWPORT_POLICIES.plaza;
 

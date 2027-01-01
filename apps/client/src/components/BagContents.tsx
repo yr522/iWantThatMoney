@@ -172,7 +172,7 @@ export function BagContents({ section, profile, clearTick = 0, onSellProduce,onE
           </div>
           {section==='재료' && PRODUCE_PRICES[item.key as LifeMaterialId] &&
             <button className="ui-btn-sub h-9 px-3" onClick={()=>onSellProduce(item.key as LifeMaterialId)}>1개 판매 · {PRODUCE_PRICES[item.key as LifeMaterialId]}G</button>}
-          {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전과 레이드에서 사용합니다.</p>}
+          {item.kind === '물약' && <p className="text-[11px] text-ui-text-3">던전에서 사용합니다.</p>}
           {item.kind === '요리' && <MealControls key={item.key} entry={item} active={active} remaining={remaining} onEat={onEat} />}
         </>}
         actions={c ? <>

@@ -7,6 +7,7 @@ import { createPriestEffect } from './priestVfx';
 import { createMageEffect } from './mageVfx';
 import { createMageRoseEffect } from './mageRoseVfx';
 import { createMageStarEffect } from './mageStarVfx';
+import { createSeekerEffect } from './mageSeekerVfx';
 import { createKnightEffect } from './knightVfx';
 import { createArcherEffect } from './archerVfx';
 
@@ -261,10 +262,11 @@ export class SolarisVfx3D {
     return (
       createMageEffect(localEv, this.ctx3D) ??
       createMageStarEffect(localEv) ??
+      createSeekerEffect(localEv, this.ctx3D) ??
       createMageRoseEffect(localEv, wall) ??
       createKnightEffect(localEv, wall) ??
       createArcherEffect(localEv) ??
-      createPriestEffect(localEv, this.ctx3D, front) ??
+      createPriestEffect(localEv, this.ctx3D, front, -wall) ??
       createCupidEffect(localEv, this.ctx3D) ??
       createWitchEffect(localEv, this.ctx3D)
     );

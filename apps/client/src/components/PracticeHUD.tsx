@@ -21,6 +21,17 @@ import { DawnOrb } from './DawnOrb';
 import { PriestScaleGauge } from './PriestScaleGauge';
 import { KNIGHT_HORIZON } from '../game/knight/knightSkills';
 
+/** What is left of a wait, drawn over a round button. */
+const CooldownCover: React.FC<{ left: number; of: number }> = ({ left, of }) =>
+  left > 0 ? (
+    <span
+      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums"
+      style={{ background: `conic-gradient(rgba(6,10,24,0.84) ${Math.min(1, left / of) * 360}deg, rgba(6,10,24,0.4) 0deg)` }}
+    >
+      {left.toFixed(1)}
+    </span>
+  ) : null;
+
 interface Props {
   profile: CharacterProfile;
   hud: PracticeHudSnapshot;
@@ -328,8 +339,9 @@ export const PracticeHUD: React.FC<Props> = ({
                   <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 h-4 min-w-4 px-0.5 rounded bg-[#F4F1EA] text-[#1E1E1E] text-[9px] font-black flex items-center justify-center shadow">
                     Z
                   </span>
-                  <button type="button" onClick={onBasicAttack} className="glass-circle w-[52px] h-[52px] sm:w-14 sm:h-14 text-[9.5px] font-extrabold text-[#FBF5EE] cursor-pointer active:scale-95">
-                    공격
+                  <button type="button" onClick={onBasicAttack} className="glass-circle relative overflow-hidden w-[52px] h-[52px] sm:w-14 sm:h-14 text-[9.5px] font-extrabold text-[#FBF5EE] cursor-pointer active:scale-95">
+                    <span className={hud.basicWait?.left ? 'opacity-20' : ''}>공격</span>
+                    {hud.basicWait && <CooldownCover {...hud.basicWait} />}
                   </button>
                 </div>
               );
@@ -349,7 +361,6 @@ export const PracticeHUD: React.FC<Props> = ({
             }
             const cd = hud.cooldowns[idx] ?? 0;
             const maxCd = hud.noCooldown ? 0.15 : Math.max(0.1, practiceCooldownSec(sk));
-            const ratio = cd > 0 ? Math.min(1, cd / maxCd) : 0;
             // 지평선 가르기 needs at least 월야
             const isReady = cd <= 0 && !(hud.dawn?.stage === 0 && sk.id === KNIGHT_HORIZON.id);
             const isUlt = sk.slotType === 'ultimate';
@@ -384,16 +395,7 @@ export const PracticeHUD: React.FC<Props> = ({
                   <span className="text-[9.5px] font-extrabold leading-tight text-center mt-0.5 px-0.5 break-keep line-clamp-2">
                     {shortSkillName(sk.name)}
                   </span>
-                  {cd > 0 && (
-                    <span
-                      className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-[#EADFC6] tabular-nums"
-                      style={{
-                        background: `conic-gradient(rgba(6,10,24,0.84) ${ratio * 360}deg, rgba(6,10,24,0.4) 0deg)`,
-                      }}
-                    >
-                      {cd.toFixed(1)}
-                    </span>
-                  )}
+                  <CooldownCover left={cd} of={maxCd} />
                 </button>
               </div>
             );

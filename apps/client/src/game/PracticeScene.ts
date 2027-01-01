@@ -53,6 +53,8 @@ export interface PracticeHudSnapshot {
   className: string;
   skillIds: string[];
   cooldowns: number[];
+  /** 3D room: seconds until the next basic attack, and how many there were after the last one */
+  basicWait?: { left: number; of: number };
   noCooldown: boolean;
   showHitboxes: boolean;
   totalDamage: number;

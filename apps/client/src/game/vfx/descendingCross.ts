@@ -10,7 +10,7 @@ const ease = (v: number) => 1 - (1 - unit(v)) ** 3;
 
 // Four flared arms with a central point and two small shoulders on each finial.
 // The origin is the crossing of the arms, 100 units above the bottom tip.
-function reliquary() {
+export function reliquary() {
   const outline = new THREE.Shape();
   outline.moveTo(-6, 6);
   for (let i = 0; i < 4; i++) {

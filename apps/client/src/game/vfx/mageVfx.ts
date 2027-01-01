@@ -424,7 +424,7 @@ export function makeBillboard(
   return m;
 }
 
-function makeStarParticle(
+export function makeStarParticle(
   parent: THREE.Object3D,
   size: number,
   colorHex: number,
@@ -447,7 +447,8 @@ function makeStarParticle(
  * - 중력 영향 없는 직선 비행, 완벽한 3D 구체 + 영롱한 수정구슬 내부 + 일렁이며 반짝이는 테두리.
  */
 /** `size`: 1 = the basic attack; the giant one floats slowly, so it trails less and swells before it bursts. */
-function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size = 1): VfxEffect {
+/** `tail`: false for a ball that does not fly straight and brings a tail of its own */
+export function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size = 1, tail = true): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, -ev.y, 0);
   const dir = Math.sign(ev.vx) || 1;
@@ -526,17 +527,18 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size 
   if (dir < 0) wake.scale.x = -1;
   wake.renderOrder = 2;
   wake.frustumCulled = false;
+  wake.visible = tail;
   orbGroup.add(wake);
 
   // L4b: 6 delicate 4-color sharp cross-star sparkles shedding softly behind the Magic Ball
-  const wakeStars = [
+  const wakeStars = (tail ? [
     { dist: 19, yOff: 6.5, size: 11.5, color: SPARKLE_PALETTE[0], phase: 0.2 },
     { dist: 28, yOff: -7.5, size: 10.0, color: SPARKLE_PALETTE[2], phase: 1.5 },
     { dist: 38, yOff: 4.5, size: 9.0, color: SPARKLE_PALETTE[1], phase: 2.9 },
     { dist: 47, yOff: -5.0, size: 8.5, color: SPARKLE_PALETTE[3], phase: 4.1 },
     { dist: 56, yOff: 3.0, size: 7.0, color: SPARKLE_PALETTE[0], phase: 5.3 },
     { dist: 24, yOff: -1.5, size: 8.0, color: SPARKLE_PALETTE[3], phase: 3.6 },
-  ].map((s) => ({
+  ] : []).map((s) => ({
     ...s,
     mesh: makeStarParticle(orbGroup, s.size, s.color, s.phase, { order: 5, viewZ: 3 }),
   }));
@@ -601,7 +603,7 @@ function magicBallShot(ev: Extract<SkillVfxEvent, { kind: 'projectile' }>, size 
  * 최대 사거리 도달(적 미적중) 시 소멸 이펙트:
  * 구체가 톡 터지며 작고 소수의 날카로운 4각 십자 별(흰색·노란색·연보라·연한 하늘색)로 흩어짐.
  */
-function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: VfxContext): VfxEffect {
+export function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   root.position.set(ev.x, ctx.is3D ? 0 : -ev.y, 0);
   const duration = 0.48;
@@ -686,7 +688,7 @@ function magicBallExpire(ev: Extract<SkillVfxEvent, { kind: 'expire' }>, ctx: Vf
  * 별무리 같은 반짝이는 파티클이 뭉쳐서 뭉게뭉게 피어오르는 마법 폭발.
  * 비-무작위 조형 클러스터(6개 성운 뭉게구름 + 22개 다층 4각 십자 별 + 다크 백킹 + 코어 플레어 + 충격파 링).
  */
-function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
+export function magicBallImpact(ev: Extract<SkillVfxEvent, { kind: 'impact' }>, ctx: VfxContext): VfxEffect {
   const root = new THREE.Group();
   // Anchor at enemy torso height (matching Magic Ball flight height ~50px), slightly forward in 3D so cluster pops cleanly
   root.position.set(ev.x, ctx.is3D ? 50 : -(ev.y - 50), ctx.is3D ? 10 : 0);

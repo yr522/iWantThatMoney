@@ -13,6 +13,7 @@ import {
   KNIGHT_GAUGE_GAIN,
   KNIGHT_HORIZON,
   KNIGHT_PARRY,
+  KNIGHT_PARRY_REFUND_SEC,
   KNIGHT_PARRY_WINDOW_SEC,
   KNIGHT_SLIDE,
   KNIGHT_SLIDE_SEC,
@@ -31,6 +32,8 @@ export interface KnightHooks {
   hitStop(sec: number): void;
   /** 해돋이 makes 지평선 가르기 ready again */
   refreshHorizon(): void;
+  /** a parry that worked brings the next one closer */
+  hastenParry(sec: number): void;
 }
 
 const PARRY_SAFE_SEC = 0.4;
@@ -257,6 +260,8 @@ export class KnightKit {
       rt.applyCc(attacker, KNIGHT_PARRY.fx!.cc!, host);
     }
     this.charge(KNIGHT_GAUGE_GAIN.parry, host);
+    // the shield is already down again, so one cast gives this once
+    this.hooks.hastenParry(KNIGHT_PARRY_REFUND_SEC);
     this.hooks.hitStop(0.12);
     return true;
   }

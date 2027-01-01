@@ -64,11 +64,13 @@ export const KNIGHT_FIRST_LIGHT: ClassSkillDef = {
 /** How long the shield is up; a hit in that time is parried. */
 export const KNIGHT_PARRY_WINDOW_SEC = 0.5;
 export const KNIGHT_PARRY_STUN_SEC = 1.2;
+/** A parry that worked takes this much off its own cooldown, once per cast. */
+export const KNIGHT_PARRY_REFUND_SEC = 8;
 
 export const KNIGHT_PARRY: ClassSkillDef = {
   id: 'knight_parry',
   name: '패링',
-  description: '0.5초간 방패를 세웁니다. 그 사이 들어온 공격을 튕겨내 피해를 받지 않고, 공격한 적에게 ×2.4 피해와 기절 1.2초를 줍니다. 성공하면 여명 게이지가 크게 찹니다.',
+  description: '0.5초간 방패를 세웁니다. 그 사이 들어온 공격을 튕겨내 피해를 받지 않고, 공격한 적에게 ×2.4 피해와 기절 1.2초를 줍니다. 성공하면 여명 게이지가 크게 차고 패링의 재사용 대기시간이 8초 줄어듭니다.',
   mpCost: 10,
   cooldownSec: 25,
   powerMultiplier: 2.4,

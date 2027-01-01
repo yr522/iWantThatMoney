@@ -112,6 +112,13 @@ function volleyLook(index: number): LaunchLook {
   };
 }
 
+/** The last of the combo: the first arrow leaves like any other, the second right on its heels with one circle of its own. */
+function doubleLook(index: number): LaunchLook {
+  if (index === 0) return SHOT;
+  const release = 0.03;
+  return { glow: DAWN, release, rings: circles(release, 0.8).slice(0, 1), streaks: [...lines(5, 0), flare(release)], arrow: 1, flash: 0.8, height: HEIGHT - 10 };
+}
+
 export function launch(ev: Ev<'cast'>, look: LaunchLook): VfxEffect {
   const { glow, release } = look;
   const height = look.height ?? HEIGHT;
@@ -285,11 +292,12 @@ export function burst(ev: Ev<'impact'> | Ev<'expire'>, glow: Glow = DAWN, scale 
   };
 }
 
-/** The basic attack, and the five arrows of E. */
+/** The basic attack, the two arrows that end its combo, and the five arrows of E. */
 export function createArcherShot(ev: SkillVfxEvent): VfxEffect | null {
   const volley = 'vfxId' in ev && ev.vfxId === 'archer_volley';
   switch (ev.kind) {
     case 'cast':
+      if (ev.vfxId === 'archer_double') return launch(ev, doubleLook(ev.variant ?? 0));
       return launch(ev, volley ? volleyLook(ev.variant ?? 0) : SHOT);
     case 'projectile':
       return arrow(ev, DAWN, volley ? 0.85 : 1);

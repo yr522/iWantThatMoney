@@ -392,6 +392,7 @@ export interface SkillFx {
 /** Overlay effect (apps/client/src/game/vfx). Purely visual: combat is identical without it. */
 export type SkillVfxId =
   | 'mage_magic_ball'
+  | 'mage_seeker_ball'
   | 'mage_potion_toss'
   | 'mage_star_scrawl'
   | 'mage_giant_ball'
@@ -409,6 +410,7 @@ export type SkillVfxId =
   | 'cupid_ribbon_wrap'
   | 'cupid_pirouette'
   | 'priest_cross'
+  | 'priest_cross_swing'
   | 'priest_verse'
   | 'priest_grasp'
   | 'priest_spirit_rend'
@@ -422,6 +424,7 @@ export type SkillVfxId =
   | 'priest_soul_judgment'
   | 'priest_light_step'
   | 'archer_shot'
+  | 'archer_double'
   | 'archer_volley'
   | 'archer_charm'
   | 'archer_rain'

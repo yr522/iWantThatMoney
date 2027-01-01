@@ -1,4 +1,4 @@
-import { CROSS_IMPACT_SEC } from './basicAttack';
+import { CROSS_IMPACT_SEC, isPriestBasic } from './basicAttack';
 import { weakestMember, type PartyMember } from './priest/party';
 import { PRIEST_SCALE_RULES, type PriestScale } from './priest/priestScale';
 import type * as PIXI from 'pixi.js';
@@ -1054,7 +1054,7 @@ export function castSkill(def: ClassSkillDef, host: SkillHost, rt: SkillRuntime,
   let grantSpiritBrand = false;
   if (rt.priestScale && fx.priestSchool) {
     const side = fx.priestSchool === 'scripture' ? 'holy' : fx.priestSchool === 'spirit' ? 'spirit' : null;
-    const basic = fx.vfxId === 'priest_cross';
+    const basic = isPriestBasic(fx.vfxId);
     const heal = def.kind === 'heal' || !!fx.zone?.healTick;
     // a 성스러움 charge spent on an attack looks after the weakest of the party
     const mercy = !basic && !heal && rt.priestScale.view.state === 'holy';

@@ -13,6 +13,8 @@ export interface SkillHitbox25D {
   minX?: number;
   /** ground-depth half width in px, or 'ignore' to hit the whole lane depth */
   halfZ: number | 'ignore';
+  /** a 'box' cut down to a fan: how far it opens to either side of the way ahead, `rangeX` being its radius on the floor */
+  fanDeg?: number;
   /** forward offset of the centre for 'ellipse' */
   offsetX?: number;
 }
@@ -37,6 +39,13 @@ export function isTargetInHitbox25D(
     return nx * nx + nz * nz <= 1;
   }
   const dx = (target.x - origin.x) * facing;
+  if (box.fanDeg !== undefined) {
+    const away = Math.hypot(dx, (target.y - origin.y) * GROUND_DEPTH_RATIO);
+    if (away <= bodyRadius) return true;
+    if (away > box.rangeX + bodyRadius) return false;
+    const turned = Math.acos(Math.max(-1, Math.min(1, dx / away)));
+    return turned <= (box.fanDeg * Math.PI) / 180 + Math.asin(bodyRadius / away);
+  }
   if (dx < (box.minX ?? HITBOX_DEFAULT_MIN_X) - bodyRadius || dx > box.rangeX + bodyRadius) return false;
   if (box.halfZ === 'ignore') return true;
   return Math.abs(target.y - origin.y) <= box.halfZ + bodyZ;

@@ -185,7 +185,7 @@ function slide(ev: CastEvent): VfxEffect {
 }
 
 export function createArcherEffect(ev: SkillVfxEvent): VfxEffect | null {
-  if ('vfxId' in ev && (ev.vfxId === 'archer_shot' || ev.vfxId === 'archer_volley')) return createArcherShot(ev);
+  if ('vfxId' in ev && (ev.vfxId === 'archer_shot' || ev.vfxId === 'archer_volley' || ev.vfxId === 'archer_double')) return createArcherShot(ev);
   if ('vfxId' in ev && ev.vfxId === 'archer_charm') return createCharmEffect(ev);
   if ('vfxId' in ev && ev.vfxId === 'archer_rain') return createArrowRain(ev);
   if ('vfxId' in ev && ev.vfxId === 'archer_pierce') return createHeartPierce(ev);

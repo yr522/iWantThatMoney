@@ -19,7 +19,8 @@ import {
 import type { SkillCutInData } from '../components/CombatHudShared';
 import { audioManager } from './audioManager';
 import { bakeAvatarCanvas } from './avatarRenderer';
-import { basicAttackDef } from './basicAttack';
+import { BASIC_COMBO_HITS, BasicCombo, basicAttackDef, basicFinisherDef, CROSS_SWING, crossSwingDef } from './basicAttack';
+import { newSeeker, steerSeeker, type SeekerState } from './seekerShot';
 import { practiceCooldownSec, practiceSlotSkills } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
@@ -29,7 +30,7 @@ import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
 import { PracticeParty } from './priest/practiceParty';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
-import { KNIGHT_BASIC, KNIGHT_HORIZON } from './knight/knightSkills';
+import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_PARRY } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
 import { keepControls, prefersKeyboard } from './combatPrefs';
 import { assistedEnemy, EightWay } from './eightWay';
@@ -303,6 +304,8 @@ interface Projectile3D {
   radius?: number;
   /** a locked-on shot follows this enemy and passes by the others */
   targetId?: string;
+  /** bends after an enemy for a short way; `aim`: the way it left, which its picture keeps */
+  seeker?: SeekerState & { aim: { x: number; y: number } };
   /** active SolarisVfx3D tag for position sync / early hit cancel */
   vfxTag?: string;
   x: number;
@@ -421,7 +424,13 @@ export class Practice3DScene implements PracticeSceneController {
   /** the enemy being attacked, over and over until it is out of range or another one is clicked */
   private lockedId: string | null = null;
   /** the enemy of the latest basic attack; its later shots go there even if the lock has changed */
+  /** how long the last basic attack made the next one wait */
+  private basicWait = 1;
   private basicTargetId: string | null = null;
+  /** the last attack of the witch's and cupid's combo, and the priest's swing at an enemy right in front */
+  private readonly finisher: ClassSkillDef | null;
+  private readonly crossSwing: ClassSkillDef | null;
+  private readonly combo: BasicCombo | null;
   /** set while a cast resolves: where it goes, when that is not simply toward the mouse */
   private castAt: SkillCastAt | null = null;
   /** keeps the character turned to the enemy it is hitting */
@@ -486,10 +495,17 @@ export class Practice3DScene implements PracticeSceneController {
             refreshHorizon: () => {
               this.cooldowns[this.skills.findIndex((s) => s?.id === KNIGHT_HORIZON.id)] = 0;
             },
+            hastenParry: (sec) => {
+              const slot = this.skills.findIndex((s) => s?.id === KNIGHT_PARRY.id);
+              this.cooldowns[slot] = Math.max(0, this.cooldowns[slot] - sec);
+            },
           })
         : null;
     this.archerMove = profile.classId === 'archer' ? new ArcherMove() : null;
     this.basic = this.knight ? KNIGHT_BASIC : basicAttackDef(profile.classId);
+    this.finisher = basicFinisherDef(profile.classId);
+    this.combo = this.finisher && new BasicCombo(BASIC_COMBO_HITS[profile.classId]!);
+    this.crossSwing = profile.classId === 'healer' ? crossSwingDef() : null;
     this.skills = [...practiceSlotSkills(profile.classId)];
     if (profile.classId === 'healer') {
       // above the book the prayer opens over the priest's head
@@ -560,6 +576,7 @@ export class Practice3DScene implements PracticeSceneController {
             hit.push({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
           }
         }
+        if (box === this.crossSwing?.hitbox) this.landCrossSwing(hit, aim);
         return hit;
       },
       damageTarget: (id, dmg, heavy) => {
@@ -572,11 +589,13 @@ export class Practice3DScene implements PracticeSceneController {
         this.placeInRoad(d, x, y);
       },
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => {
-        const isBasic = !!opts?.vfxId && opts.vfxId === this.basic.fx?.vfxId;
+        const seeks = opts?.vfxId === 'mage_seeker_ball';
+        const isBasic = !!opts?.vfxId && (opts.vfxId === this.basic.fx?.vfxId || opts.vfxId === this.finisher?.fx?.vfxId);
         this.spawnProjectile(x, y, vx, vy, dmg, color, {
           ...opts,
           radius: isBasic ? BASIC_SHOT_RADIUS : opts?.radius ? opts.radius : opts?.groundVy !== undefined ? SHOT_RADIUS : undefined,
-          targetId: isBasic ? (this.basicTargetId ?? undefined) : undefined,
+          targetId: isBasic && !seeks ? (this.basicTargetId ?? undefined) : undefined,
+          seeks,
         });
       },
       fx: {
@@ -649,6 +668,14 @@ export class Practice3DScene implements PracticeSceneController {
       this.vfx3d.warmUp({ kind: 'zone', vfxId, x: ORIGIN_X, y: ORIGIN_Z, radius: zone.radius, radiusZ: zone.radius / Z_STRETCH, sec: zone.sec });
     }
 
+    if (this.finisher?.fx?.vfxId === 'mage_seeker_ball') {
+      this.vfx3d.warmUp({ kind: 'projectile', vfxId: 'mage_seeker_ball', x: ORIGIN_X, y: ORIGIN_Z, groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
+    }
+    if (this.crossSwing) {
+      const at = { vfxId: 'priest_cross_swing', x: ORIGIN_X, y: ORIGIN_Z } as const;
+      this.vfx3d.warmUp({ ...at, kind: 'cast', facing: 1, hitbox: this.crossSwing.hitbox!, hits: 1, intervalSec: 0, color: 0 });
+      this.vfx3d.warmUp({ ...at, kind: 'impact' });
+    }
     if (this.archerMove) {
       const at = { vfxId: 'archer_shot', x: ORIGIN_X, y: ORIGIN_Z } as const;
       this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
@@ -1153,7 +1180,7 @@ export class Practice3DScene implements PracticeSceneController {
     audioManager.playHit();
   }
 
-  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { radius?: number; targetId?: string }) {
+  private spawnProjectile(x: number, y: number, vx: number, vy: number, dmg: number, color: number, opts?: SkillProjectileOpts & { radius?: number; targetId?: string; seeks?: boolean }) {
     let mesh: THREE.Mesh | undefined;
     if (!opts?.vfxId) {
       mesh = new THREE.Mesh(
@@ -1174,6 +1201,7 @@ export class Practice3DScene implements PracticeSceneController {
       elevPx,
       radius: opts?.radius,
       targetId: opts?.targetId,
+      seeker: opts?.seeks ? { ...newSeeker(), aim: { x: vx, y: opts.groundVy ?? 0 } } : undefined,
       vfxTag: opts?.vfxTag,
       vx,
       vy,
@@ -1582,8 +1610,13 @@ export class Practice3DScene implements PracticeSceneController {
       this.swingCombo(this.knight, target);
       return;
     }
-    this.basicCd = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
-    const def = this.basic;
+    this.basicCd = this.basicWait = this.profile.classId === 'healer' ? PRIEST_BASIC_COOLDOWN_SEC : BASIC_COOLDOWN_SEC;
+    const near = this.crossSwing && this.swingAim(target);
+    if (this.crossSwing && near) {
+      this.swingCross(this.crossSwing, near);
+      return;
+    }
+    const def = (this.combo?.next() && this.finisher) || this.basic;
     this.attackAnim = 0.18 + (def.fx?.projectiles?.windupSec ?? 0);
     this.basicTargetId = target?.id ?? null;
     const dir = (target && this.directionTo(target)) || this.assistedAim(def) || this.aimDirection();
@@ -1606,9 +1639,43 @@ export class Practice3DScene implements PracticeSceneController {
     }
   }
 
+  /** 성직자: which way to swing the cross, when an enemy is right in front; else null and the cross falls. */
+  private swingAim(target: Dummy3D | null): { x: number; y: number } | null {
+    const aim = (target && this.directionTo(target)) || this.aimDirection();
+    const from = { x: this.playerX, y: this.playerY };
+    const near = { ...this.crossSwing!.hitbox!, rangeX: CROSS_SWING.near };
+    return (target ? [target] : this.dummies).some((d) => isTargetInAimedHitbox25D(from, aim, near, d, d.bodyRadius)) ? aim : null;
+  }
+
+  private swingCross(def: ClassSkillDef, aim: { x: number; y: number }) {
+    this.basicTargetId = null;
+    this.attackAnim = 0.3;
+    if (Math.abs(aim.x) > 0.12) this.facing = aim.x > 0 ? 1 : -1;
+    this.faceTargetTimer = 0.4;
+    const { shake } = this.host.fx;
+    // the scene shakes when it lands, not when it starts
+    this.host.fx.shake = () => {};
+    this.castAt = { aim };
+    try {
+      castSkill(def, this.host, this.skillRt, { keepPrimed: true });
+    } finally {
+      this.castAt = null;
+      this.host.fx.shake = shake;
+    }
+  }
+
+  private landCrossSwing(hit: readonly SkillTarget[], aim?: { x: number; y: number }) {
+    if (hit.length === 0) return;
+    this.hitStop = Math.max(this.hitStop, 0.05);
+    this.screenShake = Math.max(this.screenShake, 0.14);
+    audioManager.playThud(0.7);
+    for (const { x, y } of hit) this.vfx3d.cast({ kind: 'impact', vfxId: 'priest_cross_swing', x, y, aim });
+  }
+
   /** Without a mouse the thin basic shots of the witch and cupid bend to an enemy right beside their line; they do not follow it. */
   private assistedAim(def: ClassSkillDef): { x: number; y: number } | null {
-    if (!this.keyboard || !def.fx?.projectiles) return null;
+    // the orb that follows finds its own way
+    if (!this.keyboard || !def.fx?.projectiles || def.fx.vfxId === 'mage_seeker_ball') return null;
     const from = { x: this.playerX, y: this.playerY };
     const seen = this.dummies.map((d) => ({ ...aimedOffset(from, this.eightWay.way, d), bodyRadius: d.bodyRadius, x: d.x, y: d.y }));
     const enemy = assistedEnemy(seen, def.range);
@@ -1624,7 +1691,7 @@ export class Practice3DScene implements PracticeSceneController {
       if (target && Math.abs(target.x - this.playerX) > 6) this.facing = target.x > this.playerX ? 1 : -1;
       const wait = knight.swing(this.host);
       if (wait === null) return;
-      this.basicCd = wait;
+      this.basicCd = this.basicWait = wait;
       this.attackAnim = Math.min(0.3, wait * 0.6);
       if (target) this.faceTargetTimer = wait + 0.1;
       else if (this.keyboard) {
@@ -1774,6 +1841,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.cutInTimer = 0;
     this.skillRt.clear();
     this.knight?.clear();
+    this.combo?.clear();
     this.archerMove?.clear();
     this.charm?.clear();
     this.heldStill = 0;
@@ -1957,6 +2025,7 @@ export class Practice3DScene implements PracticeSceneController {
     const cdStep = dt * this.skillRt.cdHasteMult();
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - cdStep);
     this.basicCd = Math.max(0, this.basicCd - dt);
+    this.combo?.tick(dt);
     this.attackAnim = Math.max(0, this.attackAnim - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt);
@@ -2071,6 +2140,7 @@ export class Practice3DScene implements PracticeSceneController {
         p.vx = (dx / dist) * speed;
         p.groundVy = ((dz / dist) * speed) / Z_STRETCH;
       }
+      if (p.seeker && !steerSeeker(p, p.seeker, this.dummies, dt)) p.life = 0;
       p.x += p.vx * dt;
       p.groundY += p.groundVy * dt;
       p.y = p.groundY - p.elevPx + p.vy * dt;
@@ -2087,7 +2157,8 @@ export class Practice3DScene implements PracticeSceneController {
         p.life = 0;
       }
       if (p.vfxTag) {
-        this.vfx3d.syncProjectile(p.vfxTag, p.x, p.y, p.groundY, p.vx, p.groundVy);
+        const way = p.seeker?.aim ?? { x: p.vx, y: p.groundVy };
+        this.vfx3d.syncProjectile(p.vfxTag, p.x, p.y, p.groundY, way.x, way.y);
       }
       if (p.mesh) {
         const wp = combatToWorld(p.x, p.groundY, p.elevPx * WORLD_SCALE);
@@ -2303,6 +2374,7 @@ export class Practice3DScene implements PracticeSceneController {
       keyLabels: this.keyboard ? KEYBOARD_KEY_LABELS : PRACTICE_KEY_LABELS,
       keyboard: this.keyboard,
       cooldowns: this.cooldowns.map((cd, i) => (i === MOVE_SLOT && this.archerMove?.canLeap ? 0 : cd)),
+      basicWait: { left: this.basicCd, of: this.basicWait },
       noCooldown: this.noCooldown,
       showHitboxes: this.showHitboxes,
       totalDamage: this.totalDamage,

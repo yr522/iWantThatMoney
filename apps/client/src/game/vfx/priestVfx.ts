@@ -5,6 +5,7 @@ import { openScripture } from './scriptureVfx';
 import { lightStep } from './lightStep';
 import { soulJudgment } from './soulJudgment';
 import { spiritRend } from './spiritRend';
+import { crossSwing, crossSwingHit } from './crossSwing';
 import { descendingCross } from './descendingCross';
 import * as THREE from 'three';
 import type { SkillVfxEvent } from '../skillRuntime';
@@ -963,11 +964,12 @@ function spiritBrandBurst(ev: Extract<SkillVfxEvent, { kind: 'bloom' }>, ctx: Vf
 }
 
 /** Creates a Priest SolarisVFX effect for `ev`, or null if `ev` belongs to another class. */
-/** `front`: how far toward the camera the floor still goes from where the effect is. */
-export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext, front = Infinity): VfxEffect | null {
+/** `front`: how far toward the camera the floor still goes from where the effect is; `back`: how far away to the back wall. */
+export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext, front = Infinity, back = Infinity): VfxEffect | null {
   switch (ev.kind) {
     case 'cast':
       if (ev.vfxId === 'priest_cross') return descendingCross(ev, ctx);
+      if (ev.vfxId === 'priest_cross_swing') return crossSwing(ev, back);
       if (ev.vfxId === 'priest_verse') return scriptureVerse(ev, ctx);
       if (ev.vfxId === 'priest_grasp') return spiritGrasp(ev, ctx);
       if (ev.vfxId === 'priest_spirit_rend') return spiritRend(ev);
@@ -986,6 +988,7 @@ export function createPriestEffect(ev: SkillVfxEvent, ctx: VfxContext, front = I
       if (ev.vfxId === 'priest_soul_judgment') return soulJudgment(ev, ctx, front);
       return null;
     case 'impact':
+      if (ev.vfxId === 'priest_cross_swing') return crossSwingHit(ev);
       if (ev.vfxId === 'priest_sanctuary') return sanctuaryExpiry(ev, ctx);
       return null;
     case 'bloom':

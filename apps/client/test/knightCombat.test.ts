@@ -28,8 +28,8 @@ function setup(targets: SkillTarget[] = [enemy('near', 590)]) {
   const damage: Array<{ id: string; dmg: number }> = [];
   const crowd = new CrowdControl();
   const rt = new SkillRuntime(crowd);
-  const log = { refreshed: 0, invuln: 0 };
-  const kit = new KnightKit({ hitStop: () => {}, refreshHorizon: () => (log.refreshed += 1) });
+  const log = { refreshed: 0, hastened: 0, invuln: 0 };
+  const kit = new KnightKit({ hitStop: () => {}, refreshHorizon: () => (log.refreshed += 1), hastenParry: (sec) => (log.hastened += sec) });
   const host: SkillHost = {
     atk: 100,
     maxHp: 1000,
@@ -151,6 +151,19 @@ describe('Knight parry', () => {
     assert.deepEqual(damage, [{ id: 'near', dmg: 240 }]);
     assert.equal(crowd.canAct('near'), false);
     assert.equal(kit.tryParry(foe, host, rt), false);
+  });
+
+  it('takes 8 seconds off its own cooldown when it works, once per cast', () => {
+    const { kit, host, rt, log, run } = setup();
+    const foe = enemy('near', 590);
+    kit.cast(KNIGHT_PARRY, host);
+    kit.tryParry(foe, host, rt);
+    kit.tryParry(foe, host, rt);
+    assert.equal(log.hastened, 8);
+    kit.cast(KNIGHT_PARRY, host);
+    run(KNIGHT_PARRY_WINDOW_SEC + 0.02);
+    kit.tryParry(foe, host, rt);
+    assert.equal(log.hastened, 8);
   });
 
   it('does nothing without a hit, and too late is too late', () => {

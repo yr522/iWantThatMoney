@@ -118,6 +118,15 @@ export interface Ring {
   width: number;
 }
 
+/** Turns a circle that lies across `along` until at least `least` of it, in heights, faces the eye; gives the way it faces then. */
+export const LEAN = /* glsl */ `
+  vec3 leaned(vec3 along, vec3 eye, float least) {
+    float seen = dot(along,eye);
+    if (abs(seen) >= least) return along;
+    return normalize(normalize(along-eye*seen)*sqrt(1.-least*least)+eye*(seen < 0. ? -least : least));
+  }
+`;
+
 /** half the width of the strip the stroke and its glow are drawn on */
 const RING_BAND = 25;
 /**
@@ -130,6 +139,7 @@ export const RING_VS = /* glsl */ `
   uniform float clock, heart; // heart: 1 draws hearts in place of circles
   varying float vOff, vAge, vHue, vWidth, vRound, vSeed;
   const vec2 OPENS = vec2(.34,.62);
+  ${LEAN}
   void main() {
     float sec = clock-beat.x;
     float age = sec/beat.y;
@@ -149,10 +159,7 @@ export const RING_VS = /* glsl */ `
 
     vec3 along = normalize(mat3(modelViewMatrix)*vec3(1.,0.,0.));
     vec4 mid = modelViewMatrix*vec4(beat.z+beat.w*pushed,0.,0.,1.);
-    vec3 eye = normalize(-mid.xyz);
-    float seen = dot(along,eye);
-    vec3 n = along;
-    if (abs(seen) < OPEN) n = normalize(normalize(along-eye*seen)*sqrt(1.-OPEN*OPEN)+eye*(seen < 0. ? -OPEN : OPEN));
+    vec3 n = leaned(along,normalize(-mid.xyz),OPEN);
     vec3 side = normalize(cross(normalize(mat3(modelViewMatrix)*vec3(0.,1.,0.)),n));
     vec3 up = cross(n,side);
     // the outer hem leans back: a bowl, not a sheet of paper
@@ -161,7 +168,7 @@ export const RING_VS = /* glsl */ `
 `;
 /** A broad brush stroke closed into a circle: its hairs run round and round along it, and it swells and thins on the way. */
 export const RING_FS = /* glsl */ `
-  uniform float white, clock;
+  uniform float white, clock, gone; // gone: 0 to 1, for circles that end when they are told to; 0 where it is not given
   varying float vOff, vAge, vHue, vWidth, vRound, vSeed;
   float hash(vec2 p) { return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5); }
   // the same again after this many steps, so that the circle has no seam
@@ -171,7 +178,7 @@ export const RING_FS = /* glsl */ `
     return mix(mix(hash(vec2(a,i.y)),hash(vec2(b,i.y)),f.x),mix(hash(vec2(a,i.y+1.)),hash(vec2(b,i.y+1.)),f.x),f.y);
   }
   void main() {
-    float left = 1.-smoothstep(.42,1.,vAge);
+    float left = 1.-max(smoothstep(.42,1.,vAge),gone);
     float turn = vRound*6.28318, flow = clock*9.;
     // broad where the stroke was pressed, and the broad part travels
     float press = .62+.38*sin(turn-flow*.62+vSeed)+.14*sin(turn*3.-flow*1.3);
@@ -183,7 +190,7 @@ export const RING_FS = /* glsl */ `
     // one bright line holds the circle together
     float line = exp(-pow(off/(vWidth*.13),2.))*(.60+.40*smoothstep(.2,.9,press));
     // it is torn along its hairs rather than faded
-    float torn = smoothstep(.35,1.,vAge)*1.1;
+    float torn = max(smoothstep(.35,1.,vAge),gone)*1.1;
     body *= smoothstep(torn-.3,torn,hair+.12);
     float spread = exp(-abs(off)*.20)*.24*(1.-smoothstep(${(RING_BAND * 0.55).toFixed(1)},${(RING_BAND * 0.9).toFixed(1)},abs(vOff)));
     gl_FragColor = glowOf(max(max(body,line)*mix(.5,1.,left),spread)*left,vHue,white*.8);

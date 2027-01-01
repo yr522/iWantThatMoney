@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ARCHER_CHARM, ArcherCharm, CHARM, type CharmEnemy, type CharmHeart, type CharmWorld } from '../src/game/archer/archerCharm';
+import { ARCHER_RAIN_SKILL, RAIN } from '../src/game/archer/archerRain';
 import { ARCHER_VOLLEY, ARCHER_VOLLEY_SKILL } from '../src/game/archer/archerVolley';
 import { CrowdControl } from '@moratorium/shared';
 import { basicAttackDef } from '../src/game/basicAttack';
@@ -152,7 +153,45 @@ describe('궁수 E', () => {
   });
 });
 
-it('궁수 Q and E sit on their keys', () => {
+describe('궁수 F', () => {
+  it('strikes the picked place, and only after the draw, for as long as the arrows pour', () => {
+    const strikes: Array<{ at: number; x: number; y: number; dmg: number }> = [];
+    const shown: SkillVfxEvent[] = [];
+    let time = 0;
+    const host = {
+      atk: 100,
+      maxHp: 1000,
+      arenaW: 1000,
+      tuning: {},
+      player: () => ({ x: 200, y: 400, facing: 1, moveX: 0, moveY: 0, place: { x: 500, y: 430 } }),
+      targets: () => [],
+      hitInRadius: (x: number, y: number, radius: number, dmg: number) => {
+        assert.equal(radius, RAIN.radius);
+        strikes.push({ at: time, x, y, dmg });
+        return [];
+      },
+      fx: new Proxy({}, { get: (_t, key) => (key === 'castVfx' ? (ev: SkillVfxEvent) => (shown.push(ev), true) : () => undefined) }),
+    } as unknown as SkillHost;
+    const rt = new SkillRuntime(new CrowdControl());
+    castSkill(ARCHER_RAIN_SKILL, host, rt);
+    for (; time < 5; time += DT) rt.tick(DT, host);
+    assert.deepEqual(shown.map((e) => e.kind), ['lob', 'impact', 'zone']);
+    assert.equal(strikes.length, Math.round(RAIN.sec / RAIN.tickSec));
+    assert.ok(strikes.every((s) => s.x === 500 && s.y === 430 && s.dmg === Math.round(100 * RAIN.tickMult)));
+    assert.ok(strikes[0].at >= RAIN.drawSec - 0.05 && strikes[0].at < RAIN.drawSec + 0.05, `${strikes[0].at}`);
+    assert.ok(strikes.at(-1)!.at <= RAIN.drawSec + RAIN.sec);
+  });
+
+  it('holds the archer until 1.8 seconds into the rain of 3', () => {
+    assert.equal(RAIN.heldSec, 1.8);
+    assert.equal(RAIN.sec, 3);
+    assert.equal(ARCHER_RAIN_SKILL.fx!.rootSec, RAIN.drawSec + 1.8);
+  });
+});
+
+it('궁수 Q, E and F sit on their keys', () => {
+  assert.equal(remakePracticeSlotSkill('archer', 4), ARCHER_RAIN_SKILL);
+  assert.equal(getRemakeSkillDef('archer', 'archer_rain'), ARCHER_RAIN_SKILL);
   assert.equal(remakePracticeSlotSkill('archer', 0), ARCHER_CHARM);
   assert.equal(remakePracticeSlotSkill('archer', 1), ARCHER_VOLLEY_SKILL);
   assert.equal(getRemakeSkillDef('archer', 'archer_charm'), ARCHER_CHARM);

@@ -329,6 +329,8 @@ export interface SkillFx {
   pull?: boolean;
   /** stance: the first hit within the window is negated and answered with `powerMultiplier` */
   counterWindowSec?: number;
+  /** the caster neither walks nor acts for this long, counted from the press */
+  rootSec?: number;
   /** channel: `hits` evenly spread over `sec`, caster rooted, cancelled by dash */
   channel?: { sec: number; hits: number };
   /** guaranteed crit on the next skill cast within this many seconds */
@@ -418,6 +420,7 @@ export type SkillVfxId =
   | 'archer_shot'
   | 'archer_volley'
   | 'archer_charm'
+  | 'archer_rain'
   | 'archer_slide'
   | 'archer_leap'
   | 'knight_slash'

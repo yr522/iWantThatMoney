@@ -23,6 +23,7 @@ import { basicAttackDef } from './basicAttack';
 import { remakePracticeSlotSkill } from './remakeSkills';
 import { COMBAT_KEYS, isAnyCodePressed } from './combatKeys';
 import { ARCHER_CHARM, CHARM } from './archer/archerCharm';
+import { RAIN } from './archer/archerRain';
 import { PracticeCharm } from './archer/practiceCharm';
 import { ARCHER_LEAP, ARCHER_SLIDE, ArcherMove } from './archer/archerMove';
 import { KnightKit } from './knight/knightKit';
@@ -352,6 +353,8 @@ export class Practice3DScene implements PracticeSceneController {
   private readonly archerMove: ArcherMove | null;
   /** 궁수 Q */
   private charm: PracticeCharm | null = null;
+  /** seconds left in which a skill holds the player where they stand (`fx.rootSec`) */
+  private heldStill = 0;
   private enemyAttack!: PracticeEnemyAttack;
   private hitStop = 0;
   private hurtTimer = 0;
@@ -653,6 +656,9 @@ export class Practice3DScene implements PracticeSceneController {
       this.vfx3d.warmUp({ ...at, kind: 'projectile', groundY: ORIGIN_Z, vx: 1, life: 1, facing: 1 });
       this.vfx3d.warmUp({ ...at, kind: 'impact' });
       this.vfx3d.warmUp({ kind: 'zone', vfxId: 'archer_charm', x: ORIGIN_X, y: ORIGIN_Z, radius: CHARM.radius, radiusZ: CHARM.radius / Z_STRETCH, sec: CHARM.sec });
+      const rain = { vfxId: 'archer_rain', x: ORIGIN_X, y: ORIGIN_Z, radius: RAIN.radius } as const;
+      this.vfx3d.warmUp({ ...rain, kind: 'lob', toX: ORIGIN_X, toY: ORIGIN_Z, flightSec: RAIN.drawSec, arcHeight: 0 });
+      this.vfx3d.warmUp({ ...rain, kind: 'zone', radiusZ: RAIN.radius / Z_STRETCH, sec: RAIN.sec });
     }
     for (const vfxId of this.archerMove ? (['archer_shot', 'archer_charm', 'archer_slide', 'archer_leap'] as const) : []) {
       this.vfx3d.warmUp({ kind: 'cast', vfxId, x: ORIGIN_X, y: ORIGIN_Z, facing: 1, hitbox: { ...NO_HITBOX, rangeX: 180 }, hits: 1, intervalSec: 0, color: 0 });
@@ -1384,7 +1390,7 @@ export class Practice3DScene implements PracticeSceneController {
     const castAt = this.skillCastAt(def);
     const area = this.aimArea(def, castAt);
     if (!area) return;
-    const ready = castAt !== null && (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling() && !this.knight?.blockedBy(def);
+    const ready = castAt !== null && this.heldStill <= 0 && (this.cooldowns[slot] ?? 0) <= 0 && !this.skillRt.isChanneling() && !this.knight?.blockedBy(def);
     this.aimGuide.update(area, { x: this.playerX, y: this.playerY }, this.dummies, colorNum(def.color), ready);
   }
 
@@ -1403,6 +1409,9 @@ export class Practice3DScene implements PracticeSceneController {
       return;
     }
     if ((this.skillRt.isChanneling() || this.charm?.drawing) && def.kind !== 'reposition') return;
+    if (this.heldStill > 0) return;
+    // it cannot hold someone who is still sliding or in the air
+    if (def.fx?.rootSec && (this.archerMove?.sliding || this.archerMove?.leaping)) return;
 
     this.updateAim();
     const castAt = this.skillCastAt(def);
@@ -1412,6 +1421,7 @@ export class Practice3DScene implements PracticeSceneController {
     }
     this.cooldowns[index] = this.noCooldown ? 0.15 : def.cooldownSec;
     this.attackAnim = 0.25;
+    if (def.fx?.rootSec) this.attackAnim = this.heldStill = def.fx.rootSec;
     this.lastSkillName = def.name;
     this.recordHitboxOverlay(def);
 
@@ -1455,7 +1465,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** 궁수: the slide, or within its moment the leap. */
   private moveArcher(move: ArcherMove) {
-    if (move.leaping) return;
+    if (move.leaping || this.heldStill > 0) return;
     const leap = move.canLeap;
     if (!leap && (this.cooldowns[MOVE_SLOT] > 0 || move.sliding)) return;
     const def = leap ? ARCHER_LEAP : ARCHER_SLIDE;
@@ -1537,7 +1547,7 @@ export class Practice3DScene implements PracticeSceneController {
 
   /** The class's first skill at an enemy, on the basic attack's cooldown. */
   private swingBasic(target: Dummy3D | null) {
-    if (this.basicCd > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping || this.charm?.drawing) return;
+    if (this.basicCd > 0 || this.heldStill > 0 || this.skillRt.isChanneling() || this.archerMove?.sliding || this.archerMove?.leaping || this.charm?.drawing) return;
     if (this.knight) {
       this.swingCombo(this.knight, target);
       return;
@@ -1722,6 +1732,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.knight?.clear();
     this.archerMove?.clear();
     this.charm?.clear();
+    this.heldStill = 0;
     this.enemyAttack.stop();
     this.hitStop = 0;
     this.hurtTimer = 0;
@@ -1905,7 +1916,8 @@ export class Practice3DScene implements PracticeSceneController {
     const slide = this.knight?.slideStep(dt) ?? this.archerMove?.step(dt);
     if (slide) this.moveBy(slide.x, slide.y);
     if (this.archerMove?.canLeap !== couldLeap) this.emitHud();
-    if (this.skillRt.isChanneling() || slide || this.knight?.isRooted || this.charm?.drawing) {
+    this.heldStill = Math.max(0, this.heldStill - dt);
+    if (this.skillRt.isChanneling() || slide || this.knight?.isRooted || this.charm?.drawing || this.heldStill > 0) {
       mx = 0;
       my = 0;
     }

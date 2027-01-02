@@ -545,7 +545,10 @@ export class PlazaNetworkClient {
     } else if (data.type === 'party_chat' && typeof data.text === 'string') {
       this.cb.onPartyChat(String(data.id ?? ''), data.text);
     } else if (data.type === 'party_world') {
-      if (this.dungeon && !this.alone) this.cb.onPartyWorld(decodeWorld(data));
+      if (this.dungeon && !this.alone) {
+        const world = decodeWorld(data);
+        if (world) this.cb.onPartyWorld(world);
+      }
     } else if (data.type === 'party_kills') {
       this.cb.onPartyKills(decodeOwedKills(data));
     } else if (data.type === 'party_art') {

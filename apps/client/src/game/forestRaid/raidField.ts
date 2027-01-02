@@ -1,7 +1,8 @@
 import * as T from 'three';
 import {
-  ARENA_W, DUNGEON_ZONES, RAID_ARENA_W, RAID_BODY, RAID_BOSS_STAGE, RAID_SEND_MS, floorDistance, inRaidShape, raidDepth, raidEnemyStats, raidMetres, raidPx,
-  type PlazaPlayerSnapshot, type RaidAct, type RaidAttack, type RaidFoe, type RaidKind, type RaidPhase, type RaidResult, type RaidSeat, type RaidState, type SkillCrowdControl,
+  ARENA_W, DUNGEON_ZONES, KNOCKDOWN_REEL_LEAN, RAID_ARENA_W, RAID_BODY, RAID_BOSS_STAGE, RAID_SEND_MS, floorDistance, inRaidShape, raidDepth, raidEnemyStats, raidMetres, raidPx,
+  type PlazaPlayerSnapshot, type RaidAct, type RaidAttack, type RaidFoe, type RaidHitMeta, type RaidKind, type RaidPhase, type RaidPose, type RaidResult, type RaidSeat,
+  type RaidState, type SkillCrowdControl,
 } from '@moratorium/shared';
 import { audioManager } from '../audioManager';
 import type { CombatField, FieldEnemy, FieldFight, FieldPlayer } from '../combatField';
@@ -39,6 +40,10 @@ const OWN_MOVE_SEC = 0.3;
 const HEARTBEAT_SEC = 0.8;
 const MAX_FX = 14;
 const MAX_HITS = 60;
+/** Whoever is this near hears an enemy's blow broken, or its body hit the ground. */
+const HEAR_PX = 620;
+/** A body off the ground casts a smaller shadow, by world units of lift. */
+const LIFT_SHADE = 0.35;
 /** A blow of these shakes the ground for whoever is near. */
 const HEAVY: Partial<Record<RaidAttack['look'], number>> = { slam: 0.16, stomp: 0.3, charge: 0.2, rain: 0.1, wave: 0.14 };
 
@@ -79,6 +84,13 @@ interface Known {
   foe: RaidFoe;
   /** until then it is where this player put it */
   mine: number;
+  /** the pose last heard, to tell when it changes */
+  seen: RaidPose;
+  /** lift and lean as drawn: following what is told, and held with the body in a hitstop */
+  lift: number;
+  fall: number;
+  shownLift: number;
+  shownFall: number;
 }
 
 const freshAct = (): Pick<RaidAct, 'hits' | 'ccs' | 'moves' | 'holds' | 'heals' | 'cut'> => ({ hits: [], ccs: [], moves: [], holds: [], heals: [], cut: undefined });
@@ -115,6 +127,8 @@ export class RaidField implements CombatField {
 
   private readonly shadows: FieldShadows;
   private readonly cast = new Map<T.Mesh, T.Mesh>();
+  /** how high each body is off the ground this frame, for its shadow */
+  private readonly lifted = new WeakMap<T.Mesh, number>();
   private readonly boss: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>;
   private bossAt = { x: BOSS_X, z: 0, face: -1 };
   private readonly flash: T.Sprite;
@@ -312,9 +326,15 @@ export class RaidField implements CombatField {
       const id = String(foe.id);
       here.add(id);
       const known = this.known.get(id);
-      if (known) known.foe = foe;
-      else {
-        this.known.set(id, { foe, mine: 0 });
+      if (known) {
+        known.foe = foe;
+        // it hit the ground
+        if (foe.pose === 'down' && known.seen !== 'down' && this.near(foe)) audioManager.playThud(0.45);
+        known.seen = foe.pose;
+      } else {
+        const lift = foe.lift ?? 0;
+        const fall = foe.fall ?? 0;
+        this.known.set(id, { foe, mine: 0, seen: foe.pose, lift, fall, shownLift: lift, shownFall: fall });
         this.fight.add(this.enemyOf(foe));
       }
     }
@@ -328,6 +348,7 @@ export class RaidField implements CombatField {
       const ally = 'seat' in e ? this.allies.find((a) => a.seat === e.seat) : undefined;
       if (e.type === 'tell') this.marks.tell(e.attack, this.handOf(e.attack.by));
       else if (e.type === 'off') this.marks.off(e.by);
+      else if (e.type === 'cancel') this.broken(String(e.by));
       else if (e.type === 'enraged') this.rage(String(e.id));
       else if (e.type === 'heal') {
         if (e.to === this.link.seat) this.fight.heal(e.amount);
@@ -392,6 +413,19 @@ export class RaidField implements CombatField {
     return e ? e.mesh.position.clone().add(new T.Vector3(0, e.height * 0.7, 0)) : null;
   }
 
+  /** Close enough to hear what happens to it. */
+  private near(at: { x: number; y: number }): boolean {
+    return floorDistance(at, this.me) < HEAR_PX;
+  }
+
+  /** A blow broke what this enemy was winding up. */
+  private broken(id: string) {
+    const e = this.fight.enemies.find((it) => it.id === id);
+    if (!e) return;
+    this.fight.text(e, e.height + 0.7, '공격 취소!', '#FDE68A', 17);
+    if (this.near(e)) audioManager.playThud(0.85);
+  }
+
   private rage(id: string) {
     const e = this.fight.enemies.find((it) => it.id === id);
     if (!e) return;
@@ -406,8 +440,8 @@ export class RaidField implements CombatField {
     return this.allies;
   }
 
-  dealt(id: string, damage: number) {
-    this.act.hits.push({ id: Number(id), damage });
+  dealt(id: string, damage: number, meta?: RaidHitMeta) {
+    this.act.hits.push({ id: Number(id), damage, ...(meta && { meta }) });
     this.unanswered.push({ seq: this.seq + 1, id, damage });
   }
 
@@ -521,6 +555,8 @@ export class RaidField implements CombatField {
       const known = this.known.get(e.id);
       if (!known) continue;
       const { foe } = known;
+      known.lift += ((foe.lift ?? 0) - known.lift) * part;
+      known.fall += ((foe.fall ?? 0) - known.fall) * part;
       e.maxHp = foe.maxHp;
       e.hp = Math.max(0, foe.hp - this.unanswered.reduce((n, u) => n + (u.id === e.id ? u.damage : 0), 0));
       if (this.fight.holds(e.id)) {
@@ -541,11 +577,22 @@ export class RaidField implements CombatField {
     const { face } = foe;
     const t = this.time * (foe.kind === 'slime' ? 7 : foe.kind === 'boar' ? 6 : 10) + foe.id;
     body.scale.x *= -face; // the pictures look to the left
+    // knocked up, lying or getting up: as high and as far over as the run says; a hitstop holds it where it is
+    if (!frozen) {
+      known.shownLift = known.lift;
+      known.shownFall = known.fall;
+    }
+    const lift = Math.max(0, known.shownLift);
+    body.position.y = this.heightAt(body.position.x) + lift;
+    this.lifted.set(body, lift);
     let lean = 0;
     // in a hitstop the bob, lean and stretch wait where they are, like the rest of the body
-    if (!held && !frozen) {
+    if (!frozen) {
       const big = foe.kind === 'boar' ? 0.5 : 1;
-      if (foe.pose === 'walk') {
+      if (held) lean = 0;
+      // off balance, away from the blow (signed like the fall); a run that does not tell the way leans it back from its facing
+      else if (foe.pose === 'reel') lean = (foe.reel || face * KNOCKDOWN_REEL_LEAN) * big;
+      else if (foe.pose === 'walk') {
         body.position.y += Math.abs(sin(t)) * (foe.kind === 'slime' ? 0.34 : 0.13);
         lean = sin(t) * 0.05 * big;
       } else if (foe.pose === 'wind') {
@@ -556,7 +603,7 @@ export class RaidField implements CombatField {
         body.scale.y *= 1.05 + 0.03 * sin(this.time * 30);
         body.position.x += sin(this.time * 46) * 0.06;
       }
-      body.rotation.z += (lean - body.rotation.z) * 0.25;
+      body.rotation.z += (lean + known.shownFall - body.rotation.z) * 0.25;
     }
     // struck, it is brighter than any of this
     if (material.color.r > 2) return;
@@ -686,7 +733,8 @@ export class RaidField implements CombatField {
     const image = pic.image as { width: number; height: number };
     shadow.visible = body.visible;
     shadow.material = this.shadows.material(pic);
-    this.shadows.place(shadow, ((height * image.width) / image.height) * body.scale.x * (body === this.boss ? image.height / image.width : 1), height * body.scale.y, x, z, ground);
+    const shrink = 1 / (1 + (this.lifted.get(body) ?? 0) * LIFT_SHADE);
+    this.shadows.place(shadow, ((height * image.width) / image.height) * body.scale.x * (body === this.boss ? image.height / image.width : 1) * shrink, height * body.scale.y * shrink, x, z, ground);
   }
 
   unshade(body: T.Mesh) {

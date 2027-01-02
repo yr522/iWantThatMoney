@@ -116,9 +116,9 @@ export class RaidSession {
     if (!this.started || this.result) return;
     if (!fallen) {
       // what they still did before falling counts
-      for (const h of act.hits) s.dealt += this.world.hit(h.id, h.damage);
+      for (const h of act.hits) s.dealt += this.world.hit(h.id, h.damage, h.meta);
       for (const { id, cc } of act.ccs) {
-        this.world.applyCc(id, cc);
+        this.world.applyCc(id, cc, act.x);
         this.events.push({ type: 'cc', seat, id, cc });
       }
       for (const id of act.holds) this.world.hold(id, 0.35);

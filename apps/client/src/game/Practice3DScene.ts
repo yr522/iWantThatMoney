@@ -91,6 +91,8 @@ const CAM_LIFT = { up: 1.9, back: 0.14 };
 const ORIGIN_X = ARENA_W / 2;
 const ORIGIN_Z = (ROAD_TOP_Y + ROAD_BOTTOM_Y) / 2;
 const Z_STRETCH = 1.35;
+/** A field's enemy leaning further than this lies on the ground, for where its bar hangs. */
+const FIELD_FALLEN_RAD = 0.7;
 const LANE_DEPTH = ROAD_BOTTOM_Y - ROAD_TOP_Y;
 
 const MAX_FRAME_SEC = 0.1;
@@ -1523,9 +1525,8 @@ export class Practice3DScene implements PracticeSceneController {
       * (!crit ? 1 : isCrit ? crit.mult : 0.92 + Math.random() * 0.16) * otg;
     const dmg = Math.max(1, Math.round(rawDmg * mult));
     if (this.field) {
-      // it falls once the field says so
+      // it falls once the field says so; the field hears of it below, with the way it went
       d.hp = Math.max(0, d.hp - dmg);
-      this.field.dealt(d.id, dmg);
     } else {
       d.hp = Math.max(1, d.hp - dmg);
       if (d.hp < d.maxHp * DUMMY_REFILL_RATIO) d.hp = d.maxHp;
@@ -1543,6 +1544,12 @@ export class Practice3DScene implements PracticeSceneController {
     const len = Math.hypot(way.x, way.y);
     const [dirX, dirZ] = len > 1e-3 ? [way.x / len, way.y / len] : [this.facing, 0];
     this.struck.push({ id: d.id, dirX, dirZ });
+    const multiHit = !!context.multiHit || this.skillRt.isChanneling();
+    // the field's enemies answer by the same rules as the moving practice enemies: a lucky roll, not the floor's
+    // every-heavy-blow-is-critical, is what a heavy blow needs to floor one
+    this.field?.dealt(d.id, dmg, {
+      heavy, crit: rolled, ultimate: !!context.isUltimate, dot: isDot, multi: multiHit, finisher: !!context.isFinisher, dirX, dirZ,
+    });
 
     // a melee swing holds with what it struck; shots and spells do not hold the caster
     const melee = this.profile.classId === 'knight' && !context.dir;
@@ -1563,7 +1570,7 @@ export class Practice3DScene implements PracticeSceneController {
         isDot,
         isUltimate: context.isUltimate,
         isFinisherHeavy: !!context.isFinisher && heavy,
-        multiHit: context.multiHit || this.skillRt.isChanneling(),
+        multiHit,
         frozen: this.hitstop.targetFrozen(d.id),
       });
       if (res.canceledAttack) {
@@ -3105,8 +3112,9 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     for (const d of this.dummies) {
-      // a fallen body is low and long: the bar hangs over its middle, not over its feet
-      const fall = d.appliedFall;
+      // a fallen body is low and long: the bar hangs over its middle, not over its feet (a field leans it itself)
+      const fieldFall = this.field ? d.mesh.rotation.z - d.appliedTilt : 0;
+      const fall = this.field ? (Math.abs(fieldFall) > FIELD_FALLEN_RAD ? fieldFall : 0) : d.appliedFall;
       const tall = fall === 0 ? d.height : Math.max(0.75, d.height * Math.abs(Math.cos(fall)));
       const sideways = fall === 0 ? 0 : -Math.sin(fall) * d.height * 0.5;
       const sp = this.projectToScreen(d.mesh.position.x + sideways, d.mesh.position.y + tall + 0.12, d.mesh.position.z);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  addAutoKill, addPaidMark, adjustPotionStock, applyHuntGain, createEmptyGear, decodeAutoKillSummary, DungeonWorld, DUNGEON_ZONES, encodeAutoKillSummary,
+  addAutoKill, addPaidMark, adjustPotionStock, applyHuntGain, createEmptyGear, decodeAutoKillSummary, getSkillBar, DungeonWorld, DUNGEON_ZONES, encodeAutoKillSummary,
   HUNT_PAID_MARKS_MAX, KILL_SUMMARIES_MAX, KILLS_PER_BOSS, killSummariesCount, MAX_HUNT_DURATION_MS, MAX_HUNT_DURATION_SEC, paidUpTo, REVIVE_SEC, trimKillSummariesBy, trimKillSummary,
   WIPE_KILLS_TO_BOSS,
   type AutoKillSummary, type CharacterProfile, type OwedKill, type StarterClassId,
@@ -353,4 +353,85 @@ describe('everyone down', () => {
     world.retreat();
     assert.deepEqual([world.bossCountdown, world.stage, world.enemies.length], [WIPE_KILLS_TO_BOSS, 1, 0]);
   });
+});
+
+describe('ultimates that land later', () => {
+  type Seen = { id: string; heavy: boolean; meta?: Record<string, unknown> };
+  /** A hunt alone with only these enemies in front of the player, and every hit they take written down. */
+  function planted(classId: StarterClassId, ahead: number[]) {
+    const { engine } = start(hero(classId, 10));
+    engine.setAutoHunt(false);
+    engine.advance(0);
+    const e = engine as any;
+    const enemies = ahead.map((dx) => ({
+      id: '0', mob: 0, isBoss: false, x: e.x + dx * e.facing, y: e.y, hp: 1e9, maxHp: 1e9, facing: -e.facing, enraged: false, frozen: false, staggered: false, lift: 0, telegraph: null,
+    }));
+    const world = new DungeonWorld(DUNGEON_ZONES.zone0_meadow, 1, { stage: 1, bossCountdown: 10, enemies });
+    e.world = world;
+    const seen: Seen[] = [];
+    const hit = world.hit.bind(world);
+    world.hit = (id, damage, heavy, crit, fromX, meta) => {
+      seen.push({ id, heavy, meta: meta as Record<string, unknown> | undefined });
+      hit(id, damage, heavy, crit, fromX, meta);
+    };
+    const cast = (pick: (s: ReturnType<typeof getSkillBar>[number]) => boolean) => {
+      const slot = getSkillBar(classId).findIndex((s) => !!s && pick(s));
+      assert.ok(slot >= 0);
+      engine.triggerSkill(slot);
+      // nothing else is swung or cast after it, by hand or by AUTO: every later hit is the ultimate's
+      e.triggerSkill = () => {};
+      e.triggerBasicAttack = () => {};
+      // the companion's own shots are no part of the ultimate
+      e.updateCompanion = () => {};
+      return seen.length;
+    };
+    const run = (ms: number) => {
+      for (let t = 20; t <= ms; t += 20) engine.advance(t);
+    };
+    return { seen, cast, run };
+  }
+
+  it('keeps Sunrise an ultimate to its end: five light beats that neither drain poise nor break a boss, then the heavy blow that does', () => {
+    const { seen, cast, run } = planted('knight', [30]);
+    const atOnce = cast((s) => s.id === 'knight_sunrise');
+    assert.equal(atOnce, 0, 'every blow of Sunrise lands later');
+    run(4200);
+    const first = seen[0]?.id;
+    const ult = seen.filter((s) => s.id === first && s.meta?.ultimate);
+    assert.deepEqual(ult.map((s) => s.heavy), [false, false, false, false, false, true], JSON.stringify(seen));
+
+    // the same blows, on a boss winding up and on an ordinary enemy
+    const zone = DUNGEON_ZONES.zone0_meadow;
+    const foe = (more: object) => ({ id: '0', mob: 0, isBoss: false, x: 500, y: 420, hp: 1e9, maxHp: 1e9, facing: -1, enraged: false, frozen: false, staggered: false, lift: 0, telegraph: null, ...more }) as any;
+    const replay = (w: DungeonWorld, blows: Seen[]) => {
+      for (const b of blows) w.hit(w.enemies[0].id, 1, b.heavy, false, 400, b.meta as any);
+    };
+    const boss = new DungeonWorld(zone, 1, { stage: 1, bossCountdown: 10, enemies: [foe({ mob: -1, isBoss: true, telegraph: { x: 440, y: 420, radius: 60, left: 5 } })] });
+    replay(boss, ult.slice(0, 5));
+    assert.ok(boss.enemies[0].telegraph, 'the rising beats do not break the boss');
+    replay(boss, ult.slice(5));
+    assert.equal(boss.enemies[0].telegraph, null, 'the heavy blow does');
+    assert.ok(boss.takeEvents().some((ev) => ev.type === 'cancel'));
+
+    const mob = new DungeonWorld(zone, 1, { stage: 1, bossCountdown: 10, enemies: [foe({})] });
+    const id = mob.enemies[0].id;
+    const reactions = (mob as any).reactions;
+    replay(mob, ult.slice(0, 5));
+    mob.step(0.02, []);
+    assert.notEqual(reactions.phase(id), 'reel', 'no fall from the setup beats');
+    replay(mob, ult.slice(5));
+    mob.step(0.02, []);
+    assert.equal(reactions.phase(id), 'reel', 'the heavy blow floors it');
+  });
+
+  for (const classId of ['mage', 'archer', 'healer'] as const) {
+    it(`${classId}: what the ultimate lands later is still told as the ultimate`, () => {
+      const { seen, cast, run } = planted(classId, [40, 120, 220, 320]);
+      const atOnce = cast((s) => s.slotType === 'ultimate');
+      run(3000);
+      const later = seen.slice(atOnce);
+      assert.ok(later.length > 0, `${classId}: the ultimate lands something later`);
+      assert.ok(later.every((s) => s.meta?.ultimate), `${classId}: ${JSON.stringify(later.map((s) => s.meta?.ultimate))}`);
+    });
+  }
 });

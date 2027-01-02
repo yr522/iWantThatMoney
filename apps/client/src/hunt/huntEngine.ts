@@ -224,7 +224,20 @@ export interface Projectile {
   onHit?: (target: SkillTarget) => void;
   onEnd?: SkillProjectileOpts['onEnd'];
   onExpire?: SkillProjectileOpts['onExpire'];
+  /** fired by an ultimate: what it strikes, and what it sets off, is told so */
+  ultimate?: boolean;
 }
+
+/**
+ * What a cast was, taken along by hits that land later (`SkillHost.hitTag`): only whether it was an ultimate, the
+ * weight of each blow comes with the blow. Two fixed objects, so nothing is made per hit.
+ */
+interface HuntHitTag {
+  readonly ultimate: boolean;
+}
+const ULTIMATE_TAG: HuntHitTag = Object.freeze({ ultimate: true });
+const PLAIN_TAG: HuntHitTag = Object.freeze({ ultimate: false });
+const isHuntHitTag = (tag: unknown): tag is HuntHitTag => tag === ULTIMATE_TAG || tag === PLAIN_TAG;
 
 /** Loot as it is shown falling to the ground. It already belongs to the player. */
 export interface LootShow {
@@ -442,6 +455,11 @@ export class HuntEngine implements Fighter {
   private shieldTimer = 0;
   private shakeCooldown = 0;
   private hitStopTimer = 0;
+  /**
+   * An ultimate is being cast, or one of its later beats (a delayed strike, a queued pulse, a shot) is landing now:
+   * what it strikes is told so. See `withHitTag`.
+   */
+  private castingUltimate = false;
   /** Where the player steers by hand; 0, 0 leaves it to AUTO. */
   private steer = { x: 0, y: 0 };
   private inputLocked = false;
@@ -992,7 +1010,18 @@ export class HuntEngine implements Fighter {
       this.showCutIn({ slot: this.seat, isSelf: true, speakerName: this.host.profile().nickname, skillName: skill.name, cutInUrl: SEAT_ART[this.seat].cutIn }, skill);
     }
     if (this.world instanceof SharedWorld && !leaps) this.world.cast(skill.id, this.x, this.y, this.facing);
-    this.kit.cast(skill, { way: slot === MOVE_SLOT_INDEX ? this.wayToMove(fromUser) : undefined });
+    this.asCast(skill.slotType === 'ultimate', () => this.kit.cast(skill, { way: slot === MOVE_SLOT_INDEX ? this.wayToMove(fromUser) : undefined }));
+  }
+
+  /** Runs what a cast (or one of its later beats) lands, as an ultimate or not; what was before comes back after. */
+  private asCast(ultimate: boolean, run: () => void) {
+    const before = this.castingUltimate;
+    this.castingUltimate = ultimate;
+    try {
+      run();
+    } finally {
+      this.castingUltimate = before;
+    }
   }
 
   /** Where a slide goes: the way the player walks. AUTO sends the knight through the enemies and everyone else away from them. */
@@ -1076,6 +1105,9 @@ export class HuntEngine implements Fighter {
       },
       moveTarget: (id, x, y) => engine.world.moveEnemy(id, x, y),
       spawnProjectile: (x, y, vx, vy, dmg, color, opts) => engine.shoot(x, y, vx, vy, own(dmg), color, opts),
+      // a blow landing later (a knight strike of Sunrise, a queued pulse, a zone) is still the ultimate it came from
+      hitTag: () => (engine.castingUltimate ? ULTIMATE_TAG : PLAIN_TAG),
+      withHitTag: (tag, run) => engine.asCast(isHuntHitTag(tag) ? tag.ultimate : false, run),
       fx: {
         ring: (x, y, r, c) => engine.view?.ring(x, y, r, c),
         spark: (x, y, c, n) => engine.view?.spark(x, y, c, n),
@@ -1132,7 +1164,9 @@ export class HuntEngine implements Fighter {
       this.view?.shake(0.14);
       this.shakeCooldown = 0.85;
     }
-    this.world.hit(en.id, dmg, heavy, isCrit, this.x);
+    this.world.hit(en.id, dmg, heavy, isCrit, this.x, {
+      ultimate: this.castingUltimate, dot: this.skillRt.dotTick, multi: this.skillRt.isChanneling(),
+    });
   }
 
   private shoot(x: number, y: number, vx: number, vy: number, damage: number, color: number, opts?: SkillProjectileOpts) {
@@ -1164,6 +1198,7 @@ export class HuntEngine implements Fighter {
       onHit: opts?.onHit,
       onEnd: opts?.onEnd,
       onExpire: opts?.onExpire,
+      ultimate: this.castingUltimate || undefined,
     });
   }
 
@@ -1183,11 +1218,14 @@ export class HuntEngine implements Fighter {
       if (p.seeker && p.groundY != null) this.steer25D(p, p.seeker, step);
       p.x += p.vx * step;
       p.y += p.vy * step;
-      if (p.damage || p.vfxTag) this.strikeWith(p);
-      if (p.life > 0) continue;
-      const groundY = p.groundY ?? p.y;
-      p.onEnd?.(p.x, p.y, groundY);
-      if (!p.hitIds.size) p.onExpire?.(p.x, p.y, groundY);
+      // what the shot strikes, and what its end sets off, belongs to the cast that fired it
+      this.asCast(!!p.ultimate, () => {
+        if (p.damage || p.vfxTag) this.strikeWith(p);
+        if (p.life > 0) return;
+        const groundY = p.groundY ?? p.y;
+        p.onEnd?.(p.x, p.y, groundY);
+        if (!p.hitIds.size) p.onExpire?.(p.x, p.y, groundY);
+      });
     }
     this.projectiles = [...flying.filter((p) => p.life > 0), ...this.projectiles];
   }
@@ -1253,6 +1291,15 @@ export class HuntEngine implements Fighter {
           break;
         case 'retreat':
           if (e.boss) this.view?.text(ARENA_W * 0.55, 290, `${this.zone.boss.name} 물러남`, '#FFE07A');
+          break;
+        case 'cancel':
+          // nothing to see or hear with the window closed
+          if (!this.view) break;
+          this.view.text(e.x, e.y - 120, '공격 취소!', '#FDE68A');
+          audioManager.playThud(0.85);
+          break;
+        case 'landed':
+          if (this.view) audioManager.playThud(0.45);
           break;
         case 'strike':
           this.view?.ring(e.x, e.y, e.radius, 0xf97316);

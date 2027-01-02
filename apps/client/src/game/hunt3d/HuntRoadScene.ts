@@ -32,6 +32,8 @@ const PERSON_W = PERSON_H * (64 / 96);
 const ENEMY_PX = 1 / 50;
 /** Enemy pictures have their feet a little above the lower edge. */
 const ENEMY_SINK = 0.04;
+/** A body off the ground casts a smaller shadow, by metres of lift. */
+const LIFT_SHADE = 0.35;
 /** People and enemies keep their own colours next to a lamp, and never vanish in the dark. */
 const FIGHTER_LIGHT = { cap: 1.08, glow: 0.78 };
 
@@ -416,7 +418,9 @@ export class HuntRoadScene implements HuntView, HuntScene {
       v.lastY = en.y;
       v.hurtFlash = Math.max(0, v.hurtFlash - dt);
       v.squash = Math.max(0, v.squash - dt);
-      const walking = pace > 12 && !en.frozen;
+      // knocked down or reeling toward it: no walk cycle, the lean says it all
+      const lean = (en.fall ?? 0) + (en.reel ?? 0);
+      const walking = pace > 12 && !en.frozen && lean === 0 && en.lift === 0;
       v.walk += dt * (walking ? 9 : 2.6);
       // One picture each: small hops on the way and a slow breath while standing bring it to life.
       const hop = walking ? Math.abs(Math.sin(v.walk)) * 0.09 * v.height : 0;
@@ -427,9 +431,11 @@ export class HuntRoadScene implements HuntView, HuntScene {
       const [x, z] = [toX(en.x), toZ(en.y)];
       v.mesh.position.set(x, en.lift * PX + hop - h * ENEMY_SINK, z);
       v.mesh.scale.set(w, h, 1);
-      v.mesh.rotation.z = walking ? Math.sin(v.walk) * 0.04 : 0;
+      v.mesh.rotation.z = (walking ? Math.sin(v.walk) * 0.04 : 0) + lean;
       v.mat.color.setHex(v.hurtFlash > 0 ? 0xffa8a0 : en.frozen ? 0xa5f3fc : 0xffffff);
-      if (v.shadow) this.shadows.place(v.shadow, w, h, x, z, FLAT);
+      // off the ground: a smaller shadow
+      const shade = 1 / (1 + en.lift * PX * LIFT_SHADE);
+      if (v.shadow) this.shadows.place(v.shadow, w * shade, h * shade, x, z, FLAT);
       if (en.telegraph) this.fx.telegraph(en.telegraph, Math.max(0.02, Math.min(1, 1 - en.telegraph.left / telegraphSec(en))));
     }
   }
@@ -642,7 +648,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
     if (!this.uiHidden) {
       for (const en of engine.world.enemies) {
         const v = this.enemies.get(en.id);
-        if (v) overlay.enemy(toX(en.x), toZ(en.y), v.height + en.lift * PX, v.name, en.hp / en.maxHp, en.isBoss, engine.primaryMarkOf(en.id) ?? null);
+        // lying, the body is low: the bar hangs over it, not where its head was
+        if (v) overlay.enemy(toX(en.x), toZ(en.y), Math.max(0.75, v.height * Math.abs(Math.cos(en.fall ?? 0))) + en.lift * PX, v.name, en.hp / en.maxHp, en.isBoss, engine.primaryMarkOf(en.id) ?? null);
       }
       for (const ally of engine.companions) overlay.person(toX(ally.x), toZ(ally.y), PERSON_H, ally.hp / Math.max(1, ally.maxHp), null, `${ally.preset.slot + 1}P ${ally.preset.nickname}`);
       for (const mate of engine.mates) {

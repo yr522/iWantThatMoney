@@ -1,4 +1,5 @@
 import { CrowdControl } from './crowdControl.js';
+import { EnemyReactions, KNOCKDOWN_REEL_LEAN, type ReactionPhase, type ReactionTier } from './enemyReaction.js';
 import {
   RAID_BODY, RAID_BOSS_STAGE, RAID_STAGES, floorDistance, onTrail, raidCentre, raidEnemyStats, raidMetres, raidPx,
   type RaidKind, type RaidPoint, type RaidShape,
@@ -19,8 +20,10 @@ export const RAID_DEPARTURE_SEC = 3.6;
 /** The boss does not wait longer than this for those still on their way. */
 const GATHER_SEC = 8;
 
-export type RaidPose = 'still' | 'walk' | 'wind' | 'dash' | 'roar';
-export const RAID_POSES: readonly RaidPose[] = ['still', 'walk', 'wind', 'dash', 'roar'];
+/** The answers to blows come last: their numbers on the wire stay what they were (docs: enemyReaction). */
+export type RaidPose = 'still' | 'walk' | 'wind' | 'dash' | 'roar' | 'stun' | 'reel' | 'air' | 'down' | 'getup';
+export const RAID_POSES: readonly RaidPose[] = ['still', 'walk', 'wind', 'dash', 'roar', 'stun', 'reel', 'air', 'down', 'getup'];
+const REACTION_POSE: Readonly<Record<Exclude<ReactionPhase, 'free'>, RaidPose>> = { stun: 'stun', reel: 'reel', air: 'air', down: 'down', getup: 'getup' };
 /** What an attack is, for how it is shown. */
 export type RaidLook = 'lunge' | 'swing' | 'throw' | 'slam' | 'gore' | 'charge' | 'stomp' | 'wave' | 'rain';
 export const RAID_LOOKS: readonly RaidLook[] = ['lunge', 'swing', 'throw', 'slam', 'gore', 'charge', 'stomp', 'wave', 'rain'];
@@ -34,6 +37,28 @@ export interface RaidFoe extends RaidPoint {
   face: 1 | -1;
   pose: RaidPose;
   enraged: boolean;
+  /** knocked up or lying: world units off the floor, and the lean of the whole body in radians (+ and - by the way it falls) */
+  lift?: number;
+  fall?: number;
+  /** reeling toward a fall: the lean away from the blow, radians, signed like `fall` */
+  reel?: number;
+}
+
+/** What a player's game knows of one of its blows; without it a blow only costs health. */
+export interface RaidHitMeta {
+  /** the skill's own weight, never raised by a critical hit */
+  heavy?: boolean;
+  crit?: boolean;
+  ultimate?: boolean;
+  dot?: boolean;
+  /** one of many quick hits of the same cast */
+  multi?: boolean;
+  /** the last blow of a basic combo */
+  finisher?: boolean;
+  /** unit way of the blow on the floor, depth z-stretched */
+  dirX?: number;
+  dirZ?: number;
+  tier?: ReactionTier;
 }
 
 export interface RaidAttack {
@@ -51,6 +76,8 @@ export type RaidWorldEvent =
   | { type: 'tell'; attack: RaidAttack }
   /** everything this enemy had announced is called off */
   | { type: 'off'; by: number }
+  /** a blow broke what this enemy was winding up */
+  | { type: 'cancel'; by: number }
   | { type: 'strike'; attack: RaidAttack }
   | { type: 'fell'; id: number }
   | { type: 'enraged'; id: number };
@@ -87,6 +114,8 @@ const CALL = 230;
 const LOSE = 760;
 const SPEED: Record<RaidKind, number> = { slime: 104, goblin: 132, chief: 112, boar: 104 };
 const ENRAGED_SPEED = 1.25;
+/** After its blow was broken, a little while before the next one. */
+const CANCEL_REST_SEC = 0.6;
 /** Going for another one only when they are clearly nearer. */
 const SWITCH_RATIO = 0.75;
 
@@ -111,6 +140,7 @@ export class RaidWorld {
   attacks: RaidAttack[] = [];
   private events: RaidWorldEvent[] = [];
   private readonly crowd = new CrowdControl();
+  private readonly reactions = new EnemyReactions();
   private attackNo = 0;
   private waiting = 0;
 
@@ -143,31 +173,61 @@ export class RaidWorld {
     this.attacks = [];
     this.foes = this.spawn(index);
     for (const f of this.foes) this.crowd.forget(String(f.id));
+    this.reactions.clear();
     this.enter(index === RAID_BOSS_STAGE ? 'fight' : 'walk');
     if (this.phase === 'fight') this.wakeBoss();
   }
 
-  /** Returns what it really cost them. */
-  hit(id: number, damage: number): number {
+  /** Returns what it really cost them. `meta`: how the blow lands, for the push, the stun and the fall. */
+  hit(id: number, damage: number, meta?: RaidHitMeta): number {
     const f = this.foes.find((it) => it.id === id);
     if (!f || (f.kind === 'boar' && this.phase !== 'fight')) return 0;
     const taken = Math.min(f.hp, Math.max(0, Math.round(damage)));
     f.hp -= taken;
     this.wake(f);
     if (f.hp > 0) {
+      // a blow that cost nothing (a shield, a zero roll) does not move or stun it
+      if (meta && taken > 0) this.react(f, meta);
       if (f.kind === 'boar' && !f.enraged && f.hp <= f.maxHp / 2) this.enrage(f);
       return taken;
     }
     this.callOff(f);
     this.foes = this.foes.filter((it) => it !== f);
     this.crowd.forget(String(id));
+    this.reactions.forget(String(id));
     this.events.push({ type: 'fell', id });
     return taken;
   }
 
-  applyCc(id: number, cc: SkillCrowdControl) {
+  /** `fromX`: where whoever cast it stands, for the way a launch throws it. */
+  applyCc(id: number, cc: SkillCrowdControl, fromX?: number) {
     const f = this.foes.find((it) => it.id === id);
-    if (f) this.crowd.apply(String(id), f.kind === 'boar', cc);
+    if (!f) return;
+    const boss = f.kind === 'boar';
+    this.crowd.apply(String(id), boss, cc);
+    if (cc.type !== 'launch' || boss) return;
+    const dirX = fromX === undefined ? -f.face : f.x >= fromX ? 1 : -1;
+    if (this.reactions.knockDown(String(id), false, dirX)) {
+      this.callOff(f);
+      f.dash = null;
+    }
+  }
+
+  /** A blow's push, stun, broken wind-up or fall. */
+  private react(f: Foe, meta: RaidHitMeta) {
+    const mx = Number.isFinite(meta.dirX) ? meta.dirX! : 0;
+    const mz = Number.isFinite(meta.dirZ) ? meta.dirZ! : 0;
+    const len = Math.hypot(mx, mz);
+    // the way is not told: away from whom it faces
+    const [dirX, dirZ] = len > 1e-3 ? [mx / len, mz / len] : [-f.face, 0];
+    const winding = this.attacks.some((a) => a.by === f.id);
+    const res = this.reactions.hit(String(f.id), f.kind === 'boar', { ...meta, dirX, dirZ }, winding);
+    if (res.canceled && winding) {
+      this.callOff(f);
+      this.events.push({ type: 'cancel', by: f.id });
+      f.rest = Math.max(f.rest, CANCEL_REST_SEC);
+    }
+    if (!this.reactions.canAct(String(f.id))) f.dash = null;
   }
 
   /** A skill pulls or pushes an enemy; the boss only follows a charm. */
@@ -277,6 +337,21 @@ export class RaidWorld {
     f.back = Math.max(0, f.back - dt);
     f.held = Math.max(0, f.held - dt);
     f.pose = 'still';
+    // pushed, stunned, in the air or on the ground: no walking and no blow
+    const key = String(f.id);
+    const moved = this.reactions.step(key, dt);
+    if (moved.dx !== 0 || moved.dz !== 0) Object.assign(f, this.keep(f, { x: f.x + moved.dx, y: f.y + moved.dz / GROUND_DEPTH_RATIO }));
+    const look = this.reactions.look(key);
+    f.lift = look.lift;
+    f.fall = look.fall;
+    const answer = this.reactions.phase(key);
+    // the same lean as the automatic dungeon: away from the blow, whichever side it came from
+    f.reel = answer === 'reel' ? this.reactions.fallDir(key) * -KNOCKDOWN_REEL_LEAN : 0;
+    if (answer !== 'free') {
+      f.pose = REACTION_POSE[answer];
+      f.dash = null;
+      return;
+    }
     if (f.held > 0) {
       f.pose = 'walk';
       return;

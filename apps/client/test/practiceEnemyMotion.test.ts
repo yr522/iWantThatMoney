@@ -211,6 +211,16 @@ describe('practice enemy attack cancel', () => {
     assert.notEqual(m.getState('boss')!.phase, 'windup');
   });
 
+  it("a boss shrugs off an ultimate's light setup beats; only its heavy blow breaks the wind-up", () => {
+    const m = make();
+    const boss = actor({ id: 'boss', isBoss: true });
+    windUp(m, boss);
+    for (let i = 0; i < 5; i++) assert.equal(m.onHit('boss', hit({ isBoss: true, tier: 'light', isUltimate: true })).canceledAttack, false);
+    assert.equal(m.getState('boss')!.phase, 'windup');
+    assert.equal(m.onHit('boss', hit({ isBoss: true, tier: 'finisher', heavy: true, isUltimate: true })).canceledAttack, true);
+    assert.notEqual(m.getState('boss')!.phase, 'windup');
+  });
+
   it('a boss is never knocked down', () => {
     const m = make();
     const boss = actor({ id: 'boss', isBoss: true, canAct: false });

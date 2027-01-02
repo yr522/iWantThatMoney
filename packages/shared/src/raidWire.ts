@@ -1,7 +1,7 @@
 import { RAID_ARENA_W, raidEnemyStats, RAID_STAGES, type RaidShape } from './forestRaid.js';
 import { PARTY_MAX } from './party.js';
 import { RAID_SEAT_STATES, type RaidEvent, type RaidResult, type RaidSeat, type RaidSession } from './raidSession.js';
-import { RAID_LOOKS, RAID_PHASES, RAID_POSES, type RaidAttack, type RaidFoe, type RaidPhase } from './raidWorld.js';
+import { RAID_LOOKS, RAID_PHASES, RAID_POSES, type RaidAttack, type RaidFoe, type RaidHitMeta, type RaidPhase } from './raidWorld.js';
 import type { SkillCrowdControl } from './types.js';
 
 /**
@@ -32,7 +32,8 @@ export interface RaidAct {
   down: boolean;
   /** the life this is about, see RaidSeat */
   life: number;
-  hits: Array<{ id: number; damage: number }>;
+  /** `meta`: how it landed, for the enemy's answer; left out by older games */
+  hits: Array<{ id: number; damage: number; meta?: RaidHitMeta }>;
   ccs: Array<{ id: number; cc: SkillCrowdControl }>;
   moves: Array<{ id: number; x: number; y: number }>;
   /** enemies a charm leads right now */
@@ -48,11 +49,32 @@ const r0 = Math.round;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const some = <T>(list: T[]) => (list.length ? list : undefined);
 
+/**
+ * A hit row stays `[id, damage]`, the only shape an older server takes, so every blow costs what it should on any server.
+ * How a blow landed goes in a list of its own, `hr`: `[index into h, flags, dirX × 10, dirZ × 10]`, only for blows that have it.
+ */
+const HIT_FLAGS = ['heavy', 'crit', 'ultimate', 'dot', 'multi', 'finisher'] as const;
+const HIT_DIR = 10;
+function encodeHitMeta(meta: RaidHitMeta, index: number): number[] {
+  const flags = HIT_FLAGS.reduce((bits, key, i) => bits | (meta[key] ? 1 << i : 0), 0);
+  const dir = (v: number | undefined) => (Number.isFinite(v) ? clamp(Math.round(v! * HIT_DIR), -HIT_DIR, HIT_DIR) : 0);
+  return [index, flags, dir(meta.dirX), dir(meta.dirZ)];
+}
+function decodeHitMeta(flags: number, dx: number, dz: number): RaidHitMeta {
+  const meta: RaidHitMeta = { dirX: clamp(Math.round(dx), -HIT_DIR, HIT_DIR) / HIT_DIR, dirZ: clamp(Math.round(dz), -HIT_DIR, HIT_DIR) / HIT_DIR };
+  const bits = Number.isInteger(flags) ? flags : 0;
+  HIT_FLAGS.forEach((key, i) => {
+    if (bits & (1 << i)) meta[key] = true;
+  });
+  return meta;
+}
+
 export const encodeRaidAct = (a: RaidAct): object => ({
   type: 'raid_act',
   n: a.seq,
   p: [r0(a.x), r0(a.y), a.face, a.anim, r0(a.up), Math.ceil(a.hp * 100), +a.down, a.life],
   h: some(a.hits.map((h) => [h.id, h.damage])),
+  hr: some(a.hits.flatMap((h, i) => (h.meta ? [encodeHitMeta(h.meta, i)] : []))),
   c: some(a.ccs.map(({ id, cc }) => [id, CC_TYPES.indexOf(cc.type), cc.sec, cc.slowMult ?? 0.5])),
   m: some(a.moves.map((m) => [m.id, r0(m.x), r0(m.y)])),
   o: some(a.holds),
@@ -63,9 +85,33 @@ export const encodeRaidAct = (a: RaidAct): object => ({
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const rows = (v: unknown, length: number, max: number): number[][] =>
-  Array.isArray(v) ? v.slice(0, max).filter((r): r is number[] => Array.isArray(r) && r.length === length && r.every(isNum)) : [];
+const rows = (v: unknown, length: number | readonly number[], max: number): number[][] =>
+  Array.isArray(v)
+    ? v.slice(0, max).filter((r): r is number[] => Array.isArray(r) && (typeof length === 'number' ? r.length === length : length.includes(r.length)) && r.every(isNum))
+    : [];
 const side = (v: unknown): 1 | -1 => (v === -1 ? -1 : 1);
+const isRow = (r: unknown, length: number): r is number[] => Array.isArray(r) && r.length >= length && r.slice(0, length).every(isNum);
+
+/** `h` as `[id, damage]`; an `hr` entry points at its blow by the place it has in `h`, so a bad row never moves another's meta. */
+function decodeHits(h: unknown, hr: unknown, maxDamage: number): RaidAct['hits'] {
+  if (!Array.isArray(h)) return [];
+  const meta = new Map<number, RaidHitMeta>();
+  if (Array.isArray(hr)) {
+    for (const r of hr.slice(0, MAX.hits)) {
+      if (!Array.isArray(r) || r.length !== 4 || !r.every(isNum)) continue;
+      const [index, flags, dx, dz] = r as number[];
+      if (Number.isInteger(index) && index >= 0 && index < Math.min(h.length, MAX.hits)) meta.set(index, decodeHitMeta(flags, dx, dz));
+    }
+  }
+  const out: RaidAct['hits'] = [];
+  h.slice(0, MAX.hits).forEach((r, i) => {
+    if (!Array.isArray(r) || r.length !== 2 || !r.every(isNum)) return;
+    const [id, damage] = r as number[];
+    const m = meta.get(i);
+    out.push({ id, damage: r0(clamp(damage, 0, maxDamage)), ...(m && { meta: m }) });
+  });
+  return out;
+}
 
 /** What of a player the server holds against what they say they did. */
 export interface RaidLimits {
@@ -91,7 +137,7 @@ export function decodeRaidAct(raw: Record<string, unknown>, limits: RaidLimits):
     hp: clamp(hp, 0, 100) / 100,
     down: down === 1,
     life: Number.isSafeInteger(life) ? life : 0,
-    hits: rows(raw.h, 2, MAX.hits).map(([id, damage]) => ({ id, damage: r0(clamp(damage, 0, limits.damage)) })),
+    hits: decodeHits(raw.h, raw.hr, limits.damage),
     ccs: rows(raw.c, 4, MAX.ccs).flatMap(([id, type, sec, slowMult]) =>
       CC_TYPES[type] ? [{ id, cc: { type: CC_TYPES[type], sec: clamp(sec, 0, MAX_CC_SEC), slowMult: clamp(slowMult, 0, 1) } }] : [],
     ),
@@ -179,6 +225,7 @@ function encodeEvent(e: RaidEvent): unknown[] {
     case 'tell': return ['t', ...encodeAttack(e.attack)];
     case 'strike': return ['s', ...encodeAttack(e.attack)];
     case 'off': return ['o', e.by];
+    case 'cancel': return ['x', e.by];
     case 'fell': return ['k', e.id];
     case 'enraged': return ['r', e.id];
     case 'heal': return ['g', e.seat, e.to, e.amount];
@@ -188,18 +235,29 @@ function encodeEvent(e: RaidEvent): unknown[] {
   }
 }
 
-function decodeEvent([type, ...v]: unknown[]): RaidEvent | null {
+/** numbers of an attack row: n, by, look, left, of, atk, then the shape (kind, x, y and its sizes) */
+const SHAPE_LEN: Readonly<Record<RaidShape['kind'], number>> = { circle: 4, ring: 5, lane: 7, fan: 7 };
+const attackLen = (n: number[]) => {
+  const kind = isNum(n[6]) ? SHAPES[n[6]] : undefined;
+  return kind ? 6 + SHAPE_LEN[kind] : Infinity;
+};
+
+function decodeEvent(row: unknown): RaidEvent | null {
+  if (!Array.isArray(row) || row.length === 0) return null;
+  const [type, ...v] = row as unknown[];
   const n = v as number[];
+  const has = (count: number) => isRow(v, count);
   switch (type) {
-    case 't': return { type: 'tell', attack: decodeAttack(n) };
-    case 's': return { type: 'strike', attack: decodeAttack(n) };
-    case 'o': return { type: 'off', by: n[0] };
-    case 'k': return { type: 'fell', id: n[0] };
-    case 'r': return { type: 'enraged', id: n[0] };
-    case 'g': return { type: 'heal', seat: n[0], to: n[1], amount: n[2] };
-    case 'c': return { type: 'cc', seat: n[0], id: n[1], cc: { type: CC_TYPES[n[2]] ?? 'stun', sec: n[3], slowMult: n[4] } };
-    case 'u': return { type: 'cut', seat: n[0], skillId: String(v[1]) };
-    case 'f': return { type: 'fx', seat: n[0], fx: v[1] };
+    case 't': return has(attackLen(n)) ? { type: 'tell', attack: decodeAttack(n) } : null;
+    case 's': return has(attackLen(n)) ? { type: 'strike', attack: decodeAttack(n) } : null;
+    case 'o': return has(1) ? { type: 'off', by: n[0] } : null;
+    case 'x': return has(1) ? { type: 'cancel', by: n[0] } : null;
+    case 'k': return has(1) ? { type: 'fell', id: n[0] } : null;
+    case 'r': return has(1) ? { type: 'enraged', id: n[0] } : null;
+    case 'g': return has(3) ? { type: 'heal', seat: n[0], to: n[1], amount: n[2] } : null;
+    case 'c': return has(5) ? { type: 'cc', seat: n[0], id: n[1], cc: { type: CC_TYPES[n[2]] ?? 'stun', sec: n[3], slowMult: n[4] } } : null;
+    case 'u': return has(1) ? { type: 'cut', seat: n[0], skillId: String(v[1]) } : null;
+    case 'f': return has(1) ? { type: 'fx', seat: n[0], fx: v[1] } : null;
     // a newer server may know more than this page
     default: return null;
   }
@@ -227,18 +285,24 @@ export class RaidTeller {
     // those still on their way were announced before this player could hear it
     if (full) for (const attack of world.attacks) if (!events.some((e) => e.type === 'tell' && e.attack.n === attack.n)) events.push({ type: 'tell', attack });
     const foes: number[][] = [];
+    const looks: number[][] = [];
     const now = new Map<number, string>();
     for (const f of world.foes) {
       const row = [f.id, r0(f.x), r0(f.y), f.hp, +(f.face === 1) + 2 * +f.enraged, RAID_POSES.indexOf(f.pose)];
-      const text = row.join();
+      // lift and lean in their own list: an older page reads the rows of six it knows and leaves the rest
+      const look = [f.id, r2(f.lift ?? 0), r2(f.fall ?? 0), r2(f.reel ?? 0)];
+      const text = `${row.join()}|${look.slice(1).join()}`;
       now.set(f.id, text);
-      if (this.told.get(f.id) !== text) foes.push(row);
+      if (this.told.get(f.id) === text) continue;
+      foes.push(row);
+      if (look[1] !== 0 || look[2] !== 0 || look[3] !== 0) looks.push(look);
     }
     this.told = now;
     return JSON.stringify({
       type: 'raid_world',
       w: [+session.started, world.index, RAID_PHASES.indexOf(world.phase), r2(Math.min(world.elapsed, 999)), world.size, world.gathered, world.tries, r2(session.wipeIn), r0(session.sec)],
       e: some(foes),
+      q: some(looks),
       p: session.players.map((s) => [s.seat, r0(s.x), r0(s.y), s.face, s.anim, r0(s.up), Math.ceil(s.hp * 100), RAID_SEAT_STATES.indexOf(s.state), s.seq, s.life, Math.ceil(s.wait)]),
       v: some(events.map(encodeEvent)),
       a: full ? 1 : undefined,
@@ -258,22 +322,27 @@ export class RaidReader {
   private foes = new Map<number, RaidFoe>();
 
   read(raw: Record<string, unknown>): RaidState | null {
-    if (!Array.isArray(raw.w) || !Array.isArray(raw.p)) return null;
-    const [started, index, phase, elapsed, size, gathered, tries, wipeIn, sec] = raw.w as number[];
+    // a broken message is left out whole, rather than throwing in the middle of a fight
+    if (!isRow(raw.w, 9) || !Array.isArray(raw.p)) return null;
+    const [started, index, phase, elapsed, size, gathered, tries, wipeIn, sec] = raw.w;
     if (!RAID_STAGES[index] || !RAID_PHASES[phase]) return null;
     const full = raw.a === 1;
     if (full) this.foes.clear();
+    const lean = (v: number | undefined) => clamp(v ?? 0, -Math.PI, Math.PI);
+    const looks = new Map(rows(raw.q, [3, 4], 64).map(([id, lift, fall, reel]) => [id, { lift: clamp(lift, 0, 5), fall: lean(fall), reel: lean(reel) }]));
     for (const [id, x, y, hp, bits, pose] of rows(raw.e, 6, 64)) {
       const kind = RAID_STAGES[Math.floor(id / 10)]?.spawns[id % 10]?.[0];
-      if (kind) this.foes.set(id, { id, kind, x, y, hp, maxHp: 1, face: bits & 1 ? 1 : -1, enraged: (bits & 2) > 0, pose: RAID_POSES[pose] ?? 'still' });
+      const look = looks.get(id) ?? { lift: 0, fall: 0, reel: 0 };
+      if (kind) this.foes.set(id, { id, kind, x, y, hp, maxHp: 1, face: bits & 1 ? 1 : -1, enraged: (bits & 2) > 0, pose: RAID_POSES[pose] ?? 'still', ...look });
     }
-    const events = ((raw.v as unknown[][] | undefined) ?? []).map(decodeEvent).filter((e) => e !== null);
+    const events = (Array.isArray(raw.v) ? raw.v : []).map(decodeEvent).filter((e) => e !== null);
     for (const e of events) if (e.type === 'fell') this.foes.delete(e.id);
     return {
       started: started === 1, index, phase: RAID_PHASES[phase], elapsed, size, gathered, tries, wipeIn, sec, full, events, result: null,
       foes: [...this.foes.values()].map((f) => ({ ...f, maxHp: raidEnemyStats(f.kind, size).hp })),
-      seats: (raw.p as number[][]).map(([seat, x, y, face, anim, up, hp, state, seq, life, wait]) => ({
-        seat, x, y, face: side(face), anim, up, hp: hp / 100, state: RAID_SEAT_STATES[state] ?? 'away', seq, life, wait,
+      // a seat row of an older server may end before `life` and `wait`
+      seats: raw.p.filter((r): r is number[] => isRow(r, 9)).map(([seat, x, y, face, anim, up, hp, state, seq, life, wait]) => ({
+        seat, x, y, face: side(face), anim, up, hp: hp / 100, state: RAID_SEAT_STATES[state] ?? 'away', seq, life: isNum(life) ? life : 0, wait: isNum(wait) ? wait : 0,
       })),
     };
   }

@@ -2,6 +2,7 @@ import {
   encodeAct,
   type OwedKill,
   type CombatWorld,
+  type DungeonHitMeta,
   type PartyAct,
   type PartyEvent,
   type PartySize,
@@ -152,7 +153,10 @@ export class SharedWorld implements CombatWorld {
       const hp = this.unconfirmed.reduce((left, h) => (h.id === e.id ? left - h.damage : left), e.hp);
       if (hp <= 0) return [];
       const telegraph = e.telegraph && { ...e.telegraph, left: Math.max(0.01, e.telegraph.left - sinceA) };
-      return [{ ...e, hp, telegraph, x: mix(e.x, to.x, k), y: mix(e.y, to.y, k), lift: mix(e.lift, to.lift, k) }];
+      return [{
+        ...e, hp, telegraph, x: mix(e.x, to.x, k), y: mix(e.y, to.y, k), lift: mix(e.lift, to.lift, k),
+        fall: mix(e.fall ?? 0, to.fall ?? 0, k), reel: mix(e.reel ?? 0, to.reel ?? 0, k),
+      }];
     });
     return this.events.splice(0);
   }
@@ -161,10 +165,10 @@ export class SharedWorld implements CombatWorld {
     this.send({ type: 'party_speed', speed });
   }
 
-  hit(id: string, damage: number, heavy: boolean, crit: boolean, fromX: number) {
+  hit(id: string, damage: number, heavy: boolean, crit: boolean, fromX: number, meta?: DungeonHitMeta) {
     const en = this.enemies.find((e) => e.id === id);
     if (!en) return;
-    this.deeds.hits.push({ id, damage, heavy, crit, fromX });
+    this.deeds.hits.push({ ...meta, id, damage, heavy, crit, fromX });
     this.unconfirmed.push({ seq: seq + 1, id, damage });
     en.hp = Math.max(0, en.hp - damage);
     // Out of the way at once; its reward comes with the server's word.

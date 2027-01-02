@@ -1,4 +1,5 @@
 import { CrowdControl } from './crowdControl.js';
+import { EnemyReactions, KNOCKDOWN_REEL_LEAN, REACTION_LIFT_PX } from './enemyReaction.js';
 import { stageScale } from './gameData.js';
 import type { DungeonZoneDef, SkillCrowdControl } from './types.js';
 
@@ -25,6 +26,8 @@ const ENGAGE_STOP_X = 640;
 const ENEMY_MIN_X = 55;
 const ENEMY_MAX_X = 940;
 const SPAWN_DELAY_SEC = 0.38;
+/** After its blow was broken, a little while before the next one. */
+const CANCEL_REST_SEC = 0.6;
 /** Longer steps (the server's ticks, double speed) are split, so every place computes the same movement. */
 const MAX_STEP_SEC = 1 / 30;
 
@@ -46,14 +49,17 @@ export interface WorldEnemy {
   enraged: boolean;
   frozen: boolean;
   staggered: boolean;
+  /** px off the road: launched, knocked up or lying */
   lift: number;
+  /** Knocked down: lean of the whole body in radians, + and - by the way it falls. Left out by older servers. */
+  fall?: number;
+  /** Reeling toward a fall: lean in radians, with the blow. */
+  reel?: number;
   /** The strike being wound up. */
   telegraph: { x: number; y: number; radius: number; left: number } | null;
 }
 
 interface SimEnemy extends WorldEnemy {
-  /** Knockback. */
-  vx: number;
   atk: number;
   speed: number;
   attackTimer: number;
@@ -66,6 +72,10 @@ export type WorldEvent =
   /** Everyone had fallen, so the enemies left. `boss`: one of them was the boss. */
   | { type: 'retreat'; boss: boolean }
   | { type: 'enraged'; x: number; y: number }
+  /** A blow broke what an enemy was winding up. */
+  | { type: 'cancel'; x: number; y: number }
+  /** A knocked down enemy hit the ground. */
+  | { type: 'landed'; x: number; y: number }
   | { type: 'strike'; x: number; y: number; radius: number; atk: number; fromX: number }
   | { type: 'kill'; x: number; y: number; isBoss: boolean; size: PartySize; rewardScale: number };
 
@@ -81,10 +91,20 @@ export interface CombatWorld {
   readonly size: PartySize;
   readonly speed: 1 | 2;
   setSpeed(speed: 1 | 2): void;
-  /** `fromX`: where the attacker stands, which decides the knockback direction. */
-  hit(id: string, damage: number, heavy: boolean, crit: boolean, fromX: number): void;
+  /** `fromX`: where the attacker stands, which decides the knockback direction. `meta`: more of how the blow landed. */
+  hit(id: string, damage: number, heavy: boolean, crit: boolean, fromX: number, meta?: DungeonHitMeta): void;
   applyCc(id: string, cc: SkillCrowdControl): void;
   moveEnemy(id: string, x: number, y: number): void;
+}
+
+/** What more a game knows of a blow than its weight and luck. */
+export interface DungeonHitMeta {
+  ultimate?: boolean;
+  dot?: boolean;
+  /** one of many quick hits of the same cast */
+  multi?: boolean;
+  /** the last blow of a basic combo */
+  finisher?: boolean;
 }
 
 export interface WorldStart {
@@ -105,6 +125,7 @@ export class DungeonWorld implements CombatWorld {
   private spawnCooldown = 0;
   private nextId = 1;
   private cc = new CrowdControl();
+  private readonly reactions = new EnemyReactions();
   private events: WorldEvent[] = [];
 
   constructor(private readonly zone: DungeonZoneDef, size: PartySize, from?: WorldStart) {
@@ -126,7 +147,10 @@ export class DungeonWorld implements CombatWorld {
   /** Nobody is left standing: the enemies leave and a boss has to be earned again. The cycle stays. */
   retreat() {
     const boss = this.enemies.some((e) => e.isBoss);
-    for (const e of this.enemies) this.cc.forget(e.id);
+    for (const e of this.enemies) {
+      this.cc.forget(e.id);
+      this.reactions.forget(e.id);
+    }
     this.enemies = [];
     if (boss) this.bossCountdown = WIPE_KILLS_TO_BOSS;
     this.engaged = false;
@@ -134,11 +158,21 @@ export class DungeonWorld implements CombatWorld {
     this.events.push({ type: 'retreat', boss });
   }
 
-  hit(id: string, damage: number, heavy: boolean, _crit: boolean, fromX: number) {
+  hit(id: string, damage: number, heavy: boolean, crit: boolean, fromX: number, meta?: DungeonHitMeta) {
     const en = this.enemies.find((e) => e.id === id);
     if (!en) return;
-    en.hp = Math.max(0, en.hp - damage);
-    en.vx = (en.x >= fromX ? 1 : -1) * (en.isBoss ? 110 : heavy ? 320 : 210);
+    // a body on the ground takes the whole blow: what a hit costs is the same as ever
+    const taken = Number.isFinite(damage) ? Math.min(en.hp, Math.max(0, damage)) : 0;
+    en.hp -= taken;
+    // a blow that cost nothing does not move or stun it
+    if (en.hp > 0 && taken > 0) {
+      const res = this.reactions.hit(id, en.isBoss, { heavy, crit, ...meta, dirX: en.x >= fromX ? 1 : -1, dirZ: 0 }, !!en.telegraph);
+      if (res.canceled && en.telegraph) {
+        en.telegraph = null;
+        en.attackTimer = Math.max(en.attackTimer, CANCEL_REST_SEC);
+        this.events.push({ type: 'cancel', x: en.x, y: en.y });
+      }
+    }
     if (en.isBoss && !en.enraged && en.hp > 0 && en.hp <= en.maxHp * 0.5) {
       en.enraged = true;
       this.events.push({ type: 'enraged', x: en.x, y: en.y });
@@ -146,6 +180,7 @@ export class DungeonWorld implements CombatWorld {
     if (en.hp > 0) return;
     this.enemies = this.enemies.filter((e) => e !== en);
     this.cc.forget(id);
+    this.reactions.forget(id);
     this.events.push({ type: 'kill', x: en.x, y: en.y, isBoss: en.isBoss, size: en.size, rewardScale: stageScale(this.stage) });
     if (en.isBoss) {
       this.stage += 1;
@@ -155,7 +190,10 @@ export class DungeonWorld implements CombatWorld {
 
   applyCc(id: string, cc: SkillCrowdControl) {
     const en = this.enemies.find((e) => e.id === id);
-    if (en) this.cc.apply(id, en.isBoss, cc);
+    if (!en) return;
+    this.cc.apply(id, en.isBoss, cc);
+    // a launch throws it over, away from where it looks
+    if (cc.type === 'launch' && !en.isBoss && this.reactions.knockDown(id, false, -en.facing)) en.telegraph = null;
   }
 
   moveEnemy(id: string, x: number, y: number) {
@@ -163,7 +201,7 @@ export class DungeonWorld implements CombatWorld {
     if (!en || en.isBoss) return;
     en.x = clampEnemyX(x);
     en.y = clampY(y);
-    en.vx = 0;
+    this.reactions.stopPush(id);
   }
 
   /**
@@ -250,7 +288,6 @@ export class DungeonWorld implements CombatWorld {
       staggered: false,
       lift: 0,
       telegraph: null,
-      vx: 0,
       atk: Math.round((isBoss ? zone.bossBaseAtk : zone.mobBaseAtk * (def?.atkWeight ?? 1)) * scale * (1 + (size - 1) * 0.14)),
       speed: isBoss ? 88 : 96 + Math.random() * 18,
       attackTimer: isBoss ? 1.5 : 1.2 + Math.random() * 0.8,
@@ -275,20 +312,24 @@ export class DungeonWorld implements CombatWorld {
   }
 
   private moveAndAttack(en: SimEnemy, dt: number, targets: ReadonlyArray<{ x: number; y: number }>) {
-    if (Math.abs(en.vx) > 2) {
-      en.x = clampEnemyX(en.x + en.vx * dt);
-      en.vx *= Math.pow(0.06, dt);
-    }
+    // pushed back, stunned, reeling, knocked down: the same answers to blows as in every fight
+    const moved = this.reactions.step(en.id, dt);
+    if (moved.dx !== 0) en.x = clampEnemyX(en.x + moved.dx);
+    if (moved.landed) this.events.push({ type: 'landed', x: en.x, y: en.y });
+    const look = this.reactions.look(en.id);
+    const answer = this.reactions.phase(en.id);
+    en.fall = look.fall;
+    en.reel = answer === 'reel' ? this.reactions.fallDir(en.id) * -KNOCKDOWN_REEL_LEAN : 0;
 
     // Stunned / frozen / airborne mobs drop their wind-up; bosses resist and keep it.
-    const canAct = this.cc.canAct(en.id);
+    const canAct = this.cc.canAct(en.id) && this.reactions.canAct(en.id);
     if (!canAct && !en.isBoss && en.telegraph) {
       en.telegraph = null;
       en.attackTimer = Math.max(en.attackTimer, 0.6);
     }
     en.frozen = this.cc.isFrozen(en.id);
     en.staggered = this.cc.isStaggered(en.id);
-    en.lift = this.cc.liftOf(en.id);
+    en.lift = Math.max(this.cc.liftOf(en.id), look.lift * REACTION_LIFT_PX);
 
     if (en.telegraph) {
       en.telegraph.left -= dt;

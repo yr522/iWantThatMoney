@@ -4,9 +4,10 @@
  * so players in one field never drift apart.
  */
 import type * as THREE from 'three';
-import type { StarterClassId } from '@moratorium/shared';
+import { classifyReactionTier, type ReactionTier, type StarterClassId } from '@moratorium/shared';
 
-export type HitFeelTier = 'dot' | 'light' | 'medium' | 'heavy' | 'finisher';
+/** The same tiers the enemies answer by, in every fight. */
+export type HitFeelTier = ReactionTier;
 export type CombatImpactStyle = 'blade' | 'magic' | 'arrow' | 'holy' | 'blunt';
 
 /** Hooks for a later settings screen. */
@@ -65,12 +66,7 @@ export interface HitTierInput {
 }
 
 export function classifyHitTier({ heavy, isCrit, isDot, isFinisher, isUltimate }: HitTierInput): HitFeelTier {
-  if (isDot) return 'dot';
-  if (isUltimate && (heavy || isFinisher)) return 'finisher';
-  if (isFinisher && heavy) return 'heavy';
-  if (heavy || isCrit) return 'heavy';
-  if (isFinisher) return 'medium';
-  return 'light';
+  return classifyReactionTier({ heavy, crit: isCrit, dot: isDot, finisher: isFinisher, ultimate: isUltimate });
 }
 
 // ---------- selective hitstop ----------

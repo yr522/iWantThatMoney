@@ -1,4 +1,8 @@
-import { ARENA_W } from '@moratorium/shared';
+import {
+  AIRBORNE_LIFT, AIRBORNE_SEC, ARENA_W, BOSS_CANCEL_STUN_SEC, BOSS_KNOCKBACK_MULT, FALL_ANGLE_RAD, GETUP_ARMOR_SEC, GETUP_SEC, HITSTUN_SEC,
+  KNOCKBACK_DRAG, KNOCKBACK_SPEED, KNOCKBACK_STILL_SPEED, KNOCKDOWN_PENDING_PUSH_SHARE, KNOCKDOWN_PENDING_STUN_MARGIN, KNOCKDOWN_SETTLE_SEC,
+  LAND_BOUNCE, LYING_REST_LIFT, LYING_SEC, OTG_BOUNCE, PARRY_STUN_SEC, POISE_DAMAGE, POISE_MAX, POISE_REGEN_DELAY, POISE_REGEN_RATE,
+} from '@moratorium/shared';
 import type { HitFeelTier } from './combatFeel';
 
 /**
@@ -129,44 +133,20 @@ export interface EnemyMotionOptions {
 export const ARENA_MIN_X = 90;
 export const ARENA_MAX_X = ARENA_W - 90;
 
-/** px/s a blow of each tier pushes with; a boss takes `BOSS_KNOCKBACK_MULT` of it. */
-export const KNOCKBACK_SPEED: Readonly<Record<HitFeelTier, number>> = { dot: 0, light: 160, medium: 310, heavy: 520, finisher: 660 };
-export const BOSS_KNOCKBACK_MULT = 0.25;
-/** The push dies off as `exp(-DRAG * t)`. */
-export const KNOCKBACK_DRAG = 7.0;
-const STILL_SPEED = 4;
-
-export const HITSTUN_SEC: Readonly<Record<HitFeelTier, number>> = { dot: 0, light: 0.2, medium: 0.36, heavy: 0.5, finisher: 0.5 };
-
-export const POISE_MAX = 100;
-export const POISE_REGEN_DELAY = 2.5;
-export const POISE_REGEN_RATE = 45;
-export const POISE_DAMAGE: Readonly<Record<HitFeelTier, number>> = { dot: 0, light: 14, medium: 32, heavy: 60, finisher: 100 };
-
-export const AIRBORNE_SEC = 0.42;
-export const AIRBORNE_LIFT = 0.95;
-export const LYING_SEC = 0.95;
-export const LYING_REST_LIFT = 0.08;
-export const LAND_BOUNCE = { sec: 0.14, height: 0.14 };
-export const OTG_BOUNCE = { sec: 0.12, height: 0.16 };
-export const GETUP_SEC = 0.57;
-export const GETUP_ARMOR_SEC = 1.2;
-export const FALL_ANGLE_RAD = 1.48;
-/** seconds without a new blow before an armed fall happens; every blow in between starts it again */
-export const KNOCKDOWN_SETTLE_SEC = 0.32;
-/** share of a blow's push while the fall is armed: the body stays in reach of the rest of the combo */
-export const KNOCKDOWN_PENDING_PUSH_SHARE = 0.25;
-/** the reel lasts a little past the settle, so it never walks off or winds up just before it falls */
-const PENDING_STUN_MARGIN = 0.08;
+// The reaction numbers are the same in every fight: one source in the shared package.
+export {
+  AIRBORNE_LIFT, AIRBORNE_SEC, BOSS_CANCEL_STUN_SEC, BOSS_KNOCKBACK_MULT, FALL_ANGLE_RAD, GETUP_ARMOR_SEC, GETUP_SEC, HITSTUN_SEC,
+  KNOCKBACK_DRAG, KNOCKBACK_SPEED, KNOCKDOWN_PENDING_PUSH_SHARE, KNOCKDOWN_SETTLE_SEC, LAND_BOUNCE, LYING_REST_LIFT, LYING_SEC, OTG_BOUNCE,
+  PARRY_STUN_SEC, POISE_DAMAGE, POISE_MAX, POISE_REGEN_DELAY, POISE_REGEN_RATE,
+};
+const STILL_SPEED = KNOCKBACK_STILL_SPEED;
+const PENDING_STUN_MARGIN = KNOCKDOWN_PENDING_STUN_MARGIN;
 
 export const NORMAL_WINDUP_SEC = 1.05;
 export const BOSS_WINDUP_SEC = 1.25;
 export const RECOVER_SEC = 0.55;
 export const ATTACK_WARN_SEC = 0.22;
 export const ATTACK_CD = { base: 1.7, spread: 0.6 };
-export const PARRY_STUN_SEC = { normal: 0.6, boss: 0.45 };
-/** a boss whose blow an ultimate broke stands dazed this long */
-export const BOSS_CANCEL_STUN_SEC = 0.3;
 
 export const CHASE = {
   normal: { speed: 115, stop: 88, reach: 125, radius: 78 },
@@ -326,7 +306,8 @@ export class PracticeEnemyMotion {
     const ultimate = !!input.isUltimate;
     if (s.isBoss) {
       shove(1);
-      if (s.phase === 'windup' && ultimate) {
+      // only an ultimate's heavy blow breaks a boss's wind-up, as in the forest trail and the automatic dungeon
+      if (s.phase === 'windup' && ultimate && !!input.heavy) {
         this.cancelWindup(s);
         this.enter(s, 'hitstun', BOSS_CANCEL_STUN_SEC);
         res.canceledAttack = true;

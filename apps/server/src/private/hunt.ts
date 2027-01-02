@@ -269,7 +269,7 @@ export function createHunt(
         return;
       }
       for (const h of act.hits) {
-        world.hit(h.id, h.damage, h.heavy, h.crit, h.fromX);
+        world.hit(h.id, h.damage, h.heavy, h.crit, h.fromX, h);
         events.push({ type: 'hit', seat, id: h.id, damage: h.damage, crit: h.crit });
       }
       for (const { id: enemy, cc } of act.ccs) world.applyCc(enemy, cc);

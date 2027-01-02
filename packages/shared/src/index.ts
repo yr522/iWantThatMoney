@@ -23,6 +23,7 @@ export * from './pets.js';
 export { RANCH_AREA, RANCH_TROUGH_SIZE } from './fieldMaps/ranch.js';
 export * from './crowdControl.js';
 export * from './hitbox25d.js';
+export * from './enemyReaction.js';
 export * from './skillMarks.js';
 export * from './dungeonWorld.js';
 export * from './party.js';

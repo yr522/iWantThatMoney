@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { SkillCrowdControl } from '@moratorium/shared';
+import type { RaidHitMeta, SkillCrowdControl } from '@moratorium/shared';
 import type { PartyMember } from './priest/party';
 import type { SkillVfxEvent } from './skillRuntime';
 
@@ -107,7 +107,8 @@ export interface CombatField {
   // ---------- what the player did ----------
   /** the others a heal can reach */
   readonly mates: readonly PartyMember[];
-  dealt(id: string, damage: number): void;
+  /** `meta`: how the blow landed, for the enemy's push, stun and fall */
+  dealt(id: string, damage: number, meta?: RaidHitMeta): void;
   controlled(id: string, cc: SkillCrowdControl): void;
   moved(id: string, x: number, y: number): void;
   showed(ev: SkillVfxEvent): void;

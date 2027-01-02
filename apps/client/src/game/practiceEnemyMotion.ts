@@ -149,7 +149,7 @@ export const LYING_SEC = 0.95;
 export const LYING_REST_LIFT = 0.08;
 export const LAND_BOUNCE = { sec: 0.14, height: 0.14 };
 export const OTG_BOUNCE = { sec: 0.12, height: 0.16 };
-export const GETUP_SEC = 0.38;
+export const GETUP_SEC = 0.57;
 export const GETUP_ARMOR_SEC = 1.2;
 export const FALL_ANGLE_RAD = 1.48;
 /** seconds without a new blow before an armed fall happens; every blow in between starts it again */

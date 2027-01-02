@@ -38,6 +38,7 @@ import type { PartyMember } from './priest/party';
 import { PRIEST_SIDE_NAME, PriestScale, type PriestSide } from './priest/priestScale';
 import { KNIGHT_BASIC, KNIGHT_HORIZON, KNIGHT_PARRY } from './knight/knightSkills';
 import { PracticeEnemyAttack } from './practiceEnemyAttack';
+import { PracticeEnemyMotion } from './practiceEnemyMotion';
 import { keepControls, prefersKeyboard } from './combatPrefs';
 import { assistedEnemy, EightWay } from './eightWay';
 import { DoubleTapRunController, moveDirFromCode } from './runInput';
@@ -75,6 +76,8 @@ export interface PracticeSceneController {
   toggleShowHitboxes(): void;
   /** 3D room only: an enemy that strikes at the player, to try guards and dodges on. */
   toggleEnemyAttack?(): void;
+  /** 3D room only: dummies that walk, strike, and are pushed, stunned and knocked down. */
+  toggleMovingEnemies?(): void;
   /** 3D room only: fight with the keyboard alone, or aim with the mouse. */
   toggleControls?(): void;
   resetArena(): void;
@@ -114,6 +117,9 @@ const SLIDE_LEAN = 0.95;
 const LEAP_LEAN = 0.3;
 /** Lying on the ground. */
 const DOWN_LEAN = 1.45;
+/** 「움직이는 적」: how far a dummy leans back from the player winding up (radians), and how high it bobs walking. */
+const WINDUP_LEAN = 0.14;
+const WALK_BOB = 0.06;
 
 // Indexes 0..4 follow the loadout (slot 2 is the ultimate); 5 is the R key. Q and R are deliberately empty: the class's
 // first skill is the left click instead, and its movement skill sits on Space (slot 3).
@@ -317,7 +323,10 @@ interface Dummy3D {
   recoilDir: number;
   /** what this frame added on top of the field's pose, taken off again before the next one */
   appliedTilt: number;
-  jitter: { x: number; z: number; atX: number; atZ: number } | null;
+  /** 「움직이는 적」 in the practice room: the fall's lean and the lift (with the walk's bob) drawn this frame */
+  appliedFall: number;
+  appliedLiftY: number;
+  jitter:{ x: number; z: number; atX: number; atZ: number } | null;
   /** the pale bar that follows the red one down a moment later */
   hpTrailEl: HTMLDivElement;
   hpTrail: HpTrail;
@@ -389,6 +398,8 @@ interface HitMeta extends HitContext {
   fromY?: number;
   /** the way it went, on the floor, when that is not from → target (a flying shot) */
   dir?: { x: number; y: number };
+  /** one of the many quick hits of one cast (an orb striking again and again) */
+  multiHit?: boolean;
 }
 
 interface SkillCastAt {
@@ -414,10 +425,13 @@ interface AfterimageItem {
 /** Crowd control of the player here is also told to the field; that of others is not told again. */
 class TellingCrowd extends CrowdControl {
   field?: CombatField;
+  /** told when one of this player's skills launches someone */
+  onLaunch?: (id: string, isBoss: boolean) => void;
 
   override apply(id: string, isBoss: boolean, cc: SkillCrowdControl) {
     super.apply(id, isBoss, cc);
     this.field?.controlled(id, cc);
+    if (cc.type === 'launch') this.onLaunch?.(id, isBoss);
   }
 
   applyFromOther(id: string, isBoss: boolean, cc: SkillCrowdControl) {
@@ -440,6 +454,12 @@ export class Practice3DScene implements PracticeSceneController {
   /** seconds left in which a skill holds the player where they stand (`fx.rootSec`) */
   private heldStill = 0;
   private enemyAttack!: PracticeEnemyAttack;
+  /** practice room only (never in a field): the dummies walk up, strike, are pushed, stunned and knocked down */
+  private movingEnemies = false;
+  /** the walking rules, made the first time 「움직이는 적」 is turned on (never in a field) */
+  private enemyMotion: PracticeEnemyMotion | null = null;
+  /** 적 공격 as it was before 「움직이는 적」 turned it on; null when it was on already or was toggled by hand since */
+  private prevEnemyAttackBeforeMoving: boolean | null = null;
   private hurtTimer = 0;
   /** hit feel: only looks are held, the fight itself always runs on real time */
   private readonly hitstop = new SelectiveHitstop();
@@ -592,6 +612,12 @@ export class Practice3DScene implements PracticeSceneController {
   ) {
     this.arenaW = field?.arenaW ?? ARENA_W;
     this.crowd.field = field;
+    this.crowd.onLaunch = (id, isBoss) => {
+      const motion = this.activeMotion;
+      if (!motion) return;
+      const d = this.dummies.find((it) => it.id === id);
+      if (d) motion.triggerKnockdown(id, isBoss, d.x - this.playerX);
+    };
     this.impact = CLASS_IMPACT[profile.classId];
     this.tintColor = new THREE.Color(this.impact.tint).multiplyScalar(1.7);
     this.knight =
@@ -1076,10 +1102,11 @@ export class Practice3DScene implements PracticeSceneController {
   }
 
   private buildCharm() {
+    const scene = this;
     this.charm = new PracticeCharm({
       overlay: this.overlayEl,
       bodies: this.dummies,
-      canAct: (id) => this.crowd.canAct(id),
+      canAct: (id) => this.crowd.canAct(id) && !this.motionHolds(id),
       pace: (id) => this.crowd.moveMult(id),
       place: (id, x, y) => this.placeInRoad(this.dummies.find((d) => d.id === id)!, x, y),
       toWorld: this.toWorld,
@@ -1091,7 +1118,10 @@ export class Practice3DScene implements PracticeSceneController {
         const atk = this.dummies.find((d) => d.id === id)?.atk;
         return atk === undefined ? ENEMY_HIT_DAMAGE : computeEnemyHitDamage(atk, this.def);
       },
-      sendsHome: !this.field,
+      // moving enemies walk back to the fight on their own, not home
+      get sendsHome() {
+        return !scene.field && !scene.movingEnemies;
+      },
     });
   }
 
@@ -1214,6 +1244,8 @@ export class Practice3DScene implements PracticeSceneController {
         tiltAmp: 0,
         recoilDir: 1,
         appliedTilt: 0,
+        appliedFall: 0,
+        appliedLiftY: 0,
         jitter: null,
         hpTrailEl,
         hpTrail: new HpTrail(),
@@ -1472,11 +1504,15 @@ export class Practice3DScene implements PracticeSceneController {
   private applyDummyDamage(d: Dummy3D, rawDmg: number, heavy: boolean, meta: HitMeta = {}) {
     if (d.fallen) return;
     const { crit } = this;
-    // the rule of the automatic dungeon
-    const isCrit = this.skillRt.forceCrit || (crit ? Math.random() < (heavy ? 0.35 : 0.22) + crit.chance + this.skillRt.bonusCritPct / 100
-      : heavy || Math.random() < this.skillRt.bonusCritPct / 100);
+    // the rule of the automatic dungeon; on the practice floor (no gear) every heavy blow counts as a critical hit,
+    // so `rolled` keeps apart the ones that were luck, for the knockdown
+    const rolled = this.skillRt.forceCrit || Math.random() < (crit ? (heavy ? 0.35 : 0.22) + crit.chance : 0) + this.skillRt.bonusCritPct / 100;
+    const isCrit = rolled || (!crit && heavy);
+    const motion = this.activeMotion;
+    // a body lying on the ground takes half
+    const otg = motion?.isLying(d.id) ? 0.5 : 1;
     const mult = this.skillRt.damageTakenMultOf(d.id) * this.skillRt.playerAtkMult(this.playerX, this.playerY)
-      * (!crit ? 1 : isCrit ? crit.mult : 0.92 + Math.random() * 0.16);
+      * (!crit ? 1 : isCrit ? crit.mult : 0.92 + Math.random() * 0.16) * otg;
     const dmg = Math.max(1, Math.round(rawDmg * mult));
     if (this.field) {
       // it falls once the field says so
@@ -1507,6 +1543,27 @@ export class Practice3DScene implements PracticeSceneController {
     if (spec.flashTintSec > 0) d.tintLeft = d.tintSec = spec.flashTintSec;
     const give = d.isBoss ? BOSS_RECOIL : 1;
     this.recoil(d, spec.squashAmp * give, spec.tiltRad * give, dirX);
+    if (motion) {
+      // after the hold is set, so the push waits out the hold
+      const res = motion.onHit(d.id, {
+        isBoss: d.isBoss,
+        tier,
+        dirX,
+        dirZ,
+        heavy,
+        isCrit: rolled,
+        isDot,
+        isUltimate: context.isUltimate,
+        isFinisherHeavy: !!context.isFinisher && heavy,
+        multiHit: context.multiHit || this.skillRt.isChanneling(),
+        frozen: this.hitstop.targetFrozen(d.id),
+      });
+      if (res.canceledAttack) {
+        this.spawnFloating(d.x, d.y, d.height + 0.7, '공격 취소!', '#FDE68A', 17);
+        audioManager.playThud(0.85);
+        if (this.shakeMuted === 0) this.cameraRig.addImpact('heavy', dirX, dirZ);
+      }
+    }
 
     this.damageNumbers.spawnDamage(this.toWorld(d.x, d.y, d.height * 0.85), dmg, { tier, isCrit, targetId: d.id, dirX, accentColor: this.impact.tint });
     const batch = this.impactBatch;
@@ -1585,8 +1642,9 @@ export class Practice3DScene implements PracticeSceneController {
    */
   private poseDummy(d: Dummy3D, dt: number) {
     const frozen = this.hitstop.targetFrozen(d.id);
-    d.mesh.rotation.z -= d.appliedTilt;
+    d.mesh.rotation.z -= d.appliedTilt + d.appliedFall;
     d.appliedTilt = 0;
+    d.appliedFall = 0;
     if (d.jitter) {
       // moved since, by the field or a skill: the new place is already clean
       if (d.mesh.position.x === d.jitter.atX && d.mesh.position.z === d.jitter.atZ) {
@@ -1629,9 +1687,25 @@ export class Practice3DScene implements PracticeSceneController {
     this.field?.pose(d.id, d.mesh, d.mat);
     this.field?.shade(d.mesh, d.normalTex, d.height);
 
-    if (tilt !== 0) {
-      d.mesh.rotation.z += tilt;
+    // 「움직이는 적」: falling over, the lean back before a blow, and the bob of walking (the practice floor is flat at 0)
+    let fall = 0;
+    if (!this.field) {
+      const m = this.activeMotion?.getState(d.id);
+      fall = m?.fallAngle ?? 0;
+      const lift = m?.liftY ?? 0;
+      if (m?.phase === 'windup') tilt += m.facing * WINDUP_LEAN * Math.min(1, (1 - m.phaseLeft / m.phaseSec) * 1.6);
+      const bob = m?.phase === 'chase' ? Math.abs(Math.sin(m.walkCycle)) * WALK_BOB : 0;
+      d.mesh.position.y = lift + bob;
+      d.appliedLiftY = lift + bob;
+      const shade = 1 / (1 + lift * 0.35);
+      d.shadow.scale.set(shade, 0.55 * shade, 1);
+    }
+    // a charmed body leaning into its blow: one more turn in the same pass, never set outright
+    tilt += this.charm?.leanOf(d.id) ?? 0;
+    if (tilt !== 0 || fall !== 0) {
+      d.mesh.rotation.z += fall + tilt;
       d.appliedTilt = tilt;
+      d.appliedFall = fall;
     }
     if (frozen) {
       const j = this.hitstop.targetJitterOffset(d.id, this.elapsed);
@@ -2234,6 +2308,8 @@ export class Practice3DScene implements PracticeSceneController {
     const d = this.dummies.find((it) => it.id === id);
     if (d && this.knight?.tryParry({ id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius }, this.host, this.skillRt)) {
       this.attackAnim = 0.3;
+      // a parried blow leaves the moving enemy reeling
+      this.activeMotion?.onParried(id);
       return;
     }
     if (this.invulnTimer > 0) {
@@ -2336,7 +2412,83 @@ export class Practice3DScene implements PracticeSceneController {
 
   public toggleEnemyAttack() {
     this.enemyAttack.toggle();
+    // chosen by hand: turning 「움직이는 적」 off later keeps this choice
+    this.prevEnemyAttackBeforeMoving = null;
     this.emitHud();
+  }
+
+  /** Practice room only: the dummies walk, strike, are pushed back, stunned and knocked down. */
+  public toggleMovingEnemies() {
+    if (this.field) return;
+    this.movingEnemies = !this.movingEnemies;
+    // the static single blow and the walking ones never run together
+    this.enemyAttack.stop();
+    if (this.movingEnemies) {
+      this.enemyMotion ??= new PracticeEnemyMotion({ zStretch: Z_STRETCH, minX: 90, maxX: ARENA_W - 90, minY: ROAD_TOP_Y + 10, maxY: ROAD_BOTTOM_Y - 8 });
+      // turning it on means wanting to be attacked; 적 공격 off later keeps them walking without striking
+      this.prevEnemyAttackBeforeMoving = this.enemyAttack.enabled ? null : false;
+      this.enemyAttack.enabled = true;
+    } else {
+      this.stopMovingEnemies();
+      // back to the static room as it was: 적 공격 only stays on if it was on before (or turned on by hand since)
+      if (this.prevEnemyAttackBeforeMoving !== null) this.enemyAttack.enabled = this.prevEnemyAttackBeforeMoving;
+      this.prevEnemyAttackBeforeMoving = null;
+      for (const d of this.dummies) this.placeDummy(d, d.homeX, d.homeY);
+    }
+    this.emitHud();
+  }
+
+  /** The walking rules, only while 「움직이는 적」 is on in the practice room. */
+  private get activeMotion(): PracticeEnemyMotion | null {
+    return !this.field && this.movingEnemies ? this.enemyMotion : null;
+  }
+
+  /** Knocked down or reeling under 「움직이는 적」: it neither walks nor strikes, charmed or not. */
+  private motionHolds(id: string): boolean {
+    const motion = this.activeMotion;
+    return !!motion && (motion.isDowned(id) || motion.getState(id)?.phase === 'hitstun');
+  }
+
+  /** The walking rules forget everyone, and every body stands up straight on the floor. */
+  private stopMovingEnemies() {
+    this.enemyMotion?.reset();
+    this.enemyAttack.clearTelegraphs();
+    for (const d of this.dummies) {
+      d.mesh.rotation.z -= d.appliedFall;
+      d.appliedFall = 0;
+      d.appliedLiftY = 0;
+      if (!this.field) d.mesh.position.y = 0;
+    }
+  }
+
+  /** 「움직이는 적」 frame: rules step, bodies follow, circles are drawn, and blows fall. */
+  private stepMovingEnemies(dt: number) {
+    const motion = this.activeMotion;
+    if (!motion) return;
+    const actors = this.dummies.map((d) => ({
+      id: d.id,
+      x: d.x,
+      y: d.y,
+      isBoss: d.isBoss,
+      bodyRadius: d.bodyRadius,
+      canAct: this.crowd.canAct(d.id) && !this.charm?.holds(d.id),
+      pace: this.crowd.moveMult(d.id),
+    }));
+    const res = motion.step(dt, actors, { x: this.playerX, y: this.playerY }, this.enemyAttack.enabled, (id) => this.hitstop.targetFrozen(id));
+    for (const m of res.moves) {
+      const d = this.dummies.find((it) => it.id === m.id);
+      if (d && (d.x !== m.x || d.y !== m.y)) this.placeDummy(d, m.x, m.y);
+    }
+    this.enemyAttack.setTelegraphs(motion.telegraphs());
+    if (res.landed.length > 0) {
+      audioManager.playThud(0.45);
+      this.cameraRig.addTrauma(0.08);
+    }
+    for (const strike of res.strikes) {
+      const striker = this.dummies.find((d) => d.id === strike.id);
+      if (striker) this.recoil(striker, 0.14, 0, this.playerX - striker.x);
+      if (strike.hit) this.takeEnemyHit(strike.id);
+    }
   }
 
   public resetArena() {
@@ -2386,6 +2538,7 @@ export class Practice3DScene implements PracticeSceneController {
     this.cutInTimer = 0;
     this.stopActing();
     this.enemyAttack.stop();
+    this.stopMovingEnemies();
     this.hurtTimer = 0;
     this.vfx3d.clear();
     this.clearHitboxMeshes();
@@ -2693,11 +2846,14 @@ export class Practice3DScene implements PracticeSceneController {
     this.knight?.tick(dt, this.host);
     this.charm?.step(dt);
     if (this.field?.locked) this.enemyAttack.stop();
-    const blow = this.field?.locked ? null : this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id) && !this.charm?.holds(id));
-    if (blow) {
-      const striker = this.dummies.find((d) => d.id === blow.id);
-      if (striker) this.recoil(striker, 0.14, 0, this.playerX - striker.x);
-      if (blow.hit) this.takeEnemyHit(blow.id);
+    if (!this.field && this.movingEnemies) this.stepMovingEnemies(dt);
+    else {
+      const blow = this.field?.locked ? null : this.enemyAttack.update(dt, this.dummies, { x: this.playerX, y: this.playerY }, (id) => this.crowd.canAct(id) && !this.charm?.holds(id));
+      if (blow) {
+        const striker = this.dummies.find((d) => d.id === blow.id);
+        if (striker) this.recoil(striker, 0.14, 0, this.playerX - striker.x);
+        if (blow.hit) this.takeEnemyHit(blow.id);
+      }
     }
     this.vfx3d.update(dt);
     this.party?.update(dt);
@@ -2753,7 +2909,7 @@ export class Practice3DScene implements PracticeSceneController {
         if (touches) {
           p.hitIds.add(d.id);
           if (p.rehitSec) p.nextHit.set(d.id, p.life - p.rehitSec);
-          this.applyDummyDamage(d, p.dmg, false, { ...p.feel, fromX: p.x, fromY: p.groundY, dir: aimOfFlight(p) });
+          this.applyDummyDamage(d, p.dmg, false, { ...p.feel, fromX: p.x, fromY: p.groundY, dir: aimOfFlight(p), multiHit: !!p.rehitSec });
           p.onHit?.({ id: d.id, x: d.x, y: d.y, isBoss: d.isBoss, bodyRadius: d.bodyRadius });
           if (!p.pierce) {
             p.life = 0;
@@ -2813,12 +2969,23 @@ export class Practice3DScene implements PracticeSceneController {
         this.renderMarkPipsDom(d.pipsEl, markId, stacks);
       }
       const moveMult = this.crowd.moveMult(d.id);
-      if (!this.crowd.canAct(d.id)) {
+      const rules = this.activeMotion;
+      const motion = rules?.getState(d.id);
+      if (motion && rules?.isDowned(d.id)) {
+        d.ccEl.textContent = '넉다운';
+        d.ccEl.style.color = '#FCA5A5';
+      } else if (!this.crowd.canAct(d.id)) {
         d.ccEl.textContent = '기절';
         d.ccEl.style.color = '#FDE68A';
       } else if (this.charm?.holds(d.id)) {
         d.ccEl.textContent = '매혹 ♥';
         d.ccEl.style.color = '#FF9DB2';
+      } else if (motion?.phase === 'hitstun') {
+        d.ccEl.textContent = '경직';
+        d.ccEl.style.color = '#FDBA74';
+      } else if (motion?.phase === 'windup') {
+        d.ccEl.textContent = '공격!';
+        d.ccEl.style.color = '#FCA5A5';
       } else if (moveMult < 1) {
         d.ccEl.textContent = '둔화';
         d.ccEl.style.color = '#BAE6FD';
@@ -2927,7 +3094,11 @@ export class Practice3DScene implements PracticeSceneController {
     }
 
     for (const d of this.dummies) {
-      const sp = this.projectToScreen(d.mesh.position.x, d.mesh.position.y + d.height + 0.12, d.mesh.position.z);
+      // a fallen body is low and long: the bar hangs over its middle, not over its feet
+      const fall = d.appliedFall;
+      const tall = fall === 0 ? d.height : Math.max(0.75, d.height * Math.abs(Math.cos(fall)));
+      const sideways = fall === 0 ? 0 : -Math.sin(fall) * d.height * 0.5;
+      const sp = this.projectToScreen(d.mesh.position.x + sideways, d.mesh.position.y + tall + 0.12, d.mesh.position.z);
       d.hudEl.style.display = sp.visible ? 'flex' : 'none';
       if (sp.visible) {
         d.hudEl.style.left = `${sp.x}px`;
@@ -2959,6 +3130,7 @@ export class Practice3DScene implements PracticeSceneController {
       activeCutIn: this.activeCutIn,
       facing: this.facing,
       enemyAttack: this.enemyAttack.enabled,
+      ...(this.field ? {} : { movingEnemies: this.movingEnemies }),
       ...(this.field && { health: { hp: this.hp, maxHp: this.maxHp } }),
       ...(this.potions && { potion: { count: this.potions.getCount('hp'), left: this.potions.getCooldown('hp') } }),
       ...(this.knight ? { dawn: { value: this.knight.gauge.value, stage: this.knight.gauge.stage } } : {}),
@@ -2987,6 +3159,9 @@ export class Practice3DScene implements PracticeSceneController {
     this.cameraRig.clear();
     this.inputBuffer.clear();
     this.skillRt.clear();
+    this.enemyMotion?.clear();
+    this.enemyMotion = null;
+    this.enemyAttack?.dispose();
     this.vfx3d.dispose();
     this.shaders.dispose();
     this.clearHitboxMeshes();

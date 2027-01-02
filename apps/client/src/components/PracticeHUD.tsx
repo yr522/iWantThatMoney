@@ -3,6 +3,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
     Crosshair,
+  Footprints,
   Image as ImageIcon,
   ImageOff,
   Keyboard,
@@ -42,6 +43,7 @@ interface Props {
   onToggleNoCooldown: () => void;
   onToggleShowHitboxes: () => void;
   onToggleEnemyAttack: () => void;
+  onToggleMovingEnemies?: () => void;
   onToggleControls: () => void;
   onReset: () => void;
   onExit: () => void;
@@ -92,6 +94,7 @@ export const PracticeHUD: React.FC<Props> = ({
   onToggleNoCooldown,
   onToggleShowHitboxes,
   onToggleEnemyAttack,
+  onToggleMovingEnemies,
   onToggleControls,
   onReset,
   onExit,
@@ -237,6 +240,24 @@ export const PracticeHUD: React.FC<Props> = ({
               >
                 <Swords className="w-3.5 h-3.5" />
                 <span>적 공격</span>
+              </button>
+            )}
+            {hud.movingEnemies !== undefined && onToggleMovingEnemies && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur(); // or Space would press it again
+                  onToggleMovingEnemies();
+                }}
+                aria-pressed={hud.movingEnemies}
+                className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                  hud.movingEnemies
+                    ? 'bg-[#C2570C] border-[#FDE6C8] text-[#FFF7ED] shadow-[0_0_12px_rgba(234,120,32,0.55)]'
+                    : 'glass text-white/75'
+                }`}
+              >
+                <Footprints className="w-3.5 h-3.5" />
+                <span>움직이는 적</span>
               </button>
             )}
             <button

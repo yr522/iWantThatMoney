@@ -67,6 +67,8 @@ export interface PracticeHudSnapshot {
   keyboard?: boolean;
   /** 3D room: whether an enemy strikes at the player; absent = the room has no such enemy */
   enemyAttack?: boolean;
+  /** 3D practice room only: whether the dummies walk, strike and can be knocked down; absent = not offered */
+  movingEnemies?: boolean;
   /** in a field: what is left of the player, and their potions with the seconds until the next */
   health?: { hp: number; maxHp: number };
   potion?: { count: number; left: number };

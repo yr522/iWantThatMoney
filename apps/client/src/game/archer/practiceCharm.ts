@@ -42,6 +42,8 @@ export class PracticeCharm {
   private readonly world: CharmWorld;
   /** led away from where they stood */
   private readonly strayed = new Set<string>();
+  /** the lean of each body into its blow (radians); the scene adds it into the pose, so the charm never sets the turn */
+  private readonly leans = new Map<string, number>();
   private token = { dropped: false };
   private readonly bar: HTMLDivElement;
   private readonly fill: HTMLDivElement;
@@ -91,6 +93,11 @@ export class PracticeCharm {
 
   holds(id: string): boolean {
     return this.kit.holds(id);
+  }
+
+  /** How far this body leans into its blow this frame (radians about z); 0 when it is not lunging. */
+  leanOf(id: string): number {
+    return this.leans.get(id) ?? 0;
   }
 
   cast(from: { x: number; y: number }, to: { x: number; y: number }, aim: GroundAim, playerMaxHp: number) {
@@ -143,7 +150,9 @@ export class PracticeCharm {
     this.letGo();
     this.kit.clear();
     this.strayed.clear();
-    for (const { mesh } of this.room.bodies) mesh.rotation.z = 0;
+    // a body caught mid-lunge stands back where it is
+    for (const body of this.room.bodies) if (this.leans.has(body.id)) body.mesh.position.copy(this.room.toWorld(body.x, body.y, 0));
+    this.leans.clear();
   }
 
   private loose(from: { x: number; y: number }, aim: GroundAim, flightSec: number) {
@@ -191,13 +200,13 @@ export class PracticeCharm {
   private lean(body: CharmBody) {
     const { heart } = this.kit;
     const lunge = heart?.holds(body.id) ? heart.lunge(body.id) : 0;
-    if (lunge === 0 && body.mesh.rotation.z === 0) return;
+    if (lunge === 0 && !this.leans.has(body.id)) return;
     const at = this.room.toWorld(body.x, body.y, 0);
-    if (heart) {
+    if (heart && lunge !== 0) {
       const way = this.room.toWorld(heart.x, heart.y, 0).sub(at).normalize();
-      body.mesh.rotation.z = -way.x * lunge * LEAN.tilt;
+      this.leans.set(body.id, -way.x * lunge * LEAN.tilt);
       at.addScaledVector(way, lunge * LEAN.far);
-    } else body.mesh.rotation.z = 0;
+    } else this.leans.delete(body.id);
     body.mesh.position.copy(at);
   }
 }

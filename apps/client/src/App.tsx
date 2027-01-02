@@ -1119,6 +1119,7 @@ function GameApp({ online }: AppProps) {
             onToggleNoCooldown={() => practiceSceneRef.current?.toggleNoCooldown()}
             onToggleShowHitboxes={() => practiceSceneRef.current?.toggleShowHitboxes()}
             onToggleEnemyAttack={() => practiceSceneRef.current?.toggleEnemyAttack?.()}
+            onToggleMovingEnemies={() => practiceSceneRef.current?.toggleMovingEnemies?.()}
             onToggleControls={() => practiceSceneRef.current?.toggleControls?.()}
             onReset={() => practiceSceneRef.current?.resetArena()}
             onExit={handleExitPractice}

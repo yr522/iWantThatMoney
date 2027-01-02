@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   AIRBORNE_SEC,
   ARENA_MAX_X,
+  KNOCKDOWN_PENDING_PUSH_SHARE,
+  KNOCKDOWN_SETTLE_SEC,
   ARENA_MIN_X,
   BOSS_KNOCKBACK_MULT,
   BOSS_WINDUP_SEC,
@@ -122,8 +124,9 @@ describe('practice enemy knockback under hitstop', () => {
   it('a launched body hangs in the air while held, and its pose waits', () => {
     const m = make();
     const b = actor();
-    m.onHit('a', hit({ tier: 'finisher', isUltimate: true }));
-    run(m, [b], AIRBORNE_SEC * 0.5);
+    m.onHit('a', hit({ tier: 'finisher', heavy: true, isUltimate: true }));
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + AIRBORNE_SEC * 0.5);
+    assert.equal(m.getState('a')!.phase, 'airborne');
     const before = { ...m.getState('a')! };
     run(m, [b], 0.2, FAR, false, () => true);
     const s = m.getState('a')!;
@@ -150,7 +153,8 @@ describe('practice enemy knockback under hitstop', () => {
   it('keeps the strongest push of a volley instead of adding them up', () => {
     const m = make();
     const b = actor();
-    for (let i = 0; i < 8; i++) m.onHit('a', hit({ tier: 'light', frozen: true }));
+    // few enough not to break its poise (a broken one only takes a micro shove)
+    for (let i = 0; i < 3; i++) m.onHit('a', hit({ tier: 'light', frozen: true }));
     m.onHit('a', hit({ tier: 'medium', frozen: true }));
     m.onHit('a', hit({ tier: 'light', frozen: true }));
     assert.equal(m.getState('a')!.pendingVx, KNOCKBACK_SPEED.medium);
@@ -209,8 +213,14 @@ describe('practice enemy attack cancel', () => {
 
   it('a boss is never knocked down', () => {
     const m = make();
-    for (let i = 0; i < 5; i++) assert.equal(m.onHit('boss', hit({ isBoss: true, tier: 'finisher', isUltimate: true })).knockedDown, false);
+    const boss = actor({ id: 'boss', isBoss: true, canAct: false });
+    for (let i = 0; i < 5; i++) {
+      const res = m.onHit('boss', hit({ isBoss: true, tier: 'finisher', heavy: true, isUltimate: true }));
+      assert.equal(res.knockedDown, false);
+      assert.ok(!res.knockdownArmed);
+    }
     assert.equal(m.triggerKnockdown('boss', true, 1), false);
+    run(m, [boss], KNOCKDOWN_SETTLE_SEC + 0.1);
     assert.equal(m.isDowned('boss'), false);
   });
 
@@ -248,12 +258,16 @@ describe('practice enemy attack cancel', () => {
 });
 
 describe('practice enemy knockdown', () => {
-  it('falls once its poise is spent', () => {
+  it('falls once its poise is spent, after the blows stop', () => {
     const m = make();
+    const b = actor({ canAct: false });
     const hits = Math.ceil(POISE_MAX / POISE_DAMAGE.medium);
     let res;
     for (let i = 0; i < hits; i++) res = m.onHit('a', hit({ tier: 'medium' }));
-    assert.equal(res!.knockedDown, true);
+    assert.equal(res!.knockedDown, false);
+    assert.equal(res!.knockdownArmed, true);
+    assert.equal(m.getState('a')!.phase, 'hitstun');
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + DT);
     assert.equal(m.getState('a')!.phase, 'airborne');
   });
 
@@ -279,10 +293,13 @@ describe('practice enemy knockdown', () => {
     assert.equal(m.getState('a')!.poise, POISE_MAX - POISE_DAMAGE.medium / 2);
   });
 
-  it('falls to a heavy critical hit, an ultimate, or a launch', () => {
-    for (const input of [hit({ tier: 'heavy', heavy: true, isCrit: true }), hit({ tier: 'finisher', isUltimate: true }), hit({ tier: 'medium', launch: true })]) {
+  it('falls to a heavy critical hit, a heavy ultimate blow, or a launch', () => {
+    for (const input of [hit({ tier: 'heavy', heavy: true, isCrit: true }), hit({ tier: 'finisher', heavy: true, isUltimate: true }), hit({ tier: 'medium', launch: true })]) {
       const m = make();
-      assert.equal(m.onHit('a', input).knockedDown, true);
+      assert.equal(m.onHit('a', input).knockdownArmed, true);
+      assert.equal(m.getState('a')!.knockdownPending, true);
+      run(m, [actor({ canAct: false })], KNOCKDOWN_SETTLE_SEC + DT);
+      assert.equal(m.getState('a')!.phase, 'airborne');
     }
     const m = make();
     assert.equal(m.triggerKnockdown('a', false, -1), true);
@@ -294,7 +311,10 @@ describe('practice enemy knockdown', () => {
   it('flies, lands once, lies, gets up, and is armoured for a while', () => {
     const m = make();
     const b = actor();
-    m.onHit('a', hit({ tier: 'finisher', isUltimate: true, dirX: 1 }));
+    const ult = hit({ tier: 'finisher', heavy: true, isUltimate: true });
+    m.onHit('a', { ...ult, dirX: 1 });
+    run(m, [b], KNOCKDOWN_SETTLE_SEC);
+    assert.equal(m.getState('a')!.phase, 'airborne');
     const flight = run(m, [b], AIRBORNE_SEC * 0.5);
     assert.ok(m.getState('a')!.liftY > 0.8);
     assert.ok(m.getState('a')!.fallAngle < 0); // falls the way it was struck
@@ -312,17 +332,18 @@ describe('practice enemy knockdown', () => {
     assert.equal(s.poise, POISE_MAX);
     assert.ok(s.getupArmor > GETUP_ARMOR_SEC - 0.15 && s.getupArmor <= GETUP_ARMOR_SEC);
     // armour: not down again at once
-    assert.equal(m.onHit('a', hit({ tier: 'finisher', isUltimate: true })).knockedDown, false);
+    assert.ok(!m.onHit('a', ult).knockdownArmed);
+    assert.equal(m.getState('a')!.knockdownPending, false);
     assert.equal(m.triggerKnockdown('a', false, 1), false);
     run(m, [b], GETUP_ARMOR_SEC);
-    assert.equal(m.onHit('a', hit({ tier: 'finisher', isUltimate: true })).knockedDown, true);
+    assert.equal(m.onHit('a', ult).knockdownArmed, true);
   });
 
   it('a blow on the ground only bounces it', () => {
     const m = make();
     const b = actor();
-    m.onHit('a', hit({ tier: 'finisher', isUltimate: true }));
-    run(m, [b], AIRBORNE_SEC + 0.3);
+    m.onHit('a', hit({ tier: 'finisher', heavy: true, isUltimate: true }));
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + AIRBORNE_SEC + 0.3);
     assert.equal(m.isLying('a'), true);
     const before = { ...m.getState('a')! };
     const res = m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
@@ -330,8 +351,155 @@ describe('practice enemy knockdown', () => {
     const s = m.getState('a')!;
     assert.equal(s.phaseLeft, before.phaseLeft);
     assert.equal(s.poise, before.poise);
-    assert.equal(s.vx, 0);
+    // no new push: only what is left of the launch
+    assert.equal(s.vx, before.vx);
+    assert.equal(s.pendingVx, before.pendingVx);
     assert.ok(s.otgBounce > 0);
+  });
+});
+
+describe('practice enemy deferred knockdown', () => {
+  it("an ultimate's light setup beats do not arm a fall", () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    // the rising cuts of Sunrise: ultimate, not heavy
+    for (let i = 0; i < 5; i++) {
+      const res = m.onHit('a', hit({ tier: 'light', isUltimate: true, multiHit: true }));
+      assert.ok(!res.knockdownArmed);
+    }
+    assert.equal(m.getState('a')!.knockdownPending, false);
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + 0.1);
+    assert.equal(m.isDowned('a'), false);
+  });
+
+  it("critical setup beats spend no poise, so only Sunrise's heavy blow floors it", () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    // a critical setup beat is a heavy tier hit: five of them would spend all poise many times over
+    for (let i = 0; i < 5; i++) {
+      const res = m.onHit('a', hit({ tier: i === 2 ? 'heavy' : 'medium', isUltimate: true, isCrit: i === 2 }));
+      assert.ok(!res.knockdownArmed);
+      assert.ok(!res.knockedDown);
+    }
+    const s = m.getState('a')!;
+    assert.equal(s.knockdownPending, false);
+    assert.equal(s.poise, POISE_MAX);
+    assert.equal(m.onHit('a', hit({ tier: 'finisher', heavy: true, isUltimate: true })).knockdownArmed, true);
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + 0.1);
+    assert.equal(m.isDowned('a'), true);
+  });
+
+  it('arms instead of flying at once, reels in place, and cancels a windup', () => {
+    const m = make();
+    const b = actor();
+    windUp(m, b);
+    const res = m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    assert.equal(res.canceledAttack, true);
+    assert.equal(res.knockedDown, false);
+    assert.equal(res.knockdownArmed, true);
+    const s = m.getState('a')!;
+    assert.equal(s.phase, 'hitstun');
+    assert.ok(s.phaseLeft > KNOCKDOWN_SETTLE_SEC);
+    assert.equal(s.knockdownPending, true);
+    assert.equal(s.knockdownDelay, KNOCKDOWN_SETTLE_SEC);
+    assert.equal(s.windupAt, null);
+    // only the micro shove, not the full push
+    assert.equal(s.vx, KNOCKBACK_SPEED.heavy * KNOCKDOWN_PENDING_PUSH_SHARE);
+  });
+
+  it('every new blow starts the wait again, with only a micro shove', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    run(m, [b], 0.2);
+    assert.ok(m.getState('a')!.knockdownDelay < KNOCKDOWN_SETTLE_SEC - 0.15);
+    const x = b.x;
+    m.onHit('a', hit({ tier: 'finisher', dirX: -1 }));
+    const s = m.getState('a')!;
+    assert.equal(s.knockdownDelay, KNOCKDOWN_SETTLE_SEC);
+    assert.equal(s.knockdownDirX, -1);
+    assert.equal(s.knockdownPush, KNOCKBACK_SPEED.finisher);
+    assert.ok(s.phaseLeft > KNOCKDOWN_SETTLE_SEC);
+    assert.ok(Math.abs(s.vx) <= KNOCKBACK_SPEED.finisher * KNOCKDOWN_PENDING_PUSH_SHARE + 1e-9);
+    // a long combo keeps it standing in reach
+    for (let i = 0; i < 6; i++) {
+      run(m, [b], 0.2);
+      assert.equal(m.isDowned('a'), false);
+      m.onHit('a', hit({ tier: 'medium', dirX: -1 }));
+    }
+    assert.ok(Math.abs(b.x - x) < KNOCKBACK_SPEED.finisher / 7, `drifted ${b.x - x}`);
+  });
+
+  it('a damage tick does not restart the wait', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    run(m, [b], 0.1);
+    const delay = m.getState('a')!.knockdownDelay;
+    const res = m.onHit('a', hit({ tier: 'dot', isDot: true }));
+    assert.ok(!res.knockdownArmed);
+    assert.equal(m.getState('a')!.knockdownDelay, delay);
+  });
+
+  it('once the blows stop it flies with one clean, full launch', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true, dirX: 0.6, dirZ: 0.8 }));
+    m.onHit('a', hit({ tier: 'light', dirX: 0.6, dirZ: 0.8 }));
+    run(m, [b], KNOCKDOWN_SETTLE_SEC - 0.05);
+    assert.equal(m.getState('a')!.phase, 'hitstun');
+    // the frame it falls
+    let fell = false;
+    for (let i = 0; i < 10 && !fell; i++) {
+      run(m, [b], DT);
+      fell = m.getState('a')!.phase === 'airborne';
+    }
+    assert.ok(fell);
+    const s = m.getState('a')!;
+    assert.equal(s.knockdownPending, false);
+    assert.equal(s.knockdownPush, 0);
+    // the strongest push that kept it waiting, along the last blow
+    assert.ok(Math.abs(s.vx - KNOCKBACK_SPEED.heavy * 0.6) < 1e-6);
+    assert.ok(Math.abs(s.vz - KNOCKBACK_SPEED.heavy * 0.8) < 1e-6);
+  });
+
+  it('a body in the air is not blasted on by the blows that follow', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + DT);
+    assert.equal(m.getState('a')!.phase, 'airborne');
+    run(m, [b], 0.15);
+    const vx = m.getState('a')!.vx;
+    for (let i = 0; i < 5; i++) m.onHit('a', hit({ tier: 'finisher', heavy: true, isUltimate: true }));
+    const s = m.getState('a')!;
+    assert.equal(s.vx, vx);
+    assert.equal(s.pendingVx, 0);
+    assert.equal(s.knockdownPending, false);
+  });
+
+  it('a hitstop holds the wait too', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    run(m, [b], 1, FAR, false, () => true);
+    const s = m.getState('a')!;
+    assert.equal(s.knockdownDelay, KNOCKDOWN_SETTLE_SEC);
+    assert.equal(s.phase, 'hitstun');
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + DT);
+    assert.equal(m.getState('a')!.phase, 'airborne');
+  });
+
+  it('a parry keeps an armed fall, and the reel lasts until it goes', () => {
+    const m = make();
+    const b = actor({ canAct: false });
+    m.onHit('a', hit({ tier: 'heavy', heavy: true, isCrit: true }));
+    m.onParried('a');
+    const s = m.getState('a')!;
+    assert.equal(s.knockdownPending, true);
+    assert.ok(s.phaseLeft >= s.knockdownDelay);
+    run(m, [b], KNOCKDOWN_SETTLE_SEC + DT);
+    assert.equal(m.getState('a')!.phase, 'airborne');
   });
 });
 

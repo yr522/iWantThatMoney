@@ -93,8 +93,8 @@ export interface CombatField {
   aimCamera(camera: THREE.PerspectiveCamera, dt: number, snap: boolean): void;
   /** the last word on how the player is drawn this frame */
   dress(body: THREE.Mesh, material: THREE.MeshBasicMaterial): void;
-  /** the same for an enemy */
-  pose(id: string, body: THREE.Mesh, material: THREE.MeshBasicMaterial): void;
+  /** the same for an enemy; `frozen` while a hitstop holds it, so its own motion waits too */
+  pose(id: string, body: THREE.Mesh, material: THREE.MeshBasicMaterial, frozen?: boolean): void;
   /** the shadow of someone standing here, `height` tall */
   shade(body: THREE.Mesh, picture: THREE.Texture, height: number): void;
   unshade(body: THREE.Mesh): void;

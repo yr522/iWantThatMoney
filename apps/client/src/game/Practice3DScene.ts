@@ -107,8 +107,12 @@ const HITBOX_FADE_SEC = 0.85;
 const FALL_SEC = 0.45;
 const ENEMY_HIT_DAMAGE = 120;
 /** How long a struck body springs back from the blow, and how much less a boss gives. */
-const SQUASH_SEC = 0.2;
+const SQUASH_SEC = 0.12;
 const BOSS_RECOIL = 0.45;
+/** the class tint of a blow's second flash stage, held solid for its whole time */
+const TINT_FLASH_MIX = 0.72;
+/** radians a body about to fall leans away from the blow while it reels */
+const KNOCKDOWN_REEL_LEAN = 0.22;
 /** the witch's and the priest's little lean back on casting */
 const CAST_RECOIL = { sec: 0.1, stretch: 0.07, squash: 0.055, tilt: 0.07 };
 /** The knight leans back this far while sliding (radians). */
@@ -1673,18 +1677,18 @@ export class Practice3DScene implements PracticeSceneController {
 
     let tilt = 0;
     if (d.squashTimer > 0) {
-      // 0 at the blow, 1 when it has settled: squashed, then a little stretched, then still
+      // held: locked at the full blow, no easing at all; let go: snaps back with a hard ease-out, no wobble
       const t = 1 - d.squashTimer / SQUASH_SEC;
-      const fade = 1 - t;
-      const s = d.squashAmp * Math.exp(-3 * t) * Math.cos(Math.PI * 2.6 * t) * fade;
+      const k = frozen ? 1 : Math.pow(Math.max(0, 1 - t), 2.2);
+      const s = d.squashAmp * k;
       d.mesh.scale.set(1 + s, 1 - s * 0.75, 1);
       // the top goes with the blow
-      tilt = -d.recoilDir * d.tiltAmp * Math.exp(-4 * t) * Math.cos(Math.PI * 2.2 * t) * fade;
+      tilt = -d.recoilDir * d.tiltAmp * 1.15 * k;
     } else {
       d.mesh.scale.setScalar(this.field ? 1 + 0.023 * Math.sin(this.elapsed * 2 + d.homeX) : 1);
     }
 
-    this.field?.pose(d.id, d.mesh, d.mat);
+    this.field?.pose(d.id, d.mesh, d.mat, frozen);
     this.field?.shade(d.mesh, d.normalTex, d.height);
 
     // 「움직이는 적」: falling over, the lean back before a blow, and the bob of walking (the practice floor is flat at 0)
@@ -1694,6 +1698,8 @@ export class Practice3DScene implements PracticeSceneController {
       fall = m?.fallAngle ?? 0;
       const lift = m?.liftY ?? 0;
       if (m?.phase === 'windup') tilt += m.facing * WINDUP_LEAN * Math.min(1, (1 - m.phaseLeft / m.phaseSec) * 1.6);
+      // a fall is due: it reels off balance away from the blow, right before it goes over
+      if (m?.knockdownPending) tilt += -Math.sign(m.knockdownDirX || 1) * KNOCKDOWN_REEL_LEAN;
       const bob = m?.phase === 'chase' ? Math.abs(Math.sin(m.walkCycle)) * WALK_BOB : 0;
       d.mesh.position.y = lift + bob;
       d.appliedLiftY = lift + bob;
@@ -1713,8 +1719,9 @@ export class Practice3DScene implements PracticeSceneController {
       d.mesh.position.z += j.z;
       d.jitter = { x: j.x, z: j.z, atX: d.mesh.position.x, atZ: d.mesh.position.z };
     }
+    // the second stage of the flash: a solid class tint that goes off all at once
     if (!white && d.tintLeft > 0 && d.tintSec > 0) {
-      d.mat.color.lerp(this.tintColor, 0.6 * (d.tintLeft / d.tintSec));
+      d.mat.color.lerp(this.tintColor, TINT_FLASH_MIX);
       d.tinted = true;
     }
   }

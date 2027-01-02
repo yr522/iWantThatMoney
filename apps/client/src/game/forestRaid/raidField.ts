@@ -522,7 +522,7 @@ export class RaidField implements CombatField {
     }
   }
 
-  pose(id: string, body: T.Mesh, material: T.MeshBasicMaterial) {
+  pose(id: string, body: T.Mesh, material: T.MeshBasicMaterial, frozen = false) {
     const known = this.known.get(id);
     if (!known) return;
     const { foe } = known;
@@ -531,7 +531,8 @@ export class RaidField implements CombatField {
     const t = this.time * (foe.kind === 'slime' ? 7 : foe.kind === 'boar' ? 6 : 10) + foe.id;
     body.scale.x *= -face; // the pictures look to the left
     let lean = 0;
-    if (!held) {
+    // in a hitstop the bob, lean and stretch wait where they are, like the rest of the body
+    if (!held && !frozen) {
       const big = foe.kind === 'boar' ? 0.5 : 1;
       if (foe.pose === 'walk') {
         body.position.y += Math.abs(sin(t)) * (foe.kind === 'slime' ? 0.34 : 0.13);

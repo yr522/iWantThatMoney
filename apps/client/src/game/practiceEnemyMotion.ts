@@ -49,7 +49,10 @@ export interface EnemyHitInput {
 
 export interface EnemyHitResult {
   canceledAttack: boolean;
+  /** fell at once (a blow never does now: it arms the fall, see `knockdownArmed`) */
   knockedDown: boolean;
+  /** the blow armed the fall, or kept an armed one waiting: it topples once the blows stop */
+  knockdownArmed?: boolean;
   /** struck while lying on the ground */
   otg: boolean;
 }
@@ -104,6 +107,13 @@ export interface EnemyMotionState {
   walkCycle: number;
   /** -1 or 1: toward the player */
   facing: -1 | 1;
+  /** a fall is due: it reels in place and topples once `knockdownDelay` runs out with no new blow */
+  knockdownPending: boolean;
+  knockdownDelay: number;
+  /** the way of the last blow, and the strongest push, for the one launch it gets when it topples */
+  knockdownDirX: number;
+  knockdownDirZ: number;
+  knockdownPush: number;
 }
 
 export interface EnemyMotionOptions {
@@ -142,6 +152,12 @@ export const OTG_BOUNCE = { sec: 0.12, height: 0.16 };
 export const GETUP_SEC = 0.38;
 export const GETUP_ARMOR_SEC = 1.2;
 export const FALL_ANGLE_RAD = 1.48;
+/** seconds without a new blow before an armed fall happens; every blow in between starts it again */
+export const KNOCKDOWN_SETTLE_SEC = 0.32;
+/** share of a blow's push while the fall is armed: the body stays in reach of the rest of the combo */
+export const KNOCKDOWN_PENDING_PUSH_SHARE = 0.25;
+/** the reel lasts a little past the settle, so it never walks off or winds up just before it falls */
+const PENDING_STUN_MARGIN = 0.08;
 
 export const NORMAL_WINDUP_SEC = 1.05;
 export const BOSS_WINDUP_SEC = 1.25;
@@ -267,6 +283,12 @@ export class PracticeEnemyMotion {
         if (Math.hypot(s.vx, s.vz) < STILL_SPEED) s.vx = s.vz = 0;
       }
 
+      // an armed fall: the blows have stopped long enough, so it goes now, with one clean launch
+      if (s.knockdownPending && s.phase !== 'airborne') {
+        s.knockdownDelay -= dt;
+        if (s.knockdownDelay <= 0) this.fireKnockdown(s);
+      }
+
       this.stepPhase(dt, a, p, s, player, attackEnabled, result);
     }
     this.separate(dt, at, held);
@@ -289,12 +311,21 @@ export class PracticeEnemyMotion {
       return res;
     }
     const push = KNOCKBACK_SPEED[input.tier] * (s.isBoss ? BOSS_KNOCKBACK_MULT : 1);
-    if (push > 0) this.push(s, input.dirX * push, input.dirZ * push, !!input.frozen);
-    if (isDot) return res;
+    const frozen = !!input.frozen;
+    // a body already flying is never blasted on across the room by the blows that follow it
+    const shove = (share: number) => {
+      if (push > 0 && s.phase !== 'airborne') this.push(s, input.dirX * push * share, input.dirZ * push * share, frozen);
+    };
+    // a tick neither waits on nor restarts an armed fall
+    if (isDot) {
+      shove(s.knockdownPending ? KNOCKDOWN_PENDING_PUSH_SHARE : 1);
+      return res;
+    }
 
     const isHeavyBlow = !!(input.heavy || input.isUltimate || input.isFinisherHeavy);
     const ultimate = !!input.isUltimate;
     if (s.isBoss) {
+      shove(1);
       if (s.phase === 'windup' && ultimate) {
         this.cancelWindup(s);
         this.enter(s, 'hitstun', BOSS_CANCEL_STUN_SEC);
@@ -302,18 +333,35 @@ export class PracticeEnemyMotion {
       }
       return res;
     }
-    if (DOWNED.has(s.phase)) return res;
+    if (DOWNED.has(s.phase)) {
+      shove(1);
+      return res;
+    }
 
-    s.poise -= POISE_DAMAGE[input.tier] * (input.multiHit ? 0.5 : 1);
-    s.poiseIdle = 0;
-    const knocks = ultimate || !!input.launch || (!!input.heavy && !!input.isCrit) || s.poise <= 0;
+    // a fall already armed: each blow keeps it reeling in reach and starts the wait again
+    if (s.knockdownPending) {
+      this.armKnockdown(s, input.dirX, input.dirZ, push);
+      shove(KNOCKDOWN_PENDING_PUSH_SHARE);
+      res.knockdownArmed = true;
+      return res;
+    }
+
+    // an ultimate's light setup beats (the rising cuts of Sunrise) neither drain poise nor floor it; only its heavy blow does
+    const setupBeat = ultimate && !input.heavy;
+    if (!setupBeat) {
+      s.poise -= POISE_DAMAGE[input.tier] * (input.multiHit ? 0.5 : 1);
+      s.poiseIdle = 0;
+    }
+    const knocks = (ultimate && !!input.heavy) || !!input.launch || (!!input.heavy && !!input.isCrit) || (!setupBeat && s.poise <= 0);
     if (knocks && s.getupArmor <= 0) {
       res.canceledAttack = s.phase === 'windup';
-      this.knockDown(s, input.dirX);
-      res.knockedDown = true;
+      this.armKnockdown(s, input.dirX, input.dirZ, push);
+      shove(KNOCKDOWN_PENDING_PUSH_SHARE);
+      res.knockdownArmed = true;
       return res;
     }
     s.poise = Math.max(0, s.poise);
+    shove(1);
 
     if (s.phase === 'windup') {
       if (!isHeavyBlow) return res; // only a flinch
@@ -343,7 +391,9 @@ export class PracticeEnemyMotion {
     const s = this.states.get(id);
     if (!s || DOWNED.has(s.phase)) return;
     this.cancelWindup(s);
-    this.enter(s, 'hitstun', s.isBoss ? PARRY_STUN_SEC.boss : PARRY_STUN_SEC.normal);
+    // an armed fall stays armed, and the reel lasts at least until it falls
+    const stun = s.isBoss ? PARRY_STUN_SEC.boss : PARRY_STUN_SEC.normal;
+    this.enter(s, 'hitstun', Math.max(stun, s.knockdownPending ? s.knockdownDelay + PENDING_STUN_MARGIN : 0));
   }
 
   // ---------- inside ----------
@@ -373,6 +423,11 @@ export class PracticeEnemyMotion {
         otgBounce: 0,
         walkCycle: 0,
         facing: 1,
+        knockdownPending: false,
+        knockdownDelay: 0,
+        knockdownDirX: 1,
+        knockdownDirZ: 0,
+        knockdownPush: 0,
       };
       this.states.set(id, s);
     }
@@ -416,7 +471,31 @@ export class PracticeEnemyMotion {
     s.fallDir = dirX < 0 ? -1 : 1;
     s.lyingFor = 0;
     s.otgBounce = 0;
+    s.knockdownPending = false;
+    s.knockdownDelay = 0;
+    s.knockdownPush = 0;
     this.enter(s, 'airborne', AIRBORNE_SEC);
+  }
+
+  /** Arms the fall, or starts an armed one's wait again; the body reels where it stands until then. */
+  private armKnockdown(s: EnemyMotionState, dirX: number, dirZ: number, push: number) {
+    if (s.phase === 'windup') this.cancelWindup(s);
+    s.knockdownPending = true;
+    s.knockdownDelay = KNOCKDOWN_SETTLE_SEC;
+    s.knockdownDirX = dirX;
+    s.knockdownDirZ = dirZ;
+    s.knockdownPush = Math.max(s.knockdownPush, push);
+    const reel = KNOCKDOWN_SETTLE_SEC + PENDING_STUN_MARGIN;
+    if (s.phase !== 'hitstun' || s.phaseLeft < reel) this.enter(s, 'hitstun', reel);
+  }
+
+  /** The armed fall goes: down it goes, with one launch of the strongest blow that kept it waiting. */
+  private fireKnockdown(s: EnemyMotionState) {
+    const len = Math.hypot(s.knockdownDirX, s.knockdownDirZ);
+    const [ux, uz] = len > 1e-6 ? [s.knockdownDirX / len, s.knockdownDirZ / len] : [s.fallDir, 0];
+    const speed = Math.max(0, Math.min(KNOCKBACK_SPEED.finisher, s.knockdownPush));
+    this.knockDown(s, ux);
+    if (speed > 0) this.push(s, ux * speed, uz * speed, false);
   }
 
   private stepPhase(

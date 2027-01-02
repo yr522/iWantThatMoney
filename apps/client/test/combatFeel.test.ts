@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import {
+  ATTACKER_HITSTOP_MAX_SEC,
   classifyHitTier,
   CombatCameraRig,
   HIT_FEEL_SPECS,
   HITSTOP_RETRIGGER_SEC,
   InputBuffer,
+  JITTER_STEP_SEC,
   MAX_FOV_PUNCH,
   MAX_SHAKE_OFFSET,
   MAX_SHAKE_ROLL,
@@ -51,21 +53,21 @@ describe('classifyHitTier', () => {
 describe('SelectiveHitstop', () => {
   it('holds a struck body for its tier, then lets go', () => {
     const h = new SelectiveHitstop(config());
-    h.trigger('a', 'heavy', 1, 0);
+    h.trigger('a', 'heavy', 1, 0); // 0.135
     assert.ok(h.targetFrozen('a'));
     assert.ok(!h.targetFrozen('b'));
-    h.step(0.07);
+    h.step(0.13);
     assert.ok(h.targetFrozen('a'));
-    h.step(0.02);
+    h.step(0.01);
     assert.ok(!h.targetFrozen('a'));
   });
 
   it('takes the longest hold, never the sum', () => {
     const h = new SelectiveHitstop(config());
-    h.trigger('a', 'light', 1, 0); // 0.03
-    h.trigger('a', 'finisher', 1, 0); // 0.12: longer, so it may extend at once
+    h.trigger('a', 'light', 1, 0); // 0.065
+    h.trigger('a', 'finisher', 1, 0); // 0.185: longer, so it may extend at once
     h.trigger('a', 'finisher', 1, 0); // the same again adds nothing
-    h.step(0.119);
+    h.step(0.184);
     assert.ok(h.targetFrozen('a'));
     h.step(0.002);
     assert.ok(!h.targetFrozen('a'));
@@ -73,12 +75,13 @@ describe('SelectiveHitstop', () => {
 
   it('does not freeze the same body again too soon', () => {
     const h = new SelectiveHitstop(config());
+    assert.equal(HITSTOP_RETRIGGER_SEC, 0.06);
+    h.trigger('a', 'light', 1, 0); // 0.065
+    h.step(0.03); // inside the guard: the same blow again does not refresh it
     h.trigger('a', 'light', 1, 0);
-    h.step(0.035); // the hold is over, the guard is not
+    h.step(0.036);
     assert.ok(!h.targetFrozen('a'));
-    h.trigger('a', 'light', 1, 0);
-    assert.ok(!h.targetFrozen('a'));
-    h.step(HITSTOP_RETRIGGER_SEC);
+    // past the guard a fresh freeze snaps in
     h.trigger('a', 'light', 1, 0);
     assert.ok(h.targetFrozen('a'));
     // another body is not held back by the first
@@ -88,18 +91,57 @@ describe('SelectiveHitstop', () => {
 
   it('a same-tier blow inside the guard does not refresh a hold already running down', () => {
     const h = new SelectiveHitstop(config());
-    h.trigger('a', 'heavy', 1, 0); // 0.08
-    h.step(0.01); // 0.07 left
-    h.trigger('a', 'heavy', 1, 0); // same length: must not reset it to 0.08
-    h.step(0.071);
+    h.trigger('a', 'heavy', 1, 0); // 0.135
+    h.step(0.01); // 0.125 left
+    h.trigger('a', 'heavy', 1, 0); // same length: must not reset it to 0.135
+    h.step(0.126);
     assert.ok(!h.targetFrozen('a'));
     // a strictly longer one may still extend inside the guard
     const g = new SelectiveHitstop(config());
     g.trigger('a', 'heavy', 1, 0);
     g.step(0.01);
-    g.trigger('a', 'finisher', 1, 0); // 0.12
-    g.step(0.11);
+    g.trigger('a', 'finisher', 1, 0); // 0.185
+    g.step(0.18);
     assert.ok(g.targetFrozen('a'));
+  });
+
+  it('the struck body freezes longer than the attacker', () => {
+    for (const tier of ['light', 'medium', 'heavy', 'finisher'] as const) {
+      const spec = HIT_FEEL_SPECS[tier];
+      assert.ok(spec.hitstopSec > spec.attackerHitstopSec, tier);
+      const h = new SelectiveHitstop(config());
+      h.trigger('a', tier, 1, 0, { freezeAttacker: true });
+      assert.ok(h.attackerFrozen() && h.targetFrozen('a'));
+      h.step(spec.attackerHitstopSec + 0.001);
+      assert.ok(!h.attackerFrozen(), tier);
+      assert.ok(h.targetFrozen('a'), tier);
+    }
+    // a long explicit hold still lets the attacker go early
+    const h = new SelectiveHitstop(config());
+    h.trigger('a', 'heavy', 1, 0, { freezeAttacker: true, overrideSec: 0.18 });
+    h.step(ATTACKER_HITSTOP_MAX_SEC + 0.001);
+    assert.ok(!h.attackerFrozen());
+    assert.ok(h.targetFrozen('a'));
+  });
+
+  it('the shiver snaps between sides in hard steps', () => {
+    const h = new SelectiveHitstop(config());
+    h.trigger('a', 'heavy', 1, 0);
+    const amp = HIT_FEEL_SPECS.heavy.jitterPx / 45;
+    // the same inside one step, the other side in the next
+    const a1 = h.targetJitterOffset('a', JITTER_STEP_SEC * 0.1);
+    const a2 = h.targetJitterOffset('a', JITTER_STEP_SEC * 0.9);
+    const b = h.targetJitterOffset('a', JITTER_STEP_SEC * 1.5);
+    assert.deepEqual(a1, a2);
+    assert.ok(Math.abs(a1.x - amp) < 1e-9);
+    assert.ok(Math.abs(b.x + amp) < 1e-9);
+    // a little across the blow too, flipping every other step
+    assert.ok(Math.abs(Math.abs(a1.z) - amp * 0.35) < 1e-9);
+    assert.ok(Math.sign(h.targetJitterOffset('a', JITTER_STEP_SEC * 2.5).z) === -Math.sign(a1.z));
+    // it dies down over the hold, never below a bit over half
+    h.step(HIT_FEEL_SPECS.heavy.hitstopSec * 0.99);
+    const late = h.targetJitterOffset('a', JITTER_STEP_SEC * 0.1);
+    assert.ok(late.x < amp && late.x > amp * 0.55 - 1e-9);
   });
 
   it('a damage tick holds nothing, and switched off nothing is held', () => {
@@ -125,6 +167,34 @@ describe('SelectiveHitstop', () => {
     assert.ok(Math.abs(j.z) >= Math.abs(j.x));
     h.step(0.2);
     assert.deepEqual(h.targetJitterOffset('a', 0.013), { x: 0, z: 0 });
+  });
+
+  it('a weaker blow after the guard does not flare a dying shiver back to full', () => {
+    const h = new SelectiveHitstop(config());
+    h.trigger('a', 'finisher', 1, 0); // 0.185
+    h.step(0.07); // past the guard, 0.115 left
+    const before = h.targetJitterOffset('a', JITTER_STEP_SEC * 0.1);
+    h.trigger('a', 'light', 1, 0); // 0.065: shorter than what is left, so it lengthens nothing
+    const after = h.targetJitterOffset('a', JITTER_STEP_SEC * 0.1);
+    assert.ok(Math.abs(after.x - before.x) < 1e-9);
+    assert.ok(after.x < HIT_FEEL_SPECS.finisher.jitterPx / 45);
+    h.step(0.114);
+    assert.ok(h.targetFrozen('a'));
+    h.step(0.002);
+    assert.ok(!h.targetFrozen('a'));
+  });
+
+  it('ignores broken or backward time', () => {
+    const h = new SelectiveHitstop(config());
+    h.trigger('a', 'heavy', 1, 0, { freezeAttacker: true });
+    for (const dt of [NaN, -0.5, Infinity, -Infinity, 0]) h.step(dt);
+    assert.ok(h.targetFrozen('a'));
+    assert.ok(h.attackerFrozen());
+    for (const t of [NaN, Infinity, -Infinity]) assert.deepEqual(h.targetJitterOffset('a', t), { x: 0, z: 0 });
+    // before the start counts as the first step
+    assert.deepEqual(h.targetJitterOffset('a', -1), h.targetJitterOffset('a', 0));
+    h.step(0.2);
+    assert.ok(!h.targetFrozen('a'));
   });
 
   it('holds the attacker only when asked, and for an explicit time', () => {

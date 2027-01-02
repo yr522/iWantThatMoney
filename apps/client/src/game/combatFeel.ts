@@ -20,6 +20,8 @@ export const hitFeelConfig: HitFeelConfig = { shakeScale: 1, hitstopEnabled: tru
 export interface HitFeelSpec {
   /** seconds the struck pose holds */
   hitstopSec: number;
+  /** seconds a melee attacker's own swing holds: much shorter than the struck body's, so the hands stay quick */
+  attackerHitstopSec: number;
   /** css px the struck body shivers while held */
   jitterPx: number;
   traumaAdd: number;
@@ -33,12 +35,15 @@ export interface HitFeelSpec {
 }
 
 export const HIT_FEEL_SPECS: Readonly<Record<HitFeelTier, Readonly<HitFeelSpec>>> = {
-  dot: { hitstopSec: 0, jitterPx: 1, traumaAdd: 0, kickDist: 0, fovPunchDeg: 0, flashWhiteSec: 0.025, flashTintSec: 0, squashAmp: 0.04, tiltRad: 0.02 },
-  light: { hitstopSec: 0.03, jitterPx: 2, traumaAdd: 0.1, kickDist: 0.04, fovPunchDeg: 0, flashWhiteSec: 0.033, flashTintSec: 0.04, squashAmp: 0.11, tiltRad: 0.07 },
-  medium: { hitstopSec: 0.05, jitterPx: 4, traumaAdd: 0.2, kickDist: 0.09, fovPunchDeg: 0.4, flashWhiteSec: 0.038, flashTintSec: 0.055, squashAmp: 0.16, tiltRad: 0.11 },
-  heavy: { hitstopSec: 0.08, jitterPx: 6, traumaAdd: 0.35, kickDist: 0.14, fovPunchDeg: 1.0, flashWhiteSec: 0.045, flashTintSec: 0.07, squashAmp: 0.22, tiltRad: 0.15 },
-  finisher: { hitstopSec: 0.12, jitterPx: 8, traumaAdd: 0.55, kickDist: 0.2, fovPunchDeg: 1.5, flashWhiteSec: 0.055, flashTintSec: 0.09, squashAmp: 0.28, tiltRad: 0.19 },
+  dot: { hitstopSec: 0, attackerHitstopSec: 0, jitterPx: 1, traumaAdd: 0, kickDist: 0, fovPunchDeg: 0, flashWhiteSec: 0.025, flashTintSec: 0, squashAmp: 0.04, tiltRad: 0.02 },
+  light: { hitstopSec: 0.065, attackerHitstopSec: 0.025, jitterPx: 4, traumaAdd: 0.1, kickDist: 0.04, fovPunchDeg: 0, flashWhiteSec: 0.045, flashTintSec: 0.04, squashAmp: 0.11, tiltRad: 0.07 },
+  medium: { hitstopSec: 0.095, attackerHitstopSec: 0.04, jitterPx: 7, traumaAdd: 0.2, kickDist: 0.09, fovPunchDeg: 0.4, flashWhiteSec: 0.055, flashTintSec: 0.055, squashAmp: 0.16, tiltRad: 0.11 },
+  heavy: { hitstopSec: 0.135, attackerHitstopSec: 0.06, jitterPx: 11, traumaAdd: 0.35, kickDist: 0.14, fovPunchDeg: 1.0, flashWhiteSec: 0.07, flashTintSec: 0.07, squashAmp: 0.22, tiltRad: 0.15 },
+  finisher: { hitstopSec: 0.185, attackerHitstopSec: 0.08, jitterPx: 15, traumaAdd: 0.55, kickDist: 0.2, fovPunchDeg: 1.5, flashWhiteSec: 0.09, flashTintSec: 0.09, squashAmp: 0.28, tiltRad: 0.19 },
 };
+
+/** the longest an attacker's own swing is ever held, even when a skill asks for a longer hold */
+export const ATTACKER_HITSTOP_MAX_SEC = 0.08;
 
 const TIER_RANK: Record<HitFeelTier, number> = { dot: 0, light: 1, medium: 2, heavy: 3, finisher: 4 };
 export const tierRank = (tier: HitFeelTier) => TIER_RANK[tier];
@@ -71,13 +76,17 @@ export function classifyHitTier({ heavy, isCrit, isDot, isFinisher, isUltimate }
 // ---------- selective hitstop ----------
 
 /** The same body is not frozen again this soon, unless the new blow holds it longer. */
-export const HITSTOP_RETRIGGER_SEC = 0.08;
+export const HITSTOP_RETRIGGER_SEC = 0.06;
 /** css px to world units for the shiver, at the practice floor's scale */
 const JITTER_WORLD_PER_PX = 1 / 45;
+/** the shiver snaps from side to side this often: hard steps, no smooth wave */
+export const JITTER_STEP_SEC = 0.018;
 const ATTACKER = '\u0000attacker';
 
 interface Freeze {
   left: number;
+  /** the whole hold, so the shiver can die down over it */
+  total: number;
   jitterPx: number;
   dirX: number;
   dirZ: number;
@@ -99,19 +108,24 @@ export class SelectiveHitstop {
   trigger(targetId: string | null, tier: HitFeelTier, dirX: number, dirZ: number, opts?: { freezeAttacker?: boolean; overrideSec?: number }) {
     if (!this.config.hitstopEnabled) return;
     const spec = HIT_FEEL_SPECS[tier];
-    const sec = Math.max(0, opts?.overrideSec ?? spec.hitstopSec);
-    if (sec <= 0) return;
-    if (targetId !== null) {
+    const override = opts?.overrideSec;
+    // the struck body freezes long; the attacker only for a blink, so the hands stay quick
+    const sec = Math.max(0, override ?? spec.hitstopSec);
+    const attackerSec = Math.max(0, override !== undefined ? Math.min(override, ATTACKER_HITSTOP_MAX_SEC) : spec.attackerHitstopSec);
+    if (targetId !== null && sec > 0) {
       const state = this.frozen.get(targetId);
       if (this.allowed(targetId, sec)) {
         const len = Math.hypot(dirX, dirZ);
         const [x, z] = len > 1e-6 ? [dirX / len, dirZ / len] : [1, 0];
         // never summed: the longest hold wins
-        this.frozen.set(targetId, { left: Math.max(state?.left ?? 0, sec), jitterPx: Math.max(state?.jitterPx ?? 0, spec.jitterPx), dirX: x, dirZ: z });
+        const left = Math.max(state?.left ?? 0, sec);
+        // a hit that does not lengthen the hold keeps its old span, so the shiver does not flare back to full
+        const total = state && sec <= state.left ? state.total : left;
+        this.frozen.set(targetId, { left, total, jitterPx: Math.max(state?.jitterPx ?? 0, spec.jitterPx), dirX: x, dirZ: z });
       }
     }
-    if (opts?.freezeAttacker && this.allowed(ATTACKER, sec)) {
-      this.attackerFreezeLeft = Math.max(this.attackerFreezeLeft, sec);
+    if (opts?.freezeAttacker && attackerSec > 0 && this.allowed(ATTACKER, attackerSec)) {
+      this.attackerFreezeLeft = Math.max(this.attackerFreezeLeft, attackerSec);
     }
   }
 
@@ -124,6 +138,7 @@ export class SelectiveHitstop {
   }
 
   step(dt: number) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     this.clock += dt;
     this.attackerFreezeLeft = Math.max(0, this.attackerFreezeLeft - dt);
     for (const [id, f] of this.frozen) {
@@ -144,13 +159,21 @@ export class SelectiveHitstop {
     return this.attackerFreezeLeft > 0;
   }
 
-  /** A fast shiver along the blow and a little across it, in world units; zero once the hold is over. */
+  /**
+   * A hard shiver along the blow and a little across it, in world units: it snaps between sides every
+   * `JITTER_STEP_SEC` with no easing in between, and dies down to a bit over half by the end of the hold. Zero once
+   * the hold is over.
+   */
   targetJitterOffset(id: string, elapsed: number): { x: number; z: number } {
     const f = this.frozen.get(id);
-    if (!f || f.left <= 0) return { x: 0, z: 0 };
-    const amp = f.jitterPx * JITTER_WORLD_PER_PX;
-    const along = Math.sin(elapsed * 190) * amp;
-    const across = Math.sin(elapsed * 133 + 1.3) * amp * 0.35;
+    if (!f || f.left <= 0 || !Number.isFinite(elapsed)) return { x: 0, z: 0 };
+    const step = Math.floor(Math.max(0, elapsed) / JITTER_STEP_SEC);
+    const sign = (step & 1) === 0 ? 1 : -1;
+    const cross = (step & 2) === 0 ? 1 : -1;
+    const ratio = f.total > 0 ? Math.max(0, Math.min(1, f.left / f.total)) : 0;
+    const amp = f.jitterPx * JITTER_WORLD_PER_PX * (0.55 + 0.45 * ratio);
+    const along = sign * amp;
+    const across = cross * amp * 0.35;
     return { x: f.dirX * along - f.dirZ * across, z: f.dirZ * along + f.dirX * across };
   }
 

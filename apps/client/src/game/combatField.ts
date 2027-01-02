@@ -58,14 +58,16 @@ export interface FieldFight {
   canAct(id: string): boolean;
   /** the charm leads this one */
   holds(id: string): boolean;
-  /** An effect of someone else's. */
-  show(ev: SkillVfxEvent): void;
+  /** An effect of someone else's. `allowDim: false`: it never darkens the stage (the field does that itself). */
+  show(ev: SkillVfxEvent, opts?: { allowDim?: boolean }): void;
   cancel(tag: string): void;
   sync(tag: string, x: number, y: number, groundY: number, vx: number, groundVy: number): void;
   /** so that a glowing floor shines on them */
   stands(body: THREE.Mesh, material: THREE.MeshBasicMaterial): void;
   /** the picture of an ultimate someone else used */
   cutIn(seat: number, name: string, skillName: string, color: string): void;
+  /** the stage goes dark for an ultimate close by; `key` (the caster): its cut-in and its effect darken it once */
+  dimUltimate?(durationSec: number, key?: string): void;
   text(at: { x: number; y: number }, up: number, text: string, color: string, size: number): void;
   shake(sec: number): void;
   project(x: number, y: number, z: number): { x: number; y: number; visible: boolean };

@@ -222,6 +222,8 @@ const POOL_FS = /* glsl */ `
   uniform float uRingWidth;
   uniform float uOpacity;
   uniform float uNight;
+  /** how dark the pool gets at full night */
+  uniform float uNightAlpha;
   ${NOISE}
   ${COLORS}
   void main() {
@@ -233,7 +235,7 @@ const POOL_FS = /* glsl */ `
     float mist = fbm(vUv * 3.4 + vec2(uTime * 0.12, -uTime * 0.08));
     // never up to the core colour: thin white over a dark floor only looks grey
     vec3 pool = mix(uDeep * 0.5, dawnRamp(dawn * 0.74), 1.0 - uNight);
-    float poolA = uFill * edge * (0.6 + 0.4 * mist) * mix(0.55 + 0.35 * dawn, 0.94, uNight);
+    float poolA = uFill * edge * (0.6 + 0.4 * mist) * mix(0.55 + 0.35 * dawn, uNightAlpha, uNight);
     vec2 cell = vUv * 15.0;
     float star = step(0.93, hash21(floor(cell))) * exp(-dot(fract(cell) - 0.5, fract(cell) - 0.5) * 60.0);
     float starA = star * uNight * uFill * edge * (0.6 + 0.4 * sin(uTime * 7.0 + hash21(floor(cell) + 4.0) * 40.0));
@@ -622,7 +624,7 @@ export function addPool(root: THREE.Object3D, radius: number, p: DawnPalette, or
     geo,
     FLOOR_VS,
     POOL_FS,
-    { ...paint(p), uFill: { value: 0 }, uRing: { value: 0 }, uRingWidth: { value: 0.03 }, uNight: { value: 0 } },
+    { ...paint(p), uFill: { value: 0 }, uRing: { value: 0 }, uRingWidth: { value: 0.03 }, uNight: { value: 0 }, uNightAlpha: { value: 0.94 } },
     order,
   );
   m.position.y = 2 + order * 0.3;

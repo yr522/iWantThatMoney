@@ -169,7 +169,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
       text: (x, y, s, c) => this.text(x, y, s, c),
       // Someone else's hits must not shake this screen.
       shake: () => {},
-      castVfx: (ev) => this.castVfx(ev),
+      // companions and other players use their ultimates all the time: only the player's own darken the road
+      castVfx: (ev) => this.castVfx(ev, { allowDim: false }),
       cancelVfx: (tag) => this.cancelVfx(tag),
     }));
     this.controls = new HuntControls(engine);
@@ -449,14 +450,14 @@ export class HuntRoadScene implements HuntView, HuntScene {
     return { x: toX(x), y: Math.max(0.1, (ground - y) * PX * 0.72), z: toZ(ground) };
   }
 
-  castVfx(ev: SkillVfxEvent): boolean {
+  castVfx(ev: SkillVfxEvent, opts?: { allowDim?: boolean }): boolean {
     if (ev.kind === 'cast' && ev.vfxId === 'priest_cross') {
       // it falls from above whoever it strikes
       const en = this.engine.world.enemies.find((e) => Math.abs(e.x - ev.x) < 20 && Math.abs(e.y - ev.y) < 20);
       const view = en && this.enemies.get(en.id);
-      if (view) return this.vfx.cast({ ...ev, targetHeight: view.height / PX });
+      if (view) return this.vfx.cast({ ...ev, targetHeight: view.height / PX }, 0, opts);
     }
-    return this.vfx.cast(ev);
+    return this.vfx.cast(ev, 0, opts);
   }
 
   cancelVfx(tag: string) {
@@ -592,7 +593,8 @@ export class HuntRoadScene implements HuntView, HuntScene {
     fx.update(dt);
     this.placeCamera(real);
     this.scenery.update(this.time, this.shownScrollX * PX, { x: this.focusX, y: 0, z: toZ(engine.y) }, this.camera);
-    this.vfx.update(dt);
+    // the veil of an ultimate does not wait out a hit-stop, but keeps up with double speed like its effect
+    this.vfx.update(dt, Math.max(dt, real));
     this.scene.updateMatrixWorld();
     this.scenery.drawMirror(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);

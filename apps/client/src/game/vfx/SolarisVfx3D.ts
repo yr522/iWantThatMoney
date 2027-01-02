@@ -10,6 +10,7 @@ import { createMageStarEffect } from './mageStarVfx';
 import { createSeekerEffect } from './mageSeekerVfx';
 import { createKnightEffect } from './knightVfx';
 import { createArcherEffect } from './archerVfx';
+import { ULTIMATE_DIM_OPACITY, UltimateStageDim, ultimateDimDuration } from './stageDim';
 
 /**
  * 3D SolarisVFX renderer: shares an existing Three.js WebGLRenderer (zero extra WebGL contexts)
@@ -98,6 +99,11 @@ export class SolarisVfx3D {
   private readonly blurMaterial: THREE.ShaderMaterial;
   private readonly compositeMaterial: THREE.ShaderMaterial;
   private readonly active = new Set<ActiveEffect>();
+  /** the stage goes dark under an ultimate; drawn between the scene and the effects */
+  private readonly stageDim = new UltimateStageDim();
+  private readonly veilMaterial: THREE.ShaderMaterial;
+  /** whose ultimates darken this screen; all of them without one */
+  private dimGate: ((ev: SkillVfxEvent) => boolean) | null = null;
 
   private readonly worldScale: number;
   private readonly originX: number;
@@ -193,6 +199,32 @@ export class SolarisVfx3D {
       `,
     });
 
+    this.veilMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      blending: THREE.NormalBlending,
+      uniforms: {
+        level: { value: 0 },
+        centerAlpha: { value: ULTIMATE_DIM_OPACITY.center },
+        edgeAlpha: { value: ULTIMATE_DIM_OPACITY.edge },
+      },
+      vertexShader: FULLSCREEN_VS,
+      fragmentShader: /* glsl */ `
+        varying vec2 tex;
+        uniform float level;
+        uniform float centerAlpha;
+        uniform float edgeAlpha;
+        void main(){
+          float vig = smoothstep(0.15, 1.05, length((tex - 0.5) * vec2(1.45, 1.25)));
+          float a = clamp(level * mix(centerAlpha, edgeAlpha, vig), 0., 1.);
+          if (a < .002) discard;
+          gl_FragColor = vec4(0.008, 0.006, 0.024, a);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compositeMaterial);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -230,6 +262,9 @@ export class SolarisVfx3D {
     quad.material = this.compositeMaterial;
     r.setRenderTarget(null);
     building.push(...r.compile(quadScene, quadCamera));
+    quad.material = this.veilMaterial;
+    building.push(...r.compile(quadScene, quadCamera));
+    quad.material = this.compositeMaterial;
     r.setRenderTarget(before);
     vfxScene.remove(...samples);
     for (const s of samples) this.shaders.release(s.material);
@@ -278,7 +313,19 @@ export class SolarisVfx3D {
     );
   }
 
-  cast(ev: SkillVfxEvent, groundElevation = 0): boolean {
+  /** Decides whose ultimates darken this screen (say, only those close enough). `null`: all of them. */
+  setDimGate(fn: ((ev: SkillVfxEvent) => boolean) | null) {
+    this.dimGate = fn;
+  }
+
+  /** Darkens the stage for an ultimate decided outside (a raid ally's). `key`: the same ultimate is not darkened twice. */
+  pulseUltimateDim(durationSec: number, key?: string) {
+    if (this.disposed) return;
+    this.stageDim.trigger(durationSec, key);
+  }
+
+  /** `allowDim: false`: this one never darkens the stage, even if it is an ultimate. */
+  cast(ev: SkillVfxEvent, groundElevation = 0, opts?: { allowDim?: boolean }): boolean {
     if (this.disposed) return false;
     const anchorY = ev.kind === 'projectile' ? ev.groundY : ev.kind === 'expire' ? (ev.groundY ?? ev.y) : ev.y;
     const aim = ev.kind === 'projectile' ? ev.aim : undefined;
@@ -294,6 +341,11 @@ export class SolarisVfx3D {
       return false;
     }
     if (!effect) return false;
+    // here and not in create(), so that warming up never darkens the screen
+    if (opts?.allowDim !== false) {
+      const dur = ultimateDimDuration(ev);
+      if (dur > 0 && (!this.dimGate || this.dimGate(ev))) this.stageDim.trigger(dur);
+    }
 
     while (this.active.size >= MAX_ACTIVE) {
       const oldest = this.active.values().next().value;
@@ -453,8 +505,11 @@ export class SolarisVfx3D {
     }
   }
 
-  update(dt: number) {
-    if (this.disposed || this.active.size === 0) return;
+  /** `dimDt`: the time the veil goes by, when the effects wait out a hitstop but the veil should not. */
+  update(dt: number, dimDt = dt) {
+    if (this.disposed) return;
+    this.stageDim.update(dimDt);
+    if (this.active.size === 0) return;
     for (const a of this.active) {
       a.time += dt;
       if (a.time >= a.effect.duration) {
@@ -475,7 +530,9 @@ export class SolarisVfx3D {
   render(camera: THREE.PerspectiveCamera, occluderScene?: THREE.Scene) {
     if (this.disposed) return;
     camera.getWorldDirection(this.towardCamera).negate();
-    if (this.active.size === 0) return;
+    const dim = this.stageDim.level;
+    const veiled = dim > 0.002;
+    if (this.active.size === 0 && !veiled) return;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
     const prevAutoClear = r.autoClear;
@@ -484,6 +541,20 @@ export class SolarisVfx3D {
     r.getClearColor(prevClearColor);
 
     r.autoClear = false;
+    // 0. The veil goes straight over the drawn scene, under every effect
+    if (veiled) {
+      r.setRenderTarget(null);
+      this.quad.material = this.veilMaterial;
+      this.veilMaterial.uniforms.level.value = dim;
+      r.render(this.quadScene, this.quadCamera);
+      this.quad.material = this.compositeMaterial;
+    }
+    if (this.active.size === 0) {
+      r.setClearColor(prevClearColor, prevClearAlpha);
+      r.autoClear = prevAutoClear;
+      r.setRenderTarget(prevTarget);
+      return;
+    }
     // 1. Render sharp pixelated effects into low-res NearestFilter target using live 3D camera
     r.setRenderTarget(this.target);
     r.setClearColor(0x000000, 0);
@@ -588,6 +659,7 @@ export class SolarisVfx3D {
 
   clear() {
     for (const a of Array.from(this.active)) this.remove(a);
+    this.stageDim.clear();
   }
 
   dispose() {
@@ -599,6 +671,7 @@ export class SolarisVfx3D {
     this.blurTargets[1].dispose();
     this.blurMaterial.dispose();
     this.compositeMaterial.dispose();
+    this.veilMaterial.dispose();
     this.quad.geometry.dispose();
   }
 }

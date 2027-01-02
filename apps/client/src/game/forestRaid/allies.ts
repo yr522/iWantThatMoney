@@ -3,6 +3,8 @@ import { raidDepth, raidMetres, type PlazaPlayerSnapshot, type RaidSeat, type St
 import { bakeAvatarCanvas } from '../avatarRenderer';
 import type { FieldFight } from '../combatField';
 import type { PartyMember } from '../priest/party';
+import type { SkillVfxEvent } from '../skillRuntime';
+import { ultimateDimDuration } from '../vfx/stageDim';
 import { VfxIn } from './vfxWire';
 
 /** The others of the party on the trail: their bodies, names and effects, and what a heal finds of them. */
@@ -18,6 +20,8 @@ interface Ground {
   healed(seat: number, amount: number): void;
   /** where the player here stands */
   self(): { x: number; y: number };
+  /** this one's ultimate began to play here: the field decides whether it darkens the stage */
+  ultimate(ally: Ally, durationSec: number): void;
 }
 
 export class Ally implements PartyMember {
@@ -64,7 +68,17 @@ export class Ally implements PartyMember {
     this.tag.append(name, track);
     fight.overlay.append(this.tag);
 
-    this.vfx = new VfxIn(seat, fight, () => this.at(), (x, y) => {
+    // the stage is darkened by the field, where the cut-in of the same ultimate is also heard
+    const shower = {
+      show: (ev: SkillVfxEvent) => {
+        fight.show(ev, { allowDim: false });
+        const sec = ultimateDimDuration(ev);
+        if (sec > 0) ground.ultimate(this, sec);
+      },
+      cancel: (tag: string) => fight.cancel(tag),
+      sync: (tag: string, x: number, y: number, groundY: number, vx: number, groundVy: number) => fight.sync(tag, x, y, groundY, vx, groundVy),
+    };
+    this.vfx = new VfxIn(seat, shower, () => this.at(), (x, y) => {
       const all = [() => ground.self(), ...others().map((o) => () => o.at())];
       const far = (who: () => { x: number; y: number }) => Math.hypot(who().x - x, who().y - y);
       return all.reduce((a, b) => (far(b) < far(a) ? b : a));

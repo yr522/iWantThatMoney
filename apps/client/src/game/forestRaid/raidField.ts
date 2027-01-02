@@ -9,6 +9,7 @@ import { FieldShadows } from '../fieldShadows';
 import type { PartyMember } from '../priest/party';
 import { practiceSlotSkills } from '../remakeSkills';
 import type { SkillVfxEvent } from '../skillRuntime';
+import { isWithinUltimateDimRange, ultimateDimDurationBySkillId } from '../vfx/stageDim';
 import { Ally } from './allies';
 import { stages, centre, width, elevation, smooth } from './layout';
 import type { RaidLink } from './raidLink';
@@ -240,6 +241,7 @@ export class RaidField implements CombatField {
       unshade: (body: T.Mesh) => this.unshade(body),
       healed: (seat: number, amount: number) => void this.act.heals.push({ seat, amount: Math.round(amount) }),
       self: () => ({ x: this.me.x, y: this.me.y }),
+      ultimate: (ally: Ally, sec: number) => this.dimFor(ally, sec),
     };
     this.allies = this.options.mates.map(({ seat, info }) => new Ally(seat, info, fight, this.scene, ground, () => this.allies));
     fight.begin([]);
@@ -338,10 +340,19 @@ export class RaidField implements CombatField {
       else if (e.type === 'fx') ally.vfx.hear(e.fx);
       else if (e.type === 'cut') {
         const skill = practiceSlotSkills(ally.info.classId).find((it) => it?.id === e.skillId && it.slotType === 'ultimate');
-        if (skill) this.fight.cutIn(ally.seat, ally.info.nickname, skill.name, skill.color);
+        if (skill) {
+          this.fight.cutIn(ally.seat, ally.info.nickname, skill.name, skill.color);
+          // whichever of the cut-in and the effect comes first darkens the stage; the other finds it done
+          this.dimFor(ally, ultimateDimDurationBySkillId(skill.id));
+        }
       }
     }
     if (s.result) this.result = s.result;
+  }
+
+  /** An ally's ultimate darkens this screen when the ally stands close: by where they stand, not where it lands. */
+  private dimFor(ally: Ally, sec: number) {
+    if (sec > 0 && isWithinUltimateDimRange(ally.x, ally.y, this.me.x, this.me.y)) this.fight.dimUltimate?.(sec, `seat${ally.seat}`);
   }
 
   private enter(s: RaidState) {

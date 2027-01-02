@@ -479,6 +479,8 @@ function sunrise(ev: CastEvent): VfxEffect {
   const { rise: RISE, full: FULL, strike: HIT, beats: BEATS } = SUNRISE;
 
   const dark = addPool(root, R * 1.12, night, 0);
+  // the whole stage goes dark under an ultimate already (stageDim.ts): a lighter night keeps the floor readable on top
+  dark.material.uniforms.uNightAlpha.value = 0.4;
   const day = addPool(root, R * 1.12, dawn, 1);
   const sun = addSun(root, SUN_RADIUS, dawn, 64);
   const skyline = addWall(root, arcWallGeometry({ radius: R * 0.94, from: 0, to: TAU, height: 86, flare: 26 }), dawn, { rays: 34, seed: 3, order: 2 });

@@ -60,6 +60,7 @@ import { ShaderKeeper } from './shaderKeeper';
 import { lightFromFloor } from './vfx/floorLight';
 import { SolarisVfx3D } from './vfx/SolarisVfx3D';
 import { warmUpClass } from './vfx/warmUpClass';
+import { isWithinUltimateDimRange } from './vfx/stageDim';
 import { markFrame } from './frameRate';
 import { FAST_FRAME_MS, graphicsPreset } from './graphicsQuality';
 
@@ -816,6 +817,8 @@ export class Practice3DScene implements PracticeSceneController {
       heightAt: this.field && ((x) => this.field!.heightAt(x)),
     });
     this.vfx3d.setViewport(this.cssW, this.cssH);
+    // only the ultimates of those close by darken this screen
+    this.vfx3d.setDimGate((ev) => isWithinUltimateDimRange(ev.x, ev.y, this.playerX, this.playerY, Z_STRETCH));
     if (!this.field) warmUpClass(this.vfx3d, this.profile.classId, { x: ORIGIN_X, y: ORIGIN_Z });
 
     if (!this.field) this.buildEnvironment();
@@ -855,10 +858,11 @@ export class Practice3DScene implements PracticeSceneController {
       applyCc: (id, cc) => this.crowd.applyFromOther(id, this.dummies.find((d) => d.id === id)?.isBoss ?? false, cc),
       canAct: (id) => this.crowd.canAct(id),
       holds: (id) => this.charm?.holds(id) ?? false,
-      show: (ev) => void this.vfx3d.cast(ev, 0),
+      show: (ev, opts) => void this.vfx3d.cast(ev, 0, opts),
       cancel: (tag) => this.vfx3d.cancel(tag),
       sync: (tag, x, y, groundY, vx, groundVy) => this.vfx3d.syncProjectile(tag, x, y, groundY, vx, groundVy),
       stands: (body, mat) => this.standOnFloor(body, mat),
+      dimUltimate: (sec, key) => this.vfx3d.pulseUltimateDim(sec, key),
       cutIn: (seat, name, skillName, color) => this.showCutIn({ slot: seat as Seat, isSelf: false, speakerName: name, skillName, accentColor: color, cutInUrl: SEAT_ART[seat]?.cutIn ?? SEAT_ART[0].cutIn }),
       text: (at, up, text, color, size) => this.spawnFloating(at.x, at.y, up, text, color, size),
       shake: (sec) => this.host.fx.shake(sec),
